@@ -23,22 +23,13 @@ import subprocess
 import sys
 from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, SOLO_TESTS, gate, gate_heredando
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
-from worktree.state import LANZAR_DIR, _ancestor, _detener, _entry, close_command, git, receipt
-from worktree import state as _nucleo
+from worktree.state import LANZAR_DIR, _ancestor, _detener, _entry, git, receipt
 from core import receipt_contract as _contrato
 from gate import merge_row as fila_merge
 from worktree import merged_pr as pr_mergeada
 from worktree.register import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
 from messaging.store import abrir_estado, crear_dir_estado  # RUST-25: único escritor
 
-
-
-def _en_main(project: str, commit: str) -> bool:
-    """Solo origin/main prueba: el main local del checkout compartido no es fuente."""
-    try:
-        return _ancestor(project, commit, git(project, "rev-parse", refmain.REF))
-    except ValueError:
-        return False
 
 
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
@@ -241,44 +232,6 @@ def _exigir_rojo_registrado(data: dict, number: int) -> None:
         "(o declara la excepción de refactor con OK del dueño); no se mergeó")
 
 
-def _barrido_tras_merge(root: str) -> None:
-    """Dispara el barrido completo tras un cierre de `mergear`, best-effort.
-
-    Cada cierre lo lanza como consumidor suelto; flock y generación funden los
-    merges seguidos en una sola pasada. `gh pr merge`/la UI no pasan por aquí:
-    los cubre el próximo cierre de `mergear` sobre esa PR (atajo `ya_mergeada`),
-    que llega a este mismo punto. Nunca cambia el resultado ni el error del merge.
-    """
-    try:
-        import core.projects as proyectos  # núcleo, como ya hace `_rechazo_merge`
-        proyectos.suelto("barrido_maquina", root)
-    except (Exception, SystemExit):
-        pass
-
-
-def _cerrar_merge_linea(root: str, name: str, entradas: list, result: dict,
-                        pedidos: list, pr: int, sha: str,
-                        candados_ok: str | None = None) -> dict:
-    """Cierre de la linea tras el merge + aviso al PM (la llama el PM o el worker)."""
-    import messaging.routing as ruteo
-    if not entradas:
-        return result
-    vivos = result.get("vivos") or []
-    tras = (f"; queda abierta con pedidos vivos posteriores al head: {', '.join(vivos)}, su entrega entra a la línea" if vivos else "")
-    aviso = f"Aviso: {result['sin-sincronizar']}. " if result.get("sin-sincronizar") else ""
-    pm = entradas[0][0].get("pm") or (roles.po() if aviso else None)
-    ruteo.enviar(root, "resultado", "mergear", texto=(
-               f"[encargo] línea {name} integrada: PR #{pr} mergeado en main {sha[:12]}; cerrados "
-               f"{', '.join(i.split('--')[0] for i in result['cerrados'])}"
-               f"{'; sin integrar: ' + ', '.join(result['sin_integrar']) if result['sin_integrar'] else ''}"
-               f"{tras}. "
-               f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               f"{aviso}El tablero deriva el estado de los recibos."), pm=pm,
-                 **ruteo.hecho_merge(pr, (entradas[0][1] or {}).get("pr_head"), "ok"))
-    _barrido_tras_merge(root)
-    return result
-
-
 def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
                     candados_ok: str | None = None, *, head: str | None = None,
                     merge_auto: bool = False, _pedido: dict | None = None) -> dict:
@@ -301,38 +254,16 @@ def _mergear_linea(root: str, name: str, pedidos: list, pr: int, db_path: str,
                     post_merge={"root": root, "pm": entry["pm"]},
                     merge_auto=merge_auto, etapas={} if merge_auto else None,
                     _pedido=_pedido)
-    # `close_line` deriva el head de los recibos; aquí solo el head firmado.
-    try:
-        result = close_line(root, name, sha, synchronize=True, pr_head=head)
-    except ValueError as exc:
-        raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre de la línea quedó pendiente: {exc}. "
-                         f"Cuando se resuelva: {_contrato.HERRAMIENTA} cerrar {root} --linea {name} --integrado {sha} "
-                         "--sincronizar") from exc
-    return _cerrar_merge_linea(root, name, entradas, result, pedidos, pr, sha, candados_ok)
+    extra = [*(["--pr-head", head] if head else []), *(["--candados-ok", candados_ok] if (candados_ok or "").strip() else [])]
+    return _nativo("cerrar_tras_merge", root, "--linea", name, "--pedido", pedidos[0], "--pr", str(pr), "--sha", sha, *extra)
 
 
 def cerrar_merge_pedido(root: str, request_id: str, entry: dict, data: dict,
                         number: int, sha: str, db_path: str,
                         candados_ok: str | None = None) -> dict:
-    """Cierre del pedido tras el merge + aviso al PM (lo llama el PM o el worker)."""
-    import messaging.routing as ruteo
-    try:
-        result = close(root, request_id, sha, db_path, synchronize=True)
-    except ValueError as exc:
-        return _nucleo.cierre_pendiente(root, request_id, entry, data, number, sha, exc, close_command(root, request_id, sha), _en_main(entry["project"], sha) if entry.get("project") else False)
-    _barrido_tras_merge(root)
-    if data.get("status") == "closed" or (result.get("status") == "closed" and (ruta := receipt(root, request_id)).exists() and "cierre-pendiente" in json.loads(ruta.read_text())):
-        return result  # reintento: el PM ya fue avisado
-    despliegue = (result.get("despliegue") or {}).get("estado", "desconocido")
-    aviso = f"Aviso: {result['sin-sincronizar']}. " if result.get("sin-sincronizar") else ""
-    pm = entry.get("pm") or (roles.po() if aviso else None)
-    ruteo.enviar(root, "resultado", "mergear", texto=(
-               f"[encargo] {entry['id'].split('--')[0]} integrado: PR #{number} mergeado en main {sha[:12]} "
-               f"(pedido {request_id}); preview apagado, worktree y rama retirados, despliegue {despliegue}. "
-               f"{'Candados-ok: ' + candados_ok.strip() + '. ' if (candados_ok or '').strip() else ''}"
-               f"{aviso}El tablero deriva el estado de los recibos."), pm=pm,
-                 **ruteo.hecho_merge(number, data.get("pr_head"), "ok"))
-    return result
+    """RUST-66 step 2: `relay dev_worktree cerrar_tras_merge` is native."""
+    extra = ["--candados-ok", candados_ok] if (candados_ok or "").strip() else []
+    return _nativo("cerrar_tras_merge", root, "--pedido", request_id, "--pr", str(number), "--sha", sha, *extra)
 
 
 # MERGE-RECHAZO-FILA: el `error:` de `mergear` deja una fila en el escritor del gate.
@@ -417,10 +348,3 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str = "", detene
         if entry is not None:
             _detener(root, entry)
     return _nativo("descartar", root, "--pedido", request_id, "--motivo", motivo)
-
-def close_line(root: str, name: str, integrated_sha: str, synchronize: bool = False,
-               *, pr_head: str | None = None) -> dict:
-    """RUST-66 3c: `relay dev_worktree cerrar --linea` is native."""
-    return _nativo("cerrar", root, "--linea", name, "--integrado", integrated_sha,
-                   *(["--sincronizar"] if synchronize else []),
-                   *(["--pr-head", pr_head] if pr_head else []))

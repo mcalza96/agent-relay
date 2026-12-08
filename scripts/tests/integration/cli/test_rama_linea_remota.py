@@ -86,7 +86,7 @@ class RamaLineaRemota(unittest.TestCase):
         self.remote_branch("gone")
         self.git_fixture("branch", "-D", "pm/gone")
         self.line("gone")
-        result = lineas.close_line(str(self.root), "gone", self.git_fixture("rev-parse", "main"))
+        result = lineas._nativo("cerrar", str(self.root), "--linea", "gone", "--integrado", self.git_fixture("rev-parse", "main"))
         self.assertIn("closed", result)
         self.assertFalse(self.exists_remote("gone"))
 

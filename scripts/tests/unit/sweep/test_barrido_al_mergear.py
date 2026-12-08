@@ -58,58 +58,12 @@ class Base(unittest.TestCase):
         pila.enter_context(mock.patch.object(proyectos, "suelto", side_effect=self._suelto))
         return pila
 
-    def cierre_pedido(self, status="delivered"):
-        pid = "T-1--PM-x--001"
-        data = {"id": pid, "status": status, "pr_head": "abc"}
-        entry = {"id": pid, "pm": "PM-x"}
-        return dw_cierre.cerrar_merge_pedido(
-            self.root, pid, entry, data, 7, "m" * 40, "db-falsa")
-
     def log_consumidor(self):
         return Path(consumidor.ruta(self.root, "barrido_maquina", "log")).read_text(
             encoding="utf-8")
 
 
 class DisparoMergeTest(Base):
-    def test_01_cierre_pedido_dispara_una_vez_inclusive_en_reintento(self):
-        self.parches_cierre()
-        for status in ("delivered", "closed"):
-            with self.subTest(status=status):
-                self.llamadas.clear()
-                result = self.cierre_pedido(status)
-                self.assertEqual(result["status"], "closed")
-                self.assertEqual(self.sueltos(),
-                                 [("suelto", "barrido_maquina", self.root)])
-                if status == "delivered":
-                    avisos = [c[1] for c in self.llamadas if c[0] == "enviar"]
-                    self.assertEqual(len(avisos), 1)
-                    self.assertIn("integrado", avisos[0])
-
-    def test_02_cierre_linea_dispara_solo_con_entradas(self):
-        self.parches_cierre()
-        result = {"cerrados": ["T-1"], "sin_integrar": []}
-        dw_cierre._cerrar_merge_linea(
-            self.root, "LINEA", [], result, ["T-1"], 7, "m" * 40)
-        self.assertEqual(self.sueltos(), [])
-        entradas = [({"pm": "PM-x"}, {"pr_head": "abc"})]
-        dw_cierre._cerrar_merge_linea(
-            self.root, "LINEA", entradas, result, ["T-1"], 7, "m" * 40)
-        self.assertEqual(self.sueltos(), [("suelto", "barrido_maquina", self.root)])
-
-    def test_03_atajo_ya_mergeada_dispara_una_vez(self):
-        self.parches_cierre()
-        recibo = Path(self.tmp.name) / "recibo.json"
-        recibo.write_text(json.dumps({"pr": 7, "pr_head": "abc",
-                                      "status": "delivered"}), encoding="utf-8")
-        entry = {"id": "T-1--PM-x--001", "pm": "PM-x", "project": self.repo}
-        with (mock.patch.object(dw_cierre, "_entry", return_value=entry),
-              mock.patch.object(dw_cierre, "receipt", return_value=recibo),
-              mock.patch.object(dw_cierre.pr_mergeada, "_puerta_mergear",
-                                return_value="m" * 40),
-              mock.patch.object(dw_cierre, "_registrar_candados_ok")):
-            dw_cierre.mergear(self.root, entry["id"], None, "db-falsa")
-        self.assertEqual(self.sueltos(), [("suelto", "barrido_maquina", self.root)])
-
     def test_04_la_skill_se_instala_antes_del_disparo(self):
         self.parches_cierre()
 
@@ -138,29 +92,8 @@ class DisparoMergeTest(Base):
                                 side_effect=skill)):
             dw_cierre._ejecutar_merge(
                 self.repo, 7, "abc", post_merge={"root": self.root, "pm": "PM-x"})
-        self.cierre_pedido()
-        orden = [c[0] for c in self.llamadas]
-        try:
-            i_skill = orden.index("skill")
-            i_suelto = orden.index("suelto")
-        except ValueError as exc:
-            self.fail(f"sin el consumidor barrido_maquina / _barrido_tras_merge que agrega el PR: {exc}")
-        self.assertLess(i_skill, i_suelto)
-
-    def test_05_el_barrido_nunca_tumba_el_merge(self):
-        self.parches_cierre()
-        with (mock.patch.object(dw_cierre, "close",
-                                side_effect=ValueError("cierre pendiente")),
-              self.assertRaises(ValueError) as ctx):
-            self.cierre_pedido()
-        self.assertIn("cierre pendiente", str(ctx.exception))
-        self.assertEqual(self.sueltos(), [])
-
-        self.llamadas.clear()
-        with mock.patch.object(proyectos, "suelto", side_effect=RuntimeError("sin relay")):
-            result = self.cierre_pedido()
-        self.assertEqual(result["status"], "closed")
-        self.assertTrue(any(c[0] == "enviar" for c in self.llamadas))
+        # The sweep fires later, in `relay dev_worktree cerrar_tras_merge`.
+        self.assertIn(("skill",), self.llamadas)
 
 
 class ConsumidorTest(Base):

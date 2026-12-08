@@ -21,7 +21,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
-from worktree import close as dw_cierre; from worktree import close as dw_lineas; from worktree import state as nucleo  # noqa: E402
+from worktree import close as dw_cierre; from worktree import state as nucleo  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import core.roles as roles  # noqa: E402
 from integracion import integracion  # noqa: E402
@@ -154,73 +154,6 @@ class CierreSinCheckoutTest(unittest.TestCase):
         self.assertIn(str(self.proj), result["sin-sincronizar"])
         self.assertFalse(directory.exists())
         self.assertEqual(self.rama(f"refs/heads/{entry['branch']}"), "")
-        self._sin_tocar_checkout()
-
-    # Candado 1 (mensaje): el aviso viaja en el mensaje que ya existe para el PM.
-    @lento('git real: entrega y merge en bare local para verificar el mensaje al PM')
-    def test_aviso_pedido_llega_al_pm_en_el_mensaje_de_cierre(self):
-        entry, data, path, _directory, merge = self._entrega("T-2--PM-x--002")
-        self._parches(entry, path)
-
-        result = dw_cierre.cerrar_merge_pedido(
-            str(self.root), entry["id"], entry, data, 7, merge, "db-falsa")
-
-        self.assertEqual(result["status"], "closed")
-        self.assertEqual(len(self.enviados), 1)
-        to, _sender, texto = self.enviados[0]
-        self.assertEqual(to, "PM-x")
-        self.assertIn(self.AVISO, texto)
-        self._sin_tocar_checkout()
-
-    # Alcance 4: sin pm en el recibo, el aviso va al PO.
-    @lento('git real: entrega y merge en bare local para verificar el aviso al PO')
-    def test_aviso_pedido_sin_pm_llega_al_po(self):
-        entry, data, path, _directory, merge = self._entrega("T-3--sinpm--003", pm="")
-        self._parches(entry, path)
-
-        result = dw_cierre.cerrar_merge_pedido(
-            str(self.root), entry["id"], entry, data, 7, merge, "db-falsa")
-
-        self.assertEqual(result["status"], "closed")
-        self.assertEqual(len(self.enviados), 1)
-        to, _sender, texto = self.enviados[0]
-        self.assertEqual(to, "PO-falso")
-        self.assertIn(self.AVISO, texto)
-
-    def _linea(self, name):
-        directory = self.base / f"wt-{name}"
-        branch = f"pm/{name}"
-        reg = {"linea": name, "project": str(self.proj), "branch": branch,
-               "directory": str(directory), "base": self.base_sha, "gestion": str(self.gestion)}
-        (self.root / ".lineas" / f"{name}.json").write_text(json.dumps(reg, ensure_ascii=False))
-        self.git(self.proj, "worktree", "add", "-qb", branch, str(directory), self.base_sha)
-        self.git(self.proj, "worktree", "lock", "--reason", "línea abierta", str(directory))
-        self.git(directory, "commit", "-q", "--allow-empty", "-m", "Integra T-1")
-        self.git(directory, "push", "-q", "origin", branch)
-        merge = self._mergear_en_remoto(branch, "Merge línea")
-        self._marcar(directory, {"branch": branch, "directory": str(directory)})
-        return directory, branch, merge
-
-    # Candado 2: close_line(synchronize=True) y aviso en el mensaje de la línea.
-    @lento('git real: checkout sucio, worktree de línea y merge en un bare local')
-    def test_cierre_linea_sigue_aviso_y_no_toca_el_checkout(self):
-        name = "LINEA"
-        directory, branch, merge = self._linea(name)
-        self._parches()
-
-        result = dw_lineas.close_line(str(self.root), name, merge, synchronize=True)
-
-        self.assertEqual(result["closed"], merge)
-        self.assertIn(self.AVISO, result["sin-sincronizar"])
-        dw_cierre._cerrar_merge_linea(
-            str(self.root), name, [({"pm": "PM-x"}, {"status": "delivered"})],
-            result, ["T-4--PM-x--004"], 7, merge)
-        self.assertEqual(len(self.enviados), 1)
-        to, _sender, texto = self.enviados[0]
-        self.assertEqual(to, "PM-x")
-        self.assertIn(self.AVISO, texto)
-        self.assertFalse(directory.exists())
-        self.assertEqual(self.rama(f"refs/heads/{branch}"), "")
         self._sin_tocar_checkout()
 
 

@@ -9,8 +9,10 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
+from messaging import launch_queue  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402 -- puente de messaging.launch_queue
 from messaging import store as dw_estado  # noqa: E402
 from worktree.state import receipt  # noqa: E402
@@ -25,6 +27,8 @@ class RetryBloqueadoTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        limpia = mock.patch.object(launch_queue, "_linea_limpia")  # la línea no es el criterio
+        limpia.start(); self.addCleanup(limpia.stop)
         base = Path(self.tmp.name)
         self.gestion = base / "gestion"
         self.root = self.gestion / "inbox"

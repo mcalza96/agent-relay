@@ -175,7 +175,7 @@ class LoteSinUiTest(BaseLinea):
                      side_effect=lambda root, i: {"id": i, "project": str(self.project),
                                                   "pm": "PM-x", "ticket": "T-1"}).start()
         patch.object(dw_cierre, "_merge_pr", return_value=NUEVO).start()
-        cerrar = patch.object(dw_cierre, "close_line",
+        cerrar = patch.object(dw_cierre, "_nativo",
                               return_value={"cerrados": [PID1, PID2],
                                             "sin_integrar": []}).start()
         patch.object(ruteo, "enviar", return_value="M-1").start()

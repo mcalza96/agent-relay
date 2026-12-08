@@ -109,12 +109,6 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         with self.assertRaisesRegex(ValueError,'falta registrar preview'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
 
-    def test_comando_contiene_root_e_id_reales(self):
-        import shlex
-        command=shlex.split(dw_nucleo.close_command(str(self.root),'T-1','a'*40))
-        self.assertEqual(command[3],str(self.root))
-        self.assertIn('--sincronizar',command)
-
     def test_sync_avanza_checkout_limpio_y_respeta_el_sucio(self):
         e=self.launch();sha=self.commit(e)
         with patch.object(dw_nucleo, 'git',wraps=dw_nucleo.git) as run:

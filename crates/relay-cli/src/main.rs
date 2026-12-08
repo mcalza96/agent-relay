@@ -52,6 +52,8 @@ mod dev_worktree_reubicar;
 mod dev_worktree_revisar;
 #[path = "cmd/dev_worktree_sin_merge.rs"]
 mod dev_worktree_sin_merge;
+#[path = "cmd/dev_worktree_tras_merge.rs"]
+mod dev_worktree_tras_merge;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
