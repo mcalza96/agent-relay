@@ -211,8 +211,8 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     PR por pedido (`registrar-pr --pedido` los rechaza y deriva a `registrar-pr --linea`): el PM
     los integra a la línea con `integrar` (`linea sincronizar` solo ante conflicto con main) y abre UN solo
     PR ya resuelto por línea. Luego hace push de la rama, abre el
-    PR y registra su identidad/head real con `registrar-pr`: registrar no corre suite (comprueba firmas,
-    origen y `rojo-sin-fix`); `mergear` encola en la fila, que fusiona main en la PR (F), corre la completa
+    PR y registra su identidad/head real con `registrar-pr`: registrar no corre suite (comprueba firmas
+    y origen); `mergear` encola en la fila, que fusiona main en la PR (F), corre la completa
     una vez sobre F y empuja ese mismo F a main; en rojo devuelve la PR. El PM cierra su verificación con
     `revisar <id> ok|devuelve`; con el motor encendido, el `revisar ok` encola el merge y lo
     integra el motor, no el PM. `registrar-pr` avisa al PO (el PM no escribe ese aviso);
