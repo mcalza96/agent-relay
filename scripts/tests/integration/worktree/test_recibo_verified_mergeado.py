@@ -136,7 +136,6 @@ class ReciboVerifiedMergeadoTest(unittest.TestCase):
         self.addCleanup(pila.close)
         _lanzado(self.root, entry)
         pila.enter_context(mock.patch.dict(os.environ, {"SCRUM_GESTION": str(self.gestion)}))
-        pila.enter_context(mock.patch.object(dw_lineas, "_borrar_rama_remota", return_value=None))
 
     @lento("git real: bare, worktree, merge en main y retiro a medias del worktree")
     def test_1_cierra_desde_verified_con_la_carpeta_sin_git(self):
