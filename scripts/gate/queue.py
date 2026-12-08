@@ -186,16 +186,6 @@ def _terminar(gestion: str, pedido_id: str, estado: str,
     return None
 
 
-def retirar_pedido(gestion: str, root: str, request_id: str) -> list:
-    """Saca las entradas vivas del pedido; candado, selección y archivo en el binario (`cola.withdraw`)."""
-    salida = rust_puente.llamar("gate_cola", {"op": "cola.withdraw", "gestion": gestion,
-                                              "root": root, "request_id": request_id})
-    if "error" in salida:
-        raise ValueError(salida.get("mensaje") or salida)
-    for dueno in salida["duenos"]: _matar(dueno)
-    return list(salida["ids"])
-
-
 def actualizar(gestion, fn):
     """Muta la cola: bloquea, lee, aplica fn(pedidos), escribe y despierta si cambió."""
     with _bloqueo(gestion):
@@ -323,8 +313,6 @@ def reclamar_turno_con_salida(argv):
     try: return reclamar_turno(argv)
     except SystemExit as salida:
         sys.stderr.write(str(salida.code) + "\n"); os._exit(1)  # discovery traga SystemExit
-
-
 
 
 # COSTO-RECURSOS Parte 2: la mide el hijo, un pedido por proceso. Sin

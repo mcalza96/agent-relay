@@ -320,17 +320,6 @@ def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
                                                "branch": branch or "", "base": base})["en_main"]
 
 
-def _linea_activa(ln: dict) -> bool:
-    """Único predicado: `_linea_en_main` es None ⇒ activa (o duda, fail-closed)."""
-    return _linea_en_main(ln.get("project") or "", ln.get("branch") or "",
-                          ln.get("base")) is None
-
-
-def linea_activa(ln: dict) -> bool:
-    """Entrada pública del predicado para otros módulos (sin tocar su privado)."""
-    return _linea_activa(ln)
-
-
 def _lineas_abiertas(root: str) -> list[dict]:
     """Líneas activas de `.lineas/*.json` (RUST-66 3a/2: relay-request::lineas::abiertas)."""
     return rust_puente.llamar("request line", {"op": "line.abiertas", "root": str(root)})["lineas"]
@@ -645,7 +634,6 @@ def _devs_corriendo(root: str, db=None) -> dict:
                         and lecturas_mod.procesos_en_worktree(directorio))):
             corriendo.setdefault(e.get("pm") or "?", []).append(e.get("ticket") or "?")
     return corriendo
-
 
 
 devs_corriendo = _devs_corriendo  # pública: `sweep` la llama sin nombre privado
