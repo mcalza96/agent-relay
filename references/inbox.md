@@ -40,8 +40,12 @@ nothing shows whether the other PM read it.
     `relay inbox send` itself. It opens for an `[encargo]` to a PM, any `[bloqueo]` from a
     person (dev, PM, PO), and a PM's `[decisión]` to the PO. The PO's `[decisión]` to a PM is a
     directive and opens nothing. A `dev-<TICKET>` sender implies `--objeto ticket:<TICKET>`.
-    It closes with `--re M-NNN` from whoever owes it, or by itself when its object moves
-    (ticket relaunched, delivered or discarded; PR re-registered or closed). Open rows are
+    It closes with `--re M-NNN` from whoever owes it (never a `[respuesta]` to the PO on
+    an encargo with an object: refused, it closes alone when the request is launched or
+    delivered), by itself when its object moves
+    (ticket relaunched, delivered or discarded; PR re-registered or closed), or when its
+    own sender withdraws it (`relay inbox retract <inbox> M-NNN --from <sender> "<reason>"`,
+    `cierre = "retirado: <reason>"`; someone else's row never closes). Open rows are
     reminded after 30 min and escalated after 60. The technical role's own open rows go to
     the owner as `[al-dueño]`. No pattern over the mailbox text decides what is pending.
 
