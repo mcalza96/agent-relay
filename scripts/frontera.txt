@@ -5,7 +5,7 @@
 # T1/T2/T3: reglas de método de tests (AST). T4 se mide con el archivo hermano
 # duraciones-tests.jsonl; sin 5 corridas el test no se juzga.
 # Reparto real (árbol portado): R0=1, R1=5, R2=27, R3=41, R4=79, R5=6 (159 entradas R); T1=210, T2=10, T3=713 (933 entradas T).
-R5 adapters/opencode/guard.js:112  # GUARD-SESION-RELEVADA
+R5 adapters/opencode/guard.js:111  # GUARD-COMUN-HARNESS
 R5 adapters/opencode/harness.py:846  # WAKE-ADAPTER-FINO
 R5 adapters/opencode/wake.py:760  # WAKE-ADAPTER-FINO
 R5 scripts/worktree/close.py:861  # REFACTOR-NO-CRECE
