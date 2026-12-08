@@ -76,7 +76,8 @@ pub fn mensaje_fusion(dueno_alternativo: &str, number: u64, vista: &VistaPr) -> 
 }
 
 /// One approval over `a` covers `b` when their fusion with `main` yields
-/// the same tree; on conflict or git failure, `false` (fail-closed).
+/// the same tree, or when `b` only brought `a` up to date with main
+/// ([`solo_combina`]); on conflict or git failure, `false` (fail-closed).
 pub fn misma_fusion(
     git: &(impl Git + ?Sized),
     repo: &Path,
@@ -106,9 +107,58 @@ pub fn misma_fusion(
         &["merge-tree", "--write-tree", "--no-messages", &base, b],
     );
     match (arbol_a, arbol_b) {
-        (Ok(ta), Ok(tb)) => primera_linea(&ta) == primera_linea(&tb),
-        _ => false,
+        (Ok(ta), Ok(tb)) if primera_linea(&ta) == primera_linea(&tb) => true,
+        _ => solo_combina(git, repo, a, b, &base),
     }
+}
+
+/// `b` is `a` brought up to date with main and nothing else: a merge
+/// commit whose parents are `a` and a commit already in main, where every
+/// file that differs from both parents is made only of lines one of them
+/// already had. A conflict resolved by combining both sides keeps the
+/// approval; any line written anew asks for it again. Language-agnostic:
+/// it compares lines, never parses them. Any git failure: `false`.
+pub fn solo_combina(git: &(impl Git + ?Sized), repo: &Path, a: &str, b: &str, main: &str) -> bool {
+    let Ok(padres) = git.correr(repo, &["rev-list", "--parents", "-n", "1", b]) else {
+        return false;
+    };
+    let ids: Vec<&str> = padres.split_whitespace().collect();
+    let otro = match ids.as_slice() {
+        [_, p1, p2] if *p1 == a => *p2,
+        [_, p1, p2] if *p2 == a => *p1,
+        _ => return false,
+    };
+    if git
+        .correr(repo, &["merge-base", "--is-ancestor", otro, main])
+        .is_err()
+    {
+        return false;
+    }
+    let nombres = |x: &str| -> Option<std::collections::BTreeSet<String>> {
+        git.correr(repo, &["diff", "--no-renames", "--name-only", x, b])
+            .ok()
+            .map(|s| s.lines().map(str::to_string).collect())
+    };
+    let (Some(desde_a), Some(desde_otro)) = (nombres(a), nombres(otro)) else {
+        return false;
+    };
+    let lineas = |rev: &str, ruta: &str| -> Option<Vec<String>> {
+        git.correr(repo, &["show", &format!("{rev}:{ruta}")])
+            .ok()
+            .map(|t| t.lines().map(str::to_string).collect())
+    };
+    desde_a.intersection(&desde_otro).all(|ruta| {
+        let Some(nuevo) = lineas(b, ruta) else {
+            // Deleted while both parents keep a version: a new decision.
+            return false;
+        };
+        let previas: std::collections::BTreeSet<String> = lineas(a, ruta)
+            .unwrap_or_default()
+            .into_iter()
+            .chain(lineas(otro, ruta).unwrap_or_default())
+            .collect();
+        nuevo.iter().all(|l| previas.contains(l))
+    })
 }
 
 /// `F`: the fusion of `main` and `head` with the GitHub message.
