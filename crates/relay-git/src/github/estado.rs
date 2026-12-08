@@ -19,18 +19,16 @@ pub fn argumentos(nombre: &str, head: &str, verde: bool) -> Vec<String> {
     } else {
         ("failure", "merge gate red: the order went back to its PM")
     };
-    vec![
-        "api".to_string(),
-        "-X".to_string(),
-        "POST".to_string(),
+    let (ruta, estado, contexto, texto) = (
         format!("repos/{nombre}/statuses/{head}"),
-        "-f".to_string(),
         format!("state={estado}"),
-        "-f".to_string(),
         format!("context={CONTEXTO}"),
-        "-f".to_string(),
         format!("description={texto}"),
-    ]
+    );
+    let args = [
+        "api", "-X", "POST", &ruta, "-f", &estado, "-f", &contexto, "-f", &texto,
+    ];
+    args.iter().map(ToString::to_string).collect()
 }
 
 /// Publishes the gate status of `head` in the repository checked out at `repo`.

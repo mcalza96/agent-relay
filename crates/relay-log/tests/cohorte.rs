@@ -265,10 +265,11 @@ fn red_merge_gate_returns_the_order_with_its_obligation() {
             .any(|(d, c)| d == quien && c["tipo"] == "GateTerminado")
     };
     assert!(a("pm") && a("tecnica"), "{filas:?}");
-    let github: Vec<_> = filas.iter().filter(|(d, _)| d == "github").collect();
-    assert_eq!(github.len(), 1, "{filas:?}");
-    assert_eq!(github[0].1["head"], HEAD);
-    assert_eq!(github[0].1["verde"], false);
+    let github = filas.iter().filter(|(d, _)| d == "github").map(|(_, c)| c);
+    assert_eq!(
+        github.collect::<Vec<_>>(),
+        [&json!({"pedido": ID, "tipo": "PublicarEstado", "head": HEAD, "verde": false})]
+    );
 }
 
 /// T1c criterion 2: a green merge gate only asks for the green status; the
@@ -291,8 +292,7 @@ fn green_merge_gate_publishes_without_moving_the_order() {
 fn verdict_outside_the_merge_queue_is_refused() {
     let (temporal, mut base) = entregado();
     valor(escribir(&mut base, temporal.path(), &con_pr(HEAD)));
-    let antes = tipos(&base).len();
+    let antes = tipos(&base);
     assert!(cohorte::registrar_si_cohorte(&mut base, &veredicto(false)).is_err());
-    assert_eq!(tipos(&base).len(), antes);
-    assert_eq!(estado(&base), "PrAbierta");
+    assert_eq!((tipos(&base), estado(&base)), (antes, "PrAbierta".into()));
 }

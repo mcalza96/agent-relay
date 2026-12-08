@@ -8,6 +8,7 @@
 
 pub mod adoptar;
 pub mod alarma_harness;
+pub mod alarma_merge;
 pub mod aprobar;
 pub mod autoexec;
 pub mod avanzar;

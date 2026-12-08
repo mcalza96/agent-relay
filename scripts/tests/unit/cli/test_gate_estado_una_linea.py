@@ -259,26 +259,23 @@ class Candado6Test(EstadoBase):
 class Candado7Test(EstadoBase):
     def test_merge_rojo_un_solo_bloqueo_con_la_linea(self):
         pedido = self.encolar("2" * 40, "merge", ticket="T-7", quien="PM-x", pr=8)
-        enviados = []
         with mock.patch.object(gate_cola, "continuar_merge",
-                               side_effect=ValueError("boom")), \
-                mock.patch.object(inbox, "send",
-                                  side_effect=lambda r, to, src, txt: enviados.append(
-                                      (r, to, src, txt)) or "M-3"):
+                               side_effect=ValueError("boom")):
             estado, _detalle = gate_cola._ejecutar_merge(pedido)
         self.assertEqual(estado, "rojo")
         # RUTEO-POR-CLASE: el rojo de merge va al PM de la línea, no a los firmantes.
-        self.assertEqual([e[1] for e in enviados], ["PM-x"])
-        self.assertEqual(len({e[3] for e in enviados}), 1)
-        for _root, _buzon, _src, texto in enviados:
-            self.assertIn("[bloqueo]", texto)
-            self.assertIn(pedido["id"], texto)
-            self.assertIn(f"{pedido['id']} merge PR #8 T-7 (PM-x): rojo", texto)
-            self.assertIn("boom", texto)
-        with mock.patch.object(inbox, "send") as enviar:
-            self.assertIsNone(gate_cola._avisar(str(self.root), pedido,
-                                                "rojo", "2" * 40))
-        enviar.assert_not_called()
+        # EVENTOS-T1c: la alarma la escribe el binario en los buzones reales.
+        buzones = sorted(b.stem for b in self.root.glob("*.md"))
+        self.assertEqual(buzones, ["PM-x"])
+        enviados = inbox.messages(str(self.root), "PM-x")
+        self.assertEqual(len(enviados), 1)
+        texto = enviados[0].text
+        self.assertIn("[bloqueo]", texto)
+        self.assertIn(pedido["id"], texto)
+        self.assertIn(f"{pedido['id']} merge PR #8 T-7 (PM-x): rojo", texto)
+        self.assertIn("boom", texto)
+        self.assertIsNone(gate_cola._avisar(str(self.root), pedido, "rojo", "2" * 40))
+        self.assertEqual(len(inbox.messages(str(self.root), "PM-x")), 1)
 
 
 @integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary

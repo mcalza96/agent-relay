@@ -64,6 +64,10 @@ class Base(unittest.TestCase):
     def _worker(self):
         return gate_cola.avanzar(str(self.gestion))
 
+    def _buzones(self):
+        return {b.stem: [m.text for m in inbox.messages(str(self.root), b.stem)]
+                for b in self.root.glob("*.md")}
+
 
     def _receipt(self):
         """Entrega pendiente, aún sin `pr`: registrar-pr todavía no corrió."""
@@ -98,11 +102,12 @@ class MergeAlRegistrarTest(Base):
                 str(self.root), PR, HEAD, avisar=False)
             aviso.assert_not_called()
             self.assertEqual(resultado["estado"], "merge-encolado")
-            enviados = []
-            with patch.object(dw_cierre, "mergear", side_effect=ValueError("boom")), \
-                 patch.object(inbox, "send",
-                              side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
+            antes = self._buzones()
+            with patch.object(dw_cierre, "mergear", side_effect=ValueError("boom")):
                 self._worker()
+        # EVENTOS-T1c: the binary writes the alarm into the real mailboxes.
+        enviados = [(b, txt) for b, filas in self._buzones().items()
+                    for txt in filas[len(antes.get(b, [])):]]
         self.assertTrue(enviados)
         self.assertEqual(len(enviados), len(set(enviados)))  # una vez por buzón
         # Sin PM resoluble el rojo va por al-dueño (RUTEO-POR-CLASE, candado 8).

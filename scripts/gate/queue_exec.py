@@ -110,17 +110,11 @@ def continuar_merge(pedido: dict) -> dict:
 
 def _veredicto_cohorte(pedido: dict, verde: bool) -> int:
     """EVENTOS-T1c (MD-7): el veredicto entra como evento; cuántos pedidos de la cohorte lo tomaron."""
-    import core.rust_puente as puente
-    binario, head = puente._binario(), pedido.get("head") or pedido.get("sha") or ""
-    if binario is None or not pedido.get("pr") or not pedido.get("root") or len(head) != 40 \
-            or not all(c in "0123456789abcdef" for c in head): return 0
-    argv = [str(binario), "gate", "terminado", str(pedido["root"]), "--pr", str(pedido["pr"]),
-            "--head", head, "--verde" if verde else "--rojo"]
-    try: proc = puente._ejecutar(argv, timeout=30)
-    except Exception as exc: print(f"aviso: gate terminado {pedido.get('id')}: {exc}", file=sys.stderr); return 0
-    if proc.returncode: print(f"aviso: gate terminado {pedido.get('id')}: {proc.stderr.strip()[-300:]}", file=sys.stderr); return 0
-    try: return int(proc.stdout.strip() or 0)
-    except ValueError: return 0
+    from core import rust_puente
+    try: r = rust_puente.llamar("motor", {"op": "gate.veredicto_merge", "root": pedido["root"],
+                                           "pr": pedido["pr"], "head": pedido["head"], "verde": verde})
+    except (KeyError, RuntimeError) as exc: print(f"aviso: veredicto {pedido.get('id')}: {exc}", file=sys.stderr); return 0
+    return int(r.get("cohorte") or 0)
 
 
 def ejecutar_merge(pedido: dict) -> tuple:

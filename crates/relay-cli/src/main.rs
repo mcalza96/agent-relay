@@ -67,8 +67,6 @@ mod gate_cola;
 mod gate_cola_git;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
-#[path = "cmd/gate_terminado.rs"]
-mod gate_terminado;
 #[path = "cmd/inbox.rs"]
 mod inbox;
 #[path = "cmd/lanzables.rs"]
@@ -448,9 +446,6 @@ fn main() {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
                 std::process::exit(gate::ejecutar(&args));
-            }
-            if args.first().map(String::as_str) == Some("terminado") {
-                std::process::exit(gate_terminado::ejecutar(&args[1..]));
             }
             if args.first().map(String::as_str) == Some("deliver") {
                 std::process::exit(gate_deliver::ejecutar(&args[1..], false));

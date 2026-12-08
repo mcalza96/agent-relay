@@ -41,24 +41,12 @@ struct Aviso {
 }
 
 /// The effects a mailbox cannot run: role mailboxes from the registry and the
-/// GitHub commit status. The engine implements it; [`pasar`] runs without one.
+/// GitHub commit status. The engine implements it.
 pub trait Ejecutor {
     /// Mailbox that holds `rol` today, from the project registry.
     fn buzon_de_rol(&self, rol: &str) -> Option<String>;
     /// Publishes the `agent-relay/gate` status of `head` for `pedido`.
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String>;
-}
-
-/// No registry and no forge: roles fall back to [`buzon_para`], statuses wait.
-struct SinEjecutor;
-
-impl Ejecutor for SinEjecutor {
-    fn buzon_de_rol(&self, _rol: &str) -> Option<String> {
-        None
-    }
-    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
-        Err("sin ejecutor de estados".to_string())
-    }
 }
 
 /// Mailbox of a recipient: the PM by branch, any other role by registry.
@@ -79,11 +67,9 @@ fn ledger(raiz: &Path) -> std::path::PathBuf {
 
 /// Publish one commit status once; a failure leaves it for the next pass.
 fn publicar(raiz: &Path, aviso: &Aviso, ejecutor: &dyn Ejecutor, reporte: &mut Reporte) {
+    use std::io::Write;
     let ruta = ledger(raiz);
     let hechos = std::fs::read_to_string(&ruta).unwrap_or_default();
-    if hechos.lines().any(|l| l == aviso.clave) {
-        return;
-    }
     let head = aviso
         .cuerpo
         .get("head")
@@ -93,32 +79,33 @@ fn publicar(raiz: &Path, aviso: &Aviso, ejecutor: &dyn Ejecutor, reporte: &mut R
         .cuerpo
         .get("verde")
         .and_then(serde_json::Value::as_bool);
-    let Some(verde) = verde.filter(|_| !head.is_empty()) else {
-        reporte.omitidas += 1;
+    let (Some(verde), false) = (
+        verde,
+        head.is_empty() || hechos.lines().any(|l| l == aviso.clave),
+    ) else {
         return;
     };
-    match ejecutor.publicar_estado(&aviso.pedido, head, verde) {
-        Ok(()) => {
-            use std::io::Write;
-            let escrito = std::fs::OpenOptions::new()
+    let hecho = ejecutor
+        .publicar_estado(&aviso.pedido, head, verde)
+        .and_then(|()| {
+            let abrir = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(&ruta)
-                .and_then(|mut f| writeln!(f, "{}", aviso.clave));
-            if escrito.is_ok() {
-                reporte.entregados += 1;
-                reporte
-                    .lineas
-                    .push(format!("github: {} {head}", aviso.pedido));
-            }
+                .open(&ruta);
+            let escrito = abrir.and_then(|mut f| writeln!(f, "{}", aviso.clave));
+            escrito.map_err(|e| e.to_string())
+        });
+    let linea = match hecho {
+        Ok(()) => {
+            reporte.entregados += 1;
+            format!("github: {} {head}", aviso.pedido)
         }
         Err(e) => {
             reporte.omitidas += 1;
-            reporte
-                .lineas
-                .push(format!("github: {} sin publicar ({e})", aviso.pedido));
+            format!("github: {} sin publicar ({e})", aviso.pedido)
         }
-    }
+    };
+    reporte.lineas.push(linea);
 }
 
 /// Current phase and branch of every order in the projection.
@@ -237,13 +224,9 @@ fn enviar(
     Ok(())
 }
 
-/// Drain the outbox and expire due obligations (see the module docs).
-pub fn pasar(base: &Connection, raiz: &Path, ahora: i64) -> Result<Reporte, Error> {
-    pasar_con(base, raiz, ahora, &SinEjecutor)
-}
-
-/// [`pasar`] with the engine's [`Ejecutor`]: registry roles and GitHub statuses.
-pub fn pasar_con(
+/// Drain the outbox and expire due obligations (see the module docs), with
+/// the engine's [`Ejecutor`] for registry roles and GitHub statuses.
+pub fn pasar(
     base: &Connection,
     raiz: &Path,
     ahora: i64,
