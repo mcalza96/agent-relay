@@ -723,8 +723,9 @@ class BarridoCheckTest(unittest.TestCase):
                 with redirect_stdout(io.StringIO()) as salida:
                     self.assertEqual(barrido.main([self.repo]), 0)
                 self.assertIn("FLAG PO: M-1 from PM-ui unread for", salida.getvalue())
+                # OBLIGATIONS-ONE-STORE: the escalation is the engine's, once.
                 self.assertEqual([m.sender for m in inbox.messages(self.root, "claude")],
-                                 ["check"])
+                                 ["motor"])
 
     def test_barrido_sigue_si_el_check_falla(self):
         with (mock.patch.object(inbox, "diagnostico", side_effect=OSError("check roto")),
