@@ -273,14 +273,19 @@ class MergeAutoTest(unittest.TestCase):
     # 1 · bloqueo ------------------------------------------------------------
     def test_merge_fallido_en_worker_deja_firma_y_aviso_al_pm_de_la_linea(self):
         # MERGE-EN-COLA: el bloqueo y su aviso los produce el worker, no `aprobar`.
-        enviados = []
-        with patch.object(dw_cierre, "mergear", side_effect=ValueError("gh murió")), \
-             patch.object(inbox, "send", side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
+        buzones = lambda: {b.stem: [m.text for m in inbox.messages(str(self.root), b.stem)]
+                           for b in self.root.glob("*.md")}
+        with patch.object(dw_cierre, "mergear", side_effect=ValueError("gh murió")):
             fila = self._firmar("claude")
             self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
+            antes = buzones()
             self.assertEqual(self._worker(), [(fila["merge_auto"]["gate_pedido"], "rojo")])
+        # EVENTOS-T1c: the binary writes the alarm into the real mailboxes.
+        enviados = [(b, txt) for b, filas in buzones().items() for txt in filas[len(antes.get(b, [])):]]
         # RUTEO-POR-CLASE: el PM de la línea corrige el gate; los firmantes ya no lo reciben.
-        self.assertEqual([to for to, _ in enviados], ["claude"])
+        # Without a declared PO mailbox the alarm goes to the PO role's default
+        # mailbox (Rust `asistente`, same as cerrar_tras_merge_cli).
+        self.assertEqual([to for to, _ in enviados], ["PO"])
         # Sin PM resoluble el rojo va por al-dueño (RUTEO-POR-CLASE, candado 8).
         self.assertTrue(all(("[bloqueo]" in txt or "[al-dueño]" in txt)
                             for _, txt in enviados))

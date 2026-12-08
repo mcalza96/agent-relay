@@ -121,6 +121,26 @@ pub(crate) fn escribir(
                     params![evento.pedido().as_str(), dueno, vence, ts],
                 )?;
             }
+            Efecto::PublicarEstado { head, verde } => {
+                // The engine publishes it on GitHub; one row per (order, head, verdict).
+                let cuerpo = serde_json::json!({
+                    "pedido": evento.pedido().as_str(),
+                    "tipo": "PublicarEstado",
+                    "head": head.as_str(),
+                    "verde": verde,
+                })
+                .to_string();
+                let clave = format!(
+                    "{}:gate:{}:{verde}",
+                    evento.pedido().as_str(),
+                    head.as_str()
+                );
+                tx.execute(
+                    "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts)
+                     VALUES(?1, ?2, ?3, NULL)",
+                    params![clave, relay_core::efecto::DESTINO_GITHUB, cuerpo],
+                )?;
+            }
             _ => {}
         }
     }

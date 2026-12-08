@@ -210,6 +210,7 @@ pub fn es_sha40(texto: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+pub mod estado;
 pub mod pulls;
 
 fn texto(valor: Option<&Value>) -> Option<&str> {

@@ -54,23 +54,5 @@ class EjecutarEntregaHereda(unittest.TestCase):
         self.assertEqual(self.recibos, [])
 
 
-class AtribuirConError(unittest.TestCase):
-    def _atribuir(self, resumen, codigo=1):
-        with mock.patch.object(dw_gate._contrato, "rojo", return_value="python3 -m unittest {tests}"), \
-             mock.patch.object(dw_gate, "selectores", side_effect=lambda p, t: list(t)), \
-             mock.patch.object(dw_gate, "_commit", return_value=BASE), \
-             mock.patch.object(dw_gate, "_correr_en_temporal", return_value=(codigo, "", (resumen, []))):
-            return dw_gate.atribuir_rojo("/app", BASE, [TEST])
-
-    def test_error_del_test_en_la_base_es_main_rojo(self):
-        veredicto, _ = self._atribuir({"tests": 1, "fallidos": 0, "errores": 1, "nombres": [TEST]})
-        self.assertEqual(veredicto, "main-rojo")
-
-    def test_test_que_no_carga_en_la_base_no_concluye(self):
-        veredicto, _ = self._atribuir({"tests": 1, "fallidos": 0, "errores": 1,
-                                       "nombres": ["otro.modulo > carga"]})
-        self.assertEqual(veredicto, "no-concluyente")
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -213,3 +213,86 @@ fn command_event_outside_the_cohort_writes_nothing() {
     assert!(!hecho(&mut base, &firmada(HEAD)));
     assert!(tipos(&base).is_empty());
 }
+
+/// A cohort order with its PR signed and queued for merge.
+fn en_cola() -> (tempfile::TempDir, Connection) {
+    let (temporal, mut base) = entregado();
+    valor(escribir(&mut base, temporal.path(), &con_pr(HEAD)));
+    assert!(hecho(&mut base, &firmada(HEAD)));
+    let cola = relay_core::evento::Evento::EncoladaMerge {
+        pedido: valor(PedidoId::nuevo(ID)),
+        actor: valor(relay_core::evento::Actor::nuevo("PM-test")),
+        en: valor(relay_core::evento::Instante::nuevo("2026-12-08T00:00:02Z")),
+    };
+    assert!(hecho(&mut base, &cola));
+    (temporal, base)
+}
+
+fn veredicto(verde: bool) -> relay_core::evento::Evento {
+    relay_core::evento::Evento::GateTerminado {
+        pedido: valor(PedidoId::nuevo(ID)),
+        head: valor(relay_core::ids::Sha::nuevo(HEAD)),
+        verde,
+        actor: valor(relay_core::evento::Actor::nuevo("gate-cola")),
+        en: valor(relay_core::evento::Instante::nuevo("2026-12-08T00:00:03Z")),
+    }
+}
+
+fn outbox(base: &Connection) -> Vec<(String, Value)> {
+    let mut consulta =
+        valor(base.prepare("SELECT destinatario, cuerpo FROM outbox ORDER BY rowid"));
+    let filas =
+        valor(consulta.query_map([], |f| Ok((f.get::<_, String>(0)?, f.get::<_, String>(1)?))));
+    filas
+        .map(valor)
+        .map(|(d, c)| (d, valor(serde_json::from_str::<Value>(&c))))
+        .collect()
+}
+
+/// T1c criterion 1 (MD-7): a red merge gate returns the order to its PM with
+/// the obligation to fix the PR, notices the PM and the technical role, and
+/// asks for the red `agent-relay/gate` status on the head.
+#[test]
+fn red_merge_gate_returns_the_order_with_its_obligation() {
+    let (_temporal, mut base) = en_cola();
+    assert!(hecho(&mut base, &veredicto(false)));
+    assert_eq!(estado(&base), "Devuelto");
+    assert!(obligaciones(&base).contains(&"arreglar_pr".to_string()));
+    let filas = outbox(&base);
+    let a = |quien: &str| {
+        filas
+            .iter()
+            .any(|(d, c)| d == quien && c["tipo"] == "GateTerminado")
+    };
+    assert!(a("pm") && a("tecnica"), "{filas:?}");
+    let github = filas.iter().filter(|(d, _)| d == "github").map(|(_, c)| c);
+    assert_eq!(
+        github.collect::<Vec<_>>(),
+        [&json!({"pedido": ID, "tipo": "PublicarEstado", "head": HEAD, "verde": false})]
+    );
+}
+
+/// T1c criterion 2: a green merge gate only asks for the green status; the
+/// order stays queued and nobody is noticed.
+#[test]
+fn green_merge_gate_publishes_without_moving_the_order() {
+    let (_temporal, mut base) = en_cola();
+    let antes = outbox(&base).len();
+    assert!(hecho(&mut base, &veredicto(true)));
+    assert_eq!(estado(&base), "EnColaMerge");
+    let nuevas = outbox(&base).split_off(antes);
+    assert_eq!(nuevas.len(), 1, "{nuevas:?}");
+    assert_eq!(nuevas[0].0, "github");
+    assert_eq!(nuevas[0].1["verde"], true);
+}
+
+/// T1c criterion 3: a verdict for an order not queued for merge is refused by
+/// the table and writes nothing.
+#[test]
+fn verdict_outside_the_merge_queue_is_refused() {
+    let (temporal, mut base) = entregado();
+    valor(escribir(&mut base, temporal.path(), &con_pr(HEAD)));
+    let antes = tipos(&base);
+    assert!(cohorte::registrar_si_cohorte(&mut base, &veredicto(false)).is_err());
+    assert_eq!((tipos(&base), estado(&base)), (antes, "PrAbierta".into()));
+}

@@ -108,6 +108,15 @@ def continuar_merge(pedido: dict) -> dict:
     raise ValueError("el pedido de merge no trae origen; no se puede completar")
 
 
+def _veredicto_cohorte(pedido: dict, verde: bool) -> int:
+    """EVENTOS-T1c (MD-7): el veredicto entra como evento; cuántos pedidos de la cohorte lo tomaron."""
+    from core import rust_puente
+    try: r = rust_puente.llamar("motor", {"op": "gate.veredicto_merge", "root": pedido["root"],
+                                           "pr": pedido["pr"], "head": pedido["head"], "verde": verde})
+    except (KeyError, RuntimeError) as exc: print(f"aviso: veredicto {pedido.get('id')}: {exc}", file=sys.stderr); return 0
+    return int(r.get("cohorte") or 0)
+
+
 def ejecutar_merge(pedido: dict) -> tuple:
     """Merge encolado: cierra y avisa desde el worker; PR y firmas quedan."""
     from gate import runner as dw_gate
@@ -120,8 +129,10 @@ def ejecutar_merge(pedido: dict) -> tuple:
             return "interrumpido", f"{_aprobaciones.SIN_RESULTADOS}: {detalle}"  # infra (tope too): retried before any notice
         estado = "rojo"
         pedido.update(estado=estado, detalle=detalle, _avisado=True)
-        _q._avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
+        if not _veredicto_cohorte(pedido, False):  # cohorte: aviso, obligación y estado salen de la tabla
+            _q._avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
     else:
+        _veredicto_cohorte(pedido, True)
         if isinstance(res, dict) and res.get("cierre-pendiente") and pedido.get("root"): nucleo.cerrar_pendiente_fila(os.path.dirname(pedido["root"]), pedido["id"], res["cierre-pendiente"])
         return "ok", (f"{nucleo.CIERRE_PENDIENTE} {res['cierre-pendiente']['motivo']}" if isinstance(res, dict) and res.get("cierre-pendiente") else res.get("constancia", "") if isinstance(res, dict) else "")
     return estado, detalle

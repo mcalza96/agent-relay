@@ -43,7 +43,9 @@ pub fn run(args: &[String]) -> i32 {
     let Some(ahora) = ahora else {
         return fail("the clock returned an unreadable instant");
     };
-    match drenar::pasar(&base, &root, ahora) {
+    // Same effects as the daemon: role mailboxes by registry, statuses to the forge.
+    let efectos = relay_engine::efectos_motor::EfectosMotor { raiz: &root };
+    match drenar::pasar(&base, &root, ahora, &efectos) {
         Ok(reporte) => {
             for linea in &reporte.lineas {
                 println!("{linea}");

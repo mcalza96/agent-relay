@@ -3,8 +3,10 @@
 //!
 //! Criterion 1: for any event sequence, each (order, event, recipient)
 //! yields exactly one message. Criterion 2: a due obligation escalates once
-//! even when `pasar` runs N times.
+//! even when `pasar` runs N times. Criterion 3 (EVENTOS-T1c, MD-7): a red
+//! merge verdict publishes its `agent-relay/gate` status once.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +14,7 @@ use proptest::prelude::*;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use relay_avisos::drenar::pasar;
+use relay_avisos::drenar::{pasar, Ejecutor};
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha};
 
@@ -137,7 +139,7 @@ impl Mundo {
     }
 
     fn pasa(&mut self, ahora: i64) -> relay_avisos::Reporte {
-        pasar(&self.base, &self.raiz, ahora).expect("pasar")
+        pasar(&self.base, &self.raiz, ahora, &Publica(RefCell::default())).expect("pasar")
     }
 
     /// Escalation + notice rows per mailbox, counted in the notify outboxes.
@@ -279,4 +281,75 @@ proptest! {
             prop_assert!(n == 1, "clave {} delivered {} times", clave, n);
         }
     }
+}
+
+struct Publica(RefCell<Vec<(String, String, bool)>>);
+
+impl Ejecutor for Publica {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        (rol == "tecnica").then(|| "claude".to_string())
+    }
+    fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String> {
+        let fila = (pedido.to_string(), head.to_string(), verde);
+        self.0.borrow_mut().push(fila);
+        Ok(())
+    }
+}
+
+/// The red verdict's status publishes once however many passes run; the
+/// technical role resolves through the registry.
+#[test]
+fn red_merge_verdict_publishes_its_status_once() {
+    let mut mundo = Mundo::nuevo();
+    let (id, actor, en) = (
+        PedidoId::nuevo(PEDIDO).expect("id"),
+        Actor::nuevo("test").expect("actor"),
+        instante(T0),
+    );
+    let head = Sha::nuevo("b".repeat(40)).expect("sha");
+    let (pedido, a, e, h) = (id.clone(), actor.clone(), en.clone(), head.clone());
+    for evento in [
+        evento_lanzado(0),
+        evento_arrancado(),
+        evento_entregado(),
+        evento_revision(),
+        evento_pr(&"b".repeat(40)),
+        Evento::Firmada {
+            pedido,
+            head: h,
+            actor: a,
+            en: e,
+        },
+        Evento::EncoladaMerge {
+            pedido: id.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::GateTerminado {
+            pedido: id,
+            head,
+            verde: false,
+            actor,
+            en,
+        },
+    ] {
+        assert!(mundo.registra(&evento), "{}", evento.nombre());
+    }
+    let motor = Publica(RefCell::new(Vec::new()));
+    for paso in 0..3 {
+        pasar(&mundo.base, &mundo.raiz, T0 + paso, &motor).expect("pass");
+    }
+    assert_eq!(
+        *motor.0.borrow(),
+        vec![(PEDIDO.to_string(), "b".repeat(40), false)]
+    );
+    assert!(
+        leidas(&mundo.raiz, "claude") >= 1,
+        "the technical role gets the notice"
+    );
+    assert_eq!(
+        leidas(&mundo.raiz, "tecnica"),
+        0,
+        "never a literal role mailbox"
+    );
 }

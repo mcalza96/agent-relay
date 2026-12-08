@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core.roles as roles  # noqa: E402
+import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from worktree import approvals as aprobaciones; from worktree import pr_boundary as frontera_pr; from gate import runner as gate; from worktree import merge_precheck as merge_previo; from worktree import merged_pr as pr_mergeada  # noqa: E402
 from unit.cli.test_merge_en_cola import PID, PR, Base  # noqa: E402
@@ -98,10 +99,14 @@ class NoEncolaTest(_Pre):
     def test_rechazo_avisa_una_vez(self):
         self.d["candados"].side_effect = ValueError("candados: el PR borra 3 aserciones")
         self._encolar()
-        primero = self.enviar.call_count
+        primero = self._avisos()
         self.assertGreater(primero, 0)
         self._encolar()
-        self.assertEqual(self.enviar.call_count, primero)
+        self.assertEqual(self._avisos(), primero)
+
+    def _avisos(self):
+        """EVENTOS-T1c: the rejection notice is written by the binary into real mailboxes."""
+        return sum(len(inbox.messages(str(self.root), b.stem)) for b in Path(self.root).glob("*.md"))
 
 
 @integracion  # RUST-61: precheck (request.candados) decide en el binario real

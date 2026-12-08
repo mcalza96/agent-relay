@@ -195,16 +195,6 @@ def actualizar(gestion, fn):
     return cambiadas
 
 
-def poner_en_espera(gestion, pedido_id, main_sha, tests):
-    """ROJO-ATRIBUIDO: el merge rojo espera; candado, marca y archivo en el binario (`cola.wait`)."""
-    salida = rust_puente.llamar("gate_cola", {"op": "cola.wait", "gestion": gestion, "id": pedido_id,
-                                              "main_sha": main_sha or "", "tests": list(tests or []),
-                                              "ahora_iso": _ahora_iso()})
-    if "error" in salida:
-        raise ValueError(salida.get("mensaje") or salida)
-    if salida.get("marcada"): despertar(gestion)
-
-
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
 
 
@@ -216,8 +206,8 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
     import core.thresholds as umbrales
     lineas, flags = [], []
     with contextlib.suppress(Exception):  # ROJO-ATRIBUIDO: main avanza y las esperas vuelven
-        from worktree import approvals as _aprobaciones
-        _aprobaciones.reencolar_espera(gestion)
+        from core import rust_puente  # EVENTOS-T1c: la regla vive en relay-gate::cola_reintento
+        rust_puente.llamar("motor", {"op": "cola.reencolar_espera", "gestion": gestion})
     with contextlib.suppress(Exception):  # huérfanos se reencolan; CHECK-DESPIERTA-ENCOLADOS: lo encolado por un dev (negado) también despierta
         if any(x[1] == "encolado" for x in reclamar_huerfanos(gestion)) or any(p.get("estado") == "encolado" for p in _leer(gestion)): despertar(gestion)
     try:

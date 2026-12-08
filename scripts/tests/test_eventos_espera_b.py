@@ -20,6 +20,8 @@ import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
+from integracion import integracion  # noqa: E402
+from worktree_fixture import lento  # noqa: E402
 
 X, Y, MERGE = "a" * 40, "b" * 40, "m" * 40
 PR, PM = 703, "PM-703"
@@ -88,6 +90,8 @@ class Base(unittest.TestCase):
                              for h in self.hechos()))
 
 
+@integracion  # EVENTOS-T1c: the red-merge alarm runs in the relay binary
+@lento("the red-merge alarm runs in the relay binary")
 class UnAvisoPorHecho(Base):
     # Criterio 1: rojo -> ok de cierre -> ok de gate.
     def test_01_secuencia_703(self):

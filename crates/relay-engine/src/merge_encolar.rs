@@ -5,12 +5,12 @@
 //! never takes a gate turn. Whoever queues runs no suite: the drainer is
 //! woken through the consumer event.
 
-use crate::avisos_real::{buzon_de_rol, EntornoReal};
+use crate::alarma_merge::MundoAlarma;
+use crate::avisos_real::buzon_de_rol;
 use crate::consumidor::{self, Evento, MaquinaReal};
 use crate::merge_previo::{prechequear, Previo};
-use relay_avisos::envio::Entorno;
 use relay_gate::cola::{Entrada, Nuevo};
-use relay_request::alarmas::{self, Mundo};
+use relay_request::alarmas;
 use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -117,49 +117,6 @@ fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>) -> &'stat
     clase_ticket(texto.as_deref(), &firmantes)
 }
 
-/// The notice world of a refusal: only `rechazado` reaches it, so it
-/// never attributes a red run nor touches the queue.
-struct MundoRechazo {
-    entorno: EntornoReal,
-    gestion: PathBuf,
-}
-
-impl Mundo for MundoRechazo {
-    fn entorno(&self) -> &dyn Entorno {
-        &self.entorno
-    }
-    fn gestion(&self, _: &Entrada) -> PathBuf {
-        self.gestion.clone()
-    }
-    fn atribuir(&self, _: &Entrada, _: &[String]) -> (String, String, String) {
-        (
-            relay_gate::atribucion::NO_CONCLUYENTE.to_string(),
-            "un rechazo previo no corrió tests".to_string(),
-            String::new(),
-        )
-    }
-    fn main_actual(&self, _: &Entrada) -> Option<String> {
-        None
-    }
-    fn linea(&self, p: &Entrada) -> String {
-        let reposo = relay_core::reloj::SinReposo;
-        relay_gate::cola_linea::linea_estado(
-            p,
-            &relay_gate::cola_linea::Contexto {
-                cola: &[],
-                libro: &[],
-                ahora: self.entorno.ahora(),
-                reposo: &reposo,
-                motor_integra: false,
-            },
-        )
-    }
-    fn despertar_cola(&self, _: &Path) {}
-    fn ahora(&self) -> (f64, String) {
-        (self.entorno.ahora(), self.entorno.cuando())
-    }
-}
-
 /// Wakes the queue drainer (`gate.drain.despertar`).
 pub fn despertar_drenador(gestion: &Path, relay: &Path) {
     let ses = gestion.join(".sesiones");
@@ -212,13 +169,8 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
             "quien": e.pm, "merge_auto": p.merge_auto,
         }))
         .map_err(|x| x.to_string())?;
-        let mundo = MundoRechazo {
-            entorno: EntornoReal {
-                root: p.root.to_path_buf(),
-                relay: Some(e.relay.to_path_buf()),
-            },
-            gestion: p.gestion.to_path_buf(),
-        };
+        // A refusal runs no tests: the alarm world only routes and formats it.
+        let mundo = MundoAlarma::nuevo(p.root, Some(e.relay.to_path_buf()), PathBuf::new());
         alarmas::alarma_merge_rojo(p.root, &fila, "rechazado", &motivo, &mundo)?;
         return Ok(Salida::Rechazado(motivo));
     }

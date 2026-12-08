@@ -294,96 +294,6 @@ def _juzgar(project: str, root: str, pr: int, sha: str,
     return respuesta["firmas"], None
 
 
-def reencolar_espera(gestion: str, *, main_sha: str | None = None) -> list:
-    """Vuelven a la cola las esperas cuyo main cambió y ya no falla sus tests.
-
-    La decisión vive junto a la atribución y usa el libro de MAIN-ROJO-UNA-REGLA;
-    la cola expone `actualizar` como única API pública de mutación (tope 677).
-    Sin gate de main, `fallos_de_main` no conoce el sha nuevo: se reencola igual,
-    una sola vez por sha (la fila deja de estar en `espera`).
-    """
-    import time
-    from worktree import evidence as evidencia; from gate import runner as dw_gate; from worktree import state as nucleo
-    import gate.queue as gate_cola
-    def cambio(pedidos):
-        ids = []
-        for p in pedidos:
-            if p.get("estado") != "espera":
-                continue
-            project = p.get("project") or ""
-            sha = main_sha
-            if sha is None:
-                try:
-                    sha = nucleo.git(project, "rev-parse", dw_gate.MAIN)
-                except Exception:
-                    continue
-            if not sha or sha == p.get("espera_main_sha"):
-                continue
-            if set(evidencia.fallos_de_main(project)) & set(p.get("espera_tests") or []):
-                continue
-            ahora = datetime.now().astimezone().isoformat(timespec="seconds")
-            p.update(estado="encolado", encolado_ts=time.time(), encolado=ahora,
-                     reencolado_de=p.get("id"), reencolado=True,
-                     reencolado_main_sha=sha, fin=None)
-            p.pop("espera_main_sha", None)
-            p.pop("espera_tests", None)
-            ids.append(p.get("id"))
-        return ids
-    return gate_cola.actualizar(gestion, cambio)
-
-
-def reencolar_rojo_de_base(gestion, pedido_id, main_sha, tests):
-    """MERGE-ROJO-DE-BASE: main avanzó desde la base; el pedido vuelve a la cola.
-
-    `reencolado_main_sha` es el candado de un reintento por main nuevo: el
-    mismo `(pr, head, main)` nunca se encola dos veces aunque vuelva a caer.
-    La decisión vive junto a la atribución; la cola solo expone `actualizar`.
-    """
-    import time
-    import gate.queue as gate_cola
-    def cambio(pedidos):
-        cambiadas = []
-        for p in pedidos:
-            if p.get("id") != pedido_id or p.get("reencolado_main_sha") == main_sha:
-                continue
-            p.update(estado="encolado", encolado_ts=time.time(),
-                     encolado=datetime.now().astimezone().isoformat(timespec="seconds"),
-                     reencolado_de=p.get("id"), reencolado=True,
-                     reencolado_main_sha=main_sha, fin=None)
-            p.pop("espera_main_sha", None)
-            p.pop("espera_tests", None)
-            cambiadas.append(p.get("id"))
-        return cambiadas
-    return gate_cola.actualizar(gestion, cambio)
-
-
-def _atribuir_merge(pedido: dict, detalle: str | None) -> tuple:
-    """(veredicto, razón, tests, base): atribuye el rojo sobre la base del gate.
-
-    Correr sobre el main de hoy daría `pr-rojo` cuando main se arregló entre
-    la fusión y el aviso; la atribución vale solo sobre la base con que corrió.
-    """
-    from gate import runner as dw_gate
-    from worktree.state import git
-    tests = dw_gate.tests_del_detalle(detalle)
-    project = pedido.get("project")
-    if not project:
-        return "no-concluyente", "sin proyecto para atribuir", tests, ""
-    try:
-        base = pedido.get("gate_base") or pedido.get("base") or git(project, "rev-parse", refmain.REF)
-        # `pedido["base"]` es la base del pedido original, no la del gate: la
-        # fila de gates.jsonl la registró como merge-base(base, F). Atribuir
-        # sobre la base cruda da `pr-rojo` falso cuando main ya se arregló.
-        fusion = pedido.get("fusion")
-        if not pedido.get("gate_base") and fusion:
-            base = git(project, "merge-base", base, fusion) or base
-        veredicto, razon = dw_gate.atribuir_rojo(project, base, tests)
-        return veredicto, razon, tests, base
-    except Exception as exc:
-        razon = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
-        return "no-concluyente", razon, tests, ""
-
-
 SIN_RESULTADOS = "sin-resultados"  # JUnit ausente/inválido/vacío: infra, no veredicto
 
 
@@ -439,71 +349,13 @@ def alarma_infra_interrumpida(root: str, pedido: dict, causa: str) -> str | None
 
 
 def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None) -> str | None:
-    """Un merge rojo avisa una vez por hecho, con la clave común y bookkeeping propio."""
-    import messaging.routing as ruteo
-    datos = pedido or {}
-    pr = datos.get("pr")
-    pm = datos.get("quien") or datos.get("pm")
-    head = datos.get("head") or datos.get("sha") or "head sin fijar"
-    primera = (str(detalle or "").strip().splitlines() or ["falló sin detalle"])[0]
-    clave = ruteo.hecho_merge(pr, head, primera)
-    visto = lambda: any(f.get("clase") == clave["hecho"] and f.get("objeto") == clave["objeto"]
-                        and f.get("head") == clave["head"] for f in ruteo._leer_hechos(root))
-    if visto():
-        return None
-    nota = ""
-    if estado == "rojo":
-        veredicto, razon, tests, main = _atribuir_merge(datos, detalle)
-        if veredicto == "main-rojo":
-            import core.config as _gestion
-            gest = (_gestion.raiz_gestion(datos["project"]) if datos.get("project")
-                    else str(Path(root).parent))
-            import gate.queue as gate_cola
-            from worktree import state as nucleo
-            actual = main
-            if datos.get("project"):
-                try:
-                    actual = nucleo.git(datos["project"], "rev-parse", refmain.REF) or main
-                except Exception:
-                    pass
-            avanzado = actual != main
-            if avanzado:
-                reencolar_rojo_de_base(gest, datos.get("id"), actual, tests)
-            else:
-                gate_cola.poner_en_espera(gest, datos.get("id"), main, tests)
-            cola = ("main avanzó y la PR vuelve a la cola" if avanzado
-                    else "la PR espera el arreglo y no se devuelve")
-            texto = (f"[bloqueo] main rojo: rojo de base, reencolado — "
-                     f"{', '.join(tests[:3]) or razon}, main {main[:12]} ya falla esos "
-                     f"tests; {cola}, sin pedir nada al PM ni al PO.")
-            # Una fila por sha de main: la clave de `estado` la mantiene el libro de estado.
-            ruteo.enviar(root, "estado", "mergear", texto, pr=pr,
-                         ticket=datos.get("id"), objeto=f"main-rojo:{main}")
-            ruteo._escribir_hechos(root, lambda filas: filas + [dict(clave)])
-            return texto
-        nota = (" · falla solo con tu PR" if veredicto == "pr-rojo"
-                else f" · atribución: no concluyente ({razon or 'sin razón declarada'})")
-    origen = "merge_auto" if datos.get("merge_auto") else "mergear"
-    texto = (f"[bloqueo] merge del PR #{pr} sobre {head}: {primera}. "
-             f"Origen {origen}, terminó {estado}; la firma quedó registrada y "
-             "el merge no se completó.")
-    import gate.queue as gate_cola
-    texto += " · " + gate_cola.linea_estado(root, dict(datos, estado=estado)) + nota
-    con_autorizacion = bool(re.search(r"candados?|frontera", primera, re.IGNORECASE))
-    if con_autorizacion:
-        mid = ruteo.enviar(root, "autorizacion", "mergear", texto,
-                           pr=pr, ticket=datos.get("id"), **clave)
-        texto += (f' Pide autorización con `mergear --pr {pr} --candados-ok "<motivo>"`'
-                  f' ({mid or "sin id de autorización"}).')
-    ruteo.enviar(root, "tecnico", "mergear", texto, pr=pr, pm=pm,
-                 ticket=datos.get("id"), **clave)
-    if not con_autorizacion:
-        ruteo.enviar(root, "estado", "mergear", texto, pr=pr,
-                     ticket=datos.get("id"))
-    if not visto():  # `enviar` doblado no escribe: el libro queda por nuestra cuenta
-        ruteo._escribir_hechos(root, lambda filas: filas + [
-            {"clase": clave["hecho"], "objeto": clave["objeto"], "head": clave["head"]}])
-    return texto
+    """Un merge rojo avisa una vez por hecho: atribución, espera y ruteo en Rust (EVENTOS-T1c)."""
+    from core import rust_puente
+    r = rust_puente.llamar("motor", {"op": "merge.alarma", "root": root, "fila": dict(pedido or {}),
+                                     "estado": estado, "detalle": detalle or "",
+                                     "tool": str(Path(__file__).resolve().parents[2])})
+    if r.get("error"): raise RuntimeError(r["error"])
+    return r.get("texto")
 
 
 def candados_ok_vigente(root: str, pr: int, explicito: str | None = None,

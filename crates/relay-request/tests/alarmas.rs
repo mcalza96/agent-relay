@@ -195,3 +195,16 @@ fn an_infra_interruption_notices_once() {
         .unwrap()
         .is_none());
 }
+
+#[test]
+fn an_inconclusive_attribution_reaches_the_pm_with_its_reason() {
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "no-concluyente", "m1");
+    let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+        .unwrap()
+        .unwrap();
+    assert!(t.contains("· atribución: no concluyente (razón)"), "{t}");
+    assert!(!t.contains("falla solo con tu PR"), "{t}");
+    assert_eq!(sin_leer(&root, "PM-x").len(), 1);
+    assert_eq!(cola_io::leer(d.path()).unwrap()[0].estado, "encolado");
+}
