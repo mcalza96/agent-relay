@@ -9,8 +9,6 @@ siguen aquí hasta RUST-61/62/65/66/68.
 """
 from __future__ import annotations
 from core import main as refmain
-from core import receipt_contract
-from pathlib import Path
 from datetime import datetime
 from worktree import branch_guard
 from core import rust_puente
@@ -24,22 +22,16 @@ import re
 import core.roles as roles
 import subprocess
 import sys
-from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate, gate_heredando
+from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, SOLO_TESTS, gate, gate_heredando
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
-from worktree.delivery import _linea_rust
-from worktree.state import LANZAR_DIR, CheckoutConCambios, _ancestor, _clean, _detener, _entry, _gitdir, _idle, _retirar_worktree, _traer_main, close_command, git, line, marker_coincide, metadata, receipt
+from worktree.state import LANZAR_DIR, _ancestor, _detener, _entry, _retirar_worktree, close_command, git, receipt
 from worktree import state as _nucleo
 from core import receipt_contract as _contrato
 from gate import merge_row as fila_merge
 from worktree import merged_pr as pr_mergeada
-from gate.merge_row import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
 from worktree.register import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
-from messaging.store import proyectar_recibo, abrir_estado, crear_dir_estado  # RUST-25: único escritor
+from messaging.store import abrir_estado, crear_dir_estado  # RUST-25: único escritor
 
-
-
-def _transicionar(root, pedido, a=None, **datos):
-    return proyectar_recibo(root, pedido, a, _path=receipt(root, pedido), **datos)
 
 
 def _en_main(project: str, commit: str) -> bool:
@@ -48,14 +40,6 @@ def _en_main(project: str, commit: str) -> bool:
         return _ancestor(project, commit, git(project, "rev-parse", refmain.REF))
     except ValueError:
         return False
-
-
-def _traer_main_con_aviso(project: str) -> str | None:
-    try:
-        _traer_main(project)
-    except CheckoutConCambios as exc:
-        return f"checkout {exc.checkout} sin sincronizar: tiene cambios rastreados; sincronízalo allí sin descartarlos"
-    return None
 
 
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
@@ -103,21 +87,6 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str = "")
 def rebase(root: str, request_id: str, db_path: str = "", mode: str | None = None) -> dict:
     """RUST-66 step 2: `relay dev_worktree reubicar` is native."""
     return _nativo("reubicar", root, "--pedido", request_id, *([f"--{mode}"] if mode else []))
-
-
-def _preview_extra(entry: dict, data: dict) -> str | None:
-    """Cwd del preview cuando es un worktree detached adicional, validado."""
-    preview = data.get("preview")
-    if not preview or preview.get("cwd") == entry["directory"]:
-        return None
-    cwd = preview["cwd"]
-    if not Path(cwd).exists():
-        return None
-    if (not _gitdir(cwd) or metadata(cwd)
-            or git(cwd, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD"
-            or git(cwd, "rev-parse", "HEAD") != preview["sha"]):
-        raise ValueError("el worktree de preview cambió; se conserva")
-    return cwd
 
 
 def close(root: str, request_id: str, integrated_sha: str, db_path: str = "", synchronize: bool = False) -> dict:
@@ -455,7 +424,6 @@ def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dic
     """Un `dropped`/`deferred` retira los pedidos no finales del ticket; las entregas siguen."""
     if not motivo or not motivo.strip():
         raise ValueError("retirar los pedidos de un ticket exige un motivo")
-    import messaging.mailbox as inbox
     from worktree.state import FINAL, launch_records, recibos
     estados = {pid: datos.get("status") for pid, datos, _ in recibos(root)}
     retirados, conservados = [], []
@@ -485,44 +453,6 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str = "", detene
         if entry is not None:
             _detener(root, entry)
     return _nativo("descartar", root, "--pedido", request_id, "--motivo", motivo)
-
-# Line shims (RUST-66 3c/3d: native in relay; this module moves in MD-4 step 2).
-
-
-def _borrar_rama_remota(project: str, rama: str) -> str | None:
-    """Borra origin/<rama> solo si su tip está en origin/main. RUST-66 3: relay-request::lineas_remotas."""
-    return _linea_rust("line.borrar_rama_remota", project=project, rama=rama)["motivo"]
-
-
-def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], operacion: str) -> None:
-    """Avisa al PM con [bloqueo] qué archivo frenó el revert en su línea."""
-    import messaging.routing as ruteo
-    culpables = ", ".join(archivos) if archivos else "sin archivos listados"
-    ruteo.enviar(root, "tecnico", "dev_worktree",
-                 f"[bloqueo] {operacion} de {entry['id']} en {ln['branch']} en conflicto "
-                 f"({culpables}): revert abortado, línea intacta. Resuélvelo a mano en "
-                 f"{ln['directory']} y repite.", pm=entry["pm"])
-
-
-def revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
-    """Chokepoint LINEA-REVERT: revierte la `Integra` del pedido en su línea.
-
-    Idempotente; sin línea activa o sin integra propia ⇒ None
-    (RUST-66 3d: relay-request::lineas_integra::revertir_integra).
-    """
-    if not entry.get("linea"):
-        return None
-    hecho = _linea_rust("line.revertir_integra", root=str(root), nombre=entry["linea"], id=entry["id"],
-                        ticket=entry.get("ticket") or "", motivo=motivo)
-    if hecho.get("conflicto") is not None:
-        archivos = hecho["conflicto"]
-        ln = line(root, entry["linea"])
-        _bloqueo_revert(root, entry, ln, archivos, f"revert de Integra {entry['id']}")
-        raise ValueError(f"conflicto al revertir Integra {entry['id']} en {ln['branch']} "
-                         f"({', '.join(archivos) if archivos else 'sin archivos listados'}): "
-                         "revert abortado, línea intacta, PM avisado con [bloqueo]")
-    return hecho["head"]
-
 
 def close_line(root: str, name: str, integrated_sha: str, synchronize: bool = False,
                *, pr_head: str | None = None) -> dict:

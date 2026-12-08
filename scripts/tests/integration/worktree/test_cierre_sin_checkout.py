@@ -127,8 +127,6 @@ class CierreSinCheckoutTest(unittest.TestCase):
         if receipt is not None:
             _lanzado(self.root, entry)
             pila.enter_context(mock.patch.dict(os.environ, {"SCRUM_GESTION": str(self.gestion)}))
-        pila.enter_context(mock.patch.object(dw_cierre, "_preview_extra", return_value=None))
-        pila.enter_context(mock.patch.object(dw_cierre, "_borrar_rama_remota", return_value=None))
         pila.enter_context(mock.patch.object(dw_lineas, "_borrar_rama_remota", return_value=None))
         self.enviados = []
 
