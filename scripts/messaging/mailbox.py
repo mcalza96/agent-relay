@@ -295,9 +295,8 @@ def pedir(root: str, tipo: str, ticket: str | None, motivo: str,
     if "denegado" in salida:
         raise ValueError(salida["denegado"])
     tipo, ticket, motivo = salida["tipo"], salida["ticket"], salida["motivo"]
-    if tipo == "files":
-        rutas = _notice({"op": "autorizacion.rutas", "motivo": motivo})["rutas"]
-        motivo = f"{motivo} · rutas: {'; '.join(rutas)}"
+    # FILES-SOLO-SOLAPE: retired `files` never reaches here; `validar` refuses
+    # it outright, so there is no routes suffix to append anymore.
     fija = (f"autorizacion tipo={tipo} ticket={ticket} head={head or '-'} "
             f"PM={sender} motivo={motivo}")
     dest = _pedir_destino(root, tipo, reemplazos)

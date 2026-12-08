@@ -3,7 +3,8 @@
 
 1. Files absolutos y relativos chocan en `lanzables()`.
 2. El diff vivo del pedido (commiteado o sin commit) choca con los Files de otro ticket.
-3. `entregar` rechaza una ruta fuera de Files no nombrada en `## Decisiones fuera del ticket`.
+3. `entregar` acepta una ruta fuera de Files no nombrada en `## Decisiones fuera del ticket`
+   (FILES-SOLO-SOLAPE: solo avisa por stdout); la nombrada también pasa.
 4. `candados` marca el skip agregado a un test existente, no el de un test nuevo.
 
 Sin fix los casos 1, 2 (ambos) y 3-A fallan; con el fix pasan los cinco.
@@ -134,10 +135,11 @@ class EntregarVsFilesTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestC
             f"SHA: {sha}\n## Decisiones fuera del ticket\n{decisiones}\n")
         return entry, sha
 
-    def test_ruta_fuera_de_files_sin_nombrar_se_rechaza(self):
-        entry, sha = self.preparar("Ninguna.")
-        with self.assertRaisesRegex(ValueError, "scripts/fuera.txt"):
-            dw_entrega.deliver(str(self.root), entry["id"], sha, entry["directory"])
+    # NOTE (FILES-SOLO-SOLAPE): `test_ruta_fuera_de_files_sin_nombrar_se_rechaza`
+    # was deleted here. Replacement in Rust:
+    # `outside_files_unnamed_only_notifies_never_blocks` and
+    # `off_estimate_paths_alone_never_fail_the_rules`
+    # (crates/relay-engine/tests/delivery_check.rs).
 
     def test_ruta_fuera_de_files_nombrada_se_acepta(self):
         entry, sha = self.preparar("- `scripts/fuera.txt`: lo pide el contrato del gate")
