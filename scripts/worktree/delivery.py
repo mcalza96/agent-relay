@@ -58,11 +58,16 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
 
 
 def _exigir_lanzable(gestion: str, entry: dict) -> None:
-    """Fila única lanzable y predecesores cerrados (RUST-60: `request.check_launch`)."""
+    """Fila única lanzable y predecesores cerrados (RUST-60: `request.check_launch`); sin fila la crea vía alta."""
+    from board import status as tablero
     from core import rust_puente
-    answer = rust_puente.llamar("motor", {
-        "op": "request.check_launch", "gestion": gestion, "id": entry.get("id", ""),
-        "ticket": entry.get("ticket"), "linea": entry.get("linea"), "retry": bool(entry.get("retry"))})
+    carga = {"op": "request.check_launch", "gestion": gestion, "id": entry.get("id", ""),
+             "ticket": entry.get("ticket"), "linea": entry.get("linea"), "retry": bool(entry.get("retry"))}
+    answer = rust_puente.llamar("motor", carga)
+    if isinstance(answer.get("sin_fila"), dict) and entry.get("ticket"):
+        faltante = answer["sin_fila"]
+        tablero.alta(gestion, entry["ticket"], faltante.get("titulo") or entry["ticket"], entry.get("pm") or "")
+        answer = rust_puente.llamar("motor", carga)
     if answer.get("error"):
         raise ValueError(answer["error"])
 

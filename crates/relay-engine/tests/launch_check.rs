@@ -3,7 +3,10 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::launch_check::{cites_exception, op_check_launch, refusal, ticket_of};
+use relay_engine::launch_check::{
+    cites_exception, falta_fila, live_refusal, op_check_duplicado, op_check_launch, refusal,
+    ticket_of,
+};
 use serde_json::json;
 use std::path::Path;
 
@@ -130,4 +133,59 @@ fn the_op_reads_the_ticket_from_the_id() {
     let out = op_check_launch(&json!({"gestion": g.path(), "id": "EJ-E--PM-x--1"})).unwrap();
     assert!(out["error"].as_str().unwrap().contains("«dropped»"));
     assert_eq!(ticket_of("EJ-E--PM-x--1", Some("")), "EJ-E");
+}
+
+#[test]
+fn un_dev_vivo_o_pedido_abierto_frena_nombrando_su_id() {
+    let error = live_refusal("EJ-VIVO", None, Some("ses-viva-1")).unwrap();
+    assert!(error.contains("ses-viva-1"), "{error}");
+    assert!(error.contains("EJ-VIVO"), "{error}");
+    let error = live_refusal("EJ-VIVO", Some("EJ-VIVO--PM-x--1"), None).unwrap();
+    assert!(error.contains("EJ-VIVO--PM-x--1"), "{error}");
+    let error = live_refusal("EJ-VIVO", Some("EJ-VIVO--PM-x--1"), Some("ses-viva-1")).unwrap();
+    assert!(
+        error.contains("EJ-VIVO--PM-x--1") && error.contains("ses-viva-1"),
+        "{error}"
+    );
+    assert_eq!(live_refusal("EJ-VIVO", None, None), None);
+    let out = op_check_duplicado(
+        &json!({"ticket": "EJ-VIVO", "pedido_abierto": None::<String>, "sesion_viva": "ses-viva-1"}),
+    )
+    .unwrap();
+    assert!(out["error"].as_str().unwrap().contains("ses-viva-1"));
+}
+
+#[test]
+fn sin_fila_senala_alta_con_el_titulo_y_con_fila_no_duplica() {
+    let dir = tempfile::tempdir().unwrap();
+    let epic = dir.path().join("epic-x");
+    std::fs::create_dir_all(epic.join("tickets")).unwrap();
+    std::fs::write(
+        epic.join("tickets").join("EJ-NUEVO.md"),
+        "# EJ-NUEVO · haz algo\n\nclase: bug\n",
+    )
+    .unwrap();
+    std::fs::write(
+        epic.join("STATUS.md"),
+        format!("{HEAD}| OTRO | pm/x | — | pending 2026-11-23 | dev | rep | 2026-11-23 |\n"),
+    )
+    .unwrap();
+    let falta = falta_fila(dir.path(), "EJ-NUEVO").unwrap();
+    assert_eq!(falta["ticket"], "EJ-NUEVO");
+    assert_eq!(falta["titulo"], "haz algo");
+    let out = op_check_launch(&json!({"gestion": dir.path(), "id": "EJ-NUEVO--PM-x--1"})).unwrap();
+    assert!(out["error"].as_str().unwrap().contains("antes de lanzar"));
+    assert_eq!(out["sin_fila"]["titulo"], "haz algo");
+    std::fs::write(
+        epic.join("STATUS.md"),
+        format!(
+            "{HEAD}| OTRO | pm/x | — | pending 2026-11-23 | dev | rep | 2026-11-23 |\n\
+             | EJ-NUEVO haz algo | pm/x | — | pending 2026-11-23 | dev | rep | 2026-11-23 |\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(falta_fila(dir.path(), "EJ-NUEVO"), None);
+    let out = op_check_launch(&json!({"gestion": dir.path(), "id": "EJ-NUEVO--PM-x--1"})).unwrap();
+    assert_eq!(out["error"], serde_json::Value::Null);
+    assert_eq!(out["sin_fila"], serde_json::Value::Null);
 }
