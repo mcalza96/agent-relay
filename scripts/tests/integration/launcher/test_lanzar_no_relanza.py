@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 import messaging.mailbox as inbox  # noqa: E402
 import launcher.launch as lanzar  # noqa: E402
 import board.launchable as lanzables  # noqa: E402
+import messaging.launch_queue as launch_queue  # noqa: E402
 import worktree_fixture  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 
@@ -126,6 +127,22 @@ class LanzarNoRelanzaTest(unittest.TestCase):
             with self.assertRaises(ValueError) as ctx:
                 self.lanzar()
         self.assertIn(PID6, str(ctx.exception))
+
+    def test_2b_sesion_de_pedido_superseded_no_es_dev_vivo(self):
+        """M-6778: el job de un pedido reemplazado sigue `blocked` y no frena."""
+        self.log({"id": PID6, "ticket": "P6", "pm": "PM-urgencias",
+                  "session": "ses-6", "status": "pending"})
+        with open(os.path.join(self.root, ".lanzar", PID6 + ".delivery"), "w",
+                  encoding="utf-8") as f:
+            json.dump({"id": PID6, "ticket": "P6", "status": "superseded"}, f)
+        doble = mock.Mock()
+        doble.activas.side_effect = lambda _root, entradas: list(entradas)
+        with mock.patch.object(launch_queue, "estado_puerto", return_value="ocupada"), \
+             mock.patch.object(lanzar, "_puerto", return_value=doble):
+            try:
+                self.lanzar()
+            except ValueError as e:
+                self.assertNotIn("dev vivo", str(e))
 
     def test_3_puerto_sin_respuesta_rechaza_fail_closed(self):
         """`desconocido` cuenta como vivo: sin observación no se relanza."""
