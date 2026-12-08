@@ -76,7 +76,9 @@ pub fn de_lanzables(filas: &[Fila], tecnica: &str) -> Vec<Trabado> {
     out
 }
 
-/// Requests whose launch was blocked and that are still the last one of their ticket.
+/// Requests whose launch was blocked and that are still the last one of their
+/// ticket, unless an earlier request of that ticket already closed it (M-6780:
+/// a leftover blocked launch of a closed ticket has nothing left to act on).
 pub fn bloqueados(base: &Connection, tecnica: &str) -> Result<Vec<Trabado>, Error> {
     let mut stmt = base.prepare(
         "SELECT r.id, COALESCE(json_extract(r.datos, '$.pm'), ''),
@@ -86,6 +88,9 @@ pub fn bloqueados(base: &Connection, tecnica: &str) -> Result<Vec<Trabado>, Erro
            AND NOT EXISTS (SELECT 1 FROM recibos o
                            WHERE substr(o.id, 1, instr(o.id, '--')) = substr(r.id, 1, instr(r.id, '--'))
                              AND o.ts > r.ts)
+           AND NOT EXISTS (SELECT 1 FROM recibos c
+                           WHERE substr(c.id, 1, instr(c.id, '--')) = substr(r.id, 1, instr(r.id, '--'))
+                             AND json_extract(c.datos, '$.status') IN ('closed', 'dropped'))
          ORDER BY r.id",
     )?;
     let filas = stmt.query_map([], |f| {

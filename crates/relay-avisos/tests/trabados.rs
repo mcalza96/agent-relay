@@ -142,6 +142,8 @@ fn only_the_last_blocked_launch_of_a_ticket_is_stuck() {
         ("R--PM-x--1", "blocked", "2026-12-07T21:54:00Z"),
         ("S--PM-y--1", "blocked", "2026-12-07T10:00:00Z"),
         ("S--PM-y--2", "launching", "2026-12-07T11:00:00Z"),
+        ("C--PM-y--1", "closed", "2026-12-05T02:00:00Z"),
+        ("C--PM-y--2", "blocked", "2026-12-05T11:00:00Z"),
     ] {
         base.execute(
             "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES (?1, ?2, 'h', 's', ?3)",
