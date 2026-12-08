@@ -119,16 +119,3 @@ def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, object]:
         return ruteo.texto_con_prefirma(cuerpo, resultado)
 
     return resultado, envolver
-
-
-def aviso_sin_ui(root: str, data: dict, envolver, alcance: str, token: str,
-                 por_buzon: dict) -> str | None:
-    """Constancia al PO sin UI: la escribe el hook, con la misma marca que el encargo."""
-    import core.roles as roles
-    import messaging.routing as ruteo
-    if roles.po(root) in por_buzon:
-        return None  # ese buzón ya recibió el encargo y no recibe una segunda línea
-    texto = (f"[aviso] PR #{data['pr']} registrado sin UI {alcance} "
-             f"head {data['pr_head'][:12]}): sin preview, el encargo fue a la "
-             f"firma tecnica; sin acción requerida. {token}")
-    return ruteo.enviar(root, "estado", "registrar-pr", envolver(texto), pr=data["pr"])

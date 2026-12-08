@@ -168,13 +168,15 @@ pub fn bucle<H: Harness>(
         }
         let sid = harness.encontrar_sesion(buzon);
         let contenido = leer_log(root);
+        // Already announced as not wakeable: the session is not read again.
+        let ya = sid
+            .as_ref()
+            .is_some_and(|s| no_despertable_anunciado(&contenido, buzon, s));
         let ronda = Ronda {
             anunciados: sid.as_ref().map_or_else(HashSet::new, |s| anunciados(s)),
             mensajes: mensajes.clone(),
-            despertable: sid.as_ref().is_none_or(|s| harness.despertable(s)),
-            no_despertable_ya: sid
-                .as_ref()
-                .is_some_and(|s| no_despertable_anunciado(&contenido, buzon, s)),
+            despertable: !ya && sid.as_ref().is_none_or(|s| harness.despertable(s)),
+            no_despertable_ya: ya,
             ultimo: ultimo_despertar(cola_log(contenido.as_bytes()), buzon),
             ahora: ahora(),
             ventana_s,

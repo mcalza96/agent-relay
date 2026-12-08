@@ -111,12 +111,6 @@ fn paridad_puente_reloj() {
         &pares(&r["pares"]),
         &pares(&f["reposo.intervalos_recorte"])
     ));
-    let r = puente::atender(&json!({"op": "reloj.despertar", "desde": 0.0, "hasta": 1000.0, "pares": esperados.clone()}))
-        .expect("op");
-    assert!(cerca(
-        r["despertar"].as_f64().expect("despertar"),
-        f["reposo.despertar"].as_f64().expect("despertar")
-    ));
 }
 
 #[test]

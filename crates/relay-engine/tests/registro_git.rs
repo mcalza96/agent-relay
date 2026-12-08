@@ -93,6 +93,9 @@ fn the_d41_gate_reads_port_and_adapters_from_git() {
     };
     assert!(es_de_adapter("scripts/harness.py") && es_de_adapter("adapters/x/harness.py"));
     assert!(!es_de_adapter("adapters/x/y/harness.py") && !es_de_adapter("scripts/otro.py"));
+    for r in ",adapters//harness.py,adapters/x/harness.py/,/adapters/x/harness.py".split(',') {
+        assert!(!es_de_adapter(r) && !es_de_adapter(&format!("o{r}")), "{r}");
+    }
     let d = repo();
     let p = d.path();
     let puerto = "def exigir_capacidades_nuevas(): pass\nBASICA = \"basica\"\nCONOCIDAS = frozenset({BASICA})\n";

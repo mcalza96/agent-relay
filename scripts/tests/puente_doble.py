@@ -998,10 +998,6 @@ def _motor(carga: dict) -> dict:
     if op == "reloj.intervalos":
         desde, hasta = flotar(carga.get("desde")), flotar(carga.get("hasta"))
         return {"pares": [list(par) for par in _recortar(_pares(carga), desde, hasta)]}
-    if op == "reloj.despertar":
-        desde, hasta = flotar(carga.get("desde")), flotar(carga.get("hasta"))
-        fines = [fin for _, fin in _recortar(_pares(carga), desde, hasta)]
-        return {"despertar": max(fines) if fines else None}
     if op == "plazo.decidir":
         arriendo = _arriendo_de(carga)
         if arriendo is None:
