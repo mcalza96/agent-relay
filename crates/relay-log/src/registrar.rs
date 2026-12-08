@@ -56,35 +56,15 @@ fn auto_importar(base: &mut Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Registra el evento: aplica la tabla y persiste evento + proyeccion +
-/// avisos en una sola transaccion. Devuelve la transicion aplicada.
-pub fn registrar(
-    base: &mut Connection,
+/// Persists one applied transition inside the caller's transaction: event
+/// row, projection, notices to `outbox` and opened obligations. Shared by
+/// `registrar` and the typed cohort of `proyectar_recibo` (EVENTOS-T1).
+pub(crate) fn escribir(
+    tx: &rusqlite::Transaction<'_>,
     evento: &Evento,
+    transicion: &Transicion,
     origen: &str,
-    esperado: Option<&Pedido>,
-) -> Result<Transicion, Error> {
-    if es_reservado(evento.nombre()) {
-        return Err(Error::TipoReservado(evento.nombre().to_string()));
-    }
-    auto_importar(base)?;
-    let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let vigente = match proyeccion::leer(&tx, evento.pedido())? {
-        Some(pedido) => pedido,
-        None => {
-            return Err(Error::SinBase(format!(
-                "pedido {} sin proyección: el primer evento debe ser Lanzado",
-                evento.pedido()
-            )));
-        }
-    };
-    if let Some(foto) = esperado {
-        if foto != &vigente {
-            return Err(Error::ReciboCambiado);
-        }
-    }
-    // Pura: si rechaza, se devuelve el error y la `tx` cae sin commitear.
-    let transicion = relay_core::aplicar(&vigente, evento)?;
+) -> Result<(), Error> {
     let plano = serde_json::to_value(evento).map_err(|e| Error::Json {
         motivo: e.to_string(),
     })?;
@@ -111,7 +91,7 @@ pub fn registrar(
             origen,
         ],
     )?;
-    proyeccion::guardar(&tx, transicion.nuevo_pedido(), &ts)?;
+    proyeccion::guardar(tx, transicion.nuevo_pedido(), &ts)?;
     for efecto in transicion.efectos() {
         match efecto {
             Efecto::Avisar {
@@ -144,6 +124,39 @@ pub fn registrar(
             _ => {}
         }
     }
+    Ok(())
+}
+
+/// Registra el evento: aplica la tabla y persiste evento + proyeccion +
+/// avisos en una sola transaccion. Devuelve la transicion aplicada.
+pub fn registrar(
+    base: &mut Connection,
+    evento: &Evento,
+    origen: &str,
+    esperado: Option<&Pedido>,
+) -> Result<Transicion, Error> {
+    if es_reservado(evento.nombre()) {
+        return Err(Error::TipoReservado(evento.nombre().to_string()));
+    }
+    auto_importar(base)?;
+    let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let vigente = match proyeccion::leer(&tx, evento.pedido())? {
+        Some(pedido) => pedido,
+        None => {
+            return Err(Error::SinBase(format!(
+                "pedido {} sin proyección: el primer evento debe ser Lanzado",
+                evento.pedido()
+            )));
+        }
+    };
+    if let Some(foto) = esperado {
+        if foto != &vigente {
+            return Err(Error::ReciboCambiado);
+        }
+    }
+    // Pura: si rechaza, se devuelve el error y la `tx` cae sin commitear.
+    let transicion = relay_core::aplicar(&vigente, evento)?;
+    escribir(&tx, evento, &transicion, origen)?;
     tx.commit()?;
     Ok(transicion)
 }

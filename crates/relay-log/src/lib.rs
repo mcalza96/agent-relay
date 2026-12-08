@@ -13,6 +13,7 @@
 //! consume ese evento.
 #![forbid(unsafe_code)]
 
+pub mod cohorte;
 pub mod consultas;
 pub mod esquema;
 pub mod importar;
