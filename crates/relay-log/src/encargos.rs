@@ -131,6 +131,27 @@ pub fn cerrar(
     Ok(n > 0)
 }
 
+/// Ids of the messages delivered to `buzon` that closed an obligation of
+/// its owner (`cierre` = `respuesta <id> en <buzon>`): they are recorded, not
+/// woken on.
+pub fn respuestas_que_cierran(base: &Connection, buzon: &str) -> Result<Vec<String>, Error> {
+    let sufijo = format!(" en {buzon}");
+    let mut st =
+        base.prepare("SELECT cierre FROM encargos WHERE cierre LIKE 'respuesta % en %'")?;
+    let filas = st.query_map([], |f| f.get::<_, String>(0))?;
+    let mut ids = Vec::new();
+    for cierre in filas {
+        let cierre = cierre?;
+        if let Some(id) = cierre
+            .strip_prefix("respuesta ")
+            .and_then(|r| r.strip_suffix(sufijo.as_str()))
+        {
+            ids.push(id.to_string());
+        }
+    }
+    Ok(ids)
+}
+
 /// Every open `[encargo]`, oldest first.
 pub fn abiertos(base: &Connection) -> Result<Vec<Encargo>, Error> {
     let mut stmt = base.prepare(
