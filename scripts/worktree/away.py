@@ -82,13 +82,13 @@ def _gh(project: str, *args: str) -> str:
 
 
 def merge(inbox: str, number: int, project: str) -> int:
-    from core import roles
+    from core import main as refmain, roles
     from gate import lock_scan, runner
     from worktree import close
     pr = json.loads(_gh(project, "pr", "view", str(number), "--json", "headRefName,headRefOid,body"))
     head = pr["headRefOid"]
-    subprocess.run(["git", "fetch", "-q", "origin", "main", pr["headRefName"]], cwd=project, check=True)
-    numstat = subprocess.run(["git", "diff", "--numstat", "--no-renames", f"origin/main...{head}"],
+    subprocess.run(["git", "fetch", "-q", "origin", refmain.NOMBRE, pr["headRefName"]], cwd=project, check=True)
+    numstat = subprocess.run(["git", "diff", "--numstat", "--no-renames", f"{refmain.REMOTO}...{head}"],
                              cwd=project, check=True, capture_output=True, text=True).stdout
     reason = refusal(inbox, pr, lock_scan.borrados_de_pr(project, "", head),
                      os.environ.get("AGENT_RELAY_BUZON", "").strip(), roles.po(str(Path(inbox).resolve().parent)),
