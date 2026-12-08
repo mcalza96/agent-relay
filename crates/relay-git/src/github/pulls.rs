@@ -34,6 +34,10 @@ pub struct PullResumida {
     pub rama: String,
     /// Exact head sha.
     pub head: Sha,
+    /// Web URL of the PR (`html_url`).
+    pub url: String,
+    /// PR title.
+    pub titulo: String,
 }
 /// The checks of `pull_identity`, over already gathered inputs.
 ///
@@ -190,6 +194,8 @@ pub fn filtrar_abiertas(forja: &str, pagina: &Value) -> Result<Vec<PullResumida>
             numero,
             rama: rama.to_string(),
             head: Sha::nuevo(head_sha).map_err(Error::Id)?,
+            url: url.to_string(),
+            titulo: texto(pr.get("title")).unwrap_or("").to_string(),
         });
     }
     Ok(encontradas)
