@@ -5,6 +5,7 @@ lo que importa es el valor que cmd_registrar pasa al registro de sesiones.
 """
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -74,3 +75,32 @@ class RegistrarSesionTextoTest(unittest.TestCase):
         self.assertEqual(len(filas), 1)
         self.assertEqual(filas[0]["sesion"], "ses-del-turno")
         self.assertEqual(filas[0]["harness"], "opencode")
+
+    def test_keeps_own_mailbox_instead_of_registering_env(self):
+        archivo_sesiones.registrar(self.gestion, rol="pm", hash="v",
+                                   buzon="PM-x", sesion="ses-own")
+        (self.gestion / "inbox" / ".pm-sessions.json").write_text(
+            json.dumps({"PM-z": {"harness": "opencode", "id": "ses-map"}}),
+            encoding="utf-8")
+        rc, _, error = self.registrar(["--rol", "pm", "--sesion", "ses-own"])
+        self.assertEqual((rc, error), (0, ""))
+        propia = next(f for f in archivo_sesiones.registrados(self.gestion)
+                      if f.get("sesion") == "ses-own")
+        self.assertEqual(propia["buzon"], "PM-x")
+        rc, _, error = self.registrar(["--rol", "pm", "--sesion", "ses-own",
+                                       "--buzon", "PM-y"])
+        self.assertEqual((rc, error), (0, ""))
+        propia = next(f for f in archivo_sesiones.registrados(self.gestion)
+                      if f.get("sesion") == "ses-own")
+        self.assertEqual(propia["buzon"], "PM-y")
+        rc, _, error = self.registrar(["--rol", "pm", "--sesion", "ses-map"])
+        self.assertEqual((rc, error), (0, ""))
+        mapa = next(f for f in archivo_sesiones.registrados(self.gestion)
+                    if f.get("sesion") == "ses-map")
+        self.assertEqual(mapa["buzon"], "PM-z")
+        rc, _, error = self.registrar(["--rol", "pm", "--sesion", "ses-fresh"])
+        self.assertEqual((rc, error), (0, ""))
+        fresh = next(f for f in archivo_sesiones.registrados(self.gestion)
+                     if f.get("sesion") == "ses-fresh")
+        self.assertNotEqual(fresh["buzon"], "claude")
+        self.assertIsNone(fresh["buzon"])

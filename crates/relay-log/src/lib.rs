@@ -15,6 +15,7 @@
 
 pub mod cohorte;
 pub mod consultas;
+pub mod encargos;
 pub mod esquema;
 pub mod importar;
 pub mod importar_chain;
@@ -73,4 +74,7 @@ pub enum Error {
     /// Una línea legacy no pudo mapearse: va al informe, nunca se adivina.
     #[error("importar {origen}: {motivo}")]
     Importacion { origen: String, motivo: String },
+    /// The owning root is not an inbox root: nothing was created.
+    #[error("not an inbox root: {ruta}: {motivo}")]
+    NoInbox { ruta: String, motivo: String },
 }

@@ -4,7 +4,7 @@
 //! `verify` does not depend on the background sweep having run (M-26/M-95).
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn take(args: &[String], flag: &str) -> Option<String> {
     let mut i = 0;
@@ -19,13 +19,14 @@ fn take(args: &[String], flag: &str) -> Option<String> {
 
 fn root(args: &[String]) -> PathBuf {
     if let Some(dir) = take(args, "--inbox") {
-        return PathBuf::from(dir);
+        return relay_core::inbox::resolve_inbox(Path::new(&dir));
     }
     let sistema = Sistema;
-    sistema
+    let raw = sistema
         .var("RELAY_INBOX")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+        .unwrap_or_else(|| PathBuf::from("."));
+    relay_core::inbox::resolve_inbox(&raw)
 }
 
 /// `0` on report (even with foreign writes), `1` on failure, `2` on misuse.

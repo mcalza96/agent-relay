@@ -42,12 +42,13 @@ def entregar_heredando(root: str, request_id: str, project: str, base: str | Non
     if heredados is None:
         return None
     _entrega.completar(root, request_id, sha, puerta="gate rojo heredado de la base: " + ", ".join(heredados))
-    return _entrega.proyectar_recibo(root, request_id, rojo_base={"tests": heredados, "base": base})
+    return _entrega.proyectar_recibo(root, request_id, rojo_base={"tests": heredados, "base": base},
+                                     preexistente="rojo heredado de la base: " + ", ".join(heredados))
 
 
 def veredicto_rojo(root: str, request_id: str, project: str, sha: str, exc: ValueError) -> tuple:
     """(estado, causa) del gate encolado ante rojo: "ok" si todo es heredado, si no "rojo"."""
     base = _entrega.pedido_vivo(root, request_id).get("base")
     if (recibo := entregar_heredando(root, request_id, project, base, sha, exc)) is not None:
-        return "ok", "rojo heredado de la base: " + ", ".join(recibo["rojo_base"]["tests"])
+        return "ok", "rojo preexistente heredado de la base: " + ", ".join(recibo["rojo_base"]["tests"])
     return "rojo", f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. {exc}"

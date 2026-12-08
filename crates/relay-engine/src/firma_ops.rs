@@ -6,7 +6,7 @@
 //! wording, so the bridge raises the same `ValueError` the Python did.
 #![forbid(unsafe_code)]
 
-use crate::firmar::{doble_firma, exigir, politica, rol_firmante, sha_valido, Exigir};
+use crate::firmar::{doble_firma, exigir, politica, rol_firmante, sha_valido, Exigir, ROLES};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -183,7 +183,7 @@ pub fn op_approve(payload: &Value) -> Result<Value, String> {
         .get("firma")
         .and_then(Value::as_object)
         .and_then(|o| Some((o.get("harness")?.as_str()?, o.get("sesion")?.as_str()?)));
-    if let Err(motivo) = doble_firma(&filas, pr, sha, &por, firma) {
+    if let Err(motivo) = doble_firma(&filas, pr, sha, &por, firma, &requeridas) {
         return Ok(serde_json::json!({"error": motivo}));
     }
     Ok(serde_json::json!({"por": por}))
@@ -354,7 +354,8 @@ pub fn op_double_sign(payload: &Value) -> Result<Value, String> {
         .get("firma")
         .and_then(Value::as_object)
         .and_then(|o| Some((o.get("harness")?.as_str()?, o.get("sesion")?.as_str()?)));
-    match doble_firma(&filas, pr, sha, por, firma) {
+    let todos: Vec<String> = ROLES.iter().map(|r| r.to_string()).collect();
+    match doble_firma(&filas, pr, sha, por, firma, &todos) {
         Ok(()) => Ok(serde_json::json!({"ok": true})),
         Err(motivo) => Ok(serde_json::json!({"error": motivo})),
     }

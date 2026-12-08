@@ -5,7 +5,7 @@
 
 use relay_core::entorno::{Entorno, Sistema};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn usage() -> i32 {
     eprintln!("usage: relay log import [--seco] [--inbox DIR]");
@@ -25,13 +25,14 @@ fn take(args: &[String], flag: &str) -> Option<String> {
 
 fn root(args: &[String]) -> PathBuf {
     if let Some(dir) = take(args, "--inbox") {
-        return PathBuf::from(dir);
+        return relay_core::inbox::resolve_inbox(Path::new(&dir));
     }
     let sistema = Sistema;
-    sistema
+    let raw = sistema
         .var("RELAY_INBOX")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+        .unwrap_or_else(|| PathBuf::from("."));
+    relay_core::inbox::resolve_inbox(&raw)
 }
 
 /// `0` on import (or dry run), `1` on failure, `2` on misuse.
@@ -100,7 +101,8 @@ pub fn puente(args: &[String]) -> i32 {
         }
     };
     let op = carga.get("op").and_then(Value::as_str).unwrap_or("");
-    let raiz = PathBuf::from(carga.get("inbox").and_then(Value::as_str).unwrap_or("."));
+    let raw = PathBuf::from(carga.get("inbox").and_then(Value::as_str).unwrap_or("."));
+    let raiz = relay_core::inbox::resolve_inbox(&raw);
     let base = match relay_log::conectar(&relay_log::ruta_db(&raiz)) {
         Ok(base) => base,
         Err(e) => {

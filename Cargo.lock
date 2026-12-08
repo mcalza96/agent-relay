@@ -794,6 +794,7 @@ name = "relay-notify"
 version = "0.1.0"
 dependencies = [
  "insta",
+ "relay-core",
  "rusqlite",
  "tempfile",
  "thiserror",

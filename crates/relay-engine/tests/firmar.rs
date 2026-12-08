@@ -158,11 +158,45 @@ fn rol_del_buzon_y_roles_unidos() {
 fn doble_firma_del_mismo_actor_se_rechaza() {
     // Replacement: scripts/tests/unit/worktree/test_firma_roles_unidos.py::
     // FirmaRolesUnidosTest::test_doble_firma_del_mismo_actor_sigue_rechazada.
+    let ambas = vec!["po".to_string(), "tecnica".to_string()];
     let filas = vec![fila_sesion("po", HEAD_A, "opencode", "ses-1")];
-    let err = doble_firma(&filas, 7, HEAD_A, "tecnica", Some(("opencode", "ses-1"))).unwrap_err();
+    let err = doble_firma(
+        &filas,
+        7,
+        HEAD_A,
+        "tecnica",
+        Some(("opencode", "ses-1")),
+        &ambas,
+    )
+    .unwrap_err();
     assert!(err.contains("nunca dos firmas"), "{err}");
-    assert!(doble_firma(&filas, 7, HEAD_A, "tecnica", Some(("opencode", "otra"))).is_ok());
-    assert!(doble_firma(&filas, 7, HEAD_A, "tecnica", None).is_ok());
+    assert!(doble_firma(
+        &filas,
+        7,
+        HEAD_A,
+        "tecnica",
+        Some(("opencode", "otra")),
+        &ambas
+    )
+    .is_ok());
+    assert!(doble_firma(&filas, 7, HEAD_A, "tecnica", None, &ambas).is_ok());
+}
+
+/// A signature under a role the policy in force does not require counts for
+/// nothing and does not block the required one (2026-12-08, #1302).
+#[test]
+fn firma_de_rol_no_exigido_no_bloquea_la_exigida() {
+    let sin_ui = vec!["tecnica".to_string()];
+    let filas = vec![fila_sesion("po", HEAD_A, "claude", "ses-1")];
+    assert!(doble_firma(
+        &filas,
+        7,
+        HEAD_A,
+        "tecnica",
+        Some(("claude", "ses-1")),
+        &sin_ui
+    )
+    .is_ok());
 }
 
 #[test]

@@ -37,12 +37,14 @@ fn todos(args: &[String], flag: &str) -> Vec<String> {
         .collect()
 }
 
-/// Inbox root: `--inbox`, else `RELAY_INBOX`, else the cwd.
+/// Inbox root: `--inbox`, else `RELAY_INBOX`, else the cwd. A gestion root
+/// resolves down to its inbox (`<gestion>/inbox`).
 pub fn raiz(args: &[String]) -> PathBuf {
     use relay_core::entorno::Entorno;
-    tomar(args, "--inbox")
+    let raw = tomar(args, "--inbox")
         .or_else(|| Sistema.var("RELAY_INBOX"))
-        .map_or_else(|| PathBuf::from("."), PathBuf::from)
+        .map_or_else(|| PathBuf::from("."), PathBuf::from);
+    relay_core::inbox::resolve_inbox(&raw)
 }
 
 /// Current UTC instant, `YYYY-MM-DDTHH:MM:SSZ`.
@@ -295,11 +297,24 @@ pub fn run(args: &[String]) -> i32 {
 
 /// The mandate's next work for an idle session; with `--send` it lands as an
 /// `[encargo]` in the addressee's mailbox, which wakes it like any message.
+/// Without `--send` it is a dry consult: the reason that would be pushed
+/// and its current count, with nothing written (the cap is not spent).
 fn empujar(inbox: &Path, para: &str, enviar: bool) -> Value {
     let avance = crate::turn_end::avance("", Some(Path::new(".")));
     let Some(consulta) = consultar(inbox, para).ok().flatten() else {
         return json!({"nudge": null});
     };
+    if !enviar {
+        return match crate::turn_end::por_mandato_seco(inbox, consulta, &avance, false) {
+            Some((crate::turn_end::Empuje::Seguir(razon), n)) => {
+                json!({"nudge": razon, "sent": Value::Null, "nudges": n})
+            }
+            Some((crate::turn_end::Empuje::Tope(aviso), n)) => {
+                json!({"nudge": Value::Null, "stalled": aviso, "nudges": n})
+            }
+            None => json!({"nudge": Value::Null}),
+        };
+    }
     let by = consulta.0.by.clone();
     let razon = match crate::turn_end::por_mandato(inbox, consulta, &avance, false) {
         Some(crate::turn_end::Empuje::Seguir(razon)) => razon,

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+relay-core = { path = "../relay-core" }
 rusqlite.workspace = true
 thiserror.workspace = true
 

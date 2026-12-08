@@ -88,6 +88,51 @@ class SeleccionEnLoteTest(unittest.TestCase):
         self.assertEqual(len([c for c in procesos if c[3:5] == ["cat-file", "--batch"]]), 1)
 
 
+class ClosedOnUnreachedFilesTest(unittest.TestCase):
+    """GATE-SELECCION-CERRADA: non-Python changes fail closed."""
+
+    def select(self, arbol, cambiado):
+        falso_run, _ = _git_doble(arbol, cambiado)
+        with patch.object(python_unittest.subprocess, "run", side_effect=falso_run), \
+             patch.object(python_unittest, "_compartidos", return_value=set()):
+            return python_unittest._modulos_afectados("p", "base", "head", "scripts/tests")
+
+    def test_js_change_selects_tests_mentioning_its_directory(self):
+        arbol = {"scripts/tests/__init__.py": "",
+                 "scripts/tests/test_plugin.py": 'INBOX = "adapters/opencode/inbox.js"\n',
+                 "scripts/tests/test_join.py": 'P = os.path.join("adapters", "opencode", "x.js")\n',
+                 "scripts/tests/test_other.py": "import unittest\n"}
+        elegidos, motivo = self.select(arbol, "adapters/opencode/x.js\n")
+        self.assertIsNone(motivo)
+        self.assertIn("test_plugin", elegidos)
+        self.assertIn("test_join", elegidos)
+        self.assertNotIn("test_other", elegidos)
+
+    def test_unmentioned_non_python_change_signals_full_suite(self):
+        arbol = {"scripts/tests/__init__.py": "",
+                 "scripts/tests/test_a.py": "import unittest\n"}
+        elegidos, motivo = self.select(arbol, "adapters/claude/y.js\n")
+        self.assertIsNone(elegidos)
+        self.assertIn("adapters/claude/y.js", motivo or "")
+        with patch.object(python_unittest, "_modulos_afectados",
+                          return_value=(None, motivo)), \
+             patch.object(python_unittest, "_correr", return_value=0) as correr, \
+             contextlib.redirect_stdout(io.StringIO()):
+            codigo = python_unittest._afectados(
+                ["--junit", "j.xml", "--base", "b", "--head", "h", "--dir", "scripts/tests"])
+        self.assertEqual(codigo, 0)
+        argv = correr.call_args.args[0]
+        self.assertIn("discover", argv)
+        self.assertIn("scripts/tests", argv)
+
+    def test_markdown_only_change_keeps_current_behavior(self):
+        arbol = {"scripts/tests/__init__.py": "",
+                 "scripts/tests/test_a.py": "import unittest\n"}
+        elegidos, motivo = self.select(arbol, "README.md\n")
+        self.assertIsNone(motivo)
+        self.assertEqual(elegidos, [])
+
+
 class AfectadosDelArbolTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

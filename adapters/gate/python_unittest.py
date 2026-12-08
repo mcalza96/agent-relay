@@ -584,15 +584,18 @@ def _marcado_integracion(texto: str | None) -> bool:
     return bool(texto) and bool(_MARCA_INTEGRACION_RE.search(texto))
 
 
+def _mentions(text: str, path: str) -> bool:
+    if path in text:
+        return True
+    parent = os.path.dirname(path)
+    return bool(parent) and (parent in text or all(p in text for p in Path(parent).parts))
+
+
 def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tuple:
-    """(módulos | None, motivo), nombres con puntos; nunca escala a la completa."""
+    """(modules | None, reason); None means run the full suite (fail closed)."""
     cambiados = [l for l in _git(project, "diff", "--name-only", "--no-renames", base, head).splitlines()
                  if l.strip()]
-    # ACOTADA-ANCLAS: solo los .py tocados nombran módulos. El stem de un
-    # no-Python (crates/.../main.rs → `main`) colisionaba con un .py intacto
-    # (core/main.py) y elegía a todos sus importadores sin que nada de lo que
-    # cargan hubiera cambiado (RUST-IDIOMA 1ff61d96: 597/631). Los crates
-    # entran por la regla del puente (RUST-22), no por el stem.
+    # Only touched .py files anchor modules; other stems never match.
     anclas = {Path(c).stem for c in cambiados if c.endswith(".py")}
     try:
         pys = [l for l in _git(project, "ls-tree", "-r", "--name-only", head).splitlines()
@@ -604,17 +607,7 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
     if falta := next((r for r in siempre if r not in pys), None):
         return None, f"gate_siempre: ruta inexistente {falta}"
     importa = {ruta: _dependencias_de(texto) for ruta, texto in blobs.items()}
-    # ACOTADA: sin unión por stem. Varios .py con el mismo stem en paquetes
-    # distintos (core/thresholds.py y observe/dream_parts/thresholds.py;
-    # worktree/state.py y dream_parts/state.py; los harness.py; cada
-    # __init__.py) fundían sus imports en un solo nodo: todo test que
-    # importaba el homónimo inocente (mailbox.py importa core.thresholds,
-    # que nunca alcanza pulse) heredaba las vías del homónimo acoplado
-    # (dream_parts/thresholds.py importa observe.pulse) y la entrega corría
-    # el 98 % (PANEL-USD-MES eb6e73fa: 620/630). Solo se atraviesan stems
-    # que nombran un único archivo: el import nombra ese archivo sin
-    # ambigüedad. El match directo (el test nombra lo tocado) sigue del lado
-    # del recall.
+    # Unique stems only: shared stems used to merge unrelated import graphs.
     por_stem: dict = {}
     for ruta in importa:
         por_stem.setdefault(Path(ruta).stem, []).append(ruta)
@@ -638,28 +631,30 @@ def _modulos_afectados(project: str, base: str, head: str, dirdesc: str) -> tupl
              if r.startswith(prefijo) and Path(r).name.startswith("test")}
     nombres = {r: _nombre_test(r, prefijo) for r in tests}
     elegidos = {nombre for r, nombre in nombres.items() if nombre in alcanzados}
-    # GATE-ENTREGA-ACOTADA: solo importadores directos; la cadena transitiva
-    # elegía 595/634 módulos (RUST-42 R2). La completa la corre `mergear`.
+    # Direct importers only; the full suite runs at merge time.
     if any(c.startswith("crates/") for c in cambiados):
-        # RUST-22, acotado por GATE-SELECCION-PUENTE: solo el test de
-        # integración ejecuta el binario; el unitario usa el doble.
+        # Only integration tests reaching the binary can break on Rust diffs.
         elegidos |= {n for r, n in nombres.items()
                      if _marcado_integracion(blobs.get(r))
                      and _alcanza_de(importa[r], grafo, _ALCANZAN_BINARIO)}
-    # GATE-SELECTOR-SUBCARPETA: un test bajo subcarpeta no está en `alcanzados`
-    # (su nombre punteado no es su stem), así que se siembra por su nombre
-    # punteado. Un cambio de producción no agrega nada aquí: el resto de la
-    # selección sigue exactamente igual.
+    # Tests under subfolders seed by dotted name when directly changed.
     elegidos |= {nombres[r] for r in tests if r in cambiados}
+    # Non-Python files select tests mentioning the path or its directory;
+    # an unmentioned file fails closed to the full suite. Docs stay out.
+    others = [c for c in cambiados if not c.endswith(".py") and not c.startswith("crates/")
+              and not c.endswith(".md") and not c.startswith("docs/") and "/docs/" not in c]
+    for changed in others:
+        hits = {r for r in tests if _mentions(blobs.get(r) or "", changed)}
+        if not hits:
+            return None, f"sin tests para {changed}: suite completa"
+        elegidos |= {nombres[r] for r in hits}
     paquete = Path(dirdesc.rstrip("/")).name
     if elegidos:
-        # BOOTSTRAP-SELECCION: `test_dev_worktree.py` fija que la selección
-        # incluya el módulo que importa el paquete; el chokepoint ya carga el
-        # paquete por su cuenta, pero quitar esto rompe ese candado (G-898).
+        # Keep the package-importer bootstrap (G-898).
         elegidos |= {nombres[r] for r, imps in tests.items() if paquete in imps}
         elegidos |= {nombres[r] for r, imps in tests.items() if SIEMPRE in imps}
         elegidos |= {nombres[r] for r in tests if Path(r).stem in globales}
-    # GATE-SIEMPRE: también si el cambio no toca ningún test (caso de los dos PRs).
+    # Always-on locks run even when the change touches no test.
     elegidos |= {_nombre_test(r, prefijo) for r in siempre}
     return sorted(elegidos), None
 
@@ -681,6 +676,9 @@ def _afectados(argv: list) -> int:
     if motivo and motivo.startswith("gate_siempre:"):
         print(motivo, file=sys.stderr)
         return 2
+    if elegidos is None:
+        return _correr(["--junit", args.junit, "--workers", "auto", "--",
+                        "discover", "-s", args.dir])
     rutas = [os.path.join(args.dir, *m.split(".")) + ".py" for m in elegidos]
     return _correr(["--junit", args.junit, "--workers", "auto", "--", *rutas])
 

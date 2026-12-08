@@ -130,6 +130,30 @@ class RegistroRechazoReparaTest(unittest.TestCase):
         self.assertEqual(len(avisos), 2)
         self.assertNotEqual(avisos[0].text, avisos[1].text)
 
+    def test_rejection_names_registered_mailbox_or_says_so(self):
+        archivo_sesiones.registrar(str(self.gestion), rol="pm",
+                                   hash="hash_viejo", buzon="PM-x", sesion=_SES)
+        (self.repo / ".agent-relay" / "proyecto.toml").write_text(
+            _ROLES + '\n[roles.extra]\nbuzon = "PM-extra"\n', encoding="utf-8")
+        relay.generar(self.repo)
+
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-documentos"}):
+            rc, _ = self.accion()
+        self.assertEqual(rc, 1)
+        avisos = self.avisos_al_po()
+        self.assertEqual(len(avisos), 1)
+        self.assertIn("PM-x", avisos[0].text)
+        self.assertNotIn("PM-documentos", avisos[0].text)
+
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_SESION": "ses_sin_fila",
+                                           "AGENT_RELAY_BUZON": "PM-documentos"}):
+            rc, _ = self.accion()
+        self.assertEqual(rc, 1)
+        avisos = self.avisos_al_po()
+        self.assertEqual(len(avisos), 2)
+        self.assertIn("sin buzón registrado", avisos[1].text)
+        self.assertNotIn("PM-documentos", avisos[1].text)
+
 
 if __name__ == "__main__":
     unittest.main()

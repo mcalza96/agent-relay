@@ -135,6 +135,8 @@ class CabecerasEnEntregaTest(unittest.TestCase):
             patch.object(_prefirma, "chequear",
                          return_value={"ok": True, "detalles": [],
                                        "devoluciones": [], "avisos": []}),
+            patch.object(dw_entrega._gate, "git", side_effect=ValueError("sin git real")),
+            patch.object(dw_entrega._gate, "rojos_heredados", return_value=None),
         ):
             parche.start()
             self.addCleanup(parche.stop)

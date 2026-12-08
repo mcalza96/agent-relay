@@ -3,6 +3,7 @@
 //! Same flags as `inbox.py`, plus `--payload-json` for the Python bridge.
 //! The clock is injected via `RELAY_INBOX_CUANDO` (tests) or `relay-core::Sistema`.
 
+use crate::inbox_encargo::{self as encargo, Encargo};
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_notify::mailbox::{check, mailboxes, token_delivered, Mailbox, SendRequest};
 use serde_json::{json, Value};
@@ -21,6 +22,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--actor",
     "--max-hours",
     "--payload-json",
+    "--re",
+    "--objeto",
 ];
 const BOOL_FLAGS: &[&str] = &["--todos", "--sin-barrido"];
 
@@ -108,10 +111,21 @@ fn send(args: &Args) -> i32 {
         ticket,
         event: args.flags.get("--event").map(String::as_str),
     };
-    match Mailbox::new(Path::new(root), to).and_then(|b| b.send(&request)) {
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    let obl = Encargo {
+        re: args.flags.get("--re").map(String::as_str),
+        objeto: args.flags.get("--objeto").map(String::as_str),
+    };
+    if let Err(e) = encargo::validar(&resolved, to, &request, &obl) {
+        return fail(&e);
+    }
+    match Mailbox::new(&resolved, to).and_then(|b| b.send(&request)) {
         Ok(result) => {
+            if let Err(e) = encargo::registrar(&resolved, to, &request, &result, &obl) {
+                eprintln!("relay inbox: {e}");
+            }
             if relay_avisos::ruteo::despierta(text, sender) {
-                despertar(root, to);
+                despertar(resolved.to_string_lossy().as_ref(), to);
             }
             println!("{}", result.id);
             0
@@ -150,8 +164,8 @@ fn read(args: &Args) -> i32 {
     let (Some(root), Some(pm)) = (root_of(args), args.pos.get(1)) else {
         return usage();
     };
-    match Mailbox::new(Path::new(root), pm).and_then(|b| b.read(args.booleans.contains("--todos")))
-    {
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    match Mailbox::new(&resolved, pm).and_then(|b| b.read(args.booleans.contains("--todos"))) {
         Ok(text) => {
             println!("{text}");
             0
@@ -174,7 +188,8 @@ fn ack(args: &Args) -> i32 {
         .get("--actor")
         .cloned()
         .unwrap_or_else(|| args.flags.get("--sesion").cloned().unwrap_or_default());
-    match Mailbox::new(Path::new(root), pm).and_then(|b| b.ack(&ids, &bridge_now(), &actor)) {
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    match Mailbox::new(&resolved, pm).and_then(|b| b.ack(&ids, &bridge_now(), &actor)) {
         Ok(missing) => {
             if missing.is_empty() {
                 println!("ok");
@@ -198,7 +213,8 @@ fn check_cli(args: &Args) -> i32 {
         .get("--max-hours")
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(4.0);
-    match check(Path::new(root), max_hours, &bridge_now()) {
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    match check(&resolved, max_hours, &bridge_now()) {
         Ok(flags) => {
             for f in &flags {
                 println!("FLAG {f}");
@@ -227,7 +243,7 @@ fn bridge_mode(args: &Args) -> i32 {
     };
     let field = |key: &str| payload.get(key).and_then(Value::as_str).unwrap_or("");
     let action = field("accion");
-    let root = Path::new(field("root"));
+    let root = relay_core::inbox::resolve_inbox(Path::new(field("root")));
     let pm = field("pm");
     let result = match action {
         "send" => {
@@ -245,11 +261,23 @@ fn bridge_mode(args: &Args) -> i32 {
                 ticket: field("pedido"),
                 event: payload.get("evento").and_then(Value::as_str),
             };
-            Mailbox::new(root, pm)
+            let obl = Encargo {
+                re: payload.get("re").and_then(Value::as_str),
+                objeto: payload.get("objeto").and_then(Value::as_str),
+            };
+            if let Err(e) = encargo::validar(&root, pm, &request, &obl) {
+                return fail(&e);
+            }
+            Mailbox::new(&root, pm)
                 .and_then(|b| b.send(&request))
-                .map(|r| json!({ "id": r.id, "duplicado": r.duplicated }))
+                .map(|r| {
+                    if let Err(e) = encargo::registrar(&root, pm, &request, &r, &obl) {
+                        eprintln!("relay inbox: {e}");
+                    }
+                    json!({ "id": r.id, "duplicado": r.duplicated })
+                })
         }
-        "leer" | "read" => Mailbox::new(root, pm)
+        "leer" | "read" => Mailbox::new(&root, pm)
             .and_then(|b| {
                 b.read(
                     payload
@@ -270,7 +298,7 @@ fn bridge_mode(args: &Args) -> i32 {
                         .collect()
                 })
                 .unwrap_or_default();
-            Mailbox::new(root, pm)
+            Mailbox::new(&root, pm)
                 .and_then(|b| b.ack(&ids, field("when"), field("actor")))
                 .map(|missing| json!({ "faltan": missing }))
         }
@@ -279,11 +307,11 @@ fn bridge_mode(args: &Args) -> i32 {
                 .get("max_horas")
                 .and_then(Value::as_f64)
                 .unwrap_or(4.0);
-            check(root, max_hours, field("cuando")).map(|flags| json!({ "flags": flags }))
+            check(&root, max_hours, field("cuando")).map(|flags| json!({ "flags": flags }))
         }
-        "buzones" => mailboxes(root).map(|n| json!({ "buzones": n })),
+        "buzones" => mailboxes(&root).map(|n| json!({ "buzones": n })),
         "delivered" => token_delivered(
-            root,
+            &root,
             field("po"),
             field("token"),
             payload
