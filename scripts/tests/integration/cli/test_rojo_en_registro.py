@@ -93,9 +93,6 @@ class RojoEnRegistroTest(unittest.TestCase):
             (self.temporal / ruta).write_text("")
         return self.codigo, self.salida_acotada, self.politica
 
-    def rojo(self, **kwargs):
-        return dw_gate._rojo_sin_fix("proyecto", BASE, HEAD, **kwargs)
-
     def test_mergear_exige_rojo_o_excepcion(self):
         with self.assertRaisesRegex(ValueError, "sin rojo"):
             dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD}, 1)
