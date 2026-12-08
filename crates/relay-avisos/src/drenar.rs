@@ -319,6 +319,12 @@ pub fn pasar(
         }
     }
     pasar_encargos(base, raiz, ahora, &cuando, ejecutor, &mut reporte)?;
+    let dia = cuando.get(..10).unwrap_or(&cuando);
+    let libre = crate::disco::libre_gb(raiz);
+    if let Some((texto, clave)) = crate::disco::aviso(libre, crate::disco::DISCO_MIN_GB, dia) {
+        let buzon = buzon_de("tecnica", "", ejecutor);
+        enviar(raiz, &buzon, &texto, &cuando, "", &clave, &mut reporte)?;
+    }
     reporte.lineas.push(format!(
         "avisos: {} entregados, {} escalados, {} omitidos",
         reporte.entregados, reporte.escalados, reporte.omitidas
