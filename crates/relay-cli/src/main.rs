@@ -489,9 +489,6 @@ fn main() {
             if args.first().map(String::as_str) == Some("deliver") {
                 std::process::exit(gate_deliver::ejecutar(&args[1..], false));
             }
-            if args.first().map(String::as_str) == Some("red") {
-                std::process::exit(gate_deliver::red(&args[1..]));
-            }
             if args.first().map(String::as_str) == Some("tree-run") {
                 std::process::exit(gate_deliver::tree_run(&args[1..]));
             }

@@ -85,7 +85,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "pr_watch": ("worktree", "pr_watch"),
     # gate (2)
     "dw.gate": ("gate", "runner"),
-    "dw.rojo": ("gate", "red"),
     "dw.gate_estado": ("gate", "gate_status"),
     "gate_cola": ("gate", "queue"),
     "trinquete": ("gate", "ratchet"),

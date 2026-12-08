@@ -25,7 +25,6 @@ pub mod evidencia;
 pub mod heredado;
 pub mod junit;
 mod nulo;
-pub mod red;
 pub mod resumen;
 pub mod runner;
 pub mod tree;
@@ -40,9 +39,6 @@ pub enum Error {
     /// One of the 13 known values is missing from the total mapping.
     #[error("unmapped result: {0}")]
     UnknownResult(String),
-    /// A `Red` without attribution is never guessed.
-    #[error("red without attribution: {0}")]
-    RedWithoutAttribution(String),
     /// Invalid id (newtypes from `relay-core`).
     #[error("id: {0}")]
     Id(#[from] relay_core::ids::ErrorId),
