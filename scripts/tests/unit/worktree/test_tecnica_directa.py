@@ -91,7 +91,7 @@ class TecnicaDirectaTest(unittest.TestCase):
 
         with patch.object(dw_cierre, "_entry", side_effect=lambda r, i: entradas[i]), \
                 patch.object(dw_cierre, "_merge_pr", side_effect=merge_falso), \
-                patch.object(dw_cierre, "close", return_value={"status": "closed"}), \
+                patch.object(dw_cierre, "cerrar_merge_pedido", return_value={"status": "closed"}), \
                 patch.object(inbox, "send", return_value="M-1"):
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                 futuros = [pool.submit(correr, pr) for pr in prs]
