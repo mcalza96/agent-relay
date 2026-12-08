@@ -25,7 +25,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--re",
     "--objeto",
 ];
-const BOOL_FLAGS: &[&str] = &["--todos", "--sin-barrido"];
+const BOOL_FLAGS: &[&str] = &["--todos", "--sin-barrido", "--closers"];
 
 struct Args {
     pos: Vec<String>,
@@ -165,6 +165,9 @@ fn read(args: &Args) -> i32 {
         return usage();
     };
     let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    if args.booleans.contains("--closers") {
+        return closers(&resolved, pm);
+    }
     match Mailbox::new(&resolved, pm).and_then(|b| b.read(args.booleans.contains("--todos"))) {
         Ok(text) => {
             println!("{text}");
@@ -172,6 +175,32 @@ fn read(args: &Args) -> i32 {
         }
         Err(e) => fail(&e.to_string()),
     }
+}
+
+/// `read --closers`: unread `[respuesta]` ids that already closed an
+/// obligation of `pm`. A wake-up hook skips them: they are recorded and shown
+/// with the next message that does need action.
+fn closers(inbox: &Path, pm: &str) -> i32 {
+    let mensajes = match Mailbox::new(inbox, pm).and_then(|b| b.messages()) {
+        Ok(m) => m,
+        Err(e) => return fail(&e.to_string()),
+    };
+    let ruta = relay_log::ruta_db(inbox);
+    if !ruta.exists() {
+        return 0;
+    }
+    let cierran = match relay_log::conectar(&ruta)
+        .and_then(|base| relay_log::encargos::respuestas_que_cierran(&base, pm))
+    {
+        Ok(ids) => ids,
+        Err(e) => return fail(&e.to_string()),
+    };
+    for m in mensajes {
+        if m.unread() && m.text.starts_with("[respuesta]") && cierran.contains(&m.id) {
+            println!("{}", m.id);
+        }
+    }
+    0
 }
 
 /// `ack`: mark IDs read; print `not found:` if any ID did not exist.

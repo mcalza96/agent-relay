@@ -61,7 +61,7 @@ fn ancestry_and_the_merge_precheck_name_the_conflict() {
 }
 
 #[test]
-fn an_epic_rust_ticket_must_shrink_python_and_a_bug_never_grows_it() {
+fn only_an_epic_rust_ticket_must_shrink_python() {
     let d = repo();
     let p = d.path();
     let g = tempfile::tempdir().unwrap();
@@ -79,8 +79,8 @@ fn an_epic_rust_ticket_must_shrink_python_and_a_bug_never_grows_it() {
     let entry = |t: &str| json!({"ticket": t, "gestion": g.path()});
     let e = exigir_neto_python(&GitCli, &entry("R-1"), p, &main, &crece).unwrap_err();
     assert!(e.contains("Python de código neto +1 líneas; D-228"), "{e}");
-    let e = exigir_neto_python(&GitCli, &entry("B-1"), p, &main, &crece).unwrap_err();
-    assert!(e.contains("D-229"), "{e}");
+    // D-229 retired (owner, 2026-12-08): a bug fix may grow Python.
+    assert!(exigir_neto_python(&GitCli, &entry("B-1"), p, &main, &crece).is_ok());
     assert!(exigir_neto_python(&GitCli, &entry("M-1"), p, &main, &crece).is_ok());
     let achica = commit(p, "scripts/x.py", "a = 1\n");
     assert!(exigir_neto_python(&GitCli, &entry("R-1"), p, &crece, &achica).is_ok());
@@ -132,55 +132,4 @@ fn the_owner_ok_needs_the_phrase_and_a_citation() {
     assert!(!ok_dueno("OK-del-dueño M-1"));
     assert!(!ok_dueno("OK del dueñoX M-1"));
     assert!(!ok_dueno("OK del dueño XM-1"));
-}
-
-#[test]
-fn an_inherited_exception_needs_the_owner_and_the_same_merge() {
-    use relay_engine::registro_rojo::sin_rojo_vigente;
-    let d = repo();
-    let p = d.path();
-    let main = commit(p, "a.txt", "uno\n");
-    git(p, &["checkout", "-qb", "pr"]);
-    let viejo = commit(p, "b.txt", "pr\n");
-    git(p, &["checkout", "-qb", "otra", &main]);
-    let nuevo = commit(p, "b.txt", "pr\n");
-    let data = |m: &str, rojo: Option<&str>| json!({"sin_rojo": m, "pr_head": viejo, "rojo": rojo.map(|h| json!({"head": h}))});
-    let motivo = "OK del dueño M-9: flaky";
-    assert_eq!(
-        sin_rojo_vigente(&GitCli, p, &data(motivo, None), &main, &nuevo).as_deref(),
-        Some(motivo)
-    );
-    assert!(sin_rojo_vigente(&GitCli, p, &data("sin cita", None), &main, &nuevo).is_none());
-    assert!(sin_rojo_vigente(&GitCli, p, &data(motivo, Some(&viejo)), &main, &nuevo).is_none());
-    let distinto = commit(p, "b.txt", "otro\n");
-    assert!(sin_rojo_vigente(&GitCli, p, &data(motivo, None), &main, &distinto).is_none());
-    // The automatic "tests only" head is not an owner exception: never inherited.
-    assert!(sin_rojo_vigente(
-        &GitCli,
-        p,
-        &data(relay_rules::red::SOLO_TESTS, None),
-        &main,
-        &nuevo
-    )
-    .is_none());
-    // No recorded PR head: nothing to compare the merge against.
-    let sin_head = json!({"sin_rojo": motivo, "pr_head": null});
-    assert!(sin_rojo_vigente(&GitCli, p, &sin_head, &main, &nuevo).is_none());
-}
-
-#[test]
-fn a_failing_git_never_inherits_the_exception() {
-    use relay_engine::registro_rojo::sin_rojo_vigente;
-    use relay_git::arbol::FalsoGit;
-    let data = json!({"sin_rojo": "OK del dueño M-9: flaky", "pr_head": "f".repeat(40)});
-    // `FalsoGit` with no scripted answers fails every command, like a broken repo.
-    let roto = FalsoGit::default();
-    assert!(sin_rojo_vigente(
-        &roto,
-        Path::new("."),
-        &data,
-        &"c".repeat(40),
-        &"d".repeat(40)
-    )
-    .is_none());
 }

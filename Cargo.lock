@@ -703,7 +703,11 @@ dependencies = [
 name = "relay-dist"
 version = "0.1.0"
 dependencies = [
+ "insta",
+ "relay-core",
+ "relay-git",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
 ]
@@ -726,6 +730,7 @@ dependencies = [
  "relay-notify",
  "relay-request",
  "relay-rules",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

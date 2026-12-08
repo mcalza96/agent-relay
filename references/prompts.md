@@ -28,10 +28,10 @@ prompt points to, the dev does not know it.
    decision stops the dev.
 6. **Say where to stop.** Give the ticket part and the STOP point. Say what to do if a gate change
    seems necessary: stop and report.
-7. **Say how to report.** Give the report path and the `dev_worktree.py entregar` command: it compares
-   the diff with Files and with `## Decisiones fuera del ticket`, and rejects an undeclared path.
-   Before it, the dev runs `entregar --revisar` until it answers `listo-para-entregar` (every
-   delivery rule at once: clean tree, report cites the SHA, Files, boundary, prefirma), and once,
+7. **Say how to report.** Give the report path and the `dev_worktree.py entregar` command: it prints
+   the off-estimate paths (outside Files and unnamed in `## Decisiones fuera del ticket`) for the
+   owning PM and never blocks on them. Before it, the dev runs `entregar --revisar` until it answers `listo-para-entregar` (every
+   delivery rule at once: clean tree, report cites the SHA, boundary, prefirma), and once,
    as closing verification, the gate's own selection over its commit
    (`adapters/gate/python_unittest.py afectados --base origin/main --head HEAD --junit <scratch>/junit.xml`): it runs the
    callers of what changed, not only the touched modules. Ask for the logbook (`traceability.md`).

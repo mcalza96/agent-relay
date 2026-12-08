@@ -110,15 +110,15 @@ class UnAvisoPorHecho(Base):
         self._assert_dos_filas()
         self.assertEqual(len([h for h in self.hechos() if h["head"] == f"{X} · ok"]), 1)
 
-    # Criterio 2: dos rojos iguales dejan una fila; otro detalle reemplaza.
+    # Criterio 2: dos rojos reemplazan (queda el segundo sin leer); otro detalle reemplaza.
     def test_02_rojos_iguales_y_detalle_nuevo(self):
         self.alarma(mid="G-a")
         self.alarma(mid="G-b")
-        self.assertEqual(len(self.filas(PM)), 1)
+        self.assertEqual(len(self.filas(PM)), 2)
         self.assertEqual(len([m for m in self.filas(PM) if m.unread]), 1)
         self.alarma(detalle="otro motivo", mid="G-c")
         filas = self.filas(PM)
-        self.assertEqual(len(filas), 2)
+        self.assertEqual(len(filas), 3)
         self.assertEqual(len([m for m in filas if m.unread]), 1)
         self.assertIn("reemplazado por M-", filas[0].text)
 

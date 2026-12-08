@@ -1,4 +1,4 @@
-"""DREAM-F1: archivo + métricas antes del borrado (chokepoint _borrar_sesion).
+"""DREAM-F1: archivo + métricas del borrado.
 
 La base sqlite es solo el fixture del adapter; el núcleo recibe datos neutrales
 del puerto y es dueño de los dos archivos que se escriben. Nada toca la base real.
@@ -16,7 +16,6 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core.session_archive as archivo_sesiones  # noqa: E402
-import cli.wake as wake  # noqa: E402
 
 def _cargar_puerto():
     spec = importlib.util.spec_from_file_location(
@@ -164,39 +163,6 @@ def fila_esperada():
         "esquema": 1,
         "relay_version": archivo_sesiones._version(),
     }
-
-
-class ArchivoAntesDeBorrarTest(Base):
-    def test_si_archivar_lanza_delete_no_se_llama(self):
-        self.sesion("s1", None, "dev T9", "/tmp/x/p", t0=T0)
-        self.usuario("s1", "TO: dev T9 haz esto")
-        borrados = []
-
-        def boom(sid, destino, h):
-            raise RuntimeError("disco lleno")
-
-        with self.assertRaises(RuntimeError):
-            wake._borrar_sesion("s1", runner=borrados.append, archivo=boom,
-                                db_path=self.db_path, root=self.root)
-        self.assertEqual(borrados, [])
-
-    def test_si_archivar_ok_delete_se_llama_y_deja_gz(self):
-        self.sesion("s1", None, "dev T9", "/tmp/x/p", t0=T0)
-        self.usuario("s1", "TO: dev T9 haz esto")
-        borrados = []
-        wake._borrar_sesion("s1", runner=borrados.append,
-                            archivo=lambda sid, destino, h: h.archivar(sid, destino),
-                            db_path=self.db_path, root=self.root)
-        self.assertEqual(borrados, ["s1"])
-        mes = datetime.datetime.fromtimestamp(T0 / 1000).astimezone().strftime("%Y-%m")
-        gz = os.path.join(self.gestion, ".sesiones", mes, "s1.jsonl.gz")
-        self.assertTrue(os.path.exists(gz))
-        with open(os.path.join(self.gestion, ".sesiones", "metricas.jsonl"),
-                  encoding="utf-8") as f:
-            filas = [json.loads(line) for line in f]
-        self.assertEqual(len(filas), 1)
-        self.assertEqual(filas[0]["gen_ai.conversation.id"], "s1")
-        self.assertEqual(set(filas[0]), set(archivo_sesiones.CAMPOS))
 
 
 class ArchivaHijasTest(Base):

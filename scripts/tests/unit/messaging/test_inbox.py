@@ -745,6 +745,17 @@ class AckIdentidadTest(unittest.TestCase):
         self.assertEqual((code, out.getvalue(), err.getvalue()), (0, "ok\n", ""))
         self.assertIn("ses=ses_claude harness=claude", inbox.messages(self.root, "claude")[0].ack_by)
 
+    def test_sesion_registrada_gana_a_un_env_filtrado_del_servicio(self):
+        """M-6781: el servicio heredó AGENT_RELAY_BUZON=PM-ejecutable."""
+        inbox.send(self.root, "PM-urgencias", "PO", '[aviso] tres', T0)
+        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
+            json.dump({"PM-urgencias": {"harness": "opencode", "id": "ses_U"}}, f)
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-ejecutable"}):
+            code, err = self._ack_cli(["ack", self.root, "PM-urgencias", "M-1",
+                                       "--sesion", "ses_U"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertFalse(inbox.messages(self.root, "PM-urgencias")[0].unread)
+
     def test_huella_nombra_la_sesion_del_actor_no_la_del_buzon(self):
         inbox.send(self.root, "claude", "PM-urgencias", '[aviso] firma #729', T0)
         with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
@@ -1011,21 +1022,6 @@ class ObligacionAbiertaTest(unittest.TestCase):
                    "[encargo] dime cuál de las dos prefieres: ¿A o B?", self.TARDE)
         inbox.ack(self.root, "PM-tests", ["M-1"])
         self.assertIn(("PM-tests", "M-1"), self.pares())
-
-    def test_encargo_sin_pregunta_no_exige(self):
-        inbox.send(self.root, "PM-tests", "claude",
-                   "[encargo] revisa el gate cuando puedas", self.TARDE)
-        inbox.ack(self.root, "PM-tests", ["M-1"])
-        self.assertEqual(self.pares(), [])
-
-    def test_decision_dueno_del_asistente_no_exige_pero_la_del_pm_si(self):
-        # Enmienda 1 (regresión #797): lo que claude manda es respuesta dada;
-        # lo que un PM manda al buzón del asistente sigue exigiendo respuesta.
-        inbox.send(self.root, "PM-calidad", "claude", "[decisión-dueño] aprobado", self.TARDE)
-        inbox.ack(self.root, "PM-calidad", ["M-1"])
-        self.assertEqual(self.pares(), [])
-        inbox.send(self.root, "claude", "PM-calidad", "[decisión-dueño] subir el cupo", self.TARDE)
-        self.assertIn(("claude", "M-1"), self.pares())
 
 
 if __name__ == "__main__":

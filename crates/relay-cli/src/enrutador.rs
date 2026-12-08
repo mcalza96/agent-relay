@@ -72,6 +72,7 @@ pub const COMANDOS: &[&str] = &[
     "pendientes",
     "proyectos",
     "publicar",
+    "recursos",
     "roles",
     "skill_al_dia",
     "stale_worktrees",

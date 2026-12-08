@@ -99,7 +99,7 @@ fn commit(f: &Fixture) -> String {
 fn a_new_head_from_its_worktree_passes_the_request_checks() {
     let f = fixture();
     let sha = commit(&f);
-    let (entry, got, errors) =
+    let (entry, got, errors, avisos) =
         validate(&GitCli, f.entry.clone(), &sha[..12], &f.dir, None).unwrap();
     assert_eq!(got, sha);
     assert_eq!(entry["ticket"], "EJ-1");
@@ -107,6 +107,7 @@ fn a_new_head_from_its_worktree_passes_the_request_checks() {
         errors.iter().all(|e| !e.contains("cambios sin commit")),
         "{errors:?}"
     );
+    assert_eq!(avisos, Vec::<String>::new(), "no ticket files: no notice");
 }
 
 #[test]
@@ -114,7 +115,7 @@ fn a_dirty_tree_is_listed_with_the_other_rules() {
     let f = fixture();
     let sha = commit(&f);
     std::fs::write(f.dir.join("suelto.txt"), "x\n").unwrap();
-    let (_, _, errors) = validate(&GitCli, f.entry.clone(), &sha, &f.dir, None).unwrap();
+    let (_, _, errors, _) = validate(&GitCli, f.entry.clone(), &sha, &f.dir, None).unwrap();
     assert!(
         errors.contains(
             &"el worktree tiene cambios sin commit o archivos sin seguimiento: suelto.txt"

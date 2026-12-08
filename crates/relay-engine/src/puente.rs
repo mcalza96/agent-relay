@@ -123,6 +123,8 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         "delivery.live_entry" => crate::delivery::op_live_entry(payload),
         "delivery.prior" => crate::delivery::op_prior(payload),
         "delivery.superseded" => crate::delivery::op_superseded(payload),
+        "recursos.delivered" => crate::recursos::op_delivered(payload),
+        "recursos.superseded" => crate::recursos::op_superseded(payload),
         "empujon.decidir" => crate::empujon::op_empujon(payload),
         "harness.alarma" => crate::alarma_harness::op_harness_alarma(payload),
         "registro.reparar" => crate::reparo_registro::op_reparar(payload),

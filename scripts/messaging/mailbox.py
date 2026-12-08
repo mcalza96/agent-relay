@@ -43,7 +43,8 @@ from messaging.launch_queue import (  # noqa: E402
     pending, age_hours, _infer_expected, write_request, devs_procesados,
     status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar,
     sesiones_puerto, sesiones_puerto as _sesiones_puerto,
-    turno_puerto, estado_puerto, estado_puerto as _estado_puerto, ms_de)
+    turno_puerto, contexto_reclamo_puerto,
+    estado_puerto, estado_puerto as _estado_puerto, ms_de)
 import messaging.launch_queue as launch_queue  # noqa: E402 -- seam: tests patch module attrs
 import core.records as core_records  # noqa: E402 -- seam: tests patch launch_records
 from core import lecturas as lecturas_mod  # noqa: E402 -- seam: tests patch procesos_en_worktree
@@ -138,7 +139,21 @@ def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tup
     sesion = (sesion or "").strip()
     if not sesion:
         return None, False
-    turno = turno_puerto(root, sesion)
+    ctx = contexto_reclamo_puerto(root, sesion)
+    if ctx is None:
+        turno = turno_puerto(root, sesion)
+    else:
+        # Bounded: only reads and sends left the harness base as raw rows,
+        # so parsing below covers just those rows, never the transcript.
+        # The `--from` filter mirrors `_signers` (names come only from
+        # sends); without it plain commands would pollute `permitidos`.
+        turno = {"primer_prompt": texto_usuario(ctx.get("primera")),
+                 "prompt": texto_usuario(ctx.get("ultima")),
+                 "firmantes": [cmd for fila in ctx.get("firmantes") or []
+                               for cmd in commands(fila[0]) if "--from" in cmd],
+                 "directorio": ctx.get("directorio") or "",
+                 "shell": [cmd for fila in ctx.get("lecturas") or []
+                           for cmd in commands(fila[0])]}
     if not turno:
         return None, False
     a = destinatario_de(turno.get("primer_prompt") or turno.get("prompt") or "")
@@ -218,14 +233,17 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
     """Buzón propio: AGENT_RELAY_BUZON o el título exacto; con identidad conocida
     el candidato debe estar entre destinatarios/firmantes, sin ella la última
     lectura y luego el título."""
-    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    if env:
-        return env
     records = sesiones(root) if sesion else None
+    # M-6781: a registered session is its own mailbox. AGENT_RELAY_BUZON can leak
+    # into the shared opencode service (whoever restarted it), and then every
+    # session there would act as that PM; the registry wins over the env.
     if records is not None:
         for pm, entry in records.items():
             if entry["id"] == sesion and not entry.get("creating"):
                 return pm
+    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    if env:
+        return env
     if sesion:
         try:
             cand, con_identidad = _buzon_por_sesion(root, sesion, db_path)
@@ -277,9 +295,8 @@ def pedir(root: str, tipo: str, ticket: str | None, motivo: str,
     if "denegado" in salida:
         raise ValueError(salida["denegado"])
     tipo, ticket, motivo = salida["tipo"], salida["ticket"], salida["motivo"]
-    if tipo == "files":
-        rutas = _notice({"op": "autorizacion.rutas", "motivo": motivo})["rutas"]
-        motivo = f"{motivo} · rutas: {'; '.join(rutas)}"
+    # FILES-SOLO-SOLAPE: retired `files` never reaches here; `validar` refuses
+    # it outright, so there is no routes suffix to append anymore.
     fija = (f"autorizacion tipo={tipo} ticket={ticket} head={head or '-'} "
             f"PM={sender} motivo={motivo}")
     dest = _pedir_destino(root, tipo, reemplazos)
@@ -412,47 +429,30 @@ def _posterior(pm2: str, m2: Message, pm: str, m: Message,
     return False
 
 
-def _fecha_estricta(m2: Message, m: Message) -> bool:
+def _obligaciones_abiertas(root: str) -> set[tuple[str, str]]:
+    """(buzón, M-NNN) de cada obligación abierta en `eventos.db`: la fila que
+    `relay inbox send` abre al entregar un pedido de acción y que el motor
+    cierra por respuesta o por evento (OBLIGATIONS-ONE-STORE). Sin base: vacío."""
+    import sqlite3
+    ruta = os.path.join(root, ".relay", "eventos.db")
+    if not os.path.exists(ruta):
+        return set()
     try:
-        return datetime.datetime.strptime(m2.sent, FMT) > datetime.datetime.strptime(m.sent, FMT)
-    except ValueError:
-        return False
-
-
-_CACHE_DECISIONES: dict = {}
+        with contextlib.closing(sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)) as base:
+            return set(base.execute(
+                "SELECT para, id FROM encargos WHERE cerrada_ts IS NULL"))
+    except sqlite3.Error:
+        return set()
 
 
 def decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[str, Message]]:
-    """Pendientes que exigen acción sin salida observable (OBLIGACION-ABIERTA, R2-R5)."""
-    todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
-                                        for m in messages(root, pm)]
-    cerrados = al_dueno.recibos_cerrados(root)
-    clave = (os.path.abspath(root), corte, tuple((pm, m.id, m.text, m.unread) for pm, m in todas), tuple(sorted(cerrados)))
-    if clave in _CACHE_DECISIONES:
-        return _CACHE_DECISIONES[clave]
-    orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
-    citas: dict[str, list[tuple[str, Message]]] = {}
-    for pm2, m2 in todas:
-        for cid in re.findall(r"\bM-\d+\b", m2.text):
-            citas.setdefault(cid, []).append((pm2, m2))
-    mergeadas = al_dueno.prs_mergeadas(root)
-    exigentes = [(pm, m) for pm, m in todas
-                 if al_dueno.exigente(m, root, pm, mergeadas, cerrados) and _desde_corte(m, corte)]
-    pendientes = []
-    for pm, m in exigentes:
-        pat = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
-        if not any((pm2, m2) != (pm, m)
-                   and (pat.search(m2.text) or pm2 in (pm, m.sender)) and (
-                       re.match(r"\[respuesta\](?:\s|$)", m2.text, re.I)
-                       and (orden[(pm2, m2.id)] > orden[(pm, m.id)] if pm2 == pm
-                            else _fecha_estricta(m2, m))
-                       or m2.sender not in SISTEMA
-                       and _posterior(pm2, m2, pm, m, orden))
-                   for pm2, m2 in citas.get(m.id, ())):
-            pendientes.append((pm, m))
-    if len(_CACHE_DECISIONES) > 8: _CACHE_DECISIONES.clear()
-    _CACHE_DECISIONES[clave] = pendientes
-    return pendientes
+    """Pendientes que exigen acción: las obligaciones abiertas de `eventos.db`,
+    con su mensaje. Ningún patrón sobre el texto decide qué está pendiente."""
+    abiertas = _obligaciones_abiertas(root)
+    if not abiertas:
+        return []
+    return [(pm, m) for pm in mailboxes(root) for m in messages(root, pm)
+            if (pm, m.id) in abiertas and _desde_corte(m, corte)]
 
 
 _decisiones_pendientes = decisiones_pendientes
@@ -696,20 +696,16 @@ def _guardar_estado(root: str, estado: dict) -> None:
 
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
-    """RUST-32: notices drain from the transition log now, plus due obligation
-    escalation (blocking pending) until the motor owns mailbox obligations."""
+    """RUST-32: notices drain from the transition log; `relay avisos pasar`
+    also reminds and escalates the open obligations (OBLIGATIONS-ONE-STORE).
+    The `[al-dueño]` alarm stays here."""
     today = today or datetime.datetime.now().astimezone()
     lineas, flags = _pasar_avisos(root)
     try:
-        import messaging.resuelto as resuelto
         estado = _cargar_estado(root)
         corte = _corte_arranque(estado, today)
         memo: dict = {}
-        pendientes, _ = resuelto.revisar(root, _decisiones_pendientes(root, corte), memo=memo)
         asis = al_dueno.asistente(root)
-        le, fe = al_dueno.escala(root, pendientes, today, asis, memo=memo)
-        lineas.extend(le)
-        flags.extend(fe)
         la, fa = al_dueno.alarma(root, corte, today, asis, memo=memo)
         lineas.extend(la)
         flags.extend(fa)

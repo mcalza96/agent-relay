@@ -854,6 +854,14 @@ pub fn deliver(
             )));
         }
     }
+    let mut extra = gate_env(
+        git,
+        &req.project,
+        probado.as_deref().unwrap_or(&tip),
+        req.gate_base.as_deref(),
+    );
+    let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
+    extra.extend(cache_env);
     let setup = crate::tree::Setup {
         project: req.project.clone(),
         gestion: req.gestion.clone(),
@@ -862,12 +870,7 @@ pub fn deliver(
         phases: steps,
         junit: config.junit.clone(),
         known_failures: config.fallos_conocidos.clone(),
-        extra: gate_env(
-            git,
-            &req.project,
-            probado.as_deref().unwrap_or(&tip),
-            req.gate_base.as_deref(),
-        ),
+        extra,
         overlay: None,
         state: crate::tree::State::from_config(config.estado.as_ref())?,
         timeout_s: config.topes.gate_tope_s,
@@ -879,8 +882,9 @@ pub fn deliver(
     let crate::tree::Ran {
         run,
         summary,
-        warnings,
+        warnings: warnings_run,
     } = crate::tree::run(&setup, git)?;
+    let warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
     let elapsed = started.elapsed().as_secs_f64().round() as u64;
     let names = crate::resumen::failure_names(summary.as_ref());
     let (result, outcome, failures) = classify(
@@ -1157,6 +1161,7 @@ pub fn full(
         steps = vec![format!("bash {} {tip}", verifier.display())];
     }
     let load = load_1m();
+    let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
     let setup = crate::tree::Setup {
         project: req.project.clone(),
         gestion: req.gestion.clone(),
@@ -1165,7 +1170,7 @@ pub fn full(
         phases: steps,
         junit: config.junit.clone(),
         known_failures: config.fallos_conocidos.clone(),
-        extra: BTreeMap::new(),
+        extra: cache_env,
         overlay: None,
         state: crate::tree::State::from_config(config.estado.as_ref())?,
         timeout_s: config.topes.gate_tope_s,
@@ -1177,12 +1182,13 @@ pub fn full(
     let crate::tree::Ran {
         mut run,
         summary,
-        warnings,
+        warnings: warnings_run,
     } = if in_place {
         crate::tree::in_place(&setup)?
     } else {
         crate::tree::run(&setup, git)?
     };
+    let warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
     for warning in &warnings {
         run.output
             .push_str(&format!("[politica-tests] {warning}\n"));

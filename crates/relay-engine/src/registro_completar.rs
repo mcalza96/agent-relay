@@ -158,6 +158,17 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
         ..Cambio::default()
     };
     let escrito = recibo_escritor::actualizar(c.root, c.request_id, &cambio, "registrar-pr")?;
+    // RESOURCES-LIFECYCLE (criterion 2): the declared build output goes now;
+    // the merge gate builds in its own tree. Best-effort, never unregisters.
+    let proyecto = actual.get("project").and_then(Value::as_str).unwrap_or("");
+    let directorio = actual
+        .get("directory")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let liberados = crate::recursos::on_pr_registered(Path::new(proyecto), Path::new(directorio));
+    if !liberados.is_empty() {
+        eprintln!("build output freed: {}", liberados.join(", "));
+    }
     if let Some(texto) = relay_request::deploy::aviso(&c.cupo) {
         eprintln!("{texto}");
     }

@@ -155,38 +155,6 @@ class TrioTest(unittest.TestCase):
             f.write("x")
         self.assertTrue(wake_codex._sesion_ocupada("hilo-nuevo", home=tmp.name))
 
-    def test_turno_arranco_con_rollout_nuevo(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        d = os.path.join(tmp.name, "sessions", "2026", "11", "23")
-        os.makedirs(d)
-        import time as _t
-        t0 = _t.time()
-        rn = os.path.join(d, "rollout-2026-11-23T20-00-00-hilo-1.jsonl")
-        with open(rn, "w") as f:
-            f.write("x")
-        self.assertTrue(wake_codex._turno_arranco(tmp.name, "hilo-1", t0, espera_s=0))
-        self.assertFalse(wake_codex._turno_arranco(tmp.name, "hilo-otro", t0, espera_s=0))
-
-    def test_turno_arranco_con_fila_nueva_en_historial(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        import time as _t
-        t0 = int(_t.time())
-        db = sqlite3.connect(os.path.join(tmp.name, "thread_history_1.sqlite"))
-        db.execute("create table thread_turns (thread_id text, turn_id text,"
-                   " rollout_ordinal integer, status text, started_at integer,"
-                   " completed_at integer)")
-        db.execute("insert into thread_turns values ('hilo-1','t9',402,'completed',?,?)",
-                   (t0, t0))
-        db.execute("insert into thread_turns values ('hilo-viejo','t1',1,'completed',?,?)",
-                   (t0 - 3600, t0 - 3600))
-        db.commit()
-        db.close()
-        self.assertTrue(wake_codex._turno_arranco(tmp.name, "hilo-1", t0 - 5, espera_s=0))
-        self.assertFalse(wake_codex._turno_arranco(tmp.name, "hilo-viejo", t0 - 5,
-                                                   espera_s=0))
-
     def test_ocupada_inprogress_rancio_cuenta_libre(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

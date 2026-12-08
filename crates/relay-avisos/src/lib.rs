@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod autorizacion;
+pub mod disco;
 pub mod drenar;
 pub mod dueno;
 pub mod encargos;
@@ -16,10 +17,11 @@ pub mod identidad;
 pub mod obligaciones;
 pub mod resuelto;
 pub mod ruteo;
+pub mod trabados;
 
 pub use autorizacion::{Decision, Denegado, Marca, Tipo};
 pub use drenar::Reporte;
-pub use dueno::{clase_dueno, es_pregunta, etiqueta_dueno};
+pub use dueno::{es_pregunta, etiqueta_dueno};
 pub use identidad::{desde_sesion, Resolucion};
 pub use obligaciones::{buzon_para, epoch_of, fmt_cuando, plazo_secs, vigente, Obligacion};
 pub use resuelto::{referencia_de, Evidencia};

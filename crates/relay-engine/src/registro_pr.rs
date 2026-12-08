@@ -5,13 +5,12 @@
 //! No suite runs here: `mergear` runs it over the merged tree.
 
 use crate::checks_registro::{self, Contexto};
-use crate::lanzamiento::{entrada, gestion_de};
+use crate::lanzamiento::entrada;
 use crate::motor_real::Objetivo;
 use crate::pr_unica::exigir_unica_cabeza;
 use crate::registro_completar::{ajenos, completar, Completar};
 use crate::registro_git::{ancestro, exigir_neto_python, previa_fusion, traer_revision};
 use crate::registro_preview::{commit, observar};
-use crate::registro_rojo::{rojo_sin_fix, sin_rojo_vigente, Rojo};
 use relay_avisos::envio::Entorno;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
@@ -239,39 +238,10 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
             ));
         }
     }
-    let sin_rojo = no_vacio(r.sin_rojo)
-        .map(str::to_string)
-        .or_else(|| sin_rojo_vigente(r.git, project, &data, &main, &head));
-    let previo_mismo_head = data
-        .get("rojo")
-        .and_then(|v| v.get("head"))
-        .and_then(Value::as_str)
-        == Some(head.as_str());
-    let sin_rojo_dato = data
-        .get("sin_rojo")
-        .is_some_and(|v| !v.is_null() && v != &json!(""));
-    let excepcion = if previo_mismo_head && !sin_rojo_dato && no_vacio(r.sin_rojo).is_none() {
-        None
-    } else {
-        let gestion = gestion_de(project);
-        let rojo = Rojo {
-            project,
-            gestion: &gestion,
-            tool: r.tool,
-            base: &main,
-            head: &head,
-            ticket: Some(ticket).filter(|t| !t.is_empty()),
-            pr,
-            sin_rojo: sin_rojo.as_deref(),
-        };
-        rojo_sin_fix(&rojo, r.git).map_err(|e| {
-            format!(
-                "registrar-pr no registra el PR #{pr}: {e} Repite con `relay registrar-pr {} {via} \
-                 --pr {pr} --sha <nuevo-head>`",
-                root.display()
-            )
-        })?
-    };
+    // Owner 2026-12-08: the red-without-fix check is retired (the gate only
+    // guarantees a merge does not break main). A `--sin-rojo` reason is kept
+    // as a note on the registration.
+    let excepcion = no_vacio(r.sin_rojo).map(str::to_string);
     let repo = project.to_string_lossy();
     let reciente = relay_git::identidad(&*r.forja, &repo, pr, false).map_err(|e| e.to_string())?;
     completar(&Completar {

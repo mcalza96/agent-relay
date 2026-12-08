@@ -123,7 +123,7 @@ class CandadosOkReintentoTest(Base):
         pedido = self._pedido(head=None, sha=None)
         texto = aprobaciones.alarma_merge_rojo(str(self.root), pedido, "rojo",
                                                 pedido["detalle"])
-        self.assertIn("head sin fijar", texto)
+        self.assertIn("relay gate_cola estado G-a", texto)
         self.assertIn("mergear", texto)
         self.assertEqual(len(self._filas("PM-x")), 1)
         self.assertIn("{clase:tecnico}", self._filas("PM-x")[0].text)
@@ -138,22 +138,23 @@ class CandadosOkReintentoTest(Base):
         self.assertEqual(len(self._filas("PM-x")), 1)
         self.assertEqual(len(self._filas("claude")), 0)
 
-    # (c'') 7
-    def test_07_dos_rojos_iguales_dejan_una_fila_y_un_detalle_nuevo_otra(self):
+    # (c'') 7 — AVISO-MERGE-CORTO: el segundo rojo reemplaza al primero.
+    def test_07_dos_rojos_iguales_reemplazan_y_detalle_nuevo_otra(self):
         detalle = "candados sin autorización"
         aprobaciones.alarma_merge_rojo(
             str(self.root), self._pedido(id="G-a"), "rojo", detalle)
         aprobaciones.alarma_merge_rojo(
             str(self.root), self._pedido(id="G-b"), "rojo", detalle)
-        self.assertEqual(len(self._filas("PM-x")), 1)
-        self.assertEqual(len(self._filas("claude")), 1)
+        self.assertEqual(len(self._filas("PM-x")), 2)
+        self.assertEqual(len(self._filas("claude")), 2)
         self.assertEqual(sum(1 for m in self._filas("PM-x") if m.unread), 1)
+        self.assertIn("reemplazado por", self._filas("PM-x")[0].text)
         aprobaciones.alarma_merge_rojo(
             str(self.root), self._pedido(id="G-c"), "rojo", "otro motivo")
-        self.assertEqual(len(self._filas("PM-x")), 2)
+        self.assertEqual(len(self._filas("PM-x")), 3)
         aprobaciones.alarma_merge_rojo(
             str(self.root), self._pedido(id="G-d", head=OTRO), "rojo", detalle)
-        self.assertEqual(len(self._filas("PM-x")), 3)
+        self.assertEqual(len(self._filas("PM-x")), 4)
 
     # (c''') 8
     def test_08_con_reintento_pendiente_no_avisa(self):
