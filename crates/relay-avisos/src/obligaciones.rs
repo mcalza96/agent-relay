@@ -16,7 +16,7 @@ pub struct Obligacion {
     pub pedido: String,
     /// Who owes it (`pm`, `po` or `pm-urgencias`).
     pub dueno: String,
-    /// Nominal term (`revision_min`, `firma`, `arreglar_main`).
+    /// Nominal term (`revision_min`, `firma`, `arreglar_main`, `arreglar_pr`).
     pub nominal: String,
     /// Opening instant, epoch seconds.
     pub abierta_ts: i64,
@@ -44,7 +44,15 @@ pub fn vigente(dueno: &str, nominal: &str, fase: Fase) -> bool {
         ("pm", "revision_min", Fase::EnRevision)
             | ("po", "firma", Fase::PrAbierta)
             | ("pm-urgencias", "arreglar_main", Fase::EnColaMerge)
+            | ("pm", "arreglar_pr", Fase::Devuelto)
     )
+}
+
+/// Role a due obligation escalates to when a second term passes unanswered:
+/// PM duties go to the technical role; the PO's signature does not escalate.
+#[must_use]
+pub fn escala_a(dueno: &str) -> Option<&'static str> {
+    matches!(dueno, "pm" | "pm-urgencias").then_some("tecnica")
 }
 
 impl Obligacion {
@@ -58,6 +66,12 @@ impl Obligacion {
     #[must_use]
     pub fn vencida(&self, ahora: i64) -> bool {
         ahora >= self.vence_ts()
+    }
+
+    /// Unanswered for a second term after its deadline: time to escalate.
+    #[must_use]
+    pub fn escalada(&self, ahora: i64) -> bool {
+        ahora >= self.vence_ts().saturating_add(plazo_secs(&self.nominal))
     }
 
     /// Idempotency key of the escalation: one row opens at most one

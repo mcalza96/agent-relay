@@ -296,11 +296,9 @@ impl Ejecutor for Publica {
     }
 }
 
-/// The red verdict's status publishes once however many passes run; the
-/// technical role resolves through the registry.
-#[test]
-fn red_merge_verdict_publishes_its_status_once() {
-    let mut mundo = Mundo::nuevo();
+/// Launch → PR → signed → queued → red merge verdict: the PR is `Devuelto`
+/// with the PM's `arreglar_pr` obligation open since `T0`.
+fn cadena_roja(mundo: &mut Mundo) {
     let (id, actor, en) = (
         PedidoId::nuevo(PEDIDO).expect("id"),
         Actor::nuevo("test").expect("actor"),
@@ -335,6 +333,40 @@ fn red_merge_verdict_publishes_its_status_once() {
     ] {
         assert!(mundo.registra(&evento), "{}", evento.nombre());
     }
+}
+
+/// A returned PR reminds its PM at the deadline and reaches the technical
+/// role (by registry) one term later, each once however many passes run.
+#[test]
+fn a_returned_pr_reminds_the_pm_then_escalates_to_tecnica_once() {
+    let mut mundo = Mundo::nuevo();
+    cadena_roja(&mut mundo);
+    let tecnica = |m: &Mundo| {
+        m.mensajes_por_clave()
+            .keys()
+            .filter(|k| k.starts_with("obligacion:") && k.ends_with(":tecnica"))
+            .count()
+    };
+    mundo.pasa(T0 + 30 * 60);
+    assert_eq!(tecnica(&mundo), 0, "first term: only the PM");
+    assert!(leidas(&mundo.raiz, "PM-rust") >= 1);
+    mundo.pasa(T0 + 60 * 60 - 1);
+    assert_eq!(tecnica(&mundo), 0);
+    for _ in 0..3 {
+        mundo.pasa(T0 + 60 * 60);
+    }
+    assert_eq!(tecnica(&mundo), 1, "second term: technical role, once");
+    for (clave, n) in mundo.mensajes_por_clave() {
+        assert_eq!(n, 1, "clave {clave} delivered {n} times");
+    }
+}
+
+/// The red verdict's status publishes once however many passes run; the
+/// technical role resolves through the registry.
+#[test]
+fn red_merge_verdict_publishes_its_status_once() {
+    let mut mundo = Mundo::nuevo();
+    cadena_roja(&mut mundo);
     let motor = Publica(RefCell::new(Vec::new()));
     for paso in 0..3 {
         pasar(&mundo.base, &mundo.raiz, T0 + paso, &motor).expect("pass");
