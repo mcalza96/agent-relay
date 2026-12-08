@@ -238,7 +238,7 @@ fn an_old_row_with_a_relative_root_reads_back_absolute_against_the_gestion() {
 #[test]
 fn a_merge_whose_pr_is_no_longer_open_leaves_the_queue_and_doubt_keeps_it() {
     let dir = tempfile::tempdir().unwrap();
-    let mut pr = |n: u64, head: &str| {
+    let pr = |n: u64, head: &str| {
         let mut m = merge_de_pr(Some(head), Some(head));
         m.pr = Some(n);
         cola_io::enqueue(dir.path(), m, "t").unwrap().fila.id

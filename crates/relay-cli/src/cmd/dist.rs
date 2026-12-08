@@ -1,13 +1,19 @@
-//! `relay dist build|publish|update` (RUST-92-DIST, part A).
+//! `relay dist build|publish|update|install` (RUST-92-DIST, part A;
+//! RUST-92B-INSTALL).
 //!
 //! `build` packages the checkout (`--seco` only lists the manifest,
 //! criterion 1); `publish` builds and creates the release behind the
 //! owner gate; `update` downloads, verifies and swaps atomically, with
-//! offline `--rollback`. `--payload-json` serves the Python bridges
-//! (`scripts/dist/*.py` keep the same CLI and delegate here).
+//! offline `--rollback`; `install` writes the project entries (pointer,
+//! plugins, harness hooks, binary-mode stubs). `--payload-json` serves the
+//! Python bridges (`scripts/dist/*.py` keep the same CLI and delegate here).
+//!
+//! `install` resolves what Python resolved: `--repo` (or the checkout in
+//! view), `relay` mode from the flag or the project config, `SCRUM_SELF_HOSTED`
+//! for self-hosted checkouts, and the adapters checkout behind the hooks.
 
 use relay_core::entorno::{Entorno, Sistema};
-use relay_dist::{build, publish, respaldo, update};
+use relay_dist::{build, instalar, publish, respaldo, update};
 use relay_git::GitCli;
 use std::path::{Path, PathBuf};
 
@@ -215,15 +221,130 @@ fn update_cli(args: &[String]) -> i32 {
     }
 }
 
-/// `relay dist build|publish|update --payload-json {...}` (bridge mode).
+/// Raw `relay` config value of the project (`--modo` wins over it).
+fn modo_crudo(args: &[String], repo: &Path) -> Result<Option<String>, String> {
+    if let Some(modo) = valor(args, "--modo") {
+        return Ok(Some(modo));
+    }
+    Ok(relay_config::leer(repo)
+        .ok()
+        .and_then(|cfg| cfg.relay)
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty()))
+}
+
+/// Management root behind the adapters-replica check: `--gestion`, the
+/// launcher variables, the project config, else the project itself
+/// (parity with `core.config.raiz_gestion`, minus the dev-marker route the
+/// bridge still owns).
+fn gestion_de(args: &[String], repo: &Path) -> PathBuf {
+    if let Some(gestion) = valor(args, "--gestion") {
+        return PathBuf::from(gestion);
+    }
+    for var in ["SCRUM_GESTION", "GESTION"] {
+        let crudo = Sistema.var(var).unwrap_or_default();
+        if !crudo.trim().is_empty() {
+            return PathBuf::from(crudo.trim());
+        }
+    }
+    if let Some(gestion) = relay_config::leer(repo)
+        .ok()
+        .and_then(|cfg| cfg.gestion)
+        .map(|g| g.trim().to_string())
+        .filter(|g| !g.is_empty() && g != "." && g != "./")
+    {
+        let ruta = PathBuf::from(&gestion);
+        if ruta.is_absolute() {
+            return ruta;
+        }
+        return repo.join(ruta);
+    }
+    repo.to_path_buf()
+}
+
+/// Adapters checkout behind the hooks: `--adapters-dir`, the checkout in
+/// view, else the project itself.
+fn adapters_de(args: &[String], repo: &Path) -> PathBuf {
+    if let Some(dir) = valor(args, "--adapters-dir") {
+        return PathBuf::from(dir);
+    }
+    if let Some(raiz) = crate::enrutador::raiz_repo() {
+        let dir = raiz.join("adapters");
+        if dir.is_dir() {
+            return dir;
+        }
+    }
+    repo.join("adapters")
+}
+
+/// `relay dist install`: entradas del proyecto (`--check` verifica, `--replace` reescribe).
+fn install_cli(args: &[String]) -> i32 {
+    const PROG: &str = "relay dist install";
+    let Some(repo) = repo_de(args) else {
+        return falla(PROG, "sin checkout a la vista (pasa --repo DIR)");
+    };
+    let crudo = match modo_crudo(args, &repo) {
+        Ok(crudo) => crudo,
+        Err(e) => return falla(PROG, &e),
+    };
+    let modo = match relay_dist::entradas::modo_de(crudo.as_deref()) {
+        Ok(modo) => modo,
+        Err(e) => return falla(PROG, &e),
+    };
+    // Binario sin pyz no instala nada (paridad con `install.py`).
+    let pyz = match modo {
+        relay_dist::entradas::Modo::Binario => {
+            relay_dist::entradas::ruta_binario(&repo, crudo.as_deref())
+        }
+        relay_dist::entradas::Modo::Codigo => None,
+    };
+    let auto =
+        instalar::modo_auto_hospedado(&repo, &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default());
+    let gestion = gestion_de(args, &repo);
+    let adapters_dir = adapters_de(args, &repo);
+    // El prefijo sale del checkout en vista, como el puerto Python.
+    let base = match (valor(args, "--adapters-dir"), crate::enrutador::raiz_repo()) {
+        (Some(_), Some(raiz)) => raiz.join("adapters"),
+        _ => adapters_dir.clone(),
+    };
+    let p = instalar::Parametros {
+        project: &repo,
+        gestion: &gestion,
+        adapters_dir: &adapters_dir,
+        adapters_base: &base,
+        modo,
+        check: tiene(args, "--check"),
+        replace: tiene(args, "--replace"),
+        auto,
+        pyz: pyz.as_deref(),
+        modulos: relay_dist::entradas::ENTRADAS,
+    };
+    match instalar::instalar(&p) {
+        Ok(hecho) => {
+            print!("{}", instalar::informe(&hecho, p.check));
+            if hecho.errores.is_empty() {
+                0
+            } else {
+                1
+            }
+        }
+        Err(e) => falla(PROG, &e.to_string()),
+    }
+}
+
+/// `relay dist build|publish|update|install --payload-json {...}` (bridge mode).
 fn puente(args: &[String]) -> i32 {
     const PROG: &str = "relay dist";
     let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
-        eprintln!("uso: relay dist <build|publish|update> --payload-json {{\"op\":OP, ...}}");
+        eprintln!(
+            "uso: relay dist <build|publish|update|install> --payload-json {{\"op\":OP, ...}}"
+        );
         return 2;
     };
     let Some(crudo) = args.get(indice + 1) else {
-        eprintln!("uso: relay dist <build|publish|update> --payload-json {{\"op\":OP, ...}}");
+        eprintln!(
+            "uso: relay dist <build|publish|update|install> --payload-json {{\"op\":OP, ...}}"
+        );
         return 2;
     };
     let carga: serde_json::Value = match serde_json::from_str(crudo) {
@@ -238,6 +359,7 @@ fn puente(args: &[String]) -> i32 {
         Some("build") => build::atender(&carga),
         Some("publish") => publish::atender(&carga, &path),
         Some("update") => update::atender(&carga, &path),
+        Some("install") => instalar::atender(&carga),
         Some(otro) => Err(format!("dist: subcomando desconocido ({otro})")),
         None => Err("dist: falta el subcomando (build|publish|update)".to_string()),
     };
@@ -268,8 +390,9 @@ pub fn run(args: &[String]) -> i32 {
         Some("build") => build_cli(&args[1..]),
         Some("publish") => publish_cli(&args[1..]),
         Some("update") => update_cli(&args[1..]),
+        Some("install") => install_cli(&args[1..]),
         _ => {
-            eprintln!("uso: relay dist <build|publish|update> [--seco] ...");
+            eprintln!("uso: relay dist <build|publish|update|install> [--seco] ...");
             2
         }
     }
