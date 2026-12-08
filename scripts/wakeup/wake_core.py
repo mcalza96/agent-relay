@@ -13,14 +13,11 @@ import contextlib
 import datetime
 import fcntl
 import os
-import re
 
 from core import rust_puente as _puente
 
 FORMATO = "%Y-%m-%d %H:%M %z"
 
-AGRUPABLES = frozenset({"aviso", "oportunidades"})
-_ETIQUETA = re.compile(r"^\[([^\]]+)\]")
 
 TOPE_RONDAS = 100
 
@@ -52,24 +49,9 @@ def ids_anunciados(root: str, pm: str, sid: str) -> set[str]:
                                        "sid": sid})["ids"])
 
 
-def no_despertable_anunciado(root: str, pm: str, sid: str) -> bool:
-    return bool(_puente.llamar("motor", {"op": "despertar.anunciados",
-                                        "root": root, "pm": pm,
-                                        "sid": sid})["no_despertable"])
-
-
-def etiqueta_de(texto: str) -> str:
-    m = _ETIQUETA.match(texto or "")
-    return m.group(1).lower() if m else ""
-
-
 def ultimo_despertar(root: str, pm: str) -> float | None:
     return _puente.llamar("motor", {"op": "despertar.ultimo",
                                     "root": root, "pm": pm})["ts"]
-
-
-def es_agrupable(mensaje) -> bool:
-    return etiqueta_de(getattr(mensaje, "text", "") or "") in AGRUPABLES
 
 
 @contextlib.contextmanager

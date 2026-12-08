@@ -19,7 +19,7 @@ import statistics
 import core.signatures as firmas
 from worktree.state import recibos as leer_recibos
 from wakeup.token_samples import (
-    MUESTRA_INTERVALO_S, TOKEN_CLAVES, _dev_lector_puerto,
+    MUESTRA_INTERVALO_S, _dev_lector_puerto,
     muestrear_tokens, ruta_muestras, totales_sesion,
 )
 
@@ -328,49 +328,3 @@ def observa_devs(gestion: str, desde: str | None = None,
     return _dev_tabla(gestion, filas, rel,
                       desde=fecha_desde.date().isoformat()
                       if fecha_desde is not None else None)
-
-
-def tokens_en_ventana(ev, desde, hasta, tz) -> tuple | None:
-    """Tokens de una muestra dentro de [desde, hasta]; un hueco se reparte por día.
-
-    TOKENS-SIN-HUECO: el delta de una muestra normal se cuenta entero (el llamador
-    ya filtró su sello). El de un hueco se prorratea entre los días que cubre: la
-    parte de ayer cae fuera de la ventana de hoy, nunca se le carga entera. El
-    redondeo es acumulado para que la suma de todos los días vuelva a dar el delta.
-    Sin tramo fiable se devuelve None (CIEGO), no se inventa un reparto.
-    """
-    import core.records as registros
-    tok = ev.get("tokens")
-    if not isinstance(tok, dict):
-        return None
-    vals = [tok.get(c) for c in TOKEN_CLAVES]
-    if not all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
-        return None
-    if not ev.get("hueco"):
-        return tuple(vals)
-    ini, fin = registros.epoch(ev.get("desde")), registros.epoch(ev.get("hasta"))
-    if ini is None or fin is None or fin <= ini:
-        return None
-    lo, hi, total = max(desde, ini), min(hasta, fin), fin - ini
-    if hi <= lo:
-        return None
-    cortes = [ini]
-    dia = datetime.datetime.fromtimestamp(ini, tz).replace(
-        hour=0, minute=0, second=0, microsecond=0)
-    while True:
-        borde = (dia + datetime.timedelta(days=1)).timestamp()
-        if borde >= fin:
-            break
-        cortes.append(borde)
-        dia += datetime.timedelta(days=1)
-    cortes.append(fin)
-    out = []
-    for i in range(3):
-        parte = 0
-        for a, b in zip(cortes, cortes[1:]):
-            a2, b2 = max(a, lo), min(b, hi)
-            if b2 > a2:
-                parte += (round(vals[i] * (b2 - ini) / total)
-                          - round(vals[i] * (a2 - ini) / total))
-        out.append(parte)
-    return tuple(out)
