@@ -269,6 +269,17 @@ fn without_the_flag_the_missing_preview_notice_names_the_line_command() {
     assert!(aviso.starts_with("[encargo]"), "{fila}");
     assert!(aviso.contains("registrar-preview"), "{aviso}");
     assert!(aviso.contains("--linea linea-x --sin-preview"), "{aviso}");
+    assert_eq!(fila["merge_auto"]["estado"], "merge-pendiente", "{fila}");
+    let mut buzones: Vec<String> = std::fs::read_dir(&c.root)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("no hay preview registrado"))
+        })
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    buzones.sort();
+    assert_eq!(buzones, vec!["claude.md".to_string()]);
     let r: Value = serde_json::from_str(
         &std::fs::read_to_string(c.root.join(".lanzar/T-1.delivery")).unwrap(),
     )
@@ -291,4 +302,5 @@ fn a_real_preview_leaves_no_missing_preview_notice() {
     .unwrap();
     let fila = firmar(&c, "claude", None, false).unwrap();
     assert!(fila.get("aviso_preview").is_none(), "{fila}");
+    assert_ne!(fila["merge_auto"]["estado"], "merge-encolado", "{fila}");
 }
