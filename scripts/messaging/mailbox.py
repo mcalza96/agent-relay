@@ -752,25 +752,25 @@ def main(argv: list[str] | None = None) -> int:
     lz.add_argument("--linea", help="rama pm/<línea>; por defecto, la línea abierta del PM (se abre si no tiene)")
     lz.add_argument("--harness", help="nombre del adapter; por defecto, el del servicio")
     lz.add_argument("--retry", action="store_true", help="devolución explícita del PM tras revisar una entrega; no salta pedidos activos o inciertos")
+    lz.add_argument("--no-mecanico", metavar="MOTIVO", default=None, help="el relanzamiento no es mecánico porque MOTIVO; queda registrado en el evento")
     args = ap.parse_args(argv)
 
     try:
         if args.cmd not in ("lanzar", "hook"):  # lanzar has its own check; a hook never fails
             args.root = mailbox_arg(args.root, create=args.cmd == "send")
         if args.cmd == "lanzar":
-            print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project, linea=args.linea, harness=args.harness))
+            print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project,
+                         linea=args.linea, harness=args.harness, no_mecanico=args.no_mecanico))
             proyectos.suelto("lanzar", args.root)  # FONDO-A-EVENTOS: el tick corre ya
             return 0
         elif args.cmd == "send":
-            if (args.msg is None) == (args.text is None):
-                raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
+            if (args.msg is None) == (args.text is None): raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
             if args.pide:
                 print(pedir(args.root, args.pide, args.ticket,
                             args.msg if args.msg is not None else args.text,
                             args.sender, args.head, args.reemplazo))
                 return 0
-            if not args.to:
-                raise ValueError("send necesita --to (o --pide)")
+            if not args.to: raise ValueError("send necesita --to (o --pide)")
             destino_valido.validar_cli(args.root, args.to)
             print(send(args.root, args.to, args.sender, args.msg if args.msg is not None else args.text, re=args.re))
         elif args.cmd == "read":

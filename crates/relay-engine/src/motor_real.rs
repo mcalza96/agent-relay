@@ -244,6 +244,7 @@ pub(crate) fn recibo_lite(pid: &str, d: &Value) -> relay_request::register_pr::R
         ticket: s("ticket"),
         rama: s("branch").unwrap_or_default(),
         estado: s("status"),
+        sha: s("commit").or_else(|| s("sha")),
         pr: d.get("pr").and_then(Value::as_u64),
         pr_rama: s("pr_branch").or_else(|| s("pr_abierta_rama")),
         pr_abierta: d.get("pr_abierta").and_then(Value::as_u64),

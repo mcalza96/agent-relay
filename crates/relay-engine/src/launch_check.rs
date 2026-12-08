@@ -272,3 +272,163 @@ pub fn op_check_launch(payload: &Value) -> Result<Value, String> {
         json!({"error": refusal(raiz, &ticket, linea, retry), "sin_fila": falta_fila(raiz, &ticket)}),
     )
 }
+
+/// Gate row inputs of the mechanical check, gathered caller-side from
+/// `gates.jsonl` (the single `verde` predicate decides over them).
+#[derive(Debug, Clone, Default)]
+pub struct FilaMecanica {
+    /// Row start (`inicio`): the latest row of the head decides.
+    pub inicio: String,
+    /// Book result (`resultado`).
+    pub resultado: String,
+    /// Gated head (`sha`).
+    pub sha: String,
+    /// Skipped counts (`sin`).
+    pub sin: Vec<String>,
+    /// Gate mode (`modo`).
+    pub modo: Option<String>,
+    /// `"tests" in fila` (for `verde`).
+    pub tiene_tests: bool,
+    /// `fila["tests"] is None` (for `verde`).
+    pub tests_nulo: bool,
+    /// Inherited-red overlap (`_cruza_completa_pre_fix`, for `verde`).
+    pub cruza: bool,
+    /// No named failing test: a test red is never mechanical.
+    pub fallos_vacios: bool,
+    /// Red phase from the row's log (`[fase-roja]`), if any.
+    pub fase: Option<String>,
+}
+
+/// Whether `fase` is one of the mechanical phases: exact or cut to the 120
+/// characters `[fase-roja]` keeps, either way.
+fn es_mecanica(fase: &str, mecanicas: &[String]) -> bool {
+    let fase = fase.trim();
+    if fase.is_empty() {
+        return false;
+    }
+    mecanicas.iter().any(|m| {
+        let m = m.trim();
+        !m.is_empty() && (m == fase || fase.contains(m) || m.contains(fase))
+    })
+}
+
+/// The mechanical refusal of a relaunch (PM-MECHANICAL-BY-CODE 2), or `None`
+/// when it may launch.
+///
+/// A green head without delivery is delivered by the PM from its worktree,
+/// never relaunched; a red whose only failing phase the project declares
+/// mechanical (`[retoque] fases`) is fixed with `retocar`. Anything else
+/// (delivered, unknown, infra red, test red, non-mechanical phase) launches.
+/// An empty head or attempt fails open: nothing mechanical is known.
+#[must_use]
+pub fn rechazo_mecanico(
+    root: &str,
+    intento: &str,
+    cabeza: &str,
+    entregado: bool,
+    filas: &[FilaMecanica],
+    mecanicas: &[String],
+) -> Option<String> {
+    if intento.is_empty() || cabeza.is_empty() {
+        return None;
+    }
+    let ultima = filas
+        .iter()
+        .filter(|f| f.sha == cabeza)
+        .max_by_key(|f| f.inicio.clone())?;
+    if relay_gate::verdict::es_verde(
+        &ultima.resultado,
+        Some(&ultima.sha),
+        &ultima.sin,
+        ultima.modo.as_deref(),
+        ultima.tiene_tests,
+        ultima.tests_nulo,
+        ultima.cruza,
+    ) {
+        if entregado {
+            return None;
+        }
+        let corto = &cabeza[..12.min(cabeza.len())];
+        return Some(format!(
+            "el intento {intento} dejó {corto} en verde sin entregar: entrega tú desde su \
+             worktree: `relay dev_worktree entregar {root} --pedido {intento} --commit {cabeza}`"
+        ));
+    }
+    if !relay_gate::verdict::es_rojo(&ultima.resultado) || !ultima.fallos_vacios || entregado {
+        return None;
+    }
+    let fase = ultima.fase.as_deref().unwrap_or("");
+    if !es_mecanica(fase, mecanicas) {
+        return None;
+    }
+    Some(format!(
+        "el intento {intento} solo falla en fase mecánica ({fase}): retoque mecánico: \
+         `relay dev_worktree retocar {root} --pedido {intento}`"
+    ))
+}
+
+/// `request.check_mecanico`: `{root, intento, cabeza, entregado, filas,
+/// mecanicas}` → `{"rechazo": str|null}`.
+pub fn op_check_mecanico(payload: &Value) -> Result<Value, String> {
+    let texto = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let lista = |v: &Value, k: &str| {
+        v.get(k)
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let filas: Vec<FilaMecanica> = payload
+        .get("filas")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|f| FilaMecanica {
+                    inicio: texto(f, "inicio"),
+                    resultado: texto(f, "resultado"),
+                    sha: texto(f, "sha"),
+                    sin: lista(f, "sin"),
+                    modo: f.get("modo").and_then(Value::as_str).map(str::to_string),
+                    tiene_tests: f
+                        .get("tiene_tests")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    tests_nulo: f
+                        .get("tests_nulo")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    cruza: f.get("cruza").and_then(Value::as_bool).unwrap_or(false),
+                    fallos_vacios: f
+                        .get("fallos_vacios")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    fase: f.get("fase").and_then(Value::as_str).map(str::to_string),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mecanicas: Vec<String> = payload
+        .get("mecanicas")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({
+        "rechazo": rechazo_mecanico(
+            payload.get("root").and_then(Value::as_str).unwrap_or(""),
+            payload.get("intento").and_then(Value::as_str).unwrap_or(""),
+            payload.get("cabeza").and_then(Value::as_str).unwrap_or(""),
+            payload.get("entregado").and_then(Value::as_bool).unwrap_or(false),
+            &filas,
+            &mecanicas,
+        ),
+    }))
+}

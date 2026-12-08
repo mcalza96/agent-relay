@@ -120,6 +120,21 @@ pub struct Regla {
     pub ruta: String,
 }
 
+/// `[retoque]`: mechanical fix-up the PM runs in the request's worktree
+/// (`relay dev_worktree retocar`, PM-MECHANICAL-BY-CODE): language-agnostic
+/// shell commands plus the gate phases those commands heal (the launcher
+/// refuses a relaunch whose red is only in one of them).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RetoqueCfg {
+    /// Shell commands, run with `sh -c` in the worktree (`cargo fmt`, ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comandos: Vec<String>,
+    /// Gate phases these commands heal (`cargo fmt --check`, clippy, ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fases: Vec<String>,
+}
+
 /// Config del proyecto: cada clave de hoy, estricta (M-56).
 ///
 /// `ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`
@@ -206,6 +221,10 @@ pub struct ProyectoConfig {
     /// Project-declared resource locations: shared stores (`[resources.cache]`, absent changes nothing) and build dirs (RESOURCES-LIFECYCLE).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<ResourcesCfg>,
+    /// `[retoque]`: mechanical fix-up of the PM; absent changes nothing
+    /// (`retocar` refuses naming the section).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retoque: Option<RetoqueCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -244,6 +263,7 @@ impl Default for ProyectoConfig {
             estado: None,
             fallos_conocidos: None,
             resources: None,
+            retoque: None,
         }
     }
 }

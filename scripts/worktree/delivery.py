@@ -43,8 +43,6 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
         fuente = installation.contenido_fuente(name)
         if fuente is None: raise ValueError("sin skill instalada no se valida el modo auto-hospedado")
         relativa = installation.ruta_fuente(name)
-        # La fuente real no es una entrada generada: no está en el lote de
-        # `_blob` (rutas de `entries`), se lee directo del commit de main.
         try:
             en_main = _blob(project, main, relativa)
         except ValueError:
@@ -79,8 +77,6 @@ def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> Non
     tip = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
     if _ancestor(project, main, tip):
         return
-    # El aborto del merge automático vive en sync_line, bajo el mismo launch_lock
-    # que lo inició. Aquí solo se propaga: un merge ajeno en curso queda intacto.
     sync_line(root, entry["linea"], abort_on_conflict=True)
 
 
@@ -109,12 +105,16 @@ def prepare(root: str, entry: dict) -> dict:
             raise ValueError("el directorio existente pertenece a otro pedido")
         return current
     gestion = str(Path(root).resolve().parent)
-    # Antes de mover la fila a in progress: un predecesor abierto no crea worktree.
     _exigir_lanzable(gestion, entry)
     if Path(directory).exists():
         raise ValueError("el directorio del pedido ya existe sin metadata válida")
     if rama_pr:
         base = git(project, "rev-parse", f"refs/heads/{branch}^{{commit}}")
+    elif entry.get("rama_previa"):
+        # RETRY-SIN-PR: el reintento parte de la cabeza previa aunque choque con main.
+        base = entry.get("base_previa") or git(project, "rev-parse", f"refs/heads/{entry['rama_previa']}^{{commit}}")
+        if not _ancestor(project, main, base):
+            print(f"aviso: la base {base[:12]} del intento previo {entry.get('intento_previo')} choca con main ({main[:12]}); se parte de ella de todos modos")
     elif entry.get("linea"):
         ln = line(root, entry["linea"])
         if ln["project"] != project or ln["pm"] != entry.get("pm"):
@@ -130,9 +130,7 @@ def prepare(root: str, entry: dict) -> dict:
         git(project, "worktree", "add", "--force", directory, branch)
     else:
         git(project, "worktree", "add", "-b", branch, directory, base)
-    # El lock de Git añade protección aun frente a limpiadores que no conocen la metadata.
     git(project, "worktree", "lock", "--reason", "pedido pendiente de integración y gate", directory)
-    # BUILD-COMPARTIDO: cualquier `cargo` del dev usa la caché del repo.
     from core import build_cache
     build_cache.fijar_en_worktree(directory)
     valores = {"id": entry["id"], "project": project, "branch": branch, "base": base,
@@ -165,11 +163,8 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
 
     The frontier reconcile stays here until its ticket; every failure is reported at once (ENTREGAR-REVISAR).
     """
-    answer = _motor("delivery.validate", entry=_entry(root, request_id), commit=commit, cwd=str(cwd),
-                    casa=os.environ.get("AGENT_RELAY_DIR") or None)
+    answer = _motor("delivery.validate", entry=_entry(root, request_id), commit=commit, cwd=str(cwd), casa=os.environ.get("AGENT_RELAY_DIR") or None)
     entry, sha, errores = answer["entry"], answer["sha"], list(answer.get("errors") or [])
-    # FILES-SOLO-SOLAPE: off-estimate Files paths never block; the native op
-    # returns them as notices and entregar only prints them for the owning PM.
     for aviso in answer.get("avisos") or []:
         print(aviso)
     try:
