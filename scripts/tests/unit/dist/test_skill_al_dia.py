@@ -6,8 +6,7 @@ barrido (SKILL-SIGUE-MAIN). El rechazo y el aviso al PO los manda `verificar()`,
 una sola vez por sha; `mergear` no agrega su propio `pull` ni su aviso
 duplicado. Todo con dobles, sin procesos reales (protocolo-tests M-49):
 `skill_al_dia.sincronizar`, `dw_cierre.git`, `install.skill_dir`, `inbox.send`,
-`pr_watch._gh`, `dw_cierre._ancestor`, `dw_cierre._traer_revision` y
-`dw_cierre._candados_borrados` son falsos; reales son
+`pr_watch._gh`, `dw_cierre._ancestor`, `dw_cierre._traer_revision` son falsos; reales son
 `dw_cierre._actualizar_skill_instalada`, `dw_cierre._merge_pr` y el registro en
 gates.jsonl (archivos).
 """
@@ -101,7 +100,6 @@ class SkillAlDiaTest(unittest.TestCase):
         with git, skill_dir, send, sync, \
                 patch.object(dw_cierre, "_traer_revision", return_value=None), \
                 patch.object(dw_cierre, "_fusionar", return_value=self.nuevo), \
-                patch.object(dw_cierre, "_candados_borrados", return_value=None), \
                 patch.object(dw_cierre, "_exigir_frontera", return_value=None), \
                 patch.object(dw_cierre.pr_mergeada, "_vista_pr",
                              return_value={"state": "OPEN", "headRefOid": self.head}), \

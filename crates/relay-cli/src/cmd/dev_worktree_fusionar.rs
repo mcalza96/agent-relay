@@ -1,7 +1,8 @@
 //! `relay dev_worktree fusionar <root> --project P --pr N --head H [--base B]
-//! [--fila G] [--ticket T] [--vista JSON]`: the merge chain of one PR, native
-//! (was `worktree/cadena.py`). Prints `{"fusion": F}` (exit 0); a red exits 1,
-//! a gate past its timeout 3, a text conflict 4, anything else 2, reason on stderr.
+//! [--fila G] [--ticket T] [--vista JSON] [--candados-ok M]`: the merge chain
+//! of one PR, native (was `worktree/cadena.py`). It refuses deleted assertions
+//! without a reason first. Prints `{"fusion": F}` (exit 0); a red exits 1, a gate past its
+//! timeout 3, a text conflict 4, anything else 2, reason on stderr.
 //! Without `--base` the start is the F of the queue row ahead, else main.
 
 use relay_engine::merge_cadena::{base_inicial, fusionar, turno, Fin, Mundo, Paso, Puerta, Turno};
@@ -190,6 +191,13 @@ fn ejecutar(args: &[String]) -> Result<Fin, (i32, String)> {
         .transpose()?
         .unwrap_or_default();
     let config = relay_config::proyecto::leer(&project).map_err(|e| dos(e.to_string()))?;
+    let globs = (config.tests_glob.clone())
+        .unwrap_or_else(|| relay_rules::red::TESTS_GLOB_DEFAULT.to_string());
+    let motivo = flag(args, "--candados-ok");
+    match relay_gate::borrados::revisar(&GitCli, &project, &head, motivo.as_deref(), &globs) {
+        Ok(relay_gate::borrados::Salida::Pasa(_)) => {}
+        Ok(relay_gate::borrados::Salida::Rechazo(t)) | Err(t) => return Err((2, t)),
+    }
     let gestion = relay_engine::lanzamiento::gestion_de(&project);
     let real = Real {
         tool: crate::enrutador::raiz_repo().unwrap_or_else(|| project.clone()),

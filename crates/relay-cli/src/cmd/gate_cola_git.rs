@@ -89,15 +89,6 @@ pub fn despachar(op: &str, payload: &Value) -> i32 {
                 |main| json!({"main": main}),
             )
         }
-        "fusion.push" => {
-            let (git, repo) = git_repo(payload);
-            let fusion = texto(payload.get("fusion")).unwrap_or_default();
-            let main = texto(payload.get("main")).unwrap_or_default();
-            git_ok(
-                relay_git::empujar(&git, &repo, &fusion, &main),
-                |()| json!({"ok": true}),
-            )
-        }
         "origin.owner" => {
             let (git, repo) = git_repo(payload);
             responder(json!({"dueno": relay_git::fusion::dueno_de_origen(&git, &repo)}))
