@@ -151,3 +151,45 @@ fn only_an_encargo_from_a_person_to_a_pm_opens_one() {
     id_of(&send(inbox, "claude", "PM-x", "[aviso] main avanzó", None));
     assert!(abiertos(inbox).is_empty());
 }
+
+#[test]
+fn objeto_is_checked_before_writing_and_kept_on_the_obligation() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let root = inbox.to_string_lossy().into_owned();
+    let con_objeto = |to: &str, text: &str, objeto: &str| {
+        relay(
+            inbox,
+            &[
+                "inbox",
+                "send",
+                root.as_str(),
+                "--to",
+                to,
+                "--from",
+                "claude",
+                "--objeto",
+                objeto,
+                text,
+            ],
+        )
+    };
+    // A malformed object, or an object on a message that opens nothing.
+    for (to, text, objeto) in [
+        ("PM-x", "[encargo] registra", "pr:12a"),
+        ("PM-x", "[encargo] registra", "issue:3"),
+        ("PM-x", "[aviso] registrada", "pr:12"),
+        ("claude", "[encargo] registra", "pr:12"),
+    ] {
+        let out = con_objeto(to, text, objeto);
+        assert!(!out.status.success(), "--objeto {objeto} to {to} accepted");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--objeto"));
+    }
+    assert_eq!(mensajes(inbox, "PM-x") + mensajes(inbox, "claude"), 0);
+
+    id_of(&con_objeto("PM-x", "[encargo] registra la R3", "pr:1288"));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    assert_eq!(filas.len(), 1);
+    assert_eq!(filas[0].objeto.as_deref(), Some("pr:1288"));
+}

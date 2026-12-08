@@ -47,8 +47,8 @@ fn an_unanswered_encargo_reminds_then_escalates_once() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::encargos::abrir(&base, "PM-x", "M-7", "claude", ABIERTA).expect("open");
-    relay_log::encargos::abrir(&base, "PM-x", "M-8", "claude", ABIERTA).expect("open");
+    relay_log::encargos::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    relay_log::encargos::abrir(&base, "PM-x", "M-8", "claude", ABIERTA, None).expect("open");
     relay_log::encargos::cerrar(&base, "PM-x", "M-8", "respuesta M-9 en claude", ABIERTA)
         .expect("close");
     let t0 = epoch_of(ABIERTA).expect("epoch");
@@ -84,5 +84,43 @@ fn an_unanswered_encargo_reminds_then_escalates_once() {
     assert!(
         !textos(inbox, "PM-x").concat().contains("M-8"),
         "the answered encargo was reminded"
+    );
+}
+
+#[test]
+fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::encargos::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, Some("pr:5"))
+        .expect("open");
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
+         ('T--1', 'recibo.escrito', '{\"status\":\"delivered\",\"pr\":5,\"pr_head\":\"abc\"}',
+          'test', '2026-12-08T15:10:00Z', 'o-1')",
+        [],
+    )
+    .expect("event");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+
+    let reporte = pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica).expect("pass");
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "reminded a fulfilled encargo"
+    );
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated a fulfilled encargo"
+    );
+    assert!(relay_log::encargos::abiertos(&base)
+        .expect("rows")
+        .is_empty());
+    assert!(
+        reporte
+            .lineas
+            .iter()
+            .any(|l| l == "encargo M-7 de PM-x: pr 5 registrada en abc"),
+        "{:?}",
+        reporte.lineas
     );
 }

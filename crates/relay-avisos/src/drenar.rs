@@ -327,7 +327,8 @@ pub fn pasar(
 }
 
 /// EVENTOS-T1e: remind each PM of its unanswered `[encargo]` after one term
-/// and escalate to the technical role after two, each once.
+/// and escalate to the technical role after two, each once; T1f closes first
+/// the ones whose declared object already moved.
 fn pasar_encargos(
     base: &Connection,
     raiz: &Path,
@@ -339,6 +340,13 @@ fn pasar_encargos(
     use crate::encargos::{clave, escalamiento, paso, recordatorio, Paso};
     let inbox = raiz.to_string_lossy();
     for e in relay_log::encargos::abiertos(base)? {
+        if let Some(cierre) = relay_log::encargos::cumplido(base, &e)? {
+            relay_log::encargos::cerrar(base, &e.para, &e.id, &cierre, cuando)?;
+            reporte
+                .lineas
+                .push(format!("encargo {} de {}: {cierre}", e.id, e.para));
+            continue;
+        }
         let Some(abierta) = crate::obligaciones::epoch_of(&e.abierta_ts) else {
             reporte.omitidas += 1;
             continue;

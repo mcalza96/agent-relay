@@ -69,6 +69,8 @@ mod gate_cola_git;
 mod gate_deliver;
 #[path = "cmd/inbox.rs"]
 mod inbox;
+#[path = "cmd/inbox_encargo.rs"]
+mod inbox_encargo;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
 #[path = "cmd/log.rs"]

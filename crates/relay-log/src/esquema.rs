@@ -49,6 +49,9 @@ CREATE TABLE IF NOT EXISTS encargos(
   abierta_ts TEXT NOT NULL,
   cerrada_ts TEXT,
   cierre TEXT,
+  objeto TEXT,
+  desde INTEGER NOT NULL DEFAULT 0,
+  head TEXT,
   PRIMARY KEY(para, id)
 );
 CREATE TABLE IF NOT EXISTS recibos(
@@ -118,5 +121,6 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
          PRAGMA foreign_keys=ON;",
     )?;
     base.execute_batch(DDL)?;
+    crate::encargos::migrar(&base)?;
     Ok(base)
 }
