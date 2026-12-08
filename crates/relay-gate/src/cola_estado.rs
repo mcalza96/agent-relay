@@ -30,6 +30,16 @@ pub fn terminar(
     } else if estado == "error" && detalle.as_deref().unwrap_or("").contains(SIN_VEREDICTO) {
         estado = "interrumpido".to_string();
     }
+    if pedidos[i].estado == "espera" && estado == "rojo" {
+        // ROJO-ATRIBUIDO: the alarm already attributed this red to main and
+        // put the row on hold; the worker's own "rojo" must not undo it.
+        if let Some(d) = detalle {
+            pedidos[i]
+                .resto
+                .insert("detalle".to_string(), Value::String(d));
+        }
+        return Some(i);
+    }
     if pedidos[i].tipo == "merge"
         && es_terminal(&estado)
         && detalle.as_deref().unwrap_or("").is_empty()
