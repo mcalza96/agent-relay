@@ -9,7 +9,7 @@ use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_core::estado::Pedido;
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn usage() -> i32 {
     eprintln!(
@@ -29,13 +29,15 @@ fn inbox_root(args: &[String]) -> PathBuf {
         i += 1;
     }
     if let Some(dir) = flag {
-        return PathBuf::from(dir);
+        return relay_core::inbox::resolve_inbox(Path::new(dir));
     }
     let sistema = Sistema;
     if let Some(dir) = sistema.var("RELAY_INBOX") {
-        return PathBuf::from(dir);
+        return relay_core::inbox::resolve_inbox(Path::new(&dir));
     }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    relay_core::inbox::resolve_inbox(
+        &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    )
 }
 
 fn text_field(
