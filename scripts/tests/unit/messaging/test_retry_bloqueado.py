@@ -16,6 +16,8 @@ from messaging import launch_queue  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402 -- puente de messaging.launch_queue
 from messaging import store as dw_estado  # noqa: E402
 from worktree.state import receipt  # noqa: E402
+from integracion import integracion  # noqa: E402 -- refusal runs in the real binary (D-329)
+import worktree_fixture  # noqa: E402 -- slow-test marker for the real binary
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 TICKET = "RETRY-BLOQUEADO"
@@ -79,6 +81,8 @@ class RetryBloqueadoTest(unittest.TestCase):
                          ("superseded", nuevo))
         self.assertEqual(dw_estado.estado_recibo(str(self.root), {"id": BLOQ}), "superseded")
 
+    @integracion  # D-329: the refusal lives in the real binary, not in the double
+    @worktree_fixture.lento("binario relay real: el rechazo de duplicados corre en Rust (D-329)")
     def test_sin_retry_sigue_rechazando_y_no_toca_el_recibo(self):
         self.bloqueado()
         antes = self.recibo()
@@ -97,6 +101,8 @@ class RetryBloqueadoTest(unittest.TestCase):
 
     # --- criterio 2 ------------------------------------------------------
 
+    @integracion  # D-329: the refusal lives in the real binary, not in the double
+    @worktree_fixture.lento("binario relay real: el rechazo de duplicados corre en Rust (D-329)")
     def test_json_vivo_frena_el_retry(self):
         self.bloqueado(sufijo=".json")
         self.assertEqual(BLOQ, inbox.pedido_abierto(str(self.root), TICKET, retry=True))
@@ -104,6 +110,8 @@ class RetryBloqueadoTest(unittest.TestCase):
             self.lanzar(retry=True)
         self.assertEqual(self.encolados(), [f"{BLOQ}.json"])
 
+    @integracion  # D-329: the refusal lives in the real binary, not in the double
+    @worktree_fixture.lento("binario relay real: el rechazo de duplicados corre en Rust (D-329)")
     def test_claim_vivo_frena_el_retry(self):
         self.bloqueado(sufijo=".json.claim")
         self.assertEqual(BLOQ, inbox.pedido_abierto(str(self.root), TICKET, retry=True))

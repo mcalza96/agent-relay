@@ -1155,22 +1155,6 @@ def _motor(carga: dict) -> dict:
         return _despertar_ronda(carga)
     if op == "despertar.cuota_atender":
         return _despertar_cuota_atender(carga)
-    if op == "request.check_duplicado":
-        # FLUJO-LANZAR-DUPLICADO: mirror of `launch_check::live_refusal`
-        # (pure over the payload, like `cola.pedido_abierto` above).
-        ticket = carga.get("ticket")
-        ticket = ticket if isinstance(ticket, str) else ""
-        pedido = carga.get("pedido_abierto")
-        pedido = pedido if isinstance(pedido, str) and pedido else None
-        sesion = carga.get("sesion_viva")
-        sesion = sesion if isinstance(sesion, str) and sesion else None
-        if pedido is None and sesion is None:
-            return {"error": None}
-        detalle = (f"{pedido} con dev vivo {sesion}" if pedido is not None and sesion is not None
-                   else f"{pedido} no observable" if pedido is not None
-                   else f"dev vivo {sesion}")
-        return {"error": f"en cola, no reintentes, mira inbox/.lanzar/log "
-                         f"(ticket {ticket} abierto: {detalle})"}
     raise RuntimeError(f"motor: op desconocida ({op})")
 
 
