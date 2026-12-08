@@ -286,7 +286,6 @@ fn two_reds_of_one_pr_leave_the_second_and_merge_retires_them() {
             hecho: Some(&hecho),
             objeto: Some(&objeto),
             head: Some(&head),
-            ..Envio::default()
         },
         &Env,
     )
