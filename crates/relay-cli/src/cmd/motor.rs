@@ -130,6 +130,7 @@ pub fn run(args: &[String]) -> i32 {
                 &binario,
                 &casa.to_string_lossy(),
                 &path_gate,
+                &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default(),
                 resto.iter().any(|a| a == "--retirar-fondo"),
             );
             if resto.iter().any(|a| a == "--seco") {
