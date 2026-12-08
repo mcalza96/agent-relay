@@ -9,7 +9,7 @@ use crate::lanzamiento::gestion_de;
 use relay_avisos::envio::Entorno;
 use relay_gate::cola::Entrada;
 use relay_gate::evidencia::{self, FilaJuez};
-use relay_gate::{atribucion, cola_io, cola_reintento, heredado};
+use relay_gate::{atribucion, cola_reintento, heredado};
 use relay_git::arbol::{Git, GitCli};
 use relay_request::alarmas::{self, Mundo};
 use serde_json::{json, Value};
@@ -104,23 +104,6 @@ impl Mundo for MundoAlarma {
         (!project.is_empty())
             .then(|| Self::git(Path::new(project), &["rev-parse", MAIN]))
             .flatten()
-    }
-
-    fn linea(&self, p: &Entrada) -> String {
-        let gestion = self.gestion(p);
-        let cola = cola_io::leer(&gestion).unwrap_or_default();
-        let libro = libro(&gestion);
-        let reposo = relay_core::reloj::SinReposo;
-        relay_gate::cola_linea::linea_estado(
-            p,
-            &relay_gate::cola_linea::Contexto {
-                cola: &cola,
-                libro: &libro,
-                ahora: self.entorno.ahora(),
-                reposo: &reposo,
-                motor_integra: false,
-            },
-        )
     }
 
     fn despertar_cola(&self, gestion: &Path) {

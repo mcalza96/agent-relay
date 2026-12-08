@@ -739,6 +739,24 @@ def _tick_skip(root: str, motivo: str) -> None:
 CUPO_LLENO_ESTADO = ".cupo-lleno"
 
 
+def _avisar_disco(root: str, razon: str | None) -> None:
+    """AVISO-DISCO: low disk stops every launch; the owner hears it once a day.
+
+    2026-12-08: free disk sat under the floor for over 20 min with 0 devs and
+    only `tick.log` knew. The key (objeto, head=day) sends one notice per day.
+    """
+    if not razon or "disk" not in razon:
+        return
+    from messaging import routing as ruteo
+    dia = time.strftime("%Y-%m-%d")
+    texto = (f"[al-dueño] disco bajo: el lanzador no arranca devs ({razon}). "
+             "Libera espacio (cachés de build, worktrees muertos) para reanudar.")
+    try:
+        ruteo.enviar(root, "al-dueno", "lanzador", texto, objeto="disco-bajo", head=dia)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"aviso: disco bajo sin enviar: {exc}", file=sys.stderr)
+
+
 def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int, razon: str | None = None) -> None:
     """Anota el tope lleno en tick.log solo cuando el conteo cambió.
 
@@ -756,7 +774,8 @@ def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int, razon: str | Non
     if anterior == firma:
         return
     motivo = f": {razon}" if razon else ""
-    _tick_skip(root, f"{'low disk' if razon and ('disk' in razon or 'disco' in razon.lower()) else 'cupo lleno'} {conteo}/{MAX_GLOBAL}; {desconocidos} en desconocido{motivo}")
+    _tick_skip(root, f"cupo lleno {conteo}/{MAX_GLOBAL}; {desconocidos} en desconocido{motivo}")
+    _avisar_disco(root, razon)
     try:
         crear_dir_estado(qdir_of(root))
         with abrir_estado(ruta, "w", encoding="utf-8") as f:

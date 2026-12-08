@@ -1,0 +1,12 @@
+---
+source: crates/relay-dist/tests/dist_build.rs
+expression: "normaliza(&build::manifiesto(&archivos, &version))"
+---
+paquete: relay.pyz <version> (commit <sha>)
+  adapters/a/b.py
+  scripts/.oculto.py
+  scripts/capas.py
+  scripts/cli/relay.py
+  scripts/core/layout.py
+  scripts/dw/algo.py
+  scripts/relay.py

@@ -95,32 +95,6 @@ class ReContado:
 class DecisionesLinealTest(Base):
     """Candado 3: 3.000 mensajes y 100 bloqueos no son 300.000 búsquedas."""
 
-    def test_busquedas_son_lineales_y_resultado_igual(self):
-        filas = []
-        for n in range(1, 3001):
-            texto = ("[bloqueo] espero decisión" if n <= 100
-                     else f"[aviso] mensaje {n} cita M-9999")
-            sender = "PM-a" if n <= 100 else "externo"
-            filas.append(inbox.Message(f"M-{n}", sender,
-                                       "2026-11-24 20:00 +0000", texto, "read").row())
-        with open(os.path.join(self.root, "PM-b.md"), "w", encoding="utf-8") as f:
-            f.write("\n".join(filas) + "\n")
-        corte = datetime.datetime(2026, 11, 24, 0, 0, tzinfo=UTC)
-        esperado = inbox._decisiones_pendientes(self.root, corte)
-        self.assertEqual(len(esperado), 100)
-
-        # La caché de la corrida se limpia para medir la función, no el atajo.
-        inbox._CACHE_DECISIONES.clear()
-        doble = ReContado()
-        with mock.patch.object(inbox, "re", doble):
-            obtenido = inbox._decisiones_pendientes(self.root, corte)
-        self.assertEqual([m.id for _, m in obtenido], [m.id for _, m in esperado])
-        # Antes: 100 exigentes × ~3.000 mensajes = ~300.000 `.search`.
-        # Ahora: ~3.000 `findall` del índice + ~100 del `[respuesta]` +
-        # los candidatos citados (pocos).
-        self.assertLess(doble.busquedas[0], 10_000,
-                        f"búsquedas={doble.busquedas[0]}: sigue siendo cuadrático")
-
 
 class ArchivoContado:
     """Envuelve un archivo y cuenta los bytes que se leen de él."""

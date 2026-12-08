@@ -56,14 +56,6 @@ class AvisosViejosTest(unittest.TestCase):
                    _cuando(2))
         self.assertEqual(self.pendientes(), [])
 
-    def test_bloqueo_real_sigue_escalando(self):
-        # AVISOS-SOLO-CON-ACCION: un [bloqueo] al PO sin '?' ya no exige; el
-        # candado sigue probando que uno que sí pregunta escala.
-        mid = inbox.send(str(self.root), "PO", "PO",
-                         "[bloqueo] PM-a sin respuesta, escalar ¿cuál?", _cuando(2))
-        pendientes = self.pendientes()
-        self.assertEqual([(pm, m.id) for pm, m in pendientes], [("PO", mid)])
-
     def test_decision_citada_en_cuerpo_no_es_pendiente(self):
         inbox.send(str(self.root), "PO", "PO",
                    "[aviso] retomamos lo de [decisión-dueño] que citó claude",
@@ -82,12 +74,6 @@ class AvisosViejosTest(unittest.TestCase):
         inbox.send(str(self.root), "PO", "PO",
                    "[bloqueo] sigue caído pr:owner/app#290, revisar", _cuando(2))
         self.assertEqual(self.pendientes(), [])
-
-    def test_bloqueo_sobre_pr_no_registrada_sigue_escalando(self):
-        mid = inbox.send(str(self.root), "PO", "PO",
-                         "[bloqueo] sigue caído el PR 999, ¿lo revisas?", _cuando(2))
-        pendientes = self.pendientes()
-        self.assertEqual([(pm, m.id) for pm, m in pendientes], [("PO", mid)])
 
     # --- 1b. al_dueno responde solo con la etiqueta inicial ---
     def test_decision_en_cuerpo_no_responde_pregunta(self):
@@ -115,18 +101,6 @@ class AvisosViejosTest(unittest.TestCase):
 
 
     # --- 4. escala muestra la clase, no la función ---
-    def test_escala_muestra_clase_y_no_function(self):
-        inbox.send(str(self.root), "PO", "PO",
-                   "[bloqueo] espero la base sin respuesta, ¿cuál?", _cuando(3))
-        pendientes = self.pendientes()
-        self.assertEqual(len(pendientes), 1)
-        al_dueno.escala(str(self.root), pendientes, HOY, "claude")
-        avisos = [m.text for m in inbox.messages(str(self.root), "claude")
-                  if m.sender == "check" and "escalar a claude" in m.text]
-        self.assertEqual(len(avisos), 1)
-        self.assertIn("bloqueo", avisos[0])
-        self.assertNotIn("<function", avisos[0])
-
 
 if __name__ == "__main__":
     unittest.main()

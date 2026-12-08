@@ -1,5 +1,33 @@
 {
   "$defs": {
+    "CacheResources": {
+      "additionalProperties": false,
+      "description": "`[resources.cache]`: one shared compiled-dependency cache per project.\n\nThe project declares the cache directory and the environment every\nprocess of the project runs with. The core only creates `dir`, expands\n`{dir}` in the values and injects the result; it never shares outputs.",
+      "properties": {
+        "dir": {
+          "description": "Cache directory; a leading `~` expands to the home directory.",
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra environment for every process of the project; `{dir}` expands\nto the cache directory.",
+          "type": "object"
+        },
+        "requires": {
+          "description": "Program that must be on PATH for the env to apply (e.g. `sccache`);\nmissing it fails open (no env, one warning), never red.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "dir"
+      ],
+      "type": "object"
+    },
     "EntradaRegistro": {
       "additionalProperties": false,
       "description": "Un proyecto registrado: repo y gestión, nada más.",
@@ -222,7 +250,7 @@
               "type": "null"
             }
           ],
-          "description": "Project-declared resource locations (RESOURCES-LIFECYCLE)."
+          "description": "Project-declared resource locations: shared stores (`[resources.cache]`, absent changes nothing) and build dirs (RESOURCES-LIFECYCLE)."
         },
         "rojo": {
           "type": [
@@ -350,7 +378,7 @@
     },
     "ResourcesCfg": {
       "additionalProperties": false,
-      "description": "`[resources]`: project-declared resource locations (RESOURCES-LIFECYCLE).\n\nThe core never names a language: each language lists its own build\noutput here (`target`, `node_modules/.cache`, `dist`, ...). The engine\nonly removes what is listed. RESOURCES-CACHE owns every other key of\nthis section: this struct adds only `build_dirs`, and whoever merges\nsecond rebases.",
+      "description": "`[resources]`: project-declared resource locations: shared stores plus\nbuild output. The core never names a language: each language lists its\nown build output under `build_dirs` (`target`, `node_modules/.cache`,\n`dist`, ...); the engine only removes what is listed.",
       "properties": {
         "build_dirs": {
           "description": "Build output inside the request worktree, freed on PR registration.",
@@ -358,6 +386,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "cache": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CacheResources"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Shared project stores (`[resources.cache]`); absent changes nothing."
         }
       },
       "type": "object"

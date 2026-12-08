@@ -3,12 +3,13 @@
 use crate::dev_worktree_cerrar::{cerrar, soltar};
 use crate::dev_worktree_cerrar_linea::cerrar_linea;
 use crate::dev_worktree_cerrar_pasos::texto;
-use relay_avisos::envio::{enviar, hecho_merge, Envio};
+use relay_avisos::envio::{enviar, hecho_merge, Entorno, Envio};
 use relay_config::roles::{buzon_de_rol, PO_POR_DEFECTO};
 use relay_engine::avisos_real::{config_de, EntornoReal};
 use relay_engine::cierre_main::en_main;
 use relay_engine::proyeccion::recibos::leer_registro;
 use relay_git::arbol::GitCli;
+use relay_request::alarmas::retirar_rojos_mergeados;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::recibos::recibos_con_ruta;
 use serde_json::{json, Map, Value};
@@ -49,8 +50,12 @@ fn avisar(root: &Path, base: Envio<'_>, pr: u64, head: &str, detalle: &str) {
         root: root.to_path_buf(),
         relay,
     };
-    if let Err(e) = enviar(root, &envio, &entorno) {
-        eprintln!("cerrar_tras_merge: aviso no enviado ({e})");
+    match enviar(root, &envio, &entorno) {
+        Ok(Some(mid)) => {
+            retirar_rojos_mergeados(root, pr, &mid, &entorno.cuando());
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("cerrar_tras_merge: aviso no enviado ({e})"),
     }
 }
 

@@ -312,7 +312,9 @@ _TABLA = (
     ("bloqueo", "po", "buzon-despierta"),
 )
 _FILAS = {clase: (rol, modo) for clase, rol, modo in _TABLA}
-_TIPOS = ("sin-rojo", "candados-ok", "files", "tope")
+_TIPOS = ("sin-rojo", "candados-ok", "tope")
+_JUBILADO = ("--pide files no longer exists: Files is only an overlap estimate at launch "
+             "and needs no permission; delivery is never blocked by it.")
 
 _BASE_LATINA = {
     "á": "a", "à": "a", "â": "a", "ä": "a", "ã": "a", "å": "a",
@@ -596,14 +598,14 @@ def _notice(carga: dict) -> dict:
         return {"tipos": list(_TIPOS)}
     if op == "autorizacion.validar":
         tipo, ticket, motivo = get("tipo") or "", (get("ticket") or "").strip(), (get("motivo") or "").strip()
+        if tipo == "files":
+            return {"denegado": _JUBILADO}
         if tipo not in _TIPOS:
-            return {"denegado": f"--pide '{tipo}' desconocido; usa uno de candados-ok, files, sin-rojo, tope"}
+            return {"denegado": f"--pide '{tipo}' desconocido; usa uno de candados-ok, sin-rojo, tope"}
         if not ticket:
             return {"denegado": f"--pide {tipo} necesita --ticket <ID>"}
         if not motivo:
             return {"denegado": f"--pide {tipo} necesita el motivo"}
-        if tipo == "files" and not _rutas(motivo):
-            return {"denegado": "--pide files exige las rutas completas en el motivo, una por línea"}
         bajo = motivo.lower()
         if tipo == "tope" and ("frontera.txt" in bajo or "subir el tope" in bajo
                                or "elevar el tope" in bajo or "aumentar el tope" in bajo
@@ -646,22 +648,8 @@ def _notice(carga: dict) -> dict:
         return {"buzon": _destinatario(get("prompt") or "")}
     if op == "dueno.etiqueta":
         return {"etiqueta": _etiqueta_dueno(get("texto") or "")}
-    if op == "dueno.clase":
-        etiqueta = (get("etiqueta") or "").lower()
-        if etiqueta in ("decisión", "decision"):
-            return {"clase": "decisión"}
-        if etiqueta == "bloqueo":
-            return {"clase": "bloqueo"}
-        return {"clase": "encargo"}
     if op == "dueno.es_pregunta":
         return {"pregunta": _es_pregunta(get("texto"))}
-    if op == "dueno.exige":
-        etiqueta = (get("etiqueta") or "").lower()
-        if etiqueta in ("decisión", "decision") and get("escribe_asistente"):
-            return {"etiqueta": None}
-        if etiqueta in ("decisión", "decision"):
-            return {"etiqueta": "decisión"}
-        return {"etiqueta": "bloqueo" if etiqueta == "bloqueo" else None}
     if op == "dueno.instruccion":
         asistente, pm = get("asistente") or "", get("pm") or ""
         if pm != asistente:

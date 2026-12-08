@@ -58,6 +58,8 @@ mod dev_worktree_revisar;
 mod dev_worktree_sin_merge;
 #[path = "cmd/dev_worktree_tras_merge.rs"]
 mod dev_worktree_tras_merge;
+#[path = "cmd/dist.rs"]
+mod dist;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
@@ -314,6 +316,20 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // RUST-92-DIST: `dist build|publish|update` is native (part A).
+    toplevel = toplevel.subcommand(
+        Command::new("dist")
+            .about("distribution (native, RUST-92-DIST): build|publish|update")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // `lanzar` stays routed to Python until RUST-53A owns the tick loop.
     toplevel = toplevel.subcommand(
         Command::new("lanzables")
@@ -540,6 +556,9 @@ fn main() {
             if args.first().is_some_and(|a| a == "show") {
                 std::process::exit(config::mostrar(&args[1..]));
             }
+            if args.first().is_some_and(|a| a == "env-cache") {
+                std::process::exit(config::env_cache(&args[1..]));
+            }
         }
         // RUST-32: `avisos pasar` is native (single call point for the sweep).
         "avisos" => {
@@ -552,6 +571,8 @@ fn main() {
             let args = remaining(&matches, subcommand);
             std::process::exit(lanzables::run(&args));
         }
+        // RUST-92-DIST: `dist build|publish|update` is native (part A).
+        "dist" => std::process::exit(dist::run(&remaining(&matches, subcommand))),
         // RUST-50: `motor` is native (daemon, tick, install preview).
         // The Python background keeps running until RUST-53A retires it;
         // both daemons own disjoint data.

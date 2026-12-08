@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use crate::delivery_check::{rules, Delivery};
+use crate::delivery_check::{estimate_notice, rules, Delivery};
 use crate::launch_check::ticket_of;
 use crate::proyeccion::tickets::archivos_ticket;
 use relay_git::arbol::{Git, GitCli};
@@ -97,14 +97,15 @@ pub fn dirty(git: &dyn Git, dir: &Path) -> Result<(), String> {
 /// The delivery checks of `entregar` before the frontier reconcile.
 ///
 /// `Err` is a refusal that stops at once (the request or the commit is not
-/// this delivery's); `Ok((entry, sha, errors))` lists every rule that failed.
+/// this delivery's); `Ok((entry, sha, errors, avisos))` lists every failed
+/// rule plus the off-estimate Files notice for the owning PM (never blocking).
 pub fn validate(
     git: &dyn Git,
     entry: Value,
     commit: &str,
     cwd: &Path,
     casa: Option<&Path>,
-) -> Result<(Value, String, Vec<String>), String> {
+) -> Result<(Value, String, Vec<String>, Vec<String>), String> {
     let entry = live_entry(entry)?;
     let dir = PathBuf::from(text(&entry, "directory"));
     let same = |a: &Path, b: &Path| a.canonicalize().ok() == b.canonicalize().ok();
@@ -140,11 +141,15 @@ pub fn validate(
             .unwrap_or_default(),
     };
     errors.extend(rules(git, &delivery));
-    Ok((entry, sha, errors))
+    let changed_paths = crate::delivery_check::changed(git, &delivery);
+    let avisos: Vec<String> = estimate_notice(&delivery, &changed_paths)
+        .into_iter()
+        .collect();
+    Ok((entry, sha, errors, avisos))
 }
 
 /// `delivery.validate`: `{entry, commit, cwd, casa?}` →
-/// `{refusal}` or `{entry, sha, errors}`.
+/// `{refusal}` or `{entry, sha, errors, avisos}`.
 pub fn op_validate(payload: &Value) -> Result<Value, String> {
     let need = |k: &str| {
         payload
@@ -162,7 +167,9 @@ pub fn op_validate(payload: &Value) -> Result<Value, String> {
             Path::new(need("cwd")?),
             casa,
         ) {
-            Ok((entry, sha, errors)) => json!({"entry": entry, "sha": sha, "errors": errors}),
+            Ok((entry, sha, errors, avisos)) => {
+                json!({"entry": entry, "sha": sha, "errors": errors, "avisos": avisos})
+            }
             Err(refusal) => json!({"refusal": refusal}),
         },
     )

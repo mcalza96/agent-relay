@@ -9,19 +9,15 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import io
 import json
 import os
 import plistlib
 import re
 import subprocess
 import sys
-import tarfile
 import tempfile
 import types
 import unittest
-import zipapp
-import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -34,7 +30,6 @@ SCRIPTS = TESTS.parent
 REPO = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 
-import dist.build as build  # noqa: E402
 import capas  # noqa: E402
 import gate.boundary as frontera  # noqa: E402
 import cli.relay as relay  # noqa: E402
@@ -93,41 +88,6 @@ INFRA = frozenset({("core", "__init__"), ("core", "bridge"),
                    ("gate", "merge_row"),
                    ("gate", "drain"),  # RUST-42 R3: `despertar` vuelve a su puerta (asegurar solo en proyectos+drain)
                    ("gate", "warm_worktree")})  # GATE-TIBIO R2 (M-2803): renombre de gate/tibio.py
-
-
-class _ProcesosFalsos:
-    """Doble del límite de proceso de `build`: git por cadena, zipapp en proceso.
-
-    Sustituye sólo quien lanza el comando: siguen corriendo `prepara`, el
-    filtro de `LAYERS` en `vuelca_commit` y el zip real de `zipapp`.
-    """
-
-    def __init__(self, scripts: Path):
-        buffer = io.BytesIO()
-        with tarfile.open(fileobj=buffer, mode="w") as tar:
-            for ruta in sorted(scripts.rglob("*")):
-                if ruta.is_file():
-                    tar.add(ruta, arcname=f"scripts/{ruta.relative_to(scripts)}")
-        self.archivo = buffer.getvalue()
-
-    def __call__(self, argv, **_kwargs):
-        if argv[:2] == ["git", "archive"]:
-            return subprocess.CompletedProcess(argv, 0, self.archivo, b"")
-        if argv[1:3] == ["-m", "zipapp"]:
-            zipapp.create_archive(argv[3], argv[5], interpreter=build.INTERPRETE)
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if argv[0] != "git":
-            raise AssertionError(f"proceso no previsto por el doble: {argv}")
-        comando = argv[1]
-        if comando == "status":
-            salida = ""
-        elif comando == "rev-parse" and "--short" in argv:
-            salida = "abc1234"
-        elif comando == "rev-parse":
-            salida = "a" * 40
-        else:
-            raise AssertionError(f"git no previsto por el doble: {argv}")
-        return subprocess.CompletedProcess(argv, 0, salida, "")
 
 
 def _linea_base_main() -> str | None:
@@ -748,27 +708,6 @@ class Relay(unittest.TestCase):
             codigo = relay.main(["puente_prueba", "--flag"])
         self.assertEqual(codigo, 7, "relay propaga el código de salida del puente")
         self.assertEqual(recibido["argv"], ["--flag"], "relay pasa argv sin el programa")
-
-
-class Build(unittest.TestCase):
-    def test_pyz_incluye_paquetes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            raiz = Path(tmp) / "repo"
-            scripts = raiz / "scripts"
-            (scripts / "core").mkdir(parents=True)
-            (scripts / "dw").mkdir()
-            (scripts / "relay.py").write_text("def main(argv=None):\n    return 0\n")
-            (scripts / "core" / "__init__.py").write_text("")
-            (scripts / "core" / "layout.py").write_text("LAYERS = {'core': 0}\n")
-            (scripts / "dw" / "__init__.py").write_text("")
-            salida = Path(tmp) / "salida"
-            salida.mkdir()
-            with mock.patch.object(build.subprocess, "run",
-                                   side_effect=_ProcesosFalsos(scripts)):
-                pyz, _sha, _version, _head = build.construye(raiz, salida)
-            with zipfile.ZipFile(pyz) as z:
-                self.assertIn("core/layout.py", z.namelist(),
-                              "el pyz debe incluir los paquetes de LAYERS")
 
 
 class Movido(unittest.TestCase):

@@ -420,6 +420,24 @@ def vivas_por_estado(h, root: str, entradas: list[dict]) -> list[dict]:
     return vivos
 
 
+def env_cache(directorio):
+    """`[resources.cache]` env from the relay binary; {} when unavailable.
+
+    The binary resolves, expands and creates: no logic here (fail-open).
+    """
+    import shutil
+    try:
+        relay = shutil.which("relay")
+        if not relay or not directorio:
+            return {}
+        out = subprocess.run([relay, "config", "env-cache", "--json", directorio],
+                             stdout=subprocess.PIPE, text=True, timeout=60)
+        env = json.loads(out.stdout or "{}").get("env") if out.returncode == 0 else None
+        return env if isinstance(env, dict) else {}
+    except Exception:
+        return {}
+
+
 def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
     """Cuerpo común de `lanzar`: `ejecutar(cmd, prompt, directorio, al_ver, leer)`
     corre el CLI, suelta el turno al primer id y `al_observar(sid)` es el recibo.
@@ -430,6 +448,9 @@ def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
         vistos.append(sid)
         pedido["al_observar"](sid)
 
+    extra = env_cache(pedido.get("directorio"))
+    if extra:
+        cmd = ["env"] + ["%s=%s" % (k, v) for k, v in extra.items()] + cmd
     out, err, code = pedido["ejecutar"](cmd, pedido["prompt"], pedido["directorio"], al_ver, leer_sid)
     if not vistos:
         detectar = pedido.get("cuota_agotada")

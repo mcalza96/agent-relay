@@ -230,9 +230,8 @@ class BorradosTest(unittest.TestCase):
                                                                        "text": "ok"}]})))
         db.commit()
         wake._registro().save(self.root, {"PM-a": {"id": "ses_nueva"}})
-        rows = wake._read_rows(db)
         self.assertEqual(wake._find_all_sessions(db, self.root, "PM-a"),
-                         wake._find_all_sessions(db, self.root, "PM-a", _rows=rows, _ident={}))
+                         wake._find_all_sessions(db, self.root, "PM-a", _ident={}))
         db.close()
 
     def test_en_seco_no_borra(self):

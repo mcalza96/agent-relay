@@ -337,7 +337,7 @@ fn pasar_encargos(
     ejecutor: &dyn Ejecutor,
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
-    use crate::encargos::{clave, escalamiento, paso, recordatorio, Paso};
+    use crate::encargos::{clave, escalamiento, escalamiento_al_dueno, paso, recordatorio, Paso};
     let inbox = raiz.to_string_lossy();
     for e in relay_log::encargos::abiertos(base)? {
         if let Some(cierre) = relay_log::encargos::cumplido(base, &e)? {
@@ -360,8 +360,13 @@ fn pasar_encargos(
         enviar(raiz, &e.para, &texto, cuando, "", &clave(&e, ""), reporte)?;
         if paso == Paso::Escalar {
             let buzon = buzon_de("tecnica", "", ejecutor);
-            let clave = clave(&e, "tecnica");
-            enviar(raiz, &buzon, &escalamiento(&e), cuando, "", &clave, reporte)?;
+            // The technical role's own obligation goes to the owner.
+            let (texto, clave) = if e.para == buzon {
+                (escalamiento_al_dueno(&e), clave(&e, "dueno"))
+            } else {
+                (escalamiento(&e), clave(&e, "tecnica"))
+            };
+            enviar(raiz, &buzon, &texto, cuando, "", &clave, reporte)?;
         }
         reporte.escalados += reporte.lineas.len() - antes;
     }
