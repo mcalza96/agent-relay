@@ -1,0 +1,16 @@
+---
+source: crates/relay-dist/tests/instalar.rs
+expression: mapa
+---
+{
+    ".opencode/lib/scrum.js": "// Generado por relay install. Lógica en la skill.\nimport { homedir } from \"node:os\";\nimport { join } from \"node:path\";\nimport { pathToFileURL } from \"node:url\";\nconst skill = process.env.SCRUM_SKILL || join(homedir(), \".agents/skills/scrum-kanban-agents\");\nexport const load = (file) => import(pathToFileURL(join(skill, file)).href);\n",
+    ".opencode/plugin/agent-relay.js": "export default {}; // Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO).\n",
+    ".opencode/plugin/guard.js": "// Generado por relay install. Lógica en la skill.\nimport { fileURLToPath } from \"node:url\";\nimport { load } from \"../lib/scrum.js\";\nconst { crear } = await load(\"adapters/opencode/guard.js\");\nexport default crear(fileURLToPath(new URL(\"../../\", import.meta.url)));\n",
+    ".opencode/plugin/inbox.js": "// Generado por relay install. Lógica en la skill.\nimport { fileURLToPath } from \"node:url\";\nimport { load } from \"../lib/scrum.js\";\nconst { crear } = await load(\"adapters/opencode/inbox.js\");\nexport default crear(fileURLToPath(new URL(\"../../\", import.meta.url)));\n",
+    "AGENTS.md": "Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO).\n",
+    "CLAUDE.md": "Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO).\n",
+    "scripts/archivar.py": "#!/usr/bin/env python3\n# Generado por relay install. Lógica en la skill.\nimport os as _os\nimport runpy as _runpy\nimport sys as _sys\n_skill = _os.environ.get(\"SCRUM_SKILL\", _os.path.expanduser(\"~/.agents/skills/scrum-kanban-agents\"))\n_sys.path.insert(0, _os.path.join(_skill, \"scripts\"))\nfrom core import paths as _paths\nglobals().update(_runpy.run_path(str(_paths.script(\"archivar\")), run_name=__name__))\n",
+    "scripts/focus.py": "#!/usr/bin/env python3\n# Generado por relay install. Lógica en la skill.\nimport os as _os\nimport runpy as _runpy\nimport sys as _sys\n_skill = _os.environ.get(\"SCRUM_SKILL\", _os.path.expanduser(\"~/.agents/skills/scrum-kanban-agents\"))\n_sys.path.insert(0, _os.path.join(_skill, \"scripts\"))\nfrom core import paths as _paths\nglobals().update(_runpy.run_path(str(_paths.script(\"focus\")), run_name=__name__))\n",
+    "scripts/gestion.py": "#!/usr/bin/env python3\n# Generado por relay install. Lógica en la skill.\nimport os as _os\nimport runpy as _runpy\nimport sys as _sys\n_skill = _os.environ.get(\"SCRUM_SKILL\", _os.path.expanduser(\"~/.agents/skills/scrum-kanban-agents\"))\n_sys.path.insert(0, _os.path.join(_skill, \"scripts\"))\nfrom core import paths as _paths\nglobals().update(_runpy.run_path(str(_paths.script(\"gestion\")), run_name=__name__))\n",
+    "scripts/inbox.py": "#!/usr/bin/env python3\n# Generado por relay install. Lógica en la skill.\nimport os as _os\nimport runpy as _runpy\nimport sys as _sys\n_skill = _os.environ.get(\"SCRUM_SKILL\", _os.path.expanduser(\"~/.agents/skills/scrum-kanban-agents\"))\n_sys.path.insert(0, _os.path.join(_skill, \"scripts\"))\nfrom core import paths as _paths\nglobals().update(_runpy.run_path(str(_paths.script(\"inbox\")), run_name=__name__))\n",
+}
