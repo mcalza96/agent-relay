@@ -7,12 +7,9 @@ pins the markdown header parse. Both reach the binary, hence the markers.
 The decision halves live in `crates/relay-engine/tests/firmar.rs`.
 """
 import json
-import os
 from pathlib import Path
-import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — guard de protocolo y el aislamiento
 from integracion import integracion  # noqa: E402
@@ -26,40 +23,6 @@ HEAD = "a" * 40
 
 @integracion
 @lento('reaches the binary: aprobar/exigir decide in request.approve/sign')
-class AprobacionesTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.base = Path(self.tmp.name)
-        self.project = self.base / "app"
-        self.project.mkdir()
-        self.gestion = self.base / "gestion"
-        config_local(self.project).write_text(
-            f'gestion = "{self.gestion}"\nmerge_autoriza = ["po", "tecnica"]\n')
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def add(self, por, sha=HEAD):
-        path = self.gestion / ".sesiones/aprobaciones.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a") as f:
-            f.write(json.dumps({"pr": 7, "sha": sha, "por": por}) + "\n")
-
-    def test_aprobar_deriva_firma_de_buzon_y_rechaza_identidad_ausente(self):
-        with patch("inbox.launch_records", return_value=[{"project": str(self.project)}]), \
-                patch("gestion.raiz_gestion", return_value=str(self.gestion)), \
-                patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PO"}):
-            fila = aprobaciones.aprobar("inbox", 7, HEAD)
-        self.assertEqual((fila["pr"], fila["sha"], fila["por"]), (7, HEAD, "po"))
-        self.assertTrue(fila["fecha"])
-        self.assertEqual(json.loads((self.gestion / ".sesiones/aprobaciones.jsonl").read_text()), fila)
-        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-tests"}):
-            with self.assertRaisesRegex(ValueError, "AGENT_RELAY_BUZON"):
-                aprobaciones.aprobar("inbox", 7, HEAD)
-
-
-@integracion
-@lento('reaches the binary: _ui_de_pr decides in request.ui')
 class UiDeclaradaTest(unittest.TestCase):
     """MERGE-PREVIEW-DECLARADO: `ui` se declara una vez en `.scrum.toml`."""
 
