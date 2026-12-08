@@ -7,44 +7,8 @@
 
 mod descartar_mundo;
 
-use descartar_mundo::{correr, Mundo, ID};
-use serde_json::{json, Value};
-
-/// Opens line `x` (`pm/x`, locked worktree, `.lineas/x.json`) and puts the
-/// request in it, with `otros` launched in the same line.
-fn con_linea(m: &mut Mundo, otros: &[Value]) {
-    let base = m.root.parent().unwrap().parent().unwrap().to_path_buf();
-    let dir = base.join("linea-x");
-    let dir_s = dir.to_string_lossy().to_string();
-    correr(
-        &m.app,
-        "git",
-        &["worktree", "add", "-q", "-b", "pm/x", &dir_s, "main"],
-    );
-    correr(
-        &m.app,
-        "git",
-        &["worktree", "lock", "--reason", "línea abierta", &dir_s],
-    );
-    let ln = json!({"id": "linea-x", "linea": "x", "pm": "PM-a", "project": m.app,
-                    "branch": "pm/x", "base": m.entry["base"], "gestion": m.entry["gestion"],
-                    "directory": dir_s});
-    let gitdir = m.app.join(".git").join("worktrees").join("linea-x");
-    std::fs::write(gitdir.join("scrum-dev.json"), ln.to_string()).unwrap();
-    std::fs::create_dir_all(m.root.join(".lineas")).unwrap();
-    std::fs::write(m.root.join(".lineas").join("x.json"), ln.to_string()).unwrap();
-    m.entry["linea"] = json!("x");
-    let log: String = std::iter::once(&m.entry)
-        .chain(otros)
-        .map(|e| format!("{e}\n"))
-        .collect();
-    std::fs::write(m.root.join(".lanzar").join("log"), log).unwrap();
-}
-
-fn linea(m: &Mundo) -> Value {
-    let t = std::fs::read_to_string(m.root.join(".lineas").join("x.json")).unwrap();
-    serde_json::from_str(&t).unwrap()
-}
+use descartar_mundo::{con_linea, correr, linea, Mundo, ID};
+use serde_json::json;
 
 /// Was `test_descartar_unico_pedido_deja_linea_discarded…` and
 /// `test_abort_unico_pedido_tambien_descarta_la_linea`: retiring the last

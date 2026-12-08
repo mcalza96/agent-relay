@@ -97,11 +97,12 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str) -> Result<Value, Str
 }
 
 /// Reverts the request's integra in its open line (`revertir_integra`); a
-/// conflict tells the PM and stops with the line intact.
-fn revertir(root: &Path, entry: &Value) -> Result<(), String> {
+/// conflict tells the PM and stops with the line intact. The new line head
+/// when an integra was reverted.
+pub(crate) fn revertir(root: &Path, entry: &Value) -> Result<Option<String>, String> {
     let (nombre, id) = (texto(entry, "linea"), texto(entry, "id"));
     if nombre.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let hecho = revertir_integra(
         root,
@@ -111,7 +112,10 @@ fn revertir(root: &Path, entry: &Value) -> Result<(), String> {
         "cerrado sin merge",
     )?;
     let Some(conflicto) = hecho.get("conflicto").and_then(Value::as_array) else {
-        return Ok(());
+        return Ok(hecho
+            .get("head")
+            .and_then(Value::as_str)
+            .map(str::to_string));
     };
     let archivos: Vec<&str> = conflicto.iter().filter_map(Value::as_str).collect();
     let lista = if archivos.is_empty() {
