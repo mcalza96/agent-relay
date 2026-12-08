@@ -28,6 +28,7 @@ mod nulo;
 pub mod red;
 pub mod resumen;
 pub mod runner;
+pub mod tipos_test;
 pub mod tree;
 pub mod verdict;
 
