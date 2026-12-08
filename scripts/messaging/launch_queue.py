@@ -322,8 +322,13 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         bloqueados = _bloqueados_de(root, ticket) if retry else []
         registros = core_records.launch_records(root)
         abierto = pedido_abierto(root, ticket, retry=retry, registros=registros)
+        # M-6778: the session of a superseded/discarded/closed request is not a
+        # live dev of the ticket, even if its harness still reports it busy.
+        from messaging import store as motor
         viva = next((e.get("session") for e in registros if e.get("ticket") == ticket
-                     and e.get("session") and estado_puerto(root, e["session"]) == "ocupada"), None)
+                     and e.get("session")
+                     and motor.estado_recibo(root, e) not in motor.TERMINALES
+                     and estado_puerto(root, e["session"]) == "ocupada"), None)
         if abierto or viva:
             raise ValueError(rust_puente.llamar("motor", {"op": "request.check_duplicado",
                              "ticket": ticket, "pedido_abierto": abierto, "sesion_viva": viva})["error"])
