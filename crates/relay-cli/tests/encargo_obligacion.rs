@@ -193,3 +193,45 @@ fn objeto_is_checked_before_writing_and_kept_on_the_obligation() {
     assert_eq!(filas.len(), 1);
     assert_eq!(filas[0].objeto.as_deref(), Some("pr:1288"));
 }
+
+#[test]
+fn only_an_unread_answer_that_closed_an_obligation_is_a_closer() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let root = inbox.to_string_lossy().into_owned();
+    let encargo = id_of(&send(inbox, "claude", "PM-x", "[encargo] lanza A", None));
+
+    let cierra = id_of(&send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[respuesta] A lanzado",
+        Some(&encargo),
+    ));
+    id_of(&send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[bloqueo] B sin Files",
+        None,
+    ));
+    id_of(&send(inbox, "PM-x", "claude", "[respuesta] suelta", None));
+
+    let closers = |inbox: &Path| {
+        let out = relay(
+            inbox,
+            &["inbox", "read", root.as_str(), "claude", "--closers"],
+        );
+        id_of(&out)
+    };
+    // Only the answer that closed the obligation is skipped by a wake-up.
+    assert_eq!(closers(inbox), cierra);
+
+    // Once acked it is no longer pending at all.
+    let ack = relay(
+        inbox,
+        &["inbox", "ack", root.as_str(), "claude", cierra.as_str()],
+    );
+    assert!(ack.status.success());
+    assert_eq!(closers(inbox), "");
+}
