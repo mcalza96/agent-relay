@@ -9,7 +9,6 @@ import { dirname, join, resolve } from "node:path";
 import { raizGestion } from "../lib/gestion.js";
 import { aplicarReglasCompartidas, logBloqueo, rolPregunta as rolPreguntaRegla } from "../lib/shell_guard.js";
 import { isLongCommand } from "../lib/reglas_shell.js";
-import "./huella_relevada.js";
 
 // Lo que depende del harness es dato de la traducción, no de la regla.
 const ADAPTACION = { herramientaSubagente: "task", campoBackground: "background" };

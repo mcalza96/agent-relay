@@ -62,6 +62,29 @@ def turno_puerto(root: str, sid: str) -> dict:
     return {}
 
 
+def contexto_reclamo_puerto(root: str, sid: str) -> dict | None:
+    """Read-claim context from the first port offering it, else None.
+
+    Bounded when the harness serves `_contexto_reclamo` (raw rows: only
+    reads and sends leave its base); without it the caller falls back to
+    the full turno, unchanged."""
+    for mod in _puertos():
+        try:
+            h = mod.crear(root)
+        except Exception:
+            continue
+        fn = getattr(h, "_contexto_reclamo", None)
+        if fn is None:
+            continue
+        try:
+            ctx = fn(sid)
+        except Exception:
+            continue
+        if isinstance(ctx, dict) and ctx:
+            return ctx
+    return None
+
+
 def estado_puerto(root: str, sid: str) -> str | None:
     for mod in _puertos():
         try:

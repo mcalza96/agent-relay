@@ -428,54 +428,21 @@ function bajoGestion(path, projectDir) {
   } catch { return false; }
 }
 
-// SESION-RELEVADA: the query (`inbox relevada`: registry + title +
-// reads) folds the whole harness transcript on every call (~33 s cold in
-// production for a large session; the 10 s timeout always killed it:
-// 596/596 `sesion-relevada` lines in the real log were `error-plugin` +
-// fail-open). Single point for both callers (enforce + question): returns
-// the output, or null on failure.
-//
-// R2: the guard host is a long-lived process, so the verdict is cached per
-// session and only re-queried when its inputs may have changed. The
-// fingerprint is harness-specific (registry, transcript) and lives in the
-// adapter, which registers it here; this module only holds the cache and
-// never names a harness, a database, or the registry. On any doubt there
-// is no fingerprint and the query runs as before. The cache never decides:
-// it only avoids repeating the query.
-const RELEVADA_TIMEOUT_MS = 120000;
-
-const _relevadaCache = new Map(); // "root\0sessionID" -> {fingerprint, output}
-let _huellaRelevada = null; // per-harness fingerprint, registered by its adapter
-export function setHuellaRelevada(fn) {
-  _huellaRelevada = typeof fn === "function" ? fn : null;
-}
-
-function relevadaFingerprint(root, sessionID) {
-  if (_huellaRelevada === null) return null;
-  try {
-    const fp = _huellaRelevada(root, sessionID);
-    return typeof fp === "string" ? fp : null;
-  } catch {
-    return null;
-  }
-}
+// SESION-RELEVADA: one query (`inbox relevada`: registry + title +
+// bounded read lookup) per mutating command, no cache anywhere. R3 removed
+// the R2 per-session cache: its fingerprint folded per-message counters, so
+// every command in a working session missed and paid the full fold anyway,
+// while the 120 s timeout held every mutating command ~23 s when the query
+// was slow. The query itself is now bounded (it never folds the transcript),
+// so the 10 s timeout fits with margin. Single point for both callers
+// (enforce + question): returns the output, or null on failure.
+const RELEVADA_TIMEOUT_MS = 10000;
 
 function queryRelevada(root, sessionID) {
   try {
-    const fingerprint = relevadaFingerprint(root, sessionID);
-    const key = `${root}\0${sessionID}`;
-    if (fingerprint !== null) {
-      const prev = _relevadaCache.get(key);
-      if (prev && prev.fingerprint === fingerprint) return prev.output;
-    }
     const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    const output = execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
+    return execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
       { encoding: "utf8", timeout: RELEVADA_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"] }).trim();
-    if (fingerprint !== null) {
-      if (_relevadaCache.size > 200) _relevadaCache.clear();
-      _relevadaCache.set(key, { fingerprint, output });
-    }
-    return output;
   } catch {
     return null;
   }

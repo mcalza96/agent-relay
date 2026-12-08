@@ -43,7 +43,8 @@ from messaging.launch_queue import (  # noqa: E402
     pending, age_hours, _infer_expected, write_request, devs_procesados,
     status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar,
     sesiones_puerto, sesiones_puerto as _sesiones_puerto,
-    turno_puerto, estado_puerto, estado_puerto as _estado_puerto, ms_de)
+    turno_puerto, contexto_reclamo_puerto,
+    estado_puerto, estado_puerto as _estado_puerto, ms_de)
 import messaging.launch_queue as launch_queue  # noqa: E402 -- seam: tests patch module attrs
 import core.records as core_records  # noqa: E402 -- seam: tests patch launch_records
 from core import lecturas as lecturas_mod  # noqa: E402 -- seam: tests patch procesos_en_worktree
@@ -138,7 +139,21 @@ def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tup
     sesion = (sesion or "").strip()
     if not sesion:
         return None, False
-    turno = turno_puerto(root, sesion)
+    ctx = contexto_reclamo_puerto(root, sesion)
+    if ctx is None:
+        turno = turno_puerto(root, sesion)
+    else:
+        # Bounded: only reads and sends left the harness base as raw rows,
+        # so parsing below covers just those rows, never the transcript.
+        # The `--from` filter mirrors `_signers` (names come only from
+        # sends); without it plain commands would pollute `permitidos`.
+        turno = {"primer_prompt": texto_usuario(ctx.get("primera")),
+                 "prompt": texto_usuario(ctx.get("ultima")),
+                 "firmantes": [cmd for fila in ctx.get("firmantes") or []
+                               for cmd in commands(fila[0]) if "--from" in cmd],
+                 "directorio": ctx.get("directorio") or "",
+                 "shell": [cmd for fila in ctx.get("lecturas") or []
+                           for cmd in commands(fila[0])]}
     if not turno:
         return None, False
     a = destinatario_de(turno.get("primer_prompt") or turno.get("prompt") or "")

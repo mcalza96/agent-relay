@@ -508,6 +508,14 @@ class Opencode(puerto.Harness):
             try: db.close()
             except Exception: pass
 
+    # Bounded read-claim context for `inbox relevada` (never folds the transcript).
+    def _contexto_reclamo(self, sid: str):
+        db = self._db()
+        try: return _detalle_mod._contexto_reclamo(db, sid)
+        finally:
+            try: db.close()
+            except Exception: pass
+
     # -- historial ------------------------------------------------------
     def detalle_sesion(self, sid: str) -> dict:
         """Turnos, contexto, tokens y herramientas (DEV-TOKENS, solo lectura)."""
