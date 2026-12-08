@@ -55,6 +55,26 @@ pub struct CacheResources {
     /// missing it fails open (no env, one warning), never red.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<String>,
+    /// Command that starts the cache's shared server, if it has one
+    /// (`sccache --start-server`). The core runs it before handing out the
+    /// env, from a stable environment: the declared env plus `TMPDIR` under
+    /// `dir`, so a server started by one gate never keeps that gate's
+    /// temporary directory (which the gate deletes when it ends). Already
+    /// running or failing changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+}
+
+/// `[resources.heavy]`: commands that take one of the machine's slots.
+///
+/// Each entry is a program plus the argument prefix that makes it heavy
+/// (`"cargo build"`); a bare program makes every call heavy. The core puts a
+/// shim per program first on PATH; nothing here names a language.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HeavyResources {
+    /// Heavy commands, as `program [argument prefix]`.
+    pub commands: Vec<String>,
 }
 
 /// `[resources]`: project-declared resource locations: shared stores plus
@@ -67,6 +87,10 @@ pub struct ResourcesCfg {
     /// Shared project stores (`[resources.cache]`); absent changes nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<CacheResources>,
+    /// Heavy commands that take a machine slot (`[resources.heavy]`,
+    /// RESOURCES-SLOTS); absent changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heavy: Option<HeavyResources>,
     /// Build output inside the request worktree, freed on PR registration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub build_dirs: Vec<String>,
@@ -406,6 +430,14 @@ fn on_path(programa: &str) -> bool {
 /// expanded to it.
 #[must_use]
 pub fn cache_env(config: &ProyectoConfig) -> (BTreeMap<String, String>, Vec<String>) {
+    let (mut env, mut warnings) = store_env(config);
+    let (pesado, avisos) = crate::pesado::heavy_env(config);
+    env.extend(pesado);
+    warnings.extend(avisos);
+    (env, warnings)
+}
+
+fn store_env(config: &ProyectoConfig) -> (BTreeMap<String, String>, Vec<String>) {
     let Some(cache) = config.resources.as_ref().and_then(|r| r.cache.as_ref()) else {
         return (BTreeMap::new(), Vec::new());
     };
@@ -435,10 +467,36 @@ pub fn cache_env(config: &ProyectoConfig) -> (BTreeMap<String, String>, Vec<Stri
             )],
         );
     }
-    let env = cache
+    let env: BTreeMap<String, String> = cache
         .env
         .iter()
         .map(|(k, v)| (k.clone(), v.replace("{dir}", &dir)))
         .collect();
+    if let Some(server) = cache
+        .server
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        start_server(server, &dir, &env);
+    }
     (env, Vec::new())
+}
+
+/// Runs the cache's `server` command with the declared env and a `TMPDIR`
+/// that outlives any gate or dev (`<dir>/tmp`); output and failure ignored.
+fn start_server(server: &str, dir: &str, env: &BTreeMap<String, String>) {
+    let tmp = format!("{dir}/tmp");
+    if std::fs::create_dir_all(&tmp).is_err() {
+        return;
+    }
+    let _ = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(server)
+        .envs(env)
+        .env("TMPDIR", &tmp)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }

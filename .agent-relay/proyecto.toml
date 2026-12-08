@@ -113,10 +113,18 @@ espera_max_min = 45
 # RESOURCES-CACHE: one shared compiled-dependency cache for this project.
 # Fail-open: while `requires` is missing from PATH no env is injected and
 # the gate warns once; builds work either way.
+# RESOURCES-SLOTS: these commands take a machine slot (limit: `[resources]
+# heavy_slots` in ~/.agent-relay/config.toml, else half the cores).
+[resources.heavy]
+commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "cargo check"]
+
 [resources.cache]
 dir = "~/.cache/agent-relay/agent-relay/build-cache"
 requires = "sccache"
-env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}" }
+env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}", SCCACHE_IDLE_TIMEOUT = "0" }
+# The shared server keeps the TMPDIR it starts with; the core starts it from
+# a stable one so a gate deleting its temp dir never breaks every build.
+server = "sccache --start-server"
 
 # TOKENS-API-PRECIOS: USD por millón para la columna «USD hoy» del panel.
 # Solo valores con fuente. OpenCode: captura del dueño de la tabla de precios en

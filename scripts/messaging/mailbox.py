@@ -107,28 +107,6 @@ def firmantes_de(turno: dict) -> set[str]:
     return out
 
 
-_TITULO_PM = re.compile(r"^\s*(PO|PM-[\w.-]+)")
-
-
-def _titulo_sesion(root: str, sesion: str, db_path: str | None = None) -> str | None:
-    """El buzón que la sesión reclama por su título, o None.
-
-    Solo cuenta si nombra un buzón gestionado (`PM-*`, `PO`).
-    """
-    titulo = None
-    for s in sesiones_puerto(root):
-        if s.get("id") == sesion:
-            titulo = s.get("titulo")
-            break
-    if not titulo:
-        return None
-    m = _TITULO_PM.match(str(titulo))
-    if not m:
-        return None
-    buzon = plain(m.group(1))
-    return buzon if roles.es_buzon_gestionado(buzon) else None
-
-
 _READ = re.compile(r"inbox\.py\s+read\s+(?P<root>\"[^\"]+\"|'[^']+'|\S+)\s+(?P<pm>[\w.-]+)(?![\w.-])")
 
 
@@ -183,49 +161,6 @@ def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tup
         if named and real == os.path.realpath(named):
             return pm, bool(permitidos)
     return None, bool(permitidos)
-
-
-def _reclamos(root: str, sesion: str) -> list[str]:
-    """Reclamos normalizados de buzón (env, título, última lectura)."""
-    reclamos: list[str] = []
-    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    if env and roles.es_buzon_gestionado(plain(env)):
-        reclamos.append(plain(env))
-    try:
-        titulo = _titulo_sesion(root, sesion)
-    except Exception:
-        titulo = None
-    if titulo and titulo not in reclamos:
-        reclamos.append(titulo)
-    try:
-        leido, _ = _buzon_por_sesion(root, sesion)
-    except Exception:
-        leido = None
-    if leido and roles.es_buzon_gestionado(plain(leido)) and plain(leido) not in reclamos:
-        reclamos.append(plain(leido))
-    return reclamos
-
-
-def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[str, str | None, str | None]:
-    """(estado, buzon, vigente): `vigente`, `relevada` o `ajena`.
-
-    El registro decide (RUST-31); el reclamo sale del env, el título o la
-    última lectura. Sin base o con falla, `ajena`."""
-    sesion = (sesion or "").strip()
-    if not sesion:
-        return ("ajena", None, None)
-    try:
-        records = sesiones(root)
-    except Exception:
-        return ("ajena", None, None)
-    salida = _notice({"op": "identidad.desde_sesion", "sesion": sesion,
-                      "reclamos": _reclamos(root, sesion), "registro": records})
-    estado = salida.get("estado")
-    if estado == "vigente":
-        return ("vigente", salida.get("buzon"), salida.get("sesion"))
-    if estado == "relevada":
-        return ("relevada", salida.get("buzon"), salida.get("vigente"))
-    return ("ajena", None, None)
 
 
 def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None,
@@ -793,10 +728,6 @@ def main(argv: list[str] | None = None) -> int:
                    help="título de la sesión (el buzón solo si lo nombra exacto)")
     p.add_argument("--sesion", default=None,
                    help="id de sesión (el último buzón que esa sesión leyó)")
-    rl = sub.add_parser("relevada", help="si una sesión PM/PO fue reemplazada: vigente, relevada o ajena")
-    rl.add_argument("root")
-    rl.add_argument("--sesion", required=True, help="id de sesión a evaluar")
-    rl.add_argument("--db", default=None, help="base del harness (por defecto, la del servicio)")
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
@@ -868,14 +799,6 @@ def main(argv: list[str] | None = None) -> int:
                           sesion=args.sesion)
             if out:
                 print(out)
-        elif args.cmd == "relevada":
-            estado, buzon, vigente = relevo_estado(args.root, args.sesion, args.db)
-            if estado == "relevada":
-                print(f"relevada {buzon} {vigente}")
-            elif estado == "vigente":
-                print(f"vigente {buzon}")
-            else:
-                print("ajena")
         elif args.cmd == "registrar":
             import wakeup.wake as despertar
             entry = despertar.registrar_sesion(args.root, args.buzon, args.harness, args.sesion)

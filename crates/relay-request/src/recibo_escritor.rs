@@ -46,6 +46,28 @@ pub fn ruta_recibo(root: &Path, id: &PedidoId) -> PathBuf {
         .join(format!("{}.delivery", id.as_str()))
 }
 
+/// The live receipt of `id`: the `.delivery` projection first, the native
+/// table when a `--retry` launch never materialized the file
+/// (`entregar` completes the native receipt without projecting it).
+/// Read-only: it never writes the base nor the files, and it never creates
+/// a missing event base. `None` without a legible receipt in either place.
+pub fn leer_recibo(root: &Path, id: &str) -> Option<Value> {
+    let pid = PedidoId::nuevo(id).ok()?;
+    if let Some(valor) = std::fs::read_to_string(ruta_recibo(root, &pid))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .filter(Value::is_object)
+    {
+        return Some(valor);
+    }
+    let db = relay_log::ruta_db(root);
+    if !db.is_file() {
+        return None;
+    }
+    let base = relay_log::conectar(&db).ok()?;
+    relay_log::mostrar_recibo(&base, root, &pid).ok()?
+}
+
 fn movibles(a: &str) -> Option<&'static [&'static str]> {
     match a {
         "sin_entrega" => Some(&["encolado", "bloqueado", "lanzado", "en_gate"]),
@@ -147,10 +169,17 @@ pub fn actualizar(root: &Path, id: &str, cambio: &Cambio, actor: &str) -> Result
         .ruta
         .clone()
         .unwrap_or_else(|| ruta_recibo(root, &pid));
-    let vigente = std::fs::read_to_string(&ruta)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .unwrap_or(Value::Null);
+    let vigente = match &cambio.ruta {
+        // Queue stages resolve their own path: the file is the receipt.
+        Some(ruta) => std::fs::read_to_string(ruta)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .unwrap_or(Value::Null),
+        // The receipt path reads through the single fallback (`leer_recibo`):
+        // a retry without a projected file still sees its native receipt,
+        // so the compare-and-swap photo matches instead of refusing.
+        None => leer_recibo(root, id).unwrap_or(Value::Null),
+    };
     let recibo = aplicar(id, vigente, cambio)?;
     let texto_ruta = ruta.display().to_string();
     let mut carga: Map<String, Value> = recibo

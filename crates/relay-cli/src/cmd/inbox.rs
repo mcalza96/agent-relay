@@ -404,7 +404,7 @@ pub fn is_native(args: &[String]) -> bool {
     parsed.flags.contains_key("--payload-json")
         || matches!(
             parsed.pos.first().map(String::as_str),
-            Some("send" | "leer" | "read" | "ack" | "check" | "retract")
+            Some("send" | "leer" | "read" | "ack" | "check" | "retract" | "relevada")
         )
 }
 
@@ -423,6 +423,10 @@ pub fn run(args: &[String]) -> i32 {
         Some("ack") => ack(&args),
         Some("check") => check_cli(&args),
         Some("retract") => retract(&args),
+        Some("relevada") => match (args.pos.first(), args.flags.get("--sesion")) {
+            (Some(root), Some(sesion)) => crate::inbox_relevada::run(root, sesion),
+            _ => usage(),
+        },
         _ => usage(),
     }
 }

@@ -162,9 +162,9 @@ pub fn registrar_sin_preview(
     forja: &dyn GitHub,
 ) -> Result<Value, String> {
     let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
-    let previo: Value = std::fs::read_to_string(&ruta)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+    // A `--retry` launch never projects the file: the native receipt stands
+    // in through the single fallback.
+    let previo: Value = relay_request::recibo_escritor::leer_recibo(root, id)
         .ok_or_else(|| format!("{}: recibo ilegible", ruta.display()))?;
     if previo
         .get("preview")
