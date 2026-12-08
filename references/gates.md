@@ -173,18 +173,6 @@ the difference. Don't edit the evaluator that produced the earlier numbers.
 
 ## Routine approvals the PM grants (APPROVALS-TO-PM)
 
-Three rounds no longer wait on the PO:
-
-- **A replacement that exists passes.** `candados-ok` with `--reemplazo
-  <test::name>`: when every named replacement exists in the PR head, the
-  registration accepts it without an owner message. A missing replacement
-  refuses with its names; a removed assert with no replacement still routes
-  to the owner.
-- **Deleted functions go to the owner (D-340).** A removed assert testing a
-  function the same PR deletes routes to the owner every time. With the
-  owner's `relay away` window open it routes to `tecnica`, which grants it
-  only when no deleted function has callers left in the head; each grant is
-  listed in the away report.
 - **PO signature only for the core.** A PR whose diff touches no protected
   zone needs only the PM's `revisar ok` plus a green gate; the engine merges
   it without `aprobar:tecnica`. Zones are globs from `proyecto.toml`
