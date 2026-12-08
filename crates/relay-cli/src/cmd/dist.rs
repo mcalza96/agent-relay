@@ -7,7 +7,7 @@
 //! (`scripts/dist/*.py` keep the same CLI and delegate here).
 
 use relay_core::entorno::{Entorno, Sistema};
-use relay_dist::{build, publish, update};
+use relay_dist::{build, publish, respaldo, update};
 use relay_git::GitCli;
 use std::path::{Path, PathBuf};
 
@@ -92,22 +92,19 @@ fn build_cli(args: &[String]) -> i32 {
             Ok(version) => version,
             Err(e) => return falla(PROG, &e.to_string()),
         };
-        let mut archivos = match build::listar(&git, &repo) {
+        // Native runs have no building checkout at hand: the manifest
+        // describes exactly `repo` (the bridge passes its own respaldo).
+        let archivos = match respaldo::listar_con_respaldo(&git, &repo, None) {
             Ok(archivos) => archivos,
             Err(e) => return falla(PROG, &e.to_string()),
         };
-        if !repo.join("adapters").is_dir() {
-            archivos.retain(|r| !r.starts_with("adapters/"));
-        }
         print!("{}", build::manifiesto(&archivos, &version));
         return 0;
     }
     let salida = valor(args, "--salida")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join("dist"));
-    let adapta = repo.join("adapters");
-    let adapta_opt = adapta.is_dir().then_some(adapta.as_path());
-    match build::construye(&git, &repo, &salida, adapta_opt) {
+    match build::construye(&git, &repo, &salida, None) {
         Ok(hecho) => {
             print!("{}", build::informe(&hecho));
             0
@@ -136,16 +133,17 @@ fn publish_cli(args: &[String]) -> i32 {
     let gh = valor(args, "--gh").unwrap_or_else(|| "gh".to_string());
     let notas = valor(args, "--notas");
     let forge = relay_dist::forge_cli::ForgeCli::con_path(path_sistema());
-    match publish::publicar(
-        &GitCli,
-        &forge,
-        &repo,
-        &salida,
-        &gh,
-        &releases,
-        notas.as_deref(),
-        &sesion_de(&repo),
-    ) {
+    let notas = notas.as_deref();
+    let parametros = publish::Parametros {
+        repo: &repo,
+        salida: &salida,
+        gh: &gh,
+        releases: &releases,
+        notas,
+        respaldo: None,
+        sesion: &sesion_de(&repo),
+    };
+    match publish::publicar(&GitCli, &forge, &parametros) {
         Ok(hecho) => {
             print!(
                 "{}",

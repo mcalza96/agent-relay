@@ -138,12 +138,15 @@ fn feliz_construye_y_crea_el_release() {
     let hecho = publish::publicar(
         &relay_git::GitCli,
         &forge,
-        tmp.path(),
-        &salida,
-        "gh",
-        "prueba/releases",
-        None,
-        &publish::Sesion::Dueno,
+        &publish::Parametros {
+            repo: tmp.path(),
+            salida: &salida,
+            gh: "gh",
+            releases: "prueba/releases",
+            notas: None,
+            respaldo: None,
+            sesion: &publish::Sesion::Dueno,
+        },
     )
     .expect("publica");
     assert_eq!(hecho.tag, version);
@@ -173,14 +176,17 @@ fn rechazos_antes_de_invocar_gh() {
     let err = publish::publicar(
         &git,
         &forge,
-        tmp.path(),
-        &salida,
-        "gh",
-        "prueba/releases",
-        None,
-        &publish::Sesion::Marcada {
-            rol: "dev".to_string(),
-            detalle: "worktree-dev".to_string(),
+        &publish::Parametros {
+            repo: tmp.path(),
+            salida: &salida,
+            gh: "gh",
+            releases: "prueba/releases",
+            notas: None,
+            respaldo: None,
+            sesion: &publish::Sesion::Marcada {
+                rol: "dev".to_string(),
+                detalle: "worktree-dev".to_string(),
+            },
         },
     )
     .expect_err("dev");
@@ -194,12 +200,15 @@ fn rechazos_antes_de_invocar_gh() {
     let err = publish::publicar(
         &git,
         &forge,
-        tmp.path(),
-        &salida,
-        "gh",
-        "prueba/releases",
-        None,
-        &publish::Sesion::Dueno,
+        &publish::Parametros {
+            repo: tmp.path(),
+            salida: &salida,
+            gh: "gh",
+            releases: "prueba/releases",
+            notas: None,
+            respaldo: None,
+            sesion: &publish::Sesion::Dueno,
+        },
     )
     .expect_err("repetido");
     assert!(err.to_string().contains("ya existe"), "{err}");
@@ -216,12 +225,15 @@ fn rechazos_antes_de_invocar_gh() {
     let err = publish::publicar(
         &git,
         &forge,
-        tmp.path(),
-        &salida,
-        "gh",
-        "prueba/releases",
-        None,
-        &publish::Sesion::Dueno,
+        &publish::Parametros {
+            repo: tmp.path(),
+            salida: &salida,
+            gh: "gh",
+            releases: "prueba/releases",
+            notas: None,
+            respaldo: None,
+            sesion: &publish::Sesion::Dueno,
+        },
     )
     .expect_err("fuera de main");
     assert!(err.to_string().contains("origin/main"), "{err}");
@@ -230,12 +242,15 @@ fn rechazos_antes_de_invocar_gh() {
     let err = publish::publicar(
         &git,
         &forge,
-        tmp.path(),
-        &salida,
-        "gh",
-        "prueba/releases",
-        None,
-        &publish::Sesion::Dueno,
+        &publish::Parametros {
+            repo: tmp.path(),
+            salida: &salida,
+            gh: "gh",
+            releases: "prueba/releases",
+            notas: None,
+            respaldo: None,
+            sesion: &publish::Sesion::Dueno,
+        },
     )
     .expect_err("sucio");
     assert!(err.to_string().contains("sucio"), "{err}");
@@ -254,12 +269,15 @@ fn fallo_de_gh_create_falla_explicito() {
     let err = publish::publicar(
         &relay_git::GitCli,
         &forge,
-        tmp.path(),
-        &salida,
-        "gh",
-        "prueba/releases",
-        None,
-        &publish::Sesion::Dueno,
+        &publish::Parametros {
+            repo: tmp.path(),
+            salida: &salida,
+            gh: "gh",
+            releases: "prueba/releases",
+            notas: None,
+            respaldo: None,
+            sesion: &publish::Sesion::Dueno,
+        },
     )
     .expect_err("create falla");
     assert!(err.to_string().contains("gh release create falló"), "{err}");

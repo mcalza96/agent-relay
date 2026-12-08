@@ -65,7 +65,8 @@ def publicar(repo: Path, salida: Path, gh: str = "gh",
     rol, detalle = rol_sesion(repo)
     carga: dict = {"repo": str(repo), "salida": str(salida), "gh": gh,
                    "releases": releases, "notas": notas or "",
-                   "rol": rol or "", "detalle": detalle or ""}
+                   "rol": rol or "", "detalle": detalle or "",
+                   "respaldo": str(_paths.REPO)}
     try:
         respuesta = rust_puente.llamar("dist publish", {"op": "dist.publish", **carga})
     except RuntimeError as exc:

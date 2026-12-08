@@ -194,6 +194,10 @@ pub fn cumplido(base: &Connection, e: &Encargo) -> Result<Option<String>, Error>
     Ok(None)
 }
 
+/// One `recibo.escrito` row: (request, status, pr_head, whether the
+/// request had no event at or before `desde`).
+type FilaRecibo = (String, String, Option<String>, bool);
+
 /// Recibo events after `desde` matching `filtro`: (request, status, pr_head,
 /// whether the request had no event at or before `desde`).
 fn recibos(
@@ -201,7 +205,7 @@ fn recibos(
     filtro: &str,
     desde: i64,
     valor: &str,
-) -> Result<Vec<(String, String, Option<String>, bool)>, Error> {
+) -> Result<Vec<FilaRecibo>, Error> {
     let sql = format!(
         "SELECT pedido, COALESCE(json_extract(datos, '$.status'), ''),
                 json_extract(datos, '$.pr_head'),

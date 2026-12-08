@@ -36,15 +36,23 @@ def _llama(op: str, carga: dict) -> dict:
         raise ValueError(str(exc)) from exc
 
 
+def _respaldo() -> str:
+    """Checkout que corre el puente: de él salen los `adapters/` cuando el
+    repo a empaquetar no trae (paridad con `vuelca_commit`)."""
+    return str(_paths.REPO)
+
+
 def prepara(repo: Path) -> tuple[str, str]:
     """(versión corta, sha completo) del commit exacto; falla si está sucio."""
-    respuesta = _llama("dist.manifiesto", {"repo": str(repo)})
+    respuesta = _llama("dist.manifiesto",
+                       {"repo": str(repo), "respaldo": _respaldo()})
     return (str(respuesta["version"]), str(respuesta["head"]))
 
 
 def construye(repo: Path, salida: Path) -> tuple[Path, Path, str, str]:
     """Arma relay.pyz + sha256 en salida; devuelve (pyz, sha, versión, head)."""
-    respuesta = _llama("dist.build", {"repo": str(repo), "salida": str(salida)})
+    respuesta = _llama("dist.build", {"repo": str(repo), "salida": str(salida),
+                                      "respaldo": _respaldo()})
     return (Path(str(respuesta["pyz"])), Path(str(respuesta["sha"])),
             str(respuesta["version"]), str(respuesta["head"]))
 

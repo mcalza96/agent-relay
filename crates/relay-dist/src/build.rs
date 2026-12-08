@@ -8,6 +8,10 @@
 //! `git ls-files` enumerates the tree instead of `git archive`: `prepara`
 //! rejects a dirty tree first, so tracked worktree bytes equal `HEAD`.
 //! The zip is stored (no compression), like `zipapp` without `-c`.
+//!
+//! A repo without `adapters/` still yields a closed package: `respaldo`
+//! (the checkout running the build) backfills them from its commit,
+//! exactly like `build.vuelca_commit`.
 
 use relay_git::Git;
 use std::path::{Path, PathBuf};
@@ -63,7 +67,7 @@ pub enum Error {
     },
 }
 
-fn git_falla(git: relay_git::Error) -> Error {
+pub(crate) fn git_falla(git: relay_git::Error) -> Error {
     Error::Git {
         detalle: git.to_string(),
     }
@@ -168,7 +172,7 @@ pub fn es_empaquetable(ruta: &str) -> bool {
     false
 }
 
-/// Repo-relative packaged paths, sorted (the `--seco` manifest).
+/// Repo-relative packaged paths, sorted (no fallback: exactly `repo`).
 pub fn listar(git: &impl Git, repo: &Path) -> Result<Vec<String>, Error> {
     let crudo = git.correr(repo, &["ls-files"]).map_err(git_falla)?;
     let mut rutas: Vec<String> = crudo
@@ -210,23 +214,34 @@ pub fn rutas_fijas(archivos: &[(String, Vec<u8>)]) -> Vec<String> {
     mal
 }
 
-/// Reads the packaged bytes from the (clean) worktree.
+/// Reads the packaged bytes: `repo` from its (clean) worktree, fallback
+/// `adapters/` from the owning commit (`git show HEAD:<ruta>`).
 fn leer_paquete(
     git: &impl Git,
     repo: &Path,
-    adaptadores: Option<&Path>,
+    respaldo: Option<&Path>,
 ) -> Result<Vec<(String, Vec<u8>)>, Error> {
-    let mut rutas = listar(git, repo)?;
-    if adaptadores.is_none() {
-        rutas.retain(|r| !r.starts_with("adapters/"));
-    }
+    let rutas = super::respaldo::listar_con_respaldo(git, repo, respaldo)?;
+    let fuente = super::respaldo::fuente(repo, respaldo);
+    let ajena = |ruta: &str| matches!(&fuente, Some(origen) if origen.as_path() != repo && ruta.starts_with("adapters/"));
     let mut archivos = Vec::with_capacity(rutas.len());
     for ruta in rutas {
-        let fuente = repo.join(&ruta);
-        let contenido = std::fs::read(&fuente).map_err(|e| Error::Fs {
-            paso: "construir",
-            detalle: e.to_string(),
-        })?;
+        let contenido = if ajena(&ruta) {
+            match &fuente {
+                Some(origen) => super::respaldo::mostrar(git, origen, &ruta)?,
+                None => {
+                    return Err(Error::Fs {
+                        paso: "construir",
+                        detalle: format!("sin fuente para {ruta}"),
+                    })
+                }
+            }
+        } else {
+            std::fs::read(repo.join(&ruta)).map_err(|e| Error::Fs {
+                paso: "construir",
+                detalle: e.to_string(),
+            })?
+        };
         archivos.push((destino_de(&ruta), contenido));
     }
     Ok(archivos)
@@ -239,14 +254,18 @@ pub fn nombre_sha(version: &str) -> String {
 }
 
 /// Builds `relay.pyz` plus its `.sha256` in `salida`.
+///
+/// `respaldo` is the checkout running the build: when `repo` carries no
+/// `adapters/`, they are backfilled from its commit (parity with
+/// `build.vuelca_commit`), so the package stays closed.
 pub fn construye(
     git: &impl Git,
     repo: &Path,
     salida: &Path,
-    adaptadores: Option<&Path>,
+    respaldo: Option<&Path>,
 ) -> Result<Salida, Error> {
     let version = prepara(git, repo)?;
-    let mut archivos = leer_paquete(git, repo, adaptadores)?;
+    let mut archivos = leer_paquete(git, repo, respaldo)?;
     archivos.push(("__main__.py".to_string(), MAIN_SHIM.as_bytes().to_vec()));
     let mal = rutas_fijas(&archivos);
     if !mal.is_empty() {
@@ -322,24 +341,29 @@ pub fn manifiesto(archivos: &[String], version: &Version) -> String {
 }
 
 /// Serves the `dist build` bridge calls; `Err` is a usage error.
+///
+/// `{"repo"}` is packaged; `{"respaldo"}` (the checkout running the
+/// bridge) backfills `adapters/` when `repo` carries none.
 pub fn atender(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
     let op = payload
         .get("op")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| "dist: la carga trae {\"op\": …}".to_string())?;
+    let texto = |k: &str| {
+        payload
+            .get(k)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+    };
+    let respaldo_txt = texto("respaldo");
+    let respaldo = (!respaldo_txt.is_empty()).then(|| Path::new(respaldo_txt));
     match op {
         "dist.manifiesto" => {
-            let repo = payload
-                .get("repo")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
+            let repo = Path::new(texto("repo"));
             let git = relay_git::GitCli;
-            let version = prepara(&git, Path::new(repo)).map_err(|e| e.to_string())?;
-            let mut archivos = listar(&git, Path::new(repo)).map_err(|e| e.to_string())?;
-            let adapta = Path::new(repo).join("adapters");
-            if !adapta.is_dir() {
-                archivos.retain(|r| !r.starts_with("adapters/"));
-            }
+            let version = prepara(&git, repo).map_err(|e| e.to_string())?;
+            let archivos = super::respaldo::listar_con_respaldo(&git, repo, respaldo)
+                .map_err(|e| e.to_string())?;
             Ok(serde_json::json!({
                 "manifiesto": manifiesto(&archivos, &version),
                 "version": version.corta,
@@ -347,24 +371,15 @@ pub fn atender(payload: &serde_json::Value) -> Result<serde_json::Value, String>
             }))
         }
         "dist.build" => {
-            let repo = payload
-                .get("repo")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            let salida_txt = payload
-                .get("salida")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
+            let repo = Path::new(texto("repo"));
+            let salida_txt = texto("salida");
             let salida = if salida_txt.is_empty() {
                 Path::new(repo).join("dist")
             } else {
                 PathBuf::from(salida_txt)
             };
             let git = relay_git::GitCli;
-            let adapta = Path::new(repo).join("adapters");
-            let adapta_opt = adapta.is_dir().then_some(adapta.as_path());
-            let res =
-                construye(&git, Path::new(repo), &salida, adapta_opt).map_err(|e| e.to_string())?;
+            let res = construye(&git, repo, &salida, respaldo).map_err(|e| e.to_string())?;
             Ok(serde_json::json!({
                 "pyz": res.pyz.to_string_lossy(),
                 "sha": res.sha.to_string_lossy(),

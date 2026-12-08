@@ -11,6 +11,8 @@ pub mod forge;
 pub mod forge_cli;
 /// Native `dist publish` (RUST-92-DIST, part A): owner-gated releases.
 pub mod publish;
+/// Adapter fallback for `dist build` (RUST-92-DIST, R2): closed pyz anyway.
+pub mod respaldo;
 /// Freshness of the installed skill (RUST-56).
 pub mod skill;
 /// Atomic install and shared snapshots (RUST-56).

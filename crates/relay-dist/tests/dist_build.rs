@@ -200,7 +200,7 @@ fn nombres(zip: &[u8]) -> Vec<String> {
 }
 
 fn cuerpo(zip: &[u8], nombre: &str) -> Vec<u8> {
-    let marca = format!("{nombre}").into_bytes();
+    let marca = nombre.to_string().into_bytes();
     let mut p = 0;
     while p + 30 < zip.len() {
         if &zip[p..p + 4] != b"PK\x03\x04" {
@@ -226,8 +226,7 @@ fn construye_empaqueta_como_el_python() {
     armar(tmp.path());
     let salida = tmp.path().join("dist");
     let git = relay_git::GitCli;
-    let adapta = tmp.path().join("adapters");
-    let hecho = build::construye(&git, tmp.path(), &salida, Some(&adapta)).expect("construye");
+    let hecho = build::construye(&git, tmp.path(), &salida, None).expect("construye");
     assert_eq!(
         hecho.sha.file_name().expect("nombre").to_string_lossy(),
         format!("relay-{}-macos.sha256", hecho.version)

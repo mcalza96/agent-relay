@@ -17,7 +17,7 @@ fn crc32(datos: &[u8]) -> u32 {
     for &b in datos {
         crc ^= u32::from(b);
         for _ in 0..8 {
-            let mascara = u32::from(crc & 1).wrapping_neg();
+            let mascara = (crc & 1).wrapping_neg();
             crc = (crc >> 1) ^ (0xEDB8_8320 & mascara);
         }
     }

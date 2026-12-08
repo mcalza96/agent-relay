@@ -3,7 +3,7 @@
 Un solo intérprete nuevo (ni git ni red), con el `sys.path` armado como el
 `_BOOTSTRAP` del gate, hace dos cosas:
 
-1. Reproducción: importa `publicar` → `dist_bin` → `skill_al_dia` y después
+1. Reproducción: importa `dist_bin` → `skill_al_dia` y después
    `dist.update` debe resolver a `scripts/dist/update.py`. Sin el fix, un
    `sys.modules.pop` huérfano más un insert de `scripts/tests/unit` hacen
    que `dist` vuelva a resolverse al paquete regular de tests y falle.
@@ -56,8 +56,7 @@ def falla(exc):
 
 
 try:
-    for nombre in ("integration.dist.test_publicar",
-                   "integration.dist.test_dist_bin",
+    for nombre in ("integration.dist.test_dist_bin",
                    "unit.dist.test_skill_al_dia"):
         importlib.import_module(nombre)
     import dist.update

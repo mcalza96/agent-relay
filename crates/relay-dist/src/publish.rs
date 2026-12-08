@@ -125,22 +125,36 @@ pub struct Hecho {
     pub sha: PathBuf,
 }
 
-/// Builds and creates the release; `notas` falls back to the default text.
+/// Everything `publicar` needs besides the seams (nine params became one).
+pub struct Parametros<'a> {
+    /// Checkout to package and release.
+    pub repo: &'a Path,
+    /// Where the built `relay.pyz` and `.sha256` land.
+    pub salida: &'a Path,
+    /// `gh` binary (tests pass a double).
+    pub gh: &'a str,
+    /// Release repo (`mcalza96/agent-relay-releases`).
+    pub releases: &'a str,
+    /// Release notes; empty falls back to the default text.
+    pub notas: Option<&'a str>,
+    /// Checkout running the build: backfills `adapters/` when `repo`
+    /// carries none (see [`super::build::construye`]).
+    pub respaldo: Option<&'a Path>,
+    /// Session identity: only [`Sesion::Dueno`] publishes.
+    pub sesion: &'a Sesion,
+}
+
+/// Builds and creates the release.
 pub fn publicar(
     git: &impl Git,
     forge: &impl super::forge::Forge,
-    repo: &Path,
-    salida: &Path,
-    gh: &str,
-    releases: &str,
-    notas: Option<&str>,
-    sesion: &Sesion,
+    p: &Parametros<'_>,
 ) -> Result<Hecho, Error> {
-    exigir_dueno(sesion)?;
-    let version = super::build::prepara(git, repo).map_err(|e| Error::Rechazo {
+    exigir_dueno(p.sesion)?;
+    let version = super::build::prepara(git, p.repo).map_err(|e| Error::Rechazo {
         detalle: e.to_string(),
     })?;
-    if !esta_en_main(git, repo, &version.larga)? {
+    if !esta_en_main(git, p.repo, &version.larga)? {
         return Err(Error::Rechazo {
             detalle: format!(
                 "commit {} no está en origin/main: mergea antes de publicar",
@@ -149,20 +163,18 @@ pub fn publicar(
         });
     }
     let existe = forge
-        .tag_existe(gh, releases, &version.corta)
+        .tag_existe(p.gh, p.releases, &version.corta)
         .map_err(|detalle| Error::Rechazo { detalle })?;
     if existe {
         return Err(Error::Rechazo {
             detalle: format!(
-                "tag {} ya existe en {releases}: nada que publicar",
-                version.corta
+                "tag {} ya existe en {}: nada que publicar",
+                version.corta, p.releases
             ),
         });
     }
-    let adapta = repo.join("adapters");
-    let adapta_opt = adapta.is_dir().then_some(adapta.as_path());
     let hecho =
-        super::build::construye(git, repo, salida, adapta_opt).map_err(|e| Error::Falla {
+        super::build::construye(git, p.repo, p.salida, p.respaldo).map_err(|e| Error::Falla {
             detalle: e.to_string(),
         })?;
     if hecho.version != version.corta {
@@ -170,14 +182,21 @@ pub fn publicar(
             detalle: format!("la versión cambió a mitad del build: {}", hecho.version),
         });
     }
-    let notas = notas.unwrap_or("").trim();
+    let notas = p.notas.unwrap_or("").trim();
     let notas = if notas.is_empty() {
         format!("relay {} (commit {})", version.corta, version.larga)
     } else {
         notas.to_string()
     };
     forge
-        .crear_release(gh, releases, &version.corta, &hecho.pyz, &hecho.sha, &notas)
+        .crear_release(
+            p.gh,
+            p.releases,
+            &version.corta,
+            &hecho.pyz,
+            &hecho.sha,
+            &notas,
+        )
         .map_err(|detalle| Error::Rechazo {
             detalle: format!("gh release create falló: {detalle}"),
         })?;
@@ -235,15 +254,20 @@ pub fn atender(payload: &serde_json::Value, path: &str) -> Result<serde_json::Va
                 }
             };
             let git = relay_git::GitCli;
+            let respaldo_txt = texto("respaldo");
+            let parametros = Parametros {
+                repo,
+                salida: &salida,
+                gh: texto("gh"),
+                releases: texto("releases"),
+                notas: Some(texto("notas")).filter(|n| !n.is_empty()),
+                respaldo: (!respaldo_txt.is_empty()).then(|| Path::new(respaldo_txt)),
+                sesion: &sesion,
+            };
             let hecho = publicar(
                 &git,
                 &super::forge_cli::ForgeCli::con_path(path.to_string()),
-                repo,
-                &salida,
-                texto("gh"),
-                texto("releases"),
-                Some(texto("notas")).filter(|n| !n.is_empty()),
-                &sesion,
+                &parametros,
             )
             .map_err(|e| e.to_string())?;
             Ok(serde_json::json!({
