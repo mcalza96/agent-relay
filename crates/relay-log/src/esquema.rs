@@ -42,6 +42,15 @@ CREATE TABLE IF NOT EXISTS obligaciones(
   abierta_ts TEXT NOT NULL,
   PRIMARY KEY(pedido, dueno, nominal)
 );
+CREATE TABLE IF NOT EXISTS encargos(
+  para TEXT NOT NULL,
+  id TEXT NOT NULL,
+  de TEXT NOT NULL,
+  abierta_ts TEXT NOT NULL,
+  cerrada_ts TEXT,
+  cierre TEXT,
+  PRIMARY KEY(para, id)
+);
 CREATE TABLE IF NOT EXISTS recibos(
   id TEXT PRIMARY KEY,
   datos TEXT NOT NULL,
