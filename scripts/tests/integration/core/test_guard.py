@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import unittest
+from unittest import mock
 import concurrent.futures as _futuros
 
 # r3: el descubrimiento por ruta mete `scripts/tests/integration/core` en
@@ -59,6 +60,8 @@ REGLAS = os.path.join(os.path.dirname(__file__), "../../../../adapters/lib/regla
 
 import core.signatures as firmas
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
+import messaging.launch_queue as launch_queue
+import messaging.mailbox as buzon
 
 CANDADO_GLOBAL = True
 
@@ -1260,9 +1263,12 @@ class SesionRelevadaTest(unittest.TestCase):
     La vieja se bloquea nombrando la vigente; la lectura, la registrada, los
     devs y las sesiones fuera de relay pasan sin cambios.
 
-    R2: un solo proceso node en setUpClass con todos los grupos; el testigo e2e
-    es test_e2e_vieja_cerrar_bloqueado_vigente_en_mensaje_y_log (cableado real
-    hook→relay.py→sqlite→log); el resto son asserts sobre el mismo lote."""
+    R3: no cache anywhere, so the R1 slow-query pair and the R2 cached-spawn
+    tests are gone: every guard call runs exactly one bounded query
+    (registry + title + a read lookup that never folds the transcript) with
+    the timeout back at 10 s. The e2e witness
+    test_e2e_vieja_cerrar_bloqueado_vigente_en_mensaje_y_log still covers the
+    real hook→relay.py→sqlite→log cable; the R3 tests below cover growth."""
 
     @classmethod
     def setUpClass(cls):
@@ -1414,6 +1420,207 @@ class SesionRelevadaTest(unittest.TestCase):
             lineas = [l for l in f.read().strip().split("\n") if " sesion-relevada " in l]
         self.assertEqual(len(lineas), 1, lineas)
         return firmas._linea_bloqueo(lineas[0])
+
+    # R3: no cache anywhere, so every guard call runs exactly one bounded
+    # query (`inbox relevada` never folds the transcript). One node process
+    # runs every case; a PATH-first `python3` counting exactly
+    # `relay.py inbox relevada` argv proves one query per call (matched on
+    # words so fixture paths can't leak in). Pseudo-case `sql` grows the
+    # transcript between commands with CTE-built junk (short statement, big
+    # table): echo noise no read pattern matches, plus sends that only widen
+    # `firmantes`. Verdicts must not move and spawns must equal the guard
+    # calls. No sleep, no timing asserts: the bound is structural (only
+    # read-like rows leave the base; see
+    # `test_bounded_context_parses_only_read_like_rows`).
+    _HOOK_R3 = (f"const {{crear}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                   "const fs2=await import('node:fs');"
+                   "delete process.env.AGENT_RELAY_BUZON;"
+                   "const [project, db, casos] = JSON.parse(process.argv[1]);"
+                   "process.env.OPENCODE_DB = db;"
+                   "let before;await crear(project).setup({location:{directory:project},"
+                   "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                   "const out=[];for(const [tool,sid,cmd] of casos){"
+                   "if(tool==='rewrite'){fs2.writeFileSync(cmd[0],cmd[1]);out.push('rewrote');continue;}"
+                   "if(tool==='sql'){const sq=await import('node:sqlite');"
+                   "const d=new sq.DatabaseSync(db);d.exec(cmd);d.close();out.push('ran-sql');continue;}"
+                   "try{const input=tool==='write'?{path:cmd}:{command:cmd,workdir:project};"
+                   "await before({tool,input,sessionID:sid});out.push('permitido');}"
+                   "catch(e){out.push(e.message);}}"
+                   "console.log(JSON.stringify(out));")
+
+    def _eco_sql(self, sid, filas=2000):
+        # Bulk noise with big outputs, generated inside sqlite: no read and
+        # no send, so no new claim and no new parse under the bounded query.
+        return ("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n "
+                "WHERE x<%d) INSERT INTO session_message SELECT '%s','assistant',100+x,"
+                "'{\"content\":[{\"type\":\"tool\",\"state\":{\"input\":{\"command\":"
+                "\"echo junk\"},\"content\":[{\"type\":\"text\",\"text\":\"' || "
+                "hex(randomblob(500)) || '\"}]}}]}' FROM n;" % (filas, sid))
+
+    def _envios_sql(self, sid, inbox, n=100):
+        # Bulk sends from the same mailbox: they widen `firmantes` (each is
+        # parsed, bounded by send count) without changing the verdict.
+        return ("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n "
+                "WHERE x<%d) INSERT INTO session_message SELECT '%s','assistant',200+x,"
+                "'{\"content\":[{\"type\":\"tool\",\"state\":{\"input\":{\"command\":"
+                "\"inbox.py send %s --to PO --from PM-ejecutable\"},"
+                "\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}]}' FROM n;"
+                % (n, sid, inbox))
+
+    def _sql(self, db, *stmts):
+        con = sqlite3.connect(db)
+        for stmt in stmts:
+            con.execute(stmt)
+        con.commit()
+        con.close()
+
+    def _cargar_opencode(self):
+        repo = os.path.normpath(os.path.join(
+            os.path.dirname(__file__), "..", "..", "..", ".."))
+        ruta = os.path.join(repo, "adapters", "opencode", "harness.py")
+        spec = importlib.util.spec_from_file_location("puerto_opencode_r3", ruta)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["puerto_opencode_r3"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    class _PuertoFijo:
+        """Single stub port handing out a ready-made harness."""
+        def __init__(self, h):
+            self._h = h
+        def crear(self, root):
+            return self._h
+
+    def _parses_buzon(self, inbox, sid):
+        # One `commands` call parses exactly one stored row, so the count is
+        # the number of rows folded. (Counting `json.loads` would also catch
+        # the Rust bridge serializations in `plain`, which scale with sends
+        # but never touch the transcript.)
+        reales = buzon.commands
+        n = [0]
+        def _cuenta(data):
+            n[0] += 1
+            return reales(data)
+        with mock.patch.object(buzon, "commands", _cuenta):
+            res = buzon._buzon_por_sesion(inbox, sid)
+        return res, n[0]
+
+    def test_growth_between_commands_keeps_verdicts_with_one_query_each(self):
+        project, inbox, db = self._fixture_relevada()
+        d, conteo = self._python3_contador()
+        cerrar = self._cerrar(inbox)
+        res = self._corre_r3(project, db, [
+            ["shell", "ses_OLD", cerrar],
+            ["sql", None, self._eco_sql("ses_OLD")],
+            ["sql", None, self._envios_sql("ses_OLD", inbox)],
+            ["shell", "ses_OLD", cerrar],
+            ["shell", "ses_NEW", cerrar],
+            ["sql", None, self._eco_sql("ses_NEW")],
+            ["shell", "ses_NEW", cerrar],
+        ], d)
+        self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
+        self.assertEqual(res[1], "ran-sql", res)
+        self.assertEqual(res[2], "ran-sql", res)
+        self.assertTrue(res[3].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
+        self.assertIn("ses_NEW", res[3])
+        self.assertEqual(res[4], "permitido", res)
+        self.assertEqual(res[5], "ran-sql", res)
+        self.assertEqual(res[6], "permitido", res)
+        # No cache anywhere: one `inbox relevada` query per guard call, even
+        # as the transcripts grow by thousands of rows between commands.
+        self.assertEqual(self._spawns(conteo), 4, res)
+        with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
+            contenido = f.read()
+        self.assertEqual(contenido.count(" sesion-relevada "), 2, contenido)
+        self.assertNotIn("error-plugin", contenido)
+
+    def test_bounded_context_parses_only_read_like_rows(self):
+        project, inbox, db = self._fixture_relevada()
+        h = self._cargar_opencode().crear(inbox, db_path=db)
+        with mock.patch.object(launch_queue, "_PUERTOS", [self._PuertoFijo(h)]):
+            antes = self._parses_buzon(inbox, "ses_OLD")
+            self._sql(db, self._eco_sql("ses_OLD"), self._envios_sql("ses_OLD", inbox))
+            despues = self._parses_buzon(inbox, "ses_OLD")
+        self.assertEqual(antes[0], ("PM-ejecutable", False))
+        self.assertEqual(despues[0], ("PM-ejecutable", True))
+        ctx = h._contexto_reclamo("ses_OLD")
+        self.assertEqual(len(ctx["lecturas"]), 1)
+        self.assertEqual(len(ctx["firmantes"]), 100)
+        # 2000 echo rows add zero parses: the delta is exactly the sends.
+        self.assertEqual(despues[1] - antes[1], 100)
+
+    def _fixture_relevada(self):
+        # Own inbox + registry + sqlite: the class lote fixtures stay untouched.
+        base = tempfile.mkdtemp(prefix="relevada-r3-")
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+        project = os.path.join(base, "principal")
+        os.makedirs(project)
+        gestion = os.path.join(base, "gestion")
+        inbox = os.path.join(gestion, "inbox")
+        os.makedirs(inbox)
+        with open(str(config_local(project)), "w") as f:
+            f.write(f'[project]\ngestion = "{gestion}"\n')
+        with open(os.path.join(inbox, ".pm-sessions.json"), "w") as f:
+            json.dump({"PM-ejecutable": {"harness": "opencode", "id": "ses_NEW"}}, f)
+        with open(os.path.join(inbox, "PM-ejecutable.md"), "w") as f:
+            f.write("# PM-ejecutable\n\n")
+        db = os.path.join(base, "opencode.db")
+        con = sqlite3.connect(db)
+        con.executescript(
+            "create table session_v2 (id text primary key, parent_id text, directory text,"
+            " time_archived int, title text);"
+            "create table session_message (session_id text, type text, time_created int, data text);")
+        con.execute("insert into session_v2 values ('ses_NEW',null,?,null,'PM-ejecutable')",
+                    (project,))
+        con.execute("insert into session_v2 values ('ses_OLD',null,?,null,'PM-ejecutable (relevo)')",
+                    (project,))
+        con.execute("insert into session_v2 values ('ses_X',null,?,null,'otro')", (project,))
+        tool = {"type": "tool", "state": {"input": {"command": f"inbox.py read {inbox} PM-ejecutable"}},
+                "content": [{"type": "text", "text": "ok"}]}
+        con.execute("insert into session_message values ('ses_OLD','assistant',1,?)",
+                    (json.dumps({"content": [tool]}),))
+        # The live session also read its mailbox: after a replacement its
+        # claim survives through reads (titles only count while registered).
+        con.execute("insert into session_message values ('ses_NEW','assistant',1,?)",
+                    (json.dumps({"content": [tool]}),))
+        con.commit()
+        con.close()
+        return project, inbox, db
+
+    def _python3_contador(self):
+        # PATH-first `python3` counting only `relay.py inbox relevada` calls
+        # (by argv, never by substring: fixture paths mention the rule),
+        # then the real python.
+        d = tempfile.mkdtemp(prefix="python3-contador-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        conteo = os.path.join(d, "conteo.txt")
+        with open(os.path.join(d, "python3"), "w") as f:
+            f.write("#!/bin/sh\nif [ \"${1##*/}\" = relay.py ] && [ \"$2\" = inbox ]"
+                    " && [ \"$3\" = relevada ]; then printf . >> %s;fi\n"
+                    "exec %s \"$@\"\n" % (conteo, sys.executable))
+        os.chmod(os.path.join(d, "python3"), 0o755)
+        return d, conteo
+
+    def _corre_r3(self, project, db, casos, path_extra):
+        env = dict(os.environ)
+        env["PATH"] = path_extra + os.pathsep + env.get("PATH", "")
+        env.pop("AGENT_RELAY_BUZON", None)
+        out = subprocess.run(["node", "--input-type=module", "-e", self._HOOK_R3,
+                              json.dumps([project, db, casos])],
+                             capture_output=True, text=True, timeout=120, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def _spawns(self, conteo):
+        try:
+            with open(conteo, encoding="utf-8") as f:
+                return len(f.read())
+        except FileNotFoundError:
+            return 0
+
+    def _cerrar(self, inbox):
+        return (f"python3 scripts/dev_worktree.py cerrar {inbox} "
+                "--pedido SESION-RELEVADA --integrado abc123")
 
     def _sin_relevada(self, inbox):
         log = os.path.join(inbox, ".bloqueos.log")
