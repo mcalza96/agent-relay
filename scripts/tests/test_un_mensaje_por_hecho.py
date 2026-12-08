@@ -88,6 +88,19 @@ class UnHecho(HechoBase):
         self.assertEqual(mid, "M-1")
         self.assertEqual(len(self.filas("PO")), 1)
         self.assertIn("M-12", self.filas("PO")[0].text)
+        # M-6771: an [encargo] already read (and acked) still takes its --re
+        # while its T1e obligation is open; without one it is rejected.
+        self.fila("PM-x", "M-13", "PO", "[encargo] relanza", read="read")
+        code, _ = self.cli_send("PO", "PM-x", "[respuesta] M-13 hecho")
+        self.assertEqual(code, 2)
+        import sqlite3
+        Path(self.root, ".relay").mkdir(exist_ok=True)
+        with sqlite3.connect(Path(self.root, ".relay", "eventos.db")) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS encargos(para TEXT, id TEXT, de TEXT,"
+                       " abierta_ts TEXT, cerrada_ts TEXT, cierre TEXT)")
+            db.execute("INSERT INTO encargos(para, id, de, abierta_ts)"
+                       " VALUES ('PM-x', 'M-13', 'PO', 'x')")
+        self.assertEqual(inbox.send(self.root, "PO", "PM-x", "[respuesta] M-13 hecho"), "M-2")
 
     # 7: cita inexistente o ajena se rechaza.
     def test_07_cita_inexistente_o_ajena_sale_dos(self):
