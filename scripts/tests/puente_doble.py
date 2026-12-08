@@ -26,7 +26,10 @@ import unicodedata
 
 
 SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack", "inbox delivered", "notice", "gate_cola",
-                         "motor", "rules", "request register-pr", "lanzables"})
+                         "motor", "rules", "request register-pr", "lanzables",
+                         "signatures repetition", "signatures tool_error", "signatures turn_error",
+                         "signatures guard_block", "signatures guard_unparsed",
+                         "signatures guard_first_seen", "signatures compaction"})
 
 
 def proyectar(subcomando: str, carga: dict, binario) -> dict:
@@ -44,6 +47,8 @@ def proyectar(subcomando: str, carga: dict, binario) -> dict:
         return _lanzables(carga)
     if binario is None:
         raise RuntimeError("sin binario relay: corre `cargo build --release` (RUST-00)")
+    if subcomando.startswith("signatures "):
+        return _signatures(subcomando)
     if subcomando == "motor":
         return _motor(carga)
     if subcomando == "inbox send":
@@ -1693,6 +1698,17 @@ def _adoptar_filtrar(carga: dict) -> list:
 # bridges, never here: this only decides over the given payload.
 # `presign.chequear` and `files.nucleo` have no unit double: the former is
 # covered by `@integracion` tests with the real binary, the latter needs git.
+# RUST-84B (G-2926): `signatures.py` delegates every detector to the binary.
+# Unit doubles do NOT compute firmas: they answer "no signature" so session
+# archiving (`_firmas_sesion`) stays process-free. Parity of the detectors
+# lives in `crates/relay-observe/tests/firmas.rs` + insta snapshots.
+_FIRMAS_CONTEO = frozenset({"signatures guard_unparsed", "signatures guard_first_seen"})
+
+
+def _signatures(subcomando: str) -> dict:
+    return {"n": 0} if subcomando in _FIRMAS_CONTEO else {"firmas": []}
+
+
 def _rules(carga: dict) -> dict:
     import fnmatch as _fnmatch
 
