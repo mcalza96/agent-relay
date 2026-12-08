@@ -256,8 +256,6 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
     if not text:
         raise ValueError("empty message")
     if not (etiqueta := ETIQUETA_RE.match(text)) or etiqueta.group(1) not in ETIQUETAS: raise ValueError("message must start with an allowed label")
-    if etiqueta.group(1).lower() == "listo" and sender.startswith("dev-"):
-        raise ValueError("[listo] is emitted by `dev_worktree entregar` on accept; devs never send it by hand")
     if not NAME.match(sender):
         raise ValueError(f"bad sender {sender!r}")
     adv = _aviso_imperativo(text)

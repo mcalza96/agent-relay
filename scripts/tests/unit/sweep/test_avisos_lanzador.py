@@ -89,8 +89,9 @@ class AvisosLanzadorTest(unittest.TestCase):
 
     def test_2_listo_from_entregar_counts_manual_does_not(self):
         sha = "a" * 40
-        with self.assertRaises(ValueError):
-            inbox.send(self.root, "PM-x", "dev-T-9", "[listo] T-9 reported: x")
+        # Manual-[listo] rejection lives in the Rust core (`Mailbox::send`):
+        # `crates/relay-cli/tests/inbox_listo_cli.rs` runs the real binary
+        # and expects rejection (no receipt, no second notice). No twin here.
         mid = ruteo.enviar(self.root, "tecnico", "dev_worktree",
                            f"[listo] T-9 {sha} gate verde",
                            pm="PM-x", ticket="ped-1", objeto="T-9", head=sha)

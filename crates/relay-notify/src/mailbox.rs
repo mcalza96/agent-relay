@@ -99,6 +99,9 @@ impl Mailbox {
         if !crate::format::is_valid_label(&text) {
             return Err(Error::Label);
         }
+        if is_manual_listo(&text, request.sender) {
+            return Err(Error::ManualListo);
+        }
         std::fs::create_dir_all(self.root.join(".relay")).map_err(|e| Error::Io {
             path: self.root.display().to_string(),
             reason: e.to_string(),
@@ -236,6 +239,14 @@ impl Mailbox {
         missing.sort();
         Ok(missing)
     }
+}
+
+/// A `[listo]` whose sender is not the delivery path is rejected here, for
+/// every transport: only `dev_worktree entregar` on accept emits it. The
+/// delivery sender (`dev_worktree`) never matches the `dev-` prefix.
+#[must_use]
+fn is_manual_listo(text: &str, sender: &str) -> bool {
+    sender.starts_with("dev-") && crate::format::label(text) == Some("listo")
 }
 
 /// `M-NNN` already archived: archiving only moves read rows.

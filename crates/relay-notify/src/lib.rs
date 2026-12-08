@@ -38,6 +38,9 @@ pub enum Error {
     /// Missing allowed initial label.
     #[error("message must start with an allowed label")]
     Label,
+    /// A hand-sent `[listo]`: only `dev_worktree entregar` on accept emits it.
+    #[error("[listo] is emitted by `dev_worktree entregar` on accept; devs never send it by hand")]
+    ManualListo,
     /// Date that follows neither `FMT` nor RFC 3339.
     #[error("unreadable date: {0}")]
     Date(String),

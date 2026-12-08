@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import os
+import sys
 from gate import runner as _gate
 from worktree import evidence as _evidencia
 from worktree import early_rules as _tempranas
@@ -219,15 +220,16 @@ def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde") 
     # TRANSICION-UNICA: el único escritor toma el candado, relee y valida.
     campos = {k: v for k, v in data.items() if k != "id"}
     foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar
-    vigente = proyectar_recibo(root, request_id, "delivered", _esperado=foto, **campos)
-    _superseder_entregas_anteriores(root, entry, request_id)
     try:  # entregar emits [listo] on accept (SHA + gate state); devs never send it by hand
         import messaging.routing as ruteo
         ticket = entry.get("ticket") or request_id
         ruteo.enviar(root, "tecnico", "dev_worktree", f"[listo] {ticket} {sha} {puerta}",
                      pm=entry.get("pm"), ticket=request_id, objeto=ticket, head=sha)
-    except Exception:
-        pass
+    except Exception as exc:  # a failed notice stays visible, never silent
+        print(f"entregar: [listo] notice to the PM failed ({exc}); delivery not recorded", file=sys.stderr)
+        raise ValueError(f"delivery without [listo] notice to the PM: {exc}") from exc
+    vigente = proyectar_recibo(root, request_id, "delivered", _esperado=foto, **campos)
+    _superseder_entregas_anteriores(root, entry, request_id)
     return vigente
 
 
