@@ -1,0 +1,177 @@
+//! El árbol generado como check del árbol (REGISTRO-TRAS-MERGE A).
+//!
+//! Puerto de `fuente`/`contenidos`/`limpiar`/`hash_fuente`/`hash_archivos`/
+//! `vigente` de `scripts/cli/relay.py`: el texto es función pura de archivos
+//! commiteados (config y roles versionados) y el hash es reproducible en
+//! cualquier clon. El gate (selección y la completa de `mergear`) lo verifica
+//! sobre el árbol que prueba y rechaza con el arreglo en el mensaje cuando
+//! difiere del versionado; main nunca recibe un árbol no vigente.
+//!
+//! La limpieza vive en [`crate::arbol_limpieza`], la fuente y su texto en
+//! [`crate::arbol_fuente`] y la config fusionada en [`crate::arbol_config`];
+//! aquí solo queda el check del gate, con la misma superficie pública.
+
+pub use crate::arbol_config::{escribir_vigente, hash_archivos, hash_fuente_de};
+pub use crate::arbol_fuente::{contenidos, fuente_de, hash_de, Fuente, SKILL_MIN};
+pub use crate::arbol_limpieza::limpiar;
+
+use crate::arbol_config::{
+    fuente_de_config, fusionar_config, leer_archivo, RUTA_CONFIG, RUTA_LEGACY, RUTA_LOCAL,
+};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Archivos generados, en el orden del hash (igual que `sorted()` en Python).
+pub const ARCHIVOS_GENERADOS: [&str; 3] = ["FLUJO.md", "ORG.md", "README.md"];
+
+/// El proyecto declara árbol generado: `.agent-relay/proyecto.toml` presente.
+/// Sin esa declaración no hay nada que medir y el check no aplica (un repo
+/// de test con solo `local.toml` en esa carpeta pasa).
+fn declara_en_disco(arbol: &Path) -> bool {
+    arbol.join(RUTA_CONFIG).is_file()
+}
+
+/// Rechazo con el arreglo, o `None` cuando el árbol está vigente.
+fn divergencia(
+    esperados: &BTreeMap<String, String>,
+    reales: &BTreeMap<String, String>,
+) -> Option<String> {
+    let mut mal: Vec<&str> = Vec::new();
+    for nombre in ARCHIVOS_GENERADOS {
+        if esperados.get(nombre) != reales.get(nombre) {
+            mal.push(nombre);
+        }
+    }
+    if mal.is_empty() {
+        return None;
+    }
+    Some(format!(
+        ".agent-relay/ no vigente (difieren: {}): corre `relay generar .` y commitea",
+        mal.join(", ")
+    ))
+}
+
+/// Verifica el árbol en disco: `Ok(hash)` vigente, `Err(motivo)` si no.
+///
+/// Sin `.agent-relay/proyecto.toml` el proyecto no declara árbol generado y
+/// no se mide.
+pub fn verificar(arbol: &Path) -> Result<String, String> {
+    if !declara_en_disco(arbol) {
+        return Ok(String::new());
+    }
+    let propio = std::fs::read_to_string(arbol.join(RUTA_CONFIG)).ok();
+    let local = std::fs::read_to_string(arbol.join(RUTA_LOCAL)).ok();
+    let legacy = std::fs::read_to_string(arbol.join(RUTA_LEGACY)).ok();
+    let valor = fusionar_config(propio.as_deref(), local.as_deref(), legacy.as_deref())?;
+    let esperados = contenidos(&fuente_de_config(&valor));
+    let mut reales = BTreeMap::new();
+    for nombre in ARCHIVOS_GENERADOS {
+        match leer_archivo(arbol, nombre) {
+            Some(texto) => {
+                reales.insert(nombre.to_string(), texto);
+            }
+            None => {
+                return Err(format!(
+                    ".agent-relay/ no vigente (falta {nombre}): corre `relay generar .` y commitea"
+                ));
+            }
+        }
+    }
+    if let Some(motivo) = divergencia(&esperados, &reales) {
+        return Err(motivo);
+    }
+    Ok(hash_de(&reales))
+}
+
+/// Lee un archivo versionado en `commit`, byte a byte (`git show` sin
+/// recorte: `Git::correr` recorta los blancos y rompería la igualdad con lo
+/// generado). `None` si ausente o si git falla.
+fn mostrar(project: &Path, commit: &str, ruta: &str) -> Option<String> {
+    let salida = std::process::Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["show", &format!("{commit}:{ruta}")])
+        .output()
+        .ok()?;
+    if !salida.status.success() {
+        return None;
+    }
+    String::from_utf8(salida.stdout).ok()
+}
+
+/// Verifica el árbol versionado en `commit`: lo que el gate va a probar.
+///
+/// Sin `.agent-relay/proyecto.toml` versionado el proyecto no declara árbol
+/// generado y no se mide: un repo de test sin esa declaración pasa.
+pub fn verificar_commit(project: &Path, commit: &str) -> Result<String, String> {
+    let propio = mostrar(project, commit, RUTA_CONFIG);
+    if propio.is_none() {
+        return Ok(String::new());
+    }
+    let local = mostrar(project, commit, RUTA_LOCAL);
+    let legacy = mostrar(project, commit, RUTA_LEGACY);
+    let valor = fusionar_config(propio.as_deref(), local.as_deref(), legacy.as_deref())?;
+    let esperados = contenidos(&fuente_de_config(&valor));
+    let mut reales = BTreeMap::new();
+    for nombre in ARCHIVOS_GENERADOS {
+        match mostrar(project, commit, &format!(".agent-relay/{nombre}")) {
+            Some(texto) => {
+                reales.insert(nombre.to_string(), texto);
+            }
+            None => {
+                return Err(format!(
+                    ".agent-relay/ no vigente (falta {nombre}): corre `relay generar .` y commitea"
+                ));
+            }
+        }
+    }
+    if let Some(motivo) = divergencia(&esperados, &reales) {
+        return Err(motivo);
+    }
+    Ok(hash_de(&reales))
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn fuente_vacia() -> Fuente {
+        fuente_de(&BTreeMap::new(), "PO", "claude", None)
+    }
+
+    #[test]
+    fn limpiar_quita_uuid_sesion_y_ruta() {
+        let texto = "hola ses_abc123 mundo 12345678-1234-1234-1234-1234567890ab fin /Users/yo/x";
+        assert_eq!(limpiar(texto), "hola mundo fin");
+    }
+
+    #[test]
+    fn limpiar_no_toca_palabras_normales() {
+        assert_eq!(limpiar("sesión abierta"), "sesión abierta");
+        assert_eq!(limpiar("a  b\n c"), "a b c");
+    }
+
+    #[test]
+    fn contenidos_cierran_con_linea_en_blanco() {
+        // Python: `"\n".join([...]) + "\n"` con `""` final: cada archivo
+        // cierra con línea en blanco.
+        let textos = contenidos(&fuente_vacia());
+        assert_eq!(textos.len(), 3);
+        for texto in textos.values() {
+            assert!(texto.ends_with("\n\n"), "{texto:?}");
+        }
+    }
+
+    #[test]
+    fn hash_ordena_por_nombre() {
+        let mut a = BTreeMap::new();
+        a.insert("README.md".to_string(), "r".to_string());
+        a.insert("ORG.md".to_string(), "o".to_string());
+        a.insert("FLUJO.md".to_string(), "f".to_string());
+        let mut b = BTreeMap::new();
+        b.insert("FLUJO.md".to_string(), "f".to_string());
+        b.insert("ORG.md".to_string(), "o".to_string());
+        b.insert("README.md".to_string(), "r".to_string());
+        assert_eq!(hash_de(&a), hash_de(&b));
+    }
+}

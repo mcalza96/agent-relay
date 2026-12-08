@@ -25,30 +25,7 @@ from core import rust_puente
 LIBRO_AVISOS_TIEMPO = umbrales.libro_gate_avisos_k
 
 
-def para_libro(avisos: list | None) -> list | None:
-    """Avisos tal como van a la fila de `gates.jsonl` (LIBRO-SIN-AVISOS-GLOBALES).
-
-    Los avisos de tiempo de `frontera` juzgan el historial global, no la
-    corrida: cada fila copiaba la misma lista de ~530 tests. La fila guarda
-    los primeros y un resumen; el detalle vive en el JSONL de duraciones y
-    `frontera.avisos_tiempo` lo recalcula.
-    """
-    if not avisos:
-        return avisos
-    return rust_puente.llamar("gate_cola", {"op": "evidencia.for_book", "avisos": list(avisos),
-                                             "tope": int(LIBRO_AVISOS_TIEMPO)})["avisos"]
-
-
 TOPE_FILA_BYTES = 64 * 1024
-
-
-def fila_para_libro(fila: dict) -> dict:
-    """La fila tal como se escribe en `gates.jsonl`: única puerta de tamaño del libro.
-
-    LIBRO-SIN-AVISOS-GLOBALES + LIBRO-GATE-INDEXADO. Sin mutar la fila del llamador.
-    """
-    return dict(rust_puente.llamar("gate_cola", {"op": "evidencia.book_row", "fila": dict(fila),
-                                                 "tope": int(LIBRO_AVISOS_TIEMPO)})["fila"])
 
 
 def _origen_registrado(project: str, gestion_dir: str, *, git=None) -> tuple:
@@ -103,7 +80,8 @@ def _registrar_gate(project: str, fila: dict) -> None:
     diagnóstico pero no deja fila, y lo dice por stderr.
 
     Best-effort: si falla, avisa por stderr y el gate NO falla. El detalle
-    pesado se recorta antes del append (`fila_para_libro`).
+    pesado se recorta antes del append (`evidencia.book_row` en el binario,
+    sin mutar la fila del llamador).
     """
     import sys
     import core.config as gestion
@@ -117,7 +95,9 @@ def _registrar_gate(project: str, fila: dict) -> None:
             return
         base = os.path.join(gestion_dir, ".sesiones", _puerta.GATES)
         os.makedirs(os.path.dirname(base), exist_ok=True)
-        liviana = fila_para_libro(fila)
+        liviana = dict(rust_puente.llamar(
+            "gate_cola", {"op": "evidencia.book_row", "fila": dict(fila),
+                          "tope": int(LIBRO_AVISOS_TIEMPO)})["fila"])
         linea = json.dumps(liviana, ensure_ascii=False)
         if len(linea.encode("utf-8")) > TOPE_FILA_BYTES:
             print(f"aviso: fila de {_puerta.GATES} de {len(linea) // 1024} KB (tope "

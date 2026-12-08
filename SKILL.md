@@ -334,7 +334,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `references/plan-attack.md` | Blind adversarial review of a complex plan before execution |
 | `references/lessons.md` | Field lessons, grouped by topic |
 | `templates/` | `STATUS.md`, `TICKET.md`, `REVIEW.md`, `CLOSING-PLAN.md`, `PROMPT.md`, `FOCUS.md` |
-| `scripts/relay.py check_report` | Extracts the `$ command` blocks of a report, flags edits, re-runs them |
+| `relay check_report` | Extracts the `$ command` blocks of a report, flags edits, re-runs them |
 | `scripts/relay.py candados` | Lists the assertions a set of commits removed from test files (rule 4) |
 | `scripts/relay.py trinquete` | Ratchet for a red trunk: only the known failures may fail, and their list only shrinks (DoD 2) |
 | `scripts/hooks/pre-push` | Refuses a push whose commit does not build in a clean worktree |

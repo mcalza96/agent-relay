@@ -273,6 +273,8 @@ def generar(project) -> list:
         if not ruta.is_file() or ruta.read_text(encoding="utf-8") != textos[nombre]:
             ruta.write_text(textos[nombre], encoding="utf-8")
             cambios.append(nombre)
+    if cambios:
+        _reparar_tras_generar(proyecto)
     return cambios
 
 
@@ -362,6 +364,39 @@ def _muerta(inbox, fila) -> bool:
     return isinstance(estado, dict) and estado.get("estado") == "muerta"
 
 
+def _reparar_tras_generar(proyecto):
+    """REGISTRO-TRAS-MERGE B: tras regenerar, las vivas y acreditadas siguen vigentes."""
+    actual = hash_archivos(proyecto)
+    if not actual or _es_gestion_ajena(proyecto):
+        return
+    raiz = gestion.raiz_gestion(proyecto)
+    archivadas = archivo_sesiones.sesiones_archivadas(raiz)
+    cubo = os.path.join(raiz, lanzamientos.INBOX)
+    viejas = [f for f in archivo_sesiones.registrados(raiz) if f.get("sesion") and str(f.get("sesion") or "") not in archivadas and str(f.get("hash") or "") != actual and not _muerta(cubo, f)]
+    _reparar([{"sesion": f["sesion"], "buzon": f.get("buzon")} for f in viejas], proyecto, actual, viejas)
+
+
+def _reparar(candidatas, proyecto, actual, filas):
+    """REGISTRO-TRAS-MERGE B/C: `registro.reparar` decide; sin binario no se toca nada."""
+    try:
+        import messaging.mailbox as inbox
+        from core import rust_puente as puente
+        raiz = gestion.raiz_gestion(os.path.abspath(proyecto))
+        plano = [{**c, "buzon": inbox.plain(c.get("buzon") or "")} for c in candidatas or []]
+        r = puente.llamar("motor", {"op": "registro.reparar", "hash": actual,
+            "propio": roles.harness("dev", proyecto) or "",
+            "registro": lanzamientos.sesiones(os.path.join(raiz, lanzamientos.INBOX)),
+            "recibos": [s.get("session") for s in lanzamientos.launch_records(raiz)],
+            "filas": filas, "declarados":
+            {c["buzon"]: sorted(roles.roles_de_buzon(c["buzon"], proyecto)) for c in plano},
+            "candidatas": plano})
+        for rep in r.get("reparar") or []:
+            archivo_sesiones.registrar(raiz, rol=rep.get("rol"), hash=actual,
+                buzon=rep.get("buzon") or None, sesion=rep.get("sesion"))
+    except Exception:
+        pass
+
+
 def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
     """Session-id registration with the current hash; bootstrap when empty, fail closed
     without session id (AGENT_RELAY_SESION); archived/dead sessions do not count."""
@@ -393,6 +428,9 @@ def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
         raise RechazoRegistro("no session detected (declare AGENT_RELAY_SESION): " + pasos, **contexto)
     mias = [f for f in filas if f.get("sesion") == sesion
             and not _muerta(os.path.join(raiz, lanzamientos.INBOX), f)]
+    if any(str(f.get("hash") or "") != actual for f in mias) or not mias:
+        _reparar([{"sesion": sesion, "buzon": buzon or ""}], proyecto, actual, mias)
+        mias = [f for f in archivo_sesiones.registrados(raiz) if f.get("sesion") == sesion and str(f.get("sesion") or "") not in archivadas and not _muerta(os.path.join(raiz, lanzamientos.INBOX), f)]
     if any(str(f.get("hash") or "") != actual for f in mias):
         raise RechazoRegistro("hash viejo de `.agent-relay/` (regenerado): " + pasos
                               + "; re-regístrate para seguir actuando", **contexto)

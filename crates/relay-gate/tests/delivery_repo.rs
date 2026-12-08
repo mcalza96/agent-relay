@@ -41,6 +41,7 @@ fn repo(config: &str) -> (tempfile::TempDir, tempfile::TempDir, String) {
     std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
     std::fs::create_dir_all(p.join("fx")).unwrap();
     std::fs::write(p.join(".agent-relay/proyecto.toml"), config).unwrap();
+    relay_gate::arbol_generado::escribir_vigente(p).unwrap();
     std::fs::write(p.join("fx/pass.xml"), PASS).unwrap();
     std::fs::write(p.join("fx/fail.xml"), FAIL).unwrap();
     std::fs::write(p.join("fx/empty.xml"), EMPTY).unwrap();
