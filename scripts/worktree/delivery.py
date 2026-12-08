@@ -4,10 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import os
-import sys
 from gate import runner as _gate
 from worktree import evidence as _evidencia
-from core import receipt_contract as _contrato
 from worktree import early_rules as _tempranas
 from worktree.pr_boundary import _conciliar_frontera
 from worktree.state import CAMPOS_MARKER, MARKER, _ancestor, _binding, _commit, _entry, _gitdir, _estado, _location, _main_fresco, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
@@ -196,7 +194,7 @@ def retirar_no_finales(root: str, ticket: str, motivo: str) -> dict:  # RUST-66:
     return _nativo("retirar_ticket", root, "--ticket", ticket, "--motivo", motivo)
 
 
-def completar(root: str, request_id: str, sha: str) -> dict:
+def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde") -> dict:
     """Fase 2: revalida el HEAD y escribe el recibo bajo `launch_lock`; idempotente por SHA.
 
     La llama `deliver` y el worker tras el gate verde; las validaciones de contenido ya corrieron en fase 1.
@@ -218,6 +216,13 @@ def completar(root: str, request_id: str, sha: str) -> dict:
     foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar
     vigente = proyectar_recibo(root, request_id, "delivered", _esperado=foto, **campos)
     _superseder_entregas_anteriores(root, entry, request_id)
+    try:  # entregar emits [listo] on accept (SHA + gate state); devs never send it by hand
+        import messaging.routing as ruteo
+        ticket = entry.get("ticket") or request_id
+        ruteo.enviar(root, "tecnico", "dev_worktree", f"[listo] {ticket} {sha} {puerta}",
+                     pm=entry.get("pm"), ticket=request_id, objeto=ticket, head=sha)
+    except Exception:
+        pass
     return vigente
 
 

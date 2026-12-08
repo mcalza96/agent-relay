@@ -26,12 +26,6 @@ turno sin `cuando`) no se prueba nada: ante la duda no se toca.
 
 Solo stdlib mas el nucleo (`inbox`, `pm_sessions`, `umbrales`,
 `wake_nucleo`). No nombra ningun harness.
-
-La evidencia de entrega que el puerto trae: comandos de shell del ultimo
-turno (un `inbox send --to <su PM>` hecho por la sesion), commits que hizo
-la sesion, fila en reported o artefacto esperado. El aviso los cita, con los
-candados que tocaron esos commits y el motivo colgado si un job en segundo
-plano quedo sin cierre mas alla del tope.
 """
 from __future__ import annotations
 
@@ -245,9 +239,7 @@ def _ultimo_mensaje(turno: dict) -> str:
     if isinstance(prompt, str) and prompt.strip():
         return " ".join(prompt.split())[:400]
     shell = [c for c in (turno.get("shell") or []) if isinstance(c, str)]
-    if shell:
-        return " ".join(shell)[:400]
-    return "(sin mensaje)"
+    return " ".join(shell)[:400] if shell else "(sin mensaje)"
 
 
 def avisar_terminados(h, root: str, en_seco: bool = False,
@@ -258,8 +250,10 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
 
     El aviso dice «terminó y entregó sin avisarte» cuando hay entrega
     verificable (commits de la sesion, fila en reported o artefacto) y
-    «terminó sin entregar» cuando no, con los commits, reported, candados
-    tocados y motivo colgado con el id del job. Un solo aviso por sesion
+    «terminó sin entregar» when not, with the commits or "sin commits
+    (cause)" when there are none, plus reported, touched locks and the
+    hung-job reason with its job id. The ticket falls back to the launch
+    record when the session no longer carries it. Un solo aviso por sesion
     (`.aviso-dev` con flock). No edita STATUS."""
     _registros = inbox.launch_records(root)
     lanzar = {e.get("session"): e.get("pm") for e in _registros if e.get("session")}
@@ -277,17 +271,8 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
     pendientes = _pendientes(root) if candidatas_filtro is not None else set()
     u = umbrales.leer(root)
     ahora = _ahora(ahora_ms)
-    # pedido id por sid, para mirar el recibo `.delivery` de cada dev
-    ids = {e.get("session"): e.get("id") for e in _registros
-           if e.get("session") and e.get("id")}
-    # repo de la app por sid, para buscar los commits donde viven (no en gr
-    # hermano; 89c69be4). Sin project en el registro, sin alarma, como hoy.
-    _repos = {e.get("session"): e.get("project") for e in _registros
-              if e.get("session") and e.get("project")}
-    # worktree del dev por sid: la regla por cwd lo necesita y el adapter no
-    # siempre trae `directorio` (una sesion archivada ya no sale en sesiones).
-    _dirs = {e.get("session"): e.get("directory") for e in _registros
-             if e.get("session") and e.get("directory")}
+    # request, repo and worktree by sid: an archived session is gone from sesiones.
+    por_sesion = {e.get("session"): e for e in _registros if e.get("session")}
     lines: list[str] = []
     for sid in sorted(lanzar):
         if sid in procesados:
@@ -305,7 +290,8 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
             continue  # sin cambio ni reintento pendiente desde la pasada previa
         s = info.get(sid, {})
         buzon = s.get("buzon") or lanzar.get(sid) or roles.po(root)
-        ticket = s.get("ticket") or "?"
+        ticket = s.get("ticket") or por_sesion.get(sid, {}).get("ticket")
+        nombre = ticket or (f"pedido {por_sesion.get(sid, {}).get('id') or sid}")
         try:
             turno = h.ultimo_turno(sid)
         except (puerto.NoSoportado, KeyError):
@@ -316,21 +302,21 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         # comando no es avisar (paridad con el reap antiguo).
         _quiere = re.compile(rf"--to[ =]['\"]?{re.escape(buzon)}\b")
         dijo = any(isinstance(c, str) and ("inbox.py send" in c or "inbox send" in c)
-                   and _quiere.search(c) for c in shell)
+                   and _quiere.search(c) and "[listo]" not in c for c in shell)
         _commits = getattr(h, "commits", None)
         try:
             shas = list(_commits(sid)) if callable(_commits) else []
         except Exception:
             shas = []
         shas = [c for c in shas if isinstance(c, str)]
-        reportado = _reportado(ticket if ticket != "?" else None, gr)
+        reportado = _reportado(ticket, gr)
         entregado = dijo or bool(shas) or reportado or _artefacto(ticket, sid, root, gr)
-        pedido = ids.get(sid)
+        pedido = por_sesion.get(sid, {}).get("id")
         con_recibo = bool(pedido and os.path.exists(
             os.path.join(queue_dir(root), pedido + ".delivery")))
         gate = ""
         if shas:
-            repo = _repos.get(sid)
+            repo = por_sesion.get(sid, {}).get("project")
             try:
                 touched = candados.borrados_por_shas(repo, shas) if repo else []
             except Exception:
@@ -360,7 +346,7 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
                           else "el dev terminó sin esperarlo."))
         if en_seco:
             if estado == "muerta" or (vivo_turno and not (entregado or con_recibo)):
-                lines.append(f"avisaría {buzon} {sid} {ticket}: dev terminado "
+                lines.append(f"avisaría {buzon} {sid} {nombre}: dev terminado "
                              f"({'entregó' if entregado else 'sin entregar'})")
             continue
         if dijo:
@@ -369,17 +355,21 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
             if gate:
                 try:
                     ruteo.enviar(root, "tecnico", "lanzador",
-                                 f"[encargo] {ticket}: session {sid}.{gate}", pm=buzon)
+                                 f"[encargo] {nombre}: session {sid}.{gate}", pm=buzon)
                 except Exception:
                     _marcar_pendiente(root, sid)
                     continue
-            _procesar_dev(h, root, sid, buzon, s.get("directorio") or _dirs.get(sid))
+            _procesar_dev(h, root, sid, buzon, s.get("directorio") or por_sesion.get(sid, {}).get("directory"))
             continue
         if inactiva and (not vivo_turno or con_recibo):
             # idle sin turno (recien lanzado) o con recibo: no abandono
             continue
         que = "terminó y entregó sin avisarte" if entregado else "terminó sin entregar"
-        texto = (f"[encargo] {ticket} {que}: commits {' '.join(shas) or '—'} | session {sid} | "
+        causa = ("muerte infantil, sin turno" if not vivo_turno else
+                 "sesión muerta sin commits observables" if estado == "muerta" else
+                 "sesión inactiva sin commits observables")
+        evidencia = f"commits {' '.join(shas)}" if shas else f"sin commits ({causa})"
+        texto = (f"[encargo] {nombre} {que}: {evidencia} | session {sid} | "
                  f"reported: {'sí' if reportado else 'no'} | "
                  f"último mensaje: {_ultimo_mensaje(turno)}. "
                  f"Verifica y cierra o devuelve.{gate}")
@@ -390,8 +380,8 @@ def avisar_terminados(h, root: str, en_seco: bool = False,
         except Exception:
             _marcar_pendiente(root, sid)
             continue  # un envio fallido sigue pendiente: se reintenta la proxima pasada
-        _procesar_dev(h, root, sid, buzon, s.get("directorio") or _dirs.get(sid))
-        lines.append(f"{buzon} {sid} {ticket}: aviso lanzador")
+        _procesar_dev(h, root, sid, buzon, s.get("directorio") or por_sesion.get(sid, {}).get("directory"))
+        lines.append(f"{buzon} {sid} {nombre}: aviso lanzador")
     return lines
 
 
