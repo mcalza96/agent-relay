@@ -225,3 +225,9 @@ ruta = "scripts/core/paths.py"
 
 
 
+# APPROVALS-TO-PM (owner 2026-12-08): a PR whose diff touches none of these
+# zones merges with the PM's `revisar ok` plus a green gate, without
+# `aprobar:tecnica`. Globs from config, never hard-coded paths.
+[firma]
+zonas = ["crates/relay-gate/**", "crates/relay-engine/**",
+         "crates/relay-core/**", ".agent-relay/proyecto.toml"]

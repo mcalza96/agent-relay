@@ -5,7 +5,9 @@
 //! exact state.
 #![allow(clippy::expect_used)]
 
-use relay_avisos::autorizacion::{cita, destino, parse_marca, validar, Tipo};
+use relay_avisos::autorizacion::{
+    cita, destino, destino_funcion_borrada, destino_verificado, parse_marca, validar, Tipo,
+};
 
 fn fila(buzon: &str, id: &str, remitente: &str, texto: &str) -> (String, String, String, String) {
     (
@@ -85,6 +87,56 @@ fn destino_fail_closed() {
     assert_eq!(destino(Tipo::CandadosOk, &[], &con), None);
     assert_eq!(destino(Tipo::CandadosOk, &["a.rs"], &con), Some("tecnica"));
     assert_eq!(destino(Tipo::Tope, &[], &[]), None);
+}
+
+// APPROVALS-TO-PM change 1: every named replacement must exist at the PR
+// head; all present routes to the authorized mailbox, a missing one routes
+// to the owner (like a removed assert with no replacement).
+#[test]
+fn verified_replacements_exist_or_route_to_owner() {
+    let con = vec!["tecnica".to_string()];
+    let all_exist = |_: &str| true;
+    let none_exist = |_: &str| false;
+    assert_eq!(
+        destino_verificado(&["t.rs::renamed"], &all_exist, &con),
+        Some("tecnica")
+    );
+    assert_eq!(
+        destino_verificado(&["t.rs::renamed"], &none_exist, &con),
+        None
+    );
+    assert_eq!(
+        destino_verificado(
+            &["t.rs::kept", "t.rs::gone"],
+            &|r| r.ends_with("kept"),
+            &con
+        ),
+        None
+    );
+    // No replacement at all keeps the old rule: it goes to the owner.
+    assert_eq!(destino_verificado(&[], &all_exist, &con), None);
+}
+
+// APPROVALS-TO-PM change 2 (D-340): a removed assert testing a deleted
+// function routes to the owner every time; with the owner's away window
+// open it routes to tecnica only when no deleted function has callers left
+// in the head, and each grant is listed for the away report.
+#[test]
+fn deleted_functions_route_to_owner_except_granted_away() {
+    let con = vec!["tecnica".to_string()];
+    let no_callers = |_: &str| false;
+    // Without the away window it always goes to the owner.
+    let ruta = destino_funcion_borrada(&["m.rs::old"], false, &no_callers, &con);
+    assert_eq!(ruta.destino, None);
+    assert!(ruta.otorgadas.is_empty());
+    // With the window open but a caller left in the head it is refused.
+    let ruta = destino_funcion_borrada(&["m.rs::old"], true, &|f| f == "m.rs::old", &con);
+    assert_eq!(ruta.destino, None);
+    assert!(ruta.otorgadas.is_empty());
+    // With the window open and no callers it grants to tecnica, listed.
+    let ruta = destino_funcion_borrada(&["m.rs::old", "n.rs::gone"], true, &no_callers, &con);
+    assert_eq!(ruta.destino, Some("tecnica"));
+    assert_eq!(ruta.otorgadas, vec!["m.rs::old", "n.rs::gone"]);
 }
 
 #[test]
