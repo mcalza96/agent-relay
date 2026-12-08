@@ -143,7 +143,7 @@ class CatalogoTest(unittest.TestCase):
             "carga": (script("carga"), "ts",
                       {"ts": "2026-11-25T10:00:00-03:00"}),
             "reap": (script("wake_nucleo"), "ts", {"ts": 1_700_000_000.0}),
-            "aprobaciones": ("worktree/approvals.py", "fecha",
+            "aprobaciones": ("../crates/relay-engine/src/aprobar.rs", "fecha",
                              {"fecha": "2026-11-25T10:00:00-03:00"}),
         }
         for nombre, esp in registros.REGISTROS.items():
