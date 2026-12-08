@@ -116,26 +116,6 @@ def _signers(db: sqlite3.Connection, sid: str) -> set[str]:
     return {plain(n) for (datos,) in filas for cmd in commands(datos)
             for n in _FIRMA.findall(cmd)}
 
-def _read_rows(db: sqlite3.Connection, candidatas=None):
-    """Compatibilidad con dos tests fuera de `## Files` que aún importan este nombre.
-
-    LECTURA-ACOTADA borró el escaneo global (6,21 s): ya no lee la tabla entera,
-    solo las sesiones que se le pasan. Ninguna ruta de producción lo llama; la
-    lectura real vive en `find_all_sessions`, acotada por cursor o por índice.
-    """
-    if not candidatas:
-        return []
-    marcas = ",".join("?" for _ in candidatas)
-    return db.execute(
-        "select m.session_id, s.directory, m.data from session_message m"
-        " join session_v2 s on s.id = m.session_id"
-        " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
-        " and m.session_id in (" + marcas + ")"
-        " and (m.data like '%inbox.py read %' or m.data like '%relay.py inbox read %'"
-        " or m.data like '%relay.pyz inbox read %'"
-        " or m.data like '%relay inbox read %') order by m.time_created desc",
-        tuple(candidatas)).fetchall()
-
 def _identidad(db: sqlite3.Connection, sid: str, cache: dict | None) -> tuple:
     """(addressee, signers) de la sesión, memoizados dentro de un mismo barrido."""
     if cache is not None and sid in cache:
@@ -324,53 +304,6 @@ def _has_inbox_send(db: sqlite3.Connection, sid: str, to: str | None = None) -> 
     return any(("inbox.py send" in cmd or "inbox send" in cmd) and (want is None or want.search(cmd))
                for cmd, _ in _shell_calls(db, sid))
 
-def _has_delivery_evidence(db: sqlite3.Connection, sid: str, ticket: str | None,
-                           repo: str, root: str) -> bool:
-    """Delegación de la evidencia de entrega al núcleo."""
-    return _nucleo().evidencia_entrega(
-        sid, ticket, repo, root, lambda: _has_inbox_send(db, sid))
-
-def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
-                parent_id) -> str:
-    # 1) registro de lanzamiento del buzón, por el lector canónico
-    for e in _buzon().launch_records(root):
-        if e.get("session") == sid and e.get("pm"):
-            return e["pm"]
-    # 2) addressee del dev — solo si es PM/PO, no "dev"
-    try:
-        pm = _addressee(db, sid)
-        if pm and _roles().es_pm(pm, root):
-            return pm
-    except Exception:
-        pass
-    # 3) parent
-    if parent_id:
-        try:
-            pm2 = _addressee(db, parent_id)
-            if pm2 and _roles().es_pm(pm2, root):
-                return pm2
-        except Exception:
-            pass
-        # fallback: parent may be a dev too, try its parent recursively? busca por title en STATUS
-        # si parent no tiene PM, busca el PM del ticket en STATUS
-
-    # 4) signers
-    try:
-        s = _signers(db, sid)
-        for n in s:
-            if n.startswith("PM-"):
-                return n
-        if s:
-            return next(iter(s))
-    except Exception:
-        pass
-    # 5) inferir del ticket en STATUS
-    ticket = _nucleo()._ticket_from_title(title) or _ticket_from_prompt(db, sid)
-    if ticket:
-        gr = os.path.dirname(root)  # root is always <gestion>/inbox
-        return _nucleo().pm_de_ticket(gr, ticket) or _roles().po(root)
-    return _roles().po(root)
-
 def _repo_principal(arg: str, root: str | None = None) -> str:
     """El reap corre en el checkout principal, nunca en un worktree de dev."""
     repo = os.path.abspath(arg)
@@ -545,40 +478,6 @@ def _detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) ->
         return lineas
     finally:
         candado.close()
-
-
-def _puerto_local(root: str, db_path: str | None = None):
-    """El puerto de este harness (harness.py hermano), cargado por ruta."""
-    import importlib.util
-    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
-    spec = importlib.util.spec_from_file_location("puerto_opencode_local", ruta)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_opencode_local"] = mod
-    spec.loader.exec_module(mod)
-    return mod.crear(root, db_path=db_path)
-
-
-def _borrar_sesion(sid: str, runner=None, archivo=None,
-                   db_path: str | None = None, root: str | None = None) -> None:
-    """Borra la sesión después de archivarla por el puerto (nunca se pierde una sesión sin archivo).
-
-    `archivo(sid, destino, h)` es el punto de archivo; por defecto usa el puerto.
-    Si archivar lanza, el `delete` real no se corre y el reap sigue.
-    """
-    if root is None:
-        raise RuntimeError(f"sin buzón no se archiva ni se borra {sid}")
-    h = _puerto_local(root, db_path=db_path)
-    if archivo is None:
-        archivo = lambda sid_, destino, h_: h_.archivar(sid_, destino)
-    destino = os.path.join(os.path.dirname(os.path.abspath(root)), ".sesiones")
-    archivo(sid, destino, h)
-    if runner is not None:
-        runner(sid)
-        return
-    r = subprocess.run([_opencode(), "session", "delete", sid],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(((r.stderr or r.stdout) or f"exit {r.returncode}").strip())
 
 
 def _sweep(repo: str, now: float | None = None, idle: float | None = None,

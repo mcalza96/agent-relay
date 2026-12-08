@@ -132,9 +132,7 @@ class ReapIdentidadTest(unittest.TestCase):
             adapter = cargar("opencode")
             h = adapter.crear(inbox_root, db_path=db)
             wake = adapter._wake()
-            with patch.object(wake, "_read_rows", side_effect=AssertionError("historial no permitido")), \
-                    patch.object(wake, "_resolve_pm", side_effect=AssertionError("historial no permitido")), \
-                    patch.object(wake, "_ticket_from_prompt", side_effect=AssertionError("historial no permitido")):
+            with patch.object(wake, "_ticket_from_prompt", side_effect=AssertionError("historial no permitido")):
                 sesiones = h.sesiones(inbox_root)
             self.assertEqual([s["id"] for s in sesiones], ["ses_candidata_real"])
 
@@ -289,12 +287,8 @@ class ReapIdentidadTest(unittest.TestCase):
             db.close()
             h = adapter.crear(root, db_path=db_path)
             wake = adapter._wake()
-            with (_patch.object(wake, "_read_rows",
-                                side_effect=AssertionError("historial no permitido")),
-                  _patch.object(wake, "_resolve_pm",
-                                side_effect=AssertionError("historial no permitido")),
-                  _patch.object(wake, "_ticket_from_prompt",
-                                side_effect=AssertionError("historial no permitido"))):
+            with _patch.object(wake, "_ticket_from_prompt",
+                               side_effect=AssertionError("historial no permitido")):
                 sesiones = h.sesiones(root)
             self.assertEqual([s["id"] for s in sesiones],
                              ["ses_pm_nueva", "ses_pm_vieja"])
