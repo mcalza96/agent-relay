@@ -1,7 +1,7 @@
 //! The git facts `registrar-pr` reads (RUST-66 B): ports `state._ancestor`,
 //! `runner._previa_fusion`, `_traer_revision` and the BORRA-PYTHON check of
 //! `pr_boundary` (`_neto_python`, `_exigir_neto_python`, `_es_epic_rust`,
-//! `_clase_bug`).
+//! `_clase_bug`, retired with D-229).
 
 use crate::merge_encolar::ruta_ticket;
 use crate::merge_previo::en_conflicto;
@@ -89,26 +89,9 @@ fn es_epic_rust(gestion: &Path, ticket: &str) -> bool {
     })
 }
 
-fn clase_bug(gestion: &Path, ticket: &str) -> bool {
-    ruta_ticket(gestion, ticket)
-        .and_then(|r| std::fs::read_to_string(r).ok())
-        .is_some_and(|t| {
-            t.lines().any(|l| {
-                let l = l.trim_start().to_lowercase();
-                l.strip_prefix("clase:").is_some_and(|r| {
-                    let r = r.trim_start();
-                    r.starts_with("bug")
-                        && r[3..]
-                            .chars()
-                            .next()
-                            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
-                })
-            })
-        })
-}
-
-/// D-228/D-229: an epic-rust ticket shrinks Python (net < 0) and a flow
-/// fix (`clase: bug`) never grows it (net <= 0); others are not measured.
+/// D-228: an epic-rust ticket shrinks Python (net < 0); others are not
+/// measured. D-229 (a `clase: bug` fix never grows Python) was retired by the
+/// owner on 2026-12-08: an urgent flow fix may add what it needs.
 pub fn exigir_neto_python(
     git: &dyn Git,
     entry: &Value,
@@ -126,8 +109,7 @@ pub fn exigir_neto_python(
     let Some(gestion) = gestion.map(Path::new) else {
         return Ok(());
     };
-    let rust = es_epic_rust(gestion, &ticket);
-    if !rust && !clase_bug(gestion, &ticket) {
+    if !es_epic_rust(gestion, &ticket) {
         return Ok(());
     }
     let numstat = git
@@ -142,14 +124,10 @@ pub fn exigir_neto_python(
         )
         .map_err(|e| e.to_string())?;
     let neto = relay_rules::files::neto_python(&numstat);
-    if neto < 0 || (neto == 0 && !rust) {
+    if neto < 0 {
         return Ok(());
     }
-    let regla = if rust {
-        "D-228: un ticket de epic-rust borra el Python que reemplaza (neto < 0)"
-    } else {
-        "D-229: un arreglo del flujo no suma Python (neto <= 0)"
-    };
+    let regla = "D-228: un ticket de epic-rust borra el Python que reemplaza (neto < 0)";
     Err(format!(
         "registrar-pr no registra: Python de código neto {neto:+} líneas; {regla}. \
          Borra en esta PR el Python que queda de más; no se corre el gate"

@@ -61,7 +61,7 @@ fn ancestry_and_the_merge_precheck_name_the_conflict() {
 }
 
 #[test]
-fn an_epic_rust_ticket_must_shrink_python_and_a_bug_never_grows_it() {
+fn only_an_epic_rust_ticket_must_shrink_python() {
     let d = repo();
     let p = d.path();
     let g = tempfile::tempdir().unwrap();
@@ -79,8 +79,8 @@ fn an_epic_rust_ticket_must_shrink_python_and_a_bug_never_grows_it() {
     let entry = |t: &str| json!({"ticket": t, "gestion": g.path()});
     let e = exigir_neto_python(&GitCli, &entry("R-1"), p, &main, &crece).unwrap_err();
     assert!(e.contains("Python de código neto +1 líneas; D-228"), "{e}");
-    let e = exigir_neto_python(&GitCli, &entry("B-1"), p, &main, &crece).unwrap_err();
-    assert!(e.contains("D-229"), "{e}");
+    // D-229 retired (owner, 2026-12-08): a bug fix may grow Python.
+    assert!(exigir_neto_python(&GitCli, &entry("B-1"), p, &main, &crece).is_ok());
     assert!(exigir_neto_python(&GitCli, &entry("M-1"), p, &main, &crece).is_ok());
     let achica = commit(p, "scripts/x.py", "a = 1\n");
     assert!(exigir_neto_python(&GitCli, &entry("R-1"), p, &crece, &achica).is_ok());
