@@ -91,6 +91,8 @@ mod request;
 mod request_register;
 #[path = "cmd/rules.rs"]
 mod rules;
+#[path = "cmd/signatures.rs"]
+mod signatures;
 #[path = "cmd/turn_end.rs"]
 mod turn_end;
 #[path = "cmd/verify.rs"]
@@ -263,6 +265,22 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("check_report")
             .about("report evidence blocks (native, RUST-84A-1): <report> [--run] [--only N...] [--mask REGEX...]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-84B: `signatures` derives friction detectors natively (bridge
+    // only; `scripts/core/signatures.py` calls here while session_archive
+    // and observe still import it).
+    toplevel = toplevel.subcommand(
+        Command::new("signatures")
+            .about("friction signatures (native, RUST-84B): <op> --payload-json '{...}'")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -466,6 +484,11 @@ fn main() {
             if args.first().is_some_and(|a| a == "render") {
                 std::process::exit(panel::run(&args[1..]));
             }
+        }
+        // RUST-84B: `signatures` is native bridge mode only.
+        "signatures" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(signatures::run(&args));
         }
         // RUST-84A-1: `check_report` is native end to end.
         "check_report" => {

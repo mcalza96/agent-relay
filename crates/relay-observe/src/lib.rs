@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod check;
+pub mod firmas;
 pub mod metricas;
 pub mod panel;
 pub mod pulso;

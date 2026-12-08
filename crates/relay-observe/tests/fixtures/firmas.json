@@ -1,0 +1,913 @@
+[
+  {
+    "nombre": "repeticion_positivo",
+    "op": "repetition",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "pytest /tmp/x/.scrum-worktrees/costos/T1--a/cotizacionTab.py",
+          "salida": "FAILED",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "pytest /tmp/x/.scrum-worktrees/costos/T1--a/cotizacionTab.py",
+          "salida": "FAILED",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "pytest /tmp/x/.scrum-worktrees/costos/T1--a/cotizacionTab.py",
+          "salida": "FAILED",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        }
+      ]
+    },
+    "expected": [
+      {
+        "clase": "repeticion",
+        "clave": "pytest <wt> obs:8d33f306",
+        "n": 3,
+        "evidencia": [
+          "pytest <wt>",
+          "pytest <wt>",
+          "pytest <wt>"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "repeticion_bajo_umbral",
+    "op": "repetition",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "pytest a.py",
+          "salida": "FAILED",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "pytest a.py",
+          "salida": "FAILED",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "repeticion_distinta_observacion",
+    "op": "repetition",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "pytest a.py",
+          "salida": "FAILED 0",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "pytest a.py",
+          "salida": "FAILED 1",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "pytest a.py",
+          "salida": "FAILED 2",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "repeticion_sondeo_true",
+    "op": "repetition",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "true",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "true",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "true",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "true",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "repeticion_sondeo_echo",
+    "op": "repetition",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "echo listo",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "echo listo",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "echo listo",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "echo listo",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "repeticion_sondeo_ps",
+    "op": "repetition",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "ps -p 123",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "ps -p 123",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "ps -p 123",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "ps -p 123",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "repeticion_sondeo_sleep",
+    "op": "repetition",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "sleep 45",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "sleep 45",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "sleep 45",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "sleep 45",
+          "salida": "x",
+          "exit": 0,
+          "herramienta": "bash",
+          "error": ""
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "repeticion_comando_real",
+    "op": "repetition",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "pytest a.py",
+          "salida": "FAILED",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "pytest a.py",
+          "salida": "FAILED",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "pytest a.py",
+          "salida": "FAILED",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        }
+      ]
+    },
+    "expected": [
+      {
+        "clase": "repeticion",
+        "clave": "pytest a.py obs:8d33f306",
+        "n": 3,
+        "evidencia": [
+          "pytest a.py",
+          "pytest a.py",
+          "pytest a.py"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "repeticion_umbral_5_tres_no_alcanza",
+    "op": "repetition",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "pytest /tmp/x/.scrum-worktrees/costos/T1--a/cotizacionTab.py",
+          "salida": "FAILED",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "pytest /tmp/x/.scrum-worktrees/costos/T1--a/cotizacionTab.py",
+          "salida": "FAILED",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        },
+        {
+          "comando": "pytest /tmp/x/.scrum-worktrees/costos/T1--a/cotizacionTab.py",
+          "salida": "FAILED",
+          "exit": 1,
+          "herramienta": "bash",
+          "error": ""
+        }
+      ],
+      "umbral": 5
+    },
+    "expected": []
+  },
+  {
+    "nombre": "tool_uso",
+    "op": "tool_error",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "python3 scripts/dev_worktree.py entregar --pedido X --commit abc",
+          "salida": "error: unrecognized arguments: --pedido",
+          "exit": 2,
+          "herramienta": "shell",
+          "error": ""
+        }
+      ]
+    },
+    "expected": [
+      {
+        "clase": "error_herramienta",
+        "clave": "dev_worktree.py entregar:uso",
+        "n": 1,
+        "evidencia": [
+          "error: unrecognized arguments: --pedido"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "tool_oldstring",
+    "op": "tool_error",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "edit {...}",
+          "salida": "",
+          "exit": null,
+          "herramienta": "edit",
+          "error": "Could not find oldString in /tmp/x.py"
+        }
+      ]
+    },
+    "expected": [
+      {
+        "clase": "error_herramienta",
+        "clave": "edit:oldString",
+        "n": 1,
+        "evidencia": [
+          "Could not find oldString in /tmp/x.py"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "tool_sin_cambios",
+    "op": "tool_error",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "edit a.py",
+          "salida": "",
+          "exit": null,
+          "herramienta": "edit",
+          "error": "No changes to apply"
+        }
+      ]
+    },
+    "expected": [
+      {
+        "clase": "error_herramienta",
+        "clave": "edit:sin-cambios",
+        "n": 1,
+        "evidencia": [
+          "No changes to apply"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "tool_oldstring_multiple",
+    "op": "tool_error",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "edit a.py",
+          "salida": "",
+          "exit": null,
+          "herramienta": "edit",
+          "error": "3 matches for oldString in a.py"
+        }
+      ]
+    },
+    "expected": [
+      {
+        "clase": "error_herramienta",
+        "clave": "edit:oldstring-multiple",
+        "n": 1,
+        "evidencia": [
+          "3 matches for oldString in a.py"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "tool_exit_no_cero_sin_error_ni_uso",
+    "op": "tool_error",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "pytest a.py",
+          "salida": "1 failed",
+          "exit": 1,
+          "herramienta": "shell",
+          "error": ""
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "tool_exit_cero_con_uso",
+    "op": "tool_error",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "python3 scripts/dev_worktree.py entregar --pedido X --commit abc",
+          "salida": "usage: dev_worktree.py ...",
+          "exit": 0,
+          "herramienta": "shell",
+          "error": ""
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "tool_bloqueo",
+    "op": "tool_error",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "sleep 45",
+          "salida": "",
+          "exit": null,
+          "herramienta": "shell",
+          "error": "bloqueado: sleep-umbral (sleep 45 > 5)"
+        }
+      ]
+    },
+    "expected": [
+      {
+        "clase": "error_herramienta",
+        "clave": "sleep 45:bloqueo-sleep-umbral",
+        "n": 1,
+        "evidencia": [
+          "bloqueado: sleep-umbral (sleep 45 > 5)"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "tool_exit_generico",
+    "op": "tool_error",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "pytest a.py",
+          "salida": "boom",
+          "exit": 3,
+          "herramienta": "shell",
+          "error": ""
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "tool_error_generico",
+    "op": "tool_error",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "edit a.py",
+          "salida": "",
+          "exit": null,
+          "herramienta": "edit",
+          "error": "algo raro"
+        }
+      ]
+    },
+    "expected": [
+      {
+        "clase": "error_herramienta",
+        "clave": "edit:error",
+        "n": 1,
+        "evidencia": [
+          "algo raro"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "tool_sin_herramienta_se_ignora",
+    "op": "tool_error",
+    "payload": {
+      "eventos": [
+        {
+          "comando": "",
+          "salida": "x",
+          "exit": null,
+          "herramienta": "",
+          "error": "e"
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "tool_no_dict_se_ignora",
+    "op": "tool_error",
+    "payload": {
+      "eventos": [
+        "no-dict",
+        {
+          "comando": "pytest a.py",
+          "salida": "1 failed",
+          "exit": 1,
+          "herramienta": "shell",
+          "error": ""
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "turn_agrupa",
+    "op": "turn_error",
+    "payload": {
+      "errores": [
+        "provider.go-limit",
+        "provider.go-limit",
+        "aborted"
+      ]
+    },
+    "expected": [
+      {
+        "clase": "error_turno",
+        "clave": "aborted",
+        "n": 1,
+        "evidencia": []
+      },
+      {
+        "clase": "error_turno",
+        "clave": "provider.go-limit",
+        "n": 2,
+        "evidencia": []
+      }
+    ]
+  },
+  {
+    "nombre": "turn_dicts",
+    "op": "turn_error",
+    "payload": {
+      "errores": [
+        {
+          "type": "provider.go-limit"
+        },
+        {
+          "type": ""
+        },
+        {},
+        "aborted",
+        {
+          "type": null
+        },
+        null,
+        7,
+        "  "
+      ]
+    },
+    "expected": [
+      {
+        "clase": "error_turno",
+        "clave": "aborted",
+        "n": 1,
+        "evidencia": []
+      },
+      {
+        "clase": "error_turno",
+        "clave": "provider.go-limit",
+        "n": 1,
+        "evidencia": []
+      }
+    ]
+  },
+  {
+    "nombre": "turn_vacio",
+    "op": "turn_error",
+    "payload": {
+      "errores": []
+    },
+    "expected": []
+  },
+  {
+    "nombre": "turn_none",
+    "op": "turn_error",
+    "payload": {
+      "errores": null
+    },
+    "expected": []
+  },
+  {
+    "nombre": "guard_positivo",
+    "op": "guard_block",
+    "payload": {
+      "bloqueos": "2026-11-18T10:00:00 ses_a \"sleep 30; cat out\" sleep-umbral detalle\n2026-11-18T10:01:00 ses_a \"sleep 60\" sleep-umbral detalle\n2026-11-18T10:02:00 ses_b \"sleep 30; cat out\" sleep-umbral detalle\n2026-11-18T10:03:00 ses_a \"sleep 30 &\" segundo-plano detalle\n",
+      "sid": "ses_a"
+    },
+    "expected": [
+      {
+        "clase": "bloqueo_guard",
+        "clave": "sleep-umbral",
+        "n": 2,
+        "evidencia": [
+          "sleep 30; cat out",
+          "sleep 60"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "guard_otra_sesion",
+    "op": "guard_block",
+    "payload": {
+      "bloqueos": "2026-11-18T10:00:00 ses_a \"sleep 30; cat out\" sleep-umbral detalle\n2026-11-18T10:01:00 ses_a \"sleep 60\" sleep-umbral detalle\n2026-11-18T10:02:00 ses_b \"sleep 30; cat out\" sleep-umbral detalle\n2026-11-18T10:03:00 ses_a \"sleep 30 &\" segundo-plano detalle\n",
+      "sid": "ses_z"
+    },
+    "expected": []
+  },
+  {
+    "nombre": "guard_solo_segundo_plano",
+    "op": "guard_block",
+    "payload": {
+      "bloqueos": "2026-11-18T10:03:00 ses_a \"sleep 30 &\" segundo-plano detalle\n",
+      "sid": "ses_a"
+    },
+    "expected": []
+  },
+  {
+    "nombre": "guard_sin_sid_filtra_nada",
+    "op": "guard_block",
+    "payload": {
+      "bloqueos": "2026-11-18T10:00:00 ses_a \"sleep 30; cat out\" sleep-umbral detalle\n2026-11-18T10:01:00 ses_a \"sleep 60\" sleep-umbral detalle\n2026-11-18T10:02:00 ses_b \"sleep 30; cat out\" sleep-umbral detalle\n2026-11-18T10:03:00 ses_a \"sleep 30 &\" segundo-plano detalle\n",
+      "sid": null
+    },
+    "expected": [
+      {
+        "clase": "bloqueo_guard",
+        "clave": "sleep-umbral",
+        "n": 3,
+        "evidencia": [
+          "sleep 30; cat out",
+          "sleep 60",
+          "sleep 30; cat out"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "guard_misma_regla",
+    "op": "guard_block",
+    "payload": {
+      "bloqueos": "2026-11-18T10:00:00 ses_a \"sleep 30; cat out\" sleep-umbral d\n2026-11-18T10:01:00 ses_a \"sleep 60\" sleep-umbral d\n",
+      "sid": "ses_a"
+    },
+    "expected": [
+      {
+        "clase": "bloqueo_guard",
+        "clave": "sleep-umbral",
+        "n": 2,
+        "evidencia": [
+          "sleep 30; cat out",
+          "sleep 60"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "guard_regla_fuera_catalogo",
+    "op": "guard_block",
+    "payload": {
+      "bloqueos": "2026-11-18T10:00:00 ses_a \"import os\" import d\n2026-11-18T10:01:00 ses_a \"import x\" import d\n",
+      "sid": "ses_a"
+    },
+    "expected": []
+  },
+  {
+    "nombre": "guard_unparsed_import",
+    "op": "guard_unparsed",
+    "payload": {
+      "bloqueos": "2026-11-18T10:00:00 ses_a \"import os\" import d\n2026-11-18T10:01:00 ses_a \"import python3 -c pass\" import d\n",
+      "sid": "ses_a"
+    },
+    "expected": 2
+  },
+  {
+    "nombre": "guard_linea_vieja",
+    "op": "guard_block",
+    "payload": {
+      "bloqueos": "2026-11-18T15:36:36.665Z ses_e10b44900ffe0ksUSybTH9Z5OZ \"python3 -c \" import sys, unittest from unittest import mock sys.path.insert(0, 'scripts') sys.path.insert(0, 'scri\" segundo-plano",
+      "sid": "ses_e10b44900ffe0ksUSybTH9Z5OZ"
+    },
+    "expected": []
+  },
+  {
+    "nombre": "guard_linea_vieja_unparsed",
+    "op": "guard_unparsed",
+    "payload": {
+      "bloqueos": "2026-11-18T15:36:36.665Z ses_e10b44900ffe0ksUSybTH9Z5OZ \"python3 -c \" import sys, unittest from unittest import mock sys.path.insert(0, 'scripts') sys.path.insert(0, 'scri\" segundo-plano",
+      "sid": "ses_e10b44900ffe0ksUSybTH9Z5OZ"
+    },
+    "expected": 1
+  },
+  {
+    "nombre": "guard_escapada_doble",
+    "op": "guard_block",
+    "payload": {
+      "bloqueos": "2026-11-19T01:00:00Z ses_nueva \"python3 -c 'print(\\\"hola\\\")'\" sleep-umbral detalle\n2026-11-19T01:01:00Z ses_nueva \"python3 -c 'print(\\\"hola\\\")'\" sleep-umbral detalle",
+      "sid": "ses_nueva"
+    },
+    "expected": [
+      {
+        "clase": "bloqueo_guard",
+        "clave": "sleep-umbral",
+        "n": 2,
+        "evidencia": [
+          "python3 -c 'print(\"hola\")'",
+          "python3 -c 'print(\"hola\")'"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "guard_regla_inventada",
+    "op": "guard_block",
+    "payload": {
+      "bloqueos": "2026-11-19T01:00:00Z ses_a \"hace algo\" regla-inventada d\n",
+      "sid": "ses_a"
+    },
+    "expected": []
+  },
+  {
+    "nombre": "guard_regla_inventada_unparsed",
+    "op": "guard_unparsed",
+    "payload": {
+      "bloqueos": "2026-11-19T01:00:00Z ses_a \"hace algo\" regla-inventada d\n",
+      "sid": "ses_a"
+    },
+    "expected": 1
+  },
+  {
+    "nombre": "guard_unparsed_mixto",
+    "op": "guard_unparsed",
+    "payload": {
+      "bloqueos": "2026-11-18T10:00:00 ses_a \"sleep 30; cat out\" sleep-umbral detalle\n2026-11-18T10:01:00 ses_a \"sleep 60\" sleep-umbral detalle\n2026-11-18T10:02:00 ses_b \"sleep 30; cat out\" sleep-umbral detalle\n2026-11-18T10:03:00 ses_a \"sleep 30 &\" segundo-plano detalle\n",
+      "sid": "ses_a"
+    },
+    "expected": 0
+  },
+  {
+    "nombre": "guard_primera_vez_una",
+    "op": "guard_first_seen",
+    "payload": {
+      "bloqueos": "2026-11-18T10:00:00 ses_a \"sleep 30\" sleep-umbral d\n",
+      "sid": "ses_a"
+    },
+    "expected": 1
+  },
+  {
+    "nombre": "guard_primera_vez_dos",
+    "op": "guard_first_seen",
+    "payload": {
+      "bloqueos": "2026-11-18T10:00:00 ses_a \"sleep 30\" sleep-umbral d\n2026-11-18T10:01:00 ses_a \"sleep 60\" sleep-umbral d\n",
+      "sid": "ses_a"
+    },
+    "expected": 0
+  },
+  {
+    "nombre": "guard_primera_vez_cero",
+    "op": "guard_first_seen",
+    "payload": {
+      "bloqueos": "",
+      "sid": "ses_a"
+    },
+    "expected": 0
+  },
+  {
+    "nombre": "guard_lista_en_vez_de_texto",
+    "op": "guard_block",
+    "payload": {
+      "bloqueos": [
+        "2026-11-18T10:00:00 ses_a \"sleep 30; cat out\" sleep-umbral detalle",
+        "2026-11-18T10:01:00 ses_a \"sleep 60\" sleep-umbral detalle",
+        "2026-11-18T10:02:00 ses_b \"sleep 30; cat out\" sleep-umbral detalle",
+        "2026-11-18T10:03:00 ses_a \"sleep 30 &\" segundo-plano detalle"
+      ],
+      "sid": "ses_a"
+    },
+    "expected": [
+      {
+        "clase": "bloqueo_guard",
+        "clave": "sleep-umbral",
+        "n": 2,
+        "evidencia": [
+          "sleep 30; cat out",
+          "sleep 60"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "compaction_dos",
+    "op": "compaction",
+    "payload": {
+      "eventos": [
+        {
+          "tipo": "compaction"
+        },
+        {
+          "tipo": "compaction"
+        }
+      ]
+    },
+    "expected": [
+      {
+        "clase": "compactacion",
+        "clave": "compaction",
+        "n": 2,
+        "evidencia": []
+      }
+    ]
+  },
+  {
+    "nombre": "compaction_mixto",
+    "op": "compaction",
+    "payload": {
+      "eventos": [
+        {
+          "tipo": "assistant"
+        },
+        {
+          "tipo": "compaction"
+        },
+        "compaction"
+      ]
+    },
+    "expected": [
+      {
+        "clase": "compactacion",
+        "clave": "compaction",
+        "n": 2,
+        "evidencia": []
+      }
+    ]
+  },
+  {
+    "nombre": "compaction_vacio",
+    "op": "compaction",
+    "payload": {
+      "eventos": [
+        {
+          "tipo": "assistant"
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "nombre": "compaction_cero",
+    "op": "compaction",
+    "payload": {
+      "eventos": 0
+    },
+    "expected": []
+  },
+  {
+    "nombre": "compaction_cinco",
+    "op": "compaction",
+    "payload": {
+      "eventos": 5
+    },
+    "expected": [
+      {
+        "clase": "compactacion",
+        "clave": "compaction",
+        "n": 5,
+        "evidencia": []
+      }
+    ]
+  }
+]

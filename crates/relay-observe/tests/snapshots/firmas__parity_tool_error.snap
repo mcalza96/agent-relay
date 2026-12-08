@@ -1,0 +1,71 @@
+---
+source: crates/relay-observe/tests/firmas.rs
+expression: texto
+---
+[
+  [
+    {
+      "clase": "error_herramienta",
+      "clave": "dev_worktree.py entregar:uso",
+      "evidencia": [
+        "error: unrecognized arguments: --pedido"
+      ],
+      "n": 1
+    }
+  ],
+  [
+    {
+      "clase": "error_herramienta",
+      "clave": "edit:oldString",
+      "evidencia": [
+        "Could not find oldString in /tmp/x.py"
+      ],
+      "n": 1
+    }
+  ],
+  [
+    {
+      "clase": "error_herramienta",
+      "clave": "edit:sin-cambios",
+      "evidencia": [
+        "No changes to apply"
+      ],
+      "n": 1
+    }
+  ],
+  [
+    {
+      "clase": "error_herramienta",
+      "clave": "edit:oldstring-multiple",
+      "evidencia": [
+        "3 matches for oldString in a.py"
+      ],
+      "n": 1
+    }
+  ],
+  [],
+  [],
+  [
+    {
+      "clase": "error_herramienta",
+      "clave": "sleep 45:bloqueo-sleep-umbral",
+      "evidencia": [
+        "bloqueado: sleep-umbral (sleep 45 > 5)"
+      ],
+      "n": 1
+    }
+  ],
+  [],
+  [
+    {
+      "clase": "error_herramienta",
+      "clave": "edit:error",
+      "evidencia": [
+        "algo raro"
+      ],
+      "n": 1
+    }
+  ],
+  [],
+  []
+]
