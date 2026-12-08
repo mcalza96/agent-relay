@@ -27,9 +27,9 @@ pub fn validar(
         if !relay_log::encargos::objeto_valido(objeto) {
             return Err(format!("--objeto {objeto}: expected pr:<N> or ticket:<ID>"));
         }
-        if !relay_avisos::encargos::abre(req.text, req.sender, to) {
+        if !relay_avisos::encargos::abre(req.text, req.sender, to, true) {
             return Err(format!(
-                "--objeto {objeto}: only an [encargo] from a person to a PM-* mailbox has an object"
+                "--objeto {objeto}: only an [encargo] to a PM-* mailbox has an object"
             ));
         }
     }
@@ -56,7 +56,8 @@ pub fn registrar(
     result: &SendResult,
     e: &Encargo<'_>,
 ) -> Result<(), String> {
-    let abre = !result.duplicated && relay_avisos::encargos::abre(req.text, req.sender, to);
+    let abre = !result.duplicated
+        && relay_avisos::encargos::abre(req.text, req.sender, to, e.objeto.is_some());
     if e.re.is_none() && !abre {
         return Ok(());
     }

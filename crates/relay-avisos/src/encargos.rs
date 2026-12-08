@@ -15,10 +15,13 @@ use crate::ruteo::{es_sistema, etiqueta};
 /// same as an unanswered review in `obligaciones::plazo_secs`).
 pub const PLAZO_SECS: i64 = 30 * 60;
 
-/// Whether delivering `texto` from `de` to `para` opens an obligation.
+/// Whether delivering `texto` from `de` to `para` opens an obligation: an
+/// `[encargo]` to a PM mailbox from a person, or (S1) from a system sender
+/// that declared the object whose event fulfils it (`con_objeto`). A system
+/// `[encargo]` without an object stays informational.
 #[must_use]
-pub fn abre(texto: &str, de: &str, para: &str) -> bool {
-    etiqueta(texto) == "encargo" && !es_sistema(de) && para.starts_with("PM-")
+pub fn abre(texto: &str, de: &str, para: &str, con_objeto: bool) -> bool {
+    etiqueta(texto) == "encargo" && para.starts_with("PM-") && (con_objeto || !es_sistema(de))
 }
 
 /// What an open `[encargo]` owes at `ahora` (epoch seconds).
