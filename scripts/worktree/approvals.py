@@ -842,23 +842,6 @@ def _sesion_de_buzon(root: str, buzon: str) -> tuple | None:
     return (harness, sesion)
 
 
-def _rechazar_doble_firma(root: str, project: str, pr: int, sha: str,
-                          por: str, firma: tuple) -> None:
-    """PO-TECNICO: nunca dos firmas del mismo actor en el mismo PR y SHA.
-
-    Bridge: la decisión vive en el binario (`request.double_sign`); aquí
-    solo se recogen las filas del registro único.
-    """
-    from core import rust_puente
-    respuesta = rust_puente.llamar("motor", {
-        "op": "request.double_sign", "pr": pr, "sha": sha, "por": por,
-        "filas": _filas_de_pr(project, pr),
-        "firma": ({"harness": firma[0], "sesion": firma[1]}
-                  if firma is not None else None)})
-    if respuesta.get("error"):
-        raise ValueError(respuesta["error"])
-
-
 def exigir(project: str, root: str, pr: int, sha: str, ui: bool | None = None) -> list[dict]:
     """El juez solo admite el head registrado que se va a mergear.
 
