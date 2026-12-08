@@ -57,8 +57,13 @@ def _binario() -> Path | None:
     explicito = os.environ.get(_BIN_ENV, "").strip()
     if explicito:
         candidatos.append(Path(explicito).expanduser())
-    # Development and tests: `cargo build` leaves the binary here (RUST-02).
-    return next((c for c in candidatos if c.is_file()), None)
+    if explicito:
+        return candidatos[-1] if candidatos[-1].is_file() else None
+    # PUENTE-MAS-NUEVO: a stale build left in a shared checkout must not shadow
+    # the installed skill; the newest existing binary wins (a branch's own
+    # build is newer than the install it changes).
+    existentes = [c for c in candidatos if c.is_file()]
+    return max(existentes, key=lambda c: c.stat().st_mtime, default=None)
 
 
 def llamar(subcomando: str, payload: dict, timeout: float = 60) -> dict:
