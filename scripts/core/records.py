@@ -1116,9 +1116,3 @@ def parse_deuda(texto: str | None) -> dict[tuple[str, str, str], str]:
 
 # Pedidos por línea (antes `worktree/lines.py`).
 TOPE_LINEA = 5
-
-
-def line_requests(root: str, name: str) -> list[dict]:
-    """Pedidos no finales de una línea: una sola lectura de recibos."""
-    return [data for _pid, data, _ in recibos(root)
-            if data.get("linea") == name and data.get("status") not in FINAL]

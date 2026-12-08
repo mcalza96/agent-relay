@@ -16,31 +16,6 @@ def _puerta():
     return gate
 
 
-def sin_rojo_vigente(project: str, data: dict, main: str, head: str) -> str | None:
-    """Único lector del `sin_rojo` heredado de una entrega reubicada.
-
-    Hereda la excepción del dueño solo si el recibo la tiene, el último registro
-    fue esa excepción (no un `rojo` sobre el head viejo) y ambos heads dan el
-    mismo árbol al fusionar con el main actual. Sin dato, o con git que falla,
-    no hereda (fail-closed, igual que `candados_ok_vigente`).
-    """
-    import gate.boundary as frontera
-
-    motivo = (data.get("sin_rojo") or "").strip()
-    if not motivo or motivo == _puerta().SOLO_TESTS or not frontera.ok_dueno(motivo):
-        return None
-    pr_head = data.get("pr_head")
-    if not pr_head or (data.get("rojo") or {}).get("head") == pr_head:
-        return None
-    from gate import merge_row as fila_merge
-    try:
-        if not fila_merge.misma_fusion(project, pr_head, head, main):
-            return None
-    except ValueError:
-        return None
-    return motivo
-
-
 # ROJO-POR-CONTRATO: un test que no carga no detecta nada. El veredicto sale
 # del JUnit (solo `error`, ningún `failure`) y la regla de carga compara nombres
 # de archivo del mensaje con los que el PR agrega, sin mirar el lenguaje.

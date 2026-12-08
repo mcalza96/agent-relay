@@ -710,6 +710,7 @@ name = "relay-avisos"
 version = "0.1.0"
 dependencies = [
  "insta",
+ "nix",
  "proptest",
  "relay-core",
  "relay-log",
@@ -736,6 +737,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "nix",
  "relay-avisos",
  "relay-board",
  "relay-config",
@@ -783,7 +785,11 @@ dependencies = [
 name = "relay-dist"
 version = "0.1.0"
 dependencies = [
+ "insta",
+ "relay-core",
+ "relay-git",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
 ]
@@ -806,6 +812,7 @@ dependencies = [
  "relay-notify",
  "relay-request",
  "relay-rules",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",
@@ -874,6 +881,7 @@ name = "relay-notify"
 version = "0.1.0"
 dependencies = [
  "insta",
+ "relay-core",
  "rusqlite",
  "tempfile",
  "thiserror",

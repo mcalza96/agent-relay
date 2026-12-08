@@ -9,7 +9,7 @@ use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_core::estado::Pedido;
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn usage() -> i32 {
     eprintln!(
@@ -29,13 +29,15 @@ fn inbox_root(args: &[String]) -> PathBuf {
         i += 1;
     }
     if let Some(dir) = flag {
-        return PathBuf::from(dir);
+        return relay_core::inbox::resolve_inbox(Path::new(dir));
     }
     let sistema = Sistema;
     if let Some(dir) = sistema.var("RELAY_INBOX") {
-        return PathBuf::from(dir);
+        return relay_core::inbox::resolve_inbox(Path::new(&dir));
     }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    relay_core::inbox::resolve_inbox(
+        &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    )
 }
 
 fn text_field(
@@ -436,49 +438,6 @@ pub fn close(args: &[String]) -> i32 {
             responder_json(
                 serde_json::json!({"sello": relay_request::close::sello_cierre(&cuadro)}),
             )
-        }
-        "close.guardia_rama" => {
-            let porcelana = payload
-                .get("porcelana")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let ref_ = payload.get("ref").and_then(|v| v.as_str()).unwrap_or("");
-            let excluir = payload.get("excluir").and_then(|v| v.as_str());
-            responder_json(serde_json::json!({
-                "ajeno": relay_request::retiro::guardia_porcelana(porcelana, ref_, excluir)
-            }))
-        }
-        "close.motivo_pedido_vivo" => {
-            let ref_ = payload.get("ref").and_then(|v| v.as_str()).unwrap_or("");
-            let retira = payload.get("retira").and_then(|v| v.as_str()).unwrap_or("");
-            let vivos: Vec<relay_request::retiro::PedidoVivo> = payload
-                .get("vivos")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .map(|c| relay_request::retiro::PedidoVivo {
-                            pid: c
-                                .get("pid")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                            branch: c.get("branch").and_then(|v| v.as_str()).map(str::to_string),
-                            rama_pr: c
-                                .get("rama_pr")
-                                .and_then(|v| v.as_str())
-                                .map(str::to_string),
-                            pr: c.get("pr").and_then(|v| v.as_u64()),
-                            rama_de_pr: c
-                                .get("rama_de_pr")
-                                .and_then(|v| v.as_str())
-                                .map(str::to_string),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            responder_json(serde_json::json!({
-                "motivo": relay_request::retiro::motivo_pedido_vivo(ref_, retira, &vivos)
-            }))
         }
         _ => {
             eprintln!("relay request close: op desconocida: {op}");

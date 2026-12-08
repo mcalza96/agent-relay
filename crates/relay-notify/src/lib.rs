@@ -44,4 +44,7 @@ pub enum Error {
     /// The inserted key could not be read back.
     #[error("no ID for key {0}")]
     MissingId(String),
+    /// The owning root is not an inbox root: nothing was created.
+    #[error("not an inbox root: {path}: {reason}")]
+    NotInbox { path: String, reason: String },
 }

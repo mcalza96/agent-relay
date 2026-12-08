@@ -34,6 +34,8 @@ mod dev_worktree_cerrar_pasos;
 mod dev_worktree_descartar;
 #[path = "cmd/dev_worktree_descartar_linea.rs"]
 mod dev_worktree_descartar_linea;
+#[path = "cmd/dev_worktree_fusionar.rs"]
+mod dev_worktree_fusionar;
 #[path = "cmd/dev_worktree_integrar.rs"]
 mod dev_worktree_integrar;
 #[path = "cmd/dev_worktree_integrar_pr.rs"]
@@ -46,6 +48,8 @@ mod dev_worktree_preview;
 mod dev_worktree_registrar;
 #[path = "cmd/dev_worktree_retirar_ticket.rs"]
 mod dev_worktree_retirar_ticket;
+#[path = "cmd/dev_worktree_retiro.rs"]
+mod dev_worktree_retiro;
 #[path = "cmd/dev_worktree_reubicar.rs"]
 mod dev_worktree_reubicar;
 #[path = "cmd/dev_worktree_revisar.rs"]
@@ -54,6 +58,8 @@ mod dev_worktree_revisar;
 mod dev_worktree_sin_merge;
 #[path = "cmd/dev_worktree_tras_merge.rs"]
 mod dev_worktree_tras_merge;
+#[path = "cmd/dist.rs"]
+mod dist;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
@@ -65,12 +71,18 @@ mod gate_cola_git;
 mod gate_deliver;
 #[path = "cmd/inbox.rs"]
 mod inbox;
+#[path = "cmd/inbox_encargo.rs"]
+mod inbox_encargo;
+#[path = "cmd/inbox_relevada.rs"]
+mod inbox_relevada;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
 #[path = "cmd/log.rs"]
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/medir.rs"]
+mod medir;
 #[path = "cmd/metricas.rs"]
 mod metricas;
 #[path = "cmd/motor.rs"]
@@ -81,12 +93,18 @@ mod motor_install;
 mod notice;
 #[path = "cmd/panel.rs"]
 mod panel;
+#[path = "cmd/panel_live.rs"]
+mod panel_live;
 #[path = "cmd/payload.rs"]
 mod payload;
+#[path = "cmd/pr_watch.rs"]
+mod pr_watch;
 #[path = "cmd/pulso.rs"]
 mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
 mod pulso_vistas;
+#[path = "cmd/recursos.rs"]
+mod recursos;
 #[path = "cmd/request.rs"]
 mod request;
 #[path = "cmd/request_register.rs"]
@@ -158,6 +176,20 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // RUST-66-PR-WATCH-SCAN: the sweep tells the PO about open PRs.
+    toplevel = toplevel.subcommand(
+        Command::new("pr_watch")
+            .about("tell the PO about open PRs once per head (native, RUST-66): <repo>")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // MANDATE-CORE: standing orders as facts of the event log.
     toplevel = toplevel.subcommand(
         Command::new("mandate")
@@ -176,6 +208,21 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("notice")
             .about("routing/authorization/identity decisions (native, RUST-31): --payload-json")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RESOURCES-LIFECYCLE: `recursos barrer` is native; the sweep frees the
+    // worktrees of terminal requests and of requests without a receipt.
+    toplevel = toplevel.subcommand(
+        Command::new("recursos")
+            .about("request resources (native, RESOURCES-LIFECYCLE): barrer [--dry-run] [--json]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -220,7 +267,7 @@ fn cli() -> Command {
     // every other `panel ...` still lives in Python and falls through.
     toplevel = toplevel.subcommand(
         Command::new("panel")
-            .about("panel (native render op, RUST-80; rest routes to Python)")
+            .about("panel: live swarm pulse (native)")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -236,6 +283,20 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("pulso")
             .about("pulse derivation (native, RUST-81): foto|salud|estado|tope|sesiones --payload-json")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-97: `medir` es nativo (buzon y rojos-post-merge, solo lectura).
+    toplevel = toplevel.subcommand(
+        Command::new("medir")
+            .about("mailbox and post-merge red metrics (native, RUST-97): buzon|rojos-post-merge <gestion> [...]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -293,6 +354,20 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // RUST-92-DIST: `dist build|publish|update` is native (part A).
+    toplevel = toplevel.subcommand(
+        Command::new("dist")
+            .about("distribution (native, RUST-92-DIST): build|publish|update")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // `lanzar` stays routed to Python until RUST-53A owns the tick loop.
     toplevel = toplevel.subcommand(
         Command::new("lanzables")
@@ -323,6 +398,7 @@ fn cli() -> Command {
     );
     // RUST-30: `inbox` ya tiene rama nativa; no se registra dos veces.
     // RUST-50: igual para `motor`. RUST-80: igual para `panel`.
+    // RESOURCES-LIFECYCLE: igual para `recursos`.
     for name in enrutador::COMANDOS
         .iter()
         .chain(enrutador::PROPIOS)
@@ -330,7 +406,9 @@ fn cli() -> Command {
             name != "inbox"
                 && name != "motor"
                 && name != "panel"
+                && name != "recursos"
                 && name != "metricas"
+                && name != "medir"
                 && name != "check_report"
         })
     {
@@ -448,14 +526,14 @@ fn main() {
             if args.first().map(String::as_str) == Some("deliver") {
                 std::process::exit(gate_deliver::ejecutar(&args[1..], false));
             }
-            if args.first().map(String::as_str) == Some("red") {
-                std::process::exit(gate_deliver::red(&args[1..]));
-            }
             if args.first().map(String::as_str) == Some("tree-run") {
                 std::process::exit(gate_deliver::tree_run(&args[1..]));
             }
             if args.first().map(String::as_str) == Some("full") {
                 std::process::exit(gate_deliver::ejecutar(&args[1..], true));
+            }
+            if args.first().map(String::as_str) == Some("inherited") {
+                std::process::exit(gate_deliver::inherited(&args[1..]));
             }
         }
         // RUST-31: `notice --payload-json` enables bridge mode (same signature).
@@ -479,13 +557,14 @@ fn main() {
                 std::process::exit(rules::ejecutar(&args));
             }
         }
-        // RUST-80: `panel render` is native; the rest of `panel`
-        // stays in Python until its ticket.
+        // RUST-80: `panel render` is native; PANEL-NATIVE: so is the live
+        // panel (gathering, photo and drawing; no Python left).
         "panel" => {
             let args = remaining(&matches, subcommand);
             if args.first().is_some_and(|a| a == "render") {
                 std::process::exit(panel::run(&args[1..]));
             }
+            std::process::exit(panel_live::run(&args));
         }
         // RUST-84B: `signatures` is native bridge mode only.
         "signatures" => {
@@ -496,6 +575,16 @@ fn main() {
         "check_report" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(check_report::run(&args));
+        }
+        // RESOURCES-LIFECYCLE: `recursos barrer` is native (one-time sweep).
+        "recursos" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(recursos::run(&args));
+        }
+        // RUST-97: `medir` is native end to end.
+        "medir" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(medir::run(&args));
         }
         // RUST-82: `metricas` is native end to end.
         "metricas" => {
@@ -514,6 +603,9 @@ fn main() {
             if args.first().is_some_and(|a| a == "show") {
                 std::process::exit(config::mostrar(&args[1..]));
             }
+            if args.first().is_some_and(|a| a == "env-cache") {
+                std::process::exit(config::env_cache(&args[1..]));
+            }
         }
         // RUST-32: `avisos pasar` is native (single call point for the sweep).
         "avisos" => {
@@ -526,6 +618,8 @@ fn main() {
             let args = remaining(&matches, subcommand);
             std::process::exit(lanzables::run(&args));
         }
+        // RUST-92-DIST: `dist build|publish|update` is native (part A).
+        "dist" => std::process::exit(dist::run(&remaining(&matches, subcommand))),
         // RUST-50: `motor` is native (daemon, tick, install preview).
         // The Python background keeps running until RUST-53A retires it;
         // both daemons own disjoint data.
@@ -541,6 +635,7 @@ fn main() {
         "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
         "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
+        "pr_watch" => std::process::exit(pr_watch::run(&remaining(&matches, subcommand))),
         // RUST-66 paso 2 (A2): `dev_worktree linea podar-remotas|sincronizar`
         // are native; every other action routes to Python.
         "dev_worktree" => {

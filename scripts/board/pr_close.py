@@ -29,11 +29,6 @@ _SESION = ContextVar("cierre_pr_sesion", default="")
 _PUERTO = None
 
 
-def _id_re(ticket):
-    """Coincidencia exacta del ID, compartida por cierre y registro."""
-    return re.compile(re.escape(ticket) + r"(?=:|\s)")
-
-
 def declara_parte(titulo, ticket) -> str | None:
     """Calificativo de parte declarado en el título, o None. Único parseo."""
     if not isinstance(titulo, str):

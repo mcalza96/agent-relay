@@ -186,62 +186,20 @@ pub fn tree_run(args: &[String]) -> i32 {
     }
 }
 
-/// `relay gate red`: the PR's tests must fail on the base (red without the fix).
-pub fn red(args: &[String]) -> i32 {
-    let (Some(project), Some(gestion), Some(base), Some(head), Some(out)) = (
-        option(args, "--project"),
-        option(args, "--gestion"),
-        option(args, "--base"),
-        option(args, "--head"),
-        option(args, "--out"),
-    ) else {
-        eprintln!(
-            "usage: relay gate red --project DIR --gestion DIR --base SHA --head SHA --out FILE \
-[--ticket ID] [--pr N] [--sin-rojo REASON]"
-        );
+/// `relay gate inherited --project DIR --base SHA --test NAME...`: the reds
+/// that also fail on the base (JSON list), `null` when one is new or unclear.
+pub fn inherited(args: &[String]) -> i32 {
+    use relay_gate::heredado::{fallan_en_base, heredados, pedido};
+    let (Some(project), Some(base)) = (option(args, "--project"), option(args, "--base")) else {
+        eprintln!("usage: relay gate inherited --project DIR --base SHA --test NAME...");
         return 2;
     };
     let project = PathBuf::from(project);
-    let fail = |e: &dyn std::fmt::Display| {
-        eprintln!("relay gate red: {e}");
-        2
-    };
-    let config = match relay_config::proyecto::leer(&project) {
-        Ok(c) => c,
-        Err(e) => return fail(&e),
-    };
-    let state = match relay_gate::tree::State::from_config(config.estado.as_ref()) {
-        Ok(s) => s,
-        Err(e) => return fail(&e),
-    };
-    let req = relay_gate::red::Request {
-        tool: crate::enrutador::raiz_repo().unwrap_or_else(|| project.clone()),
-        project,
-        gestion: PathBuf::from(gestion),
-        base,
-        head,
-        ticket: option(args, "--ticket"),
-        pr: option(args, "--pr").and_then(|p| p.parse().ok()),
-        exception: option(args, "--sin-rojo"),
-        command: config.rojo.clone(),
-        renounced: config.gate_sin.contains_key("rojo"),
-        tests_glob: config.tests_glob.clone(),
-        junit: config.junit.clone(),
-        known_failures: config.fallos_conocidos.clone(),
-        state,
-        timeout_s: config.topes.gate_tope_s,
-        test_max_s: config.topes.pt_test_max_s,
-        failures_max: config.topes.pt_fallos_max,
-    };
-    match relay_gate::red::red(&req, &GitCli) {
-        Ok(exception) => {
-            let body = serde_json::json!({ "exception": exception });
-            match std::fs::write(&out, body.to_string()) {
-                Ok(()) => 0,
-                Err(e) => fail(&format!("--out {out}: {e}")),
-            }
-        }
-        Err(relay_gate::Error::Payload(message)) => fail(&message),
-        Err(e) => fail(&e),
-    }
+    let tests = options(args, "--test");
+    let gestion = relay_engine::lanzamiento::gestion_de(&project);
+    let tool = crate::enrutador::raiz_repo().unwrap_or_else(|| project.clone());
+    let p = pedido(&project, &gestion, &tool, &base, &tests);
+    let en_base = p.ok().and_then(|p| fallan_en_base(&p, &GitCli));
+    println!("{}", serde_json::json!(heredados(&tests, en_base.as_ref())));
+    0
 }

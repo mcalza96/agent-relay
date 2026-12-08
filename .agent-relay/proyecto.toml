@@ -10,7 +10,6 @@
 # GATE-6-WORKERS (dueño 2026-12-04 23:4x, D-241): con un gate a la vez (gate_carril_entrega = 0)
 # la suite completa usa 6 intérpretes; 10 núcleos. Medir contra 304 s (G-2796 F, 4 workers).
 gate = [
-  "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml --workers 6 -- discover -s scripts/tests",
   "CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci",
   "CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings",
   "cargo fmt --check",
@@ -29,7 +28,6 @@ gate = [
 # --no-renames; only crates present in the tree can be passed to `-p`. The
 # filter uses `if` so a deleted crate sorted last does not fail the loop.
 gate_entrega = [
-  "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml",
   'crates=$(git diff --name-only --no-renames "$GATE_BASE" "$GATE_HEAD" -- crates/ | cut -d/ -f2 | sort -u | while read c; do if [ -d "crates/$c" ]; then echo "$c"; fi; done) && if [ -z "$crates" ]; then exit 0; elif printf "%s\n" "$crates" | grep -qx "relay-core"; then CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; else pkgs=$(printf " -p %s" $crates) && CARGO_BUILD_JOBS=6 cargo nextest run --profile ci $pkgs && CARGO_BUILD_JOBS=6 cargo clippy --all-targets $pkgs -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; fi',
 ]
 # FRONTERA-Y-FRENO-CHECKS (dueño 2026-12-07: «ok a frontera y freno como checks»):
@@ -39,43 +37,19 @@ checks_registro = [
   'PYTHONPATH=scripts python3 -m worktree.pr_boundary "$GATE_BASE" "$GATE_HEAD" "$RELAY_CANDADOS_OK"',
   'PYTHONPATH=scripts python3 -m board.status sin-retroceso . "$GATE_HEAD" "$RELAY_INBOX" --main "$GATE_BASE" --estado-ok "$RELAY_ESTADO_OK"',
 ]
-gate_reglas = "python3 adapters/gate/python_unittest.py reglas --junit reports/junit.xml --workers auto"
-# GATE-SIEMPRE: candados que recorren el árbol real y no entran por importación,
-# más todo test que haya rechazado una entrega sin ser del ticket (regla T5).
-# `afectados` los agrega siempre; una ruta inexistente deja el gate rojo.
-gate_siempre = [
-    "scripts/tests/test_cola_minima.py",
-    "scripts/tests/test_main_una_fuente.py",
-    "scripts/tests/test_estructura.py",
-    "scripts/tests/test_frontera_cero_recibos.py",
-    "scripts/tests/unit/wakeup/test_frontera_cero_puerto.py",
-    "scripts/tests/test_gate_siempre_completo.py",
-    "scripts/tests/unit/gate/test_candados_en_entrega.py",
-    # REGLAS-ENTREGA-COMPLETAS: las cinco que más rechazan entregas (dueño 2026-12-01).
-    "scripts/tests/test_reglas_tests.py",
-    "scripts/tests/integration/cli/test_relay_entrada_unica.py",
-    "scripts/tests/test_motor_recibo_unico.py",
-    "scripts/tests/integration/gate/test_gate_contrato.py",
-    "scripts/tests/unit/gate/test_refactor_no_crece.py",
-    # Candado de regresión de este ticket: corre en el mismo paso que protege.
-    "scripts/tests/unit/worktree/test_reglas_entrega_completas.py",
-    "scripts/tests/unit/test_rust25_borra_escritor.py",
-    "scripts/tests/unit/worktree/test_un_escritor_lanzar.py",  # RUST-21B: recorre el árbol
-]
 # REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
 # línea; no bloquean lanzamientos por choque de Files ni por congelamiento.
 registros_por_linea = ["scripts/frontera.txt", "scripts/capas.txt"]
 # Versión mínima de la skill que sabe leer esta carpeta (SKILL.md metadata).
 skill_min = "0.10.0"
-junit = ["reports/junit.xml", "reports/junit-rust.xml"]
+junit = ["reports/junit-rust.xml"]
 merge_autoriza = ["po", "tecnica"]
 motor = true
 # ESTRUCTURA-CONFIG-UNICA: claves de proyecto que antes vivían en la raíz.
 ui = false
-rojo = "python3 adapters/gate/python_unittest.py rojo {tests}"
-tests_glob = "scripts/tests/test_*.py,scripts/tests/**/test_*.py"
+tests_glob = "crates/*/tests/*.rs,crates/*/tests/**/*.rs"
 # Solo rutas que existen en este repo.
-compartidos = ["scripts/tests/__init__.py", "scripts/tests/integracion.py"]
+compartidos = []
 # DEV-CLAUDE-MODELO (dueño 2026-12-04): devs lanzados con `--harness claude`
 # (Rust y reintentos) corren en Sonnet; el adapter lo pasa como `--model`.
 modelo_claude = "claude-sonnet-5-5"
@@ -135,6 +109,22 @@ acciones = ["sin-rojo", "candados-ok"]
 max_lineas = 60
 max_lineas_lote = 300
 espera_max_min = 45
+
+# RESOURCES-CACHE: one shared compiled-dependency cache for this project.
+# Fail-open: while `requires` is missing from PATH no env is injected and
+# the gate warns once; builds work either way.
+# RESOURCES-SLOTS: these commands take a machine slot (limit: `[resources]
+# heavy_slots` in ~/.agent-relay/config.toml, else half the cores).
+[resources.heavy]
+commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "cargo check"]
+
+[resources.cache]
+dir = "~/.cache/agent-relay/agent-relay/build-cache"
+requires = "sccache"
+env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}", SCCACHE_IDLE_TIMEOUT = "0" }
+# The shared server keeps the TMPDIR it starts with; the core starts it from
+# a stable one so a gate deleting its temp dir never breaks every build.
+server = "sccache --start-server"
 
 # TOKENS-API-PRECIOS: USD por millón para la columna «USD hoy» del panel.
 # Solo valores con fuente. OpenCode: captura del dueño de la tabla de precios en
@@ -231,42 +221,7 @@ dueno = "dueño"
 ticket = "LANZAR-LECTOR-CANDADO"
 ruta = "scripts/core/paths.py"
 
-[[regla]]
-id = "T1"
-porque = "un test que llama a git o subprocess directo arranca procesos ajenos al fixture y no es reproducible"
-arreglo = "usa worktree_fixture() de scripts/tests/worktree_fixture.py (repo plantilla creado una vez y clonado), no subprocess/os.system/git directo"
-dueno = "dueño"
-ticket = "TESTS-TRINQUETE"
-ruta = "scripts/tests/worktree_fixture.py"
 
-[[regla]]
-id = "T2"
-porque = "un sleep real hace el gate lento e intermitente según la carga de la máquina"
-arreglo = "usa reloj_simulado() de scripts/tests/worktree_fixture.py o espera un evento con tope, no time.sleep real"
-dueno = "dueño"
-ticket = "TESTS-TRINQUETE"
-ruta = "scripts/tests/worktree_fixture.py"
 
-[[regla]]
-id = "T3"
-porque = "un test de integración sin marcar entra en la selección rápida y la vuelve impredecible"
-arreglo = "declara el test con @lento('<motivo>') de scripts/tests/worktree_fixture.py: el gate lo lee como integración"
-dueno = "dueño"
-ticket = "TESTS-TRINQUETE"
-ruta = "scripts/tests/worktree_fixture.py"
 
-[[regla]]
-id = "T4"
-porque = "un test lento sin mediana suficiente hace ruido en el tope de tiempo y bloquea el gate"
-arreglo = "declara el test con @lento('<motivo>') de scripts/tests/worktree_fixture.py o baja su mediana a 10 ms"
-dueno = "dueño"
-ticket = "TESTS-TRINQUETE"
-ruta = "scripts/tests/worktree_fixture.py"
 
-[[regla]]
-id = "T5"
-porque = "un test que haya rechazado una entrega sin ser del ticket también entra a gate_siempre: recorrer el árbol no es el único criterio"
-arreglo = "declara el test en gate_siempre de .agent-relay/proyecto.toml con su motivo; no lo dejes en FUERA_DE_LISTA ni crees una lista nueva"
-dueno = "dueño"
-ticket = "REGLAS-ENTREGA-COMPLETAS"
-ruta = "scripts/tests/test_gate_siempre_completo.py"

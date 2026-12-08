@@ -1,0 +1,130 @@
+//! EVENTOS-T1e: an unanswered `[encargo]` reminds the PM after one term and
+//! escalates to the technical role after two, each once; an answered one
+//! does nothing.
+#![allow(clippy::expect_used)]
+
+use relay_avisos::drenar::{pasar, Ejecutor};
+use relay_avisos::encargos::{abre, paso, Paso, PLAZO_SECS};
+use relay_avisos::obligaciones::epoch_of;
+use relay_notify::mailbox::Mailbox;
+
+const ABIERTA: &str = "2026-12-08 15:04 +0000";
+
+struct Tecnica;
+
+impl Ejecutor for Tecnica {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        (rol == "tecnica").then(|| "claude".to_string())
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn textos(inbox: &std::path::Path, buzon: &str) -> Vec<String> {
+    Mailbox::new(inbox, buzon)
+        .and_then(|m| m.messages())
+        .expect("mailbox")
+        .into_iter()
+        .map(|m| m.text)
+        .collect()
+}
+
+#[test]
+fn the_term_decides_reminder_then_escalation() {
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    assert_eq!(paso(t0, t0 + PLAZO_SECS - 1), Paso::Nada);
+    assert_eq!(paso(t0, t0 + PLAZO_SECS), Paso::Recordar);
+    assert_eq!(paso(t0, t0 + 2 * PLAZO_SECS), Paso::Escalar);
+    assert!(abre("[encargo] x", "claude", "PM-rust", false));
+    assert!(!abre("[encargo] x", "registrar-pr", "PM-rust", false));
+    assert!(!abre("[encargo] x", "claude", "claude", false));
+    assert!(!abre("[aviso] x", "claude", "PM-rust", false));
+    // S1: a system [encargo] opens one only with a declared object.
+    assert!(abre("[encargo] x", "lanzador", "PM-rust", true));
+    assert!(!abre("[aviso] x", "lanzador", "PM-rust", true));
+    assert!(!abre("[encargo] x", "lanzador", "claude", true));
+}
+
+#[test]
+fn an_unanswered_encargo_reminds_then_escalates_once() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::encargos::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    relay_log::encargos::abrir(&base, "PM-x", "M-8", "claude", ABIERTA, None).expect("open");
+    relay_log::encargos::cerrar(&base, "PM-x", "M-8", "respuesta M-9 en claude", ABIERTA)
+        .expect("close");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+
+    pasar(&base, inbox, t0 + PLAZO_SECS - 60, &Tecnica).expect("pass");
+    assert!(textos(inbox, "PM-x").is_empty(), "reminded inside the term");
+
+    pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS + 60, &Tecnica).expect("pass");
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(pm.len(), 1, "one reminder, never repeated: {pm:?}");
+    assert!(pm[0].starts_with("[encargo] M-7 de claude"), "{}", pm[0]);
+    assert!(pm[0].contains("--re M-7"), "{}", pm[0]);
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated after one term"
+    );
+
+    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica).expect("pass");
+    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &Tecnica).expect("pass");
+    let tecnica = textos(inbox, "claude");
+    assert_eq!(
+        tecnica.len(),
+        1,
+        "one escalation, never repeated: {tecnica:?}"
+    );
+    assert!(
+        tecnica[0].starts_with("[bloqueo] PM-x no respondió M-7"),
+        "{}",
+        tecnica[0]
+    );
+    assert_eq!(textos(inbox, "PM-x").len(), 1);
+    assert!(
+        !textos(inbox, "PM-x").concat().contains("M-8"),
+        "the answered encargo was reminded"
+    );
+}
+
+#[test]
+fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::encargos::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, Some("pr:5"))
+        .expect("open");
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
+         ('T--1', 'recibo.escrito', '{\"status\":\"delivered\",\"pr\":5,\"pr_head\":\"abc\"}',
+          'test', '2026-12-08T15:10:00Z', 'o-1')",
+        [],
+    )
+    .expect("event");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+
+    let reporte = pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica).expect("pass");
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "reminded a fulfilled encargo"
+    );
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated a fulfilled encargo"
+    );
+    assert!(relay_log::encargos::abiertos(&base)
+        .expect("rows")
+        .is_empty());
+    assert!(
+        reporte
+            .lineas
+            .iter()
+            .any(|l| l == "encargo M-7 de PM-x: pr 5 registrada en abc"),
+        "{:?}",
+        reporte.lineas
+    );
+}

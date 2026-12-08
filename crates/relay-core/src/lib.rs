@@ -8,6 +8,7 @@ pub mod entorno;
 pub mod estado;
 pub mod evento;
 pub mod ids;
+pub mod inbox;
 pub mod invariantes;
 pub mod legacy;
 pub mod reloj;

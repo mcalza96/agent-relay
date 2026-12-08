@@ -8,7 +8,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::roles::RolEntrada;
@@ -35,6 +35,65 @@ pub enum StrOLista {
 pub enum UiValor {
     Fijo(bool),
     Globs(Vec<String>),
+}
+
+/// `[resources.cache]`: one shared compiled-dependency cache per project.
+///
+/// The project declares the cache directory and the environment every
+/// process of the project runs with. The core only creates `dir`, expands
+/// `{dir}` in the values and injects the result; it never shares outputs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CacheResources {
+    /// Cache directory; a leading `~` expands to the home directory.
+    pub dir: String,
+    /// Extra environment for every process of the project; `{dir}` expands
+    /// to the cache directory.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub env: HashMap<String, String>,
+    /// Program that must be on PATH for the env to apply (e.g. `sccache`);
+    /// missing it fails open (no env, one warning), never red.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<String>,
+    /// Command that starts the cache's shared server, if it has one
+    /// (`sccache --start-server`). The core runs it before handing out the
+    /// env, from a stable environment: the declared env plus `TMPDIR` under
+    /// `dir`, so a server started by one gate never keeps that gate's
+    /// temporary directory (which the gate deletes when it ends). Already
+    /// running or failing changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+}
+
+/// `[resources.heavy]`: commands that take one of the machine's slots.
+///
+/// Each entry is a program plus the argument prefix that makes it heavy
+/// (`"cargo build"`); a bare program makes every call heavy. The core puts a
+/// shim per program first on PATH; nothing here names a language.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HeavyResources {
+    /// Heavy commands, as `program [argument prefix]`.
+    pub commands: Vec<String>,
+}
+
+/// `[resources]`: project-declared resource locations: shared stores plus
+/// build output. The core never names a language: each language lists its
+/// own build output under `build_dirs` (`target`, `node_modules/.cache`,
+/// `dist`, ...); the engine only removes what is listed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResourcesCfg {
+    /// Shared project stores (`[resources.cache]`); absent changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<CacheResources>,
+    /// Heavy commands that take a machine slot (`[resources.heavy]`,
+    /// RESOURCES-SLOTS); absent changes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heavy: Option<HeavyResources>,
+    /// Build output inside the request worktree, freed on PR registration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub build_dirs: Vec<String>,
 }
 
 /// `[lote]`: topes de la línea-lote; lo ausente apaga, no inventa.
@@ -144,6 +203,9 @@ pub struct ProyectoConfig {
     /// Known-failures list, relative inside the gate tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallos_conocidos: Option<String>,
+    /// Project-declared resource locations: shared stores (`[resources.cache]`, absent changes nothing) and build dirs (RESOURCES-LIFECYCLE).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<ResourcesCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -181,6 +243,7 @@ impl Default for ProyectoConfig {
             app: None,
             estado: None,
             fallos_conocidos: None,
+            resources: None,
         }
     }
 }
@@ -318,4 +381,122 @@ pub fn leer(proyecto: &Path) -> Result<ProyectoConfig, Error> {
         entrada.validar(rol, &origen)?;
     }
     Ok(config)
+}
+
+/// A leading `~` expands to the home directory; anything else is literal.
+fn expand_home(valor: &str) -> String {
+    let resto = if valor == "~" {
+        Some("")
+    } else {
+        valor.strip_prefix("~/")
+    };
+    let Some(resto) = resto else {
+        return valor.to_string();
+    };
+    let Some(casa) = std::env::var_os("HOME") else {
+        return valor.to_string();
+    };
+    let casa = casa.to_string_lossy();
+    if resto.is_empty() {
+        casa.into_owned()
+    } else {
+        format!("{casa}/{resto}")
+    }
+}
+
+#[cfg(unix)]
+fn is_executable(camino: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    camino.is_file() && std::fs::metadata(camino).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(camino: &Path) -> bool {
+    camino.is_file()
+}
+
+/// Whether `programa` is runnable from PATH (the `requires` gate).
+fn on_path(programa: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| is_executable(&dir.join(programa)))
+    })
+}
+
+/// Resolved `[resources.cache]` env and warnings (fail-open).
+///
+/// No section → empty env, no warnings. `requires` missing from PATH or an
+/// unusable `dir` → empty env plus one warning line; the build still runs.
+/// Otherwise creates `dir` and returns the declared env with `{dir}`
+/// expanded to it.
+#[must_use]
+pub fn cache_env(config: &ProyectoConfig) -> (BTreeMap<String, String>, Vec<String>) {
+    let (mut env, mut warnings) = store_env(config);
+    let (pesado, avisos) = crate::pesado::heavy_env(config);
+    env.extend(pesado);
+    warnings.extend(avisos);
+    (env, warnings)
+}
+
+fn store_env(config: &ProyectoConfig) -> (BTreeMap<String, String>, Vec<String>) {
+    let Some(cache) = config.resources.as_ref().and_then(|r| r.cache.as_ref()) else {
+        return (BTreeMap::new(), Vec::new());
+    };
+    let requires = cache
+        .requires
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(requires) = requires {
+        if !on_path(requires) {
+            return (
+                BTreeMap::new(),
+                vec![format!(
+                    "resources.cache requires {requires:?} not on PATH: \
+                     building without the shared cache"
+                )],
+            );
+        }
+    }
+    let dir = expand_home(&cache.dir);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return (
+            BTreeMap::new(),
+            vec![format!(
+                "resources.cache dir {dir:?} not usable ({e}): \
+                 building without the shared cache"
+            )],
+        );
+    }
+    let env: BTreeMap<String, String> = cache
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.replace("{dir}", &dir)))
+        .collect();
+    if let Some(server) = cache
+        .server
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        start_server(server, &dir, &env);
+    }
+    (env, Vec::new())
+}
+
+/// Runs the cache's `server` command with the declared env and a `TMPDIR`
+/// that outlives any gate or dev (`<dir>/tmp`); output and failure ignored.
+fn start_server(server: &str, dir: &str, env: &BTreeMap<String, String>) {
+    let tmp = format!("{dir}/tmp");
+    if std::fs::create_dir_all(&tmp).is_err() {
+        return;
+    }
+    let _ = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(server)
+        .envs(env)
+        .env("TMPDIR", &tmp)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }

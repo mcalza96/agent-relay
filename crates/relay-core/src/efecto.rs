@@ -7,7 +7,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ArbolId, IntentoId, SesionId};
+use crate::ids::{ArbolId, IntentoId, SesionId, Sha};
+
+/// Outbox recipient of [`Efecto::PublicarEstado`]: the engine, not a mailbox.
+pub const DESTINO_GITHUB: &str = "github";
 
 /// Lo que una transicion le pide al motor, fuera del pedido.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -37,6 +40,8 @@ pub enum Efecto {
     /// Despierta la sesion dormida de un buzon con su aviso (RUST-54 la ejecuta
     /// via `Harness::despertar`; el ancla de foco la aporta el nucleo, no el adapter).
     Despertar { buzon: String, sesion: String },
+    /// Publishes the `agent-relay/gate` commit status for `head` on GitHub.
+    PublicarEstado { head: Sha, verde: bool },
 }
 
 impl Efecto {

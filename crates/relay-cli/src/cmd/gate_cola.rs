@@ -96,6 +96,11 @@ fn en_archivo(op: &str, gestion: &std::path::Path, payload: &Value) -> Option<i3
             cola_io::wait(gestion, &id, &main, tests, &ahora).map(|hecho| json!({"marcada": hecho}))
         }
         "cola.claim" => {
+            // DROP-MERGED-PRS: a PR merged or closed outside the queue
+            // leaves it before anything is claimed.
+            if let Err(e) = cola_io::purge_closed_prs(gestion, &pr_abierta) {
+                eprintln!("relay gate_cola: purga de PRs cerradas: {e}");
+            }
             let numero = |k: &str| payload.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
             let primero = payload.get("entregas_primero").and_then(Value::as_bool) == Some(true);
             let drenador = payload.get("drenador").and_then(Value::as_i64).unwrap_or(0);
@@ -372,12 +377,25 @@ pub fn ejecutar(args: &[String]) -> i32 {
             responder(json!({"fila": evidencia::fila_para_libro(&fila, tope)}))
         }
         "fusion.message" | "fusion.same" | "fusion.temporal" | "fusion.build"
-        | "fusion.bring_main" | "fusion.push" | "origin.owner" => {
-            super::gate_cola_git::despachar(op, &payload)
-        }
+        | "fusion.bring_main" | "origin.owner" => super::gate_cola_git::despachar(op, &payload),
         _ => {
             eprintln!("relay gate_cola: op desconocida ({op})");
             2
         }
+    }
+}
+
+/// `Some(true)` while GitHub reports the PR open, `Some(false)` once merged
+/// or closed, `None` when `gh` cannot tell (doubt keeps the row).
+fn pr_abierta(proyecto: &str, pr: u64) -> Option<bool> {
+    use relay_core::GitHub;
+    let crudo = relay_git::GhCli
+        .api(proyecto, &format!("repos/{{owner}}/{{repo}}/pulls/{pr}"))
+        .ok()?;
+    let valor: Value = serde_json::from_str(&crudo).ok()?;
+    match valor.get("state").and_then(Value::as_str)? {
+        "open" => Some(true),
+        "closed" => Some(false),
+        _ => None,
     }
 }

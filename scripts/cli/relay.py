@@ -377,7 +377,12 @@ def _reparar_tras_generar(proyecto):
 
 
 def _reparar(candidatas, proyecto, actual, filas):
-    """REGISTRO-TRAS-MERGE B/C: `registro.reparar` decide; sin binario no se toca nada."""
+    """REGISTRO-TRAS-MERGE B/C: `registro.reparar` decide; sin binario no se toca nada.
+
+    REGISTRO-DEV: el dev vivo que acredita `lanzar` no espera al binario:
+    cae al re-registro automático en Python (la misma `registrar`,
+    sin segunda vía). Lo no acreditado nunca se toca (fail-closed).
+    """
     try:
         import messaging.mailbox as inbox
         from core import rust_puente as puente
@@ -393,6 +398,45 @@ def _reparar(candidatas, proyecto, actual, filas):
         for rep in r.get("reparar") or []:
             archivo_sesiones.registrar(raiz, rol=rep.get("rol"), hash=actual,
                 buzon=rep.get("buzon") or None, sesion=rep.get("sesion"))
+    except Exception:
+        pass
+    _reparar_dev_vivo(proyecto, actual, filas)
+
+
+def _reparar_dev_vivo(proyecto, actual, filas):
+    """REGISTRO-DEV: el dev vivo registrado por `lanzar` sobrevive a la regeneración.
+
+    Si `.agent-relay/` cambió después del lanzamiento, la fila del dev queda con
+    hash viejo y el binario no siempre la repara (sin binario es no-op; con
+    binario `registro.reparar` no devuelve filas sin rol). Con recibo de
+    lanzamiento + sesión viva, se re-registra con el hash actual en Python, con
+    la propia clave de la fila (sin rol → se mantiene sin rol, con buzón dev;
+    nunca inventa rol). Sin recibo, sin marca dev conocida o muerta, nada.
+    """
+    try:
+        raiz = gestion.raiz_gestion(os.path.abspath(proyecto))
+        vigentes = {(f.get("sesion"), archivo_sesiones.rol_normalizado(f.get("rol")))
+                    for f in archivo_sesiones.registrados(raiz)
+                    if str(f.get("hash") or "") == actual}
+        recibos = {s.get("session") for s in lanzamientos.launch_records(raiz)}
+        recibos.discard(None)
+        recibos.discard("")
+        archivadas = archivo_sesiones.sesiones_archivadas(raiz)
+        cubo = os.path.join(raiz, lanzamientos.INBOX)
+        for fila in filas or []:
+            sesion = fila.get("sesion")
+            if not sesion or sesion not in recibos or sesion in archivadas:
+                continue
+            rol = archivo_sesiones.rol_normalizado(fila.get("rol"))
+            if rol:
+                if not archivo_sesiones.es_dev(rol):
+                    continue
+            elif not archivo_sesiones.es_dev(fila.get("buzon")):
+                continue
+            if (sesion, rol) in vigentes or _muerta(cubo, fila):
+                continue
+            archivo_sesiones.registrar(raiz, rol=rol, hash=actual,
+                buzon=fila.get("buzon"), harness=fila.get(_CLAVE_HARNESS), sesion=sesion)
     except Exception:
         pass
 
@@ -439,31 +483,39 @@ def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
     return actual
 
 
+def own_mailbox(root, session, rows=None):
+    """Own mailbox of a session: previous row or `.pm-sessions.json`; never the environment."""
+    if not session: return None
+    hit = next((r.get("buzon") for r in (rows if rows is not None else archivo_sesiones.registrados(root)) if r.get("sesion") == session and r.get("buzon")), None)
+    try:
+        known = lanzamientos.sesiones(os.path.join(root, lanzamientos.INBOX))
+    except (OSError, ValueError): known = {}
+    return hit or next((m for m, e in known.items() if (e if isinstance(e, str) else (e or {}).get("id")) == session and not (isinstance(e, dict) and e.get("creating"))), None)
+
+
 def aviso_rechazo_registro(rechazo) -> bool:
     """Salida de emergencia: `[bloqueo]` al PO sin pasar por el guard.
 
-    El rechazo de `inbox send`/`ack` también callaba al PM: aquí el aviso se
-    escribe con `ruteo.enviar` (que va directo a `inbox.send`), nunca por
-    `relay main`. La dedup la da el índice de hechos por (sesión, hash, buzón):
-    un mismo rechazo no se repite y un hash nuevo abre un aviso nuevo. Nunca
-    registra a la sesión: solo dice al PO el comando exacto para hacerlo.
+    Nombra el buzón registrado de la sesión; sin buzón registrado lo dice
+    en vez de inventar uno. Nunca registra a la sesión: solo da el comando.
     """
-    sesion, buzon, actual, proyecto = (
-        rechazo.sesion, rechazo.buzon, rechazo.hash, rechazo.proyecto)
-    if not (sesion and actual and proyecto):
-        return False
-    raiz = os.path.join(gestion.raiz_gestion(os.path.abspath(proyecto)),
-                        lanzamientos.INBOX)
-    filas = [f for f in archivo_sesiones.registrados(os.path.dirname(raiz))
-             if f.get("sesion") == sesion]
-    buzon = buzon or next((f.get("buzon") for f in filas if f.get("buzon")), None)
-    if not buzon:
-        return False
-    rol = (filas[0].get("rol") if filas else None) or "pm"
-    comando = (f"relay registrar {os.path.abspath(proyecto)} --rol {rol} "
-               f"--sesion {sesion}")
-    texto = (f"[bloqueo] registro rechazado: sesión {sesion} del buzón {buzon} "
-             f"con hash {actual}; re-regístrala con `{comando}`")
+    sesion, actual, proyecto = (rechazo.sesion, rechazo.hash, rechazo.proyecto)
+    if not (sesion and actual and proyecto): return False
+    raiz = os.path.join(gestion.raiz_gestion(os.path.abspath(proyecto)), lanzamientos.INBOX)
+    filas = [f for f in archivo_sesiones.registrados(os.path.dirname(raiz)) if f.get("sesion") == sesion]
+    buzon = own_mailbox(os.path.dirname(raiz), sesion, filas)
+    # REGISTRO-DEV: una sesión del buzón `dev` nunca cae en rol `pm`; sin rol
+    # conocido el aviso no sugiere comando (fail-closed, sin inventar rol).
+    rol = (filas[0].get("rol") if filas else None) or None
+    if rol is None and archivo_sesiones.es_dev(buzon):
+        rol = archivo_sesiones.rol_normalizado(buzon)
+    if rol is None:
+        texto = (f"[bloqueo] registro rechazado: sesión {sesion} {'del buzón ' + buzon if buzon else 'sin buzón registrado'} "
+                 f"con hash {actual}; sin rol conocido, sin comando sugerido")
+    else:
+        comando = f"relay registrar {os.path.abspath(proyecto)} --rol {rol} --sesion {sesion}"
+        texto = (f"[bloqueo] registro rechazado: sesión {sesion} {'del buzón ' + buzon if buzon else 'sin buzón registrado'} "
+                 f"con hash {actual}; regístrala con `{comando}`")
     try:
         ruteo.enviar(raiz, "bloqueo", "relay", texto, pm=roles.po(proyecto),
                      objeto=sesion, head=actual)
@@ -495,10 +547,10 @@ def cmd_registrar(args) -> int:
     rol = args.rol or "?"
     sesion = args.sesion
     harness = None
-    if not sesion:
-        turno = sesion_turno()
-        if turno:
-            harness, sesion = turno
+    turno = sesion_turno()
+    if not sesion and turno:
+        harness, sesion = turno
+    propia = not args.sesion or args.sesion == (turno or (None, None))[1]
     if sesion is not None and len(sesion) == 1:
         print("relay registrar: id de sesión de un solo carácter no válido; "
               "entrega el id completo", file=sys.stderr)
@@ -506,9 +558,9 @@ def cmd_registrar(args) -> int:
     try:
         archivo_sesiones.registrar(
             gestion.raiz_gestion(os.path.abspath(proyecto)),
-            rol=rol, hash=actual, buzon=buzon,
+            rol=rol, hash=actual, buzon=(args.buzon or "").strip() or own_mailbox(gestion.raiz_gestion(os.path.abspath(proyecto)), sesion) or (buzon if propia else None),
             harness=harness, sesion=sesion)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print("relay registrar: no se pudo escribir el registro: " + str(exc),
               file=sys.stderr)
         return 1
@@ -787,6 +839,7 @@ def build_parser(mods=None):
     p.add_argument("--rol", default=None, help="rol que se registra")
     p.add_argument("--hash", default=None, help="hash declarado por la sesión")
     p.add_argument("--sesion", default=None, help="id de sesión (por defecto, la del turno)")
+    p.add_argument("--buzon", default=None, help="buzón propio de la sesión (por defecto, su fila previa o .pm-sessions.json)")
     p.add_argument("proyecto", nargs="?", default=None,
                    help="raíz del proyecto (por defecto, el directorio actual)")
     p.set_defaults(func=cmd_registrar)

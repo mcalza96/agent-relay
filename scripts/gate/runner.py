@@ -13,7 +13,6 @@ import contextlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -72,11 +71,6 @@ def _filas_gate(project: str) -> list:
         return []
 
 
-def filas_gate(project: str) -> list:
-    """Superficie pública de `_filas_gate` para lectores de otras capas."""
-    return _filas_gate(project)
-
-
 class GateRojo(ValueError):
     """Rojo del gate con la lista completa de fallos (el mensaje cita solo tres)."""
 
@@ -96,144 +90,24 @@ def tests_del_detalle(detalle: str | None) -> list[str]:
             if n.strip()][:3]
 
 
-def selectores(project: str, tests: list[str]) -> list[str]:
-    """Nombres del JUnit → rutas de archivo de test que la plantilla `rojo` puede correr.
-
-    Pública: `dw.gate` la expone por el alias y los tests la llaman por este
-    mismo nombre, sin acceder a un privado del módulo.
-
-    El JUnit nombra los tests relativos a la raíz de `tests_glob`
-    (`integration.gate.test_x.Clase > test_y`). El cargador de la plantilla
-    (el adapter declarado en el contrato) solo importa rutas de archivo: un
-    nombre punteado aunque lleve el prefijo del glob
-    (`scripts.tests.integration...`) acaba en un test de importación fallida,
-    no en el fallo del test, y la atribución sale `no-concluyente` con código 1
-    (G-2446).
-    La ruta sale del glob declarado y del módulo del nombre, sin literal de
-    lenguaje ni importedores nuevos; la extensión se toma de este archivo.
-    """
-    raiz = _contrato.tests_glob(project).split(",")[0].strip()
-    dirdesc = Path(raiz).parent.as_posix()
-    extension = Path(__file__).suffix
-    selectores = []
-    for test in tests:
-        partes = str(test).strip().split(".")
-        # La clase es el primer componente con mayúscula: lo anterior es el módulo.
-        fin = next((i for i, p in enumerate(partes) if p[:1].isupper()), len(partes))
-        modulo = "/".join(partes[:fin])
-        selectores.append(f"{dirdesc}/{modulo}{extension}" if modulo else str(test).strip())
-    return selectores
-
-
 def _nombre(test) -> str:
     """`modulo.Clase > test` (JUnit) y `modulo.Clase.test` (selector) son el mismo test."""
     return str(test).strip().replace(" > ", ".")
 
 
-def _clave(test) -> str:
-    """Identidad del test para comparar corridas: `modulo.Clase.test`, sin paquete ni subtest.
-
-    El runner acotado reporta el módulo sin su paquete (`test_x.Clase.t` por
-    `integration.cli.test_x.Clase.t`) y el subtest con parámetros
-    (`t (comando='x')`): las dos formas nombran el mismo test.
-    """
-    nombre = re.sub(r"\s*\(.*\)\s*$", "", _nombre(test))
-    return ".".join(nombre.split(".")[-3:])
-
-
-def fallan_en_base(project: str, base: str, tests: list) -> set | None:
-    """Rojos que también fallan sobre `base`: la fila completa del árbol (cargo y Python), si no
-    solo `tests` (GATE-BASE-SELECCION: la completa duplicaba el merge) y, sin conclusión, el gate."""
-    if not [t for t in tests or [] if str(t).strip()]:
-        return None
-    try:
-        arbol = git(project, "rev-parse", f"{_commit(project, base)}^{{tree}}")
-        de_base = lambda: [f for f in _filas_gate(project) if f.get("tree") == arbol  # noqa: E731
-                           and f.get("modo") == "completa" and isinstance(f.get("fallos"), list)]
-        if not (filas := de_base()) and (rojos := _rojos_en(project, base, list(tests))[0]) is not None:
-            return rojos
-        if not filas:
-            with contextlib.suppress(ValueError):
-                gate(project, _commit(project, base), etapa=_ETAPA_MERGEAR, gate_base=base)
-            filas = de_base()
-        return {_clave(n) for f in filas for n in f["fallos"]} if filas else None
-    except Exception:
-        return None
-
-
 def rojos_heredados(project: str, base: str, exc: ValueError) -> list | None:
-    """Tests rojos que ya fallan igual en la base, o None si hay un rojo nuevo.
+    """Tests rojos que ya fallan igual en la base, o None si hay un rojo nuevo (fail-closed).
 
-    ENTREGA-ROJO-DE-BASE y MERGE-ROJO-DE-BASE: TODOS los rojos de la corrida
-    (`GateRojo.fallos`; sin ella, los que nombra el aviso) se corren juntos
-    sobre la base. Solo si cada uno falla también ahí son heredados. Un rojo
-    nuevo (verde en base o inexistente ahí), una corrida sin resultados o un
-    aviso sin tests da None y el llamador rechaza (fail-closed).
+    TODOS los rojos de la corrida (`GateRojo.fallos`; sin ella, los del aviso). La
+    corrida sobre la base es nativa: `relay gate inherited` (fila del libro, selección o gate).
     """
     tests = [_nombre(t) for t in (getattr(exc, "fallos", None) or tests_del_detalle(str(exc)))]
     if not tests or not base:
         return None
-    en_base = fallan_en_base(project, base, tests)
-    if en_base is None or not {_clave(t) for t in tests} <= {_clave(n) for n in en_base}:
-        return None
-    return tests
-
-
-def gate_heredando(correr, project: str, fusion: str, base: str, **kwargs) -> None:
-    """MERGE-ROJO-DE-BASE (dueño 2026-12-02): la puerta de `mergear` sobre una F.
-
-    Corre el gate de la F con `correr` (el `gate` del llamador); si sale rojo y cada test rojo falla igual sobre la
-    base de esa F (`rojos_heredados`), la F pasa: el merge no rompe main, ya
-    venía roto. Un rojo nuevo, no concluyente o el tope siguen rechazando.
-    """
-    try:
-        correr(project, fusion, gate_base=base, **kwargs)
-    except TopeExcedido:
-        raise
-    except ValueError as exc:
-        if (heredados := rojos_heredados(project, base, exc)) is None:
-            raise
-        print(f"aviso: rojo heredado de la base {base[:12]}, la F pasa: {', '.join(heredados)}",
-              file=sys.stderr)
-
-
-def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
-    """Corre solo `tests` (≤3) sobre `base` en el worktree temporal del gate.
-
-    Devuelve (veredicto, detalle) con veredicto `main-rojo` (fallan en main),
-    `pr-rojo` (pasan en main) o `no-concluyente`. Usa la plantilla `rojo`
-    declarada con selección explícita: nunca corre la suite. Fail-closed: sin
-    comando, sin resultados, error de carga/tope o código raro no concluye.
-    """
-    seleccion = [str(t).strip() for t in (tests or [])[:3] if str(t).strip()]
-    if not seleccion:
-        return "no-concluyente", "sin tests en el aviso"
-    rojos, motivo = _rojos_en(project, base, seleccion)  # el ERROR del mismo test también es rojo de base
-    if rojos is None:
-        return "no-concluyente", motivo
-    return ("main-rojo", ", ".join(sorted(rojos)[:3])) if rojos else ("pr-rojo", "")
-
-
-def _rojos_en(project: str, base: str, seleccion: list) -> tuple:
-    """(rojos sobre `base` | None si no concluye, motivo): solo `seleccion`, plantilla `rojo`."""
-    try:
-        plantilla = _contrato.rojo(project)
-        if not plantilla or "{tests}" not in plantilla:
-            return None, "sin comando rojo declarado"
-        comando = plantilla.replace(
-            "{tests}", " ".join(shlex.quote(t) for t in selectores(project, seleccion)))
-        codigo, _salida, politica = _correr_en_temporal(project, _commit(project, base), comando)
-        resumen = politica[0] if politica else None
-        if resumen is None or not resumen.get("tests"):
-            return None, "la corrida no dejó resultados"
-        nombres = {_clave(n) for n in resumen.get("nombres") or []}
-        if (resumen.get("errores") and not {_clave(t) for t in seleccion} & nombres) or codigo not in (0, 1):
-            return None, f"el runner de atribución falló (código {codigo})"  # ERROR ajeno al test
-        if resumen.get("fallidos") or resumen.get("errores"):
-            return nombres or {_clave(t) for t in seleccion}, ""
-        return (set(), "") if codigo == 0 else (None, f"código {codigo} sin fallos declarados")
-    except Exception as exc:
-        return None, str(exc).strip().splitlines()[0] or type(exc).__name__
+    from core import rust_puente
+    r = subprocess.run([str(rust_puente._binario()), "gate", "inherited", "--project", project, "--base", base,
+                        *[a for t in tests for a in ("--test", t)]], capture_output=True, text=True)
+    return json.loads(r.stdout or "null") if r.returncode == 0 else None
 
 
 class TopeExcedido(ValueError):
@@ -506,21 +380,6 @@ def verificar_head(pedido: dict, *, actual: str | None = None) -> None:
     _registrar_gate(pedido["project"], fila)
     raise HeadMovido(f"el head del PR #{pr} cambió durante el gate "
                      f"({registrado[:12]} → {actual[:12]}); no se registra")
-
-
-def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
-                  pr: int | None = None, sin_rojo: str | None = None) -> str | None:
-    """Red without the fix runs native (`relay gate red`, GATE-RED-NATIVE).
-
-    None when a PR test detects the change, else the exception (`--sin-rojo`
-    or `SOLO_TESTS`); every refusal is a ValueError with the binary's message.
-    """
-    import core.config as gestion
-    argv = ["--project", project, "--gestion", gestion.raiz_gestion(project), "--base", base, "--head", head,
-            *_opcionales((("--ticket", ticket), ("--pr", pr), ("--sin-rojo", sin_rojo)))]
-    _codigo, salida, out = _binario_gate("red", argv)
-    sys.stdout.write(salida)
-    return out["exception"]
 
 
 def _candados_borrados(project: str, head: str, candados_ok: str | None = None) -> str | None:

@@ -1,15 +1,14 @@
 """Entrega de un pedido (prepare/deliver) y validación de su base."""
 from __future__ import annotations
 
+from contextlib import suppress
 from pathlib import Path
 import json
 import os
-import sys
 from gate import runner as _gate
 from worktree import evidence as _evidencia
-from core import receipt_contract as _contrato
 from worktree import early_rules as _tempranas
-from worktree.pr_boundary import _conciliar_frontera
+from worktree.pr_boundary import _conciliar_frontera, _exigir_neto_python
 from worktree.state import CAMPOS_MARKER, MARKER, _ancestor, _binding, _commit, _entry, _gitdir, _estado, _location, _main_fresco, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
 from messaging.store import proyectar_recibo
 
@@ -58,11 +57,16 @@ def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
 
 
 def _exigir_lanzable(gestion: str, entry: dict) -> None:
-    """Fila única lanzable y predecesores cerrados (RUST-60: `request.check_launch`)."""
+    """Fila única lanzable y predecesores cerrados (RUST-60: `request.check_launch`); sin fila la crea vía alta."""
+    from board import status as tablero
     from core import rust_puente
-    answer = rust_puente.llamar("motor", {
-        "op": "request.check_launch", "gestion": gestion, "id": entry.get("id", ""),
-        "ticket": entry.get("ticket"), "linea": entry.get("linea"), "retry": bool(entry.get("retry"))})
+    carga = {"op": "request.check_launch", "gestion": gestion, "id": entry.get("id", ""),
+             "ticket": entry.get("ticket"), "linea": entry.get("linea"), "retry": bool(entry.get("retry"))}
+    answer = rust_puente.llamar("motor", carga)
+    if isinstance(answer.get("sin_fila"), dict) and entry.get("ticket"):
+        faltante = answer["sin_fila"]
+        tablero.alta(gestion, entry["ticket"], faltante.get("titulo") or entry["ticket"], entry.get("pm") or "")
+        answer = rust_puente.llamar("motor", carga)
     if answer.get("error"):
         raise ValueError(answer["error"])
 
@@ -164,6 +168,10 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
     answer = _motor("delivery.validate", entry=_entry(root, request_id), commit=commit, cwd=str(cwd),
                     casa=os.environ.get("AGENT_RELAY_DIR") or None)
     entry, sha, errores = answer["entry"], answer["sha"], list(answer.get("errors") or [])
+    # FILES-SOLO-SOLAPE: off-estimate Files paths never block; the native op
+    # returns them as notices and entregar only prints them for the owning PM.
+    for aviso in answer.get("avisos") or []:
+        print(aviso)
     try:
         _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))
     except ValueError as exc:
@@ -189,12 +197,12 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
             from worktree import close as _cierre
             _cierre._detener(root, prev)
         proyectar_recibo(root, prev["id"], "superseded", superseded_by=request_id)
-
+        with suppress(ValueError):
+            _motor("recursos.superseded", root=str(root), id=prev["id"])
 
 def retirar_no_finales(root: str, ticket: str, motivo: str) -> dict:  # RUST-66: native
     from worktree.close import _nativo
     return _nativo("retirar_ticket", root, "--ticket", ticket, "--motivo", motivo)
-
 
 def completar(root: str, request_id: str, sha: str) -> dict:
     """Fase 2: revalida el HEAD y escribe el recibo bajo `launch_lock`; idempotente por SHA.
@@ -217,15 +225,30 @@ def completar(root: str, request_id: str, sha: str) -> dict:
     campos = {k: v for k, v in data.items() if k != "id"}
     foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar
     vigente = proyectar_recibo(root, request_id, "delivered", _esperado=foto, **campos)
+    with suppress(ValueError):
+        _motor("recursos.delivered", root=str(root), id=request_id)
     _superseder_entregas_anteriores(root, entry, request_id)
     return vigente
 
 
 def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | None = None, revisar=False) -> dict:
     import gate.queue as gate_cola
-    # ENTREGA-DOS-NIVELES + VEREDICTO-POR-ARBOL: con veredicto vigente del árbol no se encola.
     entry, sha = _validar_entrega(root, request_id, commit, cwd)
-    _tempranas.exigir(entry, sha)  # prefirma + gate_reglas, also under --revisar
+    try:
+        _tempranas.exigir(entry, sha)  # prefirma + gate_reglas, also under --revisar
+    except ValueError as exc:
+        if revisar or not getattr(exc, "fallos", None):
+            raise
+        from worktree import base_red  # ROJO-DE-BASE-TEMPRANO: la misma regla que el gate
+        if (recibo := base_red.entregar_heredando(root, request_id, entry["project"], entry.get("base"), sha, exc)) is None:
+            raise
+        return recibo
+    if entry.get("base") is not None:  # no base: pre-ticket path skips the early D-228 check
+        try:
+            _exigir_neto_python(entry, entry["project"], entry["base"], sha)  # D-228 temprano: la misma medida que registrar-pr
+        except ValueError as exc:
+            texto = str(exc).replace("registrar-pr no registra: ", "", 1).replace("no se corre el gate", "no se encola gate", 1)
+            raise ValueError(f"entrega rechazada: {texto}") from exc
     if revisar or (old := _recibo_previo(root, request_id, sha)) is not None:  # --revisar: no gate, no receipt
         return {"id": request_id, "sha": sha, "status": "listo-para-entregar"} if revisar else old  # reentrega idempotente: sin gate
     tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
@@ -236,7 +259,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
             if marca: _gate.gate(entry["project"], sha, ticket=entry.get("ticket"), etapa="entrega")  # fila `cache`
         except ValueError as exc:
             from worktree import base_red  # ENTREGA-ROJO-DE-BASE: la misma regla que el gate encolado
-            if (recibo := base_red.entregar_heredando(root, request_id, entry["project"], entry["base"], sha, exc)) is None:
+            if (recibo := base_red.entregar_heredando(root, request_id, entry["project"], entry.get("base"), sha, exc)) is None:
                 raise ValueError(f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. "
                                  f"Corrige y repite la entrega. {exc}") from exc
             return recibo
@@ -247,10 +270,6 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
         gate_base=_gate._destino_entrega(root, entry), root=root, request_id=request_id, regate=regate)
     return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
             "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
-
-
-# Line shims (RUST-66 3d/3e: the line itself is native; these callers move in MD-4 step 2).
-
 
 def _linea_rust(op: str, **datos) -> dict:
     """`relay request line` (RUST-66 3): un `error` del Rust sale como ValueError."""

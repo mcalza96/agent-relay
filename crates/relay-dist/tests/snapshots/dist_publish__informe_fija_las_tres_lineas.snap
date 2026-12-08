@@ -1,0 +1,7 @@
+---
+source: crates/relay-dist/tests/dist_publish.rs
+expression: texto
+---
+release: abc1234
+repo: prueba/releases
+assets: relay.pyz relay-abc1234-macos.sha256

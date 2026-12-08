@@ -1,0 +1,138 @@
+//! MERGE-ROJO-DE-BASE (owner, 2026-12-02): a fusion F whose every red test
+//! also fails on its base passes; the merge does not break main, main was
+//! already broken. Ports `runner.fallan_en_base` and `rojos_heredados`.
+//! Fail-closed: anything unclear is `None` and the caller rejects.
+
+use crate::atribucion::{clave, rojos_en, Pedido};
+use crate::delivery::{book_path, full, FullRequest};
+use crate::tree::State;
+use relay_git::arbol::Git;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+/// The attribution contract of `project` for tests run on `base`.
+pub fn pedido(
+    project: &Path,
+    gestion: &Path,
+    tool: &Path,
+    base: &str,
+    tests: &[String],
+) -> Result<Pedido, String> {
+    let c = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
+    Ok(Pedido {
+        project: project.into(),
+        gestion: gestion.into(),
+        tool: tool.into(),
+        base: base.into(),
+        tests: tests.to_vec(),
+        rojo: c.rojo.clone(),
+        tests_glob: c.tests_glob.clone().unwrap_or_default(),
+        junit: c.junit.clone(),
+        state: State::from_config(c.estado.as_ref()).map_err(|e| e.to_string())?,
+        timeout_s: c.topes.gate_tope_s,
+    })
+}
+
+/// Failures of the full rows of tree `arbol` in the book, or `None` without one.
+pub fn fallos_del_libro(gestion: &Path, arbol: &str) -> Option<BTreeSet<String>> {
+    let texto = std::fs::read_to_string(book_path(gestion)).ok()?;
+    let filas: Vec<Value> = texto
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|f| f["tree"] == arbol && f["modo"] == "completa" && f["fallos"].is_array())
+        .collect();
+    (!filas.is_empty()).then(|| {
+        let nombres = filas
+            .iter()
+            .flat_map(|f| f["fallos"].as_array().into_iter().flatten());
+        nombres.filter_map(Value::as_str).map(clave).collect()
+    })
+}
+
+/// Reds that also fail on the base: the book row of its tree, else only the
+/// named tests run there, else the full gate of the base and its row.
+pub fn fallan_en_base(p: &Pedido, git: &dyn Git) -> Option<BTreeSet<String>> {
+    let tests: Vec<String> = p
+        .tests
+        .iter()
+        .filter(|t| !t.trim().is_empty())
+        .cloned()
+        .collect();
+    if tests.is_empty() {
+        return None;
+    }
+    let arbol = git
+        .correr(&p.project, &["rev-parse", &format!("{}^{{tree}}", p.base)])
+        .ok()?;
+    if let Some(fallos) = fallos_del_libro(&p.gestion, arbol.trim()) {
+        return Some(fallos);
+    }
+    if let Ok(rojos) = rojos_en(p, &tests, git) {
+        return Some(rojos.iter().map(|t| clave(t)).collect());
+    }
+    let req = FullRequest {
+        project: p.project.clone(),
+        gestion: p.gestion.clone(),
+        head: p.base.clone(),
+        ticket: None,
+        pr: None,
+        gate_base: Some(p.base.clone()),
+        class: "mejora".into(),
+        wait_s: 0.0,
+        stage: Some("mergear".into()),
+        reason: None,
+        regate: None,
+        sha_dev: None,
+    };
+    let _ = full(&req, git, &p.tool);
+    fallos_del_libro(&p.gestion, arbol.trim())
+}
+
+/// The red tests of a fusion when every one also fails on the base; `None`
+/// when one is new, the base run was inconclusive or there are no tests.
+#[must_use]
+pub fn heredados(tests: &[String], en_base: Option<&BTreeSet<String>>) -> Option<Vec<String>> {
+    let en_base = en_base?;
+    let todos = !tests.is_empty() && tests.iter().all(|t| en_base.contains(&clave(t)));
+    todos.then(|| tests.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    #[test]
+    fn every_red_must_fail_on_the_base_to_be_inherited() {
+        let rojos: Vec<String> = (0..5)
+            .map(|i| format!("unit.m.test_{i}.Caso > test_{i}"))
+            .collect();
+        // A bounded runner names `test_x.Clase.t` and `t (param)`: the same test.
+        let mut base: BTreeSet<String> = rojos[1..].iter().map(|t| clave(t)).collect();
+        base.insert(clave("test_0.Caso.test_0 (comando='x')"));
+        assert_eq!(heredados(&rojos, Some(&base)), Some(rojos.clone()));
+        // A fifth red the notice did not cite, green on the base: new, rejected.
+        base.remove(&clave(&rojos[4]));
+        assert_eq!(heredados(&rojos, Some(&base)), None);
+        assert_eq!(heredados(&rojos, None), None, "no results on the base");
+        assert_eq!(heredados(&[], Some(&base)), None);
+        // Language-agnostic: a cargo red counts like a Python one.
+        let cargo = vec!["relay-core::legacy > cubre_todos".to_string()];
+        let en_base = cargo.iter().map(|t| clave(t)).collect();
+        assert_eq!(heredados(&cargo, Some(&en_base)), Some(cargo));
+    }
+
+    #[test]
+    fn the_book_row_of_the_base_tree_answers_without_running() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ruta = book_path(tmp.path());
+        std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+        let fila = |t: &str, m: &str| {
+            format!("{{\"tree\":\"{t}\",\"modo\":\"{m}\",\"fallos\":[\"a.b.c\"]}}\n")
+        };
+        std::fs::write(&ruta, fila("T1", "completa") + &fila("T2", "incremental")).unwrap();
+        assert_eq!(fallos_del_libro(tmp.path(), "T1").unwrap().len(), 1);
+        assert_eq!(fallos_del_libro(tmp.path(), "T2"), None);
+    }
+}

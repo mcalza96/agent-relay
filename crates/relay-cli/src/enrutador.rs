@@ -40,7 +40,7 @@ pub const PROPIOS: &[&str] = &[
 ];
 
 /// Subcomandos de hoy: `turn.modulos()` medido en RUST-00 (40; misma lista
-/// que `scripts/tests/fixtures/cli_baseline.json`). Un nombre listado aquí
+/// que `crates/relay-cli/tests/fixtures/cli_baseline.json`). Un nombre listado aquí
 /// existe como subcomando clap; los que `main.rs` atiende nativo (RUST-82
 /// `metricas`, RUST-84A-1 `check_report`, ...) se interceptan antes de
 /// enrutar, el resto se enruta a Python.
@@ -72,6 +72,7 @@ pub const COMANDOS: &[&str] = &[
     "pendientes",
     "proyectos",
     "publicar",
+    "recursos",
     "roles",
     "skill_al_dia",
     "stale_worktrees",
@@ -187,7 +188,8 @@ mod pruebas {
     fn comandos_cubren_la_linea_base() {
         let raiz = raiz_repo().expect("el test corre dentro del repo");
         let texto = std::fs::read_to_string(
-            raiz.join("scripts")
+            raiz.join("crates")
+                .join("relay-cli")
                 .join("tests")
                 .join("fixtures")
                 .join("cli_baseline.json"),

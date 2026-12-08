@@ -9,6 +9,7 @@ pub mod despliegue;
 pub mod fecha;
 pub mod fuentes;
 pub mod medidas;
+pub mod medir;
 pub mod mensajes;
 
 use fecha::Ts;

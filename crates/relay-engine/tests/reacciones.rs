@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::reacciones::{op_resume, resume, Entrada, Resume};
+use relay_engine::reacciones::{op_resume, resume, sesion_viva, Entrada, Resume};
 use serde_json::{json, Value};
 
 const TOPE: f64 = 600.0;
@@ -103,4 +103,17 @@ fn the_bridge_op_names_the_effect_and_requires_the_clock() {
         op_resume(&sin_reloj).unwrap_err(),
         "reaccion.resume: falta ahora"
     );
+}
+
+/// A named harness session (opencode `ses_…`) counts as alive; a pid is
+/// probed; no session is not alive (2026-12-08: two live opencode devs were
+/// announced as stopped because only a numeric pid was accepted).
+#[test]
+fn named_session_is_alive_pid_is_probed_none_is_not() {
+    assert!(sesion_viva(Some(&json!("ses_da94402fcffe")), |_| false));
+    assert!(sesion_viva(Some(&json!(42)), |p| p == 42));
+    assert!(!sesion_viva(Some(&json!(42)), |_| false));
+    assert!(!sesion_viva(Some(&json!("")), |_| true));
+    assert!(!sesion_viva(Some(&Value::Null), |_| true));
+    assert!(!sesion_viva(None, |_| true));
 }

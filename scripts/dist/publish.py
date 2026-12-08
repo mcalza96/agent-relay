@@ -1,55 +1,36 @@
 #!/usr/bin/env python3
 """Publica el binario como release en agent-relay-releases (DIST-PUBLICAR).
 
-Solo stdlib. La publica solo el dueño (o `mergear`, si se automatiza):
-dev, PM y PO no publican. Crea el release con `gh release create`
-en el repo de releases: tag = versión del binario (short sha de
-`build.prepara`), assets = relay.pyz + su .sha256.
+Puente RUST-92-DIST: la publicación vive en el binario `relay`
+(`relay dist publish`, crate `relay-dist`, op `dist.publish`); este módulo
+conserva el CLI y los nombres que sus llamadores usan (`publicar`,
+`informa`, `rol_sesion`).
+
+La publica solo el dueño (o `mergear`, si se automatiza): dev, PM y PO no
+publican. Crea el release con `gh release create` en el repo de releases:
+tag = versión del binario (short sha de `build.prepara`), assets =
+relay.pyz + su .sha256.
 
 Se niega si el árbol está sucio, si el commit no está en `origin/main`
-o si el tag ya existe. No toca la red salvo el `gh` que invoca; los
-tests usan un `gh` simulado y un repo temporal.
+o si el tag ya existe. No toca la red salvo el `gh` que invoca.
 """
 from __future__ import annotations
 
-from core import main as refmain
 import argparse
 import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from core import paths as _paths  # rutas del paquete movido
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # RELAY-PY-PATH: scripts/ antes que core
+from core import paths as _paths  # noqa: E402 -- raíz del checkout movido
+from core import rust_puente  # noqa: E402 -- la publicación vive en el binario
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import dist.build as build  # noqa: E402 -- exige python3 >= mínimo antes de publicar
 import cli.dev_worktree as dev_worktree  # noqa: E402 -- identidad central del worktree
 import core.roles as roles  # noqa: E402 -- buzón del rol PO-TECNICO
 
 RELEASES = "mcalza96/agent-relay-releases"
-
-
-def corre(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=120,
-                              cwd=str(cwd) if cwd is not None else None)
-    except FileNotFoundError:
-        raise ValueError("no se encontró %s en el PATH" % cmd[0])
-
-
-def esta_en_main(repo: Path, head: str) -> bool:
-    """True si head es ancestro de origin/main (el commit ya está en main)."""
-    r = corre(["git", "merge-base", "--is-ancestor", head, refmain.REMOTO],
-              cwd=repo)
-    return r.returncode == 0
-
-
-def tag_existe(gh: str, releases: str, tag: str) -> bool:
-    """True si el tag ya tiene release (gh release view sale 0)."""
-    r = corre([gh, "release", "view", tag, "--repo", releases])
-    return r.returncode == 0
 
 
 def rol_sesion(repo: Path) -> tuple[str | None, str | None]:
@@ -73,14 +54,6 @@ def rol_sesion(repo: Path) -> tuple[str | None, str | None]:
     return None, None
 
 
-def exige_dueno(repo: Path) -> None:
-    rol, detalle = rol_sesion(repo)
-    if rol:
-        raise ValueError("bloqueado: publicar-solo-dueno (%s, %s). "
-                         "Solo el dueño publica releases en agent-relay-releases."
-                         % (rol, detalle))
-
-
 def publicar(repo: Path, salida: Path, gh: str = "gh",
              releases: str = RELEASES, notas: str | None = None,
              ) -> tuple[str, Path, Path]:
@@ -89,23 +62,17 @@ def publicar(repo: Path, salida: Path, gh: str = "gh",
     Lanza ValueError con el motivo del rechazo (árbol sucio, fuera de
     main, tag repetido, fallo de gh).
     """
-    exige_dueno(repo)
-    version, head = build.prepara(repo)
-    if not esta_en_main(repo, head):
-        raise ValueError("commit %s no está en origin/main: "
-                         "mergea antes de publicar" % head)
-    if tag_existe(gh, releases, version):
-        raise ValueError("tag %s ya existe en %s: nada que publicar"
-                         % (version, releases))
-    pyz, sha, version2, _ = build.construye(repo, salida)
-    assert version2 == version, (version2, version)
-    cmd = [gh, "release", "create", version, str(pyz), str(sha),
-           "--repo", releases, "--title", version,
-           "--notes", notas or ("relay %s (commit %s)" % (version, head))]
-    r = corre(cmd)
-    if r.returncode != 0:
-        raise ValueError("gh release create falló: %s" % r.stderr.strip())
-    return version, pyz, sha
+    rol, detalle = rol_sesion(repo)
+    carga: dict = {"repo": str(repo), "salida": str(salida), "gh": gh,
+                   "releases": releases, "notas": notas or "",
+                   "rol": rol or "", "detalle": detalle or "",
+                   "respaldo": str(_paths.REPO)}
+    try:
+        respuesta = rust_puente.llamar("dist publish", {"op": "dist.publish", **carga})
+    except RuntimeError as exc:
+        raise ValueError(str(exc)) from exc
+    return (str(respuesta["tag"]), Path(str(respuesta["pyz"])),
+            Path(str(respuesta["sha"])))
 
 
 def informa(tag: str, releases: str, pyz: Path, sha: Path) -> None:

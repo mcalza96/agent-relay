@@ -366,11 +366,6 @@ def _leftovers(root: str, repo: str) -> list[dict]:
     return [r for r in answer.get("leftovers") or [] if isinstance(r, dict) and r.get("text")]
 
 
-def restos_de_lineas(root: str, repo: str) -> list[str]:
-    """Texts of the leftovers of the pass (see `_leftovers`)."""
-    return [r["text"] for r in _leftovers(root, repo)]
-
-
 def _avisar_nuevos(root: str, marca: str, claves: list[str], mensaje,
                    clave_de=None) -> list[str]:
     """Dedup por buzón con `items_nuevos` y marca en `root`; avisa solo lo nuevo.

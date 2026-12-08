@@ -85,7 +85,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "pr_watch": ("worktree", "pr_watch"),
     # gate (2)
     "dw.gate": ("gate", "runner"),
-    "dw.rojo": ("gate", "red"),
     "dw.gate_estado": ("gate", "gate_status"),
     "gate_cola": ("gate", "queue"),
     "trinquete": ("gate", "ratchet"),
@@ -117,12 +116,10 @@ MODULES: dict[str, tuple[str, str]] = {
     "foco_juez": ("sweep", "foco"),  # FOCO-COHERENTE R2: el juez del ancla en el barrido
     # observe (3)
     "pulso": ("observe", "pulse"),
-    "panel": ("observe", "panel"),
     "refresh_bg": ("observe", "refresh_bg"),
     "teclado": ("observe", "keys"),
     "observa": ("observe", "observe"),
     "observa_devs": ("observe", "observe_devs"),
-    "medir": ("observe", "measure"),
     "estilo": ("observe", "style"),
     # cli (4)
     "relay": ("cli", "relay"),

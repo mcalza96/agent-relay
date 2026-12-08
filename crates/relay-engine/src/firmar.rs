@@ -91,13 +91,18 @@ pub fn rol_firmante(requeridas: &[String], ocupados: &[String]) -> Result<String
 
 /// PO-TECNICO (`_rechazar_doble_firma`): one actor never signs twice for the
 /// same PR and SHA. `firma` is the verified `(harness, sesion)`; without it
-/// there is nothing to match (legacy rows).
+/// there is nothing to match (legacy rows). `requeridas` is the policy in
+/// force: an earlier signature under a role it does not require counts for
+/// nothing, so it is not a second signature (2026-12-08, #1302: signed as `po`
+/// before registering, when the policy still assumed UI, then the no-UI
+/// policy required `tecnica` and the same actor could never sign it).
 pub fn doble_firma(
     filas: &[Map<String, Value>],
     pr: u64,
     sha: &str,
     por: &str,
     firma: Option<(&str, &str)>,
+    requeridas: &[String],
 ) -> Result<(), String> {
     let Some((harness, sesion)) = firma else {
         return Ok(());
@@ -110,7 +115,7 @@ pub fn doble_firma(
         if fila.get("sha").and_then(Value::as_str) != Some(sha) || otro == por {
             continue;
         }
-        if !ROLES.contains(&otro) {
+        if !ROLES.contains(&otro) || !requeridas.iter().any(|r| r == otro) {
             continue;
         }
         let par = (

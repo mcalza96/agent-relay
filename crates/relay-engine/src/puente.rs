@@ -57,13 +57,6 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
             let pares = reloj_nucleo::recortar(&pares_de(payload.get("pares")), desde, hasta);
             Ok(json!({"pares": pares}))
         }
-        "reloj.despertar" => {
-            let desde = payload.get("desde").and_then(Value::as_f64).unwrap_or(0.0);
-            let hasta = payload.get("hasta").and_then(Value::as_f64).unwrap_or(0.0);
-            let pares = pares_de(payload.get("pares"));
-            let fin = reloj_nucleo::despertar_entre(desde, hasta, &pares);
-            Ok(json!({"despertar": fin}))
-        }
         "plazo.decidir" => {
             let arriendo = arriendo_de(payload);
             let ahora = payload.get("ahora").and_then(Value::as_f64).unwrap_or(0.0);
@@ -130,10 +123,16 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         "delivery.live_entry" => crate::delivery::op_live_entry(payload),
         "delivery.prior" => crate::delivery::op_prior(payload),
         "delivery.superseded" => crate::delivery::op_superseded(payload),
+        "recursos.delivered" => crate::recursos::op_delivered(payload),
+        "recursos.superseded" => crate::recursos::op_superseded(payload),
         "empujon.decidir" => crate::empujon::op_empujon(payload),
         "harness.alarma" => crate::alarma_harness::op_harness_alarma(payload),
         "registro.reparar" => crate::reparo_registro::op_reparar(payload),
+        "merge.alarma" => crate::alarma_merge::op_alarma(payload),
+        "gate.veredicto_merge" => crate::alarma_merge::op_veredicto(payload),
+        "cola.reencolar_espera" => crate::alarma_merge::op_reencolar_espera(payload),
         "request.check_launch" => crate::launch_check::op_check_launch(payload),
+        "request.check_duplicado" => crate::launch_check::op_check_duplicado(payload),
         "request.sign" => crate::firma_ops::op_sign(payload),
         "request.approve" => crate::firma_ops::op_approve(payload),
         "request.policy" => crate::firma_ops::op_policy(payload),

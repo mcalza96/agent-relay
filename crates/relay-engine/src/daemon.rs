@@ -320,7 +320,27 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             let ruta = relay_log::ruta_db(&raiz);
             if ruta.is_file() {
                 if let Ok(base) = relay_log::conectar(&ruta) {
-                    let _ = relay_avisos::drenar::pasar(&base, &raiz, ahora as i64);
+                    let efectos = crate::efectos_motor::EfectosMotor { raiz: &raiz };
+                    let _ = relay_avisos::drenar::pasar(&base, &raiz, ahora as i64, &efectos);
+                    // 3a. Stuck tickets become obligations (EVENTOS-TRABADOS).
+                    let lineas = crate::trabados_pase::pasar_si_toca(
+                        &base,
+                        &raiz,
+                        Some(casa),
+                        ahora as i64,
+                        &cuando,
+                        &efectos,
+                    );
+                    if !lineas.is_empty() {
+                        use std::io::Write;
+                        if let Ok(mut log) = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(casa.join("motor.log"))
+                        {
+                            let _ = writeln!(log, "{}", lineas.join("\n"));
+                        }
+                    }
                 }
             }
         }

@@ -41,12 +41,6 @@ pub fn etiqueta_dueno(texto: &str) -> Option<EtiquetaDueno> {
     }
 }
 
-/// Readable pending class: `decision`, `bloqueo`, or `encargo`.
-#[must_use]
-pub fn clase_dueno(etiqueta: Option<EtiquetaDueno>) -> &'static str {
-    etiqueta.map_or("encargo", |e| e.clase())
-}
-
 /// The only question predicate: a `?` outside code/quotes counts.
 ///
 /// Code spans, quoted spans and the `??` of `git status` are masked first.
@@ -110,73 +104,6 @@ fn pregunta_fuera(texto: &str) -> bool {
     texto.to_lowercase().contains("dime cual") || texto.to_lowercase().contains("dime cuál")
 }
 
-/// Label when the message demands an answer.
-///
-/// DECISION-ASISTENTE-CIERRA: the `[decisión-dueño]` the assistant writes to a
-/// PM carries the decision already made; it never stays pending.
-#[must_use]
-pub fn exige(etiqueta: Option<EtiquetaDueno>, escribe_asistente: bool) -> Option<EtiquetaDueno> {
-    match etiqueta {
-        Some(EtiquetaDueno::Decision) if escribe_asistente => None,
-        otra => otra,
-    }
-}
-
-/// Facts the caller resolves (roles, registry, merged PRs, closed tickets).
-pub struct ContextoExigencia<'a> {
-    /// The assistant mailbox, when resolvable.
-    pub asistente: Option<&'a str>,
-    /// Mailbox of the PO role.
-    pub buzon_po: &'a str,
-    /// Sender is a system sender.
-    pub es_sistema: bool,
-    /// Sender can answer (PO, PM line, assistant, or `dev-*`).
-    pub responde: bool,
-    /// Sender is a PM mailbox.
-    pub remitente_es_pm: bool,
-    /// Mailbox holding the message is a PM mailbox.
-    pub buzon_es_pm: bool,
-    /// The message cites a merged PR.
-    pub cita_mergeada: bool,
-    /// Closed ticket names mentioned in the text.
-    pub cerrados_mencionados: bool,
-}
-
-/// OBLIGACION-ABIERTA: demands action until an observable output closes it.
-#[must_use]
-pub fn exigente(
-    etiqueta: Option<EtiquetaDueno>,
-    remitente: &str,
-    texto: &str,
-    ctx: &ContextoExigencia<'_>,
-) -> bool {
-    if ctx.es_sistema || ctx.cita_mergeada {
-        return false;
-    }
-    match etiqueta {
-        Some(EtiquetaDueno::Bloqueo) => {
-            if !ctx.responde {
-                return false;
-            }
-            if ctx.buzon_es_pm && ctx.remitente_es_pm && !es_pregunta(Some(texto)) {
-                return false;
-            }
-            !ctx.cerrados_mencionados
-        }
-        Some(EtiquetaDueno::Decision) => ctx.remitente_es_pm && exige(etiqueta, false).is_some(),
-        None => {
-            let recorte = texto.trim_start().to_lowercase();
-            let es_encargo = recorte.starts_with("[encargo]")
-                || recorte.starts_with("[decisión]")
-                || recorte.starts_with("[decision]");
-            es_encargo
-                && ctx.buzon_es_pm
-                && ctx.asistente.is_some_and(|a| a == remitente)
-                && es_pregunta(Some(texto))
-        }
-    }
-}
-
 /// Assistant instruction: carry every unread `[al-dueño]` to the owner now.
 #[must_use]
 pub fn instruccion(asistente: &str, pm: &str, noleidos: &[(String, String)]) -> Option<String> {
@@ -218,7 +145,6 @@ mod pruebas {
             Some(EtiquetaDueno::Decision)
         );
         assert_eq!(etiqueta_dueno("cita [bloqueo] x"), None);
-        assert_eq!(clase_dueno(None), "encargo");
     }
 
     #[test]
@@ -227,14 +153,5 @@ mod pruebas {
         assert!(!es_pregunta(Some("`git status ??` sin cambios")));
         assert!(!es_pregunta(Some("\"¿seguro?\" citado")));
         assert!(es_pregunta(Some("dime cuál eliges")));
-    }
-
-    #[test]
-    fn decision_del_asistente_cierra() {
-        assert_eq!(exige(Some(EtiquetaDueno::Decision), true), None);
-        assert_eq!(
-            exige(Some(EtiquetaDueno::Decision), false),
-            Some(EtiquetaDueno::Decision)
-        );
     }
 }

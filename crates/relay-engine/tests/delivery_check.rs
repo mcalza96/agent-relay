@@ -4,8 +4,8 @@
 //! `_files_vs_decisiones` (copia por hash, merge-base, glob, long decisions).
 
 use relay_engine::delivery_check::{
-    changed, files_vs_decisions, named, no_gestion_copies, op_check_delivery, report_cites, rules,
-    section, Delivery,
+    changed, estimate_notice, named, no_gestion_copies, off_estimate_paths, op_check_delivery,
+    report_cites, rules, section, Delivery,
 };
 use relay_git::arbol::FalsoGit;
 use std::path::Path;
@@ -64,19 +64,33 @@ fn a_report_without_sha_or_decisions_is_refused() {
     assert_eq!(report_cites(&delivery(g.path(), &[])), Ok(()));
 }
 
+// Replacement for the deleted Python
+// `EntregarVsFilesTest.test_ruta_fuera_de_files_sin_nombrar_se_rechaza`
+// (scripts/tests/test_files_estimacion.py): off-estimate unnamed paths no
+// longer block delivery; they surface as the owning PM's notice instead
+// (criterion 1 of FILES-SOLO-SOLAPE).
 #[test]
-fn outside_files_only_what_the_decisions_name_passes() {
+fn outside_files_unnamed_only_notifies_never_blocks() {
     let g = gestion(Some("abcdef12\n## Decisiones fuera del ticket\nToqué `src/b.py` y docs/c.md por la ruta.\n## Otra\n"));
     let changed = paths(&["src/a.py", "src/b.py", "docs/c.md", "src/d.py"]);
     assert_eq!(
-        files_vs_decisions(&delivery(g.path(), &["src/a.py"]), &changed),
-        Err("el diff trae rutas fuera de Files sin nombrar en `## Decisiones fuera del ticket`: src/d.py".to_string())
+        off_estimate_paths(&delivery(g.path(), &["src/a.py"]), &changed),
+        vec!["src/d.py".to_string()]
     );
     assert_eq!(
-        files_vs_decisions(&delivery(g.path(), &[]), &changed),
-        Ok(()),
+        estimate_notice(&delivery(g.path(), &["src/a.py"]), &changed),
+        Some(
+            "Files estimate note: paths outside Files not named in \
+             `## Decisiones fuera del ticket`: src/d.py"
+                .to_string()
+        )
+    );
+    assert_eq!(
+        off_estimate_paths(&delivery(g.path(), &[]), &changed),
+        Vec::<String>::new(),
         "no Files: nothing to compare"
     );
+    assert_eq!(estimate_notice(&delivery(g.path(), &[]), &changed), None);
 }
 
 #[test]
@@ -84,8 +98,8 @@ fn a_glob_in_files_covers_a_crate_rename() {
     let g = gestion(Some("abcdef12\n## Decisiones fuera del ticket\nNinguna\n"));
     let changed = paths(&["crates/relay-new/src/lib.rs", "crates/relay-new/Cargo.toml"]);
     assert_eq!(
-        files_vs_decisions(&delivery(g.path(), &["crates/relay-new/**"]), &changed),
-        Ok(())
+        off_estimate_paths(&delivery(g.path(), &["crates/relay-new/**"]), &changed),
+        Vec::<String>::new()
     );
 }
 
@@ -175,6 +189,20 @@ fn every_rule_reports_at_once_and_the_op_needs_its_fields() {
         Ok("src/a.py\nsrc/z.py"),
     );
     let errors = rules(&git, &delivery(g.path(), &["src/a.py"]));
-    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(op_check_delivery(&serde_json::json!({"project": "/x"})).is_err());
+}
+
+#[test]
+fn off_estimate_paths_alone_never_fail_the_rules() {
+    let g = gestion(Some("abcdef12\n## Decisiones fuera del ticket\nNinguna\n"));
+    let git = FalsoGit::default().con(
+        &format!("diff --name-only origin/main...{SHA}"),
+        Ok("src/a.py\nsrc/z.py"),
+    );
+    assert_eq!(
+        rules(&git, &delivery(g.path(), &["src/a.py"])),
+        Vec::<String>::new(),
+        "the unnamed off-estimate path only notifies"
+    );
 }

@@ -5,12 +5,15 @@
 //! Todo tipo que se lee de disco niega campos desconocidos (M-56).
 #![forbid(unsafe_code)]
 
+pub mod pesado;
 pub mod proyecto;
 pub mod registro;
 pub mod roles;
 pub mod topes;
 
-pub use proyecto::{leer, LoteCfg, ProyectoConfig, Regla, StrOLista, UiValor};
+pub use proyecto::{
+    leer, HeavyResources, LoteCfg, ProyectoConfig, Regla, ResourcesCfg, StrOLista, UiValor,
+};
 pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};
 pub use roles::{exigir, harness, modelo, puede, RolEntrada, ACCIONES};
 pub use topes::{Topes, CLAVES as TOPES_CLAVES};

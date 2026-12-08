@@ -7,6 +7,7 @@ import { relayCmdPara } from "./relay.js";
 import { enforceCopiaRepo, enforceEscrituraPrincipal, enforceEsperaVacia, enforceGit, enforceKill,
   enforceLaunchctl, enforceServidor, enforceSleep, enforceSubagenteRol,
 } from "./reglas_shell.js";
+import { enforceHarnessDev } from "./regla_harness_dev.js";
 
 // Formato de `.bloqueos.log`: `fecha sid "cmd" regla [extra]`.
 // El lector es `scripts/firmas.py::_linea_bloqueo` (`"([^"]*)"`): no entiende
@@ -427,6 +428,26 @@ function bajoGestion(path, projectDir) {
   } catch { return false; }
 }
 
+// SESION-RELEVADA: one native query (`relay inbox relevada`: registry + title +
+// bounded read lookup) per mutating command, no cache anywhere. R3 removed
+// the R2 per-session cache: its fingerprint folded per-message counters, so
+// every command in a working session missed and paid the full fold anyway,
+// while the 120 s timeout held every mutating command ~23 s when the query
+// was slow. The query itself is now bounded (it never folds the transcript),
+// so the 10 s timeout fits with margin. Single point for both callers
+// (enforce + question): returns the output, or null on failure.
+const RELEVADA_TIMEOUT_MS = 10000;
+
+function queryRelevada(root, sessionID) {
+  try {
+    const relay = fileURLToPath(new URL("../../bin/relay", import.meta.url));
+    return execFileSync(relay, ["inbox", "relevada", root, "--sesion", sessionID],
+      { encoding: "utf8", timeout: RELEVADA_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
 export function enforceSesionRelevada(root, event, projectDir) {
   const sessionID = event.sessionID || "unknown";
   let etiqueta;
@@ -443,12 +464,8 @@ export function enforceSesionRelevada(root, event, projectDir) {
   // La comparación vive en Python. Si la consulta falla (sin buzón, sin
   // python), la regla se abstiene y las demás siguen: nunca convierte un
   // comando bloqueado por otra regla en permitido.
-  let salida;
-  try {
-    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    salida = execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
-      { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] }).trim();
-  } catch {
+  const salida = queryRelevada(root, sessionID);
+  if (salida === null) {
     logBloqueo(root, sessionID, etiqueta, "error-plugin", "sesion-relevada");
     return;
   }
@@ -546,14 +563,8 @@ export function enforceMergearSoloPo(root, event, projectDir) {
 // Reglas de shell movidas desde el guard: se llaman solo desde el despachante.
 
 function sesionPmReclamado(root, sessionID) {
-  let salida;
-  try {
-    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    salida = execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
-      { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] }).trim();
-  } catch {
-    return null;
-  }
+  const salida = queryRelevada(root, sessionID);
+  if (salida === null) return null;
   const m = salida.match(/^(relevada|vigente)\s+(PM-[\w.-]+)/);
   return m ? { estado: m[1], buzon: m[2] } : null;
 }
@@ -621,6 +632,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   enforcePublicarSoloDueno(root, event, dir);
   enforceAwayOwnerOnly(root, event);
   enforceMergearSoloPo(root, event, dir);
+  enforceHarnessDev(root, event, dir);
   enforceStatusSoloStatuspy(root, event);
   enforceServidor(root, event, dir);
   enforceSleep(root, event);

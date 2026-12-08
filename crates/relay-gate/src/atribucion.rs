@@ -121,7 +121,11 @@ pub fn atribuir_rojo(p: &Pedido, git: &dyn Git) -> (String, String) {
     }
 }
 
-fn rojos_en(p: &Pedido, seleccion: &[String], git: &dyn Git) -> Result<BTreeSet<String>, String> {
+pub(crate) fn rojos_en(
+    p: &Pedido,
+    seleccion: &[String],
+    git: &dyn Git,
+) -> Result<BTreeSet<String>, String> {
     let Some(plantilla) = p.rojo.as_deref().filter(|c| c.contains("{tests}")) else {
         return Err("sin comando rojo declarado".into());
     };

@@ -360,6 +360,7 @@ fn install_plan_covers_both_plist_actions() {
         "/opt/relay/bin/relay",
         "/Users/po/.agent-relay",
         "/usr/bin:/bin",
+        "",
         true,
     );
     assert_eq!(plan.len(), 4, "motor in, legacy out");
@@ -391,7 +392,8 @@ fn install_plan_covers_both_plist_actions() {
         &plist(
             "/opt/relay/bin/relay",
             "/Users/po/.agent-relay",
-            "/usr/bin:/bin"
+            "/usr/bin:/bin",
+            ""
         )
     );
     assert!(write_text.unwrap().contains(MOTOR_LABEL));
@@ -399,7 +401,7 @@ fn install_plan_covers_both_plist_actions() {
 
 #[test]
 fn install_plan_without_retire_keeps_the_legacy_job() {
-    let plan = install_plan(Path::new("/Users/po"), "relay", "casa", "PATH", false);
+    let plan = install_plan(Path::new("/Users/po"), "relay", "casa", "PATH", "", false);
     assert_eq!(plan.len(), 2, "motor only");
     let shown: Vec<String> = plan.iter().map(describe).collect();
     assert!(

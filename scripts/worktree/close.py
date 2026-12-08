@@ -11,17 +11,15 @@ from __future__ import annotations
 from core import main as refmain
 from datetime import datetime
 from core import rust_puente
-from worktree.cadena import _etapa, mergear_cadena, turno_fila  # RUST-64: la cadena vive aquí; mismos seams
+import contextlib
+import time
 import fcntl
-import gate.queue as gate_cola
-import core.config as gestion
 import json
 import os
 import re
-import core.roles as roles
 import subprocess
 import sys
-from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, SOLO_TESTS, gate, gate_heredando
+from gate.runner import _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, SOLO_TESTS, TopeExcedido, gate
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
 from worktree.state import LANZAR_DIR, _ancestor, _detener, _entry, git, receipt
 from core import receipt_contract as _contrato
@@ -110,26 +108,30 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
 
 
 
-def _puerta_por_defecto(project, ticket):
-    """Puerta MERGE-ROJO-DE-BASE con los seams de `close`.
+@contextlib.contextmanager
+def _etapa(etapas: dict | None, nombre: str):
+    """Suma el tiempo real de esta etapa a `etapas`; con None no mide nada."""
+    t0 = time.perf_counter()
+    try:
+        yield
+    finally:
+        if etapas is not None:
+            etapas[nombre] = etapas.get(nombre, 0.0) + time.perf_counter() - t0
 
-    Los dobles pinchan `dw_cierre.gate` / `dw_cierre.gate_heredando`; la
-    cadena (`mergear_cadena`) la toma de aquí por import diferido
-    (`close` importa `cadena`). Sin `_puerta` explícita rige esta.
-    """
-    return lambda fusion, base, numero: gate_heredando(
-        gate, project, fusion, base, ticket=ticket, pr=numero, etapa="mergear")
 
-
-def _registrar_fila(pedido: dict, **campos) -> None:
-    """Escribe campos en la fila del pedido (bajo el candado de la cola)."""
-    raiz = gestion.raiz_gestion(pedido["project"])
-    with gate_cola._bloqueo(raiz):
-        filas = gate_cola._leer(raiz)
-        for fila in filas:
-            if fila["id"] == pedido["id"]:
-                fila.update(campos)
-        gate_cola._escribir(raiz, filas)
+def _fusionar(project: str, number: int, revisado: str, vista: dict, ticket, pedido, main: str,
+              candados_ok: str | None = None) -> str:
+    """RUST-66: la cadena es `relay dev_worktree fusionar` (candados, F, gate heredando, turno y empuje)."""
+    extra = ["--fila", pedido["id"]] if pedido else ["--base", main]
+    extra += ["--candados-ok", candados_ok] if (candados_ok or "").strip() else []
+    r = subprocess.run([str(rust_puente._binario()), "dev_worktree", "fusionar", project, "--project", project,
+                        "--pr", str(number), "--head", revisado, "--vista", json.dumps(fila_merge._vista(vista)),
+                        *extra, *(["--ticket", ticket] if ticket else [])], capture_output=True, text=True)
+    print(r.stderr if r.returncode == 0 else "", end="", file=sys.stderr)
+    error = {3: TopeExcedido, 4: fila_merge.Conflicto}.get(r.returncode, ValueError)
+    if r.returncode:
+        raise error(r.stderr.removeprefix("error: ").strip())
+    return json.loads(r.stdout)["fusion"]
 
 
 def _ejecutar_merge(project: str, number: int, revisado: str, candados_ok: str | None = None, *,
@@ -143,24 +145,13 @@ def _ejecutar_merge(project: str, number: int, revisado: str, candados_ok: str |
     que va delante (o main si no hay) y la F propia se deja en el pedido para
     el de atrás. Devuelve F; GitHub debe marcar la PR mergeada."""
     vista = vista or pr_mergeada._vista_pr(project, number)
-    _candados_borrados(project, revisado, candados_ok)
     with _etapa(etapas, "fetch"):
         main = fila_merge.traer_main(project)
     _exigir_frontera(project, main, revisado, candados_ok)  # FRONTERA-UNICA: respaldo del registro
+    with _etapa(etapas, "gate"):
+        fusion = _fusionar(project, number, revisado, vista, ticket, _pedido, main, candados_ok)
     if _pedido is not None:
-        _registrar_fila(_pedido, base=_pedido.get("base"))  # la usa el de atrás si este sale rojo
-    base = (_pedido or {}).get("base") or main
-    registrar = (lambda cadena: _registrar_fila(_pedido, fusion=cadena[0])) if _pedido else None
-    listo = (lambda actual: turno_fila(_pedido, actual)) if _pedido else None
-    empujados, rojos = mergear_cadena(project, [(number, revisado, vista)],
-                                      ticket=ticket, etapas=etapas, _base=base,
-                                      _registrar=registrar, _listo=listo)
-    if rojos:
-        raise ValueError(rojos[number])
-    ((_, fusion),) = empujados
-    if _pedido is not None:
-        _pedido["fusion"] = fusion  # la fila de atrás arma sobre esta F
-        _registrar_fila(_pedido, fusion=fusion, empujado=fusion)
+        _pedido["fusion"] = fusion
     with _etapa(etapas, "merge"):
         fila_merge.confirmar(project, number, pr_mergeada._vista_pr)
     if post_merge is not None:

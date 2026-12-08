@@ -55,6 +55,50 @@ def _contexto_db(db, sid: str) -> int | None:
     return None
 
 
+# LIKE prefilter for mailbox reads: the same four spellings the sweep
+# already uses (`_read_rows`, `_find_all_sessions`). Broad on purpose:
+# SQL filters, the caller applies its exact read pattern on the few
+# surviving rows.
+_LECTURA_LIKES = ("%inbox.py read %", "%relay.py inbox read %",
+                  "%relay.pyz inbox read %", "%relay inbox read %")
+
+
+def _contexto_reclamo(db, sid: str) -> dict | None:
+    """Bounded read-claim context for one session, or None.
+
+    Raw rows only, oldest first: the caller parses them with its own
+    patterns. Only PK lookups plus LIKE-prefiltered single-session scans
+    run here, so rows that are not mailbox reads or sends never leave the
+    base no matter how long the transcript grows. Unknown session or no
+    observable transcript: None (the caller falls back to the full turno).
+    """
+    try:
+        if db.execute("select 1 from session_v2 where id = ?",
+                      (sid,)).fetchone() is None:
+            return None
+        directorio = db.execute("select directory from session_v2 where id = ?",
+                                (sid,)).fetchone()
+        primera = db.execute("select data from session_message where session_id = ?"
+                             " and type = 'user' order by time_created limit 1",
+                             (sid,)).fetchone()
+        ultima = db.execute("select data from session_message where session_id = ?"
+                            " and type = 'user' order by time_created desc limit 1",
+                            (sid,)).fetchone()
+        firmantes = db.execute("select data from session_message where session_id = ?"
+                               " and type = 'assistant' and data like '%--from%'",
+                               (sid,)).fetchall()
+        likes = " or ".join("data like ?" for _ in _LECTURA_LIKES)
+        lecturas = db.execute("select data from session_message where session_id = ?"
+                              " and type = 'assistant' and (" + likes + ")"
+                              " order by time_created",
+                              (sid, *_LECTURA_LIKES)).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    return {"directorio": directorio[0] if directorio else "",
+            "primera": primera, "ultima": ultima,
+            "firmantes": firmantes, "lecturas": lecturas}
+
+
 def _bytes_estado(state: dict) -> int:
     """Bytes de la salida de una tool (lo que el modelo vuelve a leer).
 

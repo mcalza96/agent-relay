@@ -186,16 +186,6 @@ def _terminar(gestion: str, pedido_id: str, estado: str,
     return None
 
 
-def retirar_pedido(gestion: str, root: str, request_id: str) -> list:
-    """Saca las entradas vivas del pedido; candado, selección y archivo en el binario (`cola.withdraw`)."""
-    salida = rust_puente.llamar("gate_cola", {"op": "cola.withdraw", "gestion": gestion,
-                                              "root": root, "request_id": request_id})
-    if "error" in salida:
-        raise ValueError(salida.get("mensaje") or salida)
-    for dueno in salida["duenos"]: _matar(dueno)
-    return list(salida["ids"])
-
-
 def actualizar(gestion, fn):
     """Muta la cola: bloquea, lee, aplica fn(pedidos), escribe y despierta si cambió."""
     with _bloqueo(gestion):
@@ -203,16 +193,6 @@ def actualizar(gestion, fn):
         if cambiadas: _escribir(gestion, pedidos)
     if cambiadas: despertar(gestion)
     return cambiadas
-
-
-def poner_en_espera(gestion, pedido_id, main_sha, tests):
-    """ROJO-ATRIBUIDO: el merge rojo espera; candado, marca y archivo en el binario (`cola.wait`)."""
-    salida = rust_puente.llamar("gate_cola", {"op": "cola.wait", "gestion": gestion, "id": pedido_id,
-                                              "main_sha": main_sha or "", "tests": list(tests or []),
-                                              "ahora_iso": _ahora_iso()})
-    if "error" in salida:
-        raise ValueError(salida.get("mensaje") or salida)
-    if salida.get("marcada"): despertar(gestion)
 
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
@@ -226,8 +206,8 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
     import core.thresholds as umbrales
     lineas, flags = [], []
     with contextlib.suppress(Exception):  # ROJO-ATRIBUIDO: main avanza y las esperas vuelven
-        from worktree import approvals as _aprobaciones
-        _aprobaciones.reencolar_espera(gestion)
+        from core import rust_puente  # EVENTOS-T1c: la regla vive en relay-gate::cola_reintento
+        rust_puente.llamar("motor", {"op": "cola.reencolar_espera", "gestion": gestion})
     with contextlib.suppress(Exception):  # huérfanos se reencolan; CHECK-DESPIERTA-ENCOLADOS: lo encolado por un dev (negado) también despierta
         if any(x[1] == "encolado" for x in reclamar_huerfanos(gestion)) or any(p.get("estado") == "encolado" for p in _leer(gestion)): despertar(gestion)
     try:
@@ -323,8 +303,6 @@ def reclamar_turno_con_salida(argv):
     try: return reclamar_turno(argv)
     except SystemExit as salida:
         sys.stderr.write(str(salida.code) + "\n"); os._exit(1)  # discovery traga SystemExit
-
-
 
 
 # COSTO-RECURSOS Parte 2: la mide el hijo, un pedido por proceso. Sin

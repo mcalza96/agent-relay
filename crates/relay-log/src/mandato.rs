@@ -192,15 +192,34 @@ pub fn empujar(base: &mut Connection, id: &str, huella: &str, ts: &str) -> Resul
     let mut consulta =
         tx.prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = ?2 ORDER BY id DESC")?;
     let huellas = consulta.query_map(params![id, EMPUJE], |f| f.get::<_, String>(0))?;
+    let seguidos = contar_seguidos(huellas, huella)?;
+    drop(consulta);
+    tx.commit()?;
+    Ok(seguidos)
+}
+
+/// Consecutive nudges already recorded with this fingerprint (this one not
+/// included): the read-only half of [`empujar`]. A dry consult uses it so
+/// asking what would be pushed never spends the cap.
+pub fn seguidos(base: &Connection, id: &str, huella: &str) -> Result<usize, Error> {
+    let mut consulta =
+        base.prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = ?2 ORDER BY id DESC")?;
+    let huellas = consulta.query_map(params![id, EMPUJE], |f| f.get::<_, String>(0))?;
+    contar_seguidos(huellas, huella)
+}
+
+/// Counts the leading run of rows carrying `huella`, newest first.
+fn contar_seguidos(
+    filas: impl Iterator<Item = Result<String, rusqlite::Error>>,
+    huella: &str,
+) -> Result<usize, Error> {
     let mut seguidos = 0;
-    for datos in huellas {
+    for datos in filas {
         let valor: serde_json::Value = serde_json::from_str(&datos?).unwrap_or_default();
         if valor.get("fingerprint").and_then(|v| v.as_str()) != Some(huella) {
             break;
         }
         seguidos += 1;
     }
-    drop(consulta);
-    tx.commit()?;
     Ok(seguidos)
 }

@@ -165,17 +165,6 @@ def _is_reported(ticket: str | None, repo: str) -> bool:
     return status.reportado(gestion.raiz_gestion(repo), ticket)
 
 
-def pm_de_ticket(gr: str, ticket: str | None) -> str | None:
-    """PM of the ticket row, from the single STATUS generator."""
-    import board.status as status
-    for archivo in ("STATUS.md", "STATUS-*.md"):
-        for _, _, celdas in status.filas(gr, ticket, archivo=archivo):
-            m = re.search(r"PM-[\w-]+", " | ".join(celdas))
-            if m:
-                return m.group(0)
-    return None
-
-
 def _expected_exists(expected: str | None, repo: str) -> bool:
     """Whether the expected artifact (report/file) exists."""
     if not expected:
@@ -646,6 +635,18 @@ def enviar_con_cuota(root, buzon, harness, sid, texto, enviar, detectar):
         raise
 
 
+class _PrWatch:
+    """The PR notice sweep is native: `relay pr_watch <repo>`, one notice per line."""
+
+    @staticmethod
+    def scan(repo: str) -> list[str]:
+        binario = _puente._binario()
+        if binario is None:
+            return ["PRs: sin binario relay; se reintentará"]
+        out = subprocess.run([str(binario), "pr_watch", repo], capture_output=True, text=True)
+        return out.stdout.splitlines()
+
+
 def contexto(root=None) -> dict:
     """Resolved data the port hands to the adapter in `crear(root)`."""
     from core import session_archive as archivo_sesiones
@@ -655,13 +656,14 @@ def contexto(root=None) -> dict:
              "dw_nucleo": dw_nucleo, "archivo": archivo_sesiones,
              "registrar": log, "enviar_con_cuota": enviar_con_cuota,
              "pid_vivo": pid_vivo.pid_vivo}
-    for nombre in ("proyectos", "focus", "pr_watch", "stale_worktrees", "vigilar",
+    for nombre in ("proyectos", "focus", "stale_worktrees", "vigilar",
                    "barrido", "despertar_nucleo", "lanzar", "tick_plazo"):
         try:
             destino = _bridge.destino_de(nombre) if nombre in _bridge.MODULES else nombre
             extra[nombre] = importlib.import_module(destino)
         except (ImportError, ValueError):
             extra[nombre] = None
+    extra["pr_watch"] = _PrWatch
     extra["nucleo"] = sys.modules[__name__]
     extra["accesos"] = {"gestion": "gestion", "buzon": "inbox",
                         "registro": "pm_sessions", "proyectos": "proyectos",

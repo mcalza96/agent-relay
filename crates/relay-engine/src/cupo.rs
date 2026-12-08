@@ -95,7 +95,7 @@ pub fn parte_justa(tope: usize, proyectos: usize) -> f64 {
 }
 
 /// Machine-wide floor: free GB on the gestion volume below this refuses.
-pub const DISCO_MIN_GB_DEFAULT: f64 = 20.0;
+pub const DISCO_MIN_GB_DEFAULT: f64 = relay_avisos::disco::DISCO_MIN_GB;
 
 /// Free + inactive memory below this many bytes reads as low.
 const MEMORIA_MIN_BYTES: u64 = 2_000_000_000;
@@ -123,10 +123,7 @@ impl Default for Recursos {
 /// flag. Unreadable values read as abundant: a broken probe must never wedge
 /// launches. Memory is free + inactive pages from `vm_stat` (macOS).
 pub fn sondear(ruta: &std::path::Path) -> Recursos {
-    let disco = nix::sys::statvfs::statvfs(ruta)
-        .ok()
-        .map(|v| v.blocks_available() as f64 * v.fragment_size() as f64 / 1_000_000_000.0)
-        .unwrap_or(f64::INFINITY);
+    let disco = relay_avisos::disco::libre_gb(ruta);
     Recursos {
         disco_libre_gb: disco,
         memoria_baja: memoria_baja(),

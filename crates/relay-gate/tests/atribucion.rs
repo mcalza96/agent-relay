@@ -121,3 +121,24 @@ fn no_template_or_no_results_does_not_conclude() {
     sin.tests.clear();
     assert_eq!(atribuir_rojo(&sin, &GitCli).1, "sin tests en el aviso");
 }
+
+const ERROR: &str = r#"<testsuite tests="1" errors="1"><testcase classname="test_x.T" name="test_a"><error message="x"/></testcase></testsuite>"#;
+const NO_CARGA: &str = r#"<testsuite tests="1" errors="1"><testcase classname="unittest.loader._FailedTest" name="otro"><error message="x"/></testcase></testsuite>"#;
+const PLANTILLA_ERROR: &str =
+    "test -n '{tests}' && mkdir -p out && cp fx/r.xml out/r.xml && exit 1";
+
+#[test]
+fn an_error_on_the_base_is_main_red_and_a_test_that_does_not_load_does_not_conclude() {
+    let (r, g, head) = repo(ERROR);
+    let (v, d) = atribuir_rojo(
+        &pedido(r.path(), g.path(), &head, Some(PLANTILLA_ERROR)),
+        &GitCli,
+    );
+    assert_eq!((v.as_str(), d.as_str()), (MAIN_ROJO, "test_x.T.test_a"));
+    let (r, g, head) = repo(NO_CARGA);
+    let (v, d) = atribuir_rojo(
+        &pedido(r.path(), g.path(), &head, Some(PLANTILLA_ERROR)),
+        &GitCli,
+    );
+    assert_eq!(v, NO_CONCLUYENTE, "{d}");
+}

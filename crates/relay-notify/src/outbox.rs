@@ -48,7 +48,17 @@ pub struct Outbox {
 
 impl Outbox {
     /// Opens (or creates) the outbox in WAL mode.
+    ///
+    /// Fail-closed: `root` must look like an inbox
+    /// (`relay_core::inbox::not_inbox_reason`); otherwise no directory and
+    /// no database file is created and the error names the root.
     pub fn open(root: &Path, pm: &str) -> Result<Self, Error> {
+        if let Some(reason) = relay_core::inbox::not_inbox_reason(root) {
+            return Err(Error::NotInbox {
+                path: root.display().to_string(),
+                reason,
+            });
+        }
         let path: PathBuf = root.join(".relay").join(format!("{pm}.avisos.db"));
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| Error::Io {

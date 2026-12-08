@@ -1,20 +1,15 @@
 """FILA-MERGE-COLA-ANTICIPADA: la fila de merge por proyecto (RUST-42, puente).
 
 Misma API que antes; cada decisión de estado llama al binario
-(`relay gate_cola --payload-json`, op `fusion.*`). El candado del proyecto
-(file lock) se queda aquí: es mecánica del llamador, no decisión.
+(`relay gate_cola --payload-json`, op `fusion.*`). El empuje vive en
+`relay dev_worktree fusionar`.
 """
 from __future__ import annotations
 
-import contextlib
-import fcntl
+from core import receipt_contract as _contrato
 import json
-import os
 import time
 
-import core.config as gestion
-from core import main as refmain
-from core import receipt_contract as _contrato
 from core import rust_puente
 
 CONFIRMACIONES = 6  # lecturas de GitHub tras el push
@@ -25,20 +20,6 @@ class Conflicto(ValueError):
     """La fusión con el main leído tiene conflictos de texto."""
 
 
-class MainAvanzo(ValueError):
-    """El push fue rechazado porque main avanzó por fuera; la cadena se rearma."""
-
-
-@contextlib.contextmanager
-def candado(project: str):
-    """Un solo merge a la vez por proyecto: `<gestion>/.sesiones/merge.lock`."""
-    carpeta = os.path.join(gestion.raiz_gestion(project), ".sesiones")
-    os.makedirs(carpeta, exist_ok=True)
-    with open(os.path.join(carpeta, "merge.lock"), "a+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        yield
-
-
 def _vista(native: dict) -> dict:
     """Vista de la forja en forma Python (la del binario usa dueno/rama/titulo)."""
     return {
@@ -46,25 +27,6 @@ def _vista(native: dict) -> dict:
         "rama": native.get("headRefName"),
         "titulo": (native.get("title") or "").strip() or None,
     }
-
-
-def _numero_de(motivo: str) -> int:
-    try:
-        return int(str(motivo).split("#", 1)[1].split()[0])
-    except (IndexError, ValueError):
-        return 0
-
-
-def _fusion_temporal(project: str, main: str, head: str, motivo: str, *, mensaje: str | None = None) -> tuple:
-    """(tree, commit) de la fusión head↔main, sin tocar índice ni worktree."""
-    numero = _numero_de(motivo)
-    texto = mensaje if mensaje is not None else f"fusion temporal: {motivo}"
-    salida = rust_puente.llamar("gate_cola", {"op": "fusion.temporal", "project": project,
-                                              "main": main, "head": head, "numero": numero,
-                                              "mensaje": texto})
-    if "error" in salida:
-        raise ValueError(salida.get("mensaje") or salida)
-    return salida["arbol"], salida["fusion"]
 
 
 def misma_fusion(project: str, a: str, b: str, main: str | None = None) -> bool:
@@ -100,46 +62,6 @@ def fusion(project: str, main: str, head: str, number: int, vista: dict) -> str:
     if "error" in salida:
         raise ValueError(salida.get("mensaje") or salida)
     return salida["fusion"]
-
-
-def armar_cadena(project, base, pasos):
-    """F_1..F_n anticipada: F_k fusiona F_{k-1} (o `base` si k = 1) con head_k.
-
-    Un solo punto de armado: reutiliza `fusion` (puente al binario por paso),
-    sin segunda implementación. `pasos` es [(number, head, vista)];
-    devuelve [F_1, .., F_n]. Conflicto en un paso alza `Conflicto` igual que
-    la fusión simple, salvo el solape con la F de adelante
-    (COLA-SIN-RECHAZO-POR-SOLAPE): si la primera fusión choca contra esa F
-    que aún no mergeó, se prueba contra main. Si contra main también choca,
-    sí rechaza; la cola decidirá luego si la de adelante entró o cayó y
-    rearmará sobre el main que corresponda.
-    """
-    fusiones, anterior = [], base
-    for indice, (number, head, vista) in enumerate(pasos):
-        try:
-            anterior = fusion(project, anterior, head, number, vista)
-        except Conflicto as conflicto:
-            if indice:  # F propia de la cadena: conflicto entre PRs, se mantiene
-                raise
-            try:
-                main = traer_main(project)
-            except ValueError:
-                raise conflicto from None  # sin main leído, fail-closed
-            if not main or main == anterior:
-                raise  # la base ya era main: conflicto real, no solape
-            anterior = fusion(project, main, head, number, vista)
-        fusiones.append(anterior)
-    return fusiones
-
-
-def empujar(project: str, fusion_probada: str, main: str) -> None:
-    """R1: push de F a la rama local de main, sin hooks. `MainAvanzo` si main se movió."""
-    salida = rust_puente.llamar("gate_cola", {"op": "fusion.push", "project": project,
-                                              "fusion": fusion_probada, "main": main})
-    if salida.get("error") == "MainAvanzo":
-        raise MainAvanzo(f"origin/main avanzó mientras se probaba {fusion_probada[:12]}")
-    if "error" in salida:
-        raise ValueError(salida.get("mensaje") or salida)
 
 
 def confirmar(project: str, number: int, vista_pr) -> None:

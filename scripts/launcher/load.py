@@ -226,18 +226,6 @@ def maquina(reloj=None) -> dict:
     return fila
 
 
-def texto_ahora(fila: dict, fmt) -> str:
-    """El fragmento `carga …` de AHORA: valor medido o historia con hora.
-
-    `fmt` es el formateador del panel: la coma decimal sigue viviendo allí.
-    La fila ya trae el valor elegido al pintar; `hora` solo se conserva cuando
-    ese valor viene del registro de carga.
-    """
-    valor = fila.get("carga_1m")
-    hist = f" (hist {fila['hora']})" if valor is not None and fila.get("hora") else ""
-    return f"carga {fmt(valor)}{hist}"
-
-
 def _marca(root: str) -> str:
     """Marca de minuto del propio registro, junto al jsonl (un archivo)."""
     return os.path.join(os.path.dirname(ruta(root)), ".carga-minuto")

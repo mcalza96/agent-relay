@@ -243,6 +243,20 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     if let Some(n) = a.nota.filter(|n| !n.is_empty()) {
         fila.insert("nota".into(), json!(n));
     }
+    let head = relay_core::ids::Sha::nuevo(a.sha).map_err(|e| e.to_string())?;
+    let actor = fila
+        .get("por")
+        .and_then(Value::as_str)
+        .unwrap_or("po")
+        .to_string();
+    crate::cohorte_eventos::registrar(a.root, a.pr, &actor, &fecha, |pedido, actor, en| {
+        relay_core::evento::Evento::Firmada {
+            pedido,
+            head: head.clone(),
+            actor,
+            en,
+        }
+    })?;
     let ruta = gestion.join(".sesiones/aprobaciones.jsonl");
     if let Some(dir) = ruta.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

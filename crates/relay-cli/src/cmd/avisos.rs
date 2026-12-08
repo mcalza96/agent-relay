@@ -5,7 +5,7 @@
 //! message per (order, event, recipient), and a due obligation escalates once.
 
 use relay_avisos::{drenar, epoch_of};
-use relay_core::entorno::{Reloj, Sistema};
+use relay_core::entorno::{Entorno, Reloj, Sistema};
 
 fn usage() -> i32 {
     eprintln!("usage: relay avisos pasar [--inbox DIR]");
@@ -21,11 +21,20 @@ fn inbox_root(args: &[String]) -> std::path::PathBuf {
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--inbox" && i + 1 < args.len() {
-            return std::path::PathBuf::from(&args[i + 1]);
+            return relay_core::inbox::resolve_inbox(std::path::Path::new(&args[i + 1]));
         }
         i += 1;
     }
-    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+    // Same precedence as the sibling commands: explicit flag, then the
+    // environment, then the working directory; a gestion root resolves down
+    // to its inbox.
+    let raw = Sistema
+        .var("RELAY_INBOX")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+        });
+    relay_core::inbox::resolve_inbox(&raw)
 }
 
 /// Runs `avisos pasar`; prints one line per delivery plus a summary.
@@ -43,9 +52,24 @@ pub fn run(args: &[String]) -> i32 {
     let Some(ahora) = ahora else {
         return fail("the clock returned an unreadable instant");
     };
-    match drenar::pasar(&base, &root, ahora) {
+    // Same effects as the daemon: role mailboxes by registry, statuses to the forge.
+    let efectos = relay_engine::efectos_motor::EfectosMotor { raiz: &root };
+    match drenar::pasar(&base, &root, ahora, &efectos) {
         Ok(reporte) => {
             for linea in &reporte.lineas {
+                println!("{linea}");
+            }
+            // EVENTOS-TRABADOS: stuck tickets become obligations.
+            let casa = crate::lanzables::casa_de(&[]);
+            let cuando = relay_avisos::fmt_cuando(ahora);
+            for linea in relay_engine::trabados_pase::pasar_si_toca(
+                &base,
+                &root,
+                Some(&casa),
+                ahora,
+                &cuando,
+                &efectos,
+            ) {
                 println!("{linea}");
             }
             0

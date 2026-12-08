@@ -263,6 +263,25 @@ fn aviso_imperativo(texto: &str) -> bool {
     })
 }
 
+/// Leading `[label]` of a message, lowercased; empty when there is none.
+#[must_use]
+pub fn etiqueta(texto: &str) -> String {
+    texto
+        .strip_prefix('[')
+        .and_then(|r| r.split_once(']'))
+        .filter(|(et, resto)| {
+            !et.is_empty() && (resto.is_empty() || resto.starts_with(char::is_whitespace))
+        })
+        .map(|(et, _)| et.to_lowercase())
+        .unwrap_or_default()
+}
+
+/// Whether `sender` is a system sender (its messages are never answered).
+#[must_use]
+pub fn es_sistema(sender: &str) -> bool {
+    SISTEMA.contains(&sender)
+}
+
 /// `messaging.store.despierta`: does a message to a mailbox wake it?
 /// System senders follow the class mode; people and the PO, the label.
 #[must_use]
@@ -270,14 +289,7 @@ pub fn despierta(texto: &str, sender: &str) -> bool {
     if SISTEMA.contains(&sender) {
         return despierta_por_modo(clase_de(texto).as_deref());
     }
-    let etiqueta = texto
-        .strip_prefix('[')
-        .and_then(|r| r.split_once(']'))
-        .filter(|(et, resto)| {
-            !et.is_empty() && (resto.is_empty() || resto.starts_with(char::is_whitespace))
-        })
-        .map(|(et, _)| et.to_lowercase())
-        .unwrap_or_default();
+    let etiqueta = etiqueta(texto);
     DESPIERTAN.contains(&etiqueta.as_str())
         || !INFORMATIVAS.contains(&etiqueta.as_str())
         || aviso_imperativo(texto)

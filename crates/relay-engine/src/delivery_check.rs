@@ -159,10 +159,14 @@ pub fn named(text: &str) -> Vec<String> {
     out
 }
 
-/// FILES-ESTIMACION: outside Files only what the decisions section names.
-pub fn files_vs_decisions(d: &Delivery, changed: &[String]) -> Result<(), String> {
+/// Paths the diff touches outside the ticket's `## Files` estimate and not
+/// named in the decisions section: informative only, never blocking
+/// (FILES-SOLO-SOLAPE). The launch overlap still reads `## Files`; delivery,
+/// registration and merge proceed and print this list for the owning PM.
+#[must_use]
+pub fn off_estimate_paths(d: &Delivery, changed: &[String]) -> Vec<String> {
     let Some(ticket) = d.ticket.filter(|_| !d.declared.is_empty()) else {
-        return Ok(());
+        return Vec::new();
     };
     let text = report_of(d.gestion, ticket)
         .and_then(|r| std::fs::read(r).ok())
@@ -170,36 +174,41 @@ pub fn files_vs_decisions(d: &Delivery, changed: &[String]) -> Result<(), String
         .unwrap_or_default();
     let relative = |p: &str| ruta_relativa(p, d.project);
     let named: BTreeSet<String> = named(&text).iter().map(|p| relative(p)).collect();
-    let missing: Vec<String> = changed
+    changed
         .iter()
         .map(|p| relative(p))
         .filter(|p| !named.contains(p) && !d.declared.iter().any(|g| glob_match(g, p)))
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .collect();
-    if missing.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "el diff trae rutas fuera de Files sin nombrar en `## {DECISIONS}`: {}",
-        missing.join(", ")
-    ))
+        .collect()
 }
 
-/// Every content rule, in the Python order; one error line per failure.
+/// The informative notice for the owning PM, or `None` when the diff stays
+/// inside the estimate. Delivery is never blocked by it.
+#[must_use]
+pub fn estimate_notice(d: &Delivery, changed: &[String]) -> Option<String> {
+    let missing = off_estimate_paths(d, changed);
+    (!missing.is_empty()).then(|| {
+        format!(
+            "Files estimate note: paths outside Files not named in `## {DECISIONS}`: {}",
+            missing.join(", ")
+        )
+    })
+}
+
+/// Every blocking content rule, in the Python order; one error line per
+/// failure. Off-estimate Files paths are not a rule: they go to `avisos`.
 pub fn rules(git: &dyn Git, d: &Delivery) -> Vec<String> {
     let changed = changed(git, d);
-    [
-        no_gestion_copies(git, d, &changed),
-        report_cites(d),
-        files_vs_decisions(d, &changed),
-    ]
-    .into_iter()
-    .filter_map(Result::err)
-    .collect()
+    [no_gestion_copies(git, d, &changed), report_cites(d)]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect()
 }
 
-/// `request.check_delivery`: `{project, gestion, base, sha, ticket?, casa?}` → `{errors}`.
+/// `request.check_delivery`: `{project, gestion, base, sha, ticket?, casa?}` →
+/// `{errors, avisos}`. `avisos` lists the off-estimate Files paths for the
+/// owning PM; it never blocks.
 pub fn op_check_delivery(payload: &Value) -> Result<Value, String> {
     let text = |k: &str| payload.get(k).and_then(Value::as_str);
     let need = |k: &str| text(k).ok_or_else(|| format!("request.check_delivery: missing `{k}`"));
@@ -216,5 +225,10 @@ pub fn op_check_delivery(payload: &Value) -> Result<Value, String> {
         ticket,
         declared,
     };
-    Ok(json!({"errors": rules(&GitCli, &delivery)}))
+    let git = &GitCli;
+    let changed_paths = changed(git, &delivery);
+    let avisos: Vec<String> = estimate_notice(&delivery, &changed_paths)
+        .into_iter()
+        .collect();
+    Ok(json!({"errors": rules(git, &delivery), "avisos": avisos}))
 }

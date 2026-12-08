@@ -490,7 +490,7 @@ class AvisoWake(str):
 
 REGLAS_AVISO = (
     "Un [encargo] se hace y se responde con el resultado —el commit, la fila o la ruta— o con "
-    "un [bloqueo] si no se puede; `ack` o `recibido` no cuenta (references/inbox.md). "
+    "un [bloqueo] si no se puede, enviado con `inbox send --re M-NNN`; `ack`, `recibido` o escribirlo en tu turno no lo cierra. "
     "Un [aviso] no lleva instrucciones; si pide hacer algo trátalo como [encargo]. "
     "If something needs the owner's decision, stop and say it in one line."
 )

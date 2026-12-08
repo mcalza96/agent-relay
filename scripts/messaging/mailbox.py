@@ -43,7 +43,8 @@ from messaging.launch_queue import (  # noqa: E402
     pending, age_hours, _infer_expected, write_request, devs_procesados,
     status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar,
     sesiones_puerto, sesiones_puerto as _sesiones_puerto,
-    turno_puerto, estado_puerto, estado_puerto as _estado_puerto, ms_de)
+    turno_puerto, contexto_reclamo_puerto,
+    estado_puerto, estado_puerto as _estado_puerto, ms_de)
 import messaging.launch_queue as launch_queue  # noqa: E402 -- seam: tests patch module attrs
 import core.records as core_records  # noqa: E402 -- seam: tests patch launch_records
 from core import lecturas as lecturas_mod  # noqa: E402 -- seam: tests patch procesos_en_worktree
@@ -106,28 +107,6 @@ def firmantes_de(turno: dict) -> set[str]:
     return out
 
 
-_TITULO_PM = re.compile(r"^\s*(PO|PM-[\w.-]+)")
-
-
-def _titulo_sesion(root: str, sesion: str, db_path: str | None = None) -> str | None:
-    """El buzón que la sesión reclama por su título, o None.
-
-    Solo cuenta si nombra un buzón gestionado (`PM-*`, `PO`).
-    """
-    titulo = None
-    for s in sesiones_puerto(root):
-        if s.get("id") == sesion:
-            titulo = s.get("titulo")
-            break
-    if not titulo:
-        return None
-    m = _TITULO_PM.match(str(titulo))
-    if not m:
-        return None
-    buzon = plain(m.group(1))
-    return buzon if roles.es_buzon_gestionado(buzon) else None
-
-
 _READ = re.compile(r"inbox\.py\s+read\s+(?P<root>\"[^\"]+\"|'[^']+'|\S+)\s+(?P<pm>[\w.-]+)(?![\w.-])")
 
 
@@ -138,7 +117,21 @@ def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tup
     sesion = (sesion or "").strip()
     if not sesion:
         return None, False
-    turno = turno_puerto(root, sesion)
+    ctx = contexto_reclamo_puerto(root, sesion)
+    if ctx is None:
+        turno = turno_puerto(root, sesion)
+    else:
+        # Bounded: only reads and sends left the harness base as raw rows,
+        # so parsing below covers just those rows, never the transcript.
+        # The `--from` filter mirrors `_signers` (names come only from
+        # sends); without it plain commands would pollute `permitidos`.
+        turno = {"primer_prompt": texto_usuario(ctx.get("primera")),
+                 "prompt": texto_usuario(ctx.get("ultima")),
+                 "firmantes": [cmd for fila in ctx.get("firmantes") or []
+                               for cmd in commands(fila[0]) if "--from" in cmd],
+                 "directorio": ctx.get("directorio") or "",
+                 "shell": [cmd for fila in ctx.get("lecturas") or []
+                           for cmd in commands(fila[0])]}
     if not turno:
         return None, False
     a = destinatario_de(turno.get("primer_prompt") or turno.get("prompt") or "")
@@ -170,62 +163,22 @@ def _buzon_por_sesion(root: str, sesion: str, db_path: str | None = None) -> tup
     return None, bool(permitidos)
 
 
-def _reclamos(root: str, sesion: str) -> list[str]:
-    """Reclamos normalizados de buzón (env, título, última lectura)."""
-    reclamos: list[str] = []
-    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    if env and roles.es_buzon_gestionado(plain(env)):
-        reclamos.append(plain(env))
-    try:
-        titulo = _titulo_sesion(root, sesion)
-    except Exception:
-        titulo = None
-    if titulo and titulo not in reclamos:
-        reclamos.append(titulo)
-    try:
-        leido, _ = _buzon_por_sesion(root, sesion)
-    except Exception:
-        leido = None
-    if leido and roles.es_buzon_gestionado(plain(leido)) and plain(leido) not in reclamos:
-        reclamos.append(plain(leido))
-    return reclamos
-
-
-def relevo_estado(root: str, sesion: str, db_path: str | None = None) -> tuple[str, str | None, str | None]:
-    """(estado, buzon, vigente): `vigente`, `relevada` o `ajena`.
-
-    El registro decide (RUST-31); el reclamo sale del env, el título o la
-    última lectura. Sin base o con falla, `ajena`."""
-    sesion = (sesion or "").strip()
-    if not sesion:
-        return ("ajena", None, None)
-    try:
-        records = sesiones(root)
-    except Exception:
-        return ("ajena", None, None)
-    salida = _notice({"op": "identidad.desde_sesion", "sesion": sesion,
-                      "reclamos": _reclamos(root, sesion), "registro": records})
-    estado = salida.get("estado")
-    if estado == "vigente":
-        return ("vigente", salida.get("buzon"), salida.get("sesion"))
-    if estado == "relevada":
-        return ("relevada", salida.get("buzon"), salida.get("vigente"))
-    return ("ajena", None, None)
-
-
 def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None,
                  db_path: str | None = None) -> str | None:
     """Buzón propio: AGENT_RELAY_BUZON o el título exacto; con identidad conocida
     el candidato debe estar entre destinatarios/firmantes, sin ella la última
     lectura y luego el título."""
-    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    if env:
-        return env
     records = sesiones(root) if sesion else None
+    # M-6781: a registered session is its own mailbox. AGENT_RELAY_BUZON can leak
+    # into the shared opencode service (whoever restarted it), and then every
+    # session there would act as that PM; the registry wins over the env.
     if records is not None:
         for pm, entry in records.items():
             if entry["id"] == sesion and not entry.get("creating"):
                 return pm
+    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    if env:
+        return env
     if sesion:
         try:
             cand, con_identidad = _buzon_por_sesion(root, sesion, db_path)
@@ -277,9 +230,8 @@ def pedir(root: str, tipo: str, ticket: str | None, motivo: str,
     if "denegado" in salida:
         raise ValueError(salida["denegado"])
     tipo, ticket, motivo = salida["tipo"], salida["ticket"], salida["motivo"]
-    if tipo == "files":
-        rutas = _notice({"op": "autorizacion.rutas", "motivo": motivo})["rutas"]
-        motivo = f"{motivo} · rutas: {'; '.join(rutas)}"
+    # FILES-SOLO-SOLAPE: retired `files` never reaches here; `validar` refuses
+    # it outright, so there is no routes suffix to append anymore.
     fija = (f"autorizacion tipo={tipo} ticket={ticket} head={head or '-'} "
             f"PM={sender} motivo={motivo}")
     dest = _pedir_destino(root, tipo, reemplazos)
@@ -318,17 +270,6 @@ def _linea_en_main(project: str, branch: str, base: str | None) -> str | None:
     """
     return rust_puente.llamar("request line", {"op": "line.en_main", "project": project or "",
                                                "branch": branch or "", "base": base})["en_main"]
-
-
-def _linea_activa(ln: dict) -> bool:
-    """Único predicado: `_linea_en_main` es None ⇒ activa (o duda, fail-closed)."""
-    return _linea_en_main(ln.get("project") or "", ln.get("branch") or "",
-                          ln.get("base")) is None
-
-
-def linea_activa(ln: dict) -> bool:
-    """Entrada pública del predicado para otros módulos (sin tocar su privado)."""
-    return _linea_activa(ln)
 
 
 def _lineas_abiertas(root: str) -> list[dict]:
@@ -423,47 +364,30 @@ def _posterior(pm2: str, m2: Message, pm: str, m: Message,
     return False
 
 
-def _fecha_estricta(m2: Message, m: Message) -> bool:
+def _obligaciones_abiertas(root: str) -> set[tuple[str, str]]:
+    """(buzón, M-NNN) de cada obligación abierta en `eventos.db`: la fila que
+    `relay inbox send` abre al entregar un pedido de acción y que el motor
+    cierra por respuesta o por evento (OBLIGATIONS-ONE-STORE). Sin base: vacío."""
+    import sqlite3
+    ruta = os.path.join(root, ".relay", "eventos.db")
+    if not os.path.exists(ruta):
+        return set()
     try:
-        return datetime.datetime.strptime(m2.sent, FMT) > datetime.datetime.strptime(m.sent, FMT)
-    except ValueError:
-        return False
-
-
-_CACHE_DECISIONES: dict = {}
+        with contextlib.closing(sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)) as base:
+            return set(base.execute(
+                "SELECT para, id FROM encargos WHERE cerrada_ts IS NULL"))
+    except sqlite3.Error:
+        return set()
 
 
 def decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[str, Message]]:
-    """Pendientes que exigen acción sin salida observable (OBLIGACION-ABIERTA, R2-R5)."""
-    todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
-                                        for m in messages(root, pm)]
-    cerrados = al_dueno.recibos_cerrados(root)
-    clave = (os.path.abspath(root), corte, tuple((pm, m.id, m.text, m.unread) for pm, m in todas), tuple(sorted(cerrados)))
-    if clave in _CACHE_DECISIONES:
-        return _CACHE_DECISIONES[clave]
-    orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
-    citas: dict[str, list[tuple[str, Message]]] = {}
-    for pm2, m2 in todas:
-        for cid in re.findall(r"\bM-\d+\b", m2.text):
-            citas.setdefault(cid, []).append((pm2, m2))
-    mergeadas = al_dueno.prs_mergeadas(root)
-    exigentes = [(pm, m) for pm, m in todas
-                 if al_dueno.exigente(m, root, pm, mergeadas, cerrados) and _desde_corte(m, corte)]
-    pendientes = []
-    for pm, m in exigentes:
-        pat = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
-        if not any((pm2, m2) != (pm, m)
-                   and (pat.search(m2.text) or pm2 in (pm, m.sender)) and (
-                       re.match(r"\[respuesta\](?:\s|$)", m2.text, re.I)
-                       and (orden[(pm2, m2.id)] > orden[(pm, m.id)] if pm2 == pm
-                            else _fecha_estricta(m2, m))
-                       or m2.sender not in SISTEMA
-                       and _posterior(pm2, m2, pm, m, orden))
-                   for pm2, m2 in citas.get(m.id, ())):
-            pendientes.append((pm, m))
-    if len(_CACHE_DECISIONES) > 8: _CACHE_DECISIONES.clear()
-    _CACHE_DECISIONES[clave] = pendientes
-    return pendientes
+    """Pendientes que exigen acción: las obligaciones abiertas de `eventos.db`,
+    con su mensaje. Ningún patrón sobre el texto decide qué está pendiente."""
+    abiertas = _obligaciones_abiertas(root)
+    if not abiertas:
+        return []
+    return [(pm, m) for pm in mailboxes(root) for m in messages(root, pm)
+            if (pm, m.id) in abiertas and _desde_corte(m, corte)]
 
 
 _decisiones_pendientes = decisiones_pendientes
@@ -647,7 +571,6 @@ def _devs_corriendo(root: str, db=None) -> dict:
     return corriendo
 
 
-
 devs_corriendo = _devs_corriendo  # pública: `sweep` la llama sin nombre privado
 
 
@@ -708,20 +631,16 @@ def _guardar_estado(root: str, estado: dict) -> None:
 
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
-    """RUST-32: notices drain from the transition log now, plus due obligation
-    escalation (blocking pending) until the motor owns mailbox obligations."""
+    """RUST-32: notices drain from the transition log; `relay avisos pasar`
+    also reminds and escalates the open obligations (OBLIGATIONS-ONE-STORE).
+    The `[al-dueño]` alarm stays here."""
     today = today or datetime.datetime.now().astimezone()
     lineas, flags = _pasar_avisos(root)
     try:
-        import messaging.resuelto as resuelto
         estado = _cargar_estado(root)
         corte = _corte_arranque(estado, today)
         memo: dict = {}
-        pendientes, _ = resuelto.revisar(root, _decisiones_pendientes(root, corte), memo=memo)
         asis = al_dueno.asistente(root)
-        le, fe = al_dueno.escala(root, pendientes, today, asis, memo=memo)
-        lineas.extend(le)
-        flags.extend(fe)
         la, fa = al_dueno.alarma(root, corte, today, asis, memo=memo)
         lineas.extend(la)
         flags.extend(fa)
@@ -790,6 +709,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="alias del texto posicional (error si viene con texto o sin texto)")
     s.add_argument("--pide", default=None, help="tipo de autorización; resuelve el destino")
     s.add_argument("--ticket", default=None)
+    s.add_argument("--re", default=None, help="M-NNN of the [encargo] this answers (closes it; ack never does)")
     s.add_argument("--head", default=None)
     s.add_argument("--reemplazo", action="append", default=[])
     r = sub.add_parser("read", help="print a PM's unread messages")
@@ -808,10 +728,6 @@ def main(argv: list[str] | None = None) -> int:
                    help="título de la sesión (el buzón solo si lo nombra exacto)")
     p.add_argument("--sesion", default=None,
                    help="id de sesión (el último buzón que esa sesión leyó)")
-    rl = sub.add_parser("relevada", help="si una sesión PM/PO fue reemplazada: vigente, relevada o ajena")
-    rl.add_argument("root")
-    rl.add_argument("--sesion", required=True, help="id de sesión a evaluar")
-    rl.add_argument("--db", default=None, help="base del harness (por defecto, la del servicio)")
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
@@ -856,8 +772,7 @@ def main(argv: list[str] | None = None) -> int:
             if not args.to:
                 raise ValueError("send necesita --to (o --pide)")
             destino_valido.validar_cli(args.root, args.to)
-            print(send(args.root, args.to, args.sender,
-                       args.msg if args.msg is not None else args.text))
+            print(send(args.root, args.to, args.sender, args.msg if args.msg is not None else args.text, re=args.re))
         elif args.cmd == "read":
             print(read(args.root, args.pm, todos=args.todos))
         elif args.cmd == "ack":
@@ -884,14 +799,6 @@ def main(argv: list[str] | None = None) -> int:
                           sesion=args.sesion)
             if out:
                 print(out)
-        elif args.cmd == "relevada":
-            estado, buzon, vigente = relevo_estado(args.root, args.sesion, args.db)
-            if estado == "relevada":
-                print(f"relevada {buzon} {vigente}")
-            elif estado == "vigente":
-                print(f"vigente {buzon}")
-            else:
-                print("ajena")
         elif args.cmd == "registrar":
             import wakeup.wake as despertar
             entry = despertar.registrar_sesion(args.root, args.buzon, args.harness, args.sesion)

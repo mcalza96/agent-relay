@@ -1,0 +1,80 @@
+//! EVENTOS-T1e/T1f, OBLIGATIONS-ONE-STORE: the obligation around
+//! `relay inbox send` (`[encargo]`, `[bloqueo]`, a PM's `[decisión]`).
+//!
+//! Before writing, `--re M-NNN` must name an `[encargo]` still open for the
+//! sender and `--objeto` must be `pr:N|ticket:ID` on a message that opens one
+//! (fail-closed). After delivery the answered row closes and a new
+//! obligation opens its own, with its object (declared, or implied by a
+//! `dev-<TICKET>` sender) and watermark.
+
+use relay_notify::mailbox::{SendRequest, SendResult};
+use std::path::Path;
+
+/// What the sender declared about the obligation.
+pub struct Encargo<'a> {
+    /// `--re M-NNN`: the `[encargo]` this message answers.
+    pub re: Option<&'a str>,
+    /// `--objeto pr:N|ticket:ID`: the object whose event fulfils it.
+    pub objeto: Option<&'a str>,
+}
+
+/// Refuse a wrong `--re` or `--objeto` before anything is written.
+pub fn validar(
+    inbox: &Path,
+    to: &str,
+    req: &SendRequest<'_>,
+    e: &Encargo<'_>,
+) -> Result<(), String> {
+    if let Some(objeto) = e.objeto {
+        if !relay_log::encargos::objeto_valido(objeto) {
+            return Err(format!("--objeto {objeto}: expected pr:<N> or ticket:<ID>"));
+        }
+        if !relay_avisos::encargos::abre(req.text, req.sender, to, true) {
+            return Err(format!(
+                "--objeto {objeto}: only a message that opens an obligation has an object \
+                 ([encargo] to a PM-*, [bloqueo], or a PM's [decisión] to the PO)"
+            ));
+        }
+    }
+    let Some(id) = e.re else {
+        return Ok(());
+    };
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
+    match relay_log::encargos::abierto(&base, req.sender, id) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "--re {id}: no open obligation {id} owed by {}",
+            req.sender
+        )),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// After a delivery, close the answered `[encargo]` and open the obligation
+/// of a new one (`relay_avisos::encargos::abre`).
+pub fn registrar(
+    inbox: &Path,
+    to: &str,
+    req: &SendRequest<'_>,
+    result: &SendResult,
+    e: &Encargo<'_>,
+) -> Result<(), String> {
+    let implicito = relay_avisos::encargos::objeto_implicito(req.sender);
+    let objeto = e.objeto.or(implicito.as_deref());
+    let abre = !result.duplicated
+        && relay_avisos::encargos::abre(req.text, req.sender, to, objeto.is_some());
+    if e.re.is_none() && !abre {
+        return Ok(());
+    }
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
+    if let Some(id) = e.re {
+        let cierre = format!("respuesta {} en {to}", result.id);
+        relay_log::encargos::cerrar(&base, req.sender, id, &cierre, req.when)
+            .map_err(|e| e.to_string())?;
+    }
+    if abre {
+        relay_log::encargos::abrir(&base, to, &result.id, req.sender, req.when, objeto)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
