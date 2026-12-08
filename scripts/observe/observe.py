@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 """`observa <gestion>`: tabla de mecanismos de observabilidad (OBSERVA).
 
-Movimiento puro desde `scripts/dream.py` (OBSERVA-TABLA, post-116): las
-funciones `observa_*` y `observa` vivían en `dream.py` y se movieron acá
-sin cambios; en `dream.py` queda solo la fila de DESPACHO. Los ayudantes
-genéricos (`_repo_dream`, `_parse_iso`, `_consciente`, `_filas_jsonl`,
-`_p90`) viven en `firmas.py` (punto único DREAM-PODA, antes copiados acá
-y en `dream.py`): se usan como `firmas._parse_iso(...)` (o alias de
-módulo) para no tocar cada sitio de llamada.
+Puente RUST-84C: la reunión sigue en Python (una lectura por fuente desde
+el catálogo, sin subprocesos salvo `observa escapes`); la derivación vive
+en el binario (`relay observar indicadores|dev-filas|dev-tabla`). Los
+parsers de cada log, `lee_buzon`, `observa_escapes` y el drenado de devs
+quedan acá porque leen archivos; medianas, tops y textos salen del nativo.
 """
 
 from __future__ import annotations
 
 from core import paths as _paths
+from core import rust_puente as _puente
 import datetime
 import glob
 import json
@@ -20,30 +19,24 @@ import os
 import re
 import statistics
 import subprocess
-from typing import NamedTuple
 
 import core.signatures as firmas
-import observe.pulse as pulso
 import core.records as registros
 from worktree.state import recibos as leer_recibos
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE: la ruta de la cola es capa 0
-
-# PULSO-CONTRATO: la clasificación del gate vive solo en `pulso`; acá se
-# importa para no romper los llamadores de `gates_resumen`/`observa_gates`.
-from observe.pulse import _es_rojo_real, _NO_ROJO, _ROJOS_REALES  # noqa: F401
+from wakeup.token_samples import (
+    MUESTRA_INTERVALO_S, _dev_lector_puerto,
+    muestrear_tokens, ruta_muestras, totales_sesion,
+)  # noqa: F401 (los tests llegan por el alias `observe.observe_devs`)
 
 # DREAM-PODA: punto único en `firmas` (antes copiados acá y en `dream.py`).
 _repo_dream = firmas._repo_dream
 _parse_iso = firmas._parse_iso
 _consciente = firmas._consciente
-_filas_jsonl = firmas._filas_jsonl
 _p90 = firmas._p90
 
 
-# OBSERVA § (dueño, ticket OBSERVA): `dream.py observa <gestion>` calcula los
-# indicadores de `observabilidad/MECANISMOS.md` desde los logs que ya
-# existen. Solo mide: sin umbrales ni avisos. Un mecanismo sin fuente sale
-# CIEGO con el nombre del log que falta. Los parsers de cada log viven acá
+# OBSERVA § (dueño, ticket OBSERVA): los parsers de cada log viven acá
 # (el de `.bloqueos.log` se reutiliza desde `firmas`, punto único).
 _SOLO_LECTURA = re.compile(r"^\s*(grep|ls)\b")
 _ESCAPE_RE = re.compile(r"fix|revert|corrige", re.IGNORECASE)
@@ -124,70 +117,6 @@ def observa_bloqueos(texto: str | None) -> dict | None:
             "por_regla": por_regla, "solo_lectura": solo,
             "inbox_read": inbox_py, "no_parsean": noparse}
 
-
-def gates_resumen(filas: list[dict]) -> dict:
-    """Resumen del gate para el paquete: lee `gates.jsonl`, sin copiarlo.
-
-    Rojos reales (excluye `cache`, `ok-incremental` y `rojo-sin-fix`), top
-    de tests en `fallos`, rojos sin `fallos` y árboles con rojo y verde.
-    """
-    from collections import Counter
-    rojos = [f for f in filas if _es_rojo_real(f)]
-    top: Counter = Counter()
-    sin = 0
-    for f in rojos:
-        fallos = f.get("fallos")
-        if isinstance(fallos, list) and fallos:
-            for t in fallos:
-                top[str(t)[:160]] += 1
-        else:
-            sin += 1
-    por_arbol: dict[str, dict] = {}
-    for f in filas:
-        arbol = f.get("tree") or f.get("arbol")
-        if not arbol:
-            continue
-        g = por_arbol.setdefault(str(arbol), {"ok": 0, "rojo": 0})
-        if _es_rojo_real(f):
-            g["rojo"] += 1
-        elif f.get("resultado") == "ok":
-            g["ok"] += 1
-    mixtos = sum(1 for g in por_arbol.values() if g["ok"] and g["rojo"])
-    return {"rojos": len(rojos), "sin_fallos": sin,
-            "top_fallos": [{"test": t, "n": n}
-                           for t, n in top.most_common(5)],
-            "arboles_mixtos": mixtos, "arboles": len(por_arbol)}
-
-
-def observa_gates(filas: list[dict]) -> dict:
-    """Gates desde `gates.jsonl`: volumen, duración, rojos, cola y avisos."""
-    resumen = gates_resumen(filas)
-    durs = sorted(f.get("duracion_s") for f in filas
-                  if isinstance(f.get("duracion_s"), (int, float))
-                  and not isinstance(f.get("duracion_s"), bool))
-    cola = [f for f in filas if f.get("pr") is None]
-    cola_durs = sorted(f.get("duracion_s") for f in cola
-                       if isinstance(f.get("duracion_s"), (int, float))
-                       and not isinstance(f.get("duracion_s"), bool))
-    por_dia: dict[str, int] = {}
-    for f in filas:
-        por_dia[_dia(f.get("inicio"))] = por_dia.get(_dia(f.get("inicio")), 0) + 1
-    sin_rep = sum(1 for f in filas if isinstance(f.get("avisos"), list)
-                  and any("sin reporte" in str(a) for a in f["avisos"]))
-    return {"n": len(filas),
-            "ok": sum(1 for f in filas if f.get("resultado") == "ok"),
-            "rojos": resumen["rojos"],
-            "mediana_s": statistics.median(durs) if durs else None,
-            "max_s": max(durs) if durs else None,
-            "cola_n": len(cola),
-            "cola_rojos": sum(1 for f in cola if _es_rojo_real(f)),
-            "cola_mediana_s": (statistics.median(cola_durs)
-                               if cola_durs else None),
-            "sin_reporte": sin_rep, "por_dia": por_dia,
-            "sin_fallos": resumen["sin_fallos"],
-            "top_fallos": resumen["top_fallos"],
-            "arboles_mixtos": resumen["arboles_mixtos"],
-            "arboles": resumen["arboles"]}
 
 
 def observa_wakes(texto: str | None) -> dict | None:
@@ -378,6 +307,7 @@ def observa_entregas(gestion: str) -> dict:
             "no_parsean": len(ilegibles)}
 
 
+
 def _mencion_pr(texto: str | None) -> int | None:
     m = _PR_RE.search(texto or "")
     return int(m.group(1)) if m else None
@@ -470,9 +400,6 @@ def observa_escapes(repo: str, dias: int = 7) -> list[dict]:
     return fijos
 
 
-def _por_dia(por_dia: dict) -> str:
-    return ", ".join(f"{d}: {por_dia[d]}" for d in sorted(por_dia))
-
 
 def _ausente(gestion, nombre):
     """¿Falta en la gestión el registro del catálogo que alimenta la fila?"""
@@ -495,162 +422,11 @@ def _contexto(gestion):
         ack = {}
     return {"gestion": gestion, "gates_ev": gates, "reap_ev": reap, "ack": ack,
             "bloq": observa_bloqueos(leer("bloqueos")),
-            "gates": observa_gates(gates),
             "wakes": observa_wakes(leer("wakes")),
             "wbloq": observa_wake_bloqueos(leer("wake-bloqueos")),
             "zombis": observa_zombis(leer("zombis")),
             "vig": observa_vigilante(leer("vigilante")),
             "entregas": observa_entregas(gestion)}
-
-
-# --- Tabla única de indicadores -------------------------------------------
-# Una sola declaración por indicador: número, clave del snapshot, nombre
-# visible, registro del catálogo que lo alimenta y la función que lo calcula.
-# `observa()` e `indicadores()` recorren ESTA MISMA tabla: no hay segunda
-# lista de nombres ni texto CIEGO escrito a mano.
-
-class _Ind(NamedTuple):
-    num: int | None
-    clave: str
-    nombre: str
-    registro: str | None
-    calcular: object
-    # MERGE-RECHAZO-FILA: fuente real de los datos, cuando no es la del catálogo
-    # (14 lee rechazos de gates.jsonl, pero el catálogo sigue nombrando
-    # aprobaciones.jsonl en el texto CIEGO de «falta»).
-    fuente: str | None = None
-
-
-def _c_segundo_plano(c):
-    b = c["bloq"]
-    return (b["segundo_plano"], b["segundo_plano"],
-            f"bloqueos={b['segundo_plano']} ({_por_dia({d: v['segundo_plano'] for d, v in b['por_dia'].items()})}); solo-lectura={b['solo_lectura']} inbox.py={b['inbox_read']} (candidatos a falso positivo)")
-
-
-def _c_guard_otras(c):
-    b = c["bloq"]; reglas = ", ".join(f"{r}={b['por_regla'][r]}" for r in sorted(b["por_regla"]) if r != "segundo-plano") or "-"
-    return (sum(v for k, v in b["por_regla"].items() if k != "segundo-plano"), b["no_parsean"], f"{reglas}; no-parsean={b['no_parsean']}")
-
-
-def _c_gate(c):
-    g = c["gates"]; cor = c["gates_ev"]
-    cache = sum(1 for e in cor if pulso._clase_gate(e) == "cache"); top = ", ".join(f"{t['test'][:60]}={t['n']}" for t in g["top_fallos"][:3]) or "-"
-    return (g["n"], cache, f"gates={g['n']} mediana_s={g['mediana_s']} max_s={g['max_s']} rojos={g['rojos']} (sin_fallos={g['sin_fallos']} top={top}); cache={cache}")
-
-
-def _c_campo(n):
-    """Clave derivada del resumen de gates (misma fila, sin segunda lista)."""
-    return lambda c: (c["gates"][n], c["gates"]["n"], f"{n}={c['gates'][n]}")
-
-
-def _c_vigilante(c):
-    v = c["vig"]; return (v["destrabes"], v["destrabes"] + v["interrupciones"], f"destrabes={v['destrabes']} interrupciones={v['interrupciones']} ({_por_dia(v['por_dia'])})")
-
-
-def _c_reap(c):
-    ev = c["reap_ev"]; d = sorted(e["duracion_s"] for e in ev if isinstance(e.get("duracion_s"), (int, float)) and not isinstance(e.get("duracion_s"), bool)); return (len(ev), len(ev), f"reaps={len(ev)} mediana_s={statistics.median(d) if d else None}")
-
-
-def _c_zombis(c):
-    z = c["zombis"]; return (z["total"], z["reinicios"], f"max={_por_dia(z['max_dia'])} reinicios={z['reinicios']}")
-
-
-def _c_wake(c):
-    w, a, b = c["wakes"], c["ack"], c["wbloq"]
-    pb = ", ".join(f"{k}={w['por_buzon'][k]}" for k in sorted(w["por_buzon"])) or "-"; ot = ", ".join(f"{k}={w['otras'][k]}" for k in sorted(w["otras"])) or "-"
-    la = ", ".join(f"{k}={a[k]['mediana_s']:.0f}s" for k in sorted(a)) or "s/d"
-    return (w["wakes"], w["wakes"], f"wakes={w['wakes']} lineas={w['lineas']} ({_por_dia(w['por_dia'])}); por-buzon: {pb}; otras: {ot}; bloqueados={(b['total'] if b else 0)}; ack-mediana-s: {la}")
-
-
-def _c_ack(c):
-    a = c["ack"]; m = statistics.median([x["mediana_s"] for x in a.values()]) if a else None; return (m, len(a), f"mediana_s={m}")
-
-
-def _c_wbloq(c):
-    w = c["wbloq"]; v = w["total"] if w is not None else None; return (v, v if v is not None else 0, f"bloqueados={v}")
-
-
-def _c_merge_cola(c):
-    g = c["gates"]; cor = pulso._corridas_gate(c["gates_ev"]); prs = {e.get("pr") for e in cor if e.get("pr") is not None}
-    return (len(prs), len(prs), f"colas(pr nulo)={g['cola_n']} mediana_s={g['cola_mediana_s']}; suites-por-PR: {len(prs)} PRs, {len(cor)} suites")
-
-
-def _c_politica(c):
-    g = c["gates"]; return (g["sin_reporte"], g["n"], f"gates-sin-reporte={g['sin_reporte']} de {g['n']}")
-
-
-def _c_sin_question(c):
-    b = c["bloq"]; n = b["por_regla"].get("question", 0)
-    return (n, len(b["por_dia"]), f"question={n} en {len(b['por_dia'])} días")
-
-
-def _c_rojo_sin_fix(c):
-    f = [e for e in c["gates_ev"] if e.get("etapa") == "rojo-sin-fix"]
-    d = sum(1 for e in f if pulso._rojo_sin_fix_estado(e) == "detecta"); nd = sum(1 for e in f if pulso._rojo_sin_fix_estado(e) == "no-detecta")
-    return (d if f else None, len(f), f"detecta={d} no-detecta={nd} de {len(f)}")
-
-
-def _c_cola_rojos(c):
-    g = c["gates"]; return (g["cola_rojos"], g["cola_n"], f"rojos-cola={g['cola_rojos']} de {g['cola_n']} colas (pr nulo)")
-
-
-def _c_gate_rapido(c):
-    cor = c["gates_ev"]; r = sum(1 for e in cor if pulso._clase_gate(e) == "incremental")
-    return (r if cor else None, len(cor), f"incremental={r} de {len(cor)} corridas")
-
-
-def _c_suite(c):
-    g = c["gates"]; f = f"flaky: {g['arboles_mixtos']} árboles con rojo y verde de {g['arboles']}" if g["arboles"] else "flaky: CIEGO (las filas no traen el SHA del árbol)"; return (g["mediana_s"], g["n"], f"mediana_s={g['mediana_s']} max_s={g['max_s']}; {f}")
-
-
-def _c_merge_al_dia(c):
-    f = [e for e in c["gates_ev"] if e.get("etapa") == "main-post-merge" and e.get("sha")]
-    return (len(f) if f else None, len(f), f"merges={len(f)}")
-
-
-def _rechazos(c, palabras=()):
-    """Rechazos de `mergear` (filas `mergear`/`rechazo`, antes `mergear-total`)."""
-    return [e for e in c["gates_ev"]
-            if ((e.get("etapa") == "mergear" and e.get("resultado") == "rechazo")
-                or (e.get("etapa") == "mergear-total" and e.get("resultado") == "error"))
-            and (not palabras or any(p in str(e.get("motivo") or "") for p in palabras))]
-
-
-def _c_candados(c):
-    """14 candados-neto: rechazos de `mergear` por motivo «candados»."""
-    rechazos = _rechazos(c, ("candados",))
-    n = len(rechazos)
-    texto = f"candados={n} de {len(_rechazos(c))} rechazos de mergear"
-    return (n if n else None, n, texto)
-
-
-def _c_motivo(palabras):
-    """Conteo de rechazos de `mergear` por categoría de `motivo`."""
-    def calc(c):
-        f = _rechazos(c, palabras)
-        n = len(f)
-        return (n if n else None, n,
-                f"{'+'.join(palabras)}={n} de {len(_rechazos(c))} rechazos de mergear")
-    return calc
-
-
-def _c_cierre(c):
-    e = c["entregas"]; return (e["total"], e["total"], f"recibos={e['total']} status={e['por_status'] or '-'} despliegue={e['por_despliegue'] or '-'} con-pr={e['con_pr']}")
-
-
-def _c_tasa_devoluciones(c):
-    ent = [e for e in c["gates_ev"] if e.get("etapa") == "entrega"]
-    d = sum(1 for e in c["gates_ev"] if pulso._causa_devolucion(e))
-    t = round(d / len(ent), 3) if ent else None
-    return (t, len(ent), f"tasa={t} devoluciones={d} de {len(ent)} entregas")
-
-
-def _c_lead_time(c):
-    ini, fin = {}, {}
-    for e in c["gates_ev"]:
-        p = e.get("ticket") or e.get("id") or e.get("sha"); t = registros.epoch(e.get("inicio"))
-        if p is not None and t is not None: (ini if e.get("etapa") == "entrega" else fin if e.get("etapa") == "main-post-merge" else {}).setdefault(p, t)
-    l = [fin[p] - ini[p] for p in ini if p in fin and fin[p] >= ini[p]]; m = statistics.median(l) if l else None; return (m, len(l), f"mediana_s={m} de {len(l)} pedidos")
 
 
 def _pendientes_espera(gestion, today=None):
@@ -681,14 +457,6 @@ def _pendientes_espera(gestion, today=None):
     return edades
 
 
-def _c_espera_decision_dueno(c):
-    edades = _pendientes_espera(c["gestion"])
-    p50 = statistics.median(edades) if edades else 0.0
-    maxh = max(edades) if edades else 0.0
-    return (p50, len(edades),
-            f"p50={p50:.1f}h max={maxh:.1f}h de {len(edades)} pendientes")
-
-
 def _blocked_edades(gestion, ahora=None):
     """Antigüedad (h) de los `*.blocked` de la cola de `inbox` por `ts` (o mtime)."""
     ahora = ahora if ahora is not None else datetime.datetime.now().astimezone().timestamp()
@@ -709,59 +477,36 @@ def _blocked_edades(gestion, ahora=None):
     return edades
 
 
-def _c_lanzamientos_bloqueados(c):
-    edades = _blocked_edades(c["gestion"])
-    return (len(edades), len(edades),
-            f"bloqueados={len(edades)} mas-viejo={max(edades) if edades else 0.0:.1f}h")
+# Fuentes del catálogo que alimentan filas (nombres en REGISTROS).
+_FUENTES = ("bloqueos", "gates", "reap", "aprobaciones", "wakes",
+            "wake-bloqueos", "zombis", "vigilante")
 
 
-INDICADORES = (
-    _Ind(1, "bloqueos_segundo_plano", "segundo-plano", "bloqueos", _c_segundo_plano), _Ind(2, "guard_otras_reglas", "guard-otras-reglas", "bloqueos", _c_guard_otras),
-    _Ind(3, "gate_total", "gate", "gates", _c_gate),
-    _Ind(6, "vigilante_destrabes", "vigilante", "vigilante", _c_vigilante), _Ind(7, "reap_sweep", "reap-sweep", "reap", _c_reap),
-    _Ind(8, "zombis", "zombis", "zombis", _c_zombis), _Ind(9, "wake_total", "wake", "wakes", _c_wake),
-    _Ind(11, "merge_cola", "merge-cola", "gates", _c_merge_cola), _Ind(12, "politica_tests", "politica-tests", "gates", _c_politica),
-    _Ind(13, "sin_question", "sin-question", "bloqueos", _c_sin_question), _Ind(14, "candados_neto", "candados-neto", "aprobaciones", _c_candados, "gates"),
-    _Ind(15, "rojo_sin_fix", "rojo-sin-fix", "gates", _c_rojo_sin_fix), _Ind(16, "cola_rojos", "cola-rojos", "gates", _c_cola_rojos),
-    _Ind(17, "gate_rapido", "gate-rapido", "gates", _c_gate_rapido), _Ind(18, "suite_mediana_s", "suite", "gates", _c_suite),
-    _Ind(22, "merge_al_dia", "merge-al-dia", "gates", _c_merge_al_dia),
-    _Ind(23, "conflictos_merge", "conflictos", "gates", _c_motivo(("conflicto", "solapamiento"))),
-    _Ind(24, "head_exacto", "head-exacto", "gates", _c_motivo(("head", "sin-gate"))), _Ind(25, "cola_en_curso", "cola-en-curso", "gates", _c_motivo(("cola",))),
-    _Ind(26, "tope_merge", "tope-merge", "gates", _c_motivo(("tope",))), _Ind(27, "cierre", "cierre", None, _c_cierre),
-    _Ind(None, "tasa_devoluciones", "tasa-devoluciones", "gates", _c_tasa_devoluciones),
-    _Ind(None, "lead_time_pending_merged", "lead-time-pending-merged", "gates", _c_lead_time),
-    _Ind(None, "gate_rojos", "gate-rojos", "gates", _c_campo("rojos")), _Ind(None, "gate_mediana_s", "gate-mediana-s", "gates", _c_campo("mediana_s")),
-    _Ind(None, "gate_max_s", "gate-max-s", "gates", _c_campo("max_s")), _Ind(None, "ack_mediana_s", "ack-mediana-s", "wakes", _c_ack),
-    _Ind(None, "wake_bloqueados", "wake-bloqueados", "wake-bloqueos", _c_wbloq),
-    # D9: los dos indicadores que sí tienen fuente se alimentan; los otros
-    # tres nombres se borran (sin renumerar).
-    _Ind(None, "espera_decision_dueno", "espera-decision-dueno", None, _c_espera_decision_dueno),
-    _Ind(None, "lanzamientos_bloqueados", "lanzamientos-bloqueados", None, _c_lanzamientos_bloqueados),
-)
-
-def _sin_fuente(gestion, ind):
-    """¿Faltan todas las fuentes del indicador? (`registro` y su `fuente` real)."""
-    fuentes = [nombre for nombre in (ind.registro, ind.fuente) if nombre]
-    return bool(fuentes) and all(_ausente(gestion, nombre) for nombre in fuentes)
+def _payload(gestion):
+    """Drenado para el binario: el contexto más edades y presencias."""
+    c = _contexto(gestion)
+    ent = c["entregas"]
+    # Los objetos JSON no conservan orden y la tabla imprime `str(dict)`:
+    # los conteos viajan como pares en orden de primera vista.
+    ent["por_status"] = list(ent["por_status"].items())
+    ent["por_despliegue"] = list(ent["por_despliegue"].items())
+    c["espera_edades"] = _pendientes_espera(gestion)
+    c["bloqueo_edades"] = _blocked_edades(gestion)
+    c["presentes"] = {n: not _ausente(gestion, n) for n in _FUENTES}
+    return c
 
 
-def _texto_ciego(ind, sin_datos=False):
-    """Texto CIEGO generado desde el catálogo, nunca escrito a mano.
-
-    Con `'falta'` nombra el registro del catálogo; con `'sin datos en'` nombra
-    la fuente real de la que no hay filas (MERGE-RECHAZO-FILA: el 14 lee
-    gates.jsonl, no el aprobaciones.jsonl que ya existe).
-    """
-    nombre_registro = (ind.fuente if sin_datos and ind.fuente else ind.registro)
-    ruta = (registros.REGISTROS[nombre_registro].ruta
-            if nombre_registro in registros.REGISTROS else "sin registro")
-    nombre = f"{ind.num} {ind.nombre}" if ind.num is not None else ind.nombre
-    return f"{nombre}: CIEGO ({'sin datos en' if sin_datos else 'falta'} {ruta})"
+def _nativo(operacion, carga):
+    """Llama al binario; el fallo llega como ValueError (lo atrapa `main`)."""
+    try:
+        return _puente.llamar(f"observar {operacion}", carga)
+    except RuntimeError as e:
+        raise ValueError(f"nativo observar {operacion}: {e}") from e
 
 
 def observa(gestion):
     """Tabla de mecanismos con fuente + ciegos (solo mide, sale 0)."""
-    c = _contexto(gestion)
+    c = _payload(gestion)
     L = [f"observa: {gestion}"]
     if glob.glob(os.path.join(gestion, "epic-*", "tickets", "HARNESS-MATRIZ.md")):
         try:
@@ -773,34 +518,151 @@ def observa(gestion):
                 L.append(f"harness {nombre}: pendientes={sum(v['estado'] == 'pendiente' for v in m.values())} no-soporta={sum(v['estado'] == 'no-soporta' for v in m.values())}")
         except (ImportError, OSError, ValueError):
             L.append("harness: matriz no disponible")
-    for ind in INDICADORES:
-        if ind.num is None:
-            continue
-        if ind.calcular is None or _sin_fuente(gestion, ind):
-            L.append(_texto_ciego(ind))
-        else:
-            valor, _, texto = ind.calcular(c)
-            L.append(f"{ind.num} {ind.nombre}: {texto}" if valor is not None
-                     else _texto_ciego(ind, sin_datos=True))
+    sal = _nativo("indicadores", {"contexto": c})
+    L.extend(sal["lineas"])
     return "\n".join(L) + "\n"
 
 
 def indicadores(gestion):
     """Snapshot estructurado; una fuente ausente se representa como ciega."""
-    c = _contexto(gestion)
-    snap = {}
-    for ind in INDICADORES:
-        if ind.calcular is None or _sin_fuente(gestion, ind):
-            valor, n = None, 0
-        else:
-            valor, n, _ = ind.calcular(c)
-        snap[ind.clave] = {"valor": valor, "n": n, "ciego": valor is None}
-    return snap
+    sal = _nativo("indicadores", {"contexto": _payload(gestion)})
+    return sal["snapshot"]
 
 
-# DEV-TOKENS (R5): `observa_devs` vive en `scripts/observa_devs.py` (módulo
-# propio, sin excepción en la lista); acá solo se despacha por reexportación.
-from observe.observe_devs import observa_devs  # noqa: E402,F401
+# DEV-TOKENS (dueño 2026-11-24): por pedido del dev, dónde gasta: turnos,
+# contexto, tokens, herramientas y costo acumulado. El pedido sale del recibo
+# en la cola de `inbox` (log con `session`); la sesión se lee por el puerto
+# (`detalle_sesion`, capacidad HISTORIAL). Un harness sin lector informa
+# «sin datos», nunca ceros inventados. Solo lee (base en modo ro por el
+# adapter) y escribe el detalle en `<gestion>/observabilidad/`; no toca
+# buzones ni sesiones. La derivación vive en el binario
+# (`relay observar dev-filas|dev-tabla`); acá solo el drenado y el archivo.
+_DEV_ENTREGADO = frozenset({"delivered", "finished", "closed", "verified",
+                            "reported"})
+_DEV_DEVUELTO = frozenset({"superseded", "returned"})
+_DEV_DESCARTADO = frozenset({"descartado", "dropped", "abortado"})
+
+
+def _dev_resultado(status) -> str:
+    """Resultado del pedido desde el estado del recibo (lector único)."""
+    if status in _DEV_ENTREGADO:
+        return "entregado"
+    if status in _DEV_DEVUELTO:
+        return "devuelto"
+    if status in _DEV_DESCARTADO:
+        return "descartado"
+    return "en curso"
+
+
+def _dev_pedidos(root: str, desde=None) -> list[dict]:
+    """Pedidos con sesión del log de la cola (uno por id, el último manda),
+    filtrados por `ts >= desde` cuando hay fecha (sin ts parseable no se
+    excluye nada: no se inventa antigüedad)."""
+    import messaging.mailbox as inbox_mod
+    por_id: dict[str, dict] = {}
+    for e in inbox_mod.launch_records(root):
+        if isinstance(e, dict) and e.get("id") and e.get("session"):
+            por_id[e["id"]] = e
+    pedidos = list(por_id.values())
+    if desde is not None:
+        viejos = []
+        for e in pedidos:
+            ts = _parse_iso(e.get("ts")) if isinstance(e.get("ts"), str) else None
+            if ts is None or _consciente(ts) >= desde:
+                viejos.append(e)
+        pedidos = viejos
+    return pedidos
+
+
+def _dev_recibo(root: str, pid: str):
+    """Estado del recibo del pedido, o None sin recibo legible (lector único)."""
+    return next((datos.get("status") for rid, datos, _ in leer_recibos(root)
+                 if rid == pid), None)
+
+
+
+def observa_devs(gestion: str, desde: str | None = None,
+                 crear_lector=None) -> str:
+    """`observa devs <gestion> [--desde FECHA]`: gasto por pedido del dev.
+
+    Una fila por pedido con sesión en el log de la cola de `inbox` (ticket, PM,
+    resultado, turnos, duración, contexto primero/p50/máx/último, tokens,
+    compactaciones, herramientas, corridas de tests, read sin rango,
+    relecturas y costo acumulado bytes × turnos que quedan). La sesión se
+    lee por el puerto; sin lector o sin fila observable el pedido sale
+    «sin datos». En pantalla la agregada (≤2 KB); el detalle por pedido va
+    a `<gestion>/observabilidad/devs-<fecha>.jsonl`. `crear_lector` es el
+    doble de los tests (por defecto, el puerto real).
+    """
+    root = os.path.join(gestion, "inbox")
+    if not os.path.isdir(gestion):
+        raise ValueError(f"sin gestión: {gestion}")
+    if not os.path.isdir(root):
+        raise ValueError(f"sin buzón en {gestion}")
+    fecha_desde = None
+    if desde:
+        fecha_desde = _parse_iso(desde)
+        if fecha_desde is None:
+            try:
+                fecha_desde = _parse_iso(desde + "T00:00:00")
+            except Exception:
+                fecha_desde = None
+        if fecha_desde is None:
+            raise ValueError(f"--desde inválido: {desde!r} (ISO o AAAA-MM-DD)")
+        fecha_desde = _consciente(fecha_desde)
+    crear = crear_lector or _dev_lector_puerto
+    import harness as puerto
+    lectores: dict = {}
+    pedidos = []
+    from worktree.state import lanzar_modulo
+    lanzar = lanzar_modulo()
+    for pedido in _dev_pedidos(root, fecha_desde):
+        nombre = pedido.get("harness") or lanzar._dev_config(pedido.get("project") or root)[0]  # registros viejos: null
+        resultado = _dev_resultado(_dev_recibo(root, pedido["id"]))
+        if not nombre:
+            pedidos.append({"pedido": pedido, "detalle": None,
+                            "resultado": resultado,
+                            "motivo": "harness sin lector"})
+            continue
+        if nombre not in lectores:
+            try:
+                lectores[nombre] = crear(nombre, root)
+            except Exception as e:
+                lectores[nombre] = e
+        lector = lectores[nombre]
+        if isinstance(lector, Exception):
+            pedidos.append({"pedido": pedido, "detalle": None,
+                            "resultado": resultado,
+                            "motivo": f"harness sin lector: {lector}"})
+            continue
+        try:
+            detalle = lector.detalle_sesion(pedido["session"])
+        except puerto.NoSoportado:
+            pedidos.append({"pedido": pedido, "detalle": None,
+                            "resultado": resultado,
+                            "motivo": "harness sin lector"})
+            continue
+        except Exception as e:
+            pedidos.append({"pedido": pedido, "detalle": None,
+                            "resultado": resultado, "motivo": str(e)[:160]})
+            continue
+        pedidos.append({"pedido": pedido, "detalle": detalle or {},
+                        "resultado": resultado, "motivo": None})
+    filas = _nativo("dev-filas", {"pedidos": pedidos})["filas"]
+    hoy = datetime.date.today().isoformat()
+    rel = os.path.join("observabilidad", f"devs-{hoy}.jsonl")
+    destino = os.path.join(gestion, rel)
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    tmp = destino + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        for fila in filas:
+            f.write(json.dumps(fila, ensure_ascii=False, sort_keys=True) + "\n")
+    os.replace(tmp, destino)
+    return _nativo("dev-tabla", {"filas": filas, "gestion": gestion,
+                                 "detalle": rel,
+                                 "desde": fecha_desde.date().isoformat()
+                                 if fecha_desde is not None else None})["texto"]
+
 
 USO = ("Uso: relay observa <gestion>\n"
        "     relay observa devs <gestion> [--desde FECHA]\n"

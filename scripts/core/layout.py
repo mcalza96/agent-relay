@@ -121,7 +121,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "refresh_bg": ("observe", "refresh_bg"),
     "teclado": ("observe", "keys"),
     "observa": ("observe", "observe"),
-    "observa_devs": ("observe", "observe_devs"),
+    "observa_devs": ("observe", "observe"),
     "medir": ("observe", "measure"),
     "estilo": ("observe", "style"),
     # cli (4)
