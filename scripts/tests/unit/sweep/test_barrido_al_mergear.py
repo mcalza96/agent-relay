@@ -71,22 +71,12 @@ class DisparoMergeTest(Base):
             self.llamadas.append(("skill",))
             return "abc"
 
-        class Candado:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
         with (mock.patch.object(dw_cierre.fila_merge, "traer_main", return_value="main"),
               mock.patch.object(dw_cierre, "_candados_borrados"),
               mock.patch.object(dw_cierre, "_exigir_frontera"),
-              mock.patch.object(dw_cierre.fila_merge, "fusion", return_value="fusion"),
-              mock.patch.object(dw_cierre, "gate"),
+              mock.patch.object(dw_cierre, "_fusionar", return_value="fusion"),
               mock.patch.object(dw_cierre.pr_mergeada, "_vista_pr",
                                 return_value={"headRefOid": "abc"}),
-              mock.patch.object(dw_cierre.fila_merge, "candado", return_value=Candado()),
-              mock.patch.object(dw_cierre.fila_merge, "empujar"),
               mock.patch.object(dw_cierre.fila_merge, "confirmar"),
               mock.patch.object(dw_cierre, "_actualizar_skill_instalada",
                                 side_effect=skill)):

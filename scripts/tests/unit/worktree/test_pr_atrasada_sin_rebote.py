@@ -72,10 +72,8 @@ class PrAtrasadaSinReboteTest(unittest.TestCase):
         # (nada se empuja) y sin gastar suite.
         parches, empujes = self._dobles()
         parches += [
-            patch.object(dw_cierre.fila_merge, "fusion",
-                         side_effect=dw_cierre.fila_merge.Conflicto(
-                             "el PR #1 atrasa origin/main con conflictos de texto: no se tocó main")),
-            patch.object(dw_cierre, "gate", side_effect=AssertionError("conflicto: sin suite")),
+            patch.object(dw_cierre, "_fusionar", side_effect=dw_cierre.fila_merge.Conflicto(
+                "el PR #1 atrasa origin/main con conflictos de texto: no se tocó main")),
         ]
         with self.assertRaisesRegex(ValueError, "conflictos de texto"):
             self._mergear_manual(parches)

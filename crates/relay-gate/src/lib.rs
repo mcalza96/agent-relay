@@ -22,6 +22,7 @@ pub mod cola_reintento;
 pub mod delivery;
 pub mod drenar;
 pub mod evidencia;
+pub mod heredado;
 pub mod junit;
 mod nulo;
 pub mod red;

@@ -34,6 +34,8 @@ mod dev_worktree_cerrar_pasos;
 mod dev_worktree_descartar;
 #[path = "cmd/dev_worktree_descartar_linea.rs"]
 mod dev_worktree_descartar_linea;
+#[path = "cmd/dev_worktree_fusionar.rs"]
+mod dev_worktree_fusionar;
 #[path = "cmd/dev_worktree_integrar.rs"]
 mod dev_worktree_integrar;
 #[path = "cmd/dev_worktree_integrar_pr.rs"]
@@ -438,6 +440,9 @@ fn main() {
             }
             if args.first().map(String::as_str) == Some("full") {
                 std::process::exit(gate_deliver::ejecutar(&args[1..], true));
+            }
+            if args.first().map(String::as_str) == Some("inherited") {
+                std::process::exit(gate_deliver::inherited(&args[1..]));
             }
         }
         // RUST-31: `notice --payload-json` enables bridge mode (same signature).

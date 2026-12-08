@@ -119,67 +119,13 @@ class FilaMergeArbolExactoTest(unittest.TestCase):
         head = self.heads[numero]
         return dw_cierre._merge_pr(str(self.project), numero, lambda: head, ticket=f"T-{numero}", **extra)
 
-    def _main_avanza(self, nombre):
-        """Alguien más empuja a main: origin/main se mueve."""
-        _git(self.project, "checkout", "-q", "main")
-        (self.project / nombre).write_text("otro\n", encoding="utf-8")
-        _git(self.project, "add", "-A")
-        _git(self.project, "commit", "-qm", "main avanza")
-        _git(self.project, "push", "-q", "origin", "main")
-
-    def _gate_que_deja_avanzar_main(self, probados, cuando):
-        """Gate real que, tras la prueba número `cuando` (o siempre si es None), deja avanzar main."""
-        real = dw_cierre.gate
-
-        def gate(project, sha, *a, **k):
-            probados.append(sha)
-            resultado = real(project, sha, *a, **k)
-            if cuando is None or len(probados) == cuando:
-                self._main_avanza(f"ajeno{len(probados)}.txt")
-            return resultado
-        return gate
-
     def _padres_y_asunto(self, sha):
         return (_git(self.bare, "rev-parse", f"{sha}^1"), _git(self.bare, "rev-parse", f"{sha}^2"),
                 _git(self.bare, "log", "-1", "--format=%s", sha), _git(self.bare, "rev-parse", f"{sha}^{{tree}}"))
 
-    def _arbol_de(self, repo, sha):
-        """Árbol de un commit que existe en `repo` (el F rancio solo vive en local)."""
-        return _git(repo, "rev-parse", f"{sha}^{{tree}}")
-
-    def _archivos_de(self, repo, sha):
-        return _git(repo, "ls-tree", "-r", "--name-only", sha)
-
     def _filas_mergear_ok(self):
         filas = [json.loads(l) for l in (self.gestion / ".sesiones" / "gates.jsonl").read_text().splitlines()]
         return [f for f in filas if f.get("etapa") == "mergear" and f.get("resultado") == "ok"]
-
-    def _hilo_merge(self, numero, buzon, estado):
-        """Un merge de un buzón de PM; anota cuántos están dentro de la fusión a la vez."""
-        def correr():
-            try:
-                estado["entradas"].append(
-                    self._mergear(numero, post_merge={"root": f"{self.tmp.name}/{buzon}", "pm": buzon}))
-            except ValueError as exc:  # la segunda puede salir roja; aquí importa solo el turno
-                estado["errores"].append(str(exc))
-        hilo = threading.Thread(target=correr)
-        hilo.start()
-        return hilo
-
-    def _fusion_con_ventana(self, estado):
-        real = fila_merge.fusion
-
-        def fusion(*a, **k):
-            with estado["lock"]:
-                estado["dentro"] += 1
-                estado["maximo"] = max(estado["maximo"], estado["dentro"])
-            threading.Event().wait(0.4)  # ventana en la que el otro merge entraría sin candado de proyecto
-            try:
-                return real(*a, **k)
-            finally:
-                with estado["lock"]:
-                    estado["dentro"] -= 1
-        return fusion
 
     def _con_dobles(self):
         import contextlib
@@ -216,58 +162,6 @@ class FilaMergeArbolExactoTest(unittest.TestCase):
         self.assertEqual((padre_main, padre_pr), (main_antes, head))
         self.assertEqual(asunto, "Merge pull request #1 from dueno/pr1")
         self.assertEqual([f["tree"] for f in self._filas_mergear_ok()], [arbol])
-
-    @lento("git real + gate sh: main avanza entre la prueba y el push")
-    def test_main_avanza_entre_la_prueba_y_el_push_se_prueba_de_nuevo(self):
-        self._pr(1, "de_a.txt")
-        self._con_dobles()
-        probados = []
-        with patch.object(dw_cierre, "gate", side_effect=self._gate_que_deja_avanzar_main(probados, 1)):
-            sha = self._mergear(1)
-        self.assertEqual(len(probados), 2)  # el primer F no se empujó sin volver a probar
-        self.assertNotEqual(probados[0], probados[1])
-        self.assertEqual(sha, probados[1])
-        self.assertEqual(self._main_remoto(), probados[1])
-        self.assertNotEqual(self._main_remoto(), probados[0])
-
-    @lento("git real + gate sh: avance externo rearma la cadena desde la primera F")
-    def test_avance_externo_rearma_desde_la_primera_f_y_entra(self):
-        """Sin reintento ciego: un avance externo rearma (una reprueba) y entra."""
-        self._pr(1, "de_a.txt")
-        self._con_dobles()
-        probados = []
-        with patch.object(dw_cierre, "gate", side_effect=self._gate_que_deja_avanzar_main(probados, 1)):
-            sha = self._mergear(1)
-        self.assertEqual(len(probados), 2)  # F sobre M0 y F' sobre el main avanzado
-        self.assertNotEqual(probados[0], probados[1])
-        arbol_viejo = self._arbol_de(self.project, probados[0])
-        arbol_nuevo = self._arbol_de(self.project, probados[1])
-        self.assertNotEqual(arbol_viejo, arbol_nuevo)
-        # F' se rearmó sobre el main avanzado: trae el archivo ajeno.
-        self.assertNotIn("ajeno1.txt", self._archivos_de(self.project, probados[0]))
-        self.assertIn("ajeno1.txt", self._archivos_de(self.project, probados[1]))
-        self.assertEqual(sha, probados[1])
-        self.assertEqual(self._main_remoto(), probados[1])
-
-    @lento("git real: dos merges de buzones distintos del mismo proyecto")
-    def test_fusiones_en_paralelo_y_empuje_en_orden(self):
-        """COLA-ANTICIPADA: las fusiones ya no se serializan; el empuje sigue en orden."""
-        self._pr(1, "de_a.txt")
-        self._pr(2, "de_b.txt")
-        self._con_dobles()
-        estado = {"dentro": 0, "maximo": 0, "lock": threading.Lock(),
-                  "errores": [], "entradas": []}
-        with patch.object(fila_merge, "fusion", side_effect=self._fusion_con_ventana(estado)):
-            hilos = [self._hilo_merge(1, "buzon-a", estado), self._hilo_merge(2, "buzon-b", estado)]
-            for h in hilos:
-                h.join()
-        self.assertEqual(estado["maximo"], 2)  # las dos fusiones corren a la vez
-        # Una entró; la otra, rearmada sobre la primera, trae ambas marcas y sale roja.
-        self.assertEqual(len(estado["entradas"]), 1)
-        self.assertEqual(len(estado["errores"]), 1)
-        self.assertIn("juntas", estado["errores"][0])
-        self.assertEqual(self._main_remoto(), estado["entradas"][0])
-        self.assertTrue((self.gestion / ".sesiones" / "merge.lock").is_file())
 
     @lento("el drenador lee y escribe la cola de la gestión en disco")
     def test_el_drenador_reclama_merges_en_paralelo_hasta_el_tope(self):

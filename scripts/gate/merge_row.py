@@ -102,36 +102,6 @@ def fusion(project: str, main: str, head: str, number: int, vista: dict) -> str:
     return salida["fusion"]
 
 
-def armar_cadena(project, base, pasos):
-    """F_1..F_n anticipada: F_k fusiona F_{k-1} (o `base` si k = 1) con head_k.
-
-    Un solo punto de armado: reutiliza `fusion` (puente al binario por paso),
-    sin segunda implementación. `pasos` es [(number, head, vista)];
-    devuelve [F_1, .., F_n]. Conflicto en un paso alza `Conflicto` igual que
-    la fusión simple, salvo el solape con la F de adelante
-    (COLA-SIN-RECHAZO-POR-SOLAPE): si la primera fusión choca contra esa F
-    que aún no mergeó, se prueba contra main. Si contra main también choca,
-    sí rechaza; la cola decidirá luego si la de adelante entró o cayó y
-    rearmará sobre el main que corresponda.
-    """
-    fusiones, anterior = [], base
-    for indice, (number, head, vista) in enumerate(pasos):
-        try:
-            anterior = fusion(project, anterior, head, number, vista)
-        except Conflicto as conflicto:
-            if indice:  # F propia de la cadena: conflicto entre PRs, se mantiene
-                raise
-            try:
-                main = traer_main(project)
-            except ValueError:
-                raise conflicto from None  # sin main leído, fail-closed
-            if not main or main == anterior:
-                raise  # la base ya era main: conflicto real, no solape
-            anterior = fusion(project, main, head, number, vista)
-        fusiones.append(anterior)
-    return fusiones
-
-
 def empujar(project: str, fusion_probada: str, main: str) -> None:
     """R1: push de F a la rama local de main, sin hooks. `MainAvanzo` si main se movió."""
     salida = rust_puente.llamar("gate_cola", {"op": "fusion.push", "project": project,

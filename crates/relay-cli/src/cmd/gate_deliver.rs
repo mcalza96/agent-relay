@@ -245,3 +245,21 @@ pub fn red(args: &[String]) -> i32 {
         Err(e) => fail(&e),
     }
 }
+
+/// `relay gate inherited --project DIR --base SHA --test NAME...`: the reds
+/// that also fail on the base (JSON list), `null` when one is new or unclear.
+pub fn inherited(args: &[String]) -> i32 {
+    use relay_gate::heredado::{fallan_en_base, heredados, pedido};
+    let (Some(project), Some(base)) = (option(args, "--project"), option(args, "--base")) else {
+        eprintln!("usage: relay gate inherited --project DIR --base SHA --test NAME...");
+        return 2;
+    };
+    let project = PathBuf::from(project);
+    let tests = options(args, "--test");
+    let gestion = relay_engine::lanzamiento::gestion_de(&project);
+    let tool = crate::enrutador::raiz_repo().unwrap_or_else(|| project.clone());
+    let p = pedido(&project, &gestion, &tool, &base, &tests);
+    let en_base = p.ok().and_then(|p| fallan_en_base(&p, &GitCli));
+    println!("{}", serde_json::json!(heredados(&tests, en_base.as_ref())));
+    0
+}

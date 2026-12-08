@@ -1,0 +1,220 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! `merge_cadena::fusionar` over real git and a local bare remote; the gate,
+//! the forge head and the queue turn are a fake `Mundo`.
+
+use relay_engine::merge_cadena::{fusionar, Fin, Mundo, Paso, Puerta};
+use relay_git::arbol::GitCli;
+use relay_git::fusion::VistaPr;
+use serde_json::Value;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn git(dir: &Path, args: &str) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args.split(' '))
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Repo with `main` on a bare remote, plus a PR head touching `f`.
+fn nuevo() -> (tempfile::TempDir, PathBuf, String, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let repo = base.join("repo");
+    git(
+        &base,
+        &format!("init -q --bare {}", base.join("o.git").display()),
+    );
+    git(&base, &format!("init -q -b main {}", repo.display()));
+    git(&repo, "config user.email t@t");
+    git(&repo, "config user.name t");
+    git(&repo, "commit -q --allow-empty -m base");
+    git(
+        &repo,
+        &format!("remote add origin {}", base.join("o.git").display()),
+    );
+    git(&repo, "push -q origin main");
+    let main = git(&repo, "rev-parse HEAD");
+    std::fs::write(repo.join("f"), "pr\n").unwrap();
+    git(&repo, "add f");
+    git(&repo, "commit -q -m pr");
+    let head = git(&repo, "rev-parse HEAD");
+    git(&repo, "reset -q --hard main");
+    (tmp, repo, main, head)
+}
+
+/// Pushes a commit writing `archivo` onto the remote main, as another merge would.
+fn otro_merge(repo: &Path, archivo: &str) -> String {
+    git(repo, "fetch -q origin main");
+    git(repo, "checkout -q -B otro origin/main");
+    std::fs::write(repo.join(archivo), "otro\n").unwrap();
+    git(repo, &format!("add {archivo}"));
+    git(repo, "commit -q -m otro");
+    git(repo, "push -q origin otro:main");
+    git(repo, "rev-parse HEAD")
+}
+
+#[derive(Default)]
+struct Falso {
+    puertas: RefCell<Vec<(String, String)>>,
+    rojo: Option<String>,
+    tope: bool,
+    head: Option<String>,
+    turnos: RefCell<Vec<Option<String>>>,
+    al_gate: Option<Box<dyn Fn()>>,
+    publicado: RefCell<Vec<Value>>,
+}
+
+impl Mundo for Falso {
+    fn puerta(&self, fusion: &str, base: &str) -> Puerta {
+        self.puertas.borrow_mut().push((fusion.into(), base.into()));
+        if let Some(f) = &self.al_gate {
+            f();
+        }
+        match (&self.rojo, self.tope) {
+            (_, true) => Puerta::Tope("tope".into()),
+            (Some(t), _) => Puerta::Rojo(t.clone()),
+            _ => Puerta::Verde,
+        }
+    }
+    fn head_actual(&self) -> Option<String> {
+        self.head.clone()
+    }
+    fn turno(&self, _base: &str) -> Option<String> {
+        self.turnos.borrow_mut().pop().flatten()
+    }
+    fn publicar(&self, campos: Value) {
+        self.publicado.borrow_mut().push(campos);
+    }
+}
+
+fn correr(repo: &Path, head: &str, base: &str, m: &Falso) -> Result<Fin, String> {
+    let vista = VistaPr::default();
+    let p = Paso {
+        project: repo,
+        gestion: repo,
+        numero: 7,
+        head,
+        vista: &vista,
+    };
+    fusionar(&GitCli, &p, base.into(), m)
+}
+
+fn remoto(repo: &Path) -> String {
+    git(repo, "ls-remote origin refs/heads/main")
+        .split('\t')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn a_green_f_is_pushed_and_main_becomes_f() {
+    let (_t, repo, main, head) = nuevo();
+    let m = Falso::default();
+    let Ok(Fin::Empujado(f)) = correr(&repo, &head, &main, &m) else {
+        panic!()
+    };
+    assert_eq!(remoto(&repo), f);
+    assert_eq!(m.puertas.borrow()[0], (f.clone(), main));
+    assert_eq!(m.publicado.borrow().last().unwrap()["empujado"], f.as_str());
+}
+
+#[test]
+fn a_red_or_a_timeout_never_pushes_and_the_red_names_the_test() {
+    let (_t, repo, main, head) = nuevo();
+    let rojo = Falso {
+        rojo: Some("FAIL: test_x".into()),
+        ..Falso::default()
+    };
+    assert_eq!(
+        correr(&repo, &head, &main, &rojo),
+        Ok(Fin::Rojo("FAIL: test_x".into()))
+    );
+    let tope = Falso {
+        tope: true,
+        ..Falso::default()
+    };
+    assert_eq!(
+        correr(&repo, &head, &main, &tope),
+        Ok(Fin::Tope("tope".into()))
+    );
+    assert_eq!(remoto(&repo), main);
+}
+
+#[test]
+fn main_moving_during_the_gate_rebuilds_f_on_the_new_main() {
+    let (_t, repo, main, head) = nuevo();
+    let r = repo.clone();
+    let hecho = RefCell::new(None);
+    let m = Falso {
+        al_gate: Some(Box::new(move || {
+            if hecho.borrow().is_none() {
+                *hecho.borrow_mut() = Some(otro_merge(&r, "g"));
+            }
+        })),
+        ..Falso::default()
+    };
+    let Ok(Fin::Empujado(f)) = correr(&repo, &head, &main, &m) else {
+        panic!()
+    };
+    let puertas = m.puertas.borrow();
+    assert_eq!(puertas.len(), 2);
+    assert_ne!(
+        puertas[1].1, main,
+        "the second F is built on the moved main"
+    );
+    assert_eq!(remoto(&repo), f);
+}
+
+#[test]
+fn a_head_changed_during_the_gate_is_refused_without_pushing() {
+    let (_t, repo, main, head) = nuevo();
+    let m = Falso {
+        head: Some("otro".into()),
+        ..Falso::default()
+    };
+    let e = correr(&repo, &head, &main, &m).unwrap_err();
+    assert!(e.contains("repite registrar-pr; no se mergeó"), "{e}");
+    assert_eq!(remoto(&repo), main);
+}
+
+#[test]
+fn a_red_row_ahead_rebuilds_on_its_base() {
+    let (_t, repo, main, head) = nuevo();
+    let adelante = otro_merge(&repo, "g"); // F ahead, already on the remote for the push
+    git(&repo, &format!("push -q -f origin {main}:main"));
+    let m = Falso {
+        turnos: RefCell::new(vec![None, Some(main.clone())]),
+        ..Falso::default()
+    };
+    let Ok(Fin::Empujado(_)) = correr(&repo, &head, &adelante, &m) else {
+        panic!()
+    };
+    let bases: Vec<String> = m.puertas.borrow().iter().map(|p| p.1.clone()).collect();
+    assert_eq!(bases, vec![adelante, main]);
+}
+
+#[test]
+fn a_clash_with_the_f_ahead_retries_on_main_and_a_clash_with_main_is_refused() {
+    let (_t, repo, main, head) = nuevo();
+    let adelante = otro_merge(&repo, "f"); // touches the PR's file
+    git(&repo, &format!("push -q -f origin {main}:main"));
+    let m = Falso::default();
+    let Ok(Fin::Empujado(_)) = correr(&repo, &head, &adelante, &m) else {
+        panic!()
+    };
+    assert_eq!(m.puertas.borrow()[0].1, main);
+    let (_t2, repo2, _, head2) = nuevo();
+    let choca = otro_merge(&repo2, "f");
+    let m2 = Falso::default();
+    let Ok(Fin::Conflicto(e)) = correr(&repo2, &head2, &choca, &m2) else {
+        panic!()
+    };
+    assert!(e.contains("conflictos de texto"), "{e}");
+    assert!(m2.puertas.borrow().is_empty(), "no gate on a real conflict");
+}

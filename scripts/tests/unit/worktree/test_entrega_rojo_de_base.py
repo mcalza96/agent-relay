@@ -80,12 +80,16 @@ class Base(unittest.TestCase):
             raise ValueError(detalle)
         return patch.object(self.entrega._gate, "gate", side_effect=gate)
 
+    def _rojos(self, exc):
+        return [self.entrega._gate._nombre(t) for t in
+                (getattr(exc, "fallos", None) or self.entrega._gate.tests_del_detalle(str(exc)))]
+
     def _atribuir(self):
-        def en_base(project, base, tests):
+        def heredados(project, base, exc):
             assert base == BASE, f"la atribución corre sobre la base del pedido, no {base!r}"
-            self.atribuidas.append((project, base, list(tests)))
-            return {t for t in tests if self.veredictos[t][0] == "main-rojo"}
-        return patch.object(self.entrega._gate, "fallan_en_base", side_effect=en_base)
+            self.atribuidas.append((project, base, tests := self._rojos(exc)))
+            return tests if all(self.veredictos[t][0] == "main-rojo" for t in tests) else None
+        return patch.object(self.entrega._gate, "rojos_heredados", side_effect=heredados)
 
     def _deliver(self):
         return self.entrega.deliver(
@@ -136,14 +140,14 @@ class RelanzamientoAtribuyeContraMainTest(Base):
                 return main
             raise AssertionError(args)
 
-        def en_base(project, base, tests):
-            self.atribuidas.append((project, base, list(tests)))
-            return set(tests) if base == main else None
+        def heredados(project, base, exc):
+            self.atribuidas.append((project, base, tests := self._rojos(exc)))
+            return tests if base == main else None
 
         self.veredictos = {TEST_VIEJO: ("main-rojo", "")}
         with self._gate_rojo(DETALLE_VIEJO), \
                 patch.object(self.entrega._gate, "git", side_effect=git), \
-                patch.object(self.entrega._gate, "fallan_en_base", side_effect=en_base):
+                patch.object(self.entrega._gate, "rojos_heredados", side_effect=heredados):
             recibo = self._deliver()
         self.assertIn(("merge-base", self.entrega._gate.MAIN, HEAD), llamadas)
         self.assertEqual(self.atribuidas, [(self.entry["project"], main, [TEST_VIEJO])])

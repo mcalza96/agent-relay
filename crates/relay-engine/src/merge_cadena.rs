@@ -1,0 +1,197 @@
+//! The merge chain of one PR (port of `worktree/cadena.py`): build F of the
+//! head over the base, gate F, push F under the project's merge lock. A red F
+//! is never pushed; a moved main or a red row ahead rebuilds F on the new base.
+//! The gate, the forge head and the queue turn are injected (`Mundo`).
+
+use relay_git::arbol::Git;
+use relay_git::fusion::{empujar, fusion, traer_main, VistaPr};
+use relay_git::Error;
+use serde_json::Value;
+use std::path::Path;
+
+/// What one gate over F said.
+pub enum Puerta {
+    Verde,
+    /// Red, attributed to this PR: first line of the detail.
+    Rojo(String),
+    /// Past the timeout: infrastructure, never this PR's red.
+    Tope(String),
+}
+
+/// How the chain ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Fin {
+    Empujado(String),
+    Rojo(String),
+    /// The gate passed its timeout: infrastructure, not a verdict.
+    Tope(String),
+    /// Text conflict with main: back to the PM, no gate ran.
+    Conflicto(String),
+}
+
+/// The world of a chain: gate, forge head, queue turn and F publication.
+pub trait Mundo {
+    fn puerta(&self, fusion: &str, base: &str) -> Puerta;
+    fn head_actual(&self) -> Option<String>;
+    /// The base to rebuild on when the row ahead went red; `None` to push.
+    fn turno(&self, base: &str) -> Option<String>;
+    /// Write these fields into the queue row of the chain, if any.
+    fn publicar(&self, campos: Value);
+}
+
+/// One PR of the chain.
+pub struct Paso<'a> {
+    pub project: &'a Path,
+    pub gestion: &'a Path,
+    pub numero: u64,
+    pub head: &'a str,
+    pub vista: &'a VistaPr,
+}
+
+/// `<gestion>/.sesiones/merge.lock`: one push at a time per project.
+pub fn candado(gestion: &Path) -> Result<std::fs::File, String> {
+    let dir = gestion.join(".sesiones");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let archivo = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("merge.lock"))
+        .map_err(|e| e.to_string())?;
+    archivo.lock().map_err(|e| e.to_string())?;
+    Ok(archivo)
+}
+
+/// Run the chain from `base` until F is pushed or attributed red.
+pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Result<Fin, String> {
+    let n = p.numero;
+    loop {
+        let f = match fusion(git, p.project, &base, p.head, n, p.vista) {
+            // COLA-SIN-RECHAZO-POR-SOLAPE: a clash with the F ahead retries on main.
+            Err(conflicto @ Error::Conflicto { .. }) => {
+                let main = traer_main(git, p.project).map_err(|_| conflicto.to_string())?;
+                if main.as_str() == base {
+                    return Ok(Fin::Conflicto(conflicto.to_string()));
+                }
+                base = main.as_str().to_string();
+                fusion(git, p.project, &base, p.head, n, p.vista)
+            }
+            otro => otro,
+        };
+        let f = match f {
+            Err(c @ Error::Conflicto { .. }) => return Ok(Fin::Conflicto(c.to_string())),
+            f => f.map_err(|e| e.to_string())?.as_str().to_string(),
+        };
+        m.publicar(serde_json::json!({"fusion": f}));
+        match m.puerta(&f, &base) {
+            Puerta::Verde => {}
+            Puerta::Rojo(detalle) => return Ok(Fin::Rojo(detalle)),
+            Puerta::Tope(detalle) => return Ok(Fin::Tope(detalle)),
+        }
+        if m.head_actual().is_some_and(|h| h != p.head) {
+            return Err(format!(
+                "el head del PR #{n} cambió durante el gate; repite registrar-pr; no se mergeó"
+            ));
+        }
+        if let Some(nueva) = m.turno(&base).filter(|b| *b != base) {
+            base = nueva;
+            continue;
+        }
+        let _candado = candado(p.gestion)?;
+        match empujar(git, p.project, &f, &base) {
+            Ok(()) => {
+                m.publicar(serde_json::json!({"fusion": f, "empujado": f}));
+                return Ok(Fin::Empujado(f));
+            }
+            Err(Error::MainAvanzo { .. }) => {
+                let nuevo = traer_main(git, p.project).map_err(|e| e.to_string())?;
+                if nuevo.as_str() == base {
+                    return Err("main no avanzó tras el rechazo del push; no se mergeó".into());
+                }
+                base = nuevo.as_str().to_string();
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+/// What the row ahead says to a chain built on `base` (`turno_fila`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Turno {
+    Empujar,
+    /// Rebuild on this base; `None` is main.
+    Rearmar(Option<String>),
+    /// The row ahead still runs.
+    Esperar,
+}
+
+/// The decision from the merge rows of the queue, in order.
+#[must_use]
+pub fn turno(filas: &[Value], id: &str, base: &str) -> Turno {
+    let idx = filas.iter().position(|f| f["id"] == id).unwrap_or(0);
+    let Some(anterior) = idx.checked_sub(1).map(|i| &filas[i]) else {
+        return Turno::Empujar;
+    };
+    let texto = |k: &str| anterior[k].as_str().map(str::to_string);
+    if texto("empujado").as_deref() == Some(base) {
+        Turno::Empujar
+    } else if anterior["estado"] != "corriendo" {
+        // TURNO-FILA-TERMINADA: rebuild only when our chain sits on its F.
+        if texto("fusion").as_deref() == Some(base) {
+            Turno::Rearmar(texto("base"))
+        } else {
+            Turno::Empujar
+        }
+    } else {
+        Turno::Esperar
+    }
+}
+
+/// The start base of a queued merge (`turno_fila` without a base): `Some(F)`
+/// of the row ahead, `Some(None)` for main, `None` while it still runs bare.
+#[must_use]
+pub fn base_inicial(filas: &[Value], id: &str) -> Option<Option<String>> {
+    let idx = filas.iter().position(|f| f["id"] == id).unwrap_or(0);
+    let Some(anterior) = idx.checked_sub(1).map(|i| &filas[i]) else {
+        return Some(None);
+    };
+    let corre = anterior["estado"] == "corriendo";
+    let fusion = anterior["fusion"].as_str().map(str::to_string);
+    if !corre || fusion.is_some() {
+        // TURNO-ROJO-A-MAIN: ended without a push inherits neither a dead F nor an old main.
+        let vigente = corre || anterior["empujado"].is_string();
+        return Some(fusion.filter(|_| vigente));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_row_ahead_decides_push_rebuild_or_wait() {
+        let mia = json!({"id": "G-2"});
+        let fila = |v: Value| vec![v, mia.clone()];
+        assert_eq!(
+            turno(std::slice::from_ref(&mia), "G-2", "F1"),
+            Turno::Empujar
+        );
+        let empujada = json!({"id": "G-1", "estado": "corriendo", "empujado": "F1"});
+        assert_eq!(turno(&fila(empujada), "G-2", "F1"), Turno::Empujar);
+        let corre = json!({"id": "G-1", "estado": "corriendo", "fusion": "F1"});
+        assert_eq!(turno(&fila(corre), "G-2", "F1"), Turno::Esperar);
+        let roja = json!({"id": "G-1", "estado": "rojo", "fusion": "F1", "base": "M0"});
+        assert_eq!(
+            turno(&fila(roja.clone()), "G-2", "F1"),
+            Turno::Rearmar(Some("M0".into()))
+        );
+        assert_eq!(turno(&fila(roja.clone()), "G-2", "M5"), Turno::Empujar);
+        assert_eq!(base_inicial(&fila(roja), "G-2"), Some(None));
+        let corre = json!({"id": "G-1", "estado": "corriendo", "fusion": "F1"});
+        assert_eq!(base_inicial(&fila(corre), "G-2"), Some(Some("F1".into())));
+        let sola = json!({"id": "G-1", "estado": "corriendo"});
+        assert_eq!(base_inicial(&fila(sola), "G-2"), None);
+    }
+}
