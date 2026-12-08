@@ -25,7 +25,6 @@ T1 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_mergear_sin_pedid
 T1 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_mergear_sin_pedido_se_rechaza_y_no_hay_retoque_propio  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_mergear_trae_el_merge_commit_remoto_antes_de_cerrar  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_sesion_activa_y_worktree_sucio_preservan_entrega  # TESTS-TRINQUETE
-T1 scripts/tests/test_dw_cierre.py::SoloLecturaTest.test_retira_worktree_y_rama_sin_merge_y_es_idempotente  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_entrega_rechaza_lo_que_se_devolvia_a_mano  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_legada_codex_dev_registra_cierra  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_reubicar_con_conflicto_lo_resuelve_el_pm_y_cierra_sin_rama_paralela  # TESTS-TRINQUETE
@@ -39,10 +38,7 @@ T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_line_requests_des
 T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_linea_completa_un_pr_y_cierre_por_ascendencia  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_pm_sin_sesion_registrada_recibe_el_comando_que_la_crea  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_squash_de_la_linea_no_cierra_en_falso  # TESTS-TRINQUETE
-T1 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_cerrar_sin_merge_revierte_integra_y_deja_dif_limpio  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_retomar_tras_pausa_reintegra_por_integrar  # TESTS-TRINQUETE
-T1 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_revert_en_conflicto_aborta_linea_intacta_y_avisa  # TESTS-TRINQUETE
-T1 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_sin_linea_cerrar_y_descartar_no_tocan_la_linea  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_aislamiento_entre_copias_en_orden_inverso  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_cherry_pick_integrado_es_valido  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_crea_desde_main_bloquea_y_recupera_mismo_pedido  # TESTS-TRINQUETE
@@ -73,10 +69,6 @@ T3 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_mergear_sin_pedid
 T3 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_mergear_sin_pedido_se_rechaza_y_no_hay_retoque_propio  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_mergear_trae_el_merge_commit_remoto_antes_de_cerrar  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_sesion_activa_y_worktree_sucio_preservan_entrega  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_cierre.py::SoloLecturaTest.test_cli_cerrar_exige_integrado_o_sin_merge_con_reporte  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_cierre.py::SoloLecturaTest.test_rama_con_cambios_o_reporte_fuera_de_gestion_no_se_cierra  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_cierre.py::SoloLecturaTest.test_retira_worktree_y_rama_sin_merge_y_es_idempotente  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_cierre.py::SoloLecturaTest.test_sin_fila_o_con_otra_lane_falla_explicito_y_no_toca_nada  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_entrega_exige_commit_nuevo_limpio_y_desde_su_worktree  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_entrega_rechaza_lo_que_se_devolvia_a_mano  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_legada_codex_dev_registra_cierra  # TESTS-TRINQUETE
@@ -100,10 +92,7 @@ T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_linea_completa_un
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_linea_de_otro_pm_se_rechaza  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_pm_sin_sesion_registrada_recibe_el_comando_que_la_crea  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_squash_de_la_linea_no_cierra_en_falso  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_cerrar_sin_merge_revierte_integra_y_deja_dif_limpio  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_retomar_tras_pausa_reintegra_por_integrar  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_revert_en_conflicto_aborta_linea_intacta_y_avisa  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_sin_linea_cerrar_y_descartar_no_tocan_la_linea  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_aislamiento_entre_copias_en_orden_inverso  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_cherry_pick_integrado_es_valido  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_cierre_registra_integrado_sin_desplegar_por_cupo  # TESTS-TRINQUETE

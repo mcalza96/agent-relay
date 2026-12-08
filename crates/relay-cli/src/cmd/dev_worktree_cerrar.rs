@@ -306,17 +306,37 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 /// True when `cerrar <args>` is the per-request close served here.
 pub fn es_nativo(args: &[String]) -> bool {
     (flag(args, "--pedido").is_some() ^ flag(args, "--linea").is_some())
-        && flag(args, "--integrado").is_some()
-        && !args.iter().any(|a| a == "--sin-merge")
+        && (flag(args, "--integrado").is_some() || args.iter().any(|a| a == "--sin-merge"))
 }
 
 /// `args` start at `cerrar`.
 pub fn run(args: &[String]) -> i32 {
-    let con_valor = ["--pedido", "--integrado", "--linea", "--pr-head"];
+    let con_valor = [
+        "--pedido",
+        "--integrado",
+        "--linea",
+        "--pr-head",
+        "--reporte",
+    ];
     let root = args.iter().enumerate().skip(1).find_map(|(i, a)| {
         (!a.starts_with("--") && !con_valor.contains(&args[i - 1].as_str())).then_some(a)
     });
     let objetivo = flag(args, "--pedido").or(flag(args, "--linea"));
+    if args.iter().any(|a| a == "--sin-merge") {
+        let (Some(root), Some(id), Some(reporte), None, None) = (
+            root,
+            flag(args, "--pedido"),
+            flag(args, "--reporte"),
+            flag(args, "--integrado"),
+            flag(args, "--linea"),
+        ) else {
+            eprintln!("error: --sin-merge exige --pedido y --reporte, y no lleva --integrado");
+            return 2;
+        };
+        let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+        let r = crate::dev_worktree_sin_merge::cerrar_sin_merge(&root, id, reporte, &GitCli);
+        return terminar(args, &root, r);
+    }
     let (Some(root), Some(id), Some(sha)) = (root, objetivo, flag(args, "--integrado")) else {
         eprintln!(
             "uso: relay dev_worktree cerrar <root> (--pedido ID | --linea X [--pr-head H]) \
@@ -337,13 +357,17 @@ pub fn run(args: &[String]) -> i32 {
     } else {
         cerrar(&root, id, sha, sincroniza)
     };
+    terminar(args, &root, resultado)
+}
+
+fn terminar(args: &[String], root: &Path, resultado: Result<Value, String>) -> i32 {
     match resultado {
         Ok(v) => {
-            soltar_lanzador(&root);
+            soltar_lanzador(root);
             if args.iter().any(|a| a == "--completo") {
                 println!("{v}");
             } else {
-                println!("{}", crate::dev_worktree::resumir(v, &root));
+                println!("{}", crate::dev_worktree::resumir(v, root));
             }
             0
         }

@@ -27,7 +27,7 @@ import sys
 from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate, gate_heredando
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
 from worktree.delivery import _linea_rust
-from worktree.state import LANZAR_DIR, SOLO_LECTURA, CheckoutConCambios, _ancestor, _clean, _detener, _entry, _gitdir, _idle, _retirar_worktree, _traer_main, close_command, git, lane, line, marker_coincide, metadata, receipt
+from worktree.state import LANZAR_DIR, CheckoutConCambios, _ancestor, _clean, _detener, _entry, _gitdir, _idle, _retirar_worktree, _traer_main, close_command, git, line, marker_coincide, metadata, receipt
 from worktree import state as _nucleo
 from core import receipt_contract as _contrato
 from gate import merge_row as fila_merge
@@ -84,46 +84,20 @@ def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
                                       fuentes(head), fuentes(base), renombres)
 
 
-def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str) -> dict:
-    """Cierra un pedido de solo lectura: retira worktree y rama ancla sin merge. La fila la mueve el módulo de estado."""
-    entry = _entry(root, request_id)
-    path = receipt(root, request_id)
-    keys = ("id", "project", "branch", "base", "gestion", "directory", "session")
-    tenia_recibo = path.exists()
-    data = json.loads(path.read_text()) if tenia_recibo else {key: entry.get(key) for key in keys}
-    if any(data.get(key) != entry.get(key) for key in keys):
-        raise ValueError("el recibo no corresponde al lanzamiento")
-    if data.get("status") == "closed":
-        return data
-    found = lane(entry["gestion"], entry.get("ticket", ""))
-    if found != SOLO_LECTURA:
-        raise ValueError(f"{entry.get('ticket')}: Lane «{found or 'sin fila única en epic-*/STATUS.md'}»; "
-                         f"--sin-merge solo cierra tickets con Lane «{SOLO_LECTURA}» y no adivina")
-    report = Path(reporte).resolve()
-    if (not report.is_file() or not report.read_text(encoding="utf-8").strip()
-            or Path(entry["gestion"]).resolve() not in report.parents):
-        raise ValueError("--reporte debe ser un archivo no vacío dentro de la carpeta de gestión")
-    project, directory = entry["project"], entry["directory"]
-    branch_ref = f"refs/heads/{entry['branch']}"
-    _idle(root, entry)
-    # LINEA-REVERT: si el pedido está integrado en su línea, se saca revirtiendo
-    # antes de retirar nada; el revert también cubre la pausa (mismo chokepoint).
-    revertido = revertir_integra(root, entry, "cerrado sin merge")
-    if Path(directory).exists():
-        if not marker_coincide(metadata(directory), entry):
-            raise ValueError("metadata no coincide")
-        _clean(directory)
-    present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
-                             capture_output=True, text=True)
-    tip = present.stdout.strip() if present.returncode == 0 else None
-    if tip and not revertido and subprocess.run(["git", "-C", project, "diff", "--quiet", entry["base"], tip]).returncode:
-        raise ValueError("la rama trae cambios; un ticket de solo lectura no deja commits (usa el cierre con merge)")
-    _retirar_worktree(project, directory, forzado=True)
-    if tip:
-        branch_guard.delete_branch_if_free(project, branch_ref, tip, excluir=directory, git=git)
-    campos = {k: v for k, v in data.items() if k not in ("id", "status")}
-    return _transicionar(root, request_id, "closed", _esperado=data if tenia_recibo else None,
-                        sin_merge=True, reporte=str(report), **campos)
+def _nativo(accion: str, root: str, *args: str) -> dict:
+    """Runs `relay dev_worktree <accion> root … --completo`: the full receipt back, the
+    error text without the CLI's «No retires manualmente» line."""
+    r = subprocess.run([str(rust_puente._binario()), "dev_worktree", accion, str(root), *args,
+                        "--completo"], capture_output=True, text=True)
+    if r.returncode:
+        raise ValueError(r.stderr.removeprefix("error: ").split("\nNo retires manualmente")[0].strip())
+    print(r.stderr, end="", file=sys.stderr)
+    return json.loads(r.stdout)
+
+
+def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str = "") -> dict:
+    """RUST-66 step 2: the read-only close is native (`cerrar --sin-merge`)."""
+    return _nativo("cerrar", root, "--pedido", request_id, "--sin-merge", "--reporte", reporte)
 
 
 def _reubicando_git(directory: str) -> str | None:
@@ -230,13 +204,8 @@ def _preview_extra(entry: dict, data: dict) -> str | None:
 
 def close(root: str, request_id: str, integrated_sha: str, db_path: str = "", synchronize: bool = False) -> dict:
     """RUST-66: the close is native (`relay dev_worktree cerrar --pedido`); the full receipt back."""
-    argv = [str(rust_puente._binario()), "dev_worktree", "cerrar", root, "--pedido", request_id,
-            "--integrado", integrated_sha, "--completo", *(["--sincronizar"] if synchronize else [])]
-    r = subprocess.run(argv, capture_output=True, text=True)
-    if r.returncode:
-        raise ValueError(r.stderr.removeprefix("error: ").split("\nNo retires manualmente")[0].strip())
-    print(r.stderr, end="", file=sys.stderr)
-    return json.loads(r.stdout)
+    return _nativo("cerrar", root, "--pedido", request_id, "--integrado", integrated_sha,
+                   *(["--sincronizar"] if synchronize else []))
 
 
 def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = None,
@@ -597,12 +566,7 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str = "", detene
             entry = None  # never launched: nothing to interrupt
         if entry is not None:
             _detener(root, entry)
-    r = subprocess.run([str(rust_puente._binario()), "dev_worktree", "descartar", str(root),
-                        "--pedido", request_id, "--motivo", motivo, "--completo"],
-                       capture_output=True, text=True)
-    if r.returncode:
-        raise ValueError(r.stderr.removeprefix("error: ").split("\nNo retires manualmente")[0].strip())
-    return json.loads(r.stdout)
+    return _nativo("descartar", root, "--pedido", request_id, "--motivo", motivo)
 
 # Line shims (RUST-66 3c/3d: native in relay; this module moves in MD-4 step 2).
 
@@ -645,12 +609,6 @@ def revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
 def close_line(root: str, name: str, integrated_sha: str, synchronize: bool = False,
                *, pr_head: str | None = None) -> dict:
     """RUST-66 3c: `relay dev_worktree cerrar --linea` is native."""
-    from core import rust_puente
-    import subprocess
-    r = subprocess.run([str(rust_puente._binario()), "dev_worktree", "cerrar", str(root), "--linea", name,
-                        "--integrado", integrated_sha, "--completo",
-                        *(["--sincronizar"] if synchronize else []),
-                        *(["--pr-head", pr_head] if pr_head else [])], capture_output=True, text=True)
-    if r.returncode:
-        raise ValueError(r.stderr.removeprefix("error: ").split("\nNo retires manualmente")[0].strip())
-    return json.loads(r.stdout)
+    return _nativo("cerrar", root, "--linea", name, "--integrado", integrated_sha,
+                   *(["--sincronizar"] if synchronize else []),
+                   *(["--pr-head", pr_head] if pr_head else []))
