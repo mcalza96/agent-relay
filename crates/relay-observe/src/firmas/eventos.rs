@@ -3,11 +3,30 @@
 //! [`salida_de`] reads the event output, [`clave_cli`] reduces a shell
 //! command to binary + subcommand (what the old `uso_cli` key was),
 //! [`herramienta_evento`] names the tool behind an event and
-//! [`tipo_herramienta`] classifies the failure. All mirror
-//! `scripts/core/signatures.py` without regex or shlex crates.
+//! [`tipo_herramienta`] classifies the failure. The usage and block scans
+//! use the same regex literals as `scripts/core/signatures.py`, compiled
+//! once; tokenizing stays a hand POSIX `shlex` (the Python uses `shlex`,
+//! not a regex).
 #![forbid(unsafe_code)]
 
+use regex::Regex;
 use serde_json::Value;
+use std::sync::LazyLock;
+
+fn builtin(pattern: &str) -> Regex {
+    match Regex::new(pattern) {
+        Ok(re) => re,
+        Err(_) => panic!("invalid builtin pattern"),
+    }
+}
+
+/// Python `_USO_CLI` (`re.IGNORECASE` becomes the `(?i)` prefix).
+static USO: LazyLock<Regex> = LazyLock::new(|| {
+    builtin(r"(?i)usage:|unrecognized arguments|unexpected (?:positional )?argument|invalid choice")
+});
+/// Python `_BLOQUEADO_RE = re.compile(r"bloqueado:\s*([A-Za-z0-9][A-Za-z0-9_-]*)")`.
+static BLOQUEADO: LazyLock<Regex> =
+    LazyLock::new(|| builtin(r"bloqueado:\s*([A-Za-z0-9][A-Za-z0-9_-]*)"));
 
 /// The event output: `salida`, else `observacion`; a list joins with spaces.
 ///
@@ -215,36 +234,14 @@ pub fn tipo_herramienta(salida: &str, error: &str, exit: Option<i64>) -> String 
 
 /// Case-insensitive usage-output scan (the Python `_USO_CLI` pattern).
 pub fn es_uso(texto: &str) -> bool {
-    let minus = texto.to_lowercase();
-    minus.contains("usage:")
-        || minus.contains("unrecognized arguments")
-        || minus.contains("unexpected argument")
-        || minus.contains("unexpected positional argument")
-        || minus.contains("invalid choice")
+    USO.is_match(texto)
 }
 
 /// `bloqueado:\s*([A-Za-z0-9][A-Za-z0-9_-]*)` scan (case-sensitive, like
 /// the Python pattern).
 fn bloqueo_en(texto: &str) -> Option<String> {
-    let mut resto = texto;
-    while let Some(pos) = resto.find("bloqueado:") {
-        let tras = &resto[pos + "bloqueado:".len()..];
-        let recortado = tras.trim_start_matches(|c: char| c.is_whitespace());
-        let mut regla = String::new();
-        for (i, c) in recortado.char_indices() {
-            let valido = c.is_ascii_alphanumeric() || ((c == '_' || c == '-') && !regla.is_empty());
-            if !valido {
-                if i == 0 {
-                    break;
-                }
-                return Some(regla);
-            }
-            regla.push(c);
-        }
-        if !regla.is_empty() {
-            return Some(regla);
-        }
-        resto = tras;
-    }
-    None
+    BLOQUEADO
+        .captures(texto)
+        .and_then(|caps| caps.get(1))
+        .map(|m| m.as_str().to_string())
 }

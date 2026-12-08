@@ -27,7 +27,6 @@
 pub mod bloqueo;
 pub mod detectores;
 pub mod eventos;
-mod sha1;
 pub mod texto;
 
 pub use bloqueo::{

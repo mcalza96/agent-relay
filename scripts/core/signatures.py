@@ -9,9 +9,11 @@ cuando `core/session_archive.py` y `observe/*` dejen de importarlo (RUST-84C).
 Se quedan en Python, sin duplicar en Rust, dos cosas que los importadores
 vivos usan por línea o por alias y que migran con `observe.py` (RUST-84C):
 
-- el parseador `_linea_bloqueo` (+ `normalizar_comando`,
-  `normalizar_clave_bloqueo`, `REGLAS_GUARD`): `observe.py` lo llama por
-  línea y `test_guard`/`test_turno_trabado`/`test_sync_reglas` lo fijan;
+- el parseador `_linea_bloqueo` (+ `REGLAS_GUARD`): `observe.py` lo llama
+  por línea y `test_guard`/`test_turno_trabado`/`test_sync_reglas` lo fijan
+  (los normalizadores `normalizar_comando`/`normalizar_clave_bloqueo` ya no
+  tienen llamador en Python: viven solo en `relay-observe::firmas::texto`,
+  fijados por el test Rust `normalizadores_y_catalogo`);
 - los ayudantes compartidos `_repo_dream`, `_parse_iso`, `_consciente`,
   `_filas_jsonl` y `_p90`: punto único DREAM-PODA que `observe.py`,
   `observe_devs.py`, `panel.py` y `pulse.py` usan por alias.
@@ -84,9 +86,6 @@ def _p90(vals: list):
     return s[max(0, min(k, len(s) - 1))]
 
 
-_WT = re.compile(r"[^\s'\"]*\.scrum-worktrees/[^\s'\"]*")
-_ABS = re.compile(r"(?:/tmp|/private/tmp|/Users|/home)[^\s'\"]*")
-
 # Catálogo único de reglas que el guard emite de verdad (chokepoint lector).
 # Copia viva en `relay-observe::firmas::bloqueo::REGLAS_GUARD`; el candado
 # `test_sync_reglas` la compara contra los escritores y el test Rust
@@ -103,29 +102,6 @@ REGLAS_GUARD = frozenset({
     "question", "sesion-relevada", "publicar-solo-dueno", "mergear-solo-po",
     "status-solo-statuspy", "away-owner-only", "skill-forzar-po",
 })
-
-
-def normalizar_comando(cmd: str) -> str:
-    """Forma abstracta de un comando: worktree y rutas absolutas -> `<wt>`."""
-    cmd = _WT.sub("<wt>", cmd)
-    cmd = _ABS.sub("<wt>", cmd)
-    return re.sub(r"\s+", " ", cmd).strip()[:200]
-
-
-def normalizar_clave_bloqueo(regla: str) -> str:
-    """Punto único: la clave de `bloqueo_guard` es la regla del guard.
-
-    El comando queda como ejemplo en la evidencia (hasta 3), nunca en
-    la clave: dos comandos distintos bajo la misma regla son UNA firma.
-
-    Si no se puede extraer una regla válida (fragmento de una línea
-    vieja con comillas sin escapar, p. ej. `p` o `t`), la clave es
-    `sin-regla`: nunca un fragmento.
-    """
-    clave = re.sub(r"\s+", " ", str(regla or "")).strip()
-    if len(clave) < 2 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", clave):
-        return "sin-regla"
-    return clave
 
 
 _LINEA_BLOQUEO = re.compile(r'(\S+)\s+(\S+)\s+"((?:[^"\\]|\\.)*)"\s+(\S+)(.*)$')

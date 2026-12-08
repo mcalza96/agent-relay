@@ -3,14 +3,30 @@
 //! [`bloqueo_guard`] groups re-offenses of the guard by rule (catalog
 //! [`REGLAS_GUARD`]); [`bloqueo_no_parsean`] counts lines that yield no
 //! signature and [`bloqueo_primera_vez`] counts the single first-time line.
-//! The line parser [`linea_bloqueo`] mirrors the Python
-//! `_linea_bloqueo`/`_DESESCAPE` pair without regex.
+//! The line parser [`linea_bloqueo`] mirrors the Python `_linea_bloqueo` /
+//! `_DESESCAPE` pair with the same regex literals, compiled once.
 #![forbid(unsafe_code)]
 
 use super::texto::{normalizar_clave_bloqueo, normalizar_comando};
 use super::Firma;
+use regex::Regex;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+fn builtin(pattern: &str) -> Regex {
+    match Regex::new(pattern) {
+        Ok(re) => re,
+        Err(_) => panic!("invalid builtin pattern"),
+    }
+}
+
+/// Python `_LINEA_BLOQUEO` (matched against the stripped line, like
+/// `re.match`: hence the leading `^`).
+static LINEA: LazyLock<Regex> =
+    LazyLock::new(|| builtin(r#"^(\S+)\s+(\S+)\s+"((?:[^"\\]|\\.)*)"\s+(\S+)(.*)$"#));
+/// Python `_DESESCAPE = re.compile(r'\\(["\\])')`.
+static DESESCAPE: LazyLock<Regex> = LazyLock::new(|| builtin(r#"\\(["\\])"#));
 
 /// The only rule catalog the guard really emits (reader chokepoint).
 pub const REGLAS_GUARD: &[&str] = &[
@@ -62,73 +78,13 @@ fn en_catalogo(regla: &str) -> bool {
 /// still closes the field, like the pre-DREAM-F7 lines.
 pub fn linea_bloqueo(linea: &str) -> Option<(String, String, String)> {
     let texto = linea.trim();
-    let (_fecha, resto) = ficha(texto)?;
-    let (sid, resto) = ficha(resto)?;
-    // Both gaps the Python pattern requires: whitespace before the quote
-    // (`"cmd"x` never parses) and whitespace after it (`sid"cmd"` neither).
-    if !resto.starts_with(char::is_whitespace) {
-        return None;
-    }
-    let resto = resto.trim_start_matches(char::is_whitespace);
-    let resto = resto.strip_prefix('"')?;
-    let (cmd, resto) = tomar_campo(resto)?;
-    if !resto.starts_with(char::is_whitespace) {
-        return None;
-    }
-    let (regla, _) = ficha(resto)?;
-    Some((sid.to_string(), desescape(cmd), regla.to_string()))
-}
-
-/// Leading non-blank token and the rest (`None` on blank input).
-fn ficha(texto: &str) -> Option<(&str, &str)> {
-    let inicio = texto.find(|c: char| !c.is_whitespace())?;
-    let fin = texto[inicio..]
-        .find(char::is_whitespace)
-        .map_or(texto.len(), |i| inicio + i);
-    Some((&texto[inicio..fin], &texto[fin..]))
-}
-
-/// Reads up to the closing unescaped `"` (backslash escapes any next char).
-fn tomar_campo(texto: &str) -> Option<(String, &str)> {
-    let mut cmd = String::new();
-    let mut chars = texto.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some((_, siguiente)) => {
-                    cmd.push('\\');
-                    cmd.push(siguiente);
-                }
-                None => return None,
-            }
-        } else if c == '"' {
-            return Some((cmd, &texto[i + 1..]));
-        } else {
-            cmd.push(c);
-        }
-    }
-    None
-}
-
-/// `\\(["\\])` -> the char itself; any other `\x` stays intact.
-fn desescape(cmd: String) -> String {
-    let mut salida = String::with_capacity(cmd.len());
-    let mut chars = cmd.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some(siguiente @ ('"' | '\\')) => salida.push(siguiente),
-                Some(otro) => {
-                    salida.push('\\');
-                    salida.push(otro);
-                }
-                None => salida.push('\\'),
-            }
-        } else {
-            salida.push(c);
-        }
-    }
-    salida
+    let caps = LINEA.captures(texto)?;
+    let sid = caps.get(2)?.as_str().to_string();
+    let cmd = DESESCAPE
+        .replace_all(caps.get(3)?.as_str(), "$1")
+        .to_string();
+    let regla = caps.get(4)?.as_str().to_string();
+    Some((sid, cmd, regla))
 }
 
 /// The log lines as a list (the bridge accepts one string or a list).
@@ -171,17 +127,7 @@ fn lineas_sesion(bloqueos: &Value, sid: Option<&str>) -> Vec<(String, String)> {
 /// normalized commands.
 pub fn bloqueo_guard(bloqueos: &Value, sid: Option<&str>) -> Vec<Firma> {
     let mut grupos: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for linea in lineas(bloqueos) {
-        let (lsid, cmd, regla) = match linea_bloqueo(&linea) {
-            Some(p) => p,
-            None => continue,
-        };
-        if sid.is_some_and(|s| s != lsid) {
-            continue;
-        }
-        if regla == "segundo-plano" || !en_catalogo(&regla) {
-            continue;
-        }
+    for (cmd, regla) in lineas_sesion(bloqueos, sid) {
         grupos
             .entry(normalizar_clave_bloqueo(&regla))
             .or_default()

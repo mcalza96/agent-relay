@@ -869,11 +869,11 @@ class LogBloqueoEscapeTest(unittest.TestCase):
         self.assertEqual(sid, "ses_nueva")
         self.assertEqual(regla, "segundo-plano")
         self.assertNotIn('"', cmd)
-        # M-187: la `\` se conserva tal cual (sin duplicar): la clave de la
-        # firma leída del log coincide con la del comando original.
+        # M-187: la `\` se conserva tal cual (sin duplicar): el comando
+        # leído del log coincide con el original (sin normalizar: no hay
+        # rutas acá, el desescape es la identidad que fija el caso).
         _, cmd_leido, _ = firmas._linea_bloqueo(linea_barra)
-        self.assertEqual(firmas.normalizar_comando(cmd_leido),
-                         firmas.normalizar_comando("echo a\\b"))
+        self.assertEqual(cmd_leido, "echo a\\b")
 
 
 @salta_en_rapido

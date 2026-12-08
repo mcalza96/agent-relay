@@ -3,124 +3,44 @@
 //! [`normalizar_comando`] gives the abstract shape of a command (worktree and
 //! absolute paths become `<wt>`); [`normalizar_clave_bloqueo`] gives the
 //! single point for the `bloqueo_guard` key (the guard rule, never the
-//! command). Both mirror `scripts/core/signatures.py` without regex: the
-//! workspace pins its dependencies (RUST-00) and carries no regex crate.
+//! command). Both mirror `scripts/core/signatures.py` with the same regex
+//! literals, compiled once.
 #![forbid(unsafe_code)]
 
-use super::sha1;
+use regex::Regex;
+use sha1::{Digest, Sha1};
+use std::sync::LazyLock;
 
-/// Absolute prefixes the Python `_ABS` pattern covers, longest first so the
-/// earliest position wins exactly like the alternation order.
-const ABSOLUTAS: &[&str] = &["/private/tmp", "/tmp", "/Users", "/home"];
-
-/// Whether the char splits tokens for the Python `[^\s'"]` classes.
-fn es_corte(c: char) -> bool {
-    c.is_whitespace() || c == '\'' || c == '"'
+fn builtin(pattern: &str) -> Regex {
+    match Regex::new(pattern) {
+        Ok(re) => re,
+        Err(_) => panic!("invalid builtin pattern"),
+    }
 }
 
-/// Replaces every `[^\s'"]*\.scrum-worktrees/[^\s'"]*` span with `<wt>`,
-/// then the same for each absolute prefix, then collapses whitespace and
-/// caps at 200 chars (Python slices chars, not bytes).
+/// Python `_WT = re.compile(r"[^\s'\"]*\.scrum-worktrees/[^\s'\"]*")`.
+static WT: LazyLock<Regex> = LazyLock::new(|| builtin(r#"[^\s'"]*\.scrum-worktrees/[^\s'"]*"#));
+/// Python `_ABS = re.compile(r"(?:/tmp|/private/tmp|/Users|/home)[^\s'\"]*")`.
+static ABS: LazyLock<Regex> =
+    LazyLock::new(|| builtin(r#"(?:/tmp|/private/tmp|/Users|/home)[^\s'"]*"#));
+/// Python `re.sub(r"\s+", " ", ...)`.
+static WS: LazyLock<Regex> = LazyLock::new(|| builtin(r"\s+"));
+/// Python `re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", ...)`.
+static RULE: LazyLock<Regex> = LazyLock::new(|| builtin(r"^[A-Za-z0-9][A-Za-z0-9_-]*$"));
+
+/// Abstract shape of a command: worktree and absolute paths become `<wt>`.
 pub fn normalizar_comando(cmd: &str) -> String {
-    let tras_wt = reemplazar_marca(cmd, ".scrum-worktrees/");
-    let mut salida = tras_wt;
-    for prefijo in ABSOLUTAS {
-        salida = reemplazar_prefijo(&salida, prefijo);
-    }
-    let mut colapsado = String::with_capacity(salida.len());
-    let mut en_blanco = true;
-    for c in salida.chars() {
-        if c.is_whitespace() {
-            if !en_blanco {
-                colapsado.push(' ');
-                en_blanco = true;
-            }
-        } else {
-            colapsado.push(c);
-            en_blanco = false;
-        }
-    }
-    let recortado = colapsado.trim();
-    recortado.chars().take(200).collect()
+    let cmd = WT.replace_all(cmd, "<wt>");
+    let cmd = ABS.replace_all(cmd.as_ref(), "<wt>");
+    let cmd = WS.replace_all(cmd.as_ref(), " ");
+    cmd.trim().chars().take(200).collect()
 }
 
-/// Scans for `marca`, extends left/right while the char is not a cut, and
-/// splices `<wt>` over each span (left-to-right, non-overlapping, like
-/// `re.sub`).
-fn reemplazar_marca(texto: &str, marca: &str) -> String {
-    let marca: Vec<char> = marca.chars().collect();
-    let letras: Vec<char> = texto.chars().collect();
-    let mut segmentos: Vec<(usize, usize)> = Vec::new();
-    let mut i = 0;
-    while i + marca.len() <= letras.len() {
-        if letras[i..i + marca.len()] == marca[..] {
-            let mut izquierda = i;
-            while izquierda > 0 && !es_corte(letras[izquierda - 1]) {
-                izquierda -= 1;
-            }
-            let mut derecha = i + marca.len();
-            while derecha < letras.len() && !es_corte(letras[derecha]) {
-                derecha += 1;
-            }
-            segmentos.push((izquierda, derecha));
-            i = derecha;
-        } else {
-            i += 1;
-        }
-    }
-    let mut salida = String::new();
-    let mut pos = 0;
-    for (izquierda, derecha) in segmentos {
-        salida.extend(letras[pos..izquierda].iter());
-        salida.push_str("<wt>");
-        pos = derecha;
-    }
-    salida.extend(letras[pos..].iter());
-    salida
-}
-
-/// Replaces every `prefijo[^\s'"]*` span with `<wt>`, earliest position wins.
-fn reemplazar_prefijo(texto: &str, prefijo: &str) -> String {
-    let mut salida = String::with_capacity(texto.len());
-    let mut resto = texto;
-    while let Some(pos) = resto.find(prefijo) {
-        let fin_rel = resto[pos + prefijo.len()..]
-            .find(es_corte)
-            .map_or(resto.len(), |i| pos + prefijo.len() + i);
-        salida.push_str(&resto[..pos]);
-        salida.push_str("<wt>");
-        resto = &resto[fin_rel..];
-    }
-    salida.push_str(resto);
-    salida
-}
-
-/// The single point for the `bloqueo_guard` key: the guard rule, or
-/// `sin-regla` when no valid rule can be extracted (an old-line fragment or
-/// an invented rule never becomes a key).
+/// Single point for the `bloqueo_guard` key: the guard rule, or `sin-regla`.
 pub fn normalizar_clave_bloqueo(regla: &str) -> String {
-    let mut colapsado = String::with_capacity(regla.len());
-    let mut en_blanco = true;
-    for c in regla.chars() {
-        if c.is_whitespace() {
-            if !en_blanco {
-                colapsado.push(' ');
-                en_blanco = true;
-            }
-        } else {
-            colapsado.push(c);
-            en_blanco = false;
-        }
-    }
-    let clave = colapsado.trim();
-    let mut letras = clave.chars();
-    let primera = letras.next();
-    if clave.chars().count() < 2
-        || !matches!(primera, Some(c) if c.is_ascii_alphanumeric())
-        || !clave
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
+    let clave = WS.replace_all(regla, " ");
+    let clave = clave.trim();
+    if clave.chars().count() < 2 || !RULE.is_match(clave) {
         return "sin-regla".to_string();
     }
     clave.to_string()
@@ -128,5 +48,13 @@ pub fn normalizar_clave_bloqueo(regla: &str) -> String {
 
 /// `sha1(output)` hex digest, first 8 chars: the repetition observation id.
 pub fn obs_id(salida: &str) -> String {
-    super::sha1::hexadecimal(&sha1::digiere(salida.as_bytes()))[..8].to_string()
+    let mut hasher = Sha1::new();
+    hasher.update(salida.as_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(40);
+    for byte in digest {
+        hex.push(char::from_digit(u32::from(byte >> 4), 16).unwrap_or('0'));
+        hex.push(char::from_digit(u32::from(byte & 15), 16).unwrap_or('0'));
+    }
+    hex[..8].to_string()
 }
