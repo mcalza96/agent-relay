@@ -6,11 +6,13 @@ reales. Los cuatro candados del ticket se fijan aquí sobre el camino del worker
 import contextlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 import cli.dev_worktree as dev_worktree  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
@@ -70,6 +72,10 @@ class Base(unittest.TestCase):
             json.dumps(datos), encoding="utf-8")
         worktree_fixture.revisar_ok(self.root, PID, self.sha)
         return datos
+
+    def _firmar(self, buzon):
+        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": buzon}):
+            return aprobaciones.aprobar(str(self.root), PR, self.sha)
 
     def _pedidos(self, tipo="merge"):
         return [p for p in gate_cola._leer(str(self.gestion)) if p.get("tipo") == tipo]
