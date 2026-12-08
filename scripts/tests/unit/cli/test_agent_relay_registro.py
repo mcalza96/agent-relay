@@ -75,11 +75,11 @@ class RegistroTest(unittest.TestCase):
         filas = archivo_sesiones.registrados(self.gestion)
         self.assertEqual(len(filas), 1)
         self.assertEqual(filas[0]["rol"], "po")
-        self.assertIsNone(filas[0]["buzon"])
+        self.assertEqual(filas[0]["buzon"], "claude")
         self.assertEqual(filas[0]["sesion"], _SESION)
         self.assertEqual(filas[0]["hash"], self.hash)
         visibles = archivo_sesiones.visible(self.gestion)
-        self.assertEqual(visibles, [{"rol": "po", "buzon": None,
+        self.assertEqual(visibles, [{"rol": "po", "buzon": "claude",
                                      "harness": None, "hash": self.hash}])
         texto = str(visibles)
         self.assertNotIn(_SESION, texto)
