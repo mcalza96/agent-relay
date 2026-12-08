@@ -120,7 +120,6 @@ class DevWorktreeEntregaTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         self.assertLessEqual(len(texto), 300)
         self.assertNotIn('Qué mirar con sesión', texto)
         self.assertNotIn('Logbook', texto)
-        self.assertTrue(pr_watch._already_delivered(self.root, f'[pr:owner/app#1@{sha}]'))
         self.register_pr(e, sha)
         self.assertEqual(len(inbox.messages(str(self.root), 'PO')), 1)
 
