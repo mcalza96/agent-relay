@@ -89,6 +89,31 @@ pub fn esperar(
     Some(i)
 }
 
+/// Merge rows still waiting on a PR that is no longer open: merged or closed
+/// outside the queue (by hand, from the web). `abierta(project, pr)` answers
+/// `Some(false)` for such a PR and `None` when it cannot tell; doubt keeps
+/// the row. Returns the ids to take out (DROP-MERGED-PRS).
+#[must_use]
+pub fn sin_pr_abierta(
+    pedidos: &[Entrada],
+    abierta: &dyn Fn(&str, u64) -> Option<bool>,
+) -> Vec<String> {
+    pedidos
+        .iter()
+        .filter(|p| {
+            p.tipo == "merge" && matches!(p.estado.as_str(), "encolado" | "corriendo" | "espera")
+        })
+        .filter(|p| {
+            let proyecto = p.resto.get("project").and_then(Value::as_str).unwrap_or("");
+            match p.pr {
+                Some(pr) if !proyecto.is_empty() => abierta(proyecto, pr) == Some(false),
+                _ => false,
+            }
+        })
+        .map(|p| p.id.clone())
+        .collect()
+}
+
 /// Take the live rows of the request out of the queue (`descartar` hook).
 #[allow(clippy::ptr_arg)] // needs `Vec::retain`: the queue owns the rows.
 pub fn retirar(pedidos: &mut Vec<Entrada>, root: Option<&str>, request_id: &str) -> Vec<String> {

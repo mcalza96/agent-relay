@@ -179,6 +179,48 @@ pub fn wait(
     })
 }
 
+/// DROP-MERGED-PRS: takes out of the queue the merge rows whose PR is no
+/// longer open and stops the owner of the running ones, so no suite runs for
+/// a PR already merged by hand. GitHub is asked outside the lock; the lock
+/// only removes ids still live. Returns the removed ids.
+pub fn purge_closed_prs(
+    gestion: &Path,
+    abierta: &dyn Fn(&str, u64) -> Option<bool>,
+) -> Result<Vec<String>, Error> {
+    let candidatas = crate::cola_estado::sin_pr_abierta(&leer(gestion)?, abierta);
+    if candidatas.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (ids, duenos) = con_bloqueo(gestion, || {
+        let mut filas = leer(gestion)?;
+        let vivas: Vec<&Entrada> = filas
+            .iter()
+            .filter(|p| {
+                candidatas.contains(&p.id)
+                    && matches!(p.estado.as_str(), "encolado" | "corriendo" | "espera")
+            })
+            .collect();
+        let ids: Vec<String> = vivas.iter().map(|p| p.id.clone()).collect();
+        let duenos: Vec<i64> = vivas
+            .iter()
+            .filter(|p| p.estado == "corriendo")
+            .filter_map(|p| p.resto.get("dueno").and_then(Value::as_i64))
+            .collect();
+        filas.retain(|p| !ids.contains(&p.id));
+        escribir(gestion, &filas)?;
+        Ok((ids, duenos))
+    })?;
+    for pid in duenos.into_iter().filter(|p| *p > 1) {
+        if let Ok(pid) = i32::try_from(pid) {
+            let _ = nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(pid),
+                nix::sys::signal::Signal::SIGTERM,
+            );
+        }
+    }
+    Ok(ids)
+}
+
 /// Claims the next queued row under the lock and marks it `corriendo` with
 /// the drainer's pid. The order is `cola::orden_por_defecto`; under high load
 /// (`entregas_primero`) deliveries go before merges, the rest unchanged.
