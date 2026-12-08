@@ -105,19 +105,6 @@ class DedupeTest(_Montaje):
             self.entry, root=str(self.root), candados_ok=None, head=self.sha,
             pr=PR, request_id=PID)
 
-    def _manual(self):
-        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": "claude"}), \
-             patch.object(dw_cierre, "_entry", return_value=self.entry), \
-             patch.object(dw_cierre, "_pedidos_de_pr", return_value=[PID]):
-            return aprobaciones._mergear_encolado(str(self.root), None, PR, None)
-
-    def test_aprobar_auto_y_mergear_cli_dejan_un_solo_pedido(self):
-        auto = self._auto()
-        manual = self._manual()
-        self.assertEqual(len(self._pedidos()), 1)
-        self.assertEqual(auto["gate_pedido"], manual["gate_pedido"])
-        self.assertEqual(manual["estado"], "merge-encolado")
-
     def test_segundo_pedido_con_otro_head_si_se_encola(self):
         self._auto()
         gate_cola.encolar(str(self.project), sha="b" * 40, tipo="merge", pr=PR,
@@ -137,7 +124,7 @@ class DedupeTest(_Montaje):
             return {"status": "closed"}
 
         self._auto()
-        self._manual()
+        self._auto()
         with patch.object(dw_cierre, "mergear", side_effect=mergear):
             while gate_cola.avanzar(str(self.gestion)):
                 pass

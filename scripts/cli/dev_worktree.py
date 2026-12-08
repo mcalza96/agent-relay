@@ -9,7 +9,6 @@ import sys  # guarda __main__: sys.exit
 import core.config as _gestion
 from worktree import close as _cierre
 from worktree import delivery as _entrega
-from worktree import approvals as _aprobaciones
 # Puente para lectores en tiempo de ejecución que no se tocan en este corte:
 # adapters/opencode/lanzar.py (prepare, metadata, lane, SOLO_LECTURA,
 # close_sin_merge_command), scripts/relay.py inbox (line),
@@ -17,7 +16,6 @@ from worktree import approvals as _aprobaciones
 # No son superficie para tests: test_corte_dw.py prohíbe parchear dev_worktree.
 from worktree.delivery import prepare  # noqa: F401
 from worktree.state import SOLO_LECTURA, close_sin_merge_command, lane, line, metadata  # noqa: F401
-import core.roles as _roles
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,21 +54,6 @@ def main(argv: list[str] | None = None) -> int:
             parser.add_argument("--motivo", required=True)
             parser.add_argument("--detener", action="store_true",
                                 help="interrumpe la sesión del dev por el puerto antes de descartar")
-    parser = sub.add_parser("mergear", help="PO: merge del head revisado, cierre y aviso al PM en un comando")
-    parser.add_argument("root", help="directorio inbox, no su carpeta padre")
-    parser.add_argument("--completo", action="store_true",
-                        help="imprime el objeto entero, como antes del resumen corto")
-    who = parser.add_mutually_exclusive_group(required=True)
-    who.add_argument("--pedido")
-    who.add_argument("--pr", type=int, help="busca la entrega pendiente que registró este PR; "
-                     "sin entrega registrada rechaza: el PO pide el cambio a un PM, que lo lanza, "
-                     "verifica y registra")
-    parser.add_argument("--candados-ok", metavar="MOTIVO", help="acepta que el PR borre aserciones; el motivo "
-                        "queda en el recibo")
-    parser.add_argument("--sin-rojo", metavar="MOTIVO", help="el rojo-sin-fix pasa sin probar nada o en verde "
-                        "en la base (solo con pedido registrado); el motivo queda en la salida")
-    parser.add_argument("--head", default=None, help="head exacto firmado (merge automático desde aprobar)")
-    parser.add_argument("--merge-auto", action="store_true", help="merge automático tras firma completa")
     argv = list(sys.argv[1:] if argv is None else argv)
     args = ap.parse_args(argv)
     if getattr(args, "root", None):  # entrada única: la raíz del buzón se resuelve al parsear
@@ -79,30 +62,12 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-    # ROLES-CONFIG: `--sin-rojo` y `--candados-ok` son del dueño. Cada uno exige
-    # una decisión registrada que lo cite; sin permiso declarado rige el
-    # comportamiento histórico (proyectos sin migrar).
-    buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    pares = []
-    if args.action == "mergear":
-        pares.append(("sin-rojo", getattr(args, "sin_rojo", None)))
-    if args.action == "mergear":
-        pares.append(("candados-ok", getattr(args, "candados_ok", None)))
-    for accion, motivo in pares:
-        if (motivo or "").strip():
-            _roles.exigir_decision_dueno(buzon, accion, motivo,
-                                         root=args.root, base=args.root,
-                                         tipo=accion, ticket=getattr(args, "pedido", None))
     try:
         if args.action == "entregar":
             result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd(), regate=args.regate, revisar=args.revisar)
         elif args.action == "reubicar":
             result = _cierre.rebase(args.root, args.pedido, "",
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
-        elif args.action == "mergear":
-            result = _aprobaciones._mergear_encolado(
-                args.root, args.pedido, args.pr, args.candados_ok,
-                sin_rojo=args.sin_rojo, head=args.head, merge_auto=args.merge_auto)
         elif args.action == "descartar":
             result = _cierre.descartar(args.root, args.pedido, args.motivo, "", detener=args.detener)
         elif args.sin_merge:
@@ -116,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError, KeyError) as exc:
         ap.exit(2, f"error: {exc}\nNo retires manualmente la entrega. "
                    f"Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).\n")
-    if args.action in ("mergear", "cerrar", "descartar"):  # FONDO-A-EVENTOS: el cierre libera cupo
+    if args.action in ("cerrar", "descartar"):  # FONDO-A-EVENTOS: el cierre libera cupo
         import core.projects as proyectos
         proyectos.suelto("lanzar", args.root)
     def resumir(valor):

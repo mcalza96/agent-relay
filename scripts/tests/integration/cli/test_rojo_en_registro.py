@@ -96,21 +96,6 @@ class RojoEnRegistroTest(unittest.TestCase):
     def rojo(self, **kwargs):
         return dw_gate._rojo_sin_fix("proyecto", BASE, HEAD, **kwargs)
 
-    def test_mergear_acciones_dueno_sin_decision_rechaza(self):
-        # Reemplaza al obsoleto `test_mergear_sin_rojo_es_opcion_desconocida`:
-        # `mergear` ya declara `--sin-rojo`/`--candados-ok` (enmienda D-51).
-        # Con el permiso del dueño declarado pero sin decisión que lo cite,
-        # el comando rechaza con el error de `roles.exigir_decision_dueno`.
-        config = self.temporal / ".agent-relay" / "proyecto.toml"
-        config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text('[roles.dueno]\nbuzon = "dueno"\n'
-                          'acciones = ["sin-rojo", "candados-ok"]\n')
-        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": "dueno"}):
-            for flag in ("--sin-rojo", "--candados-ok"):
-                with self.assertRaisesRegex(ValueError, "exige una decisión del dueño"):
-                    dw.main(["mergear", str(self.temporal), "--pr", "1",
-                             flag, "M-42: motivo sin decisión registrada"])
-
     def test_mergear_exige_rojo_o_excepcion(self):
         with self.assertRaisesRegex(ValueError, "sin rojo"):
             dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD}, 1)

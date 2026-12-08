@@ -96,24 +96,7 @@ class Base(unittest.TestCase):
         return worker
 
 
-@integracion  # GATE-QUEUE-IO-NATIVE: the drainer claims through the real binary
-@lento("the gate queue drainer runs the relay binary")
-class EncolaTest(Base):
-    def test_mergear_cli_tambien_encola_sin_correr_la_suite(self):
-        # Punto 3: `dev_worktree.py mergear --pr N` del PO encola; no queda
-        # camino manual que corra la suite de merge sin turno.
-        salida = io.StringIO()
-        with patch.object(dw_cierre, "_entry", return_value=self.entry), \
-             patch.object(dw_cierre, "_pedidos_de_pr", return_value=[PID]), \
-             patch.object(dw_cierre, "mergear",
-                          side_effect=AssertionError("merge en línea desde la CLI")), \
-             contextlib.redirect_stdout(salida):
-            self.assertEqual(dev_worktree.main(
-                ["mergear", str(self.root), "--pr", str(PR), "--completo"]), 0)
-        self.assertEqual(json.loads(salida.getvalue())["estado"], "merge-encolado")
-        pedido = self._pedidos()[0]
-        self.assertEqual(pedido["origen"], {"request_id": PID, "pr": PR})
-        self.assertIsNone(pedido["head"])  # retoque del PO: sin head firmado
+# EncolaTest moved to crates/relay-engine/tests/merge_cli.rs (mergear is native).
 
 
 if __name__ == "__main__":

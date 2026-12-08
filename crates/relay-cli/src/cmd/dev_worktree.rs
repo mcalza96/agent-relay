@@ -92,7 +92,9 @@ const PRESCINDIBLES: &[&str] = &[
 pub fn is_native(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
         Some("linea") => args.get(1).is_some_and(|op| NATIVAS.contains(&op.as_str())),
-        Some("aprobar" | "registrar-pr" | "registrar-preview" | "integrar" | "revisar") => true,
+        Some(
+            "aprobar" | "registrar-pr" | "registrar-preview" | "integrar" | "revisar" | "mergear",
+        ) => true,
         Some("cerrar") => crate::dev_worktree_cerrar::es_nativo(args),
         Some(a) => ACCIONES.contains(&a),
         None => false,
@@ -209,6 +211,9 @@ pub fn run(args: &[String]) -> i32 {
     if accion == "registrar-preview" {
         return crate::dev_worktree_preview::run(args);
     }
+    if accion == "mergear" {
+        return crate::dev_worktree_mergear::run(args);
+    }
     if accion == "revisar" {
         return crate::dev_worktree_revisar::run(args);
     }
@@ -314,6 +319,18 @@ mod tests {
         assert!(is_native(&v(&["soltar", "/g/inbox", "--pedido", "p"])));
         assert!(is_native(&v(&["aprobar", "/g/inbox", "--pr", "7"])));
         assert!(is_native(&v(&["integrar", "/g/inbox", "--pedido", "p"])));
+        assert!(is_native(&v(&["mergear", "/g/inbox", "--pr", "7"])));
+    }
+
+    /// Was `test_salida_corta` («PO mergear»): the queued merge reads short;
+    /// like the Python summary, only the known `gate_pedido` survives.
+    #[test]
+    fn the_queued_merge_summary_keeps_the_gate() {
+        let corto = resumir(
+            json!({"estado": "merge-encolado", "gate_pedido": "G-1"}),
+            Path::new("/g/inbox"),
+        );
+        assert_eq!(corto, json!({"gate_pedido": "G-1"}));
     }
 
     #[test]

@@ -44,12 +44,6 @@ class _Montaje(Base):
             self.entry, root=str(self.root), candados_ok=None, head=head or self.sha,
             pr=pr, request_id=PID)
 
-    def _manual(self):
-        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": "claude"}), \
-             patch.object(dw_cierre, "_entry", return_value=self.entry), \
-             patch.object(dw_cierre, "_pedidos_de_pr", return_value=[PID]):
-            return aprobaciones._mergear_encolado(str(self.root), None, PR, None)
-
     def _vivos(self, pr=PR):
         return [p for p in self._pedidos()
                 if p.get("pr") == pr and p["estado"] in gate_cola.VIVOS]
@@ -83,16 +77,6 @@ class MotivoTest(_Montaje):
 @integracion
 @lento("repo git temporal: la cola y la firma leen el head real")
 class DedupeTest(_Montaje):
-    def test_mergear_manual_no_duplica_merge_vivo_de_la_pr(self):
-        auto = self._auto()
-        self.assertEqual(self._manual()["gate_pedido"], auto["gate_pedido"])
-        self.assertEqual(len(self._vivos()), 1)
-
-    def test_manual_primero_y_automatico_despues_no_duplica(self):
-        manual = self._manual()
-        self.assertEqual(self._auto()["gate_pedido"], manual["gate_pedido"])
-        self.assertEqual(len(self._vivos()), 1)
-
     def test_mergear_manual_de_dos_pr_no_colisiona(self):
         primero = self._auto(pr=PR)
         segundo = self._auto(pr=PR + 1)
