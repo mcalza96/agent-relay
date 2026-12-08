@@ -275,11 +275,7 @@ impl Mundo for MundoReal<'_> {
     }
 
     fn sesion_viva(&self, datos: &Value) -> bool {
-        datos
-            .get("session")
-            .and_then(Value::as_i64)
-            .and_then(|p| i32::try_from(p).ok())
-            .is_some_and(|p| p > 0 && crate::daemon::vivo(p))
+        crate::reacciones::sesion_viva(datos.get("session"), crate::daemon::vivo)
     }
 
     fn tope_detenido_s(&self, proyecto: &str) -> f64 {

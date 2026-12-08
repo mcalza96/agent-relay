@@ -76,6 +76,21 @@ fn detenido(e: &Entrada) -> bool {
     }
 }
 
+/// Is a request's session alive? A numeric session is a pid, checked with
+/// `pid_vivo`. A named harness session (`ses_…`) cannot be probed here, so it
+/// counts as alive (fail closed, as `core.records.sesion_viva` without a
+/// port): a live dev is never declared stopped. No session, not alive.
+pub fn sesion_viva(sesion: Option<&Value>, pid_vivo: impl Fn(i32) -> bool) -> bool {
+    match sesion {
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .and_then(|p| i32::try_from(p).ok())
+            .is_some_and(|p| p > 0 && pid_vivo(p)),
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        _ => false,
+    }
+}
+
 /// The `resume` reaction; `None` when it does not apply.
 pub fn resume(e: &Entrada) -> Option<Resume> {
     let deps = dependencias(e.de);

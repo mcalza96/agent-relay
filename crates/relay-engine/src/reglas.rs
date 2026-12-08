@@ -215,10 +215,12 @@ impl Regla for Reanudar<'_> {
             .get("de")
             .or_else(|| entry.get("dependencias_abiertas"))
             .unwrap_or(&nulo);
-        let inicio = ["created", "lanzado_ts"]
-            .iter()
-            .find_map(|k| datos.get(*k))
-            .or_else(|| entry.get("ts"))
+        // The clock starts at the launch record (`entry.ts`, written when the
+        // dev's session appears), not at `created`: time spent queued behind
+        // a resource guard is not a stopped dev.
+        let inicio = entry
+            .get("ts")
+            .or_else(|| datos.get("created"))
             .or_else(|| datos.get("ts"))
             .and_then(|v| {
                 v.as_f64().or_else(|| {
@@ -234,7 +236,12 @@ impl Regla for Reanudar<'_> {
         self.decision = crate::reacciones::resume(&crate::reacciones::Entrada {
             datos: &datos_min,
             de,
-            vivo: self.mundo.borrow().sesion_viva(datos),
+            // The launcher records the session in the launch record; the
+            // receipt may not carry it.
+            vivo: self.mundo.borrow().sesion_viva(&json!({
+                "session": datos.get("session").filter(|s| !s.is_null())
+                    .or_else(|| entry.get("session")),
+            })),
             inicio,
             ahora: ctx.ahora,
             tope_s: self.mundo.borrow().tope_detenido_s(proyecto),

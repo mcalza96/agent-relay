@@ -1235,3 +1235,19 @@ fn cierre_del_superseded_solo_si_abierta_distinta_y_del_ticket_y_su_fallo_no_imp
         .unwrap()
         .contains("red caída"));
 }
+
+/// Time queued behind a resource guard is not a stopped dev: the clock starts
+/// at the launch record (`entry.ts`), not at the receipt's `created`
+/// (2026-12-08: queued 37 min on low disk, flagged 4 min after launch).
+#[test]
+fn queued_time_does_not_count_toward_stopped() {
+    let (_, e) = correr(
+        Falso::default(),
+        uno("r1", lanzado(json!({}))),
+        vec![("r1".into(), entrada("r1", json!({"ts": AHORA - 240.0})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(e.recibos["r1"].get("espera").is_none());
+    assert!(e.avisos.is_empty());
+}
