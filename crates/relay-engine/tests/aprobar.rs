@@ -275,3 +275,20 @@ fn without_the_flag_the_missing_preview_notice_names_the_line_command() {
     .unwrap();
     assert!(r.get("preview").is_none(), "{r}");
 }
+
+/// Was `test_merge_auto_robusto::AvisoSinPreviewTest::test_con_preview_sin_po_sigue_sin_aviso_de_preview`:
+/// with a real preview recorded the missing-preview notice never goes out.
+#[test]
+fn a_real_preview_leaves_no_missing_preview_notice() {
+    let c = caso();
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered",
+                     "linea": "linea-x", "preview": {"url": "http://localhost:3000"}});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    std::fs::write(
+        c.root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"PO\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+    )
+    .unwrap();
+    let fila = firmar(&c, "claude", None, false).unwrap();
+    assert!(fila.get("aviso_preview").is_none(), "{fila}");
+}

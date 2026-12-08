@@ -4,8 +4,6 @@ Tres candados con dobles: ni git, gh, suites ni subprocesos reales. Reales son
 `aprobar`, `merge_si_cumple`, `register_pr`/`completar`, `exigir` y los recibos.
 """
 import json
-import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +15,7 @@ import gate.queue as gate_cola  # noqa: E402
 import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el binario; aquí se dobla el seam)
 import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
+import firma_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -74,8 +73,7 @@ class Base(unittest.TestCase):
         return path
 
     def _firmar(self, buzon):
-        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": buzon}):
-            return aprobaciones.aprobar(str(self.root), PR, HEAD)
+        return firma_fixture.firmar(self.root, self.gestion, PR, HEAD, {"PO": "po", "claude": "tecnica"}[buzon])
 
 
 
