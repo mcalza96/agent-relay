@@ -1,7 +1,8 @@
 //! One pass over the notice outbox and the obligations (RUST-32).
 //!
 //! `pasar` delivers every pending `Avisar` row to its mailbox and escalates
-//! every due obligation that is still current. Both writes go through
+//! every due obligation that is still current to its owner; a PM duty left
+//! unanswered for a second term escalates to the technical role. Writes go through
 //! `relay-notify`, whose idempotency keys turn a resend into a no-op: running
 //! the pass N times still leaves exactly one message per key. Nothing here
 //! writes to `eventos.db`; that base keeps its single writer (`relay-log`).
@@ -284,6 +285,33 @@ pub fn pasar(
             &cuando,
             &obligacion.pedido,
             &obligacion.clave(),
+            &mut reporte,
+        )?;
+        if reporte.lineas.len() > antes {
+            reporte.escalados += 1;
+        }
+        let Some(rol) =
+            crate::obligaciones::escala_a(&obligacion.dueno).filter(|_| obligacion.escalada(ahora))
+        else {
+            continue;
+        };
+        let texto = format!(
+            "[bloqueo] obligacion sin atender: {} esperaba a {} ({}) desde {}; escalada a {rol}",
+            obligacion.pedido,
+            obligacion.dueno,
+            obligacion.nominal,
+            fmt_cuando(obligacion.abierta_ts)
+        );
+        let antes = reporte.lineas.len();
+        let buzon = buzon_de(rol, &rama, ejecutor);
+        let clave = format!("{}:{rol}", obligacion.clave());
+        enviar(
+            raiz,
+            &buzon,
+            &texto,
+            &cuando,
+            &obligacion.pedido,
+            &clave,
             &mut reporte,
         )?;
         if reporte.lineas.len() > antes {
