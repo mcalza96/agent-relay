@@ -273,7 +273,7 @@ fn cerrar_manual(
 }
 
 /// FONDO-A-EVENTOS: a close frees a slot, so it wakes the launcher (`suelto`).
-fn soltar_lanzador(root: &Path) {
+pub(crate) fn soltar_lanzador(root: &Path) {
     let Ok(relay) = std::env::current_exe() else {
         return;
     };

@@ -1,7 +1,7 @@
 """MERGE-CANDADOS-REINTENTO: candados 1-9, sin red, git, gh ni subprocesos.
 
 Los dobles sustituyen a `mergear`, al hijo de la cola y a la firma; lo real son
-`candados_ok_vigente`, `encolar_merge`, `_mergear_encolado`, `merge_si_cumple`,
+`candados_ok_vigente`, `encolar_merge`, `merge_si_cumple`,
 `revisar`, `alarma_merge_rojo`, `_avisar` y el índice de hechos de `ruteo`.
 """
 import ast
@@ -89,27 +89,6 @@ class Base(unittest.TestCase):
 @integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
 @lento("the gate queue file is written by the relay binary")
 class CandadosOkReintentoTest(Base):
-    # (a) 1
-    def test_01_reintento_hereda_el_candados_ok_registrado(self):
-        self._receipt(candados_ok="motivo M-1", candados_ok_head=HEAD,
-                      pr_head=HEAD, linea="linea-x")
-        with patch.object(dw_cierre, "_entry", return_value=self.entry):
-            aprobaciones._mergear_encolado(str(self.root), None, PR, None)
-        pedido = self._pedidos_merge()[-1]
-        self.assertEqual(pedido["candados_ok"], "motivo M-1")
-
-    # (a') 2
-    def test_02_head_movido_no_hereda_y_recibo_previo_no_hereda(self):
-        self._receipt(candados_ok="motivo M-1", candados_ok_head=HEAD,
-                      pr_head=OTRO, linea="linea-x")
-        with patch.object(dw_cierre, "_entry", return_value=self.entry):
-            aprobaciones._mergear_encolado(str(self.root), None, PR, None)
-        self.assertIsNone(self._pedidos_merge()[-1]["candados_ok"])
-        self._receipt(candados_ok="motivo M-1", pr_head=HEAD, linea="linea-x")
-        with patch.object(dw_cierre, "_entry", return_value=self.entry):
-            aprobaciones._mergear_encolado(str(self.root), None, PR, None)
-        self.assertIsNone(self._pedidos_merge()[-1]["candados_ok"])
-
     # (a'') 3
     def test_03_una_sola_lectura_y_una_sola_primitiva_en_los_dos_caminos(self):
         arbol = ast.parse((Path(__file__).resolve().parents[1]
@@ -135,9 +114,8 @@ class CandadosOkReintentoTest(Base):
              patch.object(inbox, "launch_records", return_value=[self.entry]), \
              patch.object(dw_cierre, "_entry", return_value=self.entry):
             aprobaciones.merge_si_cumple(str(self.root), PR, HEAD)
-            aprobaciones._mergear_encolado(str(self.root), PID, PR, None)
-        self.assertEqual([c.kwargs["candados_ok"] for c in encolar.call_args_list],
-                         ["X", "X"])
+        # The CLI path is native: merge_cli.rs inherits it over the head.
+        self.assertEqual([c.kwargs["candados_ok"] for c in encolar.call_args_list], ["X"])
 
 
     # (c) 5

@@ -65,7 +65,6 @@ import cli.relay as relay  # noqa: E402
 import board.status as status  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 import sweep.watch as vigilar  # noqa: E402
-from worktree import approvals as dw_aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 
 import importlib.util  # noqa: E402
@@ -220,10 +219,8 @@ class LanzarPorEventoTest(Base):
         self.assertIn("vigia=drenador_dev.Vigia(root, entry, harness, lambda: sid)", fuente)
 
     def _cli_dw(self, accion, extra, falla=False):
-        # MERGE-EN-COLA: `mergear` de la CLI ya no llama a dw_cierre.mergear,
-        # encola en aprobaciones; el doble se muda al choque nuevo (mismo efecto).
+        # `mergear` is native: dev_worktree_mergear.rs::only_a_queued_merge_releases_the_launcher.
         modulo, nombre = {
-            "mergear": (dw_aprobaciones, "_mergear_encolado"),
             "cerrar": (dw_cierre, "close"),
             "descartar": (dw_cierre, "descartar"),
         }[accion]
@@ -238,13 +235,13 @@ class LanzarPorEventoTest(Base):
         return suelto
 
     def test_cierres_lanzan_el_tick(self):
-        for accion, extra in (("mergear", []), ("cerrar", ["--integrado", "abc"]),
+        for accion, extra in (("cerrar", ["--integrado", "abc"]),
                               ("descartar", ["--motivo", "m"])):
             with self.subTest(accion):
                 self._cli_dw(accion, extra).assert_called_once_with("lanzar", self.root)
 
     def test_cierre_fallido_no_lanza(self):
-        self._cli_dw("mergear", [], falla=True).assert_not_called()
+        self._cli_dw("descartar", ["--motivo", "m"], falla=True).assert_not_called()
 
     def test_status_marcar_lanza_el_tick_y_el_rechazo_no(self):
         for efecto, llamadas in (("T-1: open → deferred", 1), (ValueError("no"), 0)):

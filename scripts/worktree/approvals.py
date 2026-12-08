@@ -577,45 +577,6 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
     return {"estado": "merge-encolado", "gate_pedido": pedido["id"]}
 
 
-def _mergear_encolado(*args, **kw) -> dict:  # CLI: el rechazo del precheck sale con error
-    res = _encolar_cli(*args, **kw)
-    if res.get("estado") == "merge-rechazado":
-        raise ValueError(res["motivo"])
-    return res
-
-
-def _encolar_cli(root, request_id, pr, candados_ok, *, sin_rojo=None,
-                 head=None, merge_auto=False) -> dict:
-    """MERGE-EN-COLA punto 3: `mergear` de la CLI encola; el worker completa con turno.
-
-    Vive aquí, no en el shim `dev_worktree.py`, para no exponer superficie nueva
-    (candado CORTE-DW: ese módulo solo define `main`).
-    """
-    from worktree import close as _cierre
-    from worktree.state import linea_del_pedido
-    if request_id is None:
-        if pr is None:
-            raise ValueError("indica --pedido o --pr")
-        found = _cierre._pedidos_de_pr(root, pr)
-        if not found:
-            raise ValueError(f"PR #{pr} sin pedido: no hay retoque propio; crea el pedido con un PM")
-        lineas = {linea_del_pedido(root, i) for i in found}
-        if len(lineas) == 1 and None not in lineas:
-            return encolar_merge(
-                _cierre._entry(root, found[0]), root=root,
-                candados_ok=candados_ok, head=head, pr=pr, linea=lineas.pop(),
-                merge_auto=merge_auto)
-        request_id = _cierre._pedido_de_pr(root, pr)
-    # Tras resolver el pedido: sin pedido manda a crearlo; con pedido, --sin-rojo
-    # se rechaza igual que en `cierre.mergear` (un solo mensaje, M-742).
-    if (sin_rojo or "").strip():
-        raise ValueError(MSJ_SIN_ROJO_CON_PEDIDO)
-    return encolar_merge(
-        _cierre._entry(root, request_id), root=root,
-        candados_ok=candados_ok, head=head, pr=pr, request_id=request_id,
-        merge_auto=merge_auto)
-
-
 def merge_si_cumple(root: str, pr: int, sha: str | None = None, *,
                     avisar: bool = True) -> dict | None:
     """Único punto del merge automático: política cumplida sobre el head de la PR.
