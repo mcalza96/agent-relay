@@ -101,12 +101,11 @@ pub fn remove_build_dirs(worktree: &Path, dirs: &[String]) -> Vec<String> {
     removed
 }
 
-/// Temp dirs of one request: entries under `$TMPDIR` carrying the request
-/// id in the name.
+/// Temp dirs of one request: entries under `tmp` carrying the request id
+/// in the name.
 #[must_use]
-pub fn temp_dirs_for(id: &str) -> Vec<PathBuf> {
-    let tmp = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".to_string());
-    std::fs::read_dir(&tmp)
+pub fn temp_dirs_in(tmp: &Path, id: &str) -> Vec<PathBuf> {
+    std::fs::read_dir(tmp)
         .map(|rd| {
             rd.filter_map(|e| e.ok())
                 .map(|e| e.path())
@@ -119,15 +118,29 @@ pub fn temp_dirs_for(id: &str) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Removes the temp dirs of one request, returning the ones removed.
-pub fn remove_temp_dirs(id: &str) -> Vec<PathBuf> {
+/// Temp dirs of one request: entries under `$TMPDIR` carrying the request
+/// id in the name.
+#[must_use]
+pub fn temp_dirs_for(id: &str) -> Vec<PathBuf> {
+    let tmp = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".to_string());
+    temp_dirs_in(Path::new(&tmp), id)
+}
+
+/// Removes the temp dirs of one request under `tmp`, returning the removed.
+pub fn remove_temp_dirs_in(tmp: &Path, id: &str) -> Vec<PathBuf> {
     let mut removed = Vec::new();
-    for dir in temp_dirs_for(id) {
+    for dir in temp_dirs_in(tmp, id) {
         if std::fs::remove_dir_all(&dir).is_ok() {
             removed.push(dir);
         }
     }
     removed
+}
+
+/// Removes the temp dirs of one request, returning the ones removed.
+pub fn remove_temp_dirs(id: &str) -> Vec<PathBuf> {
+    let tmp = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".to_string());
+    remove_temp_dirs_in(Path::new(&tmp), id)
 }
 
 /// Shortest rendering of a GB figure (`18.5`, not `18.500000`), like the
@@ -163,11 +176,15 @@ pub fn session_alive(session: Option<&Value>) -> bool {
 /// Does the branch hold commits neither pushed nor integrated? The tip past
 /// `base` and outside `origin/main` means unpushed work; any git failure
 /// reads as unpushed (fail closed).
+/// Does the branch hold commits neither pushed nor integrated? The tip past
+/// `base` and outside `origin/main` means unpushed work; a missing branch
+/// holds nothing to protect. Any other git failure reads as unpushed
+/// (fail closed).
 #[must_use]
 pub fn unpushed_unintegrated(git: &dyn Git, project: &Path, branch: &str, base: &str) -> bool {
     let tip = match git.correr(project, &["rev-parse", &format!("refs/heads/{branch}")]) {
         Ok(t) => t.trim().to_string(),
-        Err(_) => return true,
+        Err(_) => return false,
     };
     if tip == base {
         return false;

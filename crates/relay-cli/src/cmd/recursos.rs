@@ -67,17 +67,23 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-/// `true` unless proven pushed and integrated (fail closed).
+/// `true` unless proven pushed and integrated (fail closed). The launch
+/// entry may be gone for old requests; the receipt carries the same fields.
 fn unpushed(root: &Path, receipts: &std::collections::BTreeMap<String, Value>, id: &str) -> bool {
-    let entry = relay_engine::lanzamiento::entrada(root, id, &GitCli);
-    let (Ok(entry), Some(receipt)) = (entry, receipts.get(id)) else {
+    let Some(receipt) = receipts.get(id) else {
         return true;
     };
-    let (project, branch, base) = (
-        PathBuf::from(text(&entry, "project")),
-        text(&entry, "branch"),
-        text(receipt, "base"),
-    );
+    let entry = relay_engine::lanzamiento::entrada(root, id, &GitCli).ok();
+    let field = |key: &str| {
+        entry
+            .as_ref()
+            .and_then(|e| e.get(key))
+            .or_else(|| receipt.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    };
+    let (project, branch) = (PathBuf::from(field("project")), field("branch"));
+    let base = text(receipt, "base");
     if branch.is_empty() || base.is_empty() || project.as_os_str().is_empty() {
         return true;
     }

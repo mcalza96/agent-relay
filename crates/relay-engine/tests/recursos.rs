@@ -8,8 +8,7 @@
 
 use relay_config::ProyectoConfig;
 use relay_engine::recursos::{
-    build_dirs, low_disk_line, plan, plan_sweep, remove_build_dirs, remove_temp_dirs,
-    temp_dirs_for, Candidate, Transition,
+    build_dirs, low_disk_line, plan, plan_sweep, remove_build_dirs, Candidate, Transition,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -63,13 +62,15 @@ fn pr_registered_frees_declared_build_dirs_and_keeps_tracked_files() {
     assert_eq!(removed, vec!["target".to_string(), "dist".to_string()]);
     assert!(wt.path().join("kept.rs").is_file(), "tracked files stay");
     // Escapes never apply: only output inside the worktree goes.
-    let outside = tempfile::tempdir().unwrap();
-    let evil = format!(
-        "../{}",
-        outside.path().file_name().unwrap().to_string_lossy()
-    );
-    assert!(remove_build_dirs(wt.path(), &[evil, "/abs".to_string()]).is_empty());
-    assert!(outside.path().is_dir());
+    let sibling = wt.path().parent().unwrap().join("outside-sibling");
+    std::fs::create_dir_all(&sibling).unwrap();
+    assert!(remove_build_dirs(
+        wt.path(),
+        &["../outside-sibling".to_string(), "/abs".to_string()]
+    )
+    .is_empty());
+    assert!(sibling.is_dir());
+    std::fs::remove_dir_all(&sibling).ok();
 }
 
 // Criterion 3: terminal transitions free everything when safe.
@@ -80,11 +81,16 @@ fn terminal_transitions_free_all_when_idle_and_integrated() {
     let wt = tempfile::tempdir().unwrap();
     let id = format!("sweep-{}", std::process::id());
     let tmp = tempfile::tempdir().unwrap();
-    std::env::set_var("TMPDIR", tmp.path());
     std::fs::create_dir_all(tmp.path().join(&id)).unwrap();
-    assert_eq!(temp_dirs_for(&id).len(), 1);
-    assert_eq!(remove_temp_dirs(&id).len(), 1);
-    assert!(temp_dirs_for(&id).is_empty());
+    assert_eq!(
+        relay_engine::recursos::temp_dirs_in(tmp.path(), &id).len(),
+        1
+    );
+    assert_eq!(
+        relay_engine::recursos::remove_temp_dirs_in(tmp.path(), &id).len(),
+        1
+    );
+    assert!(relay_engine::recursos::temp_dirs_in(tmp.path(), &id).is_empty());
     assert!(wt.path().is_dir());
 }
 
@@ -95,6 +101,32 @@ fn unpushed_unintegrated_work_keeps_the_worktree_with_the_reason() {
         plan(Transition::Terminal, false, true),
         relay_engine::recursos::Outcome::Keep("unpushed, unintegrated commit".to_string())
     );
+}
+
+// A missing branch holds nothing to protect: only a live branch can carry
+// unpushed work (fail closed still applies to every other git failure).
+#[test]
+fn missing_branch_is_not_unpushed_work() {
+    use relay_engine::recursos::unpushed_unintegrated;
+    use relay_git::arbol::FalsoGit;
+    use std::path::Path;
+    let git = FalsoGit::default();
+    assert!(!unpushed_unintegrated(
+        &git,
+        Path::new("/p"),
+        "dev/gone",
+        "base"
+    ));
+    let tip = "abc1234";
+    let git = FalsoGit::default()
+        .con("rev-parse refs/heads/dev/wip", Ok(tip))
+        .con("merge-base --is-ancestor abc1234 origin/main", Err(""));
+    assert!(unpushed_unintegrated(
+        &git,
+        Path::new("/p"),
+        "dev/wip",
+        "base"
+    ));
 }
 
 // Criterion 5: live session → kept with the reason.
