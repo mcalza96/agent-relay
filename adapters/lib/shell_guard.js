@@ -428,6 +428,24 @@ function bajoGestion(path, projectDir) {
   } catch { return false; }
 }
 
+// SESION-RELEVADA: la consulta (`inbox relevada`: registro + título +
+// lecturas) pliega el transcript del harness en cada llamada (~11 s en frío
+// en producción; el timeout de 10 s la mataba siempre: 596/596 líneas
+// `sesion-relevada` del log real eran `error-plugin` + fail-open). Un solo
+// punto para las dos llamadas (enforce + question): devuelve la salida o
+// null si falla.
+const RELEVADA_TIMEOUT_MS = 120000;
+
+function relevadaSalida(root, sessionID) {
+  try {
+    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+    return execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
+      { encoding: "utf8", timeout: RELEVADA_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
 export function enforceSesionRelevada(root, event, projectDir) {
   const sessionID = event.sessionID || "unknown";
   let etiqueta;
@@ -444,12 +462,8 @@ export function enforceSesionRelevada(root, event, projectDir) {
   // La comparación vive en Python. Si la consulta falla (sin buzón, sin
   // python), la regla se abstiene y las demás siguen: nunca convierte un
   // comando bloqueado por otra regla en permitido.
-  let salida;
-  try {
-    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    salida = execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
-      { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] }).trim();
-  } catch {
+  const salida = relevadaSalida(root, sessionID);
+  if (salida === null) {
     logBloqueo(root, sessionID, etiqueta, "error-plugin", "sesion-relevada");
     return;
   }
@@ -547,14 +561,8 @@ export function enforceMergearSoloPo(root, event, projectDir) {
 // Reglas de shell movidas desde el guard: se llaman solo desde el despachante.
 
 function sesionPmReclamado(root, sessionID) {
-  let salida;
-  try {
-    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    salida = execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
-      { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] }).trim();
-  } catch {
-    return null;
-  }
+  const salida = relevadaSalida(root, sessionID);
+  if (salida === null) return null;
   const m = salida.match(/^(relevada|vigente)\s+(PM-[\w.-]+)/);
   return m ? { estado: m[1], buzon: m[2] } : null;
 }

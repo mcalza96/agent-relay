@@ -1415,6 +1415,64 @@ class SesionRelevadaTest(unittest.TestCase):
         self.assertEqual(len(lineas), 1, lineas)
         return firmas._linea_bloqueo(lineas[0])
 
+    # Slow-query hook: production `inbox relevada` folds the harness
+    # transcript on every call (~11 s cold), which killed the 10 s guard
+    # timeout on every mutating command (596/596 `sesion-relevada` lines in
+    # the real log were `error-plugin` + fail-open). A PATH-first `python3`
+    # that sleeps first exercises that path deterministically.
+    _HOOK_LENTO = (f"const {{crear}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                   "delete process.env.AGENT_RELAY_BUZON;"
+                   "const [nombre, project, db, casos] = JSON.parse(process.argv[1]);"
+                   "process.env.OPENCODE_DB = db;"
+                   "let before;await crear(project).setup({location:{directory:project},"
+                   "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                   "const out=[];for(const [tool,sid,cmd] of casos){"
+                   "try{const input=tool==='write'?{path:cmd}:{command:cmd,workdir:project};"
+                   "await before({tool,input,sessionID:sid});out.push('permitido');}"
+                   "catch(e){out.push(e.message);}}"
+                   "console.log(JSON.stringify(out));")
+
+    def _python3_lento(self, segundos=15):
+        d = tempfile.mkdtemp(prefix="python3-lento-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        with open(os.path.join(d, "python3"), "w") as f:
+            f.write("#!/bin/sh\nsleep %d\nexec %s \"$@\"\n" % (segundos, sys.executable))
+        os.chmod(os.path.join(d, "python3"), 0o755)
+        return d
+
+    def _corre_lento(self, project, db, casos):
+        env = dict(os.environ)
+        env["PATH"] = self._python3_lento() + os.pathsep + env.get("PATH", "")
+        env.pop("AGENT_RELAY_BUZON", None)
+        out = subprocess.run(["node", "--input-type=module", "-e", self._HOOK_LENTO,
+                              json.dumps(["lento", project, db, casos])],
+                             capture_output=True, text=True, timeout=180, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_replaced_session_blocked_when_query_is_slow_without_plugin_error(self):
+        project, inbox, db = self.fixtures["t1"]
+        cerrar = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
+                  "--pedido SESION-RELEVADA --integrado abc123")
+        res = self._corre_lento(project, db, [["shell", "ses_OLD", cerrar]])
+        self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
+        self.assertIn("ses_NEW", res[0])
+        with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
+            contenido = f.read()
+        self.assertIn(" sesion-relevada ", contenido)
+        self.assertNotIn("error-plugin", contenido)
+
+    def test_live_session_allowed_same_command_when_query_is_slow_without_plugin_error(self):
+        project, inbox, db = self.fixtures["t2"]
+        cerrar = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
+                  "--pedido SESION-RELEVADA --integrado abc123")
+        res = self._corre_lento(project, db, [["shell", "ses_NEW", cerrar]])
+        self.assertEqual(res, ["permitido"], res)
+        with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
+            contenido = f.read()
+        self.assertNotIn("error-plugin", contenido)
+        self.assertNotIn(" sesion-relevada ", contenido)
+
     def _sin_relevada(self, inbox):
         log = os.path.join(inbox, ".bloqueos.log")
         if not os.path.exists(log):
