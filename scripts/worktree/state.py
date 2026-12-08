@@ -43,7 +43,6 @@ _FIJAS = {("rev-parse", "--show-toplevel"), ("rev-parse", "--git-common-dir"),
 _memo: dict = {}
 
 
-
 def _fija(args: tuple) -> bool:
     """Respuesta inmutable mientras exista el repo: raíz, SHAs completos y funciones puras.
 
@@ -79,7 +78,6 @@ def _fija(args: tuple) -> bool:
         return bool(SHA.match(args[1]))
     # `show <sha>:<ruta>`: el contenido de un archivo en un commit fijo no cambia.
     return cmd == "show" and bool(SHA.match(args[1].partition(":")[0])) and ":" in args[1]
-
 
 
 class Espera(ValueError):
@@ -131,7 +129,6 @@ def unlock_tolerante(repo: str, directory: str) -> None:
     except ValueError as exc:
         if "is not locked" not in str(exc):
             raise
-
 
 
 def _blobs_en_lote(project: str, base: str, relativos) -> dict:
@@ -189,14 +186,9 @@ def _validar_blobs(project: str, base: str, entradas: dict) -> None:
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
 
 
-
-
 def _location(project: str, request_id: str) -> tuple[str, str]:
     parent = Path(project).parent / ".scrum-worktrees" / Path(project).name
     return str(parent / _id(request_id)), f"dev/{request_id}"
-
-
-
 
 
 def _estado(project: str, directorio: str, publicar: bool = False) -> None:
@@ -232,7 +224,6 @@ def _estado(project: str, directorio: str, publicar: bool = False) -> None:
             if enlace: destino.symlink_to(origen, target_is_directory=True)
 
 
-
 def _ancestor(project: str, older: str, newer: str) -> bool:
     clave = (project, "ancestro", older, newer)
     if clave in _memo:
@@ -245,12 +236,10 @@ def _ancestor(project: str, older: str, newer: str) -> bool:
     return result.returncode == 0
 
 
-
 def _main_fresco(project: str) -> str:
     """SHA de origin/main recién traído: todo worktree nace de ahí, nunca de un main local atrasado."""
     git(project, "fetch", "origin", refmain.NOMBRE)
     return git(project, "rev-parse", refmain.COMMIT)
-
 
 
 def _binding(root: str, project: str) -> str:
@@ -272,7 +261,6 @@ def _binding(root: str, project: str) -> str:
     if Path(gestion.inbox_root(project)).resolve() != Path(root).resolve():
         raise ValueError("el buzón no corresponde al proyecto explícito")
     return project
-
 
 
 # LANZAR-POR-RUTA: un solo resolutor del lanzador por ruta. Vive aquí, donde
@@ -364,7 +352,6 @@ def _entry(root: str, request_id: str) -> dict:
     return entry
 
 
-
 def _proyectos_del_buzon(root: str) -> list[str]:
     """Proyectos que este buzón ya conoce (lanzamientos, recibos, cola y líneas).
 
@@ -394,7 +381,6 @@ def _proyectos_del_buzon(root: str) -> list[str]:
     return proyectos
 
 
-
 def _clean(directory: str) -> None:
     sucios = git(directory, "status", "--porcelain", "--untracked-files=all", ":!target/")
     if sucios:
@@ -417,7 +403,6 @@ def _commit(project: str, value: str) -> str:
     if not re.fullmatch(r"[0-9a-fA-F]{7,40}", value):
         raise ValueError("se requiere un SHA de commit")
     return git(project, "rev-parse", f"{value}^{{commit}}")
-
 
 
 def _ruta_ticket(entry: dict) -> Path | None:
@@ -452,7 +437,6 @@ def es_de_adapter(ruta: str) -> bool:
 DECISIONES = "Decisiones fuera del ticket"
 
 
-
 def _seccion(reporte: Path | None, titulo: str) -> str | None:
     """La sección `## <titulo>` del reporte en una línea; None si no está."""
     if reporte is None or not reporte.is_file():
@@ -460,7 +444,6 @@ def _seccion(reporte: Path | None, titulo: str) -> str | None:
     m = re.search(rf"^##\s*{re.escape(titulo)}\s*\n(.*?)(?=^##\s|\Z)",
                   reporte.read_text(encoding="utf-8", errors="replace"), re.M | re.S)
     return " ".join(m.group(1).split()) if m else None
-
 
 
 def nacio_muerta(root: str, entry: dict, port=None, ahora: datetime | None = None) -> bool:
@@ -559,7 +542,6 @@ def _idle(root: str, entry: dict, db_path: str = "") -> None:
         raise ValueError("la sesión no está observada como terminada/idle")
 
 
-
 def _detener(root: str, entry: dict) -> None:
     """Interrumpe el turno del dev por el puerto y relee el estado una sola vez.
 
@@ -586,25 +568,10 @@ def _detener(root: str, entry: dict) -> None:
             "sigue ocupada tras interrumpirla; repite")
 
 
-
-def _integrated(entry: dict, sha: str, tip: str) -> None:
-    result = subprocess.run(["git", "-C", entry["project"], "merge-base", "--is-ancestor", tip, sha],
-                            capture_output=True)
-    if result.returncode == 0:
-        return
-    if result.returncode != 1:
-        raise ValueError("no se pudo comprobar la integración")
-    lines = git(entry["project"], "cherry", sha, tip, entry["base"]).splitlines()
-    if not lines or any(not line.startswith("- ") for line in lines):
-        raise ValueError("el commit entregado todavía no está integrado en main")
-
-
-
 # Dueño 2026-11-17 (TEMPORIZADORES en costos): una auditoría de solo lectura no deja commit ni PR,
 # y su cierre quedaba a mano (worktree y rama ancla vivos, fila editada sin flujo). La Lane se lee
 # de STATUS.md, nunca de un flag: sin fila única o con otra Lane, el cierre sin merge falla.
 SOLO_LECTURA = "solo lectura"
-
 
 
 def lane(gestion: str, ticket: str) -> str | None:
@@ -616,11 +583,9 @@ def lane(gestion: str, ticket: str) -> str | None:
     return " ".join(filas[0][2][1].strip("* ").lower().replace("-", " ").split())
 
 
-
 def close_sin_merge_command(root: str, request_id: str, reporte: str = "<ruta-del-reporte>") -> str:
     return shlex.join([_contrato.INTERPRETE, _contrato.HERRAMIENTA, "cerrar", str(Path(root).resolve()),
                        "--pedido", request_id, "--sin-merge", "--reporte", reporte])
-
 
 
 class CheckoutConCambios(ValueError):
@@ -665,7 +630,6 @@ def _avanzar_main(project: str, remote: str) -> None:
     git(project, "update-ref", refmain.LOCAL, remote, old)
 
 
-
 def _traer_main(project: str, *, reintentos: int = 3, espera: float = 0.2) -> str:
     """fetch + avance directo de main local; retorna el tip remoto.
 
@@ -688,7 +652,6 @@ def _traer_main(project: str, *, reintentos: int = 3, espera: float = 0.2) -> st
     return remote
 
 
-
 def sync_main(project: str, expected: str) -> None:
     """Actualiza solo main, nunca el checkout/index compartidos de otra rama."""
     git(project, "fetch", "origin", refmain.NOMBRE)
@@ -696,7 +659,6 @@ def sync_main(project: str, expected: str) -> None:
     if remote != expected:
         raise ValueError("origin/main cambió; usa el SHA remoto actual y repite el cierre")
     _avanzar_main(project, remote)
-
 
 
 def _limpiar_worktree(directory: str) -> None:
