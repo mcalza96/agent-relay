@@ -111,10 +111,7 @@ fn dichos(root: &Path, objeto: &str, head: &str) -> Vec<String> {
 fn sin_leer(root: &Path, buzon: &str, mid: &str) -> bool {
     Mailbox::new(root, buzon)
         .and_then(|b| b.messages())
-        .map(|ms| {
-            ms.iter()
-                .any(|m| m.id == mid && m.unread())
-        })
+        .map(|ms| ms.iter().any(|m| m.id == mid && m.unread()))
         .unwrap_or(false)
 }
 
@@ -182,9 +179,8 @@ pub fn alarma_infra_interrumpida(
     e: &dyn Entorno,
 ) -> Result<Option<String>, String> {
     let cabeza = head_de(p);
-    let objeto = p
-        .pr
-        .map_or_else(|| "PR None".to_string(), |n| format!("PR {n}"));
+    let objeto =
+        p.pr.map_or_else(|| "PR None".to_string(), |n| format!("PR {n}"));
     let k = (
         "merge".to_string(),
         objeto,
@@ -230,9 +226,7 @@ pub fn alarma_merge_rojo(
 ) -> Result<Option<String>, String> {
     let e = m.entorno();
     let head = head_de(p);
-    let pr_txt = p
-        .pr
-        .map_or_else(|| "None".to_string(), |n| n.to_string());
+    let pr_txt = p.pr.map_or_else(|| "None".to_string(), |n| n.to_string());
     let (_, objeto, hclave) = clave(p.pr, &head);
     let ticket = Some(p.id.as_str());
     let cuando = e.cuando();
@@ -266,10 +260,7 @@ pub fn alarma_merge_rojo(
                 p.id
             );
             let plano = llano(&texto);
-            if dichos(root, &objeto, &hclave)
-                .iter()
-                .any(|t| t == &plano)
-            {
+            if dichos(root, &objeto, &hclave).iter().any(|t| t == &plano) {
                 return Ok(None);
             }
             envio::enviar(
@@ -337,12 +328,7 @@ pub fn alarma_merge_rojo(
         let enviadas = enviar_uno(root, e, "autorizacion", &base, ticket, p.pr, None)?;
         mid_autorizacion = enviadas.first().map(|(_, m)| m.clone());
         for (buzon, mid) in enviadas {
-            hechas.push((
-                "autorizacion".to_string(),
-                buzon,
-                mid,
-                plano_base.clone(),
-            ));
+            hechas.push(("autorizacion".to_string(), buzon, mid, plano_base.clone()));
         }
     }
     let texto_tec = match mid_autorizacion.as_deref() {

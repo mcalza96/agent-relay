@@ -139,7 +139,10 @@ fn a_red_main_already_has_waits_without_asking_the_pm() {
         .unwrap()
         .unwrap();
     assert!(t.starts_with("[bloqueo] #7 main rojo, en espera"), "{t}");
-    assert!(t.contains(&format!("relay gate_cola estado {}", fila.id)), "{t}");
+    assert!(
+        t.contains(&format!("relay gate_cola estado {}", fila.id)),
+        "{t}"
+    );
     let p = cola_io::leer(d.path()).unwrap().remove(0);
     assert_eq!(p.estado, "espera");
     assert_eq!(p.espera_main_sha.as_deref(), Some("m1"));
@@ -158,7 +161,10 @@ fn a_red_main_that_moved_requeues_the_pr() {
         .unwrap()
         .unwrap();
     assert!(t.contains("main rojo, reencolado"), "{t}");
-    assert!(t.contains(&format!("relay gate_cola estado {}", fila.id)), "{t}");
+    assert!(
+        t.contains(&format!("relay gate_cola estado {}", fila.id)),
+        "{t}"
+    );
     let p = cola_io::leer(d.path()).unwrap().remove(0);
     assert_eq!(p.estado, "encolado");
     assert_eq!(p.resto["reencolado_main_sha"], "m2");
@@ -340,9 +346,15 @@ fn every_red_notice_is_one_short_line_naming_its_gate_row() {
     let m2 = prueba(e.path(), "pr-rojo", "m1");
     pares.push((
         fila2.id.clone(),
-        alarma_merge_rojo(&root2, &fila2, "rechazado", "Candados: 2 assert borrados", &m2)
-            .unwrap()
-            .unwrap(),
+        alarma_merge_rojo(
+            &root2,
+            &fila2,
+            "rechazado",
+            "Candados: 2 assert borrados",
+            &m2,
+        )
+        .unwrap()
+        .unwrap(),
     ));
     let (f, root3, fila3) = gestion();
     let m3 = prueba(f.path(), "main-rojo", "m1");
