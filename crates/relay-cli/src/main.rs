@@ -58,6 +58,8 @@ mod dev_worktree_revisar;
 mod dev_worktree_sin_merge;
 #[path = "cmd/dev_worktree_tras_merge.rs"]
 mod dev_worktree_tras_merge;
+#[path = "cmd/dist.rs"]
+mod dist;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
@@ -287,6 +289,20 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("check_report")
             .about("report evidence blocks (native, RUST-84A-1): <report> [--run] [--only N...] [--mask REGEX...]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-92-DIST: `dist build|publish|update` is native (part A).
+    toplevel = toplevel.subcommand(
+        Command::new("dist")
+            .about("distribution (native, RUST-92-DIST): build|publish|update")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -528,6 +544,8 @@ fn main() {
             let args = remaining(&matches, subcommand);
             std::process::exit(lanzables::run(&args));
         }
+        // RUST-92-DIST: `dist build|publish|update` is native (part A).
+        "dist" => std::process::exit(dist::run(&remaining(&matches, subcommand))),
         // RUST-50: `motor` is native (daemon, tick, install preview).
         // The Python background keeps running until RUST-53A retires it;
         // both daemons own disjoint data.
