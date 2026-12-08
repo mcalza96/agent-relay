@@ -81,7 +81,8 @@ pub fn pasar(
 pub const CADA_S: i64 = 300;
 
 /// [`pasar`] when the last one of this inbox ran [`CADA_S`] ago or more; the
-/// mark lives beside `eventos.db`.
+/// mark lives beside `eventos.db`. A `trabados.off` file there turns the
+/// pass off for that project (owner, 2026-12-08: off for a dormant project).
 pub fn pasar_si_toca(
     base: &Connection,
     raiz: &Path,
@@ -91,6 +92,9 @@ pub fn pasar_si_toca(
     ejecutor: &dyn Ejecutor,
 ) -> Vec<String> {
     let marca = relay_log::ruta_db(raiz).with_file_name("trabados.ts");
+    if marca.with_file_name("trabados.off").exists() {
+        return Vec::new();
+    }
     let ultima: i64 = std::fs::read_to_string(&marca)
         .ok()
         .and_then(|t| t.trim().parse().ok())
