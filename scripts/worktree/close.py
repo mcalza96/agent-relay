@@ -85,7 +85,11 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str = "")
 
 
 def rebase(root: str, request_id: str, db_path: str = "", mode: str | None = None) -> dict:
-    """RUST-66 step 2: `relay dev_worktree reubicar` is native."""
+    """RUST-66 step 2: `relay dev_worktree reubicar` is native; the records
+    merge driver (Python, `fusionar_registro`) is ensured before it merges."""
+    if not mode:
+        from core.receipt_contract import asegurar_driver_registros
+        asegurar_driver_registros(_entry(root, request_id)["project"])
     return _nativo("reubicar", root, "--pedido", request_id, *([f"--{mode}"] if mode else []))
 
 
