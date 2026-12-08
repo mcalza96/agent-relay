@@ -83,9 +83,6 @@ class EtiquetaAccionTest(unittest.TestCase):
                         and llamada.func.attr == "send" and isinstance(llamada.func.value, ast.Name)
                         and llamada.func.value.id == "inbox"):
                     continue
-                if archivo == "scripts/worktree/pr_watch.py" and llamada.lineno == 261:
-                    self.assertIn("[encargo] Cierre pendiente", (ROOT / archivo).read_text(encoding="utf-8"))
-                    continue
                 prefijos_envio = prefijos(llamada.args[3])
                 self.assertTrue(bool(prefijos_envio & permitidas),
                                 f"{archivo}:{llamada.lineno}: envío sin etiqueta permitida")

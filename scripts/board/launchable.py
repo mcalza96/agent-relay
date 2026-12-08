@@ -268,15 +268,6 @@ def _diff_linea(linea: dict) -> set[str]:
     return set(_respuesta("plan.diff_linea", {"linea": dict(linea)})["archivos"])
 
 
-def _diff_pedido(entry: dict, gestion: str) -> set[str]:
-    """Diff del pedido: `base...rama` + `git status` del worktree (`plan.diff_pedido`)."""
-    return set(_respuesta("plan.diff_pedido",
-                          {"entry": dict(entry),
-                           "gestion": str(gestion),
-                           "casa": _casa()})["archivos"])
-
-
-
 def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
     """Un [encargo] por ticket y condición: la marca durable evita el doble aviso.
 

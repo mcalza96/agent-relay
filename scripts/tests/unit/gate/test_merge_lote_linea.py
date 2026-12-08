@@ -1,7 +1,7 @@
 """MERGE-LOTE-LINEA · el merge automático de una PR de lote usa una sola fuente de línea.
 
 El recibo manda (el lote lo escribe al entregar) y el lanzamiento solo cubre
-el hueco; `continuar_merge`, `merge_si_cumple` y `_encolar_cli` resuelven por
+el hueco; `continuar_merge` y `merge_si_cumple` resuelven por
 ahí, y el lote sin UI mergea por línea sin exigir preview (#994).
 
 Semillas del ticket Rust equivalente: FuenteUnica (recibo-manda /
@@ -9,7 +9,7 @@ lanzamiento-cubre / sin-línea), ContinuarMergeEncuentraPedido,
 MismaLineaEnAutoYEnCli, LoteSinUiSinPreview, LoteConUiExigePreview.
 
 Todo con dobles (protocolo-tests M-49): ni git ni gh ni suites reales. Reales
-son `linea_del_pedido`, `continuar_merge`, `merge_si_cumple`, `_encolar_cli`
+son `linea_del_pedido`, `continuar_merge`, `merge_si_cumple`
 y `_mergear_linea` (con turno, fusión y cierre doblados).
 """
 import json
@@ -129,11 +129,11 @@ class ContinuarMergeEncuentraPedidoTest(BaseLinea):
                          (str(self.root), LINEA, [PID1], PR))
 
 
-@integracion  # RUST-61: merge_si_cumple/_encolar_cli leen ui del binario real
+@integracion  # RUST-61: merge_si_cumple lee ui del binario real
 @lento("ui de la PR en el binario relay")
 class MismaLineaEnAutoYEnCliTest(BaseLinea):
-    """Criterio 2: `merge_si_cumple` y `_encolar_cli` resuelven la misma
-    línea ante el mismo caso (recibo con línea, lanzamiento sin ella)."""
+    """Criterio 2: `merge_si_cumple` resuelve la línea del recibo
+    (recibo con línea, lanzamiento sin ella)."""
 
     def _dobles_auto_y_cli(self):
         self._recibo(PID1)
@@ -152,18 +152,7 @@ class MismaLineaEnAutoYEnCliTest(BaseLinea):
         auto = dict(encolar.call_args.kwargs)
         self.assertEqual(auto.get("linea"), LINEA)
         self.assertIsNone(auto.get("request_id"))
-        encolar.reset_mock()
-        with patch.object(dw_cierre, "_pedidos_de_pr",
-                          return_value=[PID1]), \
-             patch.object(dw_cierre, "_entry",
-                          return_value={"id": PID1, "project": str(self.project)}), \
-             patch.object(dw_cierre, "_pedido_de_pr",
-                          side_effect=AssertionError("debió ir por línea")):
-            aprobaciones._encolar_cli(str(self.root), None, PR, None, head=SHA)
-        cli = dict(encolar.call_args.kwargs)
-        self.assertEqual(cli.get("linea"), LINEA)
-        self.assertIsNone(cli.get("request_id"))
-        self.assertEqual(cli.get("linea"), auto.get("linea"))
+        # The CLI half is native: merge_cli.rs::a_line_pr_goes_by_its_line_like_the_auto_merge.
 
 
 @integracion  # RUST-61: _mergear_linea lee ui del binario real
@@ -186,7 +175,7 @@ class LoteSinUiTest(BaseLinea):
                      side_effect=lambda root, i: {"id": i, "project": str(self.project),
                                                   "pm": "PM-x", "ticket": "T-1"}).start()
         patch.object(dw_cierre, "_merge_pr", return_value=NUEVO).start()
-        cerrar = patch.object(dw_cierre, "close_line",
+        cerrar = patch.object(dw_cierre, "_nativo",
                               return_value={"cerrados": [PID1, PID2],
                                             "sin_integrar": []}).start()
         patch.object(ruteo, "enviar", return_value="M-1").start()

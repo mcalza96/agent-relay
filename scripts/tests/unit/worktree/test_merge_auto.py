@@ -160,13 +160,12 @@ class MergeAutoTest(unittest.TestCase):
         con_linea = lambda root, pid: {**self._entry_doble(root, pid), "linea": "linea-x"}
         with patch.object(dw_cierre, "_entry", side_effect=con_linea), \
              patch.object(dw_cierre, "_merge_pr", return_value=self.nuevo), \
-             patch.object(dw_cierre, "close_line", return_value={
-                 "cerrados": [PID], "sin_integrar": []}) as cerrar, \
+             patch.object(dw_cierre, "_nativo", return_value={"cerrados": [PID]}) as cerrar, \
              patch.object(inbox, "send", return_value="M-1"):
             resultado = dw_cierre.mergear(str(self.root), None, PR, ":memory:",
                                           head=self.sha, merge_auto=True)
         cerrar.assert_called_once()
-        self.assertEqual(cerrar.call_args[0][1], "linea-x")
+        self.assertIn("linea-x", cerrar.call_args[0])
         self.assertEqual(resultado["cerrados"], [PID])
 
     # 2 · política por dato del PR ------------------------------------------
@@ -206,7 +205,7 @@ class MergeAutoTest(unittest.TestCase):
     def test_mergear_sin_preview_no_rechaza_en_modo_auto(self):
         with patch.object(dw_cierre, "_entry", side_effect=self._entry_doble), \
              patch.object(dw_cierre, "_merge_pr", return_value=self.nuevo) as merge_pr, \
-             patch.object(dw_cierre, "close", return_value={"status": "closed"}) as close, \
+             patch.object(dw_cierre, "cerrar_merge_pedido", return_value={"status": "closed"}) as close, \
              patch.object(inbox, "send", return_value="M-1"):
             dw_cierre.mergear(str(self.root), PID, PR, ":memory:",
                               head=self.sha, merge_auto=True)
@@ -253,7 +252,7 @@ class MergeAutoTest(unittest.TestCase):
         self._firma("tecnica")
         parches, empujes = self._dobles_merge(_exigir_aprobacion=lambda *_a: [])
         with contextlib.ExitStack() as pila, \
-             patch.object(dw_cierre, "close", return_value={"status": "closed"}), \
+             patch.object(dw_cierre, "cerrar_merge_pedido", return_value={"status": "closed"}), \
              patch.object(inbox, "send", return_value="M-1"):
             for parche in parches:
                 pila.enter_context(parche)

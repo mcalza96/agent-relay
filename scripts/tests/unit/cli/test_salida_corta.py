@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from worktree import approvals as dw_aprobaciones
 from worktree import close as dw_cierre
 from worktree import delivery as dw_entrega
 import cli.dev_worktree as dw
@@ -49,11 +48,6 @@ class SalidaCortaTest(unittest.TestCase):
              (dw_entrega, "deliver"),
              {"id": PEDIDO, "status": "gate-encolado", "gate_pedido": "g-1", "sha": SHA},
              ["id", "status", "gate_pedido", "sha", "recibo"]),
-            ("PO mergear", ["mergear", INBOX, "--pedido", PEDIDO],
-             (dw_aprobaciones, "_mergear_encolado"),
-             _recibo(entregado=False, pr=7, pr_head=HEAD, integrado="d" * 40,
-                     despliegue={"estado": "publicado"}),
-             ["id", "status", "pr", "head", "integrado", "despliegue", "recibo"]),
             ("PO cerrar", ["cerrar", INBOX, "--pedido", PEDIDO, "--integrado", "d" * 40],
              (dw_cierre, "close"),
              _recibo(entregado=False, despliegue={"estado": "publicado"}),

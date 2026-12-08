@@ -136,8 +136,6 @@ class ReciboVerifiedMergeadoTest(unittest.TestCase):
         self.addCleanup(pila.close)
         _lanzado(self.root, entry)
         pila.enter_context(mock.patch.dict(os.environ, {"SCRUM_GESTION": str(self.gestion)}))
-        pila.enter_context(mock.patch.object(dw_cierre, "_borrar_rama_remota", return_value=None))
-        pila.enter_context(mock.patch.object(dw_lineas, "_borrar_rama_remota", return_value=None))
 
     @lento("git real: bare, worktree, merge en main y retiro a medias del worktree")
     def test_1_cierra_desde_verified_con_la_carpeta_sin_git(self):
@@ -176,17 +174,6 @@ class ReciboVerifiedMergeadoTest(unittest.TestCase):
         recibo = json.loads((self.root / ".lanzar" / f"{PID}.delivery").read_text())
         self.assertEqual(recibo["status"], "verified")
         self._rama_apunta(entry, branch_tip)
-
-    @lento("git real: `descartar` sobre el recibo verified orienta al cierre")
-    def test_4_descartar_orienta(self):
-        entry, _data, _merge, _directory, _tip = self._entrega_verified()
-        self._linea()
-        self._parches(entry)
-
-        with self.assertRaises(ValueError) as ctx:
-            dw_cierre.descartar(str(self.root), PID, "ya mergeado", "db-falsa")
-
-        self.assertIn(f"cerrar --pedido {PID} --integrado", str(ctx.exception))
 
 
 if __name__ == "__main__":

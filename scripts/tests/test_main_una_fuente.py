@@ -174,9 +174,6 @@ class ConMainLocalAtrasado(unittest.TestCase):
                          self.remoto)
         self.assertIsNone(inbox._linea_en_main(str(self.project), "pm/local", self.base))
 
-    def test_en_main_de_cierre_ignora_un_commit_solo_local(self):
-        self.assertTrue(cierre._en_main(str(self.project), self.remoto))
-        self.assertFalse(cierre._en_main(str(self.project), self.local))
 
 
 if __name__ == "__main__":

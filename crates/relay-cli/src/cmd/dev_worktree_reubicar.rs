@@ -1,0 +1,250 @@
+//! `relay dev_worktree reubicar <root> --pedido ID [--continuar|--abortar]`
+//! (RUST-66 step 2, MD-4): brings a delivery without a line onto the current
+//! `origin/main` by a merge in its own worktree. Port of
+//! `worktree/close.py::rebase`. Only on conflict: a registered PR whose
+//! merge with main is clean is integrated by the merge row (SOLO-CONFLICTO).
+
+use crate::dev_worktree_cerrar_pasos::{leer, texto};
+use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
+use crate::dev_worktree_sin_merge::exigir_limpio;
+use relay_engine::cierre_git::marker_coincide;
+use relay_engine::lanzamiento::entrada;
+use relay_git::arbol::{Git, GitCli};
+use relay_request::lineas_sync::metadata;
+use relay_request::recibo_escritor::{self, Cambio};
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+
+/// REUBICAR-SOBRE-ORIGIN: the base gate and merge use, not the local `main`.
+const MAIN: &str = "refs/remotes/origin/main";
+const LLAVES: [&str; 7] = [
+    "id",
+    "project",
+    "branch",
+    "base",
+    "gestion",
+    "directory",
+    "session",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Modo {
+    Empezar,
+    Continuar,
+    Abortar,
+}
+
+fn correr(git: &dyn Git, dir: &Path, args: &[&str]) -> Result<String, String> {
+    git.correr(dir, args)
+        .map(|s| s.trim().to_string())
+        .map_err(|e| e.to_string())
+}
+
+/// The git operation left half-done in the worktree (`merge` or `rebase`).
+fn en_curso(git: &dyn Git, dir: &Path) -> Option<&'static str> {
+    [
+        ("MERGE_HEAD", "merge"),
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase"),
+    ]
+    .into_iter()
+    .find(|(nombre, _)| {
+        correr(git, dir, &["rev-parse", "--git-path", nombre]).is_ok_and(|r| dir.join(r).exists())
+    })
+    .map(|(_, modo)| modo)
+}
+
+fn cambiar(
+    root: &Path,
+    id: &str,
+    esperado: &Value,
+    datos: Map<String, Value>,
+    quitar: bool,
+) -> Result<Value, String> {
+    let cambio = Cambio {
+        datos,
+        quitar: if quitar {
+            vec!["reubicando".into()]
+        } else {
+            Vec::new()
+        },
+        esperado: Some(esperado.clone()),
+        ..Cambio::default()
+    };
+    recibo_escritor::actualizar(root, id, &cambio, "reubicar")
+}
+
+/// Starts, continues or aborts the move of request `id` onto origin/main.
+pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Value, String> {
+    let entry = entrada(root, id, git)?;
+    let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
+    let mut data = leer(&ruta).ok_or("falta una entrega con commit")?;
+    if LLAVES.iter().any(|k| data.get(*k) != entry.get(*k)) {
+        return Err("la entrega no corresponde al lanzamiento".into());
+    }
+    if texto(&data, "status") != "delivered" {
+        return Err("solo una entrega pendiente admite reubicar".into());
+    }
+    let linea = texto(&entry, "linea");
+    if !linea.is_empty() {
+        let r = root.display();
+        return Err(format!(
+            "el pedido {id} está en la línea {linea}: no se reubica por pedido; el PM lo integra \
+             con `relay dev_worktree integrar {r} --pedido {id}` y pone la línea al día con \
+             `relay dev_worktree linea sincronizar {r} --linea {linea}`"
+        ));
+    }
+    let project = PathBuf::from(texto(&entry, "project"));
+    exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;
+    let dir = PathBuf::from(texto(&entry, "directory"));
+    if !marker_coincide(metadata(&dir)?.as_ref(), &entry) {
+        return Err("metadata no coincide".into());
+    }
+    let mut pendiente = data.get("reubicando").filter(|v| v.is_object()).cloned();
+    match (modo, &pendiente) {
+        (Modo::Empezar, Some(_)) => {
+            return Err("reubicación en curso; usa --continuar o --abortar".into())
+        }
+        (Modo::Empezar, None) => {
+            let commit = texto(&data, "commit").to_string();
+            if correr(git, &dir, &["rev-parse", "HEAD"])? != commit {
+                return Err("el worktree avanzó después de entregar".into());
+            }
+            exigir_limpio(git, &dir)?;
+            let sobre = correr(git, &project, &["rev-parse", MAIN])?;
+            let ancestro = ["merge-base", "--is-ancestor", &sobre, &commit];
+            if git.correr(&project, &ancestro).is_ok() {
+                return Ok(data);
+            }
+            let arbol = [
+                "merge-tree",
+                "--write-tree",
+                "--no-messages",
+                &sobre,
+                &commit,
+            ];
+            if data.get("pr").is_some_and(|p| !p.is_null()) && git.correr(&project, &arbol).is_ok()
+            {
+                return Err(format!(
+                    "no hace falta reubicar: la fusión del pedido con origin/main {} es limpia \
+                     y la fila de merge la integra; reubica solo con conflicto",
+                    &sobre[..12.min(sobre.len())]
+                ));
+            }
+            let p = json!({"desde": commit, "sobre": sobre});
+            let mut datos = Map::new();
+            datos.insert("reubicando".into(), p.clone());
+            data = cambiar(root, id, &data, datos, false)?;
+            pendiente = Some(p);
+            let rama = texto(&entry, "branch");
+            let corto = &sobre[..12.min(sobre.len())];
+            let mensaje = format!("Sincroniza {rama} con main {corto}");
+            if git
+                .correr(&dir, &["merge", "--no-ff", "-m", &mensaje, &sobre])
+                .is_err()
+            {
+                return Err(format!(
+                    "conflicto al reubicar sobre origin/main {corto}: resuélvelo en {}, haz git \
+                     add y repite con --continuar (o --abortar)",
+                    dir.display()
+                ));
+            }
+        }
+        (_, None) => return Err("no hay reubicación en curso".into()),
+        (Modo::Abortar, Some(p)) => {
+            if let Some(op) = en_curso(git, &dir) {
+                correr(git, &dir, &[op, "--abort"])?;
+            }
+            if correr(git, &dir, &["rev-parse", "HEAD"])? != texto(p, "desde") {
+                return Err(
+                    "el worktree no volvió a la entrega original; requiere revisión".into(),
+                );
+            }
+            return cambiar(root, id, &data, Map::new(), true);
+        }
+        (Modo::Continuar, Some(_)) => {
+            let sin = correr(git, &dir, &["diff", "--name-only", "--diff-filter=U"])?;
+            if !sin.is_empty() {
+                let lista: Vec<&str> = sin.lines().collect();
+                return Err(format!("conflictos sin resolver: {}", lista.join(", ")));
+            }
+            if let Some(op) = en_curso(git, &dir) {
+                let args: &[&str] = if op == "merge" {
+                    &["-c", "core.editor=true", "commit", "--no-edit"]
+                } else {
+                    &["-c", "core.editor=true", "rebase", "--continue"]
+                };
+                correr(git, &dir, args).map_err(|e| format!("git {op}: {e}"))?;
+            }
+        }
+    }
+    let p = pendiente.unwrap_or_default();
+    let head = correr(git, &dir, &["rev-parse", "HEAD"])?;
+    let rama = format!("refs/heads/{}", texto(&entry, "branch"));
+    if correr(git, &dir, &["symbolic-ref", "HEAD"])? != rama {
+        return Err("el worktree no quedó en la rama del pedido".into());
+    }
+    for k in ["sobre", "desde"] {
+        correr(
+            git,
+            &project,
+            &["merge-base", "--is-ancestor", texto(&p, k), &head],
+        )?;
+    }
+    exigir_limpio(git, &dir)?;
+    let mut reubicada = data
+        .get("reubicada")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    reubicada.push(p);
+    let mut datos = Map::new();
+    datos.insert("commit".into(), head.into());
+    datos.insert("reubicada".into(), reubicada.into());
+    if data.get("preview_current").is_some() {
+        datos.insert("preview_current".into(), false.into());
+    }
+    cambiar(root, id, &data, datos, true)
+}
+
+/// `args` start at `reubicar`.
+pub fn run(args: &[String]) -> i32 {
+    let root = args
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(i, a)| (!a.starts_with("--") && args[i - 1] != "--pedido").then_some(a));
+    let pedido = args
+        .windows(2)
+        .find(|w| w[0] == "--pedido")
+        .map(|w| w[1].as_str());
+    let continuar = args.iter().any(|a| a == "--continuar");
+    let abortar = args.iter().any(|a| a == "--abortar");
+    let (Some(root), Some(id), false) = (root, pedido, continuar && abortar) else {
+        eprintln!("uso: relay dev_worktree reubicar <root> --pedido ID [--continuar|--abortar]");
+        return 2;
+    };
+    let modo = match (continuar, abortar) {
+        (true, _) => Modo::Continuar,
+        (_, true) => Modo::Abortar,
+        _ => Modo::Empezar,
+    };
+    let root = std::path::absolute(root).unwrap_or_else(|_| PathBuf::from(root));
+    match reubicar(&root, id, modo, &GitCli) {
+        Ok(v) if args.iter().any(|a| a == "--completo") => {
+            println!("{v}");
+            0
+        }
+        Ok(v) => {
+            println!("{}", crate::dev_worktree::resumir(v, &root));
+            0
+        }
+        Err(e) => {
+            eprintln!(
+                "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
+                 conserva el error completo (sin ocultarlo con tail)."
+            );
+            2
+        }
+    }
+}

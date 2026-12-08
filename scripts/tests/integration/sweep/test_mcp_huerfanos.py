@@ -1,10 +1,11 @@
 """MCP-HUERFANOS: al terminar un dev no quedan procesos con cwd en su worktree.
 
 La regla común (`wake_nucleo.terminar_procesos_worktree`, por cwd y sin
-nombrar ningún harness) la llaman la detección (`vigilar.avisar_terminados`,
-una vez por dev) y el retiro (`dw/nucleo._retirar_worktree`, que cubre
-`cerrar` y `descartar`). `liberar(sid, directorio)` libera el estado del
-harness; la base no hace nada.
+nombrar ningún harness) la llama la detección (`vigilar.avisar_terminados`,
+una vez por dev). `liberar(sid, directorio)` libera el estado del
+harness; la base no hace nada. El retiro del worktree es nativo
+(`dev_worktree_retiro::retire_with`) y termina esos procesos antes del
+`worktree remove`.
 """
 import importlib.util
 import inspect
@@ -24,8 +25,6 @@ import wakeup.wake_loop as wake_nucleo  # noqa: E402
 import sweep.watch as vigilar  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from worktree import state as dw_nucleo  # noqa: E402
-from worktree import close as dw_cierre  # noqa: E402
 from doble_ficticio import con_controles
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -188,36 +187,6 @@ class DeteccionLimpiaTest(unittest.TestCase):
         self.assertIn("sigue vivo", texto)
 
 
-class RetiroLimpiaTest(unittest.TestCase):
-    def _sleep_en(self, cwd):
-        """Proceso real del fixture, nunca en el cuerpo del test (T1)."""
-        import subprocess
-        p = subprocess.Popen(["/bin/sleep", "60"], cwd=cwd)
-        self.addCleanup(_terminar_hijo, p)
-        return p
-
-    @integracion
-    @lento('sleep real en el worktree: el retiro lo mata antes de fallar')
-    def test_retirar_mata_antes_de_fallar(self):
-        import contextlib
-        import io
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        wt = os.path.join(tmp.name, "wt-dev")
-        os.makedirs(wt)
-        p = self._sleep_en(wt)
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(ValueError):
-                dw_nucleo._retirar_worktree(tmp.name, wt)
-        self.assertIsNotNone(p.poll(), "el retiro mata el proceso con cwd dentro")
-
-    def test_cerrar_y_descartar_pasan_por_el_retiro(self):
-        self.assertIn("_retirar_worktree", inspect.getsource(dw_cierre.descartar))
-        cerrar = os.path.join(HERE, "..", "..", "crates/relay-cli/src/cmd/dev_worktree_cerrar.rs")
-        with open(cerrar, encoding="utf-8") as f:  # RUST-66-CERRAR: the close is native
-            self.assertIn("retirar_worktree(&git, &project, &directory", f.read())
-
-
 class CandadosNucleoTest(unittest.TestCase):
     def test_nucleo_no_nombra_complementos(self):
         for path in (script("wake_nucleo"),
@@ -231,7 +200,6 @@ class CandadosNucleoTest(unittest.TestCase):
         for fn in (wake_nucleo.terminar_procesos_worktree,
                    wake_nucleo.procesos_en_worktree,
                    vigilar._limpiar_dev,
-                   dw_nucleo._limpiar_worktree,
                    puerto.Harness.liberar):
             fuente = inspect.getsource(fn).lower()
             for palabra in ("codegraph", "mcview", "opencode", "claude", "codex"):

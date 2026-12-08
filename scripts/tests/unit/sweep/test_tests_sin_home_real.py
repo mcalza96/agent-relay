@@ -102,14 +102,11 @@ class SinTemporalesTest(unittest.TestCase):
         from integration.cli import test_buzon_huerfano
         from unit.gate import test_candados_en_entrega
         from unit.core import test_focus
-        from unit.worktree import test_idle_puerto
 
         clases = (test_candados_en_entrega.CandadosEnEntregaTest,
                   test_focus.ClaimTest,
                   test_buzon_huerfano.BuzonHuerfanoTest,
-                  test_buzon_huerfano.GestionEnRepoHermanoTest,
-                  test_idle_puerto.IdlePuertoTest,
-                  test_idle_puerto.IdleAdaptersRealesTest)
+                  test_buzon_huerfano.GestionEnRepoHermanoTest)
         proyectos.base()  # el temporal del proceso se crea fuera del vigilado
         vigilado = tempfile.mkdtemp(prefix="sin-temporales-")
         self.addCleanup(shutil.rmtree, vigilado, True)

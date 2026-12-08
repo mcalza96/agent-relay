@@ -1,7 +1,7 @@
 //! Steps of `relay dev_worktree cerrar --pedido` (RUST-66 step 2, MD-4):
 //! ports of `close._ya_cerrado`, `_releer_ya_cerrado`, `_preview_extra`,
-//! `state.cabeza_o_huerfano`, `_retirar_worktree`, `_manual` and
-//! `branch_guard.delete_branch_if_free` (porcelain guard only, as `close`
+//! `state.cabeza_o_huerfano`, `dev_worktree_retiro::retire_with`, `_manual`
+//! and `branch_guard.delete_branch_if_free` (porcelain guard only, as `close`
 //! called it).
 
 use relay_engine::cierre_main::ancestro;
@@ -114,31 +114,22 @@ pub(crate) fn preview_extra(
 }
 
 /// Removes the worktree (and its own `target/`); `forzado` removes it dirty.
-/// A refused plain remove locks it «cierre incompleto» and fails.
+/// A refused plain remove locks it «cierre incompleto» and fails. Processes
+/// living under `dir` are ended first, best-effort
+/// (`dev_worktree_retiro::retire_with`).
 pub(crate) fn retirar_worktree(
     git: &dyn Git,
     project: &Path,
     dir: &Path,
     forzado: bool,
 ) -> Result<(), String> {
-    let _ = std::fs::remove_dir_all(dir.join("target"));
-    if !dir.exists() {
-        return Ok(());
-    }
-    let d = dir.to_string_lossy();
-    let _ = git.correr(project, &["worktree", "unlock", &d]);
-    let mut args = vec!["worktree", "remove"];
-    if forzado {
-        args.push("--force");
-    }
-    args.push(&d);
-    git.correr(project, &args).map(|_| ()).map_err(|e| {
-        let _ = git.correr(
-            project,
-            &["worktree", "lock", "--reason", "cierre incompleto", &d],
-        );
-        e.to_string()
-    })
+    crate::dev_worktree_retiro::retire_with(
+        git,
+        project,
+        dir,
+        forzado,
+        &crate::dev_worktree_retiro::SystemProcesses,
+    )
 }
 
 /// Deletes `referencia` at `tip` unless another checkout holds it.

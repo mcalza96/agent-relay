@@ -247,13 +247,6 @@ def _conciliar_frontera(project: str, base: str, head: str, quien: str | None = 
         _conciliar(estado[2], estado[1], project, quien)
 
 
-def _archivos_y_borra(entry: dict, project: str, main: str, head: str, diff: str) -> list[str]:
-    """Consume el diff que `register_pr` ya pidió y aplica el neto de Python (D-228/D-229)."""
-    archivos = sorted(l for l in diff.splitlines() if l.strip())
-    _exigir_neto_python(entry, project, main, head)
-    return archivos
-
-
 def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = None) -> None:
     """Conciliación + crecimiento: `registrar-pr` (con OK) y merge de respaldo."""
     import gate.boundary as frontera

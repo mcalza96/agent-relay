@@ -48,25 +48,6 @@ def _vista(native: dict) -> dict:
     }
 
 
-def _numero_de(motivo: str) -> int:
-    try:
-        return int(str(motivo).split("#", 1)[1].split()[0])
-    except (IndexError, ValueError):
-        return 0
-
-
-def _fusion_temporal(project: str, main: str, head: str, motivo: str, *, mensaje: str | None = None) -> tuple:
-    """(tree, commit) de la fusión head↔main, sin tocar índice ni worktree."""
-    numero = _numero_de(motivo)
-    texto = mensaje if mensaje is not None else f"fusion temporal: {motivo}"
-    salida = rust_puente.llamar("gate_cola", {"op": "fusion.temporal", "project": project,
-                                              "main": main, "head": head, "numero": numero,
-                                              "mensaje": texto})
-    if "error" in salida:
-        raise ValueError(salida.get("mensaje") or salida)
-    return salida["arbol"], salida["fusion"]
-
-
 def misma_fusion(project: str, a: str, b: str, main: str | None = None) -> bool:
     """Una aprobación sobre `a` vale para `b` si su fusión con main da el mismo
     árbol; conflicto o error, no. Fail-closed."""

@@ -20,7 +20,7 @@ copies of the main tree's. Without --reap nothing is removed; the PM removes wha
   for --older-than hours. A younger one stays, because its dev may come back to it between runs.
 - A dev worktree with metadata goes through `worktree.close` for a terminal
   delivery with a dead dev; final and expired `sin_entrega` leftovers go through
-  the shared `retirar_restos` chokepoint after the same age gate; the rest stays kept.
+  the shared `relay dev_worktree retirar_restos` chokepoint after the same age gate; the rest stays kept.
 - Before a DIRTY or AHEAD one goes, its whole state (commits, tracked changes and untracked files,
   never ignored ones) is saved as branch `conserva/wt-<name>`, without touching any index.
   `git worktree add <dir> conserva/wt-<name>` brings it back. MISSING ones are pruned.
@@ -194,8 +194,7 @@ def _barrido_cierre(repo: str, meta: dict, path: str, dry: bool,
             if accion == "discard" and data.get("commit"):
                 cierre.descartar(root, meta.get("id"), "superseded", "")
                 return f"discarded {path}: superseded delivery{saved}"
-            ref = git(repo, "rev-parse", f"refs/heads/{meta.get('branch')}^{{commit}}")
-            cierre.retirar_restos(repo, meta, ref.stdout.strip() if ref.returncode == 0 else None)
+            cierre._nativo("retirar_restos", root, "--directorio", path)
             return f"removed {path} ({'dirty' if sucio else 'removable'}){saved}; rama y candado retirados"
     except Exception as exc:
         return f"kept {path}: closure pending: {exc}"

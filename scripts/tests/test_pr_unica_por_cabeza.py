@@ -138,7 +138,7 @@ class DoctrinaTest(Base):
                      for ruta in scripts.rglob("*.py")
                      if "tests" not in ruta.relative_to(scripts).parts
                      and "PR-UNICA-POR-CABEZA" in ruta.read_text(encoding="utf-8")]
-        self.assertEqual(literales, ["worktree/open_pr.py"])
+        self.assertEqual(literales, [])
         # RUST-66 B: registration is native; its single-head check lives in Rust.
         self.assertIn("exigir_unica_cabeza", (scripts.parent / "crates" / "relay-engine" / "src"
                                               / "registro_pr.rs").read_text(encoding="utf-8"))

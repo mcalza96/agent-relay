@@ -17,12 +17,16 @@ from pathlib import Path
 HERE = os.path.dirname(__file__)
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
+from integracion import integracion  # noqa: E402 -- el guard de procesos
+from worktree_fixture import lento  # noqa: E402 -- el gate lo declara como integración
 
 TZ = datetime.timezone(datetime.timedelta(hours=-3))
 HOY = datetime.datetime(2026, 12, 1, 12, 0, tzinfo=TZ)
 PEDIDO = "FRONTERA-TOKEN--PM-ejecutable--20261124213438-63265"
 
 
+@lento("`lineas_quietas` lee las líneas con `relay request line`: sin doble unitario (D-329)")
+@integracion
 class LineaQuietaConPrTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

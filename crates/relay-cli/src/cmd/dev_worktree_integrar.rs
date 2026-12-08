@@ -167,11 +167,17 @@ fn comprobar(root: &Path, id: &str, propio: &str) -> Result<(Value, Value, Value
 }
 
 /// Tells the PM which files stopped the revert in its line (`_bloqueo_revert`).
-fn bloqueo_revert(root: &Path, entry: &Value, ln: &Value, archivos: &str) {
+/// `operacion` names it: `reintegra de <id>` or `revert de Integra <id>`.
+pub(crate) fn bloqueo_revert(
+    root: &Path,
+    entry: &Value,
+    ln: &Value,
+    archivos: &str,
+    operacion: &str,
+) {
     let texto_aviso = format!(
-        "[bloqueo] reintegra de {id} en {rama} en conflicto ({archivos}): revert \
+        "[bloqueo] {operacion} en {rama} en conflicto ({archivos}): revert \
          abortado, línea intacta. Resuélvelo a mano en {dir} y repite.",
-        id = texto(entry, "id"),
         rama = texto(ln, "branch"),
         dir = texto(ln, "directory"),
     );
@@ -215,7 +221,7 @@ pub fn integrar(root: &Path, id: &str, repo: &Path) -> Result<Value, String> {
         } else {
             archivos.join(", ")
         };
-        bloqueo_revert(root, &entry, &ln, &lista);
+        bloqueo_revert(root, &entry, &ln, &lista, &format!("reintegra de {id}"));
         return Err(format!(
             "conflicto al reintegrar {id} en {} ({lista}): revert abortado, línea intacta, \
              PM avisado con [bloqueo]",
@@ -285,5 +291,66 @@ pub fn run(args: &[String]) -> i32 {
             );
             2
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use serde_json::json;
+
+    /// `git status --porcelain` answers `sucio`; `rev-parse HEAD` answers `head`.
+    struct Arbol {
+        sucio: &'static str,
+        head: &'static str,
+    }
+
+    impl Git for Arbol {
+        fn correr(&self, _: &Path, args: &[&str]) -> Result<String, relay_git::Error> {
+            Ok(if args[0] == "status" {
+                self.sucio
+            } else {
+                self.head
+            }
+            .to_string())
+        }
+    }
+
+    /// Was `test_motor_idle_por_recibo` (head moved, no receipt, receipt on the commit).
+    #[test]
+    fn delivered_means_a_delivered_receipt_over_the_clean_head() {
+        let entry = json!({"directory": "/wt"});
+        let recibo = |status: &str| json!({"status": status, "commit": "c1"});
+        let limpio = Arbol {
+            sucio: "",
+            head: "c1",
+        };
+        for status in ["delivered", "verified", "closed"] {
+            assert!(entregado(&limpio, &entry, &recibo(status)), "{status}");
+        }
+        assert!(!entregado(&limpio, &entry, &recibo("lanzado")));
+        let movido = Arbol {
+            sucio: "",
+            head: "c2",
+        };
+        assert!(!entregado(&movido, &entry, &recibo("delivered")));
+        let sucio = Arbol {
+            sucio: " M a.rs",
+            head: "c1",
+        };
+        assert!(!entregado(&sucio, &entry, &recibo("delivered")));
+    }
+
+    /// Was `test_idle_puerto::test_adapter_sin_estado_nombra_el_harness` and the
+    /// codex half of `test_sid_codex_ausente_de_la_db_de_opencode_no_se_rechaza_por_eso`.
+    #[test]
+    fn a_harness_without_a_reader_names_itself_and_fails_closed() {
+        let err = exigir_terminada(lector("codex").as_ref(), "s", false, false).unwrap_err();
+        assert!(err.contains("el harness codex no informa"), "{err}");
+        assert_eq!(
+            exigir_terminada(lector("codex").as_ref(), "s", true, false),
+            Ok(())
+        );
     }
 }

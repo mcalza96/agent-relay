@@ -109,12 +109,6 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         with self.assertRaisesRegex(ValueError,'falta registrar preview'):self.close(e)
         self.assertTrue(Path(e['directory']).exists())
 
-    def test_comando_contiene_root_e_id_reales(self):
-        import shlex
-        command=shlex.split(dw_nucleo.close_command(str(self.root),'T-1','a'*40))
-        self.assertEqual(command[3],str(self.root))
-        self.assertIn('--sincronizar',command)
-
     def test_sync_avanza_checkout_limpio_y_respeta_el_sucio(self):
         e=self.launch();sha=self.commit(e)
         with patch.object(dw_nucleo, 'git',wraps=dw_nucleo.git) as run:
@@ -235,12 +229,6 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertEqual(self.launch()['base'], remoto)
         self.assertEqual(self.abrir_linea()['base'], remoto)
         self.assertEqual(self.git('rev-parse', 'main'), local)  # main local no se toca
-
-    def test_reubicar_con_linea_rechaza_y_deriva_a_integrar(self):
-        """Candado línea obligatoria: un pedido de línea no se reubica; se integra y sincroniza."""
-        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
-        with self.assertRaisesRegex(ValueError, r'integrar.*linea sincronizar'):
-            self.reubicar(e)
 
     def test_lanzar_con_linea_valida_dueno_y_la_guarda(self):
         import messaging.mailbox as inbox

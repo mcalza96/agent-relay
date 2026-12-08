@@ -24,10 +24,6 @@ import wakeup.wake_loop as wake_nucleo
 from worktree import close as dw_cierre
 from worktree import delivery as dw_entrega
 from worktree import state as dw_nucleo
-try:
-    from worktree.close import retirar_no_finales  # símbolo que agrega el PR
-except ImportError:
-    retirar_no_finales = None
 
 CABECERA = ("| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n"
             "|---|---|---|---|---|---|---|\n")
@@ -217,37 +213,16 @@ class RetirarNoFinalesTest(RestosFixture, unittest.TestCase):
         entrega = self.pedido("T-1--PM-test--D", "T-1", "delivered", con_commit=True)
         return encolados, lanzado, entrega
 
-    def _marcar_y_contar(self, estado):
-        self.assertIsNotNone(
-            retirar_no_finales,
-            "retirar_no_finales no existe: símbolo que agrega el PR",
-        )
-        encolados, lanzado, entrega = self._preparar()
-        antes = self.recibos()
-        self.assertEqual(sum(s not in dw_nucleo.FINAL for s in antes.values()), 4)
-        salida = status.marcar(str(self.root.parent), "T-1", estado, nota="sin cupo")
-        despues = self.recibos()
-        ids = [e["id"] for e in encolados + [lanzado]]
-        self.assertEqual(sum(s not in dw_nucleo.FINAL for s in despues.values()), 1)
-        for pid in ids:
-            recibo = json.loads(dw_nucleo.receipt(str(self.root), pid).read_text())
-            self.assertEqual((recibo["status"], recibo["motivo"]), ("descartado", "sin cupo"), recibo)
-        self.assertEqual(despues[entrega["id"]], "delivered")
-        self.assertIn("conservado", salida)
-        self.assertIn(entrega["id"], salida)
-        # Idempotente: una segunda pasada no duplica ni reescribe la entrega.
-        retirar_no_finales(str(self.root), "T-1", "sin cupo", str(self.database))
-        self.assertEqual(self.recibos(), despues)
-        return ids
-
     def test_dropped_retira_no_finales_y_conserva_la_entrega(self):
-        ids = self._marcar_y_contar("dropped")
-        self.assertEqual(self.recibos()[ids[0]], "descartado")
-
-    def test_deferred_retira_no_finales_y_conserva_la_entrega(self):
-        ids = self._marcar_y_contar("deferred")
-        status.marcar(str(self.root.parent), "T-1", "deferred", nota="revisión")
-        self.assertEqual(self.recibos()[ids[0]], "descartado")
+        """El cableado `status.marcar` → `relay dev_worktree retirar_ticket`;
+        los casos viven en `crates/relay-cli/tests/retirar_ticket_cli.rs`."""
+        encolados, lanzado, entrega = self._preparar()
+        salida = status.marcar(str(self.root.parent), "T-1", "dropped", nota="sin cupo")
+        despues = self.recibos()
+        for pid in [e["id"] for e in encolados + [lanzado]]:
+            self.assertEqual(despues[pid], "descartado")
+        self.assertEqual(despues[entrega["id"]], "delivered")
+        self.assertIn(entrega["id"], salida)
 
 
 @integracion

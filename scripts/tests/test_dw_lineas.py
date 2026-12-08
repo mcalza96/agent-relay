@@ -60,13 +60,6 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         with self.assertRaisesRegex(ValueError, 'no se lanzó en una línea'):
             integrar_pedido(self.root, e['id'], self.database, self.project)
 
-    def test_squash_de_la_linea_no_cierra_en_falso(self):
-        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
-        self.git('merge', '-q', '--squash', 'pm/repost'); self.git('commit', '-qm', 'squash')
-        with self.assertRaisesRegex(ValueError, 'merge commit'):
-            _lc_cierre.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'))
-        self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())['status'], 'delivered')
-
     def test_linea_de_otro_pm_se_rechaza(self):
         abrir_linea(str(self.root), 'repost', 'PM-otro', str(self.project))
         with self.assertRaisesRegex(ValueError, 'otro PM'):
@@ -108,30 +101,9 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.git('merge', '--no-ff', '-m', 'Merge PM line repost', 'pm/repost')
         integrada = self.git('rev-parse', 'main')
         worktree_fixture.integrar_en_remoto(self.project, integrada, main_local=integrada)
-        result = _lc_cierre.close_line(str(self.root), 'repost', integrada)
+        result = _lc_cierre._nativo('cerrar', str(self.root), '--linea', 'repost', '--integrado', integrada)
         self.assertEqual(result['cerrados'], [e1['id']])
         self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e2['id']).read_text())['status'], 'descartado')
-
-    def test_close_line_acepta_sha_ancestro_sin_suites(self):
-        # M-154 (caso dream-f8): cerrar --linea X --sincronizar con un SHA
-        # ancestro de main que contiene el merge cierra sin correr suites.
-        _, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
-        self.register_pr(e1, self.git('rev-parse', 'pm/repost'), branch='pm/repost', linea=True)
-        dw_registro.registrar_sin_preview(str(self.root), e1['id'], 1)
-        self.git('checkout', 'main')
-        self.git('merge', '--no-ff', '-m', 'Merge PM line repost', 'pm/repost')
-        viejo = self.git('rev-parse', 'main')
-        (self.project / 'ajeno.txt').write_text('avance posterior\n')
-        self.git('add', 'ajeno.txt'); self.git('commit', '-qm', 'avance posterior')
-        self.git('push', '-q', 'origin', 'main')
-        self.assertNotEqual(self.git('rev-parse', 'main'), viejo)
-        with patch.object(dw_cierre, 'gate',
-                          side_effect=AssertionError('cerrar no corre el gate')) as gate:
-            result = _lc_cierre.close_line(str(self.root), 'repost', viejo,
-                                   synchronize=True)
-        gate.assert_not_called()
-        self.assertEqual((result['closed'], result['cerrados']), (viejo, [e1['id']]))
-        self.assertFalse(Path(e1['directory']).exists())
 
 @salta_en_rapido
 class LineaRevertTest(unittest.TestCase):
@@ -146,74 +118,15 @@ class LineaRevertTest(unittest.TestCase):
         (epic / 'STATUS.md').write_text('| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n'
                                         + (f'| T-1 mapeo | {lane} | — | in progress | dev | — | 2026-11-17 |\n' if lane else ''))
 
-    def reporte(self):
-        path = self.root.parent / 'epic-x' / 'T-1-reporte.md'
-        path.write_text('# T-1\n\n| archivo | fila |\n')
-        return str(path)
-
     def abrir_linea(self, name='repost'):
         return abrir_linea(str(self.root), name, 'PM-test', str(self.project))
-
-    def entregar_en_linea(self, request, name='repost', text=None):
-        e = self.launch(request, linea=name)
-        sha = self.commit(e, text or request)
-        dw_entrega.deliver(str(self.root), e['id'], sha, e['directory'])
-        return e, sha
-
-    def test_cerrar_sin_merge_revierte_integra_y_deja_dif_limpio(self):
-        ln, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
-        self.status('solo lectura')
-        integrar_pedido(self.root, e['id'], self.database, self.project)
-        antes = self.git('rev-parse', 'pm/repost')
-        self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
-        data = dw_cierre.close_sin_merge(str(self.root), e['id'], self.reporte(), str(self.database))
-        self.assertEqual((data['status'], data['sin_merge']), ('closed', True))
-        self.assertNotEqual(self.git('rev-parse', 'pm/repost'), antes)
-        self.assertIn('Revierte integra', self.git('log', '--format=%s', '-n', '1', 'pm/repost'))
-        self.assertEqual(self.git('diff', 'main', 'pm/repost'), '')
-        self.assertFalse(Path(e['directory']).exists())
-        self.assertNotIn(e['branch'], self.git('branch', '--list'))
-        self.assertTrue(Path(ln['directory']).exists())
-
-    def test_sin_linea_cerrar_y_descartar_no_tocan_la_linea(self):
-        ln, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
-        self.status('solo lectura')
-        integrar_pedido(self.root, e1['id'], self.database, self.project)
-        head = self.git('rev-parse', 'pm/repost')
-        e2 = self.launch('T-2--PM-test--002')
-        dw_cierre.close_sin_merge(str(self.root), e2['id'], self.reporte(), str(self.database))
-        self.assertEqual(self.git('rev-parse', 'pm/repost'), head)
-        e3 = self.launch('T-3--PM-test--003')
-        dw_entrega.deliver(str(self.root), e3['id'], self.commit(e3, 'tres'), e3['directory'])
-        result = dw_cierre.descartar(str(self.root), e3['id'], 'no va', str(self.database))
-        self.assertEqual(result['status'], 'descartado')
-        self.assertEqual(self.git('rev-parse', 'pm/repost'), head)
-        self.assertTrue(Path(ln['directory']).exists())
-        self.assertIn('pm/repost', self.git('branch', '--list'))
-
-    def test_revert_en_conflicto_aborta_linea_intacta_y_avisa(self):
-        ln, e1, _ = self.prefijo_linea('repost', 'uno', 'T-1--PM-test--001', integrar=False)
-        self.status('solo lectura')
-        integrar_pedido(self.root, e1['id'], self.database, self.project)
-        e2, _ = self.entregar_en_linea('T-2--PM-test--002', text='dos')
-        integrar_pedido(self.root, e2['id'], self.database, self.project)
-        head = self.git('rev-parse', 'pm/repost')
-        with self.assertRaisesRegex(ValueError, 'conflicto.*línea intacta'):
-            dw_cierre.close_sin_merge(str(self.root), e1['id'], self.reporte(), str(self.database))
-        self.assertEqual(self.git('rev-parse', 'pm/repost'), head)
-        self.assertEqual(self.git('status', '--porcelain', repo=ln['directory']), '')
-        avisos = [m.text for m in inbox.messages(str(self.root), 'PM-test')]
-        self.assertTrue(any('[bloqueo]' in a and 'resultado.txt' in a for a in avisos), avisos)
-        self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e1['id']).read_text())['status'], 'delivered')
-        self.assertTrue(Path(e1['directory']).exists())
 
     def test_retomar_tras_pausa_reintegra_por_integrar(self):
         _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
         self.status('solo lectura')
         integrar_pedido(self.root, e['id'], self.database, self.project)
         self.assertNotEqual(self.git('diff', 'main', 'pm/repost'), '')
-        entry = dw_nucleo._entry(str(self.root), e['id'])
-        _lc_cierre.revertir_integra(str(self.root), entry, 'en pausa')
+        _lc_entrega._linea_rust("line.revertir_integra", root=str(self.root), nombre="repost", id=e["id"], ticket="T-1", motivo="en pausa")
         self.assertEqual(self.git('diff', 'main', 'pm/repost'), '')
         data = integrar_pedido(self.root, e['id'], self.database, self.project)
         self.assertIn('Reintegra', self.git('log', '--format=%s', '-n', '1', 'pm/repost'))

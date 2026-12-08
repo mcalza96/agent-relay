@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from worktree import branch_guard
 import json
 import os
 import sys
@@ -11,7 +10,7 @@ from worktree import evidence as _evidencia
 from core import receipt_contract as _contrato
 from worktree import early_rules as _tempranas
 from worktree.pr_boundary import _conciliar_frontera
-from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _retirar_worktree, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
+from worktree.state import CAMPOS_MARKER, MARKER, _ancestor, _binding, _commit, _entry, _gitdir, _estado, _location, _main_fresco, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
 from messaging.store import proyectar_recibo
 
 def _blob(project: str, base: str, relative: str) -> str:
@@ -192,10 +191,9 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         proyectar_recibo(root, prev["id"], "superseded", superseded_by=request_id)
 
 
-def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dict:
-    """Punto de entrada del comando: el retiro vive en `cierre`, sin import cruzado."""
-    from worktree import close as _cierre
-    return _cierre.retirar_no_finales(root, ticket, motivo, db_path)
+def retirar_no_finales(root: str, ticket: str, motivo: str) -> dict:  # RUST-66: native
+    from worktree.close import _nativo
+    return _nativo("retirar_ticket", root, "--ticket", ticket, "--motivo", motivo)
 
 
 def completar(root: str, request_id: str, sha: str) -> dict:
@@ -250,38 +248,6 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
     return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
             "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
 
-
-def abort(root: str, request_id: str, motivo: str, db_path: str) -> dict:
-    """Salida pre-entrega: exige dev idle, retira worktree/rama y rechaza si ya hay recibo.
-
-    CUELLOS.md: `reubicar`/`descartar` exigen commit; una base vieja no tenía salida.
-    """
-    import messaging.mailbox as inbox
-    from datetime import datetime
-    if not motivo or not motivo.strip():
-        raise ValueError("abortar exige --motivo no vacío")
-    with inbox.launch_lock(root):
-        entry = _entry(root, request_id)
-        path = receipt(root, request_id)
-        if path.exists():
-            raise ValueError("el pedido ya tiene una entrega con commit; no se aborta: usa descartar o cerrar")
-        _idle(root, entry, db_path)
-        directory = entry["directory"]
-        if not Path(directory).exists():
-            raise ValueError("el pedido no tiene worktree: nada que abortar")
-        pedido_vivo(root, request_id)
-        _retirar_worktree(entry["project"], directory, forzado=True)
-        try:
-            tip = git(entry["project"], "rev-parse", f"refs/heads/{entry['branch']}^{{commit}}")
-        except ValueError:
-            tip = None
-        if tip is not None:
-            branch_guard.delete_branch_if_free(entry["project"], f"refs/heads/{entry['branch']}", tip, excluir=directory, git=git)
-        resultado = {"id": request_id, "status": "abortado", "motivo": motivo.strip(),
-                     "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
-                     "directory": directory, "branch": entry["branch"]}
-    from worktree.close import retirar_si_huerfana  # tardío: close importa delivery
-    return retirar_si_huerfana(root, entry, resultado)
 
 # Line shims (RUST-66 3d/3e: the line itself is native; these callers move in MD-4 step 2).
 

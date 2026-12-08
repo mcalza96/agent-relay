@@ -266,13 +266,6 @@ class DevWorktreeFixture:
         # en tests se espía (no se toca la skill real ni la red).
         self.skill_mock = patch.object(dw_cierre, '_actualizar_skill_instalada')
         self.skill = _parchear(self, self.skill_mock)
-        # BARRIDO-AL-MERGEAR: cada cierre dispara el barrido; se espía para que
-        # ningún test de merge cree .consumidores/ ni imprima «raíz inválida».
-        self.barrido_mock = patch.object(dw_cierre, '_barrido_tras_merge')
-        self.barrido = _parchear(self, self.barrido_mock)
-        # SIN-LSOF: _limpiar_worktree barría huérfanos con lsof en cada retiro
-        # (0,22 s); los fakes mueren por stop/Popen y el huérfano usa wake directo.
-        _parchear(self, patch.object(dw_nucleo, '_limpiar_worktree', lambda directory: None))
         # ENTREGA-SUITE: entregar corre el gate sobre el commit; en tests se dobla
         # (ningún test que entrega lanza la suite; test_entrega_suite lo configura).
         self.entrega_gate_mock = patch.object(dw_entrega, '_gate')

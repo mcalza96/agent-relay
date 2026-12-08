@@ -1,0 +1,113 @@
+//! RUST-66 step 2: `relay dev_worktree cerrar_tras_merge` (was `close.cerrar_merge_pedido`).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod descartar_mundo;
+
+use descartar_mundo::{correr, Mundo, ID};
+use serde_json::{json, Value};
+use std::process::Command;
+
+fn cerrar(m: &Mundo) -> (i32, Value, String) {
+    let root = m.root.to_string_lossy();
+    let o = Command::new(env!("CARGO_BIN_EXE_relay"))
+        .current_dir(&m.app)
+        .env("SCRUM_GESTION", m.root.parent().unwrap())
+        .env("SCRUM_TEST_REPO", "1") // no real consumer is woken
+        .env_remove("AGENT_RELAY_BUZON")
+        .args(["dev_worktree", "cerrar_tras_merge", &root])
+        .args(["--pedido", ID, "--pr", "7", "--sha", &m.tip])
+        .output()
+        .unwrap();
+    let v = serde_json::from_slice(&o.stdout).unwrap_or(Value::Null);
+    let err = String::from_utf8_lossy(&o.stderr).into();
+    (o.status.code().unwrap_or(-1), v, err)
+}
+
+/// How many times `texto` appears in the mailbox of `buzon`.
+fn avisos(m: &Mundo, buzon: &str, texto: &str) -> usize {
+    let buzon = std::fs::read_to_string(m.root.join(format!("{buzon}.md")));
+    buzon.map_or(0, |b| b.matches(texto).count())
+}
+
+fn entregada_en_main(m: &Mundo) {
+    let mut recibo = m.entry.clone();
+    recibo["status"] = json!("delivered");
+    (recibo["commit"], recibo["pr_head"], recibo["pr"]) = (json!(m.tip), json!(m.tip), json!(7));
+    std::fs::write(m.ruta(), recibo.to_string()).unwrap();
+    let main = format!("{}:main", m.tip);
+    correr(&m.app, "git", &["push", "-q", "origin", &main]);
+    correr(&m.app, "git", &["fetch", "-q", "origin"]);
+}
+
+#[test]
+fn a_merged_request_closes_and_its_pm_hears_it_once() {
+    let m = Mundo::nuevo();
+    entregada_en_main(&m);
+    let (code, v, err) = cerrar(&m);
+    assert_eq!((code, v["status"].as_str()), (0, Some("closed")), "{err}");
+    assert!(!m.dir.exists());
+    assert_eq!(cerrar(&m).0, 0);
+    assert_eq!(avisos(&m, "PM-a", "TK-1 integrado: PR #7"), 1);
+    assert_eq!(avisos(&m, "PM-a", "deriva el estado de los recibos"), 1);
+    let log = m.root.join(".consumidores").join("barrido_maquina.log");
+    let barridos = std::fs::read_to_string(log).unwrap_or_default();
+    assert_eq!(
+        barridos.matches("en suite").count(),
+        2,
+        "one sweep per close"
+    );
+}
+
+#[test]
+fn a_failed_close_in_main_stays_pending_with_one_notice() {
+    let m = Mundo::nuevo();
+    entregada_en_main(&m);
+    std::fs::write(m.dir.join("suelto.txt"), "x").unwrap();
+    for _ in 0..2 {
+        let (code, v, err) = cerrar(&m);
+        assert_eq!((code, v["estado"].as_str()), (0, Some("ok")), "{err}");
+        assert_eq!(
+            (
+                v["cierre-pendiente"]["pr"].as_u64(),
+                v["cierre-pendiente"]["main"].as_str()
+            ),
+            (Some(7), Some(m.tip.as_str()))
+        );
+    }
+    let recibo = m.recibo();
+    assert_eq!(
+        (
+            recibo["status"].as_str(),
+            recibo["excepcion"]["regla"].as_str()
+        ),
+        (Some("delivered"), Some("reconciliar"))
+    );
+    assert!(recibo["cierre-pendiente"]["motivo"]
+        .to_string()
+        .contains("suelto.txt"));
+    assert_eq!(avisos(&m, "PM-a", "con cierre pendiente"), 1);
+}
+
+#[test]
+fn a_failed_close_outside_main_is_an_error_that_names_the_close() {
+    let m = Mundo::nuevo();
+    m.entregar("delivered");
+    std::fs::write(m.dir.join("suelto.txt"), "x").unwrap();
+    let (code, _, err) = cerrar(&m);
+    assert!(
+        code == 2 && err.contains("merge hecho") && err.contains("--integrado"),
+        "{err}"
+    );
+    assert!(m.recibo().get("cierre-pendiente").is_none());
+}
+
+#[test]
+fn without_a_pm_the_merge_notice_goes_to_the_po() {
+    let m = Mundo::nuevo();
+    let mut entry = m.entry.clone();
+    entry["pm"] = json!("");
+    std::fs::write(m.root.join(".lanzar").join("log"), format!("{entry}\n")).unwrap();
+    entregada_en_main(&m);
+    assert_eq!(cerrar(&m).0, 0);
+    assert_eq!(avisos(&m, "PO", "TK-1 integrado: PR #7"), 1);
+}

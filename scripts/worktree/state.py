@@ -43,7 +43,6 @@ _FIJAS = {("rev-parse", "--show-toplevel"), ("rev-parse", "--git-common-dir"),
 _memo: dict = {}
 
 
-
 def _fija(args: tuple) -> bool:
     """Respuesta inmutable mientras exista el repo: raíz, SHAs completos y funciones puras.
 
@@ -79,7 +78,6 @@ def _fija(args: tuple) -> bool:
         return bool(SHA.match(args[1]))
     # `show <sha>:<ruta>`: el contenido de un archivo en un commit fijo no cambia.
     return cmd == "show" and bool(SHA.match(args[1].partition(":")[0])) and ":" in args[1]
-
 
 
 class Espera(ValueError):
@@ -118,20 +116,6 @@ def git(repo: str, *args: str) -> str:
     if clave:
         _memo[clave] = result.stdout.strip()
     return result.stdout.strip()
-
-
-def unlock_tolerante(repo: str, directory: str) -> None:
-    """Desbloquea un worktree; si ya estaba desbloqueado, sigue adelante.
-
-    Idempotente para el cierre repetido: ignora solo «is not locked». Cualquier
-    otro error de git se propaga sin tocar el retiro.
-    """
-    try:
-        git(repo, "worktree", "unlock", directory)
-    except ValueError as exc:
-        if "is not locked" not in str(exc):
-            raise
-
 
 
 def _blobs_en_lote(project: str, base: str, relativos) -> dict:
@@ -189,23 +173,9 @@ def _validar_blobs(project: str, base: str, entradas: dict) -> None:
             raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
 
 
-
-def marker_coincide(marker: dict | None, entry: dict) -> bool:
-    """Igualdad sobre los campos gestionados del marker, no sobre el dict entero.
-
-    Así un retry con `rama_pr` (o cualquier clave extra futura) cierra contra un
-    marker que no la trae, sin dejar de rechazar un campo gestionado distinto.
-    """
-    return marker is not None and all(marker.get(key) == entry[key] for key in CAMPOS_MARKER)
-
-
-
 def _location(project: str, request_id: str) -> tuple[str, str]:
     parent = Path(project).parent / ".scrum-worktrees" / Path(project).name
     return str(parent / _id(request_id)), f"dev/{request_id}"
-
-
-
 
 
 def _estado(project: str, directorio: str, publicar: bool = False) -> None:
@@ -241,7 +211,6 @@ def _estado(project: str, directorio: str, publicar: bool = False) -> None:
             if enlace: destino.symlink_to(origen, target_is_directory=True)
 
 
-
 def _ancestor(project: str, older: str, newer: str) -> bool:
     clave = (project, "ancestro", older, newer)
     if clave in _memo:
@@ -254,12 +223,10 @@ def _ancestor(project: str, older: str, newer: str) -> bool:
     return result.returncode == 0
 
 
-
 def _main_fresco(project: str) -> str:
     """SHA de origin/main recién traído: todo worktree nace de ahí, nunca de un main local atrasado."""
     git(project, "fetch", "origin", refmain.NOMBRE)
     return git(project, "rev-parse", refmain.COMMIT)
-
 
 
 def _binding(root: str, project: str) -> str:
@@ -281,7 +248,6 @@ def _binding(root: str, project: str) -> str:
     if Path(gestion.inbox_root(project)).resolve() != Path(root).resolve():
         raise ValueError("el buzón no corresponde al proyecto explícito")
     return project
-
 
 
 # LANZAR-POR-RUTA: un solo resolutor del lanzador por ruta. Vive aquí, donde
@@ -373,7 +339,6 @@ def _entry(root: str, request_id: str) -> dict:
     return entry
 
 
-
 def _proyectos_del_buzon(root: str) -> list[str]:
     """Proyectos que este buzón ya conoce (lanzamientos, recibos, cola y líneas).
 
@@ -403,7 +368,6 @@ def _proyectos_del_buzon(root: str) -> list[str]:
     return proyectos
 
 
-
 def _clean(directory: str) -> None:
     sucios = git(directory, "status", "--porcelain", "--untracked-files=all", ":!target/")
     if sucios:
@@ -412,40 +376,6 @@ def _clean(directory: str) -> None:
 
 
 CIERRE_PENDIENTE = "cierre pendiente:"
-
-
-def cierre_pendiente(root: str, request_id: str, entry: dict, data: dict,
-                     pr: int, sha: str, exc: Exception, cita: str,
-                     en_main: bool) -> dict:
-    """Merge en main con cierre fallido: pendiente en el recibo y un aviso por hecho.
-
-    El recibo sigue `delivered` para que el reconciliador reintente SOLO el cierre;
-    el gate del merge ya terminó y no se reencola. Dedup por (pr, head, main):
-    G-2457 y G-2459 comparten un solo aviso. Sin merge en main, sigue el error de hoy.
-    """
-    import messaging.routing as ruteo
-    from messaging.store import proyectar_recibo
-
-    if not en_main:
-        raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. Cuando se resuelva: {cita}") from exc
-    head = data.get("pr_head") or data.get("commit") or ""
-    clave = f"{pr}:{head}:{sha}"
-    vistos = [(d.get("cierre-pendiente") or {}) for _id, d, _ruta in recibos(root)]
-    if any(p.get("hecho") == clave for p in vistos):
-        return {"estado": "ok", "cierre-pendiente": next(p for p in vistos if p.get("hecho") == clave)}
-    pendiente = {"hecho": clave, "pr": pr, "head": head, "main": sha,
-                 "motivo": str(exc).strip()}
-    proyectar_recibo(root, request_id, None, **{
-        "cierre-pendiente": pendiente, "avisado_ts": time.time(),
-        "excepcion": {"regla": "reconciliar", "motivo": pendiente["motivo"],
-                      "commit": data.get("commit")}})
-    ticket = entry.get("ticket") or request_id.split("--")[0]
-    texto = (f"[encargo] {ticket}: merge de PR #{pr} en main {sha[:12]} con "
-             f"{CIERRE_PENDIENTE} {pendiente['motivo']}. El cierre se reintenta "
-             "solo; no se repite el gate del merge.")
-    ruteo.enviar(root, "tecnico", "mergear", texto, pm=entry.get("pm"),
-                 ticket=ticket, pr=pr, **ruteo.hecho_merge(pr, head, f"cierre pendiente en {sha[:12]}"))
-    return {"estado": "ok", "cierre-pendiente": pendiente}
 
 
 def cerrar_pendiente_fila(gestion: str, pedido_id: str, pendiente: dict) -> None:
@@ -460,7 +390,6 @@ def _commit(project: str, value: str) -> str:
     if not re.fullmatch(r"[0-9a-fA-F]{7,40}", value):
         raise ValueError("se requiere un SHA de commit")
     return git(project, "rev-parse", f"{value}^{{commit}}")
-
 
 
 def _ruta_ticket(entry: dict) -> Path | None:
@@ -481,25 +410,12 @@ def clase_del_pedido(entry: dict) -> str:
     return focus.clase_ticket(_ruta_ticket(entry))
 
 
-def _reporte(entry: dict) -> Path | None:
-    """Ruta del reporte del ticket si el ticket existe en gestión; None si no hay ticket."""
-    tk = _ruta_ticket(entry)
-    return tk.parent.parent / "reports" / tk.name if tk is not None else None
-
-
 ADAPTERS = Path(puerto._dir_adapters())
-
-
-def es_de_adapter(ruta: str) -> bool:
-    from core import receipt_contract as contrato
-    return re.fullmatch(rf"(?:scripts|{ADAPTERS.name}/[^/]+)/{re.escape(contrato.HARNESS)}",
-                        str(ruta).replace("\\", "/")) is not None
 
 
 # Las devoluciones de C2-E1 (jszip) y C2-D3b (compatibilidad 2-arg) salieron de decisiones del dev
 # que el ticket no pedía; con esta sección el PM las ve antes de registrar-pr (dueño, 2026-11-13).
 DECISIONES = "Decisiones fuera del ticket"
-
 
 
 def _seccion(reporte: Path | None, titulo: str) -> str | None:
@@ -509,7 +425,6 @@ def _seccion(reporte: Path | None, titulo: str) -> str | None:
     m = re.search(rf"^##\s*{re.escape(titulo)}\s*\n(.*?)(?=^##\s|\Z)",
                   reporte.read_text(encoding="utf-8", errors="replace"), re.M | re.S)
     return " ".join(m.group(1).split()) if m else None
-
 
 
 def nacio_muerta(root: str, entry: dict, port=None, ahora: datetime | None = None) -> bool:
@@ -556,59 +471,6 @@ def nacio_muerta(root: str, entry: dict, port=None, ahora: datetime | None = Non
         return False
 
 
-def _idle(root: str, entry: dict, db_path: str = "") -> None:
-    """La sesión del dev terminó: el adapter de su harness la informa inactiva o muerta, o ya la procesó
-    el reap, que es el único que la borra; una sesión que el adapter no conoce sin ese registro no
-    prueba nada y sigue bloqueando. El runtime lo resuelve el adapter (sin base en el núcleo).
-
-    Un recibo entregado sobre el HEAD limpio del worktree ya terminó el trabajo: lo único que
-    puede quedar es el dev escribiendo el reporte. Se detiene si la sesión sigue ocupada y no
-    bloquea si no se puede observar. Con el HEAD movido o cambios sin commit, rige la regla anterior.
-    Sin `id` no hay recibo que mirar y rige también la regla anterior.
-    """
-    lanzar = lanzar_modulo()
-    import harness
-    import messaging.mailbox as inbox
-    nombre, sid = entry.get("harness") or lanzar.propio(entry.get("project")), entry["session"]
-    entregado = False
-    pedido = entry.get("id")
-    if pedido:
-        path = receipt(root, pedido)
-        if path.is_file():
-            try:
-                datos = json.loads(path.read_text())
-                if datos.get("status") in ("delivered", "verified", "closed"):
-                    _clean(entry["directory"])
-                    entregado = git(entry["directory"], "rev-parse", "HEAD") == datos["commit"]
-            except (OSError, ValueError, KeyError):
-                entregado = False
-    try:
-        port = harness.cargar(ADAPTERS, nombre).crear(root)
-        estado = port.estado(sid)["estado"]
-    except harness.NoSoportado as exc:
-        if entregado:
-            return
-        raise ValueError(f"el harness {nombre} no informa el estado de la sesión: {exc}") from exc
-    except KeyError:
-        if entregado or sid in inbox.devs_procesados(root):
-            return
-        raise ValueError("la sesión no está observada como terminada/idle") from None
-    except (LookupError, RuntimeError) as exc:
-        if entregado:
-            return
-        raise ValueError(f"runtime no observable ({nombre}): {exc}") from exc
-    if estado == "ocupada":
-        # SESION-NACE-MUERTA: el wait fallido sin trabajo ni actividad reciente
-        # la observa terminada; no se interrumpe a quien nunca trabajó.
-        if nacio_muerta(root, entry, port=port):
-            return
-        if entregado:
-            _detener(root, entry)
-            return
-        raise ValueError("la sesión no está observada como terminada/idle")
-
-
-
 def _detener(root: str, entry: dict) -> None:
     """Interrumpe el turno del dev por el puerto y relee el estado una sola vez.
 
@@ -635,30 +497,10 @@ def _detener(root: str, entry: dict) -> None:
             "sigue ocupada tras interrumpirla; repite")
 
 
-
-def _integrated(entry: dict, sha: str, tip: str) -> None:
-    result = subprocess.run(["git", "-C", entry["project"], "merge-base", "--is-ancestor", tip, sha],
-                            capture_output=True)
-    if result.returncode == 0:
-        return
-    if result.returncode != 1:
-        raise ValueError("no se pudo comprobar la integración")
-    lines = git(entry["project"], "cherry", sha, tip, entry["base"]).splitlines()
-    if not lines or any(not line.startswith("- ") for line in lines):
-        raise ValueError("el commit entregado todavía no está integrado en main")
-
-
-
-def close_command(root: str, request_id: str, sha: str = "<SHA-main>") -> str:
-    return shlex.join([_contrato.INTERPRETE, _contrato.HERRAMIENTA, "cerrar", str(Path(root).resolve()),
-                       "--pedido", request_id, "--integrado", sha, "--sincronizar"])
-
-
 # Dueño 2026-11-17 (TEMPORIZADORES en costos): una auditoría de solo lectura no deja commit ni PR,
 # y su cierre quedaba a mano (worktree y rama ancla vivos, fila editada sin flujo). La Lane se lee
 # de STATUS.md, nunca de un flag: sin fila única o con otra Lane, el cierre sin merge falla.
 SOLO_LECTURA = "solo lectura"
-
 
 
 def lane(gestion: str, ticket: str) -> str | None:
@@ -670,11 +512,9 @@ def lane(gestion: str, ticket: str) -> str | None:
     return " ".join(filas[0][2][1].strip("* ").lower().replace("-", " ").split())
 
 
-
 def close_sin_merge_command(root: str, request_id: str, reporte: str = "<ruta-del-reporte>") -> str:
     return shlex.join([_contrato.INTERPRETE, _contrato.HERRAMIENTA, "cerrar", str(Path(root).resolve()),
                        "--pedido", request_id, "--sin-merge", "--reporte", reporte])
-
 
 
 class CheckoutConCambios(ValueError):
@@ -719,7 +559,6 @@ def _avanzar_main(project: str, remote: str) -> None:
     git(project, "update-ref", refmain.LOCAL, remote, old)
 
 
-
 def _traer_main(project: str, *, reintentos: int = 3, espera: float = 0.2) -> str:
     """fetch + avance directo de main local; retorna el tip remoto.
 
@@ -742,7 +581,6 @@ def _traer_main(project: str, *, reintentos: int = 3, espera: float = 0.2) -> st
     return remote
 
 
-
 def sync_main(project: str, expected: str) -> None:
     """Actualiza solo main, nunca el checkout/index compartidos de otra rama."""
     git(project, "fetch", "origin", refmain.NOMBRE)
@@ -750,51 +588,6 @@ def sync_main(project: str, expected: str) -> None:
     if remote != expected:
         raise ValueError("origin/main cambió; usa el SHA remoto actual y repite el cierre")
     _avanzar_main(project, remote)
-
-
-
-def _limpiar_worktree(directory: str) -> None:
-    """Aplica la regla común por cwd antes de retirar el worktree.
-
-    Respaldo de la detección: un dev que el núcleo no alcanzó a avisar igual
-    queda limpio al cerrar o descartar. Best-effort: un fallo se anota en
-    stderr y nunca impide el retiro.
-    """
-    try:
-        import wakeup.wake_loop as wake_nucleo
-    except Exception as e:
-        print(f"aviso: sin regla de limpieza para {directory}: {e}", file=sys.stderr)
-        return
-    try:
-        res = wake_nucleo.terminar_procesos_worktree(directory)
-    except Exception as e:
-        print(f"aviso: limpieza de {directory} falló: {e}", file=sys.stderr)
-        return
-    for pid in res.get("terminados", []):
-        print(f"limpieza: terminado {pid} (cwd en {directory})", file=sys.stderr)
-    for pid in res.get("siguen", []):
-        print(f"aviso: {pid} sigue vivo (cwd en {directory})", file=sys.stderr)
-    for detalle in res.get("fallos", []):
-        print(f"aviso: limpieza de {directory} falló: {detalle}", file=sys.stderr)
-
-
-def _retirar_worktree(project: str, directory: str, forzado: bool = False) -> None:
-    """Retira el worktree si existe; forzado borra aunque no esté integrado."""
-    _limpiar_worktree(directory)
-    from core import build_cache
-    shutil.rmtree(build_cache.dir_target(directory), ignore_errors=True)
-    if not Path(directory).exists():
-        return
-    if forzado:
-        subprocess.run(["git", "-C", project, "worktree", "unlock", directory], capture_output=True)
-        git(project, "worktree", "remove", "--force", directory)
-        return
-    unlock_tolerante(project, directory)
-    try:
-        git(project, "worktree", "remove", directory)
-    except ValueError:
-        git(project, "worktree", "lock", "--reason", "cierre incompleto", directory)
-        raise
 
 
 def linea_del_pedido(root: str, request_id: str) -> str | None:
