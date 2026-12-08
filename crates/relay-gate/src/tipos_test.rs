@@ -1,97 +1,100 @@
-//! Tipos de test (D-334): chequeo puro sobre el diff unificado.
+//! Test types (D-334): a pure check over the unified diff.
 //!
-//! Tres rechazos sobre lo que la entrega agrega, agnóstico al lenguaje
-//! (D-150): sin parser, solo patrones de ruta y de texto para `.rs`,
-//! `.py`, `.ts` y `.js`. Decide sobre el diff, no sobre el árbol, y no
-//! se auto-activa: expone [`revisar`] para que el gate lo llame.
+//! Three rejections over what the delivery adds, language-agnostic
+//! (D-150): no parser, only path and text patterns for `.rs`,
+//! `.py`, `.ts` and `.js`. It decides over the diff, not the tree, and
+//! does not self-activate: it exposes [`check`] for the gate to call.
 
-/// Un rechazo del chequeo: regla, `archivo:linea` y cómo arreglarlo.
+/// One rejection of the check: rule, `path:line` and how to fix it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rechazo {
-    /// 1 = test nuevo sin módulo par, 2 = nombre con id, 3 = sleep/subproceso en unitario.
-    pub regla: u8,
-    /// Ruta tal como aparece en el diff (sin el `b/` del encabezado).
-    pub archivo: String,
-    /// Línea nueva (`+`) del diff; 1 para un archivo nuevo.
-    pub linea: u32,
-    /// Cita la regla, el `archivo:linea` y cómo arreglarlo.
-    pub mensaje: String,
+pub struct Rejection {
+    /// 1 = new test without a paired module, 2 = name with id, 3 = sleep/subprocess in a unitary path.
+    pub rule: u8,
+    /// Path as it appears in the diff (without the `b/` of the header).
+    pub path: String,
+    /// New (`+`) line of the diff; 1 for a new file.
+    pub line: u32,
+    /// Quotes the rule, the `path:line` and how to fix it.
+    pub message: String,
 }
 
-/// Archivo del diff: ruta y si es agregado (`new file mode` o `--- /dev/null`).
-struct EntrArchivo {
-    ruta: String,
-    nuevo: bool,
+/// File of the diff: path and whether it is added (`new file mode` or `--- /dev/null`).
+struct DiffFile {
+    path: String,
+    is_new: bool,
 }
 
-/// Línea agregada (`+`, sin el `+`): archivo, número de línea nueva y texto.
-struct Agregada {
-    archivo: String,
-    linea: u32,
-    texto: String,
+/// Added (`+`, without the `+`) line: file, new line number and text.
+struct AddedLine {
+    path: String,
+    line: u32,
+    text: String,
 }
 
-/// Ruta actual de un encabezado `diff --git a/X b/Y` (mismo corte que Python).
-fn ruta_de_encabezado(linea: &str) -> String {
-    let resto = linea.trim_start_matches("diff --git ");
-    let tras_a = resto.strip_prefix("a/").unwrap_or(resto);
-    tras_a.split(" b/").next().unwrap_or(tras_a).to_string()
+/// Current path of a `diff --git a/X b/Y` header (same cut as Python).
+fn header_path(header: &str) -> String {
+    let rest = header.trim_start_matches("diff --git ");
+    let after_a = rest.strip_prefix("a/").unwrap_or(rest);
+    after_a.split(" b/").next().unwrap_or(after_a).to_string()
 }
 
-/// Ruta con pinta de test: `test*`, `*_test.*`, `tests/`, `*.test.*`, `*.spec.*`.
-fn es_ruta_test(ruta: &str) -> bool {
-    let baja = ruta.to_lowercase();
-    let nombre = baja.rsplit('/').next().unwrap_or(baja.as_str());
-    if nombre.starts_with("test") || nombre.contains("_test.") {
+/// Path that looks like a test: `test*`, `*_test.*`, `tests/`, `*.test.*`, `*.spec.*`.
+fn is_test_path(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    if name.starts_with("test") || name.contains("_test.") {
         return true;
     }
-    baja.starts_with("tests/")
-        || baja.contains("/tests/")
-        || baja.contains(".test.")
-        || baja.contains(".spec.")
+    lower.starts_with("tests/")
+        || lower.contains("/tests/")
+        || lower.contains(".test.")
+        || lower.contains(".spec.")
 }
 
-/// Ruta unitaria: `unit/`, `unitario` o `*_unit*` en el nombre.
-fn es_ruta_unitaria(ruta: &str) -> bool {
-    let baja = ruta.to_lowercase();
-    if baja.starts_with("unit/") || baja.contains("/unit/") || baja.contains("unitario") {
+/// Unitary path: `unit/`, `unitario` or `*_unit*` in the name.
+fn is_unitary_path(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    if lower.starts_with("unit/") || lower.contains("/unit/") || lower.contains("unitario") {
         return true;
     }
-    let nombre = baja.rsplit('/').next().unwrap_or(baja.as_str());
-    nombre.starts_with("unit") || nombre.contains("_unit")
+    let name = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    name.starts_with("unit") || name.contains("_unit")
 }
 
-/// Extensiones con patrones (D-150): `.rs`, `.py`, `.ts`, `.js`.
-fn es_extension(ruta: &str) -> bool {
-    let baja = ruta.to_lowercase();
-    baja.ends_with(".rs") || baja.ends_with(".py") || baja.ends_with(".ts") || baja.ends_with(".js")
+/// Extensions with patterns (D-150): `.rs`, `.py`, `.ts`, `.js`.
+fn is_source_extension(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    lower.ends_with(".rs")
+        || lower.ends_with(".py")
+        || lower.ends_with(".ts")
+        || lower.ends_with(".js")
 }
 
-fn es_borde_byte(b: u8) -> bool {
+fn is_boundary_byte(b: u8) -> bool {
     !(b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// `palabra` rodeada de bordes (o extremos): `exec` no caza `execute`.
-fn contiene_palabra(linea: &str, palabra: &str) -> bool {
-    let bytes = linea.as_bytes();
-    let mut desde = 0;
-    while desde + palabra.len() <= bytes.len() {
-        let Some(rel) = linea[desde..].find(palabra) else {
+/// `word` surrounded by boundaries (or edges): `exec` does not match `execute`.
+fn has_word(line: &str, word: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut start = 0;
+    while start + word.len() <= bytes.len() {
+        let Some(rel) = line[start..].find(word) else {
             return false;
         };
-        let i = desde + rel;
-        let antes = i == 0 || es_borde_byte(bytes[i - 1]);
-        let despues = i + palabra.len() == bytes.len() || es_borde_byte(bytes[i + palabra.len()]);
-        if antes && despues {
+        let i = start + rel;
+        let before = i == 0 || is_boundary_byte(bytes[i - 1]);
+        let after = i + word.len() == bytes.len() || is_boundary_byte(bytes[i + word.len()]);
+        if before && after {
             return true;
         }
-        desde = i + 1;
+        start = i + 1;
     }
     false
 }
 
-/// Palabras que definen un test o una función, por lenguaje relevante.
-const DEFINICIONES: &[&str] = &[
+/// Words that define a test or a function, per relevant language.
+const DEFINITIONS: &[&str] = &[
     "def ",
     "fn ",
     "test(",
@@ -104,37 +107,37 @@ const DEFINICIONES: &[&str] = &[
     "function ",
 ];
 
-fn es_definicion(linea: &str) -> bool {
-    DEFINICIONES.iter().any(|d| linea.contains(d))
+fn is_definition(line: &str) -> bool {
+    DEFINITIONS.iter().any(|d| line.contains(d))
 }
 
-/// Id de incidente (`M-NNN`, `CAL-NN`, `D-NNN`) con borde izquierdo.
-fn id_en(linea: &str) -> Option<String> {
-    for prefijo in ["M-", "CAL-", "D-"] {
-        let mut resto = linea;
+/// Incident id (`M-NNN`, `CAL-NN`, `D-NNN`) with a left boundary.
+fn find_id(line: &str) -> Option<String> {
+    for prefix in ["M-", "CAL-", "D-"] {
+        let mut rest = line;
         let mut base = 0;
-        while let Some(rel) = resto.find(prefijo) {
+        while let Some(rel) = rest.find(prefix) {
             let i = base + rel;
-            let antes_borde = match linea[..i].chars().next_back() {
+            let before_is_boundary = match line[..i].chars().next_back() {
                 None => true,
                 Some(c) => !c.is_alphanumeric(),
             };
-            let tras = &linea[i + prefijo.len()..];
-            let digitos: String = tras.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if antes_borde && !digitos.is_empty() {
-                return Some(format!("{prefijo}{digitos}"));
+            let after = &line[i + prefix.len()..];
+            let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if before_is_boundary && !digits.is_empty() {
+                return Some(format!("{prefix}{digits}"));
             }
-            let avance = rel + prefijo.len();
-            resto = &resto[avance..];
-            base += avance;
+            let advance = rel + prefix.len();
+            rest = &rest[advance..];
+            base += advance;
         }
     }
     None
 }
 
-/// Espera o subproceso en la línea (lo específico primero: `sleep` cazaría
-/// `Thread::sleep` antes de citarlo).
-fn disparador(linea: &str) -> Option<&'static str> {
+/// Wait or subprocess in the line (specific first: `sleep` would match
+/// `Thread::sleep` before quoting it).
+fn trigger(line: &str) -> Option<&'static str> {
     [
         "Thread::sleep",
         "thread::sleep",
@@ -146,143 +149,143 @@ fn disparador(linea: &str) -> Option<&'static str> {
         "exec",
     ]
     .into_iter()
-    .find(|patron| contiene_palabra(linea, patron))
+    .find(|pattern| has_word(line, pattern))
 }
 
-/// Número de línea nueva de un hunk `@@ -a,b +n,m @@`.
-fn linea_nueva_hunk(cabecera: &str) -> Option<u32> {
-    let tras = cabecera.split('+').nth(1)?;
-    tras.chars()
+/// New line number of a `@@ -a,b +n,m @@` hunk.
+fn hunk_new_line(header: &str) -> Option<u32> {
+    let after = header.split('+').nth(1)?;
+    after
+        .chars()
         .take_while(|c| c.is_ascii_digit())
         .collect::<String>()
         .parse()
         .ok()
 }
 
-/// Archivos del diff + líneas agregadas con su número de línea nueva.
-fn parsear(diff: &str) -> (Vec<EntrArchivo>, Vec<Agregada>) {
-    let mut archivos = Vec::new();
-    let mut agregadas = Vec::new();
-    let mut actual: Option<usize> = None;
-    let mut nueva: u32 = 0;
-    let mut en_hunk = false;
-    for linea in diff.lines() {
-        if linea.starts_with("diff --git ") {
-            archivos.push(EntrArchivo {
-                ruta: ruta_de_encabezado(linea),
-                nuevo: false,
+/// Files of the diff plus added lines with their new line number.
+fn parse(diff: &str) -> (Vec<DiffFile>, Vec<AddedLine>) {
+    let mut files = Vec::new();
+    let mut added = Vec::new();
+    let mut current: Option<usize> = None;
+    let mut new_line: u32 = 0;
+    let mut in_hunk = false;
+    for line in diff.lines() {
+        if line.starts_with("diff --git ") {
+            files.push(DiffFile {
+                path: header_path(line),
+                is_new: false,
             });
-            actual = Some(archivos.len() - 1);
-            en_hunk = false;
-        } else if linea.starts_with("new file mode") || linea.starts_with("--- /dev/null") {
-            if let Some(i) = actual {
-                archivos[i].nuevo = true;
+            current = Some(files.len() - 1);
+            in_hunk = false;
+        } else if line.starts_with("new file mode") || line.starts_with("--- /dev/null") {
+            if let Some(i) = current {
+                files[i].is_new = true;
             }
-        } else if linea.starts_with("@@") {
-            match linea_nueva_hunk(linea) {
+        } else if line.starts_with("@@") {
+            match hunk_new_line(line) {
                 Some(n) => {
-                    nueva = n;
-                    en_hunk = true;
+                    new_line = n;
+                    in_hunk = true;
                 }
-                None => en_hunk = false,
+                None => in_hunk = false,
             }
-        } else if linea.starts_with('+') && !linea.starts_with("+++") {
-            if en_hunk {
-                if let Some(i) = actual {
-                    agregadas.push(Agregada {
-                        archivo: archivos[i].ruta.clone(),
-                        linea: nueva,
-                        texto: linea[1..].to_string(),
+        } else if line.starts_with('+') && !line.starts_with("+++") {
+            if in_hunk {
+                if let Some(i) = current {
+                    added.push(AddedLine {
+                        path: files[i].path.clone(),
+                        line: new_line,
+                        text: line[1..].to_string(),
                     });
                 }
-                nueva = nueva.saturating_add(1);
+                new_line = new_line.saturating_add(1);
             }
-        } else if linea.starts_with('\\') {
-            // `\ No newline at end of file`: no avanza.
-        } else if !linea.starts_with('-') {
-            // Contexto (los `---` ya quedaron fuera): avanza la línea nueva.
-            // Una línea borrada (`-`) no la mueve.
-            if en_hunk {
-                nueva = nueva.saturating_add(1);
+        } else if line.starts_with('\\') {
+            // `\ No newline at end of file`: does not advance.
+        } else if !line.starts_with('-') {
+            // Context (the `---` are already out): advances the new line.
+            // A deleted (`-`) line does not move it.
+            if in_hunk {
+                new_line = new_line.saturating_add(1);
             }
         }
     }
-    (archivos, agregadas)
+    (files, added)
 }
 
-fn mensaje(regla: u8, detalle: &str, archivo: &str, linea: u32, arreglo: &str) -> String {
-    format!("tipos-test regla {regla} (D-334): {detalle} en {archivo}:{linea}. {arreglo}")
+fn build_message(rule: u8, detail: &str, path: &str, line: u32, fix: &str) -> String {
+    format!("test-types rule {rule} (D-334): {detail} at {path}:{line}. {fix}")
 }
 
-/// Los tres rechazos de D-334 sobre `diff` (unificado) y `cambiados`.
+/// The three D-334 rejections over `diff` (unified) and `changed`.
 ///
-/// `cambiados` son las rutas tocadas por la entrega; el par no-test de la
-/// regla 1 se busca en la unión del diff y esa lista. No lee el árbol.
+/// `changed` holds the paths touched by the delivery; the rule-1
+/// non-test pair is looked up in the union of the diff and that list.
+/// It never reads the tree.
 #[must_use]
-pub fn revisar(diff: &str, cambiados: &[String]) -> Vec<Rechazo> {
-    let (archivos, agregadas) = parsear(diff);
-    let mut tocados: Vec<&str> = archivos.iter().map(|a| a.ruta.as_str()).collect();
-    for ruta in cambiados {
-        tocados.push(ruta.as_str());
+pub fn check(diff: &str, changed: &[String]) -> Vec<Rejection> {
+    let (files, added) = parse(diff);
+    let mut touched: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    for path in changed {
+        touched.push(path.as_str());
     }
-    let mut fuera = Vec::new();
-    for archivo in &archivos {
-        if archivo.nuevo
-            && es_ruta_test(&archivo.ruta)
-            && !tocados
-                .iter()
-                .any(|t| *t != archivo.ruta && !es_ruta_test(t))
+    let mut out = Vec::new();
+    for file in &files {
+        if file.is_new
+            && is_test_path(&file.path)
+            && !touched.iter().any(|t| *t != file.path && !is_test_path(t))
         {
-            fuera.push(Rechazo {
-                regla: 1,
-                archivo: archivo.ruta.clone(),
-                linea: 1,
-                mensaje: mensaje(
+            out.push(Rejection {
+                rule: 1,
+                path: file.path.clone(),
+                line: 1,
+                message: build_message(
                     1,
-                    "test nuevo sin módulo par",
-                    &archivo.ruta,
+                    "new test without a paired module",
+                    &file.path,
                     1,
-                    "Agrega el caso al test del contrato existente en vez de crear un archivo nuevo.",
+                    "Add the case to the existing contract test instead of creating a new file.",
                 ),
             });
         }
     }
-    for agregada in &agregadas {
-        if !es_extension(&agregada.archivo) {
+    for line in &added {
+        if !is_source_extension(&line.path) {
             continue;
         }
-        if es_definicion(&agregada.texto) {
-            if let Some(id) = id_en(&agregada.texto) {
-                fuera.push(Rechazo {
-                    regla: 2,
-                    archivo: agregada.archivo.clone(),
-                    linea: agregada.linea,
-                    mensaje: mensaje(
+        if is_definition(&line.text) {
+            if let Some(id) = find_id(&line.text) {
+                out.push(Rejection {
+                    rule: 2,
+                    path: line.path.clone(),
+                    line: line.line,
+                    message: build_message(
                         2,
-                        &format!("nombre con id de incidente ({id})"),
-                        &agregada.archivo,
-                        agregada.linea,
-                        "Renombra sin el id y pon el M-NNN en el commit.",
+                        &format!("name with incident id ({id})"),
+                        &line.path,
+                        line.line,
+                        "Rename without the id and put the M-NNN in the commit.",
                     ),
                 });
             }
         }
-        if es_ruta_unitaria(&agregada.archivo) {
-            if let Some(token) = disparador(&agregada.texto) {
-                fuera.push(Rechazo {
-                    regla: 3,
-                    archivo: agregada.archivo.clone(),
-                    linea: agregada.linea,
-                    mensaje: mensaje(
+        if is_unitary_path(&line.path) {
+            if let Some(token) = trigger(&line.text) {
+                out.push(Rejection {
+                    rule: 3,
+                    path: line.path.clone(),
+                    line: line.line,
+                    message: build_message(
                         3,
-                        &format!("`{token}` en test unitario"),
-                        &agregada.archivo,
-                        agregada.linea,
-                        "Quita la espera o el subproceso, o mueve el test fuera de unitario.",
+                        &format!("`{token}` in unitary test"),
+                        &line.path,
+                        line.line,
+                        "Remove the wait or the subprocess, or move the test out of the unitary path.",
                     ),
                 });
             }
         }
     }
-    fuera
+    out
 }
