@@ -54,8 +54,8 @@ def entradas_enganches(adapters_dir=None) -> dict:
     nombre_adapters = Path(puerto._dir_adapters()).name
     if base.is_dir():
         for carpeta in sorted(p for p in base.iterdir() if (p / "harness.py").is_file()):
-            # hook.js lo instala el adapter en Python; no es un plugin de la carpeta del harness.
-            nombres = sorted(p.name for p in carpeta.glob("*.js") if p.stem != "hook")
+            # hook.js lo instala el adapter; *.test.js es un test, nunca un plugin del harness.
+            nombres = sorted(p.name for p in carpeta.glob("*.js") if p.stem != "hook" and not p.name.endswith(".test.js"))
             if not nombres:
                 continue
             salida[f".{carpeta.name}/lib/scrum.js"] = JS_LOADER
