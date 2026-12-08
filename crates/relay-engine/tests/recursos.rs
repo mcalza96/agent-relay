@@ -1,0 +1,207 @@
+//! RESOURCES-LIFECYCLE: one test per acceptance criterion.
+//!
+//! The core never names a language: which build output goes comes from
+//! `[resources] build_dirs`; the decisions below only name worktrees,
+//! branches, processes and temp dirs.
+
+#![allow(clippy::unwrap_used)]
+
+use relay_config::ProyectoConfig;
+use relay_engine::recursos::{
+    build_dirs, low_disk_line, plan, plan_sweep, remove_build_dirs, remove_temp_dirs,
+    temp_dirs_for, Candidate, Transition,
+};
+use serde_json::json;
+use std::path::PathBuf;
+
+/// A worktree with declared build output and one tracked file.
+fn worktree_with_output(dirs: &[&str]) -> tempfile::TempDir {
+    let wt = tempfile::tempdir().unwrap();
+    for d in dirs {
+        std::fs::create_dir_all(wt.path().join(d)).unwrap();
+        std::fs::write(wt.path().join(d).join("blob.o"), b"output").unwrap();
+    }
+    std::fs::write(wt.path().join("kept.rs"), b"tracked").unwrap();
+    wt
+}
+
+fn config_with(dirs: &[&str]) -> ProyectoConfig {
+    let mut config = ProyectoConfig::vacia();
+    config.resources = Some(relay_config::ResourcesCfg {
+        build_dirs: dirs.iter().map(|s| (*s).to_string()).collect(),
+    });
+    config
+}
+
+// Criterion 1: `delivered` + idle session → processes freed, worktree stays.
+#[test]
+fn delivered_idle_frees_processes_and_keeps_the_worktree() {
+    assert_eq!(
+        plan(Transition::Delivered, false, false),
+        relay_engine::recursos::Outcome::FreeProcesses
+    );
+    assert_eq!(
+        plan(Transition::Delivered, false, true),
+        relay_engine::recursos::Outcome::FreeProcesses,
+        "unpushed work never blocks the delivered effect: the worktree stays anyway"
+    );
+    let wt = worktree_with_output(&["target"]);
+    let pids = relay_engine::recursos::terminate_under(wt.path());
+    assert!(pids.is_empty(), "no stray process in a fresh tempdir");
+    assert!(wt.path().join("target").is_dir(), "the worktree stays");
+}
+
+// Criterion 2: PR registered → declared `build_dirs` gone, tracked intact.
+#[test]
+fn pr_registered_frees_declared_build_dirs_and_keeps_tracked_files() {
+    assert_eq!(
+        plan(Transition::PrRegistered, false, false),
+        relay_engine::recursos::Outcome::FreeBuildDirs
+    );
+    let wt = worktree_with_output(&["target", "dist"]);
+    let removed = remove_build_dirs(wt.path(), &build_dirs(&config_with(&["target", "dist"])));
+    assert_eq!(removed, vec!["target".to_string(), "dist".to_string()]);
+    assert!(wt.path().join("kept.rs").is_file(), "tracked files stay");
+    // Escapes never apply: only output inside the worktree goes.
+    let outside = tempfile::tempdir().unwrap();
+    let evil = format!(
+        "../{}",
+        outside.path().file_name().unwrap().to_string_lossy()
+    );
+    assert!(remove_build_dirs(wt.path(), &[evil, "/abs".to_string()]).is_empty());
+    assert!(outside.path().is_dir());
+}
+
+// Criterion 3: terminal transitions free everything when safe.
+#[test]
+fn terminal_transitions_free_all_when_idle_and_integrated() {
+    use relay_engine::recursos::Outcome;
+    assert_eq!(plan(Transition::Terminal, false, false), Outcome::FreeAll);
+    let wt = tempfile::tempdir().unwrap();
+    let id = format!("sweep-{}", std::process::id());
+    let tmp = tempfile::tempdir().unwrap();
+    std::env::set_var("TMPDIR", tmp.path());
+    std::fs::create_dir_all(tmp.path().join(&id)).unwrap();
+    assert_eq!(temp_dirs_for(&id).len(), 1);
+    assert_eq!(remove_temp_dirs(&id).len(), 1);
+    assert!(temp_dirs_for(&id).is_empty());
+    assert!(wt.path().is_dir());
+}
+
+// Criterion 4: unpushed, unintegrated commit → kept with the reason.
+#[test]
+fn unpushed_unintegrated_work_keeps_the_worktree_with_the_reason() {
+    assert_eq!(
+        plan(Transition::Terminal, false, true),
+        relay_engine::recursos::Outcome::Keep("unpushed, unintegrated commit".to_string())
+    );
+}
+
+// Criterion 5: live session → kept with the reason.
+#[test]
+fn live_session_keeps_the_worktree_with_the_reason() {
+    use relay_engine::recursos::Outcome;
+    assert_eq!(
+        plan(Transition::Terminal, true, false),
+        Outcome::Keep("live session in the worktree".to_string())
+    );
+    assert_eq!(
+        plan(Transition::Delivered, true, false),
+        Outcome::Keep("live session in the worktree".to_string())
+    );
+    assert!(relay_engine::recursos::session_alive(Some(&json!(
+        "ses_da94402fcffe"
+    ))));
+    assert!(!relay_engine::recursos::session_alive(Some(&json!(""))));
+    assert!(!relay_engine::recursos::session_alive(None));
+}
+
+// Criterion 6: no `[resources]` → nothing language-specific is handled.
+#[test]
+fn without_resources_only_worktree_branch_and_processes_apply() {
+    assert!(build_dirs(&ProyectoConfig::vacia()).is_empty());
+    assert!(build_dirs(&config_with(&[])).is_empty());
+    let wt = worktree_with_output(&["target"]);
+    assert!(remove_build_dirs(wt.path(), &build_dirs(&ProyectoConfig::vacia())).is_empty());
+    assert!(
+        wt.path().join("target").is_dir(),
+        "nothing declared, nothing removed"
+    );
+}
+
+// Criterion 7: the disk refusal names the resource, never «cupo lleno».
+#[test]
+fn the_disk_refusal_says_low_disk() {
+    assert_eq!(low_disk_line(18.5, 20.0), "low disk: 18.5 GB free < 20 GB");
+    assert_eq!(low_disk_line(20.0, 20.0), "low disk: 20 GB free < 20 GB");
+    let line = low_disk_line(19.0, 20.0);
+    assert!(line.starts_with("low disk") && !line.contains("cupo"));
+    let (_, reason) = relay_engine::cupo::puede_lanzar(
+        10,
+        &std::collections::HashMap::from([("a-gestion".to_string(), 1)]),
+        "a-gestion",
+        &|_| false,
+        &relay_engine::cupo::Recursos {
+            disco_libre_gb: 18.0,
+            memoria_baja: false,
+        },
+        20.0,
+    );
+    let reason = reason.unwrap();
+    assert!(
+        reason.contains("disk") && !reason.contains("cupo"),
+        "{reason}"
+    );
+}
+
+// Criterion 8: the sweep plans terminal and no-receipt rows, keeps the rest.
+#[test]
+fn the_sweep_frees_terminal_and_orphan_rows_and_keeps_open_ones() {
+    let dir = |n: &str| PathBuf::from(format!("/wt-{n}"));
+    let rows = plan_sweep(
+        vec![
+            Candidate {
+                directory: dir("old"),
+                request: Some("p--1".into()),
+                status: Some("superseded".into()),
+            },
+            Candidate {
+                directory: dir("gone"),
+                request: None,
+                status: None,
+            },
+            Candidate {
+                directory: dir("done"),
+                request: Some("p--2".into()),
+                status: Some("delivered".into()),
+            },
+            Candidate {
+                directory: dir("live"),
+                request: Some("p--3".into()),
+                status: Some("lanzado".into()),
+            },
+            Candidate {
+                directory: dir("busy"),
+                request: Some("p--4".into()),
+                status: Some("closed".into()),
+            },
+        ],
+        &|d| d == dir("busy"),
+        &|_| false,
+    );
+    let action = |d: &str| {
+        rows.iter()
+            .find(|r| r.directory == dir(d))
+            .map(|r| r.action.as_str())
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(action("old"), "free-all");
+    assert_eq!(action("gone"), "free-all");
+    assert_eq!(action("done"), "free-processes");
+    assert_eq!(action("live"), "keep");
+    assert_eq!(action("busy"), "keep");
+    assert!(rows
+        .iter()
+        .all(|r| r.action != "free-all" || r.reason.is_none()));
+}

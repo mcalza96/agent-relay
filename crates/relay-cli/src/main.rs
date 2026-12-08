@@ -95,6 +95,8 @@ mod pr_watch;
 mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
 mod pulso_vistas;
+#[path = "cmd/recursos.rs"]
+mod recursos;
 #[path = "cmd/request.rs"]
 mod request;
 #[path = "cmd/request_register.rs"]
@@ -196,6 +198,21 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("notice")
             .about("routing/authorization/identity decisions (native, RUST-31): --payload-json")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RESOURCES-LIFECYCLE: `recursos barrer` is native; the sweep frees the
+    // worktrees of terminal requests and of requests without a receipt.
+    toplevel = toplevel.subcommand(
+        Command::new("recursos")
+            .about("request resources (native, RESOURCES-LIFECYCLE): barrer [--dry-run] [--json]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -327,6 +344,7 @@ fn cli() -> Command {
     );
     // RUST-30: `inbox` ya tiene rama nativa; no se registra dos veces.
     // RUST-50: igual para `motor`. RUST-80: igual para `panel`.
+    // RESOURCES-LIFECYCLE: igual para `recursos`.
     for name in enrutador::COMANDOS
         .iter()
         .chain(enrutador::PROPIOS)
@@ -334,6 +352,7 @@ fn cli() -> Command {
             name != "inbox"
                 && name != "motor"
                 && name != "panel"
+                && name != "recursos"
                 && name != "metricas"
                 && name != "check_report"
         })
@@ -498,6 +517,11 @@ fn main() {
         "check_report" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(check_report::run(&args));
+        }
+        // RESOURCES-LIFECYCLE: `recursos barrer` is native (one-time sweep).
+        "recursos" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(recursos::run(&args));
         }
         // RUST-82: `metricas` is native end to end.
         "metricas" => {

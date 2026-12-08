@@ -192,7 +192,8 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
             from worktree import close as _cierre
             _cierre._detener(root, prev)
         proyectar_recibo(root, prev["id"], "superseded", superseded_by=request_id)
-
+        try: _motor("recursos.superseded", root=str(root), id=prev["id"])
+        except ValueError: pass
 
 def retirar_no_finales(root: str, ticket: str, motivo: str) -> dict:  # RUST-66: native
     from worktree.close import _nativo
@@ -220,13 +221,14 @@ def completar(root: str, request_id: str, sha: str) -> dict:
     campos = {k: v for k, v in data.items() if k != "id"}
     foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar
     vigente = proyectar_recibo(root, request_id, "delivered", _esperado=foto, **campos)
+    try: _motor("recursos.delivered", root=str(root), id=request_id)
+    except ValueError: pass
     _superseder_entregas_anteriores(root, entry, request_id)
     return vigente
 
 
 def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | None = None, revisar=False) -> dict:
     import gate.queue as gate_cola
-    # ENTREGA-DOS-NIVELES + VEREDICTO-POR-ARBOL: con veredicto vigente del árbol no se encola.
     entry, sha = _validar_entrega(root, request_id, commit, cwd)
     try:
         _tempranas.exigir(entry, sha)  # prefirma + gate_reglas, also under --revisar
@@ -264,10 +266,6 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
         gate_base=_gate._destino_entrega(root, entry), root=root, request_id=request_id, regate=regate)
     return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
             "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
-
-
-# Line shims (RUST-66 3d/3e: the line itself is native; these callers move in MD-4 step 2).
-
 
 def _linea_rust(op: str, **datos) -> dict:
     """`relay request line` (RUST-66 3): un `error` del Rust sale como ValueError."""

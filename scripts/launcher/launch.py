@@ -756,7 +756,7 @@ def _tick_cupo_lleno(root: str, conteo: int, desconocidos: int, razon: str | Non
     if anterior == firma:
         return
     motivo = f": {razon}" if razon else ""
-    _tick_skip(root, f"cupo lleno {conteo}/{MAX_GLOBAL}; {desconocidos} en desconocido{motivo}")
+    _tick_skip(root, f"{'low disk' if razon and ('disk' in razon or 'disco' in razon.lower()) else 'cupo lleno'} {conteo}/{MAX_GLOBAL}; {desconocidos} en desconocido{motivo}")
     try:
         crear_dir_estado(qdir_of(root))
         with abrir_estado(ruta, "w", encoding="utf-8") as f:

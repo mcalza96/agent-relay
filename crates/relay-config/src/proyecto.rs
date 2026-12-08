@@ -61,6 +61,21 @@ pub struct Regla {
     pub ruta: String,
 }
 
+/// `[resources]`: project-declared resource locations (RESOURCES-LIFECYCLE).
+///
+/// The core never names a language: each language lists its own build
+/// output here (`target`, `node_modules/.cache`, `dist`, ...). The engine
+/// only removes what is listed. RESOURCES-CACHE owns every other key of
+/// this section: this struct adds only `build_dirs`, and whoever merges
+/// second rebases.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResourcesCfg {
+    /// Build output inside the request worktree, freed on PR registration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub build_dirs: Vec<String>,
+}
+
 /// Config del proyecto: cada clave de hoy, estricta (M-56).
 ///
 /// `ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`
@@ -144,6 +159,9 @@ pub struct ProyectoConfig {
     /// Known-failures list, relative inside the gate tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallos_conocidos: Option<String>,
+    /// Project-declared resource locations (RESOURCES-LIFECYCLE).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<ResourcesCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -181,6 +199,7 @@ impl Default for ProyectoConfig {
             app: None,
             estado: None,
             fallos_conocidos: None,
+            resources: None,
         }
     }
 }

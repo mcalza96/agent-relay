@@ -66,6 +66,7 @@ pub mod puente_ficha;
 pub mod puente_plan;
 pub mod reacciones;
 pub mod reconciliar;
+pub mod recursos;
 pub mod registro_completar;
 pub mod registro_git;
 pub mod registro_linea;

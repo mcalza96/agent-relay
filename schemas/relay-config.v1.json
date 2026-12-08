@@ -213,6 +213,17 @@
             "null"
           ]
         },
+        "resources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourcesCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Project-declared resource locations (RESOURCES-LIFECYCLE)."
+        },
         "rojo": {
           "type": [
             "string",
@@ -335,6 +346,20 @@
         "ticket",
         "ruta"
       ],
+      "type": "object"
+    },
+    "ResourcesCfg": {
+      "additionalProperties": false,
+      "description": "`[resources]`: project-declared resource locations (RESOURCES-LIFECYCLE).\n\nThe core never names a language: each language lists its own build\noutput here (`target`, `node_modules/.cache`, `dist`, ...). The engine\nonly removes what is listed. RESOURCES-CACHE owns every other key of\nthis section: this struct adds only `build_dirs`, and whoever merges\nsecond rebases.",
+      "properties": {
+        "build_dirs": {
+          "description": "Build output inside the request worktree, freed on PR registration.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "RolEntrada": {
