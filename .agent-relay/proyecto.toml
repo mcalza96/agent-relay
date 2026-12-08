@@ -136,6 +136,14 @@ max_lineas = 60
 max_lineas_lote = 300
 espera_max_min = 45
 
+# RESOURCES-CACHE: one shared compiled-dependency cache for this project.
+# Fail-open: while `requires` is missing from PATH no env is injected and
+# the gate warns once; builds work either way.
+[resources.cache]
+dir = "~/.cache/agent-relay/agent-relay/build-cache"
+requires = "sccache"
+env = { RUSTC_WRAPPER = "sccache", SCCACHE_DIR = "{dir}" }
+
 # TOKENS-API-PRECIOS: USD por millón para la columna «USD hoy» del panel.
 # Solo valores con fuente. OpenCode: captura del dueño de la tabla de precios en
 # https://opencode.ai/console/go#pricing (2026-12-03; la documentación de la

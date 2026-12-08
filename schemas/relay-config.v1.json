@@ -1,5 +1,33 @@
 {
   "$defs": {
+    "CacheResources": {
+      "additionalProperties": false,
+      "description": "`[resources.cache]`: one shared compiled-dependency cache per project.\n\nThe project declares the cache directory and the environment every\nprocess of the project runs with. The core only creates `dir`, expands\n`{dir}` in the values and injects the result; it never shares outputs.",
+      "properties": {
+        "dir": {
+          "description": "Cache directory; a leading `~` expands to the home directory.",
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra environment for every process of the project; `{dir}` expands\nto the cache directory.",
+          "type": "object"
+        },
+        "requires": {
+          "description": "Program that must be on PATH for the env to apply (e.g. `sccache`);\nmissing it fails open (no env, one warning), never red.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "dir"
+      ],
+      "type": "object"
+    },
     "EntradaRegistro": {
       "additionalProperties": false,
       "description": "Un proyecto registrado: repo y gestión, nada más.",
@@ -213,6 +241,17 @@
             "null"
           ]
         },
+        "resources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourcesCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Shared project stores (`[resources.cache]`); absent changes nothing."
+        },
         "rojo": {
           "type": [
             "string",
@@ -335,6 +374,23 @@
         "ticket",
         "ruta"
       ],
+      "type": "object"
+    },
+    "ResourcesCfg": {
+      "additionalProperties": false,
+      "description": "`[resources]`: project-declared shared stores (`cache` only, today).",
+      "properties": {
+        "cache": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CacheResources"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
       "type": "object"
     },
     "RolEntrada": {
