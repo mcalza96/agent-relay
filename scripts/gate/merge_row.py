@@ -1,20 +1,15 @@
 """FILA-MERGE-COLA-ANTICIPADA: la fila de merge por proyecto (RUST-42, puente).
 
 Misma API que antes; cada decisión de estado llama al binario
-(`relay gate_cola --payload-json`, op `fusion.*`). El candado del proyecto
-(file lock) se queda aquí: es mecánica del llamador, no decisión.
+(`relay gate_cola --payload-json`, op `fusion.*`). El empuje vive en
+`relay dev_worktree fusionar`.
 """
 from __future__ import annotations
 
-import contextlib
-import fcntl
+from core import receipt_contract as _contrato
 import json
-import os
 import time
 
-import core.config as gestion
-from core import main as refmain
-from core import receipt_contract as _contrato
 from core import rust_puente
 
 CONFIRMACIONES = 6  # lecturas de GitHub tras el push
@@ -23,20 +18,6 @@ ESPERA_CONFIRMACION_S = 2.0
 
 class Conflicto(ValueError):
     """La fusión con el main leído tiene conflictos de texto."""
-
-
-class MainAvanzo(ValueError):
-    """El push fue rechazado porque main avanzó por fuera; la cadena se rearma."""
-
-
-@contextlib.contextmanager
-def candado(project: str):
-    """Un solo merge a la vez por proyecto: `<gestion>/.sesiones/merge.lock`."""
-    carpeta = os.path.join(gestion.raiz_gestion(project), ".sesiones")
-    os.makedirs(carpeta, exist_ok=True)
-    with open(os.path.join(carpeta, "merge.lock"), "a+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        yield
 
 
 def _vista(native: dict) -> dict:
@@ -81,16 +62,6 @@ def fusion(project: str, main: str, head: str, number: int, vista: dict) -> str:
     if "error" in salida:
         raise ValueError(salida.get("mensaje") or salida)
     return salida["fusion"]
-
-
-def empujar(project: str, fusion_probada: str, main: str) -> None:
-    """R1: push de F a la rama local de main, sin hooks. `MainAvanzo` si main se movió."""
-    salida = rust_puente.llamar("gate_cola", {"op": "fusion.push", "project": project,
-                                              "fusion": fusion_probada, "main": main})
-    if salida.get("error") == "MainAvanzo":
-        raise MainAvanzo(f"origin/main avanzó mientras se probaba {fusion_probada[:12]}")
-    if "error" in salida:
-        raise ValueError(salida.get("mensaje") or salida)
 
 
 def confirmar(project: str, number: int, vista_pr) -> None:

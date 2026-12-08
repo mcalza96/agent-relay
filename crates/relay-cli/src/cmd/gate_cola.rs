@@ -372,9 +372,7 @@ pub fn ejecutar(args: &[String]) -> i32 {
             responder(json!({"fila": evidencia::fila_para_libro(&fila, tope)}))
         }
         "fusion.message" | "fusion.same" | "fusion.temporal" | "fusion.build"
-        | "fusion.bring_main" | "fusion.push" | "origin.owner" => {
-            super::gate_cola_git::despachar(op, &payload)
-        }
+        | "fusion.bring_main" | "origin.owner" => super::gate_cola_git::despachar(op, &payload),
         _ => {
             eprintln!("relay gate_cola: op desconocida ({op})");
             2

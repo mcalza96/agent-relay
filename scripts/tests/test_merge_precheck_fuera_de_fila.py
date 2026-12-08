@@ -184,7 +184,7 @@ class EstructuraTest(unittest.TestCase):
     def test_worker_conserva_sus_chequeos(self):
         fuente = (SCRIPTS / "worktree/close.py").read_text(encoding="utf-8")
         cuerpo = fuente[fuente.index("def _ejecutar_merge"):fuente.index("def _merge_pr")]
-        self.assertIn("_candados_borrados(", cuerpo)
+        self.assertIn("candados_ok)", cuerpo)  # `_fusionar` lo pasa a `relay dev_worktree fusionar`
         self.assertIn("_exigir_frontera(", cuerpo)
 
 

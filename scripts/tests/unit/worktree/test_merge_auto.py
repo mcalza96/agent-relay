@@ -230,14 +230,13 @@ class MergeAutoTest(unittest.TestCase):
         parches = [
             patch.object(dw_cierre, "git", side_effect=lambda repo, *a: self.nuevo),
             patch.object(dw_cierre, "_traer_revision", return_value=None),
-            patch.object(dw_cierre, "_candados_borrados", return_value=None),
             patch.object(dw_cierre, "_exigir_frontera", return_value=None),
+            patch.object(dw_cierre.fila_merge, "confirmar"),
             patch.object(dw_cierre.pr_mergeada, "_vista_pr",
                          return_value={"state": "OPEN", "headRefOid": self.sha}),
             patch.object(dw_cierre.fila_merge, "traer_main", return_value=self.main),
             # RUST-66: la cadena (F, gate sobre F y empuje) es el binario.
             patch.object(dw_cierre, "_fusionar", side_effect=lambda *a: empujes.append(self.nuevo) or self.nuevo),
-            patch.object(dw_cierre.fila_merge, "confirmar"),
             patch.object(dw_cierre, "_actualizar_skill_instalada", return_value=self.nuevo),
         ]
         parches += [patch.object(dw_cierre, k, v) for k, v in Overrides.items()]

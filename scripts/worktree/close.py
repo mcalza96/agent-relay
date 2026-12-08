@@ -22,7 +22,7 @@ import re
 import core.roles as roles
 import subprocess
 import sys
-from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, SOLO_TESTS, TopeExcedido, gate
+from gate.runner import _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, SOLO_TESTS, TopeExcedido, gate
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
 from worktree.state import LANZAR_DIR, _ancestor, _detener, _entry, git, receipt
 from core import receipt_contract as _contrato
@@ -122,9 +122,11 @@ def _etapa(etapas: dict | None, nombre: str):
             etapas[nombre] = etapas.get(nombre, 0.0) + time.perf_counter() - t0
 
 
-def _fusionar(project: str, number: int, revisado: str, vista: dict, ticket, pedido, main: str) -> str:
-    """RUST-66: la cadena es `relay dev_worktree fusionar` (F, gate heredando, turno y empuje)."""
+def _fusionar(project: str, number: int, revisado: str, vista: dict, ticket, pedido, main: str,
+              candados_ok: str | None = None) -> str:
+    """RUST-66: la cadena es `relay dev_worktree fusionar` (candados, F, gate heredando, turno y empuje)."""
     extra = ["--fila", pedido["id"]] if pedido else ["--base", main]
+    extra += ["--candados-ok", candados_ok] if (candados_ok or "").strip() else []
     r = subprocess.run([str(rust_puente._binario()), "dev_worktree", "fusionar", project, "--project", project,
                         "--pr", str(number), "--head", revisado, "--vista", json.dumps(fila_merge._vista(vista)),
                         *extra, *(["--ticket", ticket] if ticket else [])], capture_output=True, text=True)
@@ -146,12 +148,11 @@ def _ejecutar_merge(project: str, number: int, revisado: str, candados_ok: str |
     que va delante (o main si no hay) y la F propia se deja en el pedido para
     el de atrás. Devuelve F; GitHub debe marcar la PR mergeada."""
     vista = vista or pr_mergeada._vista_pr(project, number)
-    _candados_borrados(project, revisado, candados_ok)
     with _etapa(etapas, "fetch"):
         main = fila_merge.traer_main(project)
     _exigir_frontera(project, main, revisado, candados_ok)  # FRONTERA-UNICA: respaldo del registro
     with _etapa(etapas, "gate"):
-        fusion = _fusionar(project, number, revisado, vista, ticket, _pedido, main)
+        fusion = _fusionar(project, number, revisado, vista, ticket, _pedido, main, candados_ok)
     if _pedido is not None:
         _pedido["fusion"] = fusion
     with _etapa(etapas, "merge"):

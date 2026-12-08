@@ -41,24 +41,20 @@ class PrAtrasadaSinReboteTest(unittest.TestCase):
         return [json.loads(l) for l in gem.read_text(encoding="utf-8").splitlines()]
 
     def _dobles(self):
-        """La fila doblada: el conflicto sale de `fila_merge.fusion`; el gate y el push son observables."""
-        empujes = []
+        """La fila doblada: el conflicto sale de `_fusionar` (relay dev_worktree fusionar); la confirmación es observable."""
+        confirmar = patch.object(dw_cierre.fila_merge, "confirmar")
         parches = [
             patch.object(dw_cierre, "git", side_effect=lambda repo, *a: self.main),
             patch.object(dw_cierre, "_traer_revision", return_value=None),
             patch.object(dw_cierre, "_exigir_aprobacion", return_value=[]),
-            patch.object(dw_cierre, "_candados_borrados", return_value=None),
             patch.object(dw_cierre, "_exigir_frontera", return_value=None),
+            confirmar,
             patch.object(dw_cierre.pr_mergeada, "_vista_pr",
                          return_value={"state": "OPEN", "headRefOid": self.sha}),
-            patch.object(dw_cierre.fila_merge, "candado", return_value=contextlib.nullcontext()),
             patch.object(dw_cierre.fila_merge, "traer_main", return_value=self.main),
-            patch.object(dw_cierre.fila_merge, "empujar",
-                         side_effect=lambda project, f, main: empujes.append(f)),
-            patch.object(dw_cierre.fila_merge, "confirmar"),
             patch.object(dw_cierre, "_actualizar_skill_instalada"),
         ]
-        return parches, empujes
+        return parches, confirmar
 
     def _mergear_manual(self, parches):
         with contextlib.ExitStack() as pila:
@@ -70,14 +66,16 @@ class PrAtrasadaSinReboteTest(unittest.TestCase):
     def test_manual_con_conflicto_rechaza_sin_mergear(self):
         # Candado 2: el conflicto de texto sigue rechazando por el camino manual, sin tocar main
         # (nada se empuja) y sin gastar suite.
-        parches, empujes = self._dobles()
+        parches, confirmar = self._dobles()
         parches += [
             patch.object(dw_cierre, "_fusionar", side_effect=dw_cierre.fila_merge.Conflicto(
                 "el PR #1 atrasa origin/main con conflictos de texto: no se tocó main")),
         ]
         with self.assertRaisesRegex(ValueError, "conflictos de texto"):
-            self._mergear_manual(parches)
-        self.assertEqual(empujes, [])
+            with confirmar as confirmado:
+                parches.remove(confirmar)
+                self._mergear_manual(parches)
+        confirmado.assert_not_called()  # nada llegó a main: no hay merge que confirmar
         totales = [f for f in self._filas() if f.get("etapa") == "mergear-total"]
         self.assertEqual(len(totales), 1)
         self.assertEqual((totales[0]["resultado"], totales[0]["motivo"]), ("error", "conflicto"))
