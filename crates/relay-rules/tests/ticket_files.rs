@@ -4,6 +4,7 @@
 //! `## Files` sin backticks rechaza y con ≥1 ruta acepta; el mensaje dice
 //! cómo arreglarlo (renombrar la sección, poner backticks). La prosa con
 //! backticks sigue ignorada: el parser no se afloja.
+#![allow(clippy::expect_used)]
 
 use relay_rules::ticket::Ticket;
 
