@@ -90,10 +90,7 @@ fn outside_files_unnamed_only_notifies_never_blocks() {
         Vec::<String>::new(),
         "no Files: nothing to compare"
     );
-    assert_eq!(
-        estimate_notice(&delivery(g.path(), &[]), &changed),
-        None
-    );
+    assert_eq!(estimate_notice(&delivery(g.path(), &[]), &changed), None);
 }
 
 #[test]

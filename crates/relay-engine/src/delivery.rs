@@ -142,7 +142,9 @@ pub fn validate(
     };
     errors.extend(rules(git, &delivery));
     let changed_paths = crate::delivery_check::changed(git, &delivery);
-    let avisos: Vec<String> = estimate_notice(&delivery, &changed_paths).into_iter().collect();
+    let avisos: Vec<String> = estimate_notice(&delivery, &changed_paths)
+        .into_iter()
+        .collect();
     Ok((entry, sha, errors, avisos))
 }
 

@@ -200,13 +200,10 @@ pub fn estimate_notice(d: &Delivery, changed: &[String]) -> Option<String> {
 /// failure. Off-estimate Files paths are not a rule: they go to `avisos`.
 pub fn rules(git: &dyn Git, d: &Delivery) -> Vec<String> {
     let changed = changed(git, d);
-    [
-        no_gestion_copies(git, d, &changed),
-        report_cites(d),
-    ]
-    .into_iter()
-    .filter_map(Result::err)
-    .collect()
+    [no_gestion_copies(git, d, &changed), report_cites(d)]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect()
 }
 
 /// `request.check_delivery`: `{project, gestion, base, sha, ticket?, casa?}` →
@@ -230,6 +227,8 @@ pub fn op_check_delivery(payload: &Value) -> Result<Value, String> {
     };
     let git = &GitCli;
     let changed_paths = changed(git, &delivery);
-    let avisos: Vec<String> = estimate_notice(&delivery, &changed_paths).into_iter().collect();
+    let avisos: Vec<String> = estimate_notice(&delivery, &changed_paths)
+        .into_iter()
+        .collect();
     Ok(json!({"errors": rules(git, &delivery), "avisos": avisos}))
 }

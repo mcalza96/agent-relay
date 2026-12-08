@@ -336,7 +336,11 @@ mod pruebas {
         let err = validar("tope", Some("AX-1"), Some("subir el tope")).expect_err("must refuse");
         assert!(err.receta().contains("frontera.txt"));
         let err = validar("files", Some("AX-1"), Some("mira\n/ruta/a.py")).expect_err("retired");
-        assert!(err.receta().contains("no longer exists"), "{}", err.receta());
+        assert!(
+            err.receta().contains("no longer exists"),
+            "{}",
+            err.receta()
+        );
         assert!(err.receta().contains("never blocked"), "{}", err.receta());
         let err = validar("otro", Some("AX-1"), Some("x")).expect_err("must refuse");
         assert!(err.receta().contains("desconocido"));

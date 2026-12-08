@@ -71,7 +71,11 @@ fn pide_files_is_retired() {
         );
     }
     let err = validar("files", Some(""), Some("/ruta/a.py")).expect_err("retired first");
-    assert!(err.receta().contains("no longer exists"), "{}", err.receta());
+    assert!(
+        err.receta().contains("no longer exists"),
+        "{}",
+        err.receta()
+    );
 }
 
 #[test]
