@@ -9,7 +9,7 @@ use crate::merge_auto::{merge_si_cumple, Auto, Resultado};
 use crate::proyeccion::recibos::leer_registro;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
-use relay_request::recibo_escritor::{self, ruta_recibo, Cambio};
+use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
@@ -33,9 +33,9 @@ pub struct Hecho {
 }
 
 fn recibo(root: &Path, id: &str) -> Option<Value> {
-    let pid = relay_core::ids::PedidoId::nuevo(id).ok()?;
-    let texto = std::fs::read_to_string(ruta_recibo(root, &pid)).ok()?;
-    serde_json::from_str(&texto).ok()
+    // A `--retry` launch never projects the file: the native receipt stands
+    // in through the single fallback.
+    relay_request::recibo_escritor::leer_recibo(root, id)
 }
 
 /// `<gestion>/inbox` -> `<gestion>`; any other root as is.

@@ -179,10 +179,11 @@ pub fn op_validate(payload: &Value) -> Result<Value, String> {
 /// (`_recibo_previo`): the launch receipt (no commit) is completed, not a
 /// delivery; another commit is refused.
 pub fn prior(inbox: &Path, id: &str, sha: &str) -> Result<Option<Value>, String> {
-    let path = inbox.join(".lanzar").join(format!("{id}.delivery"));
-    let old: Value = match std::fs::read_to_string(&path) {
-        Ok(t) => serde_json::from_str(&t).map_err(|e| e.to_string())?,
-        Err(_) => return Ok(None),
+    // A `--retry` launch never projects the file: read through the single
+    // fallback so the native receipt answers like the projected one.
+    let old = match relay_request::recibo_escritor::leer_recibo(inbox, id) {
+        Some(old) => old,
+        None => return Ok(None),
     };
     match old.get("commit") {
         None | Some(Value::Null) => Ok(None),
