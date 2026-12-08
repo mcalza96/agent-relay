@@ -2,6 +2,10 @@
 
 El 2026-11-28 `gates.jsonl` pesaba 111 MB y 108 eran `avisos`: cada gate copiaba
 los ~530 avisos de `frontera.avisos_tiempo`, que juzgan el historial global.
+
+`para_libro`/`fila_para_libro` viven en el binario
+(`crates/relay-gate/tests/cola.rs::paridad_origen_recorta_sin_mutar`); el
+escritor `_registrar_gate` y su aviso de tope siguen en Python y se fijan aquí.
 """
 from __future__ import annotations
 
@@ -21,25 +25,6 @@ import core.config as gestion  # noqa: E402
 
 def tiempo(i):
     return f"test_m.C.test_{i}: mediana 1{i} ms en 5 corridas sobre 10 ms"
-
-
-class ParaLibroTest(unittest.TestCase):
-    def test_lista_global_queda_acotada_con_resumen(self):
-        avisos = ["flaky: 1"] + [tiempo(i) for i in range(530)]
-        r = origen.para_libro(avisos)
-        self.assertEqual(len(r), 1 + origen.LIBRO_AVISOS_TIEMPO + 1)
-        self.assertEqual(r[0], "flaky: 1")
-        self.assertIn(f"{530 - origen.LIBRO_AVISOS_TIEMPO} avisos de tiempo más (530 en total", r[-1])
-
-    def test_pocos_avisos_quedan_intactos(self):
-        avisos = ["gate sin reporte de tests: declara junit"] + [tiempo(i) for i in range(3)]
-        self.assertEqual(origen.para_libro(avisos), avisos)
-
-    def test_vacio_y_none(self):
-        self.assertEqual(origen.para_libro([]), [])
-        self.assertIsNone(origen.para_libro(None))
-
-
 
 
 class EscritorUnicoTest(unittest.TestCase):

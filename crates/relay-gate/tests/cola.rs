@@ -13,8 +13,7 @@
 //! - `test_gate_carril_entrega.py` → `reclamar_*`
 //!
 //! Kept on purpose (PO: a test exercising logic still in Python stays):
-//! `test_gate_origen`, `test_libro_gate_indexado`,
-//! `test_libro_sin_avisos_globales`, `test_main_rojo_una_regla`,
+//! `test_gate_origen`, `test_libro_gate_indexado`, `test_main_rojo_una_regla`,
 //! `test_rojo_sin_fix_aislado`, `test_gate_sin_resultados`,
 //! `test_check_despierta_encolados` (bridge mechanics + approvals/routing).
 
@@ -317,6 +316,10 @@ fn paridad_origen_recorta_sin_mutar() {
     assert_eq!(recorte.len(), 1 + k + 1);
     assert_eq!(recorte[0], "flaky: 1");
     assert!(recorte.last().unwrap().contains("avisos de tiempo más"));
+    // `test_pocos_avisos_quedan_intactos`: a short list passes through.
+    let cortos: Vec<String> =
+        serde_json::from_value(p["para_libro_cortos_intactos"].clone()).unwrap();
+    assert_eq!(evidencia::para_libro(Some(cortos.clone()), k), Some(cortos));
     let directa = evidencia::para_libro(
         Some(
             (0..35)
@@ -351,6 +354,13 @@ fn paridad_origen_recorta_sin_mutar() {
     assert_eq!(recortada["junit"]["tests"], 10);
     let intacta = evidencia::fila_para_libro(&p["fila_sin_listas_intacta"], k);
     assert_eq!(intacta["sha"], "b".repeat(40));
+    // `test_fila_sobre_el_tope_avisa_sin_recortar_fallos`: `fallos` never trimmed.
+    let grande = serde_json::json!({
+        "sha": "c".repeat(40),
+        "fallos": (0..3000).map(|i| format!("t{i}")).collect::<Vec<_>>(),
+    });
+    let sin_recorte = evidencia::fila_para_libro(&grande, k);
+    assert_eq!(sin_recorte["fallos"].as_array().unwrap().len(), 3000);
 }
 
 #[test]
