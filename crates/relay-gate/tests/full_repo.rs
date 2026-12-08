@@ -44,6 +44,7 @@ fn repo(config: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, tempfile::T
     git(&p, &["config", "user.email", "t@t"]);
     git(&p, &["config", "user.name", "t"]);
     std::fs::write(p.join(".agent-relay/proyecto.toml"), config).unwrap();
+    relay_gate::arbol_generado::escribir_vigente(&p).unwrap();
     std::fs::write(p.join("fx/pass.xml"), PASS).unwrap();
     std::fs::write(p.join("fx/fail.xml"), FAIL).unwrap();
     for (path, text) in files {

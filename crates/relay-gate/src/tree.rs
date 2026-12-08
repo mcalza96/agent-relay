@@ -218,6 +218,21 @@ struct Warm {
     _lock: std::fs::File,
 }
 
+/// Take the slot lock, spinning briefly on a transient holder before
+/// failing over to the next slot: a just-released lock can still read busy
+/// for a few ms under parallel load, and failing over would needlessly move
+/// the run to another tree. A slot held for real (bien ocupado) still fails
+/// over after ~60 ms.
+fn tomar(lock: &std::fs::File) -> bool {
+    for _ in 0..4 {
+        if lock.try_lock().is_ok() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
 /// Take a free warm slot clean at `tip`, or `None` (no deps, no slot, git failed).
 fn take_warm(project: &Path, tip: &str, deps: &[String]) -> Option<Warm> {
     if deps.is_empty() {
@@ -235,7 +250,7 @@ fn take_warm(project: &Path, tip: &str, deps: &[String]) -> Option<Warm> {
         else {
             continue;
         };
-        if lock.try_lock().is_err() {
+        if !tomar(&lock) {
             continue;
         }
         let wt = base.join(i.to_string());

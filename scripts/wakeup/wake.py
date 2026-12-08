@@ -22,15 +22,13 @@ import time
 from core import paths as _paths  # rutas del paquete movido
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import core.session_archive as archivo_sesiones  # noqa: E402 -- REPARO-REGISTRO: alta con el hash vigente
 import core.consumer as consumidor  # noqa: E402
 import wakeup.wake_core as nucleo  # noqa: E402
 import harness as puerto  # noqa: E402
 import launcher.background_cost as costo_fondo  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
+import messaging.routing as ruteo  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
-import core.projects as proyectos  # noqa: E402 -- REPARO-REGISTRO: repo dueño de la gestión del buzón
-from core import hash_tree  # noqa: E402 -- REPARO-REGISTRO: única regla del hash
 from core import turn  # noqa: E402
 from messaging.store import gestion_de  # noqa: E402
 import core.roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
@@ -211,61 +209,30 @@ def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     return entry.get("harness") or _propio(), sid
 
 
-def _proyecto_del_buzon(root: str) -> str | None:
-    """Repo that declares this mailbox's gestion, without a new list or state."""
-    gestion = os.path.dirname(os.path.abspath(root))
-    candidatos = (_repo_de(root),
-                  proyectos.repo_de(gestion, os.path.dirname(gestion)))
-    return next((r for r in candidatos
-                 if r and os.path.isdir(os.path.join(r, ".agent-relay"))), None)
+def _alarmar_harness(root, buzon, harness, sid, msgs):
+    """REGISTRO-TRAS-MERGE E: sin servicio del harness, alarma al PO.
 
-
-def _repo_de(root: str) -> str | None:
-    """Repo registered for this mailbox; None when the gestion has none."""
-    gestion = os.path.dirname(os.path.abspath(root))
-    for entrada in proyectos.lista():
-        try:
-            if os.path.realpath(entrada.get("gestion") or "") == os.path.realpath(gestion):
-                return entrada.get("repo") or None
-        except (OSError, ValueError):
-            continue
-    return None
-
-
-def reparar_registro(root: str, buzon: str, sesion: str | None,
-                     *, hash=None, proyecto=None) -> bool:
-    """Re-registra con el hash vigente una sesión que el buzón ya acredita.
-
-    El registro de PMs es la única fuente de acreditación: una sesión que no
-    está en `.pm-sessions.json` para este buzón nunca se registra sola. Solo
-    reescribe las filas de esa sesión que quedaron con hash viejo; si no tiene
-    fila, la da de alta con el rol del buzón. Devuelve True si escribió algo.
+    Un PM vivo (sesión registrada) cuyo servicio no aparece cae a hook+check;
+    el motor avisa al PO (estado + push), una vez por caída. True = atendido
+    (no cae al aviso genérico).
     """
-    if not sesion:
+    if not sid or not pm_sessions.managed(buzon) or not msgs:
         return False
-    buzon = inbox.plain(buzon)
-    if pm_sessions.sesion(root, buzon, resolver(root, buzon)[0]) != sesion:
+    try:
+        from core import rust_puente as puente
+        avisados = [f.get("head") for f in ruteo._leer_hechos(root)
+                    if (f.get("clase"), f.get("objeto")) == ("harness-caido", harness)]
+        r = puente.llamar("motor", {"op": "harness.alarma", "harness": harness,
+            "registrado": True, "servicio": "caido", "head": msgs[0].id, "avisados": avisados})
+    except Exception:
         return False
-    proyecto = proyecto or _proyecto_del_buzon(root)
-    if not proyecto:
-        return False
-    actual = hash if hash is not None else hash_tree.hash_archivos(proyecto)
-    if not actual:
-        return False
-    raiz = os.path.dirname(os.path.abspath(root))
-    mias = [f for f in archivo_sesiones.registrados(raiz)
-            if f.get("sesion") == sesion]
-    roles_viejos = {archivo_sesiones.rol_normalizado(f.get("rol"))
-                    for f in mias if str(f.get("hash") or "") != actual}
-    if not roles_viejos and mias:
-        return False
-    if not roles_viejos:
-        declarados = sorted(_roles.roles_de_buzon(buzon, root))
-        roles_viejos = {archivo_sesiones.rol_normalizado(r)
-                        for r in (declarados or ["pm"])}
-    for rol in roles_viejos:
-        archivo_sesiones.registrar(raiz, rol=rol, hash=actual,
-                                   buzon=buzon, sesion=sesion)
+    if r.get("alarmar"):
+        ruteo._escribir_hechos(root, lambda fs: fs + [{"clase": "harness-caido",
+            "objeto": harness, "head": r.get("head")}])
+        texto = (f"[bloqueo] sin servicio {harness} para {buzon} (sesion {sid}): "
+                 "cae a hook+check; revisa el servicio")
+        ruteo.enviar(root, "estado", "wake", texto, objeto=f"harness-caido:{harness}")
+        ruteo.enviar(root, "bloqueo", "wake", texto)
     return True
 
 
@@ -710,13 +677,6 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
     migrar(root)
     buzon = inbox.plain(buzon)
     harness, sid = resolver(root, buzon)
-    # REGISTRO-RECHAZO-REPARA: antes de entregar el wake, la sesión acreditada
-    # con hash viejo vuelve a estar vigente; si falla, el rechazo posterior en
-    # relay avisa al PO por la salida de emergencia. Un fallo nunca rompe el wake.
-    try:
-        reparar_registro(root, buzon, sid)
-    except Exception as e:
-        nucleo.registrar(root, buzon, f"reregio-fallo {sid}: {e}")
     if harness is None:
         costo_fondo.anotar("despertar", root, t0,
                            "omitido: no hay sesion registrada (hook+check)",
@@ -854,8 +814,9 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 registrar_decision=lambda what: (decisiones.append(what), nucleo.registrar(root, buzon, what)),
                 mensaje_sin_sesion=lambda: f"skipped: no hay sesion {harness} para {buzon} (hook+check)",
                 observar_ronda=lambda msgs: wake_nucleo._stale_bloqueos(root, buzon, msgs),
-                avisar_sin_sesion=lambda msgs: wake_nucleo._notify_po_bloqueo(
-                    root, buzon, msgs, "sin sesion"),
+                avisar_sin_sesion=lambda msgs: (
+                    _alarmar_harness(root, buzon, harness, sid, msgs)
+                    or wake_nucleo._notify_po_bloqueo(root, buzon, msgs, "sin sesion")),
                 ventana_s=float(umbrales.leer(root).get("ventana_wake_s", 0)))
     # DESPERTAR-CUENTA-WAKES: tras entregar, el bucle da otra vuelta y devuelve
     # «nothing new unread»; el wake se cuenta por la decisión registrada.

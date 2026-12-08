@@ -641,11 +641,19 @@ impl Paso for PasoMotor<'_> {
             },
             &mut [&mut integrar, &mut registrar, &mut reanudar],
         );
-        let salidas = if avance {
+        // REGISTRO-TRAS-MERGE D: tras avanzar, el tick empuja a los PM
+        // inactivos con trabajo (evento, no ronda).
+        let mut salidas = if avance {
             vec![format!("motor: pasada con cambios en {}", inbox.display())]
         } else {
             Vec::new()
         };
+        salidas.extend(crate::empujon::pasar_inactivos(
+            inbox,
+            repo,
+            ahora,
+            &mut efectos,
+        ));
         (salidas, efectos.avisos)
     }
 }
