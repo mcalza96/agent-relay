@@ -10,6 +10,7 @@
 pub mod autorizacion;
 pub mod drenar;
 pub mod dueno;
+pub mod encargos;
 pub mod envio;
 pub mod identidad;
 pub mod obligaciones;
@@ -43,6 +44,12 @@ pub enum Error {
 
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
+        Self::Drenaje(e.to_string())
+    }
+}
+
+impl From<relay_log::Error> for Error {
+    fn from(e: relay_log::Error) -> Self {
         Self::Drenaje(e.to_string())
     }
 }

@@ -4,7 +4,7 @@
 //! The clock is injected via `RELAY_INBOX_CUANDO` (tests) or `relay-core::Sistema`.
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
-use relay_notify::mailbox::{check, mailboxes, token_delivered, Mailbox, SendRequest};
+use relay_notify::mailbox::{check, mailboxes, token_delivered, Mailbox, SendRequest, SendResult};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -21,6 +21,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--actor",
     "--max-hours",
     "--payload-json",
+    "--re",
 ];
 const BOOL_FLAGS: &[&str] = &["--todos", "--sin-barrido"];
 
@@ -109,8 +110,15 @@ fn send(args: &Args) -> i32 {
         event: args.flags.get("--event").map(String::as_str),
     };
     let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    let re = args.flags.get("--re").map(String::as_str);
+    if let Err(e) = validar_re(&resolved, sender, re) {
+        return fail(&e);
+    }
     match Mailbox::new(&resolved, to).and_then(|b| b.send(&request)) {
         Ok(result) => {
+            if let Err(e) = registrar_encargo(&resolved, to, &request, &result, re) {
+                eprintln!("relay inbox: {e}");
+            }
             if relay_avisos::ruteo::despierta(text, sender) {
                 despertar(resolved.to_string_lossy().as_ref(), to);
             }
@@ -119,6 +127,48 @@ fn send(args: &Args) -> i32 {
         }
         Err(e) => fail(&e.to_string()),
     }
+}
+
+/// EVENTOS-T1e: `--re M-NNN` must name an `[encargo]` still open for the
+/// sender; checked before writing anything (fail-closed).
+fn validar_re(inbox: &Path, sender: &str, re: Option<&str>) -> Result<(), String> {
+    let Some(id) = re else {
+        return Ok(());
+    };
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
+    match relay_log::encargos::abierto(&base, sender, id) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "--re {id}: no open [encargo] {id} owed by {sender}"
+        )),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// EVENTOS-T1e: after a delivery, close the answered `[encargo]` and open the
+/// obligation of a new one (`relay_avisos::encargos::abre`).
+fn registrar_encargo(
+    inbox: &Path,
+    to: &str,
+    request: &SendRequest<'_>,
+    result: &SendResult,
+    re: Option<&str>,
+) -> Result<(), String> {
+    let abre = !result.duplicated && relay_avisos::encargos::abre(request.text, request.sender, to);
+    if re.is_none() && !abre {
+        return Ok(());
+    }
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
+    if let Some(id) = re {
+        let cierre = format!("respuesta {} en {to}", result.id);
+        relay_log::encargos::cerrar(&base, request.sender, id, &cierre, request.when)
+            .map_err(|e| e.to_string())?;
+    }
+    if abre {
+        relay_log::encargos::abrir(&base, to, &result.id, request.sender, request.when)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// DESPERTAR-POR-EVENTO: the native send wakes the addressee like
@@ -248,9 +298,18 @@ fn bridge_mode(args: &Args) -> i32 {
                 ticket: field("pedido"),
                 event: payload.get("evento").and_then(Value::as_str),
             };
+            let re = payload.get("re").and_then(Value::as_str);
+            if let Err(e) = validar_re(&root, request.sender, re) {
+                return fail(&e);
+            }
             Mailbox::new(&root, pm)
                 .and_then(|b| b.send(&request))
-                .map(|r| json!({ "id": r.id, "duplicado": r.duplicated }))
+                .map(|r| {
+                    if let Err(e) = registrar_encargo(&root, pm, &request, &r, re) {
+                        eprintln!("relay inbox: {e}");
+                    }
+                    json!({ "id": r.id, "duplicado": r.duplicated })
+                })
         }
         "leer" | "read" => Mailbox::new(&root, pm)
             .and_then(|b| {

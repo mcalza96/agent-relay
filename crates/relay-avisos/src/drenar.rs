@@ -318,9 +318,44 @@ pub fn pasar(
             reporte.escalados += 1;
         }
     }
+    pasar_encargos(base, raiz, ahora, &cuando, ejecutor, &mut reporte)?;
     reporte.lineas.push(format!(
         "avisos: {} entregados, {} escalados, {} omitidos",
         reporte.entregados, reporte.escalados, reporte.omitidas
     ));
     Ok(reporte)
+}
+
+/// EVENTOS-T1e: remind each PM of its unanswered `[encargo]` after one term
+/// and escalate to the technical role after two, each once.
+fn pasar_encargos(
+    base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    cuando: &str,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) -> Result<(), Error> {
+    use crate::encargos::{clave, escalamiento, paso, recordatorio, Paso};
+    let inbox = raiz.to_string_lossy();
+    for e in relay_log::encargos::abiertos(base)? {
+        let Some(abierta) = crate::obligaciones::epoch_of(&e.abierta_ts) else {
+            reporte.omitidas += 1;
+            continue;
+        };
+        let paso = paso(abierta, ahora);
+        if paso == Paso::Nada {
+            continue;
+        }
+        let antes = reporte.lineas.len();
+        let texto = recordatorio(&e, &inbox);
+        enviar(raiz, &e.para, &texto, cuando, "", &clave(&e, ""), reporte)?;
+        if paso == Paso::Escalar {
+            let buzon = buzon_de("tecnica", "", ejecutor);
+            let clave = clave(&e, "tecnica");
+            enviar(raiz, &buzon, &escalamiento(&e), cuando, "", &clave, reporte)?;
+        }
+        reporte.escalados += reporte.lineas.len() - antes;
+    }
+    Ok(())
 }

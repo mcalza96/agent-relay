@@ -778,6 +778,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="alias del texto posicional (error si viene con texto o sin texto)")
     s.add_argument("--pide", default=None, help="tipo de autorización; resuelve el destino")
     s.add_argument("--ticket", default=None)
+    s.add_argument("--re", default=None, help="M-NNN of the [encargo] this answers (closes it; ack never does)")
     s.add_argument("--head", default=None)
     s.add_argument("--reemplazo", action="append", default=[])
     r = sub.add_parser("read", help="print a PM's unread messages")
@@ -844,8 +845,7 @@ def main(argv: list[str] | None = None) -> int:
             if not args.to:
                 raise ValueError("send necesita --to (o --pide)")
             destino_valido.validar_cli(args.root, args.to)
-            print(send(args.root, args.to, args.sender,
-                       args.msg if args.msg is not None else args.text))
+            print(send(args.root, args.to, args.sender, args.msg if args.msg is not None else args.text, re=args.re))
         elif args.cmd == "read":
             print(read(args.root, args.pm, todos=args.todos))
         elif args.cmd == "ack":

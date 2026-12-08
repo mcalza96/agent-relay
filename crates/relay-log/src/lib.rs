@@ -15,6 +15,7 @@
 
 pub mod cohorte;
 pub mod consultas;
+pub mod encargos;
 pub mod esquema;
 pub mod importar;
 pub mod importar_chain;

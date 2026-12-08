@@ -238,7 +238,7 @@ def _locked_update(path: str, change) -> str:
 
 
 def send(root: str, to: str, sender: str, text: str, when: str | None = None,
-         clase: str | None = None) -> str:
+         clase: str | None = None, re: str | None = None) -> str:
     # Keep the orphan-root guard that _locked_update used to apply: the Rust
     # writer creates the folder, so validation has to happen before the bridge.
     ensure_mailbox(root)
@@ -270,7 +270,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
     pm = roles.po(root) if to == roles.PO_POR_DEFECTO else to
     mid = rust_puente.llamar("inbox send", {
         "accion": "send", "root": root, "pm": pm, "sender": sender,
-        "texto": text, "when": when or now(), "pedido": "",
+        "texto": text, "when": when or now(), "pedido": "", "re": re,  # T1e: --re closes an [encargo]
         "evento": f"{text}#{uuid.uuid4().hex}",
     })["id"]
     # Solo lo que pide acción despierta; aviso_wake lleva los informativos después.
