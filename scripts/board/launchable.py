@@ -184,12 +184,6 @@ def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
                       {"celdas": list(celdas), "ticket": ticket})["deps"]
 
 
-def dependencias_abiertas(gestion: str, ticket: str) -> list[str]:
-    """Dependencias aún abiertas de `ticket` (`plan.dependencias`)."""
-    return _respuesta("plan.dependencias",
-                      {"gestion": str(gestion), "ticket": ticket})["abiertas"]
-
-
 def _datos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str], str | None]:
     """(encontrado, Files, `**Línea:**`) en una sola lectura (`plan.datos_ticket`)."""
     resp = _respuesta("plan.datos_ticket",
@@ -331,14 +325,3 @@ def escribir_demanda(gestion: str, *, turno: int | None = None, ahora=None) -> b
     except OSError:
         pass
     return bool(hay)
-
-
-def demanda_de_barrido(gestion: str, *, ahora=None) -> bool:
-    """Demanda de otra gestión según el archivo del barrido (`plan.demanda`)."""
-    import core.projects as proyectos  # perezoso: el turno del fondo vive en el registro
-    return bool(_respuesta("plan.demanda",
-                           {"gestion": str(gestion),
-                            "ahora": time.time() if ahora is None else ahora,
-                            "turno": proyectos.turno_actual(),
-                            "memo_dir": _memo_demanda(),
-                            "casa": _casa()})["demanda"])

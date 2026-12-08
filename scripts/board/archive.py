@@ -262,12 +262,6 @@ def _tickets_de_status(repo: str) -> tuple[set[str], set[str]]:
     return archivados, vivos
 
 
-# M-2354: los lectores de otros módulos entran por aquí, no por el privado.
-def tickets_de_status(repo: str) -> tuple[set[str], set[str]]:
-    """(tickets en STATUS-archivo, tickets en STATUS vivo) de todas las épicas."""
-    return _tickets_de_status(repo)
-
-
 def _id_de(linea: str) -> str | None:
     try:
         datos = json.loads(linea)

@@ -318,24 +318,6 @@ def partes(gr: str, ticket: str) -> list[tuple[str, list[str]]]:
     return salida
 
 
-def siguiente_parte(ticket: str, gr: str, root: str | None = None, indice=None
-                    ) -> tuple[str | None, bool, list[str]]:
-    """`(parte siguiente, anterior en main, dependencias de la parte siguiente)`.
-
-    Una entrega por parte, en orden de declaración. Sin `## Partes` no hay
-    bloqueo de parte. Con todas las partes entregadas, no hay siguiente.
-    """
-    declaradas = partes(gr, ticket)
-    if not declaradas:
-        return None, True, []
-    entregas = recibos(ticket, root or _root(gr), indice)
-    i = len(entregas)
-    if i >= len(declaradas):
-        return None, True, []
-    anterior = not entregas or en_main(entregas[-1][1])
-    return declaradas[i][0], anterior, declaradas[i][1]
-
-
 def _filas_derivadas(gr: str, ticket: str) -> list[tuple[str, int, list[str]]]:
     """Filas del ticket, vivas o ya archivadas (PODA-LANZAR mueve las `closed`).
 
@@ -895,17 +877,6 @@ def _derivar_en(codigo: str, gr: str, root: str, tickets: list[str]) -> dict[str
     if hijo.returncode:  # la causa va al final del traceback, no en `[:300]`
         raise ValueError(f"derivación falló con {codigo}: {(hijo.stderr.strip().splitlines() or ['(sin stderr)'])[-1]}")
     return json.loads(hijo.stdout)
-
-
-def registrar_ack(root: str, request_id: str, clave: str, motivo: str) -> None:
-    """Deja `clave` y su firma en el recibo, con el chokepoint de los candados."""
-    from worktree.approvals import _sesion_firma
-    from messaging.store import proyectar_recibo
-    firma = _sesion_firma(root)
-    cambios = {clave: motivo.strip()}
-    if firma is not None:
-        cambios[clave + "_firma"] = dict(zip(("buzon", "harness", "sesion"), firma))
-    proyectar_recibo(root, request_id, **cambios)
 
 
 def _nota_revision(r: dict) -> str:

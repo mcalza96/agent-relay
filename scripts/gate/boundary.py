@@ -732,16 +732,6 @@ def conciliar(deuda: dict[tuple[str, str, str], str],
 DURACIONES = "duraciones-tests.jsonl"
 
 
-def mediana(valores) -> float | None:
-    """Mediana de una secuencia de números, o None si está vacía."""
-    orden = sorted(float(v) for v in valores)
-    if not orden:
-        return None
-    mitad = len(orden) // 2
-    return (orden[mitad] if len(orden) % 2 else
-            (orden[mitad - 1] + orden[mitad]) / 2)
-
-
 def _ventana_por_id(datos: dict, ventana: int) -> dict:
     """Últimas `ventana` entradas por clave: única definición de la ventana."""
     return {k: v[-ventana:] for k, v in datos.items()}
@@ -866,32 +856,6 @@ def topes_tiempo(proyecto: str | None = None) -> dict:
     except (OSError, ValueError, TypeError):
         pass
     return topes
-
-
-def avisos_tiempo(historial: dict, proyecto: str | None = None, *,
-                  ventana: int = VENTANA_TEST, topes: dict | None = None) -> list[str]:
-    """Avisos (nunca rojo) por test con mediana de `ventana` sobre su tope.
-
-    Con menos de `ventana` corridas no hay juicio posible: no hay aviso. El
-    mensaje trae el id `archivo::test` (nombre y archivo), la mediana y el tope.
-    """
-    topes = topes_tiempo(proyecto) if topes is None else topes
-    defecto = float(topes.get("defecto", TOPE_TEST_MS))
-    por_clase = topes.get("por_clase", {}) or {}
-    avisos = []
-    for id_test, valores in sorted(historial.items()):
-        if len(valores) < ventana:
-            continue
-        media = mediana(valores[-ventana:])
-        tope = defecto
-        for clave in sorted(por_clase, key=len, reverse=True):
-            if clave in id_test:
-                tope = float(por_clase[clave])
-                break
-        if media > tope:
-            avisos.append(f"{id_test}: mediana {media:g} ms en {ventana} corridas "
-                          f"sobre {tope:g} ms")
-    return avisos
 
 
 def ok_dueno(motivo: str | None) -> bool:

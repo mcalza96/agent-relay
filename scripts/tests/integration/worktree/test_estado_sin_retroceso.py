@@ -288,20 +288,6 @@ class EstadoSinRetrocesoTest(unittest.TestCase):
         self.assertEqual(codigo, 0)
         self.assertIn("comparados=1 retrocedidos=0", salida.getvalue())
 
-    def test_estado_ok_queda_en_el_recibo_con_firma(self):
-        path = dw_nucleo.receipt(self.root, self.pedido["request_id"])
-        datos = {"id": self.pedido["request_id"], "status": "delivered"}
-        from messaging.store import escribir_estado
-        escribir_estado(str(path), datos)
-        with mock.patch.object(dw_aprobaciones, "_sesion_firma",
-                               return_value=("PM-x", "claude", "ses-1")):
-            status.registrar_ack(
-                str(self.root), self.pedido["request_id"], "estado_ok", "OK del PO M-1: x")
-        guardado = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(guardado["estado_ok"], "OK del PO M-1: x")
-        self.assertEqual(guardado["estado_ok_firma"],
-                         {"buzon": "PM-x", "harness": "claude", "sesion": "ses-1"})
-
 
 @integracion
 @lento('git real y dos subprocesos: el hijo ancla la config por __file__, no por cwd')

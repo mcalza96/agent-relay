@@ -480,42 +480,6 @@ def decision_citada(root: str | os.PathLike | None, accion: str, motivo: str = "
     return False
 
 
-def exigir_decision_dueno(buzon: str, accion: str, motivo: str = "",
-                          root: str | os.PathLike | None = None,
-                          base: str | os.PathLike | None = None,
-                          *, tipo: str | None = None,
-                          ticket: str | None = None) -> None:
-    """Una acción de `roles.dueno` exige decisión registrada que la cite.
-
-    AUTORIZACION-TIPADA: además acepta una autorización `--pide <tipo>` citada
-    por su `M-NNN` y respondida por un buzón con `autoriza:<tipo>`. `dev_worktree`
-    solo pasa el tipo y el ticket; la regla vive en `autorizacion`.
-    """
-    cfg = config(base)
-    if cfg["ruta_roles"] is None:
-        return
-    declarada = any(accion in (entrada.get("acciones") or ())
-                    for entrada in cfg["roles"].values() if isinstance(entrada, dict))
-    if not declarada:  # configuración heredada: la acción aún no está bajo [roles]
-        return
-    exigir(buzon, accion, base)
-    if tipo and root:
-        estado, mid = autorizacion_citada(root, tipo, ticket, motivo, base)
-        if estado == "ok":
-            return
-        if estado == "otro-tipo":
-            raise ValueError(f"{accion}: el {mid} citado es de otro tipo, no de {tipo}")
-        if estado == "otro-ticket":
-            raise ValueError(f"{accion}: el {mid} citado es de otro ticket")
-        if estado == "sin-respuesta":
-            raise ValueError(f"{accion}: el {mid} citado no fue respondido por un "
-                             f"buzón con autoriza:{tipo}")
-    if not decision_citada(root, accion, motivo):
-        raise ValueError(f"{accion} exige una decisión del dueño que lo cite "
-                         f"(p. ej. 'OK del dueño M-NNN: motivo', o una autorización "
-                         f"--pide {tipo or accion} respondida por su rol)")
-
-
 def main(argv=None):
     """El puente invoca esto al correr `roles.py [base]` como script.
 

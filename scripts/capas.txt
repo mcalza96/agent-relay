@@ -2,7 +2,6 @@ C1 board/archive -> gate/boundary  # ESTRUCTURA-BASE
 C1 board/launchable -> worktree/state  # ESTRUCTURA-BASE
 C1 board/pending -> worktree/merged_pr  # ESTRUCTURA-BASE
 C1 board/pending -> worktree/pr_watch  # ESTRUCTURA-BASE
-C1 board/status -> worktree/approvals  # ESTRUCTURA-BASE
 C1 board/status -> worktree/delivery  # ESTRUCTURA-BASE
 C1 board/status -> worktree/state  # ESTRUCTURA-BASE
 C1 gate/queue -> sweep/skill_sync  # ESTRUCTURA-BASE

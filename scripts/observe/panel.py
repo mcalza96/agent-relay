@@ -295,14 +295,6 @@ def render_maquina(foto: dict, ancho: int = 120, modo=None) -> str:
                          hora=_hora_local(foto["t"]), modo=_modo(modo)), "machine")
 
 
-def render_global(foto: dict, ancho: int = 120, modo=None, *, seleccion=0,
-                  abierta=None) -> str:
-    """Pestaña Global: la decide el binario (op `global`)."""
-    return _texto(_pieza("global", foto=foto, width=ancho, row=seleccion,
-                         open=abierta, hora=_hora_local(foto.get("t", 0.0)),
-                         modo=_modo(modo)), "global")
-
-
 def _barra_pestanas(nombres: list[str], activa: int, ancho: int, modo=None) -> str:
     """Tira de pestañas: la decide el binario (op `barra`)."""
     return _texto(_pieza("barra", tabs=nombres, tab=activa, width=ancho,
