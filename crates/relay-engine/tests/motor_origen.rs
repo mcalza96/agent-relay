@@ -3,6 +3,8 @@
 //! `UNIQUE constraint failed: eventos.origen` (PUENTES-MUERTOS and
 //! RUST-84A-OBSERVAR, 2026-12-07 23:50).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use relay_engine::avanzar::Efectos;
 use relay_engine::motor_real::EfectosReal;
 use serde_json::json;
