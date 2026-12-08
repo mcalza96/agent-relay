@@ -243,6 +243,19 @@ mod pruebas {
         );
     }
 
+    /// Was `test_branch_guard::test_worktree_huerfano_se_detecta_por_su_branch_line`.
+    #[test]
+    fn guard_sees_an_orphan_checkout_by_its_branch_line() {
+        let orphan = porcelain_shared().replace(
+            &format!("HEAD {GUARD_TIP}"),
+            &format!("HEAD {}", "0".repeat(40)),
+        );
+        assert_eq!(
+            guardia_porcelana(&orphan, GUARD_REF, Some("/tmp/wt-A")),
+            Some("/tmp/wt-B".to_string())
+        );
+    }
+
     #[test]
     fn guard_without_foreign_checkout_releases() {
         assert_eq!(
