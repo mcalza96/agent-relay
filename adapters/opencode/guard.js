@@ -4,10 +4,12 @@
 // queda el segundo plano, que se escribe con el campo de este harness.
 // Cada rechazo deja línea en inbox/.bloqueos.log (fecha, sesión, comando, regla).
 // Errores del plugin dejan pasar el comando y lo anotan.
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { raizGestion } from "../lib/gestion.js";
-import { aplicarReglasCompartidas, logBloqueo, rolPregunta as rolPreguntaRegla } from "../lib/shell_guard.js";
+import { aplicarReglasCompartidas, logBloqueo, rolPregunta as rolPreguntaRegla, setHuellaRelevada } from "../lib/shell_guard.js";
 import { isLongCommand } from "../lib/reglas_shell.js";
 
 // Lo que depende del harness es dato de la traducción, no de la regla.
@@ -16,6 +18,46 @@ const ADAPTACION = { herramientaSubagente: "task", campoBackground: "background"
 // memoria de PIDs lanzados por sesión (la llena execute.after)
 const launchedBySession = new Map(); // sessionID -> Set(pid)
 ADAPTACION.pidsLanzados = launchedBySession;
+
+// SESION-RELEVADA cache: per-session fingerprint for this harness. Stat on
+// the registry (never read: the verdict always comes from `inbox relevada`),
+// mailbox names, the v2 row and indexed transcript counters. Two stats plus
+// indexed reads (~ms); any doubt means no fingerprint and the query runs as
+// before. Harness specifics live here, never in the shared guard.
+let _DbSync;
+function huellaRelevada(root, sessionID) {
+  let registry;
+  try {
+    const reg = statSync(join(root, ".pm-sessions.json"));
+    registry = `${reg.mtimeMs}:${reg.size}`;
+  } catch (e) {
+    if (e?.code !== "ENOENT") return null;
+    registry = "no-registry";
+  }
+  const boxes = readdirSync(root).filter(n => n.endsWith(".md")).sort().join(",");
+  const dbPath = (process.env.OPENCODE_DB || "").trim() ||
+    join(homedir(), ".local", "share", "opencode", "opencode.db");
+  const st = statSync(dbPath);
+  if (_DbSync === undefined) {
+    try {
+      _DbSync = createRequire(import.meta.url)("node:sqlite").DatabaseSync;
+    } catch {
+      _DbSync = null;
+    }
+  }
+  if (!_DbSync) return null;
+  const db = new _DbSync(dbPath, { readOnly: true });
+  try {
+    const row = db.prepare("select parent_id, title, directory, time_archived from session_v2 where id = ?").get(sessionID);
+    const agg = db.prepare("select count(*) as n, max(time_created) as mx from session_message where session_id = ?").get(sessionID);
+    if (!agg) return null;
+    return [registry, boxes, st.mtimeMs, st.size,
+      JSON.stringify(row ?? null), agg.n, agg.mx].join("|");
+  } finally {
+    db.close();
+  }
+}
+setHuellaRelevada(huellaRelevada);
 
 function inboxRootFrom(ctx, project) {
   // Gestion-aware: inbox vive en raizGestion(repo)/inbox

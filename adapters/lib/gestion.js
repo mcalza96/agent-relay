@@ -1,7 +1,7 @@
 // Un solo punto de resolución para JS (par de gestion.py).
 // Lee SCRUM_GESTION / GESTION del entorno y la config del proyecto (gestion = "gestion").
 // Por defecto es la raíz del repo. Uso: raizGestion(repo) -> /abs/path
-import { readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join, resolve, isAbsolute, normalize } from "node:path";
 
 const ENV_VARS = ["SCRUM_GESTION", "GESTION"];
@@ -110,17 +110,3 @@ export function raizGestion(repo) {
 
 export function inboxRoot(repo) { return join(raizGestion(repo), "inbox"); }
 export function focusRoot(repo) { return join(raizGestion(repo), "focus"); }
-
-// SESION-RELEVADA cache: stamp of the session registry for invalidation.
-// Stat only, never read: the verdict always comes from `inbox relevada`
-// (the comparison lives in Python). A missing file is a stable state too;
-// any other doubt means no stamp and the query runs as before.
-export function registryStamp(root) {
-  try {
-    const st = statSync(join(root, ".pm-sessions.json"));
-    return `${st.mtimeMs}:${st.size}`;
-  } catch (e) {
-    if (e?.code === "ENOENT") return "no-registry";
-    return null;
-  }
-}

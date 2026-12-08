@@ -1,10 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
-import { homedir } from "node:os";
+import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { devWorktree, raizGestion, registryStamp, sesionTokens } from "./gestion.js";
+import { devWorktree, raizGestion, sesionTokens } from "./gestion.js";
 import { relayCmdPara } from "./relay.js";
 import { enforceCopiaRepo, enforceEscrituraPrincipal, enforceEsperaVacia, enforceGit, enforceKill,
   enforceLaunchctl, enforceServidor, enforceSleep, enforceSubagenteRol,
@@ -438,49 +436,25 @@ function bajoGestion(path, projectDir) {
 // the output, or null on failure.
 //
 // R2: the guard host is a long-lived process, so the verdict is cached per
-// session and only re-queried when its inputs may have changed: the registry
-// (a replacement; stat-only stamp owned by gestion.js, never read here), the
-// mailbox list (*.md, like `mailboxes`), or the session's own transcript (a
-// new read adds a claim; the v2 row covers retitle, move and archive). The
-// fingerprint is two stats + one readdir + one PK row + one indexed aggregate
-// (~ms on the real 3.9 GB database); on any doubt there is no fingerprint
-// and the query runs as before. The cache never decides: it only avoids
-// repeating the query.
+// session and only re-queried when its inputs may have changed. The
+// fingerprint is harness-specific (registry, transcript) and lives in the
+// adapter, which registers it here; this module only holds the cache and
+// never names a harness, a database, or the registry. On any doubt there
+// is no fingerprint and the query runs as before. The cache never decides:
+// it only avoids repeating the query.
 const RELEVADA_TIMEOUT_MS = 120000;
 
 const _relevadaCache = new Map(); // "root\0sessionID" -> {fingerprint, output}
-let _DbSync; // node:sqlite DatabaseSync, or null when unavailable
-function dbSync() {
-  if (_DbSync === undefined) {
-    try {
-      _DbSync = createRequire(import.meta.url)("node:sqlite").DatabaseSync;
-    } catch {
-      _DbSync = null;
-    }
-  }
-  return _DbSync;
+let _huellaRelevada = null; // per-harness fingerprint, registered by its adapter
+export function setHuellaRelevada(fn) {
+  _huellaRelevada = typeof fn === "function" ? fn : null;
 }
 
 function relevadaFingerprint(root, sessionID) {
-  const registry = registryStamp(root);
-  if (registry === null) return null;
+  if (_huellaRelevada === null) return null;
   try {
-    const boxes = readdirSync(root).filter(n => n.endsWith(".md")).sort().join(",");
-    const dbPath = (process.env.OPENCODE_DB || "").trim() ||
-      join(homedir(), ".local", "share", "opencode", "opencode.db");
-    const st = statSync(dbPath);
-    const Db = dbSync();
-    if (!Db) return null;
-    const db = new Db(dbPath, { readOnly: true });
-    try {
-      const row = db.prepare("select parent_id, title, directory, time_archived from session_v2 where id = ?").get(sessionID);
-      const agg = db.prepare("select count(*) as n, max(time_created) as mx from session_message where session_id = ?").get(sessionID);
-      if (!agg) return null;
-      return [registry, boxes, st.mtimeMs, st.size,
-        JSON.stringify(row ?? null), agg.n, agg.mx].join("|");
-    } finally {
-      db.close();
-    }
+    const fp = _huellaRelevada(root, sessionID);
+    return typeof fp === "string" ? fp : null;
   } catch {
     return null;
   }
