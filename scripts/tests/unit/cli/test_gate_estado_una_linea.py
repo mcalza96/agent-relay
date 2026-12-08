@@ -272,8 +272,11 @@ class Candado7Test(EstadoBase):
         texto = enviados[0].text
         self.assertIn("[bloqueo]", texto)
         self.assertIn(pedido["id"], texto)
-        self.assertIn(f"{pedido['id']} merge PR #8 T-7 (PM-x): rojo", texto)
-        self.assertIn("boom", texto)
+        self.assertIn("#8 merge rojo", texto)
+        self.assertIn("relay gate_cola estado", texto)
+        self.assertEqual(len(texto.splitlines()), 1)
+        self.assertLessEqual(len(texto), 160)
+        self.assertEqual(texto.count("[bloqueo]"), 1)
         self.assertIsNone(gate_cola._avisar(str(self.root), pedido, "rojo", "2" * 40))
         self.assertEqual(len(inbox.messages(str(self.root), "PM-x")), 1)
 
