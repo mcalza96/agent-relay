@@ -313,8 +313,8 @@ _TABLA = (
 )
 _FILAS = {clase: (rol, modo) for clase, rol, modo in _TABLA}
 _TIPOS = ("sin-rojo", "candados-ok", "tope")
-_JUBILADO = ("--pide files is retired: Files only estimates overlap at launch and needs "
-             "no permission; delivery is not blocked.")
+_JUBILADO = ("--pide files no longer exists: Files is only an overlap estimate at launch "
+             "and needs no permission; delivery is never blocked by it.")
 
 _BASE_LATINA = {
     "á": "a", "à": "a", "â": "a", "ä": "a", "ã": "a", "å": "a",

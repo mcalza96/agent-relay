@@ -196,8 +196,8 @@ pub fn validar(
 ) -> Result<(Tipo, String, String), Denegado> {
     if tipo == "files" {
         return Err(Denegado::nuevo(
-            "--pide files is retired: Files only estimates overlap at launch and needs \
-             no permission; delivery is not blocked."
+            "--pide files no longer exists: Files is only an overlap estimate at launch \
+             and needs no permission; delivery is never blocked by it."
                 .to_string(),
         ));
     }
@@ -336,8 +336,8 @@ mod pruebas {
         let err = validar("tope", Some("AX-1"), Some("subir el tope")).expect_err("must refuse");
         assert!(err.receta().contains("frontera.txt"));
         let err = validar("files", Some("AX-1"), Some("mira\n/ruta/a.py")).expect_err("retired");
-        assert!(err.receta().contains("is retired"), "{}", err.receta());
-        assert!(err.receta().contains("delivery is not blocked"), "{}", err.receta());
+        assert!(err.receta().contains("no longer exists"), "{}", err.receta());
+        assert!(err.receta().contains("never blocked"), "{}", err.receta());
         let err = validar("otro", Some("AX-1"), Some("x")).expect_err("must refuse");
         assert!(err.receta().contains("desconocido"));
         assert!(!err.receta().contains("files"));

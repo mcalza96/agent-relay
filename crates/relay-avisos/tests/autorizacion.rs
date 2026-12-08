@@ -60,18 +60,18 @@ fn pide_files_is_retired() {
     for motivo in ["mueve esto", "mira\n/ruta/a.py"] {
         let err = validar("files", Some("AX-1"), Some(motivo)).expect_err("retired");
         assert!(
-            err.receta().contains("--pide files is retired"),
+            err.receta().contains("--pide files no longer exists"),
             "{}",
             err.receta()
         );
         assert!(
-            err.receta().contains("delivery is not blocked"),
+            err.receta().contains("delivery is never blocked"),
             "{}",
             err.receta()
         );
     }
     let err = validar("files", Some(""), Some("/ruta/a.py")).expect_err("retired first");
-    assert!(err.receta().contains("is retired"), "{}", err.receta());
+    assert!(err.receta().contains("no longer exists"), "{}", err.receta());
 }
 
 #[test]
