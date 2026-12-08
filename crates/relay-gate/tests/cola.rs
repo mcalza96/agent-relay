@@ -722,3 +722,22 @@ fn nuevo_con_sha_nulo_encola_fila_con_sha_nulo() {
     assert_eq!(segundo.indice, primero.indice);
     assert_eq!(pedidos.len(), 1);
 }
+
+#[test]
+fn a_merge_held_for_a_red_main_stays_on_hold_when_the_worker_reports_red() {
+    let mut pedidos = Vec::new();
+    let e = encolar_fila(&mut pedidos, &"e".repeat(40), "merge");
+    let id = pedidos[e.indice].id.clone();
+    relay_gate::cola_estado::esperar(&mut pedidos, &id, "main1", vec!["t::a".into()]);
+    cola::terminar(
+        &mut pedidos,
+        &id,
+        "rojo",
+        Some("gate rechazado (1)".into()),
+        0.0,
+    );
+    assert_eq!(pedidos[0].estado, "espera");
+    assert_eq!(pedidos[0].espera_tests, vec!["t::a".to_string()]);
+    cola::terminar(&mut pedidos, &id, "ok", Some("verde".into()), 0.0);
+    assert_eq!(pedidos[0].estado, "ok");
+}
