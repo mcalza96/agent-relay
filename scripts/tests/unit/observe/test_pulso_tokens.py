@@ -163,6 +163,8 @@ class ProductorTest(Base):
         self.assertEqual(observa_devs.totales_sesion(
             LectorFalso({"s": _totales(7, 8, 9)}), "s"), _totales(7, 8, 9))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_la_fila_de_metricas_lleva_harness_leido_como_dato(self):
         ruta = os.path.join(self.inbox, ".lanzar", "log")
         with open(ruta, "w", encoding="utf-8") as f:

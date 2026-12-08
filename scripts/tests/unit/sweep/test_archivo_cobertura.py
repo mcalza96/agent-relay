@@ -12,6 +12,8 @@ import os
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-84B
+from integracion import integracion  # noqa: E402  # RUST-84B
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core.session_archive as archivo_sesiones  # noqa: E402
@@ -99,6 +101,8 @@ class ArchivoCoberturaTest(unittest.TestCase):
         self.assertEqual(escritas, [self.destino] * 3)
         return self._filas()
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_mismas_claves_canonicas_para_los_tres(self):
         filas = self._archiva_los_tres()
         self.assertEqual(len(filas), 3)
@@ -110,6 +114,8 @@ class ArchivoCoberturaTest(unittest.TestCase):
         self.assertEqual([f["gen_ai.request.model"] for f in filas],
                          ["m-open", "m-claude", "m-codex"])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_cada_harness_deja_su_gz(self):
         filas = self._archiva_los_tres()
         self.assertEqual(len(filas), 3)
@@ -122,6 +128,8 @@ class ArchivoCoberturaTest(unittest.TestCase):
                         if l.get("tabla") == "sesion"]
             self.assertEqual(sesiones, [fila["gen_ai.conversation.id"]])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_sin_llamar_al_nucleo_no_hay_fila_pero_el_nucleo_si_escribe(self):
         # Viejo codex: `archivar` no existía (o no escribía nada).
         class ViejoCodex:

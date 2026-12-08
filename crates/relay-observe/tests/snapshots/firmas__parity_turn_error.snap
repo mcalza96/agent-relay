@@ -1,0 +1,36 @@
+---
+source: crates/relay-observe/tests/firmas.rs
+expression: texto
+---
+[
+  [
+    {
+      "clase": "error_turno",
+      "clave": "aborted",
+      "evidencia": [],
+      "n": 1
+    },
+    {
+      "clase": "error_turno",
+      "clave": "provider.go-limit",
+      "evidencia": [],
+      "n": 2
+    }
+  ],
+  [
+    {
+      "clase": "error_turno",
+      "clave": "aborted",
+      "evidencia": [],
+      "n": 1
+    },
+    {
+      "clase": "error_turno",
+      "clave": "provider.go-limit",
+      "evidencia": [],
+      "n": 1
+    }
+  ],
+  [],
+  []
+]

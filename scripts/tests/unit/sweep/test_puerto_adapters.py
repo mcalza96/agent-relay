@@ -13,6 +13,8 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+import worktree_fixture  # noqa: E402  # RUST-84B
+from integracion import integracion  # noqa: E402  # RUST-84B
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = os.path.join(HERE, "..")
@@ -136,6 +138,8 @@ class OpencodePuertoTest(unittest.TestCase):
         self.assertTrue(forms[0]["desde"])
         self.assertTrue(self.h.cancelar_pregunta("ses_dev", "q1"))
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_archivar_y_borrar(self):
         destino = os.path.join(self.tmp.name, "archivo")
         self.assertEqual(self.h.archivar("ses_dev", destino), destino)
@@ -287,6 +291,8 @@ class ClaudePuertoTest(unittest.TestCase):
         self.agentes = []
         self.assertEqual(h.preguntas(self.SID), [])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_archivar_y_borrar(self):
         import core.session_archive as archivo_sesiones
         destino = os.path.join(self.tmp.name, "archivo")
@@ -483,6 +489,8 @@ class CodexPuertoTest(unittest.TestCase):
             with self.assertRaises(puerto.NoSoportado):
                 llamada()
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_archiva_rollout_y_borra(self):
         import core.session_archive as archivo_sesiones
         # Rollout falso en el home: ni CLI ni red, solo el archivo leído por
@@ -702,6 +710,8 @@ class ComplejidadPorSidTest(unittest.TestCase):
         finally:
             limpiar()
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_instrucciones_no_cambian_con_10n_sesiones_ajenas(self):
         for nombre, (_, primitivas) in self.ADAPTERS.items():
             for primitiva in primitivas:

@@ -13,6 +13,8 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import worktree_fixture  # noqa: E402  # RUST-84B
+from integracion import integracion  # noqa: E402  # RUST-84B
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core.session_archive as archivo_sesiones  # noqa: E402
@@ -180,6 +182,8 @@ class ArchivoAntesDeBorrarTest(Base):
                                 db_path=self.db_path, root=self.root)
         self.assertEqual(borrados, [])
 
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_si_archivar_ok_delete_se_llama_y_deja_gz(self):
         self.sesion("s1", None, "dev T9", "/tmp/x/p", t0=T0)
         self.usuario("s1", "TO: dev T9 haz esto")
@@ -200,6 +204,8 @@ class ArchivoAntesDeBorrarTest(Base):
 
 
 class ArchivaHijasTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_sesion_con_2_hijas_el_gz_trae_las_3(self):
         self.sesion("padre", None, "dev T2", "/tmp/x/p", t0=T0)
         self.usuario("padre", "TO: dev T2 haz esto")
@@ -218,6 +224,8 @@ class ArchivaHijasTest(Base):
 
 
 class FilaMetricasTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_fila_desde_fixture_es_exacta(self):
         fixture_metrica(self)
         fila = archivo_sesiones.metricas(self.neutral("ses_dev1"))
@@ -226,6 +234,8 @@ class FilaMetricasTest(Base):
 
 
 class EscalaTest(Base):
+    @integracion
+    @worktree_fixture.lento("binario relay real: las firmas se deciden en Rust (RUST-84B)")
     def test_archivar_a_escala_de_C2_A33_menos_de_1s(self):
         # ~300 turnos con 2 herramientas cada uno (PLAN F1: C2-A33 trae 260 tool calls)
         self.sesion("grande", None, "dev TC", "/tmp/x/.scrum-worktrees/costos/TC--1", t0=T0)
