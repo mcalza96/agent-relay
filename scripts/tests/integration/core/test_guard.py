@@ -236,7 +236,13 @@ class MergearSoloPoTest(unittest.TestCase):
                   "process.env.AGENT_RELAY_BUZON=env;"
                   "try { g.enforceMergearSoloPo('/tmp/no-write', {tool:'shell',sessionID:'s',"
                   "input:{command:'python3 scripts/dev_worktree.py mergear /g --pr 1'}}, dir); out.push('pasa'); }"
-                  "catch(e) { out.push(e.message.split('.')[0]); }} console.log(JSON.stringify(out));")
+                  "catch(e) { out.push(e.message.split('.')[0]); }}"
+                  # HARNESS-DEV-CONFIG: same node process, harness-dev rule.
+                  f"const h = await import({json.dumps(lib.replace('shell_guard.js', 'regla_harness_dev.js'))});"
+                  "process.env.AGENT_RELAY_BUZON='PM-x'; const dir=process.argv[2]; out.push(h.harnessDev(dir));"
+                  "for (const c of JSON.parse(process.argv[3])) { try { h.enforceHarnessDev('/tmp/no-write',"
+                  "{tool:'shell',sessionID:'s',input:{command:c}}, dir); out.push('pasa'); }"
+                  "catch(e) { out.push(e.message.split(' (')[0]); }} console.log(JSON.stringify(out));")
         dev = os.path.join(tmp, "dev")
         gitdir = os.path.join(tmp, "gitdir")
         os.mkdir(dev)
@@ -244,9 +250,18 @@ class MergearSoloPoTest(unittest.TestCase):
         Path(dev, ".git").write_text(f"gitdir: {gitdir}\n")
         Path(gitdir, "scrum-dev.json").write_text("{}")
         casos = [("PM-tests", "/main"), ("", dev), ("PO", "/main")]
+        proyecto = os.path.join(tmp, "proyecto")
+        os.makedirs(os.path.join(proyecto, ".agent-relay"))
+        Path(proyecto, ".agent-relay", "proyecto.toml").write_text(
+            '[roles.pm]\nharness = "codex"\n\n[roles.dev]\nharness = "opencode"\n')
+        lanzar = "relay inbox lanzar /g --pm PM-x --ticket T --prompt p"
+        harness = [lanzar + " --harness claude", lanzar + " --harness=opencode", lanzar,
+                   "echo --harness claude"]
         resultado = subprocess.check_output(["node", "--input-type=module", "-e", script,
-                                             json.dumps(casos)], text=True, timeout=60)
-        cls.lote = json.loads(resultado)
+                                             json.dumps(casos), proyecto, json.dumps(harness)],
+                                            text=True, timeout=60)
+        lote = json.loads(resultado)
+        cls.lote, cls.harness = lote[:len(casos)], lote[len(casos):]
 
     @classmethod
     def tearDownClass(cls):
@@ -257,6 +272,9 @@ class MergearSoloPoTest(unittest.TestCase):
         self.assertEqual(self.lote, ["bloqueado: mergear-solo-po (pm, AGENT_RELAY_BUZON)",
                                      "bloqueado: mergear-solo-po (dev, worktree-dev)",
                                      "pasa"])
+
+    def test_lanzar_con_otro_harness_se_bloquea_fuera_del_po(self):
+        self.assertEqual(self.harness, ["opencode", "bloqueado: harness-dev", "pasa", "pasa", "pasa"])
 
 
 @unittest.skipUnless(shutil.which("node"), "node no está instalado")
