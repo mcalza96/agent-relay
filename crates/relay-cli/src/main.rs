@@ -44,6 +44,8 @@ mod dev_worktree_mergear;
 mod dev_worktree_preview;
 #[path = "cmd/dev_worktree_registrar.rs"]
 mod dev_worktree_registrar;
+#[path = "cmd/dev_worktree_reubicar.rs"]
+mod dev_worktree_reubicar;
 #[path = "cmd/dev_worktree_revisar.rs"]
 mod dev_worktree_revisar;
 #[path = "cmd/dev_worktree_sin_merge.rs"]

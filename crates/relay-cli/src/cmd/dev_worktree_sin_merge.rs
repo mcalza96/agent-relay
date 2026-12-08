@@ -48,7 +48,7 @@ pub fn lane(gestion: &Path, ticket: &str) -> Option<String> {
     )
 }
 
-fn exigir_limpio(git: &dyn Git, dir: &Path) -> Result<(), String> {
+pub(crate) fn exigir_limpio(git: &dyn Git, dir: &Path) -> Result<(), String> {
     let sucios = git
         .correr(
             dir,
