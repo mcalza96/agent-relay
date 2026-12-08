@@ -17,8 +17,8 @@ corre nada ni drena la cola.
 Un solo gate corre a la vez (`gate_concurrencia`); la cola `gate-cola.jsonl` solo guarda lo vivo y tiene
 dos tipos, con el merge primero:
 
-- **Registro** (`registrar-pr`): no corre suite ni se encola. Comprueba firmas, origen y
-  `rojo-sin-fix` (una vez por head).
+- **Registro** (`registrar-pr`): no corre suite ni se encola. Comprueba firmas y origen; el
+  rojo-sin-fix se retiró (dueño, 2026-12-08).
 - **Entrega** (`entregar`): previa que corre solo la selección de tests afectados sobre el commit del dev.
   Verde da recibo; rojo nombra los tests y no escala a la completa.
 - **Merge** (`mergear`): la fila fusiona main en la PR (F), corre la suite completa una vez sobre F y empuja
