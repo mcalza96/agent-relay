@@ -26,6 +26,9 @@ class EntradasDelRepoTest(unittest.TestCase):
                 desfasadas.append(relativa)
         self.assertEqual(desfasadas, [], "regenera con: python3 scripts/relay.py install --replace .")
 
+    def test_un_test_js_del_adapter_nunca_es_plugin(self):
+        self.assertEqual([r for r in install.entradas_enganches() if r.endswith(".test.js")], [])
+
 
 if __name__ == "__main__":
     unittest.main()
