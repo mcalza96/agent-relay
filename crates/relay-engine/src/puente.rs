@@ -127,6 +127,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         "harness.alarma" => crate::alarma_harness::op_harness_alarma(payload),
         "registro.reparar" => crate::reparo_registro::op_reparar(payload),
         "request.check_launch" => crate::launch_check::op_check_launch(payload),
+        "request.check_duplicado" => crate::launch_check::op_check_duplicado(payload),
         "request.sign" => crate::firma_ops::op_sign(payload),
         "request.approve" => crate::firma_ops::op_approve(payload),
         "request.policy" => crate::firma_ops::op_policy(payload),

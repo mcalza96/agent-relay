@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 use crate::lanzables::deps_crudos;
+use crate::proyeccion::rutas::glob_simple;
 use crate::proyeccion::{estado_escrito, filas_status};
 use crate::puente_plan::plan_oportunidades;
 use serde_json::{json, Value};
@@ -168,6 +169,85 @@ pub fn ticket_of(id: &str, ticket: Option<&str>) -> String {
     )
 }
 
+/// The launch refusal when the ticket already runs elsewhere: the open
+/// pedido or the live dev session, named so nobody launches blind twice.
+/// `None` when the ticket is free. Short, with the id, like the old
+/// `lanzar` message it replaces.
+#[must_use]
+pub fn live_refusal(ticket: &str, pedido: Option<&str>, sesion: Option<&str>) -> Option<String> {
+    let pedido = pedido.filter(|p| !p.is_empty());
+    let sesion = sesion.filter(|s| !s.is_empty());
+    let detalle = match (pedido, sesion) {
+        (Some(p), Some(s)) => format!("{p} con dev vivo {s}"),
+        (Some(p), None) => format!("{p} no observable"),
+        (None, Some(s)) => format!("dev vivo {s}"),
+        (None, None) => return None,
+    };
+    Some(format!(
+        "en cola, no reintentes, mira inbox/.lanzar/log (ticket {ticket} abierto: {detalle})"
+    ))
+}
+
+/// `request.check_duplicado`: `{ticket, pedido_abierto?, sesion_viva?}` → `{error}` (null when free).
+pub fn op_check_duplicado(payload: &Value) -> Result<Value, String> {
+    let ticket = payload.get("ticket").and_then(Value::as_str).unwrap_or("");
+    let pedido = payload.get("pedido_abierto").and_then(Value::as_str);
+    let sesion = payload.get("sesion_viva").and_then(Value::as_str);
+    Ok(json!({"error": live_refusal(ticket, pedido, sesion)}))
+}
+
+/// Row-creation data when the ticket has no STATUS row: the `status.py alta`
+/// inputs, so the caller creates it instead of refusing. `None` with a row
+/// (never duplicates) or without any STATUS table (fixtures skip the check,
+/// like `refusal`).
+#[must_use]
+pub fn falta_fila(gestion: &Path, ticket: &str) -> Option<Value> {
+    if !has_status(gestion) || ticket.is_empty() {
+        return None;
+    }
+    if filas_status(gestion).iter().any(|(_, id, _)| id == ticket) {
+        return None;
+    }
+    Some(json!({"ticket": ticket, "titulo": titulo_ticket(gestion, ticket)}))
+}
+
+/// Title of the ticket file (`epic-*/tickets/{T}.md`, first `#` line without
+/// the id prefix): the `status.py alta` title; the id itself when unreadable.
+fn titulo_ticket(gestion: &Path, ticket: &str) -> String {
+    let patron = gestion.join("epic-*");
+    let mut rutas: Vec<_> = glob_simple(&patron)
+        .unwrap_or_default()
+        .iter()
+        .map(|e| e.join("tickets").join(format!("{ticket}.md")))
+        .filter(|r| r.is_file())
+        .collect();
+    rutas.sort();
+    let texto = rutas
+        .first()
+        .and_then(|r| std::fs::read_to_string(r).ok())
+        .unwrap_or_default();
+    let titulo = texto
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with('#'))
+        .map_or_else(
+            || ticket.to_string(),
+            |l| l.trim_start_matches('#').trim().to_string(),
+        );
+    let sin_id = titulo
+        .strip_prefix(ticket)
+        .map_or_else(|| titulo.clone(), |r| r.trim().to_string());
+    let limpio = sin_id
+        .trim_start_matches(['·', '-', ':', ' '])
+        .trim()
+        .to_string();
+    if limpio.is_empty() {
+        ticket.to_string()
+    } else {
+        limpio
+    }
+}
+
 /// `request.check_launch`: `{gestion, id, ticket?, linea?, retry?}` → `{error}` (null when it may launch).
 pub fn op_check_launch(payload: &Value) -> Result<Value, String> {
     let gestion = payload
@@ -177,7 +257,7 @@ pub fn op_check_launch(payload: &Value) -> Result<Value, String> {
     let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
     let ticket = ticket_of(id, payload.get("ticket").and_then(Value::as_str));
     if ticket.is_empty() {
-        return Ok(json!({"error": null}));
+        return Ok(json!({"error": null, "sin_fila": null}));
     }
     let retry = payload
         .get("retry")
@@ -187,5 +267,8 @@ pub fn op_check_launch(payload: &Value) -> Result<Value, String> {
         .get("linea")
         .and_then(Value::as_str)
         .filter(|l| !l.is_empty());
-    Ok(json!({"error": refusal(Path::new(gestion), &ticket, linea, retry)}))
+    let raiz = Path::new(gestion);
+    Ok(
+        json!({"error": refusal(raiz, &ticket, linea, retry), "sin_fila": falta_fila(raiz, &ticket)}),
+    )
 }

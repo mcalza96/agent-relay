@@ -11,7 +11,7 @@ import subprocess
 import core.projects as proyectos
 from core import rust_puente
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE
-from core.records import (FINAL, LANZAR_DIR, launch_records,
+from core.records import (FINAL, launch_records,
                           line as leer_linea, recibos as leer_recibos)  # CORTE-CAPAS-MAILBOX
 from core import records as core_records
 from worktree.freeze import exigir_descongelado
@@ -297,19 +297,14 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         # RETRY-BLOQUEADO: los `.blocked` del ticket se identifican bajo el mismo
         # candado que encola; el relanzamiento los deja terminales al salir.
         bloqueados = _bloqueados_de(root, ticket) if retry else []
-        abierto = pedido_abierto(root, ticket, retry=retry)
-        if abierto:
-            # Solo nombra al pedido que frena; las frases históricas se conservan
-            # en el mensaje. La decisión ya la tomó `pedido_abierto`.
-            sid = next((e.get("session") for e in core_records.launch_records(root)
-                        if e.get("id") == abierto), None)
-            estado = estado_puerto(root, sid) if sid else None
-            detalle = (f" con dev vivo {sid}" if estado == "ocupada"
-                       else " no observable" if estado in (None, "muerta") else "")
-            raise ValueError(f"en cola, no reintentes, mira inbox/{LANZAR_DIR}/log "
-                             f"(ticket {ticket} abierto: {abierto}{detalle})")
-        records = core_records.launch_records(root)
-        previous = [e for e in records if e.get("ticket") == ticket
+        registros = core_records.launch_records(root)
+        abierto = pedido_abierto(root, ticket, retry=retry, registros=registros)
+        viva = next((e.get("session") for e in registros if e.get("ticket") == ticket
+                     and e.get("session") and estado_puerto(root, e["session"]) == "ocupada"), None)
+        if abierto or viva:
+            raise ValueError(rust_puente.llamar("motor", {"op": "request.check_duplicado",
+                             "ticket": ticket, "pedido_abierto": abierto, "sesion_viva": viva})["error"])
+        previous = [e for e in registros if e.get("ticket") == ticket
                     and status_recibo(root, e.get("id") or "") not in FINAL]
         if previous and not retry and _review_pending(root, previous[-1]):
             raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
@@ -318,7 +313,7 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
         path = os.path.join(qdir, f"{uniq}.json")
         counter = 0
-        known_ids = {e.get("id") for e in records}
+        known_ids = {e.get("id") for e in registros}
         while os.path.exists(path) or os.path.basename(path)[:-5] in known_ids:
             counter += 1
             path = os.path.join(qdir, f"{uniq}-{counter}.json")
