@@ -13,7 +13,7 @@ from pathlib import Path
 
 from dw_fixture import DevWorktreeFixture, integrar_pedido  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from worktree import delivery as dw_entrega; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo  # noqa: E402
+from worktree import delivery as dw_entrega; from worktree import close as _lc_cierre; from worktree import delivery as _lc_entrega; from worktree import state as dw_nucleo  # noqa: E402
 
 
 @salta_en_rapido
@@ -51,14 +51,14 @@ class LineaSoloCodigoTest(DevWorktreeFixture, unittest.TestCase):
         _, e1, _ = self.prefijo_linea("repost", "uno", "T-1--PM-test--001", integrar=False)
         integrar_pedido(self.root, e1["id"], self.database, self.project)
         # Pausa y retoma: Revierte integra + Reintegra también pasan.
-        dw_lineas.revertir_integra(str(self.root), dw_nucleo._entry(str(self.root), e1["id"]), "en pausa")
+        _lc_cierre.revertir_integra(str(self.root), dw_nucleo._entry(str(self.root), e1["id"]), "en pausa")
         integrar_pedido(self.root, e1["id"], self.database, self.project)
         # Main avanza y la línea sincroniza: Sincroniza también pasa.
         (self.project / "ajeno.txt").write_text("ajeno\n")
         self.git_fixture("add", "ajeno.txt")
         self.git_fixture("commit", "-qm", "main avanza")
         self.git_fixture("push", "-q", "origin", "main")
-        dw_lineas.sync_line(str(self.root), "repost")
+        _lc_entrega.sync_line(str(self.root), "repost")
         head = self.git_fixture("rev-parse", "pm/repost")
         data = self.register_pr(e1, head, pr=1, branch="pm/repost", linea=True)
         self.assertEqual(data["pr_head"], head)

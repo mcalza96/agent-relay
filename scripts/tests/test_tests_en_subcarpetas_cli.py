@@ -18,7 +18,7 @@ class Movidos(unittest.TestCase):
     def test_cli(self):
         nombres = (
             "test_agent_relay_dir", "test_agent_relay_registro",
-            "test_ancla_con_pendientes", "test_aprobar_con_preview",
+            "test_ancla_con_pendientes",
             "test_archivar_concurrencia", "test_archivo_sesiones", "test_bloqueos",
             "test_buzon_anidado_tras_merge", "test_buzon_huerfano",
             "test_cal27_reap", "test_cal29_done", "test_checkout_sin_cambios",

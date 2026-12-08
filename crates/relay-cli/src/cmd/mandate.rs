@@ -133,8 +133,14 @@ pub fn filas_abiertas(status: &str) -> Vec<(String, String, String)> {
         .collect()
 }
 
+/// A listed ticket set is the scope, even with an epic: the epic is then only
+/// where the board is read. Without tickets, the whole epic is the scope.
 fn en_alcance(alcance: &Alcance, ticket: &str, del_epic: &[String]) -> bool {
-    alcance.tickets.iter().any(|t| t == ticket) || del_epic.iter().any(|t| t == ticket)
+    if alcance.tickets.is_empty() {
+        del_epic.iter().any(|t| t == ticket)
+    } else {
+        alcance.tickets.iter().any(|t| t == ticket)
+    }
 }
 
 /// Pure: the mandate's next work from the launch rows and the epic board.
@@ -205,7 +211,8 @@ pub fn siguiente(
         if vistos.contains(&ticket) || integrados.contains(&ticket) {
             continue;
         }
-        if m.scope.epic.is_none() && !m.scope.tickets.contains(&ticket) {
+        let listado = m.scope.tickets.contains(&ticket);
+        if (m.scope.epic.is_none() || !m.scope.tickets.is_empty()) && !listado {
             continue;
         }
         fuera
@@ -469,6 +476,20 @@ mod tests {
         )
         .next
         .is_empty());
+    }
+
+    #[test]
+    fn an_epic_with_listed_tickets_keeps_to_the_tickets() {
+        // MD-3: PM-rust's mandate names epic-rust and 14 tickets; another
+        // owner's ticket on the same board must not become its next work.
+        let s = siguiente(
+            &md(Some("epic-rust"), &["RUST-61"]),
+            &json!({"filas": [{"ticket": "RUST-62", "pm": "PM-rust"}]}),
+            STATUS,
+            &BTreeSet::new(),
+        );
+        assert_eq!(s.next, vec!["advance RUST-61 (PM-rust: pending)"]);
+        assert!(s.blocked.is_empty(), "{:?}", s.blocked);
     }
 
     #[test]

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from dw_fixture import DevWorktreeFixture, integrar_pedido  # noqa: E402
 import worktree_fixture  # noqa: E402
 import _junit_falso  # noqa: E402
-from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import lines as dw_lineas; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
+from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from gate import runner as dw_gate; from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 

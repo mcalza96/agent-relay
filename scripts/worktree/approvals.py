@@ -10,7 +10,7 @@ Queue, mailbox and git effects stay caller-side.
 from __future__ import annotations
 
 from core import main as refmain
-from datetime import datetime, timezone
+from datetime import datetime
 import fnmatch
 import json
 import os
@@ -20,7 +20,6 @@ import sys
 import time
 import core.roles as roles
 import messaging.routing as ruteo
-import tomllib
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 # `preview: si` en la cabecera del ticket (con o sin negrita), única forma de
@@ -238,11 +237,38 @@ def _filas_de_pr(project: str, pr: int) -> list:
     return filas
 
 
+def _recibos_de_pr(root: str, pr: int):
+    """(pedido, datos) de los recibos de la PR; `{}` si no se pueden leer."""
+    from worktree.state import receipt
+    from worktree.register import _pedidos_de_pr
+    for pedido in _pedidos_de_pr(root, pr):
+        try:
+            yield pedido, json.loads(receipt(root, pedido).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            yield pedido, {}
+
+
+def _recibos_json(root: str, pr: int) -> list:
+    """Los recibos de la PR como JSON para el binario."""
+    return [{"id": pedido, "commit": datos.get("commit"),
+             "revision": datos.get("revision") if isinstance(datos.get("revision"), dict) else None}
+            for pedido, datos in _recibos_de_pr(root, pr)]
+
+
+def frenos_del_pm(root: str, pr: int) -> list[str]:
+    """Frenos del PM: `devuelve` vigente sobre el commit entregado."""
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {
+        "op": "request.review_brakes", "recibos": _recibos_json(root, pr)})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
+    return list(respuesta.get("frenos") or [])
+
+
 def _sign_payload(project: str, root: str, pr: int, sha: str,
                   ui: bool | None) -> dict:
     """Carga útil de `request.sign`: recibos, filas y roles, sin decidir."""
     from worktree.register import head_de_pr
-    from worktree.review import devueltas as frenos_del_pm
     if ui is None:
         ui = _ui_de_pr(root, pr) is not False
     from gate import merge_row as fila_merge
@@ -494,40 +520,6 @@ def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None)
     return texto
 
 
-def _aviso_falta_preview(root: str, pr: int, pedidos: list) -> str | None:
-    """La firma está completa sin UI pero no hay preview registrado: avisa al rol.
-
-    Sin dato de preview se sigue asumiendo UI (fail closed) y no se mergea;
-    el aviso trae el comando exacto para registrar `--sin-preview`. Si algún
-    recibo ya trae preview real, el `--sin-preview` sería falso y no se avisa.
-    """
-    from worktree.state import receipt
-    linea = None
-    for pedido in pedidos:
-        try:
-            datos = json.loads(receipt(root, pedido).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if datos.get("preview"):
-            return None
-        if datos.get("linea"):
-            linea = datos["linea"]
-    if linea is not None:
-        comando = (f"python3 scripts/relay.py dev_worktree registrar-preview {root} "
-                   f"--linea {linea} --sin-preview")
-    else:
-        comando = (f"python3 scripts/relay.py dev_worktree registrar-preview {root} "
-                   f"--pedido {pedidos[0]} --sin-preview")
-    texto = (f"[encargo] la firma de la PR #{pr} está completa sin UI pero no hay "
-             f"preview registrado: sin preview se sigue asumiendo UI y no se mergea. "
-             f"Si el cambio no tiene UI, el comando es: {comando}")
-    clases = (("autorizacion", "estado") if roles.po(root) != roles.tecnica(root)
-              else ("autorizacion",))
-    for clase in clases:
-        ruteo.enviar(root, clase, "aprobar", texto)
-    return texto
-
-
 def candados_ok_vigente(root: str, pr: int, explicito: str | None = None,
                         head: str | None = None) -> str | None:
     """Autorización de candados vigente: la explícita, o la registrada sobre el head.
@@ -686,94 +678,6 @@ def merge_si_cumple(root: str, pr: int, sha: str | None = None, *,
     return encolar_merge(entry, root=root,
                          candados_ok=None, head=head, pr=pr,
                          linea=linea, request_id=None if linea else pedidos[0])
-
-
-def _registrar_sin_preview(root: str, pr: int) -> None:
-    """Registra el preview vacío de los pedidos del PR por el camino de registrar-preview.
-
-    Corre antes de mirar la política: la firma que completa la política ya ve
-    el preview registrado y no dispara el aviso de olvido. Un recibo con
-    preview real se rechaza; nunca se pisa.
-    """
-    from worktree.state import receipt
-    from worktree.register import _pedidos_de_pr, registrar_sin_preview
-    pedidos = _pedidos_de_pr(root, pr)
-    if not pedidos:
-        raise ValueError(f"PR #{pr}: no hay pedidos para registrar --sin-preview")
-    for pedido in pedidos:
-        if json.loads(receipt(root, pedido).read_text(encoding="utf-8")).get("preview"):
-            raise ValueError(f"el pedido {pedido} ya tiene preview real; no se pisa con --sin-preview")
-    for pedido in pedidos:
-        registrar_sin_preview(root, pedido, pr)
-
-
-def aprobar(root: str, pr: int, sha: str, nota: str | None = None,
-            candados_ok: str | None = None, sin_preview: bool = False) -> dict:
-    """Bridge: la validación vive en el binario (`request.approve`); aquí
-    solo se recoge la identidad y se aplican los efectos (fila, merge, aviso).
-    """
-    if not isinstance(pr, int) or pr < 1:
-        raise ValueError("--pr debe ser entero positivo")
-    if not _SHA.fullmatch(sha):
-        raise ValueError("--sha debe ser un SHA completo de 40 caracteres hexadecimales")
-    if sin_preview:
-        _registrar_sin_preview(root, pr)
-    ocupados = _identidad(root)
-    import harness as puerto
-    buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    firma = puerto.sesion_registrada(root, buzon)
-    import messaging.mailbox as inbox
-    from core.config import raiz_gestion
-    proyectos = {e["project"] for e in inbox.launch_records(root) if e.get("project")}
-    if len(proyectos) != 1:
-        raise ValueError(f"aprobar: el buzón no apunta a un único proyecto ({len(proyectos)})")
-    project = proyectos.pop()
-    ui = _ui_de_pr(root, pr) is not False
-    from core import rust_puente
-    respuesta = rust_puente.llamar("motor", {
-        "op": "request.approve", "pr": pr, "sha": sha, "ui": ui,
-        "firmas_config": roles.config(project)["datos"].get(
-            "merge_autoriza" if ui else "merge_autoriza_sin_ui"),
-        "ocupados": sorted(ocupados), "filas": _filas_de_pr(project, pr),
-        "firma": ({"harness": firma[0], "sesion": firma[1]}
-                  if firma is not None else None)})
-    if respuesta.get("error"):
-        raise ValueError(respuesta["error"])
-    por = respuesta["por"]
-    if (candados_ok or "").strip():
-        from worktree.register import _pedidos_de_pr
-        for pedido in _pedidos_de_pr(root, pr):
-            _registrar_candados_ok(root, pedido, candados_ok, sha=sha)
-    path = Path(raiz_gestion(project)) / ".sesiones/aprobaciones.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fila = {"pr": pr, "sha": sha, "por": por,
-            "fecha": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-    if firma is not None:
-        fila["harness"] = firma[0]
-        fila["sesion"] = firma[1]
-    if nota:
-        fila["nota"] = nota
-    with path.open("a", encoding="utf-8") as archivo:
-        archivo.write(json.dumps(fila, ensure_ascii=False) + "\n")
-    # Una firma mergea si la PR ya cumple la política, aunque la complete
-    # una herencia por árbol fusionado anterior a esta firma. La guarda de entrega
-    # `delivered` impide re-mergear una PR cerrada. El bloque vive en
-    # `merge_si_cumple`, que también llama `registrar-pr` al completar.
-    merge_auto = merge_si_cumple(root, pr, sha)
-    if merge_auto is not None:
-        fila["merge_auto"] = merge_auto
-    if (merge_auto or {}).get("estado") == "merge-pendiente" and ui and not sin_preview \
-            and _cumple(project, root, pr, sha, False):
-        # Firma completa sin UI pero con UI asumida (fail closed) no alcanza:
-        # no se mergea y antes se salía en silencio. Avisa a los buzones
-        # del rol con el comando exacto; la política no cambia.
-        from worktree.register import _pedidos_de_pr
-        pedidos = _pedidos_de_pr(root, pr)
-        if pedidos:
-            aviso = _aviso_falta_preview(root, pr, pedidos)
-            if aviso is not None:
-                fila["aviso_preview"] = aviso
-    return fila
 
 
 def _sesion_firma(root: str) -> tuple | None:

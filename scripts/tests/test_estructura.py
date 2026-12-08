@@ -659,18 +659,15 @@ class CorteBoardComportamiento(unittest.TestCase):
         import wakeup.sessions as pm_sessions
         import wakeup.wake_loop as wake_nucleo
         import worktree.freeze as congelamiento
-        import worktree.lines as lineas
         import worktree.pr_watch as pr_watch
-        import worktree.review as revision
         from core import records
 
         pares = (
-            (motor.vivo, records.vivo), (revision.deriva_returned, records.deriva_returned),
+            (motor.vivo, records.vivo),
             (frontera.indices_ventana_duraciones, boundary.indices_ventana_duraciones),
             (archivar.frontera.indices_ventana_duraciones, boundary.indices_ventana_duraciones),
             (gate_cola._leer, records.gate_leer), (pendientes.gate_leer, records.gate_leer),
             (congelamiento._congelado, records.congelado),
-            (lineas.line_requests, records.line_requests),
             (wake_nucleo._estado_pedido_base, records.estado_pedido),
             (wake_nucleo._vivo_para_base, records.vivo_para),
             (pm_sessions.registry, records.sesiones),

@@ -20,7 +20,7 @@ from unittest import mock
 AQUI = Path(__file__).resolve().parents[2]
 
 from worktree import delivery as dw_entrega  # noqa: E402
-from worktree import lines as dw_lineas  # noqa: E402
+from worktree import close as _lc_cierre; from worktree import delivery as _lc_entrega; from core import records as _lc_records  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from dist import install  # noqa: E402
 from core import installation  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
@@ -46,7 +46,7 @@ class LineaAlDiaTest(unittest.TestCase):
         with mock.patch.object(dw_entrega, "line", return_value={"branch": "pm/linea-x", "directory": "/wt/linea-x"}), \
              mock.patch.object(dw_entrega, "git", return_value=TIP_LINEA) as git_mock, \
              mock.patch.object(dw_entrega, "_ancestor", return_value=False), \
-             mock.patch.object(dw_lineas, "sync_line") as sync:
+             mock.patch.object(_lc_entrega, "sync_line") as sync:
             self.assertIsNone(dw_entrega._exigir_linea_al_dia(self.root, self.entry, self.entry["project"], MAIN))
         # Solo se consulta el SHA de la línea: la prelectura de MERGE_HEAD se retiró
         # porque el aborto vive en sync_line, bajo el launch_lock que inició el merge.
@@ -81,7 +81,7 @@ class LineaAlDiaTest(unittest.TestCase):
              mock.patch.object(dw_entrega, "line", return_value=ln), \
              mock.patch.object(dw_entrega, "git", return_value=TIP_LINEA), \
              mock.patch.object(dw_entrega, "_ancestor", return_value=False), \
-             mock.patch.object(dw_lineas, "sync_line") as sync, \
+             mock.patch.object(_lc_entrega, "sync_line") as sync, \
              mock.patch.object(dw_entrega, "_gitdir", return_value=gitdir):
             resultado = dw_entrega.prepare(self.root, dict(self.entry))
         self.assertEqual(resultado["base"], TIP_LINEA)
@@ -103,7 +103,7 @@ class LineaAlDiaTest(unittest.TestCase):
                      mock.patch.object(dw_entrega, "line", return_value=ln), \
                      mock.patch.object(dw_entrega, "git") as git_mock, \
                      mock.patch.object(dw_entrega, "_ancestor", return_value=False), \
-                     mock.patch.object(dw_lineas, "sync_line") as sync, \
+                     mock.patch.object(_lc_entrega, "sync_line") as sync, \
                      mock.patch.object(dw_entrega, "_gitdir", return_value=Path(self.tmp.name)):
                     with self.assertRaisesRegex(ValueError, "es de otro PM o proyecto"):
                         dw_entrega.prepare(self.root, dict(self.entry))
@@ -118,7 +118,7 @@ class AbortarPreEntregaTest(unittest.TestCase):
         os.makedirs(os.path.join(self.root, ".lanzar"), exist_ok=True)
         # Unit test: the line lookups are the binary's; no registered line or PR here.
         for nombre, valor in (("_registro_activo", False), ("_pr_abierta_de_linea", None)):
-            doble = mock.patch.object(dw_lineas, nombre, return_value=valor)
+            doble = mock.patch.object(_lc_cierre, nombre, return_value=valor)
             doble.start()
             self.addCleanup(doble.stop)
         self.workdir = os.path.join(self.tmp.name, "wt")
@@ -172,7 +172,7 @@ class AbortarPreEntregaTest(unittest.TestCase):
              mock.patch.object(dw_entrega.branch_guard, "delete_branch_if_free"):
             dw_entrega.abort(self.root, self.entry["id"], "base vieja, relanzar", "db")
         # Sin recibo, la línea no retiene nada pendiente del pedido.
-        self.assertEqual(dw_lineas.line_requests(self.root, "linea-x"), [])
+        self.assertEqual(_lc_records.line_requests(self.root, "linea-x"), [])
         # Sin worktree ni metadata, un relanzamiento toma el camino de creación.
         self.assertIsNone(dw_nucleo.metadata(self.workdir))
 

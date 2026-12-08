@@ -25,7 +25,6 @@ import contextlib
 import json
 import os
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -33,9 +32,7 @@ from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — activa el guard de protocolo y el aislamiento
 from worktree import approvals as aprobaciones  # noqa: E402
-from worktree import close as dw_cierre  # noqa: E402
 import harness as puerto  # noqa: E402
-from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402 -- RUST-61: aprobar/candados_stamp deciden en el binario real
 from worktree_fixture import lento  # noqa: E402 -- RUST-61: aprobar/candados_stamp deciden en el binario real
 
@@ -184,67 +181,6 @@ class SesionRegistradaTest(unittest.TestCase):
 
 @integracion  # RUST-61: aprobar (request.approve) decide en el binario real
 @lento("firma de la PR en el binario relay")
-class AprobarFirmaTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        base = Path(self.tmp.name)
-        self.project = base / "app"
-        self.project.mkdir()
-        self.gestion = base / "gestion"
-        self.root = base / "inbox"
-        self.root.mkdir()
-        config_local(self.project).write_text(
-            f'gestion = "{self.gestion}"\nmerge_autoriza = ["po", "tecnica"]\n',
-            encoding="utf-8")
-
-    def registrar(self, buzon, harness, sid):
-        (self.root / ".pm-sessions.json").write_text(
-            json.dumps({buzon: {"harness": harness, "id": sid}}), encoding="utf-8")
-
-    def aprobar(self, buzon):
-        with patch("inbox.launch_records",
-                   return_value=[{"project": str(self.project)}]), \
-                patch("gestion.raiz_gestion", return_value=str(self.gestion)), \
-                patch.dict(os.environ, {"AGENT_RELAY_BUZON": buzon}):
-            return aprobaciones.aprobar(str(self.root), 7, HEAD)
-
-    def filas(self):
-        path = self.gestion / ".sesiones/aprobaciones.jsonl"
-        if not path.is_file():
-            return []
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-
-    def test_rojo_sesion_distinta_rechaza_y_no_escribe(self):
-        self.registrar("claude", "alguno", "ses-1")
-        with entorno_limpio(), doblar_sesion(("alguno", "ses-otra")):
-            with self.assertRaisesRegex(ValueError, "solo el dueño"):
-                self.aprobar("claude")
-        self.assertEqual(self.filas(), [])
-
-    def test_sesion_registrada_escribe_sesion_y_harness(self):
-        self.registrar("claude", "alguno", "ses-1")
-        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")), proceso_doblado():
-            fila = self.aprobar("claude")
-        self.assertEqual((fila["por"], fila["sesion"], fila["harness"]),
-                         ("tecnica", "ses-1", "alguno"))
-        self.assertEqual(self.filas(), [fila])
-
-    def test_sin_sesion_con_registro_rechaza(self):
-        self.registrar("PO", "alguno", "ses-1")
-        with entorno_limpio(), doblar_sesion(None):
-            with self.assertRaisesRegex(ValueError, "sin sesión reconocible"):
-                self.aprobar("PO")
-        self.assertEqual(self.filas(), [])
-
-    def test_sin_registro_para_el_buzon_escribe_sin_sesion(self):
-        with entorno_limpio(), doblar_sesion(("alguno", "ses-1")):
-            fila = self.aprobar("PO")
-        self.assertEqual(fila["por"], "po")
-        self.assertNotIn("sesion", fila)
-        self.assertNotIn("harness", fila)
-
-
 @integracion  # RUST-61: candados_stamp decide en el binario real
 @lento("candados_ok de la PR en el binario relay")
 class CandadosOkFirmaTest(unittest.TestCase):

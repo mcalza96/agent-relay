@@ -58,11 +58,6 @@ class SalidaCortaTest(unittest.TestCase):
              (dw_cierre, "close"),
              _recibo(entregado=False, despliegue={"estado": "publicado"}),
              ["id", "status", "despliegue", "recibo"]),
-            ("PO aprobar+merge-auto", ["aprobar", INBOX, "--pr", "7", "--sha", HEAD],
-             (dw_aprobaciones, "aprobar"),
-             {"pr": 7, "sha": HEAD, "por": "po", "fecha": "2026-11-24T10:00:00+00:00",
-              "merge_auto": {"estado": "bloqueo", "aviso": "repite cerrar"}},
-             ["pr", "sha", "por", "merge_auto"]),
         ]
         for consumidor, argv, (modulo, nombre), resultado, campos in casos:
             with self.subTest(consumidor=consumidor):

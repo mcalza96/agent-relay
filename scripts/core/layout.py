@@ -73,7 +73,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.nucleo": ("worktree", "state"),
     "dw.entrega": ("worktree", "delivery"),
     "dw.registro": ("worktree", "register"),
-    "dw.lineas": ("worktree", "lines"),
     "dw.aprobaciones": ("worktree", "approvals"),
     "dw.cierre": ("worktree", "close"),
     "dw.rojo_base": ("worktree", "base_red"),
@@ -83,7 +82,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.frontera_pr": ("worktree", "pr_boundary"),
     "dw.merge_previo": ("worktree", "merge_precheck"),
     "dw.abrir_pr": ("worktree", "open_pr"),
-    "dw.revision": ("worktree", "review"),
     "pr_watch": ("worktree", "pr_watch"),
     # gate (2)
     "dw.gate": ("gate", "runner"),
@@ -124,7 +122,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "teclado": ("observe", "keys"),
     "observa": ("observe", "observe"),
     "observa_devs": ("observe", "observe_devs"),
-    "check_report": ("observe", "check_report"),
     "medir": ("observe", "measure"),
     "estilo": ("observe", "style"),
     # cli (4)

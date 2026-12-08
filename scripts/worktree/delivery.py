@@ -10,7 +10,6 @@ from gate import runner as _gate
 from worktree import evidence as _evidencia
 from core import receipt_contract as _contrato
 from worktree import early_rules as _tempranas
-from worktree import lines as _lineas
 from worktree.pr_boundary import _conciliar_frontera
 from worktree.state import CAMPOS_MARKER, FINAL, MARKER, _ancestor, _binding, _commit, _entry, _gitdir, _idle, _estado, _location, _main_fresco, _retirar_worktree, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
 from messaging.store import proyectar_recibo
@@ -77,10 +76,9 @@ def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> Non
     tip = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
     if _ancestor(project, main, tip):
         return
-    from worktree import lines as lineas
     # El aborto del merge automático vive en sync_line, bajo el mismo launch_lock
     # que lo inició. Aquí solo se propaga: un merge ajeno en curso queda intacto.
-    lineas.sync_line(root, entry["linea"], abort_on_conflict=True)
+    sync_line(root, entry["linea"], abort_on_conflict=True)
 
 
 def prepare(root: str, entry: dict) -> dict:
@@ -282,4 +280,21 @@ def abort(root: str, request_id: str, motivo: str, db_path: str) -> dict:
         resultado = {"id": request_id, "status": "abortado", "motivo": motivo.strip(),
                      "fecha": datetime.now().astimezone().isoformat(timespec="seconds"),
                      "directory": directory, "branch": entry["branch"]}
-    return _lineas.retirar_si_huerfana(root, entry, resultado)
+    from worktree.close import retirar_si_huerfana  # tardío: close importa delivery
+    return retirar_si_huerfana(root, entry, resultado)
+
+# Line shims (RUST-66 3d/3e: the line itself is native; these callers move in MD-4 step 2).
+
+
+def _linea_rust(op: str, **datos) -> dict:
+    """`relay request line` (RUST-66 3): un `error` del Rust sale como ValueError."""
+    from core import rust_puente
+    respuesta = rust_puente.llamar("request line", {"op": op, **datos})
+    if "error" in respuesta:
+        raise ValueError(respuesta["error"])
+    return respuesta
+
+
+def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
+    """Merge de origin/main en la línea bajo launch_lock. RUST-66 3: relay-request::lineas_sync."""
+    return _linea_rust("line.sincronizar", root=str(root), nombre=name, abortar=abort_on_conflict)

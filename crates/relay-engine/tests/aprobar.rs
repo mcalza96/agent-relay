@@ -1,12 +1,13 @@
 //! Native `aprobar`: identity from the mailbox, one row per signature, the
 //! single-project rule, `--sin-preview` and the `--candados-ok` stamp.
 //! Replaces test_aprobaciones, test_firma_roles_unidos and the aprobar
-//! cases of test_firma_con_candados_ok and test_aprobar_con_preview.
+//! cases of test_firma_con_candados_ok, test_aprobar_con_preview and
+//! test_firma_identidad (session stamped on the row).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_engine::aprobar::{aprobar, Aprobacion};
-use relay_engine::firmante::{Firmante, Sistema};
+use relay_engine::firmante::{Adapter, Firmante, Sistema};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -86,6 +87,16 @@ fn firmar(
         propio: "opencode",
         sistema: &s,
     };
+    firmar_como(c, buzon, candados, sin_preview, &f)
+}
+
+fn firmar_como(
+    c: &Caso,
+    buzon: &str,
+    candados: Option<&str>,
+    sin_preview: bool,
+    f: &Firmante,
+) -> Result<Value, String> {
     let forja = FalsoGitHub::default();
     aprobar(&Aprobacion {
         root: &c.root,
@@ -95,7 +106,7 @@ fn firmar(
         candados_ok: candados,
         sin_preview,
         buzon,
-        firmante: &f,
+        firmante: f,
         git: &GitCli,
         forja: &forja,
         relay: Path::new("/no/existe/bin/relay"),
@@ -174,4 +185,122 @@ fn candados_ok_stamps_the_motive_and_the_signed_head() {
     .unwrap();
     assert_eq!(r["candados_ok"], json!("assert movido a test_x"));
     assert_eq!(r["candados_ok_head"], json!(SHA));
+}
+
+/// This process (300) runs under `claude` (100), whose session is `s1`.
+struct BajoClaude;
+
+impl Sistema for BajoClaude {
+    fn var(&self, n: &str) -> Option<String> {
+        (n == "CLAUDE_CODE_SESSION_ID").then(|| "s1".to_string())
+    }
+    fn yo(&self) -> i64 {
+        300
+    }
+    fn tabla(&self) -> Option<HashMap<String, (i64, String)>> {
+        Some(HashMap::from([
+            ("300".to_string(), (100, "relay aprobar".to_string())),
+            ("100".to_string(), (1, "/usr/local/bin/claude".to_string())),
+        ]))
+    }
+    fn inicio(&self, _: i64) -> Option<String> {
+        Some("Mon Dec  7 10:00:00 2026".into())
+    }
+}
+
+/// Was `test_firma_identidad::AprobarFirmaTest::test_sesion_registrada_escribe_sesion_y_harness`.
+#[test]
+fn a_registered_session_stamps_harness_and_session_on_the_row() {
+    let c = caso();
+    std::fs::write(
+        c.root.join(".pm-sessions.json"),
+        json!({"claude": {"harness": "claude", "id": "s1"}}).to_string(),
+    )
+    .unwrap();
+    let adapters = vec![Adapter {
+        nombre: "claude".into(),
+        variables_sesion: vec!["CLAUDE_CODE_SESSION_ID".into()],
+        ejecutables: vec!["claude".into()],
+    }];
+    let s = BajoClaude;
+    let f = Firmante {
+        root: &c.root,
+        adapters: &adapters,
+        propio: "opencode",
+        sistema: &s,
+    };
+    let fila = firmar_como(&c, "claude", None, false, &f).unwrap();
+    assert_eq!(fila["harness"], json!("claude"), "{fila}");
+    assert_eq!(fila["sesion"], json!("s1"), "{fila}");
+    let escrita = &filas(&c)[0];
+    assert_eq!(escrita["harness"], json!("claude"));
+    assert_eq!(escrita["sesion"], json!("s1"));
+}
+
+/// Was `test_firma_identidad::AprobarFirmaTest::test_sin_registro_para_el_buzon_escribe_sin_sesion`.
+#[test]
+fn without_a_registered_session_the_row_carries_none() {
+    let c = caso();
+    firmar(&c, "claude", None, false).unwrap();
+    let escrita = &filas(&c)[0];
+    assert!(escrita.get("harness").is_none(), "{escrita}");
+    assert!(escrita.get("sesion").is_none(), "{escrita}");
+}
+
+/// Was `test_aprobar_con_preview::test_sin_flag_el_aviso_de_olvido_sigue_saliendo_igual`:
+/// a signature complete without UI but with no preview recorded does not
+/// merge; the row carries the `registrar-preview --linea … --sin-preview`
+/// order and the receipt stays without a preview.
+#[test]
+fn without_the_flag_the_missing_preview_notice_names_the_line_command() {
+    let c = caso();
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered",
+                     "linea": "linea-x"});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    // `claude` holds only `tecnica`: its signature completes the policy
+    // without UI, while UI is still assumed for lack of a preview.
+    std::fs::write(
+        c.root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"PO\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+    )
+    .unwrap();
+    let fila = firmar(&c, "claude", None, false).unwrap();
+    let aviso = fila["aviso_preview"].as_str().unwrap_or_default();
+    assert!(aviso.starts_with("[encargo]"), "{fila}");
+    assert!(aviso.contains("registrar-preview"), "{aviso}");
+    assert!(aviso.contains("--linea linea-x --sin-preview"), "{aviso}");
+    assert_eq!(fila["merge_auto"]["estado"], "merge-pendiente", "{fila}");
+    let mut buzones: Vec<String> = std::fs::read_dir(&c.root)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("no hay preview registrado"))
+        })
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    buzones.sort();
+    assert_eq!(buzones, vec!["claude.md".to_string()]);
+    let r: Value = serde_json::from_str(
+        &std::fs::read_to_string(c.root.join(".lanzar/T-1.delivery")).unwrap(),
+    )
+    .unwrap();
+    assert!(r.get("preview").is_none(), "{r}");
+}
+
+/// Was `test_merge_auto_robusto::AvisoSinPreviewTest::test_con_preview_sin_po_sigue_sin_aviso_de_preview`:
+/// with a real preview recorded the missing-preview notice never goes out.
+#[test]
+fn a_real_preview_leaves_no_missing_preview_notice() {
+    let c = caso();
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered",
+                     "linea": "linea-x", "preview": {"url": "http://localhost:3000"}});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    std::fs::write(
+        c.root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"PO\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+    )
+    .unwrap();
+    let fila = firmar(&c, "claude", None, false).unwrap();
+    assert!(fila.get("aviso_preview").is_none(), "{fila}");
+    assert_ne!(fila["merge_auto"]["estado"], "merge-encolado", "{fila}");
 }

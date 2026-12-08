@@ -12,6 +12,8 @@ use clap::{Arg, ArgAction, Command};
 
 #[path = "cmd/avisos.rs"]
 mod avisos;
+#[path = "cmd/check_report.rs"]
+mod check_report;
 #[path = "cmd/config.rs"]
 mod config;
 #[path = "cmd/deploy.rs"]
@@ -24,6 +26,8 @@ mod dev_worktree_abrir;
 mod dev_worktree_aprobar;
 #[path = "cmd/dev_worktree_cerrar.rs"]
 mod dev_worktree_cerrar;
+#[path = "cmd/dev_worktree_cerrar_linea.rs"]
+mod dev_worktree_cerrar_linea;
 #[path = "cmd/dev_worktree_cerrar_pasos.rs"]
 mod dev_worktree_cerrar_pasos;
 #[path = "cmd/dev_worktree_descartar_linea.rs"]
@@ -32,8 +36,12 @@ mod dev_worktree_descartar_linea;
 mod dev_worktree_integrar;
 #[path = "cmd/dev_worktree_integrar_pr.rs"]
 mod dev_worktree_integrar_pr;
+#[path = "cmd/dev_worktree_preview.rs"]
+mod dev_worktree_preview;
 #[path = "cmd/dev_worktree_registrar.rs"]
 mod dev_worktree_registrar;
+#[path = "cmd/dev_worktree_revisar.rs"]
+mod dev_worktree_revisar;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;
@@ -240,6 +248,21 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // RUST-84A-1: `check_report` checks the evidence blocks of a report
+    // (native; `scripts/observe/check_report.py` deleted).
+    toplevel = toplevel.subcommand(
+        Command::new("check_report")
+            .about("report evidence blocks (native, RUST-84A-1): <report> [--run] [--only N...] [--mask REGEX...]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // `lanzar` stays routed to Python until RUST-53A owns the tick loop.
     toplevel = toplevel.subcommand(
         Command::new("lanzables")
@@ -274,7 +297,11 @@ fn cli() -> Command {
         .iter()
         .chain(enrutador::PROPIOS)
         .filter(|&&name| {
-            name != "inbox" && name != "motor" && name != "panel" && name != "metricas"
+            name != "inbox"
+                && name != "motor"
+                && name != "panel"
+                && name != "metricas"
+                && name != "check_report"
         })
     {
         toplevel = toplevel.subcommand(
@@ -429,6 +456,11 @@ fn main() {
             if args.first().is_some_and(|a| a == "render") {
                 std::process::exit(panel::run(&args[1..]));
             }
+        }
+        // RUST-84A-1: `check_report` is native end to end.
+        "check_report" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(check_report::run(&args));
         }
         // RUST-82: `metricas` is native end to end.
         "metricas" => {

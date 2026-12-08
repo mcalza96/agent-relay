@@ -297,6 +297,21 @@ pub(crate) fn pedidos_vivos(
     por_linea
 }
 
+/// Live requests of each line, the rule `lanzables` projects: launch log ×
+/// line, terminal states out. `resueltos` (id -> motor state) carries what a
+/// harness already observed; without it `lanzado` stays open (fail-closed).
+#[must_use]
+pub fn vivos_por_linea(
+    root: &Path,
+    resueltos: Option<&BTreeMap<String, String>>,
+) -> BTreeMap<String, Vec<serde_json::Value>> {
+    let recibos = leer_recibos(root);
+    let cola = leer_cola(root);
+    let registros = leer_registro(root);
+    let estados = estados_cola(root, &cola, &registros, &recibos, resueltos);
+    pedidos_vivos(&registros, &estados)
+}
+
 pub(crate) fn es_terminal(estado: &str) -> bool {
     crate::cola_lanzar::TERMINALES.contains(&estado)
 }

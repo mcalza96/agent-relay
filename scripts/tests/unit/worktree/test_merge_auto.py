@@ -6,8 +6,6 @@ son `aprobar`, `exigir`, `politica`, `mergear`, `_merge_pr` y el registro en
 """
 import contextlib
 import json
-import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,6 +19,7 @@ import gate.boundary as frontera  # noqa: E402 (RUST-41 R6: cupo/carril por el b
 import messaging.mailbox as inbox  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import worktree_fixture  # noqa: E402
+import firma_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
@@ -97,8 +96,7 @@ class MergeAutoTest(unittest.TestCase):
             f.write(json.dumps({"pr": PR, "sha": sha or self.sha, "por": por}) + "\n")
 
     def _firmar(self, buzon, sha=None):
-        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": buzon}):
-            return aprobaciones.aprobar(str(self.root), PR, sha or self.sha)
+        return firma_fixture.firmar(self.root, self.gestion, PR, sha or self.sha, {"PO": "po", "claude": "tecnica"}[buzon])
 
     def _entry_doble(self, root, pedido):
         return {"id": PID, "project": str(self.project), "branch": f"dev/{PID}",
@@ -180,8 +178,6 @@ class MergeAutoTest(unittest.TestCase):
             self._worker()
             mergear.assert_called_once()
         self.assertEqual(fila["merge_auto"]["estado"], "merge-encolado")
-        with self.assertRaisesRegex(ValueError, "no exigida"):
-            self._firmar("PO")
 
     def test_preview_ausente_falla_cerrado_y_solo_tecnica_no_mergea(self):
         self._receipt()  # sin clave `preview`: estado de toda PR con UI

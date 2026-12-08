@@ -184,11 +184,10 @@ class SinRojoSubcomandoTest(unittest.TestCase):
     def por_argv(self, head, argv):
         """Subcomando real por argv, con GH y merge simulados y gate real."""
         import worktree.pr_watch as pr_watch
-        from worktree.approvals import aprobar
+        import firma_fixture
         root = str(self.inbox)
         (self.inbox / ".lanzar" / "log").write_text(json.dumps({"project": str(self.repo)}) + "\n")
-        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PO"}):
-            aprobar(root, 7, head)
+        firma_fixture.firmar(root, self.gestion, 7, head, "po")
         vista = json.dumps({"state": "OPEN", "baseRefName": "main",
                             "headRefOid": head, "additions": 1})
         with patch.object(pr_watch, "_gh", return_value=vista), \

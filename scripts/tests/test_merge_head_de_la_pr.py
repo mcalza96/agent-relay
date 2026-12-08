@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E402
-from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge; from worktree import register as registro; from worktree import review as revision  # noqa: E402
+from worktree import approvals as aprobaciones; from gate import merge_row as fila_merge; from worktree import register as registro  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import init_desde_plantilla, lento  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
@@ -99,12 +99,6 @@ class Base(unittest.TestCase):
 @integracion  # RUST-61: revisar/exigir/merge_si_cumple deciden en el binario real
 @lento("firma y revisión en el binario relay")
 class MergeHeadDeLaPrTest(Base):
-    def test_revisar_ok_encola_el_pr_head_no_el_commit_del_dev(self):
-        with patch.object(aprobaciones, "encolar_merge",
-                          return_value={"estado": "merge-encolado"}) as encolar:
-            revision.revisar(str(self.root), PEDIDO, "ok", "", PM)
-        encolar.assert_called_once()
-        self.assertEqual(encolar.call_args.kwargs["head"], H)
 
     def test_merge_si_cumple_rechaza_sha_que_no_es_el_head(self):
         self._firma(C)  # firma exacta sobre C, pero el head registrado es H
@@ -194,14 +188,8 @@ class MergeHeadDeLaPrTest(Base):
         self.assertTrue(llamadas(funciones["_sign_payload"], "head_de_pr"),
                         "_sign_payload")
 
-        # The registration call moved to Rust with #1246
-        # (registro_completar.rs -> merge_auto::merge_si_cumple).
-        for archivo in ("worktree/review.py",):
-            found = llamadas(ast.parse((raiz / archivo).read_text(encoding="utf-8")),
-                             "merge_si_cumple")
-            self.assertTrue(found, archivo)
-            for nodo in found:
-                self.assertEqual(len(nodo.args), 2, (archivo, nodo.lineno))
+        # The registration call moved to Rust with #1246 and the review
+        # call with MOTOR-REVISAR (revisar_aplicar.rs -> merge_si_cumple).
         for ruta in rutas:
             for nodo in llamadas(ast.parse(ruta.read_text(encoding="utf-8")),
                                  "merge_si_cumple"):

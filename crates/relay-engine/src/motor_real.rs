@@ -471,6 +471,13 @@ fn proyectar(
     for (clave, valor) in campos.as_object().into_iter().flatten() {
         mapa.insert(clave.clone(), valor.clone());
     }
+    // `origen` is UNIQUE in `eventos`: a fixed key made every projection
+    // after the first fail (`UNIQUE constraint failed: eventos.origen`).
+    let siguiente: i64 = base
+        .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
+            f.get(0)
+        })
+        .unwrap_or(1);
     relay_log::proyectar_recibo(
         &mut base,
         inbox,
@@ -478,7 +485,7 @@ fn proyectar(
         &actual,
         cuando,
         "motor",
-        "motor-avanzar",
+        &format!("motor-avanzar/{id}#{siguiente}"),
     )
     .map_err(|e| e.to_string())
 }
@@ -634,11 +641,19 @@ impl Paso for PasoMotor<'_> {
             },
             &mut [&mut integrar, &mut registrar, &mut reanudar],
         );
-        let salidas = if avance {
+        // REGISTRO-TRAS-MERGE D: tras avanzar, el tick empuja a los PM
+        // inactivos con trabajo (evento, no ronda).
+        let mut salidas = if avance {
             vec![format!("motor: pasada con cambios en {}", inbox.display())]
         } else {
             Vec::new()
         };
+        salidas.extend(crate::empujon::pasar_inactivos(
+            inbox,
+            repo,
+            ahora,
+            &mut efectos,
+        ));
         (salidas, efectos.avisos)
     }
 }

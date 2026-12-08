@@ -8,12 +8,11 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import tests  # noqa: E402,F401 — guard de protocolo y aislamiento
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from worktree import approvals as aprobaciones; from worktree import review as revision  # noqa: E402
+from worktree import approvals as aprobaciones  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 SHA = "a" * 40
@@ -73,12 +72,6 @@ class MergeSinSegundaRevisionTest(unittest.TestCase):
         except ValueError as exc:
             return "error", str(exc)
 
-    def test_revisar_ok_sigue_disparando_merge_si_cumple(self):
-        with patch.object(aprobaciones, "merge_si_cumple",
-                          return_value={"estado": "merge-encolado"}) as merge:
-            resultado = revision.revisar(str(self.root), PEDIDO, "ok", "", PM)
-        self.assertEqual(merge.call_args.args, (str(self.root), PR))
-        self.assertEqual(resultado["veredicto"], "ok")
 
 
 if __name__ == "__main__":

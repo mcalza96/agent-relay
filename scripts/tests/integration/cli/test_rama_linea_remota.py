@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 import repo_base  # noqa: E402
-from worktree import close as cierre; from worktree import lines as lineas
+from worktree import close as cierre; from worktree import close as lineas
 from integracion import integracion
 from worktree_fixture import lento
 
@@ -86,7 +86,7 @@ class RamaLineaRemota(unittest.TestCase):
         self.remote_branch("gone")
         self.git_fixture("branch", "-D", "pm/gone")
         self.line("gone")
-        result = lineas.close_line(str(self.root), "gone", self.git_fixture("rev-parse", "main"), "unused-db")
+        result = lineas.close_line(str(self.root), "gone", self.git_fixture("rev-parse", "main"))
         self.assertIn("closed", result)
         self.assertFalse(self.exists_remote("gone"))
 

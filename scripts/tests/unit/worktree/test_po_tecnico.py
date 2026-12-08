@@ -1,7 +1,6 @@
 """PO-TECNICO: un rol, un buzón, una firma, sin retoque propio."""
 import json
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,7 +14,6 @@ from integracion import integracion  # noqa: E402 -- RUST-61: doble_firma decide
 from worktree_fixture import lento  # noqa: E402 -- RUST-61: doble_firma decide en el binario real
 
 HEAD = "a" * 40
-OTRO = "b" * 40
 
 
 @integracion  # RUST-61: doble_firma/fusion decide en el binario real

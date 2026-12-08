@@ -26,7 +26,7 @@ from integracion import salta_en_rapido
 
 from dw_fixture import DevWorktreeFixture, abrir_linea, integrar_pedido  # noqa: E402
 from worktree_fixture import lento, revisar_ok  # noqa: E402
-from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from worktree import lines as dw_lineas  # noqa: E402
+from worktree import close as dw_cierre; from worktree import delivery as dw_entrega; from worktree import close as _lc_cierre; from worktree import delivery as _lc_entrega  # noqa: E402
 from worktree import state as dw_nucleo; from worktree import register as dw_registro  # noqa: E402
 
 
@@ -58,7 +58,7 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
                 # `prepare` ve origin/main adelantado y sincroniza la línea: la punta ya no es H.
                 e2 = caso.launch("LECTURA-ACOTADA--PM-test--002", linea="urgencias")
             else:
-                dw_lineas.sync_line(str(caso.root), "urgencias")
+                _lc_entrega.sync_line(str(caso.root), "urgencias")
                 e2 = None
             punta = caso.git("rev-parse", "pm/urgencias")
             assert punta != head
@@ -130,7 +130,7 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
         self._assert_caso_reproducido(head, punta, sha)
 
         # `dev_worktree.py cerrar --linea` llama a close_line sin pr_head.
-        resultado = dw_lineas.close_line(str(self.root), "urgencias", sha, str(self.database),
+        resultado = _lc_cierre.close_line(str(self.root), "urgencias", sha,
                                          synchronize=True)
         self.assertEqual(resultado["cerrados"], [e1["id"]])
         self.assertEqual(resultado["vivos"], [e2["id"]])
@@ -143,7 +143,7 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
         sha = self._merge_a_mano(head)
         self._assert_caso_reproducido(head, punta, sha)
 
-        resultado = dw_lineas.close_line(str(self.root), "urgencias", sha, str(self.database),
+        resultado = _lc_cierre.close_line(str(self.root), "urgencias", sha,
                                          synchronize=True)
         self.assertNotIn("closed", resultado)
         self.assertEqual(resultado["cerrados"], [e1["id"]])
