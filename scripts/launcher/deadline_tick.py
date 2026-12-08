@@ -6,6 +6,7 @@ The hard deadline lives in `relay motor` now: `deadline_tick` only marshals
 """
 from __future__ import annotations
 
+import json
 import os
 
 import core.consumer as consumidor
@@ -65,6 +66,18 @@ def renovar_arriendo(root: str, arriendo: list, *, yo: int | None = None,
     if nuevo is not None:
         arriendo[0] = nuevo
     return nuevo
+
+
+def _json_acotado(texto):
+    """Parsea JSON solo si el texto cabe en el tope; si no, None sin parsear."""
+    if isinstance(texto, bytes):
+        try:
+            texto = texto.decode("utf-8")
+        except ValueError:
+            return None
+    return _puente.llamar(
+        "motor", {"op": "json.acotado", "texto": texto,
+                  "tope": _tick_json_max_bytes()})["valor"]
 
 
 def _leer_log_acotado(path: str) -> list[dict]:

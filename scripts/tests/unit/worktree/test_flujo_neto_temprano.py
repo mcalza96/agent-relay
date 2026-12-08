@@ -138,5 +138,20 @@ class RojoBaseTempranoTest(Base):
         self.assertEqual(self.encoladas, [])
 
 
+class NoBaseTest(Base):
+    """R3: entries without base keep the pre-ticket path (no crash, no D-228 check)."""
+
+    def test_missing_base_delivers_without_net_check(self):
+        self.entry.pop("base")
+        with patch.object(dw_entrega, "_validar_entrega", return_value=(self.entry, HEAD)), \
+                patch.object(dw_entrega, "_tempranas"), \
+                patch.object(dw_entrega, "_exigir_neto_python",
+                             side_effect=AssertionError("no base: the D-228 check does not run")):
+            datos = self._deliver()
+        self.assertEqual(datos["status"], "gate-encolado")
+        self.assertEqual(datos["gate_pedido"], "G-1")
+        self.assertEqual(len(self.encoladas), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -229,14 +229,15 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
         if revisar or not getattr(exc, "fallos", None):
             raise
         from worktree import base_red  # ROJO-DE-BASE-TEMPRANO: la misma regla que el gate
-        if (recibo := base_red.entregar_heredando(root, request_id, entry["project"], entry["base"], sha, exc)) is None:
+        if (recibo := base_red.entregar_heredando(root, request_id, entry["project"], entry.get("base"), sha, exc)) is None:
             raise
         return recibo
-    try:
-        _exigir_neto_python(entry, entry["project"], entry["base"], sha)  # D-228 temprano: la misma medida que registrar-pr
-    except ValueError as exc:
-        texto = str(exc).replace("registrar-pr no registra: ", "", 1).replace("no se corre el gate", "no se encola gate", 1)
-        raise ValueError(f"entrega rechazada: {texto}") from exc
+    if entry.get("base") is not None:  # no base: pre-ticket path skips the early D-228 check
+        try:
+            _exigir_neto_python(entry, entry["project"], entry["base"], sha)  # D-228 temprano: la misma medida que registrar-pr
+        except ValueError as exc:
+            texto = str(exc).replace("registrar-pr no registra: ", "", 1).replace("no se corre el gate", "no se encola gate", 1)
+            raise ValueError(f"entrega rechazada: {texto}") from exc
     if revisar or (old := _recibo_previo(root, request_id, sha)) is not None:  # --revisar: no gate, no receipt
         return {"id": request_id, "sha": sha, "status": "listo-para-entregar"} if revisar else old  # reentrega idempotente: sin gate
     tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
@@ -247,7 +248,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
             if marca: _gate.gate(entry["project"], sha, ticket=entry.get("ticket"), etapa="entrega")  # fila `cache`
         except ValueError as exc:
             from worktree import base_red  # ENTREGA-ROJO-DE-BASE: la misma regla que el gate encolado
-            if (recibo := base_red.entregar_heredando(root, request_id, entry["project"], entry["base"], sha, exc)) is None:
+            if (recibo := base_red.entregar_heredando(root, request_id, entry["project"], entry.get("base"), sha, exc)) is None:
                 raise ValueError(f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. "
                                  f"Corrige y repite la entrega. {exc}") from exc
             return recibo
