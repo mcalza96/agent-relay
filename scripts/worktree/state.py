@@ -426,12 +426,6 @@ def clase_del_pedido(entry: dict) -> str:
 ADAPTERS = Path(puerto._dir_adapters())
 
 
-def es_de_adapter(ruta: str) -> bool:
-    from core import receipt_contract as contrato
-    return re.fullmatch(rf"(?:scripts|{ADAPTERS.name}/[^/]+)/{re.escape(contrato.HARNESS)}",
-                        str(ruta).replace("\\", "/")) is not None
-
-
 # Las devoluciones de C2-E1 (jszip) y C2-D3b (compatibilidad 2-arg) salieron de decisiones del dev
 # que el ticket no pedía; con esta sección el PM las ve antes de registrar-pr (dueño, 2026-11-13).
 DECISIONES = "Decisiones fuera del ticket"
