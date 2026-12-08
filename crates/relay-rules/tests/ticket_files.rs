@@ -10,7 +10,8 @@ use relay_rules::ticket::Ticket;
 
 #[test]
 fn sin_seccion_files_exacta_rechaza_nombrando_la_linea() {
-    let texto = "# GATE-TIPOS-TEST · y\n\nclase: bug\n\n## Alcance (Files)\n\n- `crates/a/src/b.rs`\n";
+    let texto =
+        "# GATE-TIPOS-TEST · y\n\nclase: bug\n\n## Alcance (Files)\n\n- `crates/a/src/b.rs`\n";
     let msg = Ticket::exigir_archivos(texto)
         .expect_err("sin `## Files` exacta rechaza")
         .to_string();
@@ -28,8 +29,10 @@ fn files_sin_backticks_rechaza_y_con_ruta_acepta() {
         Ticket::exigir_archivos(sin_rutas).is_err(),
         "prosa con backticks no cuenta como ruta"
     );
-    let rutas = Ticket::exigir_archivos("# T-2 · z\n\nclase: mejora\n\n## Files\n\n- `crates/a/src/b.rs`\n")
-        .expect("con ≥1 ruta acepta");
+    let rutas = Ticket::exigir_archivos(
+        "# T-2 · z\n\nclase: mejora\n\n## Files\n\n- `crates/a/src/b.rs`\n",
+    )
+    .expect("con ≥1 ruta acepta");
     assert_eq!(rutas, vec!["crates/a/src/b.rs"]);
 }
 
