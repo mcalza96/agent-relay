@@ -103,6 +103,10 @@ class RojoEnRegistroTest(unittest.TestCase):
             dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD,
                                         "rojo": {"base": BASE, "head": "f" * 40}}, 1)
 
+    def test_el_puente_python_del_rojo_ya_no_existe(self):
+        """The red phase is native (relay gate red): no Python bridge remains."""
+        self.assertFalse(hasattr(dw_gate, "_rojo_sin_fix"))
+
 
 if __name__ == "__main__":
     unittest.main()
