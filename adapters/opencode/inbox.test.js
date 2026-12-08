@@ -1,0 +1,201 @@
+// MANDATO-EMPUJE-OPENCODE: the end-of-turn nudge of an idle PM.
+//
+// The SDK idle hook is `experimental.idle` on `session.hook` with payload
+// `{sessionID, background}` (`background` is the list of running background
+// items; the opencode binary fires
+// `trigger("session", "experimental.idle", {sessionID, background})` and its
+// own goal plugin reads `L.sessionID` / `L.background` with `.some` on it).
+// These tests drive the registered hook with that shape against a scratch
+// inbox, never the real registry.
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { strict as assert } from "node:assert";
+import test from "node:test";
+import { crear } from "./inbox.js";
+
+const HERE = dirname(new URL(import.meta.url).pathname);
+const REPO = resolve(HERE, "..", "..");
+const RELAY_BIN =
+  process.env.RELAY_TEST_BIN || join(REPO, "target", "debug", "relay");
+
+function scratch() {
+  const base = mkdtempSync(join(tmpdir(), "mandato-empuje-"));
+  const repo = join(base, "repo");
+  const gestion = join(base, "gestion");
+  const inbox = join(gestion, "inbox");
+  mkdirSync(join(repo, ".agent-relay"), { recursive: true });
+  mkdirSync(inbox, { recursive: true });
+  writeFileSync(join(repo, ".agent-relay", "local.toml"), `gestion = "${gestion}"\n`);
+  return { base, repo, gestion, inbox };
+}
+
+// A fake core at the process boundary: records the argv it was called with
+// and answers like `relay mandate nudge`. Written to tmp at runtime, never
+// committed (Neto Python <= 0).
+function recordCore(dir) {
+  const seen = join(dir, "llamadas.jsonl");
+  const fake = join(dir, "fake-core.py");
+  writeFileSync(
+    fake,
+    "import json,sys\n" +
+      `open(${JSON.stringify(seen)}, "a").write(json.dumps(sys.argv[1:]) + "\\n")\n` +
+      'print(\'{"nudge": "recorded"}\')\n',
+  );
+  return { fake, seen };
+}
+
+function failingCore(dir, reason) {
+  const fake = join(dir, "fail-core.py");
+  writeFileSync(
+    fake,
+    "import sys\nsys.stderr.write(" + JSON.stringify(reason + "\n") + ")\nsys.exit(1)\n",
+  );
+  return fake;
+}
+
+// The real core behind a python shim, so the plugin's `["python3", RELAY_PY,
+// ...]` invocation reaches the compiled relay. The shim lives in tmp.
+function realCore(dir) {
+  const fake = join(dir, "shim-core.py");
+  writeFileSync(
+    fake,
+    "import os,sys\n" + `os.execv(${JSON.stringify(RELAY_BIN)}, [${JSON.stringify(RELAY_BIN)}, *sys.argv[1:]])\n`,
+  );
+  return fake;
+}
+
+function fakeApi(sessions) {
+  const hooks = {};
+  return {
+    hooks,
+    session: {
+      async hook(name, fn) {
+        hooks[name] = fn;
+      },
+      async get({ sessionID }) {
+        return sessions[sessionID];
+      },
+    },
+  };
+}
+
+async function idleHook(project, sessions) {
+  const plugin = crear(project);
+  const api = fakeApi(sessions);
+  await plugin.setup(api);
+  return api.hooks;
+}
+
+function withRelayPy(value, fn) {
+  const old = process.env.RELAY_PY;
+  process.env.RELAY_PY = value;
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      if (old === undefined) delete process.env.RELAY_PY;
+      else process.env.RELAY_PY = old;
+    });
+}
+
+function calls(seen) {
+  if (!existsSync(seen)) return [];
+  return readFileSync(seen, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+}
+
+function relay(bin, args) {
+  return execFileSync(bin, args, { encoding: "utf8", timeout: 60000 }).trim();
+}
+
+test("idle hook is experimental.idle with the SDK shape: [] wakes, items wait", async () => {
+  const { base, repo } = scratch();
+  const { fake, seen } = recordCore(base);
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(repo, { ses1: { title: "PM-x" } });
+    // Pinned to the SDK: `session.hook("experimental.idle", ...)` is the name
+    // the opencode binary itself uses; the event-stream name `session.idle`
+    // registered here would never fire.
+    assert.equal(typeof hooks["experimental.idle"], "function");
+    assert.equal(hooks["session.idle"], undefined);
+
+    // The SDK fires `{sessionID, background}` with `background` a list. The
+    // old `if (req?.background)` treated `[]` as truthy and never nudged.
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+    let hechas = calls(seen);
+    assert.equal(hechas.length, 1);
+    assert.ok(hechas[0].includes("mandate"));
+    assert.ok(hechas[0].includes("nudge"));
+    assert.ok(hechas[0].includes("PM-x"));
+
+    // Real background work still waits: no send attempt.
+    await hooks["experimental.idle"]({
+      sessionID: "ses1",
+      background: [{ kind: "subagent", sessionID: "ses1" }],
+    });
+    assert.equal(calls(seen).length, 1);
+  });
+});
+
+test("open mandate wakes the idle PM mailbox; closed mandate sends nothing", async () => {
+  assert.ok(existsSync(RELAY_BIN), `build the core first: cargo build -p relay-cli (${RELAY_BIN})`);
+  const { base, repo, gestion, inbox } = scratch();
+  mkdirSync(join(gestion, "epic-test"), { recursive: true });
+  appendFileSync(
+    join(gestion, "epic-test", "STATUS.md"),
+    "| Ticket | PM | x | Estado |\n| T-1 algo | PM-x | x | pending |\n",
+  );
+  relay(RELAY_BIN, ["mandate", "open", "--inbox", inbox, "--by", "owner", "--to", "PM-x",
+    "--words", "sigue", "--epic", "epic-test", "--ticket", "T-1"]);
+  const abiertos = JSON.parse(relay(RELAY_BIN, ["mandate", "show", "--inbox", inbox, "--to", "PM-x"]));
+  assert.equal(abiertos.length, 1);
+  const id = abiertos[0].id;
+  assert.match(String(id), /^MD-/);
+
+  await withRelayPy(realCore(base), async () => {
+    const hooks = await idleHook(repo, { "ses-pm": { title: "PM-x" } });
+    await hooks["experimental.idle"]({ sessionID: "ses-pm", background: [] });
+  });
+  const buzon = join(inbox, "PM-x.md");
+  assert.ok(existsSync(buzon), "the idle PM mailbox receives the [encargo]");
+  assert.match(readFileSync(buzon, "utf8"), /\[encargo\]/);
+  const antes = readFileSync(buzon, "utf8");
+
+  relay(RELAY_BIN, ["mandate", "close", id, "--inbox", inbox, "--reason", "done", "--by", "owner"]);
+  assert.deepEqual(JSON.parse(relay(RELAY_BIN, ["mandate", "show", "--inbox", inbox, "--to", "PM-x"])), []);
+
+  await withRelayPy(realCore(base), async () => {
+    const hooks = await idleHook(repo, { "ses-pm": { title: "PM-x" } });
+    await hooks["experimental.idle"]({ sessionID: "ses-pm", background: [] });
+  });
+  assert.equal(readFileSync(buzon, "utf8"), antes, "closed mandate: nothing arrives");
+});
+
+test("failed send leaves one line with the reason; the turn is never blocked", async () => {
+  const { repo, inbox } = scratch();
+  await withRelayPy(failingCore(repo, "boom: core down"), async () => {
+    const hooks = await idleHook(repo, { ses1: { title: "PM-x" } });
+    // Must not throw: the turn is never blocked.
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+  });
+  const log = join(inbox, ".nudge.log");
+  assert.ok(existsSync(log), "one line in the consumer log");
+  const lineas = readFileSync(log, "utf8").split("\n").filter(Boolean);
+  assert.equal(lineas.length, 1);
+  assert.match(lineas[0], /boom: core down/);
+  assert.match(lineas[0], /mandate nudge/);
+});
+
+test("a one-shot dev session never nudges: no message, no send attempt", async () => {
+  const { base, repo, inbox } = scratch();
+  const { fake, seen } = recordCore(base);
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(repo, { "ses-dev": { parentID: "ses-padre", title: "PM-x" } });
+    await hooks["experimental.idle"]({ sessionID: "ses-dev", background: [] });
+  });
+  assert.deepEqual(calls(seen), [], "nudge never runs for a session with parentID");
+  assert.ok(!existsSync(join(inbox, ".nudge.log")), "no send, no failure line either");
+});
