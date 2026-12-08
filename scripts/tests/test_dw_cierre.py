@@ -106,6 +106,12 @@ class DevWorktreeCierreTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertNotEqual(self.main_remoto(), antes)
         self.skill.assert_called_once()
 
+    def gates_mergear(self):
+        """Shas de las filas `mergear` que el gate nativo escribió en gates.jsonl."""
+        ruta = self.root.parent / '.sesiones' / 'gates.jsonl'
+        filas = [json.loads(l) for l in ruta.read_text().splitlines() if l.strip()] if ruta.exists() else []
+        return [f.get('sha') for f in filas if f.get('etapa') == 'mergear']
+
     def test_merge_pr_no_llama_a_gate_ni_rojo(self):
         # SUITE-AL-MERGEAR + FILA-MERGE-ARBOL-EXACTO: la fase de merge corre la completa una vez
         # sobre la fusión F (no el head) y empuja ese mismo F; sin rojo.
@@ -114,12 +120,10 @@ class DevWorktreeCierreTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.pr_sha = sha
         antes = self.main_remoto()
         self.gh_extra = self.gh_fila
-        with patch.object(dw_cierre, 'gate', side_effect=lambda proyecto, commit, **k: commit) as gate:
-            fusionado = dw_cierre._merge_pr(str(self.project), 1, lambda: sha, ticket='T-1')
+        fusionado = dw_cierre._merge_pr(str(self.project), 1, lambda: sha, ticket='T-1')
         self.assertNotEqual(self.main_remoto(), antes)
         self.assertEqual(self.main_remoto(), fusionado)  # R1: lo que entró es F
-        gate.assert_called_once()
-        self.assertEqual((gate.call_args[0][1], gate.call_args[1]['etapa']), (fusionado, 'mergear'))  # R2: se probó ese F
+        self.assertEqual(self.gates_mergear(), [fusionado])  # R2: el gate nativo probó ese F, una vez
         self.assertNotEqual(fusionado, sha)
         self.skill.assert_not_called()  # sin post_merge no hay post: ni skill
 
@@ -145,13 +149,12 @@ class DevWorktreeCierreTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.pr_sha = sha
         antes = self.main_remoto()
         self.gh_extra = self.gh_fila
-        with patch.object(dw_cierre, 'gate', side_effect=lambda proyecto, commit, **k: commit) as gate:
-            result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
+        result = dw_cierre.mergear(str(self.root), None, 1, str(self.database))
         self.assertEqual(result['status'], 'closed')
         self.assertTrue(self.en_main_remoto(sha))
-        gate.assert_called_once()
-        self.assertEqual(gate.call_args[1]['etapa'], 'mergear')
-        self.assertNotEqual(gate.call_args.args[1], sha)  # gateó la fusión, no el head
+        probados = self.gates_mergear()
+        self.assertEqual(len(probados), 1)
+        self.assertNotEqual(probados[0], sha)  # gateó la fusión, no el head
         totales = [json.loads(linea) for linea in sesiones.read_text().splitlines()
                    if json.loads(linea).get('etapa') == 'mergear-total']
         self.assertEqual(len(totales), 1)

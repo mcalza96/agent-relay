@@ -130,7 +130,10 @@ pub fn fusion(
             let rama = vista.rama.as_deref().unwrap_or("");
             return Err(Error::Conflicto {
                 main: format!(
-                    "el PR #{number} atrasa origin/main con conflictos de texto: no se toco main ni la rama"
+                    "el PR #{number} atrasa origin/main con conflictos de texto: no se toco main ni la rama. \
+                     Si el pedido no esta en linea, reubicalo con `dev_worktree.py reubicar`; si esta en \
+                     linea, ponla al dia con `dev_worktree.py linea sincronizar`; despues vuelve a \
+                     registrar el PR y repite; no se mergeo"
                 ),
                 head: format!("{dueno}/{rama}/{head}"),
             });

@@ -100,15 +100,12 @@ class SkillAlDiaTest(unittest.TestCase):
         git, skill_dir, send, sync = self._parches_skill(_send)
         with git, skill_dir, send, sync, \
                 patch.object(dw_cierre, "_traer_revision", return_value=None), \
-                patch.object(dw_cierre, "gate", side_effect=lambda proyecto, commit, **k: commit), \
+                patch.object(dw_cierre, "_fusionar", return_value=self.nuevo), \
                 patch.object(dw_cierre, "_candados_borrados", return_value=None), \
                 patch.object(dw_cierre, "_exigir_frontera", return_value=None), \
                 patch.object(dw_cierre.pr_mergeada, "_vista_pr",
                              return_value={"state": "OPEN", "headRefOid": self.head}), \
-                patch.object(dw_cierre.fila_merge, "candado", return_value=contextlib.nullcontext()), \
                 patch.object(dw_cierre.fila_merge, "traer_main", return_value=self.nuevo), \
-                patch.object(dw_cierre.fila_merge, "fusion", return_value=self.nuevo), \
-                patch.object(dw_cierre.fila_merge, "empujar"), \
                 patch.object(dw_cierre.fila_merge, "confirmar"):
             sha = dw_cierre._merge_pr(self.project, 1, lambda: self.head, ticket="T-1",
                                       post_merge={"root": root, "pm": "PM-x"})

@@ -136,60 +136,19 @@ def _clave(test) -> str:
     return ".".join(nombre.split(".")[-3:])
 
 
-def fallan_en_base(project: str, base: str, tests: list) -> set | None:
-    """Rojos que también fallan sobre `base`: la fila completa del árbol (cargo y Python), si no
-    solo `tests` (GATE-BASE-SELECCION: la completa duplicaba el merge) y, sin conclusión, el gate."""
-    if not [t for t in tests or [] if str(t).strip()]:
-        return None
-    try:
-        arbol = git(project, "rev-parse", f"{_commit(project, base)}^{{tree}}")
-        de_base = lambda: [f for f in _filas_gate(project) if f.get("tree") == arbol  # noqa: E731
-                           and f.get("modo") == "completa" and isinstance(f.get("fallos"), list)]
-        if not (filas := de_base()) and (rojos := _rojos_en(project, base, list(tests))[0]) is not None:
-            return rojos
-        if not filas:
-            with contextlib.suppress(ValueError):
-                gate(project, _commit(project, base), etapa=_ETAPA_MERGEAR, gate_base=base)
-            filas = de_base()
-        return {_clave(n) for f in filas for n in f["fallos"]} if filas else None
-    except Exception:
-        return None
-
-
 def rojos_heredados(project: str, base: str, exc: ValueError) -> list | None:
-    """Tests rojos que ya fallan igual en la base, o None si hay un rojo nuevo.
+    """Tests rojos que ya fallan igual en la base, o None si hay un rojo nuevo (fail-closed).
 
-    ENTREGA-ROJO-DE-BASE y MERGE-ROJO-DE-BASE: TODOS los rojos de la corrida
-    (`GateRojo.fallos`; sin ella, los que nombra el aviso) se corren juntos
-    sobre la base. Solo si cada uno falla también ahí son heredados. Un rojo
-    nuevo (verde en base o inexistente ahí), una corrida sin resultados o un
-    aviso sin tests da None y el llamador rechaza (fail-closed).
+    TODOS los rojos de la corrida (`GateRojo.fallos`; sin ella, los del aviso). La
+    corrida sobre la base es nativa: `relay gate inherited` (fila del libro, selección o gate).
     """
     tests = [_nombre(t) for t in (getattr(exc, "fallos", None) or tests_del_detalle(str(exc)))]
     if not tests or not base:
         return None
-    en_base = fallan_en_base(project, base, tests)
-    if en_base is None or not {_clave(t) for t in tests} <= {_clave(n) for n in en_base}:
-        return None
-    return tests
-
-
-def gate_heredando(correr, project: str, fusion: str, base: str, **kwargs) -> None:
-    """MERGE-ROJO-DE-BASE (dueño 2026-12-02): la puerta de `mergear` sobre una F.
-
-    Corre el gate de la F con `correr` (el `gate` del llamador); si sale rojo y cada test rojo falla igual sobre la
-    base de esa F (`rojos_heredados`), la F pasa: el merge no rompe main, ya
-    venía roto. Un rojo nuevo, no concluyente o el tope siguen rechazando.
-    """
-    try:
-        correr(project, fusion, gate_base=base, **kwargs)
-    except TopeExcedido:
-        raise
-    except ValueError as exc:
-        if (heredados := rojos_heredados(project, base, exc)) is None:
-            raise
-        print(f"aviso: rojo heredado de la base {base[:12]}, la F pasa: {', '.join(heredados)}",
-              file=sys.stderr)
+    from core import rust_puente
+    r = subprocess.run([str(rust_puente._binario()), "gate", "inherited", "--project", project, "--base", base,
+                        *[a for t in tests for a in ("--test", t)]], capture_output=True, text=True)
+    return json.loads(r.stdout or "null") if r.returncode == 0 else None
 
 
 def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:

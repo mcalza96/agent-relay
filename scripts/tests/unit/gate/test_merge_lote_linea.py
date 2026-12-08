@@ -116,8 +116,7 @@ class ContinuarMergeEncuentraPedidoTest(BaseLinea):
         pedido = {"id": "G-9", "root": str(self.root), "pr": PR,
                   "db_path": ":memory:", "head": SHA, "merge_auto": True,
                   "origen": {"linea": LINEA, "pr": PR}}
-        with patch.object(dw_cierre, "turno_fila", return_value=None), \
-             patch.object(dw_cierre, "_mergear_linea",
+        with patch.object(dw_cierre, "_mergear_linea",
                           return_value={"estado": "ok"}) as mergear, \
              patch.object(dw_cierre.pr_mergeada, "constancia_pedido",
                           return_value=None):

@@ -234,16 +234,11 @@ class MergeAutoTest(unittest.TestCase):
             patch.object(dw_cierre, "_exigir_frontera", return_value=None),
             patch.object(dw_cierre.pr_mergeada, "_vista_pr",
                          return_value={"state": "OPEN", "headRefOid": self.sha}),
-            patch.object(dw_cierre.fila_merge, "candado", return_value=contextlib.nullcontext()),
             patch.object(dw_cierre.fila_merge, "traer_main", return_value=self.main),
-            patch.object(dw_cierre.fila_merge, "fusion", return_value=self.nuevo),
-            patch.object(dw_cierre.fila_merge, "empujar",
-                         side_effect=lambda project, f, main: empujes.append(f)),
+            # RUST-66: la cadena (F, gate sobre F y empuje) es el binario.
+            patch.object(dw_cierre, "_fusionar", side_effect=lambda *a: empujes.append(self.nuevo) or self.nuevo),
             patch.object(dw_cierre.fila_merge, "confirmar"),
             patch.object(dw_cierre, "_actualizar_skill_instalada", return_value=self.nuevo),
-            patch.object(dw_gate, "gate", side_effect=AssertionError("omitido: sin suite")),
-            # SUITE-AL-MERGEAR: la completa se pide en la fila, sobre F.
-            patch.object(dw_cierre, "gate", side_effect=lambda proyecto, commit, **k: commit),
         ]
         parches += [patch.object(dw_cierre, k, v) for k, v in Overrides.items()]
         return parches, empujes

@@ -93,7 +93,6 @@ def continuar_merge(pedido: dict) -> dict:
     from core.records import pedidos_de_pr as _pedidos_de_pr
     root = pedido["root"]
     origen = pedido.get("origen") or {}
-    pedido["base"] = dw_cierre.turno_fila(pedido)  # fuera de .merge.lock: F de adelante
     comun = dict(db_path=pedido["db_path"], candados_ok=pedido.get("candados_ok"),
                  head=pedido.get("head"), merge_auto=pedido.get("merge_auto", False),
                  _pedido=pedido)
