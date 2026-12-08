@@ -180,20 +180,6 @@ def _turno_nuevo(home: str, sid: str, entregado_en: float) -> bool:
             pass
 
 
-def _turno_arranco(home: str, sid: str, entregado_en: float,
-                   espera_s: float = _ARRANQUE_ESPERA_S,
-                   intervalo_s: float = _ARRANQUE_POLL_S, dormir=None) -> bool:
-    """Si el hilo muestra un turno nuevo dentro de la espera tras la entrega."""
-    dormir = dormir or time.sleep
-    limite = entregado_en + espera_s
-    while True:
-        if _rollout_novedad(home, sid, entregado_en) or _turno_nuevo(home, sid, entregado_en):
-            return True
-        if time.time() >= limite:
-            return False
-        dormir(intervalo_s)
-
-
 def _entregar_aviso(root: str, pm: str, sid: str, texto: str, runner=None,
                     registrar=None) -> bool:
     """Inicia un turno desacoplado; True significa que el proceso arranco.

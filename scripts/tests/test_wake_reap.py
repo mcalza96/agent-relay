@@ -492,8 +492,6 @@ class Cal29VerificaDoneTest(unittest.TestCase):
         self.add_dev("ses_no_evid", ticket="CAL-90")
         self.write_log("ses_no_evid", ticket="CAL-90")
         # sin reported, sin archivo, sin send -> no evidencia
-        has = wake._has_delivery_evidence(self.db, "ses_no_evid", "CAL-90", self.project, self.root)
-        self.assertFalse(has, "sin evidencia no debe contar como éxito (CAL-29)")
         # reap debe avisar "terminó sin entregar" y no marcar como done
         out = wake._detectar_terminados(self.project, self.db_path)
         self.assertEqual(len(out), 1)
@@ -507,7 +505,6 @@ class Cal29VerificaDoneTest(unittest.TestCase):
             f.write("| Ticket | Estado |\n| CAL-91 | reported |\n")
         self.add_dev("ses_con_report", ticket="CAL-91")
         self.write_log("ses_con_report", ticket="CAL-91")
-        self.assertTrue(wake._has_delivery_evidence(self.db, "ses_con_report", "CAL-91", self.project, self.root))
         out = wake._detectar_terminados(self.project, self.db_path)
         self.assertEqual(len(out), 1)
         text = inbox.messages(self.root, "PM-calidad")[0].text
@@ -521,7 +518,6 @@ class Cal29VerificaDoneTest(unittest.TestCase):
             f.write("# CAL-92 reporte\n")
         self.add_dev("ses_con_file", ticket="CAL-92")
         self.write_log("ses_con_file", ticket="CAL-92", expected="epic-calidad/reports/CAL-92.md")
-        self.assertTrue(wake._has_delivery_evidence(self.db, "ses_con_file", "CAL-92", self.project, self.root))
         self.assertEqual(len(wake._detectar_terminados(self.project, self.db_path)), 1)
         self.assertIn("entregó sin avisarte", inbox.messages(self.root, "PM-calidad")[0].text)
 

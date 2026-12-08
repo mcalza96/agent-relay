@@ -80,15 +80,6 @@ class MarcaBarraTest(unittest.TestCase):
         self.assertEqual(estilo.barra(None, 10), "")
         self.assertEqual(estilo.barra(1, 0), "")
 
-    def test_alinear_antes_de_pintar_mantiene_el_ancho(self):
-        modo = estilo.Modo(color=True, unicode=True)
-        plano = panel._alinear("1", 7)
-        coloreado = panel._alinear("1", 7, modo=modo, color=estilo.ROJO)
-        self.assertEqual(len(plano), 7)
-        self.assertEqual(estilo.ancho_visible(coloreado), 7)
-        self.assertEqual(estilo.quitar_escapes(coloreado), plano)
-
-
 class UmbralesTest(unittest.TestCase):
     def test_limites_exactos_de_cada_clave(self):
         for clave, regla in umbrales.SEMAFORO.items():

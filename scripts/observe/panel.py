@@ -14,8 +14,8 @@ What stays in Python, and why (RUST-81 owns the pulse):
 - the interactive loop: one keypress, one background refresh and the
   alt-screen live in `observe.keys` / `observe.refresh_bg` (pure terminal
   and thread IO, no decisions to move).
-- `estilo.tabla` stays the single alignment point of the Python side
-  (`_alinear`); the binary aligns in `relay-observe::style::table`.
+- `estilo.tabla` stays the single alignment point of the Python side;
+  the binary aligns in `relay-observe::style::table`.
 """
 from __future__ import annotations
 
@@ -264,14 +264,6 @@ def _resumen(detalle: dict, tope=None) -> dict:
     """Un resumen de proyecto: la decisión vive en el binario (op `resumen`)."""
     return _pieza("resumen", detalle=detalle, tope=tope,
                   prs=_prs_en_espera(detalle["gestion"]))["proyecto"]
-
-
-def _alinear(texto, ancho, *, alinea=">", modo=None, color=None,
-             negrita=False, atenuado=False) -> str:
-    """Alinea una sola celda sobre texto visible, antes de pintar."""
-    return estilo.tabla((("texto", ancho, alinea),), [{"texto": estilo.pintar(
-        texto, color=color, negrita=negrita, atenuado=atenuado, modo=modo)}],
-        ancho, modo=modo)[0]
 
 
 def _ahora(foto: dict, modo=None) -> list[str]:
