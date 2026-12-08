@@ -232,3 +232,45 @@ fn an_old_row_with_a_relative_root_reads_back_absolute_against_the_gestion() {
         Some(&Value::from(esperada.display().to_string()))
     );
 }
+
+/// DROP-MERGED-PRS: a PR merged by hand leaves the queue before any claim;
+/// an open PR, a delivery, and a PR GitHub cannot answer for all stay.
+#[test]
+fn a_merge_whose_pr_is_no_longer_open_leaves_the_queue_and_doubt_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pr = |n: u64, head: &str| {
+        let mut m = merge_de_pr(Some(head), Some(head));
+        m.pr = Some(n);
+        cola_io::enqueue(dir.path(), m, "t").unwrap().fila.id
+    };
+    let mergeada = pr(1325, "a1");
+    let abierta = pr(1331, "b1");
+    let dudosa = pr(1332, "c1");
+    let entrega = cola_io::enqueue(dir.path(), nuevo("e1", "entrega", Some("T-1")), "t").unwrap();
+    let mut filas = cola_io::leer(dir.path()).unwrap();
+    for f in &mut filas {
+        f.resto
+            .insert("project".into(), serde_json::Value::from("/repo"));
+    }
+    cola_io::escribir(dir.path(), &filas).unwrap();
+
+    let gh = |proyecto: &str, n: u64| {
+        assert_eq!(proyecto, "/repo");
+        match n {
+            1325 => Some(false),
+            1331 => Some(true),
+            _ => None,
+        }
+    };
+    let quitadas = cola_io::purge_closed_prs(dir.path(), &gh).unwrap();
+    assert_eq!(quitadas, vec![mergeada]);
+    let ids: Vec<String> = cola_io::leer(dir.path())
+        .unwrap()
+        .into_iter()
+        .map(|f| f.id)
+        .collect();
+    assert_eq!(ids, vec![abierta, dudosa, entrega.fila.id]);
+    assert!(cola_io::purge_closed_prs(dir.path(), &gh)
+        .unwrap()
+        .is_empty());
+}
