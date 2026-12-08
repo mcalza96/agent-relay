@@ -46,6 +46,8 @@ mod dev_worktree_preview;
 mod dev_worktree_registrar;
 #[path = "cmd/dev_worktree_retirar_ticket.rs"]
 mod dev_worktree_retirar_ticket;
+#[path = "cmd/dev_worktree_retiro.rs"]
+mod dev_worktree_retiro;
 #[path = "cmd/dev_worktree_reubicar.rs"]
 mod dev_worktree_reubicar;
 #[path = "cmd/dev_worktree_revisar.rs"]
