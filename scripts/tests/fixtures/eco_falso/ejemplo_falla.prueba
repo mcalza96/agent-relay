@@ -1,4 +1,0 @@
-#!/bin/sh
-# Caso que falla en el ecosistema falso (deja un <failure> con su nombre).
-echo 'fallo esperado del ecosistema falso' >&2
-exit 1
