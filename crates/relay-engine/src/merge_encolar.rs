@@ -262,6 +262,10 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         ahora_ts: ts,
         ahora_iso: ahora.clone(),
     };
+    let quien = e.pm.unwrap_or("mergear");
+    crate::cohorte_eventos::registrar(p.root, p.pr, quien, &ahora, |pedido, actor, en| {
+        relay_core::evento::Evento::EncoladaMerge { pedido, actor, en }
+    })?;
     let salida =
         relay_gate::cola_io::enqueue(p.gestion, nuevo, &ahora).map_err(|x| x.to_string())?;
     if let Some(pid) = salida.dueno_reemplazado.filter(|p| *p > 0) {
