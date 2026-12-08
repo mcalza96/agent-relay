@@ -91,6 +91,8 @@ mod motor_install;
 mod notice;
 #[path = "cmd/panel.rs"]
 mod panel;
+#[path = "cmd/panel_live.rs"]
+mod panel_live;
 #[path = "cmd/payload.rs"]
 mod payload;
 #[path = "cmd/pr_watch.rs"]
@@ -261,7 +263,7 @@ fn cli() -> Command {
     // every other `panel ...` still lives in Python and falls through.
     toplevel = toplevel.subcommand(
         Command::new("panel")
-            .about("panel (native render op, RUST-80; rest routes to Python)")
+            .about("panel: live swarm pulse (native)")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -523,13 +525,14 @@ fn main() {
                 std::process::exit(rules::ejecutar(&args));
             }
         }
-        // RUST-80: `panel render` is native; the rest of `panel`
-        // stays in Python until its ticket.
+        // RUST-80: `panel render` is native; PANEL-NATIVE: so is the live
+        // panel (gathering, photo and drawing; no Python left).
         "panel" => {
             let args = remaining(&matches, subcommand);
             if args.first().is_some_and(|a| a == "render") {
                 std::process::exit(panel::run(&args[1..]));
             }
+            std::process::exit(panel_live::run(&args));
         }
         // RUST-84A-1: `check_report` is native end to end.
         "check_report" => {
