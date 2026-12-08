@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { devWorktree, raizGestion, sesionTokens } from "./gestion.js";
+import { devWorktree, raizGestion, registryStamp, sesionTokens } from "./gestion.js";
 import { relayCmdPara } from "./relay.js";
 import { enforceCopiaRepo, enforceEscrituraPrincipal, enforceEsperaVacia, enforceGit, enforceKill,
   enforceLaunchctl, enforceServidor, enforceSleep, enforceSubagenteRol,
@@ -430,138 +431,80 @@ function bajoGestion(path, projectDir) {
 }
 
 // SESION-RELEVADA: the query (`inbox relevada`: registry + title +
-// reads) folds the harness transcript on every call (measured: a 357k-line /
-// 1.3 GB transcript takes ~23 s cold; every hook is a fresh node process and
-// every query a fresh python process, with no memory between them; the old
-// 10 s timeout died on every mutating command: 596/596 `sesion-relevada`
-// lines in the real log were `error-plugin` + fail-open). Single chokepoint
-// for both calls (enforce + question): returns the output, or null on failure.
+// reads) folds the whole harness transcript on every call (~33 s cold in
+// production for a large session; the 10 s timeout always killed it:
+// 596/596 `sesion-relevada` lines in the real log were `error-plugin` +
+// fail-open). Single point for both callers (enforce + question): returns
+// the output, or null on failure.
 //
-// R2: per-session on-disk cache. A hit needs the same env mailbox (claim
-// source) and an unchanged session transcript (no new reads); anything else
-// means a fresh query. No cache without a transcript (the sqlite harness
-// answers in ms, nothing to skip) and never on failure (fail-open stays
-// live). Registry succession is covered without the guard ever reading the
-// registry itself (see test_no_hay_interruptor): any registration-class
-// command observed here drops the whole cache first (see
-// esComandoRegistraSesion), so the next query re-reads the registry in
-// Python. Registry edits made outside any guard (owner surgery by hand)
-// are not observed; they self-heal on the next transcript change.
+// R2: the guard host is a long-lived process, so the verdict is cached per
+// session and only re-queried when its inputs may have changed: the registry
+// (a replacement; stat-only stamp owned by gestion.js, never read here), the
+// mailbox list (*.md, like `mailboxes`), or the session's own transcript (a
+// new read adds a claim; the v2 row covers retitle, move and archive). The
+// fingerprint is two stats + one readdir + one PK row + one indexed aggregate
+// (~ms on the real 3.9 GB database); on any doubt there is no fingerprint
+// and the query runs as before. The cache never decides: it only avoids
+// repeating the query.
 const RELEVADA_TIMEOUT_MS = 120000;
-const RELEVADA_CACHE_DIR = "agent-relay-relevada";
-const RELEVADA_CACHE_VERSION = 2;
 
-function fileSignature(path) {
-  try {
-    const st = statSync(path);
-    return `${st.ino}:${st.size}:${st.mtimeMs}`;
-  } catch {
-    return null;
-  }
-}
-
-// The session transcript in the layout the harness reads
-// (`$CLAUDE_PROJECTS_DIR/*/<sid>.jsonl`); null when there is none.
-function sessionTranscript(sessionID) {
-  if (!/^[\w.-]+$/.test(sessionID || "")) return null;
-  try {
-    const base = process.env.CLAUDE_PROJECTS_DIR || join(homedir(), ".claude", "projects");
-    for (const dir of readdirSync(base)) {
-      const candidate = join(base, dir, sessionID + ".jsonl");
-      if (existsSync(candidate)) return candidate;
+const _relevadaCache = new Map(); // "root\0sessionID" -> {fingerprint, output}
+let _DbSync; // node:sqlite DatabaseSync, or null when unavailable
+function dbSync() {
+  if (_DbSync === undefined) {
+    try {
+      _DbSync = createRequire(import.meta.url)("node:sqlite").DatabaseSync;
+    } catch {
+      _DbSync = null;
     }
-  } catch {}
-  return null;
-}
-
-// Everything the cached answer depends on that the guard may see: the env
-// mailbox (claim source) and the transcript tail (new reads). Registry
-// succession is handled by dropping the cache when a registration-class
-// command is observed (see esComandoRegistraSesion), never by reading it.
-function relevadaContext(sessionID) {
-  const transcript = sessionTranscript(sessionID);
-  if (!transcript) return null;
-  const transcriptSig = fileSignature(transcript);
-  if (!transcriptSig) return null;
-  return { transcriptSig, buzon: (process.env.AGENT_RELAY_BUZON || "").trim() };
-}
-
-function relevadaCachePath(root, sessionID) {
-  const key = Buffer.from(`${root}\0${sessionID}`, "utf8").toString("base64url");
-  return join(tmpdir(), RELEVADA_CACHE_DIR, key + ".json");
-}
-
-function relevadaSalida(root, sessionID) {
-  const ctx = relevadaContext(sessionID);
-  const cachePath = ctx ? relevadaCachePath(root, sessionID) : null;
-  if (cachePath) {
-    try {
-      const cached = JSON.parse(readFileSync(cachePath, "utf8"));
-      if (cached && cached.v === RELEVADA_CACHE_VERSION && cached.buzon === ctx.buzon &&
-          cached.transcriptSig === ctx.transcriptSig &&
-          typeof cached.salida === "string") return cached.salida;
-    } catch {}
   }
-  let salida;
+  return _DbSync;
+}
+
+function relevadaFingerprint(root, sessionID) {
+  const registry = registryStamp(root);
+  if (registry === null) return null;
   try {
-    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    salida = execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
-      { encoding: "utf8", timeout: RELEVADA_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const boxes = readdirSync(root).filter(n => n.endsWith(".md")).sort().join(",");
+    const dbPath = (process.env.OPENCODE_DB || "").trim() ||
+      join(homedir(), ".local", "share", "opencode", "opencode.db");
+    const st = statSync(dbPath);
+    const Db = dbSync();
+    if (!Db) return null;
+    const db = new Db(dbPath, { readOnly: true });
+    try {
+      const row = db.prepare("select parent_id, title, directory, time_archived from session_v2 where id = ?").get(sessionID);
+      const agg = db.prepare("select count(*) as n, max(time_created) as mx from session_message where session_id = ?").get(sessionID);
+      if (!agg) return null;
+      return [registry, boxes, st.mtimeMs, st.size,
+        JSON.stringify(row ?? null), agg.n, agg.mx].join("|");
+    } finally {
+      db.close();
+    }
   } catch {
     return null;
   }
-  if (!salida) return null;
-  if (cachePath) {
-    try {
-      mkdirSync(join(tmpdir(), RELEVADA_CACHE_DIR), { recursive: true });
-      const tmp = join(tmpdir(), RELEVADA_CACHE_DIR, `.${process.pid}.tmp`);
-      writeFileSync(tmp, JSON.stringify({ v: RELEVADA_CACHE_VERSION, buzon: ctx.buzon,
-        transcriptSig: ctx.transcriptSig, salida }), { mode: 0o600 });
-      renameSync(tmp, cachePath);
-    } catch {}
-  }
-  return salida;
 }
 
-// Registration-class commands (a new session taking over a mailbox) can
-// replace the session on record, which the cache never reads itself. Any
-// such command observed here drops the whole cache first, so the query
-// below (and every later one) re-reads the registry in Python. Rare and
-// fail-safe: at worst a needless re-fold, never a stale answer.
-function relevadaInvalidar() {
+function queryRelevada(root, sessionID) {
   try {
-    rmSync(join(tmpdir(), RELEVADA_CACHE_DIR), { recursive: true, force: true });
-  } catch {}
-}
-
-export function esComandoRegistraSesion(cmd) {
-  for (const words of shellSegments(cmd.split("<<")[0])) {
-    const args = [...words];
-    while (args.length && /^\w+=/.test(args[0])) args.shift();
-    if (!args.length) continue;
-    if (/(^|\s)--(help|version)\b/.test(args.join(" "))) continue;
-    // wake --pm that registers is evaluated with its flags, like above.
-    if (esWakePmMutante(args)) return true;
-    const prog = args[0].split("/").pop();
-    const resto = args.slice(1);
-    const pos = resto.filter(w => !w.startsWith("-"));
-    let modulo = null, sub = null;
-    if (prog === "relay" || prog === "relay.py") {
-      [modulo, sub] = pos;
-    } else if (/^python\d?$/.test(prog)) {
-      const script = pos[0];
-      if (!script || !script.endsWith(".py")) continue;
-      const tras = pos.slice(1);
-      const base = script.split("/").pop();
-      if (base === "inbox.py") [modulo, sub] = ["inbox", tras[0]];
-      else if (base === "relay.py") [modulo, sub] = tras;
-      else continue;
-    } else if (prog === "inbox.py") {
-      [modulo, sub] = ["inbox", pos[0]];
-    } else continue;
-    if (modulo === "inbox" && sub === "registrar") return true;
+    const fingerprint = relevadaFingerprint(root, sessionID);
+    const key = `${root}\0${sessionID}`;
+    if (fingerprint !== null) {
+      const prev = _relevadaCache.get(key);
+      if (prev && prev.fingerprint === fingerprint) return prev.output;
+    }
+    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
+    const output = execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
+      { encoding: "utf8", timeout: RELEVADA_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"] }).trim();
+    if (fingerprint !== null) {
+      if (_relevadaCache.size > 200) _relevadaCache.clear();
+      _relevadaCache.set(key, { fingerprint, output });
+    }
+    return output;
+  } catch {
+    return null;
   }
-  return false;
 }
 
 export function enforceSesionRelevada(root, event, projectDir) {
@@ -580,7 +523,7 @@ export function enforceSesionRelevada(root, event, projectDir) {
   // La comparación vive en Python. Si la consulta falla (sin buzón, sin
   // python), la regla se abstiene y las demás siguen: nunca convierte un
   // comando bloqueado por otra regla en permitido.
-  const salida = relevadaSalida(root, sessionID);
+  const salida = queryRelevada(root, sessionID);
   if (salida === null) {
     logBloqueo(root, sessionID, etiqueta, "error-plugin", "sesion-relevada");
     return;
@@ -679,7 +622,7 @@ export function enforceMergearSoloPo(root, event, projectDir) {
 // Reglas de shell movidas desde el guard: se llaman solo desde el despachante.
 
 function sesionPmReclamado(root, sessionID) {
-  const salida = relevadaSalida(root, sessionID);
+  const salida = queryRelevada(root, sessionID);
   if (salida === null) return null;
   const m = salida.match(/^(relevada|vigente)\s+(PM-[\w.-]+)/);
   return m ? { estado: m[1], buzon: m[2] } : null;
@@ -740,17 +683,11 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
     return;
   }
   if (event?.tool !== "shell" && event?.tool !== "bash") return;
-  const command = event.input?.command || "";
   enforcePmSession(root, event, binario);
   enforceSkillInstalada(root, event);
   enforceSesionSoloPo(root, event, dir);
   enforceMensajeBuzon(root, event);
   enforceSesionRelevada(root, event, dir);
-  // An allowed registration-class command takes effect right after this
-  // hook passes: drop the cache so the next query re-reads the registry in
-  // Python. A blocked attempt throws above and changes nothing, so nothing
-  // is dropped for it.
-  if (esComandoRegistraSesion(command)) relevadaInvalidar();
   enforcePublicarSoloDueno(root, event, dir);
   enforceAwayOwnerOnly(root, event);
   enforceMergearSoloPo(root, event, dir);

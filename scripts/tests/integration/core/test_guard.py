@@ -1473,31 +1473,31 @@ class SesionRelevadaTest(unittest.TestCase):
         self.assertNotIn("error-plugin", contenido)
         self.assertNotIn(" sesion-relevada ", contenido)
 
-    # R2: the harness transcript is folded once per session state, not once
-    # per call. A PATH-first `python3` counts each `inbox relevada` query
-    # (bridge plus delegate) and then runs the real interpreter: the count
-    # IS the fold count, no sleep, fully deterministic. Each run below is
-    # its own node process (like production hooks), so a zero-delta second
-    # call proves the cross-process on-disk cache, not an in-process memo.
-    def _python3_contador(self):
-        d = tempfile.mkdtemp(prefix="python3-cuenta-")
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        conteo = os.path.join(d, "conteo")
-        with open(conteo, "w") as f:
-            f.write("")
-        # Only the transcript fold counts: the `inbox relevada` query (the
-        # bridge plus its delegate to the installed skill) folds the
-        # harness transcript. Other `python3` spawns from the same hook
-        # (e.g. `roles.po` for the publicar rule) are unrelated. Match on
-        # words, not substring: fixture paths may contain lookalike text.
-        with open(os.path.join(d, "python3"), "w") as f:
-            f.write("#!/bin/sh\ncase \" $* \" in *\" inbox relevada \"*) echo x >> %s;; esac\n"
-                    "exec %s \"$@\"\n" % (conteo, sys.executable))
-        os.chmod(os.path.join(d, "python3"), 0o755)
-        return d, conteo
+    # R2: the guard host is long-lived, so the verdict is cached per session
+    # and the harness transcript folds only when its inputs change. One node
+    # process runs every case; a PATH-first `python3` that counts only
+    # `relevada` calls proves the second call spawns nothing (no fold, no
+    # fork). Pseudo-cases `rewrite` and `sql` mutate the registry and the
+    # transcript between calls with no sleep.
+    _HOOK_CACHE = (f"const {{crear}}=await import({json.dumps(os.path.abspath(GUARD))});"
+                   "const fs2=await import('node:fs');"
+                   "delete process.env.AGENT_RELAY_BUZON;"
+                   "const [project, db, casos] = JSON.parse(process.argv[1]);"
+                   "process.env.OPENCODE_DB = db;"
+                   "let before;await crear(project).setup({location:{directory:project},"
+                   "tool:{hook:async(name,fn)=>{if(name==='execute.before')before=fn;}}});"
+                   "const out=[];for(const [tool,sid,cmd] of casos){"
+                   "if(tool==='rewrite'){fs2.writeFileSync(cmd[0],cmd[1]);out.push('rewrote');continue;}"
+                   "if(tool==='sql'){const sq=await import('node:sqlite');"
+                   "const d=new sq.DatabaseSync(db);d.exec(cmd);d.close();out.push('ran-sql');continue;}"
+                   "try{const input=tool==='write'?{path:cmd}:{command:cmd,workdir:project};"
+                   "await before({tool,input,sessionID:sid});out.push('permitido');}"
+                   "catch(e){out.push(e.message);}}"
+                   "console.log(JSON.stringify(out));")
 
-    def _fixture_relevada_cache(self):
-        base = tempfile.mkdtemp(prefix="sesrelevo-")
+    def _r2_fixture(self):
+        # Own inbox + registry + sqlite: the class lote fixtures stay untouched.
+        base = tempfile.mkdtemp(prefix="relevada-r2-")
         self.addCleanup(shutil.rmtree, base, ignore_errors=True)
         project = os.path.join(base, "principal")
         os.makedirs(project)
@@ -1506,9 +1506,8 @@ class SesionRelevadaTest(unittest.TestCase):
         os.makedirs(inbox)
         with open(str(config_local(project)), "w") as f:
             f.write(f'[project]\ngestion = "{gestion}"\n')
-        registros = {"PM-ejecutable": {"harness": "opencode", "id": "ses_NEW"}}
         with open(os.path.join(inbox, ".pm-sessions.json"), "w") as f:
-            json.dump(registros, f)
+            json.dump({"PM-ejecutable": {"harness": "opencode", "id": "ses_NEW"}}, f)
         with open(os.path.join(inbox, "PM-ejecutable.md"), "w") as f:
             f.write("# PM-ejecutable\n\n")
         db = os.path.join(base, "opencode.db")
@@ -1521,128 +1520,118 @@ class SesionRelevadaTest(unittest.TestCase):
                     (project,))
         con.execute("insert into session_v2 values ('ses_OLD',null,?,null,'PM-ejecutable (relevo)')",
                     (project,))
+        con.execute("insert into session_v2 values ('ses_X',null,?,null,'otro')", (project,))
         tool = {"type": "tool", "state": {"input": {"command": f"inbox.py read {inbox} PM-ejecutable"}},
                 "content": [{"type": "text", "text": "ok"}]}
         con.execute("insert into session_message values ('ses_OLD','assistant',1,?)",
                     (json.dumps({"content": [tool]}),))
+        # The live session also read its mailbox: after a replacement its
+        # claim survives through reads (titles only count while registered).
+        con.execute("insert into session_message values ('ses_NEW','assistant',1,?)",
+                    (json.dumps({"content": [tool]}),))
         con.commit()
         con.close()
-        # Transcripts the guard can stat (content never read: the registered
-        # harness here is opencode/sqlite; only the signature matters).
-        # Layout matches the harness: $CLAUDE_PROJECTS_DIR/<dir>/<sid>.jsonl,
-        # so the fixture returns the projects dir itself, not the inner dir.
-        proyectos = os.path.join(base, "proyectos")
-        os.makedirs(os.path.join(proyectos, "proj"))
-        linea = json.dumps({"type": "user", "message": {"role": "user", "content": "hola"}}) + "\n"
-        for sid in ("ses_OLD", "ses_NEW"):
-            with open(os.path.join(proyectos, "proj", sid + ".jsonl"), "w") as f:
-                f.write(linea)
-        return project, inbox, db, proyectos
+        return project, inbox, db
 
-    def _corre_contando(self, project, db, casos, proyectos, bindir, conteo):
+    def _python3_contador(self):
+        # PATH-first `python3` counting only `relay.py inbox relevada` calls
+        # (by argv, never by substring: fixture paths mention the rule),
+        # then the real python.
+        d = tempfile.mkdtemp(prefix="python3-contador-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        conteo = os.path.join(d, "conteo.txt")
+        with open(os.path.join(d, "python3"), "w") as f:
+            f.write("#!/bin/sh\nif [ \"${1##*/}\" = relay.py ] && [ \"$2\" = inbox ]"
+                    " && [ \"$3\" = relevada ]; then printf . >> %s;fi\n"
+                    "exec %s \"$@\"\n" % (conteo, sys.executable))
+        os.chmod(os.path.join(d, "python3"), 0o755)
+        return d, conteo
+
+    def _corre_cache(self, project, db, casos, path_extra):
         env = dict(os.environ)
-        env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
-        env["CLAUDE_PROJECTS_DIR"] = proyectos
+        env["PATH"] = path_extra + os.pathsep + env.get("PATH", "")
         env.pop("AGENT_RELAY_BUZON", None)
-        out = subprocess.run(["node", "--input-type=module", "-e", self._HOOK_LENTO,
-                              json.dumps(["cache", project, db, casos])],
-                             capture_output=True, text=True, timeout=180, env=env)
+        out = subprocess.run(["node", "--input-type=module", "-e", self._HOOK_CACHE,
+                              json.dumps([project, db, casos])],
+                             capture_output=True, text=True, timeout=120, env=env)
         self.assertEqual(out.returncode, 0, out.stderr)
-        with open(conteo, encoding="utf-8") as f:
-            folds = len([l for l in f.read().splitlines() if l.strip()])
-        return json.loads(out.stdout), folds
+        return json.loads(out.stdout)
 
-    def _log_cache(self, inbox):
-        with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
-            return f.read()
+    def _spawns(self, conteo):
+        try:
+            with open(conteo, encoding="utf-8") as f:
+                return len(f.read())
+        except FileNotFoundError:
+            return 0
 
-    def test_second_call_folds_nothing_while_replaced_stays_blocked(self):
-        project, inbox, db, proyectos = self._fixture_relevada_cache()
-        bindir, conteo = self._python3_contador()
-        cerrar = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
-                  "--pedido SESION-RELEVADA --integrado abc123")
-        # Cold: folds for real and blocks the replaced session naming the new one.
-        res, frios = self._corre_contando(project, db, [["shell", "ses_OLD", cerrar]],
-                                          proyectos, bindir, conteo)
+    def _cerrar(self, inbox):
+        return (f"python3 scripts/dev_worktree.py cerrar {inbox} "
+                "--pedido SESION-RELEVADA --integrado abc123")
+
+    def test_second_call_folds_nothing_replaced_still_blocked(self):
+        project, inbox, db = self._r2_fixture()
+        d, conteo = self._python3_contador()
+        cerrar = self._cerrar(inbox)
+        res = self._corre_cache(project, db, [["shell", "ses_OLD", cerrar],
+                                              ["shell", "ses_OLD", cerrar]], d)
         self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
-        self.assertIn("ses_NEW", res[0])
-        self.assertGreaterEqual(frios, 1)
-        contenido = self._log_cache(inbox)
+        self.assertTrue(res[1].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
+        self.assertIn("ses_NEW", res[1])
+        self.assertEqual(self._spawns(conteo), 1, res)
+        with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
+            contenido = f.read()
         self.assertIn(" sesion-relevada ", contenido)
         self.assertNotIn("error-plugin", contenido)
-        # Hot: same call, own node process, zero new folds, same block.
-        res, calientes = self._corre_contando(project, db, [["shell", "ses_OLD", cerrar]],
-                                              proyectos, bindir, conteo)
-        self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
-        self.assertIn("ses_NEW", res[0])
-        self.assertEqual(calientes, frios)
-        self.assertNotIn("error-plugin", self._log_cache(inbox))
 
-    def test_transcript_growth_invalidates_cache(self):
-        project, inbox, db, proyectos = self._fixture_relevada_cache()
-        bindir, conteo = self._python3_contador()
-        cerrar = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
-                  "--pedido SESION-RELEVADA --integrado abc123")
-        _, base = self._corre_contando(project, db, [["shell", "ses_OLD", cerrar]],
-                                       proyectos, bindir, conteo)
-        _, caliente = self._corre_contando(project, db, [["shell", "ses_OLD", cerrar]],
-                                           proyectos, bindir, conteo)
-        self.assertEqual(caliente, base)
-        # A new transcript line changes size+mtime: the next call folds again.
-        with open(os.path.join(proyectos, "proj", "ses_OLD.jsonl"), "a") as f:
-            f.write(json.dumps({"type": "user", "message": {"role": "user",
-                               "content": "otro turno"}}) + "\n")
-        res, tras_crecer = self._corre_contando(project, db, [["shell", "ses_OLD", cerrar]],
-                                                proyectos, bindir, conteo)
-        self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
-        self.assertGreater(tras_crecer, caliente)
-        self.assertNotIn("error-plugin", self._log_cache(inbox))
+    def test_live_session_allowed_second_call_cached(self):
+        project, inbox, db = self._r2_fixture()
+        d, conteo = self._python3_contador()
+        cerrar = self._cerrar(inbox)
+        res = self._corre_cache(project, db, [["shell", "ses_NEW", cerrar],
+                                              ["shell", "ses_NEW", cerrar]], d)
+        self.assertEqual(res, ["permitido", "permitido"], res)
+        self.assertEqual(self._spawns(conteo), 1, res)
+        log = os.path.join(inbox, ".bloqueos.log")
+        if os.path.exists(log):
+            with open(log, encoding="utf-8") as f:
+                self.assertNotIn("sesion-relevada", f.read())
 
-    def test_observed_registration_attempt_invalidates_cache(self):
-        # The guard never reads the registry itself (test_no_hay_interruptor):
-        # succession is covered by dropping the cache when a
-        # registration-class command is observed. The hook only classifies
-        # and queries, never executes, so the registry file is untouched
-        # here: the attempt alone must force the next call to fold again.
-        project, inbox, db, proyectos = self._fixture_relevada_cache()
-        bindir, conteo = self._python3_contador()
-        cerrar = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
-                  "--pedido SESION-RELEVADA --integrado abc123")
-        registrar = (f"python3 scripts/relay.py inbox registrar {inbox} PM-ejecutable "
-                     "--harness opencode --sesion ses_NEW")
-        _, base = self._corre_contando(project, db, [["shell", "ses_OLD", cerrar]],
-                                       proyectos, bindir, conteo)
-        _, caliente = self._corre_contando(project, db, [["shell", "ses_OLD", cerrar]],
-                                           proyectos, bindir, conteo)
-        self.assertEqual(caliente, base)
-        # The live session registers (allowed): the attempt drops the cache.
-        res, _ = self._corre_contando(project, db, [["shell", "ses_NEW", registrar]],
-                                      proyectos, bindir, conteo)
-        self.assertEqual(res, ["permitido"], res)
-        # The replaced session folds again and stays blocked naming the new one.
-        res, tras_registro = self._corre_contando(project, db, [["shell", "ses_OLD", cerrar]],
-                                                  proyectos, bindir, conteo)
-        self.assertTrue(res[0].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
-        self.assertIn("ses_NEW", res[0])
-        self.assertGreater(tras_registro, caliente)
-        self.assertNotIn("error-plugin", self._log_cache(inbox))
+    def test_registry_replacement_invalidates_cache(self):
+        project, inbox, db = self._r2_fixture()
+        d, conteo = self._python3_contador()
+        cerrar = self._cerrar(inbox)
+        registro = os.path.join(inbox, ".pm-sessions.json")
+        nuevo = json.dumps({"PM-ejecutable": {"harness": "opencode", "id": "ses_OTHER_LIVE"}})
+        res = self._corre_cache(project, db, [["shell", "ses_NEW", cerrar],
+                                              ["rewrite", None, [registro, nuevo]],
+                                              ["shell", "ses_NEW", cerrar]], d)
+        self.assertEqual(res[0], "permitido", res)
+        self.assertEqual(res[1], "rewrote", res)
+        self.assertTrue(res[2].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
+        self.assertIn("ses_OTHER_LIVE", res[2])
+        self.assertEqual(self._spawns(conteo), 2, res)
+        with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
+            self.assertNotIn("error-plugin", f.read())
 
-    def test_live_session_allowed_from_cache_without_plugin_error(self):
-        project, inbox, db, proyectos = self._fixture_relevada_cache()
-        bindir, conteo = self._python3_contador()
-        cerrar = (f"python3 scripts/dev_worktree.py cerrar {inbox} "
-                  "--pedido SESION-RELEVADA --integrado abc123")
-        res, frios = self._corre_contando(project, db, [["shell", "ses_NEW", cerrar]],
-                                          proyectos, bindir, conteo)
-        self.assertEqual(res, ["permitido"], res)
-        res, calientes = self._corre_contando(project, db, [["shell", "ses_NEW", cerrar]],
-                                              proyectos, bindir, conteo)
-        self.assertEqual(res, ["permitido"], res)
-        self.assertEqual(calientes, frios)
-        contenido = self._log_cache(inbox) if os.path.exists(
-            os.path.join(inbox, ".bloqueos.log")) else ""
-        self.assertNotIn("error-plugin", contenido)
-        self.assertNotIn(" sesion-relevada ", contenido)
+    def test_new_read_invalidates_cache(self):
+        project, inbox, db = self._r2_fixture()
+        d, conteo = self._python3_contador()
+        send = f"python3 scripts/relay.py inbox send {inbox} --to PO --from x \"hola\""
+        leido = {"type": "tool",
+                 "state": {"input": {"command": f"inbox.py read {inbox} PM-ejecutable"}},
+                 "content": [{"type": "text", "text": "ok"}]}
+        inserta = ("insert into session_message values ('ses_X','assistant',2,'%s');"
+                   % json.dumps({"content": [leido]}).replace("'", "''"))
+        res = self._corre_cache(project, db, [["shell", "ses_X", send],
+                                              ["sql", None, inserta],
+                                              ["shell", "ses_X", send]], d)
+        self.assertEqual(res[0], "permitido", res)
+        self.assertEqual(res[1], "ran-sql", res)
+        self.assertTrue(res[2].startswith("bloqueado: sesion-relevada (PM-ejecutable)"), res)
+        self.assertIn("ses_NEW", res[2])
+        self.assertEqual(self._spawns(conteo), 2, res)
+        with open(os.path.join(inbox, ".bloqueos.log"), encoding="utf-8") as f:
+            self.assertNotIn("error-plugin", f.read())
 
     def _sin_relevada(self, inbox):
         log = os.path.join(inbox, ".bloqueos.log")
