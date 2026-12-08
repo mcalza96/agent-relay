@@ -143,6 +143,9 @@ fn apply_free_all(root: &Path, dir: &Path, id: Option<&str>) -> (String, Option<
 
 /// `args` start at `barrer`.
 pub fn run(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("slot") {
+        return slot(&args[1..]);
+    }
     if args.first().map(String::as_str) != Some("barrer") {
         eprintln!("uso: relay recursos barrer <root> [--dry-run] [--json]");
         return 2;
@@ -226,4 +229,61 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     0
+}
+
+/// `relay recursos slot <prefijos> -- <programa> [args…]` (RESOURCES-SLOTS):
+/// the shim's entry. A heavy call takes a machine slot, runs the program and
+/// keeps the slot until it exits; anything else runs straight through.
+fn slot(args: &[String]) -> i32 {
+    use relay_engine::ranuras;
+    let Some(sep) = args.iter().position(|a| a == "--") else {
+        eprintln!("uso: relay recursos slot <prefijos> -- <programa> [args…]");
+        return 2;
+    };
+    let prefijos: Vec<String> = args
+        .first()
+        .filter(|_| sep >= 1)
+        .map(|p| p.split('|').map(str::to_string).collect())
+        .unwrap_or_default();
+    let Some((programa, resto)) = args[sep + 1..].split_first() else {
+        eprintln!("uso: relay recursos slot <prefijos> -- <programa> [args…]");
+        return 2;
+    };
+    let ya = std::env::var_os(ranuras::HELD_ENV).is_some();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let _ranura = if !ya && ranuras::es_pesado(&prefijos, resto) {
+        let limite = ranuras::limite_maquina(&home);
+        let dir = ranuras::dir_ranuras(&home);
+        let mut aviso = |n: usize| {
+            eprintln!("relay: esperando una ranura pesada ({n}/{n} ocupadas en la máquina)");
+        };
+        match ranuras::tomar(
+            &dir,
+            limite,
+            std::time::Duration::from_millis(500),
+            &mut aviso,
+        ) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("relay: sin ranura ({e}); corre sin esperar");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut comando = std::process::Command::new(programa);
+    comando.args(resto);
+    if _ranura.is_some() {
+        comando.env(ranuras::HELD_ENV, "1");
+    }
+    match comando.status() {
+        Ok(estado) => estado.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("relay recursos slot: {programa}: {e}");
+            127
+        }
+    }
 }

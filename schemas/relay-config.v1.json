@@ -21,6 +21,13 @@
             "string",
             "null"
           ]
+        },
+        "server": {
+          "description": "Command that starts the cache's shared server, if it has one\n(`sccache --start-server`). The core runs it before handing out the\nenv, from a stable environment: the declared env plus `TMPDIR` under\n`dir`, so a server started by one gate never keeps that gate's\ntemporary directory (which the gate deletes when it ends). Already\nrunning or failing changes nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -42,6 +49,23 @@
       "required": [
         "repo",
         "gestion"
+      ],
+      "type": "object"
+    },
+    "HeavyResources": {
+      "additionalProperties": false,
+      "description": "`[resources.heavy]`: commands that take one of the machine's slots.\n\nEach entry is a program plus the argument prefix that makes it heavy\n(`\"cargo build\"`); a bare program makes every call heavy. The core puts a\nshim per program first on PATH; nothing here names a language.",
+      "properties": {
+        "commands": {
+          "description": "Heavy commands, as `program [argument prefix]`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "commands"
       ],
       "type": "object"
     },
@@ -397,6 +421,17 @@
             }
           ],
           "description": "Shared project stores (`[resources.cache]`); absent changes nothing."
+        },
+        "heavy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeavyResources"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Heavy commands that take a machine slot (`[resources.heavy]`,\nRESOURCES-SLOTS); absent changes nothing."
         }
       },
       "type": "object"

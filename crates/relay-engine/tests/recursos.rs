@@ -29,6 +29,8 @@ fn config_with(dirs: &[&str]) -> ProyectoConfig {
     config.resources = Some(relay_config::ResourcesCfg {
         cache: None,
         build_dirs: dirs.iter().map(|s| (*s).to_string()).collect(),
+        cache: None,
+        heavy: None,
     });
     config
 }
