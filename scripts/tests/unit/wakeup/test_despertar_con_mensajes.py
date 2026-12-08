@@ -93,7 +93,7 @@ class CandadosTest(Base):
             merge = enviar.call_args.args[3]
         self.assertTrue(entrega.startswith("[encargo]"), entrega)
         self.assertTrue(merge.startswith("[aviso]"), merge)
-        for nombre, literal in (("messaging/to_owner.py", "[encargo] escalar a"),
+        for nombre, literal in (("../crates/relay-avisos/src/encargos.rs", "[encargo] {id} de {de} sigue abierto"),
                                 ("messaging/to_owner.py", "[encargo] pregunta al dueño"),
                                 (str(script("barrido")), "[encargo] restos del ciclo"),
                                 ("../crates/relay-engine/src/aprobar.rs", "[encargo] la firma de la PR")):

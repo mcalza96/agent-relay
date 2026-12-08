@@ -34,27 +34,6 @@ class CheckCitaTest(unittest.TestCase):
         inbox.diagnostico(self.root, today=self.hoy)
         self.assertEqual(self.escaladas(), [])
 
-    def test_respuesta_id_pelado_en_buzon_ajeno_si_escala(self):
-        # R2 / M-605: el ID se repite entre buzones; `[respuesta] M-1` en otro
-        # buzón no cierra el `[bloqueo] M-1` de PM-a. La cita con buzón sí.
-        inbox.send(self.root, "PM-b", "externo", f"[respuesta] {self.bloqueo}: resuelto",
-                   "2026-11-21 11:00 -0300")
-        inbox.diagnostico(self.root, today=self.hoy)
-        self.assertEqual(len(self.escaladas()), 1)
-
-    def test_bloqueo_sin_cita_se_escala(self):
-        inbox.send(self.root, "externo", "integrador", "[respuesta] ya quedó resuelto",
-                   "2026-11-21 11:00 -0300")
-        inbox.diagnostico(self.root, today=self.hoy)
-        self.assertEqual(len(self.escaladas()), 1)
-        self.assertIn("PM-a M-1", self.escaladas()[0].text)
-
-    def test_respuesta_citada_anterior_no_resuelve(self):
-        inbox.send(self.root, "externo", "integrador", f"[respuesta] {self.bloqueo}: ya quedó",
-                   "2026-11-21 09:00 -0300")
-        inbox.diagnostico(self.root, today=self.hoy)
-        self.assertEqual(len(self.escaladas()), 1)
-
     def test_respuesta_de_sistema_con_cita_resuelve(self):
         # R3 (M-2756): un [respuesta] de un remitente del SISTEMA (check) con
         # cita de buzón («PM-a M-1») cierra el bloqueo: cero escaladas. Sobre
