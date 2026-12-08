@@ -556,3 +556,30 @@ fn tope_conserva_la_salida_parcial_con_huerfano() {
     );
     assert!(corrida.salida.contains("traza"), "{}", corrida.salida);
 }
+
+// GATE-LOG-IN-ORDER: a phase that writes stderr and then stdout (cargo's
+// build noise, then a `cargo fmt --check` diff) keeps that order, so the
+// failing output ends the log instead of sitting above every stderr line.
+#[test]
+fn stdout_after_stderr_stays_after_it() {
+    let base = tempdir();
+    let tmp = base.path().join("tmp");
+    std::fs::create_dir(&tmp).expect("tmp");
+    let corrida = runner::correr(
+        &[
+            "sh".to_string(),
+            "-c".to_string(),
+            "echo noise >&2; sleep 0.2; echo diff-at-the-end".to_string(),
+        ],
+        &PathBuf::from(base.path()),
+        &BTreeMap::new(),
+        &[],
+        &BTreeMap::new(),
+        &tmp,
+        Some(30.0),
+    )
+    .expect("correr");
+    let ruido = corrida.salida.find("noise").expect("stderr kept");
+    let diff = corrida.salida.find("diff-at-the-end").expect("stdout kept");
+    assert!(ruido < diff, "out of order: {:?}", corrida.salida);
+}
