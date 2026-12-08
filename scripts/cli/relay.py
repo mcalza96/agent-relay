@@ -505,7 +505,7 @@ def cmd_registrar(args) -> int:
     try:
         archivo_sesiones.registrar(
             gestion.raiz_gestion(os.path.abspath(proyecto)),
-            rol=rol, hash=actual, buzon=(args.buzon or "").strip() or own_mailbox(gestion.raiz_gestion(os.path.abspath(proyecto)), sesion) or buzon,
+            rol=rol, hash=actual, buzon=(args.buzon or "").strip() or own_mailbox(gestion.raiz_gestion(os.path.abspath(proyecto)), sesion),
             harness=harness, sesion=sesion)
     except (OSError, ValueError) as exc:
         print("relay registrar: no se pudo escribir el registro: " + str(exc),
