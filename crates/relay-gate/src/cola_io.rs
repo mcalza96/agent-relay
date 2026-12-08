@@ -251,6 +251,36 @@ pub fn claim(
     })
 }
 
+/// Harvest the registered book verdicts over `interrumpido` rows (GATE-COSECHA
+/// over the book): a verdict row for the request's exact tree lifts the stale
+/// `interrumpido`. Only rewrites when something was harvested.
+pub fn cosechar(gestion: &Path) -> Result<Vec<(String, String)>, Error> {
+    con_bloqueo(gestion, || {
+        let mut filas = leer(gestion)?;
+        let libro = leer_libro(gestion)?;
+        let hechos = crate::cola_estado::cosechar(&mut filas, &libro);
+        if !hechos.is_empty() {
+            escribir(gestion, &filas)?;
+        }
+        Ok(hechos)
+    })
+}
+
+/// Every book row; a missing book is an empty book, broken lines never guess.
+fn leer_libro(gestion: &Path) -> Result<Vec<Value>, Error> {
+    let ruta = crate::delivery::book_path(gestion);
+    let texto = match fs::read_to_string(&ruta) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(io(&ruta, e)),
+    };
+    Ok(texto
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect())
+}
+
 /// Leaves the run's verdict on its row (REGISTRO-MINIMO) under the lock.
 /// False when the id is not in the queue (nothing is written).
 pub fn record_verdict(

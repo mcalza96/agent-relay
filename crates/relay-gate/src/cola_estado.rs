@@ -158,6 +158,29 @@ pub fn reubicar(
     Some(i)
 }
 
+/// Harvest: an `interrumpido` row with a registered book verdict for its exact
+/// tree takes the verdict, like a late `terminar` from the book (the verdict
+/// rules over the stale detail). A spent retry never hides it: the book is
+/// the only key, retry bookkeeping is not consulted. Returns `(id, estado)`.
+pub fn cosechar(pedidos: &mut [Entrada], libro: &[Value]) -> Vec<(String, String)> {
+    let mut hechos = Vec::new();
+    for p in pedidos.iter_mut() {
+        if p.estado != "interrumpido" {
+            continue;
+        }
+        let Some((estado, detalle)) = crate::cola_linea::cosecha_veredicto(libro, p) else {
+            continue;
+        };
+        p.estado = estado.clone();
+        // Like `terminar` from Python `_terminar`: the verdict detail always
+        // lands, even empty (an `ok` clears the stale `sin-resultados` text).
+        p.resto
+            .insert("detalle".to_string(), Value::String(detalle));
+        hechos.push((p.id.clone(), estado));
+    }
+    hechos
+}
+
 /// The child of THIS run leaves its verdict on the row (REGISTRO-MINIMO).
 pub fn anotar_veredicto(
     pedidos: &mut [Entrada],
