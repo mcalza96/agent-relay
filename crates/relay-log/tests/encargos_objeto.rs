@@ -1,0 +1,171 @@
+//! EVENTOS-T1f: an `[encargo]` with a declared object closes on a recorded
+//! event of that object after its watermark; nothing else fulfils it.
+#![allow(clippy::expect_used)]
+
+use relay_log::encargos::{abiertos, abrir, cumplido, objeto_valido, Encargo};
+use rusqlite::{params, Connection};
+
+const TS: &str = "2026-12-08 18:22 +0000";
+
+fn base(dir: &std::path::Path) -> Connection {
+    relay_log::conectar(&relay_log::ruta_db(dir)).expect("db")
+}
+
+fn recibo(base: &Connection, pedido: &str, datos: &str) {
+    let n: i64 = base
+        .query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0))
+        .expect("count");
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
+         VALUES (?1, 'recibo.escrito', ?2, 'test', '2026-12-08T18:30:00Z', ?3)",
+        params![pedido, datos, format!("o-{n}")],
+    )
+    .expect("event");
+}
+
+fn uno(base: &Connection, id: &str) -> Encargo {
+    abiertos(base)
+        .expect("open rows")
+        .into_iter()
+        .find(|e| e.id == id)
+        .expect("row")
+}
+
+#[test]
+fn only_pr_and_ticket_objects_are_valid() {
+    assert!(objeto_valido("pr:1288"));
+    assert!(objeto_valido("ticket:RUST-84B-FIRMAS"));
+    for malo in [
+        "pr:",
+        "pr:12a",
+        "ticket:",
+        "ticket:a b",
+        "pr 12",
+        "issue:3",
+        "1288",
+    ] {
+        assert!(!objeto_valido(malo), "{malo}");
+    }
+}
+
+#[test]
+fn a_pr_encargo_closes_only_when_a_new_head_registers_or_the_pr_ends() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db = base(tmp.path());
+    recibo(
+        &db,
+        "T--1",
+        r#"{"status":"delivered","pr":1288,"pr_head":"aaa"}"#,
+    );
+    recibo(&db, "T--1", r#"{"status":"closed","pr":7,"pr_head":"x"}"#);
+    abrir(&db, "PM-e", "M-1", "claude", TS, Some("pr:1288")).expect("open");
+    abrir(&db, "PM-e", "M-2", "claude", TS, None).expect("open");
+    let e = uno(&db, "M-1");
+    assert_eq!(e.head.as_deref(), Some("aaa"), "head at opening");
+    assert_eq!(
+        cumplido(&db, &e).expect("q"),
+        None,
+        "events before the watermark"
+    );
+
+    recibo(
+        &db,
+        "T--1",
+        r#"{"status":"superseded","pr":1288,"pr_head":"aaa"}"#,
+    );
+    recibo(
+        &db,
+        "T--1",
+        r#"{"status":"delivered","pr":1288,"pr_head":"aaa"}"#,
+    );
+    recibo(&db, "T--2", r#"{"status":"delivered"}"#);
+    recibo(
+        &db,
+        "U--1",
+        r#"{"status":"delivered","pr":12880,"pr_head":"bbb"}"#,
+    );
+    assert_eq!(cumplido(&db, &e).expect("q"), None, "same head rewritten");
+
+    recibo(
+        &db,
+        "T--2",
+        r#"{"status":"delivered","pr":1288,"pr_head":"bbbbbbbbbbbbbbbb"}"#,
+    );
+    assert_eq!(
+        cumplido(&db, &e).expect("q").as_deref(),
+        Some("pr 1288 registrada en bbbbbbbbbbbb")
+    );
+    assert_eq!(
+        cumplido(&db, &uno(&db, "M-2")).expect("q"),
+        None,
+        "no object"
+    );
+
+    abrir(&db, "PM-e", "M-3", "claude", TS, Some("pr:7")).expect("open");
+    let e = uno(&db, "M-3");
+    recibo(
+        &db,
+        "V--1",
+        r#"{"status":"discarded","pr":7,"pr_head":"x"}"#,
+    );
+    assert_eq!(
+        cumplido(&db, &e).expect("q").as_deref(),
+        Some("pr 7 discarded (V--1)")
+    );
+}
+
+#[test]
+fn a_ticket_encargo_closes_when_a_request_is_launched_or_ends() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db = base(tmp.path());
+    recibo(&db, "RUST-9--PM-r--1", r#"{"status":"launching"}"#);
+    abrir(&db, "PM-r", "M-4", "claude", TS, Some("ticket:RUST-9")).expect("open");
+    let e = uno(&db, "M-4");
+
+    recibo(&db, "RUST-9--PM-r--1", r#"{"status":"delivered"}"#);
+    recibo(&db, "RUST-9B--PM-r--2", r#"{"status":"launching"}"#);
+    assert_eq!(
+        cumplido(&db, &e).expect("q"),
+        None,
+        "old request or other ticket"
+    );
+
+    recibo(&db, "RUST-9--PM-r--3", r#"{"status":"launching"}"#);
+    assert_eq!(
+        cumplido(&db, &e).expect("q").as_deref(),
+        Some("ticket RUST-9 lanzado (RUST-9--PM-r--3)")
+    );
+
+    abrir(&db, "PM-r", "M-5", "claude", TS, Some("ticket:RUST-8")).expect("open");
+    recibo(&db, "RUST-8--PM-r--1", r#"{"status":"descartado"}"#);
+    assert_eq!(
+        cumplido(&db, &uno(&db, "M-5")).expect("q").as_deref(),
+        Some("ticket RUST-8 descartado (RUST-8--PM-r--1)")
+    );
+}
+
+#[test]
+fn a_t1e_table_gains_the_object_columns_on_connect() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let ruta = relay_log::ruta_db(tmp.path());
+    std::fs::create_dir_all(ruta.parent().expect("parent")).expect("dir");
+    Connection::open(&ruta)
+        .expect("old db")
+        .execute_batch(
+            "CREATE TABLE encargos(para TEXT NOT NULL, id TEXT NOT NULL, de TEXT NOT NULL,
+               abierta_ts TEXT NOT NULL, cerrada_ts TEXT, cierre TEXT, PRIMARY KEY(para, id));
+             INSERT INTO encargos(para, id, de, abierta_ts) VALUES ('PM-x', 'M-1', 'c', 't');",
+        )
+        .expect("t1e table");
+    let db = base(tmp.path());
+    let e = uno(&db, "M-1");
+    assert_eq!((e.objeto, e.desde, e.head), (None, 0, None));
+    abrir(&db, "PM-x", "M-2", "c", TS, Some("pr:1")).expect("open after migration");
+    drop(db);
+    let db = base(tmp.path());
+    assert_eq!(
+        uno(&db, "M-2").objeto.as_deref(),
+        Some("pr:1"),
+        "reconnect is idempotent"
+    );
+}
