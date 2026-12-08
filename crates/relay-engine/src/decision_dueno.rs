@@ -99,7 +99,7 @@ pub fn roles_con_autoriza(accion: &str, base: &Path) -> Vec<String> {
 }
 
 /// `(mailbox, id, sender, text)` of every `| M-N | … |` row under `root`.
-fn filas_buzon(root: &Path) -> Vec<(String, String, String, String)> {
+pub(crate) fn filas_buzon(root: &Path) -> Vec<(String, String, String, String)> {
     let mut nombres: Vec<PathBuf> = std::fs::read_dir(root)
         .into_iter()
         .flatten()
