@@ -5,6 +5,7 @@ antes de encolar el gate o de completar por evidencia verde, sin recibo.
 """
 from __future__ import annotations
 
+import re
 import shlex
 import subprocess
 
@@ -76,5 +77,7 @@ def exigir(entry: dict, sha: str) -> None:
         salida = (hecho.stdout or "") + (hecho.stderr or "")
         lineas = [linea for linea in salida.splitlines() if linea.strip()]
         cola = "\n".join(lineas[-ULTIMAS_LINEAS:])
-        raise ValueError(f"entrega rechazada: reglas en rojo: {cola}. {SUFIJO}")
+        error = ValueError(f"entrega rechazada: reglas en rojo: {cola}. {SUFIJO}")
+        error.fallos = [f"{modulo}.{test}" for test, modulo in re.findall(r"^(?:FAIL|ERROR): (\S+) \(([\w.]+)\)", salida, re.M)][:3]
+        raise error
     return None

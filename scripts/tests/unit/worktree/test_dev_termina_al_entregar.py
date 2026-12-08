@@ -35,7 +35,8 @@ class DevTerminaAlEntregarTest(unittest.TestCase):
         self.assertIn("D-26b", texto)
 
     def test_gate_encolado_dice_siguiente(self):
-        entry = {"id": PEDIDO, "project": "/tmp/app", "ticket": "T-1", "pm": "PM-test"}
+        entry = {"id": PEDIDO, "project": "/tmp/app", "ticket": "T-1", "pm": "PM-test",
+                 "base": "b" * 40}
         with patch.object(dw_entrega, "_validar_entrega", return_value=(entry, SHA)), \
              patch.object(dw_entrega, "_recibo_previo", return_value=None), \
              patch.object(dw_entrega, "git", return_value="arbol"), \
