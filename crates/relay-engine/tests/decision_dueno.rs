@@ -60,7 +60,7 @@ fn a_typed_authorization_counts_only_once_answered_by_its_role() {
     config(
         base,
         "[roles.dueno]\nbuzon = \"dueno\"\nacciones = [\"sin-rojo\"]\n\
-         [roles.po]\nbuzon = \"claude\"\nacciones = [\"autoriza:sin-rojo\"]\n",
+         [roles.tecnica]\nbuzon = \"claude\"\nacciones = [\"autoriza:sin-rojo\"]\n",
     );
     std::fs::write(
         base.join("claude.md"),
@@ -87,4 +87,25 @@ fn a_typed_authorization_counts_only_once_answered_by_its_role() {
     )
     .unwrap();
     assert!(exigir(base, "dueno", "M-7", Some("sin-rojo")).is_ok());
+    // FLUJO-BLOQUEO-SOLO-PM: el buzon del PO nunca decide, aunque declare
+    // autoriza:<tipo>: la misma respuesta desde claude no autoriza (fail-closed).
+    let d2 = tempfile::tempdir().unwrap();
+    let base2 = d2.path();
+    config(
+        base2,
+        "[roles.dueno]\nbuzon = \"dueno\"\nacciones = [\"sin-rojo\"]\n\
+         [roles.po]\nbuzon = \"claude\"\nacciones = [\"autoriza:sin-rojo\"]\n",
+    );
+    std::fs::write(
+        base2.join("claude.md"),
+        "| M-7 | PM-x | hoy | autorizacion tipo=sin-rojo ticket=T-1 head=- PM=PM-x motivo=rojo ajeno |\n",
+    )
+    .unwrap();
+    std::fs::write(
+        base2.join("PM-x.md"),
+        "| M-9 | claude | hoy | [respuesta] OK a M-7 |\n",
+    )
+    .unwrap();
+    let e = exigir(base2, "dueno", "M-7", Some("sin-rojo")).unwrap_err();
+    assert!(e.contains("no fue respondido"), "{e}");
 }
