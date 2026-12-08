@@ -503,21 +503,6 @@ def verificar_head(pedido: dict, *, actual: str | None = None) -> None:
                      f"({registrado[:12]} → {actual[:12]}); no se registra")
 
 
-def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
-                  pr: int | None = None, sin_rojo: str | None = None) -> str | None:
-    """Red without the fix runs native (`relay gate red`, GATE-RED-NATIVE).
-
-    None when a PR test detects the change, else the exception (`--sin-rojo`
-    or `SOLO_TESTS`); every refusal is a ValueError with the binary's message.
-    """
-    import core.config as gestion
-    argv = ["--project", project, "--gestion", gestion.raiz_gestion(project), "--base", base, "--head", head,
-            *_opcionales((("--ticket", ticket), ("--pr", pr), ("--sin-rojo", sin_rojo)))]
-    _codigo, salida, out = _binario_gate("red", argv)
-    sys.stdout.write(salida)
-    return out["exception"]
-
-
 def _candados_borrados(project: str, head: str, candados_ok: str | None = None) -> str | None:
     """El diff neto merge-base..head no borra aserciones sin motivo (CANDADOS-GATE, M-344).
 
