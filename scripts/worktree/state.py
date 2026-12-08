@@ -118,19 +118,6 @@ def git(repo: str, *args: str) -> str:
     return result.stdout.strip()
 
 
-def unlock_tolerante(repo: str, directory: str) -> None:
-    """Desbloquea un worktree; si ya estaba desbloqueado, sigue adelante.
-
-    Idempotente para el cierre repetido: ignora solo «is not locked». Cualquier
-    otro error de git se propaga sin tocar el retiro.
-    """
-    try:
-        git(repo, "worktree", "unlock", directory)
-    except ValueError as exc:
-        if "is not locked" not in str(exc):
-            raise
-
-
 def _blobs_en_lote(project: str, base: str, relativos) -> dict:
     """Contenido de varias entradas de un commit con un solo `cat-file --batch`.
 
@@ -607,50 +594,6 @@ def sync_main(project: str, expected: str) -> None:
     if remote != expected:
         raise ValueError("origin/main cambió; usa el SHA remoto actual y repite el cierre")
     _avanzar_main(project, remote)
-
-
-def _limpiar_worktree(directory: str) -> None:
-    """Aplica la regla común por cwd antes de retirar el worktree.
-
-    Respaldo de la detección: un dev que el núcleo no alcanzó a avisar igual
-    queda limpio al cerrar o descartar. Best-effort: un fallo se anota en
-    stderr y nunca impide el retiro.
-    """
-    try:
-        import wakeup.wake_loop as wake_nucleo
-    except Exception as e:
-        print(f"aviso: sin regla de limpieza para {directory}: {e}", file=sys.stderr)
-        return
-    try:
-        res = wake_nucleo.terminar_procesos_worktree(directory)
-    except Exception as e:
-        print(f"aviso: limpieza de {directory} falló: {e}", file=sys.stderr)
-        return
-    for pid in res.get("terminados", []):
-        print(f"limpieza: terminado {pid} (cwd en {directory})", file=sys.stderr)
-    for pid in res.get("siguen", []):
-        print(f"aviso: {pid} sigue vivo (cwd en {directory})", file=sys.stderr)
-    for detalle in res.get("fallos", []):
-        print(f"aviso: limpieza de {directory} falló: {detalle}", file=sys.stderr)
-
-
-def _retirar_worktree(project: str, directory: str, forzado: bool = False) -> None:
-    """Retira el worktree si existe; forzado borra aunque no esté integrado."""
-    _limpiar_worktree(directory)
-    from core import build_cache
-    shutil.rmtree(build_cache.dir_target(directory), ignore_errors=True)
-    if not Path(directory).exists():
-        return
-    if forzado:
-        subprocess.run(["git", "-C", project, "worktree", "unlock", directory], capture_output=True)
-        git(project, "worktree", "remove", "--force", directory)
-        return
-    unlock_tolerante(project, directory)
-    try:
-        git(project, "worktree", "remove", directory)
-    except ValueError:
-        git(project, "worktree", "lock", "--reason", "cierre incompleto", directory)
-        raise
 
 
 def linea_del_pedido(root: str, request_id: str) -> str | None:
