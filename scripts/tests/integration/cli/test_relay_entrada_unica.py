@@ -38,6 +38,7 @@ RAIZ = SCRIPTS.parent
 
 import arbol_real  # noqa: E402
 import cli.relay as relay  # noqa: E402
+from core import projects as registry  # noqa: E402 -- DIR_ENV pin for children
 from core import turn  # noqa: E402 -- CORTE-CAPAS-ENTRADAS
 from core.bridge import destino_de, es_puente  # noqa: E402
 from core.paths import fuente, ruta_vieja, script  # noqa: E402 -- fuente real del módulo movido
@@ -134,6 +135,47 @@ def sale(*argv: str, timeout: int = 120, entorno=None) -> tuple:
     r = subprocess.run([sys.executable, *argv], capture_output=True,
                        text=True, timeout=timeout, env=entorno)
     return r.returncode, r.stdout, r.stderr
+
+
+def child_env(tmp: str) -> dict:
+    """Env for relay children: temp registry + temp home.
+
+    The opencode shell exports AGENT_RELAY_DIR at the real registry;
+    inheriting it fail-closes the child (core.projects.base refuses
+    the real registry under suite). Both vars point inside tmp so the
+    child never touches the real registry in any environment.
+    """
+    casa = os.path.join(tmp, "casa")
+    os.makedirs(os.path.join(casa, ".codex"), exist_ok=True)
+    registro = os.path.join(tmp, "registro")
+    os.makedirs(registro, exist_ok=True)
+    return {**os.environ, "PYTHONPATH": str(SCRIPTS),
+            registry.DIR_ENV: registro, "HOME": casa}
+
+
+def run_observa_on_missing() -> tuple:
+    """Runs `observa <missing>` direct and via relay in isolated children.
+
+    Shared body for the M-229 parity check: both children share one
+    temp root, with the real registry never in reach.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        ausente = str(Path(tmp) / "no-existe")
+        entorno = child_env(tmp)
+        modulo = fuente("observa").relative_to(SCRIPTS).with_suffix("")
+        directo = sale("-m", ".".join(modulo.parts), ausente, entorno=entorno)
+        por_relay = sale(str(SCRIPTS / "cli/relay.py"), "observa",
+                         ausente, entorno=entorno)
+    return directo, por_relay
+
+
+def read_registry_snapshot(real: str):
+    """Bytes of the real registry file, or None when absent."""
+    try:
+        with open(os.path.join(real, registry.REGISTRO), "rb") as f:
+            return f.read()
+    except OSError:
+        return None
 
 
 def llama_en_proceso(func, args, programa: str = "relay") -> tuple:
@@ -343,16 +385,28 @@ class EntradaUnicaTest(unittest.TestCase):
         # Testigo por subprocess: ejercita la entrada real con código y
         # salida (incluye la puerta de skill), mientras el resto va en
         # proceso.
-        with tempfile.TemporaryDirectory() as tmp:
-            ausente = str(Path(tmp) / "no-existe")
-            # La fuente real ya no está en la raíz: se ejecuta como módulo con
-            # `scripts` en el path, igual que hace relay al importarla.
-            entorno = {**os.environ, "PYTHONPATH": str(SCRIPTS)}
-            modulo = fuente("observa").relative_to(SCRIPTS).with_suffix("")
-            directo = sale("-m", ".".join(modulo.parts), ausente, entorno=entorno)
-            por_relay = sale(str(SCRIPTS / "cli/relay.py"), "observa",
-                             ausente, entorno=entorno)
+        directo, por_relay = run_observa_on_missing()
         self.assertEqual(por_relay, directo, "salida relay observa")
+
+    def test_subprocess_ignores_real_registry_dir(self):
+        """A real-registry AGENT_RELAY_DIR never reaches the child (R1).
+
+        With AGENT_RELAY_DIR pointing at the real registry in the
+        environment, the run stays green and the real registry file is
+        byte-identical afterwards.
+        """
+        real = registry._casa_real()
+        self.assertTrue(real, "no real home known: nothing to isolate from")
+        antes = read_registry_snapshot(real)
+        with mock.patch.dict(os.environ, {registry.DIR_ENV: real}):
+            with tempfile.TemporaryDirectory() as tmp:
+                entorno = child_env(tmp)
+                self.assertNotEqual(os.path.realpath(entorno[registry.DIR_ENV]),
+                                    os.path.realpath(real))
+            directo, por_relay = run_observa_on_missing()
+        self.assertEqual(por_relay, directo, "salida relay observa")
+        self.assertEqual(read_registry_snapshot(real), antes,
+                         "the real registry changed")
 
     @lento('hereda salta_en_rapido de la clase; sin git ni subprocess reales')
     def test_puente_despachable_solo_si_destino_con_main(self):
