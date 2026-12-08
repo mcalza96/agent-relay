@@ -96,7 +96,7 @@ class CandadosTest(Base):
         for nombre, literal in (("messaging/to_owner.py", "[encargo] escalar a"),
                                 ("messaging/to_owner.py", "[encargo] pregunta al dueño"),
                                 (str(script("barrido")), "[encargo] restos del ciclo"),
-                                ("worktree/approvals.py", "[encargo] la firma de la PR")):
+                                ("../crates/relay-engine/src/aprobar.rs", "[encargo] la firma de la PR")):
             self.assertIn(literal, self.fuente(nombre))
 
     # 12

@@ -86,12 +86,11 @@ class SkillAlDiaTest(unittest.TestCase):
 
     def _mergea_al_dia(self):
         """_merge_pr por el camino al-día, con la skill real y el resto falso."""
-        from worktree.approvals import aprobar
+        import firma_fixture
         root = str(Path(self.gestion) / "inbox")
         Path(root, ".lanzar").mkdir(parents=True, exist_ok=True)
         Path(root, ".lanzar", "log").write_text(json.dumps({"project": self.project}) + "\n")
-        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PO"}):
-            aprobar(root, 1, self.head)
+        firma_fixture.firmar(root, self.gestion, 1, self.head, "po")
         avisos = []
 
         def _send(root, to, sender, text):

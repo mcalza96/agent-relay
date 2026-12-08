@@ -145,6 +145,13 @@ fn rol_del_buzon_y_roles_unidos() {
     assert_eq!(rol_firmante(&req, &solo_po).unwrap(), "po");
     let otro = vec!["otro".to_string()];
     assert!(rol_firmante(&req, &otro).is_err());
+    // Was test_merge_auto::test_sin_ui_exige_solo_tecnica_y_no_pide_preview
+    // (its last half): without UI the PO's signature is not required.
+    let sin_ui = vec!["tecnica".to_string()];
+    assert_eq!(
+        rol_firmante(&sin_ui, &solo_po).unwrap_err(),
+        "firma po no exigida por la política de este PR"
+    );
 }
 
 #[test]

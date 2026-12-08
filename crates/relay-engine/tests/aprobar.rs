@@ -269,9 +269,38 @@ fn without_the_flag_the_missing_preview_notice_names_the_line_command() {
     assert!(aviso.starts_with("[encargo]"), "{fila}");
     assert!(aviso.contains("registrar-preview"), "{aviso}");
     assert!(aviso.contains("--linea linea-x --sin-preview"), "{aviso}");
+    assert_eq!(fila["merge_auto"]["estado"], "merge-pendiente", "{fila}");
+    let mut buzones: Vec<String> = std::fs::read_dir(&c.root)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("no hay preview registrado"))
+        })
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    buzones.sort();
+    assert_eq!(buzones, vec!["claude.md".to_string()]);
     let r: Value = serde_json::from_str(
         &std::fs::read_to_string(c.root.join(".lanzar/T-1.delivery")).unwrap(),
     )
     .unwrap();
     assert!(r.get("preview").is_none(), "{r}");
+}
+
+/// Was `test_merge_auto_robusto::AvisoSinPreviewTest::test_con_preview_sin_po_sigue_sin_aviso_de_preview`:
+/// with a real preview recorded the missing-preview notice never goes out.
+#[test]
+fn a_real_preview_leaves_no_missing_preview_notice() {
+    let c = caso();
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered",
+                     "linea": "linea-x", "preview": {"url": "http://localhost:3000"}});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    std::fs::write(
+        c.root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"PO\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+    )
+    .unwrap();
+    let fila = firmar(&c, "claude", None, false).unwrap();
+    assert!(fila.get("aviso_preview").is_none(), "{fila}");
+    assert_ne!(fila["merge_auto"]["estado"], "merge-encolado", "{fila}");
 }

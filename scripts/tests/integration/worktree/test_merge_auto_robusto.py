@@ -9,22 +9,20 @@ encola `tipo="merge"` y el worker lo completa con turno. Cada aserción del
 camino viejo se reemplaza por su equivalente sobre `continuar_merge`.
 """
 import json
-import os
 import subprocess
 from subprocess import CalledProcessError  # noqa: E402
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from integracion import integracion, salta_en_rapido  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import worktree_fixture  # noqa: E402
+import firma_fixture  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 from worktree_fixture import lento  # noqa: E402
 
@@ -79,8 +77,7 @@ class Base(unittest.TestCase):
         return datos
 
     def _firmar(self, buzon, sha=None, **kw):
-        with patch.dict(os.environ, {"AGENT_RELAY_BUZON": buzon}):
-            return aprobaciones.aprobar(str(self.root), PR, sha or self.sha, **kw)
+        return firma_fixture.firmar(self.root, self.gestion, PR, sha or self.sha, {"PO": "po", "claude": "tecnica"}[buzon], **kw)
 
     def _entry_doble(self, root, pedido):
         return {"id": PID, "project": str(self.project), "branch": f"dev/{PID}",
@@ -93,42 +90,6 @@ class Base(unittest.TestCase):
 
     def _worker(self):
         return gate_cola.avanzar(str(self.gestion))
-
-
-@integracion  # RUST-61: aprobar lee ui del binario real
-@lento("ui de la PR en el binario relay")
-class AvisoSinPreviewTest(Base):
-    def test_firma_completa_sin_preview_avisa_con_comando_y_no_mergea(self):
-        # Recibo sin clave `preview` (línea sin preview registrado): con solo
-        # la técnica la política UI no se cumple y antes se salía en silencio.
-        self._receipt(linea="linea-x")
-        enviados = []
-        with patch.object(dw_cierre, "mergear") as mergear, \
-             patch.object(subprocess, "check_output",
-                          side_effect=AssertionError("sin preview no se lanza nada")), \
-             patch.object(inbox, "send",
-                          side_effect=lambda r, to, fr, txt: enviados.append((to, txt)) or "M-1"):
-            fila = self._firmar("claude")
-        mergear.assert_not_called()
-        self.assertEqual(self._pedidos_merge(), [])
-        self.assertEqual(sorted(to for to, _ in enviados), ["claude"])
-        for _, txt in enviados:
-            self.assertIn("registrar-preview", txt)
-            self.assertIn("--linea linea-x --sin-preview", txt)
-            self.assertTrue(txt.startswith("[encargo]"))
-        self.assertIn("--linea linea-x --sin-preview", fila.get("aviso_preview", ""))
-
-    def test_con_preview_sin_po_sigue_sin_aviso_de_preview(self):
-        # UI real con solo técnica: tampoco mergea, pero el aviso de preview
-        # no aplica (el comando --sin-preview sería falso).
-        self._receipt(preview={"pid": 1, "port": 3000, "sha": self.sha})
-        with patch.object(dw_cierre, "mergear") as mergear, \
-             patch.object(subprocess, "check_output",
-                          side_effect=AssertionError("sin firma completa no se lanza nada")), \
-             patch.object(inbox, "send", return_value="M-1"):
-            fila = self._firmar("claude")
-        mergear.assert_not_called()
-        self.assertNotIn("aviso_preview", fila)
 
 
 @integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
