@@ -2006,6 +2006,9 @@ def _lanzables(carga: dict) -> dict:
     if op == "plan.deps_fila":
         return {"deps": _doble_deps(list(carga.get("celdas") or []),
                                     str(carga.get("ticket") or ""))}
+    if op == "plan.dependencias":
+        return {"abiertas": _doble_dependencias(str(carga.get("gestion") or ""),
+                                               str(carga.get("ticket") or ""))}
     if op in ("plan.datos_ticket", "plan.archivos", "plan.linea"):
         encontrado, archivos, linea = _doble_datos(str(carga.get("gestion") or ""),
                                                    str(carga.get("ticket") or ""),
@@ -2068,6 +2071,35 @@ def _doble_deps(celdas: list, ticket: str) -> list[str]:
     return sorted({d for d in _DEP_RE.findall(texto) if d != ticket})
 
 
+def _doble_filas(gestion: str) -> dict[str, list[list[str]]]:
+    """Board rows by ticket (`filas_status`, no subprocess)."""
+    from messaging.mailbox import filas_status
+    por_ticket: dict[str, list[list[str]]] = {}
+    for _epic, ticket, celdas in filas_status(gestion):
+        por_ticket.setdefault(ticket, []).append(celdas)
+    return por_ticket
+
+
+def _doble_estado(celdas: list[str]) -> str:
+    """Written state of a row (`closed (auto: …)` → `closed`): `_estado` takes the whole row."""
+    import messaging.mailbox as inbox
+    return inbox._estado(celdas)
+
+
+def _doble_cerrados(gestion: str) -> tuple[dict[str, list[list[str]]], set[str]]:
+    """Tickets closed for launching (rows + archive, no subprocess)."""
+    from board.archive import tickets_de_status
+    por_ticket = _doble_filas(gestion)
+
+    def cerrada(celdas: list[str]) -> bool:
+        e = _doble_estado(celdas)
+        return e.startswith("closed")
+
+    cerrados = {t for t, cs in por_ticket.items() if all(cerrada(c) for c in cs)}
+    cerrados |= set(tickets_de_status(gestion)[0]) - set(por_ticket)
+    return por_ticket, cerrados
+
+
 def _doble_entregas_abiertas(root: str) -> list:
     """`[id, ruta, recibo, pm, ticket]` per non-final receipt (same rules as the binary).
 
@@ -2094,6 +2126,16 @@ def _doble_entregas_abiertas(root: str) -> list:
         abiertas.append([pid, str(ruta), datos,
                          entry.get("pm") or duenas.get(datos.get("linea")), entry.get("ticket")])
     return abiertas
+
+
+def _doble_dependencias(gestion: str, ticket: str) -> list[str]:
+    """Still-open deps of a ticket (same rules as `dependencias_abiertas`)."""
+    por_ticket, cerrados = _doble_cerrados(gestion)
+    vivas = [c for c in por_ticket.get(ticket, [])
+             if _doble_estado(c).startswith(("open", "pending"))]
+    if not vivas:
+        return []
+    return [d for d in _doble_deps(vivas[0], ticket) if d not in cerrados]
 
 
 def _doble_ticket(gestion: str, ticket: str) -> str | None:
@@ -2224,4 +2266,3 @@ def _doble_lane(lane: str, pms: list[str]) -> str | None:
         if cand.lower() in bajos:
             return bajos[cand.lower()]
     return None
-

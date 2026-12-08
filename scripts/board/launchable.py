@@ -184,6 +184,12 @@ def _deps_fila(celdas: list[str], ticket: str) -> list[str]:
                       {"celdas": list(celdas), "ticket": ticket})["deps"]
 
 
+def dependencias_abiertas(gestion: str, ticket: str) -> list[str]:
+    """Dependencias aún abiertas de `ticket` (`plan.dependencias`)."""
+    return _respuesta("plan.dependencias",
+                      {"gestion": str(gestion), "ticket": ticket})["abiertas"]
+
+
 def _datos_ticket(gestion: str, ticket: str) -> tuple[bool, set[str], str | None]:
     """(encontrado, Files, `**Línea:**`) en una sola lectura (`plan.datos_ticket`)."""
     resp = _respuesta("plan.datos_ticket",
@@ -325,3 +331,4 @@ def escribir_demanda(gestion: str, *, turno: int | None = None, ahora=None) -> b
     except OSError:
         pass
     return bool(hay)
+
