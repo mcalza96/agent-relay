@@ -10,12 +10,14 @@ use std::str::FromStr;
 
 use crate::Error;
 
-/// The four authorized message classes travel as an enum.
+/// The three authorized message classes travel as an enum.
+///
+/// `files` was retired (FILES-SOLO-SOLAPE): Files only estimates overlap at
+/// launch and needs no permission, so `--pide files` is refused outright.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tipo {
     SinRojo,
     CandadosOk,
-    Files,
     Tope,
 }
 
@@ -26,15 +28,14 @@ impl Tipo {
         match self {
             Self::SinRojo => "sin-rojo",
             Self::CandadosOk => "candados-ok",
-            Self::Files => "files",
             Self::Tope => "tope",
         }
     }
 
     /// Every type, for table tests.
     #[must_use]
-    pub fn todos() -> [Tipo; 4] {
-        [Self::SinRojo, Self::CandadosOk, Self::Files, Self::Tope]
+    pub fn todos() -> [Tipo; 3] {
+        [Self::SinRojo, Self::CandadosOk, Self::Tope]
     }
 }
 
@@ -45,7 +46,6 @@ impl FromStr for Tipo {
         match valor {
             "sin-rojo" => Ok(Self::SinRojo),
             "candados-ok" => Ok(Self::CandadosOk),
-            "files" => Ok(Self::Files),
             "tope" => Ok(Self::Tope),
             otro => Err(Error::Desconocido(otro.to_string())),
         }
@@ -194,9 +194,16 @@ pub fn validar(
     ticket: Option<&str>,
     motivo: Option<&str>,
 ) -> Result<(Tipo, String, String), Denegado> {
+    if tipo == "files" {
+        return Err(Denegado::nuevo(
+            "--pide files is retired: Files only estimates overlap at launch and needs \
+             no permission; delivery is not blocked."
+                .to_string(),
+        ));
+    }
     let tipo: Tipo = tipo.parse().map_err(|_| {
         Denegado::nuevo(format!(
-            "--pide '{tipo}' desconocido; usa uno de candados-ok, files, sin-rojo, tope"
+            "--pide '{tipo}' desconocido; usa uno de candados-ok, sin-rojo, tope"
         ))
     })?;
     let ticket = ticket.unwrap_or("").trim();
@@ -212,11 +219,6 @@ pub fn validar(
             "--pide {} necesita el motivo",
             tipo.nombre()
         )));
-    }
-    if tipo == Tipo::Files && rutas(motivo).is_empty() {
-        return Err(Denegado::nuevo(
-            "--pide files exige las rutas completas en el motivo, una por línea".to_string(),
-        ));
     }
     if tipo == Tipo::Tope && pide_tope_prohibido(motivo) {
         return Err(Denegado::nuevo(
@@ -312,9 +314,9 @@ mod pruebas {
     use super::*;
 
     #[test]
-    fn tipos_salen_de_acciones() {
+    fn all_types_come_from_actions() {
         let nombres: Vec<&str> = Tipo::todos().iter().map(Tipo::nombre).collect();
-        assert_eq!(nombres, vec!["sin-rojo", "candados-ok", "files", "tope"]);
+        assert_eq!(nombres, vec!["sin-rojo", "candados-ok", "tope"]);
     }
 
     #[test]
@@ -330,20 +332,22 @@ mod pruebas {
     }
 
     #[test]
-    fn rechazo_ensena_como_corregir() {
+    fn refusal_teaches_how_to_fix_it() {
         let err = validar("tope", Some("AX-1"), Some("subir el tope")).expect_err("must refuse");
         assert!(err.receta().contains("frontera.txt"));
-        let err = validar("files", Some("AX-1"), Some("sin rutas")).expect_err("must refuse");
-        assert!(err.receta().contains("rutas completas"));
+        let err = validar("files", Some("AX-1"), Some("mira\n/ruta/a.py")).expect_err("retired");
+        assert!(err.receta().contains("is retired"), "{}", err.receta());
+        assert!(err.receta().contains("delivery is not blocked"), "{}", err.receta());
         let err = validar("otro", Some("AX-1"), Some("x")).expect_err("must refuse");
         assert!(err.receta().contains("desconocido"));
+        assert!(!err.receta().contains("files"));
     }
 
     #[test]
-    fn candados_sin_reemplazo_no_autoriza() {
+    fn candados_without_a_replacement_authorizes_nothing() {
         let con = vec!["claude".to_string()];
         assert_eq!(destino(Tipo::CandadosOk, &[], &con), None);
         assert_eq!(destino(Tipo::CandadosOk, &["a.rs"], &con), Some("claude"));
-        assert_eq!(destino(Tipo::Files, &[], &[]), None);
+        assert_eq!(destino(Tipo::Tope, &[], &[]), None);
     }
 }

@@ -37,6 +37,8 @@ TECNICA_POR_DEFECTO = "tecnica"
 BUZON_TECNICO_HISTORICO = "cla" + "ude"
 
 # Lista cerrada del ticket. Una acción fuera de aquí es error de configuración.
+# FILES-SOLO-SOLAPE: "autoriza:files" still parses so old configs keep
+# working, but `--pide files` is retired (Files only estimates launch overlap).
 ACCIONES = frozenset({
     "aprobar:tecnica", "aprobar:po", "mergear", "cerrar",
     "asignar", "sin-rojo", "candados-ok",
