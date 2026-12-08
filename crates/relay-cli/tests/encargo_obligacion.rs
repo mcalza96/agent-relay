@@ -1,5 +1,5 @@
-//! EVENTOS-T1e: an `[encargo]` to a PM stays open until the PM answers with
-//! `--re M-NNN`; the ack never closes it.
+//! EVENTOS-T1e, OBLIGATIONS-ONE-STORE: a request for action stays open until
+//! answered with `--re M-NNN` (or its object moves); the ack never closes it.
 //!
 //! End to end over the built binary (both the native `send` and the Python
 //! bridge payload end in `cmd/inbox.rs`, the single writer).
@@ -87,15 +87,22 @@ fn an_encargo_stays_open_after_the_ack_and_closes_only_with_re() {
     );
     assert_eq!(abiertos(inbox), vec![("PM-x".to_string(), id.clone())]);
 
-    // An answer without --re is delivered but does not close it.
-    id_of(&send(
+    // A message without --re is delivered but does not close it (a
+    // [bloqueo] opens its own obligation, owed by its addressee).
+    let bloqueo = id_of(&send(
         inbox,
         "PM-x",
         "claude",
         "[bloqueo] falta rebase",
         None,
     ));
-    assert_eq!(abiertos(inbox).len(), 1);
+    assert_eq!(
+        abiertos(inbox),
+        vec![
+            ("PM-x".to_string(), id.clone()),
+            ("claude".to_string(), bloqueo.clone())
+        ]
+    );
 
     // --re with the answer closes it.
     id_of(&send(
@@ -105,7 +112,40 @@ fn an_encargo_stays_open_after_the_ack_and_closes_only_with_re() {
         "[respuesta] registrada",
         Some(&id),
     ));
-    assert!(abiertos(inbox).is_empty());
+    assert_eq!(abiertos(inbox), vec![("claude".to_string(), bloqueo)]);
+}
+
+#[test]
+fn every_request_for_action_opens_one_and_a_dev_implies_its_ticket() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let bloqueo = id_of(&send(
+        inbox,
+        "dev-RESOURCES-CACHE",
+        "PM-x",
+        "[bloqueo] falta un archivo",
+        None,
+    ));
+    let pregunta = id_of(&send(inbox, "PM-x", "claude", "[decisión] ¿A o B?", None));
+    // The PO's [decisión] to a PM is a directive: it opens nothing.
+    id_of(&send(inbox, "claude", "PM-x", "[decisión] hazlo así", None));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let filas: Vec<_> = relay_log::encargos::abiertos(&base)
+        .expect("rows")
+        .into_iter()
+        .map(|e| (e.para, e.id, e.objeto))
+        .collect();
+    assert_eq!(
+        filas,
+        vec![
+            (
+                "PM-x".to_string(),
+                bloqueo,
+                Some("ticket:RESOURCES-CACHE".to_string())
+            ),
+            ("claude".to_string(), pregunta, None),
+        ]
+    );
 }
 
 #[test]
@@ -119,7 +159,7 @@ fn re_naming_no_open_encargo_fails_before_writing() {
     for (from, re) in [("PM-y", id.as_str()), ("PM-x", "M-9999")] {
         let out = send(inbox, from, "claude", "[respuesta] hecho", Some(re));
         assert!(!out.status.success(), "--re {re} from {from} was accepted");
-        assert!(String::from_utf8_lossy(&out.stderr).contains("no open [encargo]"));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("no open obligation"));
     }
     assert_eq!(
         mensajes(inbox, "claude"),

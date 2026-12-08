@@ -648,22 +648,8 @@ def _notice(carga: dict) -> dict:
         return {"buzon": _destinatario(get("prompt") or "")}
     if op == "dueno.etiqueta":
         return {"etiqueta": _etiqueta_dueno(get("texto") or "")}
-    if op == "dueno.clase":
-        etiqueta = (get("etiqueta") or "").lower()
-        if etiqueta in ("decisión", "decision"):
-            return {"clase": "decisión"}
-        if etiqueta == "bloqueo":
-            return {"clase": "bloqueo"}
-        return {"clase": "encargo"}
     if op == "dueno.es_pregunta":
         return {"pregunta": _es_pregunta(get("texto"))}
-    if op == "dueno.exige":
-        etiqueta = (get("etiqueta") or "").lower()
-        if etiqueta in ("decisión", "decision") and get("escribe_asistente"):
-            return {"etiqueta": None}
-        if etiqueta in ("decisión", "decision"):
-            return {"etiqueta": "decisión"}
-        return {"etiqueta": "bloqueo" if etiqueta == "bloqueo" else None}
     if op == "dueno.instruccion":
         asistente, pm = get("asistente") or "", get("pm") or ""
         if pm != asistente:

@@ -27,7 +27,6 @@ import board.launchable as lanzables
 import core.roles as roles
 import core.thresholds as umbrales
 from worktree.merged_pr import _aviso_pr  # CORTE-CAPAS-MAILBOX: fuente directa
-from messaging import resuelto  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo del paquete
 from messaging.mailbox import (_decisiones_pendientes, _deps_fila, _empieza,
                    _entregas_abiertas, _estado,
                    _lanzables_y_oportunidades_datos, _orden_drop, OPO_TERMINAL)
@@ -278,12 +277,9 @@ def _po(root: str, gestion: str | None, today: datetime.datetime, estado: dict) 
     lineas = ["PO:"] + oportunidades_lineas(items, quietas) + cupo_lineas
     if cupo_detalle:  # mismo detalle que viaja en el [oportunidades]
         lineas.append(f"cupo ocioso: {cupo_detalle}")
-    # AVISO-OBSOLETO-SE-CIERRA (R2): lo ya resuelto no se proyecta como
-    # pendiente, pero la proyección ni escribe ni consulta la red: `red=False`
-    # resuelve las PRs con los recibos locales.
-    pendientes, _ = resuelto.revisar(root, _decisiones_pendientes(root, corte),
-                                      marcar=False, red=False)
-    for pm, mensaje in pendientes:
+    # OBLIGATIONS-ONE-STORE: lo pendiente son las obligaciones abiertas; el
+    # motor ya cerró las resueltas por evento.
+    for pm, mensaje in _decisiones_pendientes(root, corte):
         lineas.append(f"decision sin respuesta: {pm} {mensaje.id}: {mensaje.text}")
     lineas.extend(_cola_gates(gestion, today))
     lineas.extend(_planes(gestion, filas, lanz))

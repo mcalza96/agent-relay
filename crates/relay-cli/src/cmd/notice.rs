@@ -203,65 +203,9 @@ pub fn run(args: &[String]) -> i32 {
             let texto = text(payload.get("texto")).unwrap_or_default();
             answer(json!({"etiqueta": dueno::etiqueta_dueno(&texto).map(|e| e.clase())}))
         }
-        "dueno.clase" => {
-            let etiqueta = match text(payload.get("etiqueta"))
-                .map(|e| e.to_lowercase())
-                .as_deref()
-            {
-                Some("decisión") | Some("decision") => Some(dueno::EtiquetaDueno::Decision),
-                Some("bloqueo") => Some(dueno::EtiquetaDueno::Bloqueo),
-                _ => None,
-            };
-            answer(json!({"clase": dueno::clase_dueno(etiqueta)}))
-        }
         "dueno.es_pregunta" => {
             let texto = text(payload.get("texto"));
             answer(json!({"pregunta": dueno::es_pregunta(texto.as_deref())}))
-        }
-        "dueno.exige" => {
-            let etiqueta = match text(payload.get("etiqueta"))
-                .map(|e| e.to_lowercase())
-                .as_deref()
-            {
-                Some("decisión") | Some("decision") => Some(dueno::EtiquetaDueno::Decision),
-                Some("bloqueo") => Some(dueno::EtiquetaDueno::Bloqueo),
-                _ => None,
-            };
-            let escribe = payload
-                .get("escribe_asistente")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            answer(json!({"etiqueta": dueno::exige(etiqueta, escribe).map(|e| e.clase())}))
-        }
-        "dueno.exigente" => {
-            let etiqueta = match text(payload.get("etiqueta"))
-                .map(|e| e.to_lowercase())
-                .as_deref()
-            {
-                Some("decisión") | Some("decision") => Some(dueno::EtiquetaDueno::Decision),
-                Some("bloqueo") => Some(dueno::EtiquetaDueno::Bloqueo),
-                _ => None,
-            };
-            let remitente = text(payload.get("remitente")).unwrap_or_default();
-            let texto = text(payload.get("texto")).unwrap_or_default();
-            let ctx = payload.get("ctx").cloned().unwrap_or(Value::Null);
-            let buzon_po = text(ctx.get("buzon_po")).unwrap_or_else(|| "PO".to_string());
-            let asistente = ctx
-                .get("asistente")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let flag = |clave: &str| ctx.get(clave).and_then(Value::as_bool).unwrap_or(false);
-            let ctx = dueno::ContextoExigencia {
-                asistente: asistente.as_deref(),
-                buzon_po: &buzon_po,
-                es_sistema: flag("es_sistema"),
-                responde: flag("responde"),
-                remitente_es_pm: flag("remitente_es_pm"),
-                buzon_es_pm: flag("buzon_es_pm"),
-                cita_mergeada: flag("cita_mergeada"),
-                cerrados_mencionados: flag("cerrados_mencionados"),
-            };
-            answer(json!({"exigente": dueno::exigente(etiqueta, &remitente, &texto, &ctx)}))
         }
         "dueno.instruccion" => {
             let asistente = text(payload.get("asistente")).unwrap_or_default();
