@@ -72,11 +72,6 @@ def _filas_gate(project: str) -> list:
         return []
 
 
-def filas_gate(project: str) -> list:
-    """Superficie pública de `_filas_gate` para lectores de otras capas."""
-    return _filas_gate(project)
-
-
 class GateRojo(ValueError):
     """Rojo del gate con la lista completa de fallos (el mensaje cita solo tres)."""
 
