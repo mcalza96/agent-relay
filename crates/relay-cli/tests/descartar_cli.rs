@@ -1,0 +1,182 @@
+//! RUST-66 step 2 (MD-4): `relay dev_worktree descartar --pedido` over a real
+//! repository. Replaces the Python tests that drove `close.descartar`,
+//! `_descartar_pendiente` and `delivery.abort` with doubles
+//! (`test_retirar_sin_entrega`, `test_lanzar_base_al_dia::AbortarPreEntregaTest`).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod descartar_mundo;
+
+use descartar_mundo::{correr, en_cola, Mundo, ID};
+use serde_json::json;
+
+/// Was `DescartarPendienteTest`: a never-launched request leaves the queue
+/// as `.json.discarded` with its reason; idempotent; blocked too; nothing
+/// registered fails as before; the reason is required.
+#[test]
+fn a_pending_or_blocked_request_is_discarded_from_the_queue() {
+    let m = Mundo::nuevo();
+    let id = "T-9--PM-a--001";
+    let pendiente = en_cola(&m, &format!("{id}.json"), "pending");
+    let (code, v, err) = m.descartar(id, "ya no");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        (v["status"].as_str(), v["motivo"].as_str()),
+        (Some("discarded"), Some("ya no"))
+    );
+    assert!(!pendiente.exists());
+    assert!(m
+        .root
+        .join(".lanzar")
+        .join(format!("{id}.json.discarded"))
+        .is_file());
+    let (code, v, err) = m.descartar(id, "otra vez");
+    assert_eq!((code, v["motivo"].as_str()), (0, Some("ya no")), "{err}");
+
+    let otro = Mundo::nuevo();
+    let bloqueado = en_cola(&otro, &format!("{id}.json.blocked"), "blocked");
+    let (code, v, err) = otro.descartar(id, "bloqueado");
+    assert_eq!(
+        (code, v["status"].as_str()),
+        (0, Some("discarded")),
+        "{err}"
+    );
+    assert!(!bloqueado.exists());
+
+    let (code, _, err) = otro.descartar("T-8--PM-a--001", "nada");
+    assert_eq!(code, 2);
+    assert!(
+        err.contains("pedido sin lanzamiento único registrado"),
+        "{err}"
+    );
+    let (code, _, err) = otro.descartar(id, "  ");
+    assert_eq!(code, 2);
+    assert!(err.contains("descartar exige --motivo no vacío"), "{err}");
+}
+
+/// Was `DescartarSinReciboTest` and `AbortarPreEntregaTest`: without a
+/// delivery the worktree and branch are retired and the receipt is written
+/// `descartado` with the launch identity; idempotent; a launched stub
+/// without commit is retired the same way.
+#[test]
+fn without_a_delivery_the_worktree_and_branch_go_and_the_receipt_says_discarded() {
+    let m = Mundo::nuevo();
+    let (code, v, err) = m.descartar(ID, "base vieja");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["status"], "descartado");
+    assert!(!m.dir.exists() && !m.rama());
+    let recibo = m.recibo();
+    assert_eq!(recibo["status"], "descartado");
+    assert_eq!(recibo["motivo"], "base vieja");
+    for k in ["project", "branch", "base", "directory", "session"] {
+        assert_eq!(recibo[k], m.entry[k], "{k}");
+    }
+    let (code, v, err) = m.descartar(ID, "de nuevo");
+    assert_eq!(
+        (code, v["motivo"].as_str()),
+        (0, Some("base vieja")),
+        "{err}"
+    );
+
+    let stub = Mundo::nuevo();
+    let mut lanzado = stub.entry.clone();
+    lanzado["status"] = json!("lanzado");
+    std::fs::write(stub.ruta(), lanzado.to_string()).unwrap();
+    let (code, _, err) = stub.descartar(ID, "stub");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(stub.recibo()["status"], "descartado");
+    assert!(!stub.dir.exists() && !stub.rama());
+}
+
+/// Was `test_con_sesion_ocupada_se_rechaza_sin_tocar_nada` and
+/// `test_abortar_con_dev_activo_rechaza_sin_retirar`: a session not seen as
+/// over refuses and keeps everything.
+#[test]
+fn an_unobserved_session_refuses_and_keeps_the_worktree() {
+    let m = Mundo::nuevo();
+    std::fs::remove_file(m.root.join(".lanzar").join(".aviso-dev")).unwrap();
+    let (code, _, err) = m.descartar(ID, "ocupada");
+    assert_eq!(code, 2);
+    assert!(err.contains("terminada/idle"), "{err}");
+    assert!(m.dir.exists() && m.rama() && !m.ruta().exists());
+}
+
+/// Was `test_abortar_sin_worktree_rechaza`.
+#[test]
+fn without_a_worktree_nothing_is_aborted() {
+    let m = Mundo::nuevo();
+    let d = m.dir.to_string_lossy().to_string();
+    correr(&m.app, "git", &["worktree", "remove", "--force", &d]);
+    let (code, _, err) = m.descartar(ID, "sin worktree");
+    assert_eq!(code, 2);
+    assert!(
+        err.contains("el pedido no tiene worktree: nada que abortar"),
+        "{err}"
+    );
+}
+
+/// Was `test_con_recibo_no_delega_en_abort` and
+/// `DescartarReciboConCommitTest`: a delivered commit is retired over its tip
+/// and the receipt moves to `descartado`, keeping its commit.
+#[test]
+fn a_delivery_is_retired_over_its_commit() {
+    let m = Mundo::nuevo();
+    m.entregar("delivered");
+    let (code, v, err) = m.descartar(ID, "no se integra");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["status"], "descartado");
+    assert!(!m.dir.exists() && !m.rama());
+    let recibo = m.recibo();
+    assert_eq!(
+        (recibo["commit"].as_str(), recibo["motivo"].as_str()),
+        (Some(m.tip.as_str()), Some("no se integra"))
+    );
+
+    let sup = Mundo::nuevo();
+    sup.entregar("superseded");
+    let (code, _, err) = sup.descartar(ID, "superada");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(sup.recibo()["status"], "descartado");
+}
+
+/// Final, foreign and integrated deliveries are not discarded (was
+/// `DescartarReciboConCommitTest`).
+#[test]
+fn closed_verified_or_integrated_deliveries_are_refused() {
+    let m = Mundo::nuevo();
+    m.entregar("closed");
+    let (code, _, err) = m.descartar(ID, "x");
+    assert!(code == 2 && err.contains("ya está cerrada"), "{err}");
+    let mut verificado = m.recibo();
+    verificado["status"] = json!("verified");
+    verificado["verified"] = json!(m.tip);
+    std::fs::write(m.ruta(), verificado.to_string()).unwrap();
+    let (code, _, err) = m.descartar(ID, "x");
+    assert!(
+        code == 2 && err.contains("termina el cierre con cerrar --pedido"),
+        "{err}"
+    );
+
+    let ajena = Mundo::nuevo();
+    ajena.entregar("delivered");
+    let mut otra = ajena.recibo();
+    otra["branch"] = json!("dev/otra");
+    std::fs::write(ajena.ruta(), otra.to_string()).unwrap();
+    let (code, _, err) = ajena.descartar(ID, "x");
+    assert!(
+        code == 2 && err.contains("la entrega no corresponde al lanzamiento"),
+        "{err}"
+    );
+    assert_eq!(ajena.recibo(), otra);
+
+    let integrado = Mundo::nuevo();
+    integrado.entregar("delivered");
+    let main = format!("{}:refs/heads/main", integrado.tip);
+    correr(&integrado.app, "git", &["push", "-q", "origin", &main]);
+    correr(&integrado.app, "git", &["fetch", "-q", "origin"]);
+    let (code, _, err) = integrado.descartar(ID, "x");
+    assert!(
+        code == 2 && err.contains("ya está integrado en main: usa cerrar"),
+        "{err}"
+    );
+    assert!(integrado.dir.exists());
+}

@@ -4,7 +4,6 @@ Cubre el reemplazo por ticket en `encolar` (encolado y corriendo), el árbol roj
 conocido que no corre la suite (`rojo-cache`) y el retiro de la cola desde
 `descartar`. Sin suites completas: todo con dobles en las costuras de la cola.
 """
-import contextlib
 import os
 import sys
 import tempfile
@@ -14,13 +13,9 @@ from unittest import mock
 
 
 import gate.queue as gate_cola  # noqa: E402
-import messaging.mailbox as inbox  # noqa: E402
-from worktree import close as cierre  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
 from gate import runner as dw_gate  # noqa: E402
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
-from integracion import integracion  # noqa: E402
-from worktree_fixture import lento  # noqa: E402
 
 
 class ColaBase(unittest.TestCase):
@@ -80,20 +75,6 @@ class RojoCacheTest(ColaBase):
             estado, _ = gate_cola._ejecutar_entrega(self._pedido())
         registro.assert_called_once()
         self.assertEqual(estado, "ok")
-
-
-@integracion  # GATE-QUEUE-IO-NATIVE: the queue file is written by the relay binary
-@lento("the gate queue file is written by the relay binary")
-class DescartarTest(ColaBase):
-    def test_descartar_enganca_el_retiro_de_la_cola(self):
-        pedido = self.encolo("a" * 40, request_id="R-4", root=self.root)
-        with mock.patch.object(inbox, "launch_lock", return_value=contextlib.nullcontext()), \
-             mock.patch.object(cierre, "_entry",
-                               side_effect=ValueError("pedido sin lanzamiento único registrado")), \
-             mock.patch.object(cierre, "_descartar_pendiente",
-                               return_value={"id": "R-4", "status": "descartado"}):
-            cierre.descartar(self.root, "R-4", "ya no sirve", "")
-        self.assertNotIn(pedido["id"], [p["id"] for p in gate_cola._leer(self.gest)])
 
 
 if __name__ == "__main__":

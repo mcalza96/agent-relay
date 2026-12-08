@@ -26,6 +26,7 @@ import repo_base  # noqa: E402
 import harness  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
+from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 def _git(repo, *args):
@@ -87,14 +88,16 @@ class DescartarDetieneTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name).resolve()
-        self.root = str(self.base / "inbox")
+        self.root = str(self.base / "gestion" / "inbox")
         os.makedirs(os.path.join(self.root, ".lanzar"))
 
         self.project = self.base / "app"
         repo_base.clonar(self.project, origen=self.tpl_project)
         self.main = self.tpl_main
+        config_local(self.project).write_text(f'gestion = "{self.base / "gestion"}"\n')
 
-        self.workdir = str(self.base / "wt")
+        # The launch's managed location (`lanzamiento::ubicacion`): the native discard checks it.
+        self.workdir = str(self.base / ".scrum-worktrees" / "app" / self.ID)
         _git(self.project, "worktree", "add", "-b", f"dev/{self.ID}", self.workdir, self.main)
         (Path(self.workdir) / "entrega.txt").write_text("entrega\n")
         _git(self.workdir, "add", "entrega.txt")
@@ -103,7 +106,7 @@ class DescartarDetieneTest(unittest.TestCase):
 
         self.entry = {"id": self.ID, "project": str(self.project), "ticket": "T-9",
                       "pm": "PM-test", "session": "ses_x", "harness": "falso",
-                      "gestion": str(self.base), "directory": self.workdir,
+                      "gestion": str(self.base / "gestion"), "directory": self.workdir,
                       "branch": f"dev/{self.ID}", "base": self.main}
         meta = {k: self.entry[k] for k in ("id", "project", "branch", "base", "gestion", "directory")}
         gitdir = _git(self.workdir, "rev-parse", "--absolute-git-dir")
@@ -119,11 +122,9 @@ class DescartarDetieneTest(unittest.TestCase):
         self._harness = mock.patch.object(harness, "cargar",
                                           return_value=_Cargador(self.puerto))
         self._harness.start()
-        self._entry = mock.patch.object(dw_cierre, "_entry", return_value=self.entry)
-        self._entry.start()
+        (Path(self.root) / ".lanzar" / "log").write_text(json.dumps(self.entry) + "\n")
 
     def tearDown(self):
-        self._entry.stop()
         self._harness.stop()
         self.tmp.cleanup()
 

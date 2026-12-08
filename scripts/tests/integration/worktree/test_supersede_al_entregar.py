@@ -14,6 +14,7 @@ from integracion import salta_en_rapido
 import dw_fixture as fixtures  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
+from worktree import close as dw_cierre  # noqa: E402
 from worktree import delivery as dw_entrega  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from worktree import register as dw_registro  # noqa: E402
@@ -82,11 +83,11 @@ class SupersedeAlEntregarTest(fixtures.DevWorktreeFixture, unittest.TestCase):
     def test_descartar_relanzamiento_sin_entregar_no_toca_la_anterior(self):
         first = self._linea_con_entrega()
         pr = self._recibo(first["id"])["pr"]
-        rid, _retry = self._relanzar()
-        resultado = dw_entrega.abort(str(self.root), rid,
-                                     "R9 descartado sin entregar", str(self.database))
-        self.assertEqual(resultado["status"], "abortado")
-        self.assertFalse(dw_nucleo.receipt(str(self.root), rid).exists())
+        rid, retry = self._relanzar()
+        # The reap already saw the session over: the native discard does not wait on it.
+        (self.root / ".lanzar" / ".aviso-dev").write_text(retry["session"] + "\n")
+        resultado = dw_cierre.descartar(str(self.root), rid, "R9 descartado sin entregar")
+        self.assertEqual(resultado["status"], "descartado")
         anterior = self._recibo(first["id"])
         self.assertEqual((anterior["status"], anterior.get("superseded_by")),
                          ("delivered", None))

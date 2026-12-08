@@ -167,11 +167,17 @@ fn comprobar(root: &Path, id: &str, propio: &str) -> Result<(Value, Value, Value
 }
 
 /// Tells the PM which files stopped the revert in its line (`_bloqueo_revert`).
-fn bloqueo_revert(root: &Path, entry: &Value, ln: &Value, archivos: &str) {
+/// `operacion` names it: `reintegra de <id>` or `revert de Integra <id>`.
+pub(crate) fn bloqueo_revert(
+    root: &Path,
+    entry: &Value,
+    ln: &Value,
+    archivos: &str,
+    operacion: &str,
+) {
     let texto_aviso = format!(
-        "[bloqueo] reintegra de {id} en {rama} en conflicto ({archivos}): revert \
+        "[bloqueo] {operacion} en {rama} en conflicto ({archivos}): revert \
          abortado, línea intacta. Resuélvelo a mano en {dir} y repite.",
-        id = texto(entry, "id"),
         rama = texto(ln, "branch"),
         dir = texto(ln, "directory"),
     );
@@ -215,7 +221,7 @@ pub fn integrar(root: &Path, id: &str, repo: &Path) -> Result<Value, String> {
         } else {
             archivos.join(", ")
         };
-        bloqueo_revert(root, &entry, &ln, &lista);
+        bloqueo_revert(root, &entry, &ln, &lista, &format!("reintegra de {id}"));
         return Err(format!(
             "conflicto al reintegrar {id} en {} ({lista}): revert abortado, línea intacta, \
              PM avisado con [bloqueo]",

@@ -6,26 +6,18 @@ rama compartida por `--force`.
 """
 from __future__ import annotations
 
-from contextlib import ExitStack
-import contextlib
-import io
-import json
 import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from worktree import branch_guard
-from worktree import close as dw_cierre; from worktree import state as dw_nucleo
 import worktree.close as despliegue
-import gate.queue as gate_cola
 import messaging.mailbox as inbox
 
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
-from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
 
 REF = "refs/heads/dev/T-1"
@@ -90,89 +82,6 @@ class GuardaConGitReal(unittest.TestCase):
         self.ejecutar_git("update-ref", "-d", REF)
         # HEAD 0000..., pero la línea `branch` sigue en la porcelana.
         self.assertIn(f"branch {REF}", self._porcelana())
-
-
-@lento('git real: repo temporal con la rama compartida por dos pedidos')
-@integracion
-class DescartarRamaCompartida(unittest.TestCase):
-    """DESCARTAR-RAMA-CON-PR: descartar A conserva la rama de B con PR abierta.
-
-    Repo git temporal y recibos reales de la gestión; el retiro de worktrees y
-    los efectos de sesión/cola se doblan para aislar la decisión de la guarda.
-    """
-
-    RAMA = "dev/compartida"
-    PR = 7
-
-    def _git(self, *args):
-        hecho = subprocess.run(["git", "-C", self.project, *args], capture_output=True, text=True)
-        if hecho.returncode:
-            raise AssertionError(f"git {' '.join(args)}: {hecho.stderr.strip()}")
-        return hecho.stdout.strip()
-
-    def _existe(self):
-        return subprocess.run(["git", "-C", self.project, "show-ref", "--verify", "--quiet",
-                               f"refs/heads/{self.RAMA}"]).returncode == 0
-
-    def setUp(self):
-        temporal = tempfile.TemporaryDirectory(prefix="descartar-rama-")
-        self.addCleanup(temporal.cleanup)
-        base = Path(temporal.name)
-        self.root = str(base / "gestion" / "inbox")
-        (Path(self.root) / ".lanzar").mkdir(parents=True)
-        self.project = str(base / "repo")
-        Path(self.project).mkdir()
-        config_local(Path(self.project)).write_text(
-            f'gestion = "{base / "gestion"}"\n')
-        self._git("init", "-q", "-b", "main")
-        self._git("config", "user.email", "prueba@example.com")
-        self._git("config", "user.name", "Prueba")
-        (Path(self.project) / "f.txt").write_text("contenido\n")
-        self._git("add", "f.txt")
-        self._git("commit", "-qm", "inicial")
-        self.tip = self._git("rev-parse", "HEAD")
-        self._git("branch", self.RAMA)
-        self.ids = {}
-        for letra in ("A", "B"):
-            pid = f"T-1--PM-x--{letra}"
-            directorio = str(base / ".scrum-worktrees" / Path(self.project).name / pid)
-            entry = {"id": pid, "project": self.project, "ticket": "T-1", "pm": "PM-x",
-                     "session": f"ses-{letra}", "branch": self.RAMA, "rama_pr": self.RAMA,
-                     "base": self.tip, "gestion": str(base / "gestion"),
-                     "directory": directorio}
-            with (Path(self.root) / ".lanzar" / "log").open("a") as f:
-                f.write(json.dumps(entry) + "\n")
-            datos = dict(entry, status="delivered", commit=self.tip, pr=self.PR,
-                         pr_branch=self.RAMA, pr_head=self.tip)
-            dw_nucleo.receipt(self.root, pid).write_text(json.dumps(datos))
-            self.ids[letra] = pid
-
-    def _descartar(self, letra):
-        pila = ExitStack()
-        self.addCleanup(pila.close)
-        pila.enter_context(patch.object(gate_cola, "retirar_pedido"))
-        pila.enter_context(patch.object(dw_cierre, "_idle"))
-        pila.enter_context(patch.object(dw_cierre, "_en_main", return_value=False))
-        pila.enter_context(patch.object(dw_cierre, "revertir_integra"))
-        pila.enter_context(patch.object(dw_cierre, "_commit",
-                                       side_effect=lambda _repo, valor: valor))
-        pila.enter_context(patch.object(dw_cierre, "_retirar_worktree"))
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            resultado = dw_cierre.descartar(self.root, self.ids[letra], "ya no va", "db-falsa")
-        return resultado, stderr.getvalue()
-
-    def test_descartar_A_conserva_la_rama_y_descartar_B_la_borra(self):
-        primero, aviso = self._descartar("A")
-        self.assertEqual(primero["status"], "descartado")
-        self.assertTrue(self._existe(),
-                        "descartar A borró la rama que sigue viva en B con PR abierta")
-        self.assertIn("no se borra", aviso)
-        self.assertIn(self.RAMA, aviso)
-
-        segundo, _aviso = self._descartar("B")
-        self.assertEqual(segundo["status"], "descartado")
-        self.assertFalse(self._existe())
 
 
 if __name__ == "__main__":
