@@ -75,9 +75,9 @@ def exigir(entry: dict, sha: str) -> None:
         raise ValueError(f"entrega rechazada: reglas no corrieron ({exc}). {SUFIJO}") from None
     if hecho.returncode != 0:
         salida = (hecho.stdout or "") + (hecho.stderr or "")
-        lineas = [linea for linea in salida.splitlines() if linea.strip()]
-        cola = "\n".join(lineas[-ULTIMAS_LINEAS:])
+        cola = "\n".join([linea for linea in salida.splitlines() if linea.strip()][-ULTIMAS_LINEAS:])
         error = ValueError(f"entrega rechazada: reglas en rojo: {cola}. {SUFIJO}")
-        error.fallos = [f"{modulo}.{test}" for test, modulo in re.findall(r"^(?:FAIL|ERROR): (\S+) \(([\w.]+)\)", salida, re.M)][:3]
+        fallos = [f"{modulo}.{test}" for test, modulo in re.findall(r"^(?:FAIL|ERROR): (\S+) \(([\w.]+)\)", salida, re.M)]
+        error.fallos = fallos if (summary := re.search(r"^FAILED \(([^)]*)\)", salida, re.M)) and len(fallos) >= sum(int(n) for _, n in re.findall(r"(failures|errors)=(\d+)", summary.group(1))) else None
         raise error
     return None
