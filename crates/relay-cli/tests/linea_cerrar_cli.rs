@@ -127,6 +127,18 @@ fn a_merged_line_without_a_worktree_lock_retires_through_the_cli() {
     assert_eq!(registro["closed"], json!(merge), "{registro}");
 }
 
+/// Was `test_close_line_acepta_sha_ancestro_sin_suites`: main moved past the merge.
+#[test]
+fn an_older_merge_sha_already_behind_main_still_closes() {
+    let l = linea();
+    let merge = l.mergear();
+    git(&l.repo, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    git(&l.repo, &["push", "-q", "origin", "HEAD:main"]);
+    let (code, out, err) = l.cerrar("x", &merge);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains(&merge) && !l.dir.exists(), "{out}");
+}
+
 /// Was `test_cierre_linea_postmerge::test_fallo_del_cierre_de_linea_llega_al_cli`:
 /// a failed line close never exits 0.
 #[test]
@@ -140,4 +152,49 @@ fn a_failed_line_close_exits_non_zero() {
     assert_eq!(code, 2, "a tip off main does not close");
     assert!(!err.is_empty());
     assert!(l.dir.exists(), "nothing retired on failure");
+}
+
+/// `cerrar_tras_merge --linea` (was `close._cerrar_merge_linea`).
+fn tras_merge(l: &Linea, sha: &str) -> (i32, String) {
+    let entry = json!({"id": "T-4--PM-a--004", "pm": "PM-a", "project": l.repo});
+    std::fs::write(l.root.join(".lanzar/log"), format!("{entry}\n")).expect("log");
+    let r = l.root.to_str().expect("utf8");
+    let args = format!(
+        "dev_worktree cerrar_tras_merge {r} --linea x --pedido {} --pr 7 --sha {sha}",
+        entry["id"].as_str().expect("id")
+    );
+    let o = Command::new(env!("CARGO_BIN_EXE_relay"))
+        .env("SCRUM_TEST_REPO", "1")
+        .args(args.split(' '))
+        .output()
+        .expect("relay");
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stderr).into(),
+    )
+}
+
+#[test]
+fn a_merged_line_closes_notifies_its_pm_once_and_wakes_the_sweep() {
+    let l = linea();
+    let merge = l.mergear();
+    assert_eq!(tras_merge(&l, &merge).0, 0);
+    let leer = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    let buzon = leer(l.root.join("PM-a.md"));
+    let avisos = buzon.matches("línea x integrada: PR #7").count();
+    assert_eq!(avisos, 1, "{buzon}");
+    let barrido = leer(l.root.join(".consumidores/barrido_maquina.log"));
+    assert_eq!(barrido.matches("en suite").count(), 1);
+}
+
+#[test]
+fn a_failed_line_close_after_the_merge_names_the_close_to_run() {
+    let l = linea();
+    let main = git(&l.repo, &["rev-parse", "main"]);
+    let (code, err) = tras_merge(&l, &main);
+    let pendiente = err.contains("cierre de la línea quedó pendiente");
+    assert!(
+        code == 2 && pendiente && err.contains("--linea x --integrado"),
+        "{err}"
+    );
 }

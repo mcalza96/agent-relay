@@ -60,13 +60,6 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         with self.assertRaisesRegex(ValueError, 'no se lanzó en una línea'):
             integrar_pedido(self.root, e['id'], self.database, self.project)
 
-    def test_squash_de_la_linea_no_cierra_en_falso(self):
-        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
-        self.git('merge', '-q', '--squash', 'pm/repost'); self.git('commit', '-qm', 'squash')
-        with self.assertRaisesRegex(ValueError, 'merge commit'):
-            _lc_cierre.close_line(str(self.root), 'repost', self.git('rev-parse', 'main'))
-        self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())['status'], 'delivered')
-
     def test_linea_de_otro_pm_se_rechaza(self):
         abrir_linea(str(self.root), 'repost', 'PM-otro', str(self.project))
         with self.assertRaisesRegex(ValueError, 'otro PM'):
@@ -108,30 +101,9 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.git('merge', '--no-ff', '-m', 'Merge PM line repost', 'pm/repost')
         integrada = self.git('rev-parse', 'main')
         worktree_fixture.integrar_en_remoto(self.project, integrada, main_local=integrada)
-        result = _lc_cierre.close_line(str(self.root), 'repost', integrada)
+        result = _lc_cierre._nativo('cerrar', str(self.root), '--linea', 'repost', '--integrado', integrada)
         self.assertEqual(result['cerrados'], [e1['id']])
         self.assertEqual(json.loads(dw_nucleo.receipt(str(self.root), e2['id']).read_text())['status'], 'descartado')
-
-    def test_close_line_acepta_sha_ancestro_sin_suites(self):
-        # M-154 (caso dream-f8): cerrar --linea X --sincronizar con un SHA
-        # ancestro de main que contiene el merge cierra sin correr suites.
-        _, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
-        self.register_pr(e1, self.git('rev-parse', 'pm/repost'), branch='pm/repost', linea=True)
-        dw_registro.registrar_sin_preview(str(self.root), e1['id'], 1)
-        self.git('checkout', 'main')
-        self.git('merge', '--no-ff', '-m', 'Merge PM line repost', 'pm/repost')
-        viejo = self.git('rev-parse', 'main')
-        (self.project / 'ajeno.txt').write_text('avance posterior\n')
-        self.git('add', 'ajeno.txt'); self.git('commit', '-qm', 'avance posterior')
-        self.git('push', '-q', 'origin', 'main')
-        self.assertNotEqual(self.git('rev-parse', 'main'), viejo)
-        with patch.object(dw_cierre, 'gate',
-                          side_effect=AssertionError('cerrar no corre el gate')) as gate:
-            result = _lc_cierre.close_line(str(self.root), 'repost', viejo,
-                                   synchronize=True)
-        gate.assert_not_called()
-        self.assertEqual((result['closed'], result['cerrados']), (viejo, [e1['id']]))
-        self.assertFalse(Path(e1['directory']).exists())
 
 @salta_en_rapido
 class LineaRevertTest(unittest.TestCase):

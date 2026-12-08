@@ -64,17 +64,6 @@ class Base(unittest.TestCase):
 
 
 class DisparoMergeTest(Base):
-    def test_02_cierre_linea_dispara_solo_con_entradas(self):
-        self.parches_cierre()
-        result = {"cerrados": ["T-1"], "sin_integrar": []}
-        dw_cierre._cerrar_merge_linea(
-            self.root, "LINEA", [], result, ["T-1"], 7, "m" * 40)
-        self.assertEqual(self.sueltos(), [])
-        entradas = [({"pm": "PM-x"}, {"pr_head": "abc"})]
-        dw_cierre._cerrar_merge_linea(
-            self.root, "LINEA", entradas, result, ["T-1"], 7, "m" * 40)
-        self.assertEqual(self.sueltos(), [("suelto", "barrido_maquina", self.root)])
-
     def test_04_la_skill_se_instala_antes_del_disparo(self):
         self.parches_cierre()
 
