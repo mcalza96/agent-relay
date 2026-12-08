@@ -532,6 +532,9 @@ fn main() {
             if args.first().is_some_and(|a| a == "show") {
                 std::process::exit(config::mostrar(&args[1..]));
             }
+            if args.first().is_some_and(|a| a == "env-cache") {
+                std::process::exit(config::env_cache(&args[1..]));
+            }
         }
         // RUST-32: `avisos pasar` is native (single call point for the sweep).
         "avisos" => {
