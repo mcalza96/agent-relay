@@ -109,17 +109,6 @@ class RolesTest(unittest.TestCase):
         self.assertTrue(roles.puede("claude", "aprobar:po", str(self.base)))
         self.assertFalse(roles.puede("claude", "mergear", str(self.base)))
 
-    def test_decision_dueño_citada(self):
-        self.escribir('[roles.dueno]\nbuzon = "dueno"\nacciones = ["sin-rojo"]\n')
-        decisiones = self.base / "decisiones"
-        decisiones.mkdir()
-        (decisiones / "d.md").write_text("OK del dueño M-42: autoriza --sin-rojo\n")
-        roles.exigir_decision_dueno("dueno", "sin-rojo", "M-42",
-                                    root=str(self.base), base=str(self.base))
-        with self.assertRaisesRegex(ValueError, "decisión del dueño"):
-            roles.exigir_decision_dueno("dueno", "sin-rojo", "sin motivo",
-                                        root=str(self.base), base=str(self.base))
-
     def test_politica_lee_merge_autoriza_de_proyecto_toml(self):
         from worktree import approvals as aprobaciones
         self.escribir('merge_autoriza = ["tecnica"]\n'

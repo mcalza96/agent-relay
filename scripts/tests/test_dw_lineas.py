@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dw_fixture import (DevWorktreeFixture, abrir_linea, integrar_pedido, DevWorktreeHelpers, HarnessEstadoFixture, Path, _BASE, _FIXTURE_TEMPS, _HUERFANOS_SIMULADOS, _PLANTILLA, _PLANTILLAS, _congelar_prefijo, _construir_base, _fixture_base, _junit_falso, _parchear, _restaurar_copia, dw, dw_cierre, dw_entrega, dw_gate, dw_nucleo, dw_registro, gate_cola, harness, inbox, install, integracion, json, os, patch, pr_watch, repo_base, salta_en_rapido, shutil, subprocess, sys, tempfile, unittest, wake_nucleo, worktree_fixture)  # noqa: F401 -- dobles y fixtures en una sola copia
-from worktree import close as _lc_cierre; from worktree import delivery as _lc_entrega; from core import records as _lc_records  # noqa: F401 -- ancla de la selección incremental
+from worktree import close as _lc_cierre; from worktree import delivery as _lc_entrega  # noqa: F401 -- ancla de la selección incremental
 
 @salta_en_rapido
 class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.TestCase):
@@ -80,7 +80,7 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertEqual(self.git('branch', '--list', 'pm/nueva', 'pm/nuevo'), '')
 
     def test_line_requests_descartado_no_bloquea_cierre(self):
-        """D-319: un recibo descartado con linea_integrada no cuenta como pendiente y no bloquea busy ni close_line."""
+        """D-319: un recibo descartado no bloquea close_line (el filtro vive en Rust: lineas_cierre::pendientes)."""
         ln, e1, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001')
         e2 = self.launch('T-2--PM-test--002', linea='repost')
         sha2 = self.commit(e2, 'descartado')
@@ -89,10 +89,6 @@ class DevWorktreeLineasTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         data2 = json.loads(path2.read_text())
         data2.update(status='descartado', linea_integrada=sha2, motivo='test D-319', linea='repost')
         path2.write_text(json.dumps(data2))
-        pendientes = _lc_records.line_requests(str(self.root), 'repost')
-        self.assertEqual([d['id'] for d in pendientes], [e1['id']])
-        busy = [d['id'] for d in _lc_records.line_requests(str(self.root), 'repost') if d.get('linea_integrada')]
-        self.assertEqual(busy, [e1['id']])
         import shutil
         shutil.rmtree(e2['directory'])
         self.register_pr(e1, self.git('rev-parse', 'pm/repost'), branch='pm/repost', linea=True)

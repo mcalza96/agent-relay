@@ -332,13 +332,3 @@ def escribir_demanda(gestion: str, *, turno: int | None = None, ahora=None) -> b
         pass
     return bool(hay)
 
-
-def demanda_de_barrido(gestion: str, *, ahora=None) -> bool:
-    """Demanda de otra gestión según el archivo del barrido (`plan.demanda`)."""
-    import core.projects as proyectos  # perezoso: el turno del fondo vive en el registro
-    return bool(_respuesta("plan.demanda",
-                           {"gestion": str(gestion),
-                            "ahora": time.time() if ahora is None else ahora,
-                            "turno": proyectos.turno_actual(),
-                            "memo_dir": _memo_demanda(),
-                            "casa": _casa()})["demanda"])
