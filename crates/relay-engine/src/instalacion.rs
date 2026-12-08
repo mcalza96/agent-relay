@@ -62,9 +62,16 @@ pub fn recortar_log(camino: &Path, tope: usize) {
 
 /// The single per-machine plist: every registered project is served by one
 /// daemon reading the same registry. Printing only; never writes.
+/// `self_hosted` carries `SCRUM_SELF_HOSTED` to the launcher the motor runs:
+/// without it a self-hosted project fails the canonical-entries check.
 #[must_use]
-pub fn plist(binario: &str, casa: &str, path_gate: &str) -> String {
+pub fn plist(binario: &str, casa: &str, path_gate: &str, self_hosted: &str) -> String {
     let label = MOTOR_LABEL;
+    let auto = if self_hosted.is_empty() {
+        String::new()
+    } else {
+        format!("\t\t<key>SCRUM_SELF_HOSTED</key>\n\t\t<string>{self_hosted}</string>\n")
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -83,7 +90,7 @@ pub fn plist(binario: &str, casa: &str, path_gate: &str) -> String {
 		<string>{casa}</string>
 		<key>PATH</key>
 		<string>{path_gate}</string>
-	</dict>
+{auto}	</dict>
 	<key>KeepAlive</key>
 	<true/>
 	<key>RunAtLoad</key>
@@ -152,6 +159,7 @@ pub fn install_plan(
     binary: &str,
     casa: &str,
     path_gate: &str,
+    self_hosted: &str,
     remove_legacy: bool,
 ) -> Vec<InstallAction> {
     let agents = agents_dir(home);
@@ -159,7 +167,7 @@ pub fn install_plan(
     let mut plan = vec![
         InstallAction::WriteMotor {
             dest: motor.clone(),
-            text: plist(binary, casa, path_gate),
+            text: plist(binary, casa, path_gate, self_hosted),
         },
         InstallAction::LoadMotor { dest: motor },
     ];
