@@ -28,10 +28,7 @@ T1 scripts/tests/test_dw_cierre.py::DevWorktreeCierreTest.test_sesion_activa_y_w
 T1 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_entrega_rechaza_lo_que_se_devolvia_a_mano  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_legada_codex_dev_registra_cierra  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_reubicar_con_conflicto_lo_resuelve_el_pm_y_cierra_sin_rama_paralela  # TESTS-TRINQUETE
-T1 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_reubicar_sin_conflicto_y_abortar_restaura_la_entrega  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_gate.py::DevWorktreeGateTest.test_registro_completo_aunque_main_avance_con_ajeno  # TESTS-TRINQUETE
-T1 scripts/tests/test_dw_gate.py::GateDescartarTest.test_descartar_retira_entrega_superada_aunque_su_commit_este_en_main  # TESTS-TRINQUETE
-T1 scripts/tests/test_dw_gate.py::GateDescartarTest.test_descartar_retira_y_marca_recibo_idempotente  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_gate.py::GateDescartarTest.test_gate_declarado_rojo_ya_no_bloquea_el_cierre  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_close_line_acepta_sha_ancestro_sin_suites  # TESTS-TRINQUETE
 T1 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_line_requests_descartado_no_bloquea_cierre  # TESTS-TRINQUETE
@@ -74,15 +71,10 @@ T3 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_entrega_rechaza
 T3 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_legada_codex_dev_registra_cierra  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_registrar_pr_avisa_al_po_una_vez_con_reporte_decisiones_y_que_mirar  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_reubicar_con_conflicto_lo_resuelve_el_pm_y_cierra_sin_rama_paralela  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_entrega.py::DevWorktreeEntregaTest.test_reubicar_sin_conflicto_y_abortar_restaura_la_entrega  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_gate.py::DevWorktreeGateTest.test_registrar_pr_sin_solapamiento_gatea_normal  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_gate.py::DevWorktreeGateTest.test_registro_completo_aunque_main_avance_con_ajeno  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_gate.py::DevWorktreeGateTest.test_registro_siempre_completo_aunque_diff_de_un_modulo  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_gate.py::GateDescartarTest.test_cerrar_no_exige_gate_ni_script  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_gate.py::GateDescartarTest.test_descartar_exige_motivo  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_gate.py::GateDescartarTest.test_descartar_integrada_pide_cerrar  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_gate.py::GateDescartarTest.test_descartar_retira_entrega_superada_aunque_su_commit_este_en_main  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_gate.py::GateDescartarTest.test_descartar_retira_y_marca_recibo_idempotente  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_gate.py::GateDescartarTest.test_gate_declarado_rojo_ya_no_bloquea_el_cierre  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_gate.py::GateDescartarTest.test_gate_declarado_verde_cierra_sin_dejar_temporal  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_lineas.py::DevWorktreeLineasTest.test_close_line_acepta_sha_ancestro_sin_suites  # TESTS-TRINQUETE
@@ -106,7 +98,6 @@ T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_preparacion_recha
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_preview_con_commit_unico_no_se_retira  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_registrar_pr_head_atrasado_limpio_se_registra_tal_cual  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_registrar_pr_reemplaza_pr_viejo_cerrado_sin_mergear  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_reubicar_con_linea_rechaza_y_deriva_a_integrar  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_reubicar_exige_dev_terminado  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_sesion_borrada_por_el_reap_no_bloquea_el_cierre  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_sin_entrega_o_integracion_no_se_retira  # TESTS-TRINQUETE

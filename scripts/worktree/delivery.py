@@ -191,10 +191,9 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         proyectar_recibo(root, prev["id"], "superseded", superseded_by=request_id)
 
 
-def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dict:
-    """Punto de entrada del comando: el retiro vive en `cierre`, sin import cruzado."""
-    from worktree import close as _cierre
-    return _cierre.retirar_no_finales(root, ticket, motivo, db_path)
+def retirar_no_finales(root: str, ticket: str, motivo: str) -> dict:  # RUST-66: native
+    from worktree.close import _nativo
+    return _nativo("retirar_ticket", root, "--ticket", ticket, "--motivo", motivo)
 
 
 def completar(root: str, request_id: str, sha: str) -> dict:

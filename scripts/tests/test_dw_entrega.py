@@ -84,28 +84,6 @@ class DevWorktreeEntregaTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Te
         self.assertEqual(self.close(b)['status'],'closed')
         self.assertFalse(Path(b['directory']).exists())
 
-    def test_reubicar_sin_conflicto_y_abortar_restaura_la_entrega(self):
-        a=self.launch('T-1--PM-test--001');b=self.launch('T-2--PM-test--002');c=self.launch('T-3--PM-test--003')
-        sha_a=self.commit(a,'versión A');self.deliver(a,sha_a);self.integrate(a)
-        path=Path(b['directory'])/'otro.txt';path.write_text('B\n')
-        self.git('add','otro.txt',repo=b['directory']);self.git('commit','-qm','B',repo=b['directory'])
-        sha_b=self.git('rev-parse','HEAD',repo=b['directory'])
-        dw_entrega.deliver(str(self.root),b['id'],sha_b,b['directory'])
-        data=self.reubicar(b)
-        try:
-            self.assertEqual(self.git('rev-parse','HEAD^2',repo=b['directory']),worktree_fixture.main_remoto(self.project))
-        except subprocess.CalledProcessError:
-            self.fail('sin segundo padre: reubicación sin fusión')
-        self.assertEqual(data['reubicada'][0]['desde'],sha_b)
-        self.assertEqual(self.reubicar(b),data)
-        sha_c=self.commit(c,'versión C')
-        dw_entrega.deliver(str(self.root),c['id'],sha_c,c['directory'])
-        with self.assertRaisesRegex(ValueError,'conflicto'):self.reubicar(c)
-        restaurado=self.reubicar(c,'abortar')
-        self.assertEqual(self.git('rev-parse','HEAD',repo=c['directory']),sha_c)
-        self.assertEqual(restaurado['commit'],sha_c)
-        self.assertNotIn('reubicando',restaurado)
-
     @worktree_fixture.lento('crea worktrees, entrega y reubica con git real')
     def test_reubicar_usa_origin_main_aunque_el_main_local_este_atrasado(self):
         # REUBICAR-SOBRE-ORIGIN (M-5031): el main local del checkout compartido

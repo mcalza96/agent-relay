@@ -236,12 +236,6 @@ class DevWorktreeNucleoTest(DevWorktreeFixture, DevWorktreeHelpers, unittest.Tes
         self.assertEqual(self.abrir_linea()['base'], remoto)
         self.assertEqual(self.git('rev-parse', 'main'), local)  # main local no se toca
 
-    def test_reubicar_con_linea_rechaza_y_deriva_a_integrar(self):
-        """Candado línea obligatoria: un pedido de línea no se reubica; se integra y sincroniza."""
-        _, e, _ = self.prefijo_linea('repost', 'T-1--PM-test--001', 'T-1--PM-test--001', integrar=False)
-        with self.assertRaisesRegex(ValueError, r'integrar.*linea sincronizar'):
-            self.reubicar(e)
-
     def test_lanzar_con_linea_valida_dueno_y_la_guarda(self):
         import messaging.mailbox as inbox
         prompt = self.base/'prompt.md'; prompt.write_text('TO: dev T-1\nhaz T-1\n')

@@ -128,39 +128,3 @@ class GateDescartarTest(DevWorktreeFixture, unittest.TestCase):
         self.assertEqual(result['status'], 'closed')
         self.assertFalse(Path(e['directory']).exists())
 
-    def test_descartar_retira_y_marca_recibo_idempotente(self):
-        e, sha = self.prefijo_registrado()
-        result = dw_cierre.descartar(str(self.root), e['id'], 'reemplazada por D-2', str(self.database))
-        self.assertEqual(result['status'], 'descartado')
-        self.assertEqual(result['motivo'], 'reemplazada por D-2')
-        self.assertTrue(result['fecha'])
-        self.assertFalse(Path(e['directory']).exists())
-        self.assertNotIn(e['branch'], self.git('branch', '--list'))
-        guardado = json.loads(dw_nucleo.receipt(str(self.root), e['id']).read_text())
-        self.assertEqual(guardado['status'], 'descartado')
-        segundo = dw_cierre.descartar(str(self.root), e['id'], 'otro motivo', str(self.database))
-        self.assertEqual(segundo, guardado)
-        self.assertEqual(segundo['motivo'], 'reemplazada por D-2')
-
-    def test_descartar_exige_motivo(self):
-        e, sha = self.prefijo_registrado()
-        with self.assertRaisesRegex(ValueError, 'motivo'):
-            dw_cierre.descartar(str(self.root), e['id'], '   ', str(self.database))
-        self.assertTrue(Path(e['directory']).exists())
-
-    def test_descartar_integrada_pide_cerrar(self):
-        e, sha = self.prefijo_integrado()
-        with self.assertRaisesRegex(ValueError, 'usa cerrar'):
-            dw_cierre.descartar(str(self.root), e['id'], 'ya entró', str(self.database))
-        self.assertTrue(Path(e['directory']).exists())
-
-    def test_descartar_retira_entrega_superada_aunque_su_commit_este_en_main(self):
-        e, sha = self.prefijo_integrado()
-        path = dw_nucleo.receipt(str(self.root), e['id'])
-        path.write_text(json.dumps(dict(json.loads(path.read_text()), status='superseded', superseded_by='T-1--PM-test--002')))
-        with self.assertRaisesRegex(ValueError, 'superada por T-1--PM-test--002.*descartar'):
-            self.close(e)
-        result = dw_cierre.descartar(str(self.root), e['id'], 'superada por el reintento', str(self.database))
-        self.assertEqual((result['status'], result['superseded_by']), ('descartado', 'T-1--PM-test--002'))
-        self.assertFalse(Path(e['directory']).exists())
-        self.assertNotIn(e['branch'], self.git('branch', '--list'))

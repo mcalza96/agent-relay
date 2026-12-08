@@ -537,14 +537,14 @@ def _escribir_decision(raiz: str, ticket: str, estado: str, nota: str | None, ho
     gmod.commitear(gr, [os.path.relpath(os.path.abspath(ruta), gr)], f"gestion: status.py {verbo} {ticket} {estado}")
     return f"{ticket}: {actual} → {estado} en {ruta}"
 
-def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str | None = None, retirar=None) -> str:
+def marcar(raiz: str, ticket: str, nuevo: str, nota: str | None = None, hoy: str | None = None) -> str:
     """Escribe SOLO una decisión a mano; `dropped`/`deferred` retiran los pedidos del ticket."""
     if nuevo in DERIVADOS: raise ValueError(f"{ticket}: {nuevo} se deriva de los recibos y de main; no se escribe a mano")
     if nuevo not in MANUALES: raise ValueError(f"«{nuevo}» no es un estado a mano; usa uno de: {', '.join(MANUALES)} ({', '.join(DERIVADOS)} se derivan)")
     if nuevo in CON_NOTA and not (nota or "").strip(): raise ValueError(f"{ticket}: {nuevo} exige --nota con el porqué")
     resultado = _escribir_decision(raiz, ticket, nuevo, nota, hoy, "marcar")
-    if nuevo in ("dropped", "deferred"):
-        resultado += (retirar or retirar_no_finales)(_root(raiz), ticket, nota or nuevo, "").get("aviso", "")
+    if nuevo in ("dropped", "deferred") and os.path.exists(os.path.join(_paths.queue_dir(_root(raiz)), "log")):
+        resultado += retirar_no_finales(_root(raiz), ticket, nota or nuevo).get("aviso", "")
     return resultado
 
 def reactivar(raiz: str, ticket: str, nota: str | None = None, hoy: str | None = None) -> str:
