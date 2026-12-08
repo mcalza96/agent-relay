@@ -190,15 +190,6 @@ def _validar_blobs(project: str, base: str, entradas: dict) -> None:
 
 
 
-def marker_coincide(marker: dict | None, entry: dict) -> bool:
-    """Igualdad sobre los campos gestionados del marker, no sobre el dict entero.
-
-    Así un retry con `rama_pr` (o cualquier clave extra futura) cierra contra un
-    marker que no la trae, sin dejar de rechazar un campo gestionado distinto.
-    """
-    return marker is not None and all(marker.get(key) == entry[key] for key in CAMPOS_MARKER)
-
-
 
 def _location(project: str, request_id: str) -> tuple[str, str]:
     parent = Path(project).parent / ".scrum-worktrees" / Path(project).name
@@ -414,40 +405,6 @@ def _clean(directory: str) -> None:
 CIERRE_PENDIENTE = "cierre pendiente:"
 
 
-def cierre_pendiente(root: str, request_id: str, entry: dict, data: dict,
-                     pr: int, sha: str, exc: Exception, cita: str,
-                     en_main: bool) -> dict:
-    """Merge en main con cierre fallido: pendiente en el recibo y un aviso por hecho.
-
-    El recibo sigue `delivered` para que el reconciliador reintente SOLO el cierre;
-    el gate del merge ya terminó y no se reencola. Dedup por (pr, head, main):
-    G-2457 y G-2459 comparten un solo aviso. Sin merge en main, sigue el error de hoy.
-    """
-    import messaging.routing as ruteo
-    from messaging.store import proyectar_recibo
-
-    if not en_main:
-        raise ValueError(f"merge hecho ({sha[:12]}) pero el cierre quedó pendiente: {exc}. Cuando se resuelva: {cita}") from exc
-    head = data.get("pr_head") or data.get("commit") or ""
-    clave = f"{pr}:{head}:{sha}"
-    vistos = [(d.get("cierre-pendiente") or {}) for _id, d, _ruta in recibos(root)]
-    if any(p.get("hecho") == clave for p in vistos):
-        return {"estado": "ok", "cierre-pendiente": next(p for p in vistos if p.get("hecho") == clave)}
-    pendiente = {"hecho": clave, "pr": pr, "head": head, "main": sha,
-                 "motivo": str(exc).strip()}
-    proyectar_recibo(root, request_id, None, **{
-        "cierre-pendiente": pendiente, "avisado_ts": time.time(),
-        "excepcion": {"regla": "reconciliar", "motivo": pendiente["motivo"],
-                      "commit": data.get("commit")}})
-    ticket = entry.get("ticket") or request_id.split("--")[0]
-    texto = (f"[encargo] {ticket}: merge de PR #{pr} en main {sha[:12]} con "
-             f"{CIERRE_PENDIENTE} {pendiente['motivo']}. El cierre se reintenta "
-             "solo; no se repite el gate del merge.")
-    ruteo.enviar(root, "tecnico", "mergear", texto, pm=entry.get("pm"),
-                 ticket=ticket, pr=pr, **ruteo.hecho_merge(pr, head, f"cierre pendiente en {sha[:12]}"))
-    return {"estado": "ok", "cierre-pendiente": pendiente}
-
-
 def cerrar_pendiente_fila(gestion: str, pedido_id: str, pendiente: dict) -> None:
     """Marca la fila ya terminada con el cierre pendiente, aparte del veredicto ok."""
     import gate.queue as gate_cola
@@ -479,12 +436,6 @@ def clase_del_pedido(entry: dict) -> str:
     """
     import board.focus as focus  # perezoso: focus no importa el núcleo al cargarse
     return focus.clase_ticket(_ruta_ticket(entry))
-
-
-def _reporte(entry: dict) -> Path | None:
-    """Ruta del reporte del ticket si el ticket existe en gestión; None si no hay ticket."""
-    tk = _ruta_ticket(entry)
-    return tk.parent.parent / "reports" / tk.name if tk is not None else None
 
 
 ADAPTERS = Path(puerto._dir_adapters())
@@ -647,11 +598,6 @@ def _integrated(entry: dict, sha: str, tip: str) -> None:
     if not lines or any(not line.startswith("- ") for line in lines):
         raise ValueError("el commit entregado todavía no está integrado en main")
 
-
-
-def close_command(root: str, request_id: str, sha: str = "<SHA-main>") -> str:
-    return shlex.join([_contrato.INTERPRETE, _contrato.HERRAMIENTA, "cerrar", str(Path(root).resolve()),
-                       "--pedido", request_id, "--integrado", sha, "--sincronizar"])
 
 
 # Dueño 2026-11-17 (TEMPORIZADORES en costos): una auditoría de solo lectura no deja commit ni PR,

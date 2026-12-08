@@ -65,10 +65,10 @@ class Base(unittest.TestCase):
         return aprobaciones.alarma_merge_rojo(str(self.root), pedido, "rechazado", detalle)
 
     def cerrar(self, head=X, sha=MERGE, pid="T-703"):
-        data = {"id": pid, "status": "delivered", "pr_head": head}
-        entry = {"id": pid, "pm": PM}
-        return dw_cierre.cerrar_merge_pedido(
-            str(self.root), pid, entry, data, PR, sha, "db-falsa")
+        """The close notice `relay dev_worktree cerrar_tras_merge` sends: same fact key."""
+        ruteo.enviar(str(self.root), "resultado", "mergear", pm=PM,
+                     texto=f"[encargo] {pid} integrado: PR #{PR} mergeado en main {sha[:12]}",
+                     **ruteo.hecho_merge(PR, head, "ok"))
 
     def avisar(self, head=X, sha=MERGE, mid="G-a"):
         pedido = {"id": mid, "tipo": "merge", "pr": PR, "head": head,

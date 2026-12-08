@@ -52,13 +52,6 @@ class ComandoHerramientaTest(unittest.TestCase):
         self.assertNotIn("Traceback", resultado.stderr)
 
     @integracion
-    @lento('subprocess: dev_worktree.py cerrar --help en intérprete nuevo')
-    def test_close_command_sale_de_la_constante_y_correa(self):
-        comando = dw_nucleo.close_command("/tmp/inbox", "T-1", "a" * 40)
-        self.assertIn(f"{_contrato.INTERPRETE} {_contrato.HERRAMIENTA} cerrar", comando)
-        self._corre_ayuda(comando)
-
-    @integracion
     @lento('subprocess: dev_worktree.py cerrar --sin-merge --help en intérprete nuevo')
     def test_close_sin_merge_command_sale_de_la_constante_y_correa(self):
         comando = dw_nucleo.close_sin_merge_command("/tmp/inbox", "T-1", "/tmp/reporte.md")

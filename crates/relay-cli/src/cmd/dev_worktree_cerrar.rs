@@ -274,27 +274,33 @@ fn cerrar_manual(
 
 /// FONDO-A-EVENTOS: a close frees a slot, so it wakes the launcher (`suelto`).
 pub(crate) fn soltar_lanzador(root: &Path) {
+    soltar(
+        root,
+        "lanzar",
+        Some(&root.join(".lanzar").join("lanzar.lock")),
+    );
+}
+
+/// `core.projects.suelto`: wakes the consumer `nombre` over `root`, best-effort.
+pub(crate) fn soltar(root: &Path, nombre: &str, candado: Option<&Path>) {
     let Ok(relay) = std::env::current_exe() else {
         return;
     };
     let argv = [
         relay.display().to_string(),
-        "lanzar".into(),
+        nombre.into(),
         root.display().to_string(),
     ];
-    let candado = root.join(".lanzar").join("lanzar.lock");
     let env: Vec<(String, String)> = std::env::vars().collect();
-    consumidor::asegurar(
-        &Evento {
-            nombre: "lanzar",
-            raiz: root,
-            argv: &argv,
-            log: None,
-            env: &env,
-            candado: Some(&candado),
-        },
-        &MaquinaReal,
-    );
+    let evento = Evento {
+        nombre,
+        raiz: root,
+        argv: &argv,
+        log: None,
+        env: &env,
+        candado,
+    };
+    consumidor::asegurar(&evento, &MaquinaReal);
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {

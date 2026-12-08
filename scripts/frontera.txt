@@ -88,7 +88,6 @@ T3 scripts/tests/test_dw_lineas.py::LineaRevertTest.test_retomar_tras_pausa_rein
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_aislamiento_entre_copias_en_orden_inverso  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_cherry_pick_integrado_es_valido  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_cierre_registra_integrado_sin_desplegar_por_cupo  # TESTS-TRINQUETE
-T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_comando_contiene_root_e_id_reales  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_crea_desde_main_bloquea_y_recupera_mismo_pedido  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_entrega_nueva_usa_rama_dev  # TESTS-TRINQUETE
 T3 scripts/tests/test_dw_nucleo.py::DevWorktreeNucleoTest.test_fallido_no_deja_procesos_con_cwd_en_el_temporal  # TESTS-TRINQUETE

@@ -217,6 +217,7 @@ pub fn asegurar(e: &Evento, m: &dyn Maquina) -> Resultado {
         .log
         .map_or_else(|| ruta(e.raiz, e.nombre, "log"), Path::to_path_buf);
     if std::env::var(ENV_SUITE).is_ok_and(|v| !v.trim().is_empty()) {
+        linea(&ruta(e.raiz, e.nombre, "log"), "en suite: no se lanza");
         return Resultado::EnSuite;
     }
     // The code the consumer will run: never a dev worktree's.

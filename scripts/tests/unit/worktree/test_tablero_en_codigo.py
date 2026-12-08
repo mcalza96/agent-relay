@@ -174,7 +174,7 @@ class MergearCierraFilaTest(unittest.TestCase):
         self.avisos = []
         p1 = patch.object(dw_cierre, "_entry", return_value=self.entry)
         p2 = patch.object(dw_cierre, "_merge_pr", return_value=self.sha)
-        p3 = patch.object(dw_cierre, "close",
+        p3 = patch.object(dw_cierre, "cerrar_merge_pedido",
                           return_value={"status": "closed", "despliegue": {"estado": "ok"}})
         p4 = patch.object(inbox, "send", side_effect=lambda *a: self.avisos.append(a) or None)
         for p in (p1, p2, p3, p4):
@@ -193,10 +193,6 @@ class MergearCierraFilaTest(unittest.TestCase):
             fila = [l for l in f if l.startswith("| TAB-1 ")][0]
         celdas = cierre_auto._celdas(fila)
         self.assertTrue(celdas[3].startswith("reported "), celdas[3])
-        self.assertEqual(len(self.avisos), 1)
-        texto = self.avisos[0][3]
-        self.assertIn("recibos", texto)
-        self.assertNotIn("Marca closed en STATUS.md", texto)
 
     def test_reintento_con_fila_cerrada_no_reavisa(self):
         self.tablero("closed 2026-11-21")
@@ -213,16 +209,11 @@ class MergearCierraFilaTest(unittest.TestCase):
         Path(self.ruta).unlink(missing_ok=True)
         result = dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
         self.assertEqual(result["status"], "closed")
-        self.assertEqual(len(self.avisos), 1)
 
     def test_fila_no_escrita_avisa_al_pm_y_no_levanta(self):
         self.tablero("pending 2026-11-20")
         result = dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
         self.assertEqual(result["status"], "closed")
-        self.assertEqual(len(self.avisos), 1)
-        texto = self.avisos[0][3]
-        self.assertNotIn("python3 scripts/status.py marcar", texto)
-        self.assertIn("recibos", texto)
         with open(self.ruta, encoding="utf-8") as f:
             fila = [l for l in f if l.startswith("| TAB-1 ")][0]
         self.assertTrue(cierre_auto._celdas(fila)[3].startswith("pending "))
@@ -344,13 +335,12 @@ class RegistrarPrReportedTest(RegistrarPrMixin, unittest.TestCase):
         self.assertTrue(self.estado().startswith("in progress "), self.estado())
         with (patch.object(dw_cierre, "_entry", return_value=self.entry),
               patch.object(dw_cierre, "_merge_pr", return_value=self.sha),
-              patch.object(dw_cierre, "close",
+              patch.object(dw_cierre, "cerrar_merge_pedido",
                            return_value={"status": "closed", "despliegue": {"estado": "ok"}}),
               patch.object(inbox, "send", side_effect=lambda *a: self.avisos.append(a) or None)):
             result = dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")
         self.assertEqual(result["status"], "closed")
         self.assertTrue(self.estado().startswith("in progress "), self.estado())
-        self.assertEqual(len(self.avisos), 1)
 
 
 @integracion
@@ -370,7 +360,7 @@ class CicloConDevolucionTest(RegistrarPrMixin, unittest.TestCase):
     def mergear(self):
         with (patch.object(dw_cierre, "_entry", return_value=self.entry),
               patch.object(dw_cierre, "_merge_pr", return_value=self.sha),
-              patch.object(dw_cierre, "close",
+              patch.object(dw_cierre, "cerrar_merge_pedido",
                            return_value={"status": "closed", "despliegue": {"estado": "ok"}}),
               patch.object(inbox, "send", side_effect=lambda *a: self.avisos.append(a) or None)):
             return dw_cierre.mergear(self.root, PEDIDO, None, ":memory:")

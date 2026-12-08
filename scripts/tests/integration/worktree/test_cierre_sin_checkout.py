@@ -156,37 +156,6 @@ class CierreSinCheckoutTest(unittest.TestCase):
         self.assertEqual(self.rama(f"refs/heads/{entry['branch']}"), "")
         self._sin_tocar_checkout()
 
-    # Candado 1 (mensaje): el aviso viaja en el mensaje que ya existe para el PM.
-    @lento('git real: entrega y merge en bare local para verificar el mensaje al PM')
-    def test_aviso_pedido_llega_al_pm_en_el_mensaje_de_cierre(self):
-        entry, data, path, _directory, merge = self._entrega("T-2--PM-x--002")
-        self._parches(entry, path)
-
-        result = dw_cierre.cerrar_merge_pedido(
-            str(self.root), entry["id"], entry, data, 7, merge, "db-falsa")
-
-        self.assertEqual(result["status"], "closed")
-        self.assertEqual(len(self.enviados), 1)
-        to, _sender, texto = self.enviados[0]
-        self.assertEqual(to, "PM-x")
-        self.assertIn(self.AVISO, texto)
-        self._sin_tocar_checkout()
-
-    # Alcance 4: sin pm en el recibo, el aviso va al PO.
-    @lento('git real: entrega y merge en bare local para verificar el aviso al PO')
-    def test_aviso_pedido_sin_pm_llega_al_po(self):
-        entry, data, path, _directory, merge = self._entrega("T-3--sinpm--003", pm="")
-        self._parches(entry, path)
-
-        result = dw_cierre.cerrar_merge_pedido(
-            str(self.root), entry["id"], entry, data, 7, merge, "db-falsa")
-
-        self.assertEqual(result["status"], "closed")
-        self.assertEqual(len(self.enviados), 1)
-        to, _sender, texto = self.enviados[0]
-        self.assertEqual(to, "PO-falso")
-        self.assertIn(self.AVISO, texto)
-
     def _linea(self, name):
         directory = self.base / f"wt-{name}"
         branch = f"pm/{name}"
