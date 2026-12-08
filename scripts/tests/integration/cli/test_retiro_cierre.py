@@ -196,8 +196,6 @@ test ! -e "{self.base}/gate-red"
     def parches_cierre(self):
         """Aísla el cierre de deploy y git remoto; la lógica de transiciones es real."""
         return (
-            patch.object(dw_cierre, "_idle", return_value=None),
-            patch.object(dw_cierre, "_borrar_rama_remota", return_value=None),
         )
 
     @lento("git real: dos cierres con worktree, rama y merge en origin/main")

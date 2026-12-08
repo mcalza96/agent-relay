@@ -9,8 +9,6 @@ siguen aquí hasta RUST-61/62/65/66/68.
 """
 from __future__ import annotations
 from core import main as refmain
-from core import receipt_contract
-from pathlib import Path
 from datetime import datetime
 from worktree import branch_guard
 from core import rust_puente
@@ -24,22 +22,16 @@ import re
 import core.roles as roles
 import subprocess
 import sys
-from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, MAIN, SOLO_TESTS, gate, gate_heredando
+from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, SOLO_TESTS, gate, gate_heredando
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
-from worktree.delivery import _linea_rust
-from worktree.state import LANZAR_DIR, CheckoutConCambios, _ancestor, _clean, _detener, _entry, _gitdir, _idle, _retirar_worktree, _traer_main, close_command, git, line, marker_coincide, metadata, receipt
+from worktree.state import LANZAR_DIR, _ancestor, _detener, _entry, _retirar_worktree, close_command, git, receipt
 from worktree import state as _nucleo
 from core import receipt_contract as _contrato
 from gate import merge_row as fila_merge
 from worktree import merged_pr as pr_mergeada
-from gate.merge_row import _fusion_temporal  # FILA-MERGE-ARBOL-EXACTO: vive en la fila; gate lo pide aquí
 from worktree.register import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
-from messaging.store import proyectar_recibo, abrir_estado, crear_dir_estado  # RUST-25: único escritor
+from messaging.store import abrir_estado, crear_dir_estado  # RUST-25: único escritor
 
-
-
-def _transicionar(root, pedido, a=None, **datos):
-    return proyectar_recibo(root, pedido, a, _path=receipt(root, pedido), **datos)
 
 
 def _en_main(project: str, commit: str) -> bool:
@@ -48,14 +40,6 @@ def _en_main(project: str, commit: str) -> bool:
         return _ancestor(project, commit, git(project, "rev-parse", refmain.REF))
     except ValueError:
         return False
-
-
-def _traer_main_con_aviso(project: str) -> str | None:
-    try:
-        _traer_main(project)
-    except CheckoutConCambios as exc:
-        return f"checkout {exc.checkout} sin sincronizar: tiene cambios rastreados; sincronízalo allí sin descartarlos"
-    return None
 
 
 def _exigir_capacidades_harness(project: str, base: str, head: str) -> None:
@@ -100,106 +84,13 @@ def close_sin_merge(root: str, request_id: str, reporte: str, db_path: str = "")
     return _nativo("cerrar", root, "--pedido", request_id, "--sin-merge", "--reporte", reporte)
 
 
-def _reubicando_git(directory: str) -> str | None:
-    """Modo de la reubicación en curso, o None."""
-    return next((modo for name, modo in (("MERGE_HEAD", "merge"), ("rebase-merge", "rebase"), ("rebase-apply", "rebase"))
-                 if (Path(directory) / git(directory, "rev-parse", "--git-path", name)).exists()), None)
-
-
-def rebase(root: str, request_id: str, db_path: str, mode: str | None = None) -> dict:
-    """Lleva la entrega al main actual; solo pedidos sin línea (los de línea, `integrar`)."""
-    entry = _entry(root, request_id)
-    path = receipt(root, request_id)
-    if not path.exists():
-        raise ValueError("falta una entrega con commit")
-    data = json.loads(path.read_text())
-    if any(data.get(key) != entry.get(key) for key in ("id", "project", "branch", "base", "gestion", "directory", "session")):
-        raise ValueError("la entrega no corresponde al lanzamiento")
-    if data.get("status") != "delivered":
-        raise ValueError("solo una entrega pendiente admite reubicar")
-    if entry.get("linea"):
-        raise ValueError(
-            f"el pedido {request_id} está en la línea {entry['linea']}: no se reubica por pedido; "
-            f"el PM lo integra con `{_contrato.HERRAMIENTA} integrar {root} --pedido {request_id}` y pone "
-            f"la línea al día con `{_contrato.HERRAMIENTA} linea sincronizar {root} --linea {entry['linea']}`")
-    _idle(root, entry)
-    directory, project = entry["directory"], entry["project"]
-    if not marker_coincide(metadata(directory), entry):
-        raise ValueError("metadata no coincide")
-    pending = data.get("reubicando")
-    if mode is None:
-        if pending:
-            raise ValueError("reubicación en curso; usa --continuar o --abortar")
-        if git(directory, "rev-parse", "HEAD") != data["commit"]:
-            raise ValueError("el worktree avanzó después de entregar")
-        _clean(directory)
-        # Los registros por línea se fusionan como conjuntos: el driver se
-        # asegura aquí, antes del `merge-tree` de SOLO-CONFLICTO y del `merge`.
-        # `_fusion_temporal` no es punto común de esta rama (reubicar usa git
-        # merge en el worktree), así que el punto perezoso va en cada rama.
-        receipt_contract.asegurar_driver_registros(project)
-        # REUBICAR-SOBRE-ORIGIN: el main local del checkout compartido nadie lo
-        # sincroniza; la base es `MAIN` (origin/main), la misma que usan gate y merge.
-        target = MAIN
-        onto = git(project, "rev-parse", target)
-        if subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", onto, data["commit"]]).returncode == 0:
-            return data
-        # SOLO-CONFLICTO: la fila ya integra una PR registrada con fusión limpia.
-        if data.get("pr") and subprocess.run(["git", "-C", project, "merge-tree", "--write-tree", "--no-messages", onto, data["commit"]], capture_output=True).returncode == 0:
-            raise ValueError(f"no hace falta reubicar: la fusión del pedido con origin/main {onto[:12]} es limpia y la fila de merge la integra; reubica solo con conflicto")
-        pending = {"desde": data["commit"], "sobre": onto}
-        _transicionar(root, request_id, _esperado=data, reubicando=pending)
-        data = dict(data, reubicando=pending)
-        if subprocess.run(["git", "-C", directory, "merge", "--no-ff", "-m", f"Sincroniza {entry['branch']} con main {onto[:12]}", onto], capture_output=True).returncode:
-            raise ValueError(f"conflicto al reubicar sobre {target.removeprefix('refs/remotes/')} {onto[:12]}: resuélvelo en {directory}, "
-                             "haz git add y repite con --continuar (o --abortar)")
-    elif not pending:
-        raise ValueError("no hay reubicación en curso")
-    elif mode == "abortar":
-        if modo_git := _reubicando_git(directory):
-            git(directory, modo_git, "--abort")
-        if git(directory, "rev-parse", "HEAD") != pending["desde"]:
-            raise ValueError("el worktree no volvió a la entrega original; requiere revisión")
-        _transicionar(root, request_id, _esperado=data, _quitar=("reubicando",))
-        data = dict(data)
-        data.pop("reubicando", None)
-        return data
-    else:
-        unresolved = git(directory, "diff", "--name-only", "--diff-filter=U")
-        if unresolved:
-            raise ValueError("conflictos sin resolver: " + ", ".join(unresolved.splitlines()))
-        if modo_git := _reubicando_git(directory):
-            args = ["commit", "--no-edit"] if modo_git == "merge" else ["rebase", "--continue"]
-            done = subprocess.run(["git", "-C", directory, "-c", "core.editor=true", *args],
-                                  capture_output=True, text=True)
-            if done.returncode:
-                raise ValueError(f"git {modo_git}: {(done.stderr or done.stdout).strip()}")
-    head = git(directory, "rev-parse", "HEAD")
-    if git(directory, "symbolic-ref", "HEAD") != f"refs/heads/{entry['branch']}":
-        raise ValueError("el worktree no quedó en la rama del pedido")
-    git(project, "merge-base", "--is-ancestor", pending["sobre"], head)
-    git(project, "merge-base", "--is-ancestor", pending["desde"], head)
-    _clean(directory)
-    cambios = {"commit": head, "reubicada": data.get("reubicada", []) + [pending]}
-    if "preview_current" in data:
-        cambios["preview_current"] = False
-    _transicionar(root, request_id, _esperado=data, _quitar=("reubicando",), **cambios)
-    return {**{k: v for k, v in data.items() if k != "reubicando"}, **cambios}
-
-
-def _preview_extra(entry: dict, data: dict) -> str | None:
-    """Cwd del preview cuando es un worktree detached adicional, validado."""
-    preview = data.get("preview")
-    if not preview or preview.get("cwd") == entry["directory"]:
-        return None
-    cwd = preview["cwd"]
-    if not Path(cwd).exists():
-        return None
-    if (not _gitdir(cwd) or metadata(cwd)
-            or git(cwd, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD"
-            or git(cwd, "rev-parse", "HEAD") != preview["sha"]):
-        raise ValueError("el worktree de preview cambió; se conserva")
-    return cwd
+def rebase(root: str, request_id: str, db_path: str = "", mode: str | None = None) -> dict:
+    """RUST-66 step 2: `relay dev_worktree reubicar` is native; the records
+    merge driver (Python, `fusionar_registro`) is ensured before it merges."""
+    if not mode:
+        from core.receipt_contract import asegurar_driver_registros
+        asegurar_driver_registros(_entry(root, request_id)["project"])
+    return _nativo("reubicar", root, "--pedido", request_id, *([f"--{mode}"] if mode else []))
 
 
 def close(root: str, request_id: str, integrated_sha: str, db_path: str = "", synchronize: bool = False) -> dict:
@@ -537,7 +428,6 @@ def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dic
     """Un `dropped`/`deferred` retira los pedidos no finales del ticket; las entregas siguen."""
     if not motivo or not motivo.strip():
         raise ValueError("retirar los pedidos de un ticket exige un motivo")
-    import messaging.mailbox as inbox
     from worktree.state import FINAL, launch_records, recibos
     estados = {pid: datos.get("status") for pid, datos, _ in recibos(root)}
     retirados, conservados = [], []
@@ -567,44 +457,6 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str = "", detene
         if entry is not None:
             _detener(root, entry)
     return _nativo("descartar", root, "--pedido", request_id, "--motivo", motivo)
-
-# Line shims (RUST-66 3c/3d: native in relay; this module moves in MD-4 step 2).
-
-
-def _borrar_rama_remota(project: str, rama: str) -> str | None:
-    """Borra origin/<rama> solo si su tip está en origin/main. RUST-66 3: relay-request::lineas_remotas."""
-    return _linea_rust("line.borrar_rama_remota", project=project, rama=rama)["motivo"]
-
-
-def _bloqueo_revert(root: str, entry: dict, ln: dict, archivos: list[str], operacion: str) -> None:
-    """Avisa al PM con [bloqueo] qué archivo frenó el revert en su línea."""
-    import messaging.routing as ruteo
-    culpables = ", ".join(archivos) if archivos else "sin archivos listados"
-    ruteo.enviar(root, "tecnico", "dev_worktree",
-                 f"[bloqueo] {operacion} de {entry['id']} en {ln['branch']} en conflicto "
-                 f"({culpables}): revert abortado, línea intacta. Resuélvelo a mano en "
-                 f"{ln['directory']} y repite.", pm=entry["pm"])
-
-
-def revertir_integra(root: str, entry: dict, motivo: str) -> str | None:
-    """Chokepoint LINEA-REVERT: revierte la `Integra` del pedido en su línea.
-
-    Idempotente; sin línea activa o sin integra propia ⇒ None
-    (RUST-66 3d: relay-request::lineas_integra::revertir_integra).
-    """
-    if not entry.get("linea"):
-        return None
-    hecho = _linea_rust("line.revertir_integra", root=str(root), nombre=entry["linea"], id=entry["id"],
-                        ticket=entry.get("ticket") or "", motivo=motivo)
-    if hecho.get("conflicto") is not None:
-        archivos = hecho["conflicto"]
-        ln = line(root, entry["linea"])
-        _bloqueo_revert(root, entry, ln, archivos, f"revert de Integra {entry['id']}")
-        raise ValueError(f"conflicto al revertir Integra {entry['id']} en {ln['branch']} "
-                         f"({', '.join(archivos) if archivos else 'sin archivos listados'}): "
-                         "revert abortado, línea intacta, PM avisado con [bloqueo]")
-    return hecho["head"]
-
 
 def close_line(root: str, name: str, integrated_sha: str, synchronize: bool = False,
                *, pr_head: str | None = None) -> dict:
