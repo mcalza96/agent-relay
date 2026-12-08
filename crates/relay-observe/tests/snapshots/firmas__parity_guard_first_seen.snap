@@ -1,9 +1,0 @@
----
-source: crates/relay-observe/tests/firmas.rs
-expression: texto
----
-[
-  1,
-  0,
-  0
-]

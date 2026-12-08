@@ -15,13 +15,14 @@ import datetime
 import functools
 import glob
 import json
+import math
 import os
 import re
 import core.thresholds as umbrales
 from pathlib import Path
 from typing import NamedTuple
 
-from core.paths import QUEUE_DIRNAME, eventos_db as _ruta_eventos_db
+from core.paths import QUEUE_DIRNAME, eventos_db as _ruta_eventos_db, REPO as _REPO
 
 # CORTE-CAPAS-BOARD R8: la ventana de duraciones y los congelamientos viven en
 # core.lecturas (capa 0). Se reexportan con el mismo nombre: una sola definición,
@@ -410,6 +411,64 @@ def texto(gestion: str, nombre: str, abrir=None) -> str | None:
 def filas_jsonl(gestion: str, nombre: str, abrir=None) -> list[dict]:
     """Solo los eventos de un jsonl (base del alias `firmas._filas_jsonl`)."""
     return leer(gestion, nombre, abrir=abrir).eventos
+
+
+# Punto único DREAM-PODA (antes en `core/signatures.py`): los ayudantes que
+# `observe/*` usan por alias y el parser del guard migran con `observe.py`
+# (RUST-84C); `signatures.py` los re-exporta para sus importadores vivos.
+def _repo_dream() -> str:
+    """Repo que contiene al comando dream (por ruta, no por cwd)."""
+    return str(_REPO)
+
+
+def _parse_iso(texto) -> datetime.datetime | None:
+    """datetime del ISO o None si no parsea (acepta `Z` como UTC)."""
+    if not isinstance(texto, str) or not texto.strip():
+        return None
+    try:
+        return datetime.datetime.fromisoformat(texto.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _consciente(dt: datetime.datetime) -> datetime.datetime:
+    """Naive se asume UTC para poder comparar con inicios con zona."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _p90(vals: list):
+    """p90 por rango más cercano (el elemento, sin interpolación)."""
+    s = sorted(vals)
+    k = math.ceil(0.9 * len(s)) - 1
+    return s[max(0, min(k, len(s) - 1))]
+
+
+# Catálogo único de reglas que el guard emite de verdad (chokepoint lector).
+REGLAS_GUARD = frozenset({
+    "escritura-principal", "subagente-rol", "servidor-duplicado",
+    "tope-servidores", "segundo-plano", "sleep-loop", "sleep-umbral",
+    "espera-vacia", "launchctl-barrido", "copia-repo", "pkill-bloqueado",
+    "kill-lsof-bloqueado",
+    "kill-protegido", "kill-ajeno", "git-stash", "git-checkout",
+    "git-reset-hard", "git-clean", "git-add-todo", "git-commit-todo",
+    "git-cierre-administrado", "integrar-a-main", "pm-sesion-directa",
+    "mensaje-dolar", "skill-instalada", "sesion-solo-po", "error-plugin",
+    "question", "sesion-relevada", "publicar-solo-dueno", "mergear-solo-po",
+    "status-solo-statuspy", "away-owner-only", "skill-forzar-po",
+})
+
+_LINEA_BLOQUEO = re.compile(r'(\S+)\s+(\S+)\s+"((?:[^"\\]|\\.)*)"\s+(\S+)(.*)$')
+_DESESCAPE = re.compile(r'\\(["\\])')
+
+
+def _linea_bloqueo(linea: str) -> tuple[str, str, str] | None:
+    """`fecha sid "cmd" regla resto` -> (sid, cmd, regla)."""
+    m = _LINEA_BLOQUEO.match(linea.strip())
+    if not m:
+        return None
+    return m.group(2), _DESESCAPE.sub(r"\1", m.group(3)), m.group(4)
 
 
 def analizar_wakes(texto_: str | None) -> list[dict]:

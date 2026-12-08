@@ -28,7 +28,7 @@ import unicodedata
 SUBCOMANDOS = frozenset({"request transition", "request show", "inbox send", "inbox ack", "inbox delivered", "notice", "gate_cola",
                          "motor", "rules", "request register-pr", "lanzables",
                          "signatures repetition", "signatures tool_error", "signatures turn_error",
-                         "signatures guard_block", "signatures guard_unparsed",
+                         "signatures guard_block",
                          "signatures guard_first_seen", "signatures compaction"})
 
 
@@ -1698,11 +1698,12 @@ def _adoptar_filtrar(carga: dict) -> list:
 # bridges, never here: this only decides over the given payload.
 # `presign.chequear` and `files.nucleo` have no unit double: the former is
 # covered by `@integracion` tests with the real binary, the latter needs git.
-# RUST-84B (G-2926): `signatures.py` delegates every detector to the binary.
-# Unit doubles do NOT compute firmas: they answer "no signature" so session
-# archiving (`_firmas_sesion`) stays process-free. Parity of the detectors
-# lives in `crates/relay-observe/tests/firmas.rs` + insta snapshots.
-_FIRMAS_CONTEO = frozenset({"signatures guard_unparsed", "signatures guard_first_seen"})
+# RUST-84B (R6): `signatures.py` delega cada detector en el binario.
+# Los dobles de unidad NO calculan firmas: responden "sin firma" para que
+# archivar (`_firmas_sesion`) no lance procesos. `guard_unparsed` se borró
+# (R6, sin llamadores en producción); la paridad de los detectores vive en
+# `crates/relay-observe/tests/firmas.rs` (tests en línea, sin snapshots).
+_FIRMAS_CONTEO = frozenset({"signatures guard_first_seen"})
 
 
 def _signatures(subcomando: str) -> dict:
