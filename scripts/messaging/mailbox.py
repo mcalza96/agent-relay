@@ -233,14 +233,17 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
     """Buzón propio: AGENT_RELAY_BUZON o el título exacto; con identidad conocida
     el candidato debe estar entre destinatarios/firmantes, sin ella la última
     lectura y luego el título."""
-    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    if env:
-        return env
     records = sesiones(root) if sesion else None
+    # M-6781: a registered session is its own mailbox. AGENT_RELAY_BUZON can leak
+    # into the shared opencode service (whoever restarted it), and then every
+    # session there would act as that PM; the registry wins over the env.
     if records is not None:
         for pm, entry in records.items():
             if entry["id"] == sesion and not entry.get("creating"):
                 return pm
+    env = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
+    if env:
+        return env
     if sesion:
         try:
             cand, con_identidad = _buzon_por_sesion(root, sesion, db_path)

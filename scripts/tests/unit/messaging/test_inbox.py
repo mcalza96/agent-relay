@@ -745,6 +745,17 @@ class AckIdentidadTest(unittest.TestCase):
         self.assertEqual((code, out.getvalue(), err.getvalue()), (0, "ok\n", ""))
         self.assertIn("ses=ses_claude harness=claude", inbox.messages(self.root, "claude")[0].ack_by)
 
+    def test_sesion_registrada_gana_a_un_env_filtrado_del_servicio(self):
+        """M-6781: el servicio heredó AGENT_RELAY_BUZON=PM-ejecutable."""
+        inbox.send(self.root, "PM-urgencias", "PO", '[aviso] tres', T0)
+        with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
+            json.dump({"PM-urgencias": {"harness": "opencode", "id": "ses_U"}}, f)
+        with mock.patch.dict(os.environ, {"AGENT_RELAY_BUZON": "PM-ejecutable"}):
+            code, err = self._ack_cli(["ack", self.root, "PM-urgencias", "M-1",
+                                       "--sesion", "ses_U"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertFalse(inbox.messages(self.root, "PM-urgencias")[0].unread)
+
     def test_huella_nombra_la_sesion_del_actor_no_la_del_buzon(self):
         inbox.send(self.root, "claude", "PM-urgencias", '[aviso] firma #729', T0)
         with open(os.path.join(self.root, ".pm-sessions.json"), "w", encoding="utf-8") as f:
