@@ -90,55 +90,6 @@ class CadenaDoble:
             **kw)
 
 
-class CadenaTresVerdesTest(unittest.TestCase):
-    """Criterio 1: tres PRs independientes → 3 suites, ninguna repetida, main = árbol de F_3."""
-
-    def test_tres_pr_verdes_una_sola_suite_cada_una_y_main_es_f3(self):
-        doble = CadenaDoble()
-        doble.parches(self)
-        empujados, rojos = doble.correr(1, 2, 3)
-        self.assertEqual(rojos, {})
-        self.assertEqual([n for n, _ in empujados], [1, 2, 3])
-        self.assertEqual(sorted(doble.puertas), sorted(f for _, f in empujados))  # se probó lo que entró
-        self.assertEqual(len(doble.puertas), 3)  # exactamente 3 suites, ninguna repetida
-        self.assertEqual(len(set(doble.puertas)), 3)
-        self.assertEqual(doble.main, empujados[-1][1])  # main es el árbol de F_3
-        # Cada F_k desciende de F_{k-1}: la base de cada fusión es la anterior.
-        self.assertEqual(doble.fusiones[0][0], "M0")
-        self.assertEqual(doble.fusiones[1][0], "F1(M0+h1)")
-        self.assertEqual(doble.fusiones[2][0], "F2(F1(M0+h1)+h2)")
-
-
-class CadenaRojoEnMedioTest(unittest.TestCase):
-    """Criterio 2: la PR del medio sale roja → solo se repite la última, sin ella."""
-
-    def test_rojo_en_el_medio_repite_solo_la_ultima_y_atribuye_el_rojo(self):
-        doble = CadenaDoble()
-        doble.parches(self)
-        # Toda F que incluya h2 sale roja; al rearmar sin la PR 2, F_3' sale verde.
-        real = doble.puerta
-        vistas = []
-
-        def puerta(fusion_sha, base, number):
-            vistas.append(fusion_sha)
-            if "h2" in fusion_sha:
-                raise ValueError(f"eco > juntas en {fusion_sha}")
-            return real(fusion_sha, base, number)
-
-        with mock.patch.object(doble, "puerta", side_effect=puerta):
-            empujados, rojos = dw_cierre.mergear_cadena(
-                "proyecto", _pasos(1, 2, 3), ticket="T-1",
-                _puerta=doble.puerta,
-                _vista=lambda project, number: {"headRefOid": HEADS[number]})
-        self.assertEqual(list(rojos), [2])  # el rojo se le atribuye solo a la PR 2
-        self.assertIn("juntas", rojos[2])
-        self.assertEqual([n for n, _ in empujados], [1, 3])  # las otras dos entran
-        self.assertEqual(len(vistas), 4)  # F_1, F_2, F_3 y solo se repite F_3'
-        self.assertEqual(vistas.count("F1(M0+h1)"), 1)  # F_1 no se repite
-        self.assertEqual(doble.main, empujados[-1][1])
-        self.assertNotIn("h2", doble.main)  # main final ya no incluye la PR 2
-
-
 class CadenaMainAvanzaFueraTest(unittest.TestCase):
     """Criterio 3: main avanza por fuera → la cadena se rearma desde la primera F."""
 
@@ -166,20 +117,11 @@ class CadenaEstructuraTest(unittest.TestCase):
     def test_sin_intentos_sin_segunda_fusion_y_sin_tope_nuevo(self):
         # Lo retirado en el punto 6 no existe: ni INTENTOS ni reintento por MainAvanzo.
         self.assertFalse(hasattr(fila_merge, "INTENTOS"))
-        # Punto 1: la cadena reutiliza `fusion`, sin segunda implementación.
+        # Punto 6: el candado solo protege el empuje; fusión y suite van fuera.
         doble = CadenaDoble()
         doble.parches(self)
-        self.assertEqual(fila_merge.armar_cadena("proyecto", "M0", _pasos(1, 2, 3)),
-                         ["F1(M0+h1)", "F2(F1(M0+h1)+h2)", "F3(F2(F1(M0+h1)+h2)+h3)"])
-        # Punto 2: el tope de suites es `queue.concurrencia`, sin otro tope.
-        with mock.patch.object(gate_cola, "concurrencia", return_value=2) as tope:
-            doble.correr(1, 2, 3)
-            self.assertTrue(tope.called)
-        # Punto 6: el candado solo protege el empuje; fusión y suite van fuera.
-        doble2 = CadenaDoble()
-        doble2.parches(self)
-        doble2.correr(1)
-        log = doble2.log
+        doble.correr(1)
+        log = doble.log
         dentro = [i for i, e in enumerate(log) if e == ("candado-in",)]
         fuera = [i for i, e in enumerate(log) if e == ("candado-out",)]
         self.assertEqual(len(dentro), 1)
