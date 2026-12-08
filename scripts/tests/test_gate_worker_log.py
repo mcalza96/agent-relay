@@ -61,7 +61,7 @@ class WorkerLogTest(unittest.TestCase):
     def _mensaje(self, worker):
         procesos = type("_Procesos", (), {"Popen": worker,
                                           "TimeoutExpired": nucleo.subprocess.TimeoutExpired,
-                                          "STDOUT": nucleo.subprocess.STDOUT})
+                                          "STDOUT": nucleo.subprocess.STDOUT, "DEVNULL": nucleo.subprocess.DEVNULL})
         junit = self.raiz / "junit.xml"
         with mock.patch.object(nucleo, "subprocess", procesos), \
              self.assertRaises(AssertionError) as contexto:
@@ -149,7 +149,7 @@ def _argv_worker(prueba, resto, tests):
 
     procesos = type("_Procesos", (), {"Popen": Worker,
                                       "TimeoutExpired": nucleo.subprocess.TimeoutExpired,
-                                      "STDOUT": nucleo.subprocess.STDOUT})
+                                      "STDOUT": nucleo.subprocess.STDOUT, "DEVNULL": nucleo.subprocess.DEVNULL})
     junit = tests.parent / "junit.xml"
     with mock.patch.object(nucleo, "subprocess", procesos), prueba.assertRaises(AssertionError):
         nucleo.correr(resto, str(junit), 2)
