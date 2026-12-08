@@ -19,7 +19,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{Map, Value};
 
 use crate::importar_chain::proyectar;
-use crate::{proyeccion, Error, TIPO_LATIDO_CHECK};
+use crate::{cohorte, proyeccion, Error, TIPO_LATIDO_CHECK};
 
 /// Evento con el que el registro deja constancia de cada proyección escrita.
 pub const TIPO_ESCRITURA: &str = "recibo.escrito";
@@ -154,12 +154,8 @@ pub fn proyectar_recibo(
         .find(|s| ruta.to_string_lossy().ends_with(**s))
         .copied()
         .unwrap_or_else(|| sufijo(&estado));
-    // La proyección tipada (RUST-21) exige PR para estados avanzados. Los
-    // recibos del puente pueden venir de cierres manuales sin PR: el archivo
-    // legado sigue siendo el que mandan los lectores actuales, así que una
-    // cadena no representable no bloquea la escritura; solo deja de alimentar
-    // la vista tipada hasta que RUST-94 retire los sufijos.
-    let proyectado = proyectar(id, datos, &estado, origen);
+    // Outside the typed cohort a chain the table cannot represent (manual
+    // close without PR) does not block the legacy file; it only skips the view.
 
     let mut recibo: Map<String, Value> = datos.as_object().cloned().unwrap_or_default();
     recibo.retain(|clave, _| !clave.starts_with('_'));
@@ -190,7 +186,9 @@ pub fn proyectar_recibo(
          VALUES(?1, NULL, ?2, ?3, ?4, ?5, ?6)",
         params![id.as_str(), TIPO_ESCRITURA, datos_evento, actor, ts, origen],
     )?;
-    if let Ok((pedido, ts_pedido)) = proyectado {
+    if cohorte::es_cohorte(&tx, id, datos)? {
+        cohorte::avanzar(&tx, id, datos, &estado, origen)?;
+    } else if let Ok((pedido, ts_pedido)) = proyectar(id, datos, &estado, origen) {
         proyeccion::guardar(&tx, &pedido, &ts_pedido)?;
     }
     tx.execute(
