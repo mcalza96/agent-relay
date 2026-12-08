@@ -37,12 +37,14 @@ fn todos(args: &[String], flag: &str) -> Vec<String> {
         .collect()
 }
 
-/// Inbox root: `--inbox`, else `RELAY_INBOX`, else the cwd.
+/// Inbox root: `--inbox`, else `RELAY_INBOX`, else the cwd. A gestion root
+/// resolves down to its inbox (`<gestion>/inbox`).
 pub fn raiz(args: &[String]) -> PathBuf {
     use relay_core::entorno::Entorno;
-    tomar(args, "--inbox")
+    let raw = tomar(args, "--inbox")
         .or_else(|| Sistema.var("RELAY_INBOX"))
-        .map_or_else(|| PathBuf::from("."), PathBuf::from)
+        .map_or_else(|| PathBuf::from("."), PathBuf::from);
+    relay_core::inbox::resolve_inbox(&raw)
 }
 
 /// Current UTC instant, `YYYY-MM-DDTHH:MM:SSZ`.

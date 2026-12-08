@@ -5,7 +5,7 @@
 //! message per (order, event, recipient), and a due obligation escalates once.
 
 use relay_avisos::{drenar, epoch_of};
-use relay_core::entorno::{Reloj, Sistema};
+use relay_core::entorno::{Entorno, Reloj, Sistema};
 
 fn usage() -> i32 {
     eprintln!("usage: relay avisos pasar [--inbox DIR]");
@@ -21,11 +21,20 @@ fn inbox_root(args: &[String]) -> std::path::PathBuf {
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--inbox" && i + 1 < args.len() {
-            return std::path::PathBuf::from(&args[i + 1]);
+            return relay_core::inbox::resolve_inbox(std::path::Path::new(&args[i + 1]));
         }
         i += 1;
     }
-    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+    // Same precedence as the sibling commands: explicit flag, then the
+    // environment, then the working directory; a gestion root resolves down
+    // to its inbox.
+    let raw = Sistema
+        .var("RELAY_INBOX")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+        });
+    relay_core::inbox::resolve_inbox(&raw)
 }
 
 /// Runs `avisos pasar`; prints one line per delivery plus a summary.
