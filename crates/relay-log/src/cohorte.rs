@@ -10,7 +10,7 @@ use relay_core::transicion;
 use rusqlite::{params, Transaction};
 use serde_json::Value;
 
-use crate::importar::{fallo, nuevo, texto_o};
+use crate::importar::{fallo, nuevo, pr_de, sha_de, texto_o};
 use crate::importar_chain::cadena;
 use crate::{proyeccion, registrar, Error};
 
@@ -36,6 +36,35 @@ pub fn es_cohorte(tx: &Transaction<'_>, id: &PedidoId, datos: &Value) -> Result<
     Ok(escritos(tx, id)? > 0)
 }
 
+/// The state a cohort receipt stands for: its legacy status, refined by the
+/// PR fields `registrar-pr` adds without changing `status` (T1b).
+pub fn destino(datos: &Value, legado: Estado) -> Estado {
+    match (legado, pr_de(datos)) {
+        (Estado::Entregado | Estado::EnRevision, Some(pr)) => Estado::PrAbierta {
+            pr: Some(pr),
+            head: sha_de(datos, &["pr_head", "commit"]),
+        },
+        (legado, _) => legado,
+    }
+}
+
+/// A receipt cannot say «signed» or «queued»: those come as their own events.
+/// Rewriting the same PR head keeps them; a new head reopens the PR (the
+/// signature falls), which the table allows from `PrAbierta` and `Firmada`.
+fn misma_pr(vigente: &Estado, destino: &Estado, completa: &[Evento]) -> Option<Vec<Evento>> {
+    let Estado::PrAbierta { head, .. } = destino else {
+        return None;
+    };
+    match vigente {
+        Estado::EnColaMerge => Some(vec![]),
+        Estado::Firmada { head: firmado } if firmado == head => Some(vec![]),
+        Estado::PrAbierta { .. } | Estado::Firmada { .. } => {
+            Some(completa.last().cloned().into_iter().collect())
+        }
+        _ => None,
+    }
+}
+
 /// The events still missing from `vigente` to `destino`: the suffix of the
 /// launch-to-destination chain after the point where it reaches `vigente`.
 pub fn pasos(
@@ -49,6 +78,12 @@ pub fn pasos(
     let Some(vigente) = vigente else {
         return Ok(completa);
     };
+    if vigente.estado() == destino {
+        return Ok(vec![]);
+    }
+    if let Some(faltan) = misma_pr(vigente.estado(), destino, &completa) {
+        return Ok(faltan);
+    }
     let ticket = nuevo(origen, texto_o(datos, "ticket", id.as_str()), Ticket::nuevo)?;
     let rama = texto_o(datos, "branch", "importada").to_string();
     let mut simulado = Pedido::nuevo(id.clone(), ticket, rama);
@@ -82,6 +117,7 @@ pub fn avanzar(
     destino: &Estado,
     origen: &str,
 ) -> Result<Vec<Evento>, Error> {
+    let destino = &self::destino(datos, destino.clone());
     let mut vigente = proyeccion::leer(tx, id)?;
     let faltan = pasos(vigente.as_ref(), id, datos, destino, origen)?;
     let mut n = escritos(tx, id)?;
@@ -103,4 +139,20 @@ pub fn avanzar(
         vigente = Some(paso.nuevo_pedido().clone());
     }
     Ok(faltan)
+}
+
+/// Records a command's own event (`Firmada`, `EncoladaMerge`) for a cohort
+/// order; orders outside the cohort are left to the legacy path (`None`).
+pub fn registrar_si_cohorte(
+    base: &mut rusqlite::Connection,
+    evento: &Evento,
+) -> Result<Option<relay_core::transicion::Transicion>, Error> {
+    let tx = base.transaction()?;
+    let n = escritos(&tx, evento.pedido())?;
+    drop(tx);
+    if n == 0 {
+        return Ok(None);
+    }
+    let origen = format!("{ORIGEN}:{}#{}", evento.pedido(), n + 1);
+    registrar::registrar(base, evento, &origen, None).map(Some)
 }
