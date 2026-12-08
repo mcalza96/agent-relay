@@ -166,3 +166,38 @@ fn sin_checkout_se_niega() {
     assert_ne!(code, 0);
     assert!(err.contains("checkout"), "{err}");
 }
+
+#[test]
+fn install_en_home_temporal_deja_entradas_y_verifica() {
+    // Criterio 1 de RUST-92B-INSTALL: `relay dist install` en un HOME
+    // temporal instala las entradas, `--check` las verifica y el binario
+    // sigue respondiendo `--help`.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(&repo).expect("repo");
+    let arg = repo.to_string_lossy().to_string();
+    let home_arg = home.to_string_lossy().to_string();
+    let env = [("HOME", home_arg.as_str())];
+    let (code, out, err) = relay(
+        &[
+            "dist",
+            "install",
+            "--repo",
+            &arg,
+            "--adapters-dir",
+            "/tmp/ad-vacia-install-e2e",
+        ],
+        &env,
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("instaladas"), "{out}");
+    assert!(repo.join("scripts/inbox.py").is_file());
+    assert!(repo.join("AGENTS.md").is_file());
+    let (code, out, err) = relay(&["dist", "install", "--repo", &arg, "--check"], &env);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("verificadas"), "{out}");
+    let (code, _, err) = relay(&["--help"], &env);
+    assert_eq!(code, 0, "{err}");
+}

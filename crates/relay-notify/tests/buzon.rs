@@ -273,3 +273,15 @@ fn thousand_sends_four_processes() {
         "IDs not increasing"
     );
 }
+
+/// A text that already held `\|` is stored as `\\|`: the pipe is still
+/// escaped (`store.py::CELL` splits only on a pipe without a backslash
+/// before it), so the row parses and can be acked.
+#[test]
+fn escaped_backslash_before_pipe_stays_in_the_cell() {
+    let row = "| M-7 | PM-x | 2026-12-08 17:55 -0300 | a \\\\| b \\| c | unread |\n";
+    let msgs = relay_notify::format::parse(row);
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].text, "a \\\\| b \\| c");
+    assert!(msgs[0].unread());
+}

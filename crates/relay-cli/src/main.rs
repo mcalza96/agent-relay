@@ -73,12 +73,16 @@ mod gate_deliver;
 mod inbox;
 #[path = "cmd/inbox_encargo.rs"]
 mod inbox_encargo;
+#[path = "cmd/inbox_relevada.rs"]
+mod inbox_relevada;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
 #[path = "cmd/log.rs"]
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/medir.rs"]
+mod medir;
 #[path = "cmd/metricas.rs"]
 mod metricas;
 #[path = "cmd/motor.rs"]
@@ -91,6 +95,8 @@ mod notice;
 mod observar;
 #[path = "cmd/panel.rs"]
 mod panel;
+#[path = "cmd/panel_live.rs"]
+mod panel_live;
 #[path = "cmd/payload.rs"]
 mod payload;
 #[path = "cmd/pr_watch.rs"]
@@ -261,7 +267,7 @@ fn cli() -> Command {
     // every other `panel ...` still lives in Python and falls through.
     toplevel = toplevel.subcommand(
         Command::new("panel")
-            .about("panel (native render op, RUST-80; rest routes to Python)")
+            .about("panel: live swarm pulse (native)")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -292,6 +298,20 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("observar")
             .about("observability derivation (native, RUST-84C): indicadores|fila|gates-resumen|dev-filas|dev-tabla|tokens-dif --payload-json")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-97: `medir` es nativo (buzon y rojos-post-merge, solo lectura).
+    toplevel = toplevel.subcommand(
+        Command::new("medir")
+            .about("mailbox and post-merge red metrics (native, RUST-97): buzon|rojos-post-merge <gestion> [...]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -387,6 +407,7 @@ fn cli() -> Command {
                 && name != "panel"
                 && name != "recursos"
                 && name != "metricas"
+                && name != "medir"
                 && name != "check_report"
         })
     {
@@ -538,13 +559,14 @@ fn main() {
                 std::process::exit(rules::ejecutar(&args));
             }
         }
-        // RUST-80: `panel render` is native; the rest of `panel`
-        // stays in Python until its ticket.
+        // RUST-80: `panel render` is native; PANEL-NATIVE: so is the live
+        // panel (gathering, photo and drawing; no Python left).
         "panel" => {
             let args = remaining(&matches, subcommand);
             if args.first().is_some_and(|a| a == "render") {
                 std::process::exit(panel::run(&args[1..]));
             }
+            std::process::exit(panel_live::run(&args));
         }
         // RUST-84A-1: `check_report` is native end to end.
         "check_report" => {
@@ -555,6 +577,11 @@ fn main() {
         "recursos" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(recursos::run(&args));
+        }
+        // RUST-97: `medir` is native end to end.
+        "medir" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(medir::run(&args));
         }
         // RUST-82: `metricas` is native end to end.
         "metricas" => {

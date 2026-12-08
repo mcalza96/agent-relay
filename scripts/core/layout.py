@@ -117,12 +117,10 @@ MODULES: dict[str, tuple[str, str]] = {
     "foco_juez": ("sweep", "foco"),  # FOCO-COHERENTE R2: el juez del ancla en el barrido
     # observe (3)
     "pulso": ("observe", "pulse"),
-    "panel": ("observe", "panel"),
     "refresh_bg": ("observe", "refresh_bg"),
     "teclado": ("observe", "keys"),
     "observa": ("observe", "observe"),
-    "observa_devs": ("observe", "observe"),
-    "medir": ("observe", "measure"),
+    "observa_devs": ("observe", "observe_devs"),
     "estilo": ("observe", "style"),
     # cli (4)
     "relay": ("cli", "relay"),

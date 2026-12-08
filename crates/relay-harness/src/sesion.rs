@@ -49,6 +49,12 @@ impl Opencode {
         Self { db: db.into() }
     }
 
+    /// Path of the store.
+    #[must_use]
+    pub fn ruta(&self) -> &Path {
+        &self.db
+    }
+
     /// Store the running opencode uses: `$OPENCODE_DB`, else
     /// `~/.local/share/opencode/opencode.db`. `None` without a home.
     pub fn del_entorno(entorno: &dyn Entorno) -> Option<Self> {
@@ -59,6 +65,35 @@ impl Opencode {
         Some(Self::en(
             Path::new(&casa).join(".local/share/opencode/opencode.db"),
         ))
+    }
+}
+
+impl Opencode {
+    /// Is any live session whose title carries `[request]` running a turn?
+    /// Devs are titled `dev <ticket> [<request id>]`, so the request finds
+    /// its session without the receipt naming it.
+    ///
+    /// # Errors
+    /// [`NoObservada`] when the store is missing or unreadable.
+    pub fn pedido_ocupado(&self, pedido: &str) -> Result<bool, NoObservada> {
+        if !self.db.is_file() {
+            return Err(NoObservada(format!(
+                "sin base de opencode en {}",
+                self.db.display()
+            )));
+        }
+        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| NoObservada(format!("sesion no observada por el puerto: {e}")))?;
+        let _ = db.busy_timeout(std::time::Duration::from_secs(60));
+        let patron = format!("%[{pedido}]%");
+        db.query_row(
+            "select count(*) from session_v2 where title like ?1 and time_archived is null \
+             and coalesce(time_busy, 0) > coalesce(time_idle, 0)",
+            [patron],
+            |f| f.get::<_, i64>(0),
+        )
+        .map(|n| n > 0)
+        .map_err(|e| NoObservada(format!("sesion no observada por el puerto: {e}")))
     }
 }
 

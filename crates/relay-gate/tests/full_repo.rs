@@ -361,3 +361,64 @@ fn install_must_be_a_non_empty_command() {
         assert!(State::from_config(Some(&serde_json::json!({ "instalar": bad }))).is_err());
     }
 }
+
+/// main at `lint` (the base), a `dev` branch with `dev_files`, and the merge
+/// F of `dev` into main: the head a `mergear` gate runs over.
+fn merge_over(
+    lint: &str,
+    after: &str,
+    dev_files: &[(&str, &str)],
+) -> (tempfile::TempDir, tempfile::TempDir, String) {
+    let config = "gate = [\"mkdir -p r && cp fx/pass.xml r/a.xml\", \"sh lint.sh\", \"sh after.sh\"]\njunit = \"r/a.xml\"\n";
+    let (r, g, _) = repo(config, &[("lint.sh", lint), ("after.sh", after)]);
+    let p = r.path().join("app");
+    git(&p, &["checkout", "-q", "-b", "dev"]);
+    std::fs::write(p.join("dev.txt"), "d\n").unwrap();
+    for (path, text) in dev_files {
+        std::fs::write(p.join(path), text).unwrap();
+    }
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "dev"]);
+    git(&p, &["checkout", "-q", "main"]);
+    git(&p, &["merge", "-q", "--no-ff", "-m", "F", "dev"]);
+    let f = git(&p, &["rev-parse", "HEAD"]);
+    (r, g, f)
+}
+
+#[test]
+fn a_phase_main_already_fails_is_inherited_and_does_not_reject() {
+    let (r, g, f) = merge_over("exit 1\n", "exit 0\n", &[]);
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    assert!(
+        matches!(report.outcome, Outcome::Ok),
+        "{:?}",
+        report.outcome
+    );
+    let row = &book(g.path())[0];
+    assert_eq!(row["resultado"], "ok");
+    assert_eq!(row["fase_heredada"], "sh lint.sh");
+}
+
+#[test]
+fn a_phase_the_pr_breaks_still_rejects() {
+    let (r, g, f) = merge_over("exit 0\n", "exit 0\n", &[("lint.sh", "exit 1\n")]);
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    assert!(
+        matches!(report.outcome, Outcome::Red { .. }),
+        "{:?}",
+        report.outcome
+    );
+    let row = &book(g.path())[0];
+    assert_eq!(row["resultado"], "rojo");
+    assert!(row.get("fase_heredada").is_none());
+}
+
+#[test]
+fn after_an_inherited_phase_the_next_phases_still_judge() {
+    let (r, g, f) = merge_over("exit 1\n", "exit 0\n", &[("after.sh", "exit 3\n")]);
+    let report = full(&request(r.path(), g.path(), &f), &GitCli, r.path()).unwrap();
+    match report.outcome {
+        Outcome::Red { detail, .. } => assert!(detail.contains("sh after.sh"), "{detail}"),
+        other => panic!("expected red, got {other:?}"),
+    }
+}
