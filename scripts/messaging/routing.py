@@ -334,9 +334,6 @@ def reemplazar(root: str, anterior: dict, mid: str) -> None:
         inbox._locked_update(ruta, cambio)
 
 
-_reemplazar = reemplazar  # compatibilidad: nombre privado anterior
-
-
 def _pedido(root: str, ticket: str | None, pr: int | None) -> dict:
     """El recibo del pedido: lo que dice el ticket o lo que registroó la PR."""
     from core.records import pedidos_de_pr, recibos  # CORTE-CAPAS-MAILBOX: capa 0

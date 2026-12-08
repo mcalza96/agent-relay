@@ -16,7 +16,6 @@ SCRIPTS = os.path.abspath(os.path.join(HERE, "../../.."))
 ROOT = os.path.dirname(SCRIPTS)
 CANDADO_GLOBAL = True  # recorre scripts/ con AST; lo exige test_gate_globales
 
-import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
@@ -125,10 +124,8 @@ class Candados(RuteoBase):
     def test_05_merge_rojo_al_pm_y_no_al_po(self):
         self.config()
         pedido = self.recibo()
-        with mock.patch.object(gate_cola, "linea_estado",
-                               return_value="gate rojo T-1"):
-            aprobaciones.alarma_merge_rojo(
-                self.root, pedido, "rojo", "gate rojo")
+        aprobaciones.alarma_merge_rojo(
+            self.root, pedido, "rojo", "gate rojo")
         pm = self.filas("PM-x")
         self.assertEqual(len(pm), 1)
         self.assertIn("{clase:tecnico}", pm[0].text)
@@ -138,10 +135,8 @@ class Candados(RuteoBase):
     def test_06_merge_por_frontera_tambien_pide_autorizacion(self):
         self.config()
         pedido = self.recibo()
-        with mock.patch.object(gate_cola, "linea_estado",
-                               return_value="gate rojo T-1"):
-            aprobaciones.alarma_merge_rojo(
-                self.root, pedido, "rojo", "violación de frontera")
+        aprobaciones.alarma_merge_rojo(
+            self.root, pedido, "rojo", "violación de frontera")
         self.assertEqual(len(self.filas("PM-x")), 1)
         tec = self.filas("claude")
         self.assertEqual(len(tec), 1)

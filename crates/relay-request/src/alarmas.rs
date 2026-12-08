@@ -1,16 +1,19 @@
 //! Merge alarms (RUST-66 B): ports `alarma_infra_interrumpida` and
-//! `alarma_merge_rojo` from `scripts/worktree/approvals.py`. One notice per
-//! fact (`ruteo` key `merge · PR n · head · outcome`); a red that main
-//! already has waits or goes back to the queue without asking anyone.
-//! Git, attribution and the status line come in through [`Mundo`].
+//! `alarma_merge_rojo` from `scripts/worktree/approvals.py`. One short notice
+//! per red PR (fact key `merge · PR n · head`, no detail): a newer notice
+//! replaces the unread previous one, and the merge retires the reds.
+//! A red main already has waits (same main) or goes back to the queue
+//! without asking anyone. Git and attribution come in through [`Mundo`].
 
 use relay_avisos::envio::{self, Entorno, Envio};
+use relay_avisos::ruteo;
 use relay_gate::cola::Entrada;
 use relay_gate::{atribucion, cola_io, cola_reintento};
-use serde_json::{Map, Value};
+use relay_notify::mailbox::Mailbox;
+use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
-/// What an alarm needs from outside: routing, git, attribution, the line.
+/// What an alarm needs from outside: routing, git and attribution.
 pub trait Mundo {
     fn entorno(&self) -> &dyn Entorno;
     /// Gestion root of the row's project.
@@ -19,8 +22,6 @@ pub trait Mundo {
     fn atribuir(&self, p: &Entrada, tests: &[String]) -> (String, String, String);
     /// Current main sha of the project, if it reads.
     fn main_actual(&self, p: &Entrada) -> Option<String>;
-    /// The gate status line of the row.
-    fn linea(&self, p: &Entrada) -> String;
     /// Wake the queue drainer after a row changed.
     fn despertar_cola(&self, gestion: &Path);
     fn ahora(&self) -> (f64, String);
@@ -51,21 +52,126 @@ fn head_de(p: &Entrada) -> String {
         .unwrap_or_else(|| "head sin fijar".to_string())
 }
 
-/// `ruteo.hecho_merge` with Python's `PR None` for a row without PR.
-fn clave(pr: Option<u64>, head: &str, desenlace: &str) -> (String, String, String) {
+/// `ruteo.hecho_merge` per PR and head, without the detail: two reds of the
+/// same PR share the fact even when the failing tests change, so the newer
+/// notice replaces the unread previous one (AVISO-MERGE-CORTO).
+fn clave(pr: Option<u64>, head: &str) -> (String, String, String) {
     let objeto = pr.map_or_else(|| "PR None".to_string(), |n| format!("PR {n}"));
-    ("merge".into(), objeto, format!("{head} · {desenlace}"))
+    ("merge".into(), objeto, head.to_string())
 }
 
-fn anotar(root: &Path, (h, o, hd): &(String, String, String)) -> Result<(), String> {
-    let mut fila = Map::new();
-    fila.insert("clase".into(), Value::from(h.as_str()));
-    fila.insert("objeto".into(), Value::from(o.as_str()));
-    fila.insert("head".into(), Value::from(hd.as_str()));
-    envio::escribir_hechos(root, |mut filas| {
-        filas.push(fila);
-        filas
-    })
+fn s<'a>(f: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
+    f.get(k).and_then(Value::as_str)
+}
+
+fn llano(texto: &str) -> String {
+    texto.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn textos_de(f: &Map<String, Value>) -> Vec<String> {
+    f.get("textos")
+        .and_then(Value::as_array)
+        .map(|t| {
+            t.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Previous `merge` facts of this PR with a mailbox row (any head: the PR
+/// merged retires them all, and a newer red supersedes the previous one).
+fn previas(root: &Path, objeto: &str) -> Vec<Map<String, Value>> {
+    envio::leer_hechos(root)
+        .into_iter()
+        .filter(|f| {
+            s(f, "clase") == Some("merge")
+                && s(f, "objeto") == Some(objeto)
+                && s(f, "mid").is_some()
+                && s(f, "buzon").is_some()
+        })
+        .collect()
+}
+
+/// Short texts already recorded for this merge fact (rows with or without
+/// a mailbox row: constancy markers count for idempotency).
+fn dichos(root: &Path, objeto: &str, head: &str) -> Vec<String> {
+    envio::leer_hechos(root)
+        .into_iter()
+        .filter(|f| {
+            s(f, "clase") == Some("merge")
+                && s(f, "objeto") == Some(objeto)
+                && s(f, "head") == Some(head)
+        })
+        .flat_map(|f| textos_de(&f))
+        .collect()
+}
+
+fn sin_leer(root: &Path, buzon: &str, mid: &str) -> bool {
+    Mailbox::new(root, buzon)
+        .and_then(|b| b.messages())
+        .map(|ms| {
+            ms.iter()
+                .any(|m| m.id == mid && m.unread())
+        })
+        .unwrap_or(false)
+}
+
+/// One notice per mailbox, keyless (no grouping: the caller replaces the
+/// previous rows itself). Returns `(buzon, mid)` of every row written.
+fn enviar_uno(
+    root: &Path,
+    e: &dyn Entorno,
+    clase: &str,
+    texto: &str,
+    ticket: Option<&str>,
+    pr: Option<u64>,
+    pm: Option<&str>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut destinos: Vec<String> = match pm {
+        Some(p) => vec![p.to_string()],
+        None => e.destinos(clase, ticket, pr),
+    };
+    let mut vistos = std::collections::BTreeSet::new();
+    destinos.retain(|b| vistos.insert(b.clone()));
+    if destinos.is_empty() {
+        // Same fallback as `enviar`: the owner's assistant, with its label.
+        let mid = envio::enviar(
+            root,
+            &Envio {
+                clase,
+                remitente: "mergear",
+                texto,
+                ticket,
+                pr,
+                pm: None,
+                ..Envio::default()
+            },
+            e,
+        )?
+        .ok_or("aviso sin buzon ni constancia")?;
+        return Ok(vec![(e.asistente(), mid)]);
+    }
+    let mut hechas = Vec::new();
+    for buzon in destinos {
+        let mid = envio::enviar(
+            root,
+            &Envio {
+                clase,
+                remitente: "mergear",
+                texto,
+                ticket,
+                pr,
+                pm: Some(&buzon),
+                ..Envio::default()
+            },
+            e,
+        )?
+        .ok_or("aviso sin buzon ni constancia")?;
+        hechas.push((buzon, mid));
+    }
+    Ok(hechas)
 }
 
 /// No JUnit (infrastructure): one notice to the PO, no signature, no return.
@@ -75,7 +181,15 @@ pub fn alarma_infra_interrumpida(
     causa: &str,
     e: &dyn Entorno,
 ) -> Result<Option<String>, String> {
-    let k = clave(p.pr, &head_de(p), "interrumpido");
+    let cabeza = head_de(p);
+    let objeto = p
+        .pr
+        .map_or_else(|| "PR None".to_string(), |n| format!("PR {n}"));
+    let k = (
+        "merge".to_string(),
+        objeto,
+        format!("{cabeza} · interrumpido"),
+    );
     if envio::hecho_enviado(root, &k.0, &k.1, &k.2) {
         return Ok(None);
     }
@@ -101,9 +215,12 @@ pub fn alarma_infra_interrumpida(
     Ok(Some(texto))
 }
 
-/// A red merge notices once per fact. A red main already has waits (same
-/// main) or goes back to the queue (main moved); anything else reaches the
-/// PM, the PO and, for locks or the frontier, the authorization holder.
+/// A red merge notices once per PR: one short line pointing at the gate
+/// row, never the detail. A newer notice replaces the unread previous one
+/// (any mailbox); a red main already has waits (same main) or goes back to
+/// the queue (main moved) without asking anyone. The authorization class
+/// comes from the gate's rejection reason (before `tests fallidos:`),
+/// never from test names.
 pub fn alarma_merge_rojo(
     root: &Path,
     p: &Entrada,
@@ -113,17 +230,15 @@ pub fn alarma_merge_rojo(
 ) -> Result<Option<String>, String> {
     let e = m.entorno();
     let head = head_de(p);
-    let primera_l = primera(detalle, "falló sin detalle");
-    let k = clave(p.pr, &head, &primera_l);
-    let visto = || envio::hecho_enviado(root, &k.0, &k.1, &k.2);
-    if visto() {
-        return Ok(None);
-    }
+    let pr_txt = p
+        .pr
+        .map_or_else(|| "None".to_string(), |n| n.to_string());
+    let (_, objeto, hclave) = clave(p.pr, &head);
     let ticket = Some(p.id.as_str());
-    let mut nota = String::new();
+    let cuando = e.cuando();
     if estado == "rojo" {
         let tests = atribucion::tests_del_detalle(detalle);
-        let (veredicto, razon, main) = if cola_reintento::proyecto(p).is_empty() {
+        let (veredicto, _, main) = if cola_reintento::proyecto(p).is_empty() {
             (
                 atribucion::NO_CONCLUYENTE.to_string(),
                 "sin proyecto para atribuir".to_string(),
@@ -145,19 +260,18 @@ pub fn alarma_merge_rojo(
             {
                 m.despertar_cola(&gest);
             }
-            let cola = if avanzado {
-                "main avanzó y la PR vuelve a la cola"
-            } else {
-                "la PR espera el arreglo y no se devuelve"
-            };
-            let nombres = tests.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-            let corto: String = main.chars().take(12).collect();
+            let fase = if avanzado { "reencolado" } else { "en espera" };
             let texto = format!(
-                "[bloqueo] main rojo: rojo de base, reencolado — {}, main {corto} ya falla esos \
-tests; {cola}, sin pedir nada al PM ni al PO.",
-                if nombres.is_empty() { &razon } else { &nombres }
+                "[bloqueo] #{pr_txt} main rojo, {fase} · relay gate_cola estado {}",
+                p.id
             );
-            let objeto = format!("main-rojo:{main}");
+            let plano = llano(&texto);
+            if dichos(root, &objeto, &hclave)
+                .iter()
+                .any(|t| t == &plano)
+            {
+                return Ok(None);
+            }
             envio::enviar(
                 root,
                 &Envio {
@@ -166,87 +280,135 @@ tests; {cola}, sin pedir nada al PM ni al PO.",
                     texto: &texto,
                     ticket,
                     pr: p.pr,
-                    objeto: Some(&objeto),
+                    objeto: Some(&format!("main-rojo:{main}")),
                     ..Envio::default()
                 },
                 e,
             )?;
-            anotar(root, &k)?;
+            // Marker row (no mailbox row): a repeat is a no-op.
+            envio::escribir_hechos(root, |mut filas| {
+                let mut fila = Map::new();
+                fila.insert("clase".into(), json!("merge"));
+                fila.insert("objeto".into(), json!(&objeto));
+                fila.insert("head".into(), json!(&hclave));
+                fila.insert("textos".into(), json!([plano]));
+                filas.push(fila);
+                filas
+            })?;
+            // The main red supersedes earlier reds of this PR.
+            for f in previas(root, &objeto) {
+                if let (Some(buzon), Some(mid)) = (s(&f, "buzon"), s(&f, "mid")) {
+                    if sin_leer(root, buzon, mid) {
+                        envio::reemplazar(root, &f, &p.id, &cuando);
+                    }
+                }
+            }
             return Ok(Some(texto));
         }
-        nota = if veredicto == atribucion::PR_ROJO {
-            " · falla solo con tu PR".to_string()
-        } else {
-            let r = if razon.is_empty() {
-                "sin razón declarada"
-            } else {
-                &razon
-            };
-            format!(" · atribución: no concluyente ({r})")
-        };
     }
-    let origen = if p.resto.get("merge_auto").and_then(Value::as_bool) == Some(true) {
-        "merge_auto"
-    } else {
-        "mergear"
-    };
-    let pr_txt = p.pr.map_or_else(|| "None".to_string(), |n| n.to_string());
-    let mut texto = format!(
-        "[bloqueo] merge del PR #{pr_txt} sobre {head}: {primera_l}. Origen {origen}, terminó \
-{estado}; la firma quedó registrada y el merge no se completó."
+    let n_tests = atribucion::tests_del_detalle(detalle).len();
+    let base = format!(
+        "[bloqueo] #{pr_txt} merge rojo · {n_tests} tests · relay gate_cola estado {}",
+        p.id
     );
-    let mut con_estado = p.clone();
-    con_estado.estado = estado.to_string();
-    texto += &format!(" · {}{nota}", m.linea(&con_estado));
-    let bajo = primera_l.to_lowercase();
-    let con_autorizacion = bajo.contains("candado") || bajo.contains("frontera");
+    let plano_base = llano(&base);
+    if dichos(root, &objeto, &hclave)
+        .iter()
+        .any(|t| t == &plano_base)
+    {
+        return Ok(None);
+    }
+    // The rejection reason is the part before the test list; test names
+    // (like `test_frontera_…`) never decide the class.
+    let motivo = detalle
+        .split_once("tests fallidos:")
+        .map_or(detalle, |(m, _)| m)
+        .to_lowercase();
+    let con_autorizacion = motivo.contains("candado") || motivo.contains("frontera");
     let pm = p
         .quien
         .as_deref()
         .filter(|q| !q.is_empty())
         .or_else(|| resto(p, "pm"));
-    let clave_envio =
-        |clase: &'static str, texto: &str, pm: Option<&str>| -> Result<Option<String>, String> {
-            envio::enviar(
-                root,
-                &Envio {
-                    clase,
-                    remitente: "mergear",
-                    texto,
-                    ticket,
-                    pr: p.pr,
-                    pm,
-                    hecho: Some(&k.0),
-                    objeto: Some(&k.1),
-                    head: Some(&k.2),
-                },
-                e,
-            )
-        };
+    // (clase, buzon, mid, texto llano) of every row written.
+    let mut hechas: Vec<(String, String, String, String)> = Vec::new();
+    let mut mid_autorizacion: Option<String> = None;
     if con_autorizacion {
-        let mid = clave_envio("autorizacion", &texto, None)?;
-        texto += &format!(
-            " Pide autorización con `mergear --pr {pr_txt} --candados-ok \"<motivo>\"` ({}).",
-            mid.as_deref().unwrap_or("sin id de autorización")
-        );
+        let enviadas = enviar_uno(root, e, "autorizacion", &base, ticket, p.pr, None)?;
+        mid_autorizacion = enviadas.first().map(|(_, m)| m.clone());
+        for (buzon, mid) in enviadas {
+            hechas.push((
+                "autorizacion".to_string(),
+                buzon,
+                mid,
+                plano_base.clone(),
+            ));
+        }
     }
-    clave_envio("tecnico", &texto, pm)?;
-    if !con_autorizacion {
-        envio::enviar(
-            root,
-            &Envio {
-                clase: "estado",
-                remitente: "mergear",
-                texto: &texto,
-                ticket,
-                pr: p.pr,
-                ..Envio::default()
-            },
-            e,
-        )?;
+    let texto_tec = match mid_autorizacion.as_deref() {
+        Some(a) => format!(
+            "{base} Pide autorización con `mergear --pr {pr_txt} --candados-ok \"<motivo>\"` ({a})."
+        ),
+        None => base.clone(),
+    };
+    let plano_tec = llano(&texto_tec);
+    for (buzon, mid) in enviar_uno(root, e, "tecnico", &texto_tec, ticket, p.pr, pm)? {
+        hechas.push(("tecnico".to_string(), buzon, mid, plano_tec.clone()));
     }
-    if !visto() {
-        anotar(root, &k)?;
+    // The newer red replaces the unread previous ones (any mailbox).
+    for f in previas(root, &objeto) {
+        if let (Some(buzon), Some(mid)) = (s(&f, "buzon"), s(&f, "mid")) {
+            if !sin_leer(root, buzon, mid) {
+                continue;
+            }
+            let por = hechas
+                .iter()
+                .find(|h| h.1 == buzon)
+                .map(|h| h.2.as_str())
+                .or_else(|| hechas.first().map(|h| h.2.as_str()));
+            if let Some(nuevo) = por {
+                envio::reemplazar(root, &f, nuevo, &cuando);
+            }
+        }
     }
-    Ok(Some(texto))
+    let ahora = e.ahora();
+    envio::escribir_hechos(root, |mut filas| {
+        for (clase, buzon, mid, texto) in &hechas {
+            let mut fila = Map::new();
+            fila.insert("clase".into(), json!("merge"));
+            fila.insert("objeto".into(), json!(&objeto));
+            fila.insert("head".into(), json!(&hclave));
+            fila.insert("mid".into(), json!(mid));
+            fila.insert("buzon".into(), json!(buzon));
+            fila.insert("hecho".into(), json!(true));
+            fila.insert("ts".into(), json!(ahora));
+            fila.insert("textos".into(), json!([texto]));
+            fila.insert(
+                "desperto".into(),
+                json!(ruteo::despierta_por_modo(Some(clase))),
+            );
+            filas.push(fila);
+        }
+        filas
+    })?;
+    Ok(Some(texto_tec))
+}
+
+/// The PR merged: retire its unread red notices, pointing at the merge
+/// notice. The merge notice itself (`aviso`) stays unread.
+pub fn retirar_rojos_mergeados(root: &Path, pr: u64, aviso: &str, cuando: &str) -> usize {
+    let objeto = format!("PR {pr}");
+    let mut n = 0;
+    for f in previas(root, &objeto) {
+        if s(&f, "mid") == Some(aviso) {
+            continue;
+        }
+        if let (Some(buzon), Some(mid)) = (s(&f, "buzon"), s(&f, "mid")) {
+            if sin_leer(root, buzon, mid) {
+                envio::reemplazar(root, &f, aviso, cuando);
+                n += 1;
+            }
+        }
+    }
+    n
 }
