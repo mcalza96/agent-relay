@@ -14,12 +14,9 @@ from core import rust_puente
 import contextlib
 import time
 import fcntl
-import gate.queue as gate_cola
-import core.config as gestion
 import json
 import os
 import re
-import core.roles as roles
 import subprocess
 import sys
 from gate.runner import _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, SOLO_TESTS, TopeExcedido, gate
