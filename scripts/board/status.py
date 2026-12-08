@@ -624,6 +624,70 @@ def _crear_tablero(ruta: str) -> None:
         pass
 
 
+def _primer_archivo(linea: str) -> str | None:
+    """Primera ruta con backticks de una entrada de `## Files` (puerto de `ticket.rs`).
+
+    Solo viñetas `- `/`* ` que abren con backtick o continuaciones indentadas;
+    la prosa a columna 0 queda ignorada: aflojar esto es fail-dangerous.
+    """
+    rec = linea.lstrip()
+    if rec.startswith("- ") or rec.startswith("* "):
+        resto, es_item = rec[2:].lstrip(), True
+    else:
+        resto, es_item = rec, False
+    if not resto.startswith("`"):
+        return None
+    if not es_item and len(linea) == len(rec):
+        return None  # prosa a columna 0, no entrada
+    dentro = resto[1:]
+    fin = dentro.find("`")
+    if fin < 0:
+        return None
+    return dentro[:fin].strip() or None
+
+
+def _error_files_alta(texto: str) -> str | None:
+    """Rechazo fail-fast de `alta` (puerto de `Ticket::exigir_archivos`).
+
+    La sección exacta `## Files` debe aportar ≥1 ruta con backticks; None si
+    pasa. Misma regla de sección que el parser (`## ` + título): no afloja.
+    """
+    archivos, en_files = [], False
+    files_linea, parecida = None, None
+    for i, linea in enumerate(texto.splitlines(), 1):
+        rec = linea.strip()
+        if rec.startswith("## "):
+            titulo = rec[3:].strip()
+            en_files = titulo.lower() == "files"
+            if en_files and files_linea is None:
+                files_linea = i
+            elif parecida is None and "files" in titulo.lower():
+                parecida = (i, titulo)
+            continue
+        if parecida is None and rec.startswith("##"):
+            titulo = rec.lstrip("#").strip()
+            if titulo and titulo.lower() != "files" and "files" in titulo.lower():
+                parecida = (i, titulo)
+        if en_files:
+            ruta = _primer_archivo(linea)
+            if ruta:
+                archivos.append(ruta)
+    if archivos:
+        return None
+    ejemplo = "- `crates/ejemplo/src/archivo.rs`"
+    if files_linea is not None:
+        return (f"línea {files_linea}: la sección `## Files` no trae rutas entre backticks; "
+                f"agrega al menos una entrada como `{ejemplo}` "
+                f"(si tus rutas están bajo otro título, renombra esa sección a `## Files`)")
+    if parecida is not None:
+        n, titulo = parecida
+        return (f"línea {n}: la sección se titula `## {titulo}` en vez de `## Files` "
+                f"y sus rutas no cuentan; renómbrala a `## Files` "
+                f"y declara cada ruta entre backticks, p. ej. `{ejemplo}`")
+    return ("el ticket no trae sección `## Files`; agrégala en una línea propia "
+            f"con al menos una ruta entre backticks, p. ej. `{ejemplo}`")
+
+
 def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
          hoy: str | None = None) -> str:
     """Alta `pending` del ticket en su STATUS: único, sin fila y camino atómico."""
@@ -645,6 +709,11 @@ def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
         raise ValueError(f"{ticket}: cabecera de clase inválida ({'; '.join(errores)}). "
                          f"Escribe en líneas propias tras el título:\n\n# {titulo}\n\n"
                          f"clase: bug\nclase-validada: {roles.buzones_del_rol()[0]}\n")
+    texto = focus.read(rutas[0])
+    if texto is None:
+        raise ValueError(f"{ticket}: no se pudo leer {rutas[0]}")
+    if error := _error_files_alta(texto):
+        raise ValueError(f"{ticket}: {error}")
     actualizado, hoy = hoy or _ahora(), hoy or _ahora()[:10]
     fila = (f"| {ticket} {titulo} | {pm.strip()} | {depende or '—'} | pending {hoy} "
             f"| — | {os.path.relpath(rutas[0], gr)} | {actualizado} |")
