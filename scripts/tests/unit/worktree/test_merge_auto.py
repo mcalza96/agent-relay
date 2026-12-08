@@ -283,7 +283,9 @@ class MergeAutoTest(unittest.TestCase):
         # EVENTOS-T1c: the binary writes the alarm into the real mailboxes.
         enviados = [(b, txt) for b, filas in buzones().items() for txt in filas[len(antes.get(b, [])):]]
         # RUTEO-POR-CLASE: el PM de la línea corrige el gate; los firmantes ya no lo reciben.
-        self.assertEqual([to for to, _ in enviados], ["claude"])
+        # Without a declared PO mailbox the alarm goes to the PO role's default
+        # mailbox (Rust `asistente`, same as cerrar_tras_merge_cli).
+        self.assertEqual([to for to, _ in enviados], ["PO"])
         # Sin PM resoluble el rojo va por al-dueño (RUTEO-POR-CLASE, candado 8).
         self.assertTrue(all(("[bloqueo]" in txt or "[al-dueño]" in txt)
                             for _, txt in enviados))

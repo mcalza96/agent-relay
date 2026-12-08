@@ -57,8 +57,9 @@ pub fn asistente(root: &Path) -> String {
     vistos
         .iter()
         .find_map(|c| c.roles.get("po").and_then(|r| r.buzon.clone()))
-        // Only a declared `buzon` counts: the default role name is not a mailbox (Python parity).
-        .unwrap_or_else(|| roles::BUZON_TECNICO_HISTORICO.to_string())
+        .unwrap_or_else(|| {
+            buzon_de_rol(root, "po").unwrap_or_else(|| roles::BUZON_TECNICO_HISTORICO.to_string())
+        })
 }
 
 /// The receipt of the request the notice is about: by ticket, else by PR.
