@@ -73,6 +73,8 @@ mod gate_deliver;
 mod inbox;
 #[path = "cmd/inbox_encargo.rs"]
 mod inbox_encargo;
+#[path = "cmd/inbox_relevada.rs"]
+mod inbox_relevada;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
 #[path = "cmd/log.rs"]

@@ -49,6 +49,12 @@ impl Opencode {
         Self { db: db.into() }
     }
 
+    /// Path of the store.
+    #[must_use]
+    pub fn ruta(&self) -> &Path {
+        &self.db
+    }
+
     /// Store the running opencode uses: `$OPENCODE_DB`, else
     /// `~/.local/share/opencode/opencode.db`. `None` without a home.
     pub fn del_entorno(entorno: &dyn Entorno) -> Option<Self> {

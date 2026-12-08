@@ -428,7 +428,7 @@ function bajoGestion(path, projectDir) {
   } catch { return false; }
 }
 
-// SESION-RELEVADA: one query (`inbox relevada`: registry + title +
+// SESION-RELEVADA: one native query (`relay inbox relevada`: registry + title +
 // bounded read lookup) per mutating command, no cache anywhere. R3 removed
 // the R2 per-session cache: its fingerprint folded per-message counters, so
 // every command in a working session missed and paid the full fold anyway,
@@ -440,8 +440,8 @@ const RELEVADA_TIMEOUT_MS = 10000;
 
 function queryRelevada(root, sessionID) {
   try {
-    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    return execFileSync("python3", [relayPy, "inbox", "relevada", root, "--sesion", sessionID],
+    const relay = fileURLToPath(new URL("../../bin/relay", import.meta.url));
+    return execFileSync(relay, ["inbox", "relevada", root, "--sesion", sessionID],
       { encoding: "utf8", timeout: RELEVADA_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"] }).trim();
   } catch {
     return null;
