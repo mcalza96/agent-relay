@@ -320,7 +320,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             let ruta = relay_log::ruta_db(&raiz);
             if ruta.is_file() {
                 if let Ok(base) = relay_log::conectar(&ruta) {
-                    let _ = relay_avisos::drenar::pasar(&base, &raiz, ahora as i64);
+                    let efectos = crate::efectos_motor::EfectosMotor { raiz: &raiz };
+                    let _ = relay_avisos::drenar::pasar_con(&base, &raiz, ahora as i64, &efectos);
                 }
             }
         }

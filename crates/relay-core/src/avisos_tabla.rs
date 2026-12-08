@@ -18,7 +18,8 @@ pub struct ReglaAviso {
 }
 
 /// La tabla §5 como dato. `-> Devuelto` no aparece: toda llegada a
-/// `Devuelto` avisa al PM (`destinatarios` lo cubre como regla universal).
+/// `Devuelto` avisa al PM, y desde la cola de merge también a `tecnica`
+/// (`destinatarios` lo cubre como regla universal).
 pub static TABLA: &[ReglaAviso] = &[
     ReglaAviso {
         desde: Fase::Entregado,
@@ -51,6 +52,10 @@ pub static TABLA: &[ReglaAviso] = &[
 #[must_use]
 pub fn destinatarios(desde: Fase, hasta: Fase) -> &'static [&'static str] {
     if hasta == Fase::Devuelto {
+        // A red merge gate also reaches the technical role (MD-7).
+        if desde == Fase::EnColaMerge {
+            return &["pm", "tecnica"];
+        }
         return &["pm"];
     }
     TABLA

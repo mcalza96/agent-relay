@@ -37,6 +37,88 @@ struct Aviso {
     clave: String,
     destinatario: String,
     tipo: String,
+    cuerpo: serde_json::Value,
+}
+
+/// The effects a mailbox cannot run: role mailboxes from the registry and the
+/// GitHub commit status. The engine implements it; [`pasar`] runs without one.
+pub trait Ejecutor {
+    /// Mailbox that holds `rol` today, from the project registry.
+    fn buzon_de_rol(&self, rol: &str) -> Option<String>;
+    /// Publishes the `agent-relay/gate` status of `head` for `pedido`.
+    fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String>;
+}
+
+/// No registry and no forge: roles fall back to [`buzon_para`], statuses wait.
+struct SinEjecutor;
+
+impl Ejecutor for SinEjecutor {
+    fn buzon_de_rol(&self, _rol: &str) -> Option<String> {
+        None
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Err("sin ejecutor de estados".to_string())
+    }
+}
+
+/// Mailbox of a recipient: the PM by branch, any other role by registry.
+fn buzon_de(destinatario: &str, rama: &str, ejecutor: &dyn Ejecutor) -> String {
+    if destinatario == "pm" {
+        return buzon_para(destinatario, rama);
+    }
+    ejecutor
+        .buzon_de_rol(destinatario)
+        .unwrap_or_else(|| buzon_para(destinatario, rama))
+}
+
+/// Statuses already published, one outbox key per line (`eventos.db` keeps
+/// its single writer, so the ledger lives beside it).
+fn ledger(raiz: &Path) -> std::path::PathBuf {
+    raiz.join(".relay").join("estados_publicados")
+}
+
+/// Publish one commit status once; a failure leaves it for the next pass.
+fn publicar(raiz: &Path, aviso: &Aviso, ejecutor: &dyn Ejecutor, reporte: &mut Reporte) {
+    let ruta = ledger(raiz);
+    let hechos = std::fs::read_to_string(&ruta).unwrap_or_default();
+    if hechos.lines().any(|l| l == aviso.clave) {
+        return;
+    }
+    let head = aviso
+        .cuerpo
+        .get("head")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let verde = aviso
+        .cuerpo
+        .get("verde")
+        .and_then(serde_json::Value::as_bool);
+    let Some(verde) = verde.filter(|_| !head.is_empty()) else {
+        reporte.omitidas += 1;
+        return;
+    };
+    match ejecutor.publicar_estado(&aviso.pedido, head, verde) {
+        Ok(()) => {
+            use std::io::Write;
+            let escrito = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&ruta)
+                .and_then(|mut f| writeln!(f, "{}", aviso.clave));
+            if escrito.is_ok() {
+                reporte.entregados += 1;
+                reporte
+                    .lineas
+                    .push(format!("github: {} {head}", aviso.pedido));
+            }
+        }
+        Err(e) => {
+            reporte.omitidas += 1;
+            reporte
+                .lineas
+                .push(format!("github: {} sin publicar ({e})", aviso.pedido));
+        }
+    }
 }
 
 /// Current phase and branch of every order in the projection.
@@ -76,15 +158,18 @@ fn avisos_pendientes(base: &Connection) -> Result<Vec<Aviso>, Error> {
             .ok()
             .and_then(|v| v.get("tipo")?.as_str().map(str::to_string))
             .unwrap_or_default();
-        let pedido: String = serde_json::from_str::<serde_json::Value>(&cuerpo)
-            .ok()
-            .and_then(|v| v.get("pedido")?.as_str().map(str::to_string))
-            .unwrap_or_default();
+        let valor = serde_json::from_str::<serde_json::Value>(&cuerpo).unwrap_or_default();
+        let pedido: String = valor
+            .get("pedido")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
         avisos.push(Aviso {
             pedido,
             clave,
             destinatario,
             tipo,
+            cuerpo: valor,
         });
     }
     Ok(avisos)
@@ -154,6 +239,16 @@ fn enviar(
 
 /// Drain the outbox and expire due obligations (see the module docs).
 pub fn pasar(base: &Connection, raiz: &Path, ahora: i64) -> Result<Reporte, Error> {
+    pasar_con(base, raiz, ahora, &SinEjecutor)
+}
+
+/// [`pasar`] with the engine's [`Ejecutor`]: registry roles and GitHub statuses.
+pub fn pasar_con(
+    base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    ejecutor: &dyn Ejecutor,
+) -> Result<Reporte, Error> {
     let mut reporte = Reporte::default();
     let cuando = fmt_cuando(ahora);
     let mapa = fases(base)?;
@@ -162,7 +257,11 @@ pub fn pasar(base: &Connection, raiz: &Path, ahora: i64) -> Result<Reporte, Erro
             reporte.omitidas += 1;
             continue;
         };
-        let buzon = buzon_para(&aviso.destinatario, &rama);
+        if aviso.destinatario == relay_core::efecto::DESTINO_GITHUB {
+            publicar(raiz, &aviso, ejecutor, &mut reporte);
+            continue;
+        }
+        let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);
         let texto = format!(
             "[aviso] pedido {}: {} para {}",
             aviso.pedido, aviso.tipo, aviso.destinatario
@@ -189,7 +288,7 @@ pub fn pasar(base: &Connection, raiz: &Path, ahora: i64) -> Result<Reporte, Erro
             reporte.omitidas += 1;
             continue;
         }
-        let buzon = buzon_para(&obligacion.dueno, &rama);
+        let buzon = buzon_de(&obligacion.dueno, &rama, ejecutor);
         let texto = format!(
             "[bloqueo] obligacion vencida: {} esperaba a {} ({})",
             obligacion.pedido, obligacion.dueno, obligacion.nominal

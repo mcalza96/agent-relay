@@ -170,6 +170,15 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
+    /// The merge gate finished over `head`: green keeps the queue, red
+    /// returns the order to its PM (MD-7: a red verdict is a transition).
+    GateTerminado {
+        pedido: PedidoId,
+        head: Sha,
+        verde: bool,
+        actor: Actor,
+        en: Instante,
+    },
 }
 
 impl Evento {
@@ -190,7 +199,8 @@ impl Evento {
             | Self::Caido { pedido, .. }
             | Self::Devuelto { pedido, .. }
             | Self::Descartado { pedido, .. }
-            | Self::Reintentado { pedido, .. } => pedido,
+            | Self::Reintentado { pedido, .. }
+            | Self::GateTerminado { pedido, .. } => pedido,
         }
     }
 
@@ -212,6 +222,7 @@ impl Evento {
             Self::Devuelto { .. } => "Devuelto",
             Self::Descartado { .. } => "Descartado",
             Self::Reintentado { .. } => "Reintentado",
+            Self::GateTerminado { .. } => "GateTerminado",
         }
     }
 }

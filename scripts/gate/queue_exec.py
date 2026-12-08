@@ -108,6 +108,21 @@ def continuar_merge(pedido: dict) -> dict:
     raise ValueError("el pedido de merge no trae origen; no se puede completar")
 
 
+def _veredicto_cohorte(pedido: dict, verde: bool) -> int:
+    """EVENTOS-T1c (MD-7): el veredicto entra como evento; cuántos pedidos de la cohorte lo tomaron."""
+    import core.rust_puente as puente
+    binario, head = puente._binario(), pedido.get("head") or pedido.get("sha") or ""
+    if binario is None or not pedido.get("pr") or not pedido.get("root") or len(head) != 40 \
+            or not all(c in "0123456789abcdef" for c in head): return 0
+    argv = [str(binario), "gate", "terminado", str(pedido["root"]), "--pr", str(pedido["pr"]),
+            "--head", head, "--verde" if verde else "--rojo"]
+    try: proc = puente._ejecutar(argv, timeout=30)
+    except Exception as exc: print(f"aviso: gate terminado {pedido.get('id')}: {exc}", file=sys.stderr); return 0
+    if proc.returncode: print(f"aviso: gate terminado {pedido.get('id')}: {proc.stderr.strip()[-300:]}", file=sys.stderr); return 0
+    try: return int(proc.stdout.strip() or 0)
+    except ValueError: return 0
+
+
 def ejecutar_merge(pedido: dict) -> tuple:
     """Merge encolado: cierra y avisa desde el worker; PR y firmas quedan."""
     from gate import runner as dw_gate
@@ -120,8 +135,10 @@ def ejecutar_merge(pedido: dict) -> tuple:
             return "interrumpido", f"{_aprobaciones.SIN_RESULTADOS}: {detalle}"  # infra (tope too): retried before any notice
         estado = "rojo"
         pedido.update(estado=estado, detalle=detalle, _avisado=True)
-        _q._avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
+        if not _veredicto_cohorte(pedido, False):  # cohorte: aviso, obligación y estado salen de la tabla
+            _q._avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
     else:
+        _veredicto_cohorte(pedido, True)
         if isinstance(res, dict) and res.get("cierre-pendiente") and pedido.get("root"): nucleo.cerrar_pendiente_fila(os.path.dirname(pedido["root"]), pedido["id"], res["cierre-pendiente"])
         return "ok", (f"{nucleo.CIERRE_PENDIENTE} {res['cierre-pendiente']['motivo']}" if isinstance(res, dict) and res.get("cierre-pendiente") else res.get("constancia", "") if isinstance(res, dict) else "")
     return estado, detalle

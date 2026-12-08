@@ -33,6 +33,7 @@ pub mod despertar_ancla;
 pub mod despertar_cuota;
 pub mod despertar_log;
 pub mod despertar_ops;
+pub mod efectos_motor;
 pub mod empujon;
 pub mod firma_nativa;
 pub mod firma_ops;

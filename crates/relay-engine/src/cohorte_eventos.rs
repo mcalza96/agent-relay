@@ -15,12 +15,13 @@ pub fn registrar(
     actor: &str,
     en: &str,
     hecho: impl Fn(PedidoId, Actor, Instante) -> Evento,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let pedidos = recibos::pedidos_de_pr(root, pr);
     let ruta = relay_log::ruta_db(root);
     if pedidos.is_empty() || !ruta.is_file() {
-        return Ok(());
+        return Ok(0);
     }
+    let mut registrados = 0;
     let mut base = relay_log::conectar(&ruta).map_err(|e| e.to_string())?;
     for id in pedidos {
         let evento = hecho(
@@ -28,8 +29,9 @@ pub fn registrar(
             Actor::nuevo(actor)?,
             Instante::nuevo(en)?,
         );
-        relay_log::cohorte::registrar_si_cohorte(&mut base, &evento)
+        let hecho = relay_log::cohorte::registrar_si_cohorte(&mut base, &evento)
             .map_err(|e| format!("{id}: {e}"))?;
+        registrados += usize::from(hecho.is_some());
     }
-    Ok(())
+    Ok(registrados)
 }
