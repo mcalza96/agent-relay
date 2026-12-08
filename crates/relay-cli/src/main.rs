@@ -38,6 +38,8 @@ mod dev_worktree_integrar_pr;
 mod dev_worktree_preview;
 #[path = "cmd/dev_worktree_registrar.rs"]
 mod dev_worktree_registrar;
+#[path = "cmd/dev_worktree_revisar.rs"]
+mod dev_worktree_revisar;
 mod enrutador;
 #[path = "cmd/gate.rs"]
 mod gate;

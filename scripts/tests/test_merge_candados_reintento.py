@@ -17,7 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E402
 from worktree import approvals as aprobaciones  # noqa: E402
 from worktree import close as dw_cierre  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-from worktree import review as dw_revision  # noqa: E402
 import gate.queue as gate_cola  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
@@ -140,15 +139,6 @@ class CandadosOkReintentoTest(Base):
         self.assertEqual([c.kwargs["candados_ok"] for c in encolar.call_args_list],
                          ["X", "X"])
 
-    # (b) 4
-    def test_04_revisar_ok_pasa_el_head_de_la_pr_no_el_del_dev(self):
-        self._receipt(commit=HEAD, pr_head=OTRO)
-        with patch.object(aprobaciones, "merge_si_cumple", return_value=None) as merge:
-            dw_revision.revisar(str(self.root), PID, "ok", "", "PM-x")
-        # MERGE-HEAD-DE-LA-PR: revisar ya no pasa sha; el head registrado (OTRO)
-        # lo resuelve `registro.head_de_pr` dentro de `merge_si_cumple`.
-        merge.assert_called_once_with(str(self.root), PR)
-        self.assertNotIn(HEAD, merge.call_args.args)
 
     # (c) 5
     def test_05_rojo_sin_head_avisa_al_pm_y_al_rol_tecnico(self):

@@ -132,3 +132,35 @@ fn hold_refuses_a_missing_or_final_receipt() {
     assert_eq!(code, 2);
     assert!(err.contains("el recibo está en «closed»"), "{err}");
 }
+
+/// Was `test_motor_revisar::test_cli_revisar`: `revisar <id> ok|devuelve
+/// --root R` is native and reaches the receipt.
+#[test]
+fn revisar_is_native_and_reads_id_verdict_and_root() {
+    let Ok(tmp) = tempfile::tempdir() else {
+        panic!("tmp")
+    };
+    let root = tmp.path().join("inbox");
+    assert!(std::fs::create_dir_all(root.join(".lanzar")).is_ok());
+    let r = root.to_str().unwrap_or_default();
+    let salida = |args: &[&str]| -> (Option<i32>, String) {
+        match Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
+            .args(args)
+            .env("AGENT_RELAY_BUZON", "PM-x")
+            .output()
+        {
+            Ok(o) => (
+                o.status.code(),
+                String::from_utf8_lossy(&o.stderr).to_string(),
+            ),
+            Err(e) => (None, e.to_string()),
+        }
+    };
+    let (code, err) = salida(&["dev_worktree", "revisar", "T-1", "quizas", "--root", r]);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("ok o devuelve"), "{err}");
+    let (code, err) = salida(&["dev_worktree", "revisar", "T-1", "ok", "--root", r]);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("T-1"), "{err}");
+    assert!(!err.contains("python"), "{err}");
+}

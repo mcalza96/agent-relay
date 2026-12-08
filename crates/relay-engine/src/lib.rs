@@ -68,5 +68,6 @@ pub mod registro_rojo;
 pub mod reglas;
 pub mod reposo_macos;
 pub mod revisar;
+pub mod revisar_aplicar;
 pub mod rotar;
 pub mod supervisor;

@@ -237,11 +237,38 @@ def _filas_de_pr(project: str, pr: int) -> list:
     return filas
 
 
+def _recibos_de_pr(root: str, pr: int):
+    """(pedido, datos) de los recibos de la PR; `{}` si no se pueden leer."""
+    from worktree.state import receipt
+    from worktree.register import _pedidos_de_pr
+    for pedido in _pedidos_de_pr(root, pr):
+        try:
+            yield pedido, json.loads(receipt(root, pedido).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            yield pedido, {}
+
+
+def _recibos_json(root: str, pr: int) -> list:
+    """Los recibos de la PR como JSON para el binario."""
+    return [{"id": pedido, "commit": datos.get("commit"),
+             "revision": datos.get("revision") if isinstance(datos.get("revision"), dict) else None}
+            for pedido, datos in _recibos_de_pr(root, pr)]
+
+
+def frenos_del_pm(root: str, pr: int) -> list[str]:
+    """Frenos del PM: `devuelve` vigente sobre el commit entregado."""
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {
+        "op": "request.review_brakes", "recibos": _recibos_json(root, pr)})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
+    return list(respuesta.get("frenos") or [])
+
+
 def _sign_payload(project: str, root: str, pr: int, sha: str,
                   ui: bool | None) -> dict:
     """Carga útil de `request.sign`: recibos, filas y roles, sin decidir."""
     from worktree.register import head_de_pr
-    from worktree.review import devueltas as frenos_del_pm
     if ui is None:
         ui = _ui_de_pr(root, pr) is not False
     from gate import merge_row as fila_merge
