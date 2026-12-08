@@ -75,6 +75,13 @@ pub fn ejecutar(args: &[String]) -> i32 {
                 Err(e) => fallar(e.to_string()),
             }
         }
+        "ticket.exigir_archivos" => {
+            let md = payload.get("md").and_then(Value::as_str).unwrap_or("");
+            match ticket::Ticket::exigir_archivos(md) {
+                Ok(archivos) => responder(json!({"archivos": archivos})),
+                Err(e) => fallar(e.to_string()),
+            }
+        }
         "presign.chequear" => match entrada_de(payload.get("entrada")) {
             Ok(e) => responder(json!(presign::chequear(&e))),
             Err(e) => fallar(e),
