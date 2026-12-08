@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use crate::Error;
 
 /// Lista cerrada del ticket: una acción fuera de aquí es error de config.
+/// FILES-SOLO-SOLAPE: `autoriza:files` still parses so old configs keep
+/// working, but `--pide files` is retired (Files only estimates launch overlap).
 pub const ACCIONES: &[&str] = &[
     "aprobar:tecnica",
     "aprobar:po",

@@ -167,6 +167,10 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
     answer = _motor("delivery.validate", entry=_entry(root, request_id), commit=commit, cwd=str(cwd),
                     casa=os.environ.get("AGENT_RELAY_DIR") or None)
     entry, sha, errores = answer["entry"], answer["sha"], list(answer.get("errors") or [])
+    # FILES-SOLO-SOLAPE: off-estimate Files paths never block; the native op
+    # returns them as notices and entregar only prints them for the owning PM.
+    for aviso in answer.get("avisos") or []:
+        print(aviso)
     try:
         _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))
     except ValueError as exc:

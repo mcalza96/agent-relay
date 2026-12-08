@@ -55,7 +55,8 @@ In `reports/<ID>.md`:
 - the suites, with their command;
 - `## Decisiones fuera del ticket`: cada dependencia, compatibilidad o cambio de alcance que el
   ticket no pidió, y cada ruta tocada fuera de Files con su línea de porqué, o «Ninguna». Sin esta
-  sección, o con rutas del diff no nombradas y fuera de Files, `entregar` rechaza la entrega;
+  sección `entregar` rechaza la entrega; las rutas fuera de Files ya no bloquean (solo se avisan
+  por stdout para el PM).
 - `## Qué mirar con sesión`: rutas, viewport, tema y qué debe verse. No captures: el PO lo
   muestra al dueño en su localhost (`references/evidence.md`).
 

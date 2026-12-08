@@ -6,7 +6,6 @@
 #![allow(clippy::expect_used)]
 
 use relay_avisos::autorizacion::{cita, destino, parse_marca, validar, Tipo};
-use std::str::FromStr;
 
 fn fila(buzon: &str, id: &str, remitente: &str, texto: &str) -> (String, String, String, String) {
     (
@@ -18,18 +17,18 @@ fn fila(buzon: &str, id: &str, remitente: &str, texto: &str) -> (String, String,
 }
 
 #[test]
-fn tipos_autorizados_son_cuatro() {
-    let tipos: Vec<Tipo> = ["sin-rojo", "candados-ok", "files", "tope"]
+fn three_types_are_authorized() {
+    let tipos: Vec<Tipo> = ["sin-rojo", "candados-ok", "tope"]
         .iter()
         .map(|n| n.parse().expect("known type"))
         .collect();
     assert_eq!(tipos, Tipo::todos());
     assert!("otro".parse::<Tipo>().is_err());
-    assert_eq!(Tipo::from_str("files").expect("known"), Tipo::Files);
+    assert!("files".parse::<Tipo>().is_err());
 }
 
 #[test]
-fn pedir_valida_con_receta() {
+fn pide_validates_with_a_recipe() {
     let casos = [
         (
             "tope",
@@ -37,8 +36,6 @@ fn pedir_valida_con_receta() {
             "subir el tope de frontera.txt a 1700",
             "frontera.txt",
         ),
-        ("files", "AX-1", "mueve esto", "rutas completas"),
-        ("files", "", "/ruta/a.py\nmotivo", "--ticket"),
         ("tope", "AX-1", "", "el motivo"),
         ("nadie", "AX-1", "x", "desconocido"),
     ];
@@ -51,9 +48,30 @@ fn pedir_valida_con_receta() {
         );
     }
     let (tipo, ticket, motivo) =
-        validar("files", Some("AX-1"), Some("mira\n/ruta/a.py")).expect("valid request");
-    assert_eq!((tipo, ticket.as_str()), (Tipo::Files, "AX-1"));
-    assert!(motivo.contains("/ruta/a.py"));
+        validar("tope", Some("AX-1"), Some("muevo esto")).expect("valid request");
+    assert_eq!((tipo, ticket.as_str()), (Tipo::Tope, "AX-1"));
+    assert!(motivo.contains("muevo"));
+}
+
+// Criterion 2 of FILES-SOLO-SOLAPE: `inbox send --pide files` is refused
+// with the retired text (the `mailbox.pedir` gate delegates to `validar`).
+#[test]
+fn pide_files_is_retired() {
+    for motivo in ["mueve esto", "mira\n/ruta/a.py"] {
+        let err = validar("files", Some("AX-1"), Some(motivo)).expect_err("retired");
+        assert!(
+            err.receta().contains("--pide files is retired"),
+            "{}",
+            err.receta()
+        );
+        assert!(
+            err.receta().contains("delivery is not blocked"),
+            "{}",
+            err.receta()
+        );
+    }
+    let err = validar("files", Some(""), Some("/ruta/a.py")).expect_err("retired first");
+    assert!(err.receta().contains("is retired"), "{}", err.receta());
 }
 
 #[test]
@@ -62,7 +80,7 @@ fn destino_fail_closed() {
     assert_eq!(destino(Tipo::Tope, &[], &con), Some("tecnica"));
     assert_eq!(destino(Tipo::CandadosOk, &[], &con), None);
     assert_eq!(destino(Tipo::CandadosOk, &["a.rs"], &con), Some("tecnica"));
-    assert_eq!(destino(Tipo::Files, &[], &[]), None);
+    assert_eq!(destino(Tipo::Tope, &[], &[]), None);
 }
 
 #[test]
@@ -98,7 +116,7 @@ fn cita_responde_por_buzon_mas_id() {
     assert_eq!(
         cita(
             &solas,
-            Tipo::Files,
+            Tipo::SinRojo,
             Some("AX-1"),
             "responde M-1",
             &autorizados
@@ -124,17 +142,22 @@ fn cita_responde_por_buzon_mas_id() {
 }
 
 #[test]
-fn marca_fija_completa() {
+fn fixed_mark_parses() {
     let marca =
-        parse_marca("[encargo] autorizacion tipo=files ticket=C-3 head=h PM=PM-ui motivo=mira")
+        parse_marca("[encargo] autorizacion tipo=tope ticket=C-3 head=h PM=PM-ui motivo=mira")
             .expect("fixed mark");
     assert_eq!(
         (marca.tipo, marca.ticket.as_str(), marca.pm.as_str()),
-        (Tipo::Files, "C-3", "PM-ui")
+        (Tipo::Tope, "C-3", "PM-ui")
     );
     assert_eq!(parse_marca("sin marca"), None);
     assert_eq!(
         parse_marca("autorizacion tipo=otro ticket=A head=h PM=P motivo=x"),
         None
+    );
+    assert_eq!(
+        parse_marca("autorizacion tipo=files ticket=A head=h PM=P motivo=x"),
+        None,
+        "a retired files mark no longer parses"
     );
 }
