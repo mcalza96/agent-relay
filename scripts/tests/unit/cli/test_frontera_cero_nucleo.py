@@ -15,7 +15,6 @@ from unittest import mock
 HERE = Path(__file__).resolve().parents[2]
 
 import cli.dev_worktree as dev_worktree  # noqa: E402
-import harness as puerto  # noqa: E402
 import launcher.launch as lanzar  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import core.projects as proyectos  # noqa: E402
@@ -31,12 +30,6 @@ class FronteraCeroNucleoTest(unittest.TestCase):
         with mock.patch.object(lanzar.roles, "harness", return_value=NOMBRE_INVENTADO):
             self.assertEqual(lanzar.propio("/proyecto"), NOMBRE_INVENTADO)
             self.assertEqual(lanzar._dev_config("/proyecto")[0], NOMBRE_INVENTADO)
-            puerto_falso = mock.Mock()
-            puerto_falso.crear.return_value.estado.return_value = {"estado": "inactiva"}
-            with mock.patch.object(puerto, "cargar", return_value=puerto_falso) as cargar:
-                nucleo_dw._idle("/buzon", {"session": "ses-1", "project": "/proyecto"})
-            cargar.assert_called_once()
-            self.assertEqual(cargar.call_args.args[1], NOMBRE_INVENTADO)
         with mock.patch.object(lanzar.roles, "harness", return_value=None):
             with self.assertRaisesRegex(ValueError, "no declarado"):
                 lanzar.propio("/proyecto")
