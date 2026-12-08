@@ -630,6 +630,7 @@ name = "relay-avisos"
 version = "0.1.0"
 dependencies = [
  "insta",
+ "nix",
  "proptest",
  "relay-core",
  "relay-log",
