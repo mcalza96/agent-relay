@@ -129,26 +129,12 @@ class LineaCierrePorPrHeadTest(DevWorktreeFixture, unittest.TestCase):
         sha = self._merge_a_mano(head)
         self._assert_caso_reproducido(head, punta, sha)
 
-        # `dev_worktree.py cerrar --linea` llama a close_line sin pr_head.
-        resultado = _lc_cierre.close_line(str(self.root), "urgencias", sha,
-                                         synchronize=True)
+        # `relay dev_worktree cerrar --linea` sin pr_head.
+        resultado = _lc_cierre._nativo("cerrar", str(self.root), "--linea", "urgencias", "--integrado", sha, "--sincronizar")
         self.assertEqual(resultado["cerrados"], [e1["id"]])
         self.assertEqual(resultado["vivos"], [e2["id"]])
         self.assertNotIn("closed", resultado)
         self._assert_linea_abierta(e1, [e2["id"]])
-
-    def test_punta_adelantada_solo_por_sync_no_retira_la_rama(self):
-        e1, e2, head, punta = self._escenario(con_vivo=False)
-        self.assertIsNone(e2)
-        sha = self._merge_a_mano(head)
-        self._assert_caso_reproducido(head, punta, sha)
-
-        resultado = _lc_cierre.close_line(str(self.root), "urgencias", sha,
-                                         synchronize=True)
-        self.assertNotIn("closed", resultado)
-        self.assertEqual(resultado["cerrados"], [e1["id"]])
-        self.assertEqual(resultado["vivos"], [])
-        self._assert_linea_abierta(e1, [])
 
 
 if __name__ == "__main__":

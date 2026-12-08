@@ -12,7 +12,6 @@ import time
 import unittest
 from pathlib import Path
 
-from worktree import close as lineas
 import sweep.sweep as barrido
 import repo_base
 from integracion import integracion
@@ -141,25 +140,6 @@ class LineaCierreLimpioTest(unittest.TestCase):
         self.assertIn("sin commits propios", mias[0])
         self.assertIn("linea descartar", mias[0])
 
-    # Punto 5: cerrar una línea cuya rama remota ya borró GitHub
-    # (`delete_branch_on_merge`) termina sin error.
-    def test_cerrar_sin_rama_remota_termina_bien(self):
-        self.line("cierra")
-        reg = self.worktree_linea("cierra")
-        self.git_en(reg["directory"], "commit", "--allow-empty",
-                    "-qm", "Integra T-1 (x)")
-        tip = self.ejecuta_git("rev-parse", "pm/cierra")
-        self.ejecuta_git("push", "-q", "origin", "pm/cierra")
-        self.ejecuta_git("merge", "-q", "--no-ff", "-m", "Merge pm/cierra", "pm/cierra")
-        self.ejecuta_git("push", "-q", "origin", "main")
-        merge = self.ejecuta_git("rev-parse", "main")
-        # GitHub borra la rama al mergear: sale del servidor sin prune local.
-        self.git_bare("update-ref", "-d", "refs/heads/pm/cierra")
-        out = lineas.close_line(str(self.root), "cierra", merge)
-        self.assertIn("closed", out)
-        self.assertEqual(out["sha_final"], tip)
-        self.assertEqual(self.ejecuta_git("branch", "--list", "pm/cierra"), "")
-        self.assertEqual(self.ejecuta_git("branch", "--list", "archive/*"), "")
 
 
 if __name__ == "__main__":

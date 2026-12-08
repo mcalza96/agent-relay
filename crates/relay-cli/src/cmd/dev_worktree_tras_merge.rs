@@ -1,6 +1,7 @@
 //! RUST-66 step 2: close after a merge, one notice, sweep; a failed close of a commit in main stays pending.
 
 use crate::dev_worktree_cerrar::{cerrar, soltar};
+use crate::dev_worktree_cerrar_linea::cerrar_linea;
 use crate::dev_worktree_cerrar_pasos::texto;
 use relay_avisos::envio::{enviar, hecho_merge, Envio};
 use relay_config::roles::{buzon_de_rol, PO_POR_DEFECTO};
@@ -74,13 +75,23 @@ pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
         .pointer("/despliegue/estado")
         .and_then(Value::as_str)
         .unwrap_or("desconocido");
+    let cuerpo = format!(
+        "[encargo] {} integrado: PR #{} mergeado en main {corto} (pedido {}); preview apagado, worktree y rama retirados, despliegue {despliegue}. ",
+        m.id.split("--").next().unwrap_or(m.id), m.pr, m.id
+    );
+    integrado(root, m, &entry, &result, &cuerpo, texto(&data, "pr_head"));
+    Ok(result)
+}
+
+/// The «integrado» notice: to the PM, or to the PO when there is none and the checkout lagged.
+fn integrado(root: &Path, m: &Merge, entry: &Value, result: &Value, cuerpo: &str, head: &str) {
     let aviso = result
         .get("sin-sincronizar")
         .and_then(Value::as_str)
         .map(|a| format!("Aviso: {a}. "));
     let roles = config_de(root).roles_vigentes();
     let po = buzon_de_rol(&roles, "po").unwrap_or(PO_POR_DEFECTO);
-    let pm = Some(texto(&entry, "pm"))
+    let pm = Some(texto(entry, "pm"))
         .filter(|p| !p.is_empty())
         .or(aviso.as_ref().map(|_| po));
     let candados = m
@@ -89,9 +100,9 @@ pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
         .filter(|c| !c.is_empty())
         .map(|c| format!("Candados-ok: {c}. "));
     let texto_aviso = format!(
-        "[encargo] {} integrado: PR #{} mergeado en main {corto} (pedido {}); preview apagado, worktree y rama retirados, despliegue {despliegue}. {}{}El tablero deriva el estado de los recibos.",
-        m.id.split("--").next().unwrap_or(m.id), m.pr, m.id,
-        candados.unwrap_or_default(), aviso.clone().unwrap_or_default()
+        "{cuerpo}{}{}El tablero deriva el estado de los recibos.",
+        candados.unwrap_or_default(),
+        aviso.unwrap_or_default()
     );
     let envio = Envio {
         clase: "resultado",
@@ -99,7 +110,58 @@ pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
         pm,
         ..Envio::default()
     };
-    avisar(root, envio, m.pr, texto(&data, "pr_head"), "ok");
+    avisar(root, envio, m.pr, head, "ok");
+}
+
+/// The line's close after its merge (`close._cerrar_merge_linea`); `m.id` is its first request.
+fn linea_tras_merge(
+    root: &Path,
+    linea: &str,
+    m: &Merge,
+    pr_head: Option<&str>,
+) -> Result<Value, String> {
+    let corto = &m.sha[..m.sha.len().min(12)];
+    let result = cerrar_linea(root, linea, m.sha, true, pr_head).map_err(|e| format!(
+        "merge hecho ({corto}) pero el cierre de la línea quedó pendiente: {e}. Cuando se resuelva: relay dev_worktree cerrar {} --linea {linea} --integrado {} --sincronizar",
+        root.display(), m.sha))?;
+    let Some(entry) = leer_registro(root)
+        .into_iter()
+        .rev()
+        .find(|e| texto(e, "id") == m.id)
+    else {
+        return Ok(result); // a line without requests: nobody to notify
+    };
+    let lista = |k: &str| -> Vec<String> {
+        let ids = result
+            .get(k)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        let ids = ids.filter_map(Value::as_str);
+        ids.map(|i| i.split("--").next().unwrap_or(i).to_string())
+            .collect()
+    };
+    let (sin, vivos) = (result.get("sin_integrar"), result.get("vivos"));
+    let ids = |v: Option<&Value>| -> String {
+        let ids = v.and_then(Value::as_array).into_iter().flatten();
+        ids.filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+    };
+    let sin = Some(ids(sin))
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("; sin integrar: {s}"));
+    let tras = Some(ids(vivos)).filter(|s| !s.is_empty()).map(|s| {
+        format!("; queda abierta con pedidos vivos posteriores al head: {s}, su entrega entra a la línea")
+    });
+    let cuerpo = format!(
+        "[encargo] línea {linea} integrada: PR #{} mergeado en main {corto}; cerrados {}{}{}. ",
+        m.pr,
+        lista("cerrados").join(", "),
+        sin.unwrap_or_default(),
+        tras.unwrap_or_default()
+    );
+    let head = recibo(root, m.id);
+    integrado(root, m, &entry, &result, &cuerpo, texto(&head, "pr_head"));
+    soltar(root, "barrido_maquina", None);
     Ok(result)
 }
 
@@ -171,7 +233,7 @@ fn pendiente(
     Ok(json!({"estado": "ok", "cierre-pendiente": pend}))
 }
 
-/// `relay dev_worktree cerrar_tras_merge <root> --pedido ID --pr N --sha SHA [--candados-ok M]`.
+/// `relay dev_worktree cerrar_tras_merge <root> [--linea X [--pr-head H]] --pedido ID --pr N --sha SHA [--candados-ok M]`.
 pub fn run(args: &[String]) -> i32 {
     let f = |n: &str| args.windows(2).find(|w| w[0] == n).map(|w| w[1].as_str());
     let root = args
@@ -187,6 +249,15 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     let candados_ok = f("--candados-ok");
+    if let Some(linea) = f("--linea") {
+        let m = Merge {
+            id,
+            pr,
+            sha,
+            candados_ok,
+        };
+        return terminar(linea_tras_merge(&root, linea, &m, f("--pr-head")));
+    }
     let hecho = cerrar_tras_merge(
         &root,
         &Merge {
@@ -196,6 +267,10 @@ pub fn run(args: &[String]) -> i32 {
             candados_ok,
         },
     );
+    terminar(hecho)
+}
+
+fn terminar(hecho: Result<Value, String>) -> i32 {
     match &hecho {
         Ok(v) => println!("{v}"),
         Err(e) => eprintln!("error: {e}"),

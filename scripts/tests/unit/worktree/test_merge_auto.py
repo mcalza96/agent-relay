@@ -160,13 +160,12 @@ class MergeAutoTest(unittest.TestCase):
         con_linea = lambda root, pid: {**self._entry_doble(root, pid), "linea": "linea-x"}
         with patch.object(dw_cierre, "_entry", side_effect=con_linea), \
              patch.object(dw_cierre, "_merge_pr", return_value=self.nuevo), \
-             patch.object(dw_cierre, "close_line", return_value={
-                 "cerrados": [PID], "sin_integrar": []}) as cerrar, \
+             patch.object(dw_cierre, "_nativo", return_value={"cerrados": [PID]}) as cerrar, \
              patch.object(inbox, "send", return_value="M-1"):
             resultado = dw_cierre.mergear(str(self.root), None, PR, ":memory:",
                                           head=self.sha, merge_auto=True)
         cerrar.assert_called_once()
-        self.assertEqual(cerrar.call_args[0][1], "linea-x")
+        self.assertIn("linea-x", cerrar.call_args[0])
         self.assertEqual(resultado["cerrados"], [PID])
 
     # 2 · política por dato del PR ------------------------------------------
