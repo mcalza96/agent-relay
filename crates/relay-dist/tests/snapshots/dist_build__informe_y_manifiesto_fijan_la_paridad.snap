@@ -1,0 +1,7 @@
+---
+source: crates/relay-dist/tests/dist_build.rs
+expression: "normaliza(&build::informe(&salida))"
+---
+relay.pyz: /salida/relay.pyz
+sha256: /salida/relay-abc1234-macos.sha256
+versión: abc1234 (commit <sha>)

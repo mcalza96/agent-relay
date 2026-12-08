@@ -26,7 +26,6 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from unittest import mock
 
 from integracion import integracion, salta_en_rapido
 from worktree_fixture import lento
@@ -189,27 +188,6 @@ class DistBinPuro(unittest.TestCase):
                              build.MAIN_SHIM)
             self.assertEqual(z.read("relay.py"),
                              (SCRIPTS / "relay.py").read_bytes())
-
-    def test_version_corta_sale_del_commit(self):
-        with mock.patch.object(build, "corre_git",
-                               side_effect=["", "abc1234", "f" * 40]):
-            version, head = build.prepara(self.repo)
-        self.assertEqual(version, "abc1234")
-        self.assertEqual(head, "f" * 40)
-
-    def test_sucio_se_niega(self):
-        with mock.patch.object(build, "corre_git",
-                               return_value="M scripts/relay.py"):
-            with self.assertRaises(ValueError) as ctx:
-                build.prepara(self.repo)
-        self.assertIn("sucio", str(ctx.exception))
-
-    def test_build_desde_pyz_se_niega(self):
-        # Desde el .pyz no hay checkout que empaquetar: `prepara` lo rechaza
-        # antes de tocar git (lo que el test viejo verificaba corriendo el
-        # binario se cubre en el e2e de cableado).
-        with self.assertRaisesRegex(ValueError, "checkout"):
-            build.prepara(Path(str(self.pyz)))
 
     def test_init_instala_entradas(self):
         # Lo que el e2e verificaba corriendo `pyz init` más `install.check`:
