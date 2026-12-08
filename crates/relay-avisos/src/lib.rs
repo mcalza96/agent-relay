@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod autorizacion;
+pub mod disco;
 pub mod drenar;
 pub mod dueno;
 pub mod encargos;
