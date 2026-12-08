@@ -255,26 +255,31 @@ class LanzarTest(unittest.TestCase):
         msgs2 = inbox.messages(self.root, "PM-calidad")
         self.assertEqual(len(msgs), len(msgs2))
 
-    def test_prompt_sin_bloque_de_cierre_se_completa_con_inbox_send(self):
-        # M-88 arreglo 1: todo prompt lanzado debe llevar inbox send --to <PM> vía relay
-        pr = self._prompt("TO: dev CAL-99\nsin bloque")
+    def test_prompt_without_close_block_gets_entregar_block(self):
+        # New contract: a launched prompt carries the entregar close block
+        # (entregar emits [listo] on accept); no hand-sent inbox send anymore.
+        pr = self._prompt("TO: dev CAL-99\nno block")
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
         runner = self._runner_once("ses_close")
         sid = lanzar.try_launch_one(self.root, binario="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_close")
         self.assertEqual(len(self.calls), 1)
-        prompt_enviado = self.calls[0][1]
-        self.assertIn("relay", prompt_enviado)
-        self.assertIn("inbox send", prompt_enviado)
-        self.assertIn("--to PM-calidad", prompt_enviado)
-        self.assertIn(self.root, prompt_enviado)
-        # helpers directos
-        self.assertFalse(lanzar._has_close_block("sin nada", "PM-calidad"))
-        self.assertTrue(lanzar._has_close_block(f"inbox.py send --to PM-calidad", "PM-calidad"))
+        sent_prompt = self.calls[0][1]
+        block = lanzar._close_block("PM-calidad", self.root, "CAL-99")
+        self.assertIn("dev_worktree entregar", sent_prompt)
+        self.assertIn("[listo] CAL-99 reported:", sent_prompt)
+        self.assertEqual(sent_prompt.count(block), 1)
+        self.assertNotIn("inbox send", sent_prompt)
+        # direct helpers: the old inbox-send block still counts (backward compat)
+        # and the new entregar block counts too, so ensure stays idempotent
+        self.assertFalse(lanzar._has_close_block("nothing here", "PM-calidad"))
+        self.assertTrue(lanzar._has_close_block("inbox.py send --to PM-calidad", "PM-calidad"))
         self.assertTrue(lanzar._has_close_block("relay inbox send --to PM-calidad", "PM-calidad"))
-        injected = lanzar._ensure_close_block("hola", "PM-calidad", self.root, "CAL-99")
-        self.assertIn("relay", injected)
-        self.assertIn("inbox send --to PM-calidad", injected)
+        self.assertTrue(lanzar._has_close_block(lanzar._close_block("PM-calidad", self.root, "CAL-99"), "PM-calidad"))
+        injected = lanzar._ensure_close_block("hello", "PM-calidad", self.root, "CAL-99")
+        self.assertIn("dev_worktree entregar", injected)
+        self.assertIn("[listo] CAL-99 reported:", injected)
+        self.assertNotIn("inbox send", injected)
 
     def test_prompt_con_bloque_no_se_duplica(self):
         pr = self._prompt(f"TO: dev CAL-99\nhola\npython3 inbox.py send --to PM-calidad --from dev-CAL-99 {self.root} aviso")
@@ -285,15 +290,15 @@ class LanzarTest(unittest.TestCase):
         prompt_enviado = self.calls[0][1]
         self.assertEqual(prompt_enviado.count("inbox.py send"), 1)
 
-    def test_prompt_con_bloque_relay_no_se_duplica(self):
-        bloque = lanzar._close_block("PM-calidad", self.root, "CAL-99")
-        pr = self._prompt(f"TO: dev CAL-99\nhola\n{bloque}")
+    def test_prompt_with_entregar_block_not_duplicated(self):
+        block = lanzar._close_block("PM-calidad", self.root, "CAL-99")
+        pr = self._prompt(f"TO: dev CAL-99\nhello\n{block}")
         self.enqueue(self.root, "PM-calidad", "CAL-99", pr)
         runner = self._runner_once("ses_ok2")
         sid = lanzar.try_launch_one(self.root, binario="/fake/opencode", runner=runner)
         self.assertEqual(sid, "ses_ok2")
-        prompt_enviado = self.calls[0][1]
-        self.assertEqual(prompt_enviado.count("inbox send"), 1)
+        sent_prompt = self.calls[0][1]
+        self.assertEqual(sent_prompt.count(block), 1)
 
     def test_sesion_borrada_tras_procesar_no_ocupa_cupo(self):
         """Candado 2026-11-11: el reap borra la sesión de un dev ya procesado; sin fila en la base,

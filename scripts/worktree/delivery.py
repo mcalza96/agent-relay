@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import os
+import sys
 from gate import runner as _gate
 from worktree import evidence as _evidencia
 from worktree import early_rules as _tempranas
