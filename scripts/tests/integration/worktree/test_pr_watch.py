@@ -216,7 +216,6 @@ class ClosureWatchTest(unittest.TestCase):
                 (patch.object(nucleo, '_ancestor', side_effect=ancestor), None),
                 (patch.object(dw_cierre, '_entry', return_value=self.entrada), None),
                 (patch.object(dw_cierre, '_idle', return_value=None), None),
-                (patch.object(dw_cierre, '_commit', side_effect=lambda repo, valor: valor), None),
                 (patch.object(dw_cierre, 'git',
                               side_effect=lambda repo, *args: 'b'*40 if args[0] == 'rev-parse' else ''), None),
                 (patch.object(dw_cierre, '_ancestor', side_effect=ancestor), None)):
