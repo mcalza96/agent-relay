@@ -1,0 +1,17 @@
+---
+source: crates/relay-observe/tests/check.rs
+expression: "parity_plain"
+---
+8 blocks, 8 commands
+  [1] line 4: $ echo hello  (1 output lines)
+  [2] line 6: $ printf 'a\nb\n'  (2 output lines)
+  [3] line 14: $ echo one \ (continues)  (1 output lines)
+  [4] line 23: $ echo 'Ran 3 tests in 1.234s'  (1 output lines)
+  [5] line 28: $ echo stale  (1 output lines)
+  [6] line 33: $ printf 'x\ny\n'  (1 output lines)
+  [7] line 38: $ printf 'solo\n'  (3 output lines)
+  [8] line 45: $ cat missing.py  (1 output lines)
+
+flags:
+  line 46: ellipsis inside a block: def f(): ...
+  line 49: block has output but no '$ command' line

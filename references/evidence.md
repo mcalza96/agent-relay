@@ -55,7 +55,7 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
 
 1. **Open the artifact** at the declared path. Never review only the description.
 2. **Re-run every pasted command** and compare its output with the report. Differences are
-   findings. `scripts/check_report.py` automates the extraction and the comparison.
+   findings. `relay check_report` automates the extraction and the comparison.
 3. **Check the session log.** Most agent runtimes keep a log or database of the tool calls each
    session made: commands, file edits, timestamps.
    - Did the command in the report actually run?
