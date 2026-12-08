@@ -32,7 +32,7 @@ class EjecutarEntregaHereda(unittest.TestCase):
                 (dw_gate, "_destino_entrega", mock.Mock(return_value="origin/main")),
                 (dw_gate, "_gate_entrega", mock.Mock(side_effect=ValueError(
                     f"gate rechazado (1); tests fallidos: {TEST}"))),
-                (dw_entrega, "completar", mock.Mock(side_effect=lambda r, i, s: self.recibos.append(("completar", s)))),
+                (dw_entrega, "completar", mock.Mock(side_effect=lambda r, i, s, puerta=None: self.recibos.append(("completar", s)))),
                 (dw_entrega, "proyectar_recibo", mock.Mock(side_effect=lambda r, i, **d: dict(d)))):
             parche = mock.patch.object(objetivo, nombre, valor)
             parche.start()

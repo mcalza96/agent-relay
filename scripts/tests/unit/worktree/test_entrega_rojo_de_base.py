@@ -65,7 +65,7 @@ class Base(unittest.TestCase):
             self.addCleanup(parche.stop)
         entrega._evidencia.evidencia_verde.return_value = {"ok": True}
 
-    def _completar(self, root, request_id, sha):
+    def _completar(self, root, request_id, sha, puerta=None):
         self.completados.append((root, request_id, sha))
         return {"id": request_id, "status": "delivered", "commit": sha}
 
