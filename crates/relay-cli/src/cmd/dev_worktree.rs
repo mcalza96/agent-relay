@@ -99,6 +99,7 @@ pub fn is_native(args: &[String]) -> bool {
         // `--detener` interrupts the dev through the Python harness port (RUST-55).
         Some("descartar") => !args.iter().any(|a| a == "--detener"),
         Some("reubicar") => true,
+        Some("retirar_ticket" | "retirar_restos") => true,
         Some(a) => ACCIONES.contains(&a),
         None => false,
     }
@@ -222,6 +223,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     if accion == "reubicar" {
         return crate::dev_worktree_reubicar::run(args);
+    }
+    if accion == "retirar_ticket" || accion == "retirar_restos" {
+        return crate::dev_worktree_retirar_ticket::run(args);
     }
     if accion == "revisar" {
         return crate::dev_worktree_revisar::run(args);

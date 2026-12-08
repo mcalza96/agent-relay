@@ -10,7 +10,6 @@ siguen aquí hasta RUST-61/62/65/66/68.
 from __future__ import annotations
 from core import main as refmain
 from datetime import datetime
-from worktree import branch_guard
 from core import rust_puente
 from worktree.cadena import _etapa, mergear_cadena, turno_fila  # RUST-64: la cadena vive aquí; mismos seams
 import fcntl
@@ -24,7 +23,7 @@ import subprocess
 import sys
 from gate.runner import _candados_borrados, _carga_1m, _clasificar_total, _registrar_gate, _registrar_total, _traer_revision, SOLO_TESTS, gate, gate_heredando
 from worktree.approvals import exigir as _exigir_aprobacion, _registrar_candados_ok, MSJ_SIN_ROJO_CON_PEDIDO, ui_de_pr as _ui_de_pr
-from worktree.state import LANZAR_DIR, _ancestor, _detener, _entry, _retirar_worktree, close_command, git, receipt
+from worktree.state import LANZAR_DIR, _ancestor, _detener, _entry, close_command, git, receipt
 from worktree import state as _nucleo
 from core import receipt_contract as _contrato
 from gate import merge_row as fila_merge
@@ -405,45 +404,6 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
 # PO-TECNICO (dueño 2026-11-24): sin retoque propio; `mergear` rechaza el PR sin pedido
 # con un mensaje que manda a crear el pedido con un PM.
 TOPE_RETOQUE = 150
-
-
-def retirar_restos(project: str, entry: dict, tip: str | None, extra: str | None = None,
-                   retirar=_retirar_worktree) -> None:
-    """Único retiro de worktree, preview extra y rama: lo comparten `descartar` y `reap`.
-
-    Cada llamador declara el chokepoint de retiro: `descartar` lo nombra y el
-    candado MCP-HUERFANOS comprueba que el retiro pasa por él.
-    """
-    retirar(project, entry["directory"], forzado=True)
-    if extra is not None:
-        retirar(project, extra, forzado=True)
-    branch_ref = f"refs/heads/{entry['branch']}"
-    present = subprocess.run(["git", "-C", project, "rev-parse", "--verify", branch_ref],
-                             capture_output=True, text=True)
-    if tip is not None and present.returncode == 0:
-        branch_guard.delete_branch_if_free(project, branch_ref, tip, excluir=entry["directory"], git=git, gestion=entry.get("gestion"), pedido=entry.get("id"))
-
-
-def retirar_no_finales(root: str, ticket: str, motivo: str, db_path: str) -> dict:
-    """Un `dropped`/`deferred` retira los pedidos no finales del ticket; las entregas siguen."""
-    if not motivo or not motivo.strip():
-        raise ValueError("retirar los pedidos de un ticket exige un motivo")
-    from worktree.state import FINAL, launch_records, recibos
-    estados = {pid: datos.get("status") for pid, datos, _ in recibos(root)}
-    retirados, conservados = [], []
-    for entry in launch_records(root):
-        if entry.get("ticket") != ticket or not entry.get("id"):
-            continue
-        pid = entry["id"]
-        sit = estados.get(pid)
-        if sit in FINAL or (sit is not None and sit not in
-                            ("encolado", "lanzado", "bloqueado", "sin_entrega")):
-            conservados.append(pid)
-            continue
-        descartar(root, pid, motivo, db_path)
-        retirados.append(pid)
-    return {"ticket": ticket, "retirados": retirados, "conservados": conservados,
-            "aviso": f"; conservado {', '.join(conservados)} (entrega con PR)" if conservados else ""}
 
 
 def descartar(root: str, request_id: str, motivo: str, db_path: str = "", detener: bool = False) -> dict:

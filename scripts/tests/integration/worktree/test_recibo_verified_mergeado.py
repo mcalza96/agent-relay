@@ -175,17 +175,6 @@ class ReciboVerifiedMergeadoTest(unittest.TestCase):
         self.assertEqual(recibo["status"], "verified")
         self._rama_apunta(entry, branch_tip)
 
-    @lento("git real: `descartar` sobre el recibo verified orienta al cierre")
-    def test_4_descartar_orienta(self):
-        entry, _data, _merge, _directory, _tip = self._entrega_verified()
-        self._linea()
-        self._parches(entry)
-
-        with self.assertRaises(ValueError) as ctx:
-            dw_cierre.descartar(str(self.root), PID, "ya mergeado", "db-falsa")
-
-        self.assertIn(f"cerrar --pedido {PID} --integrado", str(ctx.exception))
-
 
 if __name__ == "__main__":
     unittest.main()

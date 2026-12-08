@@ -157,7 +157,7 @@ fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
 /// Retires the worktree (and the preview one) and the branch at `tip`; the
 /// branch stays while another checkout or live request holds it
 /// (DESCARTAR-RAMA-CON-PR).
-fn retirar_restos(
+pub(crate) fn retirar_restos(
     root: &Path,
     git: &dyn Git,
     entry: &Value,
@@ -355,7 +355,7 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
     }
 }
 
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+pub(crate) fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.windows(2)
         .find(|w| w[0] == name)
         .map(|w| w[1].as_str())
