@@ -14,8 +14,7 @@ import { isLongCommand } from "../lib/reglas_shell.js";
 const ADAPTACION = { herramientaSubagente: "task", campoBackground: "background" };
 
 // memoria de PIDs lanzados por sesión (la llena execute.after)
-const launchedBySession = new Map(); // sessionID -> Set(pid)
-ADAPTACION.pidsLanzados = launchedBySession;
+ADAPTACION.pidsLanzados = new Map(); // sessionID -> Set(pid)
 
 function inboxRootFrom(ctx, project) {
   // Gestion-aware: inbox vive en raizGestion(repo)/inbox
@@ -112,8 +111,8 @@ return {
         if ((event.input && event.input[ADAPTACION.campoBackground] === true) || /moved to the background/i.test(notice)) {
           const pidStr = pidMd === null || pidMd === undefined ? "" : String(pidMd);
           if (/^\d+$/.test(pidStr)) {
-            let set = launchedBySession.get(sessionID);
-            if (!set) { set = new Set(); launchedBySession.set(sessionID, set); }
+            let set = ADAPTACION.pidsLanzados.get(sessionID);
+            if (!set) { set = new Set(); ADAPTACION.pidsLanzados.set(sessionID, set); }
             set.add(pidStr);
             return;
           }
@@ -127,8 +126,8 @@ return {
         if (/echo\s+\$\!/.test(cmd)) {
           const m = combined.match(/\b(\d{4,7})\b/);
           if (m) {
-            let set = launchedBySession.get(sessionID);
-            if (!set) { set = new Set(); launchedBySession.set(sessionID, set); }
+            let set = ADAPTACION.pidsLanzados.get(sessionID);
+            if (!set) { set = new Set(); ADAPTACION.pidsLanzados.set(sessionID, set); }
             set.add(m[1]);
             // también guarda todos los números que parezcan PID
             for (const mm of combined.matchAll(/\b(\d{4,7})\b/g)) set.add(mm[1]);

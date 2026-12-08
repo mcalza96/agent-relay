@@ -60,6 +60,7 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
         ("objeto", "TEXT"),
         ("desde", "INTEGER NOT NULL DEFAULT 0"),
         ("head", "TEXT"),
+        ("origen", "TEXT"),
     ] {
         if !cols.iter().any(|c| c == col) {
             base.execute_batch(&format!("ALTER TABLE encargos ADD COLUMN {col} {tipo}"))?;
@@ -155,8 +156,8 @@ pub fn abiertos(base: &Connection) -> Result<Vec<Encargo>, Error> {
 ///
 /// - `pr:N`: a recibo of PR N registers a head other than the one at opening,
 ///   or ends (`closed`, `discarded`).
-/// - `ticket:ID`: a request of ticket ID first appears (launched), or one
-///   ends.
+/// - `ticket:ID`: a request of ticket ID first appears (launched), becomes
+///   `delivered` (S1: the dev's work was handed in), or ends.
 pub fn cumplido(base: &Connection, e: &Encargo) -> Result<Option<String>, Error> {
     let Some((clase, valor)) = e.objeto.as_deref().and_then(|o| o.split_once(':')) else {
         return Ok(None);
@@ -176,7 +177,7 @@ pub fn cumplido(base: &Connection, e: &Encargo) -> Result<Option<String>, Error>
         )?,
         _ => return Ok(None),
     };
-    for (pedido, status, head, nuevo) in filas {
+    for (pedido, status, head, previo) in filas {
         if FINALES.contains(&status.as_str()) {
             return Ok(Some(format!("{clase} {valor} {status} ({pedido})")));
         }
@@ -185,8 +186,11 @@ pub fn cumplido(base: &Connection, e: &Encargo) -> Result<Option<String>, Error>
                 let corto: String = head.unwrap_or_default().chars().take(12).collect();
                 return Ok(Some(format!("pr {valor} registrada en {corto}")));
             }
-            "ticket" if nuevo => {
+            "ticket" if previo.is_none() => {
                 return Ok(Some(format!("ticket {valor} lanzado ({pedido})")));
+            }
+            "ticket" if status == "delivered" && previo.as_deref() != Some("delivered") => {
+                return Ok(Some(format!("ticket {valor} entregado ({pedido})")));
             }
             _ => {}
         }
@@ -194,22 +198,18 @@ pub fn cumplido(base: &Connection, e: &Encargo) -> Result<Option<String>, Error>
     Ok(None)
 }
 
-/// One `recibo.escrito` row: (request, status, pr_head, whether the
-/// request had no event at or before `desde`).
-type FilaRecibo = (String, String, Option<String>, bool);
+/// One recibo event: request, status, `pr_head`, previous status.
+type Fila = (String, String, Option<String>, Option<String>);
 
 /// Recibo events after `desde` matching `filtro`: (request, status, pr_head,
-/// whether the request had no event at or before `desde`).
-fn recibos(
-    base: &Connection,
-    filtro: &str,
-    desde: i64,
-    valor: &str,
-) -> Result<Vec<FilaRecibo>, Error> {
+/// the request's last status at or before `desde`, `None` if it had none).
+fn recibos(base: &Connection, filtro: &str, desde: i64, valor: &str) -> Result<Vec<Fila>, Error> {
     let sql = format!(
         "SELECT pedido, COALESCE(json_extract(datos, '$.status'), ''),
                 json_extract(datos, '$.pr_head'),
-                NOT EXISTS (SELECT 1 FROM eventos a WHERE a.pedido = eventos.pedido AND a.id <= ?1)
+                (SELECT COALESCE(json_extract(a.datos, '$.status'), '') FROM eventos a
+                 WHERE a.pedido = eventos.pedido AND a.id <= ?1 AND a.tipo = 'recibo.escrito'
+                 ORDER BY a.id DESC LIMIT 1)
          FROM eventos WHERE id > ?1 AND tipo = 'recibo.escrito' AND {filtro}
          ORDER BY id"
     );

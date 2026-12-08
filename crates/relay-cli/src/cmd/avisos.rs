@@ -59,6 +59,19 @@ pub fn run(args: &[String]) -> i32 {
             for linea in &reporte.lineas {
                 println!("{linea}");
             }
+            // EVENTOS-TRABADOS: stuck tickets become obligations.
+            let casa = crate::lanzables::casa_de(&[]);
+            let cuando = relay_avisos::fmt_cuando(ahora);
+            for linea in relay_engine::trabados_pase::pasar_si_toca(
+                &base,
+                &root,
+                Some(&casa),
+                ahora,
+                &cuando,
+                &efectos,
+            ) {
+                println!("{linea}");
+            }
             0
         }
         Err(e) => fail(&e.to_string()),

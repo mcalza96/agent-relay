@@ -36,10 +36,14 @@ fn the_term_decides_reminder_then_escalation() {
     assert_eq!(paso(t0, t0 + PLAZO_SECS - 1), Paso::Nada);
     assert_eq!(paso(t0, t0 + PLAZO_SECS), Paso::Recordar);
     assert_eq!(paso(t0, t0 + 2 * PLAZO_SECS), Paso::Escalar);
-    assert!(abre("[encargo] x", "claude", "PM-rust"));
-    assert!(!abre("[encargo] x", "registrar-pr", "PM-rust"));
-    assert!(!abre("[encargo] x", "claude", "claude"));
-    assert!(!abre("[aviso] x", "claude", "PM-rust"));
+    assert!(abre("[encargo] x", "claude", "PM-rust", false));
+    assert!(!abre("[encargo] x", "registrar-pr", "PM-rust", false));
+    assert!(!abre("[encargo] x", "claude", "claude", false));
+    assert!(!abre("[aviso] x", "claude", "PM-rust", false));
+    // S1: a system [encargo] opens one only with a declared object.
+    assert!(abre("[encargo] x", "lanzador", "PM-rust", true));
+    assert!(!abre("[aviso] x", "lanzador", "PM-rust", true));
+    assert!(!abre("[encargo] x", "lanzador", "claude", true));
 }
 
 #[test]

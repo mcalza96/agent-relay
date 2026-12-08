@@ -122,12 +122,12 @@ fn a_ticket_encargo_closes_when_a_request_is_launched_or_ends() {
     abrir(&db, "PM-r", "M-4", "claude", TS, Some("ticket:RUST-9")).expect("open");
     let e = uno(&db, "M-4");
 
-    recibo(&db, "RUST-9--PM-r--1", r#"{"status":"delivered"}"#);
+    recibo(&db, "RUST-9--PM-r--1", r#"{"status":"launching"}"#);
     recibo(&db, "RUST-9B--PM-r--2", r#"{"status":"launching"}"#);
     assert_eq!(
         cumplido(&db, &e).expect("q"),
         None,
-        "old request or other ticket"
+        "same status rewritten or other ticket"
     );
 
     recibo(&db, "RUST-9--PM-r--3", r#"{"status":"launching"}"#);
@@ -167,5 +167,26 @@ fn a_t1e_table_gains_the_object_columns_on_connect() {
         uno(&db, "M-2").objeto.as_deref(),
         Some("pr:1"),
         "reconnect is idempotent"
+    );
+}
+
+#[test]
+fn a_ticket_encargo_closes_when_its_running_request_is_delivered() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db = base(tmp.path());
+    recibo(&db, "RUST-7--PM-r--1", r#"{"status":"launching"}"#);
+    recibo(&db, "RUST-6--PM-r--1", r#"{"status":"delivered"}"#);
+    abrir(&db, "PM-r", "M-1", "lanzador", TS, Some("ticket:RUST-7")).expect("open");
+    abrir(&db, "PM-r", "M-2", "lanzador", TS, Some("ticket:RUST-6")).expect("open");
+    recibo(&db, "RUST-6--PM-r--1", r#"{"status":"delivered","pr":3}"#);
+    assert_eq!(
+        cumplido(&db, &uno(&db, "M-2")).expect("q"),
+        None,
+        "an already delivered request rewritten"
+    );
+    recibo(&db, "RUST-7--PM-r--1", r#"{"status":"delivered"}"#);
+    assert_eq!(
+        cumplido(&db, &uno(&db, "M-1")).expect("q").as_deref(),
+        Some("ticket RUST-7 entregado (RUST-7--PM-r--1)")
     );
 }

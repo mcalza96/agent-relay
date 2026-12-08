@@ -16,6 +16,7 @@ pub mod identidad;
 pub mod obligaciones;
 pub mod resuelto;
 pub mod ruteo;
+pub mod trabados;
 
 pub use autorizacion::{Decision, Denegado, Marca, Tipo};
 pub use drenar::Reporte;

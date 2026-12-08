@@ -117,13 +117,33 @@ def validar_entrada(root: str, to: str, sender: str, texto: str) -> None:
 
 
 def _pedido_abierto(root: str, pm: str, mid: str) -> bool:
-    """`mid` es un pedido del PO a `pm` que pide respuesta y sigue sin leer."""
+    """`mid` es un pedido del PO a `pm` que pide respuesta: sin leer, o un
+    `[encargo]` cuya obligación sigue abierta (T1e). Leer o ackear un encargo
+    no lo cierra; solo el `--re`, que por eso tiene que poder pasar después."""
+    if _encargo_abierto(root, pm, mid):
+        return True
     import messaging.mailbox as inbox
     import core.roles as roles
     po = roles.po(root)
     return any(m.id == mid and m.sender == po and m.unread
                and _etiqueta(m.text) in _RESponde
                for m in inbox.messages(root, pm))
+
+
+def _encargo_abierto(root: str, pm: str, mid: str) -> bool:
+    """La obligación T1e de `mid` debida por `pm` sigue abierta en `eventos.db`."""
+    import sqlite3
+    from core.paths import eventos_db
+    ruta = eventos_db(root)
+    if not os.path.isfile(ruta):
+        return False
+    try:
+        with sqlite3.connect(f"file:{ruta}?mode=ro", uri=True, timeout=5) as db:
+            fila = db.execute("SELECT 1 FROM encargos WHERE para = ? AND id = ?"
+                              " AND cerrada_ts IS NULL", (pm, mid)).fetchone()
+    except sqlite3.Error:
+        return False
+    return fila is not None
 
 
 def _aviso_firma_vigente(root: str, texto: str) -> tuple[str, str] | None:

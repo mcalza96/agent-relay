@@ -27,18 +27,6 @@ _REGLA_NUEVA = "scripts/gate/boundary.py"
 _REGLA = "scripts/frontera.py"
 _RUTAS_REGLA = (_REGLA_NUEVA, _REGLA)
 
-def _clase_bug(entry: dict) -> bool:
-    """D-229: el ticket declara `clase: bug` (arreglo del flujo)."""
-    ruta = _ruta_ticket(entry)
-    if ruta is None:
-        return False
-    try:
-        texto = ruta.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    return bool(re.search(r"(?mi)^\s*clase:\s*bug\b", texto))
-
-
 def _es_epic_rust(entry: dict) -> bool:
     """M-175: el chequeo BORRA-PYTHON corre solo si el ticket es de epic-rust.
 
@@ -70,22 +58,20 @@ def _neto_python(project: str, main: str, head: str) -> int:
 
 
 def _exigir_neto_python(entry: dict, project: str, main: str, head: str) -> None:
-    """D-228/D-229 (dueño 2026-12-04): la migración y los arreglos achican Python.
+    """D-228 (dueño 2026-12-04): un ticket de epic-rust achica Python.
 
-    Un ticket de epic-rust debe dejar el Python de código con neto < 0 en la
-    misma PR (sin «puente» ni deuda al ticket siguiente); un arreglo del
-    flujo (`clase: bug`) no puede sumarlo (neto <= 0). El resto no se mide.
+    Debe dejar el Python de código con neto < 0 en la misma PR (sin «puente»
+    ni deuda al ticket siguiente). El resto no se mide: D-229 (un arreglo
+    `clase: bug` no suma Python) lo retiró el dueño el 2026-12-08.
     """
     if not (entry.get("ticket") or entry.get("id")):
         return
-    rust = _es_epic_rust(entry)
-    if not rust and not _clase_bug(entry):
+    if not _es_epic_rust(entry):
         return
     neto = _neto_python(project, main, head)
-    if neto < 0 or (neto == 0 and not rust):
+    if neto < 0:
         return
-    regla = ("D-228: un ticket de epic-rust borra el Python que reemplaza (neto < 0)" if rust
-             else "D-229: un arreglo del flujo no suma Python (neto <= 0)")
+    regla = "D-228: un ticket de epic-rust borra el Python que reemplaza (neto < 0)"
     raise ValueError(
         f"registrar-pr no registra: Python de código neto {neto:+d} líneas; {regla}. "
         "Borra en esta PR el Python que queda de más; no se corre el gate")
