@@ -250,7 +250,7 @@
               "type": "null"
             }
           ],
-          "description": "Shared project stores (`[resources.cache]`); absent changes nothing."
+          "description": "Project-declared resource locations: shared stores (`[resources.cache]`, absent changes nothing) and build dirs (RESOURCES-LIFECYCLE)."
         },
         "rojo": {
           "type": [
@@ -378,8 +378,15 @@
     },
     "ResourcesCfg": {
       "additionalProperties": false,
-      "description": "`[resources]`: project-declared shared stores (`cache` only, today).",
+      "description": "`[resources]`: project-declared resource locations: shared stores plus\nbuild output. The core never names a language: each language lists its\nown build output under `build_dirs` (`target`, `node_modules/.cache`,\n`dist`, ...); the engine only removes what is listed.",
       "properties": {
+        "build_dirs": {
+          "description": "Build output inside the request worktree, freed on PR registration.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "cache": {
           "anyOf": [
             {
@@ -388,7 +395,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Shared project stores (`[resources.cache]`); absent changes nothing."
         }
       },
       "type": "object"

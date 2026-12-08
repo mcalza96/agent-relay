@@ -10,7 +10,7 @@ pub mod registro;
 pub mod roles;
 pub mod topes;
 
-pub use proyecto::{leer, LoteCfg, ProyectoConfig, Regla, StrOLista, UiValor};
+pub use proyecto::{leer, LoteCfg, ProyectoConfig, Regla, ResourcesCfg, StrOLista, UiValor};
 pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};
 pub use roles::{exigir, harness, modelo, puede, RolEntrada, ACCIONES};
 pub use topes::{Topes, CLAVES as TOPES_CLAVES};

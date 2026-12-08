@@ -1,0 +1,229 @@
+//! `relay recursos barrer <root> [--dry-run] [--json]` (RESOURCES-LIFECYCLE).
+//!
+//! One-time sweep: lists every worktree with its request state and frees
+//! those whose request is terminal or has no receipt and no live process.
+//! Same fail-closed rules as the transitions: a live session or an
+//! unpushed, unintegrated commit keeps the worktree with the reason.
+//! `--dry-run` frees nothing; the PO reviews its output before any real run.
+#![forbid(unsafe_code)]
+
+use relay_engine::recursos::{
+    self, live_pids_under, on_pr_registered, plan_sweep, receipt_status, receipts_by_id,
+    remove_temp_dirs, request_of_worktree, terminate_under, Candidate,
+};
+use relay_git::arbol::{Git, GitCli};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+fn flag(args: &[String], name: &str) -> bool {
+    args.iter().any(|a| a == name)
+}
+
+/// Inbox roots already known here: launches, receipts, queue and lines.
+fn projects(root: &Path) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut add = |v: &Value| {
+        let p = v.get("project").and_then(Value::as_str).unwrap_or("");
+        if !p.is_empty() && !seen.iter().any(|x| x == p) {
+            seen.push(p.to_string());
+        }
+    };
+    for e in relay_engine::proyeccion::recibos::leer_registro(root) {
+        add(&e);
+    }
+    if let Ok(rd) = std::fs::read_dir(root.join(".lanzar")) {
+        let mut paths: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+        paths.sort();
+        for p in paths {
+            let n = p.to_string_lossy().into_owned();
+            if n.ends_with(".delivery") || n.ends_with(".json") {
+                if let Ok(t) = std::fs::read_to_string(&p) {
+                    if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                        add(&v);
+                    }
+                }
+            }
+        }
+    }
+    seen
+}
+
+/// Worktree directories of one project (`worktree list --porcelain`).
+fn worktrees(git: &dyn Git, project: &Path) -> Vec<PathBuf> {
+    let out = git
+        .correr(project, &["worktree", "list", "--porcelain"])
+        .unwrap_or_default();
+    out.lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn marker_of(dir: &Path) -> Option<Value> {
+    relay_engine::delivery::marker(dir).ok()?
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// `true` unless proven pushed and integrated (fail closed). The launch
+/// entry may be gone for old requests; the receipt carries the same fields.
+fn unpushed(root: &Path, receipts: &std::collections::BTreeMap<String, Value>, id: &str) -> bool {
+    let Some(receipt) = receipts.get(id) else {
+        return true;
+    };
+    let entry = relay_engine::lanzamiento::entrada(root, id, &GitCli).ok();
+    let field = |key: &str| {
+        entry
+            .as_ref()
+            .and_then(|e| e.get(key))
+            .or_else(|| receipt.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    };
+    let (project, branch) = (PathBuf::from(field("project")), field("branch"));
+    let base = text(receipt, "base");
+    if branch.is_empty() || base.is_empty() || project.as_os_str().is_empty() {
+        return true;
+    }
+    recursos::unpushed_unintegrated(&GitCli, &project, branch, base)
+}
+
+fn apply_free_all(root: &Path, dir: &Path, id: Option<&str>) -> (String, Option<String>) {
+    if let Some(id) = id {
+        match crate::dev_worktree_descartar::descartar(
+            root,
+            id,
+            "barrido: terminal receipt",
+            &GitCli,
+        ) {
+            Ok(_) => ("free-all".to_string(), None),
+            Err(e) => ("keep".to_string(), Some(e)),
+        }
+    } else {
+        terminate_under(dir);
+        if let Some(m) = marker_of(dir) {
+            let project = PathBuf::from(text(&m, "project"));
+            on_pr_registered(&project, dir);
+            if let Some(id) = m.get("id").and_then(Value::as_str) {
+                remove_temp_dirs(id);
+            }
+            let branch = text(&m, "branch").to_string();
+            let dir_s = dir.to_string_lossy().to_string();
+            let _ = GitCli.correr(&project, &["worktree", "unlock", &dir_s]);
+            if GitCli
+                .correr(&project, &["worktree", "remove", "--force", &dir_s])
+                .is_err()
+            {
+                return (
+                    "keep".to_string(),
+                    Some("worktree remove refused".to_string()),
+                );
+            }
+            if !branch.is_empty() {
+                let reference = format!("refs/heads/{branch}");
+                let tip = GitCli
+                    .correr(&project, &["rev-parse", &reference])
+                    .map(|t| t.trim().to_string())
+                    .unwrap_or_default();
+                if !tip.is_empty() {
+                    let _ = GitCli.correr(&project, &["update-ref", "-d", &reference, &tip]);
+                }
+            }
+            ("free-all".to_string(), None)
+        } else {
+            (
+                "keep".to_string(),
+                Some("no marker, owner unknown".to_string()),
+            )
+        }
+    }
+}
+
+/// `args` start at `barrer`.
+pub fn run(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) != Some("barrer") {
+        eprintln!("uso: relay recursos barrer <root> [--dry-run] [--json]");
+        return 2;
+    }
+    let root = args.iter().enumerate().skip(1).find_map(|(i, a)| {
+        (!a.starts_with("--") && args[i - 1] != "--dry-run" && args[i - 1] != "--json")
+            .then(|| a.clone())
+    });
+    let Some(root) = root else {
+        eprintln!("uso: relay recursos barrer <root> [--dry-run] [--json]");
+        return 2;
+    };
+    let root = std::path::absolute(&root).unwrap_or_else(|_| PathBuf::from(&root));
+    let dry = flag(args, "--dry-run");
+    let as_json = flag(args, "--json");
+    let receipts = receipts_by_id(&root);
+    let mut cands: Vec<Candidate> = Vec::new();
+    for project in projects(&root) {
+        for dir in worktrees(&GitCli, Path::new(&project)) {
+            if dir == Path::new(&project) {
+                continue;
+            }
+            let request = request_of_worktree(&dir);
+            let status = request
+                .as_ref()
+                .and_then(|id| receipt_status(&receipts, id));
+            cands.push(Candidate {
+                directory: dir,
+                request,
+                status,
+            });
+        }
+    }
+    cands.sort_by(|a, b| a.directory.cmp(&b.directory));
+    let rows = plan_sweep(cands, &|d| !live_pids_under(d).is_empty(), &|id| {
+        unpushed(&root, &receipts, id)
+    });
+    let mut out = Vec::new();
+    for r in &rows {
+        let (action, reason) = if dry || r.action == "keep" {
+            (r.action.clone(), r.reason.clone())
+        } else {
+            match r.action.as_str() {
+                "free-processes" => {
+                    let pids = terminate_under(&r.directory);
+                    (format!("freed-processes({})", pids.len()), None)
+                }
+                "free-build-dirs" => (r.action.clone(), r.reason.clone()),
+                _ => apply_free_all(
+                    &root,
+                    &r.directory,
+                    r.request.as_deref().filter(|id| {
+                        receipts
+                            .get(*id)
+                            .and_then(|d| d.get("status"))
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| s != "closed")
+                    }),
+                ),
+            }
+        };
+        out.push(json!({
+            "directory": r.directory.to_string_lossy(),
+            "request": r.request,
+            "state": r.state,
+            "action": if dry && action != "keep" { format!("would-{}", action) } else { action },
+            "reason": reason,
+        }));
+    }
+    if as_json {
+        println!("{}", Value::Array(out));
+    } else {
+        for v in &out {
+            println!(
+                "{:<14} {:<60} {:<10} {}",
+                v["action"].as_str().unwrap_or(""),
+                v["directory"].as_str().unwrap_or(""),
+                v["request"].as_str().unwrap_or("-"),
+                v["state"].as_str().unwrap_or(""),
+            );
+        }
+    }
+    0
+}

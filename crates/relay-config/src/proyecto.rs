@@ -57,12 +57,19 @@ pub struct CacheResources {
     pub requires: Option<String>,
 }
 
-/// `[resources]`: project-declared shared stores (`cache` only, today).
+/// `[resources]`: project-declared resource locations: shared stores plus
+/// build output. The core never names a language: each language lists its
+/// own build output under `build_dirs` (`target`, `node_modules/.cache`,
+/// `dist`, ...); the engine only removes what is listed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResourcesCfg {
+    /// Shared project stores (`[resources.cache]`); absent changes nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<CacheResources>,
+    /// Build output inside the request worktree, freed on PR registration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub build_dirs: Vec<String>,
 }
 
 /// `[lote]`: topes de la línea-lote; lo ausente apaga, no inventa.
@@ -172,7 +179,7 @@ pub struct ProyectoConfig {
     /// Known-failures list, relative inside the gate tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallos_conocidos: Option<String>,
-    /// Shared project stores (`[resources.cache]`); absent changes nothing.
+    /// Project-declared resource locations: shared stores (`[resources.cache]`, absent changes nothing) and build dirs (RESOURCES-LIFECYCLE).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<ResourcesCfg>,
 }
