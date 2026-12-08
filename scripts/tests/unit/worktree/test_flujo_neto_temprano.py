@@ -119,7 +119,7 @@ class RojoBaseTempranoTest(Base):
                 self._base_roja([TEST_VIEJO])[0], self._base_roja([TEST_VIEJO])[1], \
                 patch.object(dw_entrega, "_exigir_neto_python", return_value=None), \
                 patch.object(dw_entrega, "completar",
-                             side_effect=lambda r, i, s: {"id": i, "status": "delivered", "commit": s}), \
+                             side_effect=lambda r, i, s, **kw: {"id": i, "status": "delivered", "commit": s}), \
                 patch.object(dw_entrega, "proyectar_recibo",
                              side_effect=lambda r, i, **d: dict(d, id=i, status="delivered")) as proyectar:
             recibo = self._deliver()
