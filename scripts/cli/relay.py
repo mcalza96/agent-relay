@@ -436,33 +436,7 @@ def _reparar_dev_vivo(proyecto, actual, filas):
             if (sesion, rol) in vigentes or _muerta(cubo, fila):
                 continue
             archivo_sesiones.registrar(raiz, rol=rol, hash=actual,
-                buzon=fila.get("buzon"), harness=fila.get("harness"), sesion=sesion)
-    except Exception:
-        pass
-    try:
-        raiz = gestion.raiz_gestion(os.path.abspath(proyecto))
-        vigentes = {(f.get("sesion"), archivo_sesiones.rol_normalizado(f.get("rol")))
-                    for f in archivo_sesiones.registrados(raiz)
-                    if str(f.get("hash") or "") == actual}
-        recibos = {s.get("session") for s in lanzamientos.launch_records(raiz)}
-        recibos.discard(None)
-        recibos.discard("")
-        archivadas = archivo_sesiones.sesiones_archivadas(raiz)
-        cubo = os.path.join(raiz, lanzamientos.INBOX)
-        for fila in filas or []:
-            sesion = fila.get("sesion")
-            if not sesion or sesion not in recibos or sesion in archivadas:
-                continue
-            rol = archivo_sesiones.rol_normalizado(fila.get("rol"))
-            if rol:
-                if not archivo_sesiones.es_dev(rol):
-                    continue
-            elif not archivo_sesiones.es_dev(fila.get("buzon")):
-                continue
-            if (sesion, rol) in vigentes or _muerta(cubo, fila):
-                continue
-            archivo_sesiones.registrar(raiz, rol=rol, hash=actual,
-                buzon=fila.get("buzon"), harness=fila.get("harness"), sesion=sesion)
+                buzon=fila.get("buzon"), harness=fila.get(_CLAVE_HARNESS), sesion=sesion)
     except Exception:
         pass
 
