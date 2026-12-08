@@ -578,7 +578,7 @@ def correr(resto: list, junit: str, n: int) -> int:
                     proc = subprocess.Popen(
                         [sys.executable, "-c", _BOOTSTRAP, os.getcwd(), dir_scripts,
                          str(Path(directorio).resolve()), nucleo_dir, str(entrada), str(salida), str(indice)],
-                        cwd=os.getcwd(), env=entorno, stdout=volcado, stderr=subprocess.STDOUT)
+                        cwd=os.getcwd(), env=entorno, stdin=subprocess.DEVNULL, stdout=volcado, stderr=subprocess.STDOUT)
                 trabajos.append((indice, proc, salida, registro))
             # GATE-HANG-TRACE: one deadline for all workers from launch; waiting
             # TOPE_WORKER_S per worker in turn outlived the gate's own timeout.

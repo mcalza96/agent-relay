@@ -16,14 +16,14 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-NET = re.compile(r"Neto:\s*Python c[oó]digo([^,]*),\s*tests([^,\n]*)", re.I)
 REPLACEMENT = re.compile(r"^(?:Replacement|Reemplazo):\s*(\S+::\S+)", re.M)
 
 
-def _net(part: str) -> int | None:
-    """`+10 −11 (net −1)` → -1; a bare `-3` → -3."""
-    found = re.search(r"net\s*([+-]?\d+)", part := part.replace("−", "-")) or re.search(r"[+-]?\d+", part)
-    return int(found.group(found.re.groups)) if found else None
+def python_net(numstat: str) -> tuple[int, int]:
+    """(code, tests) Python lines added minus removed, from `git diff --numstat` (owner 12-08: measured, not typed)."""
+    rows = [r.split("\t", 2) for r in numstat.splitlines() if r.endswith(".py") and r.count("\t") >= 2 and r[0] != "-"]
+    net = lambda tests: sum(int(a) - int(d) for a, d, p in rows if ("/tests/" in f"/{p}") == tests)  # noqa: E731
+    return net(False), net(True)
 
 
 def _window_file(inbox) -> Path:
@@ -51,7 +51,7 @@ def open_until(inbox, now: datetime | None = None) -> datetime | None:
 
 
 def refusal(inbox, pr: dict, removed: list, mailbox: str, po: str | None,
-            now: datetime | None = None, exists=lambda ref: False) -> str | None:
+            now: datetime | None = None, exists=lambda ref: False, net: tuple[int, int] = (0, 0)) -> str | None:
     """First failing condition, or None when the PR may land."""
     if open_until(inbox, now) is None:
         return "away window closed: the owner merges"
@@ -59,13 +59,10 @@ def refusal(inbox, pr: dict, removed: list, mailbox: str, po: str | None,
         return f"only the PO ({po or 'no PO'}) merges while away; this session is {mailbox or 'no mailbox'}"
     if not (pr.get("headRefName") or "").startswith(f"{po}/"):
         return f"branch is not {po}/*"
-    line = NET.search(body := pr.get("body") or "")
-    code, tests = (_net(line.group(1)), _net(line.group(2))) if line else (None, None)
-    if code is None or tests is None:
-        return "PR body lacks the line «Neto: Python código X, tests Y»"
+    code, tests = net
     if code > 0 or (tests > 0 and code >= 0):  # tests may grow only while code shrinks (owner 12-05)
         return f"Neto adds Python (code {code}, tests {tests})"
-    refs = REPLACEMENT.findall(body)
+    refs = REPLACEMENT.findall(pr.get("body") or "")
     if removed and not refs:
         return f"removes {len(removed)} assert(s) without replacement (add «Replacement: path::test»)"
     if removed and (missing := [r for r in refs if not exists(r)]):
@@ -90,10 +87,12 @@ def merge(inbox: str, number: int, project: str) -> int:
     from worktree import close
     pr = json.loads(_gh(project, "pr", "view", str(number), "--json", "headRefName,headRefOid,body"))
     head = pr["headRefOid"]
-    subprocess.run(["git", "fetch", "-q", "origin", pr["headRefName"]], cwd=project, check=True)
+    subprocess.run(["git", "fetch", "-q", "origin", "main", pr["headRefName"]], cwd=project, check=True)
+    numstat = subprocess.run(["git", "diff", "--numstat", "--no-renames", f"origin/main...{head}"],
+                             cwd=project, check=True, capture_output=True, text=True).stdout
     reason = refusal(inbox, pr, lock_scan.borrados_de_pr(project, "", head),
                      os.environ.get("AGENT_RELAY_BUZON", "").strip(), roles.po(str(Path(inbox).resolve().parent)),
-                     exists=lambda ref: defined_at(project, head, ref))
+                     exists=lambda ref: defined_at(project, head, ref), net=python_net(numstat))
     if reason is None:
         try:
             runner._gate_entrega(project, head, None, pr=number, clase="urgente")

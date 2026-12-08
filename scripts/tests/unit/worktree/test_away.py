@@ -7,8 +7,9 @@ import unittest
 from worktree import away
 
 NOW = datetime(2026, 12, 5, 23, 0).astimezone()
-PR = {"headRefName": "claude/FIX", "body": "...\nNeto: Python código +10 −11 (net −1), tests +9 −4 (net +5), Rust 0\n"}
-SWAP = {**PR, "body": PR["body"] + "Replacement: scripts/tests/t.py::T.test_new\n"}
+PR = {"headRefName": "claude/FIX", "body": "...\n"}
+SWAP = {**PR, "body": "Replacement: scripts/tests/t.py::T.test_new\n"}
+SHRINKS = (-1, 5)  # code shrinks, tests may grow
 
 
 class AwayTest(unittest.TestCase):
@@ -31,20 +32,24 @@ class AwayTest(unittest.TestCase):
             (False, PR, [], "claude", "away window closed"),
             (True, PR, [], "PM-rust", "only the PO"),
             (True, {**PR, "headRefName": "dev/X"}, [], "claude", "not claude/*"),
-            (True, {**PR, "body": "no net line"}, [], "claude", "lacks the line"),
-            (True, {**PR, "body": "Neto: Python código +4, tests 0"}, [], "claude", "adds Python"),
-            (True, {**PR, "body": "Neto: Python código +3 −3 (net 0), tests +1"}, [], "claude", "adds Python"),
+            (True, PR, [], "claude", "adds Python", (4, 0)),
+            (True, PR, [], "claude", "adds Python", (0, 1)),
             (True, PR, ["a.py:3"], "claude", "without replacement"),
         ]
-        for is_open, pr, removed, mailbox, expected in cases:
+        for is_open, pr, removed, mailbox, expected, *net in cases:
             with self.subTest(expected=expected):
                 away._window_file(self.inbox).unlink(missing_ok=True)
                 if is_open:
                     away.open_window(self.inbox, "07:40", NOW)
-                self.assertIn(expected, away.refusal(self.inbox, pr, removed, mailbox, "claude", NOW, lambda ref: True) or "")
-        self.assertIsNone(away.refusal(self.inbox, PR, [], "claude", "claude", NOW))  # tests grow, code shrinks
-        self.assertIsNone(away.refusal(self.inbox, SWAP, ["a.py:3"], "claude", "claude", NOW, lambda ref: True))
-        self.assertIn("not found at head", away.refusal(self.inbox, SWAP, ["a.py:3"], "claude", "claude", NOW) or "")
+                self.assertIn(expected, away.refusal(self.inbox, pr, removed, mailbox, "claude", NOW, lambda ref: True,
+                                                        net=net[0] if net else SHRINKS) or "")
+        self.assertIsNone(away.refusal(self.inbox, PR, [], "claude", "claude", NOW, net=SHRINKS))  # tests grow, code shrinks
+        self.assertIsNone(away.refusal(self.inbox, SWAP, ["a.py:3"], "claude", "claude", NOW, lambda ref: True, net=SHRINKS))
+        self.assertIn("not found at head", away.refusal(self.inbox, SWAP, ["a.py:3"], "claude", "claude", NOW, net=SHRINKS) or "")
+
+    def test_net_is_measured_from_the_diff(self):
+        numstat = "10\t11\tscripts/a.py\n9\t4\tscripts/tests/t.py\n50\t0\tcrates/x.rs\n-\t-\tbin.png\n"
+        self.assertEqual(away.python_net(numstat), (-1, 5))
 
 
 if __name__ == "__main__":
