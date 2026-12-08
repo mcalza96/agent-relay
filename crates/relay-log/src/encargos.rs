@@ -60,6 +60,7 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
         ("objeto", "TEXT"),
         ("desde", "INTEGER NOT NULL DEFAULT 0"),
         ("head", "TEXT"),
+        ("origen", "TEXT"),
     ] {
         if !cols.iter().any(|c| c == col) {
             base.execute_batch(&format!("ALTER TABLE encargos ADD COLUMN {col} {tipo}"))?;
@@ -202,12 +203,7 @@ type Fila = (String, String, Option<String>, Option<String>);
 
 /// Recibo events after `desde` matching `filtro`: (request, status, pr_head,
 /// the request's last status at or before `desde`, `None` if it had none).
-fn recibos(
-    base: &Connection,
-    filtro: &str,
-    desde: i64,
-    valor: &str,
-) -> Result<Vec<Fila>, Error> {
+fn recibos(base: &Connection, filtro: &str, desde: i64, valor: &str) -> Result<Vec<Fila>, Error> {
     let sql = format!(
         "SELECT pedido, COALESCE(json_extract(datos, '$.status'), ''),
                 json_extract(datos, '$.pr_head'),

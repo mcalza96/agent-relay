@@ -79,3 +79,4 @@ pub mod revisar;
 pub mod revisar_aplicar;
 pub mod rotar;
 pub mod supervisor;
+pub mod trabados_pase;

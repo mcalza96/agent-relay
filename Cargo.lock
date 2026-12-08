@@ -726,6 +726,7 @@ dependencies = [
  "relay-notify",
  "relay-request",
  "relay-rules",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",
