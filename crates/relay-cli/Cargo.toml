@@ -27,6 +27,7 @@ relay-request = { path = "../relay-request" }
 relay-rules = { path = "../relay-rules" }
 relay-board = { path = "../relay-board" }
 relay-avisos = { path = "../relay-avisos" }
+nix = { workspace = true, features = ["resource"] }
 
 [dev-dependencies]
 tempfile.workspace = true
