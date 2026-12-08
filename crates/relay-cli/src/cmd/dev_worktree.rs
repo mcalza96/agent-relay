@@ -96,6 +96,8 @@ pub fn is_native(args: &[String]) -> bool {
             "aprobar" | "registrar-pr" | "registrar-preview" | "integrar" | "revisar" | "mergear",
         ) => true,
         Some("cerrar") => crate::dev_worktree_cerrar::es_nativo(args),
+        // `--detener` interrupts the dev through the Python harness port (RUST-55).
+        Some("descartar") => !args.iter().any(|a| a == "--detener"),
         Some(a) => ACCIONES.contains(&a),
         None => false,
     }
@@ -214,6 +216,9 @@ pub fn run(args: &[String]) -> i32 {
     if accion == "mergear" {
         return crate::dev_worktree_mergear::run(args);
     }
+    if accion == "descartar" {
+        return crate::dev_worktree_descartar::run(args);
+    }
     if accion == "revisar" {
         return crate::dev_worktree_revisar::run(args);
     }
@@ -311,7 +316,8 @@ mod tests {
         ])));
         assert!(is_native(&v(&["linea", "abrir", "/g/inbox"])));
         assert!(is_native(&v(&["linea", "descartar", "/g/inbox"])));
-        assert!(!is_native(&v(&["descartar", "/g/inbox"])));
+        assert!(is_native(&v(&["descartar", "/g/inbox"])));
+        assert!(!is_native(&v(&["descartar", "/g/inbox", "--detener"])));
         assert!(is_native(&v(&["registrar-pr", "/g/inbox"])));
         assert!(is_native(&v(&[
             "retener", "/g/inbox", "--pedido", "p", "--motivo", "m"

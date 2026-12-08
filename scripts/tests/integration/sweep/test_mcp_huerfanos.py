@@ -25,7 +25,6 @@ import sweep.watch as vigilar  # noqa: E402
 from integracion import integracion  # noqa: E402
 from worktree_fixture import lento  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-from worktree import close as dw_cierre  # noqa: E402
 from doble_ficticio import con_controles
 from config_fixture import config_local  # CONFIG-FIXTURES: helper único
 
@@ -212,7 +211,9 @@ class RetiroLimpiaTest(unittest.TestCase):
         self.assertIsNotNone(p.poll(), "el retiro mata el proceso con cwd dentro")
 
     def test_cerrar_y_descartar_pasan_por_el_retiro(self):
-        self.assertIn("_retirar_worktree", inspect.getsource(dw_cierre.descartar))
+        descartar = os.path.join(HERE, "..", "..", "crates/relay-cli/src/cmd/dev_worktree_descartar.rs")
+        with open(descartar, encoding="utf-8") as f:  # RUST-66: the discard is native
+            self.assertIn("retirar_worktree(git, project, dir, true)", f.read())
         cerrar = os.path.join(HERE, "..", "..", "crates/relay-cli/src/cmd/dev_worktree_cerrar.rs")
         with open(cerrar, encoding="utf-8") as f:  # RUST-66-CERRAR: the close is native
             self.assertIn("retirar_worktree(&git, &project, &directory", f.read())

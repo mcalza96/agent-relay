@@ -30,6 +30,8 @@ mod dev_worktree_cerrar;
 mod dev_worktree_cerrar_linea;
 #[path = "cmd/dev_worktree_cerrar_pasos.rs"]
 mod dev_worktree_cerrar_pasos;
+#[path = "cmd/dev_worktree_descartar.rs"]
+mod dev_worktree_descartar;
 #[path = "cmd/dev_worktree_descartar_linea.rs"]
 mod dev_worktree_descartar_linea;
 #[path = "cmd/dev_worktree_integrar.rs"]
