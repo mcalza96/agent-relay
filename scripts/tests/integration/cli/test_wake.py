@@ -391,7 +391,7 @@ class WakeTest(unittest.TestCase):
                 inbox.send(self.root, "PO", "github", "[encargo] PR #5 HEAD aaaa listo para revisar")
                 return ["PR #5 avisado"]
             return []
-        with patch.object(wake._pr_watch(), "scan", side_effect=scan):
+        with patch.object(wake._nucleo(), "barrer_prs", side_effect=scan):
             self.nudge(0)
             self.nudge(5)
         self.assertEqual([sid for sid, _ in self.sent], ["ses_po"])
@@ -401,7 +401,7 @@ class WakeTest(unittest.TestCase):
         from unittest.mock import patch
         self.session("ses_po", f"inbox.py read {self.root} PO", 1, to="PO", busy=True)
         inbox.send(self.root, "PO", "github", "[encargo] PR #5 pendiente")
-        with patch.object(wake._pr_watch(), "scan", return_value=[]):
+        with patch.object(wake._nucleo(), "barrer_prs", return_value=[]):
             self.nudge(0)
             self.assertEqual(self.sent, [])
             self.assertTrue(inbox.messages(self.root, "PO")[0].unread)

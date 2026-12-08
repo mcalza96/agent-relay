@@ -96,19 +96,16 @@ class PrListUnaVezTest(unittest.TestCase):
 class SinRepoViewTest(unittest.TestCase):
     """Criterio 2: el nombre sale del remoto de GitHub; no hay `gh repo view`."""
 
-    def test_pull_identity_pulls_y_repo_sin_repo_view(self):
+    def test_pull_identity_y_repo_sin_repo_view(self):
         for origin in ("git@github.com:o/r.git", "https://github.com/o/r"):
             with self.subTest(origin=origin):
                 llamadas = []
                 with patch.object(pr_watch.subprocess, "run",
                                   side_effect=_doble(origin, _respuesta_pull, llamadas)):
                     identidad = pr_watch.pull_identity("/repo/falso", 1)
-                    nombre, pulls = pr_watch._pulls("/repo/falso", pr_watch._origin_name(origin))
                     # El corto-circuito de `repo view` resuelve por el remoto, no por GraphQL.
                     self.assertEqual(_nombre_de_github("/repo/falso"), "o/r")
                 self.assertEqual(identidad["pr_repo"], "o/r")
-                self.assertEqual(nombre, "o/r")
-                self.assertEqual(len(pulls), 1)
                 self.assertFalse(any(a[:2] == ("repo", "view") for a in llamadas), llamadas)
 
 class RateLimitEsperaTest(unittest.TestCase):

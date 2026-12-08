@@ -81,6 +81,8 @@ mod notice;
 mod panel;
 #[path = "cmd/payload.rs"]
 mod payload;
+#[path = "cmd/pr_watch.rs"]
+mod pr_watch;
 #[path = "cmd/pulso.rs"]
 mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
@@ -263,6 +265,20 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("check_report")
             .about("report evidence blocks (native, RUST-84A-1): <report> [--run] [--only N...] [--mask REGEX...]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-66-PR-WATCH-SCAN: `pr_watch <repo>` is the sweep's PR scan (native).
+    toplevel = toplevel.subcommand(
+        Command::new("pr_watch")
+            .about("notify the PO of open ready PRs (native, RUST-66): <repo>")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -466,6 +482,11 @@ fn main() {
             if args.first().is_some_and(|a| a == "render") {
                 std::process::exit(panel::run(&args[1..]));
             }
+        }
+        // RUST-66-PR-WATCH-SCAN: `pr_watch` is native end to end.
+        "pr_watch" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(pr_watch::run(&args));
         }
         // RUST-84A-1: `check_report` is native end to end.
         "check_report" => {

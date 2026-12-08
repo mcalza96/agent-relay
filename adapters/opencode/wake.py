@@ -42,7 +42,6 @@ def _focus(): return _ctx()["focus"]
 def _gestion(): return _ctx()["gestion"]
 def _buzon(): return _ctx()["inbox"]
 def _registro(): return _ctx()["pm_sessions"]
-def _pr_watch(): return _ctx()["pr_watch"]
 def _roles(): return _ctx()["roles"]
 def _stale(): return _ctx()["stale_worktrees"]
 def _nucleo(): return _ctx()["nucleo"]
@@ -680,7 +679,7 @@ def _sweep(repo: str, now: float | None = None, idle: float | None = None,
         db.close()
     # GitHub no escribe al buzón por sí solo. El barrido de 5 min recupera el aviso
     # aunque el PM haya abierto el PR y olvidado enviarlo al PO.
-    for notice in _pr_watch().scan(repo):
+    for notice in _nucleo().barrer_prs(repo):
         _nucleo().log(root, "prs", notice)
         done.append(notice)
     if any(m.unread for m in _buzon().messages(root, _roles().po(root))):

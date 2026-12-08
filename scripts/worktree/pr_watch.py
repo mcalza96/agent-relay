@@ -1,24 +1,18 @@
 #!/usr/bin/env python3
-"""El barrido avisa al PO los PR abiertos/listos, una vez por repositorio, PR y SHA."""
+"""Puerto de forja y lecturas de PR del flujo (el aviso al PO vive en `relay pr_watch`)."""
 from __future__ import annotations
 
 from core import main as refmain
 import datetime
-import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 from urllib.parse import urlsplit
 
-import core.config as gestion
-import core.roles as roles
 import messaging.mailbox as inbox
-import messaging.routing as ruteo
 import core.thresholds as umbrales
 from worktree.state import FINAL, Espera, fallo, recibos as leer_recibos
-from messaging.store import escribir_estado
 import board.pr_close as cierre_pr  # noqa: E402
 from core.records import estado_pedido, vivo_para  # CORTE-CAPAS-BOARD: capa 0
 
@@ -218,68 +212,6 @@ def pull_identity(repo: str, number: int, *, require_open: bool = False) -> dict
         raise ValueError('PR sin título verificable')
     return dict(pr=number, pr_repo=name, pr_branch=head['ref'], pr_head=head['sha'],
                 pr_title=titulo)
-
-
-def _pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
-    name = _gh(repo, 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner').strip()
-    if not REPOSITORY.fullmatch(name) or name.lower() != expected.lower():
-        raise ValueError('GitHub devolvió un repositorio distinto de origin o sin identidad válida')
-    pages = json.loads(_gh(repo, 'api', '--paginate', '--slurp',
-                          f'repos/{name}/pulls?state=open&base=main&per_page=100'))
-    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
-        raise ValueError('respuesta de PRs paginada inválida')
-    found = []
-    for page in pages:
-        for pr in page:
-            if not isinstance(pr, dict):
-                raise ValueError('PR sin objeto de datos')
-            if pr.get('state') == 'closed' or pr.get('draft') is True:
-                continue
-            base = pr.get('base') or {}
-            if base.get('ref') != refmain.NOMBRE:
-                continue
-            number, head, url = pr.get('number'), pr.get('head') or {}, pr.get('html_url')
-            if (pr.get('state') != 'open' or pr.get('draft') is not False
-                    or not isinstance(number, int) or isinstance(number, bool) or number < 1
-                    or not isinstance(pr.get('title'), str) or not isinstance(url, str)
-                    or not isinstance(head.get('sha'), str) or not SHA.fullmatch(head['sha'])
-                    or (base.get('repo') or {}).get('full_name') != name):
-                raise ValueError('PR sin identidad, estado o repositorio verificable')
-            parsed = urlsplit(url)
-            if parsed.scheme != 'https' or not parsed.netloc or parsed.path.rstrip('/') != f'/{name}/pull/{number}':
-                raise ValueError('URL del PR no corresponde al repositorio y número')
-            found.append(pr)
-    return name, found
-
-
-_pulls_real = _pulls  # los dobles parchean `_pulls`; aquí queda la original
-
-
-def pulls(repo: str, expected: str) -> tuple[str, list[dict]]:
-    """Envoltorio público de `_pulls`: las PR abiertas contra main."""
-    return _pulls_real(repo, expected)
-
-
-def _entregado(root: Path, token: str, todos: bool) -> bool:
-    """¿`token` ya llegó al PO (vivo o archivado) o, con `todos`, a cualquier buzón vivo?
-    RUST-66 paso 2: relay-notify::mailbox::token_delivered."""
-    from core import rust_puente
-    return rust_puente.llamar("inbox delivered", {"accion": "delivered", "root": str(root), "po": roles.po(str(root)),
-                                                  "token": token, "todos": todos})["delivered"]
-
-
-def _already_delivered(root: Path, token: str) -> bool:
-    return _entregado(root, token, False)
-
-
-def already_delivered(root: Path, token: str) -> bool:
-    """Puerto público: ¿este token ya llegó al buzón del PO (vivo o archivado)?"""
-    return _already_delivered(root, token)
-
-
-def _aviso_pr_ya_emitido(root: Path, token: str) -> bool:
-    """AVISO-ACCIONABLE: «PR listo» ya llegó a alguna firma (las de `politica`), no solo al PO."""
-    return _entregado(root, token, True)
 
 
 def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
@@ -483,53 +415,3 @@ def oportunidades_lineas_quietas(root: str, today, db, pendientes):
     flags = [f"lineas quietas por PM: " + ", ".join(
         f"{pm} {sum(q[1] == pm for q in quietas)}" for pm in sorted({q[1] for q in quietas}))] if quietas else []
     return items, flags
-
-
-
-def scan(repo: str) -> list[str]:
-    """No crea buzones. Un fallo se informa y queda reintentable en el próximo barrido."""
-    root = Path(gestion.inbox_root(repo))
-    if not root.is_dir():
-        return [f'PRs: buzón ausente: {root}']
-    try:
-        origin = subprocess.run(['git', '-C', repo, 'config', '--get', 'remote.origin.url'],
-                                capture_output=True, text=True)
-        if origin.returncode == 1:  # repos locales, incluidos los fixtures del barrido
-            return []
-        if origin.returncode:
-            raise ValueError(f'no se pudo consultar origin: {origin.stderr.strip()}')
-        if not origin.stdout.strip():
-            return []
-        with (root/'.pr-watch.lock').open('a+') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            name, pulls = _pulls(repo, _origin_name(origin.stdout.strip()))
-            path = root/'.pr-watch.json'
-            state = json.loads(path.read_text()) if path.exists() else {'notified': []}
-            keys = state.get('notified') if isinstance(state, dict) else None
-            if not isinstance(keys, list) or any(not isinstance(key, str) for key in keys):
-                raise ValueError('estado de notificaciones de PR inválido; se conserva para revisión')
-            seen = set(keys)
-            done = []
-            for pr in pulls:
-                sha = pr['head']['sha']
-                token = f"[pr:{name}#{pr['number']}@{sha}]"
-                if token in seen:
-                    continue
-                # AVISO-ACCIONABLE: con el token por head ya avisado por
-                # registrar-pr no se envía el mismo «PR listo» dos veces.
-                # Sin ese aviso (PM abrió la PR sin registrar) sí se rescata.
-                if _aviso_pr_ya_emitido(root, token):
-                    done.append(f"PR #{pr['number']} {sha}: aviso previo recuperado; sin duplicar")
-                    seen.add(token)
-                    escribir_estado(str(path), {'notified': sorted(seen)})
-                    continue
-                mid = ruteo.enviar(str(root), 'decision', 'pr-watch',
-                    f"[encargo] PR listo para revisión: {pr['html_url']} — {pr['title']}. "
-                    f"HEAD {sha}. Revisa checks y evidencia, prepara localhost y explica los cambios "
-                    f"si es revisable en navegador. Este aviso no autoriza el merge. {token}")
-                done.append(f"PR #{pr['number']} {sha}: PO avisado ({mid})")
-                seen.add(token)
-                escribir_estado(str(path), {'notified': sorted(seen)})
-            return done
-    except (OSError, ValueError, TypeError, AttributeError) as exc:
-        return [f'PRs: consulta/aviso falló; se reintentará: {exc}']

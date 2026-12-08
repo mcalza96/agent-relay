@@ -646,6 +646,24 @@ def enviar_con_cuota(root, buzon, harness, sid, texto, enviar, detectar):
         raise
 
 
+def barrer_prs(repo: str) -> list[str]:
+    """The sweep's PR scan is native (RUST-66-PR-WATCH-SCAN): `relay pr_watch <repo>`
+    prints one line per outcome and never fails the pass; here a binary that is
+    missing or broken is one more retryable line."""
+    binario = _puente._binario()
+    if binario is None:
+        return ["PRs: consulta/aviso falló; se reintentará: sin binario relay"]
+    try:
+        r = subprocess.run([str(binario), "pr_watch", repo], capture_output=True, text=True,
+                           timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return [f"PRs: consulta/aviso falló; se reintentará: {exc}"]
+    if r.returncode:
+        detalle = (r.stderr.strip().splitlines() or [""])[-1][-300:]
+        return [f"PRs: consulta/aviso falló; se reintentará: pr_watch rc={r.returncode} {detalle}"]
+    return r.stdout.splitlines()
+
+
 def contexto(root=None) -> dict:
     """Resolved data the port hands to the adapter in `crear(root)`."""
     from core import session_archive as archivo_sesiones
@@ -655,7 +673,7 @@ def contexto(root=None) -> dict:
              "dw_nucleo": dw_nucleo, "archivo": archivo_sesiones,
              "registrar": log, "enviar_con_cuota": enviar_con_cuota,
              "pid_vivo": pid_vivo.pid_vivo}
-    for nombre in ("proyectos", "focus", "pr_watch", "stale_worktrees", "vigilar",
+    for nombre in ("proyectos", "focus", "stale_worktrees", "vigilar",
                    "barrido", "despertar_nucleo", "lanzar", "tick_plazo"):
         try:
             destino = _bridge.destino_de(nombre) if nombre in _bridge.MODULES else nombre
