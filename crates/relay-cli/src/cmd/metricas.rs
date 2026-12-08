@@ -49,7 +49,7 @@ impl Gh for GhCli {
     }
 }
 
-fn valor(args: &[String], flag: &str) -> Option<String> {
+pub(crate) fn valor(args: &[String], flag: &str) -> Option<String> {
     args.iter().enumerate().find_map(|(i, a)| {
         a.strip_prefix(&format!("{flag}="))
             .map(str::to_string)
@@ -58,7 +58,7 @@ fn valor(args: &[String], flag: &str) -> Option<String> {
 }
 
 /// The first bare word that is not the value of `--dias` / `--ahora`.
-fn gestion_de(args: &[String]) -> Option<String> {
+pub(crate) fn gestion_de(args: &[String]) -> Option<String> {
     args.iter().enumerate().find_map(|(i, a)| {
         let es_valor = i > 0 && matches!(args[i - 1].as_str(), "--dias" | "--ahora");
         (!a.starts_with("--") && !es_valor).then(|| a.clone())

@@ -79,6 +79,8 @@ mod lanzables;
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/medir.rs"]
+mod medir;
 #[path = "cmd/metricas.rs"]
 mod metricas;
 #[path = "cmd/motor.rs"]
@@ -285,6 +287,20 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // RUST-97: `medir` es nativo (buzon y rojos-post-merge, solo lectura).
+    toplevel = toplevel.subcommand(
+        Command::new("medir")
+            .about("mailbox and post-merge red metrics (native, RUST-97): buzon|rojos-post-merge <gestion> [...]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // RUST-82: `metricas` is native (read-only report of a management).
     toplevel = toplevel.subcommand(
         Command::new("metricas")
@@ -370,6 +386,7 @@ fn cli() -> Command {
                 && name != "panel"
                 && name != "recursos"
                 && name != "metricas"
+                && name != "medir"
                 && name != "check_report"
         })
     {
@@ -538,6 +555,11 @@ fn main() {
         "recursos" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(recursos::run(&args));
+        }
+        // RUST-97: `medir` is native end to end.
+        "medir" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(medir::run(&args));
         }
         // RUST-82: `metricas` is native end to end.
         "metricas" => {
