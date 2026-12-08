@@ -127,11 +127,6 @@ class RecibosVigentesTest(unittest.TestCase):
                     "|---|---|---|---|---|---|---|\n"
                     f"| {ticket} titulo | pm/a | — | {estado} | PM-a | - | 2026-11-26 |\n")
 
-    def ticket_partes(self, ticket):
-        with open(os.path.join(self.gestion, "epic-x", "tickets", ticket + ".md"),
-                  "w", encoding="utf-8") as f:
-            f.write(f"# {ticket}\n\n## Partes\n\n- p1 — depende: —\n- p2 — depende: —\n")
-
     def test_status_recibos_devuelve_solo_recibos_con_entrega(self):
         self.recibo("T", "closed")
         self.recibo("T", "descartado")
@@ -146,13 +141,6 @@ class RecibosVigentesTest(unittest.TestCase):
         self.recibo("T", "closed", commit=sha)
         self.recibo("T", "descartado")
         self.assertEqual(status.estado_derivado("T", self.gestion, self.root), "closed")
-
-    def test_parte_descartada_no_cuenta_como_entregada(self):
-        self.tablero("T", "pending")
-        self.ticket_partes("T")
-        self.recibo("T", "descartado", commit=self.commit())
-        self.assertEqual(status.siguiente_parte("T", self.gestion, self.root),
-                         ("p1", True, []))
 
 
 if __name__ == "__main__":

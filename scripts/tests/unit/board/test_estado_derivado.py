@@ -167,8 +167,6 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.ticket("OTRO-CERRADO", "# OTRO-CERRADO\n\n## Files\n\n- `scripts/x.py`\n")
         self.recibo("T-2", sha)
         self.recibo("OTRO-CERRADO", sha)
-        self.assertEqual(status.siguiente_parte("T-2", self.gestion),
-                         ("p2", True, ["OTRO-CERRADO"]))
         por_ticket = dict((f["ticket"], f) for f in lanzables.lanzables(self.gestion))
         self.assertEqual(por_ticket["T-2"]["motivo"], None)
         self.assertEqual(self.celda("T-2"), "pending")
@@ -180,7 +178,6 @@ class EstadoDerivadoTest(unittest.TestCase):
         self.tablero(fila("T-3", "pending"))
         self.ticket("T-3", "# T-3\n\n## Partes\n\n- p1 — depende: —\n- p2 — depende: —\n")
         self.recibo("T-3", sha)
-        self.assertEqual(status.siguiente_parte("T-3", self.gestion), ("p2", False, []))
         self.assertEqual(status.estado_derivado("T-3", self.gestion), "in progress")
 
     @integracion
@@ -298,7 +295,6 @@ class EstadoDerivadoTest(unittest.TestCase):
                              "- p2 — depende: —\n")
         self.recibo("T-15", sha, estado="superseded")
         self.assertEqual(status.estado_derivado("T-15", self.gestion), "pending")
-        self.assertEqual(status.siguiente_parte("T-15", self.gestion), ("p1", True, []))
 
 
 if __name__ == "__main__":

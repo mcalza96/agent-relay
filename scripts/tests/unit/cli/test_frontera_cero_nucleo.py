@@ -7,7 +7,6 @@ Rojos sin el fix:
 """
 import os
 from pathlib import Path
-import re
 import sys
 import unittest
 from unittest import mock
@@ -15,11 +14,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parents[2]
 
 import cli.dev_worktree as dev_worktree  # noqa: E402
-import harness as puerto  # noqa: E402
 import launcher.launch as lanzar  # noqa: E402
 import worktree.pr_watch as pr_watch  # noqa: E402
 import core.projects as proyectos  # noqa: E402
-from worktree import state as nucleo_dw  # noqa: E402
 
 NOMBRE_INVENTADO = "harness-imaginario-del-candado"
 SHA = "b" * 40
@@ -31,12 +28,6 @@ class FronteraCeroNucleoTest(unittest.TestCase):
         with mock.patch.object(lanzar.roles, "harness", return_value=NOMBRE_INVENTADO):
             self.assertEqual(lanzar.propio("/proyecto"), NOMBRE_INVENTADO)
             self.assertEqual(lanzar._dev_config("/proyecto")[0], NOMBRE_INVENTADO)
-            puerto_falso = mock.Mock()
-            puerto_falso.crear.return_value.estado.return_value = {"estado": "inactiva"}
-            with mock.patch.object(puerto, "cargar", return_value=puerto_falso) as cargar:
-                nucleo_dw._idle("/buzon", {"session": "ses-1", "project": "/proyecto"})
-            cargar.assert_called_once()
-            self.assertEqual(cargar.call_args.args[1], NOMBRE_INVENTADO)
         with mock.patch.object(lanzar.roles, "harness", return_value=None):
             with self.assertRaisesRegex(ValueError, "no declarado"):
                 lanzar.propio("/proyecto")
@@ -61,21 +52,6 @@ class FronteraCeroNucleoTest(unittest.TestCase):
         for modulo in FUENTES:
             self.assertNotIn("OPENCODE_DB", Path(modulo.__file__).read_text(encoding="utf-8"))
 
-    def test_c_la_pregunta_de_ruta_igual_a_la_regex_de_hoy(self):
-        vieja = re.compile(r"adapters/[^/]+/harness\.py")
-
-        def esperado(ruta):
-            return ruta == "scripts/harness.py" or bool(vieja.fullmatch(ruta))
-
-        tabla = ("scripts/harness.py", "scripts/launcher/launch.py", "adapters/opencode/harness.py",
-                 "adapters/falso/harness.py", "adapters/lib/harness.py",
-                 "adapters/opencode/wake.py", "adapters//harness.py",
-                 "otro/adapters/opencode/harness.py", "adapters/opencode/harness.py/",
-                 "adapters/opencode/sub/harness.py", "", "/adapters/opencode/harness.py")
-        for ruta in tabla:
-            with self.subTest(ruta=ruta):
-                self.assertEqual(nucleo_dw.es_de_adapter(ruta), esperado(ruta))
-        self.assertNotIn("adapters/[^/]+/", Path(lanzar.__file__).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

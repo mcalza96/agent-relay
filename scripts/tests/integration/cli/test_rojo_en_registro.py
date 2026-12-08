@@ -93,9 +93,6 @@ class RojoEnRegistroTest(unittest.TestCase):
             (self.temporal / ruta).write_text("")
         return self.codigo, self.salida_acotada, self.politica
 
-    def rojo(self, **kwargs):
-        return dw_gate._rojo_sin_fix("proyecto", BASE, HEAD, **kwargs)
-
     def test_mergear_exige_rojo_o_excepcion(self):
         with self.assertRaisesRegex(ValueError, "sin rojo"):
             dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD}, 1)
@@ -105,6 +102,10 @@ class RojoEnRegistroTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sin rojo"):
             dw_cierre._exigir_rojo_registrado({"pr": 1, "pr_head": HEAD,
                                         "rojo": {"base": BASE, "head": "f" * 40}}, 1)
+
+    def test_el_puente_python_del_rojo_ya_no_existe(self):
+        """The red phase is native (relay gate red): no Python bridge remains."""
+        self.assertFalse(hasattr(dw_gate, "_rojo_sin_fix"))
 
 
 if __name__ == "__main__":

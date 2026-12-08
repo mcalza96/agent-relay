@@ -998,10 +998,6 @@ def _motor(carga: dict) -> dict:
     if op == "reloj.intervalos":
         desde, hasta = flotar(carga.get("desde")), flotar(carga.get("hasta"))
         return {"pares": [list(par) for par in _recortar(_pares(carga), desde, hasta)]}
-    if op == "reloj.despertar":
-        desde, hasta = flotar(carga.get("desde")), flotar(carga.get("hasta"))
-        fines = [fin for _, fin in _recortar(_pares(carga), desde, hasta)]
-        return {"despertar": max(fines) if fines else None}
     if op == "plazo.decidir":
         arriendo = _arriendo_de(carga)
         if arriendo is None:
@@ -2035,8 +2031,6 @@ def _lanzables(carga: dict) -> dict:
     if op == "plan.pm_de_lane":
         return {"pm": _doble_lane(str(carga.get("lane") or ""),
                                   [str(p) for p in (carga.get("pms") or [])])}
-    if op == "plan.demanda":
-        return {"demanda": _doble_demanda(carga)}
     if op == "cola.pedido_abierto":
         cola = [e for e in (carga.get("cola") or []) if isinstance(e, dict)]
         registros = [e for e in (carga.get("registros") or []) if isinstance(e, dict)]
@@ -2272,30 +2266,3 @@ def _doble_lane(lane: str, pms: list[str]) -> str | None:
         if cand.lower() in bajos:
             return bajos[cand.lower()]
     return None
-
-
-def _doble_demanda(carga: dict) -> bool:
-    """Another gestion's sweep demand (same fail-closed rules, no subprocess)."""
-    import hashlib as _hash
-    import tempfile as _tmp
-    import core.projects as proyectos
-    gestion = str(carga.get("gestion") or "")
-    ahora = carga.get("ahora")
-    ahora = float(ahora) if isinstance(ahora, (int, float)) else time.time()
-    turno = carga.get("turno")
-    turno = int(turno) if isinstance(turno, int) else proyectos.turno_actual()
-    memo_dir = carga.get("memo_dir") or os.path.join(_tmp.gettempdir(),
-                                                     "agent-relay-demanda-memo")
-    digesto = _hash.sha256(os.path.realpath(gestion).encode()).hexdigest()
-    try:
-        with open(os.path.join(memo_dir, digesto[:24] + ".json"), encoding="utf-8") as f:
-            dato = json.load(f)
-    except (OSError, ValueError):
-        return True
-    if (dato.get("gestion") != os.path.realpath(gestion)
-            or not isinstance(dato.get("ts"), (int, float))
-            or not isinstance(dato.get("turno"), int)):
-        return True
-    if ahora - dato["ts"] > 120 or turno - dato["turno"] > 1:
-        return True
-    return bool(dato.get("demanda"))

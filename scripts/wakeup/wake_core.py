@@ -13,14 +13,11 @@ import contextlib
 import datetime
 import fcntl
 import os
-import re
 
 from core import rust_puente as _puente
 
 FORMATO = "%Y-%m-%d %H:%M %z"
 
-AGRUPABLES = frozenset({"aviso", "oportunidades"})
-_ETIQUETA = re.compile(r"^\[([^\]]+)\]")
 
 TOPE_RONDAS = 100
 
@@ -58,18 +55,9 @@ def no_despertable_anunciado(root: str, pm: str, sid: str) -> bool:
                                         "sid": sid})["no_despertable"])
 
 
-def etiqueta_de(texto: str) -> str:
-    m = _ETIQUETA.match(texto or "")
-    return m.group(1).lower() if m else ""
-
-
 def ultimo_despertar(root: str, pm: str) -> float | None:
     return _puente.llamar("motor", {"op": "despertar.ultimo",
                                     "root": root, "pm": pm})["ts"]
-
-
-def es_agrupable(mensaje) -> bool:
-    return etiqueta_de(getattr(mensaje, "text", "") or "") in AGRUPABLES
 
 
 @contextlib.contextmanager
@@ -116,6 +104,9 @@ def bucle_despertar(root: str, pm: str, *,
             what = mensaje_sin_sesion()
             registrar_decision(what)
             return what
+        if despertable is not None and sid and no_despertable_anunciado(root, pm, sid):
+            # Already decided: neither records again nor reads the session.
+            return f"skipped: {sid} no despertable por CLI (sesión interactiva)"
         respuesta = _puente.llamar("motor", {
             "op": "despertar.ronda", "root": root, "pm": pm, "sid": sid,
             "mensajes": [{"id": m.id, "texto": getattr(m, "text", "") or ""}

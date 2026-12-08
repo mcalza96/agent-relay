@@ -17,7 +17,6 @@ from unittest import mock
 import tests  # noqa: F401 — aísla el candado global y el turno de suite
 import board.launchable as lanzables  # noqa: E402
 import core.projects as proyectos  # noqa: E402
-import core.thresholds as umbrales  # noqa: E402
 
 TURNO = 42
 AHORA = 1_700_000_000.0
@@ -49,30 +48,6 @@ class DemandaBarridoTest(unittest.TestCase):
             json.dump({"gestion": os.path.realpath(self.gestion), "turno": turno,
                        "ts": ts, "demanda": demanda}, f)
 
-    def test_sin_archivo_hay_demanda(self):
-        self.assertTrue(lanzables.demanda_de_barrido(self.gestion, ahora=AHORA))
-
-    def test_archivo_vencido_hay_demanda(self):
-        self.escribir(demanda=False)
-        self.assertTrue(lanzables.demanda_de_barrido(
-            self.gestion, ahora=AHORA + umbrales.barrido_intervalo_s + 1))
-
-    def test_archivo_de_otra_gestion_hay_demanda(self):
-        with open(self.path, "w", encoding="utf-8") as f:
-            json.dump({"gestion": "/otra", "turno": TURNO, "ts": AHORA,
-                       "demanda": False}, f)
-        self.assertTrue(lanzables.demanda_de_barrido(self.gestion, ahora=AHORA))
-
-    def test_turno_mas_viejo_de_una_pasada_hay_demanda(self):
-        self.escribir(demanda=False, turno=TURNO - 2)
-        self.assertTrue(lanzables.demanda_de_barrido(self.gestion, ahora=AHORA))
-
-    def test_archivo_vigente_devuelve_la_demanda_leida(self):
-        self.escribir(demanda=False)
-        self.assertFalse(lanzables.demanda_de_barrido(self.gestion, ahora=AHORA))
-        self.escribir(demanda=True)
-        self.assertTrue(lanzables.demanda_de_barrido(self.gestion, ahora=AHORA))
-
     def test_escribir_corta_en_el_primer_lanzable(self):
         entregadas = []
 
@@ -97,7 +72,8 @@ class DemandaBarridoTest(unittest.TestCase):
 
         with mock.patch.object(lanzables, "_iter_sin_cupo", falso_iter):
             self.assertFalse(lanzables.escribir_demanda(self.gestion, ahora=AHORA))
-        self.assertFalse(lanzables.demanda_de_barrido(self.gestion, ahora=AHORA))
+        with open(self.path, encoding="utf-8") as f:
+            self.assertFalse(json.load(f)["demanda"])
 
 
 if __name__ == "__main__":

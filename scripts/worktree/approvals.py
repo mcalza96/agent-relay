@@ -193,20 +193,6 @@ def prefirma_de_pr(root: str, entry: dict, data: dict, *, base: str | None = Non
     return prefirma.chequear(project, base, head, commits=commits)
 
 
-def _identidad(base: str | os.PathLike | None = None) -> frozenset[str]:
-    """Conjunto de roles que ocupa el buzón que firma.
-
-    La identidad es el buzón; los roles salen de él. Un buzón que ocupa po y
-    técnica a la vez devuelve los dos, así una sola firma cubre ambos roles.
-    """
-    buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip()
-    ocupados = _roles_de_buzon(base, buzon)
-    if not ocupados:
-        raise ValueError(f"sin identidad válida en AGENT_RELAY_BUZON "
-                         f"({roles.po(base)} o {roles.tecnica(base)})")
-    return ocupados
-
-
 def _motivo_pendiente(project: str, root: str, pr: int, sha: str, ui: bool) -> str | None:
     """None si están todas las firmas exigidas; si no, la primera línea del error de `exigir`."""
     _, motivo = _juzgar(project, root, pr, sha, ui)

@@ -335,3 +335,50 @@ fn entregas_ids<'a>(
         .map(|(pid, _)| pid.as_str())
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    struct S;
+    impl Diffs for S {
+        fn nombres(&self, _: &str, _: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn trabajo(&self, _: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn revision(&self, _: &str, _: &str) -> Option<String> {
+            None
+        }
+        fn en_main(&self, _: &str, _: &str) -> bool {
+            false
+        }
+        fn ancestro(&self, _: &str, _: &str, _: &str) -> bool {
+            false
+        }
+        fn principal(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
+    /// Port of the Python part-order checks: parts run in declaration order.
+    #[test]
+    fn parts_follow_declaration_order() {
+        let g = tempfile::tempdir().unwrap();
+        let d = g.path().join("epic-x/tickets");
+        std::fs::create_dir_all(&d).unwrap();
+        let t = "# T-9\n\n## Partes\n\n- p1\n- p2\n";
+        std::fs::write(d.join("T-9.md"), t).unwrap();
+        let p = g.path();
+        let v: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+        let next = |r: &BTreeMap<String, serde_json::Value>| siguiente_parte(p, "T-9", r, &S);
+        assert_eq!(next(&v), Some(("p1".into(), true, Vec::new())));
+        let mut u = BTreeMap::new();
+        u.insert(
+            "r1".to_string(),
+            serde_json::json!({"ticket": "T-9", "status": "delivered"}),
+        );
+        assert_eq!(next(&u), Some(("p2".into(), false, Vec::new())));
+        assert_eq!(siguiente_parte(p, "OTRO", &u, &S), None);
+    }
+}

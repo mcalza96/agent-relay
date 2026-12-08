@@ -70,34 +70,5 @@ class GateCacheTest(DevWorktreeFixture, unittest.TestCase):
         self.register_pr(e2, head, branch="pm/repost", linea=True)
         self.assertEqual(self.corridas(), [])  # el registro no corre suite
 
-    def test_rojo_por_par_base_head_usa_cache(self):
-        """ROJO-EN-REGISTRO: el rojo acotado corre una vez por head (la base no entra en la
-        clave) y el segundo registro no deja otra fila. El gate sí cachea por árbol."""
-        e = self.launch()
-        (Path(e["directory"]) / "src.py").write_text("def f(): return 2\n")
-        (Path(e["directory"]) / "test_det.py").write_text(
-            "import unittest, src\nclass T(unittest.TestCase):\n"
-            "    def test_f(self): self.assertEqual(src.f(), 2)\n")
-        self.git_fixture("add", "src.py", "test_det.py", repo=e["directory"])
-        self.git_fixture("commit", "-qm", "fix con test que lo detecta", repo=e["directory"])
-        head = self.git_fixture("rev-parse", "HEAD", repo=e["directory"])
-        conteo = self.base / "conteo-gate.log"
-        with open(config_local(self.project), "a", encoding="utf-8") as f:
-            f.write(f'gate = \'{_junit_falso.comando()}; echo corrido >> "{conteo}"; '
-                    'python3 -m unittest -q >/dev/null 2>&1\'\n')
-        with patch.dict(os.environ, {"CONTEO": str(conteo),
-                                     "VERIFICAR_COMMIT_LOCK_DIR": str(self.base / "candado")}):
-            dw_gate._rojo_sin_fix(str(self.project), e["base"], head)
-            dw_gate._rojo_sin_fix(str(self.project), e["base"], head)
-            filas = [json.loads(linea) for linea in
-                     (self.root.parent / ".sesiones" / "gates.jsonl").read_text().splitlines()
-                     if json.loads(linea).get("etapa") == "rojo-sin-fix"]
-            # ROJO-UNA-VEZ: la segunda consulta no re-corre ni deja fila.
-            self.assertEqual([(f["resultado"], f["cache"]) for f in filas], [("rojo", None)])
-            dw_gate.gate(str(self.project), head)  # el gate sí cachea por árbol
-            dw_gate.gate(str(self.project), head)
-            self.assertEqual(conteo.read_text().split(), ["corrido"])
-
-
 if __name__ == "__main__":
     unittest.main()

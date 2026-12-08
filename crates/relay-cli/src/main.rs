@@ -48,6 +48,8 @@ mod dev_worktree_preview;
 mod dev_worktree_registrar;
 #[path = "cmd/dev_worktree_retirar_ticket.rs"]
 mod dev_worktree_retirar_ticket;
+#[path = "cmd/dev_worktree_retiro.rs"]
+mod dev_worktree_retiro;
 #[path = "cmd/dev_worktree_reubicar.rs"]
 mod dev_worktree_reubicar;
 #[path = "cmd/dev_worktree_revisar.rs"]
@@ -85,6 +87,8 @@ mod notice;
 mod panel;
 #[path = "cmd/payload.rs"]
 mod payload;
+#[path = "cmd/pr_watch.rs"]
+mod pr_watch;
 #[path = "cmd/pulso.rs"]
 mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
@@ -148,6 +152,20 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("turn-end")
             .about("Stop hook (native, TURN-END): keep a turn that closes on a promise or with a live mandate and nothing running")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-66-PR-WATCH-SCAN: the sweep tells the PO about open PRs.
+    toplevel = toplevel.subcommand(
+        Command::new("pr_watch")
+            .about("tell the PO about open PRs once per head (native, RUST-66): <repo>")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -523,6 +541,7 @@ fn main() {
         "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
         "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
+        "pr_watch" => std::process::exit(pr_watch::run(&remaining(&matches, subcommand))),
         // RUST-66 paso 2 (A2): `dev_worktree linea podar-remotas|sincronizar`
         // are native; every other action routes to Python.
         "dev_worktree" => {

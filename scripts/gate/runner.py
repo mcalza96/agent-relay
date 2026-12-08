@@ -72,11 +72,6 @@ def _filas_gate(project: str) -> list:
         return []
 
 
-def filas_gate(project: str) -> list:
-    """Superficie pública de `_filas_gate` para lectores de otras capas."""
-    return _filas_gate(project)
-
-
 class GateRojo(ValueError):
     """Rojo del gate con la lista completa de fallos (el mensaje cita solo tres)."""
 
@@ -465,21 +460,6 @@ def verificar_head(pedido: dict, *, actual: str | None = None) -> None:
     _registrar_gate(pedido["project"], fila)
     raise HeadMovido(f"el head del PR #{pr} cambió durante el gate "
                      f"({registrado[:12]} → {actual[:12]}); no se registra")
-
-
-def _rojo_sin_fix(project: str, base: str, head: str, *, ticket: str | None = None,
-                  pr: int | None = None, sin_rojo: str | None = None) -> str | None:
-    """Red without the fix runs native (`relay gate red`, GATE-RED-NATIVE).
-
-    None when a PR test detects the change, else the exception (`--sin-rojo`
-    or `SOLO_TESTS`); every refusal is a ValueError with the binary's message.
-    """
-    import core.config as gestion
-    argv = ["--project", project, "--gestion", gestion.raiz_gestion(project), "--base", base, "--head", head,
-            *_opcionales((("--ticket", ticket), ("--pr", pr), ("--sin-rojo", sin_rojo)))]
-    _codigo, salida, out = _binario_gate("red", argv)
-    sys.stdout.write(salida)
-    return out["exception"]
 
 
 def _candados_borrados(project: str, head: str, candados_ok: str | None = None) -> str | None:

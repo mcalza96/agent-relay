@@ -93,6 +93,9 @@ fn the_d41_gate_reads_port_and_adapters_from_git() {
     };
     assert!(es_de_adapter("scripts/harness.py") && es_de_adapter("adapters/x/harness.py"));
     assert!(!es_de_adapter("adapters/x/y/harness.py") && !es_de_adapter("scripts/otro.py"));
+    for r in ",adapters//harness.py,adapters/x/harness.py/,/adapters/x/harness.py".split(',') {
+        assert!(!es_de_adapter(r) && !es_de_adapter(&format!("o{r}")), "{r}");
+    }
     let d = repo();
     let p = d.path();
     let puerto = "def exigir_capacidades_nuevas(): pass\nBASICA = \"basica\"\nCONOCIDAS = frozenset({BASICA})\n";
@@ -151,4 +154,33 @@ fn an_inherited_exception_needs_the_owner_and_the_same_merge() {
     assert!(sin_rojo_vigente(&GitCli, p, &data(motivo, Some(&viejo)), &main, &nuevo).is_none());
     let distinto = commit(p, "b.txt", "otro\n");
     assert!(sin_rojo_vigente(&GitCli, p, &data(motivo, None), &main, &distinto).is_none());
+    // The automatic "tests only" head is not an owner exception: never inherited.
+    assert!(sin_rojo_vigente(
+        &GitCli,
+        p,
+        &data(relay_rules::red::SOLO_TESTS, None),
+        &main,
+        &nuevo
+    )
+    .is_none());
+    // No recorded PR head: nothing to compare the merge against.
+    let sin_head = json!({"sin_rojo": motivo, "pr_head": null});
+    assert!(sin_rojo_vigente(&GitCli, p, &sin_head, &main, &nuevo).is_none());
+}
+
+#[test]
+fn a_failing_git_never_inherits_the_exception() {
+    use relay_engine::registro_rojo::sin_rojo_vigente;
+    use relay_git::arbol::FalsoGit;
+    let data = json!({"sin_rojo": "OK del dueño M-9: flaky", "pr_head": "f".repeat(40)});
+    // `FalsoGit` with no scripted answers fails every command, like a broken repo.
+    let roto = FalsoGit::default();
+    assert!(sin_rojo_vigente(
+        &roto,
+        Path::new("."),
+        &data,
+        &"c".repeat(40),
+        &"d".repeat(40)
+    )
+    .is_none());
 }

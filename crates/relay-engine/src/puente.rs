@@ -57,13 +57,6 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
             let pares = reloj_nucleo::recortar(&pares_de(payload.get("pares")), desde, hasta);
             Ok(json!({"pares": pares}))
         }
-        "reloj.despertar" => {
-            let desde = payload.get("desde").and_then(Value::as_f64).unwrap_or(0.0);
-            let hasta = payload.get("hasta").and_then(Value::as_f64).unwrap_or(0.0);
-            let pares = pares_de(payload.get("pares"));
-            let fin = reloj_nucleo::despertar_entre(desde, hasta, &pares);
-            Ok(json!({"despertar": fin}))
-        }
         "plazo.decidir" => {
             let arriendo = arriendo_de(payload);
             let ahora = payload.get("ahora").and_then(Value::as_f64).unwrap_or(0.0);

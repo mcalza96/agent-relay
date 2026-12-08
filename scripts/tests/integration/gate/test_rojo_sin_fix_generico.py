@@ -132,27 +132,5 @@ class RojoGenericoTest(unittest.TestCase):
             return []
         return [json.loads(l)["veredicto"] for l in ruta.read_text().splitlines() if l.strip()]
 
-    def test_test_ts_detecta_el_cambio_y_deja_fila_rojo(self):
-        head = self.commit({"src.ts": "export const f = () => 2;\n",
-                            "tests/detecta.spec.ts": DETECTA})
-        fuera = io.StringIO()
-        with contextlib.redirect_stdout(fuera):
-            self.assertIsNone(dw_gate._rojo_sin_fix(str(self.repo), self.base, head,
-                                                    ticket="T", pr=1))
-        self.assertIn("[ts] corrido", fuera.getvalue())  # el .ts se superpuso y lo corrió `rojo`
-        self.assertNotIn("sin archivo", fuera.getvalue())
-        fila = self.filas()[-1]
-        self.assertEqual(fila["resultado"], "rojo")
-        self.assertNotIn("motivo", fila)
-        self.assertEqual(self.vereditos(), ["detecta"])
-
-    def test_test_ts_que_pasa_deja_fila_ok_sin_excepcion(self):
-        head = self.commit({"src.ts": "export const f = () => 2;\n",
-                            "tests/tautologico.spec.ts": PASA})
-        with self.assertRaisesRegex(ValueError, "los tests del PR pasan sobre la base"):
-            dw_gate._rojo_sin_fix(str(self.repo), self.base, head, ticket="T", pr=2)
-        self.assertEqual([f["resultado"] for f in self.filas()], ["ok"])
-        self.assertEqual(self.vereditos(), [])
-
 if __name__ == "__main__":
     unittest.main()

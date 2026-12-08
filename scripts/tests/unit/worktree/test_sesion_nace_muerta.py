@@ -1,7 +1,7 @@
 """SESION-NACE-MUERTA: wait 499 sin mensajes ni actividad se observa terminada.
 
 El puerto entrega la observación (wait, mensajes, última actividad); el núcleo
-decide «terminada o idle». `descartar` pasa por `_idle` (worktree/close.py).
+decide «terminada o idle» en `nacio_muerta` (worktree/state.py).
 """
 import datetime
 import os
@@ -67,19 +67,16 @@ class SesionNaceMuertaTest(unittest.TestCase):
                                     registros=[self.entry])
 
     def test_wait_499_sin_mensajes_la_da_por_terminada_y_descarta(self):
-        self._con_puerto(_Puerto())
-        try:
-            idle = dw_nucleo._idle(self.root, self.entry, "")
-        except ValueError as exc:
-            self.fail(f"sesión muerta al nacer no observada como terminada/idle: {exc}")
-        self.assertIsNone(idle)
+        puerto = _Puerto()
+        self._con_puerto(puerto)
+        self.assertTrue(dw_nucleo.nacio_muerta(self.root, self.entry, port=puerto, ahora=AHORA))
         self.assertIsNone(self._abierto())
         self.assertEqual(wake_nucleo.estado_pedido(self.entry, self.root), "terminal")
 
     def test_sesion_viva_con_mensajes_recientes_sigue_bloqueando(self):
-        self._con_puerto(_Puerto(wait=0, mensajes=3, actividad=2))
-        with self.assertRaisesRegex(ValueError, "terminada/idle"):
-            dw_nucleo._idle(self.root, self.entry, "")
+        puerto = _Puerto(wait=0, mensajes=3, actividad=2)
+        self._con_puerto(puerto)
+        self.assertFalse(dw_nucleo.nacio_muerta(self.root, self.entry, port=puerto, ahora=AHORA))
         self.assertEqual(self._abierto(), PID)
         # El puerto incompleto cuenta como «desconocido» (fail-closed): también
         # bloquea; lo que no puede es volverse «terminal» y liberar el cupo.
