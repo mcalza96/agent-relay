@@ -165,17 +165,6 @@ def _is_reported(ticket: str | None, repo: str) -> bool:
     return status.reportado(gestion.raiz_gestion(repo), ticket)
 
 
-def pm_de_ticket(gr: str, ticket: str | None) -> str | None:
-    """PM of the ticket row, from the single STATUS generator."""
-    import board.status as status
-    for archivo in ("STATUS.md", "STATUS-*.md"):
-        for _, _, celdas in status.filas(gr, ticket, archivo=archivo):
-            m = re.search(r"PM-[\w-]+", " | ".join(celdas))
-            if m:
-                return m.group(0)
-    return None
-
-
 def _expected_exists(expected: str | None, repo: str) -> bool:
     """Whether the expected artifact (report/file) exists."""
     if not expected:

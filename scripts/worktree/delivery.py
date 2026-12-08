@@ -4,12 +4,10 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import os
-import sys
 from gate import runner as _gate
 from worktree import evidence as _evidencia
-from core import receipt_contract as _contrato
 from worktree import early_rules as _tempranas
-from worktree.pr_boundary import _conciliar_frontera
+from worktree.pr_boundary import _conciliar_frontera, _exigir_neto_python
 from worktree.state import CAMPOS_MARKER, MARKER, _ancestor, _binding, _commit, _entry, _gitdir, _estado, _location, _main_fresco, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
 from messaging.store import proyectar_recibo
 
@@ -230,7 +228,21 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
     import gate.queue as gate_cola
     # ENTREGA-DOS-NIVELES + VEREDICTO-POR-ARBOL: con veredicto vigente del árbol no se encola.
     entry, sha = _validar_entrega(root, request_id, commit, cwd)
-    _tempranas.exigir(entry, sha)  # prefirma + gate_reglas, also under --revisar
+    try:
+        _tempranas.exigir(entry, sha)  # prefirma + gate_reglas, also under --revisar
+    except ValueError as exc:
+        if revisar or not getattr(exc, "fallos", None):
+            raise
+        from worktree import base_red  # ROJO-DE-BASE-TEMPRANO: la misma regla que el gate
+        if (recibo := base_red.entregar_heredando(root, request_id, entry["project"], entry.get("base"), sha, exc)) is None:
+            raise
+        return recibo
+    if entry.get("base") is not None:  # no base: pre-ticket path skips the early D-228 check
+        try:
+            _exigir_neto_python(entry, entry["project"], entry["base"], sha)  # D-228 temprano: la misma medida que registrar-pr
+        except ValueError as exc:
+            texto = str(exc).replace("registrar-pr no registra: ", "", 1).replace("no se corre el gate", "no se encola gate", 1)
+            raise ValueError(f"entrega rechazada: {texto}") from exc
     if revisar or (old := _recibo_previo(root, request_id, sha)) is not None:  # --revisar: no gate, no receipt
         return {"id": request_id, "sha": sha, "status": "listo-para-entregar"} if revisar else old  # reentrega idempotente: sin gate
     tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
@@ -241,7 +253,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
             if marca: _gate.gate(entry["project"], sha, ticket=entry.get("ticket"), etapa="entrega")  # fila `cache`
         except ValueError as exc:
             from worktree import base_red  # ENTREGA-ROJO-DE-BASE: la misma regla que el gate encolado
-            if (recibo := base_red.entregar_heredando(root, request_id, entry["project"], entry["base"], sha, exc)) is None:
+            if (recibo := base_red.entregar_heredando(root, request_id, entry["project"], entry.get("base"), sha, exc)) is None:
                 raise ValueError(f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. "
                                  f"Corrige y repite la entrega. {exc}") from exc
             return recibo
