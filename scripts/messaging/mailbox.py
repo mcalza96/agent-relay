@@ -429,47 +429,30 @@ def _posterior(pm2: str, m2: Message, pm: str, m: Message,
     return False
 
 
-def _fecha_estricta(m2: Message, m: Message) -> bool:
+def _obligaciones_abiertas(root: str) -> set[tuple[str, str]]:
+    """(buzón, M-NNN) de cada obligación abierta en `eventos.db`: la fila que
+    `relay inbox send` abre al entregar un pedido de acción y que el motor
+    cierra por respuesta o por evento (OBLIGATIONS-ONE-STORE). Sin base: vacío."""
+    import sqlite3
+    ruta = os.path.join(root, ".relay", "eventos.db")
+    if not os.path.exists(ruta):
+        return set()
     try:
-        return datetime.datetime.strptime(m2.sent, FMT) > datetime.datetime.strptime(m.sent, FMT)
-    except ValueError:
-        return False
-
-
-_CACHE_DECISIONES: dict = {}
+        with contextlib.closing(sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)) as base:
+            return set(base.execute(
+                "SELECT para, id FROM encargos WHERE cerrada_ts IS NULL"))
+    except sqlite3.Error:
+        return set()
 
 
 def decisiones_pendientes(root: str, corte: datetime.datetime) -> list[tuple[str, Message]]:
-    """Pendientes que exigen acción sin salida observable (OBLIGACION-ABIERTA, R2-R5)."""
-    todas: list[tuple[str, Message]] = [(pm, m) for pm in mailboxes(root)
-                                        for m in messages(root, pm)]
-    cerrados = al_dueno.recibos_cerrados(root)
-    clave = (os.path.abspath(root), corte, tuple((pm, m.id, m.text, m.unread) for pm, m in todas), tuple(sorted(cerrados)))
-    if clave in _CACHE_DECISIONES:
-        return _CACHE_DECISIONES[clave]
-    orden = {(pm, m.id): i for i, (pm, m) in enumerate(todas)}
-    citas: dict[str, list[tuple[str, Message]]] = {}
-    for pm2, m2 in todas:
-        for cid in re.findall(r"\bM-\d+\b", m2.text):
-            citas.setdefault(cid, []).append((pm2, m2))
-    mergeadas = al_dueno.prs_mergeadas(root)
-    exigentes = [(pm, m) for pm, m in todas
-                 if al_dueno.exigente(m, root, pm, mergeadas, cerrados) and _desde_corte(m, corte)]
-    pendientes = []
-    for pm, m in exigentes:
-        pat = re.compile(r"\b" + re.escape(pm) + r"\s+" + re.escape(m.id) + r"\b")
-        if not any((pm2, m2) != (pm, m)
-                   and (pat.search(m2.text) or pm2 in (pm, m.sender)) and (
-                       re.match(r"\[respuesta\](?:\s|$)", m2.text, re.I)
-                       and (orden[(pm2, m2.id)] > orden[(pm, m.id)] if pm2 == pm
-                            else _fecha_estricta(m2, m))
-                       or m2.sender not in SISTEMA
-                       and _posterior(pm2, m2, pm, m, orden))
-                   for pm2, m2 in citas.get(m.id, ())):
-            pendientes.append((pm, m))
-    if len(_CACHE_DECISIONES) > 8: _CACHE_DECISIONES.clear()
-    _CACHE_DECISIONES[clave] = pendientes
-    return pendientes
+    """Pendientes que exigen acción: las obligaciones abiertas de `eventos.db`,
+    con su mensaje. Ningún patrón sobre el texto decide qué está pendiente."""
+    abiertas = _obligaciones_abiertas(root)
+    if not abiertas:
+        return []
+    return [(pm, m) for pm in mailboxes(root) for m in messages(root, pm)
+            if (pm, m.id) in abiertas and _desde_corte(m, corte)]
 
 
 _decisiones_pendientes = decisiones_pendientes
@@ -713,20 +696,16 @@ def _guardar_estado(root: str, estado: dict) -> None:
 
 def diagnostico(root: str, today: datetime.datetime | None = None,
                 db_path: str | None = None) -> tuple[list[str], list[str]]:
-    """RUST-32: notices drain from the transition log now, plus due obligation
-    escalation (blocking pending) until the motor owns mailbox obligations."""
+    """RUST-32: notices drain from the transition log; `relay avisos pasar`
+    also reminds and escalates the open obligations (OBLIGATIONS-ONE-STORE).
+    The `[al-dueño]` alarm stays here."""
     today = today or datetime.datetime.now().astimezone()
     lineas, flags = _pasar_avisos(root)
     try:
-        import messaging.resuelto as resuelto
         estado = _cargar_estado(root)
         corte = _corte_arranque(estado, today)
         memo: dict = {}
-        pendientes, _ = resuelto.revisar(root, _decisiones_pendientes(root, corte), memo=memo)
         asis = al_dueno.asistente(root)
-        le, fe = al_dueno.escala(root, pendientes, today, asis, memo=memo)
-        lineas.extend(le)
-        flags.extend(fe)
         la, fa = al_dueno.alarma(root, corte, today, asis, memo=memo)
         lineas.extend(la)
         flags.extend(fa)

@@ -5,9 +5,11 @@ de hace 3 h y dos `.blocked`, los dos indicadores no salen ciegos y traen esos
 valores; los 3 nombres eliminados no aparecen en `observa`. El de decisiones
 usa el mismo lector de `inbox.check` (`_decisiones_pendientes`), no un segundo.
 """
+import contextlib
 import datetime
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -39,6 +41,16 @@ class CiegosD9Test(unittest.TestCase):
         when = (datetime.datetime.now().astimezone()
                 - datetime.timedelta(hours=horas)).strftime(FMT)
         inbox.send(self.root, "PO", "PM-a", "[decisión-dueño] subir el cupo", when)
+        # OBLIGATIONS-ONE-STORE: pendiente = fila abierta en eventos.db (la
+        # abre `relay inbox send`; el doble de prueba no escribe la base).
+        filas = [(pm, m.id) for pm in inbox.mailboxes(self.root)
+                 for m in inbox.messages(self.root, pm)]
+        os.makedirs(os.path.join(self.root, ".relay"), exist_ok=True)
+        with contextlib.closing(sqlite3.connect(
+                os.path.join(self.root, ".relay", "eventos.db"))) as base, base:
+            base.execute("CREATE TABLE IF NOT EXISTS encargos"
+                         "(para TEXT, id TEXT, cerrada_ts TEXT)")
+            base.executemany("INSERT INTO encargos(para, id) VALUES (?, ?)", filas)
 
     def blocked(self, nombre, horas):
         ts = (datetime.datetime.now().astimezone()

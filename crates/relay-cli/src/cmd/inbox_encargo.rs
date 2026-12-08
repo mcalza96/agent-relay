@@ -1,9 +1,11 @@
-//! EVENTOS-T1e/T1f: the `[encargo]` obligation around `relay inbox send`.
+//! EVENTOS-T1e/T1f, OBLIGATIONS-ONE-STORE: the obligation around
+//! `relay inbox send` (`[encargo]`, `[bloqueo]`, a PM's `[decisión]`).
 //!
 //! Before writing, `--re M-NNN` must name an `[encargo]` still open for the
 //! sender and `--objeto` must be `pr:N|ticket:ID` on a message that opens one
 //! (fail-closed). After delivery the answered row closes and a new
-//! `[encargo]` to a PM opens its own, with its object and watermark.
+//! obligation opens its own, with its object (declared, or implied by a
+//! `dev-<TICKET>` sender) and watermark.
 
 use relay_notify::mailbox::{SendRequest, SendResult};
 use std::path::Path;
@@ -29,7 +31,8 @@ pub fn validar(
         }
         if !relay_avisos::encargos::abre(req.text, req.sender, to, true) {
             return Err(format!(
-                "--objeto {objeto}: only an [encargo] to a PM-* mailbox has an object"
+                "--objeto {objeto}: only a message that opens an obligation has an object \
+                 ([encargo] to a PM-*, [bloqueo], or a PM's [decisión] to the PO)"
             ));
         }
     }
@@ -40,7 +43,7 @@ pub fn validar(
     match relay_log::encargos::abierto(&base, req.sender, id) {
         Ok(true) => Ok(()),
         Ok(false) => Err(format!(
-            "--re {id}: no open [encargo] {id} owed by {}",
+            "--re {id}: no open obligation {id} owed by {}",
             req.sender
         )),
         Err(e) => Err(e.to_string()),
@@ -56,8 +59,10 @@ pub fn registrar(
     result: &SendResult,
     e: &Encargo<'_>,
 ) -> Result<(), String> {
+    let implicito = relay_avisos::encargos::objeto_implicito(req.sender);
+    let objeto = e.objeto.or(implicito.as_deref());
     let abre = !result.duplicated
-        && relay_avisos::encargos::abre(req.text, req.sender, to, e.objeto.is_some());
+        && relay_avisos::encargos::abre(req.text, req.sender, to, objeto.is_some());
     if e.re.is_none() && !abre {
         return Ok(());
     }
@@ -68,7 +73,7 @@ pub fn registrar(
             .map_err(|e| e.to_string())?;
     }
     if abre {
-        relay_log::encargos::abrir(&base, to, &result.id, req.sender, req.when, e.objeto)
+        relay_log::encargos::abrir(&base, to, &result.id, req.sender, req.when, objeto)
             .map_err(|e| e.to_string())?;
     }
     Ok(())

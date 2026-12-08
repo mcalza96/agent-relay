@@ -1023,21 +1023,6 @@ class ObligacionAbiertaTest(unittest.TestCase):
         inbox.ack(self.root, "PM-tests", ["M-1"])
         self.assertIn(("PM-tests", "M-1"), self.pares())
 
-    def test_encargo_sin_pregunta_no_exige(self):
-        inbox.send(self.root, "PM-tests", "claude",
-                   "[encargo] revisa el gate cuando puedas", self.TARDE)
-        inbox.ack(self.root, "PM-tests", ["M-1"])
-        self.assertEqual(self.pares(), [])
-
-    def test_decision_dueno_del_asistente_no_exige_pero_la_del_pm_si(self):
-        # Enmienda 1 (regresión #797): lo que claude manda es respuesta dada;
-        # lo que un PM manda al buzón del asistente sigue exigiendo respuesta.
-        inbox.send(self.root, "PM-calidad", "claude", "[decisión-dueño] aprobado", self.TARDE)
-        inbox.ack(self.root, "PM-calidad", ["M-1"])
-        self.assertEqual(self.pares(), [])
-        inbox.send(self.root, "claude", "PM-calidad", "[decisión-dueño] subir el cupo", self.TARDE)
-        self.assertIn(("claude", "M-1"), self.pares())
-
 
 if __name__ == "__main__":
     unittest.main()
