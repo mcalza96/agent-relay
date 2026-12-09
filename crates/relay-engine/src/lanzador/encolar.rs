@@ -214,7 +214,11 @@ fn superseder(root: &Path, pid: &str, nuevo: &str) -> Result<(), String> {
     }
     let mut d = Map::new();
     d.insert("superseded_by".into(), json!(nuevo));
-    actualizar(root, pid, &cambio("superseded", d), "lanzar").map(drop)
+    actualizar(root, pid, &cambio("superseded", d), "lanzar")?;
+    // The transition frees what the request owned, as `entregar` does: a
+    // superseded worktree has nobody left to work in it (RESOURCES-LIFECYCLE).
+    crate::recursos::on_superseded(root, pid, &relay_git::arbol::GitCli);
+    Ok(())
 }
 
 /// Enqueues the request and returns its id, or the refusal text.
