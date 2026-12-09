@@ -169,9 +169,6 @@ linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador
 def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], list[str]]:
     """Queue status for `check`: who waits. RUST-32: polling alarms are gone;
     timeout escalation is an obligation drained by `relay avisos pasar`."""
-    import messaging.mailbox as inbox
-    import core.roles as roles
-    import core.thresholds as umbrales
     lineas, flags = [], []
     with contextlib.suppress(Exception):  # ROJO-ATRIBUIDO: main avanza y las esperas vuelven
         from core import rust_puente  # EVENTOS-T1c: la regla vive en relay-gate::cola_reintento

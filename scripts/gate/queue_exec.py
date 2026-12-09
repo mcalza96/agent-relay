@@ -33,8 +33,8 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
         try: return aprobaciones.alarma_merge_rojo(
             root, pedido, estado, causa or pedido.get("detalle"))
         except Exception as exc: print(f"aviso: merge {pedido['id']}: {exc}", file=sys.stderr)
-    import messaging.mailbox as inbox
-    import core.roles as roles
+    from core import rust_puente
+    po = rust_puente.valores_board_gate(root)["po"]
     etiqueta = "[aviso]" if estado == "ok" and pedido.get("tipo") == "merge" else "[encargo]"
     avisado = dict(pedido)
     if estado not in VIVOS: avisado["estado"] = estado  # drenar avisa con la foto de `corriendo`
@@ -42,14 +42,14 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     if causa and not (avisado.get("detalle") or avisado.get("motivo")): avisado["detalle"] = causa
     integra = gate_estado.motor_integra(avisado) if pedido.get("tipo") == "entrega" and estado == "ok" else False  # M-2441: una sola consulta, la misma del sufijo
     texto = f"{etiqueta} {linea_estado(root, avisado, integra=integra)}"
-    destinos = [pedido.get("quien"), roles.po(root) if pedido.get("tipo") == "merge" else None]
+    destinos = [pedido.get("quien"), po if pedido.get("tipo") == "merge" else None]
     destinos = list(dict.fromkeys(d for d in destinos if d))
     resultado = None; clave = ruteo.hecho_merge(pedido["pr"], pedido["head"], "ok") if pedido.get("tipo") == "merge" and estado == "ok" and pedido.get("head") else None
     for buzon in destinos:
         try:
             # GATE-ROJO-DESPIERTA (dueño 12-09): un rojo de entrega pide rehacer y despierta al PM;
             # solo lo verde que ya integra el motor (o un merge ok) va silencioso.
-            clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "resultado" if estado == "ok" and (pedido.get("tipo") != "entrega" or integra) else "tecnico"
+            clase = "estado" if pedido.get("tipo") == "merge" and buzon == po else "resultado" if estado == "ok" and (pedido.get("tipo") != "entrega" or integra) else "tecnico"
             resultado = ruteo.enviar(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase != "estado" else None, ticket=pedido.get("id"), pr=pedido.get("pr"), **(clave if clase != "estado" and clave else dict(objeto=pedido.get("ticket") or pedido.get("id"), head=pedido.get("sha")))) or resultado
         except Exception as exc:
             print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}", file=sys.stderr)

@@ -89,3 +89,41 @@ def llamar(subcomando: str, payload: dict, timeout: float = 60) -> dict:
     except ValueError as exc:
         detail = (proc.stderr.strip().splitlines() or [""])[-1][-300:]
         raise RuntimeError(f"{subcomando} returned no JSON (rc={proc.returncode}): {detail}") from exc
+
+
+def _historicos_board_gate() -> dict:
+    """Fallback sin binario: los mismos históricos que sin config.
+
+    FRONTERA-CERO-ROL (E1 RUST-93B4 R2): ningún nombre de harness como literal
+    aquí; se resuelve en su capa (`core.roles`, punto único de edición de
+    buzones históricos). Sin binario rige lo histórico, igual que sin config:
+    el aviso nunca tumba una sesión por esta lectura.
+    """
+    from core import roles as _roles
+    return {"po": _roles.PO_POR_DEFECTO,
+            "buzones": [_roles.PO_POR_DEFECTO, _roles.BUZON_TECNICO_HISTORICO],
+            "po_espera_min": 10.0, "pendientes_tope_s": None}
+
+
+# RUST-93B4: lo que gate leía de `core.roles` / `core.thresholds` (po,
+# buzones firmantes, espera del PO y tope del bloque de pendientes). Vive en
+# el puente existente, no en un módulo nuevo (D-329): un solo punto que llama
+# al binario (`relay config`, op `board_gate.valores`, decidida en
+# `relay-board::identidad`).
+def valores_board_gate(root=None) -> dict:
+    """po/buzones/espera/tope para gate, vía el binario.
+
+    `root` None resuelve como `roles` sin base (la gestión del checkout).
+    Sin binario rigen los históricos; con config rota lanza ValueError.
+    """
+    if root is None:  # misma base que `roles.po(None)`
+        from core import paths as _paths
+        import core.config as gestion
+        root = gestion.raiz_gestion(str(_paths.REPO))
+    try:
+        salida = llamar("config", {"op": "board_gate.valores", "proyecto": root})
+    except RuntimeError:
+        return _historicos_board_gate()
+    if isinstance(salida, dict) and salida.get("error"):
+        raise ValueError(salida.get("mensaje") or salida["error"])
+    return salida
