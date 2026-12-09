@@ -23,7 +23,7 @@ pub fn ubicacion(project: &Path, id: &str) -> (PathBuf, String) {
 }
 
 fn casa() -> PathBuf {
-    std::env::var("HOME").map_or_else(|_| PathBuf::from("/"), PathBuf::from)
+    relay_core::entorno::casa().unwrap_or_else(|| PathBuf::from("/"))
 }
 
 fn real(p: &Path) -> PathBuf {

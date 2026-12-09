@@ -432,7 +432,7 @@ fn expand_home(valor: &str) -> String {
     let Some(resto) = resto else {
         return valor.to_string();
     };
-    let Some(casa) = std::env::var_os("HOME") else {
+    let Some(casa) = crate::pesado::home() else {
         return valor.to_string();
     };
     let casa = casa.to_string_lossy();

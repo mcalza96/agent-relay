@@ -34,7 +34,6 @@ import core.roles as roles  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from core import main as refmain  # noqa: E402
-from core import sweep_primitives as _fondo  # noqa: E402 -- CORTE-CAPAS-FONDO R3: primitivas bajas
 from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
                            procesos_en_worktree)
 from core import bridge as _bridge  # noqa: E402
@@ -421,18 +420,6 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
     return {"terminados": terminados, "siguen": siguen, "fallos": fallos}
 
 
-def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
-                        en_seco: bool = False, esperar_job: bool = True) -> list[str]:
-    """Common detection step for the sweep: shares cursor and dedup with reap."""
-    import sweep.watch as vigilar
-    _fondo.CANDIDATAS_REAP[root] = set(candidatas)
-    try:
-        return vigilar.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones,
-                                         esperar_job=esperar_job)
-    finally:
-        _fondo.CANDIDATAS_REAP.pop(root, None)
-
-
 def worktrees(repo: str) -> list[str]:
     """The repo's other worktrees: a dev launched in one still works for this repo."""
     out = subprocess.run(["git", "-C", repo, "worktree", "list", "--porcelain"],
@@ -783,12 +770,8 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
     candidatas, max_upd = candidatas_fn(
         cursor, ahora_s * umbrales.MS_POR_SEG,
         u["inactividad_min"] * umbrales.SEG_POR_MIN * umbrales.MS_POR_SEG)
-    _fondo.CANDIDATAS_REAP[root] = candidatas
     aviso = None
-    try:
-        correr()
-    finally:
-        _fondo.CANDIDATAS_REAP.pop(root, None)
+    correr()
     try:
         from sweep import stale_worktrees
         for linea in stale_worktrees.reap(repo, refmain.NOMBRE, stale_worktrees.in_use(),

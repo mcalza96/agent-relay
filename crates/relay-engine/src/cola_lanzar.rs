@@ -35,9 +35,6 @@ pub const LEGADO: &[&str] = &["vivo", "desconocido"];
 /// Motor states that keep a request alive for derivation (`records.VIVOS`
 /// plus the legacy readers, like `core.records.vivo`).
 pub const VIVOS: &[&str] = &["lanzado", "en_gate", "vivo", "desconocido"];
-/// Default machine quota (`core.thresholds.cupo_maquina`).
-pub const CUPO_MAQUINA: u64 = 12;
-
 /// One queue entry with its resolved motor state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntradaCola {
@@ -105,7 +102,8 @@ pub fn puede_lanzar(yo: &str, tope: u64, entradas: &[CupoEntrada]) -> (bool, Opt
     } else {
         return (true, None);
     };
-    let parte = tope as f64 / gestiones.len() as f64;
+    let parte =
+        crate::cupo::parte_justa(usize::try_from(tope).unwrap_or(usize::MAX), gestiones.len());
     let total: u64 = gestiones.iter().map(|e| e.vivos).sum();
     if total >= tope {
         return (false, Some(format!("sin cupo de máquina ({total}/{tope})")));

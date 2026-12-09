@@ -1,0 +1,105 @@
+//! One tick of the launcher (RUST-91A-LANZADOR L3): ports
+//! `launch.try_launch_one`. Under the launch lock it reconciles orphan
+//! claims, asks the machine quota, walks the FIFO queue (pause owner,
+//! exhausted harness, refusals) and claims the first launchable request;
+//! the launch itself runs outside the lock.
+
+use super::elegir::Candidato;
+use std::collections::BTreeSet;
+
+/// What the tick did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resultado {
+    Vacio,
+    Lanzado(String),
+    Fallo,
+}
+
+/// The world of one tick, one method per effect.
+pub trait Tick {
+    /// Takes the launch-queue lock (`inbox.launch_lock`).
+    fn tomar(&mut self) {}
+    /// Releases it: receipt projections take it themselves.
+    fn soltar(&mut self) {}
+    fn reconciliar(&mut self);
+    /// `(live here, of them unknown)`.
+    fn vivos(&mut self) -> (usize, usize);
+    fn puede(&mut self, vivos_local: usize) -> (bool, Option<String>);
+    /// Logs the full quota (once per count).
+    fn cupo_lleno(&mut self, vivos: usize, desconocidos: usize, razon: Option<&str>);
+    fn cupo_libre(&mut self);
+    fn cola(&mut self) -> Vec<Candidato>;
+    /// `Some(owner)` while a pause is in force (`None` owner: nobody launches).
+    fn pausa(&mut self) -> Option<Option<String>>;
+    /// The harness in force for the candidate (its own or the project's).
+    fn harness(&self, c: &Candidato) -> String;
+    fn cuota_agotada(&self, harness: &str) -> bool;
+    fn omitir(&mut self, motivo: &str);
+    /// Why `c` cannot launch (harness port, guard, live delivery, prompt,
+    /// project); fills what the launch needs on success.
+    fn rechazo(&mut self, c: &mut Candidato, harness: &str) -> Option<String>;
+    /// Blocks with `error` and notifies; `false` when it already was.
+    fn bloquear(&mut self, c: &mut Candidato, error: &str) -> bool;
+    fn reclamar(&mut self, c: &mut Candidato) -> Result<(), String>;
+    fn proyectar(&mut self, id: &str, cambio: &str);
+    fn reap(&mut self);
+    fn lanzar(&mut self, c: Candidato) -> Option<String>;
+}
+
+/// `try_launch_one`; `vista` keeps the harnesses already logged as
+/// exhausted in this loop (one line per tick and harness).
+pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
+    t.tomar();
+    t.reconciliar();
+    let (vivos, desconocidos) = t.vivos();
+    let (puede, razon) = t.puede(vivos);
+    if !puede {
+        t.cupo_lleno(vivos, desconocidos, razon.as_deref());
+        t.soltar();
+        return Resultado::Vacio;
+    }
+    t.cupo_libre();
+    let pausa = t.pausa();
+    let mut cambios: Vec<(String, &str)> = Vec::new();
+    let mut elegido = None;
+    for mut c in t.cola() {
+        if let Some(dueno) = &pausa {
+            if c.campo("pm") != dueno.as_deref() {
+                continue;
+            }
+        }
+        let nombre = t.harness(&c);
+        if t.cuota_agotada(&nombre) {
+            if vista.insert(nombre.clone()) {
+                t.omitir(&format!("cuota {nombre} agotada; se omite el harness"));
+            }
+            continue;
+        }
+        let id = c.campo("id").unwrap_or("").to_string();
+        if let Some(error) = t.rechazo(&mut c, &nombre) {
+            if t.bloquear(&mut c, &error) {
+                cambios.push((id, "bloqueado"));
+            }
+            continue;
+        }
+        if c.campo("status") == Some("blocked") {
+            cambios.push((id, "encolado"));
+        }
+        if t.reclamar(&mut c).is_ok() {
+            elegido = Some(c);
+        }
+        break;
+    }
+    t.soltar();
+    for (id, cambio) in &cambios {
+        t.proyectar(id, cambio);
+    }
+    let Some(c) = elegido else {
+        return Resultado::Vacio;
+    };
+    t.reap();
+    match t.lanzar(c) {
+        Some(sid) => Resultado::Lanzado(sid),
+        None => Resultado::Fallo,
+    }
+}

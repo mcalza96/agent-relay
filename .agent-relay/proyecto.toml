@@ -27,8 +27,11 @@ gate = [
 # GATE-CRATES-BORRADOS: a crate rename deletes directories that still appear in
 # --no-renames; only crates present in the tree can be passed to `-p`. The
 # filter uses `if` so a deleted crate sorted last does not fail the loop.
+# MD-7 (dueño 2026-12-08): a diff with no crate under crates/ (scripts, adapters,
+# config) has no mapped tests, so the selection fails closed to the whole
+# workspace; `exit 0` left no JUnit and the gate read it as sin-resultados.
 gate_entrega = [
-  'crates=$(git diff --name-only --no-renames "$GATE_BASE" "$GATE_HEAD" -- crates/ | cut -d/ -f2 | sort -u | while read c; do if [ -d "crates/$c" ]; then echo "$c"; fi; done) && if [ -z "$crates" ]; then exit 0; elif printf "%s\n" "$crates" | grep -qx "relay-core"; then CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; else pkgs=$(printf " -p %s" $crates) && CARGO_BUILD_JOBS=6 cargo nextest run --profile ci $pkgs && CARGO_BUILD_JOBS=6 cargo clippy --all-targets $pkgs -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; fi',
+  'crates=$(git diff --name-only --no-renames "$GATE_BASE" "$GATE_HEAD" -- crates/ | cut -d/ -f2 | sort -u | while read c; do if [ -d "crates/$c" ]; then echo "$c"; fi; done) && if [ -z "$crates" ] || printf "%s\n" "$crates" | grep -qx "relay-core"; then CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; else pkgs=$(printf " -p %s" $crates) && CARGO_BUILD_JOBS=6 cargo nextest run --profile ci $pkgs && CARGO_BUILD_JOBS=6 cargo clippy --all-targets $pkgs -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; fi',
 ]
 # FRONTERA-Y-FRENO-CHECKS (dueño 2026-12-07: «ok a frontera y freno como checks»):
 # registrar-pr corre estas reglas sobre un árbol limpio del head, como el gate
@@ -115,6 +118,12 @@ espera_max_min = 45
 # the gate warns once; builds work either way.
 # RESOURCES-SLOTS: these commands take a machine slot (limit: `[resources]
 # heavy_slots` in ~/.agent-relay/config.toml, else half the cores).
+# RESOURCES-LIFECYCLE: build output the engine frees when a request ends;
+# without it every finished worktree keeps its target/ (2026-12-08: the disk
+# fell under the 20 GB launch guard with 11 stale target/ dirs).
+[resources]
+build_dirs = ["target"]
+
 [resources.heavy]
 commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "cargo check"]
 

@@ -1,0 +1,329 @@
+//! The tick's real world (RUST-91A-LANZADOR L3): the `Tick` and
+//! `Reconcilio` the launcher runs with outside tests, each method one of
+//! `launch.try_launch_one`'s effects.
+
+use super::comprobar::skill;
+use super::elegir::{
+    cola_pendiente, prompt_dev, rechazo_entrega_en_cola, rechazo_harness, Candidato,
+};
+use super::lanzar::lanzar;
+use super::real::Real;
+use super::reconciliar::{pid_vivo, reconciliar, Reconcilio};
+use super::tick::qdir;
+use super::uno::Tick;
+use super::vivos::{corriendo_opencode, vivos_en};
+use crate::consumidor::ahora_iso;
+use crate::vida_lecturas::procesados;
+use relay_git::arbol::Git;
+use relay_harness::lanzar_claude::LanzarClaude;
+use relay_harness::lanzar_opencode::{Lanzar, LanzarOpencode};
+use relay_harness::sesion::Opencode;
+use relay_request::recibo_escritor::{actualizar, Cambio};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn ahora() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// `roles.harness_modelo("dev")` of a project.
+fn dev_config(project: &Path) -> (Option<String>, Option<String>) {
+    let roles = crate::avisos_real::config_de(project).roles_vigentes();
+    (
+        relay_config::roles::harness(&roles, "dev").map(str::to_string),
+        relay_config::roles::modelo(&roles, "dev").map(str::to_string),
+    )
+}
+
+/// The real world of one launcher tick.
+pub struct TickReal<'a, G: Git> {
+    pub root: &'a Path,
+    pub gestion: PathBuf,
+    /// The project the tick runs for (`--repo`), if any.
+    pub project: Option<PathBuf>,
+    pub relay: Option<&'a Path>,
+    pub git: &'a G,
+    pub opencode: Option<Opencode>,
+    pub candado: Option<std::fs::File>,
+}
+
+impl<G: Git> TickReal<'_, G> {
+    fn corriendo(&self) -> impl Fn(&Value) -> Option<bool> + '_ {
+        let hechos = procesados(self.root);
+        move |e: &Value| {
+            let o = self.opencode.as_ref()?;
+            corriendo_opencode(o, &|sid| hechos.contains(sid), e)
+        }
+    }
+
+    fn defecto(&self, c: &Candidato) -> String {
+        let p = c
+            .campo("project")
+            .map(PathBuf::from)
+            .or_else(|| self.project.clone())
+            .unwrap_or_else(|| self.root.into());
+        dev_config(&p).0.unwrap_or_default()
+    }
+
+    fn enviar(&self, clase: &str, entry: &Value, texto: &str) {
+        let envio = relay_avisos::envio::Envio {
+            clase,
+            remitente: "lanzador",
+            texto,
+            ticket: Some(s(entry, "ticket")).filter(|t| !t.is_empty()),
+            pm: Some(s(entry, "pm")).filter(|p| !p.is_empty()),
+            ..relay_avisos::envio::Envio::default()
+        };
+        let entorno = crate::avisos_real::EntornoReal {
+            root: self.root.into(),
+            relay: self.relay.map(Path::to_path_buf),
+        };
+        let _ = relay_avisos::envio::enviar(self.root, &envio, &entorno);
+    }
+}
+
+impl<G: Git> Reconcilio for TickReal<'_, G> {
+    fn respaldo(&mut self, entry: &Value) -> (Option<String>, bool) {
+        match (s(entry, "harness"), &self.opencode) {
+            ("" | "opencode", Some(o)) => {
+                (o.sesion_por_titulo(s(entry, "title")).ok().flatten(), true)
+            }
+            _ => (None, false),
+        }
+    }
+    fn registrar(&mut self, entry: &Value, sid: &str) -> Result<(), String> {
+        let harness = Some(s(entry, "harness"))
+            .filter(|h| !h.is_empty())
+            .map_or_else(
+                || {
+                    dev_config(Path::new(s(entry, "project")))
+                        .0
+                        .unwrap_or_default()
+                },
+                str::to_string,
+            );
+        super::registrar::registrar(self.root, entry, sid, &harness, &ahora_iso())
+    }
+    fn pid_vivo(&self, pid: u64) -> bool {
+        pid_vivo(pid)
+    }
+    fn escribir(&mut self, ruta: &Path, entry: &Value) -> Result<(), String> {
+        super::reserva::escribir(self.root, ruta, entry, &ahora_iso()).map(|_| ())
+    }
+    fn avisar_pm(&mut self, entry: &Value, texto: &str) {
+        self.enviar("resultado", entry, texto);
+    }
+    fn avisar_error(&mut self, entry: &Value, msg: &str) {
+        super::aviso::avisar(self.root, self.relay, entry, msg);
+    }
+}
+
+impl<G: Git> Tick for TickReal<'_, G> {
+    fn tomar(&mut self) {
+        self.candado = relay_request::lineas_descarte::candado_lanzar(self.root).ok();
+    }
+    fn soltar(&mut self) {
+        self.candado = None;
+    }
+    fn reconciliar(&mut self) {
+        let stamp = ahora_iso()
+            .replace(['-', ':', 'T'], "")
+            .chars()
+            .take(14)
+            .collect::<String>();
+        for h in super::cuota::marcas(self.root) {
+            let n = super::cuota::reanudar(self.root, &h, ahora(), &stamp, &ahora_iso()).len();
+            if n > 0 {
+                super::tick::omitido(self.root, &format!("reanudado {h}; reencolados {n}"));
+            }
+        }
+        reconciliar(self, self.root.to_path_buf().as_path(), ahora());
+    }
+    fn vivos(&mut self) -> (usize, usize) {
+        let corriendo = self.corriendo();
+        let vivos = vivos_en(self.root, &corriendo);
+        let desconocidos = vivos.iter().filter(|e| corriendo(e).is_none()).count();
+        (vivos.len(), desconocidos)
+    }
+    fn puede(&mut self, vivos_local: usize) -> (bool, Option<String>) {
+        let corriendo = self.corriendo();
+        super::cupo_maquina::puede(&self.gestion, vivos_local, &corriendo)
+    }
+    fn cupo_lleno(&mut self, vivos: usize, desconocidos: usize, razon: Option<&str>) {
+        super::tick::cupo_lleno(
+            self.root,
+            vivos,
+            desconocidos,
+            super::cupo_maquina::tope(),
+            razon,
+        );
+    }
+    fn cupo_libre(&mut self) {
+        super::tick::cupo_libre(self.root);
+    }
+    fn cola(&mut self) -> Vec<Candidato> {
+        cola_pendiente(&qdir(self.root))
+    }
+    fn pausa(&mut self) -> Option<Option<String>> {
+        super::cuota::pausa(self.root)
+    }
+    fn harness(&self, c: &Candidato) -> String {
+        c.campo("harness")
+            .filter(|h| !h.is_empty())
+            .map_or_else(|| self.defecto(c), str::to_string)
+    }
+    fn cuota_agotada(&self, harness: &str) -> bool {
+        super::cuota::marcas(self.root).iter().any(|m| m == harness)
+    }
+    fn omitir(&mut self, motivo: &str) {
+        println!("{}", super::tick::omitido(self.root, motivo));
+    }
+    fn rechazo(&mut self, c: &mut Candidato, harness: &str) -> Option<String> {
+        let puerto =
+            std::fs::read_to_string(skill().join("scripts/harness.py")).unwrap_or_default();
+        let defecto = self.defecto(c);
+        if let Some(e) = rechazo_harness(
+            &skill().join("adapters"),
+            &puerto,
+            c.campo("harness"),
+            harness,
+            &defecto,
+        ) {
+            return Some(e);
+        }
+        let gate: Vec<Value> = relay_gate::cola_io::leer(&self.gestion)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|e| serde_json::to_value(e).ok())
+            .collect();
+        if let Some(e) = rechazo_entrega_en_cola(c.campo("ticket"), &gate) {
+            return Some(e);
+        }
+        let project = c
+            .campo("project")
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                self.project
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().to_string())
+            });
+        let Some(project) = project else {
+            return Some(
+                "pedido anterior sin proyecto: requiere --repo explícito; no se lanza en gestión"
+                    .into(),
+            );
+        };
+        let ticket = c.campo("ticket").unwrap_or("").to_string();
+        let texto = match std::fs::read_to_string(c.campo("prompt").unwrap_or("")) {
+            Ok(t) => prompt_dev(&t, &ticket),
+            Err(e) => return Some(e.to_string()),
+        };
+        if let Some(m) = c.datos.as_object_mut() {
+            m.insert("project".into(), json!(project));
+            m.insert("_prompt_text".into(), json!(texto));
+        }
+        None
+    }
+    fn bloquear(&mut self, c: &mut Candidato, error: &str) -> bool {
+        let hecho = super::reserva::bloquear(self.root, c, error, &ahora_iso()).unwrap_or(false);
+        if hecho {
+            super::aviso::avisar(self.root, self.relay, &c.datos, error);
+        }
+        hecho
+    }
+    fn reclamar(&mut self, c: &mut Candidato) -> Result<(), String> {
+        super::reserva::reclamar(self.root, c, std::process::id(), &ahora_iso()).map(|_| ())
+    }
+    fn proyectar(&mut self, id: &str, cambio: &str) {
+        let _ = actualizar(
+            self.root,
+            id,
+            &Cambio {
+                a: Some(cambio.into()),
+                ..Cambio::default()
+            },
+            "lanzador",
+        );
+    }
+    fn reap(&mut self) {
+        let Some(o) = self.opencode.as_ref() else {
+            return;
+        };
+        for m in super::reap::muertos(self.root, &|sid| o.ultimo_fallo(sid)) {
+            let _ = actualizar(
+                self.root,
+                &m.id,
+                &Cambio {
+                    a: Some("sin_entrega".into()),
+                    ..Cambio::default()
+                },
+                "lanzador",
+            );
+            self.enviar(
+                "resultado",
+                &json!({"ticket": m.ticket, "pm": m.pm}),
+                &m.aviso(),
+            );
+        }
+    }
+    fn lanzar(&mut self, c: Candidato) -> Option<String> {
+        let mut entry = c.datos.clone();
+        if let Some(m) = entry.as_object_mut() {
+            m.insert("_path".into(), json!(c.ruta.to_string_lossy()));
+        }
+        let harness = self.harness(&c);
+        let project = PathBuf::from(s(&entry, "project"));
+        let (_, modelo_dev) = dev_config(&project);
+        let config = crate::avisos_real::config_de(&project);
+        let modelo = Some(s(&entry, "modelo"))
+            .filter(|m| !m.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                (harness == "claude")
+                    .then(|| config.modelo_claude.clone())
+                    .flatten()
+            })
+            .or_else(|| {
+                c.campo("harness")
+                    .filter(|h| !h.is_empty())
+                    .map_or(modelo_dev, |_| None)
+            });
+        let binario = if harness == "claude" {
+            "claude".to_string()
+        } else {
+            relay_harness::lanzar_opencode::binario()
+        };
+        let claude = LanzarClaude::real(&skill(), &binario);
+        let adapter: &dyn Lanzar = if harness == "claude" {
+            &claude
+        } else {
+            &LanzarOpencode
+        };
+        let corriendo = self.corriendo();
+        let mut real = Real {
+            root: self.root,
+            relay: self.relay,
+            git: self.git,
+            adapter,
+            harness: &harness,
+            binario: &binario,
+            modelo: modelo.as_deref(),
+            opencode: self.opencode.clone(),
+            corriendo: &corriendo,
+        };
+        let ahora = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+        )
+        .unwrap_or(0);
+        lanzar(&mut real, &mut entry, ahora)
+    }
+}

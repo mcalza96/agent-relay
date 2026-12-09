@@ -130,17 +130,9 @@ fn backticks(linea: &str) -> Vec<String> {
     out
 }
 
-/// Ticket from a request id (the id prefix before the first `--`), like
-/// `board.auto_close.ticket_de_pedido`.
+/// Ticket from a request id (the id prefix before the first `--`).
 pub(crate) fn ticket_de_pedido(pid: &str) -> Option<String> {
-    let prefijo = pid.split("--").next().unwrap_or("");
-    let mut letras = prefijo.chars();
-    if !letras.next().is_some_and(|c| c.is_ascii_alphanumeric())
-        || !letras.all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
-    {
-        return None;
-    }
-    Some(prefijo.to_string())
+    relay_request::recibos::ticket_de_pedido(pid)
 }
 
 /// Derived verdict for an open-written row.

@@ -406,79 +406,6 @@ def _ciclo_incremental(repo: str, root: str, correr, db_path: str = DB,
         registrar=registrar, avisar=avisar)
 
 
-def _detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> list[str]:
-    """Respaldo del paso común: comparte cursor, candado y dedup con el reap.
-
-    El núcleo decide cuándo y a quién avisar, con su evidencia; aquí solo se
-    filtran las sesiones de este buzón dentro de la ventana y sin job fresco.
-    """
-    root = _gestion().inbox_root(repo)  # the app repo: its commits are where the candados live
-    if not os.path.exists(db_path) or not os.path.isdir(root):  # a stale root: never recreate it
-        return []
-    candado = _nucleo()._reap_try_lock(repo)
-    if candado is None:
-        return []  # el reap esta en curso: no se repite la lectura de historial
-    try:
-        ahora_s = time.time()
-        ahora_ms = ahora_s * _umbrales().MS_POR_SEG
-        u = _umbrales().leer(root)
-        buzon = os.path.abspath(root)
-        cursor = _cursor_leer(root).get(buzon, 0)
-        try:
-            db = _db(db_path)
-        except sqlite3.Error:
-            return []
-        try:
-            candidatas, max_upd = _sesiones_para_reap(
-                db, cursor, ahora_ms,
-                u["inactividad_min"] * _umbrales().SEG_POR_MIN * _umbrales().MS_POR_SEG,
-                root=root)
-        finally:
-            db.close()
-        # Solo lanzamientos de este buzon (sin registro no se consulta historial:
-        # un buzon nuevo nunca reclama devs de otro, como el reap incremental).
-        log_sids = {e["session"] for e in _buzon().launch_records(root) if e.get("session")}
-        candidatas &= log_sids
-        # Ya avisados: la dedup compartida evita repetir su historial.
-        candidatas -= _buzon().devs_procesados(root)
-        if candidatas:
-            try:
-                db = _db(db_path)
-            except sqlite3.Error:
-                return []
-            try:
-                marcas = {sid: (_busy or 0, idle or 0) for sid, _busy, idle in
-                          db.execute("select id, time_busy, time_idle from session_v2"
-                                     ).fetchall() if sid in candidatas}
-            finally:
-                db.close()
-            # Noticia vieja no avisa: fuera de la ventana no es novedad.
-            candidatas = {sid for sid in candidatas
-                          if (marcas.get(sid, (0, 0))[0] or marcas.get(sid, (0, 0))[1])
-                          and ahora_ms - max(marcas[sid]) <= u["recent_ms"]}
-        h = _puerto(root, db_path)
-        if candidatas:
-            # Job en segundo plano fresco: espera su suite sin avisar ni marcar;
-            # colgado mas alla del tope lo ve el nucleo.
-            frescos = set()
-            for sid in sorted(candidatas):
-                try:
-                    pend = h.trabajo_pendiente(sid)
-                except Exception:
-                    pend = None
-                if pend is not None and ahora_ms - (pend[1] or 0) <= u["job_tope_ms"]:
-                    frescos.add(sid)
-            candidatas -= frescos
-        lineas = _nucleo().detectar_terminados(h, root, candidatas=candidatas, en_seco=en_seco)
-        if not en_seco:
-            todos = _cursor_leer(root)
-            todos[buzon] = max_upd
-            _cursor_guardar(root, todos)
-        return lineas
-    finally:
-        candado.close()
-
-
 def _sweep(repo: str, now: float | None = None, idle: float | None = None,
           stale: float | None = None, send=None) -> list[str]:
     """Nudge every idle PM once per idle stretch, then wake every registered
@@ -497,12 +424,6 @@ def _sweep(repo: str, now: float | None = None, idle: float | None = None,
         send = _send_prompt
     now = time.time() if now is None else now
     done: list[str] = []
-    # aviso de dev terminado: el paso comun como respaldo (mismo cursor,
-    # candado y dedup que el --reap; el sweep conserva sus tareas).
-    try:
-        done.extend(_detectar_terminados(repo, DB))
-    except Exception:
-        pass
     paused = _buzon().pause(root)
     if paused and not paused["owner"] and _nucleo()._once(root, f"pausa-sin-dueno {_nucleo()._mtime(root, '.pausa')}"):
         _buzon().send(root, _roles().po(root), "barrido", "[bloqueo] inbox/.pausa no dice quién la tiene: nadie "

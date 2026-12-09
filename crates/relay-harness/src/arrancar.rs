@@ -1,0 +1,102 @@
+//! Starting a dev CLI and letting go of it at its session id
+//! (RUST-91A-LANZADOR): ports `launch._stream_run` and `_detach_reap`.
+//!
+//! The CLI writes stdout and stderr to files, not pipes: once the session id
+//! shows up the launcher returns and the dev keeps writing until EOF, with no
+//! SIGPIPE and no draining process (the Python double fork existed only to
+//! keep a pipe open). The child gets its own process group so the launcher's
+//! group kill never reaches it.
+
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// The CLI gets this long to print its session id (`_LIMITE_CLI_S`).
+pub const LIMITE_CLI: Duration = Duration::from_secs(300);
+const PAUSA: Duration = Duration::from_millis(100);
+
+/// Why no session id came out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinSesion {
+    /// stdout and stderr of the CLI, for the quota detector and the notice.
+    pub salida: String,
+    pub codigo: Option<i32>,
+}
+
+/// Runs `cmd prompt` in `dir`, stdout to `salida` and stderr to `salida.err`,
+/// and returns the first id `sesion` finds in a stdout line with the CLI pid
+/// (the dev watcher follows it until it ends).
+pub fn arrancar(
+    cmd: &[String],
+    prompt: &str,
+    dir: &Path,
+    salida: &Path,
+    sesion: &dyn Fn(&str) -> Option<String>,
+    limite: Duration,
+) -> Result<(String, u32), SinSesion> {
+    let falla = |salida: String| SinSesion {
+        salida,
+        codigo: None,
+    };
+    let (programa, args) = cmd
+        .split_first()
+        .ok_or_else(|| falla("empty command".into()))?;
+    let err_ruta = salida.with_extension("err");
+    let out = std::fs::File::create(salida).map_err(|e| falla(e.to_string()))?;
+    let err = std::fs::File::create(&err_ruta).map_err(|e| falla(e.to_string()))?;
+    let mut hijo = Command::new(programa)
+        .args(args)
+        .arg(prompt)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .process_group(0)
+        .spawn()
+        .map_err(|e| falla(e.to_string()))?;
+    let mut lector = BufReader::new(std::fs::File::open(salida).map_err(|e| falla(e.to_string()))?);
+    let mut leido = String::new();
+    let mut linea = String::new();
+    let inicio = Instant::now();
+    loop {
+        let terminado = hijo.try_wait().ok().flatten();
+        // Read every complete line written so far; a partial one waits.
+        loop {
+            linea.clear();
+            let pos = lector.stream_position().unwrap_or(0);
+            match lector.read_line(&mut linea) {
+                Ok(n) if n > 0 && (linea.ends_with('\n') || terminado.is_some()) => {
+                    leido.push_str(&linea);
+                    if let Some(sid) = sesion(linea.trim()) {
+                        return Ok((sid, hijo.id()));
+                    }
+                }
+                _ => {
+                    let _ = lector.seek(SeekFrom::Start(pos));
+                    break;
+                }
+            }
+        }
+        if let Some(estado) = terminado {
+            let err = std::fs::read_to_string(&err_ruta).unwrap_or_default();
+            let salida = [leido.trim(), err.trim()]
+                .iter()
+                .filter(|s| !s.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(SinSesion {
+                salida,
+                codigo: estado.code(),
+            });
+        }
+        if inicio.elapsed() >= limite {
+            let _ = hijo.kill();
+            let _ = hijo.wait();
+            return Err(falla(format!("no sessionID in {}s", limite.as_secs())));
+        }
+        std::thread::sleep(PAUSA);
+    }
+}

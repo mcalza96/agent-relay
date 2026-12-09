@@ -12,11 +12,7 @@ Cobertura (misma politica que el driver anterior, adaptada al puerto):
   de cada dev (`drenador_dev`, FONDO-A-EVENTOS parte 5), no esta pasada.
 - `barrer_forms_colgados`: forms con mas de `FORM_TOPE_MIN` min se cancelan
   con `cancelar_pregunta` sin cortar el turno; despues se entrega y se avisa.
-- `avisar_terminados`: el dev terminado (lo llama el EOF de su drenador; la
-  pasada queda de respaldo para los devs sin drenador; muerte o idle/inactiva informada
-  por el adapter) sin `.delivery` ni entrega propia a su PM avisa `[encargo]`
-  al PM una vez (`.aviso-dev`) con su evidencia: commits que hizo, fila en
-  reported o artefacto, candados que tocó y motivo colgado con el id del job.
+  (RUST-95: el dev terminado avisa en Rust, `relay avisos pasar`.)
 - `reap_borrados`: archiva y borra devs procesados e inactivos y PMs
   reemplazados, solo sin actividad en la ventana (`inactividad_min`).
 
@@ -29,11 +25,8 @@ Solo stdlib mas el nucleo (`inbox`, `pm_sessions`, `umbrales`,
 """
 from __future__ import annotations
 
-import datetime
 import fcntl
-import glob
 import os
-import re
 import sys
 
 from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitivas bajas (capa 0)
@@ -48,12 +41,8 @@ import core.roles as roles  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
-from core.paths import queue_dir  # noqa: E402 (COLA-RUTA-EN-CORE)
-import gate.lock_scan as candados  # noqa: E402 (RUST-41 R7: escaneo de candados)
 
 FORM_TOPE_MIN = 5
-# Hogar real en core.sweep_primitives; barrido y wake_loop comparten ESTE mismo objeto.
-CANDIDATAS_REAP = _fondo.CANDIDATAS_REAP
 _iso_a_ms = _fondo.iso_a_ms  # el ayudante bajó a capa 0; mismo nombre para lectores
 
 FORM_MARCA = ".form-colgado-avisado"
@@ -74,32 +63,6 @@ def _registradas(root: str) -> dict:
     """{sid: buzon} de las sesiones principales registradas (nunca se tocan)."""
     return {e["id"]: pm for pm, e in pm_sessions.registry(root).items()
             if isinstance(e, dict) and e.get("id")}
-
-
-def _reportado(ticket: str | None, gr: str) -> bool:
-    """Fila `reported` del ticket (celda de estado, nunca subcadena de la fila)."""
-    import board.status as status  # perezoso: status importa módulos que aquí se importan arriba
-    return status.reportado(gr, ticket)
-
-
-def _artefacto(ticket: str | None, sid: str, root: str, gr: str) -> bool:
-    """Artefacto esperado del log o reporte canonico por ticket."""
-    if ticket and ticket != "?":
-        for pat in (os.path.join(gr, "epic-*", "reports", f"{ticket}.md"),
-                    os.path.join(gr, "epic-*", "reports", f"{ticket}.*")):
-            if glob.glob(pat):
-                return True
-    for entry in inbox.launch_records(root):
-        if entry.get("session") != sid or not (exp := entry.get("expected")):
-            continue
-        if "*" in exp:
-            if glob.glob(os.path.join(gr, exp)):
-                return True
-        else:
-            p = exp if os.path.isabs(exp) else os.path.join(gr, exp)
-            if os.path.exists(p) or glob.glob(os.path.join(gr, exp)):
-                return True
-    return False
 
 
 def barrer_forms_colgados(h, root: str, en_seco: bool = False,
@@ -231,261 +194,12 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
     return lines
 
 
-def _ultimo_mensaje(turno: dict) -> str:
-    """Resumen del ultimo turno que el puerto trae, para el aviso al PM."""
-    if not isinstance(turno, dict):
-        return "(sin mensaje)"
-    prompt = turno.get("prompt")
-    if isinstance(prompt, str) and prompt.strip():
-        return " ".join(prompt.split())[:400]
-    shell = [c for c in (turno.get("shell") or []) if isinstance(c, str)]
-    return " ".join(shell)[:400] if shell else "(sin mensaje)"
-
-
-def avisar_terminados(h, root: str, en_seco: bool = False,
-                      ahora_ms: int | None = None, sesiones=None, esperar_job: bool = True) -> list[str]:
-    """Avisa al PM cuando un dev suyo termino sin escribirle: sesion muerta o
-    idle/inactiva (lo que informe el adapter, sin codigo por harness), salvo
-    que el dev ya le haya escrito a SU PM (`inbox send --to <su PM>`).
-
-    El aviso dice «terminó y entregó sin avisarte» cuando hay entrega
-    verificable (commits de la sesion, fila en reported o artefacto) y
-    «terminó sin entregar» when not, with the commits or "sin commits
-    (cause)" when there are none, plus reported, touched locks and the
-    hung-job reason with its job id. The ticket falls back to the launch
-    record when the session no longer carries it. Un solo aviso por sesion
-    (`.aviso-dev` con flock). No edita STATUS."""
-    _registros = inbox.launch_records(root)
-    lanzar = {e.get("session"): e.get("pm") for e in _registros if e.get("session")}
-    if not lanzar:
-        return []
-    try:
-        if sesiones is None:
-            sesiones = h.sesiones(root)
-        info = {s["id"]: s for s in sesiones if s.get("id")}
-    except puerto.NoSoportado as e:
-        return [f"terminados omitidos: sin soporte ({e})"]
-    gr = _gestion(root)
-    procesados = inbox.devs_procesados(root)
-    candidatas_filtro = CANDIDATAS_REAP.get(root)
-    pendientes = _pendientes(root) if candidatas_filtro is not None else set()
-    u = umbrales.leer(root)
-    ahora = _ahora(ahora_ms)
-    # request, repo and worktree by sid: an archived session is gone from sesiones.
-    por_sesion = {e.get("session"): e for e in _registros if e.get("session")}
-    lines: list[str] = []
-    for sid in sorted(lanzar):
-        if sid in procesados:
-            continue
-        try:
-            est = h.estado(sid)
-        except KeyError:
-            continue  # desaparecida sin aviso previo: igual que antes, se omite
-        estado = est.get("estado") if isinstance(est, dict) else None
-        inactiva = estado in ("inactiva", "idle")
-        if estado != "muerta" and not inactiva:
-            continue  # ocupada: sigue trabajando
-        candidatas = CANDIDATAS_REAP.get(root)
-        if candidatas is not None and sid not in candidatas and sid not in pendientes:
-            continue  # sin cambio ni reintento pendiente desde la pasada previa
-        s = info.get(sid, {})
-        buzon = s.get("buzon") or lanzar.get(sid) or roles.po(root)
-        ticket = s.get("ticket") or por_sesion.get(sid, {}).get("ticket")
-        nombre = ticket or (f"pedido {por_sesion.get(sid, {}).get('id') or sid}")
-        try:
-            turno = h.ultimo_turno(sid)
-        except (puerto.NoSoportado, KeyError):
-            turno = {}
-        vivo_turno = isinstance(turno, dict) and bool(turno.get("cuando"))
-        shell = (turno.get("shell") or []) if isinstance(turno, dict) else []
-        # Solo cuenta el send dirigido a SU PM: `--to PO` o mencionar el
-        # comando no es avisar (paridad con el reap antiguo).
-        _quiere = re.compile(rf"--to[ =]['\"]?{re.escape(buzon)}\b")
-        dijo = any(isinstance(c, str) and ("inbox.py send" in c or "inbox send" in c)
-                   and _quiere.search(c) and "[listo]" not in c for c in shell)
-        _commits = getattr(h, "commits", None)
-        try:
-            shas = list(_commits(sid)) if callable(_commits) else []
-        except Exception:
-            shas = []
-        shas = [c for c in shas if isinstance(c, str)]
-        reportado = _reportado(ticket, gr)
-        entregado = dijo or bool(shas) or reportado or _artefacto(ticket, sid, root, gr)
-        pedido = por_sesion.get(sid, {}).get("id")
-        con_recibo = bool(pedido and os.path.exists(
-            os.path.join(queue_dir(root), pedido + ".delivery")))
-        gate = ""
-        if shas:
-            repo = por_sesion.get(sid, {}).get("project")
-            try:
-                touched = candados.borrados_por_shas(repo, shas) if repo else []
-            except Exception:
-                touched = []
-            if touched:
-                gate = (f" Candados tocados: {candados._resumen(touched)} "
-                        f"({' '.join(sorted({c for c, _, _ in touched}))});"
-                        " justifícalo en el reporte o pide el OK del dueño antes de cerrar (regla 4).")
-        pend = None
-        _tp = getattr(h, "trabajo_pendiente", None)
-        if callable(_tp):
-            try:
-                pend = _tp(sid)
-            except Exception:
-                pend = None
-        colgado = ""
-        if pend is not None:
-            try:
-                ultima = pend[1] or 0
-            except (TypeError, IndexError):
-                ultima = 0
-            if esperar_job and ahora - ultima <= u["job_tope_ms"]:
-                continue  # job fresco: la pasada espera su suite; el EOF lo cita (decisión (b))
-            colgado = (f" Job {pend[0]} sin cierre hace {(ahora - ultima) / umbrales.MS_POR_MIN:.0f} min"
-                       f" (tope {u['job_tope_ms'] // umbrales.MS_POR_MIN} min): "
-                       + ("se da por colgado." if ahora - ultima > u["job_tope_ms"]
-                          else "el dev terminó sin esperarlo."))
-        if en_seco:
-            if estado == "muerta" or (vivo_turno and not (entregado or con_recibo)):
-                lines.append(f"avisaría {buzon} {sid} {nombre}: dev terminado "
-                             f"({'entregó' if entregado else 'sin entregar'})")
-            continue
-        if dijo:
-            # El dev ya le escribió a su PM: solo se marca, sin duplicar el
-            # aviso; si tocó candados igual le llega el candado al PM.
-            if gate:
-                try:
-                    ruteo.enviar(root, "tecnico", "lanzador",
-                                 f"[encargo] {nombre}: session {sid}.{gate}", pm=buzon)
-                except Exception:
-                    _marcar_pendiente(root, sid)
-                    continue
-            _procesar_dev(h, root, sid, buzon, s.get("directorio") or por_sesion.get(sid, {}).get("directory"))
-            continue
-        if inactiva and (not vivo_turno or con_recibo):
-            # idle sin turno (recien lanzado) o con recibo: no abandono
-            continue
-        que = "terminó y entregó sin avisarte" if entregado else "terminó sin entregar"
-        causa = ("muerte infantil, sin turno" if not vivo_turno else
-                 "sesión muerta sin commits observables" if estado == "muerta" else
-                 "sesión inactiva sin commits observables")
-        evidencia = f"commits {' '.join(shas)}" if shas else f"sin commits ({causa})"
-        texto = (f"[encargo] {nombre} {que}: {evidencia} | session {sid} | "
-                 f"reported: {'sí' if reportado else 'no'} | "
-                 f"último mensaje: {_ultimo_mensaje(turno)}. "
-                 f"Verifica y cierra o devuelve.{gate}")
-        if colgado:
-            texto += colgado
-        try:
-            ruteo.enviar(root, "tecnico", "lanzador", texto, pm=buzon)
-        except Exception:
-            _marcar_pendiente(root, sid)
-            continue  # un envio fallido sigue pendiente: se reintenta la proxima pasada
-        _procesar_dev(h, root, sid, buzon, s.get("directorio") or por_sesion.get(sid, {}).get("directory"))
-        lines.append(f"{buzon} {sid} {nombre}: aviso lanzador")
-    return lines
-
-
-def _limpiar_dev(h, root: str, sid: str, buzon: str, directorio: str | None) -> None:
-    """Regla común por cwd + `liberar` del puerto, una vez por dev terminado.
-
-    Best-effort total: un fallo se anota en el log y nunca impide el aviso ni
-    el cierre. Lo que pasó queda en `.wakes.log`, no en las líneas del aviso.
-    """
-    if directorio:
-        try:
-            res = wake_nucleo.terminar_procesos_worktree(directorio)
-        except Exception as e:
-            wake_nucleo.log(root, buzon, f"limpieza falló {sid} (dev terminado): {e}")
-        else:
-            for pid in res.get("terminados", []):
-                wake_nucleo.log(root, buzon,
-                                 f"limpieza {sid}: terminado {pid} (cwd en worktree)")
-            for pid in res.get("siguen", []):
-                wake_nucleo.log(root, buzon, f"limpieza falló {sid}: {pid} sigue vivo")
-            for detalle in res.get("fallos", []):
-                wake_nucleo.log(root, buzon, f"limpieza falló {sid}: {detalle}")
-    try:
-        soporta = puerto.LIBERAR in (h.capacidades or frozenset())
-    except Exception:
-        soporta = False
-    if not soporta:
-        return
-    try:
-        hecho = h.liberar(sid, directorio or "")
-    except puerto.NoSoportado as e:
-        wake_nucleo.log(root, buzon, f"liberación omitida {sid}: sin soporte ({e})")
-    except Exception as e:
-        wake_nucleo.log(root, buzon,
-                         f"liberación falló {sid}: {e} (se avisa y se cierra igual)")
-    else:
-        wake_nucleo.log(root, buzon, f"liberado {sid}: {hecho if hecho else 'sin efecto'}")
-
-
-def _procesar_dev(h, root: str, sid: str, buzon: str, directorio: str | None) -> None:
-    """Limpieza y marca, una vez por dev: la regla por cwd y `liberar` corren
-    en el mismo punto donde la sesión queda procesada."""
-    _limpiar_dev(h, root, sid, buzon, directorio)
-    _marcar_procesado(root, sid)
-
-
-def _marcar_procesado(root: str, sid: str) -> None:
-    """Anota el sid en `.aviso-dev` bajo lock (un aviso por sesion)."""
-    path = os.path.join(queue_dir(root), ".aviso-dev")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a+", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        f.seek(0)
-        vistos = {line.strip() for line in f if line.strip()}
-        if sid not in vistos:
-            f.write(sid + "\n")
-    _desmarcar_pendiente(root, sid)
-
-
-PENDIENTE_AVISO = ".aviso-pendiente"
-
-
-def _pendientes(root: str) -> set[str]:
-    """Sids cuyo aviso se intentó pero el `send` falló: siguen pendientes."""
-    try:
-        with open(os.path.join(queue_dir(root), PENDIENTE_AVISO), encoding="utf-8") as f:
-            return {line.strip() for line in f if line.strip()}
-    except OSError:
-        return set()
-
-
-def _marcar_pendiente(root: str, sid: str) -> None:
-    """Anota el sid como pendiente de reintento (un `send` falló)."""
-    path = os.path.join(queue_dir(root), PENDIENTE_AVISO)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a+", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        f.seek(0)
-        vistos = {line.strip() for line in f if line.strip()}
-        if sid not in vistos:
-            f.write(sid + "\n")
-
-
-def _desmarcar_pendiente(root: str, sid: str) -> None:
-    """Saca el sid de pendientes (su aviso ya salió o quedó procesado)."""
-    path = os.path.join(queue_dir(root), PENDIENTE_AVISO)
-    try:
-        with open(path, encoding="utf-8") as f:
-            quedan = [line for line in f if line.strip() and line.strip() != sid]
-    except OSError:
-        return
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            f.writelines(quedan)
-    except OSError:
-        pass
-
-
 def reap_borrados(h, root: str, en_seco: bool = False,
                   ahora_ms: int | None = None, sesiones=None) -> list[str]:
     """Archiva y borra sesiones que ya cumplieron su funcion.
 
-    Devs procesados por `avisar_terminados` (estan en `.aviso-dev`), sin
-    turno en curso y sin actividad en la ventana (`inactividad_min`); y PMs
+    Devs procesados por el aviso de terminado en Rust (`relay avisos pasar`,
+    estan en `.aviso-dev`), sin turno en curso y sin actividad en la ventana (`inactividad_min`); y PMs
     reemplazados: leyeron un buzon pero ya no son su vigente, sin devs hijos
     vivos y sin ser vigentes de otro buzon. Nada con actividad reciente se
     toca. Cada borrado deja su linea en `.wakes.log`."""
@@ -656,7 +370,6 @@ def ciclo(h, root: str, en_seco: bool = False, entregar=None,
     except puerto.NoSoportado:
         sesiones = None
     pasos = [
-        ("aviso-dev", lambda: avisar_terminados(pasada, root, en_seco=en_seco, sesiones=sesiones)),
         (None, lambda: reap_borrados(pasada, root, en_seco=en_seco, sesiones=sesiones)),
         ("form-colgado", lambda: barrer_forms_colgados(pasada, root, en_seco=en_seco,
                                                        entregar=entregar, sesiones=sesiones)),

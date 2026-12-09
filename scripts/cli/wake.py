@@ -168,7 +168,6 @@ if __name__ in ("wake", "cli.wake"):
     # adapter el nombre `lanzar` para los módulos que importan después.
     # R12: import normal del núcleo; antes se cargaba por ruta desde el puente
     # `scripts/lanzar.py`, que el retiro borra.
-    from launcher import launch as _lanzar
     _proxy = _Proxy(__name__)
     for _nombre, _valor in list(globals().items()):
         if (_nombre.startswith("__") or _nombre in _Proxy._SALTAR):

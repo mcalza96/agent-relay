@@ -3,8 +3,13 @@
 
 /// Native `dist build` (RUST-92-DIST, part A): packaging parity.
 pub mod build;
+/// Canonical entries and their check (RUST-91A-LANZADOR): the launcher
+/// refuses a worktree while any entry is stale.
+pub mod canonicas;
 /// Installed entries stay canonical (RUST-56).
 pub mod entradas;
+/// Stable build, install and signing of the skill binary (RUST-FIRMA-ESTABLE).
+pub mod firma;
 /// Release forge seam for `publish` and `update` (RUST-92-DIST, part A).
 pub mod forge;
 /// Production [`forge::Forge`]: the `gh` CLI plus `curl` (RUST-92-DIST).
