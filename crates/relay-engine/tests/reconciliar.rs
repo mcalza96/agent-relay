@@ -18,6 +18,7 @@ struct Doble {
     en_main: BTreeSet<String>,
     cerradas: BTreeMap<u64, String>,
     relevos: BTreeMap<String, u64>,
+    mergeadas: BTreeMap<u64, String>,
 }
 
 impl Vista for Doble {
@@ -30,6 +31,9 @@ impl Vista for Doble {
     }
     fn relevo(&self, _datos: &Value, _pr: u64, head: &str) -> Option<u64> {
         self.relevos.get(head).copied()
+    }
+    fn pr_mergeada(&self, datos: &Value) -> Option<String> {
+        self.mergeadas.get(&datos.get("pr")?.as_u64()?).cloned()
     }
 }
 
@@ -245,4 +249,44 @@ fn pr_cerrada_valida_identidad_y_estado() {
     // A forge failure invents nothing.
     let gh = FalsoGitHub::default().con(ruta, Err("GH 503"));
     assert_eq!(VistaReal { gh: &gh }.pr_cerrada(&datos), None);
+}
+
+/// 2026-12-09: six PRs merged by squash kept their receipts `delivered`
+/// (their files and dependants blocked) because the delivered commit is
+/// never an ancestor of main. The forge's merge commit closes them.
+#[test]
+fn squash_mergeado_se_cierra_con_el_merge_de_la_forja() {
+    let merge = "d".repeat(40);
+    let vista = Doble {
+        mergeadas: [(7, merge.clone())].into_iter().collect(),
+        ..Doble::default()
+    };
+    let recibos = [
+        recibo("P1", json!({"pr": 7, "pr_head": "e".repeat(40)})),
+        recibo("P2", json!({"pr": 8, "pr_head": "f".repeat(40)})),
+    ];
+    assert_eq!(
+        decidir(&recibos, &vista, AHORA, GRACIA_S),
+        [Efecto::Cerrar {
+            id: "P1".into(),
+            sha: merge
+        }]
+    );
+}
+
+#[test]
+fn merge_de_forja_exige_el_head_entregado_y_el_merge() {
+    use relay_engine::reconciliar::merge_de_forja;
+    let tip = "e".repeat(40);
+    let pr = |head: &str, merged: Option<&str>| json!({"head": {"sha": head}, "merged_at": merged, "merge_commit_sha": "m".repeat(40)});
+    assert_eq!(
+        merge_de_forja(&pr(&tip, Some("2026-12-09T00:00:00Z")), &tip),
+        Some("m".repeat(40))
+    );
+    assert_eq!(
+        merge_de_forja(&pr(&"x".repeat(40), Some("2026-12-09T00:00:00Z")), &tip),
+        None,
+        "another head merged: the delivery is not what reached main"
+    );
+    assert_eq!(merge_de_forja(&pr(&tip, None), &tip), None, "not merged");
 }
