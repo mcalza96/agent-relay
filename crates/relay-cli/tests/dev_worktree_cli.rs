@@ -218,3 +218,18 @@ fn mergear_is_native_and_refuses_without_request_or_owner_decision() {
         );
     }
 }
+
+/// DW-AYUDA-NATIVOS: `dev_worktree` with no action or an unknown one answers
+/// from the native router and names every live action, one per line.
+#[test]
+fn help_without_action_names_aprobar_and_mergear() {
+    let (code, _, err) = relay(&["dev_worktree"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("aprobar"), "{err}");
+    assert!(err.contains("mergear"), "{err}");
+    let (code, _, err) = relay(&["dev_worktree", "noexiste"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("unknown"), "{err}");
+    assert!(err.contains("aprobar"), "{err}");
+    assert!(err.contains("mergear"), "{err}");
+}

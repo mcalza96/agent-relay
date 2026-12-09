@@ -873,6 +873,7 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]
@@ -893,6 +894,7 @@ name = "relay-notify"
 version = "0.1.0"
 dependencies = [
  "insta",
+ "relay-config",
  "relay-core",
  "rusqlite",
  "tempfile",

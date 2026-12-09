@@ -89,3 +89,22 @@ fn gestion_root_resolves_to_its_inbox() {
         "the error names the root: {error}"
     );
 }
+
+/// 2026-12-09: a stray `<gestion>/inbox/inbox` made every later send resolve
+/// into it. An inbox never resolves into an `inbox/` child, and an inbox
+/// nested in an inbox opens no database.
+#[test]
+fn an_inbox_never_resolves_into_a_nested_inbox() {
+    let gestion = tempfile::Builder::new()
+        .prefix("bases-gestion-")
+        .tempdir()
+        .expect("tempdir");
+    let inbox = gestion.path().join("inbox");
+    let anidado = inbox.join("inbox");
+    std::fs::create_dir_all(&anidado).expect("nested inbox");
+    assert_eq!(relay_core::inbox::resolve_inbox(&inbox), inbox);
+    assert_eq!(relay_core::inbox::resolve_inbox(gestion.path()), inbox);
+    let stray = ruta_db(&anidado);
+    assert!(conectar(&stray).is_err(), "a nested inbox must not open");
+    assert!(!stray.exists(), "no database file is created");
+}

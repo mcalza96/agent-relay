@@ -17,8 +17,110 @@ import re
 import sys
 import subprocess
 
-import core.projects as proyectos, core.roles as roles, messaging.recipient as destino_valido  # AVISO-OBSOLETO-SE-CIERRA
-from messaging import reposo_macos, unregistered  # CORTE-CAPAS-CORE / RELOJ-SIN-REPOSO R3: adaptador del sistema fuera del núcleo
+import core.projects as proyectos, core.roles as roles  # AVISO-OBSOLETO-SE-CIERRA
+# REPOSO-PEGADO (RUST-93B2): el pegamento con el sistema (sysctl/pmset/caché)
+# vive aquí, junto al único llamador (`check`); el parse y el recorte los
+# resuelve el motor por el puente que ya existe. `core.reposo.intervalos` ya
+# recorta cada par a la ventana que pregunta el reloj.
+_REPOSO_NOMBRE = "reposo.json"
+_REPOSO_MEMO = None  # None = pasada sin leer; instalar() lo reinicia
+_REPOSO_CACHE = None  # <gestion>/.sesiones/reposo.json; lo fija instalar()
+
+
+def _reposo_pares(texto: str) -> list:
+    return [tuple(par) for par in rust_puente.llamar(
+        "motor", {"op": "reposo.parse", "texto": texto})["pares"]]
+
+
+def _reposo_waketime():
+    try:
+        salida = subprocess.run(
+            ["sysctl", "-n", "kern.waketime"], stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, check=False, timeout=30)
+        if salida.returncode != 0:
+            return None
+        texto = salida.stdout or ""
+        inicio = next((i for i in range(len(texto) - 2)
+                       if texto[i:i + 3] == "sec"
+                       and (i == 0 or not (texto[i - 1].isalnum() or texto[i - 1] == "_"))),
+                      None)
+        if inicio is None:
+            return None
+        tras_igual = texto[inicio + 3:].partition("=")[2]
+        numero = "".join(
+            ch for ch in tras_igual.lstrip(" \t")[:64].split(",")[0].split("}")[0]
+            if ch.isdigit())
+        return numero or None
+    except Exception:
+        return None
+
+
+def _reposo_leer_cache():
+    if not _REPOSO_CACHE:
+        return None
+    try:
+        with open(_REPOSO_CACHE, encoding="utf-8") as archivo:
+            datos = json.load(archivo)
+        return datos if isinstance(datos, dict) else None
+    except Exception:
+        return None
+
+
+def _reposo_guardar_cache(waketime, pares):
+    if not _REPOSO_CACHE:
+        return
+    try:
+        os.makedirs(os.path.dirname(_REPOSO_CACHE), exist_ok=True)
+        temporal = _REPOSO_CACHE + ".tmp"
+        with open(temporal, "w", encoding="utf-8") as archivo:
+            json.dump({"waketime": waketime, "intervalos": pares}, archivo)
+        os.replace(temporal, _REPOSO_CACHE)
+    except Exception:
+        pass
+
+
+def _reposo_leer() -> list:
+    actual = _reposo_waketime()
+    guardado = _reposo_leer_cache() if actual is not None else None
+    if (actual is not None and guardado is not None
+            and guardado.get("waketime") == actual):
+        return guardado.get("intervalos") or []
+    try:
+        salida = subprocess.run(
+            ["pmset", "-g", "log"], stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, check=False, timeout=30)
+        pares = _reposo_pares(salida.stdout or "") if salida.returncode == 0 else []
+    except Exception:
+        pares = []
+    import time as _tiempo
+    fin = _tiempo.time()
+    recientes = rust_puente.llamar(
+        "motor", {"op": "reloj.intervalos", "desde": fin - umbrales.reposo_cache_s,
+                  "hasta": fin, "pares": [list(par) for par in pares]})["pares"]
+    recientes = [tuple(par) for par in recientes]
+    if actual is not None:
+        _reposo_guardar_cache(actual, recientes)
+    return recientes
+
+
+def _reposo_fuente(desde, hasta):
+    global _REPOSO_MEMO
+    if _REPOSO_MEMO is None:
+        _REPOSO_MEMO = _reposo_leer()
+    return _REPOSO_MEMO
+
+
+def _instalar_reposo():
+    """Publica la fuente, abre una pasada y apunta al JSON de la gestión."""
+    global _REPOSO_MEMO, _REPOSO_CACHE
+    _REPOSO_MEMO = None
+    try:
+        gest = proyectos.gestiones()
+    except Exception:
+        gest = []
+    raiz = gest[0] if gest else None
+    _REPOSO_CACHE = os.path.join(raiz, ".sesiones", _REPOSO_NOMBRE) if raiz else None
+    reposo.FUENTE = _reposo_fuente
 from core.records import sesiones, FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import messaging.routing as ruteo
@@ -510,12 +612,6 @@ def resumen_wake(root: str, pm: str) -> str | None:
     return " ".join(partes) if partes else None
 
 
-def aviso_wake(root: str, pm: str, sid: str | None):
-    """Constructor único del aviso (implementado en `despertar.py`, su núcleo)."""
-    import wakeup.wake as despertar  # diferido: despertar importa inbox
-    return despertar.aviso_wake(root, pm, sid)
-
-
 def _dev_buzon_vivo(root: str, buzon: str) -> bool:
     """Pedido vigente con sesión activa para este buzón, según `sesiones`/`estado` del puerto."""
     # RUST-70-STATUS: prune `.wakes.log` in place (7-day retention, monthly
@@ -686,6 +782,24 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
     return lineas, flags
 
 
+def _sin_registro_nativo(root: str, today) -> list[str]:
+    """Gestiones con correo viejo sin registrar, por el nativo (`inbox check`).
+
+    Sin puente o sin binario no hay sección (best-effort, como `_pasar_avisos`):
+    el `relay inbox check` nativo es el que la cubre en producción.
+    """
+    try:
+        salida = rust_puente.llamar("inbox", {"accion": "check", "root": root,
+                                              "max_horas": 1e9,
+                                              "cuando": today.strftime(FMT)})
+    except Exception:
+        return []
+    flags = salida.get("flags") if isinstance(salida, dict) else None
+    if not isinstance(flags, list):
+        return []
+    return [f for f in flags if isinstance(f, str) and f.startswith("sin registro:")]
+
+
 def check(root: str, max_hours: float, today: datetime.datetime | None = None) -> list[str]:
     today = today or datetime.datetime.now().astimezone()
     flags = []
@@ -708,7 +822,7 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
             elif age > max_hours:
                 estado = "entregado sin ack hace" if entregados[m.id] else "unread for"
                 flags.append(f"{pm}: {m.id} from {m.sender} {estado} {age:.0f} h")
-    flags.extend(unregistered.sin_registro(root, today))
+    flags.extend(_sin_registro_nativo(root, today))
     flags.extend(alarma_servicio())
     return flags
 
@@ -771,7 +885,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             if not args.to:
                 raise ValueError("send necesita --to (o --pide)")
-            destino_valido.validar_cli(args.root, args.to)
+            # La validación del destinatario la hace el nativo antes de escribir.
             print(send(args.root, args.to, args.sender, args.msg if args.msg is not None else args.text, re=args.re))
         elif args.cmd == "read":
             print(read(args.root, args.pm, todos=args.todos))
@@ -782,7 +896,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             print("ok")
         elif args.cmd == "check":
-            reposo_macos.instalar()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del check
+            _instalar_reposo()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del check
             flags = check(args.root, args.max_hours)
             lineas, mas = diagnostico(args.root)
             for l in lineas:

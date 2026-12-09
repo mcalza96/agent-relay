@@ -34,6 +34,11 @@ fn an_idle_gestion_does_not_cap_the_busy_one_at_its_fair_share() {
     std::fs::write(casa.join("proyectos.toml"), registro).unwrap();
     std::env::set_var("AGENT_RELAY_DIR", &casa);
     // Fair share of 12 over two projects is 6; A already runs 7.
-    let (puede, motivo) = relay_engine::lanzador::cupo_maquina::puede(&a, 7, &|_| Some(false));
+    let (puede, motivo) = relay_engine::lanzador::cupo_maquina::puede(
+        &a,
+        7,
+        &|_| Some(false),
+        &relay_engine::cupo::Recursos::default(),
+    );
     assert!(puede, "{motivo:?}");
 }

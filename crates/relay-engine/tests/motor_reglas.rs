@@ -9,7 +9,7 @@ use std::path::Path;
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Falla, Proyecto, Regla};
 use relay_engine::reglas::{
     merge_del_dueno, pr_propia, Integrar, Mundo, Reanudar, Registrar, MARCA_FIRMA_GITHUB,
-    MARCA_RECHAZO_GITHUB, MARCA_REGISTRO,
+    MARCA_REANUDADO, MARCA_REANUDAS, MARCA_RECHAZO_GITHUB, MARCA_REGISTRO, TOPE_REANUDAS,
 };
 use serde_json::{json, Value};
 
@@ -73,6 +73,9 @@ struct Falso {
     comentarios: Vec<String>,
     cerradas: Vec<u64>,
     falla_cierre: bool,
+    /// Sessions resumed, and whether the harness takes the resume.
+    reanudadas: Vec<String>,
+    reanuda: bool,
 }
 
 impl Mundo for Falso {
@@ -89,6 +92,10 @@ impl Mundo for Falso {
     }
     fn tope_detenido_s(&self, _p: &str) -> f64 {
         1800.0
+    }
+    fn reanudar(&mut self, sesion: &str, _texto: &str) -> bool {
+        self.reanudadas.push(sesion.into());
+        self.reanuda
     }
     fn tope_gate_s(&self, _p: &str) -> f64 {
         TOPE
@@ -1250,4 +1257,87 @@ fn queued_time_does_not_count_toward_stopped() {
     );
     assert!(e.recibos["r1"].get("espera").is_none());
     assert!(e.avisos.is_empty());
+}
+
+// ------------------------------------------------------- dev turn end
+
+fn harness_dev(extra: Value) -> Value {
+    let mut d = lanzado(json!({"session": "ses_dev1"}));
+    for (k, v) in extra.as_object().unwrap() {
+        d[k] = v.clone();
+    }
+    d
+}
+
+fn que_reanuda() -> Falso {
+    Falso {
+        reanuda: true,
+        ..Falso::default()
+    }
+}
+
+#[test]
+fn a_harness_dev_whose_turn_ended_without_delivering_is_resumed() {
+    let (m, e) = correr(
+        que_reanuda(),
+        uno("r1", harness_dev(json!({}))),
+        vec![("r1".into(), entrada("r1", json!({"de": []})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert_eq!(m.reanudadas, vec!["ses_dev1".to_string()]);
+    assert_eq!(e.recibos["r1"][MARCA_REANUDAS], 1);
+    assert_eq!(e.recibos["r1"][MARCA_REANUDADO], AHORA);
+    assert!(
+        e.recibos["r1"].get("espera").is_none(),
+        "no wait: it may still deliver"
+    );
+    assert!(
+        e.avisos.is_empty(),
+        "the PM hears nothing while the dev is resumed"
+    );
+}
+
+#[test]
+fn a_resumed_dev_gets_the_whole_threshold_again() {
+    let d = harness_dev(json!({MARCA_REANUDAS: 1, MARCA_REANUDADO: AHORA - 60.0}));
+    let (m, e) = correr(
+        que_reanuda(),
+        uno("r1", d),
+        vec![("r1".into(), entrada("r1", json!({"de": []})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(m.reanudadas.is_empty());
+    assert!(e.avisos.is_empty());
+}
+
+#[test]
+fn past_the_resume_cap_the_request_is_sin_entrega_and_the_pm_is_told() {
+    let d = harness_dev(json!({MARCA_REANUDAS: TOPE_REANUDAS, MARCA_REANUDADO: AHORA - 4000.0}));
+    let (m, e) = correr(
+        que_reanuda(),
+        uno("r1", d),
+        vec![("r1".into(), entrada("r1", json!({"de": []})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert!(m.reanudadas.is_empty());
+    assert_eq!(e.recibos["r1"]["status"], "sin_entrega");
+    assert_eq!(e.avisos.len(), 1);
+    assert!(e.avisos[0].2.starts_with("[bloqueo] T-1: el dev ses_dev1"));
+}
+
+#[test]
+fn a_refused_resume_falls_back_to_the_sin_causa_wait() {
+    let (m, e) = correr(
+        Falso::default(),
+        uno("r1", harness_dev(json!({}))),
+        vec![("r1".into(), entrada("r1", json!({"de": []})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert_eq!(m.reanudadas, vec!["ses_dev1".to_string()]);
+    assert_eq!(e.recibos["r1"]["espera"]["tipo"], "sin-causa");
+    assert_eq!(e.avisos.len(), 1);
 }

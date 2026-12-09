@@ -87,6 +87,7 @@ def _registrar_gate(project: str, fila: dict) -> None:
     import sys
     import core.config as gestion
     from gate import runner as _puerta  # perezoso: este punto vive re-exportado ahí y los dobles también
+    from core import rust_puente
     try:
         gestion_dir = gestion.raiz_gestion(project)
         registrado, motivo = _origen_registrado(project, gestion_dir, git=_puerta.git)

@@ -160,6 +160,19 @@ fn parte_justa_por_proyecto() {
         .unwrap_or_default()
         .contains("parte justa llena (6/6)"));
 
+    let presta = h(&[("a", 4), ("b", 0), ("c", 1)]);
+    let (puede, razon) = puede_lanzar(tope, &presta, "a", &|o| o == "b", &sanos, 20.0);
+    assert!(
+        puede,
+        "a sobre su parte toma lo libre que nadie debe: b espera sus 4 y quedan 7 libres: {razon:?}"
+    );
+    let cede = h(&[("a", 7), ("b", 0), ("c", 1)]);
+    let (puede, _) = puede_lanzar(tope, &cede, "a", &|o| o == "b", &sanos, 20.0);
+    assert!(
+        !puede,
+        "quedan 4 libres, justo los que b tiene seguros: a cede"
+    );
+
     let llega_c = h(&[("a", 8), ("b", 3), ("c", 0)]);
     let (puede, _) = puede_lanzar(tope, &llega_c, "c", &|_| true, &sanos, 20.0);
     assert!(puede, "c entra bajo su parte");

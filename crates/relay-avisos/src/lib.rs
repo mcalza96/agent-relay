@@ -21,6 +21,7 @@ pub mod resuelto;
 pub mod ruteo;
 pub mod terminados;
 pub mod trabados;
+pub mod traza;
 
 pub use autorizacion::{Decision, Denegado, Marca, Tipo};
 pub use drenar::Reporte;

@@ -30,6 +30,8 @@ mod check_report;
 mod config;
 #[path = "cmd/deploy.rs"]
 mod deploy;
+#[path = "cmd/despertar.rs"]
+mod despertar;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
 #[path = "cmd/dev_worktree_abrir.rs"]
@@ -48,6 +50,8 @@ mod dev_worktree_descartar;
 mod dev_worktree_descartar_linea;
 #[path = "cmd/dev_worktree_fusionar.rs"]
 mod dev_worktree_fusionar;
+#[path = "cmd/dev_worktree_help.rs"]
+mod dev_worktree_help;
 #[path = "cmd/dev_worktree_integrar.rs"]
 mod dev_worktree_integrar;
 #[path = "cmd/dev_worktree_integrar_pr.rs"]
@@ -99,6 +103,8 @@ mod inbox_encargo;
 mod inbox_lanzar;
 #[path = "cmd/inbox_relevada.rs"]
 mod inbox_relevada;
+#[path = "cmd/inbox_traza.rs"]
+mod inbox_traza;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
 #[path = "cmd/lanzar.rs"]
@@ -117,6 +123,8 @@ mod motor;
 mod motor_install;
 #[path = "cmd/notice.rs"]
 mod notice;
+#[path = "cmd/notice_resuelto.rs"]
+mod notice_resuelto;
 #[path = "cmd/observar.rs"]
 mod observar;
 #[path = "cmd/panel.rs"]
@@ -750,6 +758,27 @@ fn main() {
             if dev_worktree::is_native(&args) {
                 std::process::exit(dev_worktree::run(&args));
             }
+            // DW-AYUDA-NATIVOS: a missing or unknown action answers here with
+            // the native help (every live action, one per line). Known actions
+            // still routed to Python fall through to the router below.
+            if args.is_empty() || !dev_worktree_help::is_known(&args) {
+                let wants_help = args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h");
+                if !wants_help {
+                    let shown = args
+                        .iter()
+                        .take(2)
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    eprintln!("error: unknown dev_worktree action '{shown}'");
+                }
+                eprint!("{}", dev_worktree_help::help());
+                std::process::exit(2);
+            }
+        }
+        "despertar" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(despertar::run(&args));
         }
         "inbox" => {
             let args = remaining(&matches, subcommand);

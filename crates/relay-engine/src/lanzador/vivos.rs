@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::cuota::registros;
 use super::tick::qdir;
-use crate::vida::{estado, vida, Observado};
+use crate::vida::{estado, vida, Estado, Observado};
 use crate::vida_lecturas::{en_cola, en_gate, firmado, procesados};
 
 /// The launch-log entries whose life counts for the quota, plus the claims
@@ -73,10 +73,22 @@ pub fn con_vida(
                 nacio_muerta: &|| false,
             };
             let (est, visto) = estado(e, &o);
-            vida(est, visto).cuenta(cupo)
+            cuenta(est, visto, cupo, &|| en_gate(&gestion, pid, ticket))
         })
         .cloned()
         .collect()
+}
+
+/// Whether one request holds a slot. An `en_gate` receipt holds one only
+/// while its gate row runs or waits: a green gate leaves the receipt
+/// `en_gate` until it is signed, and that wait runs nothing (the panel
+/// already counts so, #1414). Before, two finished gates kept 2 of the 4
+/// slots of the fair share and a queued request waited (2026-12-09).
+fn cuenta(est: Estado, visto: bool, cupo: bool, gate_vivo: &dyn Fn() -> bool) -> bool {
+    if visto && est == Estado::EnGate && !gate_vivo() {
+        return false;
+    }
+    vida(est, visto).cuenta(cupo)
 }
 
 /// The opencode answer for the quota (`activas`): busy runs; a session the
@@ -97,5 +109,22 @@ pub fn corriendo_opencode(
         S::Ocupada => Some(true),
         S::Inactiva => Some(false),
         S::Muerta => Some(entry.get("title").is_some_and(|t| !t.is_null()) && !procesado(sid)),
+    }
+}
+
+#[cfg(test)]
+mod tests_cuenta {
+    use super::cuenta;
+    use crate::vida::Estado;
+
+    #[test]
+    fn an_en_gate_receipt_holds_a_slot_only_while_its_gate_runs() {
+        assert!(cuenta(Estado::EnGate, true, true, &|| true));
+        assert!(!cuenta(Estado::EnGate, true, true, &|| false));
+        assert!(cuenta(Estado::Lanzado, true, true, &|| false));
+        assert!(
+            cuenta(Estado::EnGate, false, true, &|| false),
+            "unknown life counts"
+        );
     }
 }

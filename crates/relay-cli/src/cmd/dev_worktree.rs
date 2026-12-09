@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 /// Native ops of `dev_worktree linea`.
-const NATIVAS: &[&str] = &["abrir", "descartar", "podar-remotas", "sincronizar"];
+pub(crate) const NATIVAS: &[&str] = &["abrir", "descartar", "podar-remotas", "sincronizar"];
 
 /// Native top-level actions (they take `<root> --pedido ID`).
 const ACCIONES: &[&str] = &["retener", "soltar"];

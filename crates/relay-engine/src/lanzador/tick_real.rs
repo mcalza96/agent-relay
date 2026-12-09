@@ -153,7 +153,12 @@ impl<G: Git> Tick for TickReal<'_, G> {
     }
     fn puede(&mut self, vivos_local: usize) -> (bool, Option<String>) {
         let corriendo = self.corriendo();
-        super::cupo_maquina::puede(&self.gestion, vivos_local, &corriendo)
+        super::cupo_maquina::puede(
+            &self.gestion,
+            vivos_local,
+            &corriendo,
+            &crate::cupo::sondear(&self.gestion),
+        )
     }
     fn cupo_lleno(&mut self, vivos: usize, desconocidos: usize, razon: Option<&str>) {
         super::tick::cupo_lleno(

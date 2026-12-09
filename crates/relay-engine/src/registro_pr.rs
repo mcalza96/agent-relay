@@ -9,7 +9,7 @@ use crate::lanzamiento::entrada;
 use crate::motor_real::Objetivo;
 use crate::pr_unica::exigir_unica_cabeza;
 use crate::registro_completar::{ajenos, completar, Completar};
-use crate::registro_git::{ancestro, exigir_neto_python, previa_fusion, traer_revision};
+use crate::registro_git::{ancestro, previa_fusion, traer_revision};
 use crate::registro_preview::{commit, observar};
 use relay_avisos::envio::Entorno;
 use relay_core::GitHub;
@@ -197,7 +197,6 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
             ));
         }
     }
-    exigir_neto_python(r.git, &entry, project, &main, &head)?;
     if !ticket.is_empty()
         && !gestion_entry.as_os_str().is_empty()
         && crate::registro_git::es_epic_rust(gestion_entry, ticket)

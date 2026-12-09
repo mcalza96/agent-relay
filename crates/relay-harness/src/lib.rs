@@ -3,7 +3,9 @@
 
 pub mod arrancar;
 pub mod cli_harness;
+pub mod detalle;
 pub mod ficticio;
+pub mod harness_opencode;
 pub mod lanzar_claude;
 pub mod lanzar_opencode;
 pub mod reclamo;

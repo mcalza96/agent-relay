@@ -9,6 +9,7 @@
 pub mod format;
 pub mod mailbox;
 pub mod outbox;
+pub mod sin_registro;
 
 pub use format::Message;
 pub use mailbox::{check, mailboxes, number, Mailbox, SendRequest, SendResult};

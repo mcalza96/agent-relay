@@ -30,6 +30,25 @@ pub fn en_main(git: &dyn Git, project: &Path, commit: &str) -> bool {
         .is_some_and(|main| ancestro(git, project, commit, main.trim()).unwrap_or(false))
 }
 
+/// Merging `commit` into `origin/main` changes nothing: its content already
+/// landed under another commit (a squash, a reubicar onto main). The board
+/// derivation and `cerrar` read integration through this one rule.
+#[must_use]
+pub fn fusion_vacia(git: &dyn Git, project: &Path, commit: &str) -> bool {
+    if commit.is_empty() || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
+        return false;
+    }
+    let fusion = git.correr(project, &["merge-tree", "--write-tree", REF, commit]);
+    let main = git.correr(project, &["rev-parse", &format!("{REF}^{{tree}}")]);
+    match (fusion, main) {
+        (Ok(f), Ok(m)) => {
+            let arbol = f.split('\n').next().unwrap_or("").trim();
+            !arbol.is_empty() && arbol == m.trim()
+        }
+        _ => false,
+    }
+}
+
 /// Fetch `origin/main` (a concurrent fetch's `cannot lock ref` retries up to
 /// three times) and fast-forward the local main to it.
 ///
@@ -118,6 +137,20 @@ mod tests {
                 &format!("merge-base --is-ancestor {NUEVO} {VIEJO}"),
                 Err(""),
             )
+    }
+
+    #[test]
+    fn a_commit_whose_merge_leaves_main_tree_is_integrated() {
+        const ARBOL: &str = "3333333333333333333333333333333333333333";
+        let git = FalsoGit::default()
+            .con(&format!("merge-tree --write-tree {REF} {VIEJO}"), Ok(ARBOL))
+            .con(&format!("rev-parse {REF}^{{tree}}"), Ok(ARBOL));
+        assert!(fusion_vacia(&git, Path::new("/p"), VIEJO));
+        let aporta = FalsoGit::default()
+            .con(&format!("merge-tree --write-tree {REF} {VIEJO}"), Ok(NUEVO))
+            .con(&format!("rev-parse {REF}^{{tree}}"), Ok(ARBOL));
+        assert!(!fusion_vacia(&aporta, Path::new("/p"), VIEJO));
+        assert!(!fusion_vacia(&git, Path::new("/p"), "no-sha"));
     }
 
     #[test]
