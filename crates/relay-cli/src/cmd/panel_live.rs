@@ -1,16 +1,14 @@
-//! `relay panel [gestion]` (PANEL-NATIVE): the live swarm pulse, gathered
-//! and drawn by the binary.
+//! `relay panel` (PANEL-SOLO-GLOBAL): the live global pulse, gathered and
+//! drawn by the binary.
 //!
-//! The Python panel re-imported the mailbox, gate and launcher stacks and
-//! crossed the bridge on every refresh: ~57 % of a core, steady. Here the
-//! logs are tailed incrementally (only the bytes appended since the last
+//! The logs are tailed incrementally (only the bytes appended since the last
 //! refresh are parsed), the state files are re-read only when their
 //! signature changes, and the photo is derived and drawn in-process by
-//! `relay-observe` (the same functions the bridge called).
+//! `relay-observe`. The panel draws only the global view: machine table,
+//! projects and compact roles.
 //!
-//! Modes, as before: tabs (Global + one per project) on a TTY; a single
-//! photo with `--una-vez` or without a TTY; one JSON line per refresh with
-//! `--json`. With a gestion and no TTY tabs, the single-project view.
+//! Modes: one photo with `--una-vez` or without a TTY; one JSON line per
+//! refresh with `--json`; `--refrescos N` stops after N refreshes.
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
@@ -18,13 +16,10 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use relay_observe::panel::frame::render;
 use relay_observe::panel::summary::{ahora_vivo, foto_maquina};
-use relay_observe::panel::tabs::{draw, TabState};
-use relay_observe::panel::views::render_machine;
+use relay_observe::panel::views::render_global;
 use relay_observe::pulso::foto::foto;
 use relay_observe::pulso::sellos::epocho;
 use relay_observe::style::Mode;
@@ -41,77 +36,80 @@ const PULSE_CAP_FRACTION: f64 = 0.10;
 const GATE_CONCURRENCY_DEFAULT: i64 = 2;
 const DAY_S: f64 = 86_400.0;
 
-/// One log of the catalog (`core/records.py::REGISTROS`).
+/// One log of the catalog (`core/records.py::REGISTROS`): only the sources
+/// the global view draws (gate queues and merge counts from `gates`,
+/// session and model counts from `metricas`, token costs from `tokens`).
+///
+/// `keep` lists the only row fields the photo reads (`pulso::foto`,
+/// `pulso::tokens`, `pulso::enriquece`): everything else (tool histograms,
+/// raw failure dumps, Tariff tables, …) is dropped at parse time so the
+/// tails retain a projection instead of the whole log row. The global view
+/// is unchanged: the photo only ever reads the kept fields.
 #[derive(Clone, Copy)]
 struct Spec {
     name: &'static str,
     path: &'static str,
-    /// Stamp field for jsonl; empty for text logs (stamp from the line).
+    /// Stamp field of the jsonl rows.
     stamp: &'static str,
     /// Keeps the month history (metricas and tokens feed the month view).
     month: bool,
+    /// Row fields the photo reads; any other field is dropped on parse.
+    keep: &'static [&'static str],
 }
 
-const SOURCES: [Spec; 8] = [
+const SOURCES: [Spec; 3] = [
     Spec {
         name: "gates",
         path: ".sesiones/gates.jsonl",
         stamp: "inicio",
         month: false,
+        keep: &[
+            "ticket",
+            "id",
+            "pr",
+            "inicio",
+            "etapa",
+            "resultado",
+            "sha",
+            "tree",
+            "modo",
+            "fallos",
+            "motivo",
+            "superseded",
+            "espera_s",
+            "duracion_s",
+        ],
     },
     Spec {
         name: "metricas",
         path: ".sesiones/metricas.jsonl",
         stamp: "fin",
         month: true,
-    },
-    Spec {
-        name: "costo-fondo",
-        path: ".sesiones/costo-fondo.jsonl",
-        stamp: "inicio_s",
-        month: false,
-    },
-    Spec {
-        name: "carga",
-        path: ".sesiones/carga.jsonl",
-        stamp: "ts",
-        month: false,
-    },
-    Spec {
-        name: "wakes",
-        path: "inbox/.wakes.log",
-        stamp: "",
-        month: false,
-    },
-    Spec {
-        name: "ticks",
-        path: "inbox/.lanzar/tick.log",
-        stamp: "",
-        month: false,
+        keep: &[
+            "rol",
+            "buzon",
+            "harness",
+            "duracion_s",
+            "gen_ai.request.model",
+            "gen_ai.conversation.id",
+            "gen_ai.usage.input_tokens",
+            "gen_ai.usage.cache_read.input_tokens",
+            "gen_ai.usage.output_tokens",
+        ],
     },
     Spec {
         name: "tokens",
         path: ".sesiones/tokens.jsonl",
         stamp: "ts",
         month: true,
-    },
-    Spec {
-        name: "aprobaciones",
-        path: ".sesiones/aprobaciones.jsonl",
-        stamp: "fecha",
-        month: false,
+        keep: &[
+            "rol", "modelo", "sesion", "buzon", "harness", "tokens", "hueco", "desde", "hasta",
+        ],
     },
 ];
 
 /// Sources whose coverage the photo reports (`Pulso.FUENTES`).
-const COVERED: [&str; 6] = [
-    "gates",
-    "metricas",
-    "costo-fondo",
-    "carga",
-    "wakes",
-    "ticks",
-];
+const COVERED: [&str; 3] = ["gates", "metricas", "tokens"];
 
 // ---------------------------------------------------------------- clock
 
@@ -198,22 +196,12 @@ impl Clock {
     fn history(&self) -> f64 {
         self.since().min(self.prev_month)
     }
-
-    fn hour(&self) -> String {
-        let local = (self.now + self.tz).rem_euclid(DAY_S) as i64;
-        format!(
-            "{:02}:{:02}:{:02}",
-            local / 3600,
-            (local / 60) % 60,
-            local % 60
-        )
-    }
 }
 
 // ---------------------------------------------------------------- logs
 
-/// Epoch of a local stamp `YYYY-MM-DD HH:MM[:SS] ±HHMM` (mailboxes and
-/// `.wakes.log`); any other text goes to the shared parser.
+/// Epoch of a local stamp `YYYY-MM-DD HH:MM[:SS] ±HHMM` (mailboxes); any
+/// other text goes to the shared parser.
 fn stamp(text: &str) -> Option<f64> {
     let parts: Vec<&str> = text.split_whitespace().collect();
     if let [date, time, zone] = parts.as_slice() {
@@ -237,27 +225,11 @@ fn stamp(text: &str) -> Option<f64> {
     epocho(&Value::String(text.to_string()))
 }
 
-/// Stamp of one text-log line: first token, else the first three.
-fn line_stamp(line: &str) -> Option<f64> {
-    let parts: Vec<&str> = line.split_whitespace().take(3).collect();
-    let first = parts.first()?;
-    if let Some(t) = epocho(&Value::String((*first).to_string())) {
-        return Some(t);
-    }
-    if parts.len() >= 3 {
-        return stamp(&parts.join(" "));
-    }
-    None
-}
-
-/// Event of one complete line: `(event, broken)`.
+/// Event of one complete jsonl line: `(event, broken)`. The row is
+/// projected to the spec fields the photo reads, so the tails retain the
+/// working set instead of the whole log row.
 fn parse_line(spec: &Spec, line: &str) -> (Option<(f64, Value)>, bool) {
-    if spec.stamp.is_empty() {
-        let t = line_stamp(line);
-        let ev = json!({"t": t, "fuente": spec.name, "texto": line});
-        return (t.map(|t| (t, ev)), false);
-    }
-    let Ok(Value::Object(mut row)) = serde_json::from_str::<Value>(line) else {
+    let Ok(Value::Object(row)) = serde_json::from_str::<Value>(line) else {
         return (None, true);
     };
     let mut t = row.get(spec.stamp).and_then(epocho);
@@ -268,9 +240,15 @@ fn parse_line(spec: &Spec, line: &str) -> (Option<(f64, Value)>, bool) {
             t = Some(s + d);
         }
     }
-    row.insert("t".into(), t.map_or(Value::Null, Value::from));
-    row.insert("fuente".into(), Value::from(spec.name));
-    (t.map(|t| (t, Value::Object(row))), false)
+    let mut kept = Map::with_capacity(spec.keep.len() + 2);
+    for k in spec.keep {
+        if let Some(v) = row.get(*k) {
+            kept.insert((*k).to_string(), v.clone());
+        }
+    }
+    kept.insert("t".into(), t.map_or(Value::Null, Value::from));
+    kept.insert("fuente".into(), Value::from(spec.name));
+    (t.map(|t| (t, Value::Object(kept))), false)
 }
 
 /// One log, tailed: only the bytes appended since the last read are parsed.
@@ -402,8 +380,6 @@ struct State {
     requests: Value,
     gates_blind: bool,
     running: u64,
-    queued_launches: Value,
-    launches: Value,
     live_devs: u64,
     waiting_prs: u64,
 }
@@ -424,7 +400,6 @@ fn holds_slot(gestion: &Path, d: &Value, ocupado: &dyn Fn(&str) -> bool) -> bool
 
 fn read_state(gestion: &Path) -> State {
     let inbox = gestion.join("inbox");
-    let queue = inbox.join(".lanzar");
     let open = relay_engine::puente_ficha::plan_entregas_abiertas(
         &json!({"root": inbox.to_string_lossy()}),
     )
@@ -465,38 +440,6 @@ fn read_state(gestion: &Path) -> State {
                 .count() as u64
         })
         .unwrap_or(0);
-    let mut launches = Map::new();
-    if let Ok(text) = std::fs::read_to_string(queue.join("log")) {
-        for line in text.lines().filter(|l| !l.trim().is_empty()) {
-            if let Ok(Value::Object(ev)) = serde_json::from_str::<Value>(line) {
-                let id = ev.get("id").map(|v| v.to_string()).unwrap_or_default();
-                let key = ev
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .map_or(id, str::to_string);
-                launches.insert(key, Value::Object(ev));
-            }
-        }
-    }
-    let mut queued = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&queue) {
-        let mut paths: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .collect();
-        paths.sort();
-        for p in paths {
-            if let Ok(Value::Object(d)) = std::fs::read_to_string(&p)
-                .map_err(|_| ())
-                .and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| ()))
-            {
-                if d.get("ticket").is_some_and(|t| !t.is_null() && t != "") {
-                    queued.push(Value::Object(d));
-                }
-            }
-        }
-    }
     let waiting_prs = relay_request::recibos::leer_recibos(&inbox)
         .values()
         .filter(|d| {
@@ -509,8 +452,6 @@ fn read_state(gestion: &Path) -> State {
         requests,
         gates_blind,
         running,
-        queued_launches: Value::Array(queued),
-        launches: Value::Object(launches),
         live_devs,
         waiting_prs,
     }
@@ -595,19 +536,6 @@ fn mailbox_ages(
 }
 
 // ---------------------------------------------------------------- one project
-
-/// Woke pairs of `.wakes.log` (`analizar_wakes`): `[t, [type, mailbox]]`.
-fn woke(events: &[(f64, Value)]) -> Vec<Value> {
-    let mut out = Vec::new();
-    for (t, ev) in events {
-        let text = ev.get("texto").and_then(Value::as_str).unwrap_or("");
-        let parts: Vec<&str> = text.split_whitespace().collect();
-        if parts.len() >= 8 && parts[4] == "woke" && parts[6] == "for" {
-            out.push(json!([t, ["", parts[3]]]));
-        }
-    }
-    out
-}
 
 /// One project's gatherer: tailed logs plus cached state.
 struct Pulse {
@@ -727,11 +655,6 @@ impl Pulse {
             .map(|(t, e)| json!([t, e]))
             .collect();
         let tokens_tail = self.tails.iter().find(|t| t.spec.name == "tokens");
-        let load_last = self
-            .events("carga")
-            .iter()
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, e)| e.clone());
         let mut coverage = Map::new();
         for t in self.tails.iter().filter(|t| COVERED.contains(&t.spec.name)) {
             coverage.insert(t.spec.name.to_string(), t.coverage());
@@ -756,16 +679,9 @@ impl Pulse {
             "tokens_mes": pairs(tokens_all),
             "tokens_ausente": tokens_tail.is_none_or(|t| t.absent),
             "tokens_desde": tokens_tail.map(|t| t.coverage()["desde"].clone()),
-            "costo": pairs(self.events("costo-fondo")),
-            "wakes": woke(self.events("wakes")),
-            "ticks": self.events("ticks").iter().map(|(t, _)| json!(t)).collect::<Vec<_>>(),
-            "carga_ultima": load_last,
             "cobertura_fuentes": coverage,
-            "aprobaciones": pairs(self.events("aprobaciones")),
             "abiertas": self.state.open,
             "pedidos": self.state.requests,
-            "por_lanzar": self.state.queued_launches,
-            "lanzamientos": self.state.launches,
             "buzones_edad": ages,
             "lineas_edad": idle,
             "devs_vivos": self.state.live_devs,
@@ -1042,50 +958,15 @@ impl Cost {
 
 // ---------------------------------------------------------------- views
 
-/// Single-project view (`Panel.refresco`).
-struct Single {
-    pulse: Pulse,
-    machine: Machine,
-    cost: Cost,
-    every: f64,
-    factor: u64,
-}
-
-impl Single {
-    fn refresh(&mut self, clock: &Clock) -> Value {
-        let before = cpu_ms();
-        let native = self.pulse.photo(clock);
-        let mut f = base_photo(&native);
-        for key in ["tokens", "lineas", "ciclo"] {
-            f[key] = native.get(key).cloned().unwrap_or(json!({}));
-        }
-        f["ayer_a_esta_hora"] = native.get("ayer").cloned().unwrap_or(json!({}));
-        f["ahora"]["en_curso"] = native.get("en_curso").cloned().unwrap_or(json!([]));
-        let load = f["ahora"]["carga"].clone();
-        f["ahora"]["carga"] = ahora_vivo(
-            &load,
-            &self.machine.measure(),
-            Some(self.pulse.state.live_devs as f64),
-            Some(self.pulse.state.running as f64),
-        );
-        self.factor = factor(&native);
-        let every = self.every * self.factor as f64;
-        f["costo"] = self.cost.record(before, every);
-        if let Some(last) = f["relojes"].as_array_mut().and_then(|r| r.last_mut()) {
-            last["cada"] = json!(every);
-        }
-        f
-    }
-}
-
-/// Every registered project plus the machine (`PanelMaquina`).
+/// Every registered project plus the machine (`PanelMaquina`): the only
+/// view. Per-project details stay local to the refresh; nothing is
+/// retained between refreshes beyond the tails and the cached state.
 struct Whole {
     pulses: Vec<Pulse>,
     machine: Machine,
     cost: Cost,
     every: f64,
     home: PathBuf,
-    details: Vec<Value>,
     factor: u64,
 }
 
@@ -1102,7 +983,6 @@ impl Whole {
                 "gestion": p.gestion.to_string_lossy(),
                 "foto": live_photo(base_photo(&native), p.state.live_devs, p.state.running),
                 "tokens": native.get("tokens").cloned().unwrap_or(json!({})),
-                "lineas": native.get("lineas").cloned().unwrap_or(json!({})),
                 "tope": factor(&native),
                 "sesiones": native.get("sesiones").cloned().unwrap_or(Value::Null),
                 "prs": p.state.waiting_prs,
@@ -1117,7 +997,6 @@ impl Whole {
             .first()
             .map(|d| d["foto"]["relojes"].clone())
             .unwrap_or(json!([]));
-        self.details = details;
         json!({
             "esquema": 1,
             "t": clock.now,
@@ -1177,64 +1056,9 @@ fn mode(is_tty: bool, json_mode: bool) -> Mode {
     }
 }
 
-/// Raw keys from the terminal (cbreak, no echo, no signals: Ctrl-C is a key).
-struct Keys {
-    saved: Option<String>,
-}
-
-impl Keys {
-    fn start(tx: mpsc::Sender<String>) -> Keys {
-        let saved = tty()
-            .and_then(|t| Command::new("stty").arg("-g").stdin(t).output().ok())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .filter(|s| !s.is_empty());
-        if let Some(t) = tty() {
-            let _ = Command::new("stty")
-                .args(["-icanon", "-echo", "-isig", "min", "1"])
-                .stdin(t)
-                .status();
-        }
-        std::thread::spawn(move || {
-            let Some(mut t) = tty() else { return };
-            let mut buf = [0u8; 16];
-            loop {
-                let Ok(n) = t.read(&mut buf) else { return };
-                if n == 0 {
-                    return;
-                }
-                let bytes = &buf[..n];
-                let key = if bytes[0] == 0x1b {
-                    match bytes.last() {
-                        Some(b'A') => "↑".to_string(),
-                        Some(b'B') => "↓".to_string(),
-                        Some(b'C') => "→".to_string(),
-                        Some(b'D') => "←".to_string(),
-                        _ => "\u{1b}".to_string(),
-                    }
-                } else {
-                    String::from_utf8_lossy(&bytes[..1]).to_string()
-                };
-                if tx.send(key).is_err() {
-                    return;
-                }
-            }
-        });
-        Keys { saved }
-    }
-}
-
-impl Drop for Keys {
-    fn drop(&mut self) {
-        if let (Some(saved), Some(t)) = (&self.saved, tty()) {
-            let _ = Command::new("stty").arg(saved).stdin(t).status();
-        }
-    }
-}
-
 // ---------------------------------------------------------------- entry
 
 struct Args {
-    gestion: Option<PathBuf>,
     every: f64,
     json: bool,
     once: bool,
@@ -1243,7 +1067,6 @@ struct Args {
 
 fn parse(args: &[String]) -> Result<Args, String> {
     let mut a = Args {
-        gestion: None,
         every: DEFAULT_EVERY_S,
         json: false,
         once: false,
@@ -1268,18 +1091,14 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--una-vez" => a.once = true,
             "-h" | "--help" => {
                 return Err(
-                    "uso: relay panel [gestion] [--cada S] [--json] [--una-vez] [--refrescos N]"
-                        .into(),
+                    "usage: relay panel [--cada S] [--json] [--una-vez] [--refrescos N]".into(),
                 )
             }
-            other if !other.starts_with('-') && a.gestion.is_none() => {
-                a.gestion = Some(PathBuf::from(other));
-            }
-            other => return Err(format!("argumento desconocido: {other}")),
+            other => return Err(format!("unknown argument: {other}")),
         }
     }
     if a.every < MIN_EVERY_S {
-        return Err("--cada debe ser ≥ 1 s".into());
+        return Err("--cada must be >= 1 s".into());
     }
     Ok(a)
 }
@@ -1317,21 +1136,6 @@ fn projects(home: &Path) -> Vec<Pulse> {
         .collect()
 }
 
-fn repo_of(home: &Path, gestion: &Path) -> Option<PathBuf> {
-    let target = std::fs::canonicalize(gestion).ok()?;
-    projects(home)
-        .into_iter()
-        .find(|p| std::fs::canonicalize(&p.gestion).ok().as_deref() == Some(target.as_path()))
-        .and_then(|p| p.repo)
-}
-
-fn name_of(p: &Path) -> String {
-    p.components()
-        .rfind(|c| matches!(c, std::path::Component::Normal(_)))
-        .map(|c| c.as_os_str().to_string_lossy().to_string())
-        .unwrap_or_default()
-}
-
 pub fn run(args: &[String]) -> i32 {
     let a = match parse(args) {
         Ok(a) => a,
@@ -1340,21 +1144,10 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    if let Some(g) = &a.gestion {
-        if !g.is_dir() {
-            eprintln!("panel: sin gestión: {}", g.display());
-            return 2;
-        }
-    }
     let is_tty = stdout_is_tty();
     let tz = tz_offset_s();
     let home = home();
     let style = mode(is_tty, a.json);
-    let cost = || Cost {
-        started: Instant::now(),
-        boot_ms: None,
-        n: 0,
-    };
     let limit = if a.refreshes > 0 {
         Some(a.refreshes)
     } else if a.once || !is_tty {
@@ -1362,54 +1155,21 @@ pub fn run(args: &[String]) -> i32 {
     } else {
         None
     };
-    if is_tty && !a.json && limit.is_none() {
-        return tabs(a, &home, tz, style);
-    }
+    // On a live TTY the global view redraws in place; anywhere else it
+    // streams one view per refresh. There are no keys: Ctrl-C stops.
+    let live = is_tty && !a.json && limit.is_none();
     let mut out = std::io::stdout();
     let mut done = 0u64;
-    let paint = |text: String, out: &mut std::io::Stdout| {
-        let _ = writeln!(out, "{text}");
-        let _ = out.flush();
-    };
-    if let Some(gestion) = a.gestion.clone() {
-        let repo = repo_of(&home, &gestion);
-        let mut view = Single {
-            pulse: Pulse::new(name_of(&gestion), gestion.clone(), repo),
-            machine: Machine { top: None },
-            cost: cost(),
-            every: a.every,
-            factor: 1,
-        };
-        loop {
-            let clock = Clock::at(epoch_now(), tz);
-            let f = view.refresh(&clock);
-            let text = if a.json {
-                f.to_string()
-            } else {
-                render(
-                    &f,
-                    width(),
-                    &view.pulse.name,
-                    a.every,
-                    &clock.hour(),
-                    Some(style),
-                )
-            };
-            paint(text, &mut out);
-            done += 1;
-            if limit.is_some_and(|l| done >= l) {
-                return 0;
-            }
-            std::thread::sleep(Duration::from_secs_f64(a.every * view.factor as f64));
-        }
-    }
     let mut view = Whole {
         pulses: projects(&home),
         machine: Machine { top: None },
-        cost: cost(),
+        cost: Cost {
+            started: Instant::now(),
+            boot_ms: None,
+            n: 0,
+        },
         every: a.every,
         home: home.clone(),
-        details: Vec::new(),
         factor: 1,
     };
     loop {
@@ -1418,89 +1178,20 @@ pub fn run(args: &[String]) -> i32 {
         let text = if a.json {
             f.to_string()
         } else {
-            render_machine(&f, width(), Some(style), &clock.hour(), a.every)
+            render_global(&f, width(), Some(style), &f["gates"])
         };
-        paint(text, &mut out);
+        if live {
+            let _ = writeln!(out, "\x1b[H\x1b[2J{text}");
+        } else {
+            let _ = writeln!(out, "{text}");
+        }
+        let _ = out.flush();
         done += 1;
         if limit.is_some_and(|l| done >= l) {
             return 0;
         }
         std::thread::sleep(Duration::from_secs_f64(a.every * view.factor as f64));
     }
-}
-
-/// Tabs: Global plus one per project; keys move without re-reading.
-fn tabs(a: Args, home: &Path, tz: f64, style: Mode) -> i32 {
-    let mut whole = Whole {
-        pulses: projects(home),
-        machine: Machine { top: None },
-        cost: Cost {
-            started: Instant::now(),
-            boot_ms: None,
-            n: 0,
-        },
-        every: a.every,
-        home: home.to_path_buf(),
-        details: Vec::new(),
-        factor: 1,
-    };
-    let mut active = 0;
-    if let Some(g) = &a.gestion {
-        let target = std::fs::canonicalize(g).ok();
-        match whole
-            .pulses
-            .iter()
-            .position(|p| std::fs::canonicalize(&p.gestion).ok() == target)
-        {
-            Some(i) => active = i + 1,
-            None => {
-                whole.pulses.push(Pulse::new(name_of(g), g.clone(), None));
-                active = whole.pulses.len();
-            }
-        }
-    }
-    let names: Vec<String> = std::iter::once("Global".to_string())
-        .chain(whole.pulses.iter().map(|p| p.name.clone()))
-        .collect();
-    let mut state = TabState::new(names, active);
-    let (tx, rx) = mpsc::channel();
-    let keys = Keys::start(tx);
-    let mut out = std::io::stdout();
-    let _ = write!(out, "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H");
-    let mut photos: Vec<Value> = Vec::new();
-    let mut hour = String::new();
-    let mut next = Instant::now();
-    loop {
-        if Instant::now() >= next {
-            let clock = Clock::at(epoch_now(), tz);
-            let machine = whole.refresh(&clock);
-            photos = std::iter::once(machine)
-                .chain(whole.details.iter().map(|d| d["foto"].clone()))
-                .collect();
-            hour = clock.hour();
-            next = Instant::now() + Duration::from_secs_f64(a.every * whole.factor as f64);
-        }
-        let text = draw(&state, &photos, width(), a.every, &hour, Some(style));
-        let _ = writeln!(out, "\x1b[H\x1b[2J{text}");
-        let _ = out.flush();
-        let wait = next.saturating_duration_since(Instant::now());
-        match rx.recv_timeout(wait) {
-            Ok(key) => {
-                let first = photos.first().cloned().unwrap_or(Value::Null);
-                if state.press(&key, &first) {
-                    break;
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                std::thread::sleep(wait);
-            }
-        }
-    }
-    let _ = write!(out, "\x1b[?25h\x1b[?1049l");
-    let _ = out.flush();
-    drop(keys);
-    0
 }
 
 #[cfg(test)]
@@ -1534,9 +1225,7 @@ mod tests {
 
     #[test]
     fn clock_finds_local_midnight_and_month_starts() {
-        // 2026-12-08 23:30:00 UTC is 20:30 at -03:00.
         let c = Clock::at(1_796_772_600.0, -3.0 * 3600.0);
-        assert_eq!(c.hour(), "20:30:00");
         assert_eq!(c.today, 1_796_698_800.0); // 2026-12-08 00:00 -03:00
         assert_eq!(c.month, 1_796_094_000.0); // 2026-12-01 00:00 -03:00
         assert_eq!(c.prev_month, 1_793_502_000.0); // 2026-11-01 00:00 -03:00
@@ -1573,21 +1262,5 @@ mod tests {
     fn local_stamps_with_offset_parse() {
         assert_eq!(stamp("2026-12-08 20:30 -0300"), Some(1_796_772_600.0));
         assert_eq!(stamp("2026-12-08 20:30:05 -0300"), Some(1_796_772_605.0));
-        assert_eq!(
-            line_stamp("2026-12-08 20:30 -0300 PM-x woke s for M-1"),
-            Some(1_796_772_600.0)
-        );
-    }
-
-    #[test]
-    fn woke_lines_become_pairs() {
-        let evs = vec![
-            (
-                1.0,
-                json!({"texto": "2026-12-08 20:00 -0300 PM-rust woke ses_1 for M-1"}),
-            ),
-            (2.0, json!({"texto": "2026-12-08 20:00 -0300 skip quiet"})),
-        ];
-        assert_eq!(woke(&evs), vec![json!([1.0, ["", "PM-rust"]])]);
     }
 }
