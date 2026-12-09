@@ -133,6 +133,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         "cola.reencolar_espera" => crate::alarma_merge::op_reencolar_espera(payload),
         "request.check_launch" => crate::launch_check::op_check_launch(payload),
         "request.check_duplicado" => crate::launch_check::op_check_duplicado(payload),
+        "request.check_mecanico" => crate::launch_check::op_check_mecanico(payload),
         "request.sign" => crate::firma_ops::op_sign(payload),
         "request.approve" => crate::firma_ops::op_approve(payload),
         "request.policy" => crate::firma_ops::op_policy(payload),

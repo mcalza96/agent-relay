@@ -77,6 +77,15 @@ nuevo en el reporte (que `entregar` exige citar) y ejecuta
 `dev_worktree.py entregar <inbox> --pedido <id> --commit <sha>` desde el worktree. Los rechazos
 por el código del dev (prefirma, candados, tests) siguen volviendo al PM.
 
+**Reintento y retoque mecánico.** `lanzar --retry` sin PR parte de la cabeza del intento
+anterior (SHA entregado o punta de su `dev/<id>`); el prompt nunca pide cherry-pick: si esa
+base choca con main, el lanzamiento avisa y parte de ella igual (el dev resuelve). Un
+relanzamiento mecánico se rehúsa con el comando del PM: verde sin entregar → `relay
+dev_worktree entregar <buzón> --pedido <id> --commit <sha>` desde su worktree; rojo solo en
+fases de `[retoque] fases` → `relay dev_worktree retocar <buzón> --pedido <id>`, que corre
+`[retoque] comandos` en ese worktree, commitea como PM con trailer `Retoque: <pedido>` y lo
+entrega de nuevo. Solo `--no-mecanico "<motivo>"` lo salta, y el motivo queda registrado.
+
 ## Two ways to run the board
 
 - **Board mode**: a kanban tool spawns devs from cards. Read `references/board-mode.md`. The most

@@ -258,6 +258,15 @@ def _review_pending(root: str, entry: dict, db_path: str | None = None) -> bool:
     return False
 
 
+def _rechazar_mecanico(root: str, ticket: str, intento: str, project: str) -> None:
+    """PM-MECHANICAL-BY-CODE 2: el binario decide (`request.check_mecanico` lee recibos, gates y [retoque])."""
+    rechazo = rust_puente.llamar("motor", {"op": "request.check_mecanico", "root": root,
+                                           "ticket": ticket, "intento": intento,
+                                           "proyecto": project}).get("rechazo")
+    if rechazo:
+        raise ValueError(rechazo)
+
+
 def read_dev_prompt(path: str, ticket: str) -> str:
     """El prompt del dev; si no abre con `TO:`, se lo pone el lanzador desde el ticket
     (`TO: dev-<ticket>`, la convención de los prompts reales) en vez de rechazarlo."""
@@ -276,7 +285,7 @@ def _linea_limpia(root: str, linea: str) -> None:
         raise ValueError(respuesta["error"])
 
 
-def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None, harness: str | None = None) -> str:
+def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = None, *, retry: bool = False, project: str | None = None, linea: str | None = None, harness: str | None = None, no_mecanico: str | None = None) -> str:
     """Encola un pedido en la cola de `inbox`. Vuelve al instante con el id del pedido."""
     sender = sender or pm
     if not NAME.match(pm):
@@ -336,6 +345,8 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                     and status_recibo(root, e.get("id") or "") not in FINAL]
         if previous and not retry and _review_pending(root, previous[-1]):
             raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
+        if retry and not no_mecanico and previous:
+            _rechazar_mecanico(root, ticket, previous[-1].get("id") or "", project or "")
         exigir_descongelado(root, project, ticket, lanzables._archivos_ticket, gestion)
         stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
         uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
@@ -353,6 +364,8 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
             data["expected"] = expected
         if linea:
             data["linea"] = linea
+        if no_mecanico:
+            data["no_mecanico"] = no_mecanico
         escribir_estado(path, data)
     for pid in bloqueados:
         _superseder_bloqueado(root, pid, uniq)

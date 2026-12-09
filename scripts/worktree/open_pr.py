@@ -22,21 +22,22 @@ def _decidir(op: str, payload: dict):  # a binary decision; its rejection is a V
 
 def _recibo_lite(datos: dict) -> dict:  # the receipt fields the binary reads
     return {"id": datos.get("id"), "ticket": datos.get("ticket"), "rama": datos.get("branch"),
-            "estado": datos.get("status"), "pr": datos.get("pr"),
+            "estado": datos.get("status"), "sha": datos.get("commit") or datos.get("sha"),
+            "pr": datos.get("pr"),
             "pr_rama": datos.get("pr_branch") or datos.get("pr_abierta_rama"),
             "pr_abierta": datos.get("pr_abierta"),
             "pr_abierta_rama": datos.get("pr_abierta_rama")}
-
-
-def git(repo: str, *args: str) -> str:
-    """Único punto de los comandos git de este módulo; delega en `nucleo.git`."""
-    return nucleo.git(repo, *args)
 
 
 def tickets_por_id(root: str) -> dict[str, str]:
     """id → ticket según el log de lanzamientos; completa recibos escritos sin `ticket`."""
     return {e["id"]: e["ticket"] for e in nucleo.launch_records(root)
             if e.get("id") and e.get("ticket")}
+
+
+def _entradas(root: str) -> tuple:  # receipts + id→ticket for the binary
+    recibos = [_recibo_lite({**datos, "id": pid}) for pid, datos, _ in nucleo.recibos(root)]
+    return recibos, tickets_por_id(root)
 
 
 def rama_de_pr(root: str, ticket: str):
@@ -59,18 +60,22 @@ def rama_de_pr(root: str, ticket: str):
 def reusar_rama(root: str, entry: dict) -> dict:
     """RETRY-MISMA-PR: un --retry con PR abierta trabaja en la rama de esa PR.
 
-    Primitiva común: la llama el lanzador antes de `prepare` y `asegurar` antes
-    de empujar, así pedido y PR apuntan a la misma rama sin parchear al PM.
+    Sin PR, el reintento parte de la cabeza previa (SHA entregado o punta de su
+    rama): el prompt nunca necesita cherry-pick. Primitiva común del lanzador.
     """
+    recibos, por_id = _entradas(root)
+    lanzamientos = [{"id": e.get("id"), "ticket": e.get("ticket"), "rama": e.get("branch")}
+                    for e in nucleo.launch_records(root)]
     salida = _decidir("reusar_rama", {
-        "retry": bool(entry.get("retry")), "linea": entry.get("linea"),
-        "recibos": [_recibo_lite({**datos, "id": pid})
-                    for pid, datos, _ruta in nucleo.recibos(root)],
-        "por_id": tickets_por_id(root), "ticket": entry.get("ticket") or entry["id"]})
-    if salida.get("ninguno"):
-        return entry
-    entry.update(rama_pr=salida["rama_pr"], branch=salida["branch"],
-                 pr_retry=salida["pr_retry"])
+        "retry": bool(entry.get("retry")), "linea": entry.get("linea"), "pid": entry["id"],
+        "recibos": recibos, "por_id": por_id, "ticket": entry.get("ticket") or entry["id"],
+        "lanzamientos": lanzamientos})
+    if salida.get("rama_pr"):
+        entry.update(rama_pr=salida["rama_pr"], branch=salida["branch"],
+                     pr_retry=salida["pr_retry"])
+    elif salida.get("base_previa"):
+        entry.update(base_previa=salida["base_previa"], rama_previa=salida["rama_previa"],
+                     intento_previo=salida["intento_previo"])
     return entry
 
 
