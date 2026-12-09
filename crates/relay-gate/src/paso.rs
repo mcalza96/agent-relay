@@ -63,7 +63,12 @@ pub fn topes(casa: &Path) -> (usize, usize) {
         .ok()
         .and_then(|t| t.parse::<toml::Table>().ok())
         .and_then(|t| t.get("topes").and_then(toml::Value::as_table).cloned());
-    let entero = |k: &str| tabla.as_ref().and_then(|t| t.get(k)).and_then(toml::Value::as_integer);
+    let entero = |k: &str| {
+        tabla
+            .as_ref()
+            .and_then(|t| t.get(k))
+            .and_then(toml::Value::as_integer)
+    };
     let concurrencia = entero("gate_concurrencia")
         .filter(|n| *n >= 1)
         .map_or(CONCURRENCIA_DEFECTO, |n| n as usize);
@@ -92,11 +97,20 @@ pub struct Paso {
 ///
 /// `yo` is this step's pid: it owns a claimed row only until the child's
 /// pid is written, so the row never looks orphaned in between.
-pub fn paso(gestion: &Path, cupo: Cupo, lanzador: &mut dyn Lanzador, yo: i64) -> Result<Paso, Error> {
+pub fn paso(
+    gestion: &Path,
+    cupo: Cupo,
+    lanzador: &mut dyn Lanzador,
+    yo: i64,
+) -> Result<Paso, Error> {
     let mut hecho = Paso::default();
-    while let Some(fila) =
-        cola_io::claim(gestion, cupo.concurrencia, cupo.carril, cupo.entregas_primero, yo)?
-    {
+    while let Some(fila) = cola_io::claim(
+        gestion,
+        cupo.concurrencia,
+        cupo.carril,
+        cupo.entregas_primero,
+        yo,
+    )? {
         match lanzador.lanzar(gestion, &fila) {
             Ok(pid) => {
                 cola_io::anotar_dueno(gestion, &fila.id, pid)?;

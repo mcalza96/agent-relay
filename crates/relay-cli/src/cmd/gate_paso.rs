@@ -69,12 +69,11 @@ impl Lanzador for Hijo {
             .map_err(|e| e.to_string())?;
         let hijo = cmd
             .env_clear()
-            .envs(relay_engine::merge_encolar::entorno_sin_identidad(&self.relay))
+            .envs(relay_engine::merge_encolar::entorno_sin_identidad(
+                &self.relay,
+            ))
             .env("RELAY_DESDE_RUST", "1")
-            .env(
-                "PYTHONPATH",
-                raiz.join("scripts").display().to_string(),
-            )
+            .env("PYTHONPATH", raiz.join("scripts").display().to_string())
             .current_dir(gestion)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

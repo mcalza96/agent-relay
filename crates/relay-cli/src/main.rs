@@ -67,10 +67,10 @@ mod gate;
 mod gate_cola;
 #[path = "cmd/gate_cola_git.rs"]
 mod gate_cola_git;
-#[path = "cmd/gate_paso.rs"]
-mod gate_paso;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
+#[path = "cmd/gate_paso.rs"]
+mod gate_paso;
 #[path = "cmd/inbox.rs"]
 mod inbox;
 #[path = "cmd/inbox_encargo.rs"]
