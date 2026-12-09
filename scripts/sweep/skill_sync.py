@@ -7,9 +7,10 @@ own consumer `relay skill_al_dia <inbox>`, and `mergear` calls it after every
 merge; `relay <module>` keeps calling `verificar()` alone (last fetch, no net).
 
 Decisions live in the binary (`skill.*` ops over `core/rust_puente.py`): this
-module gathers the git state and performs the effects (fetch, merge, compile,
-publish, mailbox sends). User-facing strings stay in Spanish, like the
-behavior they preserve.
+module gathers the git state and performs the effects (fetch, merge, mailbox
+sends). The compile, sign and publish of the binary run in the binary
+(`skill.publish_binary`, RUST-FIRMA-ESTABLE). User-facing strings stay in
+Spanish, like the behavior they preserve.
 """
 from __future__ import annotations
 
@@ -183,34 +184,6 @@ def estado(git, skill: str) -> dict:
             "atras": atras, "adelante": adelante, "esperado": esperado}
 
 
-def _compilar(skill: str) -> Path | None:
-    """`cargo build --release` in the skill; None under suite (no real processes)."""
-    import core.config as gestion
-    if gestion.en_suite():
-        return None
-    proc = subprocess.run(["cargo", "build", "--release"], cwd=skill,
-                          capture_output=True, text=True, timeout=600)
-    if proc.returncode:
-        detalle = (proc.stderr or proc.stdout).strip().splitlines()
-        raise ValueError("cargo build --release: %s" % (detalle[0] if detalle else "falló"))
-    return Path(skill) / "target" / "release" / "relay"
-
-
-def _instalar(fuente: Path, skill: str) -> Path:
-    """Publish `bin/relay` with an atomic rename: never a half binary."""
-    destino = Path(skill) / "bin" / "relay"
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    temporal = destino.with_name("relay.tmp")
-    try:
-        shutil.copy2(fuente, temporal)
-        os.chmod(temporal, 0o755)
-        os.replace(temporal, destino)
-    finally:
-        if temporal.exists():
-            temporal.unlink()
-    return destino
-
-
 def _ruta_marca_binario(skill: str) -> Path | None:
     """The mark lives in the git-dir (like the lock): never dirties `status`."""
     entrada = Path(skill) / ".git"
@@ -248,32 +221,33 @@ def _sha_binario(skill: str) -> str | None:
         return None
 
 
-def avanzar(git, skill: str, remoto: str, destino: str | None = None,
-            compilar=None, instalar=None) -> str:
+def avanzar(git, skill: str, remoto: str, destino: str | None = None) -> str:
     """Advance to the already-fetched ref (or green sha, P2) and publish the binary.
 
-    When the compile fails or yields no binary, roll back to the previous head
-    (`git reset --hard`) and raise: never a new skill without a binary.
-    `compilar(skill)` and `instalar(fuente, skill)` are the seam for tests
-    (doubles, no real cargo); None uses the real ones.
+    When the publish fails, roll back to the previous head (`git reset
+    --hard`) and raise: never a new skill without a binary. The compile,
+    sign and install run in the relay binary (`skill.publish_binary`,
+    RUST-FIRMA-ESTABLE); this bridge only gathers the git state.
     """
-    if compilar is None:
-        compilar = _compilar
-    if instalar is None:
-        instalar = _instalar
     viejo = git(skill, "rev-parse", "HEAD")
     git(skill, "merge", "--ff-only", destino or remoto)
-    return _publicar(git, skill, viejo, compilar, instalar)
+    return _publicar(git, skill, viejo)
 
 
-def _publicar(git, skill: str, viejo: str, compilar, instalar) -> str:
-    """Compile, publish and mark the binary; roll back to `viejo` on failure."""
+def _publicar(git, skill: str, viejo: str) -> str:
+    """Publish the compiled, signed binary; roll back to `viejo` on failure."""
+    import core.config as gestion
+    if gestion.en_suite():
+        # SUITE-SIN-HIJOS: no real processes under the suite; the mark still
+        # moves so the freshness check sees this head as published.
+        head = git(skill, "rev-parse", "HEAD")
+        _marcar_binario(skill, head)
+        return head
     try:
-        fuente = compilar(skill)
-        if fuente is not None:
-            if not fuente.is_file():
-                raise ValueError("sin binario compilado: %s" % fuente)
-            instalar(fuente, skill)
+        respuesta = _responder("skill.publish_binary", {"skill": skill})
+        aviso = (respuesta.get("notice") or "").strip()
+        if aviso:
+            print("skill publish: %s" % aviso, file=sys.stderr)
     except Exception:
         git(skill, "reset", "--hard", viejo)
         raise
@@ -282,17 +256,13 @@ def _publicar(git, skill: str, viejo: str, compilar, instalar) -> str:
     return head
 
 
-def recompilar(git, skill: str, compilar=None, instalar=None) -> str:
+def recompilar(git, skill: str) -> str:
     """Publish the binary of the current HEAD without merging (manual-pull way out).
 
     Shares `_publicar` with `avanzar`: same rollback and same mark, no second
     advance door.
     """
-    if compilar is None:
-        compilar = _compilar
-    if instalar is None:
-        instalar = _instalar
-    return _publicar(git, skill, git(skill, "rev-parse", "HEAD"), compilar, instalar)
+    return _publicar(git, skill, git(skill, "rev-parse", "HEAD"))
 
 
 def _ya_avisado(raiz: str, sha: str) -> bool:

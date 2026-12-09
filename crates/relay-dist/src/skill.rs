@@ -6,9 +6,12 @@
 //! children keep running on their snapshot either way.
 //!
 //! Decisions live here; the Python bridge gathers the git state and performs
-//! the effects (fetch, clone, compile, mailbox sends). User-facing strings
-//! stay in Spanish, like the Python they replace (PLAN 6.0: daily operation
-//! runs in Spanish, the public surface in English).
+//! the effects (fetch, merge, mailbox sends). Building, signing and
+//! publishing the binary run here too (`skill.publish_binary`, RUST-56 keeps
+//! the freshness mark). User-facing strings stay in Spanish, like the Python
+//! they replace (PLAN 6.0: daily operation runs in Spanish, the public
+//! surface in English); the signing flow added in RUST-FIRMA-ESTABLE speaks
+//! English.
 
 use serde_json::{json, Value};
 
@@ -372,6 +375,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
             Ok(json!({"ajeno": ok && cargados.intersection(&tocados).next().is_none()}))
         }
         "skill.snapshot" | "skill.publicar" => super::snapshot::atender(payload),
+        "skill.publish_binary" => super::firma::atender(payload),
         "skill.vigentes" => super::entradas::atender(payload),
         _ => Err(format!("skill: op desconocida ({op})")),
     }
