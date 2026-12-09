@@ -153,14 +153,19 @@ fn zonas_protegidas_deciden_firmas_requeridas() {
     assert!(!toca_zona(&zonas, &["scripts/worktree/away.py"]));
     assert!(!toca_zona(&zonas, &[]));
     assert!(!toca_zona(&[], &["crates/relay-gate/src/borrados.rs"]));
-    // Outside the zones nothing is required: `revisar ok` plus the gate merge.
+    // Outside the zones nothing is required without UI: `revisar ok` plus the gate merge.
     assert_eq!(
         politica_zonas(false, false, None).unwrap(),
         Vec::<String>::new()
     );
+    // With UI the preview rule always applies, even outside every zone.
     assert_eq!(
         politica_zonas(true, false, Some(&["po".to_string()])).unwrap(),
-        Vec::<String>::new()
+        vec!["po".to_string()]
+    );
+    assert_eq!(
+        politica_zonas(true, false, None).unwrap(),
+        vec!["po".to_string()]
     );
     // Inside the zones the usual policy still applies.
     assert_eq!(

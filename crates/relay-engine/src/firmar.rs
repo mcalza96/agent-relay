@@ -84,8 +84,9 @@ pub fn toca_zona(zonas: &[String], archivos: &[&str]) -> bool {
 
 /// Required roles with protected zones in force (APPROVALS-TO-PM).
 ///
-/// A PR whose diff touches no protected zone needs no signature: the PM's
-/// `revisar ok` plus a green gate merge it. Inside a zone the usual
+/// A PR without UI whose diff touches no protected zone needs no signature:
+/// the PM's `revisar ok` plus a green gate merge it. With UI the preview
+/// rule always applies, even outside every zone. Inside a zone the usual
 /// `politica` applies. Callers fail closed: an unknown diff counts as
 /// touching, so this function never sees the unknown case as `false`.
 pub fn politica_zonas(
@@ -93,7 +94,7 @@ pub fn politica_zonas(
     toca: bool,
     configuradas: Option<&[String]>,
 ) -> Result<Vec<String>, String> {
-    if toca {
+    if ui || toca {
         politica(ui, configuradas)
     } else {
         Ok(Vec::new())
