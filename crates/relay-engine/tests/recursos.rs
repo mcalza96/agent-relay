@@ -255,3 +255,37 @@ fn the_sweep_frees_terminal_and_orphan_rows_and_keeps_open_ones() {
         .iter()
         .all(|r| r.action != "free-all" || r.reason.is_none()));
 }
+
+/// Terminal-receipt reconciliation only touches terminal receipts whose
+/// worktree still exists, and still fails closed without a launch entry.
+#[test]
+fn reconcile_terminal_skips_open_receipts_and_missing_worktrees() {
+    let root = tempfile::tempdir().unwrap();
+    let lanzar = root.path().join(".lanzar");
+    std::fs::create_dir_all(&lanzar).unwrap();
+    let vivo = tempfile::tempdir().unwrap();
+    let recibos = [
+        (
+            "A--PM--1",
+            "delivered",
+            vivo.path().to_string_lossy().to_string(),
+        ),
+        (
+            "B--PM--2",
+            "superseded",
+            "/nonexistent/relay/worktree".to_string(),
+        ),
+        (
+            "C--PM--3",
+            "descartado",
+            vivo.path().to_string_lossy().to_string(),
+        ),
+    ];
+    for (id, status, dir) in &recibos {
+        let cuerpo = json!({"id": id, "status": status, "directory": dir});
+        std::fs::write(lanzar.join(format!("{id}.delivery")), cuerpo.to_string()).unwrap();
+    }
+    let lines = relay_engine::recursos::reconcile_terminal(root.path(), &relay_git::arbol::GitCli);
+    assert!(lines.is_empty(), "{lines:?}");
+    assert!(vivo.path().is_dir(), "no launch entry keeps the worktree");
+}

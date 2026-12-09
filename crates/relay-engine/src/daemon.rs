@@ -323,7 +323,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                     let efectos = crate::efectos_motor::EfectosMotor { raiz: &raiz };
                     let _ = relay_avisos::drenar::pasar(&base, &raiz, ahora as i64, &efectos);
                     // 3a. Stuck tickets become obligations (EVENTOS-TRABADOS).
-                    let lineas = crate::trabados_pase::pasar_si_toca(
+                    let mut lineas = crate::trabados_pase::pasar_si_toca(
                         &base,
                         &raiz,
                         Some(casa),
@@ -331,6 +331,13 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                         &cuando,
                         &efectos,
                     );
+                    // 3b. Terminal requests whose worktree outlived the
+                    // transition effect (live session at the time) free it
+                    // once the guards allow.
+                    lineas.extend(crate::recursos::reconcile_terminal(
+                        &raiz,
+                        &relay_git::arbol::GitCli,
+                    ));
                     if !lineas.is_empty() {
                         use std::io::Write;
                         if let Ok(mut log) = std::fs::OpenOptions::new()
