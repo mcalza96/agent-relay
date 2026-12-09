@@ -277,6 +277,10 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     let hecho = marcar(root, id, campos, None)?;
     retirar_si_huerfana(root, &entry, hecho)
 }
+/// A green gate leaves en_gate until signed: only a live queue row runs.
+fn gate_vivo(root: &Path, id: &str) -> bool {
+    relay_engine::vida_lecturas::en_gate(root.parent().unwrap_or(root), Some(id), None)
+}
 
 /// A pending or superseded delivery is retired over its commit.
 fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
@@ -299,11 +303,13 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
             ));
         }
         "delivered" | "superseded" => {}
+        "en_gate" if !gate_vivo(root, id) => {}
+        "en_gate" => return Err("su gate corre o está en cola; espera el veredicto".into()),
         _ => return Err("solo una entrega pendiente o superada se descarta".into()),
     }
     let project = PathBuf::from(texto(&entry, "project"));
     let tip = resolve(git, &project, texto(&data, "commit"))?;
-    if estado == "delivered" && en_main(git, &project, &tip) {
+    if estado != "superseded" && en_main(git, &project, &tip) {
         return Err("el commit entregado ya está integrado en main: usa cerrar".into());
     }
     exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;

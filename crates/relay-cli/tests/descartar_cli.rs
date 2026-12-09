@@ -136,6 +136,15 @@ fn a_delivery_is_retired_over_its_commit() {
     let (code, _, err) = sup.descartar(ID, "superada");
     assert_eq!(code, 0, "{err}");
     assert_eq!(sup.recibo()["status"], "descartado");
+
+    let verde = Mundo::nuevo();
+    verde.entregar("en_gate");
+    let (code, _, err) = verde.descartar(ID, "gate verde sin firma, se relanza");
+    assert_eq!(
+        code, 0,
+        "an en_gate receipt with no live gate row retires: {err}"
+    );
+    assert_eq!(verde.recibo()["status"], "descartado");
 }
 
 /// Final, foreign and integrated deliveries are not discarded (was
