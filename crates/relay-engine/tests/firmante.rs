@@ -5,6 +5,7 @@
 use relay_engine::firmante::{
     adapters, sesion_actual, sesion_registrada, Adapter, Firmante, Sistema,
 };
+use relay_harness::cli_harness::CliHarness;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
@@ -155,20 +156,49 @@ fn without_a_session_id_a_registered_mailbox_fails_closed() {
     );
 }
 
-/// The manifests and the Python adapters name the same variables and
-/// executables while both exist.
+/// The manifests and the live adapters name the same variables and
+/// executables. Python-backed adapters keep `harness.py` as the live
+/// source (opencode, ficticio); migrated ones answer through
+/// [`CliHarness`] (claude, codex), whose launch argv carries the
+/// manifest executable. An adapter with neither source fails here by
+/// name instead of drifting silently.
 #[test]
 fn every_manifest_matches_its_python_adapter() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters");
     let todos = adapters(&dir);
     assert!(todos.iter().any(|a| a.nombre == "claude"));
     for a in todos {
-        let py = std::fs::read_to_string(dir.join(&a.nombre).join("harness.py")).unwrap();
-        for v in &a.variables_sesion {
-            assert!(py.contains(&format!("\"{v}\"")), "{}: {v}", a.nombre);
-        }
-        for e in &a.ejecutables {
-            assert!(py.contains(&format!("\"{e}\"")), "{}: {e}", a.nombre);
+        if let Ok(py) = std::fs::read_to_string(dir.join(&a.nombre).join("harness.py")) {
+            for v in &a.variables_sesion {
+                assert!(py.contains(&format!("\"{v}\"")), "{}: {v}", a.nombre);
+            }
+            for e in &a.ejecutables {
+                assert!(py.contains(&format!("\"{e}\"")), "{}: {e}", a.nombre);
+            }
+        } else {
+            assert!(
+                !a.ejecutables.is_empty(),
+                "{}: no ejecutables in adapter.toml",
+                a.nombre
+            );
+            assert!(
+                !a.variables_sesion.is_empty(),
+                "{}: no variables_sesion in adapter.toml",
+                a.nombre
+            );
+            let h = match a.nombre.as_str() {
+                "claude" => CliHarness::claude(
+                    &a.ejecutables[0],
+                    Path::new("/fake/hook.js").to_path_buf(),
+                    Box::new(|_| None),
+                ),
+                "codex" => CliHarness::codex(&a.ejecutables[0]),
+                otro => {
+                    panic!("{otro}: adapter.toml without harness.py and without CliHarness support")
+                }
+            };
+            let argv = h.comando_aviso("aviso", "ses-1", None);
+            assert_eq!(argv[0], a.ejecutables[0], "{}", a.nombre);
         }
     }
 }
