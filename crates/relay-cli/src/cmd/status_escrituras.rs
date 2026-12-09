@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use relay_board::{derivar, escribir, filas, mando, reunir};
+use relay_board::{escribir, filas, mando, reunir};
 
 use crate::status::{diferencias, gestion_de, sellos, tablero_de};
 
@@ -30,12 +30,10 @@ fn escribe_decision(
         return Err(format!("{ticket}: fila duplicada en {rutas}"));
     }
     let (ruta, _, celdas) = &rows[0];
+    // Only the NEW state is checked against the derived ones
+    // (`mando::validar_marcar`): a derived row (pending, in progress…) is
+    // exactly what a manual decision (dropped, deferred) moves out of.
     let actual = filas::estado_de(celdas.get(3).map_or("", String::as_str)).unwrap_or_default();
-    if derivar::DERIVADOS.contains(&actual.as_str()) && verbo == "marcar" {
-        return Err(format!(
-            "{ticket}: {actual} se deriva de los recibos y de main; no se escribe a mano"
-        ));
-    }
     if actual == "dropped" {
         return Err(format!(
             "{ticket}: dropped es final (los derivados se recalculan, no se escriben)"
