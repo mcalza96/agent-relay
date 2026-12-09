@@ -105,7 +105,7 @@ pub fn puede_lanzar(yo: &str, tope: u64, entradas: &[CupoEntrada]) -> (bool, Opt
     } else {
         return (true, None);
     };
-    let parte = tope as f64 / gestiones.len() as f64;
+    let parte = crate::cupo::parte_justa(usize::try_from(tope).unwrap_or(usize::MAX));
     let total: u64 = gestiones.iter().map(|e| e.vivos).sum();
     if total >= tope {
         return (false, Some(format!("sin cupo de máquina ({total}/{tope})")));

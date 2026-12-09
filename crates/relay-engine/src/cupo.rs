@@ -85,13 +85,17 @@ impl Cupo {
     }
 }
 
-/// Fair share of one project: the cap split over the known projects.
-pub fn parte_justa(tope: usize, proyectos: usize) -> f64 {
-    if proyectos == 0 {
-        tope as f64
-    } else {
-        tope as f64 / proyectos as f64
-    }
+/// Slots every project is guaranteed (owner, 2026-12-09): with a 12 cap,
+/// `a` may hold 8 and `b` 4; a third project with demand still gets up to 4
+/// as soon as slots free up, because whoever holds more than 4 yields.
+pub const PRIORIDAD_POR_PROYECTO: usize = 4;
+
+/// Guaranteed share of one project: [`PRIORIDAD_POR_PROYECTO`], never more
+/// than the machine cap. Not the cap split over the projects: that let a
+/// second project with demand hold the first at 6 while it needed only 4.
+#[must_use]
+pub fn parte_justa(tope: usize) -> f64 {
+    PRIORIDAD_POR_PROYECTO.min(tope) as f64
 }
 
 /// Machine-wide floor: free GB on the gestion volume below this refuses.
@@ -202,8 +206,7 @@ pub fn puede_lanzar(
     if total >= tope {
         return (false, Some(format!("sin cupo de máquina ({total}/{tope})")));
     }
-    let proyectos = conteo.len().max(1);
-    let parte = parte_justa(tope, proyectos);
+    let parte = parte_justa(tope);
     let propios = conteo.get(yo).copied().unwrap_or(0);
     if (propios as f64) < parte {
         return (true, None);

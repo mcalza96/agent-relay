@@ -123,28 +123,45 @@ fn cupo_lleno_rechaza() {
     assert_eq!(cupo.vivos_de("p1"), 1);
 }
 
-/// Fair share: below the share it launches; over it with a waiting project
-/// it yields; over it with no demand it still launches.
+/// Guaranteed share (owner, 2026-12-09): each project has 4 of the 12
+/// slots; free slots are lent. `a` 8 + `b` 4 is legal; a new `c` with demand
+/// stops `a` from taking more, and `c` launches up to its 4.
 #[test]
 fn parte_justa_por_proyecto() {
     let sanos = Recursos::default();
-    let tope = 4;
-    let conteo = HashMap::from([("a".to_string(), 1), ("b".to_string(), 0)]);
-    let (puede, razon) = puede_lanzar(tope, &conteo, "a", &|_| false, &sanos, 20.0);
-    assert!(puede, "bajo la parte lanza: {razon:?}");
+    let tope = 12;
+    let h = |v: &[(&str, usize)]| -> HashMap<String, usize> {
+        v.iter().map(|(k, n)| ((*k).to_string(), *n)).collect()
+    };
 
-    let lleno = HashMap::from([("a".to_string(), 2), ("b".to_string(), 2)]);
-    let (puede, razon) = puede_lanzar(tope, &lleno, "a", &|_| true, &sanos, 20.0);
-    assert!(!puede, "la máquina llena no lanza");
+    let solo = h(&[("a", 4), ("b", 0)]);
+    let (puede, razon) = puede_lanzar(tope, &solo, "a", &|_| false, &sanos, 20.0);
+    assert!(puede, "sin demanda ajena se presta lo libre: {razon:?}");
+
+    let ocho_cuatro = h(&[("a", 7), ("b", 4)]);
+    let (puede, razon) = puede_lanzar(tope, &ocho_cuatro, "a", &|_| true, &sanos, 20.0);
+    assert!(
+        puede,
+        "b ya tiene sus 4: a sube a 8 aunque b espere: {razon:?}"
+    );
+
+    let b_bajo = h(&[("a", 6), ("b", 3)]);
+    let (puede, razon) = puede_lanzar(tope, &b_bajo, "a", &|o| o == "b", &sanos, 20.0);
+    assert!(!puede, "b bajo sus 4 con demanda: a sobre 4 espera");
+    assert!(razon
+        .unwrap_or_default()
+        .contains("parte justa llena (6/4)"));
+
+    let llega_c = h(&[("a", 8), ("b", 3), ("c", 0)]);
+    let (puede, _) = puede_lanzar(tope, &llega_c, "c", &|_| true, &sanos, 20.0);
+    assert!(puede, "c entra bajo su prioridad");
+    let (puede, _) = puede_lanzar(tope, &llega_c, "a", &|o| o == "c", &sanos, 20.0);
+    assert!(!puede, "a sobre 4 cede a c");
+
+    let lleno = h(&[("a", 8), ("b", 4), ("c", 0)]);
+    let (puede, razon) = puede_lanzar(tope, &lleno, "c", &|_| true, &sanos, 20.0);
+    assert!(!puede, "máquina llena: c espera a que a libere");
     assert!(razon.unwrap_or_default().contains("sin cupo"));
-
-    let desigual = HashMap::from([("a".to_string(), 2), ("b".to_string(), 0)]);
-    let (puede, razon) = puede_lanzar(tope, &desigual, "a", &|o| o == "b", &sanos, 20.0);
-    assert!(!puede, "sobre la parte con demanda espera");
-    assert!(razon.unwrap_or_default().contains("parte justa"));
-
-    let (puede, _) = puede_lanzar(tope, &desigual, "a", &|_| false, &sanos, 20.0);
-    assert!(puede, "sobre la parte sin demanda lanza");
 }
 
 /// GUARDA-RECURSOS: low disk refuses before the quota, naming both amounts.
