@@ -183,6 +183,18 @@ impl<A> OpencodeHarness<A> {
         self.tienda.detalle(sid)
     }
 
+    /// Asks the service to compact `sid` (`session.compact`, queued like a
+    /// prompt); `true` when the call went out.
+    pub fn compactar(&mut self, sid: &str) -> bool
+    where
+        A: ApiOpencode,
+    {
+        let datos = serde_json::json!({"delivery": "queue"}).to_string();
+        self.api
+            .api("session.compact", Some(sid), Some(&datos), &[])
+            .is_ok()
+    }
+
     /// Tokens of the last assistant turn of `sid`.
     #[must_use]
     pub fn contexto(&self, sid: &str) -> Option<i64> {

@@ -30,6 +30,8 @@ mod check_report;
 mod config;
 #[path = "cmd/deploy.rs"]
 mod deploy;
+#[path = "cmd/despertar.rs"]
+mod despertar;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
 #[path = "cmd/dev_worktree_abrir.rs"]
@@ -751,6 +753,12 @@ fn main() {
             let args = remaining(&matches, subcommand);
             if dev_worktree::is_native(&args) {
                 std::process::exit(dev_worktree::run(&args));
+            }
+        }
+        "despertar" => {
+            let args = remaining(&matches, subcommand);
+            if despertar::is_native(&args) {
+                std::process::exit(despertar::run(&args));
             }
         }
         "inbox" => {
