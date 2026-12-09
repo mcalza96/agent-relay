@@ -4,7 +4,7 @@ hijo (`gate_concurrencia`): merge primero, sobre la fusión F; entrega sobre el 
 """
 from __future__ import annotations
 
-import concurrent.futures, core.paths as _paths
+import subprocess, core.paths as _paths
 from core.records import GATE_VIVOS as VIVOS, gate_leer as _leer, gate_orden as _orden  # CORTE-CAPAS-BOARD: capa 0
 import contextlib
 import fcntl
@@ -13,10 +13,9 @@ from worktree import evidence as evidencia
 from gate import gate_status as gate_estado
 from worktree import state as nucleo
 from messaging.store import proyectar_recibo
-from core import installation
 from core import rust_puente
 import json
-import messaging.routing as ruteo, sweep.skill_sync as skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
+import messaging.routing as ruteo  # R3 (M-2281): acción directa; arista en capas.txt
 from gate.queue_exec import (  # M-6513: ejecución y avisos viven en queue_exec
     _avisar,
     _ejecutar,
@@ -26,17 +25,14 @@ from gate.queue_exec import (  # M-6513: ejecución y avisos viven en queue_exec
     ejecutar_merge,
 )
 _despertar = None  # se fija tras definir `despertar` (candado: tests vecinos)
-from gate import boundary as frontera
 from subprocess import Popen
 from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: huerfano() es primitiva baja
 from worktree import approvals as _aprobaciones  # reintentos y avisos de infra (única política)
 import os
 import signal
 import sys
-import threading
 import time
 from datetime import datetime
-from pathlib import Path
 # CORTE-CAPAS-MAILBOX R3: sin service locator; `seccion_check` se llama directo desde el buzón.
 
 try:
@@ -46,8 +42,6 @@ except ImportError:  # pragma: no cover - sin resource no hay CPU/RSS
 
 COLA = "gate-cola.jsonl"
 BLOQUEO = "gate-cola.lock"
-DRENADOR = "gate-drenador.lock"
-MENSAJE_DRENADOR = "la cola la drena el worker {pid}; se encola y listo"
 
 # Un solo tipo de cola por pedido: el merge pasa antes que la entrega.
 TIPOS = ("merge", "entrega")
@@ -86,20 +80,6 @@ def _bloqueo(gestion: str):
             fcntl.flock(candado, fcntl.LOCK_EX)
             yield
     return _dentro()
-
-
-def _ruta_drenador(gestion: str) -> str:
-    return os.path.join(_sesiones(gestion), DRENADOR)
-
-
-@contextlib.contextmanager
-def _drenador(gestion: str):
-    """Envoltorio fino del candado de la primitiva: mismo nombre y mensaje."""
-    import core.consumer as consumidor
-    with consumidor.candado(_sesiones(gestion), "gate-drenador",
-                            ruta_candado=_ruta_drenador(gestion),
-                            mensaje=MENSAJE_DRENADOR) as dueno:
-        yield dueno
 
 
 def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
@@ -141,31 +121,19 @@ def _matar(pid):
 
 
 def despertar(gestion: str, popen=None) -> None:
-    """DRENADOR-POR-EVENTO: el evento de `encolar` y del relevo, una sola primitiva.
-
-    Vive en `gate.drain` (puerta única a `consumidor.asegurar`). `ColaBase`
-    mockea `gate.queue.despertar` para silenciar los despertares de `encolar`
-    en los tests de cola; el relevo llama a `drain.despertar` directo para que
-    ese mock no lo silencie (en base eran atributos de módulos distintos).
-    """
-    from gate import drain as _drenaje
-    _drenaje.despertar(gestion, popen)
+    """GATE-PASO: one native step (`relay gate_cola paso`), detached; no drainer waits."""
+    binario = rust_puente._binario()
+    if binario is None:
+        return
+    ses = _sesiones(gestion)
+    with open(os.path.join(ses, "gate-paso.log"), "a", encoding="utf-8") as log:
+        (popen or Popen)([str(binario), "gate_cola", "paso", gestion], cwd=ses,
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
 
 if _despertar is None:
     def _despertar(gestion: str, *a, **k) -> None:  # candado: tests vecinos; delega dinámico para que el mock de `despertar` aplique
         despertar(gestion, *a, **k)
-
-
-def _reclamar(gestion: str) -> dict | None:
-    """El primer encolado por prioridad pasa a corriendo (atomico)."""
-    alta = _carga_alta()  # GATE-ADMISION-CARGA: loaded, one gate, no extra lane, entregas first
-    salida = rust_puente.llamar("gate_cola", {"op": "cola.claim", "gestion": gestion, "entregas_primero": alta,
-                                              "concurrencia": 1 if alta else _concurrencia(),
-                                              "carril": 0 if alta else frontera.cupo_carril(),
-                                              "drenador": os.getpid()})  # RELEVO-DRENADOR
-    if "error" in salida: raise ValueError(salida.get("mensaje") or salida)
-    return salida["fila"]
 
 
 def _terminar(gestion: str, pedido_id: str, estado: str,
@@ -256,18 +224,6 @@ def reclamar_huerfanos(gestion: str) -> list:
 _reintentar = _aprobaciones.reintentar  # un reintento por (pr, head, main), agotado sin bucle
 
 
-def concurrencia() -> int:  # suites a la vez: lector único de umbrales, que relee el config cada vez
-    import core.thresholds as umbrales
-    try: return max(1, int(umbrales.gate_concurrencia_efectiva()))
-    except (AttributeError, TypeError, ValueError): return max(1, int(umbrales.gate_concurrencia))
-
-
-def _concurrencia() -> int: return concurrencia()  # nombre interno: la cola y sus tests
-def _carga_alta() -> bool:  # GATE-ADMISION-CARGA: 1-min load above the CPU count; off in the test suite (not the queue's load)
-    try: return not _g.en_suite() and os.getloadavg()[0] > (os.cpu_count() or 1)
-    except OSError: return False
-
-
 # Guard SUITE-UNA-VEZ: la suite completa solo corre dentro de la fila; el hijo pone la
 # marca (la reenvía `_correr_en_temporal`) y el drenador único da un gate a la vez.
 TURNO_HIJO_ENV = "GATE_COLA_TURNO_HIJO"
@@ -355,44 +311,6 @@ def _instalar_registrador() -> None:
             modulo._registrar_gate = _escribir_fila
 
 
-# FONDO-RECARGA (R2): la foto del import sirve al relevo; el sha del hijo lo
-# decide el binario (`drenar.child_head`), sin execv ni recarga a mitad de un gate.
-def _head_skill_instalada() -> str | None:
-    """HEAD de la skill instalada desde `.git/HEAD`, sin lanzar git."""
-    try:
-        raiz = Path(str(installation.skill_dir()))
-        gitdir = raiz / ".git"
-        if gitdir.is_file():  # worktree: "gitdir: <ruta>"
-            primero = gitdir.read_text(encoding="utf-8").strip()
-            if not primero.startswith("gitdir:"): return None
-            gitdir = Path(primero.split(":", 1)[1].strip()); gitdir = gitdir if gitdir.is_absolute() else raiz / gitdir
-        head = (gitdir / "HEAD").read_text(encoding="utf-8").strip()
-        if head.startswith("ref:"): head = (gitdir / head.split(":", 1)[1].strip()).read_text(encoding="utf-8").strip()
-        return head or None
-    except Exception: return None
-
-
-_HEAD_SKILL_IMPORT = _head_skill_instalada()
-
-
-def _correr_hijo(gestion: str, pedido: dict) -> tuple:
-    """Lanza `ejecutar <gestion> <id>` y cosecha (estado, detalle); nunca corre la suite."""
-    ruta, motivo, usar = skill_al_dia.instantanea(head_hijo())
-    # Por la entrada única: este módulo ejecutado como archivo deja `scripts/gate` en
-    # sys.path y no encuentra `core` (incidente 2026-12-01 tras la #977).
-    script = str(Path(ruta) / _paths.ruta_vieja("relay").relative_to(_paths.REPO)) if ruta else str(_paths.ruta_vieja("relay"))
-    base = os.path.join(_sesiones(gestion), "gate-logs"); os.makedirs(base, exist_ok=True)
-    # GATE-STDERR-HIJO: el reintento corre el mismo pedido lógico: el .log se nombra
-    # por la raíz de la cadena (reencolado_de o id) y el 2.o stderr se anexa, sin duplicar.
-    log = os.path.join(base, f"{(pedido.get('sha') or 'sin-sha')[:12]}-{pedido.get('reencolado_de') or pedido.get('id')}.log")
-    with usar, open(log, "a", encoding="utf-8") as err:  # stderr directo al log; la instantánea no se poda mientras corre el hijo
-        proc = Popen([sys.executable, script, "gate_cola", "ejecutar", gestion, pedido["id"]],
-                                start_new_session=True, cwd=gestion, stderr=err)  # sesión matable sin tocar el drenador; cwd neutro, no el del dev
-        rc = proc.wait()
-    v = _veredicto_hijo(gestion, pedido) or ("error", f"hijo {proc.pid}: sin veredicto" + (f" [{motivo}]" if motivo else "") + f"; stderr en {os.path.basename(log)}")
-    return v if rc >= 0 else (v[0], (v[1] + f" señal {-rc}").strip())  # P0: returncode negativo
-
-
 def _veredicto_de(fila: dict, inicio_ts: float | None) -> tuple | None:
     """(estado, detalle) de la fila si el veredicto es de ESTA corrida (ts ≥ inicio)."""
     salida = rust_puente.llamar("gate_cola", {"op": "cola.verdict_of", "fila": fila,
@@ -423,158 +341,11 @@ def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
     estado, detalle = _ejecutar(pedido) if pedido else ("error", "pedido ausente")
     rust_puente.llamar("gate_cola", {"op": "cola.record_verdict", "gestion": gestion, "id": pedido_id,  # REGISTRO-MINIMO
                                      "estado": estado, "detalle": detalle or "", "ts": time.time()})
-
-
-# GATE-HIJO-SKILL-AL-DIA (RUST-42): una sola regla para el relevo y el sha del hijo.
-# La decisión vive en el binario (`drenar.child_head`, `drenar.should_relay`); aquí solo la foto.
-def _vigente() -> tuple[str | None, str | None, bool]:
-    """(viejo, actual, ajeno): foto del import, HEAD instalado y si el diff es ajeno.
-
-    `cambio_ajeno` solo se consulta si ambos HEAD existen y difieren: sin git
-    cuando no hay nada que comparar. Sin memo: el drenador carga módulos después.
-    """
-    from core import installation
-    viejo, actual = _HEAD_SKILL_IMPORT, _head_skill_instalada()
-    ajeno = bool(viejo and actual and viejo != actual and installation.cambio_ajeno(viejo, actual))
-    return viejo, actual, ajeno
-
-
-def head_hijo() -> str | None:
-    """Sha con que corre el hijo: la skill vigente al reclamar (GATE-HIJO-SKILL-AL-DIA)."""
-    viejo, actual, ajeno = _vigente()
-    return rust_puente.llamar("gate_cola", {"op": "drenar.child_head", "importada": viejo,
-                                             "instalada": actual, "ajena": ajeno})["sha"]
-
-
-# RELEVO-DRENADOR: con skill nueva el viejo suelta y asegura; sigue cosechando.
-def relevar(candados, gestiones, popen=None) -> bool:
-    """True si la skill cambió en algo cargado: suelta el candado y asegura."""
-    viejo, actual, ajeno = _vigente()
-    if not rust_puente.llamar("gate_cola", {"op": "drenar.should_relay", "vieja": viejo,
-                                             "actual": actual, "ajena": ajeno})["relevar"]:
-        return False  # GATE-COSECHA, COSECHA-SIN-HUECO
-    candados.close()
-    from gate import drain as _drenaje
-    _drenaje.despertar(gestiones[0], popen)
-    return True
-
-
-# DRENADOR-SIN-BUCLE-ACTIVO: el drenador espera un evento, no relee la cola cada vuelta.
-PLAZO_MIN_S = 0.05
-
-
-def firmas(rutas) -> dict:
-    """(inodo, tamaño, mtime_ns) por ruta, con `stat`: no abre ni parsea."""
-    def una(ruta):
-        try:
-            st = os.stat(ruta)
-        except OSError:
-            return None
-        return (st.st_ino, st.st_size, st.st_mtime_ns)
-    return {r: una(r) for r in rutas}
-
-
-def esperar(futuros, rutas, estado, *, wait=concurrent.futures.wait):
-    """Espera un evento con al menos un hijo vivo: (`hijo`|`cola`|`plazo`, listos).
-
-    El plazo parte en PLAZO_MIN_S, se duplica en cada `plazo` seguido hasta
-    `umbrales.drenador_espera_max_s` y vuelve al mínimo con `hijo` o `cola`.
-    `estado` (dict del llamador) guarda plazo, tope y las firmas vistas.
-    """
-    import core.thresholds as umbrales
-    tope = estado["tope"] = float(umbrales.drenador_espera_max_s)
-    plazo = estado.setdefault("plazo", PLAZO_MIN_S)
-    listos, _ = wait(futuros, plazo, concurrent.futures.FIRST_COMPLETED)
-    vistas = firmas(rutas)
-    evento = "hijo" if listos else "cola" if vistas != estado.get("firmas") else "plazo"
-    estado["firmas"] = vistas
-    estado["plazo"] = min(plazo * 2, tope) if evento == "plazo" else PLAZO_MIN_S
-    return evento, listos
-
-
-def _vigia(gestion, intervalo, parar, muestrear=None):  # RUST-67: absorbió core.recibos_indice.vigia
-    import sweep.sweep as barrido  # R3 (M-2281): acción directa; arista en capas.txt
-    import core.thresholds as umbrales  # el umbral del vigía, sin registro global
-    muestra = muestrear or barrido.muestrear
-    while not parar.wait(intervalo):
-        try:
-            t0 = time.monotonic()
-            if muestra is None:  # nadie inscribió el muestreo: no hay pasada
-                break
-            muestra(gestion)
-            d = round(time.monotonic() - t0, 3)
-            umbral = umbrales.leer(gestion).get("vigia_lento_s", 2)
-            with open(_fondo.ruta_vigia(gestion), "a", encoding="utf-8") as f:
-                f.write(json.dumps({"ts": datetime.now().astimezone().isoformat(timespec="seconds"),
-                                    "duracion_s": d, "lenta": d > umbral}) + "\n")
-        except Exception as exc:
-            print(f"[vigía] muestreo falló: {exc}", file=sys.stderr)
-
-
-def drenar(gestiones: list[str]) -> list:
-    """Drena en continuo: un hijo por pedido, sin barrera entre pedidos."""
-    for g in gestiones: reclamar_huerfanos(g)  # FONDO-COSECHA: the fondo harvests even when the drainer cannot start
-    import core.consumer as consumidor
-    import core.thresholds as umbrales
-    hechos, vigias = [], []
-    for g in gestiones:
-        try:
-            intervalo = max(0.05, float(umbrales.leer(g).get("vigia_intervalo_s", umbrales.POR_DEFECTO["vigia_intervalo_s"])))
-        except (TypeError, ValueError):
-            intervalo = umbrales.POR_DEFECTO["vigia_intervalo_s"]
-        parar = threading.Event()
-        hilo = threading.Thread(target=_vigia, args=(g, intervalo, parar), daemon=True)
-        hilo.start()
-        vigias.append((parar, hilo, intervalo))
-    with contextlib.ExitStack() as pila:
-        for parar, hilo, intervalo in vigias:
-            pila.callback(hilo.join, intervalo); pila.callback(parar.set)
-        candados = pila.enter_context(contextlib.ExitStack())  # RELEVO-DRENADOR: se suelta antes
-        def trabajar():
-            if any(candados.enter_context(_drenador(g)) is None for g in gestiones):
-                return consumidor.NO_CORRI
-            n, fallidas, vieja = _concurrencia() + frontera.cupo_carril(), set(), False
-            with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
-                futuros, espera, relee = {}, {}, True  # DRENADOR-SIN-BUCLE-ACTIVO
-                rutas = [os.path.join(_sesiones(g), COLA) for g in gestiones]
-                while True:
-                    if relee or espera["plazo"] >= espera["tope"]:
-                        if relee: espera["firmas"], colas = firmas(rutas), {g: _leer(g) for g in gestiones}
-                        vieja = vieja or relevar(candados, gestiones)
-                    while not vieja and len(futuros) < n:
-                        pend = [g for g in gestiones if g not in fallidas and any(p["estado"] == "encolado" for p in colas[g])]
-                        if not pend: break
-                        g = min(pend, key=lambda x: (any(p["estado"] == "corriendo" for p in colas[x]), gestiones.index(x)))
-                        try: pedido = _reclamar(g)
-                        except Exception as exc:
-                            fallidas.add(g); print(f"aviso: no se pudo drenar la cola de {g}: {exc}", file=sys.stderr)
-                            continue
-                        if pedido is None: break
-                        futuros[pool.submit(_correr_hijo, g, pedido)] = (g, pedido)
-                    if not futuros: break
-                    evento, listos = esperar(futuros, rutas, espera); relee = evento != "plazo"
-                    for futuro in listos:
-                        g, pedido = futuros.pop(futuro)
-                        try: estado, detalle = futuro.result()
-                        except Exception as exc: estado, detalle = "error", str(exc)
-                        estado = evidencia.clasificar(estado, pedido)  # MAIN-ROJO-UNA-REGLA
-                        final = _terminar(g, pedido["id"], estado,
-                                          {"detalle": detalle} if detalle else None)
-                        if pedido.get("root") and not (final or {}).get("cierre-pendiente") and not _reintentar(g, final or {}) and not pedido.get("_avisado"):
-                            _avisar(pedido["root"], pedido, (final or {}).get("estado", estado), pedido.get("sha") or "", causa=(final or {}).get("detalle", detalle))
-                        hechos.append((pedido["id"], (final or {}).get("estado", estado)))
-            return hechos
-        corrido = consumidor.correr(
-            "gate-drenador", _sesiones(gestiones[0]), trabajar,
-            relanzar=lambda: despertar(gestiones[0]),
-            ruta_candado=_ruta_drenador(gestiones[0]),
-            log=os.path.join(_sesiones(gestiones[0]), "gate-drenador.log"),
-            soltar=candados.close)
-        return hechos if corrido is None else corrido
-
-
-def avanzar(gestion: str) -> list:
-    return drenar([gestion])
+    if pedido:  # GATE-PASO: the child closes its own row (was the drainer's) and moves the queue
+        final = _terminar(gestion, pedido_id, evidencia.clasificar(estado, pedido), {"detalle": detalle} if detalle else None) or {}
+        if pedido.get("root") and not final.get("cierre-pendiente") and not _reintentar(gestion, final) and not pedido.get("_avisado"):
+            _avisar(pedido["root"], pedido, final.get("estado", estado), pedido.get("sha") or "", causa=final.get("detalle", detalle))
+    despertar(gestion)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -582,13 +353,10 @@ def main(argv: list[str] | None = None) -> int:
     if len(argv) == 3 and argv[0] == "ejecutar": _ejecutar_hijo(argv[1], argv[2]); return 0
     if argv[:1] == ["estado"]:
         return gate_estado._cmd_estado(argv[1:])  # solo lectura: no pasa por el fondo
-    if argv[:1] == ["drenar"]:
+    if argv[:1] == ["drenar"]:  # GATE-PASO: kept as a name; one native step per gestion
         import core.projects as proyectos
-        for pid, estado in drenar(proyectos.gestiones()):
-            print(f"{pid} {estado}")
+        for g in proyectos.gestiones(): despertar(g)
         return 0
-    # RETIRE-FONDO: `avanzar` from a shell is gone; the queue drains on encolar
-    # and in the motor pass.
     print("uso: relay gate_cola estado <gestion> [clave…] | drenar | ejecutar <gestion> <id>", file=sys.stderr)
     return 2
 

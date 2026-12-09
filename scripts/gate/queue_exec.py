@@ -1,8 +1,7 @@
 """Ejecución de pedidos reclamados, avisos y mecánica del fondo (RUST-42, M-6513).
 
 Movido tal cual desde `gate/queue.py`: `ejecutar` y `_avisar` viven aquí
-(llaman a `close.*`, que sigue en Python hasta F6), más el argv del
-drenador (`_argv_drenar`). `queue.py` los
+(llaman a `close.*`, que sigue en Python hasta F6). `queue.py` los
 re-exporta, así que `gate_cola._ejecutar` sigue resolviendo.
 """
 from __future__ import annotations
@@ -18,12 +17,6 @@ from worktree import approvals as _aprobaciones
 from messaging import routing as ruteo
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
-
-
-# `encolar` lanza el drenador ya (G-786 esperó 1218 s con 0 gates corriendo).
-def _argv_drenar(vacias: int) -> list[str]:
-    import core.paths
-    return [sys.executable, str(core.paths.ruta_vieja("relay")), "gate_cola", "drenar", str(vacias)]  # entrada única (incidente 2026-12-01)
 
 
 def _avisar(root: str, pedido: dict, estado: str, sha: str,

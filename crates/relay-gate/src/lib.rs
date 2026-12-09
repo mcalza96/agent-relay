@@ -25,6 +25,7 @@ pub mod evidencia;
 pub mod heredado;
 pub mod junit;
 mod nulo;
+pub mod paso;
 pub mod red;
 pub mod resumen;
 pub mod runner;

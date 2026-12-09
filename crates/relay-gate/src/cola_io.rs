@@ -251,6 +251,23 @@ pub fn claim(
     })
 }
 
+/// Writes the child's pid as the owner of a running row, under the lock.
+/// False when the row is gone or no longer running (nothing is written).
+pub fn anotar_dueno(gestion: &Path, id: &str, pid: u32) -> Result<bool, Error> {
+    con_bloqueo(gestion, || {
+        let mut filas = leer(gestion)?;
+        let Some(fila) = filas
+            .iter_mut()
+            .find(|p| p.id == id && p.estado == "corriendo")
+        else {
+            return Ok(false);
+        };
+        fila.resto.insert("dueno".into(), Value::from(pid));
+        escribir(gestion, &filas)?;
+        Ok(true)
+    })
+}
+
 /// Leaves the run's verdict on its row (REGISTRO-MINIMO) under the lock.
 /// False when the id is not in the queue (nothing is written).
 pub fn record_verdict(

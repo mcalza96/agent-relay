@@ -7,7 +7,7 @@
 
 use crate::alarma_merge::MundoAlarma;
 use crate::avisos_real::buzon_de_rol;
-use crate::consumidor::{self, Evento, MaquinaReal};
+use crate::consumidor;
 use crate::merge_previo::{prechequear, Previo};
 use relay_gate::cola::{Entrada, Nuevo};
 use relay_request::alarmas;
@@ -117,17 +117,10 @@ fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>) -> &'stat
     clase_ticket(texto.as_deref(), &firmantes)
 }
 
-/// Wakes the queue drainer (`gate.drain.despertar`).
-pub fn despertar_drenador(gestion: &Path, relay: &Path) {
-    let ses = gestion.join(".sesiones");
-    let _ = std::fs::create_dir_all(&ses);
-    let argv: Vec<String> = vec![
-        relay.display().to_string(),
-        "gate_cola".into(),
-        "drenar".into(),
-        "0".into(),
-    ];
-    // IDENTIDAD-NO-SE-HEREDA: no relay identity and no harness session.
+/// Environment of a gate child: no relay identity and no harness session
+/// (IDENTIDAD-NO-SE-HEREDA), whoever queued it.
+#[must_use]
+pub fn entorno_sin_identidad(relay: &Path) -> Vec<(String, String)> {
     let skill = relay.parent().and_then(Path::parent).unwrap_or(relay);
     let mut fuera: Vec<String> = ["AGENT_RELAY_BUZON", "PM_LINE", "AGENT_RELAY_SESION"]
         .iter()
@@ -136,22 +129,37 @@ pub fn despertar_drenador(gestion: &Path, relay: &Path) {
     for a in crate::firmante::adapters(&crate::firmante::dir_adapters(skill)) {
         fuera.extend(a.variables_sesion);
     }
-    let env: Vec<(String, String)> = std::env::vars()
+    std::env::vars()
         .filter(|(k, _)| !fuera.contains(k))
-        .collect();
-    let log = ses.join("gate-drenador.log");
-    let candado = ses.join("gate-drenador.lock");
-    consumidor::asegurar(
-        &Evento {
-            nombre: "gate-drenador",
-            raiz: &ses,
-            argv: &argv,
-            log: Some(&log),
-            env: &env,
-            candado: Some(&candado),
-        },
-        &MaquinaReal,
-    );
+        .collect()
+}
+
+/// Moves the queue one step (GATE-PASO): `relay gate_cola paso <gestion>`
+/// detached. It claims what fits, launches the children and exits; no
+/// drainer stays waiting.
+pub fn despertar_drenador(gestion: &Path, relay: &Path) {
+    use std::os::unix::process::CommandExt;
+    let ses = gestion.join(".sesiones");
+    let _ = std::fs::create_dir_all(&ses);
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(ses.join("gate-paso.log"));
+    let mut cmd = std::process::Command::new(relay);
+    cmd.arg("gate_cola")
+        .arg("paso")
+        .arg(gestion)
+        .env_clear()
+        .envs(entorno_sin_identidad(relay))
+        .stdin(std::process::Stdio::null())
+        .process_group(0);
+    if let Ok(log) = log {
+        if let Ok(otro) = log.try_clone() {
+            cmd.stdout(otro);
+        }
+        cmd.stderr(log);
+    }
+    let _ = cmd.spawn();
 }
 
 /// Prechecks, then queues the merge row and wakes the drainer.

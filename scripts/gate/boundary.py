@@ -831,18 +831,6 @@ def _leer_junit_xml(ruta: str, test_max_s: float = 0) -> tuple:
     return resumen, aviso
 
 
-def cupo_carril() -> int:
-    """Tope del carril extra: 0 lo apaga; ausente o inválido, default 1 (fail-closed)."""
-    import core.thresholds as umbrales
-    try:
-        efectivo = max(0, int(umbrales.gate_carril_entrega_efectiva()))
-    except (AttributeError, TypeError, ValueError):
-        efectivo = max(0, int(getattr(umbrales, "gate_carril_entrega", 1)))
-    return int(_puerta({"op": "carril.cupo", "valor": efectivo, "defecto": 1})["cupo"])
-
-
-
-
 def topes_tiempo(proyecto: str | None = None) -> dict:
     """Topes de tiempo desde `[tiempos]` de la config del proyecto (lector único).
 
