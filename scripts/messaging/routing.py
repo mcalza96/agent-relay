@@ -244,10 +244,11 @@ def _copiar_bloqueo_al_decisor(root: str, to: str, sender: str, texto: str,
                                orig_buzon: str | None = None) -> None:
     """Copia con clave al que decide; un [bloqueo] sin pedido no se copia.
 
-    La copia guarda el buzón + ID del original `(orig <buzon> <M-NNN>)` para que
-    una respuesta que cite a cualquiera de los dos cierre ambos (M-2924). La
-    marca `_COPIA` sigue distinguiendo la copia para no re-copiarla. El
-    `orig_*` lo pasa `store.send` con el MID ya asignado; sin él no hay marca.
+    La copia guarda `(orig <buzón> <M-NNN>)` del original para que una
+    respuesta que cite a cualquiera de los dos cierre ambos (M-2924; el grupo
+    vive solo en Rust). `orig_*` lo pasa `store.send` con el MID ya asignado;
+    sin él no hay marca. La marca `_COPIA` sigue evitando la re-copia y
+    `hecho_enviado` evita duplicarla en un reenvío (el MID cambia cada envío).
 
     El buzón del PO nunca decide: queda fuera del fan-out aunque declare
     `autoriza:<tipo>` (en la gestión real `tecnica` y `po` comparten buzón).
@@ -263,38 +264,17 @@ def _copiar_bloqueo_al_decisor(root: str, to: str, sender: str, texto: str,
     po = roles.po(root)
     plano = " ".join(texto.split())
     head = hashlib.sha256(plano.encode("utf-8")).hexdigest()[:16]
-    marca_origen = f" (orig {orig_buzon} {orig_mid})" if orig_mid and orig_buzon else ""
+    marca = f" (orig {orig_buzon} {orig_mid})" if orig_mid and orig_buzon else ""
     for tipo in tipos:
         for decisor in roles.roles_con_autoriza(f"autoriza:{tipo}", root):
             if decisor == to or decisor == po:
                 continue
-            if _copia_ya_enviada(root, sender, head, f"bloqueo-decisor:{tipo}",
-                                 decisor, plano + marca_origen):
+            if hecho_enviado(root, f"bloqueo-decisor:{tipo}", sender, head):
                 continue
             enviar(root, "bloqueo", sender,
-                   f"{texto} {_COPIA}: {decisor} · autoriza:{tipo}{marca_origen}",
+                   f"{texto} {_COPIA}: {decisor} · autoriza:{tipo}{marca}",
                    pm=decisor, hecho=f"bloqueo-decisor:{tipo}",
                    objeto=sender, head=head)
-
-
-def _plano_sin_origen(plano: str) -> str:
-    """El plano sin la marca `(orig …)`: el MID del original cambia en cada
-    envío y no debe romper la dedup de UN-MENSAJE-POR-HECHO."""
-    import core.roles as roles
-    return " ".join(roles._ORIGEN_COPIA_RE.sub("", plano).split())
-
-
-def _copia_ya_enviada(root: str, objeto: str, head: str, hecho: str,
-                       buzon: str, plano: str) -> bool:
-    """¿Ya salió esta copia al decisor? Compara sin la marca de origen."""
-    nuevo = _plano_sin_origen(plano)
-    for fila in _leer_hechos(root):
-        if (fila.get("clase") == hecho and fila.get("objeto") == objeto
-                and fila.get("head") == head and fila.get("buzon") == buzon
-                and any(_plano_sin_origen(t) == nuevo
-                        for t in fila.get("textos", []))):
-            return True
-    return False
 
 
 def reclasificar_entrada(root: str, to: str, sender: str, texto: str) -> str:
