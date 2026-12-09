@@ -152,6 +152,15 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
         == Some(head);
     datos.insert("preview_current".into(), Value::Bool(preview_al_dia));
     datos.insert("cupo_despliegues".into(), c.cupo.clone());
+    // PREVIEW-LISTA-AVISA: a pending deploy opens the PO wait; the daemon
+    // drain pass polls it and tells the PO when the preview is ready.
+    let proyecto = actual.get("project").and_then(Value::as_str).unwrap_or("");
+    let deploy = relay_request::deploy::estado(c.forja, proyecto, head);
+    if let Some(espera) =
+        crate::preview_espera::espera_para(head, &deploy, c.entorno.ahora() as i64)
+    {
+        datos.insert("preview_wait".into(), espera);
+    }
     let cambio = Cambio {
         datos,
         esperado: Some(vigente),
