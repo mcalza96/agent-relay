@@ -92,10 +92,40 @@ entrega de nuevo. Solo `--no-mecanico "<motivo>"` lo salta, y el motivo queda re
   important rule is that **assigning a card is starting it**.
 - **File mode**: tickets are `.md` files, the board is `STATUS.md`, and each dev session starts
   from a `TO:` prompt. The human launches it, or the PM queues it for the runtime's launcher
-  (`inbox.py lanzar`, opencode adapter: at most 10 devs per machine, no per-PM cap). Read
+  (`relay inbox lanzar`, opencode adapter: at most 10 devs per machine, no per-PM cap). Read
   `references/file-mode.md`. Use it when tests and evaluation sets matter more than automation.
 
 Both modes share everything below.
+
+## Project config: what goes where
+
+Each application declares itself in two files under `.agent-relay/`:
+
+| File | Versioned | Holds |
+|---|---|---|
+| `proyecto.toml` | yes, commit it | everything the flow reads: `gate`, `[roles.*]` (e.g. `[roles.dev] harness = "opencode"`), `[resources.cache]`, `[resources.heavy]`, `[topes]` |
+| `local.toml` | no | only this machine's install data (paths, the owner's mailbox) |
+
+A role or a cache declared only in `local.toml` is invisible to the generated tree and to other
+machines. After editing `proyecto.toml`, run `relay generar <app>` and commit `proyecto.toml`
+together with the regenerated files (`ORG.md`, `FLUJO.md`, README block) in one commit.
+
+Build cache: declare it once in `[resources.cache]`; the launcher writes it into every dev
+worktree's toolchain config (Cargo: `.cargo/config.toml`). Check any tree with
+`relay config cache-arbol <app> [tree]` (`--aplicar` adds what is missing). Without it, every
+dev compiles the whole project from scratch and the machine saturates.
+
+## What nobody runs by hand
+
+The core runs these; a PO or PM that runs them races it and breaks its locks:
+
+- the launcher tick, the motor, the sweep (`relay lanzar`, `fondo`, `drenar`, `kickstart`);
+- edits to `inbox/.lanzar/`, `inbox/.consumidores/` or `.relay/*.db`;
+- a test suite in the shared checkout (devs test in their worktree; the full suite belongs to the gate);
+- `gh pr merge` or `git push` to main (only `mergear`, or the owner).
+
+To launch: `relay inbox lanzar`. To see why something does not move: `relay estado` and
+`relay inbox --help`.
 
 ## Ticket lifecycle (estado derivado)
 
@@ -257,7 +287,7 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     checkout in three days, and one wiped every mailbox.
 
     **A subagent is never a PM or a dev.** A PM is a top-level session with a mailbox; a dev comes
-    from `inbox.py lanzar` in its own worktree. Subagents are for side analysis only. `guard.js`
+    from `relay inbox lanzar` in its own worktree. Subagents are for side analysis only. `guard.js`
     blocks a subagent whose description starts with `PM` or `dev`. Why (2026-11-10): one PO made
     78 «PM-*» and 37 «Dev» subagents; their mailboxes stayed empty and 100 of 152 «dev» subagents
     committed in the shared checkout.
