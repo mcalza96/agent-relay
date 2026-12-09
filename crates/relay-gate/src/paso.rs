@@ -125,6 +125,100 @@ pub fn paso(
     Ok(hecho)
 }
 
+/// Whether a pid is alive (`kill(pid, 0)` semantics).
+fn vivo(pid: i64) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+}
+
+/// Whether a running row still has an owner: the child (`dueno`) or the
+/// step that claimed it (`drenador`). A missing or dead pid counts as gone.
+fn dueno_vivo(fila: &Entrada) -> bool {
+    ["dueno", "drenador"]
+        .iter()
+        .filter_map(|k| fila.resto.get(*k).and_then(Value::as_i64))
+        .any(vivo)
+}
+
+/// Orphan rescue (SWEEP-OFF): `corriendo` rows with no live owner.
+///
+/// The periodic sweep used to run this (`reclamar_huerfanos`); the native
+/// step does it now, before claiming, so a killed child stops wedging its
+/// concurrency slot. A row carrying its run's verdict closes on it; any
+/// other orphan goes back to `interrumpido`, the book harvest lifts what
+/// the book already judged, and each orphan retries once per
+/// `(pr, head, main)`. Returns `(id, what)` per rescued row. PM notices
+/// stay with the queue readers: an unretried orphan keeps its `motivo`.
+pub fn rescatar(
+    gestion: &Path,
+    ahora_ts: f64,
+    ahora_iso: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    let muertos: Vec<String> = cola_io::con_bloqueo(gestion, || {
+        let mut filas = cola_io::leer(gestion)?;
+        let mut muertos = Vec::new();
+        for i in 0..filas.len() {
+            if filas[i].estado != "corriendo" || dueno_vivo(&filas[i]) {
+                continue;
+            }
+            let inicio = filas[i]
+                .resto
+                .get("inicio_ts")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            if let Some((estado, detalle)) = crate::cola::veredicto_de(&filas[i], inicio) {
+                let id = filas[i].id.clone();
+                crate::cola_estado::terminar(&mut filas, &id, &estado, Some(detalle), inicio);
+            } else {
+                filas[i].estado = "interrumpido".to_string();
+                filas[i]
+                    .resto
+                    .insert("fin".into(), Value::from(ahora_iso.to_string()));
+                filas[i].resto.insert(
+                    "motivo".into(),
+                    Value::from("worker muerto a mitad de corrida"),
+                );
+                filas[i].resto.insert(
+                    "detectado_por".into(),
+                    Value::from(format!("gate_cola paso pid {}", std::process::id())),
+                );
+            }
+            muertos.push(filas[i].id.clone());
+        }
+        if !muertos.is_empty() {
+            cola_io::escribir(gestion, &filas)?;
+        }
+        Ok(muertos)
+    })?;
+    if muertos.is_empty() {
+        return Ok(Vec::new());
+    }
+    // GATE-COSECHA over the rows just interrupted: a registered verdict for
+    // the exact tree lifts the stale row.
+    let _ = cola_io::cosechar(gestion)?;
+    let mut hechos = Vec::new();
+    for id in muertos {
+        let fila = cola_io::leer(gestion)?.into_iter().find(|p| p.id == id);
+        let Some(fila) = fila else {
+            continue;
+        };
+        if fila.estado != "interrumpido" {
+            hechos.push((id, fila.estado));
+            continue;
+        }
+        match crate::cola_reintento::reintentar(gestion, &fila, ahora_ts, ahora_iso)? {
+            Some(nuevo) => hechos.push((nuevo.id.clone(), "encolado".to_string())),
+            None => hechos.push((id, "interrumpido".to_string())),
+        }
+    }
+    Ok(hechos)
+}
+
 /// Log of a row's child: named by the root of its retry chain so a retry
 /// appends to the same file (GATE-STDERR-HIJO).
 #[must_use]

@@ -25,7 +25,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--re",
     "--objeto",
 ];
-const BOOL_FLAGS: &[&str] = &["--todos", "--sin-barrido", "--closers"];
+const BOOL_FLAGS: &[&str] = &["--todos", "--closers"];
 
 struct Args {
     pos: Vec<String>,

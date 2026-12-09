@@ -175,7 +175,7 @@ fn tras_merge(l: &Linea, sha: &str) -> (i32, String) {
 }
 
 #[test]
-fn a_merged_line_closes_notifies_its_pm_once_and_wakes_the_sweep() {
+fn a_merged_line_closes_notifies_its_pm_once_and_runs_no_sweep() {
     let l = linea();
     let merge = l.mergear();
     assert_eq!(tras_merge(&l, &merge).0, 0);
@@ -183,8 +183,10 @@ fn a_merged_line_closes_notifies_its_pm_once_and_wakes_the_sweep() {
     let buzon = leer(l.root.join("PM-a.md"));
     let avisos = buzon.matches("línea x integrada: PR #7").count();
     assert_eq!(avisos, 1, "{buzon}");
-    let barrido = leer(l.root.join(".consumidores/barrido_maquina.log"));
-    assert_eq!(barrido.matches("en suite").count(), 1);
+    assert!(
+        !l.root.join(".consumidores/barrido_maquina.log").exists(),
+        "no post-merge sweep fires (SWEEP-OFF)"
+    );
 }
 
 #[test]

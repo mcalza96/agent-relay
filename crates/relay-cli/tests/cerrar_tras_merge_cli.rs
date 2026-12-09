@@ -50,12 +50,7 @@ fn a_merged_request_closes_and_its_pm_hears_it_once() {
     assert_eq!(avisos(&m, "PM-a", "TK-1 integrado: PR #7"), 1);
     assert_eq!(avisos(&m, "PM-a", "deriva el estado de los recibos"), 1);
     let log = m.root.join(".consumidores").join("barrido_maquina.log");
-    let barridos = std::fs::read_to_string(log).unwrap_or_default();
-    assert_eq!(
-        barridos.matches("en suite").count(),
-        2,
-        "one sweep per close"
-    );
+    assert!(!log.exists(), "no post-merge sweep fires (SWEEP-OFF)");
 }
 
 #[test]
