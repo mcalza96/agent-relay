@@ -14,14 +14,14 @@ import json
 import os
 
 from core import rust_puente as _puente
-import core.thresholds as umbrales
-from core.adapters_dir import dir_adapters
+from core import paths as _paths
+import wakeup.wake_core as despertar_nucleo
 
 # PULSO-TOKENS (enmienda del dueño): PO/PM no cierran, así que el fondo toma
 # totales cada 10 min como máximo y escribe la diferencia contra la muestra
 # anterior en `.sesiones/tokens.jsonl`. El último total vive en un estado
 # aparte; sin dato la fila dice `null`, nunca 0.
-MUESTRA_INTERVALO_S = umbrales.tokens_muestreo_cada_s
+MUESTRA_INTERVALO_S = 600.0  # wakeup_config::TOKENS_MUESTREO_CADA_S; la paridad lo fija
 
 
 def ruta_muestras(gestion: str) -> str:
@@ -31,7 +31,7 @@ def ruta_muestras(gestion: str) -> str:
 def _dev_lector_puerto(nombre: str, root: str):
     """El adapter del harness por el puerto (el nombre viene de los datos)."""
     import harness as puerto
-    return puerto.cargar(dir_adapters(), nombre).crear(root)
+    return puerto.cargar(str(_paths.ADAPTERS), nombre).crear(root)
 
 
 def _detalle_tokens(lector, sid: str) -> tuple[dict | None, str | None]:
@@ -54,14 +54,6 @@ def _detalle_tokens(lector, sid: str) -> tuple[dict | None, str | None]:
                else None)
     modelo = detalle.get("modelo")
     return totales, modelo if isinstance(modelo, str) and modelo else None
-
-
-def totales_sesion(lector, sid: str) -> dict | None:
-    """Totales de tokens de UNA sesión, leídos por el puerto del harness.
-
-    Envoltura del punto único para los llamadores que solo quieren números.
-    """
-    return _detalle_tokens(lector, sid)[0]
 
 
 def _rotar_si_corresponde(root: str, buzon: str, sid: str, cache: int, lector,
@@ -100,8 +92,6 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
     import wakeup.sessions as pm_sessions
     import core.projects as proyectos
     import core.records as registros
-    import core.roles as roles
-    import core.thresholds as umbrales
     ahora = ahora or datetime.datetime.now().astimezone()
     ts, root = ahora.timestamp(), os.path.join(gestion, "inbox")
     estado = ruta_muestras(gestion)
@@ -112,7 +102,8 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
                      if pm_sessions.home(e.get("repo"), root)), None)
     except Exception:
         repo = None
-    tope = umbrales.leer(repo)["pm_rotar_tokens"]
+    tope = despertar_nucleo.topes(repo)["pm_rotar_tokens"]
+    po_root = despertar_nucleo.po(root)
     try:
         with open(estado, encoding="utf-8") as f:
             muestras = json.load(f)
@@ -154,7 +145,7 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
             continue
         fila = {
             "ts": ahora.isoformat(timespec="seconds"),
-            "rol": "po" if buzon == roles.po(root) else "pm",
+            "rol": "po" if buzon == po_root else "pm",
             "buzon": buzon, "harness": nombre,
             "modelo": entry.get("modelo") or modelo_detalle,
             "sesion": sid, "tokens": calc["dif"], "totales": totales,
@@ -162,14 +153,15 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
         # PM-SESION-ROTA (M-2311): sobre el tope se marca la muestra y se intenta
         # el relevo solo si el puerto observa un momento seguro (fail-closed).
         cache = totales.get("cache") if isinstance(totales, dict) else None
-        if (pm_sessions.managed(buzon) and roles.es_pm(buzon)
-                and buzon != roles.po(root) and isinstance(cache, int)
-                and not isinstance(cache, bool) and cache > tope):
-            fila["rotar"] = True
-            muestras[sid]["rotar"] = cache
-            if not isinstance(lector, Exception) and repo:
-                _rotar_si_corresponde(root, buzon, sid, cache, lector,
-                                      repo=repo, tope=tope)
+        if (isinstance(cache, int) and not isinstance(cache, bool)
+                and cache > tope):
+            ficha = despertar_nucleo.ficha(buzon)
+            if (ficha["gestionada"] and ficha["es_pm"] and buzon != po_root):
+                fila["rotar"] = True
+                muestras[sid]["rotar"] = cache
+                if not isinstance(lector, Exception) and repo:
+                    _rotar_si_corresponde(root, buzon, sid, cache, lector,
+                                          repo=repo, tope=tope)
         # TOKENS-SIN-HUECO: si el fondo no corrió en 2 intervalos o más, el delta
         # acumulado no es de un día: se acota para que el panel no lo adscriba a hoy.
         if calc["hueco"]:

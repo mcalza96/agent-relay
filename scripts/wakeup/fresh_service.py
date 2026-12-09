@@ -5,13 +5,12 @@ pasada y `check` muestra `alarma_servicio`.
 """
 import datetime
 import hashlib
-import os
 
 import harness
 import core.projects as proyectos
-import core.roles as roles
+import wakeup.wake_core as despertar_nucleo
 from messaging.mailbox import launch_records, send
-from core.lecturas import ESTADO_SERVICIO, alarma_servicio  # CORTE-CAPAS-MAILBOX: capa 0
+from core.lecturas import ESTADO_SERVICIO  # CORTE-CAPAS-MAILBOX: capa 0
 
 
 # Tabla de procesos y lector inyectados; huella y alarma viven en el estado del fondo.
@@ -71,7 +70,7 @@ def revision_servicio(root, nombre, modulo, h, *, ahora=None, tabla=None, leer=N
         fila = {"pid": pid, "vivos": len(vivos),
                 "desde": (ahora or datetime.datetime.now(datetime.timezone.utc)).timestamp()}
         if _alarma_servicio(casa, nombre, fila):
-            (enviar or send)(root, roles.po(root), "barrido",
+            (enviar or send)(root, despertar_nucleo.po(root), "barrido",
                              f"[bloqueo] servicio {nombre} obsoleto (pid {pid}) con {len(vivos)} devs vivos: "
                              "sin reinicio, se reintenta en la próxima pasada")
         return [f"{nombre}: servicio {pid} obsoleto con {len(vivos)} devs vivos: sin reinicio"]

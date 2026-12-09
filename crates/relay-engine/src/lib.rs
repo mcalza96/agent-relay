@@ -87,3 +87,4 @@ pub mod supervisor;
 pub mod trabados_pase;
 pub mod vida;
 pub mod vida_lecturas;
+pub mod wakeup_config;

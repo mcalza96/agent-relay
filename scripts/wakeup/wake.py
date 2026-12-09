@@ -31,8 +31,6 @@ import messaging.routing as ruteo  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 from core import turn  # noqa: E402
 from messaging.store import gestion_de  # noqa: E402
-import core.roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
-import core.thresholds as umbrales  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 try:
@@ -151,23 +149,13 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
     return records[buzon]
 
 
-def config_de_buzon(root: str, buzon: str) -> tuple[str | None, str | None]:
-    """(harness, modelo) del rol que ocupa `buzon` (instalación o proyecto)."""
-    for rol in sorted(_roles.roles_de_buzon(buzon, root)):
-        h, m = _roles.harness_modelo(rol, root)
-        if h:
-            return h, m
-    return None, None
-
-
 def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     """(harness, sid) del buzon. Plano o sin harness (legado) vale el propio."""
     entry = pm_sessions.registry(root).get(inbox.plain(buzon))
     if isinstance(entry, str):
         return (_propio(), entry) if entry else (None, None)
     if not isinstance(entry, dict):
-        h, _ = config_de_buzon(root, buzon)
-        return h, None
+        return nucleo.ficha(buzon, root)["harness"], None
     sid = entry.get("id")
     if not sid:
         return None, None
@@ -236,11 +224,11 @@ def esperar_arranque(h, sid: str, espera_s: float | None = None,
     aporta (no hay operacion nueva en el puerto). Si el adapter ya informa
     `ocupada` a la primera, el nucleo no reintenta: no duplica la
     confirmacion propia de ningun harness. Fail-closed: un error del puerto
-    cuenta como «no arranco», nunca como arranque confirmado. Los topes
-    salen de `umbrales`, no de literales de este archivo.
+    cuenta como «no arranco», nunca como arranque confirmado. Los topes son
+    las constantes de `wakeup_config` (máquina, no proyecto), fijas por paridad.
     """
-    espera_s = umbrales.arranque_espera_s if espera_s is None else espera_s
-    poll_s = umbrales.arranque_poll_s if poll_s is None else poll_s
+    espera_s = 60.0 if espera_s is None else espera_s  # wakeup_config::ARRANQUE_ESPERA_S
+    poll_s = 2.0 if poll_s is None else poll_s  # wakeup_config::ARRANQUE_POLL_S
     dormir = time.sleep if dormir is None else dormir
     ahora = time.monotonic if ahora is None else ahora
     limite = ahora() + float(espera_s)
@@ -423,7 +411,7 @@ def _compactar_si_corresponde(h, root: str, buzon: str, sid: str, vista: dict) -
     except Exception as e:
         nucleo.registrar(root, buzon, f"compact-contexto-fallo {sid}: {e}")
         return
-    if ctx is None or ctx <= umbrales.leer(root)["pm_compactar_tokens"]:
+    if ctx is None or ctx <= nucleo.topes(root)["pm_compactar_tokens"]:
         return
     try:
         if compactar(sid):
@@ -490,7 +478,7 @@ def texto_pending(root, buzon, sesion=None):
 
 def _paso_tope(root: str, pm: str, noleidos) -> bool:
     """M-598: algun no leido supera el tope de reenvios sin ack."""
-    return any(n > umbrales.leer(root)["dp_tope_reenvios"] for n in
+    return any(n > nucleo.topes(root)["dp_tope_reenvios"] for n in
                inbox._conteo_wakes(root, pm, [m.id for m in noleidos]).values())
 
 
@@ -506,7 +494,7 @@ def aviso_wake(root: str, pm: str, sid: str | None) -> AvisoWake:
     if _paso_tope(root, pm, todos):
         return AvisoWake(inbox.resumen_wake(root, pm) or f"{pm}: tienes pendientes, haz ack",
                          [m.id for m in todos])
-    u = umbrales.leer(root)
+    u = nucleo.topes(root)
     tope_n, tope_chars = int(u["dp_aviso_max_mensajes"]), int(u["dp_aviso_max_chars"])
     anunciados = nucleo.ids_anunciados(root, pm, sid) if sid else set()
     nuevos = [m for m in todos if m.id not in anunciados]
@@ -596,7 +584,7 @@ def _linea_salud(root: str) -> str:
                        if isinstance(f, dict) and f.get("tarea") == "sweep"
                        and isinstance(f.get("inicio_s"), (int, float))]
         if inicios:
-            fondo_min = max(0.0, (today.timestamp() - max(inicios)) / umbrales.SEG_POR_MIN)
+            fondo_min = max(0.0, (today.timestamp() - max(inicios)) / 60.0)  # SEG_POR_MIN
     except (OSError, UnicodeError, ValueError):
         pass
     try:
@@ -611,7 +599,7 @@ def _linea_salud(root: str) -> str:
     return puente.llamar("pulso salud", {"puente": True,
         "gates_corriendo": corriendo, "gates_espera": espera,
         "fondo_min": fondo_min, "vivos": vivos_n,
-        "cupo": umbrales.cupo_maquina, "lanzables": listos})["texto"]
+        "cupo": 12, "lanzables": listos})["texto"]  # wakeup_config: cupo_maquina
 
 
 def despertar(root: str, buzon: str, crear=None) -> tuple[int, str | None]:
@@ -715,7 +703,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 # ESTADO-NO-ES-MENSAJE: la salud encabeza el aviso que ya se
                 # envía a po/técnica (una línea dentro del mismo mensaje, no
                 # un mensaje nuevo). Va en el constructor único, no en un adapter.
-                if _roles.roles_de_buzon(buzon, root) & {"po", "tecnica"}:
+                if set(nucleo.ficha(buzon, root)["roles"]) & {"po", "tecnica"}:
                     try:
                         salud = _linea_salud(root)
                         if salud:
@@ -782,7 +770,7 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                 avisar_sin_sesion=lambda msgs: (
                     _alarmar_harness(root, buzon, harness, sid, msgs)
                     or wake_nucleo._notify_po_bloqueo(root, buzon, msgs, "sin sesion")),
-                ventana_s=float(umbrales.leer(root).get("ventana_wake_s", 0)))
+                ventana_s=float(nucleo.topes(root).get("ventana_wake_s", 0)))
     # DESPERTAR-CUENTA-WAKES: tras entregar, el bucle da otra vuelta y devuelve
     # «nothing new unread»; el wake se cuenta por la decisión registrada.
     costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(
@@ -820,10 +808,9 @@ def esperar_y_despertar(root: str, buzon: str, *, crear=None, dormir=time.sleep,
     envío del mensaje. Con la sesión ocupada reintenta en este mismo proceso,
     sin monitor global, hasta `dp_turno_sin_tokens_s`; luego sale. Con
     `inbox/.pausa` solo despiertan su dueño y el PO (la regla del barrido)."""
-    import core.roles as roles
-    if (pausa := inbox.pause(root)) is not None and buzon not in {pausa["owner"], roles.po(root)}:
+    if (pausa := inbox.pause(root)) is not None and buzon not in {pausa["owner"], nucleo.po(root)}:
         return 0, f"pausa: {buzon} no despierta"
-    limite = reloj() + umbrales.leer(root)["dp_turno_sin_tokens_s"]
+    limite = reloj() + nucleo.topes(root)["dp_turno_sin_tokens_s"]
     with _en_curso(root, buzon) as dueno:
         if dueno is None:
             return 0, f"skipped: ya hay un despertar en curso para {buzon}"
@@ -832,7 +819,7 @@ def esperar_y_despertar(root: str, buzon: str, *, crear=None, dormir=time.sleep,
             ocupada = (linea or "").startswith("busy:")
             if not ocupada or reloj() >= limite:
                 break
-            dormir(umbrales.despertar_poll_s)
+            dormir(20.0)  # wakeup_config::DESPERTAR_POLL_S
     # DESPERTAR-PENDIENTE: rendirse por sesión ocupada deja la marca que
     # retoma el próximo evento; cualquier otro final la borra.
     (_marcar if ocupada else _desmarcar)(root, buzon)
