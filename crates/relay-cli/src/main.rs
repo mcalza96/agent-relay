@@ -129,6 +129,8 @@ mod notice_resuelto;
 mod observar;
 #[path = "cmd/panel_live.rs"]
 mod panel_live;
+#[path = "cmd/panel_muestra.rs"]
+mod panel_muestra;
 #[path = "cmd/payload.rs"]
 mod payload;
 #[path = "cmd/pendientes.rs"]

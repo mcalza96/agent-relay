@@ -8,20 +8,27 @@ use serde_json::Value;
 /// Default role group name for the owner mailbox.
 pub const OWNER_GROUP: &str = "PO";
 
+/// Sum of the known USD of one window: blind rows (no tariff for their
+/// model) never poison the sum, they are counted apart in the TOTAL detail
+/// (`N tokens sin tarifa`). Only a window with no known cost at all is CIEGO.
 fn usd_filas(filas: &[&Value], ventana: &str) -> String {
     if filas.is_empty() {
         return "CIEGO".to_string();
     }
     let mut total = 0.0;
+    let mut alguno = false;
     for f in filas {
-        match f
+        if let Some(c) = f
             .get(ventana)
             .and_then(|v| v.get("costo_usd"))
             .and_then(Value::as_f64)
         {
-            Some(c) => total += c,
-            None => return "CIEGO".to_string(),
+            total += c;
+            alguno = true;
         }
+    }
+    if !alguno {
+        return "CIEGO".to_string();
     }
     format!("${}", format_num(&Value::from(total)))
 }
@@ -160,7 +167,9 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
                         let mut modelos: Vec<&str> = detalle
                             .iter()
                             .filter_map(|f| f.get("modelo").and_then(Value::as_str))
-                            .filter(|s| !s.is_empty())
+                            // `<synthetic>` is a sampler mark, not a model:
+                            // it never names the detail.
+                            .filter(|s| !s.is_empty() && *s != "<synthetic>")
                             .collect();
                         modelos.sort_unstable();
                         modelos.dedup();
@@ -228,7 +237,9 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             (
                 "detalle".to_string(),
                 if ciegos != 0.0 {
-                    format!("{ciegos} tokens ciegos")
+                    // What the count is: tokens whose model has no tariff,
+                    // so their USD stays blind (they still add up above).
+                    format!("{ciegos} tokens sin tarifa")
                 } else {
                     String::new()
                 },
