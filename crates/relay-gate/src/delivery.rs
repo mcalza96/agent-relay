@@ -60,6 +60,9 @@ pub struct PhasesRun {
     pub code: i32,
     pub output: String,
     pub timed_out: bool,
+    /// The last phase was ended by a signal, not by its own exit: only
+    /// then is a run without results infrastructure and worth a retry.
+    pub signaled: bool,
     /// Seconds per phase, keyed by the phase cut to 80 characters.
     pub timings: Vec<(String, f64)>,
 }
@@ -81,6 +84,7 @@ pub fn run_phases(
         .collect();
     let mut output = String::new();
     let mut code = 0;
+    let mut signaled = false;
     let mut timings = Vec::new();
     for phase in phases {
         let started = std::time::Instant::now();
@@ -105,10 +109,12 @@ pub fn run_phases(
                 code: codigo.unwrap_or(-9),
                 output,
                 timed_out: true,
+                signaled: codigo.is_none(),
                 timings,
             });
         }
         code = codigo.unwrap_or(1);
+        signaled = codigo.is_none();
         if code != 0 {
             let cut: String = phase.chars().take(120).collect();
             output.push_str(&format!("\n[fase-roja] {cut}\n"));
@@ -119,6 +125,7 @@ pub fn run_phases(
         code,
         output,
         timed_out: false,
+        signaled,
         timings,
     })
 }
@@ -701,6 +708,21 @@ fn classify(
         return ("tope", Outcome::Timeout { detail }, Value::Null);
     }
     if summary.is_none_or(|s| s.tests == 0) {
+        if run.code != 0 && !run.signaled {
+            // A phase that exits red on its own before any result (a build
+            // that does not compile, a broken setup) is the tree's verdict,
+            // not infrastructure: retrying the same tree reds again.
+            let fase = crate::verdict::fase_roja(&run.output).unwrap_or("?");
+            let detail = format!("fase roja sin resultados (código {}): {fase}", run.code);
+            return (
+                "rojo",
+                Outcome::Red {
+                    failures: Vec::new(),
+                    detail,
+                },
+                json!([]),
+            );
+        }
         let detail = no_results.to_string();
         return ("rojo", Outcome::NoResults { detail }, Value::Null);
     }
