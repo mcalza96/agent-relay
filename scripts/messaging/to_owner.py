@@ -10,14 +10,13 @@ gestion/umbrales; `inbox` solo por import diferido (como `pr_watch` en
 """
 from __future__ import annotations
 
+import datetime
 import os
 import re
 
 import core.config as gestion
 import core.roles as roles
 import core.thresholds as umbrales
-from core.records import recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
-from messaging import resuelto  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo del paquete
 from core import rust_puente
 
 
@@ -32,9 +31,6 @@ def es_pregunta(texto: str | None) -> bool:
     """Único predicado de pregunta: el `?` fuera de código/comillas sí cuenta."""
     return bool(_llamar({"op": "dueno.es_pregunta", "texto": texto})["pregunta"])
 
-_MERGEADAS_CACHE: dict = {}
-
-
 def etiqueta(m) -> str | None:
     """Etiqueta inicial del mensaje ([decisión-dueño]/[bloqueo]), o None si no exige.
 
@@ -46,28 +42,6 @@ def etiqueta(m) -> str | None:
     if mm == "decisión":
         return "decision"
     return mm if mm == "bloqueo" else None
-
-
-def prs_mergeadas(root: str) -> set[int]:
-    """PRs mergeadas según el registro local, sin red nueva.
-
-    AVISOS-VIEJOS: un recibo `closed` con PR es una entrega integrada por el
-    flujo único; si el dato no está en local, se escala como hoy. Caché por
-    firmas de mtime: el barrido la pide una vez por mensaje.
-    """
-    recibos = list(leer_recibos(root))
-    try:
-        firmas = sorted((str(path), path.stat().st_mtime) for _, _, path in recibos)
-    except OSError:
-        firmas = []
-    cache = _MERGEADAS_CACHE.get(root)
-    if cache is not None and cache[0] == firmas:
-        return cache[1]
-    mergeadas = {d["pr"] for _, d, _ in recibos
-                 if d.get("status") == "closed" and isinstance(d.get("pr"), int)
-                 and not isinstance(d.get("pr"), bool)}
-    _MERGEADAS_CACHE[root] = (firmas, mergeadas)
-    return mergeadas
 
 
 def asistente(root: str) -> str:
@@ -178,6 +152,97 @@ def ya_avisada(root: str, asis: str, pm: str, m) -> bool:
     return _ya_enviado(root, asis, pm, m, "pregunta al dueño sin respuesta")
 
 
+def _referencia(texto: str | None) -> dict | None:
+    """Referencia estructurada del texto para el puente; None si no cita nada."""
+    try:
+        return _llamar({"op": "resuelto.referencia", "texto": texto}).get("referencia")
+    except Exception:
+        return None  # fail-open: ante duda se avisa
+
+
+def _evidencia_pr(ref: dict, root: str, memo: dict, red: bool) -> str | None:
+    """Evidencia de la PR por el puente (el memo se comparte por pasada)."""
+    pr = ref.get("pr") or {}
+    salida = _llamar({"op": "resuelto.evidencia_pr", "repo": pr.get("repo") or "",
+                      "num": pr.get("num") or 0, "sha": pr.get("sha"),
+                      "root": root, "red": red,
+                      "memo": {f"{r}#{n}": e for (r, n), e in memo.items()}})
+    for clave, estado in (salida.get("memo") or {}).items():
+        repo, _, num = clave.rpartition("#")
+        try:
+            memo[(repo, int(num))] = estado
+        except ValueError:
+            continue
+    return salida.get("evidencia")
+
+
+def _consultar(ref: dict | None, root: str, memo: dict, red: bool) -> str | None:
+    """Evidencia de que el hecho ya se resolvió, o None. Nunca lanza."""
+    if not ref:
+        return None
+    try:
+        if "pr" in ref:
+            return _evidencia_pr(ref, root, memo, red)
+        if ref.get("sha"):
+            return _llamar({"op": "resuelto.evidencia_pr", "repo": "",
+                            "num": 0, "sha": ref["sha"], "root": root}).get("evidencia")
+        if ref.get("ticket"):
+            return _llamar({"op": "resuelto.evidencia_ticket",
+                            "ticket": ref["ticket"], "root": root}).get("evidencia")
+    except Exception:
+        return None  # fail-open: sin red, sin cliente, sin repo, sin STATUS
+    return None
+
+
+def _evidencia_curso(ref: dict | None, sent, root: str) -> str | None:
+    """Evidencia de que el hecho está en curso, o None (se avisa)."""
+    if not ref or sent is None:
+        return None
+    try:
+        from messaging import store  # diferido: store importa este módulo
+        desde = datetime.datetime.strptime(str(sent).strip(), store.FMT).timestamp()
+    except (AttributeError, ValueError, TypeError):
+        return None
+    try:
+        return _llamar({"op": "resuelto.hecho_curso", "referencia": ref,
+                        "root": root, "desde": desde}).get("evidencia")
+    except Exception:
+        return None  # fail-open: ante duda se avisa
+
+
+def _marcar(root: str, buzon: str, mensaje, evidencia: str) -> None:
+    """Marca el original leído con la nota, sin enviar nada nuevo."""
+    if getattr(mensaje, "unread", False):
+        import messaging.mailbox as inbox  # diferido: inbox consulta este módulo
+        inbox.ack(root, buzon, [mensaje.id], when=f"resuelto: {evidencia}")
+
+
+def revisar(root: str, pares, *, marcar: bool = True,
+            memo: dict | None = None, red: bool = True) -> tuple[list, list]:
+    """(vigentes, resueltos) de `pares` = (buzon, mensaje), por el puente.
+
+    Cada mensaje se consulta antes de avisar: si su referencia ya se resolvió,
+    no vuelve a enviarse y el original queda leído con la nota. `marcar=False`
+    es para proyecciones de solo lectura. Un `memo` compartido limita la red a
+    una consulta por PR por pasada.
+    """
+    memo = memo if isinstance(memo, dict) else {}
+    vigentes: list = []
+    resueltos: list = []
+    for buzon, mensaje in pares:
+        ref = _referencia(getattr(mensaje, "text", ""))
+        evidencia = _consultar(ref, root, memo, red)
+        if not evidencia:
+            evidencia = _evidencia_curso(ref, getattr(mensaje, "sent", None), root)
+        if evidencia:
+            if marcar:
+                _marcar(root, buzon, mensaje, evidencia)
+            resueltos.append((buzon, mensaje, evidencia))
+        else:
+            vigentes.append((buzon, mensaje))
+    return vigentes, resueltos
+
+
 def alarma(root: str, corte, today, asis: str,
            memo: dict | None = None) -> tuple[list, list]:
     """ALARMA: [al-dueño] sin [decisión-dueño] que cite su M-NNN pasado
@@ -189,7 +254,7 @@ def alarma(root: str, corte, today, asis: str,
     umbral = inbox.umbrales.leer(root)["al_dueno_min"]
     # AVISO-OBSOLETO-SE-CIERRA: la pregunta cuyo hecho ya se resolvió no se
     # re-avisa; el original queda leído con la nota (fail-open ante duda).
-    pendientes, _ = resuelto.revisar(root, preguntas_pendientes(root, corte), memo=memo)
+    pendientes, _ = revisar(root, preguntas_pendientes(root, corte), memo=memo)
     for pm, m in pendientes:
         age = inbox.age_hours(m.sent, today)
         hace = f"hace {age * 60:.0f} min" if age is not None else "fecha ilegible"

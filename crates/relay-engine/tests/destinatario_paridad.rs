@@ -1,0 +1,128 @@
+//! RUST-93B2-HOJAS: paridad de `messaging.recipient` sobre la fixture de captura.
+//!
+//! La misma gestión que `hojas_paridad.json`: roles po/tecnica declarados y
+//! cuatro entradas de sesión. Cada expectativa es la salida exacta del Python
+//! capturada antes de borrarlo. Nada toca datos reales.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use relay_engine::destinatario::{dev_vivo, es_terminal, Lanzamiento};
+use relay_engine::destinatario_envio::validar_para_envio;
+use std::collections::HashSet;
+use std::path::Path;
+
+fn fixture() -> tempfile::TempDir {
+    let dir = tempfile::Builder::new()
+        .prefix("hojas-destinatario-")
+        .tempdir()
+        .unwrap();
+    let gest = dir.path();
+    std::fs::create_dir_all(gest.join("inbox")).unwrap();
+    std::fs::create_dir_all(gest.join(".agent-relay")).unwrap();
+    std::fs::write(
+        gest.join(".agent-relay").join("proyecto.toml"),
+        "[roles.po]\nbuzon = \"PM-jefe\"\n[roles.tecnica]\nbuzon = \"PM-tec\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        gest.join("inbox").join(".pm-sessions.json"),
+        r#"{"PM-x": {"id": "ses_1", "harness": "opencode"},
+            "PM-vieja": {"id": "ses_0", "harness": "opencode"},
+            "PM-otra": "ses_cruda",
+            "PM-creating": {"creating": true, "id": "ses_c"}}"#,
+    )
+    .unwrap();
+    dir
+}
+
+fn error(inbox: &Path, destino: &str) -> String {
+    validar_para_envio(inbox, destino).unwrap_err()
+}
+
+/// `validar_cli` con registro: los PM pasan, el sistema y los devs caídos no.
+#[test]
+fn paridad_validar_cli_con_registro() {
+    let dir = fixture();
+    let inbox = dir.path().join("inbox");
+    for destino in [
+        "PM-jefe",
+        "PM-x",
+        "PM-fantasma",
+        "PM-x PM-fantasma",
+        "dev-9",
+    ] {
+        // `PM-*` pasa sin abrir el puerto; `dev-9` necesita sesión ocupada.
+        if destino.starts_with("dev-") {
+            assert_eq!(
+                error(&inbox, destino),
+                "dev terminado: usa inbox.py lanzar",
+                "{destino}"
+            );
+        } else {
+            assert!(validar_para_envio(&inbox, destino).is_ok(), "{destino}");
+        }
+    }
+    assert_eq!(
+        error(&inbox, "check"),
+        "check es un remitente de sistema y no recibe mensajes; \
+         escribe a PM-jefe (sin sesión registrada ni rol válido)"
+    );
+    // El alias sin buzón real sugiere el rol, igual que el Python.
+    assert_eq!(
+        error(&inbox, "PO-otro"),
+        "destino 'PO-otro' sin sesión registrada ni rol válido; \
+         buzones válidos más parecidos: PO, PM-otra, PM-tec"
+    );
+    insta::assert_snapshot!("destinatario_error_alias", error(&inbox, "PO-otro"));
+}
+
+/// `dev-` vive con sesión ocupada y recibo abierto, como `_dev_buzon_vivo`.
+#[test]
+fn paridad_dev_vivo() {
+    let pedidos = vec![Lanzamiento {
+        id: "P-1".to_string(),
+        sesion: "s1".to_string(),
+        estado: "lanzado".to_string(),
+        ticket: "T1".to_string(),
+    }];
+    let ninguno = HashSet::new();
+    assert!(!es_terminal("lanzado"));
+    assert!(es_terminal("cerrado"));
+    assert!(dev_vivo("dev-T1", &pedidos, &ninguno, &|_| true, &|_| {
+        false
+    }));
+    assert!(!dev_vivo("dev-T1", &pedidos, &ninguno, &|_| false, &|_| {
+        false
+    }));
+    assert!(!dev_vivo("dev-T1", &pedidos, &ninguno, &|_| true, &|_| {
+        true
+    }));
+    assert!(!dev_vivo(
+        "dev-T1",
+        &pedidos,
+        &HashSet::from(["s1".to_string()]),
+        &|_| true,
+        &|_| false
+    ));
+    assert!(!dev_vivo("dev-T2", &pedidos, &ninguno, &|_| true, &|_| {
+        false
+    }));
+    assert!(!dev_vivo("PM-x", &pedidos, &ninguno, &|_| true, &|_| false));
+}
+
+/// Sin registro no hay manera de distinguir un buzón propio de un fantasma:
+/// libres los de siempre menos los alias de rol, igual que el Python.
+#[test]
+fn paridad_validar_cli_sin_registro() {
+    let dir = tempfile::Builder::new()
+        .prefix("hojas-destinatario-vacio-")
+        .tempdir()
+        .unwrap();
+    let inbox = dir.path().join("inbox");
+    std::fs::create_dir_all(&inbox).unwrap();
+    assert!(validar_para_envio(&inbox, "PM-libre").is_ok());
+    assert_eq!(
+        error(&inbox, "PO-otro"),
+        "destino 'PO-otro' sin sesión registrada ni rol válido; \
+         buzones válidos más parecidos: PO"
+    );
+}

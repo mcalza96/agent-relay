@@ -8,7 +8,7 @@ use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_notify::mailbox::{check, mailboxes, token_delivered, Mailbox, SendRequest};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Value flags and boolean flags of `inbox.py`.
 const VALUE_FLAGS: &[&str] = &[
@@ -128,6 +128,9 @@ fn send(args: &Args) -> i32 {
         re: args.flags.get("--re").map(String::as_str),
         objeto: args.flags.get("--objeto").map(String::as_str),
     };
+    if let Err(e) = relay_engine::destinatario_envio::validar_para_envio(&resolved, to) {
+        return fail(&e);
+    }
     if let Err(e) = encargo::validar(&resolved, to, &request, &obl) {
         return fail(&e);
     }
@@ -292,7 +295,12 @@ fn check_cli(args: &Args) -> i32 {
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(4.0);
     let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
-    match check(&resolved, max_hours, &bridge_now()) {
+    match check(
+        &resolved,
+        max_hours,
+        &bridge_now(),
+        relay_notify::sin_registro::casa().as_deref(),
+    ) {
         Ok(flags) => {
             for f in &flags {
                 println!("FLAG {f}");
@@ -343,6 +351,9 @@ fn bridge_mode(args: &Args) -> i32 {
                 re: payload.get("re").and_then(Value::as_str),
                 objeto: payload.get("objeto").and_then(Value::as_str),
             };
+            if let Err(e) = relay_engine::destinatario_envio::validar_para_envio(&root, pm) {
+                return fail(&e);
+            }
             if let Err(e) = encargo::validar(&root, pm, &request, &obl) {
                 return fail(&e);
             }
@@ -385,7 +396,13 @@ fn bridge_mode(args: &Args) -> i32 {
                 .get("max_horas")
                 .and_then(Value::as_f64)
                 .unwrap_or(4.0);
-            check(&root, max_hours, field("cuando")).map(|flags| json!({ "flags": flags }))
+            let casa = payload
+                .get("casa")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .or_else(relay_notify::sin_registro::casa);
+            check(&root, max_hours, field("cuando"), casa.as_deref())
+                .map(|flags| json!({ "flags": flags }))
         }
         "buzones" => mailboxes(&root).map(|n| json!({ "buzones": n })),
         "delivered" => token_delivered(
