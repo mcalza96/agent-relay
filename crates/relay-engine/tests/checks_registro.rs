@@ -79,3 +79,25 @@ fn un_check_rojo_no_registra_y_cita_su_salida() {
     assert!(e.contains("frontera: violación sin deuda X"), "{e}");
     assert!(!e.contains("nunca"), "phases stop at the first red: {e}");
 }
+
+#[test]
+fn un_head_que_porta_su_check_se_juzga_con_su_propia_lista() {
+    // main's list calls a module the head deletes; the head ports the check.
+    let (d, _) = proyecto("'test -f viejo.py'");
+    let p = d.path();
+    std::fs::write(
+        p.join(".agent-relay/proyecto.toml"),
+        "checks_registro = ['test ! -f viejo.py']\n",
+    )
+    .unwrap();
+    git(p, &["commit", "-qam", "porta el check"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    // The checkout that registers still holds main's list.
+    std::fs::write(
+        p.join(".agent-relay/proyecto.toml"),
+        "checks_registro = ['test -f viejo.py']\n",
+    )
+    .unwrap();
+    let c = contexto(&head, p);
+    assert_eq!(exigir(p, &GitCli, &c), Ok(()));
+}
