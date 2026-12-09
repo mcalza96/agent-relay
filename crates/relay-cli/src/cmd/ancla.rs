@@ -1,285 +1,235 @@
-//! `relay ancla` (RUST-70-STATUS): static anchor plus pending block.
+//! `relay ancla [<proyecto>]`: session-start anchor, natively (RUST-ANCLA).
 //!
-//! Ports `board/pending.py::ancla_con_pendientes` + `pendientes_bloque` plus
-//! `cli/relay.py::cmd_ancla`/`ancla_flags`: the turn anchor (project, or the
-//! turn line / buzon lines) plus the `[pendientes]` block capped at 2 KB,
-//! plus `[ancla]` size flags over the same files. Read-only.
+//! The anchor (project/line/PM focus text plus `[ancla]` flags) is composed
+//! natively by `relay-board::ancla`. The pending block reuses the native
+//! `relay pendientes` as a child process (same binary): no twin module and
+//! no bridge (the strangler of PLAN 6.3, completed when RUST-70 absorbed
+//! `board/pending.py`). A failed child degrades to
+//! `[pendientes] no calculado`, exactly like the Python deadline path.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use relay_board::ancla::{
+    buzon_po, focus_dir, leer, lineas_pm, raiz_pendientes, texto_ancla, texto_turno,
+};
+use relay_board::ancla_check::revisar;
 use relay_core::entorno::{Entorno, Sistema};
 
-/// Byte cap of the pending block (D3).
-pub const TOPE_BLOQUE: usize = 2 * 1024;
-const ETIQUETA: &str = "[pendientes]";
-const NO_CALCULADO: &str = "[pendientes] no calculado";
+/// `[pendientes]` block framing (`board/pending.py`, ANCLA-CON-PENDIENTES).
+pub const TOPE_BLOQUE_BYTES: usize = 2 * 1024;
+pub const ETIQUETA: &str = "[pendientes]";
+pub const NO_CALCULADO: &str = "[pendientes] no calculado";
+pub const COLA: &str = "… y {n} más: `relay pendientes`";
 
 fn uso() -> i32 {
-    eprintln!("uso: relay ancla [PROYECTO]");
+    eprintln!("uso: relay ancla [<proyecto>]");
     2
 }
 
-/// Head of `texto` capped by bytes; the tail says how many lines are missing.
-fn recorta(texto: &str) -> String {
+/// Head of `texto` trimmed to `tope` BYTES; the tail names how many lines
+/// are missing (`board/pending.py::_recorta`, byte-exact).
+#[must_use]
+pub fn recorta(texto: &str, tope: usize) -> String {
     let lineas: Vec<&str> = texto.lines().collect();
     let mut visibles: Vec<&str> = Vec::new();
     for linea in &lineas {
-        let propuesta = visibles
-            .iter()
-            .copied()
-            .chain(std::iter::once(*linea))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if propuesta.len() > TOPE_BLOQUE {
+        let mut propuesta = visibles.clone();
+        propuesta.push(linea);
+        if propuesta.join("\n").len() > tope {
             break;
         }
-        visibles.push(linea);
+        visibles = propuesta;
     }
     if visibles.len() == lineas.len() {
         return visibles.join("\n");
     }
     loop {
         let faltan = lineas.len() - visibles.len();
-        let cola = format!("… y {faltan} más: `relay pendientes`");
-        let propuesta = visibles
-            .iter()
-            .copied()
-            .chain(std::iter::once(cola.as_str()))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if propuesta.len() <= TOPE_BLOQUE {
-            return propuesta;
+        let cola = COLA.replace("{n}", &faltan.to_string());
+        let mut propuesta = visibles.clone();
+        propuesta.push(&cola);
+        if propuesta.join("\n").len() <= tope {
+            return propuesta.join("\n");
         }
         if visibles.is_empty() {
-            let b = cola.as_bytes();
-            let n = b.len().min(TOPE_BLOQUE);
-            return String::from_utf8_lossy(&b[..n]).into_owned();
+            let mut fin = tope.min(cola.len());
+            while !cola.is_char_boundary(fin) {
+                fin -= 1;
+            }
+            return cola[..fin].to_string();
         }
         visibles.pop();
     }
 }
 
-/// Turn anchor: line, else buzon lines, else project (like `turn.ancla_texto`).
-fn ancla_texto(proyecto: &Path) -> String {
-    let linea = Sistema.var("PM_LINE").filter(|s| !s.trim().is_empty());
-    let buzon = Sistema.var("AGENT_RELAY_BUZON").unwrap_or_default();
-    let buzon = buzon.trim();
-    if let Some(l) = linea {
-        let l = l.trim().to_string();
-        if l.contains(',') {
-            let primeras: Vec<&str> = l
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .collect();
-            if primeras.len() == 1 {
-                return super::focus::ancla(proyecto, Some(primeras[0]));
-            }
-            let mut partes = vec![super::focus::ancla(proyecto, None)];
-            for nombre in primeras {
-                partes.push(super::focus::ancla(proyecto, Some(nombre)));
-            }
-            return partes.join("\n\n");
-        }
-        return super::focus::ancla(proyecto, Some(&l));
-    }
-    // `roles.es_pm`: the PO mailbox or a `PM-<line>` mailbox.
-    let es_pm = !buzon.is_empty()
-        && (buzon == "PO" || buzon.ends_with("/PO") || buzon == "po" || buzon.starts_with("PM-"));
-    if es_pm && buzon != "PO" && !buzon.ends_with("/PO") && buzon != "po" {
-        return super::focus::ancla_pm(proyecto, buzon);
-    }
-    if !buzon.is_empty() && buzon != "PO" && !buzon.ends_with("/PO") && buzon != "po" {
-        return super::focus::ancla(proyecto, None);
-    }
-    // PO (or no buzon): project plus the line map when known.
-    let mut salida = super::focus::ancla(proyecto, None);
-    // Map over the resolved focus dir.
-    let mapa = super::focus::mapa_lineas(proyecto);
-    if !mapa.is_empty() {
-        salida.push_str("\n\n");
-        salida.push_str(&mapa);
-    }
-    salida
-}
-
-/// `[ancla]` flags over the same files the anchor included (D6).
-fn flags(proyecto: &Path) -> Vec<String> {
-    let foco = super::focus::dir_foco(proyecto);
+/// `[ancla]` flags over the same files the anchor included
+/// (`cli/relay.py::ancla_flags`).
+fn banderas(
+    ent: &dyn Entorno,
+    proyecto: &std::path::Path,
+    buzon: &str,
+    linea: Option<&str>,
+) -> Vec<String> {
+    let Ok(foco) = focus_dir(ent, proyecto) else {
+        return Vec::new();
+    };
     let mut rutas = vec![foco.join("PROJECT.md")];
-    let linea = Sistema.var("PM_LINE").filter(|s| !s.trim().is_empty());
-    let buzon = Sistema.var("AGENT_RELAY_BUZON").unwrap_or_default();
-    // Same file set as `ancla_texto`: line, else buzon lines.
-    if let Some(l) = linea {
-        for nombre in l.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            rutas.push(foco.join("lines").join(format!("{nombre}.md")));
-        }
-    } else if !buzon.trim().is_empty() {
-        // Resolve buzon lines without the roles registry: declared `**PM:**`
-        // first, else name-matching (same rule as `focus::lineas_pm`).
-        let mut ls: Vec<PathBuf> = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(foco.join("lines")) {
-            let mut cand: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
-            cand.sort();
-            for ruta in cand {
-                if ruta.extension().is_none_or(|x| x != "md") {
-                    continue;
-                }
-                let nombre = ruta
-                    .file_stem()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let texto = std::fs::read_to_string(&ruta).unwrap_or_default();
-                let mut declarada = false;
-                for ln in texto.lines() {
-                    if let Some(r) = ln.trim().strip_prefix("**PM:**") {
-                        if r.trim() == buzon.trim() {
-                            declarada = true;
-                        }
-                        break;
-                    }
-                }
-                if declarada
-                    || buzon.trim() == nombre
-                    || buzon.trim().ends_with(&format!("-{nombre}"))
-                {
-                    ls.push(ruta);
-                }
-            }
-        }
-        rutas.extend(ls);
+    if let Some(linea) = linea {
+        rutas.push(foco.join("lines").join(format!("{linea}.md")));
+    } else if !buzon.is_empty() {
+        rutas.extend(
+            lineas_pm(&foco, buzon)
+                .iter()
+                .map(|l| foco.join("lines").join(format!("{l}.md"))),
+        );
     }
-    let mut salida = Vec::new();
+    let mut flags = Vec::new();
     for ruta in rutas {
         if !ruta.is_file() {
             continue;
         }
-        let Ok(texto) = std::fs::read_to_string(&ruta) else {
-            continue;
-        };
-        let nombre = ruta
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        for f in relay_board::focus::check_texto(&ruta.display().to_string(), &texto) {
-            // Keep the Python shape: `[ancla] <file>: <flag without path>`.
-            let corto = f.split_once(": ").map(|(_, r)| r).unwrap_or(&f);
-            salida.push(format!("[ancla] {nombre}: {corto}"));
-        }
-        // Anchor size topes (60 lines / 12000 bytes, like `check`).
-        let ancla = relay_board::focus::anchor_lines(&texto);
-        if ancla.len() > 60 {
-            salida.push(format!(
-                "[ancla] {nombre}: anchor is {} lines (max 60)",
-                ancla.len()
-            ));
-        }
-        if ancla.join("\n").len() > 12000 {
-            salida.push(format!(
-                "[ancla] {nombre}: anchor is {} bytes (max 12000)",
-                ancla.join("\n").len()
-            ));
-        }
-    }
-    salida
-}
-
-pub fn run(args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--payload-json") {
-        // Bridge for the wakers: `bloque` and `texto` over the inbox root.
-        let i = args.iter().position(|a| a == "--payload-json").unwrap();
-        let crudo = args.get(i + 1).cloned().unwrap_or_default();
-        let payload: serde_json::Value = match serde_json::from_str(&crudo) {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("relay ancla: --payload-json no es JSON ({e})");
-                return 1;
-            }
-        };
-        let op = payload.get("op").and_then(|v| v.as_str()).unwrap_or("");
-        let root = payload
-            .get("root")
-            .and_then(|v| v.as_str())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let buzon = payload
-            .get("buzon")
-            .and_then(|v| v.as_str())
-            .unwrap_or("PO");
-        let respuesta = match op {
-            "bloque" | "texto" => {
-                let inbox = if root.join("inbox").is_dir() {
-                    root.join("inbox")
-                } else {
-                    root.clone()
-                };
-                let gestion = if root.join("inbox").is_dir() {
-                    root
-                } else {
-                    root.parent().map(Path::to_path_buf).unwrap_or(root)
-                };
-                let hoy = super::pendientes::hoy_texto();
-                let ahora = super::pendientes::ahora_epoch();
-                let texto = super::pendientes_puente::texto_pendientes(
-                    &inbox, &gestion, buzon, &hoy, ahora, args,
-                );
-                let bloque = format!("{ETIQUETA}\n{}", texto.trim());
-                let bloque = recorta(&bloque);
-                if op == "bloque" {
-                    serde_json::json!({"bloque": bloque})
-                } else {
-                    serde_json::json!({"texto": texto})
+        match leer(&ruta) {
+            Ok(Some(texto)) => {
+                for f in revisar(&texto, 60, 12000) {
+                    flags.push(format!(
+                        "[ancla] {}: {f}",
+                        ruta.file_name().unwrap_or_default().to_string_lossy()
+                    ));
                 }
             }
-            _ => {
-                eprintln!("relay ancla: op desconocida {op}");
-                return 1;
-            }
-        };
-        match serde_json::to_string(&respuesta) {
-            Ok(s) => {
-                println!("{s}");
-                0
-            }
-            Err(e) => {
-                eprintln!("relay ancla: no se pudo serializar ({e})");
-                1
+            Ok(None) => {}
+            Err(e) => flags.push(format!(
+                "[ancla] {}: no verificable: {e}",
+                ruta.file_name().unwrap_or_default().to_string_lossy()
+            )),
+        }
+    }
+    flags
+}
+
+/// Pending block through the unmigrated `relay pendientes` child.
+fn bloque(ent: &dyn Entorno, proyecto: &std::path::Path, buzon: &str) -> String {
+    let raiz = raiz_pendientes(ent, proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
+    let cuerpo = hijo_pendientes(&raiz, buzon);
+    match cuerpo {
+        None => NO_CALCULADO.to_string(),
+        Some(texto) => recorta(&format!("{ETIQUETA}\n{}", texto.trim()), TOPE_BLOQUE_BYTES),
+    }
+}
+
+/// Pending block through the native `relay pendientes` child.
+///
+/// Same binary (`current_exe`), same argv shape as the deleted
+/// `board/pending.py`: the RUST-70 port absorbed the module, so the Python
+/// fallback has no file to exec. A failed child degrades to `NO_CALCULADO`.
+fn hijo_pendientes(raiz: &std::path::Path, buzon: &str) -> Option<String> {
+    let binario = std::env::current_exe().ok()?;
+    let mut cmd = std::process::Command::new(binario);
+    cmd.arg("pendientes").arg(raiz);
+    if !buzon.is_empty() {
+        cmd.arg("--buzon").arg(buzon);
+    }
+    let salida = cmd.output().ok()?;
+    if !salida.status.success() {
+        return None;
+    }
+    String::from_utf8(salida.stdout).ok()
+}
+
+/// Runs the subcommand; returns the process exit code.
+pub fn run(args: &[String]) -> i32 {
+    let mut proyecto: Option<&str> = None;
+    for arg in args {
+        if arg.starts_with('-') || proyecto.is_some() {
+            return uso();
+        }
+        proyecto = Some(arg);
+    }
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let raiz = match &proyecto {
+        Some(p) => {
+            let rel = PathBuf::from(p);
+            if rel.is_absolute() {
+                rel
+            } else {
+                cwd.join(rel)
             }
         }
-    } else {
-        let proyecto = args
-            .first()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        for a in args.iter().skip(1) {
-            if a.starts_with('-') {
-                return uso();
-            }
+        None => cwd,
+    };
+    let raiz = std::fs::canonicalize(&raiz).unwrap_or(raiz);
+    let sistema = Sistema;
+    let buzon = sistema.var("AGENT_RELAY_BUZON").unwrap_or_default();
+    let buzon = buzon.trim();
+    let linea = sistema.var("PM_LINE").unwrap_or_default();
+    let linea = linea.trim().to_string();
+    let linea = if linea.is_empty() { None } else { Some(linea) };
+    let po = match buzon_po(&raiz) {
+        Ok(po) => po,
+        Err(e) => {
+            eprintln!("relay ancla: {e}");
+            return 1;
         }
-        // Resolve the inbox root to the gestion like `turn.raiz_pendientes`:
-        // the anchor prints over the project dir; the block over its gestion.
-        let gestion = if proyecto.join("inbox").is_dir() {
-            proyecto.clone()
-        } else {
-            super::pendientes::gestion_de(&[], Some(&proyecto.display().to_string()))
-        };
-        let buzon = Sistema.var("AGENT_RELAY_BUZON").unwrap_or_default();
-        let buzon = if buzon.trim().is_empty() {
-            "PO".to_string()
-        } else {
-            buzon.trim().to_string()
-        };
-        let inbox = gestion.join("inbox");
-        let hoy = super::pendientes::hoy_texto();
-        let ahora = super::pendientes::ahora_epoch();
-        let texto =
-            super::pendientes_puente::texto_pendientes(&inbox, &gestion, &buzon, &hoy, ahora, &[]);
-        let bloque = recorta(&format!("{ETIQUETA}\n{}", texto.trim()));
-        println!("{}\n\n{}", ancla_texto(&proyecto).trim_end(), bloque);
-        for f in flags(&proyecto) {
-            println!("{f}");
+    };
+    let ancla = match texto_turno(&sistema, &raiz, buzon, linea.as_deref(), &po) {
+        Ok(texto) => texto,
+        Err(e) => {
+            eprintln!("relay ancla: {e}");
+            return 1;
         }
-        let _ = NO_CALCULADO;
-        0
+    };
+    let cuerpo = bloque(&sistema, &raiz, buzon);
+    println!("{ancla}\n\n{cuerpo}");
+    for flag in banderas(&sistema, &raiz, buzon, linea.as_deref()) {
+        println!("{flag}");
+    }
+    0
+}
+
+/// `core/turn.py::ancla_texto` over the native focus composition.
+/// Visible for tests: the non-UTF-8 focus path also matters.
+pub fn _texto_para_prueba(path: &std::path::Path, texto: &str) -> String {
+    texto_ancla(path, texto)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn etiqueta(cuerpo: &str) -> String {
+        recorta(&format!("{ETIQUETA}\n{}", cuerpo.trim()), TOPE_BLOQUE_BYTES)
+    }
+
+    #[test]
+    fn bloque_corto_pasa_intacto() {
+        assert_eq!(etiqueta("a\nb\nc"), "[pendientes]\na\nb\nc");
+    }
+
+    #[test]
+    fn bloque_largo_recorta_por_bytes_con_cola() {
+        let cuerpo = "línea con tildes áéíóú\n".repeat(100);
+        let salida = etiqueta(&cuerpo);
+        assert!(salida.len() <= TOPE_BLOQUE_BYTES, "cabe en 2 KB");
+        assert!(
+            salida.ends_with("`relay pendientes`"),
+            "la cola nombra el comando"
+        );
+        assert!(
+            salida.starts_with("[pendientes]\nlínea"),
+            "conserva la cabeza"
+        );
+    }
+
+    #[test]
+    fn borde_exactamente_al_tope_no_recorta() {
+        let cuerpo = format!(
+            "{}\n{}",
+            "x".repeat(100),
+            "y".repeat(TOPE_BLOQUE_BYTES - "[pendientes]\n".len() - 100 - 1)
+        );
+        assert_eq!(
+            etiqueta(&cuerpo),
+            format!("[pendientes]\n{}", cuerpo.trim())
+        );
     }
 }

@@ -350,6 +350,21 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // RUST-ANCLA: `ancla` prints the session-start anchor natively (focus
+    // text plus the pending block, same bytes as the Python command).
+    toplevel = toplevel.subcommand(
+        Command::new("ancla")
+            .about("session anchor (native, RUST-ANCLA): [<proyecto>]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // RUST-97: `medir` es nativo (buzon y rojos-post-merge, solo lectura).
     toplevel = toplevel.subcommand(
         Command::new("medir")
@@ -455,7 +470,7 @@ fn cli() -> Command {
     );
     // RUST-30: `inbox` ya tiene rama nativa; no se registra dos veces.
     // RUST-50: igual para `motor`. RUST-80: igual para `panel`.
-    // RESOURCES-LIFECYCLE: igual para `recursos`.
+    // RESOURCES-LIFECYCLE: igual para `recursos`. RUST-ANCLA: igual para `ancla`.
     for name in enrutador::COMANDOS
         .iter()
         .chain(enrutador::PROPIOS)
@@ -466,6 +481,7 @@ fn cli() -> Command {
                 && name != "recursos"
                 && name != "metricas"
                 && name != "medir"
+                && name != "ancla"
                 && name != "check_report"
         })
     {
@@ -642,6 +658,8 @@ fn main() {
             let args = remaining(&matches, subcommand);
             std::process::exit(recursos::run(&args));
         }
+        // RUST-ANCLA: `ancla` is native end to end (anchor plus block).
+        "ancla" => std::process::exit(ancla::run(&remaining(&matches, subcommand))),
         // RUST-97: `medir` is native end to end.
         "medir" => {
             let args = remaining(&matches, subcommand);
@@ -721,8 +739,6 @@ fn main() {
         "focus" => std::process::exit(focus::run(&remaining(&matches, subcommand))),
         // RUST-70-STATUS (RUST-72-ARCHIVO): the archive is native.
         "archivar" => std::process::exit(archivar::run(&remaining(&matches, subcommand))),
-        // RUST-70-STATUS: the turn anchor plus the pending block is native.
-        "ancla" => std::process::exit(ancla::run(&remaining(&matches, subcommand))),
         "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
         "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),

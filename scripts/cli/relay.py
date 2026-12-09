@@ -18,7 +18,7 @@ MIN_PYTHON = (3, 10)
 # Comandos con parser propio en este relay. El resto se delega por descubrimiento
 # de `main()` en los módulos de `scripts/` (sin tabla a mano): cada módulo trae
 # su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
-PROPIOS = ("init", "ancla", "generar", "registrar", "quien",
+PROPIOS = ("init", "generar", "registrar", "quien",
            "verificar", "registro", "gate", "fusionar-registro",
            "hotspots", "config")  # TOPES-POR-COHESION: informe a demanda
 
@@ -594,15 +594,6 @@ def cmd_registro(args) -> int:
     return 0
 
 
-def ancla_flags(proyecto=None) -> list[str]:
-    """Flags del ancla que este turno recibe (D6): los calcula `relay ancla`.
-
-    Sin Python que imprima anclas no queda otro juez que el nativo; en la
-    práctica solo lo usa `cmd_ancla`, que ya imprime los flags del binario.
-    """
-    return []
-
-
 def cmd_ancla(args) -> int:
     # `relay ancla` es nativo (main.rs lo intercepta antes que este router):
     # aquí solo se llega con `python scripts/relay.py ancla`, y se delega al
@@ -837,10 +828,6 @@ def build_parser(mods=None):
     p.add_argument("project", nargs="?", default=None,
                    help="ruta del repo (por defecto, el directorio actual)")
     p.set_defaults(func=cmd_init)
-    p = sub.add_parser("ancla", help="imprime el ancla del proyecto y de la línea del turno")
-    p.add_argument("proyecto", nargs="?", default=None,
-                   help="raíz del proyecto (por defecto, el directorio actual)")
-    p.set_defaults(func=cmd_ancla)
     p = sub.add_parser("generar", help="genera .agent-relay/ desde la fuente real")
     p.add_argument("proyecto", nargs="?", default=None,
                    help="raíz del proyecto (por defecto, el directorio actual)")
