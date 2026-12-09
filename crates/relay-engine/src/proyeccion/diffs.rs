@@ -93,7 +93,9 @@ impl Diffs for CliDiffs {
 #[derive(Default)]
 pub struct CacheDiffs(
     relay_request::lineas::GitRefsLinea,
-    std::cell::RefCell<std::collections::HashMap<String, Option<std::collections::BTreeSet<String>>>>,
+    std::cell::RefCell<
+        std::collections::HashMap<String, Option<std::collections::BTreeSet<String>>>,
+    >,
 );
 
 impl CacheDiffs {
@@ -128,7 +130,9 @@ impl Diffs for CacheDiffs {
             return CliDiffs.en_main(repo, sha);
         };
         let sha = sha.to_ascii_lowercase();
-        let mut con_prefijo = main.range(sha.clone()..).take_while(|c| c.starts_with(&sha));
+        let mut con_prefijo = main
+            .range(sha.clone()..)
+            .take_while(|c| c.starts_with(&sha));
         match (con_prefijo.next(), con_prefijo.next()) {
             (Some(_), None) => true,
             (None, _) => false,

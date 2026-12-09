@@ -44,7 +44,11 @@ impl Lanzador for Falso {
 }
 
 fn cupo(concurrencia: usize, carril: usize) -> Cupo {
-    Cupo { concurrencia, carril, entregas_primero: false }
+    Cupo {
+        concurrencia,
+        carril,
+        entregas_primero: false,
+    }
 }
 
 #[test]
@@ -53,7 +57,10 @@ fn a_step_launches_as_many_children_as_the_slots_allow_and_writes_each_owner() {
     for (sha, t) in [("aaa", "T-1"), ("bbb", "T-2"), ("ccc", "T-3")] {
         cola_io::enqueue(dir.path(), nuevo(sha, "entrega", t), "t").unwrap();
     }
-    let mut falso = Falso { lanzados: Vec::new(), falla_en: None };
+    let mut falso = Falso {
+        lanzados: Vec::new(),
+        falla_en: None,
+    };
     let hecho = paso::paso(dir.path(), cupo(2, 0), &mut falso, 1).unwrap();
     assert_eq!(hecho.lanzados.len(), 2);
     assert!(hecho.fallidos.is_empty());
@@ -71,7 +78,10 @@ fn a_step_launches_as_many_children_as_the_slots_allow_and_writes_each_owner() {
 fn a_full_queue_step_launches_nothing() {
     let dir = tempfile::tempdir().unwrap();
     cola_io::enqueue(dir.path(), nuevo("aaa", "entrega", "T-1"), "t").unwrap();
-    let mut falso = Falso { lanzados: Vec::new(), falla_en: None };
+    let mut falso = Falso {
+        lanzados: Vec::new(),
+        falla_en: None,
+    };
     paso::paso(dir.path(), cupo(1, 0), &mut falso, 1).unwrap();
     cola_io::enqueue(dir.path(), nuevo("bbb", "entrega", "T-2"), "t").unwrap();
     let segundo = paso::paso(dir.path(), cupo(1, 0), &mut falso, 1).unwrap();
@@ -84,7 +94,10 @@ fn a_child_that_cannot_start_stops_the_step_and_keeps_the_row_for_the_harvest() 
     let dir = tempfile::tempdir().unwrap();
     cola_io::enqueue(dir.path(), nuevo("aaa", "entrega", "T-1"), "t").unwrap();
     cola_io::enqueue(dir.path(), nuevo("bbb", "entrega", "T-2"), "t").unwrap();
-    let mut falso = Falso { lanzados: Vec::new(), falla_en: Some(0) };
+    let mut falso = Falso {
+        lanzados: Vec::new(),
+        falla_en: Some(0),
+    };
     let hecho = paso::paso(dir.path(), cupo(2, 0), &mut falso, 7).unwrap();
     assert!(hecho.lanzados.is_empty());
     assert_eq!(hecho.fallidos.len(), 1);
@@ -101,18 +114,32 @@ fn high_load_runs_one_suite_with_deliveries_first() {
     let c = Cupo::con_carga(3, 1, Some(20.0), 10);
     assert_eq!((c.concurrencia, c.carril, c.entregas_primero), (1, 0, true));
     let c = Cupo::con_carga(3, 1, Some(2.0), 10);
-    assert_eq!((c.concurrencia, c.carril, c.entregas_primero), (3, 1, false));
+    assert_eq!(
+        (c.concurrencia, c.carril, c.entregas_primero),
+        (3, 1, false)
+    );
     let c = Cupo::con_carga(3, 1, None, 10);
-    assert_eq!((c.concurrencia, c.carril, c.entregas_primero), (3, 1, false));
+    assert_eq!(
+        (c.concurrencia, c.carril, c.entregas_primero),
+        (3, 1, false)
+    );
 }
 
 #[test]
 fn slots_come_from_the_machine_config_with_defaults() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(paso::topes(dir.path()), (2, 1));
-    std::fs::write(dir.path().join("config.toml"), "[topes]\ngate_concurrencia = 3\ngate_carril_entrega = 0\n").unwrap();
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "[topes]\ngate_concurrencia = 3\ngate_carril_entrega = 0\n",
+    )
+    .unwrap();
     assert_eq!(paso::topes(dir.path()), (3, 0));
-    std::fs::write(dir.path().join("config.toml"), "[topes]\ngate_concurrencia = 0\n").unwrap();
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "[topes]\ngate_concurrencia = 0\n",
+    )
+    .unwrap();
     assert_eq!(paso::topes(dir.path()).0, 2);
 }
 
@@ -120,7 +147,8 @@ fn slots_come_from_the_machine_config_with_defaults() {
 fn the_log_is_named_by_the_root_of_the_retry_chain() {
     let mut fila: Entrada = serde_json::from_value(serde_json::json!({
         "id": "G-2", "seq": 2, "tipo": "merge", "estado": "corriendo",
-        "sha": "0123456789abcdef", "reencolado_de": "G-1"})).unwrap();
+        "sha": "0123456789abcdef", "reencolado_de": "G-1"}))
+    .unwrap();
     assert_eq!(paso::nombre_log(&fila), "0123456789ab-G-1.log");
     fila.resto.remove("reencolado_de");
     fila.sha = None;

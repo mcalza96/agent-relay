@@ -409,7 +409,14 @@ mod tests_snapshot {
             let ok = std::process::Command::new("git")
                 .arg("-C")
                 .arg(&skill)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
                 .args(args)
                 .status()
                 .expect("git")
@@ -423,11 +430,17 @@ mod tests_snapshot {
         let base = tmp.path().join("casa");
         let ahora = super::ahora_epoch();
         let primera = super::instantanea(&skill, &base, ahora).expect("snapshot");
-        assert_eq!(std::fs::read_to_string(primera.join("version")).expect("read"), "uno\n");
+        assert_eq!(
+            std::fs::read_to_string(primera.join("version")).expect("read"),
+            "uno\n"
+        );
         std::fs::write(skill.join("version"), "sucio\n").expect("write");
         let otra = super::instantanea(&skill, &base, ahora).expect("snapshot");
         assert_eq!(otra, primera);
-        assert_eq!(std::fs::read_to_string(otra.join("version")).expect("read"), "uno\n");
+        assert_eq!(
+            std::fs::read_to_string(otra.join("version")).expect("read"),
+            "uno\n"
+        );
         let sobrantes = std::fs::read_dir(base.join("skill"))
             .expect("dir")
             .filter_map(Result::ok)

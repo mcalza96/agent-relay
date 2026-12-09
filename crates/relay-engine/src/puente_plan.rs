@@ -240,7 +240,8 @@ pub fn plan_oportunidades(payload: &Value) -> Result<Value, String> {
         .map(|(t, _)| t.clone())
         .collect();
     if let Some(root) = root {
-        let lineas_leidas = crate::proyeccion::leer_lineas(&root, &crate::proyeccion::CacheDiffs::default());
+        let lineas_leidas =
+            crate::proyeccion::leer_lineas(&root, &crate::proyeccion::CacheDiffs::default());
         let recibos = crate::proyeccion::leer_recibos(&root);
         for nombre in &lineas {
             let activa = lineas_leidas
