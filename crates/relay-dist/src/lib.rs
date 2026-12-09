@@ -8,6 +8,8 @@ pub mod build;
 pub mod canonicas;
 /// Installed entries stay canonical (RUST-56).
 pub mod entradas;
+/// Stable build, install and signing of the skill binary (RUST-FIRMA-ESTABLE).
+pub mod firma;
 /// Release forge seam for `publish` and `update` (RUST-92-DIST, part A).
 pub mod forge;
 /// Production [`forge::Forge`]: the `gh` CLI plus `curl` (RUST-92-DIST).

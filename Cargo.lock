@@ -786,6 +786,7 @@ name = "relay-dist"
 version = "0.1.0"
 dependencies = [
  "insta",
+ "relay-config",
  "relay-core",
  "relay-git",
  "serde_json",

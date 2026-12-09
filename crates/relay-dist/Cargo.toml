@@ -11,6 +11,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+relay-config = { path = "../relay-config" }
 relay-git = { path = "../relay-git" }
 serde_json.workspace = true
 sha2.workspace = true
