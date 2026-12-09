@@ -737,16 +737,22 @@ def _pasada_barrido_fondo(casa: str | None) -> list[str]:
 
 
 def barrer_fondo(casa: str | None = None) -> list[str]:
-    """Motor child pass: wakes the gate drainer first, detached (GATE-DRAIN-FIRST:
-    the sweep alone outlives the motor's 600 s cap), then reconciles and exits."""
-    from gate import drain
+    """Motor child pass: per gestion, harvest dead gate children, take one queue
+    step (GATE-PASO, Rust, detached) and cut runaway process groups (the vigía),
+    then reconcile and exit."""
+    from gate import queue as gate_cola
+    salidas = []
     try:
         gestiones = proyectos.gestiones(casa=casa)
-        for gestion in gestiones:
-            drain.despertar(gestion)
-        salidas = [f"gate: drenador despertado en {len(gestiones)}"]
     except (Exception, SystemExit) as exc:
-        salidas = [f"gate: error ({exc})"]
+        gestiones, salidas = [], [f"gate: error ({exc})"]
+    for gestion in gestiones:
+        for paso in (gate_cola.reclamar_huerfanos, gate_cola.despertar, muestrear):
+            try:
+                paso(gestion)
+            except (Exception, SystemExit) as exc:
+                salidas.append(f"gate: {paso.__name__} {gestion}: {exc}")
+    salidas.append(f"gate: paso en {len(gestiones)}")
     try:
         return salidas + _pasada_barrido_fondo(casa)
     except (Exception, SystemExit) as exc:

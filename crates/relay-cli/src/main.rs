@@ -67,6 +67,8 @@ mod gate;
 mod gate_cola;
 #[path = "cmd/gate_cola_git.rs"]
 mod gate_cola_git;
+#[path = "cmd/gate_paso.rs"]
+mod gate_paso;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
 #[path = "cmd/inbox.rs"]
@@ -530,6 +532,10 @@ fn main() {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
                 std::process::exit(gate_cola::ejecutar(&args));
+            }
+            // GATE-PASO: the queue moves by one native step, no drainer waits.
+            if args.first().is_some_and(|a| a == "paso") {
+                std::process::exit(gate_paso::run(&args[1..]));
             }
         }
         // RUST-43: `rules --payload-json` enables bridge mode (same signature).

@@ -117,11 +117,6 @@ pub fn raiz_repo() -> Option<PathBuf> {
     })
 }
 
-/// Ruta a `scripts/cli/relay.py`, o `None` si no se encuentra la raíz.
-pub fn relay_python() -> Option<PathBuf> {
-    raiz_repo().map(|raiz| raiz.join("scripts").join("cli").join("relay.py"))
-}
-
 /// argv para Python: `[python3, cli/relay.py, subcomando, resto...]`.
 pub fn argv_python(cli: &Path, subcomando: &str, resto: &[String]) -> Vec<String> {
     let mut argv = Vec::with_capacity(resto.len() + 3);
@@ -137,7 +132,12 @@ pub fn argv_python(cli: &Path, subcomando: &str, resto: &[String]) -> Vec<String
 /// (invocar `cli/relay.py` directo no deja `core` importable sin él).
 /// `None` si no se encuentra `scripts/cli/relay.py`.
 pub fn comando(subcomando: &str, resto: &[String]) -> Option<Command> {
-    let cli = relay_python()?;
+    comando_en(&raiz_repo()?, subcomando, resto)
+}
+
+/// [`comando`] over a given skill root (a gate child runs on a snapshot).
+pub fn comando_en(raiz: &Path, subcomando: &str, resto: &[String]) -> Option<Command> {
+    let cli = raiz.join("scripts").join("cli").join("relay.py");
     let argv = argv_python(&cli, subcomando, resto);
     let scripts = cli.parent()?.parent()?.to_path_buf();
     let mut cmd = Command::new(&argv[0]);
