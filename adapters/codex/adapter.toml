@@ -2,3 +2,65 @@
 # The core names no harness: it asks each adapter for these.
 variables_sesion = ["CODEX_THREAD_ID"]
 ejecutables = ["codex"]
+
+# Capability matrix of the adapter (ADAPTER-MARCA-TOML): this file is the
+# port mark. States mirror adapters/codex/harness.py MATRIZ.
+[matriz.basica]
+estado = "verificado"
+fecha = "2026-11-22"
+evidencia = "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (codex, dobles)"
+
+[matriz.historial]
+estado = "verificado"
+fecha = "2026-11-22"
+evidencia = "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (codex, dobles)"
+
+[matriz.interrumpir]
+estado = "no-soporta"
+motivo = "el adapter codex usa codex exec por turno, sin app-server persistente; interrumpir un turno y leer preguntas pendientes requieren ese cliente"
+
+[matriz.preguntas]
+estado = "no-soporta"
+motivo = "el adapter codex usa codex exec por turno, sin app-server persistente; interrumpir un turno y leer preguntas pendientes requieren ese cliente"
+
+[matriz.borrar]
+estado = "verificado"
+fecha = "2026-11-22"
+evidencia = "scripts/tests/test_archivo_cobertura.py (codex, dobles)"
+
+[matriz.lanzar]
+estado = "verificado"
+fecha = "2026-11-22"
+evidencia = "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (codex, dobles)"
+
+[matriz.liberar]
+estado = "no-soporta"
+motivo = "sin estado que relance procesos: la regla por cwd retira"
+
+[matriz.guard]
+estado = "pendiente"
+ticket = "GUARD-CODEX"
+
+[matriz.entorno]
+estado = "pendiente"
+ticket = "HARNESS-MATRIZ-F2"
+
+[matriz."permisos-resume"]
+estado = "pendiente"
+ticket = "HARNESS-MATRIZ-F2"
+
+[matriz."modelo-por-rol"]
+estado = "pendiente"
+ticket = "HARNESS-MATRIZ-F2"
+
+[matriz.cuota]
+estado = "pendiente"
+ticket = "HARNESS-MATRIZ-F2"
+
+[matriz."ancla-compactacion"]
+estado = "pendiente"
+ticket = "HARNESS-MATRIZ-F2"
+
+[matriz.compactar]
+estado = "no-soporta"
+motivo = "sin API de compactación a pedido (codex exec por turno)"

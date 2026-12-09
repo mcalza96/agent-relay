@@ -133,16 +133,24 @@ fn enganches_salen_del_arbol_y_nunca_del_hook_ni_del_test() {
     let adapters = base.path().join("misadapters");
     let carpeta = adapters.join("opencode");
     std::fs::create_dir_all(&carpeta).expect("mkdir");
-    std::fs::write(carpeta.join("harness.py"), "H = 1\n").expect("harness");
+    std::fs::write(carpeta.join("adapter.toml"), "variables_sesion = []\n").expect("mark");
     std::fs::write(carpeta.join("guard.js"), "G = 1\n").expect("guard");
     std::fs::write(carpeta.join("hook.js"), "H = 1\n").expect("hook");
     std::fs::write(carpeta.join("guard.test.js"), "T = 1\n").expect("test");
+    let muda = adapters.join("mudo");
+    std::fs::create_dir_all(&muda).expect("mkdir");
+    std::fs::write(muda.join("harness.py"), "H = 1\n").expect("old mark");
+    std::fs::write(muda.join("guard.js"), "G = 1\n").expect("guard");
     let mapa = entradas::entradas_enganches(&adapters, &adapters);
     assert!(mapa.contains_key(".opencode/lib/scrum.js"));
     let stub = &mapa[".opencode/plugin/guard.js"];
     assert!(stub.contains("misadapters/opencode/guard.js"), "{stub}");
     assert!(!mapa.keys().any(|k| k.contains("hook")));
     assert!(!mapa.keys().any(|k| k.contains(".test.")));
+    assert!(
+        !mapa.keys().any(|k| k.starts_with(".mudo/")),
+        "a harness.py without adapter.toml ships nothing: {mapa:?}"
+    );
 }
 
 #[test]
