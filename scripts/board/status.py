@@ -645,6 +645,14 @@ def alta(raiz: str, ticket: str, titulo: str, pm: str, depende: str = "—",
         raise ValueError(f"{ticket}: cabecera de clase inválida ({'; '.join(errores)}). "
                          f"Escribe en líneas propias tras el título:\n\n# {titulo}\n\n"
                          f"clase: bug\nclase-validada: {roles.buzones_del_rol()[0]}\n")
+    texto = focus.read(rutas[0])
+    if texto is None:
+        raise ValueError(f"{ticket}: no se pudo leer {rutas[0]}")
+    try:
+        from core import rust_puente
+        rust_puente.llamar("rules", {"op": "ticket.exigir_archivos", "md": texto})
+    except RuntimeError as exc:
+        raise ValueError(f"{ticket}: {exc}") from None
     actualizado, hoy = hoy or _ahora(), hoy or _ahora()[:10]
     fila = (f"| {ticket} {titulo} | {pm.strip()} | {depende or '—'} | pending {hoy} "
             f"| — | {os.path.relpath(rutas[0], gr)} | {actualizado} |")
