@@ -127,8 +127,6 @@ mod notice;
 mod notice_resuelto;
 #[path = "cmd/observar.rs"]
 mod observar;
-#[path = "cmd/panel.rs"]
-mod panel;
 #[path = "cmd/panel_live.rs"]
 mod panel_live;
 #[path = "cmd/payload.rs"]
@@ -313,11 +311,12 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-80: `panel render` is native (pure text from a photo);
-    // every other `panel ...` still lives in Python and falls through.
+    // RUST-80: `panel` was native text from a photo; PANEL-SOLO-GLOBAL:
+    // the live panel is native (gathering, photo and drawing; no Python
+    // left) and draws only the global view.
     toplevel = toplevel.subcommand(
         Command::new("panel")
-            .about("panel: live swarm pulse (native)")
+            .about("panel: live global view (native)")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -642,13 +641,9 @@ fn main() {
                 std::process::exit(rules::ejecutar(&args));
             }
         }
-        // RUST-80: `panel render` is native; PANEL-NATIVE: so is the live
-        // panel (gathering, photo and drawing; no Python left).
+        // PANEL-SOLO-GLOBAL: `panel` is the native live global view.
         "panel" => {
             let args = remaining(&matches, subcommand);
-            if args.first().is_some_and(|a| a == "render") {
-                std::process::exit(panel::run(&args[1..]));
-            }
             std::process::exit(panel_live::run(&args));
         }
         // RUST-84B: `signatures` is native bridge mode only.

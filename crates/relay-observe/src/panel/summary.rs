@@ -24,13 +24,6 @@ fn sesiones_vacias() -> Value {
     })
 }
 
-/// Last path segment, mirroring `basename(normpath(gestion))`.
-pub fn nombre_gestion(gestion: &Value) -> String {
-    let ruta = gestion.as_str().unwrap_or("");
-    let recortada = ruta.trim_end_matches('/');
-    recortada.rsplit('/').next().unwrap_or("").to_string()
-}
-
 fn numero(valor: &Value) -> Option<f64> {
     match valor {
         Value::Number(n) => n.as_f64(),

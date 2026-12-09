@@ -57,18 +57,6 @@ pub fn nivel(clave: &str, valor: Option<f64>) -> &'static str {
     }
 }
 
-/// Interval multiplier while the pulse is over its cap.
-pub fn factor_de_tope(relojes: &[Value]) -> i64 {
-    if relojes
-        .iter()
-        .any(|r| r.get("excedido").and_then(Value::as_bool).unwrap_or(false))
-    {
-        2
-    } else {
-        1
-    }
-}
-
 /// `7.6`, `15,2 m`, `1K`: one decimal under 1000, K/M/B/T above.
 pub fn format_num(valor: &Value) -> String {
     let num = match valor {
@@ -95,41 +83,8 @@ pub fn format_num(valor: &Value) -> String {
     format_shortest(rounded)
 }
 
-/// `912` seconds as `15,2 m`; `—` without data.
-pub fn format_duration(segundos: &Value) -> String {
-    let secs = match segundos {
-        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
-        Value::Number(n) => n.as_f64(),
-        _ => None,
-    };
-    let Some(secs) = secs.filter(|s| s.is_finite()) else {
-        return "—".to_string();
-    };
-    if secs < 60.0 {
-        format!("{} s", format_num(&json_round1(secs)))
-    } else if secs < 3600.0 {
-        format!("{} m", format_num(&json_round1(secs / 60.0)))
-    } else {
-        format!("{} h", format_num(&json_round1(secs / 3600.0)))
-    }
-}
-
-/// `3110313` ms as `3110,3 s`; `—` without data.
-pub fn format_ms(milis: &Value) -> String {
-    let ms = match milis {
-        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
-        Value::Number(n) => n.as_f64(),
-        _ => None,
-    };
-    let Some(ms) = ms.filter(|m| m.is_finite()) else {
-        return "—".to_string();
-    };
-    let texto = format!("{:.1}", ms / 1000.0).replace('.', ",");
-    format!("{} s", texto.trim_end_matches('0').trim_end_matches(','))
-}
-
 /// `0.675` as `68%`; `—` without data.
-pub fn format_pct(tasa: &Value) -> String {
+fn format_pct(tasa: &Value) -> String {
     let tasa = match tasa {
         Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
         Value::Number(n) => n.as_f64(),
@@ -158,18 +113,6 @@ pub fn datum(valor: &Value, fmt: fn(&Value) -> String, ciego: &str) -> String {
         return ciego.to_string();
     }
     fmt(valor)
-}
-
-/// `carga 7,6` with the history hour only when the value came from a log.
-pub fn texto_ahora(fila: &Value, hora: Option<&str>) -> String {
-    let valor = fila.get("carga_1m").unwrap_or(&Value::Null);
-    let hist = match hora {
-        Some(h) if !valor.is_null() && !h.is_empty() => {
-            format!(" (hist {h})")
-        }
-        _ => String::new(),
-    };
-    format!("carga {}{hist}", datum(valor, format_num, "CIEGO:carga"))
 }
 
 /// A token share as percent, `ciego` without data.
@@ -224,41 +167,6 @@ pub fn celda_sesiones(sesiones: &Value, mode: Option<Mode>) -> String {
         return style::paint(&texto, style::level_color("regular"), false, false, mode);
     }
     texto
-}
-
-/// Expansion lines of a session cell: PO first, then the PMs.
-pub fn filas_sesiones(sesiones: &Value) -> Vec<String> {
-    if sesiones
-        .get("ciego")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || sesiones.is_null()
-    {
-        return Vec::new();
-    }
-    let mut out = vec!["    PO/PMs".to_string()];
-    let mut filas: Vec<&Value> = Vec::new();
-    if let Some(po) = sesiones.get("po") {
-        filas.push(po);
-    }
-    if let Some(pms) = sesiones.get("pms").and_then(Value::as_array) {
-        filas.extend(pms.iter());
-    }
-    for fila in filas {
-        let minuto = fila.get("min").and_then(Value::as_f64);
-        out.push(format!(
-            "    {:<16} {:<11} {:<18} {}",
-            fila.get("buzon").and_then(Value::as_str).unwrap_or(""),
-            fila.get("estado").and_then(Value::as_str).unwrap_or(""),
-            fila.get("linea").and_then(Value::as_str).unwrap_or(""),
-            minuto.map_or(String::new(), |m| format!("{m} min")),
-        ));
-    }
-    out
-}
-
-fn json_round1(x: f64) -> Value {
-    Value::from((x * 10.0).round_ties_even() / 10.0)
 }
 
 fn strip_decimal(texto: &str) -> String {
@@ -316,21 +224,6 @@ fn parse_3g(texto: &str) -> f64 {
     texto.parse::<f64>().unwrap_or(f64::NAN)
 }
 
-/// Hour of an epoch timestamp in UTC (`19:00:00`).
-///
-/// The photo carries epoch seconds and the footer shows the hour where
-/// the panel runs. The Python bridge passes its local hour through the
-/// render op so the bridged text matches; direct CLI renders use UTC.
-pub fn utc_hour(epoch_secs: f64) -> String {
-    let secs = epoch_secs.max(0.0) as u64 % 86_400;
-    format!(
-        "{:02}:{:02}:{:02}",
-        secs / 3600,
-        secs % 3600 / 60,
-        secs % 60
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,17 +236,6 @@ mod tests {
         assert_eq!(format_num(&json!(true)), "—");
         assert_eq!(format_num(&json!(7.6)), "7,6");
         assert_eq!(format_num(&json!(1500)), "1,5K");
-    }
-
-    #[test]
-    fn durations_and_percents() {
-        assert_eq!(format_duration(&json!(912)), "15,2 m");
-        assert_eq!(format_duration(&json!(45)), "45 s");
-        assert_eq!(format_duration(&json!(7200)), "2 h");
-        assert_eq!(format_duration(&Value::Null), "—");
-        assert_eq!(format_ms(&json!(3110313)), "3110,3 s");
-        assert_eq!(format_pct(&json!(1.0)), "100%");
-        assert_eq!(format_pct(&Value::Null), "—");
     }
 
     #[test]

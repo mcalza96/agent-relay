@@ -43,13 +43,16 @@ fn suma_tokens(filas: &[&Value], ventana: &str) -> (bool, f64) {
     (vacio, total)
 }
 
-pub fn block_roles(
-    foto: &Value,
-    width: usize,
-    mode: Option<Mode>,
-    seleccion: usize,
-    abierta: Option<usize>,
-) -> Vec<String> {
+/// A project without token data has every row blind (or no rows at all);
+///
+/// the global view draws those as one line instead of a blind table.
+fn sin_datos(filas: &[&Value]) -> bool {
+    filas
+        .iter()
+        .all(|f| f.get("ciego").and_then(Value::as_bool).unwrap_or(false))
+}
+
+pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String> {
     let cols = [
         Column {
             key: "rol",
@@ -95,38 +98,25 @@ pub fn block_roles(
     let mes = foto.get("mes").unwrap_or(&Value::Null);
     let mut lineas = vec![
         String::new(),
-        style::paint(
-            "ROLES  ↑↓ elige · Enter expande",
-            Some(style::ACCENT),
-            true,
-            false,
-            mode,
-        ),
+        style::paint("ROLES", Some(style::ACCENT), true, false, mode),
     ];
-    let proyectos = foto
-        .get("proyectos")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut cursor = proyectos.len();
     let roles = foto
         .get("roles")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
     for proyecto in &roles {
-        lineas.push(style::paint(
-            proyecto.get("nombre").and_then(Value::as_str).unwrap_or(""),
-            Some(style::ACCENT),
-            true,
-            false,
-            mode,
-        ));
+        let nombre = proyecto.get("nombre").and_then(Value::as_str).unwrap_or("");
         let filas: Vec<&Value> = proyecto
             .get("filas")
             .and_then(Value::as_array)
             .map(|a| a.iter().collect())
             .unwrap_or_default();
+        if sin_datos(&filas) {
+            lineas.push(style::cut(&format!("{nombre}  no token data"), width, mode));
+            continue;
+        }
+        lineas.push(style::paint(nombre, Some(style::ACCENT), true, false, mode));
         let mut grupos: std::collections::BTreeMap<&str, Vec<&Value>> =
             std::collections::BTreeMap::new();
         for f in &filas {
@@ -156,19 +146,12 @@ pub fn block_roles(
                 || detalle
                     .iter()
                     .all(|f| f.get("ciego").and_then(Value::as_bool).unwrap_or(false));
-            let etiqueta = format!(
-                "{} {rol}{}",
-                if cursor == seleccion { ">" } else { " " },
-                if Some(cursor) == abierta { "-" } else { "+" },
-            );
+            let etiqueta = format!("  {rol}+",);
             let (vacio_u, suma_u) = suma_tokens(&detalle, "1h");
             let (vacio_h, suma_h) = suma_tokens(&detalle, "hoy");
             let _ = (vacio_u, vacio_h);
             tabla_filas.push(vec![
-                (
-                    "rol".to_string(),
-                    style::paint(&etiqueta, None, cursor == seleccion, false, mode),
-                ),
+                ("rol".to_string(), etiqueta),
                 (
                     "detalle".to_string(),
                     if ciego {
@@ -228,40 +211,6 @@ pub fn block_roles(
                 ("USD hoy".to_string(), usd_filas(&detalle, "hoy")),
                 ("USD mes".to_string(), usd_filas(&detalle, "mes")),
             ]);
-            if Some(cursor) == abierta {
-                for f in &detalle {
-                    tabla_filas.push(vec![
-                        (
-                            "rol".to_string(),
-                            format!(
-                                "  {}",
-                                short_name(
-                                    f.get("buzon").and_then(Value::as_str).unwrap_or_else(|| f
-                                        .get("rol")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("")),
-                                    width.saturating_sub(2),
-                                )
-                            ),
-                        ),
-                        (
-                            "detalle".to_string(),
-                            format!(
-                                "{} · {}",
-                                f.get("harness").and_then(Value::as_str).unwrap_or("—"),
-                                f.get("modelo").and_then(Value::as_str).unwrap_or("—"),
-                            ),
-                        ),
-                        ("1h".to_string(), format_num(&f["1h"]["tokens"])),
-                        ("hoy".to_string(), format_num(&f["hoy"]["tokens"])),
-                        ("barra".to_string(), String::new()),
-                        ("caché %".to_string(), pct_token(&f["hoy"]["cache_pct"])),
-                        ("USD hoy".to_string(), usd_filas(&[*f], "hoy")),
-                        ("USD mes".to_string(), usd_filas(&[*f], "mes")),
-                    ]);
-                }
-            }
-            cursor += 1;
         }
         let ciegos: f64 = filas
             .iter()
