@@ -47,7 +47,9 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     resultado = None; clave = ruteo.hecho_merge(pedido["pr"], pedido["head"], "ok") if pedido.get("tipo") == "merge" and estado == "ok" and pedido.get("head") else None
     for buzon in destinos:
         try:
-            clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "tecnico" if pedido.get("tipo") == "entrega" and estado == "ok" and not integra else "resultado" if pedido.get("tipo") == "entrega" or estado == "ok" else "tecnico"
+            # GATE-ROJO-DESPIERTA (dueño 12-09): un rojo de entrega pide rehacer y despierta al PM;
+            # solo lo verde que ya integra el motor (o un merge ok) va silencioso.
+            clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "resultado" if estado == "ok" and (pedido.get("tipo") != "entrega" or integra) else "tecnico"
             resultado = ruteo.enviar(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase != "estado" else None, ticket=pedido.get("id"), pr=pedido.get("pr"), **(clave if clase != "estado" and clave else dict(objeto=pedido.get("ticket") or pedido.get("id"), head=pedido.get("sha")))) or resultado
         except Exception as exc:
             print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}", file=sys.stderr)
