@@ -34,7 +34,10 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
             root, pedido, estado, causa or pedido.get("detalle"))
         except Exception as exc: print(f"aviso: merge {pedido['id']}: {exc}", file=sys.stderr)
     from core import rust_puente
-    po = rust_puente.valores_board_gate(root)["po"]
+    _valores = rust_puente.llamar("config", {"op": "board_gate.valores", "proyecto": root})
+    if _valores.get("error"):
+        raise ValueError(_valores.get("mensaje") or _valores["error"])
+    po = _valores["po"]
     etiqueta = "[aviso]" if estado == "ok" and pedido.get("tipo") == "merge" else "[encargo]"
     avisado = dict(pedido)
     if estado not in VIVOS: avisado["estado"] = estado  # drenar avisa con la foto de `corriendo`
