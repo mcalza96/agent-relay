@@ -238,13 +238,18 @@ def _modulos_nucleo(raiz: Path) -> set[str]:
 
 
 def _familias(raiz: Path) -> dict[str, bool]:
-    """Directorio de adapters -> tiene harness.py."""
+    """Directorio de adapters -> lleva `adapter.toml` (la marca del puerto).
+
+    Misma marca que el núcleo nativo (`relay_dist::entradas::adapter_mark`):
+    un directorio bajo `adapters/` es un puerto si trae `adapter.toml`, no
+    si trae `harness.py`. El bool ya no dice si queda puerto Python.
+    """
     out = {}
     base = raiz / "adapters"
     if base.is_dir():
         for hijo in sorted(base.iterdir()):
             if hijo.is_dir():
-                out[hijo.name] = (hijo / "harness.py").is_file()
+                out[hijo.name] = (hijo / "adapter.toml").is_file()
     return out
 
 
@@ -320,12 +325,19 @@ def _destino_js(path: Path, spec: str, adapters: Path) -> str | None:
 
 
 def _marcas(raiz: Path, familias: dict[str, bool]) -> set[str]:
-    """Nombres de directorio con harness + MARCAS declaradas en cada adapter."""
+    """Nombres de directorio con `adapter.toml` + MARCAS de su puerto Python.
+
+    La familia declarada aporta su nombre aunque ya no traiga puerto
+    Python; las MARCAS solo salen de `harness.py`, así que una familia sin
+    ese archivo no aporta ninguna.
+    """
     out = {nombre.lower() for nombre, tiene in familias.items() if tiene}
     for nombre, tiene in familias.items():
         if not tiene:
             continue
         ruta = raiz / "adapters" / nombre / "harness.py"
+        if not ruta.is_file():
+            continue
         try:
             arbol = ast.parse(_leer(ruta), filename=str(ruta))
         except (OSError, SyntaxError):
@@ -460,7 +472,9 @@ def violaciones(raiz: Path | str) -> set[tuple[str, str, str]]:
     blanca = _blanca(raiz)
     fuentes = list(_codigo(raiz))
 
-    # R0: capa por ruta; bajo adapters/ hace falta harness.py.
+    # R0: capa por ruta; bajo adapters/ hace falta `adapter.toml` (la
+    # marca del puerto, igual que el núcleo nativo): la familia declarada
+    # queda puesta aunque solo traiga `hook.js` + `adapter.toml`.
     for rel, _ in fuentes:
         partes = rel.split("/")
         if partes[0] == "scripts" and len(partes) > 2:

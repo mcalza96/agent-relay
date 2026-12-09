@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod arrancar;
+pub mod cli_harness;
 pub mod detalle;
 pub mod ficticio;
 pub mod harness_opencode;

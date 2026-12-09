@@ -8,9 +8,12 @@
 //!    deleted `focus.py` broke the opencode wake at import);
 //! 2. every path in `relay_dist::canonicas::FUENTES` exists in the repo
 //!    (would have caught #1404, a stale canonical source);
-//! 3. `harness.cargar(dir, name)` loads every harness named in `[roles.*]`
-//!    of `.agent-relay/proyecto.toml` (would have caught #1391, a deleted
-//!    adapter harness).
+//! 3. every harness named in `[roles.*]` of `.agent-relay/proyecto.toml`
+//!    loads (would have caught #1391, a deleted adapter harness): through
+//!    Python `harness.cargar` while the family still ships its `harness.py`
+//!    port, through the native `adapter.toml` mark where the family is
+//!    native-only (would have caught G-3116, native families failing the
+//!    Python-only load).
 //!
 //! The checks only read the tree and import modules in throwaway
 //! interpreters; they never write to it.
@@ -19,6 +22,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use relay_rules::capacidades::{constantes_de, firma_toml};
 
 /// The repo tree under test: the real checkout, unless `RELAY_HUMO_ROOT`
 /// points at a throwaway copy (only used to replay deletions; the gate never
@@ -167,18 +172,50 @@ fn role_harnesses(root: &Path) -> Result<Vec<String>, String> {
     Ok(harnesses.into_iter().collect())
 }
 
+/// Capability matrix of a native-only adapter family, without running it.
+///
+/// Mirrors `relay_engine::lanzador::elegir::matriz` (private there): the
+/// family resolves through its port mark (`adapter.toml`, the same file
+/// `relay_dist::entradas::adapter_mark` points at), parsed with
+/// `firma_toml`. An empty firm means the mark declares no matrix, so the
+/// harness does not load.
+fn matriz_nativa(adapters: &Path, puerto: &str, nombre: &str) -> Result<(), String> {
+    let mut c = nombre.chars();
+    let valido = c.next().is_some_and(|p| p.is_ascii_lowercase())
+        && c.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '-');
+    if !valido {
+        return Err(format!("harness invalido '{nombre}'"));
+    }
+    let ruta = adapters.join(nombre).join("adapter.toml");
+    let texto = std::fs::read_to_string(&ruta)
+        .map_err(|_| format!("sin puerto para '{nombre}' ({})", ruta.display()))?;
+    if firma_toml(&texto, &constantes_de(puerto)).is_empty() {
+        return Err(format!("{nombre}: adapter.toml declares no matrix"));
+    }
+    Ok(())
+}
+
 #[test]
 fn role_harnesses_load() -> Result<(), String> {
     let root = repo_root();
     let scripts = root.join("scripts");
     let adapters = root.join("adapters");
+    // Capability constants for the native matrix: the same source the
+    // engine launcher feeds `matriz` (`scripts/harness.py`).
+    let puerto = std::fs::read_to_string(scripts.join("harness.py"))
+        .map_err(|e| format!("scripts/harness.py unreadable ({e})"))?;
     for name in role_harnesses(&root)? {
-        run_python(
-            "import sys; sys.path.insert(0, sys.argv[1]); import harness; harness.cargar(sys.argv[2], sys.argv[3])",
-            &[scripts.as_path(), adapters.as_path(), Path::new(&name)],
-            &root,
-        )
-        .map_err(|e| format!("harness.cargar(adapters, {name:?}) failed: {e}"))?;
+        if adapters.join(&name).join("harness.py").is_file() {
+            run_python(
+                "import sys; sys.path.insert(0, sys.argv[1]); import harness; harness.cargar(sys.argv[2], sys.argv[3])",
+                &[scripts.as_path(), adapters.as_path(), Path::new(&name)],
+                &root,
+            )
+            .map_err(|e| format!("harness.cargar(adapters, {name:?}) failed: {e}"))?;
+        } else {
+            matriz_nativa(&adapters, &puerto, &name)
+                .map_err(|e| format!("native harness(adapters, {name:?}) failed: {e}"))?;
+        }
     }
     Ok(())
 }
