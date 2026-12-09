@@ -8,3 +8,5 @@ license.workspace = true
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
 relay-log = { path = "../relay-log" }
+serde_json.workspace = true
+thiserror.workspace = true

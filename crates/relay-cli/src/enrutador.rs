@@ -25,7 +25,6 @@ pub const MARCA_DESDE_RUST: &str = "RELAY_DESDE_RUST";
 /// están sin migrar y se enrutan igual. Van aparte para que se vea que la
 /// lista completa de `relay --help` es `COMANDOS + PROPIOS`.
 pub const PROPIOS: &[&str] = &[
-    "ancla",
     "config",
     "fusionar-registro",
     "gate",

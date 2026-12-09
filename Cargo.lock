@@ -730,6 +730,8 @@ dependencies = [
  "relay-config",
  "relay-core",
  "relay-log",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
