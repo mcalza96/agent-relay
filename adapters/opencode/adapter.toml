@@ -1,7 +1,7 @@
 # Identity data of the opencode adapter, read by the native signer (RUST-66 B).
 # The core names no harness: it asks each adapter for these.
 variables_sesion = ["OPENCODE_SESSION_ID"]
-ejecutables = ["opencode", "opencode-real"]
+ejecutables = ["opencode", "opencode-real", "opencode-pty"]
 
 # Capability matrix of the adapter (ADAPTER-MARCA-TOML): this file is the
 # port mark. States mirror adapters/opencode/harness.py MATRIZ.

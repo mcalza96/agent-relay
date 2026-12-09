@@ -10,7 +10,8 @@ use relay_notify::mailbox::Mailbox;
 
 const ABIERTA: &str = "2026-12-08 15:04 +0000";
 
-struct Tecnica;
+#[derive(Default)]
+struct Tecnica(std::cell::RefCell<Vec<String>>);
 
 impl Ejecutor for Tecnica {
     fn buzon_de_rol(&self, rol: &str) -> Option<String> {
@@ -18,6 +19,9 @@ impl Ejecutor for Tecnica {
     }
     fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
         Ok(())
+    }
+    fn despertar(&self, buzon: &str) {
+        self.0.borrow_mut().push(buzon.to_string());
     }
 }
 
@@ -50,6 +54,7 @@ fn the_term_decides_reminder_then_escalation() {
 fn an_unanswered_encargo_reminds_then_escalates_once() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
+    let tecnica = Tecnica::default();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     relay_log::encargos::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
     relay_log::encargos::abrir(&base, "PM-x", "M-8", "claude", ABIERTA, None).expect("open");
@@ -57,13 +62,18 @@ fn an_unanswered_encargo_reminds_then_escalates_once() {
         .expect("close");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
-    pasar(&base, inbox, t0 + PLAZO_SECS - 60, &Tecnica).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS - 60, &tecnica).expect("pass");
     assert!(textos(inbox, "PM-x").is_empty(), "reminded inside the term");
 
-    pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica).expect("pass");
-    pasar(&base, inbox, t0 + PLAZO_SECS + 60, &Tecnica).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS + 60, &tecnica).expect("pass");
     let pm = textos(inbox, "PM-x");
     assert_eq!(pm.len(), 1, "one reminder, never repeated: {pm:?}");
+    assert_eq!(
+        tecnica.0.borrow().as_slice(),
+        ["PM-x"],
+        "the reminder wakes its PM, once"
+    );
     assert!(pm[0].starts_with("[encargo] M-7 de claude"), "{}", pm[0]);
     assert!(pm[0].contains("--re M-7"), "{}", pm[0]);
     assert!(
@@ -71,8 +81,8 @@ fn an_unanswered_encargo_reminds_then_escalates_once() {
         "escalated after one term"
     );
 
-    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica).expect("pass");
-    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &Tecnica).expect("pass");
+    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica).expect("pass");
+    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &tecnica).expect("pass");
     let tecnica = textos(inbox, "claude");
     assert_eq!(
         tecnica.len(),
@@ -95,6 +105,7 @@ fn an_unanswered_encargo_reminds_then_escalates_once() {
 fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
+    let tecnica = Tecnica::default();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     relay_log::encargos::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, Some("pr:5"))
         .expect("open");
@@ -107,7 +118,7 @@ fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
     .expect("event");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
-    let reporte = pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica).expect("pass");
+    let reporte = pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica).expect("pass");
     assert!(
         textos(inbox, "PM-x").is_empty(),
         "reminded a fulfilled encargo"
@@ -127,4 +138,19 @@ fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
         "{:?}",
         reporte.lineas
     );
+}
+
+#[test]
+fn the_pass_lines_name_the_mailbox_to_wake() {
+    use relay_avisos::{terminados, trabados};
+    assert_eq!(
+        trabados::avisado("trabado T-1 (files) → PM-x: M-9"),
+        Some("PM-x")
+    );
+    assert_eq!(trabados::avisado("encargo M-9 de PM-x: cerrado"), None);
+    assert_eq!(
+        terminados::avisado("PM-x ses_1 dev T-1: aviso lanzador"),
+        Some("PM-x")
+    );
+    assert_eq!(terminados::avisado("PM-x ses_1 dev T-1: otra cosa"), None);
 }

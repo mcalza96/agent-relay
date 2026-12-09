@@ -231,7 +231,7 @@ pub fn live_pids_under(dir: &Path) -> Vec<u32> {
     let chain = own_chain();
     let mut pid = 0u32;
     let mut rows: Vec<(u32, PathBuf)> = Vec::new();
-    for line in run("lsof", &["-a", "-d", "cwd", "-Fpn"])
+    for line in run("lsof", relay_avisos::limpieza::LSOF_CWD)
         .unwrap_or_default()
         .lines()
     {

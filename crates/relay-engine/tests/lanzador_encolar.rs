@@ -147,6 +147,12 @@ fn retry_enqueues_and_supersedes_the_blocked_request() {
         recibo.contains("superseded") && recibo.contains(&nuevo),
         "{recibo}"
     );
+    let propio = std::fs::read_to_string(m.root.join(format!(".lanzar/{nuevo}.delivery")))
+        .unwrap_or_default();
+    assert!(
+        propio.contains("\"encolado\""),
+        "a retry gets its own encolado receipt: {propio}"
+    );
 }
 
 #[test]

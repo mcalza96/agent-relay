@@ -152,22 +152,27 @@ impl Entorno for EntornoReal {
 
     /// `relay despertar <root> <buzon>`, detached; nothing under the suite.
     fn despertar(&self, buzon: &str) {
-        if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
-            return;
+        if let Some(exe) = &self.relay {
+            despertar_buzon(exe, &self.root, buzon);
         }
-        let Some(exe) = &self.relay else {
-            return;
-        };
-        use std::os::unix::process::CommandExt;
-        let _ = std::process::Command::new(exe)
-            .arg("despertar")
-            .arg(&self.root)
-            .arg(buzon)
-            .current_dir(&self.root)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .process_group(0)
-            .spawn();
     }
+}
+
+/// Wakes the session of `buzon` with `relay despertar` (detached, own
+/// process group): the one wake every engine writer shares.
+pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
+    if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
+        return;
+    }
+    use std::os::unix::process::CommandExt;
+    let _ = std::process::Command::new(exe)
+        .arg("despertar")
+        .arg(root)
+        .arg(buzon)
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn();
 }

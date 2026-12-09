@@ -19,6 +19,7 @@ impl Ejecutor for Tecnica {
     fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
         Ok(())
     }
+    fn despertar(&self, _: &str) {}
 }
 
 fn textos(inbox: &std::path::Path, buzon: &str) -> Vec<String> {
