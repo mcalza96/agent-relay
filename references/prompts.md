@@ -8,7 +8,7 @@ prompt points to, the dev does not know it.
 1. **First line: `TO: <agent>`.** With several agents and terminals open, a prompt without an
    addressee ends up with the wrong agent. This happened once, and the agent did work in another
    lane.
-   For a dev prompt queued with `inbox.py lanzar`, the launcher writes `TO: dev-<ticket>` itself
+   For a dev prompt queued with `relay inbox lanzar`, the launcher writes `TO: dev-<ticket>` itself
    when the file lacks it.
 2. **Assume a brand-new session.** Don't write «as we discussed» or «continue». Give the ticket
    path and the files to read first.
@@ -60,9 +60,10 @@ En su lugar:
 1. Escribe el prompt del dev en `epic-*/prompts/<ticket>-dev.md` (como antes).
 2. Encola el pedido sin bloquearse: `relay inbox lanzar inbox/ --pm PM-x --ticket CAL-n --prompt <ruta> --repo <aplicación>`.
    Esto crea `inbox/.lanzar/<id>.json` y vuelve al instante con el id de la petición. Si el mismo ticket ya está en cola, tomado (`.claim`) o con dev vivo, `lanzar` rechaza el segundo pedido y dice `en cola, no reintentes, mira inbox/.lanzar/log` (candado D-285). No toques `inbox/.lanzar/` a mano (rm/mv/cp): deja que el lanzador lo gestione.
-3. El plugin del servicio (`adapters/opencode/inbox.js` → `adapters/opencode/lanzar.py`) observa
-   `inbox/.lanzar/` y arranca `opencode run --title "dev <ticket>"` con el contenido del prompt.
-   Usa el mismo modelo y agente que hoy, en un worktree temporal propio desde main. El PM no queda esperando.
+3. El lanzador del binario `relay` toma `inbox/.lanzar/` (al encolar y en cada pasada del motor)
+   y arranca al dev en el harness del proyecto (`[roles.dev] harness` en `.agent-relay/proyecto.toml`),
+   en un worktree temporal propio desde main que ya compila con la caché del proyecto. El PM no
+   queda esperando ni corre el lanzador a mano.
 4. El dev entrega un commit mediante `dev_worktree.py entregar`; el PM verifica, sube la rama
    y abre el PR. El PO presenta localhost y los cambios al dueño; tras su merge apaga el preview
    y ejecuta el gate integrado y el cierre con

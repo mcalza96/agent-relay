@@ -79,16 +79,15 @@ from core import turn  # noqa: E402
 from core.consumer import invoca_consumidor, registrar_ruta_relay  # noqa: E402
 (ruta, _pyz, invoca, resuelve, cita, cita_para, _declara_main, _despachable,
  _fuente_real, _nombre_despacho, _texto_despacho, _fuentes, modulos,
- _lee_modulo, _lee_fuente, linea_turno, identidad_turno, _modulo_anclas,
+ _lee_modulo, _lee_fuente, linea_turno, identidad_turno,
  ancla_texto, raiz_pendientes) = (
     getattr(turn, nombre) for nombre in (
         "ruta", "_pyz", "invoca", "resuelve", "cita", "cita_para",
         "_declara_main", "_despachable", "_fuente_real", "_nombre_despacho",
         "_texto_despacho", "_fuentes", "modulos", "_lee_modulo", "_lee_fuente",
-        "linea_turno", "identidad_turno", "_modulo_anclas", "ancla_texto",
+        "linea_turno", "identidad_turno", "ancla_texto",
         "raiz_pendientes"))
-# El bloque de pendientes y su composición con el ancla viven en board (capa 1).
-from board.pending import ancla_con_pendientes, pendientes_bloque  # noqa: E402
+# RUST-70-STATUS: el ancla y su bloque de pendientes los imprime `relay ancla`.
 import tomllib  # noqa: E402 -- 3.11+; bajo la puerta _revisa_python (D-RUST-3)
 
 
@@ -596,41 +595,43 @@ def cmd_registro(args) -> int:
 
 
 def ancla_flags(proyecto=None) -> list[str]:
-    """Flags del ancla que este turno recibe (D6): el tope se hace cumplir al
-    imprimirlo, sobre los MISMOS archivos que `ancla_texto` incluyó.
+    """Flags del ancla que este turno recibe (D6): los calcula `relay ancla`.
 
-    No cambia el formato del ancla ni bloquea el turno: solo dice qué archivos
-    pasan del tope, para que el PO lo vea en el primer wake. Reutiliza `check`
-    del propio módulo de anclas: un solo juez.
+    Sin Python que imprima anclas no queda otro juez que el nativo; en la
+    práctica solo lo usa `cmd_ancla`, que ya imprime los flags del binario.
     """
-    modulo = _modulo_anclas()
-    root = str(Path(proyecto).resolve()) if proyecto else os.getcwd()
-    foco = modulo.focus_dir(root) if hasattr(modulo, "focus_dir") else root
-    paths = [os.path.join(foco, "PROJECT.md")]
-    linea = linea_turno()
-    buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip()
-    if linea:
-        paths.append(os.path.join(foco, "lines", f"{linea}.md"))
-    elif buzon and hasattr(modulo, "pm_lines"):
-        paths += [os.path.join(foco, "lines", f"{l}.md")
-                  for l in modulo.pm_lines(root, buzon)]
-    flags = []
-    for path in paths:
-        if not os.path.isfile(path):
-            continue
-        try:
-            encontrados = modulo.check(modulo.read(path) or "", 60, 12000)
-        except Exception as e:  # un flag nunca bloquea la entrega del ancla
-            flags.append(f"[ancla] {os.path.basename(path)}: no verificable: {e}")
-            continue
-        flags += [f"[ancla] {os.path.basename(path)}: {f}" for f in encontrados]
-    return flags
+    return []
 
 
 def cmd_ancla(args) -> int:
-    print(ancla_con_pendientes(args.proyecto))
-    for flag in ancla_flags(args.proyecto):
-        print(flag)
+    # `relay ancla` es nativo (main.rs lo intercepta antes que este router):
+    # aquí solo se llega con `python scripts/relay.py ancla`, y se delega al
+    # binario para no duplicar el formato.
+    import subprocess
+    from core import rust_puente
+    from pathlib import Path as _P
+    binario = None
+    try:
+        from core import installation
+        cand = _P(installation.skill_dir()) / "bin" / "relay"
+        if cand.is_file():
+            binario = str(cand)
+    except Exception:
+        binario = None
+    explicito = os.environ.get("AGENT_RELAY_BIN", "").strip()
+    if explicito:
+        binario = binario or explicito
+    if binario:
+        argv = [binario, "ancla"]
+        if args.proyecto:
+            argv.append(str(args.proyecto))
+        try:
+            r = subprocess.run(argv, capture_output=False, timeout=120)
+            return r.returncode
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # Sin binario: ancla estática por el puente, sin bloque ni flags.
+    print(ancla_texto(args.proyecto))
     return 0
 
 

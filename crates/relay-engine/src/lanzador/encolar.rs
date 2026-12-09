@@ -214,7 +214,11 @@ fn superseder(root: &Path, pid: &str, nuevo: &str) -> Result<(), String> {
     }
     let mut d = Map::new();
     d.insert("superseded_by".into(), json!(nuevo));
-    actualizar(root, pid, &cambio("superseded", d), "lanzar").map(drop)
+    actualizar(root, pid, &cambio("superseded", d), "lanzar")?;
+    // The transition frees what the request owned, as `entregar` does: a
+    // superseded worktree has nobody left to work in it (RESOURCES-LIFECYCLE).
+    crate::recursos::on_superseded(root, pid, &relay_git::arbol::GitCli);
+    Ok(())
 }
 
 /// Enqueues the request and returns its id, or the refusal text.
@@ -295,11 +299,12 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     for pid in bloqueados {
         superseder(&root, &pid, &uniq)?;
     }
-    if !q.retry {
-        let mut d = data.as_object().cloned().unwrap_or_default();
-        d.retain(|k, _| k != "id" && k != "status");
-        actualizar(&root, &uniq, &cambio("encolado", d), "lanzar")?;
-    }
+    // A retry is a request like any other: without its `encolado` receipt
+    // the launch finds no state to move to `lanzado`, the dev runs anyway
+    // and its delivery has no receipt to land on.
+    let mut d = data.as_object().cloned().unwrap_or_default();
+    d.retain(|k, _| k != "id" && k != "status");
+    actualizar(&root, &uniq, &cambio("encolado", d), "lanzar")?;
     Ok(uniq)
 }
 

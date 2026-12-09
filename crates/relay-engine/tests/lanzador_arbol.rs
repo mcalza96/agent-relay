@@ -151,3 +151,65 @@ fn a_project_without_its_canonical_entries_is_refused_before_the_worktree() {
     );
     assert!(e.contains("CLAUDE.md"), "{e}");
 }
+
+#[test]
+fn the_seed_carries_the_projects_build_cache_into_cargo() {
+    use relay_config::cache_arbol::{asegurar, Estado};
+    let d = tempfile::tempdir().unwrap();
+    let wt = d.path();
+    std::fs::write(wt.join("Cargo.toml"), "").unwrap();
+    let mut cache = std::collections::BTreeMap::new();
+    cache.insert("RUSTC_WRAPPER".to_string(), "sccache".to_string());
+    cache.insert("SCCACHE_DIR".to_string(), "/c/build \"cache\"".to_string());
+    cache.insert("PATH".to_string(), "/shims:/bin".to_string());
+    std::fs::create_dir_all(wt.join(".cargo")).unwrap();
+    std::fs::write(
+        wt.join(".cargo/config.toml"),
+        "[build]\ntarget-dir = \"/wt/target\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        asegurar(&cache, wt, true).unwrap(),
+        Estado::Faltaban(vec!["build.rustc-wrapper".into(), "env.SCCACHE_DIR".into()])
+    );
+    let v: toml::Value =
+        toml::from_str(&std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap()).unwrap();
+    assert_eq!(v["build"]["target-dir"].as_str(), Some("/wt/target"));
+    assert_eq!(v["build"]["rustc-wrapper"].as_str(), Some("sccache"));
+    assert_eq!(v["env"]["SCCACHE_DIR"].as_str(), Some("/c/build \"cache\""));
+    assert!(v["env"].get("PATH").is_none());
+    assert!(v["env"].get("RUSTC_WRAPPER").is_none());
+    assert_eq!(asegurar(&cache, wt, true).unwrap(), Estado::Activa);
+    assert_eq!(
+        asegurar(&std::collections::BTreeMap::new(), wt, true).unwrap(),
+        Estado::NoAplica
+    );
+}
+
+#[test]
+fn the_cache_never_overrides_what_the_trees_owner_set_and_a_dry_run_writes_nothing() {
+    use relay_config::cache_arbol::{asegurar, Estado};
+    let d = tempfile::tempdir().unwrap();
+    let wt = d.path();
+    std::fs::write(wt.join("Cargo.toml"), "").unwrap();
+    std::fs::create_dir_all(wt.join(".cargo")).unwrap();
+    let propio = "[build]\nrustc-wrapper = \"mio\"\n";
+    std::fs::write(wt.join(".cargo/config.toml"), propio).unwrap();
+    let mut cache = std::collections::BTreeMap::new();
+    cache.insert("RUSTC_WRAPPER".to_string(), "sccache".to_string());
+    cache.insert("SCCACHE_DIR".to_string(), "/c".to_string());
+    assert_eq!(
+        asegurar(&cache, wt, false).unwrap(),
+        Estado::Faltaban(vec!["env.SCCACHE_DIR".into()])
+    );
+    assert_eq!(
+        std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap(),
+        propio
+    );
+    let sin_cargo = tempfile::tempdir().unwrap();
+    assert_eq!(
+        asegurar(&cache, sin_cargo.path(), true).unwrap(),
+        Estado::NoAplica
+    );
+    assert!(!sin_cargo.path().join(".cargo").exists());
+}

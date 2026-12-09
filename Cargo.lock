@@ -727,9 +727,18 @@ dependencies = [
 name = "relay-board"
 version = "0.1.0"
 dependencies = [
+ "fs4",
+ "insta",
  "relay-config",
  "relay-core",
+ "relay-engine",
+ "relay-git",
  "relay-log",
+ "relay-notify",
+ "relay-rules",
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]
@@ -931,6 +940,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "toml",
 ]
 
 [[package]]

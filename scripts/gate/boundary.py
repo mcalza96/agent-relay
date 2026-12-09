@@ -238,17 +238,13 @@ def _modulos_nucleo(raiz: Path) -> set[str]:
 
 
 def _familias(raiz: Path) -> dict[str, bool]:
-    """Directorio de adapters -> es familia declarada.
-
-    La marca es `adapter.toml` (la identidad que lee el firmante nativo);
-    `harness.py` vale como marca heredada mientras queden puertos en
-    Python (RUST-91A: el primero en borrarlo es opencode)."""
+    """Directorio de adapters -> tiene harness.py."""
     out = {}
     base = raiz / "adapters"
     if base.is_dir():
         for hijo in sorted(base.iterdir()):
             if hijo.is_dir():
-                out[hijo.name] = (hijo / "harness.py").is_file() or (hijo / "adapter.toml").is_file()
+                out[hijo.name] = (hijo / "harness.py").is_file()
     return out
 
 

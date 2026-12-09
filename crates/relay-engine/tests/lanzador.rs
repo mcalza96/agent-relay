@@ -9,9 +9,23 @@ use std::time::{Duration, SystemTime};
 
 const PUERTO: &str = "LANZAR = \"lanzar\"\nGUARD = \"guard\"\n";
 
-fn adapter(dir: &std::path::Path, nombre: &str, fuente: &str) {
+fn adapter(dir: &std::path::Path, nombre: &str, matriz: &str) {
     std::fs::create_dir_all(dir.join(nombre)).unwrap();
-    std::fs::write(dir.join(nombre).join("harness.py"), fuente).unwrap();
+    std::fs::write(
+        dir.join(nombre).join("adapter.toml"),
+        format!("variables_sesion = []\nejecutables = []\n[matriz]\n{matriz}"),
+    )
+    .unwrap();
+}
+
+fn verificado(cap: &str) -> String {
+    format!(
+        "\"{cap}\" = {{ estado = \"verificado\", fecha = \"2026-11-22\", evidencia = \"ok\" }}\n"
+    )
+}
+
+fn pendiente(cap: &str, ticket: &str) -> String {
+    format!("\"{cap}\" = {{ estado = \"pendiente\", ticket = \"{ticket}\" }}\n")
 }
 
 #[test]
@@ -49,16 +63,20 @@ fn a_prompt_without_addressee_gets_the_dev_of_its_ticket() {
 fn a_harness_launches_only_with_its_port_and_guard_unless_it_is_the_default() {
     let d = tempfile::tempdir().unwrap();
     let a = d.path();
-    adapter(a, "bueno", "CAPACIDADES = matriz({}, \"ok\")\n");
+    adapter(
+        a,
+        "bueno",
+        &format!("{}{}", verificado("lanzar"), verificado("guard")),
+    );
     adapter(
         a,
         "singuard",
-        "CAPACIDADES = matriz({GUARD: \"G-1\"}, \"ok\")\n",
+        &format!("{}{}", verificado("lanzar"), pendiente("guard", "G-1")),
     );
     adapter(
         a,
         "mudo",
-        "CAPACIDADES = matriz({LANZAR: \"L-1\"}, \"ok\")\n",
+        &format!("{}{}", pendiente("lanzar", "L-1"), verificado("guard")),
     );
     let r =
         |pedido: Option<&str>, nombre: &str| rechazo_harness(a, PUERTO, pedido, nombre, "singuard");
@@ -70,7 +88,7 @@ fn a_harness_launches_only_with_its_port_and_guard_unless_it_is_the_default() {
     );
     assert_eq!(
         r(Some("bueno2"), "bueno2").unwrap(),
-        format!("harness desconocido 'bueno2': sin puerto para 'bueno2' ({}); reencola el pedido sin harness o con uno que tenga puerto", a.join("bueno2/harness.py").display())
+        format!("harness desconocido 'bueno2': sin puerto para 'bueno2' ({}); reencola el pedido sin harness o con uno que tenga puerto", a.join("bueno2/adapter.toml").display())
     );
     assert!(r(None, "Malo")
         .unwrap()
@@ -80,7 +98,7 @@ fn a_harness_launches_only_with_its_port_and_guard_unless_it_is_the_default() {
     adapter(
         a2.path(),
         "singuard",
-        "CAPACIDADES = matriz({GUARD: \"G-1\"}, \"ok\")\n",
+        &format!("{}{}", verificado("lanzar"), pendiente("guard", "G-1")),
     );
     assert_eq!(
         rechazo_harness(a2.path(), PUERTO, Some("singuard"), "singuard", "otro").unwrap(),

@@ -160,8 +160,14 @@ def _ticket_from_title(title: str | None) -> str | None:
 
 def _is_reported(ticket: str | None, repo: str) -> bool:
     """The ticket status cell reads `reported`, not a row substring."""
-    import board.status as status
-    return status.reportado(gestion.raiz_gestion(repo), ticket)
+    # RUST-70-STATUS: the board is native.
+    from core import rust_puente
+    try:
+        return bool(rust_puente.llamar(
+            "status", {"op": "reportado", "gestion": gestion.raiz_gestion(repo),
+                       "ticket": ticket or ""})["reportado"])
+    except Exception:
+        return False
 
 
 def _expected_exists(expected: str | None, repo: str) -> bool:

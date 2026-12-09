@@ -4,6 +4,7 @@
 // DIST-MODO: `relayCmdPara` resuelve el ejecutable del proyecto leyendo la
 // clave relay de su `.agent-relay/local.toml` (binario del proyecto o relayPy, lo de hoy).
 import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { modoRelay, rutaBinario } from "./gestion.js";
 
 export function relayCmd(relayPy, modulo, ...args) {
@@ -20,7 +21,20 @@ export function ejecutableRelay(projectDir, relayPy) {
     if (pyz && existsSync(pyz)) return ["python3", pyz];
     throw new Error(`modo binario sin ${pyz}: instala con el pyz`);
   }
-  return ["python3", process.env.RELAY_PY || relayPy];
+  if (process.env.RELAY_PY) return ["python3", process.env.RELAY_PY];
+  // The skill's native binary (<skill>/bin/relay, next to scripts/) runs the
+  // migrated commands and routes the rest to Python itself; the Python CLI
+  // alone rejects every native-only command (2026-12-09: `mandate nudge`
+  // failed on every idle push).
+  const nativo = relayBinario(relayPy);
+  if (nativo) return [nativo];
+  return ["python3", relayPy];
+}
+
+// <skill>/bin/relay for <skill>/scripts/relay.py, when it is installed.
+export function relayBinario(relayPy) {
+  const nativo = join(dirname(dirname(relayPy)), "bin", "relay");
+  return existsSync(nativo) ? nativo : null;
 }
 
 export function relayCmdPara(projectDir, relayPy, modulo, ...args) {

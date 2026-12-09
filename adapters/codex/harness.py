@@ -19,31 +19,17 @@ import uuid
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import harness as puerto  # noqa: E402
 
-MATRIZ = puerto.matriz(
-    {puerto.GUARD: "GUARD-CODEX", puerto.ENTORNO: "HARNESS-MATRIZ-F2",
-     puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2", puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2",
-     puerto.CUOTA: "HARNESS-MATRIZ-F2", puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
-    "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (codex, dobles)")
-# ARCHIVO-CODEX: traduce el rollout y delega la escritura; sin CLI ni red.
-MATRIZ[puerto.BORRAR] = puerto.estado_verificado(
-    puerto.FECHA_EVIDENCIA, "scripts/tests/test_archivo_cobertura.py (codex, dobles)")
-# M-1825 (dueño): codex exec por turno; el app-server va en ticket aparte.
-_MOTIVO_SIN_APP_SERVER = (
-    "el adapter codex usa codex exec por turno, sin app-server persistente; "
-    "interrumpir un turno y leer preguntas pendientes requieren ese cliente")
-MATRIZ[puerto.INTERRUMPIR] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
-MATRIZ[puerto.PREGUNTAS] = {"estado": "no-soporta", "motivo": _MOTIVO_SIN_APP_SERVER}
+# ADAPTER-MARCA-TOML: la matriz vive en adapter.toml; este es el shim.
+import tomllib as _tomllib
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "adapter.toml"), "rb") as _f:
+    _matriz_toml = _tomllib.load(_f)["matriz"]
+MATRIZ = {cap: dict(_matriz_toml[cap]) for cap in sorted(_matriz_toml)}
 # Ausente cuando no hay `token_count`; el núcleo lo deja en None, no lo inventa.
 AUSENTES = (
     "gen_ai.usage.reasoning.output_tokens",
     "gen_ai.usage.cache_read.input_tokens",
     "espera_primer_token_s",
 )
-# MCP-HUERFANOS: sin proceso que relanzar; la regla por cwd del núcleo retira.
-MATRIZ[puerto.LIBERAR] = {"estado": "no-soporta",
-                          "motivo": "sin estado que relance procesos: la regla por cwd retira"}
-MATRIZ[puerto.COMPACTAR] = {"estado": "no-soporta",
-                            "motivo": "sin API de compactación a pedido (codex exec por turno)"}
 CAPACIDADES = puerto.verificadas(MATRIZ)
 
 BINARIO_HUMO = "codex"

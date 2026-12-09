@@ -307,7 +307,7 @@ def edad_fila(celdas: list[str], today: datetime.datetime) -> float | None:
 
 
 def _orden_drop(gestion: str, t: str) -> str:
-    return f"python3 scripts/relay.py status marcar {gestion} {t} dropped --nota <porque>"
+    return f"relay status marcar {gestion} {t} dropped --nota <porque>"
 
 
 def _visto_tecnico(reg: dict) -> bool:
@@ -410,22 +410,16 @@ def _cargar_estado(root: str) -> dict:
 def _filas_status(gestion: str, lector=None) -> list[tuple[str, str, list[str]]]:
     """[(epica, ticket, celdas)]; en el fondo vale la celda que él escribió.
 
-    `lector` es el memo del refresco: se lo pasa a la derivación para que el
-    predicado de vida no vuelva a abrir las mismas fuentes por cada fila.
+    RUST-70-STATUS: the board is native; one bridge call derives every row
+    (`relay status filas_derivadas`). `lector` no longer memos the refresh:
+    the native pass gathers once per call.
     """
-    import board.status as status  # noqa: E402  (perezoso: se importan entre sí)
-    salida = []
-    with status.con_ascendientes():  # un solo `gh pr list` por llamada, no por fila
-        for ruta, _, celdas in status.filas(gestion):
-            if celdas[0].strip().lower() == "ticket":
-                continue
-            m = TICKET_RE.match(celdas[0].strip())
-            if not m: continue
-            e = status.estado_de(celdas[3])
-            if e in status.DERIVADOS:
-                celdas = list(celdas); celdas[3] = status.estado_derivado(m.group(1), gestion, celda=celdas[3], lector=lector) + celdas[3][len(e):]
-            salida.append((os.path.basename(os.path.dirname(ruta)), m.group(1), celdas))
-    return salida
+    try:
+        filas = rust_puente.llamar("status", {"op": "filas_derivadas", "gestion": gestion})["filas"]
+    except Exception:
+        return []
+    return [(f.get("epic", ""), f.get("ticket", ""), list(f.get("celdas", []))) for f in filas
+            if f.get("ticket")]
 
 
 # M-2354: `inbox` es la fachada; los lectores ajenos usan este puerto público.
@@ -524,10 +518,43 @@ def aviso_wake(root: str, pm: str, sid: str | None):
 
 def _dev_buzon_vivo(root: str, buzon: str) -> bool:
     """Pedido vigente con sesión activa para este buzón, según `sesiones`/`estado` del puerto."""
-    import board.archive as archivar  # primitiva de archivado existente
+    # RUST-70-STATUS: prune `.wakes.log` in place (7-day retention, monthly
+    # file next to it) instead of importing the deleted archive module.
     try:
-        if os.path.getsize(os.path.join(root, ".wakes.log")) > 256 * 1024:  # como `tick.log`
-            archivar.wakes(root, datetime.datetime.now().astimezone(), False)
+        vivo = os.path.join(root, ".wakes.log")
+        if os.path.getsize(vivo) > 256 * 1024:  # como `tick.log`
+            with open(vivo, encoding="utf-8") as f:
+                lineas = f.read().splitlines()
+            ahora = datetime.datetime.now().astimezone().timestamp()
+            quedan, por_mes = [], {}
+            for linea in lineas:
+                partes = linea.split(None, 3)
+                sello = None
+                if partes:
+                    # Like `records.sello_linea`: a bare date is NOT a stamp.
+                    try:
+                        sello = float(partes[0]) if float(partes[0]) > 0 else None
+                    except ValueError:
+                        sello = None
+                    if sello is None and len(partes) >= 3:
+                        try:
+                            sello = datetime.datetime.strptime(
+                                " ".join(partes[:3]), "%Y-%m-%d %H:%M %z").timestamp()
+                        except ValueError:
+                            pass
+                if sello is None or sello > ahora - 7 * 86400:
+                    quedan.append(linea)
+                else:
+                    mes = datetime.datetime.fromtimestamp(sello).strftime("%Y-%m")
+                    por_mes.setdefault(mes, []).append(linea)
+            for mes, filas in por_mes.items():
+                destino = os.path.join(os.path.dirname(vivo), "archivo", f"wakes-{mes}.log")
+                os.makedirs(os.path.dirname(destino), exist_ok=True)
+                with open(destino, "a", encoding="utf-8") as f:
+                    f.write("\n".join(filas) + "\n")
+            if por_mes:
+                with open(vivo, "w", encoding="utf-8") as f:
+                    f.write("\n".join(quedan) + ("\n" if quedan else ""))
     except OSError:
         pass
     terminales = FINAL | {"finished", "verified"}  # legados sin recibo real

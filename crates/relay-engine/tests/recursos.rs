@@ -96,12 +96,28 @@ fn terminal_transitions_free_all_when_idle_and_integrated() {
     assert!(wt.path().is_dir());
 }
 
-// Criterion 4: unpushed, unintegrated commit → kept with the reason.
+// Criterion 4: unpushed, unintegrated commit → the branch keeps the
+// commits and the worktree goes: a terminal request has nobody left to work
+// in it, and a kept worktree is never retired later.
 #[test]
-fn unpushed_unintegrated_work_keeps_the_worktree_with_the_reason() {
+fn unpushed_unintegrated_work_keeps_the_branch_and_frees_the_worktree() {
     assert_eq!(
         plan(Transition::Terminal, false, true),
-        relay_engine::recursos::Outcome::Keep("unpushed, unintegrated commit".to_string())
+        relay_engine::recursos::Outcome::FreeWorktree
+    );
+    let rows = plan_sweep(
+        vec![Candidate {
+            directory: PathBuf::from("/wt-wip"),
+            request: Some("p--9".into()),
+            status: Some("superseded".into()),
+        }],
+        &|_| false,
+        &|_| true,
+    );
+    assert_eq!(rows[0].action, "free-worktree");
+    assert_eq!(
+        rows[0].reason.as_deref(),
+        Some(relay_engine::recursos::BRANCH_KEPT)
     );
 }
 

@@ -15,16 +15,11 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
 import harness as puerto  # noqa: E402
 
-MATRIZ = puerto.matriz(
-    {puerto.ENTORNO: "HARNESS-MATRIZ-F2",
-     puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2", puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2",
-     puerto.CUOTA: "HARNESS-MATRIZ-F2", puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
-    "claude 2.1.330: stop/agents --json/rm/--bg; scripts/tests/unit/sweep/test_puerto_adapters.py::ClaudePuertoTest (dobles)")
-# MCP-HUERFANOS: sin proceso que relanzar; la regla por cwd del núcleo retira.
-MATRIZ[puerto.LIBERAR] = {"estado": "no-soporta",
-                          "motivo": "sin estado que relance procesos: la regla por cwd retira"}
-MATRIZ[puerto.COMPACTAR] = {"estado": "no-soporta",
-                            "motivo": "Claude Code autocompacta solo; sin API de compactación a pedido"}
+# ADAPTER-MARCA-TOML: la matriz vive en adapter.toml; este es el shim.
+import tomllib as _tomllib
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "adapter.toml"), "rb") as _f:
+    _matriz_toml = _tomllib.load(_f)["matriz"]
+MATRIZ = {cap: dict(_matriz_toml[cap]) for cap in sorted(_matriz_toml)}
 CAPACIDADES = puerto.verificadas(MATRIZ)
 
 BINARIO_HUMO = "claude"

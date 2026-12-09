@@ -147,6 +147,12 @@ fn retry_enqueues_and_supersedes_the_blocked_request() {
         recibo.contains("superseded") && recibo.contains(&nuevo),
         "{recibo}"
     );
+    let propio = std::fs::read_to_string(m.root.join(format!(".lanzar/{nuevo}.delivery")))
+        .unwrap_or_default();
+    assert!(
+        propio.contains("\"encolado\""),
+        "a retry gets its own encolado receipt: {propio}"
+    );
 }
 
 #[test]
@@ -195,4 +201,19 @@ fn a_session_born_dead_frees_the_retry_and_a_live_one_blocks() {
         abierto(&m.root, "T-1", true, &Nacio(false)),
         Some(pid.to_string())
     );
+}
+
+#[test]
+fn refuses_a_harness_without_its_mark() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    let mut q = pedido(&m, p, false);
+    q.harness = Some("no-existe-xyz");
+    let err = encolar(&q, &Caido).unwrap_err();
+    assert!(err.contains("harness invalido 'no-existe-xyz'"), "{err}");
+    let mut q = pedido(&m, p, false);
+    q.harness = Some("con/barra");
+    let err = encolar(&q, &Caido).unwrap_err();
+    assert!(err.contains("harness invalido 'con/barra'"), "{err}");
+    assert!(cola(&m.root, ".json").is_empty());
 }
