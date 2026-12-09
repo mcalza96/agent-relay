@@ -16,8 +16,11 @@
 //! loud, or every sync would merge and roll back in silence.
 
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use thiserror::Error;
 
@@ -30,6 +33,81 @@ pub const AD_HOC_IDENTITY: &str = "-";
 
 /// Bound of one `cargo build --release` (parity with the Python it replaces).
 pub const BUILD_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// HEAD the binary was published from, in the skill's git dir (mirrors
+/// `skill_sync._MARCA_BINARIO`: never inside the worktree, so `status`
+/// stays clean).
+const MARCA_BINARIO: &str = "relay-bin-head";
+
+/// Burst coalescing lock, next to the binary mark: a second `publish_binary`
+/// arriving mid-build waits here instead of compiling in parallel; when the
+/// running build finishes it reuses the binary when the mark already matches
+/// `HEAD`, or compiles exactly once at the latest head.
+const BLOQUEO_BUILD: &str = "relay-bin-build.lock";
+
+/// Niceness of the build process: low priority, fail-open (without `nice` on
+/// `PATH` the build runs as today).
+const NICE_BUILD: &str = "10";
+
+/// Sequence numbering concurrent build logs: every `compile_in` call gets
+/// its own log, so parallel builds (or tests) never share and delete each
+/// other's stderr capture.
+static BUILD_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Project resources for the build: `[resources.cache]` (shared cache env,
+/// e.g. `RUSTC_WRAPPER`) plus `[resources.heavy]` (slot shims first on
+/// `PATH`, so a `cargo` found through `PATH` takes a machine slot instead
+/// of running parallel to other heavy builds), read from the skill's
+/// `proyecto.toml`.
+///
+/// Empty without `[resources]` (or with an unreadable config): the child
+/// then inherits everything exactly as today. Fail-open everywhere: a
+/// missing cache program or an unwritable dir only warns, the build runs.
+fn entorno_recursos(skill: &Path) -> (BTreeMap<String, String>, Vec<String>) {
+    match relay_config::proyecto::leer(skill) {
+        Ok(config) => relay_config::proyecto::cache_env(&config),
+        Err(_) => (BTreeMap::new(), Vec::new()),
+    }
+}
+
+/// `nice` on `PATH`, if lowering the build priority is possible.
+fn hay_nice() -> bool {
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("nice"))
+            .any(|candidato| candidato.is_file())
+    })
+}
+
+/// Spawns `cargo build --release` in `skill` with `env`: at niceness
+/// [`NICE_BUILD`] through `nice -n`, or directly when `nice` is missing
+/// (fail-open, same command line as today).
+fn desovar(
+    cargo: &Path,
+    skill: &Path,
+    env: &BTreeMap<String, String>,
+    salida: File,
+    error: File,
+) -> Result<std::process::Child, Error> {
+    let mut comando = if hay_nice() {
+        let mut bajo = Command::new("nice");
+        bajo.arg("-n").arg(NICE_BUILD).arg(cargo);
+        bajo
+    } else {
+        Command::new(cargo)
+    };
+    comando
+        .arg("build")
+        .arg("--release")
+        .current_dir(skill)
+        .envs(env)
+        .stdout(Stdio::from(salida))
+        .stderr(Stdio::from(error));
+    comando.spawn().map_err(|e| Error::Build {
+        step: "spawn",
+        detail: format!("cannot run {} ({e})", cargo.display()),
+    })
+}
 
 /// What can fail while building, installing or signing the skill binary.
 #[derive(Debug, Error)]
@@ -90,6 +168,11 @@ pub fn compile(skill: &Path) -> Result<PathBuf, Error> {
 }
 
 /// [`compile`] with its program and bound injected (tests).
+///
+/// The child runs with the skill's `[resources]` env ([`entorno_recursos`])
+/// at niceness [`NICE_BUILD`] (fail-open without `nice`); the wait (slot
+/// included, when the shims route `cargo` through one) is bounded by
+/// `timeout`, like the build itself.
 pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathBuf, Error> {
     if !skill.is_dir() {
         return Err(Error::Build {
@@ -97,7 +180,15 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
             detail: format!("not a skill checkout: {}", skill.display()),
         });
     }
-    let log = std::env::temp_dir().join(format!("relay-build-{}.log", std::process::id()));
+    let (env, avisos) = entorno_recursos(skill);
+    for aviso in &avisos {
+        eprintln!("warning: {aviso}");
+    }
+    let log = std::env::temp_dir().join(format!(
+        "relay-build-{}-{}.log",
+        std::process::id(),
+        BUILD_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
     let salida = std::fs::File::create(&log).map_err(|e| Error::Build {
         step: "spawn",
         detail: e.to_string(),
@@ -106,17 +197,7 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
         step: "spawn",
         detail: e.to_string(),
     })?;
-    let mut hijo = Command::new(cargo)
-        .arg("build")
-        .arg("--release")
-        .current_dir(skill)
-        .stdout(Stdio::from(salida))
-        .stderr(Stdio::from(error))
-        .spawn()
-        .map_err(|e| Error::Build {
-            step: "spawn",
-            detail: format!("cannot run {} ({e})", cargo.display()),
-        })?;
+    let mut hijo = desovar(cargo, skill, &env, salida, error)?;
     let inicio = std::time::Instant::now();
     let estado = loop {
         match hijo.try_wait().map_err(|e| Error::Build {
@@ -273,11 +354,122 @@ fn find_codesign() -> Option<PathBuf> {
 /// `identity` is the machine `[dist] codesign_identity` (`None` signs
 /// ad-hoc); the binary is signed after the install, so the file macOS
 /// remembers is exactly `bin/relay`.
+///
+/// One build per burst: concurrent calls serialize on a lock next to the
+/// binary mark, in the skill's git dir. A waiter reuses the installed
+/// binary when the mark already matches `HEAD`, or compiles exactly once
+/// at the latest head; without a git dir (or an unusable lock) it builds
+/// directly, as today.
 pub fn publish(skill: &Path, identity: Option<&str>) -> Result<Published, Error> {
-    let fuente = compile(skill)?;
+    publish_in(skill, identity, Path::new("cargo"), BUILD_TIMEOUT)
+}
+
+/// [`publish`] with its program and bound injected (tests).
+pub fn publish_in(
+    skill: &Path,
+    identity: Option<&str>,
+    cargo: &Path,
+    timeout: Duration,
+) -> Result<Published, Error> {
+    let Some(gitdir) = git_dir(skill) else {
+        return publicar(skill, identity, cargo, timeout);
+    };
+    let Ok(candado) = File::create(gitdir.join(BLOQUEO_BUILD)) else {
+        return publicar(skill, identity, cargo, timeout);
+    };
+    if candado.lock().is_err() {
+        return publicar(skill, identity, cargo, timeout);
+    }
+    let _dueño = candado;
+    if let Some(vigente) = binario_vigente(skill) {
+        let signature = sign(&vigente, identity)?;
+        return Ok(Published {
+            binary: vigente,
+            signature,
+        });
+    }
+    let hecho = publicar(skill, identity, cargo, timeout)?;
+    marcar_binario(&gitdir, skill);
+    Ok(hecho)
+}
+
+/// Compiles, installs and signs: the single build path every publish uses.
+fn publicar(
+    skill: &Path,
+    identity: Option<&str>,
+    cargo: &Path,
+    timeout: Duration,
+) -> Result<Published, Error> {
+    let fuente = compile_in(skill, cargo, timeout)?;
     let binary = install(&fuente, skill)?;
     let signature = sign(&binary, identity)?;
     Ok(Published { binary, signature })
+}
+
+/// Git dir of the skill checkout (mirrors `skill_sync._ruta_marca_binario`):
+/// `.git` itself, or the linked dir a worktree `.git` file points at.
+fn git_dir(skill: &Path) -> Option<PathBuf> {
+    let entrada = skill.join(".git");
+    if entrada.is_dir() {
+        return Some(entrada);
+    }
+    let texto = std::fs::read_to_string(&entrada).ok()?;
+    let resto = texto.trim().strip_prefix("gitdir: ")?;
+    let ruta = PathBuf::from(resto);
+    Some(if ruta.is_absolute() {
+        ruta
+    } else {
+        skill.join(ruta)
+    })
+}
+
+/// Current `HEAD` of the skill checkout, if git resolves it.
+fn cabeza(skill: &Path) -> Option<String> {
+    let salida = Command::new("git")
+        .arg("rev-parse")
+        .arg("HEAD")
+        .current_dir(skill)
+        .output()
+        .ok()?;
+    if !salida.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&salida.stdout).trim().to_string())
+}
+
+/// HEAD the binary was published from (`None` after a manual pull).
+fn marca_binario(skill: &Path) -> Option<String> {
+    let marca = std::fs::read_to_string(git_dir(skill)?.join(MARCA_BINARIO)).ok()?;
+    let marca = marca.trim().to_string();
+    if marca.is_empty() {
+        None
+    } else {
+        Some(marca)
+    }
+}
+
+/// Notes the HEAD the binary was published from; best-effort like the
+/// bridge, which rewrites the same value after the op returns.
+fn marcar_binario(gitdir: &Path, skill: &Path) {
+    if let Some(head) = cabeza(skill) {
+        let _ = std::fs::write(gitdir.join(MARCA_BINARIO), head);
+    }
+}
+
+/// Installed `<skill>/bin/relay` when the mark matches `HEAD`: a publish
+/// arriving right after a finished build reuses it instead of compiling
+/// the same head twice.
+fn binario_vigente(skill: &Path) -> Option<PathBuf> {
+    let head = cabeza(skill)?;
+    if marca_binario(skill).as_deref() != Some(head.as_str()) {
+        return None;
+    }
+    let binario = skill.join("bin").join("relay");
+    if binario.is_file() {
+        Some(binario)
+    } else {
+        None
+    }
 }
 
 /// Reads an optional string field from a bridge payload.

@@ -35,6 +35,44 @@ fn recorded_args(script: &Path) -> String {
     std::fs::read_to_string(script.with_extension("args")).expect("args log")
 }
 
+/// Fake `cargo`: records its environment in `<script>.env`, counts its
+/// calls in `<script>.count`, waits `espera` seconds (burst overlap), then
+/// leaves `target/release/relay` as a successful build would.
+#[cfg(unix)]
+fn fake_cargo_env(dir: &Path, espera: u64) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let cargo = dir.join("cargo");
+    std::fs::write(
+        &cargo,
+        format!(
+            "#!/bin/sh\n\
+             env > \"$0.env\"\n\
+             conteo=\"$0.count\"\n\
+             n=$(cat \"$conteo\" 2>/dev/null || echo 0)\n\
+             echo $((n + 1)) > \"$conteo\"\n\
+             sleep {espera}\n\
+             mkdir -p target/release\n\
+             printf 'falso-binario' > target/release/relay\n\
+             exit 0\n"
+        ),
+    )
+    .expect("fake cargo");
+    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    cargo
+}
+
+#[cfg(unix)]
+fn recorded_env(script: &Path) -> std::collections::BTreeMap<String, String> {
+    let texto = std::fs::read_to_string(script.with_extension("env")).expect("env log");
+    let mut mapa = std::collections::BTreeMap::new();
+    for linea in texto.lines() {
+        if let Some((clave, valor)) = linea.split_once('=') {
+            mapa.insert(clave.to_string(), valor.to_string());
+        }
+    }
+    mapa
+}
+
 #[test]
 fn stable_identifier_is_the_documented_one() {
     assert_eq!(STABLE_IDENTIFIER, "dev.agent-relay.relay");
@@ -280,4 +318,107 @@ fn publish_binary_op_rejects_an_empty_skill() {
     let err = firma::atender(&serde_json::json!({"op": "skill.publish_binary"}))
         .expect_err("empty skill must fail");
     assert!(err.contains("skill"));
+}
+
+#[cfg(unix)]
+#[test]
+fn compile_con_resources_inyecta_cache_y_shims() {
+    let tmp = skill_dir();
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(tmp.path().join(".agent-relay")).expect("config dir");
+    std::fs::write(
+        tmp.path().join(".agent-relay/proyecto.toml"),
+        format!(
+            "[resources.cache]\ndir = \"{}\"\nrequires = \"sh\"\n\
+             env = {{ RUSTC_WRAPPER = \"sccache\", SCCACHE_DIR = \"{{dir}}\" }}\n\
+             [resources.heavy]\ncommands = [\"cargo build\"]\n",
+            cache.display()
+        ),
+    )
+    .expect("proyecto.toml");
+    let doble = tmp.path().join("doble");
+    std::fs::create_dir_all(&doble).expect("doble dir");
+    let cargo = fake_cargo_env(&doble, 0);
+    let binario = firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(60))
+        .expect("compile con resources");
+    assert!(binario.is_file(), "fake cargo leaves its binary");
+    let entorno = recorded_env(&cargo);
+    assert_eq!(
+        entorno.get("RUSTC_WRAPPER").map(String::as_str),
+        Some("sccache"),
+        "el wrapper declarado llega al build"
+    );
+    assert_eq!(
+        entorno.get("SCCACHE_DIR").map(String::as_str),
+        Some(cache.display().to_string().as_str()),
+        "el cache declarado se expande en el entorno"
+    );
+    let path = entorno.get("PATH").expect("PATH registrado");
+    let primero = path.split(':').next().expect("PATH no vacío");
+    assert!(
+        primero.contains("shims"),
+        "los shims de ranura van primero en PATH: {primero}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn compile_sin_resources_hereda_el_entorno() {
+    let tmp = skill_dir();
+    let doble = tmp.path().join("doble");
+    std::fs::create_dir_all(&doble).expect("doble dir");
+    let cargo = fake_cargo_env(&doble, 0);
+    let path_antes = std::env::var("PATH").expect("PATH");
+    let wrapper_antes = std::env::var("RUSTC_WRAPPER").ok();
+    std::env::set_var("RELAY_FIRMA_PRUEBA", "heredado");
+    let binario = firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(60))
+        .expect("compile sin resources");
+    std::env::remove_var("RELAY_FIRMA_PRUEBA");
+    assert!(binario.is_file(), "fake cargo leaves its binary");
+    let entorno = recorded_env(&cargo);
+    assert_eq!(
+        entorno.get("PATH").map(String::as_str),
+        Some(path_antes.as_str()),
+        "sin [resources] el PATH queda igual que hoy"
+    );
+    assert_eq!(
+        entorno.get("RELAY_FIRMA_PRUEBA").map(String::as_str),
+        Some("heredado"),
+        "sin [resources] se hereda todo"
+    );
+    assert_eq!(
+        entorno.get("RUSTC_WRAPPER").map(String::as_str),
+        wrapper_antes.as_deref(),
+        "sin [resources] no se inyecta wrapper"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn publishes_concurrentes_compilan_una_sola_vez() {
+    let tmp = skill_dir();
+    relay_core::testkit::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("init");
+    let doble = tmp.path().join("doble");
+    std::fs::create_dir_all(&doble).expect("doble dir");
+    let cargo = fake_cargo_env(&doble, 2);
+    let publica = |skill: std::path::PathBuf, cargo: PathBuf| {
+        std::thread::spawn(move || {
+            firma::publish_in(&skill, None, &cargo, std::time::Duration::from_secs(60))
+        })
+    };
+    let skill = tmp.path().to_path_buf();
+    let primero = publica(skill.clone(), cargo.clone());
+    let segundo = publica(skill.clone(), cargo.clone());
+    let uno = primero.join().expect("hilo uno").expect("publish uno");
+    let dos = segundo.join().expect("hilo dos").expect("publish dos");
+    let esperado = skill.join("bin").join("relay");
+    assert_eq!(uno.binary, esperado);
+    assert_eq!(dos.binary, esperado);
+    assert!(esperado.is_file(), "ambos devuelven el binario publicado");
+    let conteo = std::fs::read_to_string(doble.join("cargo.count")).expect("count");
+    assert_eq!(
+        conteo.trim(),
+        "1",
+        "dos publish concurrentes compilan una sola vez"
+    );
 }
