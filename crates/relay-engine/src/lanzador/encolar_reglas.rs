@@ -33,7 +33,7 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     }
     if let Some(h) = q.harness {
         let adapters = super::comprobar::skill().join("adapters");
-        if !adapters.join(h).join("harness.py").is_file() || h.contains('/') {
+        if !relay_dist::entradas::adapter_mark(&adapters.join(h)).is_file() || h.contains('/') {
             return Err(format!("harness invalido '{h}': usa el nombre de un adapter registrado o nada para el del servicio"));
         }
     }

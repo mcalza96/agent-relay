@@ -27,7 +27,7 @@ pub fn relay_instalado(skill: &Path) -> Option<PathBuf> {
     instalado.is_file().then_some(instalado)
 }
 
-/// Fires the `lanzar` consumer event (`projects.suelto("lanzar", root)`).
+/// Fires the `lanzar` consumer event so the launcher runs now.
 ///
 /// Without an installed binary it fires nothing: the motor's own tick takes
 /// the queue.

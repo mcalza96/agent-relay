@@ -66,7 +66,7 @@ pub fn directivas(ancla: &[&str]) -> Vec<Directiva> {
                 None => false,
             };
             if con_columnas {
-                let columnas = cols.as_ref().unwrap();
+                let Some(ref columnas) = cols else { continue };
                 let fila: std::collections::HashMap<&str, &str> = columnas
                     .iter()
                     .zip(cs.iter())

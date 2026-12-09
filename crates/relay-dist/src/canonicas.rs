@@ -4,7 +4,7 @@
 //! stale. Paths that depend on the config (the `relay.pyz` of a binary
 //! project, the gestion folder) come from the caller.
 
-use crate::entradas::entrada_vigente;
+use crate::entradas::{adapter_mark, entrada_vigente};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -52,7 +52,7 @@ fn stub(modulo: &str) -> String {
 }
 
 /// `entradas_enganches`: the loader and one stub per `.js` of each adapter
-/// that has a `harness.py` (`hook.js` excluded); the opencode pair when
+/// carrying the [`adapter_mark`] (`hook.js` excluded); the opencode pair when
 /// there is no adapters folder (bundle).
 fn enganches(adapters: &Path) -> BTreeMap<String, String> {
     let mut salida = BTreeMap::new();
@@ -64,7 +64,7 @@ fn enganches(adapters: &Path) -> BTreeMap<String, String> {
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.join("harness.py").is_file())
+        .filter(|p| adapter_mark(p).is_file())
         .collect();
     carpetas.sort();
     for carpeta in carpetas {
@@ -180,13 +180,10 @@ pub fn errores(project: &Path, i: &Instalacion) -> Vec<String> {
     errores
 }
 
-/// Real source of each entry in the skill (`installation.ruta_fuente`).
-pub const FUENTES: [&str; 4] = [
-    "scripts/messaging/mailbox.py",
-    "scripts/board/focus.py",
-    "scripts/board/archive.py",
-    "scripts/core/config.py",
-];
+/// Real source of each entry in the skill that is still Python
+/// (`installation.ruta_fuente`). `focus` and `archivar` went native in
+/// RUST-70-STATUS: their sources no longer exist, so they are not compared.
+pub const FUENTES: [&str; 2] = ["scripts/messaging/mailbox.py", "scripts/core/config.py"];
 
 fn en_commit(project: &Path, sha: &str, rel: &str) -> Option<String> {
     let out = std::process::Command::new("git")

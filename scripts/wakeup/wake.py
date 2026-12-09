@@ -707,8 +707,16 @@ def _despertar(root: str, buzon: str, t0: float, crear=None) -> tuple[int, str |
                     # D4: solo se calcula cuando el ancla va a entregarse
                     # (inicio de sesión, compactación o cambio de huella), no
                     # en cada despertar. Mismo bloque acotado que `relay ancla`.
-                    import board.pending as pendientes
-                    bloque = pendientes.pendientes_bloque(proyecto, buzon, root=root)
+                    # RUST-70-STATUS: el bloque lo calcula el nativo; el tope
+                    # lo pone esta llamada (sin hilo de deadline en el binario).
+                    from core import rust_puente
+                    try:
+                        bloque = rust_puente.llamar(
+                            "ancla", {"op": "bloque", "root": root,
+                                      "buzon": buzon},
+                            timeout=30)["bloque"]
+                    except Exception:
+                        bloque = "[pendientes] no calculado"
                     aviso = f"{entregada}\n\n{bloque}\n\n{base}"
                 else:
                     aviso = str(base)

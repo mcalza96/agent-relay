@@ -79,11 +79,15 @@ from core import turn  # noqa: E402
 from core.consumer import invoca_consumidor, registrar_ruta_relay  # noqa: E402
 (ruta, _pyz, invoca, resuelve, cita, cita_para, _declara_main, _despachable,
  _fuente_real, _nombre_despacho, _texto_despacho, _fuentes, modulos,
- _lee_modulo, _lee_fuente) = (
+ _lee_modulo, _lee_fuente, linea_turno, identidad_turno,
+ ancla_texto, raiz_pendientes) = (
     getattr(turn, nombre) for nombre in (
         "ruta", "_pyz", "invoca", "resuelve", "cita", "cita_para",
         "_declara_main", "_despachable", "_fuente_real", "_nombre_despacho",
-        "_texto_despacho", "_fuentes", "modulos", "_lee_modulo", "_lee_fuente"))
+        "_texto_despacho", "_fuentes", "modulos", "_lee_modulo", "_lee_fuente",
+        "linea_turno", "identidad_turno", "ancla_texto",
+        "raiz_pendientes"))
+# RUST-70-STATUS: el ancla y su bloque de pendientes los imprime `relay ancla`.
 import tomllib  # noqa: E402 -- 3.11+; bajo la puerta _revisa_python (D-RUST-3)
 
 
@@ -587,6 +591,38 @@ def cmd_registro(args) -> int:
     """Quién es quién, sin datos privados (el registro completo queda en gestión)."""
     raiz = gestion.raiz_gestion(os.path.abspath(args.proyecto or os.getcwd()))
     print(json.dumps(archivo_sesiones.visible(raiz), ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_ancla(args) -> int:
+    # `relay ancla` es nativo (main.rs lo intercepta antes que este router):
+    # aquí solo se llega con `python scripts/relay.py ancla`, y se delega al
+    # binario para no duplicar el formato.
+    import subprocess
+    from core import rust_puente
+    from pathlib import Path as _P
+    binario = None
+    try:
+        from core import installation
+        cand = _P(installation.skill_dir()) / "bin" / "relay"
+        if cand.is_file():
+            binario = str(cand)
+    except Exception:
+        binario = None
+    explicito = os.environ.get("AGENT_RELAY_BIN", "").strip()
+    if explicito:
+        binario = binario or explicito
+    if binario:
+        argv = [binario, "ancla"]
+        if args.proyecto:
+            argv.append(str(args.proyecto))
+        try:
+            r = subprocess.run(argv, capture_output=False, timeout=120)
+            return r.returncode
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # Sin binario: ancla estática por el puente, sin bloque ni flags.
+    print(ancla_texto(args.proyecto))
     return 0
 
 

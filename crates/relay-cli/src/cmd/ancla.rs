@@ -1,10 +1,10 @@
 //! `relay ancla [<proyecto>]`: session-start anchor, natively (RUST-ANCLA).
 //!
 //! The anchor (project/line/PM focus text plus `[ancla]` flags) is composed
-//! natively by `relay-board::ancla`. The pending block reuses the still
-//! unmigrated `relay pendientes` command as a child process until its own
-//! ticket migrates it: same code, same bytes, no twin module and no new
-//! bridge (the strangler pattern of PLAN 6.3). A failed child degrades to
+//! natively by `relay-board::ancla`. The pending block reuses the native
+//! `relay pendientes` as a child process (same binary): no twin module and
+//! no bridge (the strangler of PLAN 6.3, completed when RUST-70 absorbed
+//! `board/pending.py`). A failed child degrades to
 //! `[pendientes] no calculado`, exactly like the Python deadline path.
 
 use std::path::PathBuf;
@@ -117,31 +117,18 @@ fn bloque(ent: &dyn Entorno, proyecto: &std::path::Path, buzon: &str) -> String 
     }
 }
 
-/// Runs `board/pending.py <raiz> [--buzon <b>]`, capturing stdout.
+/// Pending block through the native `relay pendientes` child.
 ///
-/// Direct module exec, not `cli/relay.py pendientes`: the router entry
-/// demands a registered session and the hook has none. `PYTHONPATH` mirrors
-/// the router (`enrutador::comando_en`); the module has no `sys.path`
-/// bootstrap of its own.
+/// Same binary (`current_exe`), same argv shape as the deleted
+/// `board/pending.py`: the RUST-70 port absorbed the module, so the Python
+/// fallback has no file to exec. A failed child degrades to `NO_CALCULADO`.
 fn hijo_pendientes(raiz: &std::path::Path, buzon: &str) -> Option<String> {
-    let repo = crate::enrutador::raiz_repo()?;
-    let script = repo.join("scripts").join("board").join("pending.py");
-    if !script.is_file() {
-        return None;
-    }
-    let mut cmd = std::process::Command::new(crate::enrutador::INTERPRETE);
-    cmd.arg(&script).arg(raiz);
+    let binario = std::env::current_exe().ok()?;
+    let mut cmd = std::process::Command::new(binario);
+    cmd.arg("pendientes").arg(raiz);
     if !buzon.is_empty() {
         cmd.arg("--buzon").arg(buzon);
     }
-    let scripts = repo.join("scripts");
-    let pasado = std::env::var("PYTHONPATH").unwrap_or_default();
-    let junto = if pasado.is_empty() {
-        scripts.to_string_lossy().into_owned()
-    } else {
-        format!("{}:{pasado}", scripts.display())
-    };
-    cmd.env("PYTHONPATH", junto);
     let salida = cmd.output().ok()?;
     if !salida.status.success() {
         return None;

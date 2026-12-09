@@ -238,7 +238,9 @@ pub fn mapa_lineas(ent: &dyn Entorno, raiz: &Path, foco: &Path) -> Result<String
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            poner(&linea, 4, &format!("#{}", valor_json(pr.unwrap())));
+            if let Some(numero) = pr {
+                poner(&linea, 4, &format!("#{}", valor_json(numero)));
+            }
         }
     }
     let sobran = filas.len().saturating_sub(MAX_MAPA - 3);

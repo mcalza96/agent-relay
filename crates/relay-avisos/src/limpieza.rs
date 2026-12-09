@@ -31,23 +31,37 @@ fn dentro(ruta: &str, top: &str) -> bool {
     ruta == top || ruta.starts_with(&format!("{top}/"))
 }
 
+/// `lsof` arguments listing every process cwd without touching it: `-b`
+/// skips the `stat`/`lstat`/`readlink` lsof makes on each path, so a
+/// process whose cwd is another app's data never makes macOS ask the user
+/// for a privacy permission (TCC) on relay's behalf; `-w` drops the
+/// warnings `-b` prints. The paths still come from the kernel.
+pub const LSOF_CWD: &[&str] = &["-b", "-w", "-a", "-d", "cwd", "-Fpn"];
+
+/// The macOS firmlink aliases (`/tmp`, `/var`, `/etc`) spelled as their
+/// real `/private` path, without touching the filesystem: resolving other
+/// processes' paths is exactly what reaches other apps' data.
+fn sin_alias(ruta: &str) -> String {
+    for alias in ["/tmp", "/var", "/etc"] {
+        if ruta == alias || ruta.starts_with(&format!("{alias}/")) {
+            return format!("/private{ruta}");
+        }
+    }
+    ruta.to_string()
+}
+
 /// Pids whose cwd or script path sits in `top`, minus this process tree.
 fn candidatos(top: &str) -> Vec<i64> {
     let mut vistos: HashMap<i64, String> = HashMap::new();
-    if let Ok(salida) = std::process::Command::new("lsof")
-        .args(["-a", "-d", "cwd"])
-        .output()
-    {
+    if let Ok(salida) = std::process::Command::new("lsof").args(LSOF_CWD).output() {
+        let mut pid = 0i64;
         for linea in String::from_utf8_lossy(&salida.stdout).lines() {
-            let partes: Vec<&str> = linea.split_whitespace().collect();
-            if partes.len() != 9 || partes[0] == "COMMAND" || partes[3] != "cwd" {
-                continue;
-            }
-            if let Ok(pid) = partes[1].parse::<i64>() {
-                let ruta = std::fs::canonicalize(partes[8])
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| partes[8].to_string());
-                vistos.insert(pid, ruta);
+            match (linea.strip_prefix('p'), linea.strip_prefix('n')) {
+                (Some(id), _) => pid = id.parse().unwrap_or(0),
+                (_, Some(ruta)) if pid != 0 => {
+                    vistos.insert(pid, sin_alias(ruta));
+                }
+                _ => {}
             }
         }
     }
@@ -87,10 +101,7 @@ fn candidatos(top: &str) -> Vec<i64> {
             if !ruta.starts_with('/') {
                 continue;
             }
-            let real = std::fs::canonicalize(ruta)
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| ruta.to_string());
-            if dentro(&real, top) {
+            if dentro(&sin_alias(ruta), top) {
                 fuera.insert(*pid);
             }
         }

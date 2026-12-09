@@ -68,29 +68,20 @@ pub fn run(args: &[String]) -> i32 {
         forja: &GhCli,
         relay: &relay,
     });
-    concluir(
-        hecho,
-        || crate::dev_worktree_cerrar::soltar_lanzador(&root),
-        |v| {
-            if args.iter().any(|a| a == "--completo") {
-                println!("{v}");
-            } else {
-                println!("{}", crate::dev_worktree::resumir(v, Path::new(&root)));
-            }
-        },
-    )
+    concluir(hecho, |v| {
+        if args.iter().any(|a| a == "--completo") {
+            println!("{v}");
+        } else {
+            println!("{}", crate::dev_worktree::resumir(v, Path::new(&root)));
+        }
+    })
 }
 
-/// FONDO-A-EVENTOS: a queued merge frees a slot, so the launcher is
-/// released; a refusal releases nothing.
-fn concluir(
-    hecho: Result<Value, String>,
-    soltar: impl FnOnce(),
-    imprimir: impl FnOnce(Value),
-) -> i32 {
+/// A queued merge resolves without touching the launcher: the motor's
+/// `lanzar` rule launches from its own tick; a refusal changes nothing.
+fn concluir(hecho: Result<Value, String>, imprimir: impl FnOnce(Value)) -> i32 {
     match hecho {
         Ok(v) => {
-            soltar();
             imprimir(v);
             0
         }
@@ -104,22 +95,4 @@ fn falla(e: &str) -> i32 {
          conserva el error completo (sin ocultarlo con tail)."
     );
     2
-}
-
-#[cfg(test)]
-mod tests {
-    use super::concluir;
-    use serde_json::json;
-    use std::cell::Cell;
-
-    /// Was `test_fondo_a_eventos` (mergear half): a queued merge releases
-    /// the launcher, a refused one does not.
-    #[test]
-    fn only_a_queued_merge_releases_the_launcher() {
-        let soltado = Cell::new(0);
-        let ok = concluir(Ok(json!({})), || soltado.set(soltado.get() + 1), |_| {});
-        assert_eq!((ok, soltado.get()), (0, 1));
-        let no = concluir(Err("no".into()), || soltado.set(soltado.get() + 1), |_| {});
-        assert_eq!((no, soltado.get()), (2, 1));
-    }
 }

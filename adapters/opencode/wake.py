@@ -37,7 +37,6 @@ def _ctx() -> dict:
     return _EXTRA
 
 
-def _focus(): return _ctx()["focus"]
 def _gestion(): return _ctx()["gestion"]
 def _buzon(): return _ctx()["inbox"]
 def _registro(): return _ctx()["pm_sessions"]
@@ -125,7 +124,7 @@ def _identidad(db: sqlite3.Connection, sid: str, cache: dict | None) -> tuple:
     return ident
 
 def _find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
-                      _ident: dict | None = None) -> list[str]:
+                      _ident: dict | None = None, solo: str | None = None) -> list[str]:
     """Todas las sesiones que cumplen la regla de find_session, de nueva a vieja.
 
     La primera es la vigente (lo que find_session retorna); el resto son reemplazadas.
@@ -135,47 +134,33 @@ def _find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
     read = re.compile(r"(?:inbox\.py|relay(?:\.py|\.pyz)?\s+inbox)\s+read\s+(\S+)\s+" + re.escape(pm) + r"(?![\w.-])")
     real = os.path.realpath(root)
     out: list[str] = []
-    candidatas = _vigilar().CANDIDATAS_REAP.get(root)
     likes = (f"%inbox.py read %{pm}%", f"%relay.py inbox read %{pm}%",
              f"%relay.pyz inbox read %{pm}%", f"%relay inbox read %{pm}%")
-    if candidatas is not None:
-        # REAP-COSTO: dentro del reap solo se leen mensajes de las sesiones que
-        # el cursor marcó como nuevas (o dentro de su ventana de inactividad).
-        # Con el conjunto vacío no se toca session_message: ni una consulta.
-        if not candidatas:
-            return []
-        marcas = ",".join("?" for _ in candidatas)
-        rows = db.execute(
-            "select m.session_id, s.directory, m.data from session_message m"
-            " join session_v2 s on s.id = m.session_id"
-            " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
-            " and m.session_id in (" + marcas + ")"
-            " and (m.data like ? or m.data like ? or m.data like ? or m.data like ?) order by m.time_created desc limit 500",
-            (*candidatas, *likes)).fetchall()
-    else:
-        # LECTURA-ACOTADA: la rama de respaldo ya no hace un LIKE global sobre
-        # session_message (6,33 s con la base real). Primero se toman como máximo
-        # 500 sesiones top-level no archivadas (índice `session_v2_parent_idx`)
-        # y luego se buscan sus lecturas por `session_id` (índice compuesto),
-        # nunca por el tamaño de la tabla de mensajes.
-        try:
-            ids = [r[0] for r in db.execute(
-                "select id from session_v2 where parent_id is null and time_archived is null"
-                " order by time_created desc limit 500")]
-        except sqlite3.OperationalError:  # fixture sin time_created (test_dist_modo)
-            ids = [r[0] for r in db.execute(
-                "select id from session_v2 where parent_id is null and time_archived is null"
-                " limit 500")]
-        if not ids:
-            return []
-        marcas = ",".join("?" for _ in ids)
-        rows = db.execute(
-            "select m.session_id, s.directory, m.data from session_message m"
-            " join session_v2 s on s.id = m.session_id"
-            " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
-            " and m.session_id in (" + marcas + ")"
-            " and (m.data like ? or m.data like ? or m.data like ? or m.data like ?) order by m.time_created desc limit 500",
-            (*ids, *likes)).fetchall()
+    # LECTURA-ACOTADA: la rama de respaldo ya no hace un LIKE global sobre
+    # session_message (6,33 s con la base real). Primero se toman como máximo
+    # 500 sesiones top-level no archivadas (índice `session_v2_parent_idx`)
+    # y luego se buscan sus lecturas por `session_id` (índice compuesto),
+    # nunca por el tamaño de la tabla de mensajes.
+    # `solo`: adopting one session only asks whether that one read the mailbox;
+    # scanning 500 sessions over the real base hit PLAZO_DB_S (costos, 12-09).
+    try:
+        ids = [solo] if solo else [r[0] for r in db.execute(
+            "select id from session_v2 where parent_id is null and time_archived is null"
+            " order by time_created desc limit 500")]
+    except sqlite3.OperationalError:  # fixture sin time_created (test_dist_modo)
+        ids = [r[0] for r in db.execute(
+            "select id from session_v2 where parent_id is null and time_archived is null"
+            " limit 500")]
+    if not ids:
+        return []
+    marcas = ",".join("?" for _ in ids)
+    rows = db.execute(
+        "select m.session_id, s.directory, m.data from session_message m"
+        " join session_v2 s on s.id = m.session_id"
+        " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
+        " and m.session_id in (" + marcas + ")"
+        " and (m.data like ? or m.data like ? or m.data like ? or m.data like ?) order by m.time_created desc limit 500",
+        (*ids, *likes)).fetchall()
     for sid, cwd, data in rows:
         if sid in out:
             continue  # una sesión con varias lecturas cuenta una vez
@@ -526,9 +511,30 @@ def _send_prompt(sid: str, text: str):
     # El endpoint exige un ID existente. La CLI run --session puede crearlo si desapareció.
     return _registro().api(_opencode(), "session.prompt", sid, {"text": text, "delivery": "queue"})
 
-# El ancla lo compone `relay ancla` a través de focus.con_foco; aquí solo se
-# conserva la marca para reconocer en la base cuándo ya se entregó.
-FOCO_MARK = _focus().FOCO_MARK
+# RUST-70-STATUS deleted board/focus.py: the anchor comes from the native
+# `relay focus anchor`; the mark recognizes in the db when it was delivered.
+FOCO_MARK = "Ancla de foco"
+_RELAY_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../bin/relay")
+
+
+def _con_foco(root: str, pm: str, texto: str, *, pendiente: bool, linea: str | None) -> str:
+    """Prepend the turn anchor to a wake; the anchor never blocks a wake."""
+    if not pendiente:
+        return texto
+    proyecto = os.path.dirname(os.path.abspath(root))
+    foco = os.path.join(proyecto, "focus")
+    proyecto = foco if os.path.isfile(os.path.join(foco, "PROJECT.md")) else proyecto
+    argv = [_RELAY_BIN, "focus", "anchor", proyecto] + (["--line", linea] if linea else [])
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=30,
+                              env={**os.environ, "AGENT_RELAY_BUZON": pm})
+        ancla = proc.stdout.rstrip() if proc.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        ancla = ""
+    if not ancla:
+        return texto
+    return (f"{FOCO_MARK} de {pm} (sesión nueva o recién compactada): léela entera antes de "
+            f"actuar; manda sobre tu resumen de la conversación.\n\n{ancla}\n\n---\n\n{texto}")
 
 def _dispatch(db, root, pm, sid, text, send) -> bool:
     """Delegación: la decisión vive en el núcleo, la base y el envío aquí."""
@@ -543,7 +549,7 @@ def _dispatch(db, root, pm, sid, text, send) -> bool:
                               (sid, f"%{FOCO_MARK}%")).fetchone()[0]
             pendiente = comp is not None and (dada is None or dada < comp)
         linea = (_registro().registry(root).get(pm) or {}).get("linea")
-        texto = _focus().con_foco(root, pm, texto, pendiente=pendiente, linea=linea)
+        texto = _con_foco(root, pm, texto, pendiente=pendiente, linea=linea)
         if not _last_prompt(db, sid):
             texto = (f"TO: {pm}\nEres la sesión principal registrada de Agent Relay para {pm}. "
                      f"Lee la skill scrum-kanban-agents y usa tu buzón en {root}.\n\n" + texto)
@@ -723,7 +729,9 @@ def _manage_pm(argv: list[str]) -> int:
             return sid in _registro().api(_opencode(), "session.active")
 
         sid = _registro().configure(db, root, pm, adopt=args.adoptar, replace=args.reemplazar,
-                                    create=_create, candidates=_find_all_sessions, busy=_active)
+                                    create=_create, busy=_active,
+                                    candidates=lambda d, r, p: _find_all_sessions(
+                                        d, r, p, solo=args.adoptar))
         # El alta o el relevo entregan el correo pendiente en el acto (el mismo run del
         # watcher): el correo que llegó antes no genera ningún cambio después y sin este
         # wake la sesión nueva dormiría hasta el próximo mensaje (RELEVO-SIN-WAKE).

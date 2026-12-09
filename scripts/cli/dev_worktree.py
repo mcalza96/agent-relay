@@ -81,9 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError, KeyError) as exc:
         ap.exit(2, f"error: {exc}\nNo retires manualmente la entrega. "
                    f"Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).\n")
-    if args.action in ("cerrar", "descartar"):  # FONDO-A-EVENTOS: el cierre libera cupo
-        import core.projects as proyectos
-        proyectos.suelto("lanzar", args.root)
+    # No trigger here: the motor's `lanzar` rule launches from its own tick.
     def resumir(valor):
         """Resumen corto de la salida: lo que leen los consumidores + recibo. Tope: 2 KB."""
         if isinstance(valor, list):

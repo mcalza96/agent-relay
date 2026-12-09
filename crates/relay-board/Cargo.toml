@@ -7,6 +7,18 @@ license.workspace = true
 [dependencies]
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
+relay-engine = { path = "../relay-engine" }
+relay-git = { path = "../relay-git" }
 relay-log = { path = "../relay-log" }
+relay-notify = { path = "../relay-notify" }
+relay-rules = { path = "../relay-rules" }
+fs4.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+
+[lints]
+workspace = true

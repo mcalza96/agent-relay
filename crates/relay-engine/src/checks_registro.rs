@@ -27,12 +27,38 @@ fn cola(salida: &str, n: usize) -> String {
     lineas[lineas.len().saturating_sub(n)..].join(" · ")
 }
 
+/// The checks the head itself declares. They run in the head's tree, so
+/// the head's list is the one that names its files: a PR that ports a
+/// check (and deletes the module main's list calls) is judged by its own
+/// port. `None` when the head declares no list: main's stands. A PR that
+/// edits the list shows it in its diff, which the PO signs.
+fn del_head(project: &Path, git: &dyn Git, head: &str) -> Option<Vec<String>> {
+    let texto = git
+        .correr(
+            project,
+            &["show", &format!("{head}:.agent-relay/proyecto.toml")],
+        )
+        .ok()?;
+    let valor: toml::Value = toml::from_str(&texto).ok()?;
+    let lista = valor
+        .get("checks_registro")
+        .or_else(|| valor.get("project").and_then(|t| t.get("checks_registro")))?;
+    lista
+        .as_array()?
+        .iter()
+        .map(|v| v.as_str().map(str::to_string))
+        .collect()
+}
+
 /// Runs the declared checks over `c.head`; `Ok(())` when none is declared
 /// or all are green, `Err(motivo)` naming the red check otherwise.
 pub fn exigir(project: &Path, git: &dyn Git, c: &Contexto<'_>) -> Result<(), String> {
-    let checks = relay_config::proyecto::leer(project)
-        .map(|cfg| cfg.checks_registro)
-        .unwrap_or_default();
+    let checks = match del_head(project, git, c.head) {
+        Some(checks) => checks,
+        None => relay_config::proyecto::leer(project)
+            .map(|cfg| cfg.checks_registro)
+            .unwrap_or_default(),
+    };
     if checks.is_empty() {
         return Ok(());
     }

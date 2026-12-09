@@ -29,6 +29,9 @@ pub struct Reporte {
     pub omitidas: usize,
     /// Human lines, one per delivery plus a summary.
     pub lineas: Vec<String>,
+    /// Mailboxes that got a new message this pass: each is woken once at
+    /// the end, so a reminder reaches a PM that was busy at the original.
+    pub despertar: std::collections::BTreeSet<String>,
 }
 
 /// One undelivered `outbox` row.
@@ -48,6 +51,13 @@ pub trait Ejecutor {
     fn buzon_de_rol(&self, rol: &str) -> Option<String>;
     /// Publishes the `agent-relay/gate` status of `head` for `pedido`.
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String>;
+    /// Wakes the session of `buzon` after a new message lands there. A
+    /// message written without a wake waits for the next one: a PM that was
+    /// busy when the original arrived never sees its reminder.
+    fn despertar(&self, buzon: &str);
+    /// Free GB where `raiz` lives. Behind the trait so a test pass never
+    /// reads the machine's disk (a full laptop turned unrelated tests red).
+    fn libre_gb(&self, raiz: &Path) -> f64;
 }
 
 /// Mailbox of a recipient: the PM by branch, any other role by registry.
@@ -211,9 +221,10 @@ fn enviar(
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
     let destino = Mailbox::new(raiz, buzon)?;
+    let texto = crate::ruteo::marcado(texto);
     let resultado = destino.send(&SendRequest {
         sender: REMITENTE,
-        text: texto,
+        text: &texto,
         when: cuando,
         ticket: pedido,
         event: Some(clave),
@@ -222,6 +233,7 @@ fn enviar(
         return Ok(());
     }
     reporte.lineas.push(format!("{buzon}: {}", resultado.id));
+    reporte.despertar.insert(buzon.to_string());
     Ok(())
 }
 
@@ -320,10 +332,13 @@ pub fn pasar(
     }
     pasar_encargos(base, raiz, ahora, &cuando, ejecutor, &mut reporte)?;
     for linea in crate::terminados::pasar_si_toca(base, raiz, ahora) {
+        if let Some(pm) = crate::terminados::avisado(&linea) {
+            reporte.despertar.insert(pm.to_string());
+        }
         reporte.lineas.push(linea);
     }
     let dia = cuando.get(..10).unwrap_or(&cuando);
-    let libre = crate::disco::libre_gb(raiz);
+    let libre = ejecutor.libre_gb(raiz);
     if let Some((texto, clave)) = crate::disco::aviso(libre, crate::disco::DISCO_MIN_GB, dia) {
         let buzon = buzon_de("tecnica", "", ejecutor);
         enviar(raiz, &buzon, &texto, &cuando, "", &clave, &mut reporte)?;
@@ -332,6 +347,9 @@ pub fn pasar(
         "avisos: {} entregados, {} escalados, {} omitidos",
         reporte.entregados, reporte.escalados, reporte.omitidas
     ));
+    for buzon in &reporte.despertar {
+        ejecutor.despertar(buzon);
+    }
     Ok(reporte)
 }
 

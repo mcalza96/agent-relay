@@ -294,6 +294,10 @@ impl Ejecutor for Publica {
         self.0.borrow_mut().push(fila);
         Ok(())
     }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, _: &str) {}
 }
 
 /// Launch → PR → signed → queued → red merge verdict: the PR is `Devuelto`
