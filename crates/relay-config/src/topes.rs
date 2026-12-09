@@ -13,6 +13,11 @@ use std::collections::HashMap;
 /// Origen que nombra el aviso, igual que Python (`contrato.RUTA_CONFIG`).
 pub const RUTA_TOPES: &str = ".agent-relay/proyecto.toml";
 
+/// Línea quieta, minutos (`thresholds.LINEA_QUIETA_MIN`): constante de
+/// máquina, no clave de `[topes]`. Hogar único en Rust (M-92714): los
+/// puertos la importan de aquí en vez de congelar cada uno su copia.
+pub const LINEA_QUIETA_MIN: f64 = 30.0;
+
 /// Umbrales efectivos: defaults históricos salvo lo declarado en `[topes]`.
 ///
 /// Cada campo lleva su default de `POR_DEFECTO`; la deserialización es total

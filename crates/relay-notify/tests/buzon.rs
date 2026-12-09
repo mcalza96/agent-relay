@@ -97,13 +97,13 @@ fn parity_check() {
     .expect("fixture");
     insta::assert_snapshot!(
         "check_cuatro_horas",
-        check(root, 4.0, "2026-12-04 12:00 +0000")
+        check(root, 4.0, "2026-12-04 12:00 +0000", None)
             .expect("check")
             .join("\n")
     );
     insta::assert_snapshot!(
         "check_una_hora",
-        check(root, 1.0, "2026-12-04 12:00 +0000")
+        check(root, 1.0, "2026-12-04 12:00 +0000", None)
             .expect("check")
             .join("\n")
     );

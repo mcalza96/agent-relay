@@ -1,0 +1,5 @@
+---
+source: crates/relay-notify/tests/sin_registro.rs
+expression: redact(flags)
+---
+sin registro: <TMP>/todas/libre: correo sin leer hace 26 h; [[proyecto]] repo = "<TMP>/todas/libre" gestion = "<TMP>/todas/libre"

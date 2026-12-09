@@ -63,7 +63,6 @@ MODULES: dict[str, tuple[str, str]] = {
     # messaging (1) — enmienda PAQUETE-MESSAGING: mailbox/ tapaba a la stdlib.
     "inbox": ("messaging", "mailbox"),
     "al_dueno": ("messaging", "to_owner"),
-    "destino_valido": ("messaging", "recipient"),
     "ruteo": ("messaging", "routing"),
     # harness (1) — el puerto vive en harness/__init__.py (DUDA 2a)
     "harness": ("harness", "__init__"),

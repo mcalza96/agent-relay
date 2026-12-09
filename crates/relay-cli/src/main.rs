@@ -123,6 +123,8 @@ mod motor;
 mod motor_install;
 #[path = "cmd/notice.rs"]
 mod notice;
+#[path = "cmd/notice_resuelto.rs"]
+mod notice_resuelto;
 #[path = "cmd/observar.rs"]
 mod observar;
 #[path = "cmd/panel.rs"]
