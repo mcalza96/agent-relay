@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CLI `relay`: entrada única a los comandos Python del proyecto (meta A).
 
-Solo stdlib y la primitiva baja `core.hash_tree`. Delega en el `main()`
+Solo stdlib. Delega en el `main()`
 existente de cada módulo de `scripts/` que lo define (descubrimiento por AST,
 sin tabla a mano: agregar un script con `main` no exige tocar este archivo).
 `relay init` instala los puntos de entrada y recursos en un repo nuevo (reusa
@@ -62,8 +62,9 @@ if _ERROR_PYTHON is not None:
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # RELAY-PY-PATH: scripts/ before core, not via PYTHONPATH
 from core import paths as _paths  # noqa: E402 -- rutas del paquete movido
 from core import config as config_nucleo  # noqa: E402 -- bajo la puerta _revisa_python (D-RUST-3)
-from core import hash_tree  # noqa: E402 -- bajo la puerta _revisa_python (D-RUST-3)
-ARCHIVOS_GENERADOS = hash_tree.ARCHIVOS_GENERADOS  # noqa: E402 -- idem
+# RUST-93A: la regla vivía en `core.hash_tree` (borrado); el canónico es
+# `relay-gate::arbol_generado::hash_archivos`. Copia local hasta RUST-94.
+ARCHIVOS_GENERADOS = ("README.md", "ORG.md", "FLUJO.md")
 from core import records as lanzamientos  # noqa: E402 -- nombre canónico del buzón
 from dist.install import install as instalar
 from core import receipt_contract as contrato
@@ -279,8 +280,16 @@ def generar(project) -> list:
 
 
 def hash_archivos(project) -> str | None:
-    """Hash del árbol generado vigente, con la regla única de `core.hash_tree`."""
-    return hash_tree.hash_archivos(project)
+    """Hash del árbol generado vigente (RUST-93A: copia local de `core.hash_tree`)."""
+    base = Path(project) / ".agent-relay"
+    rutas = [base / nombre for nombre in sorted(ARCHIVOS_GENERADOS)]
+    if not all(ruta.is_file() for ruta in rutas):
+        return None
+    suma = hashlib.sha256()
+    for ruta in rutas:
+        suma.update(ruta.read_text(encoding="utf-8").encode("utf-8"))
+        suma.update(b"\x00")
+    return suma.hexdigest()
 
 
 def hash_fuente(project) -> str:
