@@ -804,6 +804,19 @@ fn base_photo(native: &Value) -> Value {
     f
 }
 
+/// A project photo with the live counts the single view paints: `devs`
+/// and `suites` from this refresh, not the last `carga.jsonl` sample
+/// (which counts devs by written state: 4 shown with 1 alive, 2026-12-09).
+fn live_photo(mut foto: Value, devs: u64, running: u64) -> Value {
+    foto["ahora"]["carga"] = ahora_vivo(
+        &foto["ahora"]["carga"],
+        &json!({}),
+        Some(devs as f64),
+        Some(running as f64),
+    );
+    foto
+}
+
 fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
@@ -1087,7 +1100,7 @@ impl Whole {
             details.push(json!({
                 "nombre": p.name,
                 "gestion": p.gestion.to_string_lossy(),
-                "foto": base_photo(&native),
+                "foto": live_photo(base_photo(&native), p.state.live_devs, p.state.running),
                 "tokens": native.get("tokens").cloned().unwrap_or(json!({})),
                 "lineas": native.get("lineas").cloned().unwrap_or(json!({})),
                 "tope": factor(&native),
@@ -1492,6 +1505,16 @@ fn tabs(a: Args, home: &Path, tz: f64, style: Mode) -> i32 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_whole_view_paints_live_devs_not_the_last_sample() {
+        let foto = json!({"ahora": {"carga": {"devs": 4, "suites": 2, "carga_1m": 5.6}}});
+        let viva = super::live_photo(foto, 1, 0);
+        assert_eq!(viva["ahora"]["carga"]["devs"], json!(1.0));
+        assert_eq!(viva["ahora"]["carga"]["suites"], json!(0.0));
+        assert_eq!(viva["ahora"]["carga"]["carga_1m"], json!(5.6));
+    }
+
     use super::*;
 
     #[test]
