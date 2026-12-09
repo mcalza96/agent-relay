@@ -31,20 +31,24 @@ fn relay() -> PathBuf {
 
 /// Fires the `lanzar` consumer event (`projects.suelto("lanzar", root)`).
 pub fn evento_lanzar(root: &Path) {
+    let argv_relay = relay();
     let argv = vec![
-        relay().to_string_lossy().into_owned(),
+        argv_relay.to_string_lossy().into_owned(),
         "lanzar".into(),
         root.to_string_lossy().into_owned(),
     ];
     let qd = relay_engine::lanzador::tick::qdir(root);
     let candado = qd.join(relay_engine::lanzador::consumo::TICK_LOCK);
     let log = relay_engine::consumidor::ruta(root, "lanzar", "log");
+    // The caller's environment minus its identity (IDENTIDAD-NO-SE-HEREDA):
+    // an empty env left the tick without HOME, PATH and SCRUM_SELF_HOSTED.
+    let env = relay_engine::merge_encolar::entorno_sin_identidad(&argv_relay);
     let e = Evento {
         nombre: "lanzar",
         raiz: root,
         argv: &argv,
         log: Some(&log),
-        env: &[],
+        env: &env,
         candado: Some(&candado),
     };
     let _ = asegurar(&e, &MaquinaReal);

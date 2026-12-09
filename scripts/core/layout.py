@@ -105,13 +105,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "stale_worktrees": ("sweep", "stale_worktrees"),
     "archivo_sesiones": ("core", "session_archive"),  # CORTE-CAPAS-FONDO R3: primitiva baja (solo archivos de sesión)
     "skill_al_dia": ("sweep", "skill_sync"),
-    # observe (3)
-    "pulso": ("observe", "pulse"),
-    "refresh_bg": ("observe", "refresh_bg"),
-    "teclado": ("observe", "keys"),
-    "observa": ("observe", "observe"),
-    "observa_devs": ("observe", "observe_devs"),
-    "estilo": ("observe", "style"),
     # cli (4)
     "relay": ("cli", "relay"),
     "dev_worktree": ("cli", "dev_worktree"),
