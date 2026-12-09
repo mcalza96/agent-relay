@@ -172,19 +172,6 @@ def _lote_de(project: str, base: str) -> dict:
     return _LOTES[clave]
 
 
-def _validar_blobs(project: str, base: str, entradas: dict) -> None:
-    """Cada entrada se lee por la costura `_blob`, que agrupa el lote en su interior."""
-    from worktree import delivery as entrega
-    from core import installation
-    pares = list(entradas.items())
-    vigentes = installation.entradas_vigentes(
-        [(relative, entrega._blob(project, base, relative), expected)
-         for relative, expected in pares])
-    for (relative, _expected), vigente in zip(pares, vigentes):
-        if not vigente:
-            raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
-
-
 def _location(project: str, request_id: str) -> tuple[str, str]:
     parent = Path(project).parent / ".scrum-worktrees" / Path(project).name
     return str(parent / _id(request_id)), f"dev/{request_id}"
