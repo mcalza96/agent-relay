@@ -16,7 +16,7 @@ pub use crate::arbol_fuente::{contenidos, fuente_de, hash_de, Fuente, SKILL_MIN}
 pub use crate::arbol_limpieza::limpiar;
 
 use crate::arbol_config::{
-    fuente_de_config, fusionar_config, leer_archivo, RUTA_CONFIG, RUTA_LEGACY, RUTA_LOCAL,
+    fuente_de_config, fusionar_config, leer_archivo, RUTA_CONFIG, RUTA_LEGACY,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -60,9 +60,10 @@ pub fn verificar(arbol: &Path) -> Result<String, String> {
         return Ok(String::new());
     }
     let propio = std::fs::read_to_string(arbol.join(RUTA_CONFIG)).ok();
-    let local = std::fs::read_to_string(arbol.join(RUTA_LOCAL)).ok();
     let legacy = std::fs::read_to_string(arbol.join(RUTA_LEGACY)).ok();
-    let valor = fusionar_config(propio.as_deref(), local.as_deref(), legacy.as_deref())?;
+    // The expected tree never merges local.toml: unversioned install data
+    // must not demand a change to a versioned file.
+    let valor = fusionar_config(propio.as_deref(), None, legacy.as_deref())?;
     let esperados = contenidos(&fuente_de_config(&valor));
     let mut reales = BTreeMap::new();
     for nombre in ARCHIVOS_GENERADOS {
@@ -108,9 +109,10 @@ pub fn verificar_commit(project: &Path, commit: &str) -> Result<String, String> 
     if propio.is_none() {
         return Ok(String::new());
     }
-    let local = mostrar(project, commit, RUTA_LOCAL);
     let legacy = mostrar(project, commit, RUTA_LEGACY);
-    let valor = fusionar_config(propio.as_deref(), local.as_deref(), legacy.as_deref())?;
+    // The expected tree never merges local.toml: unversioned install data
+    // must not demand a change to a versioned file.
+    let valor = fusionar_config(propio.as_deref(), None, legacy.as_deref())?;
     let esperados = contenidos(&fuente_de_config(&valor));
     let mut reales = BTreeMap::new();
     for nombre in ARCHIVOS_GENERADOS {
