@@ -347,12 +347,19 @@ pub fn mailboxes(root: &Path) -> Result<Vec<String>, Error> {
     Ok(names)
 }
 
-/// `inbox.py check`: duplicates, unreadable dates and messages older than
-/// the threshold.
+/// `inbox.py check`: duplicates, unreadable dates, messages older than
+/// the threshold, and unregistered gestiones with old unread mail.
 ///
 /// `now` is injected (`relay-core::entorno::Sistema` in the CLI, a fixed double
 /// in tests). It triggers no sweep and no wake: those live in the engine.
-pub fn check(root: &Path, max_hours: f64, now: &str) -> Result<Vec<String>, Error> {
+/// `casa` is the registry home (`AGENT_RELAY_DIR` or `~/.agent-relay`); with
+/// `None` the registry section is skipped, like a missing `proyectos.toml`.
+pub fn check(
+    root: &Path,
+    max_hours: f64,
+    now: &str,
+    casa: Option<&Path>,
+) -> Result<Vec<String>, Error> {
     let ahora_seg = match seconds(now) {
         Some(s) => s,
         None => return Err(Error::Date(now.to_string())),
@@ -382,6 +389,20 @@ pub fn check(root: &Path, max_hours: f64, now: &str) -> Result<Vec<String>, Erro
                         ));
                     }
                 }
+            }
+        }
+    }
+    // Unregistered gestiones: the registry section never fails the check,
+    // like Python's tolerant registry read (missing file means no exclusions).
+    // `raiz` is two levels above the inbox, like `unregistered.sin_registro`.
+    if let Some(casa) = casa {
+        if let Ok(registro) = relay_config::registro::leer_registro(&casa.join("proyectos.toml")) {
+            if let Some(raiz) = root.ancestors().nth(2) {
+                flags.extend(crate::sin_registro::sin_registro(
+                    ahora_seg as f64,
+                    raiz,
+                    &registro,
+                ));
             }
         }
     }

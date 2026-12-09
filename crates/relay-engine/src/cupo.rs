@@ -111,6 +111,23 @@ pub fn parte_justa(tope: usize, proyectos: usize) -> f64 {
     tope as f64 / proyectos.max(1) as f64
 }
 
+/// Whether the free slots exceed what the other projects with demand still
+/// lack to reach their guaranteed share: those extra slots are lent. Owner,
+/// 2026-12-09: «agent-relay no tiene 4 cupos sino 12; tiene seguro 4, los
+/// otros 8 puede cederlos si otro empieza a trabajar». A project over its
+/// share keeps launching while the machine has slots nobody is owed; it
+/// stops (and yields as its devs finish) once the free slots are only the
+/// ones another project with work waiting is guaranteed.
+#[must_use]
+pub fn presta_libres(tope: usize, total: usize, parte: f64, otros: &[(usize, bool)]) -> bool {
+    let debido: f64 = otros
+        .iter()
+        .filter(|(_, demanda)| *demanda)
+        .map(|(vivos, _)| (parte - *vivos as f64).max(0.0))
+        .sum();
+    tope.saturating_sub(total) as f64 > debido.ceil()
+}
+
 /// Machine-wide floor: free GB on the gestion volume below this refuses.
 pub const DISCO_MIN_GB_DEFAULT: f64 = relay_avisos::disco::DISCO_MIN_GB;
 
@@ -215,6 +232,19 @@ pub fn puede_lanzar(
     if recursos.memoria_baja {
         return (false, Some("low memory".to_string()));
     }
+    reparto(tope, conteo, yo, demanda)
+}
+
+/// The fair-share rule, the only one: the launcher and the launchable
+/// projection both answer through it. `conteo` maps each project (its
+/// gestion) to its live devs; `demanda` tells which wait for a slot.
+#[must_use]
+pub fn reparto(
+    tope: usize,
+    conteo: &HashMap<String, usize>,
+    yo: &str,
+    demanda: &dyn Fn(&str) -> bool,
+) -> (bool, Option<String>) {
     let total: usize = conteo.values().sum();
     if total >= tope {
         return (false, Some(format!("sin cupo de máquina ({total}/{tope})")));
@@ -230,6 +260,14 @@ pub fn puede_lanzar(
     let parte = parte_justa(tope, activos);
     let propios = conteo.get(yo).copied().unwrap_or(0);
     if (propios as f64) < parte {
+        return (true, None);
+    }
+    let otros: Vec<(usize, bool)> = conteo
+        .iter()
+        .filter(|(p, _)| p.as_str() != yo)
+        .map(|(p, vivos)| (*vivos, demanda(p)))
+        .collect();
+    if presta_libres(tope, total, parte, &otros) {
         return (true, None);
     }
     for (otra, vivos) in conteo {

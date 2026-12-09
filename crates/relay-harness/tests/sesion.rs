@@ -40,6 +40,17 @@ fn opencode_reads_dead_idle_and_busy_from_session_v2() {
 }
 
 #[test]
+fn a_turn_busy_since_before_every_live_opencode_process_is_not_running() {
+    let (_dir, oc) = store(&[
+        ("huerfana", None, Some(30), Some(20)),
+        ("viva", None, Some(50), Some(20)),
+    ]);
+    let oc = oc.con_procesos(Some(40));
+    assert_eq!(oc.estado("huerfana"), Ok(Estado::Inactiva));
+    assert_eq!(oc.estado("viva"), Ok(Estado::Ocupada));
+}
+
+#[test]
 fn a_store_without_the_table_or_file_is_not_observed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("opencode.db");
