@@ -94,3 +94,47 @@ pub fn env_cache(args: &[String]) -> i32 {
     }
     0
 }
+
+/// `relay config cache-arbol [--aplicar] <proyecto> [arbol]`: whether the
+/// tree (default: the project's checkout) compiles through the project's
+/// `[resources.cache]`, and with `--aplicar` adds the missing keys.
+/// 0 when active or not applicable (or applied), 1 when keys are missing.
+pub fn cache_arbol(args: &[String]) -> i32 {
+    use relay_config::cache_arbol::{asegurar_proyecto, Estado};
+    let aplicar = args.iter().any(|a| a == "--aplicar");
+    let pos: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    let (Some(proyecto), true) = (pos.first(), pos.len() <= 2) else {
+        eprintln!("usage: relay config cache-arbol [--aplicar] <project> [tree]");
+        return 2;
+    };
+    let arbol = pos.get(1).unwrap_or(proyecto);
+    match asegurar_proyecto(
+        std::path::Path::new(proyecto),
+        std::path::Path::new(arbol),
+        aplicar,
+    ) {
+        Ok(Estado::NoAplica) => {
+            println!("cache: n/a (no known toolchain in the tree, or no [resources.cache])");
+            0
+        }
+        Ok(Estado::Activa) => {
+            println!("cache: active");
+            0
+        }
+        Ok(Estado::Faltaban(claves)) if aplicar => {
+            println!("cache: applied ({})", claves.join(", "));
+            0
+        }
+        Ok(Estado::Faltaban(claves)) => {
+            println!(
+                "cache: missing {} (run: relay config cache-arbol --aplicar {proyecto} {arbol})",
+                claves.join(", ")
+            );
+            1
+        }
+        Err(e) => {
+            eprintln!("relay config cache-arbol: {e}");
+            1
+        }
+    }
+}
