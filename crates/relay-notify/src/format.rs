@@ -26,6 +26,8 @@ pub const SYSTEM_SENDERS: &[&str] = &[
     "pr-watch",
     "motor",
     "main-rojo",
+    "relay",
+    "lanzables",
 ];
 
 /// Initial labels accepted by `store.py::send`.
