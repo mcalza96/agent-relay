@@ -93,22 +93,52 @@ fn has_word(line: &str, word: &str) -> bool {
     false
 }
 
-/// Words that define a test or a function, per relevant language.
-const DEFINITIONS: &[&str] = &[
-    "def ",
-    "fn ",
-    "test(",
-    "test (",
-    "it(",
-    "it (",
-    "describe(",
-    "describe (",
-    "class ",
-    "function ",
-];
-
-fn is_definition(line: &str) -> bool {
-    DEFINITIONS.iter().any(|d| line.contains(d))
+/// Defined name of a definition line (D-334 point 2 is about the TEST NAME):
+/// the identifier right after `fn`/`def`/`class`/`function`, or the first
+/// string argument of `test(`/`it(`/`describe(` (with or without a space
+/// before the paren). An id in a comment or anywhere else in the line is
+/// NOT the defined name, so it never fires. `None` when the line defines
+/// nothing.
+fn defined_name(line: &str) -> Option<String> {
+    for keyword in ["fn ", "def ", "class ", "function "] {
+        if let Some(i) = line.find(keyword) {
+            let after = line[i + keyword.len()..].trim_start();
+            let name: String = after
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+                .collect();
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+    }
+    for keyword in ["test", "it", "describe"] {
+        let mut search = line;
+        let mut base = 0;
+        while let Some(rel) = search.find(keyword) {
+            let i = base + rel;
+            let before_ok = match line[..i].chars().next_back() {
+                None => true,
+                Some(c) => !c.is_alphanumeric() && c != '_',
+            };
+            let mut rest = line[i + keyword.len()..].trim_start();
+            if before_ok && rest.starts_with('(') {
+                rest = rest[1..].trim_start();
+                if let Some(quote) = rest.chars().next() {
+                    if quote == '\'' || quote == '"' || quote == '`' {
+                        if let Some(end) = rest[1..].find(quote) {
+                            return Some(rest[1..1 + end].to_string());
+                        }
+                    }
+                }
+                return None;
+            }
+            let advance = rel + keyword.len();
+            search = &search[advance..];
+            base += advance;
+        }
+    }
+    None
 }
 
 /// Incident id (`M-NNN`, `CAL-NN`, `D-NNN`) with a left boundary.
@@ -254,20 +284,22 @@ pub fn check(diff: &str, changed: &[String]) -> Vec<Rejection> {
         if !is_source_extension(&line.path) {
             continue;
         }
-        if is_definition(&line.text) {
-            if let Some(id) = find_id(&line.text) {
-                out.push(Rejection {
-                    rule: 2,
-                    path: line.path.clone(),
-                    line: line.line,
-                    message: build_message(
-                        2,
-                        &format!("name with incident id ({id})"),
-                        &line.path,
-                        line.line,
-                        "Rename without the id and put the M-NNN in the commit.",
-                    ),
-                });
+        if is_test_path(&line.path) {
+            if let Some(name) = defined_name(&line.text) {
+                if let Some(id) = find_id(&name) {
+                    out.push(Rejection {
+                        rule: 2,
+                        path: line.path.clone(),
+                        line: line.line,
+                        message: build_message(
+                            2,
+                            &format!("name with incident id ({id})"),
+                            &line.path,
+                            line.line,
+                            "Rename without the id and put the M-NNN in the commit.",
+                        ),
+                    });
+                }
             }
         }
         if is_unitary_path(&line.path) {

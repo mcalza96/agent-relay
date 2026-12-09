@@ -75,22 +75,23 @@ fn test_types_r1_non_test_passes() {
     assert!(out.is_empty(), "{out:?}");
 }
 
-// Rule 2: name with incident id, one red per language.
+// Rule 2: name with incident id, one red per language. The id must sit in
+// the DEFINED name on a test path; an id in a comment never fires.
 
 #[test]
 fn test_types_r2_rs_rejects() {
-    let diff = "diff --git a/src/web.rs b/src/web.rs\n\
+    let diff = "diff --git a/tests/test_web.rs b/tests/test_web.rs\n\
  index 1111111..2222222 100644\n\
- --- a/src/web.rs\n\
- +++ b/src/web.rs\n\
+ --- a/tests/test_web.rs\n\
+ +++ b/tests/test_web.rs\n\
  @@ -10,2 +10,3 @@\n\
   fn vieja() {}\n\
- +fn corrige() {} // M-452\n\
+ +fn corrige_M-452() {}\n\
   fn otra() {}\n";
-    let out = check(diff, &to_strings(&["src/web.rs"]));
+    let out = check(diff, &to_strings(&["tests/test_web.rs"]));
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(out[0].rule, 2);
-    assert_eq!(out[0].path, "src/web.rs");
+    assert_eq!(out[0].path, "tests/test_web.rs");
     assert_eq!(out[0].line, 11);
     assert!(out[0].message.contains("M-452"), "{}", out[0].message);
     assert!(out[0].message.contains("commit"), "{}", out[0].message);
@@ -98,31 +99,31 @@ fn test_types_r2_rs_rejects() {
 
 #[test]
 fn test_types_r2_py_rejects() {
-    let diff = "diff --git a/scripts/puente.py b/scripts/puente.py\n\
+    let diff = "diff --git a/tests/test_puente.py b/tests/test_puente.py\n\
  index 1111111..2222222 100644\n\
- --- a/scripts/puente.py\n\
- +++ b/scripts/puente.py\n\
+ --- a/tests/test_puente.py\n\
+ +++ b/tests/test_puente.py\n\
  @@ -4,1 +4,2 @@\n\
   def vieja():\n\
- +def test_nuevo(self):  # CAL-12\n";
-    let out = check(diff, &to_strings(&["scripts/puente.py"]));
+ +def test_CAL-12():\n";
+    let out = check(diff, &to_strings(&["tests/test_puente.py"]));
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(out[0].rule, 2);
-    assert_eq!(out[0].path, "scripts/puente.py");
+    assert_eq!(out[0].path, "tests/test_puente.py");
     assert_eq!(out[0].line, 5);
     assert!(out[0].message.contains("CAL-12"), "{}", out[0].message);
 }
 
 #[test]
 fn test_types_r2_ts_rejects() {
-    let diff = "diff --git a/web/ruta.ts b/web/ruta.ts\n\
+    let diff = "diff --git a/web/ruta.test.ts b/web/ruta.test.ts\n\
  index 1111111..2222222 100644\n\
- --- a/web/ruta.ts\n\
- +++ b/web/ruta.ts\n\
+ --- a/web/ruta.test.ts\n\
+ +++ b/web/ruta.test.ts\n\
  @@ -1,1 +1,2 @@\n\
   const x = 1;\n\
  +test('M-7 corrige el desborde', () => {\n";
-    let out = check(diff, &to_strings(&["web/ruta.ts"]));
+    let out = check(diff, &to_strings(&["web/ruta.test.ts"]));
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(out[0].rule, 2);
     assert_eq!(out[0].line, 2);
@@ -130,59 +131,111 @@ fn test_types_r2_ts_rejects() {
 
 #[test]
 fn test_types_r2_js_rejects() {
-    let diff = "diff --git a/web/cola.js b/web/cola.js\n\
+    let diff = "diff --git a/web/cola.test.js b/web/cola.test.js\n\
  index 1111111..2222222 100644\n\
- --- a/web/cola.js\n\
- +++ b/web/cola.js\n\
+ --- a/web/cola.test.js\n\
+ +++ b/web/cola.test.js\n\
  @@ -2,1 +2,2 @@\n\
   const x = 1;\n\
  +it('D-7 rechaza sin motivo', () => {\n";
-    let out = check(diff, &to_strings(&["web/cola.js"]));
+    let out = check(diff, &to_strings(&["web/cola.test.js"]));
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(out[0].rule, 2);
     assert_eq!(out[0].line, 3);
 }
 
 #[test]
-fn test_types_r2_clean_passes() {
-    let diff = "diff --git a/src/a.rs b/src/a.rs\n\
+fn test_types_r2_prod_comment_passes() {
+    let diff = "diff --git a/crates/x/src/a.rs b/crates/x/src/a.rs\n\
  index 1111111..2222222 100644\n\
- --- a/src/a.rs\n\
- +++ b/src/a.rs\n\
+ --- a/crates/x/src/a.rs\n\
+ +++ b/crates/x/src/a.rs\n\
+ @@ -1,1 +1,2 @@\n\
+  fn vieja() {}\n\
+ +fn op_x() {} // D-332\n";
+    let out = check(diff, &to_strings(&["crates/x/src/a.rs"]));
+    assert!(out.is_empty(), "{out:?}");
+}
+
+#[test]
+fn test_types_r2_test_path_comment_passes() {
+    let diff = "diff --git a/tests/test_a.rs b/tests/test_a.rs\n\
+ index 1111111..2222222 100644\n\
+ --- a/tests/test_a.rs\n\
+ +++ b/tests/test_a.rs\n\
+ @@ -1,1 +1,2 @@\n\
+  fn vieja() {}\n\
+ +fn op_x() {} // D-332\n";
+    let out = check(diff, &to_strings(&["tests/test_a.rs"]));
+    assert!(out.is_empty(), "{out:?}");
+}
+
+#[test]
+fn test_types_r2_lookalike_passes() {
+    let diff = "diff --git a/tests/test_a.rs b/tests/test_a.rs\n\
+ index 1111111..2222222 100644\n\
+ --- a/tests/test_a.rs\n\
+ +++ b/tests/test_a.rs\n\
+ @@ -1,1 +1,2 @@\n\
+  fn vieja() {}\n\
+ +fn op_m_332() {}\n\
+ diff --git a/web/caso.test.ts b/web/caso.test.ts\n\
+ index 1111111..2222222 100644\n\
+ --- a/web/caso.test.ts\n\
+ +++ b/web/caso.test.ts\n\
+ @@ -1,1 +1,2 @@\n\
+  const x = 1;\n\
+ +test('corrige m_7 desborde', () => {\n";
+    let out = check(diff, &to_strings(&["tests/test_a.rs", "web/caso.test.ts"]));
+    assert!(out.is_empty(), "{out:?}");
+}
+
+#[test]
+fn test_types_r2_clean_passes() {
+    let diff = "diff --git a/tests/test_a.rs b/tests/test_a.rs\n\
+ index 1111111..2222222 100644\n\
+ --- a/tests/test_a.rs\n\
+ +++ b/tests/test_a.rs\n\
  @@ -1,1 +1,2 @@\n\
   fn vieja() {}\n\
  +fn corrige_desborde() {}\n\
- diff --git a/s/b.py b/s/b.py\n\
+ diff --git a/tests/test_b.py b/tests/test_b.py\n\
  index 1111111..2222222 100644\n\
- --- a/s/b.py\n\
- +++ b/s/b.py\n\
+ --- a/tests/test_b.py\n\
+ +++ b/tests/test_b.py\n\
  @@ -1,1 +1,2 @@\n\
   x = 1\n\
  +def test_corrige_desborde():\n\
- diff --git a/w/c.ts b/w/c.ts\n\
+ diff --git a/w/c.test.ts b/w/c.test.ts\n\
  index 1111111..2222222 100644\n\
- --- a/w/c.ts\n\
- +++ b/w/c.ts\n\
+ --- a/w/c.test.ts\n\
+ +++ b/w/c.test.ts\n\
  @@ -1,1 +1,2 @@\n\
   const x = 1;\n\
  +test('corrige el desborde', () => {\n\
- diff --git a/w/d.js b/w/d.js\n\
+ diff --git a/w/d.test.js b/w/d.test.js\n\
  index 1111111..2222222 100644\n\
- --- a/w/d.js\n\
- +++ b/w/d.js\n\
+ --- a/w/d.test.js\n\
+ +++ b/w/d.test.js\n\
  @@ -1,1 +1,2 @@\n\
   const x = 1;\n\
  +it('rechaza sin motivo', () => {\n\
- diff --git a/src/e.rs b/src/e.rs\n\
+ diff --git a/tests/test_e.rs b/tests/test_e.rs\n\
  index 1111111..2222222 100644\n\
- --- a/src/e.rs\n\
- +++ b/src/e.rs\n\
+ --- a/tests/test_e.rs\n\
+ +++ b/tests/test_e.rs\n\
  @@ -1,1 +1,2 @@\n\
   fn vieja() {}\n\
  +fn mira() {} // ver M, el id va en el commit\n";
     let out = check(
         diff,
-        &to_strings(&["src/a.rs", "s/b.py", "w/c.ts", "w/d.js", "src/e.rs"]),
+        &to_strings(&[
+            "tests/test_a.rs",
+            "tests/test_b.py",
+            "w/c.test.ts",
+            "w/d.test.js",
+            "tests/test_e.rs",
+        ]),
     );
     assert!(out.is_empty(), "{out:?}");
 }
