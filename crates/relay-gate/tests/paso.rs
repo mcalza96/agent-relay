@@ -206,7 +206,7 @@ fn rescue_leaves_a_row_with_a_live_owner_alone() {
     let tomada = cola_io::claim(dir.path(), 1, 0, false, MUERTO)
         .unwrap()
         .unwrap();
-    let yo = u32::try_from(std::process::id()).unwrap();
+    let yo = std::process::id();
     cola_io::anotar_dueno(dir.path(), &tomada.id, yo).unwrap();
     let hechos = paso::rescatar(dir.path(), 2.0, "2030-01-01T00:00:00+00:00").unwrap();
     assert!(hechos.is_empty());
