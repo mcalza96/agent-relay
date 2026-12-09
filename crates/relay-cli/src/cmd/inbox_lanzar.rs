@@ -39,12 +39,13 @@ pub fn evento_lanzar(root: &Path) {
     let qd = relay_engine::lanzador::tick::qdir(root);
     let candado = qd.join(relay_engine::lanzador::consumo::TICK_LOCK);
     let log = relay_engine::consumidor::ruta(root, "lanzar", "log");
+    let env = relay_engine::consumidor::entorno_heredado();
     let e = Evento {
         nombre: "lanzar",
         raiz: root,
         argv: &argv,
         log: Some(&log),
-        env: &[],
+        env: &env,
         candado: Some(&candado),
     };
     let _ = asegurar(&e, &MaquinaReal);
