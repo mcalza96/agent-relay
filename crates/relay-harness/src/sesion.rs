@@ -40,13 +40,19 @@ pub trait ObservarSesion {
 #[derive(Debug, Clone)]
 pub struct Opencode {
     db: PathBuf,
+    /// Start (epoch ms) of the oldest live opencode process, when known: a
+    /// turn that went busy before it cannot be running (see [`Self::con_procesos`]).
+    arranque: Option<i64>,
 }
 
 impl Opencode {
     /// Store at `db`.
     #[must_use]
     pub fn en(db: impl Into<PathBuf>) -> Self {
-        Self { db: db.into() }
+        Self {
+            db: db.into(),
+            arranque: None,
+        }
     }
 
     /// Path of the store.
@@ -59,12 +65,25 @@ impl Opencode {
     /// `~/.local/share/opencode/opencode.db`. `None` without a home.
     pub fn del_entorno(entorno: &dyn Entorno) -> Option<Self> {
         if let Some(db) = entorno.var("OPENCODE_DB").filter(|v| !v.is_empty()) {
-            return Some(Self::en(db));
+            return Some(Self::en(db).con_procesos(arranque_mas_antiguo()));
         }
         let casa = entorno.var("HOME").filter(|v| !v.is_empty())?;
-        Some(Self::en(
-            Path::new(&casa).join(".local/share/opencode/opencode.db"),
-        ))
+        Some(
+            Self::en(Path::new(&casa).join(".local/share/opencode/opencode.db"))
+                .con_procesos(arranque_mas_antiguo()),
+        )
+    }
+
+    /// Bind the start of the oldest live opencode process (epoch ms). A
+    /// session marked busy before every live opencode process started lost
+    /// its turn to a restart (the service died mid-turn and never wrote the
+    /// idle): it reads [`Estado::Inactiva`] (no turn runs), not [`Estado::Ocupada`]
+    /// (2026-12-09: the 15:56 restart left PANEL-SOLO-GLOBAL busy forever,
+    /// blocking its `--retry` and its `descartar`).
+    #[must_use]
+    pub fn con_procesos(mut self, arranque: Option<i64>) -> Self {
+        self.arranque = arranque;
+        self
     }
 }
 
@@ -301,6 +320,53 @@ pub fn interrumpir_opencode(binario: &str, sesion: &str) -> Result<(), String> {
     })
 }
 
+/// Start (epoch ms) of the oldest live opencode process; `None` when `ps`
+/// cannot answer or none runs (then no busy session is judged orphaned).
+fn arranque_mas_antiguo() -> Option<i64> {
+    let out = std::process::Command::new("ps")
+        .args(["-Ao", "etime=,args="])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let ahora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis();
+    let ahora = i64::try_from(ahora).ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let (etime, args) = l.trim().split_once(char::is_whitespace)?;
+            let prog = args.split_whitespace().next()?;
+            prog.rsplit('/')
+                .next()
+                .is_some_and(|n| n.starts_with("opencode"))
+                .then(|| segundos_de_etime(etime))
+                .flatten()
+        })
+        .max()
+        .map(|s| ahora - s * 1000)
+}
+
+/// `ps` etime `[[dd-]hh:]mm:ss` in seconds.
+fn segundos_de_etime(etime: &str) -> Option<i64> {
+    let (dias, resto) = match etime.split_once('-') {
+        Some((d, r)) => (d.parse::<i64>().ok()?, r),
+        None => (0, etime),
+    };
+    let partes: Vec<i64> = resto
+        .split(':')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let (h, m, s) = match partes.as_slice() {
+        [m, s] => (0, *m, *s),
+        [h, m, s] => (*h, *m, *s),
+        _ => return None,
+    };
+    Some(((dias * 24 + h) * 60 + m) * 60 + s)
+}
+
 impl ObservarSesion for Opencode {
     fn estado(&self, sesion: &str) -> Result<Estado, NoObservada> {
         if !self.db.is_file() {
@@ -328,8 +394,12 @@ impl ObservarSesion for Opencode {
             .map_err(|e| NoObservada(format!("sesion no observada por el puerto: {e}")))?;
         Ok(match fila {
             None | Some((Some(_), _, _)) => Estado::Muerta,
-            Some((None, ocupada, libre)) if ocupada.unwrap_or(0) > libre.unwrap_or(0) => {
-                Estado::Ocupada
+            Some((None, Some(ocupada), libre)) if ocupada > libre.unwrap_or(0) => {
+                if self.arranque.is_some_and(|a| ocupada < a) {
+                    Estado::Inactiva
+                } else {
+                    Estado::Ocupada
+                }
             }
             Some(_) => Estado::Inactiva,
         })
