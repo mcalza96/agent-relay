@@ -408,6 +408,20 @@ struct State {
     waiting_prs: u64,
 }
 
+/// Whether an open receipt holds a dev slot: a `lanzado` one while its
+/// session runs a turn (`ocupado`), an `en_gate` one only while a live
+/// gate-queue row runs or waits for it. A green gate leaves the receipt
+/// `en_gate` until it is signed, and that wait holds nothing; the launch
+/// quota reads the same queue (`vida_lecturas::en_gate`).
+fn holds_slot(gestion: &Path, d: &Value, ocupado: &dyn Fn(&str) -> bool) -> bool {
+    let id = d.get("id").and_then(Value::as_str);
+    match d.get("status").and_then(Value::as_str) {
+        Some("en_gate") => relay_engine::vida_lecturas::en_gate(gestion, id, None),
+        Some("lanzado") => ocupado(id.unwrap_or("")),
+        _ => false,
+    }
+}
+
 fn read_state(gestion: &Path) -> State {
     let inbox = gestion.join("inbox");
     let queue = inbox.join(".lanzar");
@@ -426,15 +440,12 @@ fn read_state(gestion: &Path) -> State {
         .map(|rows| {
             rows.iter()
                 .filter_map(|r| r.get(2))
-                .filter(|d| match d.get("status").and_then(Value::as_str) {
-                    Some("en_gate") => true,
-                    Some("lanzado") => {
-                        let id = d.get("id").and_then(Value::as_str).unwrap_or("");
+                .filter(|d| {
+                    holds_slot(gestion, d, &|id| {
                         store
                             .as_ref()
                             .is_none_or(|o| o.pedido_ocupado(id).unwrap_or(true))
-                    }
-                    _ => false,
+                    })
                 })
                 .count() as u64
         })
@@ -1482,6 +1493,21 @@ fn tabs(a: Args, home: &Path, tz: f64, style: Mode) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_signed_wait_after_a_green_gate_holds_no_slot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let en_gate = json!({"id": "T--PM-x--1", "status": "en_gate"});
+        assert!(
+            !holds_slot(dir.path(), &en_gate, &|_| true),
+            "no live gate row: the receipt only waits for a signature"
+        );
+        let corre = json!({"id": "T--PM-x--2", "status": "lanzado"});
+        assert!(holds_slot(dir.path(), &corre, &|_| true));
+        assert!(!holds_slot(dir.path(), &corre, &|_| false));
+        let entregado = json!({"id": "T--PM-x--3", "status": "entregado"});
+        assert!(!holds_slot(dir.path(), &entregado, &|_| true));
+    }
 
     #[test]
     fn clock_finds_local_midnight_and_month_starts() {
