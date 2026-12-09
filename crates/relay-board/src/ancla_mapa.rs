@@ -194,7 +194,7 @@ pub fn mapa_lineas(ent: &dyn Entorno, raiz: &Path, foco: &Path) -> Result<String
         }
     };
     let gd = dir_status(raiz).unwrap_or_else(|| {
-        norma(&foco.to_path_buf())
+        norma(foco)
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| foco.to_path_buf())
