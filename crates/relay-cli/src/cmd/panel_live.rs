@@ -1234,7 +1234,7 @@ fn projects(home: &Path) -> Vec<Pulse> {
                 name,
                 PathBuf::from(&e.gestion),
                 Some(PathBuf::from(&e.repo)),
-                &home,
+                home,
             )
         })
         .collect()
