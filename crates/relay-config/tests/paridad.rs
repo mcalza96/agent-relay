@@ -79,6 +79,21 @@ fn roles_responden_como_python() {
 }
 
 #[test]
+fn the_mailbox_that_merges_is_the_role_holding_mergear() {
+    // `relay away merge` refused claude as "only the PO (PO)": the po role
+    // has no mailbox, and merging is the tecnica role's action (claude).
+    let roles = leer_fixture().roles_vigentes();
+    assert_eq!(
+        relay_config::roles::buzon_con_accion(&roles, "mergear"),
+        Some("claude")
+    );
+    assert_eq!(
+        relay_config::roles::buzon_con_accion(&roles, "no-existe"),
+        None
+    );
+}
+
+#[test]
 fn registro_solo_lectura() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let camino = tmp.path().join("proyectos.toml");
