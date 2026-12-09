@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use relay_core::entorno::Sistema;
 use relay_core::GitHub;
 use relay_git::{Git, GitCli};
-use relay_harness::sesion::Opencode;
+use relay_harness::harness_opencode::{CliApi, OpencodeHarness};
+use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
+use relay_harness::Harness;
 use serde_json::{json, Value};
 
 use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
@@ -300,7 +302,27 @@ impl Mundo for MundoReal<'_> {
     }
 
     fn sesion_viva(&self, datos: &Value) -> bool {
+        // DEV-TURN-END: an opencode session is asked to its store. Idle or
+        // gone is not a live dev; an unreadable store stays alive (fail
+        // closed: a working dev is never declared stopped).
+        if let Some(sid) = datos
+            .get("session")
+            .and_then(Value::as_str)
+            .filter(|s| s.starts_with("ses_"))
+        {
+            return Opencode::del_entorno(&Sistema)
+                .is_none_or(|o| matches!(o.estado(sid), Ok(Estado::Ocupada) | Err(_)));
+        }
         crate::reacciones::sesion_viva(datos.get("session"), crate::daemon::vivo)
+    }
+
+    fn reanudar(&mut self, sesion: &str, texto: &str) -> bool {
+        let Some(o) = Opencode::del_entorno(&Sistema) else {
+            return false;
+        };
+        OpencodeHarness::en(o.ruta())
+            .con_api(CliApi::del_sistema())
+            .entregar(sesion, texto)
     }
 
     fn tope_detenido_s(&self, proyecto: &str) -> f64 {
