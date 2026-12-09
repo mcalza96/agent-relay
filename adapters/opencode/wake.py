@@ -570,9 +570,9 @@ def _sesion_ocupada(db, sid: str) -> bool:
     return _busy(db, sid)
 
 def _run(root: str, pm: str, send=None) -> str:
-    """One wake of pm, in the native binary (WAKE-NATIVE); its decision line."""
-    import wakeup.wake as despertar
-    return despertar.despertar(root, pm)
+    """One wake of pm by the binary next to the skill; an adapter never imports the core (R3)."""
+    out = subprocess.run([_RELAY_BIN, "despertar", root, pm], capture_output=True, text=True, timeout=600).stdout
+    return ([l for l in out.splitlines() if l.strip()] or ["skipped: relay despertar sin salida"])[-1]
 
 def _activos(repo: str, minutes: float | None = None, db_path: str = DB, at: float | None = None) -> list[str]:
     """One line per session of repo with activity in the last minutes, newest first.
