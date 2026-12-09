@@ -359,7 +359,9 @@ pub trait Mundo {
     fn fusionar(&self, proyecto: &Path, numero: u64, head: &str) -> Result<(), String>;
     /// Best-effort fast-forward of the installed skill; the new HEAD.
     fn skill(&self) -> Option<String>;
-    /// PO mailbox of the project.
+    /// Mailbox that merges in the project: the role holding `mergear`
+    /// (since 2026-11-24 the PO and the technical role are one, `tecnica`),
+    /// else the PO.
     fn po_de(&self, proyecto: &Path) -> String;
     /// Own mailbox of this session.
     fn buzon(&self) -> String;
@@ -534,7 +536,13 @@ impl Mundo for MundoReal {
     }
 
     fn po_de(&self, proyecto: &Path) -> String {
-        crate::dist::po_de(proyecto)
+        relay_config::leer(proyecto)
+            .ok()
+            .map(|cfg| cfg.roles_vigentes())
+            .and_then(|roles| {
+                relay_config::roles::buzon_con_accion(&roles, "mergear").map(str::to_string)
+            })
+            .unwrap_or_else(|| crate::dist::po_de(proyecto))
     }
 
     fn buzon(&self) -> String {

@@ -143,6 +143,24 @@ pub fn buzon_de_rol<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Op
     }
 }
 
+/// Buzón del único rol que declara `accion`; `None` si ninguno o varios la
+/// declaran (ambiguo: el llamador decide su respaldo).
+#[must_use]
+pub fn buzon_con_accion<'a>(
+    roles: &'a HashMap<String, RolEntrada>,
+    accion: &str,
+) -> Option<&'a str> {
+    let mut con: Vec<&String> = roles
+        .iter()
+        .filter(|(_, e)| e.acciones.iter().any(|a| a == accion))
+        .map(|(rol, _)| rol)
+        .collect();
+    if con.len() != 1 {
+        return None;
+    }
+    con.pop().and_then(|rol| buzon_de_rol(roles, rol))
+}
+
 /// Harness del `rol`, o `None` si no se declara.
 #[must_use]
 pub fn harness<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Option<&'a str> {
