@@ -92,6 +92,35 @@ fn a_typed_authorization_counts_only_once_answered_by_its_role() {
 }
 
 #[test]
+fn respuesta_que_cita_la_copia_cierra_el_original_m2924() {
+    // M-2924: la solicitud con marca, su copia BLOQUEO-AL-DECISOR con
+    // `(orig …)` y la respuesta del rol autorizado citando la copia.
+    let d = tempfile::tempdir().unwrap();
+    let base = d.path();
+    config(
+        base,
+        "[roles.dueno]\nbuzon = \"dueno\"\nacciones = [\"sin-rojo\"]\n\
+         [roles.tecnica]\nbuzon = \"claude\"\nacciones = [\"autoriza:sin-rojo\"]\n",
+    );
+    std::fs::write(
+        base.join("claude.md"),
+        "| M-7 | PM-x | hoy | autorizacion tipo=sin-rojo ticket=T-1 head=- PM=PM-x motivo=rojo ajeno |\n\
+         | M-8 | dev-X | hoy | [bloqueo] rojo: ¿autorizas? (copia BLOQUEO-AL-DECISOR): claude · autoriza:sin-rojo (orig claude M-7) |\n",
+    )
+    .unwrap();
+    assert_eq!(
+        autorizacion_citada(base, "sin-rojo", Some("T-1"), "M-7", base),
+        ("sin-respuesta", "M-7".to_string())
+    );
+    std::fs::write(
+        base.join("PM-x.md"),
+        "| M-9 | claude | hoy | [respuesta] OK a M-8 |\n",
+    )
+    .unwrap();
+    assert!(exigir(base, "dueno", "M-7", Some("sin-rojo")).is_ok());
+}
+
+#[test]
 fn roles_con_autoriza_devuelve_el_buzon_compartido_por_tecnica_y_po() {
     // FLUJO-BLOQUEO-SOLO-PM R2 (rework del PO): `tecnica` y `po` comparten
     // buzón en la gestión real; el filtro del PO vive solo en la copia del

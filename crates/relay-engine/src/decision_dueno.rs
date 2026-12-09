@@ -5,6 +5,7 @@
 //! `autoriza:<tipo>` answered its `M-NNN`; else the motive must cite an
 //! `M-`/`D-` id present in a decision or mailbox that names the action.
 
+use relay_avisos::autorizacion::{es_copia, grupo_copia};
 use relay_config::proyecto::{self, ProyectoConfig};
 use relay_config::roles::{self, RolEntrada};
 use std::collections::HashMap;
@@ -227,10 +228,20 @@ pub fn autorizacion_citada(
         if ticket.is_some_and(|t| t != ticket_citado) {
             return ("otro-ticket", mid);
         }
-        let respondida = filas.iter().any(|(b, i, remitente, texto)| {
-            !(b == buzon && *i == mid)
-                && autorizados.contains(remitente)
-                && ids(texto, false).contains(&mid)
+        // M-2924: la respuesta puede citar la copia BLOQUEO-AL-DECISOR en vez
+        // del original (y viceversa); la copia misma nunca cuenta como
+        // respuesta y la solicitud se sigue excluyendo por buzón + id.
+        let pares: Vec<(&str, &str, &str)> = filas
+            .iter()
+            .map(|(b, i, _, t)| (b.as_str(), i.as_str(), t.as_str()))
+            .collect();
+        let respondida = grupo_copia(&pares, buzon, &mid).iter().any(|(pb, pm)| {
+            filas.iter().any(|(b, i, remitente, texto)| {
+                !(b == pb && i == pm)
+                    && !es_copia(texto)
+                    && autorizados.contains(remitente)
+                    && ids(texto, false).contains(pm)
+            })
         });
         return (if respondida { "ok" } else { "sin-respuesta" }, mid);
     }

@@ -411,6 +411,48 @@ def _filas_buzon(root) -> list[tuple[str, str, str, str]]:
     return filas
 
 
+# BLOQUEO-AL-DECISOR (M-2924): la copia guarda el buzón + ID del mensaje original
+# para que una respuesta que cite a cualquiera de los dos cierre ambos. La copia
+# nunca cuenta como respuesta: es un eco del original, que ya cita lo mismo.
+_COPIA_BLOQUEO = "(copia BLOQUEO-AL-DECISOR)"
+_ORIGEN_COPIA_RE = re.compile(r"\(orig\s+(\S+)\s+(M-\d+)\)")
+
+
+def origen_de_copia(texto: str | None) -> tuple[str, str] | None:
+    """(buzón, M-NNN) del original que dio lugar a esta copia, o None."""
+    m = _ORIGEN_COPIA_RE.search(texto or "")
+    return (m.group(1), m.group(2)) if m else None
+
+
+def grupo_copia(pares, buzon: str, mid: str) -> set[tuple[str, str]]:
+    """Pares (buzón, id) vinculados a `(buzon, mid)` por copias BLOQUEO-AL-DECISOR.
+
+    `pares` son (buzón, id, texto) de todos los mensajes. Solo enlaza la marca
+    de la copia con su origen declarado; sin marca, el grupo es el par solo.
+    """
+    vinculos: dict[tuple[str, str], set[tuple[str, str]]] = {}
+
+    def enlazar(a: tuple[str, str], b: tuple[str, str]) -> None:
+        vinculos.setdefault(a, set()).add(b)
+        vinculos.setdefault(b, set()).add(a)
+
+    for b, i, texto in pares:
+        if _COPIA_BLOQUEO not in (texto or ""):
+            continue
+        origen = origen_de_copia(texto)
+        if origen:
+            enlazar((b, i), (origen[0], origen[1]))
+    inicio = (buzon, mid)
+    vistos, pila = {inicio}, [inicio]
+    while pila:
+        actual = pila.pop()
+        for vecino in vinculos.get(actual, ()):
+            if vecino not in vistos:
+                vistos.add(vecino)
+                pila.append(vecino)
+    return vistos
+
+
 def autorizacion_citada(root, tipo: str, ticket: str | None, motivo: str,
                         base: str | os.PathLike | None = None) -> tuple[str, str]:
     """(estado, mid): ok | otro-tipo | otro-ticket | sin-respuesta | sin-cita.
@@ -435,10 +477,20 @@ def autorizacion_citada(root, tipo: str, ticket: str | None, motivo: str,
             return "otro-tipo", mid
         if ticket is not None and ticket_citado != str(ticket):
             return "otro-ticket", mid
-        respondida = any(
-            not (b == buzon and i == mid) and remitente in autorizados
-            and mid in _MID.findall(texto2)
-            for b, i, remitente, texto2 in filas)
+        # M-2924: la respuesta puede citar la copia en vez del original (y viceversa).
+        grupo = grupo_copia([(b, i, t) for b, i, _r, t in filas], buzon, mid)
+        respondida = False
+        for par_buzon, par_mid in grupo:
+            for b, i, remitente, texto2 in filas:
+                if (b, i) == (par_buzon, par_mid):
+                    continue  # la solicitud se excluye por buzón + id, no por id suelto
+                if _COPIA_BLOQUEO in (texto2 or ""):
+                    continue  # la copia es eco del original, nunca respuesta
+                if remitente in autorizados and par_mid in _MID.findall(texto2):
+                    respondida = True
+                    break
+            if respondida:
+                break
         return ("ok" if respondida else "sin-respuesta"), mid
     return "sin-cita", ""
 

@@ -239,8 +239,15 @@ def _tipos_autorizados_en(texto: str) -> list[str]:
     return list(dict.fromkeys(m.group(0).lower() for m in patron.finditer(texto or "")))
 
 
-def _copiar_bloqueo_al_decisor(root: str, to: str, sender: str, texto: str) -> None:
+def _copiar_bloqueo_al_decisor(root: str, to: str, sender: str, texto: str,
+                               orig_mid: str | None = None,
+                               orig_buzon: str | None = None) -> None:
     """Copia con clave al que decide; un [bloqueo] sin pedido no se copia.
+
+    La copia guarda el buzón + ID del original `(orig <buzon> <M-NNN>)` para que
+    una respuesta que cite a cualquiera de los dos cierre ambos (M-2924). La
+    marca `_COPIA` sigue distinguiendo la copia para no re-copiarla. El
+    `orig_*` lo pasa `store.send` con el MID ya asignado; sin él no hay marca.
 
     El buzón del PO nunca decide: queda fuera del fan-out aunque declare
     `autoriza:<tipo>` (en la gestión real `tecnica` y `po` comparten buzón).
@@ -256,14 +263,38 @@ def _copiar_bloqueo_al_decisor(root: str, to: str, sender: str, texto: str) -> N
     po = roles.po(root)
     plano = " ".join(texto.split())
     head = hashlib.sha256(plano.encode("utf-8")).hexdigest()[:16]
+    marca_origen = f" (orig {orig_buzon} {orig_mid})" if orig_mid and orig_buzon else ""
     for tipo in tipos:
         for decisor in roles.roles_con_autoriza(f"autoriza:{tipo}", root):
             if decisor == to or decisor == po:
                 continue
+            if _copia_ya_enviada(root, sender, head, f"bloqueo-decisor:{tipo}",
+                                 decisor, plano + marca_origen):
+                continue
             enviar(root, "bloqueo", sender,
-                   f"{texto} {_COPIA}: {decisor} · autoriza:{tipo}",
+                   f"{texto} {_COPIA}: {decisor} · autoriza:{tipo}{marca_origen}",
                    pm=decisor, hecho=f"bloqueo-decisor:{tipo}",
                    objeto=sender, head=head)
+
+
+def _plano_sin_origen(plano: str) -> str:
+    """El plano sin la marca `(orig …)`: el MID del original cambia en cada
+    envío y no debe romper la dedup de UN-MENSAJE-POR-HECHO."""
+    import core.roles as roles
+    return " ".join(roles._ORIGEN_COPIA_RE.sub("", plano).split())
+
+
+def _copia_ya_enviada(root: str, objeto: str, head: str, hecho: str,
+                       buzon: str, plano: str) -> bool:
+    """¿Ya salió esta copia al decisor? Compara sin la marca de origen."""
+    nuevo = _plano_sin_origen(plano)
+    for fila in _leer_hechos(root):
+        if (fila.get("clase") == hecho and fila.get("objeto") == objeto
+                and fila.get("head") == head and fila.get("buzon") == buzon
+                and any(_plano_sin_origen(t) == nuevo
+                        for t in fila.get("textos", []))):
+            return True
+    return False
 
 
 def reclasificar_entrada(root: str, to: str, sender: str, texto: str) -> str:
@@ -271,11 +302,10 @@ def reclasificar_entrada(root: str, to: str, sender: str, texto: str) -> str:
 
     El mensaje NO se pierde y NO levanta ValueError: cambia de etiqueta y el
     remitente ve por stderr cómo pedir respuesta. `[bloqueo]` de dev a PM y los
-    de sistema siguen como antes. Si el dev pide una autorización, se copia al
-    buzón que la decide (`autoriza:<tipo>`), salvo el buzón del PO; el original
-    sigue hacia su PM.
+    de sistema siguen como antes. Si el dev pide una autorización, `store.send`
+    la copia al buzón que la decide (`autoriza:<tipo>`) con el MID del original
+    ya asignado; el original sigue hacia su PM.
     """
-    _copiar_bloqueo_al_decisor(root, to, sender, texto)
     import messaging.to_owner as al_dueno
     import messaging.mailbox as inbox
     import core.roles as roles

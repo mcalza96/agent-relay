@@ -256,6 +256,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
     destino_valido.validar(root, to)  # antes de crear el archivo
     text = " ".join(text.split()).replace("|", "\\|")
     # BLQ-SIN-PREGUNTA: se reclasifica antes de escribir, no se descarta.
+    previo = text
     text = ruteo.reclasificar_entrada(root, to, sender, text)
     if not text:
         raise ValueError("empty message")
@@ -277,6 +278,10 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
         "texto": text, "when": when or now(), "pedido": "", "re": re,  # T1e: --re closes an [encargo]
         "evento": f"{text}#{uuid.uuid4().hex}",
     })["id"]
+    # BLOQUEO-AL-DECISOR (M-2924): la copia sale con el MID ya asignado para
+    # guardar `(orig <buzon> <M-NNN>)`; la marca _COPIA evita re-copiarla.
+    ruteo._copiar_bloqueo_al_decisor(root, to, sender, previo,
+                                     orig_mid=mid, orig_buzon=pm)
     # Solo lo que pide acción despierta; aviso_wake lleva los informativos después.
     if despierta(text, sender, clase):
         proyectos.suelto("despertar", root, to)  # DESPERTAR-POR-EVENTO: sin esperar a nadie
