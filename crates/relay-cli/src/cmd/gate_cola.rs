@@ -121,6 +121,7 @@ fn en_archivo(op: &str, gestion: &std::path::Path, payload: &Value) -> Option<i3
             cola_io::record_verdict(gestion, &id, &estado, &detalle, ts)
                 .map(|hecho| json!({"anotado": hecho}))
         }
+        "cola.cosechar" => cola_io::cosechar(gestion).map(|hechos| json!({"cosechados": hechos})),
         _ => return None,
     };
     Some(match salida {

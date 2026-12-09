@@ -194,8 +194,8 @@ def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], 
 
 
 def reclamar_huerfanos(gestion: str) -> list:
-    """Corriendo con dueno muerto: cosecha el veredicto que el hijo dejó (GATE-COSECHA:
-    un gate terminado no se repite) o interrumpido + re-encola una vez. [(id, estado)]."""
+    """El veredicto registrado manda: el libro levanta al interrumpido (GATE-COSECHA);
+    corriendo con dueno muerto: veredicto del hijo o interrumpido + re-encola una vez."""
     from core.pid import pid_vivo
     muertos, cosechados = [], []
     with _bloqueo(gestion):
@@ -208,14 +208,14 @@ def reclamar_huerfanos(gestion: str) -> list:
                      **_fondo.huerfano(p))  # P0: quién detectó y si el wt seguía
             muertos.append(p.get("id"))
         if muertos: _escribir(gestion, pedidos)
-    hechos = [(pid, "interrumpido") for pid in muertos]
+    hechos = [(pid, estado) for pid, estado in (rust_puente.llamar("gate_cola", {"op": "cola.cosechar", "gestion": gestion}).get("cosechados") or [])]
     for p, estado, detalle in cosechados:  # fuera del bloqueo: _terminar lo toma
         _terminar(gestion, p["id"], estado, {"detalle": detalle} if detalle else None)
         if p.get("root") and not p.get("cierre-pendiente") and not _aprobaciones.sin_resultados(p, detalle):
             _avisar(p["root"], p, estado, p.get("sha") or "")
         hechos.append((p["id"], estado))
     for pid in muertos:
-        if not (original := next((p for p in _leer(gestion) if p.get("id") == pid), None)): continue
+        if not (original := next((p for p in _leer(gestion) if p.get("id") == pid and p.get("estado") == "interrumpido"), None)): continue
         if (nuevo := _reintentar(gestion, original)): hechos.append((nuevo["id"], "encolado"))
         else: _avisar(original.get("root") or "", original, "interrumpido", original.get("sha") or "", original.get("motivo") or "muerto")
     return hechos

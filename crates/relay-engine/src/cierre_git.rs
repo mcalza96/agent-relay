@@ -23,7 +23,9 @@ pub fn marker_coincide(marker: Option<&Value>, entry: &Value) -> bool {
 }
 
 /// The delivered `tip` is in `sha`: an ancestor, or every one of its commits
-/// since `base` has an equivalent patch there (a squash or rebase merge).
+/// since `base` has an equivalent patch there (a rebase merge), or `sha`
+/// carries the whole `base..tip` change (a squash merge: it descends from
+/// `base` and its tree matches `tip`'s over every delivered path).
 ///
 /// # Errors
 /// «todavía no está integrado» when a commit is missing; «no se pudo
@@ -45,10 +47,40 @@ pub fn integrado(
         .correr(project, &["cherry", sha, tip, base])
         .map_err(|e| e.to_string())?;
     let lineas: Vec<&str> = cherry.lines().filter(|l| !l.trim().is_empty()).collect();
-    if lineas.is_empty() || lineas.iter().any(|l| !l.starts_with("- ")) {
-        return Err("el commit entregado todavía no está integrado en main".into());
+    if !lineas.is_empty() && lineas.iter().all(|l| l.starts_with("- ")) {
+        return Ok(());
     }
-    Ok(())
+    if squash_integrado(git, project, sha, tip, base) {
+        return Ok(());
+    }
+    Err("el commit entregado todavía no está integrado en main".into())
+}
+
+/// A squash of the request merged as one commit: `sha` descends from `base`
+/// and its tree matches `tip`'s over every path delivered in `base..tip`.
+/// Anything git cannot answer (or a commit missing a hunk) is `false`.
+fn squash_integrado(git: &dyn Git, project: &Path, sha: &str, tip: &str, base: &str) -> bool {
+    if git
+        .correr(project, &["merge-base", "--is-ancestor", base, sha])
+        .is_err()
+    {
+        return false;
+    }
+    let Ok(nombres) = git.correr(project, &["diff", "--name-only", base, tip]) else {
+        return false;
+    };
+    let rutas: Vec<&str> = nombres
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if rutas.is_empty() {
+        return false;
+    }
+    let mut args = vec!["diff", tip, sha, "--"];
+    args.extend(rutas);
+    git.correr(project, &args)
+        .is_ok_and(|salida| salida.trim().is_empty())
 }
 
 /// Commits that authorize closing the worktree: the delivered tip and, when a
@@ -115,6 +147,69 @@ mod tests {
             .is_err_and(|e| e.contains("todavía no está integrado")));
         let git = ancestro(Err("")).con(&cherry, Ok(""));
         assert!(integrado(&git, Path::new("/p"), MAIN, TIP, BASE).is_err());
+    }
+
+    #[test]
+    fn a_squashed_tip_is_integrated_when_the_single_commit_carries_everything() {
+        let git = FalsoGit::default()
+            .con(&format!("merge-base --is-ancestor {TIP} {MAIN}"), Err(""))
+            .con(&format!("cherry {MAIN} {TIP} {BASE}"), Ok("+ 1111\n+ 2222"))
+            .con(&format!("merge-base --is-ancestor {BASE} {MAIN}"), Ok(""))
+            .con(&format!("diff --name-only {BASE} {TIP}"), Ok("f.txt"))
+            .con(&format!("diff {TIP} {MAIN} -- f.txt"), Ok(""));
+        assert_eq!(integrado(&git, Path::new("/p"), MAIN, TIP, BASE), Ok(()));
+    }
+
+    #[test]
+    fn a_squash_with_extra_files_is_integrated_when_delivered_paths_match() {
+        // Same change squashed together with an unrelated file: the trees
+        // still agree on every delivered path.
+        let git = FalsoGit::default()
+            .con(&format!("merge-base --is-ancestor {TIP} {MAIN}"), Err(""))
+            .con(&format!("cherry {MAIN} {TIP} {BASE}"), Ok("+ 1111"))
+            .con(&format!("merge-base --is-ancestor {BASE} {MAIN}"), Ok(""))
+            .con(&format!("diff --name-only {BASE} {TIP}"), Ok("a.txt"))
+            .con(&format!("diff {TIP} {MAIN} -- a.txt"), Ok(""));
+        assert_eq!(integrado(&git, Path::new("/p"), MAIN, TIP, BASE), Ok(()));
+    }
+
+    #[test]
+    fn a_squash_missing_one_hunk_is_still_refused() {
+        let git = FalsoGit::default()
+            .con(&format!("merge-base --is-ancestor {TIP} {MAIN}"), Err(""))
+            .con(&format!("cherry {MAIN} {TIP} {BASE}"), Ok("+ 1111"))
+            .con(&format!("merge-base --is-ancestor {BASE} {MAIN}"), Ok(""))
+            .con(
+                &format!("diff --name-only {BASE} {TIP}"),
+                Ok("a.txt\nb.txt"),
+            )
+            .con(
+                &format!("diff {TIP} {MAIN} -- a.txt b.txt"),
+                Ok("diff --git a/b.txt b/b.txt"),
+            );
+        assert!(integrado(&git, Path::new("/p"), MAIN, TIP, BASE)
+            .is_err_and(|e| e.contains("todavía no está integrado")));
+    }
+
+    #[test]
+    fn an_empty_delivery_is_not_a_squash() {
+        let git = FalsoGit::default()
+            .con(&format!("merge-base --is-ancestor {TIP} {MAIN}"), Err(""))
+            .con(&format!("cherry {MAIN} {TIP} {BASE}"), Ok("+ 1111"))
+            .con(&format!("merge-base --is-ancestor {BASE} {MAIN}"), Ok(""))
+            .con(&format!("diff --name-only {BASE} {TIP}"), Ok(""));
+        assert!(integrado(&git, Path::new("/p"), MAIN, TIP, BASE)
+            .is_err_and(|e| e.contains("todavía no está integrado")));
+    }
+
+    #[test]
+    fn a_commit_off_the_base_line_is_not_a_squash() {
+        let git = FalsoGit::default()
+            .con(&format!("merge-base --is-ancestor {TIP} {MAIN}"), Err(""))
+            .con(&format!("cherry {MAIN} {TIP} {BASE}"), Ok("+ 1111"))
+            .con(&format!("merge-base --is-ancestor {BASE} {MAIN}"), Err(""));
+        assert!(integrado(&git, Path::new("/p"), MAIN, TIP, BASE)
+            .is_err_and(|e| e.contains("todavía no está integrado")));
     }
 
     #[test]
