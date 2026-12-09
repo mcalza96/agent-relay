@@ -14,6 +14,7 @@ type Opciones = {
   quienArgv?: unknown[][]
   mtime: () => number
   ids?: string[]
+  closers?: string[]  // what `inbox read --closers` prints
   argv: unknown[][]
   avisos: string[]
   estados?: string[]
@@ -47,6 +48,14 @@ function preparar(on: any, o: Opciones) {
           exitCode: o.quienFalla ? 1 : 0,
           stdout: o.quienFalla ? '' : JSON.stringify({ inbox: INBOX, buzon }),
           stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
+        },
+      }
+    }
+    if (e.argv.includes('--closers')) {
+      return {
+        value: {
+          exitCode: 0, stdout: (o.closers ?? []).join('\n'), stderr: '',
+          isStdoutTruncated: false, isStderrTruncated: false,
         },
       }
     }
@@ -113,6 +122,29 @@ test('Avisa una vez por id, no inyecta durante un turno y no repite lo leído', 
   expect(avisos).toHaveLength(1)
   expect(argv).toHaveLength(2)
   expect(argv.every(a => a.every(x => typeof x === 'string' && !x.includes('../')))).toBe(true)
+})
+
+test('An answer that closed an obligation does not wake; it rides with the next one', async ($, on) => {
+  const argv: unknown[][] = []
+  const avisos: string[] = []
+  let mtimeMs = 1000
+  let ids = ['M-1']
+  const reloj = preparar(on, {
+    mtime: () => mtimeMs, argv, avisos, closers: ['M-1'],
+    get ids() { return ids },
+  } as Opciones)
+  await $.session.start(origen)
+
+  mtimeMs = 2000
+  await cambio($, reloj)
+  expect(avisos).toEqual([])
+
+  ids = ['M-1', 'M-2']
+  mtimeMs = 3000
+  await cambio($, reloj)
+  expect(avisos).toHaveLength(1)
+  expect(avisos[0]).toContain('PM-prueba (M-2)')
+  expect(avisos[0]).toContain('M-1 · from fixture')
 })
 
 test('Sin AGENT_RELAY_RELAY no hace nada', async ($, on) => {

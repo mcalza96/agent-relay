@@ -268,6 +268,12 @@ pub fn is_known_value(result: &str) -> bool {
         || RED.contains(&result)
 }
 
+/// Is this a red value of the catalog? (mechanical refusals only fire on reds).
+#[must_use]
+pub fn es_rojo(result: &str) -> bool {
+    RED.contains(&result)
+}
+
 /// Total mapping: `(verdict, origin)` for each historical value.
 ///
 /// A red without attribution degrades to `NoVerdict`, never to a default

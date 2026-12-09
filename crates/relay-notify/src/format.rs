@@ -103,20 +103,18 @@ impl Message {
 pub fn cells(part: &str) -> Vec<String> {
     let mut output = Vec::new();
     let mut current = String::new();
-    let mut escape = false;
+    // The writer escapes `|` as `\|` and nothing else, so a pipe is a
+    // separator unless the character right before it is a backslash
+    // (`store.py::CELL`): `\\|` stays inside the cell too.
+    let mut previous = None;
     for c in part.chars() {
-        if escape {
-            current.push(c);
-            escape = false;
-        } else if c == '\\' {
-            current.push(c);
-            escape = true;
-        } else if c == '|' {
+        if c == '|' && previous != Some('\\') {
             output.push(current.trim().to_string());
             current = String::new();
         } else {
             current.push(c);
         }
+        previous = Some(c);
     }
     output.push(current.trim().to_string());
     output

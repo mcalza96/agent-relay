@@ -1,7 +1,8 @@
 //! One pass over the notice outbox and the obligations (RUST-32).
 //!
 //! `pasar` delivers every pending `Avisar` row to its mailbox and escalates
-//! every due obligation that is still current. Both writes go through
+//! every due obligation that is still current to its owner; a PM duty left
+//! unanswered for a second term escalates to the technical role. Writes go through
 //! `relay-notify`, whose idempotency keys turn a resend into a no-op: running
 //! the pass N times still leaves exactly one message per key. Nothing here
 //! writes to `eventos.db`; that base keeps its single writer (`relay-log`).
@@ -28,6 +29,9 @@ pub struct Reporte {
     pub omitidas: usize,
     /// Human lines, one per delivery plus a summary.
     pub lineas: Vec<String>,
+    /// Mailboxes that got a new message this pass: each is woken once at
+    /// the end, so a reminder reaches a PM that was busy at the original.
+    pub despertar: std::collections::BTreeSet<String>,
 }
 
 /// One undelivered `outbox` row.
@@ -37,6 +41,82 @@ struct Aviso {
     clave: String,
     destinatario: String,
     tipo: String,
+    cuerpo: serde_json::Value,
+}
+
+/// The effects a mailbox cannot run: role mailboxes from the registry and the
+/// GitHub commit status. The engine implements it.
+pub trait Ejecutor {
+    /// Mailbox that holds `rol` today, from the project registry.
+    fn buzon_de_rol(&self, rol: &str) -> Option<String>;
+    /// Publishes the `agent-relay/gate` status of `head` for `pedido`.
+    fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String>;
+    /// Wakes the session of `buzon` after a new message lands there. A
+    /// message written without a wake waits for the next one: a PM that was
+    /// busy when the original arrived never sees its reminder.
+    fn despertar(&self, buzon: &str);
+    /// Free GB where `raiz` lives. Behind the trait so a test pass never
+    /// reads the machine's disk (a full laptop turned unrelated tests red).
+    fn libre_gb(&self, raiz: &Path) -> f64;
+}
+
+/// Mailbox of a recipient: the PM by branch, any other role by registry.
+fn buzon_de(destinatario: &str, rama: &str, ejecutor: &dyn Ejecutor) -> String {
+    if destinatario == "pm" {
+        return buzon_para(destinatario, rama);
+    }
+    ejecutor
+        .buzon_de_rol(destinatario)
+        .unwrap_or_else(|| buzon_para(destinatario, rama))
+}
+
+/// Statuses already published, one outbox key per line (`eventos.db` keeps
+/// its single writer, so the ledger lives beside it).
+fn ledger(raiz: &Path) -> std::path::PathBuf {
+    raiz.join(".relay").join("estados_publicados")
+}
+
+/// Publish one commit status once; a failure leaves it for the next pass.
+fn publicar(raiz: &Path, aviso: &Aviso, ejecutor: &dyn Ejecutor, reporte: &mut Reporte) {
+    use std::io::Write;
+    let ruta = ledger(raiz);
+    let hechos = std::fs::read_to_string(&ruta).unwrap_or_default();
+    let head = aviso
+        .cuerpo
+        .get("head")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let verde = aviso
+        .cuerpo
+        .get("verde")
+        .and_then(serde_json::Value::as_bool);
+    let (Some(verde), false) = (
+        verde,
+        head.is_empty() || hechos.lines().any(|l| l == aviso.clave),
+    ) else {
+        return;
+    };
+    let hecho = ejecutor
+        .publicar_estado(&aviso.pedido, head, verde)
+        .and_then(|()| {
+            let abrir = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&ruta);
+            let escrito = abrir.and_then(|mut f| writeln!(f, "{}", aviso.clave));
+            escrito.map_err(|e| e.to_string())
+        });
+    let linea = match hecho {
+        Ok(()) => {
+            reporte.entregados += 1;
+            format!("github: {} {head}", aviso.pedido)
+        }
+        Err(e) => {
+            reporte.omitidas += 1;
+            format!("github: {} sin publicar ({e})", aviso.pedido)
+        }
+    };
+    reporte.lineas.push(linea);
 }
 
 /// Current phase and branch of every order in the projection.
@@ -76,15 +156,18 @@ fn avisos_pendientes(base: &Connection) -> Result<Vec<Aviso>, Error> {
             .ok()
             .and_then(|v| v.get("tipo")?.as_str().map(str::to_string))
             .unwrap_or_default();
-        let pedido: String = serde_json::from_str::<serde_json::Value>(&cuerpo)
-            .ok()
-            .and_then(|v| v.get("pedido")?.as_str().map(str::to_string))
-            .unwrap_or_default();
+        let valor = serde_json::from_str::<serde_json::Value>(&cuerpo).unwrap_or_default();
+        let pedido: String = valor
+            .get("pedido")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
         avisos.push(Aviso {
             pedido,
             clave,
             destinatario,
             tipo,
+            cuerpo: valor,
         });
     }
     Ok(avisos)
@@ -138,9 +221,10 @@ fn enviar(
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
     let destino = Mailbox::new(raiz, buzon)?;
+    let texto = crate::ruteo::marcado(texto);
     let resultado = destino.send(&SendRequest {
         sender: REMITENTE,
-        text: texto,
+        text: &texto,
         when: cuando,
         ticket: pedido,
         event: Some(clave),
@@ -149,11 +233,18 @@ fn enviar(
         return Ok(());
     }
     reporte.lineas.push(format!("{buzon}: {}", resultado.id));
+    reporte.despertar.insert(buzon.to_string());
     Ok(())
 }
 
-/// Drain the outbox and expire due obligations (see the module docs).
-pub fn pasar(base: &Connection, raiz: &Path, ahora: i64) -> Result<Reporte, Error> {
+/// Drain the outbox and expire due obligations (see the module docs), with
+/// the engine's [`Ejecutor`] for registry roles and GitHub statuses.
+pub fn pasar(
+    base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    ejecutor: &dyn Ejecutor,
+) -> Result<Reporte, Error> {
     let mut reporte = Reporte::default();
     let cuando = fmt_cuando(ahora);
     let mapa = fases(base)?;
@@ -162,7 +253,11 @@ pub fn pasar(base: &Connection, raiz: &Path, ahora: i64) -> Result<Reporte, Erro
             reporte.omitidas += 1;
             continue;
         };
-        let buzon = buzon_para(&aviso.destinatario, &rama);
+        if aviso.destinatario == relay_core::efecto::DESTINO_GITHUB {
+            publicar(raiz, &aviso, ejecutor, &mut reporte);
+            continue;
+        }
+        let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);
         let texto = format!(
             "[aviso] pedido {}: {} para {}",
             aviso.pedido, aviso.tipo, aviso.destinatario
@@ -189,7 +284,7 @@ pub fn pasar(base: &Connection, raiz: &Path, ahora: i64) -> Result<Reporte, Erro
             reporte.omitidas += 1;
             continue;
         }
-        let buzon = buzon_para(&obligacion.dueno, &rama);
+        let buzon = buzon_de(&obligacion.dueno, &rama, ejecutor);
         let texto = format!(
             "[bloqueo] obligacion vencida: {} esperaba a {} ({})",
             obligacion.pedido, obligacion.dueno, obligacion.nominal
@@ -207,10 +302,100 @@ pub fn pasar(base: &Connection, raiz: &Path, ahora: i64) -> Result<Reporte, Erro
         if reporte.lineas.len() > antes {
             reporte.escalados += 1;
         }
+        let Some(rol) =
+            crate::obligaciones::escala_a(&obligacion.dueno).filter(|_| obligacion.escalada(ahora))
+        else {
+            continue;
+        };
+        let texto = format!(
+            "[bloqueo] obligacion sin atender: {} esperaba a {} ({}) desde {}; escalada a {rol}",
+            obligacion.pedido,
+            obligacion.dueno,
+            obligacion.nominal,
+            fmt_cuando(obligacion.abierta_ts)
+        );
+        let antes = reporte.lineas.len();
+        let buzon = buzon_de(rol, &rama, ejecutor);
+        let clave = format!("{}:{rol}", obligacion.clave());
+        enviar(
+            raiz,
+            &buzon,
+            &texto,
+            &cuando,
+            &obligacion.pedido,
+            &clave,
+            &mut reporte,
+        )?;
+        if reporte.lineas.len() > antes {
+            reporte.escalados += 1;
+        }
+    }
+    pasar_encargos(base, raiz, ahora, &cuando, ejecutor, &mut reporte)?;
+    for linea in crate::terminados::pasar_si_toca(base, raiz, ahora) {
+        if let Some(pm) = crate::terminados::avisado(&linea) {
+            reporte.despertar.insert(pm.to_string());
+        }
+        reporte.lineas.push(linea);
+    }
+    let dia = cuando.get(..10).unwrap_or(&cuando);
+    let libre = ejecutor.libre_gb(raiz);
+    if let Some((texto, clave)) = crate::disco::aviso(libre, crate::disco::DISCO_MIN_GB, dia) {
+        let buzon = buzon_de("tecnica", "", ejecutor);
+        enviar(raiz, &buzon, &texto, &cuando, "", &clave, &mut reporte)?;
     }
     reporte.lineas.push(format!(
         "avisos: {} entregados, {} escalados, {} omitidos",
         reporte.entregados, reporte.escalados, reporte.omitidas
     ));
+    for buzon in &reporte.despertar {
+        ejecutor.despertar(buzon);
+    }
     Ok(reporte)
+}
+
+/// EVENTOS-T1e: remind each PM of its unanswered `[encargo]` after one term
+/// and escalate to the technical role after two, each once; T1f closes first
+/// the ones whose declared object already moved.
+fn pasar_encargos(
+    base: &Connection,
+    raiz: &Path,
+    ahora: i64,
+    cuando: &str,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) -> Result<(), Error> {
+    use crate::encargos::{clave, escalamiento, escalamiento_al_dueno, paso, recordatorio, Paso};
+    let inbox = raiz.to_string_lossy();
+    for e in relay_log::encargos::abiertos(base)? {
+        if let Some(cierre) = relay_log::encargos::cumplido(base, &e)? {
+            relay_log::encargos::cerrar(base, &e.para, &e.id, &cierre, cuando)?;
+            reporte
+                .lineas
+                .push(format!("encargo {} de {}: {cierre}", e.id, e.para));
+            continue;
+        }
+        let Some(abierta) = crate::obligaciones::epoch_of(&e.abierta_ts) else {
+            reporte.omitidas += 1;
+            continue;
+        };
+        let paso = paso(abierta, ahora);
+        if paso == Paso::Nada {
+            continue;
+        }
+        let antes = reporte.lineas.len();
+        let texto = recordatorio(&e, &inbox);
+        enviar(raiz, &e.para, &texto, cuando, "", &clave(&e, ""), reporte)?;
+        if paso == Paso::Escalar {
+            let buzon = buzon_de("tecnica", "", ejecutor);
+            // The technical role's own obligation goes to the owner.
+            let (texto, clave) = if e.para == buzon {
+                (escalamiento_al_dueno(&e), clave(&e, "dueno"))
+            } else {
+                (escalamiento(&e), clave(&e, "tecnica"))
+            };
+            enviar(raiz, &buzon, &texto, cuando, "", &clave, reporte)?;
+        }
+        reporte.escalados += reporte.lineas.len() - antes;
+    }
+    Ok(())
 }

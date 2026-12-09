@@ -686,6 +686,44 @@
             "Reintentado"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The merge gate finished over `head`: green keeps the queue, red\nreturns the order to its PM (MD-7: a red verdict is a transition).",
+          "properties": {
+            "GateTerminado": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "$ref": "#/$defs/Actor"
+                },
+                "en": {
+                  "$ref": "#/$defs/Instante"
+                },
+                "head": {
+                  "$ref": "#/$defs/Sha"
+                },
+                "pedido": {
+                  "$ref": "#/$defs/PedidoId"
+                },
+                "verde": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "pedido",
+                "head",
+                "verde",
+                "actor",
+                "en"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "GateTerminado"
+          ],
+          "type": "object"
         }
       ]
     },

@@ -41,6 +41,9 @@ pub struct Recibo {
     /// Receipt status.
     #[serde(default)]
     pub estado: Option<String>,
+    /// Delivered head (`commit` in the receipt file): the retry base when set.
+    #[serde(default)]
+    pub sha: Option<String>,
     /// Registered PR, when the attempt already registered.
     #[serde(default)]
     pub pr: Option<u64>,
@@ -129,6 +132,71 @@ pub fn rama_de_recibos(
 #[must_use]
 pub fn debe_reusar(retry: bool, linea: Option<&str>) -> bool {
     retry && linea.is_none()
+}
+
+/// Previous head a retry without a PR continues (PM-MECHANICAL-BY-CODE 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Previa {
+    /// Delivered SHA, else the tip of the attempt's branch.
+    pub base: String,
+    /// Attempt it belongs to (names the conflict notice).
+    pub intento: String,
+    /// Its branch (resolves the tip caller-side when undelivered).
+    pub rama: String,
+}
+
+/// Latest attempt head of `ticket` excluding `pid`, newest launch first.
+///
+/// The delivered SHA wins; without delivery the caller resolves `rama`
+/// through `cabezas` (git stays caller-side). Receipts older than the ticket
+/// field resolve through `por_id`, like `rama_de_recibos`. Attempts whose
+/// receipt is terminal (`FINAL`: discarded, superseded, dropped, closed)
+/// never seed a retry: their work was deliberately retired. `None` when no
+/// attempt leaves a resolvable head, and the launch starts from main.
+#[must_use]
+pub fn previa_sin_pr(
+    recibos: &[Recibo],
+    por_id: &std::collections::BTreeMap<String, String>,
+    ticket: &str,
+    pid: &str,
+    lanzamientos: &[Lanzamiento],
+    cabezas: &std::collections::BTreeMap<String, String>,
+) -> Option<Previa> {
+    let por_recibo: std::collections::BTreeMap<&str, &Recibo> =
+        recibos.iter().map(|d| (d.id.as_str(), d)).collect();
+    lanzamientos.iter().rev().find_map(|e| {
+        if e.id == pid || e.id.is_empty() {
+            return None;
+        }
+        if ticket_de(e.ticket.as_deref(), por_id, &e.id).as_deref() != Some(ticket) {
+            return None;
+        }
+        let rec = por_recibo.get(e.id.as_str());
+        if rec.is_some_and(|r| r.estado.as_deref().is_some_and(|s| FINAL.contains(&s))) {
+            return None;
+        }
+        let rama = rec
+            .map(|r| r.rama.clone())
+            .filter(|r| !r.is_empty())
+            .or_else(|| e.rama.clone())
+            .unwrap_or_default();
+        let sha = rec.and_then(|r| r.sha.clone()).filter(|s| !s.is_empty());
+        if let Some(base) = sha {
+            return Some(Previa {
+                base,
+                intento: e.id.clone(),
+                rama,
+            });
+        }
+        cabezas
+            .get(&rama)
+            .filter(|s| !s.is_empty())
+            .map(|tip| Previa {
+                base: tip.clone(),
+                intento: e.id.clone(),
+                rama,
+            })
+    })
 }
 
 /// Someone else's open PR sharing the ticket or the head.

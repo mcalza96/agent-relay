@@ -1,0 +1,176 @@
+//! One launcher tick (RUST-91A-LANZADOR L3): quota, pause, exhausted
+//! harness, refusals and the claim, over a fake world.
+#![allow(clippy::unwrap_used)]
+
+use relay_engine::lanzables::Fila;
+use relay_engine::lanzador::elegir::Candidato;
+use relay_engine::lanzador::uno::{uno, Resultado, Tick};
+use relay_engine::reglas::{lanzar_first, lanzar_tick};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+struct Mundo {
+    lleno: bool,
+    pausa: Option<Option<String>>,
+    cola: Vec<Value>,
+    log: Vec<String>,
+}
+
+impl Tick for Mundo {
+    fn reconciliar(&mut self) {}
+    fn vivos(&mut self) -> (usize, usize) {
+        (3, 1)
+    }
+    fn puede(&mut self, _: usize) -> (bool, Option<String>) {
+        (!self.lleno, self.lleno.then(|| "sin cupo".into()))
+    }
+    fn cupo_lleno(&mut self, v: usize, d: usize, r: Option<&str>) {
+        self.log.push(format!("lleno {v}/{d} {}", r.unwrap_or("")));
+    }
+    fn cupo_libre(&mut self) {}
+    fn cola(&mut self) -> Vec<Candidato> {
+        self.cola
+            .iter()
+            .map(|d| Candidato::nuevo("x".into(), d.clone()))
+            .collect()
+    }
+    fn pausa(&mut self) -> Option<Option<String>> {
+        self.pausa.clone()
+    }
+    fn harness(&self, c: &Candidato) -> String {
+        c.campo("harness").unwrap_or("opencode").into()
+    }
+    fn cuota_agotada(&self, h: &str) -> bool {
+        h == "claude"
+    }
+    fn omitir(&mut self, m: &str) {
+        self.log.push(m.into());
+    }
+    fn rechazo(&mut self, c: &mut Candidato, _: &str) -> Option<String> {
+        (c.campo("ticket") == Some("MALO")).then(|| "sin prompt".into())
+    }
+    fn bloquear(&mut self, c: &mut Candidato, e: &str) -> bool {
+        self.log
+            .push(format!("bloquea {} {e}", c.campo("id").unwrap()));
+        true
+    }
+    fn reclamar(&mut self, c: &mut Candidato) -> Result<(), String> {
+        self.log.push(format!("reclama {}", c.campo("id").unwrap()));
+        Ok(())
+    }
+    fn proyectar(&mut self, id: &str, cambio: &str) {
+        self.log.push(format!("{id} {cambio}"));
+    }
+    fn reap(&mut self) {}
+    fn lanzar(&mut self, c: Candidato) -> Option<String> {
+        Some(format!("ses_{}", c.campo("id").unwrap()))
+    }
+}
+
+#[test]
+fn a_tick_skips_paused_exhausted_and_refused_requests_and_claims_the_first_launchable() {
+    let mut vista = BTreeSet::new();
+    let mut m = Mundo {
+        lleno: true,
+        ..Mundo::default()
+    };
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Vacio);
+    assert_eq!(m.log, vec!["lleno 3/1 sin cupo"]);
+    let mut m = Mundo {
+        pausa: Some(Some("PM-a".into())),
+        cola: vec![
+            json!({"id": "P0", "ticket": "T0", "pm": "PM-b"}),
+            json!({"id": "P1", "ticket": "T1", "pm": "PM-a", "harness": "claude"}),
+            json!({"id": "P2", "ticket": "T2", "pm": "PM-a", "harness": "claude"}),
+            json!({"id": "P3", "ticket": "MALO", "pm": "PM-a"}),
+            json!({"id": "P4", "ticket": "T4", "pm": "PM-a", "status": "blocked"}),
+            json!({"id": "P5", "ticket": "T5", "pm": "PM-a"}),
+        ],
+        ..Mundo::default()
+    };
+    assert_eq!(uno(&mut m, &mut vista), Resultado::Lanzado("ses_P4".into()));
+    assert_eq!(
+        m.log,
+        vec![
+            "cuota claude agotada; se omite el harness",
+            "bloquea P3 sin prompt",
+            "reclama P4",
+            "P3 bloqueado",
+            "P4 encolado",
+        ]
+    );
+}
+
+fn fila(ticket: &str, motivo: Option<&str>) -> Fila {
+    Fila {
+        ticket: ticket.into(),
+        pm: Some("PM-rust".into()),
+        files: Vec::new(),
+        motivo: motivo.map(str::to_string),
+        linea: None,
+        avisar: None,
+        cumplidas: Vec::new(),
+        alertas: Vec::new(),
+    }
+}
+
+/// Contract of the motor `lanzar` rule (corte A): one launchable row with
+/// room launches exactly one with its claim; a blocked board or a full
+/// quota (folded into the motives as `sin cupo`) launches nothing, without
+/// even running the tick; a second tick never relaunches the same request.
+#[test]
+fn motor_launch_tick_launches_one_receipt_and_never_twice() {
+    let filas = vec![fila("T-0", Some("pedido P0 abierto")), fila("T-1", None)];
+    assert_eq!(lanzar_first(&filas), Some("T-1"));
+    let mut vista = BTreeSet::new();
+    let mut m = Mundo {
+        cola: vec![json!({"id": "P1", "ticket": "T-1"})],
+        ..Mundo::default()
+    };
+    assert_eq!(
+        lanzar_tick(&mut m, &filas, &mut vista, false),
+        Resultado::Lanzado("ses_P1".into())
+    );
+    assert_eq!(m.log, vec!["reclama P1"]);
+    // Second tick: the claim took P1 out of the queue, nothing relaunches.
+    m.cola.clear();
+    assert_eq!(
+        lanzar_tick(&mut m, &filas, &mut vista, false),
+        Resultado::Vacio
+    );
+    assert_eq!(m.log, vec!["reclama P1"]);
+    // Blocked board, and full quota folded into the motives: no tick at all.
+    for motivo in ["pedido P1 abierto", "sin cupo"] {
+        let mut m = Mundo {
+            cola: vec![json!({"id": "P1", "ticket": "T-1"})],
+            ..Mundo::default()
+        };
+        let filas = vec![fila("T-1", Some(motivo))];
+        assert_eq!(lanzar_first(&filas), None);
+        assert_eq!(
+            lanzar_tick(&mut m, &filas, &mut vista, false),
+            Resultado::Vacio
+        );
+        assert!(m.log.is_empty(), "a blocked tick launches nothing");
+    }
+}
+
+/// 2026-12-09: a PM enqueued seven requests while the quota was full; its
+/// consumer gave up, and the motor skipped the tick because every row of
+/// the projection was blocked (an enqueued request is not launchable
+/// again). The queue itself now wakes the tick.
+#[test]
+fn an_enqueued_request_launches_on_the_motor_tick_with_a_blocked_board() {
+    let mut vista = BTreeSet::new();
+    let mut m = Mundo {
+        cola: vec![json!({"id": "P1", "ticket": "T-1"})],
+        ..Mundo::default()
+    };
+    let filas = vec![fila("T-1", Some("pedido P1 abierto"))];
+    assert_eq!(
+        lanzar_tick(&mut m, &filas, &mut vista, true),
+        Resultado::Lanzado("ses_P1".into())
+    );
+    assert_eq!(m.log, vec!["reclama P1"]);
+}

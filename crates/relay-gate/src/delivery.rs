@@ -854,6 +854,14 @@ pub fn deliver(
             )));
         }
     }
+    let mut extra = gate_env(
+        git,
+        &req.project,
+        probado.as_deref().unwrap_or(&tip),
+        req.gate_base.as_deref(),
+    );
+    let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
+    extra.extend(cache_env);
     let setup = crate::tree::Setup {
         project: req.project.clone(),
         gestion: req.gestion.clone(),
@@ -862,12 +870,7 @@ pub fn deliver(
         phases: steps,
         junit: config.junit.clone(),
         known_failures: config.fallos_conocidos.clone(),
-        extra: gate_env(
-            git,
-            &req.project,
-            probado.as_deref().unwrap_or(&tip),
-            req.gate_base.as_deref(),
-        ),
+        extra,
         overlay: None,
         state: crate::tree::State::from_config(config.estado.as_ref())?,
         timeout_s: config.topes.gate_tope_s,
@@ -879,8 +882,9 @@ pub fn deliver(
     let crate::tree::Ran {
         run,
         summary,
-        warnings,
+        warnings: warnings_run,
     } = crate::tree::run(&setup, git)?;
+    let warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
     let elapsed = started.elapsed().as_secs_f64().round() as u64;
     let names = crate::resumen::failure_names(summary.as_ref());
     let (result, outcome, failures) = classify(
@@ -1033,6 +1037,98 @@ fn mark_green(git: &dyn relay_git::arbol::Git, project: &Path, gestion: &Path, t
     }
 }
 
+/// First parent of `tip` when it is a merge commit: the merge's F lands on
+/// main, so its first parent is the main it was built over.
+fn first_parent_of_merge(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    tip: &str,
+) -> Option<String> {
+    let parents = git
+        .correr(project, &["rev-list", "--parents", "-n", "1", tip])
+        .ok()?;
+    let ids: Vec<&str> = parents.split_whitespace().collect();
+    (ids.len() > 2).then(|| ids[1].to_string())
+}
+
+/// A red phase the base already fails does not reject (GATE-SIMPLE: the gate
+/// only guards that the merge does not break main, and main is already red
+/// there). With no failing test, the phase that stopped the run is re-run
+/// alone over `base`; when it fails there too it is inherited: the phases
+/// after it still run over the same tip and decide the verdict. Returns the
+/// inherited phase. A base that passes the phase, a timeout, or a phase that
+/// cannot be told keep the red (fail closed).
+///
+/// # Errors
+/// Tree setup failures of the extra runs.
+pub fn inherit_red_phase(
+    setup: &crate::tree::Setup,
+    run: &mut PhasesRun,
+    summary: Option<&Summary>,
+    base: Option<&str>,
+    git: &dyn relay_git::arbol::Git,
+) -> Result<Option<String>, Error> {
+    let Some(base) = base.filter(|b| !b.is_empty()) else {
+        return Ok(None);
+    };
+    if run.code == 0 || run.timed_out {
+        return Ok(None);
+    }
+    let failing_tests = crate::resumen::count(summary)
+        .is_some_and(|c| crate::verdict::cuenta_con_fallos(c.fallidos, c.errores));
+    if failing_tests {
+        return Ok(None);
+    }
+    let Some(cut) = crate::verdict::fase_roja(&run.output).map(str::to_string) else {
+        return Ok(None);
+    };
+    let Some(index) = setup.phases.iter().position(|p| {
+        let head: String = p.chars().take(120).collect();
+        head == cut
+    }) else {
+        return Ok(None);
+    };
+    let phase = setup.phases[index].clone();
+    let on_base = crate::tree::run(
+        &crate::tree::Setup {
+            tip: base.to_string(),
+            phases: vec![phase.clone()],
+            junit: Vec::new(),
+            overlay: None,
+            clean_junit: false,
+            ..setup.clone()
+        },
+        git,
+    )?;
+    if on_base.run.code == 0 || on_base.run.timed_out {
+        return Ok(None);
+    }
+    let short: String = base.chars().take(12).collect();
+    run.output.push_str(&format!(
+        "[fase-heredada] {cut}: also red on base {short}\n"
+    ));
+    let rest = &setup.phases[index + 1..];
+    if rest.is_empty() {
+        run.code = 0;
+        return Ok(Some(phase));
+    }
+    let after = crate::tree::run(
+        &crate::tree::Setup {
+            phases: rest.to_vec(),
+            junit: Vec::new(),
+            overlay: None,
+            clean_junit: false,
+            ..setup.clone()
+        },
+        git,
+    )?;
+    run.output.push_str(&after.run.output);
+    run.timings.extend(after.run.timings);
+    run.code = after.run.code;
+    run.timed_out = after.run.timed_out;
+    Ok(Some(phase))
+}
+
 /// Run the full declared suite over `req.head` (the merge's F) and record it.
 ///
 /// Green cache by tree: a tree that already passed records a `cache` row
@@ -1157,6 +1253,7 @@ pub fn full(
         steps = vec![format!("bash {} {tip}", verifier.display())];
     }
     let load = load_1m();
+    let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
     let setup = crate::tree::Setup {
         project: req.project.clone(),
         gestion: req.gestion.clone(),
@@ -1165,7 +1262,7 @@ pub fn full(
         phases: steps,
         junit: config.junit.clone(),
         known_failures: config.fallos_conocidos.clone(),
-        extra: BTreeMap::new(),
+        extra: cache_env,
         overlay: None,
         state: crate::tree::State::from_config(config.estado.as_ref())?,
         timeout_s: config.topes.gate_tope_s,
@@ -1177,12 +1274,21 @@ pub fn full(
     let crate::tree::Ran {
         mut run,
         summary,
-        warnings,
+        warnings: warnings_run,
     } = if in_place {
         crate::tree::in_place(&setup)?
     } else {
         crate::tree::run(&setup, git)?
     };
+    let inherited = if in_place {
+        None
+    } else {
+        let base = gate_base
+            .clone()
+            .or_else(|| first_parent_of_merge(git, &req.project, &tip));
+        inherit_red_phase(&setup, &mut run, summary.as_ref(), base.as_deref(), git)?
+    };
+    let warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
     for warning in &warnings {
         run.output
             .push_str(&format!("[politica-tests] {warning}\n"));
@@ -1197,6 +1303,9 @@ pub fn full(
         NO_RESULTS_FULL,
         false,
     );
+    if let Some(phase) = inherited {
+        row.insert("fase_heredada".to_string(), Value::from(phase));
+    }
     if matches!(outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
     }

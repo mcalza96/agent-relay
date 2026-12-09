@@ -13,7 +13,6 @@ import contextlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -91,49 +90,9 @@ def tests_del_detalle(detalle: str | None) -> list[str]:
             if n.strip()][:3]
 
 
-def selectores(project: str, tests: list[str]) -> list[str]:
-    """Nombres del JUnit → rutas de archivo de test que la plantilla `rojo` puede correr.
-
-    Pública: `dw.gate` la expone por el alias y los tests la llaman por este
-    mismo nombre, sin acceder a un privado del módulo.
-
-    El JUnit nombra los tests relativos a la raíz de `tests_glob`
-    (`integration.gate.test_x.Clase > test_y`). El cargador de la plantilla
-    (el adapter declarado en el contrato) solo importa rutas de archivo: un
-    nombre punteado aunque lleve el prefijo del glob
-    (`scripts.tests.integration...`) acaba en un test de importación fallida,
-    no en el fallo del test, y la atribución sale `no-concluyente` con código 1
-    (G-2446).
-    La ruta sale del glob declarado y del módulo del nombre, sin literal de
-    lenguaje ni importedores nuevos; la extensión se toma de este archivo.
-    """
-    raiz = _contrato.tests_glob(project).split(",")[0].strip()
-    dirdesc = Path(raiz).parent.as_posix()
-    extension = Path(__file__).suffix
-    selectores = []
-    for test in tests:
-        partes = str(test).strip().split(".")
-        # La clase es el primer componente con mayúscula: lo anterior es el módulo.
-        fin = next((i for i, p in enumerate(partes) if p[:1].isupper()), len(partes))
-        modulo = "/".join(partes[:fin])
-        selectores.append(f"{dirdesc}/{modulo}{extension}" if modulo else str(test).strip())
-    return selectores
-
-
 def _nombre(test) -> str:
     """`modulo.Clase > test` (JUnit) y `modulo.Clase.test` (selector) son el mismo test."""
     return str(test).strip().replace(" > ", ".")
-
-
-def _clave(test) -> str:
-    """Identidad del test para comparar corridas: `modulo.Clase.test`, sin paquete ni subtest.
-
-    El runner acotado reporta el módulo sin su paquete (`test_x.Clase.t` por
-    `integration.cli.test_x.Clase.t`) y el subtest con parámetros
-    (`t (comando='x')`): las dos formas nombran el mismo test.
-    """
-    nombre = re.sub(r"\s*\(.*\)\s*$", "", _nombre(test))
-    return ".".join(nombre.split(".")[-3:])
 
 
 def rojos_heredados(project: str, base: str, exc: ValueError) -> list | None:
@@ -149,45 +108,6 @@ def rojos_heredados(project: str, base: str, exc: ValueError) -> list | None:
     r = subprocess.run([str(rust_puente._binario()), "gate", "inherited", "--project", project, "--base", base,
                         *[a for t in tests for a in ("--test", t)]], capture_output=True, text=True)
     return json.loads(r.stdout or "null") if r.returncode == 0 else None
-
-
-def atribuir_rojo(project: str, base: str, tests: list[str]) -> tuple[str, str]:
-    """Corre solo `tests` (≤3) sobre `base` en el worktree temporal del gate.
-
-    Devuelve (veredicto, detalle) con veredicto `main-rojo` (fallan en main),
-    `pr-rojo` (pasan en main) o `no-concluyente`. Usa la plantilla `rojo`
-    declarada con selección explícita: nunca corre la suite. Fail-closed: sin
-    comando, sin resultados, error de carga/tope o código raro no concluye.
-    """
-    seleccion = [str(t).strip() for t in (tests or [])[:3] if str(t).strip()]
-    if not seleccion:
-        return "no-concluyente", "sin tests en el aviso"
-    rojos, motivo = _rojos_en(project, base, seleccion)  # el ERROR del mismo test también es rojo de base
-    if rojos is None:
-        return "no-concluyente", motivo
-    return ("main-rojo", ", ".join(sorted(rojos)[:3])) if rojos else ("pr-rojo", "")
-
-
-def _rojos_en(project: str, base: str, seleccion: list) -> tuple:
-    """(rojos sobre `base` | None si no concluye, motivo): solo `seleccion`, plantilla `rojo`."""
-    try:
-        plantilla = _contrato.rojo(project)
-        if not plantilla or "{tests}" not in plantilla:
-            return None, "sin comando rojo declarado"
-        comando = plantilla.replace(
-            "{tests}", " ".join(shlex.quote(t) for t in selectores(project, seleccion)))
-        codigo, _salida, politica = _correr_en_temporal(project, _commit(project, base), comando)
-        resumen = politica[0] if politica else None
-        if resumen is None or not resumen.get("tests"):
-            return None, "la corrida no dejó resultados"
-        nombres = {_clave(n) for n in resumen.get("nombres") or []}
-        if (resumen.get("errores") and not {_clave(t) for t in seleccion} & nombres) or codigo not in (0, 1):
-            return None, f"el runner de atribución falló (código {codigo})"  # ERROR ajeno al test
-        if resumen.get("fallidos") or resumen.get("errores"):
-            return nombres or {_clave(t) for t in seleccion}, ""
-        return (set(), "") if codigo == 0 else (None, f"código {codigo} sin fallos declarados")
-    except Exception as exc:
-        return None, str(exc).strip().splitlines()[0] or type(exc).__name__
 
 
 class TopeExcedido(ValueError):

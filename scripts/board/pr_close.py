@@ -83,20 +83,39 @@ def _sha(pr):
 
 def _partes(gr, ticket, ambito, lector=None):
     """Partes declaradas del ticket: una lectura por ticket, memo del refresco."""
-    import board.status as status  # perezoso: reusa el lector único de `## Partes`
+    # RUST-70-STATUS: the board is native; `relay status partes` reads `## Partes`.
+    from core import rust_puente
     memo = lector if lector is not None else ambito
     if memo is None:
-        return status.partes(gr, ticket)
+        try:
+            filas = rust_puente.llamar("status", {"op": "partes", "gestion": gr, "ticket": ticket})["partes"]
+        except Exception:
+            return []
+        return [(f.get("parte", ""), f.get("deps", [])) for f in filas]
     memo = memo.__dict__.setdefault("cierres_partes", {})
     clave = (os.path.realpath(gr), ticket)
     if clave not in memo:
-        memo[clave] = status.partes(gr, ticket)
+        memo[clave] = _partes(gr, ticket, None)
     return memo[clave]
+
+
+def _en_main(sha, repo) -> bool:
+    """Whether `sha` is an ancestor of `origin/main` (RUST-70-STATUS, native board)."""
+    import re
+    import subprocess
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]+", sha or ""):
+        return False
+    try:
+        r = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", sha, "origin/main"],
+                           capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
 
 
 def ganador(ticket, gr, ambito=None, consultar=None, lector=None):
     """PR mergeada que cierra `ticket`, o None. Sin forja: None, sin error."""
-    import board.status as status  # perezoso: reusa el conjunto de `origin/main` de la pasada
+    # RUST-70-STATUS: the board is native; ancestry reads git directly.
     puesto = consultar or _FORJA.get() or _PUERTO
     if puesto is None:
         return None
@@ -113,7 +132,7 @@ def ganador(ticket, gr, ambito=None, consultar=None, lector=None):
             continue
         sha = _sha(pr)
         candidatas.append({"titulo": titulo, "sha": sha,
-                           "en_main": bool(sha) and status._sha_en_main(sha, repo)})
+                           "en_main": bool(sha) and _en_main(sha, repo)})
         prs.append(pr)
     indice = rust_puente.llamar("rules", {"op": "trailer.ganadora", "ticket": ticket,
                                           "declaradas": declaradas,

@@ -11,17 +11,29 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 import time
 
 from datetime import datetime, timezone
-from core.paths import QUEUE_DIRNAME, script as _script
+from core.paths import QUEUE_DIRNAME
 from core.worktree_marker import MARKER, _gitdir, gitdir, metadata  # CORTE-CAPAS-CORE: capa 0
 from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, _id, _line_path,
                           launch_records, line, recibos)  # CORTE-CAPAS-MAILBOX: capa 0
 from core import receipt_contract as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
-import core.thresholds as umbrales
+
+# Frescura de sesión ocupada (RUST-93B1): la fija el binario.
+_TOPES: dict[str, float] = {}
+
+
+def _frescura_ocupada_s(root: str) -> float:
+    if root not in _TOPES:
+        from core import rust_puente
+        try:
+            t = rust_puente.llamar("motor", {"op": "worktree.topes", "base": root}).get("topes") or {}
+            _TOPES[root] = float(t.get("ocupada_frescura_s") or 900.0)
+        except Exception:
+            _TOPES[root] = 900.0
+    return _TOPES[root]
 
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -250,42 +262,8 @@ def _binding(root: str, project: str) -> str:
     return project
 
 
-# LANZAR-POR-RUTA: un solo resolutor del lanzador por ruta. Vive aquí, donde
-# ya está LANZAR_DIR, y no importa lanzar al cargar el módulo: lanzar importa
-# inbox, que a su vez importa este núcleo. Ningún sitio resuelve el lanzador
-# por nombre desnudo (adapters/opencode/lanzar.py hace sombra).
-_LANZAR_NOMBRE = "_lanzar_nucleo_por_ruta"
-
-
-def lanzar_modulo():
-    """Devuelve SIEMPRE el lanzador canónico, por ruta, sin segunda copia.
-
-    La ruta la da `core.paths.script("lanzar")`: tras el retiro resuelve al
-    módulo canónico `launcher.launch`, no al puente borrado. Se carga bajo
-    `_LANZAR_NOMBRE` para que el alias de comando `lanzar` no produzca una
-    segunda copia del núcleo (inundación del 29-11).
-
-    Si `sys.modules["lanzar"]` ya es ese archivo se reusa (TICK-MODULO-UNICO:
-    lanzar se registra a sí mismo al cargarse). Si no, se carga por ruta bajo
-    nombre propio y se cachea; una sombra anterior en `sys.path` no interviene.
-    """
-    objetivo = os.path.realpath(str(_script("lanzar")))
-    for nombre in ("lanzar", _LANZAR_NOMBRE):
-        modulo = sys.modules.get(nombre)
-        if modulo is not None and os.path.realpath(getattr(modulo, "__file__", "") or "") == objetivo:
-            return modulo
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(_LANZAR_NOMBRE, objetivo)
-    modulo = importlib.util.module_from_spec(spec)
-    sys.modules[_LANZAR_NOMBRE] = modulo
-    try:
-        spec.loader.exec_module(modulo)
-    except BaseException:
-        sys.modules.pop(_LANZAR_NOMBRE, None)
-        raise
-    return modulo
-
-
+# LANZAR-POR-RUTA: retirado en RUST-91A-LANZADOR; el lanzador es Rust.
+# Ningún sitio resuelve el lanzador por nombre desnudo.
 def receipt(root: str, request_id: str) -> Path:
     return Path(root) / LANZAR_DIR / f"{_id(request_id)}.delivery"
 
@@ -300,13 +278,14 @@ class IndiceRecibos:
     """
 
     def __init__(self, root: str):
-        import board.status as status  # perezoso: status importa dw.entrega, que importa dw.nucleo
+        # RUST-70-STATUS: the board is native; receipts come from the store.
 
         self.root = root
         self.lanzamientos = launch_records(root)
         por_id = {e.get("id"): e for e in self.lanzamientos}
         self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
         from messaging import store as puente  # perezoso: el puente lee por relay-log
+        import board.auto_close as _parseo  # perezoso: status ya es nativo; el parseo puro sigue en auto_close
         for pid, (datos, _path) in puente._recibos_de(root).items():
             if datos.get("status") in SIN_ENTREGA:
                 continue
@@ -314,7 +293,7 @@ class IndiceRecibos:
             # `status.recibos` admitía el recibo si su ticket O el prefijo del
             # id coincidían. Indexar por ambos conserva esa doble pertenencia
             # sin duplicar el recibo cuando los dos coinciden.
-            for ticket in {datos.get("ticket"), status.ticket_de_pedido(pid)}:
+            for ticket in {datos.get("ticket"), _parseo.ticket_de_pedido(pid)}:
                 if ticket:
                     self.por_ticket.setdefault(ticket, []).append(triple)
 
@@ -406,8 +385,21 @@ def clase_del_pedido(entry: dict) -> str:
     La entrega y el merge la usan para encolar: un mismo pedido no puede tener
     dos clases según quién lo encole.
     """
-    import board.focus as focus  # perezoso: focus no importa el núcleo al cargarse
-    return focus.clase_ticket(_ruta_ticket(entry))
+    # RUST-70-STATUS: the board is native; the class comes from `relay focus`.
+    from core import rust_puente
+    ruta = _ruta_ticket(entry)
+    try:
+        texto = open(ruta, encoding="utf-8").read() if ruta else ""
+    except OSError:
+        texto = ""
+    if not texto:
+        return "mejora"
+    try:
+        base = entry.get("gestion")
+        buzones = rust_puente.llamar("motor", {"op": "worktree.buzones", "base": base or ""}).get("buzones") or {}
+        return rust_puente.llamar("focus", {"op": "clase", "texto": texto, "buzones": list(buzones.values())})["clase"]
+    except Exception:
+        return "mejora"
 
 
 ADAPTERS = Path(puerto._dir_adapters())
@@ -443,7 +435,7 @@ def nacio_muerta(root: str, entry: dict, port=None, ahora: datetime | None = Non
         return False
     try:
         if port is None:
-            nombre = entry.get("harness") or lanzar_modulo().propio(entry.get("project") or root)
+            nombre = entry.get("harness") or puerto.propio(entry.get("project") or root)
             port = puerto.cargar(ADAPTERS, nombre).crear(root)
         visto = port.estado(sid)
         texto = visto.get("actividad") or visto.get("desde")
@@ -464,8 +456,7 @@ def nacio_muerta(root: str, entry: dict, port=None, ahora: datetime | None = Non
         ahora = ahora or datetime.now(timezone.utc)
         if cuando.tzinfo is None:
             cuando = cuando.replace(tzinfo=ahora.tzinfo)
-        umbral = float(umbrales.leer(root).get(
-            "ocupada_frescura_s", umbrales.POR_DEFECTO["ocupada_frescura_s"]))
+        umbral = _frescura_ocupada_s(root)
         return (ahora - cuando).total_seconds() >= umbral
     except Exception:
         return False
@@ -480,9 +471,8 @@ def _detener(root: str, entry: dict) -> None:
     `INTERRUMPIR`, falla con un mensaje que manda repetir; nunca se señala un
     pid a mano.
     """
-    lanzar = lanzar_modulo()
     import harness
-    nombre, sid = entry.get("harness") or lanzar.propio(entry.get("project")), entry["session"]
+    nombre, sid = entry.get("harness") or harness.propio(entry.get("project")), entry["session"]
     try:
         port = harness.cargar(ADAPTERS, nombre).crear(root)
         port.interrumpir(sid)
@@ -505,11 +495,12 @@ SOLO_LECTURA = "solo lectura"
 
 def lane(gestion: str, ticket: str) -> str | None:
     """Lane normalizada de la única fila del ticket en los epic-*/STATUS.md; None si no hay una sola."""
-    import board.status as status
-    filas = list(status.filas(gestion, ticket))
-    if len(filas) != 1 or len(filas[0][2]) < 2:
+    # RUST-70-STATUS: the board is native.
+    from core import rust_puente
+    try:
+        return rust_puente.llamar("status", {"op": "lane", "gestion": gestion, "ticket": ticket})["lane"]
+    except Exception:
         return None
-    return " ".join(filas[0][2][1].strip("* ").lower().replace("-", " ").split())
 
 
 def close_sin_merge_command(root: str, request_id: str, reporte: str = "<ruta-del-reporte>") -> str:

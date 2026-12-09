@@ -85,10 +85,8 @@ MODULES: dict[str, tuple[str, str]] = {
     "pr_watch": ("worktree", "pr_watch"),
     # gate (2)
     "dw.gate": ("gate", "runner"),
-    "dw.rojo": ("gate", "red"),
     "dw.gate_estado": ("gate", "gate_status"),
     "gate_cola": ("gate", "queue"),
-    "trinquete": ("gate", "ratchet"),
     "frontera": ("gate", "boundary"),
     "candados": ("gate", "lock_scan"),  # RUST-41 R7: escaneo de candados fuera de boundary (R5)
     # wakeup (2) — el paquete se llama wakeup/ (DUDA 2b)
@@ -99,39 +97,19 @@ MODULES: dict[str, tuple[str, str]] = {
     "muestreo_tokens": ("wakeup", "token_samples"),
     "servicio_fresco": ("wakeup", "fresh_service"),
     # launcher (2)
-    "lanzar": ("launcher", "launch"),
-    "drenador_dev": ("launcher", "dev_drainer"),
     "carga": ("launcher", "load"),
     "costo_fondo": ("launcher", "background_cost"),
-    "tick_plazo": ("launcher", "deadline_tick"),
-    # sweep (3)
-    "barrido": ("sweep", "sweep"),
-    # RUST-53B: the machine loop moved to the motor; the loose post-merge
-    # pass (`barrido_maquina <buzon>`) is served by `sweep.main` now.
-    "barrido_maquina": ("sweep", "sweep"),
+    # sweep (3): the periodic sweep is gone (SWEEP-OFF); watch, stale and
+    # skill_sync stay in Python.
     "vigilar": ("sweep", "watch"),
     "stale_worktrees": ("sweep", "stale_worktrees"),
     "archivo_sesiones": ("core", "session_archive"),  # CORTE-CAPAS-FONDO R3: primitiva baja (solo archivos de sesión)
     "skill_al_dia": ("sweep", "skill_sync"),
-    "away": ("worktree", "away"),  # MERGE-URGENTE-NOCHE: owner-away window and the PO's urgent merge
-    "foco_juez": ("sweep", "foco"),  # FOCO-COHERENTE R2: el juez del ancla en el barrido
-    # observe (3)
-    "pulso": ("observe", "pulse"),
-    "panel": ("observe", "panel"),
-    "refresh_bg": ("observe", "refresh_bg"),
-    "teclado": ("observe", "keys"),
-    "observa": ("observe", "observe"),
-    "observa_devs": ("observe", "observe_devs"),
-    "medir": ("observe", "measure"),
-    "estilo": ("observe", "style"),
     # cli (4)
     "relay": ("cli", "relay"),
     "dev_worktree": ("cli", "dev_worktree"),
     "wake": ("cli", "wake"),
     # dist (4)
-    "build": ("dist", "build"),
-    "publicar": ("dist", "publish"),
-    "update": ("dist", "update"),
     "install": ("dist", "install"),
 }
 

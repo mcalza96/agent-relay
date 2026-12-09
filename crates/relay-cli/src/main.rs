@@ -10,14 +10,28 @@
 use anyhow::Context;
 use clap::{Arg, ArgAction, Command};
 
+#[path = "cmd/ancla.rs"]
+mod ancla;
+#[path = "cmd/archivar.rs"]
+mod archivar;
+#[path = "cmd/archivar_cola.rs"]
+mod archivar_cola;
+#[path = "cmd/archivar_piernas.rs"]
+mod archivar_piernas;
+#[path = "cmd/archivar_tableros.rs"]
+mod archivar_tableros;
 #[path = "cmd/avisos.rs"]
 mod avisos;
+#[path = "cmd/away.rs"]
+mod away;
 #[path = "cmd/check_report.rs"]
 mod check_report;
 #[path = "cmd/config.rs"]
 mod config;
 #[path = "cmd/deploy.rs"]
 mod deploy;
+#[path = "cmd/despertar.rs"]
+mod despertar;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
 #[path = "cmd/dev_worktree_abrir.rs"]
@@ -36,6 +50,8 @@ mod dev_worktree_descartar;
 mod dev_worktree_descartar_linea;
 #[path = "cmd/dev_worktree_fusionar.rs"]
 mod dev_worktree_fusionar;
+#[path = "cmd/dev_worktree_help.rs"]
+mod dev_worktree_help;
 #[path = "cmd/dev_worktree_integrar.rs"]
 mod dev_worktree_integrar;
 #[path = "cmd/dev_worktree_integrar_pr.rs"]
@@ -50,6 +66,8 @@ mod dev_worktree_registrar;
 mod dev_worktree_retirar_ticket;
 #[path = "cmd/dev_worktree_retiro.rs"]
 mod dev_worktree_retiro;
+#[path = "cmd/dev_worktree_retocar.rs"]
+mod dev_worktree_retocar;
 #[path = "cmd/dev_worktree_reubicar.rs"]
 mod dev_worktree_reubicar;
 #[path = "cmd/dev_worktree_revisar.rs"]
@@ -58,7 +76,15 @@ mod dev_worktree_revisar;
 mod dev_worktree_sin_merge;
 #[path = "cmd/dev_worktree_tras_merge.rs"]
 mod dev_worktree_tras_merge;
+#[path = "cmd/dist.rs"]
+mod dist;
 mod enrutador;
+#[path = "cmd/focus.rs"]
+mod focus;
+#[path = "cmd/focus_escrituras.rs"]
+mod focus_escrituras;
+#[path = "cmd/focus_revision.rs"]
+mod focus_revision;
 #[path = "cmd/gate.rs"]
 mod gate;
 #[path = "cmd/gate_cola.rs"]
@@ -67,14 +93,28 @@ mod gate_cola;
 mod gate_cola_git;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
+#[path = "cmd/gate_paso.rs"]
+mod gate_paso;
 #[path = "cmd/inbox.rs"]
 mod inbox;
+#[path = "cmd/inbox_encargo.rs"]
+mod inbox_encargo;
+#[path = "cmd/inbox_lanzar.rs"]
+mod inbox_lanzar;
+#[path = "cmd/inbox_relevada.rs"]
+mod inbox_relevada;
+#[path = "cmd/inbox_traza.rs"]
+mod inbox_traza;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
+#[path = "cmd/lanzar.rs"]
+mod lanzar;
 #[path = "cmd/log.rs"]
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/medir.rs"]
+mod medir;
 #[path = "cmd/metricas.rs"]
 mod metricas;
 #[path = "cmd/motor.rs"]
@@ -83,22 +123,44 @@ mod motor;
 mod motor_install;
 #[path = "cmd/notice.rs"]
 mod notice;
+#[path = "cmd/observar.rs"]
+mod observar;
 #[path = "cmd/panel.rs"]
 mod panel;
+#[path = "cmd/panel_live.rs"]
+mod panel_live;
 #[path = "cmd/payload.rs"]
 mod payload;
+#[path = "cmd/pendientes.rs"]
+mod pendientes;
+#[path = "cmd/pendientes_puente.rs"]
+mod pendientes_puente;
+#[path = "cmd/pendientes_secciones.rs"]
+mod pendientes_secciones;
 #[path = "cmd/pr_watch.rs"]
 mod pr_watch;
 #[path = "cmd/pulso.rs"]
 mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
 mod pulso_vistas;
+#[path = "cmd/recursos.rs"]
+mod recursos;
 #[path = "cmd/request.rs"]
 mod request;
 #[path = "cmd/request_register.rs"]
 mod request_register;
 #[path = "cmd/rules.rs"]
 mod rules;
+#[path = "cmd/signatures.rs"]
+mod signatures;
+#[path = "cmd/status.rs"]
+mod status;
+#[path = "cmd/status_escrituras.rs"]
+mod status_escrituras;
+#[path = "cmd/status_puente.rs"]
+mod status_puente;
+#[path = "cmd/trinquete.rs"]
+mod trinquete;
 #[path = "cmd/turn_end.rs"]
 mod turn_end;
 #[path = "cmd/verify.rs"]
@@ -204,6 +266,21 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // RESOURCES-LIFECYCLE: `recursos barrer` is native; the sweep frees the
+    // worktrees of terminal requests and of requests without a receipt.
+    toplevel = toplevel.subcommand(
+        Command::new("recursos")
+            .about("request resources (native, RESOURCES-LIFECYCLE): barrer [--dry-run] [--json]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // RUST-32: `avisos pasar` drains the notice outbox and expires
     // obligations (native; the sweep calls it once per pass).
     toplevel = toplevel.subcommand(
@@ -238,7 +315,7 @@ fn cli() -> Command {
     // every other `panel ...` still lives in Python and falls through.
     toplevel = toplevel.subcommand(
         Command::new("panel")
-            .about("panel (native render op, RUST-80; rest routes to Python)")
+            .about("panel: live swarm pulse (native)")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -254,6 +331,50 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("pulso")
             .about("pulse derivation (native, RUST-81): foto|salud|estado|tope|sesiones --payload-json")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-84C: `observar` deriva indicadores y devs sobre el drenado
+    // (nativo; la reunión sigue en los puentes `observe.py`/`token_samples.py`).
+    toplevel = toplevel.subcommand(
+        Command::new("observar")
+            .about("observability derivation (native, RUST-84C): indicadores|fila|gates-resumen|dev-filas|dev-tabla|tokens-dif --payload-json")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-ANCLA: `ancla` prints the session-start anchor natively (focus
+    // text plus the pending block, same bytes as the Python command).
+    toplevel = toplevel.subcommand(
+        Command::new("ancla")
+            .about("session anchor (native, RUST-ANCLA): [<proyecto>]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-97: `medir` es nativo (buzon y rojos-post-merge, solo lectura).
+    toplevel = toplevel.subcommand(
+        Command::new("medir")
+            .about("mailbox and post-merge red metrics (native, RUST-97): buzon|rojos-post-merge <gestion> [...]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -295,7 +416,37 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // `lanzar` stays routed to Python until RUST-53A owns the tick loop.
+    // RUST-84B: `signatures` derives friction detectors natively (bridge
+    // only; `scripts/core/signatures.py` calls here while session_archive
+    // and observe still import it).
+    toplevel = toplevel.subcommand(
+        Command::new("signatures")
+            .about("friction signatures (native, RUST-84B): <op> --payload-json '{...}'")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-92-DIST: `dist build|publish|update` is native (part A).
+    toplevel = toplevel.subcommand(
+        Command::new("dist")
+            .about("distribution (native, RUST-92-DIST): build|publish|update")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // `lanzar` is native (RUST-91A-LANZADOR owns the tick loop).
     toplevel = toplevel.subcommand(
         Command::new("lanzables")
             .about("launchables (native, RUST-52): --json [--gestion DIR]")
@@ -325,6 +476,7 @@ fn cli() -> Command {
     );
     // RUST-30: `inbox` ya tiene rama nativa; no se registra dos veces.
     // RUST-50: igual para `motor`. RUST-80: igual para `panel`.
+    // RESOURCES-LIFECYCLE: igual para `recursos`. RUST-ANCLA: igual para `ancla`.
     for name in enrutador::COMANDOS
         .iter()
         .chain(enrutador::PROPIOS)
@@ -332,7 +484,10 @@ fn cli() -> Command {
             name != "inbox"
                 && name != "motor"
                 && name != "panel"
+                && name != "recursos"
                 && name != "metricas"
+                && name != "medir"
+                && name != "ancla"
                 && name != "check_report"
         })
     {
@@ -450,9 +605,6 @@ fn main() {
             if args.first().map(String::as_str) == Some("deliver") {
                 std::process::exit(gate_deliver::ejecutar(&args[1..], false));
             }
-            if args.first().map(String::as_str) == Some("red") {
-                std::process::exit(gate_deliver::red(&args[1..]));
-            }
             if args.first().map(String::as_str) == Some("tree-run") {
                 std::process::exit(gate_deliver::tree_run(&args[1..]));
             }
@@ -476,6 +628,10 @@ fn main() {
             if args.iter().any(|a| a == "--payload-json") {
                 std::process::exit(gate_cola::ejecutar(&args));
             }
+            // GATE-PASO: the queue moves by one native step, no drainer waits.
+            if args.first().is_some_and(|a| a == "paso") {
+                std::process::exit(gate_paso::run(&args[1..]));
+            }
         }
         // RUST-43: `rules --payload-json` enables bridge mode (same signature).
         "rules" => {
@@ -484,18 +640,36 @@ fn main() {
                 std::process::exit(rules::ejecutar(&args));
             }
         }
-        // RUST-80: `panel render` is native; the rest of `panel`
-        // stays in Python until its ticket.
+        // RUST-80: `panel render` is native; PANEL-NATIVE: so is the live
+        // panel (gathering, photo and drawing; no Python left).
         "panel" => {
             let args = remaining(&matches, subcommand);
             if args.first().is_some_and(|a| a == "render") {
                 std::process::exit(panel::run(&args[1..]));
             }
+            std::process::exit(panel_live::run(&args));
+        }
+        // RUST-84B: `signatures` is native bridge mode only.
+        "signatures" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(signatures::run(&args));
         }
         // RUST-84A-1: `check_report` is native end to end.
         "check_report" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(check_report::run(&args));
+        }
+        // RESOURCES-LIFECYCLE: `recursos barrer` is native (one-time sweep).
+        "recursos" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(recursos::run(&args));
+        }
+        // RUST-ANCLA: `ancla` is native end to end (anchor plus block).
+        "ancla" => std::process::exit(ancla::run(&remaining(&matches, subcommand))),
+        // RUST-97: `medir` is native end to end.
+        "medir" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(medir::run(&args));
         }
         // RUST-82: `metricas` is native end to end.
         "metricas" => {
@@ -507,12 +681,23 @@ fn main() {
             let args = remaining(&matches, subcommand);
             std::process::exit(pulso::run(&args));
         }
+        // RUST-84C: `observar` is native bridge mode (same signature).
+        "observar" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(observar::run(&args));
+        }
         // RUST-12: `config show` is native; the rest of `config` stays in
         // Python until its ticket.
         "config" => {
             let args = remaining(&matches, subcommand);
             if args.first().is_some_and(|a| a == "show") {
                 std::process::exit(config::mostrar(&args[1..]));
+            }
+            if args.first().is_some_and(|a| a == "env-cache") {
+                std::process::exit(config::env_cache(&args[1..]));
+            }
+            if args.first().is_some_and(|a| a == "cache-arbol") {
+                std::process::exit(config::cache_arbol(&args[1..]));
             }
         }
         // RUST-32: `avisos pasar` is native (single call point for the sweep).
@@ -521,11 +706,24 @@ fn main() {
             std::process::exit(avisos::run(&args));
         }
         // RUST-52: `lanzables --json` is native; `--payload-json` serves
-        // the Python bridges. `lanzar` stays routed to Python (RUST-53A).
+        // the Python bridges.
         "lanzables" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(lanzables::run(&args));
         }
+        // RUST-91A-LANZADOR: the launcher consumer and its dev watcher.
+        "lanzar" => std::process::exit(lanzar::run(&remaining(&matches, subcommand))),
+        // RUST-92-DIST: `dist build|publish|update` is native (part A).
+        "dist" => std::process::exit(dist::run(&remaining(&matches, subcommand))),
+        // RUST-DIST-AWAY: `publicar|update|build` are direct aliases of the
+        // native `dist` subcommands (same flags, no logic rewritten).
+        "publicar" | "update" | "build" => {
+            std::process::exit(dist::alias(canonical, &remaining(&matches, subcommand)))
+        }
+        // RUST-DIST-AWAY: `away on|off|status|merge` is native (no bridge).
+        "away" => std::process::exit(away::run(&remaining(&matches, subcommand))),
+        // RUST-DIST-AWAY: `trinquete list|suite` is native (no bridge).
+        "trinquete" => std::process::exit(trinquete::run(&remaining(&matches, subcommand))),
         // RUST-50: `motor` is native (daemon, tick, install preview).
         // The Python background keeps running until RUST-53A retires it;
         // both daemons own disjoint data.
@@ -535,9 +733,18 @@ fn main() {
         }
         // RUST-30: `inbox send|leer|ack|check` es nativo y es el único escritor
         // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.
-        // Other actions (`lanzar`, `hook`, `pending`, `registrar`, `relevada`)
+        // Other actions (`hook`, `pending`, `registrar`, `relevada`)
         // still live in Python and fall through to the router.
+        // `inbox lanzar` is native (RUST-91A-LANZADOR).
         // RUST-66: `despliegue` is native (deploy.py deleted).
+        // RUST-70-STATUS: the board is native end to end.
+        "status" => std::process::exit(status::run(&remaining(&matches, subcommand))),
+        // RUST-70-STATUS: the pending projection is native (read-only).
+        "pendientes" => std::process::exit(pendientes::run(&remaining(&matches, subcommand))),
+        // RUST-70-STATUS (RUST-71-FOCO): focus files are native.
+        "focus" => std::process::exit(focus::run(&remaining(&matches, subcommand))),
+        // RUST-70-STATUS (RUST-72-ARCHIVO): the archive is native.
+        "archivar" => std::process::exit(archivar::run(&remaining(&matches, subcommand))),
         "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
         "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
@@ -549,6 +756,27 @@ fn main() {
             if dev_worktree::is_native(&args) {
                 std::process::exit(dev_worktree::run(&args));
             }
+            // DW-AYUDA-NATIVOS: a missing or unknown action answers here with
+            // the native help (every live action, one per line). Known actions
+            // still routed to Python fall through to the router below.
+            if args.is_empty() || !dev_worktree_help::is_known(&args) {
+                let wants_help = args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h");
+                if !wants_help {
+                    let shown = args
+                        .iter()
+                        .take(2)
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    eprintln!("error: unknown dev_worktree action '{shown}'");
+                }
+                eprint!("{}", dev_worktree_help::help());
+                std::process::exit(2);
+            }
+        }
+        "despertar" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(despertar::run(&args));
         }
         "inbox" => {
             let args = remaining(&matches, subcommand);

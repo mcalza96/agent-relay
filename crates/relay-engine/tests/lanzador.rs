@@ -1,0 +1,275 @@
+//! The Rust dev launcher (RUST-91A-LANZADOR): queue choice, tick log, reap.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use relay_engine::lanzador::elegir::{
+    cola_pendiente, prompt_dev, rechazo_entrega_en_cola, rechazo_harness,
+};
+use serde_json::json;
+use std::time::{Duration, SystemTime};
+
+const PUERTO: &str = "LANZAR = \"lanzar\"\nGUARD = \"guard\"\n";
+
+fn adapter(dir: &std::path::Path, nombre: &str, matriz: &str) {
+    std::fs::create_dir_all(dir.join(nombre)).unwrap();
+    std::fs::write(
+        dir.join(nombre).join("adapter.toml"),
+        format!("variables_sesion = []\nejecutables = []\n[matriz]\n{matriz}"),
+    )
+    .unwrap();
+}
+
+fn verificado(cap: &str) -> String {
+    format!(
+        "\"{cap}\" = {{ estado = \"verificado\", fecha = \"2026-11-22\", evidencia = \"ok\" }}\n"
+    )
+}
+
+fn pendiente(cap: &str, ticket: &str) -> String {
+    format!("\"{cap}\" = {{ estado = \"pendiente\", ticket = \"{ticket}\" }}\n")
+}
+
+#[test]
+fn the_queue_is_fifo_by_mtime_and_skips_what_is_not_a_pending_request() {
+    let d = tempfile::tempdir().unwrap();
+    for (n, edad) in [("b.json", 10), ("a.json", 20), ("c.json.claim", 30)] {
+        let p = d.path().join(n);
+        std::fs::write(&p, json!({"id": n}).to_string()).unwrap();
+        let f = std::fs::File::options().write(true).open(&p).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(edad))
+            .unwrap();
+    }
+    std::fs::write(d.path().join("roto.json"), "{").unwrap();
+    let ids: Vec<_> = cola_pendiente(d.path())
+        .iter()
+        .map(|c| c.campo("id").unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["a.json", "b.json"]);
+}
+
+#[test]
+fn a_prompt_without_addressee_gets_the_dev_of_its_ticket() {
+    assert_eq!(prompt_dev("TO: dev-X\nhaz", "T"), "TO: dev-X\nhaz");
+    assert_eq!(prompt_dev("\u{feff}TO:\tPM\n", "T"), "TO:\tPM\n");
+    for sin in ["haz", "TO:\n", "TO:  \nx", "TO:x"] {
+        assert_eq!(
+            prompt_dev(sin, "T"),
+            format!("TO: dev-T\n\n{sin}"),
+            "{sin:?}"
+        );
+    }
+}
+
+#[test]
+fn a_harness_launches_only_with_its_port_and_guard_unless_it_is_the_default() {
+    let d = tempfile::tempdir().unwrap();
+    let a = d.path();
+    adapter(
+        a,
+        "bueno",
+        &format!("{}{}", verificado("lanzar"), verificado("guard")),
+    );
+    adapter(
+        a,
+        "singuard",
+        &format!("{}{}", verificado("lanzar"), pendiente("guard", "G-1")),
+    );
+    adapter(
+        a,
+        "mudo",
+        &format!("{}{}", pendiente("lanzar", "L-1"), verificado("guard")),
+    );
+    let r =
+        |pedido: Option<&str>, nombre: &str| rechazo_harness(a, PUERTO, pedido, nombre, "singuard");
+    assert_eq!(r(None, "bueno"), None);
+    assert_eq!(
+        r(None, "singuard"),
+        None,
+        "the project default is never refused for guard"
+    );
+    assert_eq!(
+        r(Some("bueno2"), "bueno2").unwrap(),
+        format!("harness desconocido 'bueno2': sin puerto para 'bueno2' ({}); reencola el pedido sin harness o con uno que tenga puerto", a.join("bueno2/adapter.toml").display())
+    );
+    assert!(r(None, "Malo")
+        .unwrap()
+        .contains("None: harness invalido 'Malo'"));
+    assert!(r(Some("mudo"), "mudo").unwrap().ends_with("'mudo': mudo: su puerto no declara la capacidad lanzar; reencola el pedido sin harness o con uno que tenga puerto"));
+    let a2 = tempfile::tempdir().unwrap();
+    adapter(
+        a2.path(),
+        "singuard",
+        &format!("{}{}", verificado("lanzar"), pendiente("guard", "G-1")),
+    );
+    assert_eq!(
+        rechazo_harness(a2.path(), PUERTO, Some("singuard"), "singuard", "otro").unwrap(),
+        "singuard: su puerto no declara la capacidad guard (la cubre G-1); no se lanza sin guard"
+    );
+}
+
+#[test]
+fn a_ticket_with_a_live_delivery_in_the_gate_queue_is_not_relaunched() {
+    let gate = [
+        json!({"id": "G-1", "tipo": "entrega", "ticket": "T", "estado": "hecho"}),
+        json!({"id": "G-2", "tipo": "merge", "ticket": "T", "estado": "encolado"}),
+        json!({"id": "G-3", "tipo": "entrega", "ticket": "T", "estado": "corriendo"}),
+    ];
+    assert_eq!(
+        rechazo_entrega_en_cola(Some("T"), &gate).unwrap(),
+        "en cola, no reintentes: T tiene la entrega G-3 esperando en la cola del gate (corriendo); espera a que termine antes de relanzar"
+    );
+    assert_eq!(rechazo_entrega_en_cola(Some("U"), &gate), None);
+    assert_eq!(rechazo_entrega_en_cola(None, &gate), None);
+}
+
+#[test]
+fn a_full_quota_is_logged_once_per_count_and_again_after_room() {
+    use relay_engine::lanzador::tick::{cupo_libre, cupo_lleno, TICK_LOG};
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    let l = cupo_lleno(r, 4, 1, 4, Some("disco bajo 20 GB")).unwrap();
+    assert!(
+        l.ends_with(" tick omitido: cupo lleno 4/4; 1 en desconocido: disco bajo 20 GB"),
+        "{l}"
+    );
+    assert_eq!(cupo_lleno(r, 4, 1, 4, Some("disco bajo 20 GB")), None);
+    assert!(cupo_lleno(r, 3, 0, 4, None)
+        .unwrap()
+        .ends_with("cupo lleno 3/4; 0 en desconocido"));
+    cupo_libre(r);
+    assert!(cupo_lleno(r, 3, 0, 4, None).is_some());
+    let log = std::fs::read_to_string(r.join(".lanzar").join(TICK_LOG)).unwrap();
+    assert_eq!(
+        log.lines()
+            .filter(|x| x.contains("tick omitido: cupo lleno"))
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn a_dev_that_died_without_reporting_is_reaped_once() {
+    use relay_engine::lanzador::reap::muertos;
+    let d = tempfile::tempdir().unwrap();
+    let q = d.path().join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    let lineas = [
+        json!({"id": "P1", "ticket": "T1", "pm": "PM-a", "session": "s1"}),
+        json!({"id": "P2", "ticket": "T2", "pm": "PM-a", "session": "s2"}),
+        json!({"id": "P3", "ticket": "T3", "pm": "PM-b"}),
+    ];
+    let log: String = lineas.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(q.join("log"), format!("{log}no json\n")).unwrap();
+    let fallida = |s: &str| (s == "s2").then(|| "boom".to_string());
+    let m = muertos(d.path(), &fallida);
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0].aviso(), "[bloqueo] T2 dev s2 murió sin reportar: boom");
+    assert_eq!((m[0].id.as_str(), m[0].pm.as_str()), ("P2", "PM-a"));
+    assert!(
+        muertos(d.path(), &fallida).is_empty(),
+        "a death is reported once"
+    );
+}
+
+#[test]
+fn a_claimed_request_moves_to_claim_and_a_repeated_block_writes_nothing() {
+    use relay_engine::lanzador::reserva::{bloquear, reclamar};
+    let d = tempfile::tempdir().unwrap();
+    let inbox = d.path().join("inbox");
+    let q = inbox.join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    let id = "T1--PM-x--20261208000000-1";
+    let base = json!({"id": id, "ticket": "T1", "pm": "PM-x", "status": "pending", "intentos": 2});
+    std::fs::write(q.join(format!("{id}.json")), base.to_string()).unwrap();
+    let mut c = cola_pendiente(&q).remove(0);
+    assert!(bloquear(&inbox, &mut c, "sin guard", "2026-12-08T00:00:00Z").unwrap());
+    assert!(!bloquear(&inbox, &mut c, "sin guard", "2026-12-08T00:00:01Z").unwrap());
+    let ruta = reclamar(&inbox, &mut c, 4242, "2026-12-08T00:00:02Z").unwrap();
+    assert_eq!(ruta, q.join(format!("{id}.json.claim")));
+    assert!(!q.join(format!("{id}.json")).exists());
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
+    assert_eq!(
+        (
+            v["status"].as_str(),
+            v["fase"].as_str(),
+            v["title"].as_str(),
+            v["launcher_pid"].as_u64()
+        ),
+        (
+            Some("launching"),
+            Some("reservado"),
+            Some("dev T1 [T1--PM-x--20261208000000-1] #2"),
+            Some(4242)
+        )
+    );
+}
+
+#[test]
+fn a_past_quota_mark_requeues_only_its_sessions_and_is_cleared() {
+    use relay_engine::lanzador::cuota::{marcas, reanudar};
+    let d = tempfile::tempdir().unwrap();
+    let inbox = d.path().join("inbox");
+    let q = inbox.join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    let log = [
+        json!({"id": "P1", "ticket": "T1", "pm": "PM-a", "session": "s1", "harness": "opencode"}),
+        json!({"id": "P2", "ticket": "T2", "pm": "PM-a", "session": "s2"}),
+    ];
+    std::fs::write(
+        q.join("log"),
+        log.iter().map(|l| format!("{l}\n")).collect::<String>(),
+    )
+    .unwrap();
+    let marca = json!({"hasta": "2026-12-08T00:00:00+00:00", "sesiones": ["s1"]});
+    std::fs::write(inbox.join(".cuota-opencode"), marca.to_string()).unwrap();
+    assert_eq!(marcas(&inbox), vec!["opencode".to_string()]);
+    let ahora = relay_engine::despertar_cuota::parsear_iso("2026-12-08T01:00:00+00:00").unwrap();
+    let fuera = reanudar(
+        &inbox,
+        "opencode",
+        ahora,
+        "20261208010000",
+        "2026-12-08T01:00:00Z",
+    );
+    assert_eq!(fuera, vec!["P1".to_string()]);
+    assert!(marcas(&inbox).is_empty());
+    let nuevo = q.join("T1--PM-a--20261208010000-cuota-P1.json");
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(nuevo).unwrap()).unwrap();
+    assert_eq!(
+        (
+            v["status"].as_str(),
+            v["retry"].as_bool(),
+            v["cuota_reencolado"].as_str(),
+            v.get("session")
+        ),
+        (Some("pending"), Some(true), Some("P1"), None)
+    );
+}
+
+#[test]
+fn the_quota_counts_running_unknown_and_claimed_devs_but_not_closed_ones() {
+    use relay_engine::lanzador::vivos::vivos_en;
+    let d = tempfile::tempdir().unwrap();
+    let inbox = d.path().join("inbox");
+    let q = inbox.join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    let log = [
+        r#"{"id":"A","ticket":"T","session":"sa","status":"launched"}"#,
+        r#"{"id":"B","ticket":"T","session":"sb","status":"launched"}"#,
+        r#"{"id":"C","ticket":"T","session":"sc","status":"closed"}"#,
+        r#"{"id":"D","ticket":"T","session":"sd","status":"launched"}"#,
+    ];
+    std::fs::write(q.join("log"), log.join("\n") + "\n").unwrap();
+    std::fs::write(q.join("E.json.claim"), r#"{"id":"E","ticket":"T"}"#).unwrap();
+    let corriendo = |e: &serde_json::Value| match e["id"].as_str() {
+        Some("A") => Some(true),
+        Some("B") => None,
+        _ => Some(false),
+    };
+    let ids: Vec<String> = vivos_en(&inbox, &corriendo)
+        .iter()
+        .map(|e| e["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["A", "B", "E"]);
+}

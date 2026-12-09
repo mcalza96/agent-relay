@@ -30,6 +30,16 @@ pub fn terminar(
     } else if estado == "error" && detalle.as_deref().unwrap_or("").contains(SIN_VEREDICTO) {
         estado = "interrumpido".to_string();
     }
+    if pedidos[i].estado == "espera" && estado == "rojo" {
+        // ROJO-ATRIBUIDO: the alarm already attributed this red to main and
+        // put the row on hold; the worker's own "rojo" must not undo it.
+        if let Some(d) = detalle {
+            pedidos[i]
+                .resto
+                .insert("detalle".to_string(), Value::String(d));
+        }
+        return Some(i);
+    }
     if pedidos[i].tipo == "merge"
         && es_terminal(&estado)
         && detalle.as_deref().unwrap_or("").is_empty()
@@ -79,6 +89,31 @@ pub fn esperar(
     Some(i)
 }
 
+/// Merge rows still waiting on a PR that is no longer open: merged or closed
+/// outside the queue (by hand, from the web). `abierta(project, pr)` answers
+/// `Some(false)` for such a PR and `None` when it cannot tell; doubt keeps
+/// the row. Returns the ids to take out (DROP-MERGED-PRS).
+#[must_use]
+pub fn sin_pr_abierta(
+    pedidos: &[Entrada],
+    abierta: &dyn Fn(&str, u64) -> Option<bool>,
+) -> Vec<String> {
+    pedidos
+        .iter()
+        .filter(|p| {
+            p.tipo == "merge" && matches!(p.estado.as_str(), "encolado" | "corriendo" | "espera")
+        })
+        .filter(|p| {
+            let proyecto = p.resto.get("project").and_then(Value::as_str).unwrap_or("");
+            match p.pr {
+                Some(pr) if !proyecto.is_empty() => abierta(proyecto, pr) == Some(false),
+                _ => false,
+            }
+        })
+        .map(|p| p.id.clone())
+        .collect()
+}
+
 /// Take the live rows of the request out of the queue (`descartar` hook).
 #[allow(clippy::ptr_arg)] // needs `Vec::retain`: the queue owns the rows.
 pub fn retirar(pedidos: &mut Vec<Entrada>, root: Option<&str>, request_id: &str) -> Vec<String> {
@@ -121,6 +156,29 @@ pub fn reubicar(
     pedidos[i].estado = "encolado".to_string();
     pedidos[i].veredicto = None;
     Some(i)
+}
+
+/// Harvest: an `interrumpido` row with a registered book verdict for its exact
+/// tree takes the verdict, like a late `terminar` from the book (the verdict
+/// rules over the stale detail). A spent retry never hides it: the book is
+/// the only key, retry bookkeeping is not consulted. Returns `(id, estado)`.
+pub fn cosechar(pedidos: &mut [Entrada], libro: &[Value]) -> Vec<(String, String)> {
+    let mut hechos = Vec::new();
+    for p in pedidos.iter_mut() {
+        if p.estado != "interrumpido" {
+            continue;
+        }
+        let Some((estado, detalle)) = crate::cola_linea::cosecha_veredicto(libro, p) else {
+            continue;
+        };
+        p.estado = estado.clone();
+        // Like `terminar` from Python `_terminar`: the verdict detail always
+        // lands, even empty (an `ok` clears the stale `sin-resultados` text).
+        p.resto
+            .insert("detalle".to_string(), Value::String(detalle));
+        hechos.push((p.id.clone(), estado));
+    }
+    hechos
 }
 
 /// The child of THIS run leaves its verdict on the row (REGISTRO-MINIMO).

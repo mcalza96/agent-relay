@@ -167,8 +167,7 @@ def _recorta(destino: str) -> None:
     """
     try:
         from launcher.load import CARGA_MAX_LINEAS
-        from worktree.state import lanzar_modulo
-        _recorta_tick_log = lanzar_modulo()._recorta_tick_log
+        from core.consumer import recorta_log as _recorta_tick_log
         _recorta_tick_log(destino, CARGA_MAX_LINEAS)
     except Exception:
         pass
@@ -321,11 +320,9 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
     """
     aqui = str(_paths.SCRIPTS)
     sys.path.insert(0, aqui)
-    from worktree.state import lanzar_modulo
-    lanzar = lanzar_modulo()
     import harness as puerto  # noqa: E402
     from worktree import state as nucleo_dw  # noqa: E402
-    nombre = lanzar.propio()
+    nombre = puerto.propio()
     adapt = str(_paths.ADAPTERS / nombre)
     tmp = tempfile.mkdtemp(prefix="costo-fondo-")
     app = os.path.join(tmp, "app")
@@ -377,7 +374,7 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
         for _ in range(n):
             if time.monotonic() > limite:
                 break
-            despertar.despertar(root, "PM-X")
+            despertar.despertar(root, "PM-X")  # el binario: WAKE-NATIVE
             hechas["despertar"] = hechas.get("despertar", 0) + 1
     finally:
         wake.DB = viejo

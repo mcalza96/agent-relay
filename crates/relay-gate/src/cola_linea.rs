@@ -29,14 +29,13 @@ fn num(v: Option<&Value>) -> Option<f64> {
     v.and_then(Value::as_f64)
 }
 
-/// The finished book row of the queue row, if any.
-#[must_use]
-pub fn fila_resultado<'a>(libro: &'a [Value], p: &Entrada) -> Option<&'a Value> {
+/// Candidate book rows of a request: by `gate_id`, else by sha with start ≥ enqueue.
+fn candidatas<'a>(libro: &'a [Value], p: &Entrada) -> Vec<&'a Value> {
     let por_id: Vec<&Value> = libro
         .iter()
         .filter(|f| !p.id.is_empty() && s(f, "gate_id") == p.id)
         .collect();
-    let candidatas = if por_id.is_empty() {
+    if por_id.is_empty() {
         let sha = p.sha.clone().unwrap_or_default().to_lowercase();
         let encolado = resto(p, "encolado");
         libro
@@ -54,10 +53,30 @@ pub fn fila_resultado<'a>(libro: &'a [Value], p: &Entrada) -> Option<&'a Value> 
             .collect()
     } else {
         por_id
-    };
-    candidatas
+    }
+}
+
+/// The finished book row of the queue row, if any.
+#[must_use]
+pub fn fila_resultado<'a>(libro: &'a [Value], p: &Entrada) -> Option<&'a Value> {
+    candidatas(libro, p)
         .into_iter()
         .max_by(|a, b| s(a, "inicio").cmp(s(b, "inicio")))
+}
+
+/// Harvest: the latest registered *verdict* row of the book for the request's
+/// exact tree. Infra rows never count, so the latest verdict wins over a
+/// later stale row instead of the latest row winning over the verdict.
+#[must_use]
+pub fn cosecha_veredicto(libro: &[Value], p: &Entrada) -> Option<(String, String)> {
+    candidatas(libro, p)
+        .into_iter()
+        .filter_map(|f| {
+            crate::book::veredicto_cosechable(f)
+                .map(|veredicto| (s(f, "inicio").to_string(), veredicto))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, veredicto)| veredicto)
 }
 
 /// What the line needs beyond the row: the queue, the book, the clock.

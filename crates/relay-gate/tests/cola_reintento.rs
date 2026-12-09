@@ -4,11 +4,12 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_gate::cola::Nuevo;
+use relay_gate::cola_estado;
 use relay_gate::cola_io;
 use relay_gate::cola_reintento::{
     reencolar_espera, reencolar_rojo_de_base, reintentar, sin_resultados,
 };
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::path::Path;
 
 fn merge(g: &Path, pr: u64, head: &str) -> String {
@@ -117,4 +118,110 @@ fn an_interrupted_row_is_retried_once_as_a_new_row() {
 fn no_results_is_read_from_motive_detail_or_cause() {
     assert!(sin_resultados(None, "sin resultados: junit vacío"));
     assert!(!sin_resultados(None, "rojo con 3 fallos"));
+}
+
+fn interrumpida(
+    id: &str,
+    seq: u64,
+    sha: &str,
+    encolado: &str,
+    detalle: &str,
+) -> relay_gate::cola::Entrada {
+    serde_json::from_value(json!({"id": id, "seq": seq, "tipo": "entrega",
+        "estado": "interrumpido", "sha": sha,
+        "encolado": encolado, "detalle": detalle}))
+    .unwrap()
+}
+
+fn fila_ok_libro(sha: &str, inicio: &str, corridos: usize) -> Value {
+    json!({"sha": sha, "sha_dev": sha, "inicio": inicio,
+        "resultado": "ok-incremental", "modo": "incremental",
+        "tests": {"corridos": corridos, "fallidos": 0, "errores": 0, "saltados": 0},
+        "fallos": []})
+}
+
+#[test]
+fn an_interrupted_row_harvests_the_registered_ok_for_its_exact_tree() {
+    // Criterio 1 (G-3007): el veredicto ok-incremental del libro levanta el
+    // interrumpido con detalle viejo; el veredicto manda sobre el detalle.
+    let sha = "eeb8953ebbd35830797db57bde33b612e4312152";
+    let mut filas = vec![interrumpida(
+        "G-3007",
+        3007,
+        sha,
+        "2026-12-08T19:37:09-03:00",
+        "sin-resultados: gate incremental sin resultados: JUnit declarado ausente",
+    )];
+    let libro = vec![fila_ok_libro(sha, "2026-12-08T23:02:38+00:00", 573)];
+    assert_eq!(
+        cola_estado::cosechar(&mut filas, &libro),
+        vec![("G-3007".to_string(), "ok".to_string())]
+    );
+    assert_eq!(filas[0].estado, "ok");
+    assert!(!filas[0]
+        .resto
+        .get("detalle")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .contains("sin-resultados"));
+}
+
+#[test]
+fn a_spent_retry_key_still_harvests_the_registered_ok() {
+    // Criterio 2 (G-3006/G-3011): original y reintento muertos, clave agotada;
+    // el reintento no tapa el ok del tree: la cosecha igual lo levanta.
+    let d = tempfile::tempdir().unwrap();
+    let sha = "2ea428e9bb5d33ccd2db9b4d86f1745cc6b52fc0";
+    let mut original = interrumpida(
+        "G-3006",
+        3006,
+        sha,
+        "2026-12-08T19:30:34-03:00",
+        "sin-resultados: gate incremental sin resultados",
+    );
+    original.pr = Some(99);
+    original
+        .resto
+        .insert("gate_base".to_string(), Value::from("m1"));
+    let mut reintento = interrumpida(
+        "G-3011",
+        3011,
+        sha,
+        "2026-12-08T19:41:42-03:00",
+        "sin-resultados: gate incremental sin resultados",
+    );
+    reintento.pr = Some(99);
+    reintento
+        .resto
+        .insert("main_sha".to_string(), Value::from("m1"));
+    reintento
+        .resto
+        .insert("reencolado".to_string(), Value::Bool(true));
+    cola_io::escribir(d.path(), &[original.clone(), reintento.clone()]).unwrap();
+    assert!(reintentar(d.path(), &original, 9.0, "t9")
+        .unwrap()
+        .is_none());
+    assert!(reintentar(d.path(), &reintento, 9.0, "t9")
+        .unwrap()
+        .is_none());
+    std::fs::write(
+        d.path().join(".sesiones").join("gates.jsonl"),
+        fila_ok_libro(sha, "2026-12-08T23:01:35+00:00", 380).to_string() + "\n",
+    )
+    .unwrap();
+    assert_eq!(
+        cola_io::cosechar(d.path()).unwrap(),
+        vec![
+            ("G-3006".to_string(), "ok".to_string()),
+            ("G-3011".to_string(), "ok".to_string()),
+        ]
+    );
+    let filas = cola_io::leer(d.path()).unwrap();
+    assert!(filas.iter().all(|p| p.estado == "ok"));
+    for p in [&original, &reintento] {
+        let vigente = filas.iter().find(|f| f.id == p.id).unwrap();
+        assert!(reintentar(d.path(), vigente, 10.0, "t10")
+            .unwrap()
+            .is_none());
+    }
 }

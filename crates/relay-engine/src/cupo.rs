@@ -85,17 +85,51 @@ impl Cupo {
     }
 }
 
-/// Fair share of one project: the cap split over the known projects.
+/// Machine cap when the user declares none.
+pub const CUPO_MAQUINA_DEFECTO: usize = 12;
+
+/// Machine cap of this user: `[topes] devs_maquina` of `config.toml` in the
+/// agent-relay dir (`~/.agent-relay`), else [`CUPO_MAQUINA_DEFECTO`]. Each
+/// user sets it, as each user registers their own projects.
+#[must_use]
+pub fn cupo_maquina(dir_relay: Option<&std::path::Path>) -> usize {
+    dir_relay
+        .and_then(|d| std::fs::read_to_string(d.join("config.toml")).ok())
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| t.get("topes")?.get("devs_maquina")?.as_integer())
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(CUPO_MAQUINA_DEFECTO)
+}
+
+/// Guaranteed share of one project: the machine cap over the registered
+/// projects (owner, 2026-12-09: 12 over 3 guarantees 4 each). Free slots
+/// are lent: `a` 8 + `b` 4 is legal, and a `c` with demand below its share
+/// stops whoever holds more than theirs, so it gets up to 4.
+#[must_use]
 pub fn parte_justa(tope: usize, proyectos: usize) -> f64 {
-    if proyectos == 0 {
-        tope as f64
-    } else {
-        tope as f64 / proyectos as f64
-    }
+    tope as f64 / proyectos.max(1) as f64
+}
+
+/// Whether the free slots exceed what the other projects with demand still
+/// lack to reach their guaranteed share: those extra slots are lent. Owner,
+/// 2026-12-09: «agent-relay no tiene 4 cupos sino 12; tiene seguro 4, los
+/// otros 8 puede cederlos si otro empieza a trabajar». A project over its
+/// share keeps launching while the machine has slots nobody is owed; it
+/// stops (and yields as its devs finish) once the free slots are only the
+/// ones another project with work waiting is guaranteed.
+#[must_use]
+pub fn presta_libres(tope: usize, total: usize, parte: f64, otros: &[(usize, bool)]) -> bool {
+    let debido: f64 = otros
+        .iter()
+        .filter(|(_, demanda)| *demanda)
+        .map(|(vivos, _)| (parte - *vivos as f64).max(0.0))
+        .sum();
+    tope.saturating_sub(total) as f64 > debido.ceil()
 }
 
 /// Machine-wide floor: free GB on the gestion volume below this refuses.
-pub const DISCO_MIN_GB_DEFAULT: f64 = 20.0;
+pub const DISCO_MIN_GB_DEFAULT: f64 = relay_avisos::disco::DISCO_MIN_GB;
 
 /// Free + inactive memory below this many bytes reads as low.
 const MEMORIA_MIN_BYTES: u64 = 2_000_000_000;
@@ -123,10 +157,7 @@ impl Default for Recursos {
 /// flag. Unreadable values read as abundant: a broken probe must never wedge
 /// launches. Memory is free + inactive pages from `vm_stat` (macOS).
 pub fn sondear(ruta: &std::path::Path) -> Recursos {
-    let disco = nix::sys::statvfs::statvfs(ruta)
-        .ok()
-        .map(|v| v.blocks_available() as f64 * v.fragment_size() as f64 / 1_000_000_000.0)
-        .unwrap_or(f64::INFINITY);
+    let disco = relay_avisos::disco::libre_gb(ruta);
     Recursos {
         disco_libre_gb: disco,
         memoria_baja: memoria_baja(),
@@ -201,14 +232,42 @@ pub fn puede_lanzar(
     if recursos.memoria_baja {
         return (false, Some("low memory".to_string()));
     }
+    reparto(tope, conteo, yo, demanda)
+}
+
+/// The fair-share rule, the only one: the launcher and the launchable
+/// projection both answer through it. `conteo` maps each project (its
+/// gestion) to its live devs; `demanda` tells which wait for a slot.
+#[must_use]
+pub fn reparto(
+    tope: usize,
+    conteo: &HashMap<String, usize>,
+    yo: &str,
+    demanda: &dyn Fn(&str) -> bool,
+) -> (bool, Option<String>) {
     let total: usize = conteo.values().sum();
     if total >= tope {
         return (false, Some(format!("sin cupo de máquina ({total}/{tope})")));
     }
-    let proyectos = conteo.len().max(1);
-    let parte = parte_justa(tope, proyectos);
+    // The share splits among the active projects only: live devs, demand,
+    // or the caller. An idle registered project lends its slots (owner,
+    // 2026-12-09: «solo cuenten los proyectos con devs vivos o trabajo
+    // esperando»).
+    let activos = conteo
+        .iter()
+        .filter(|(p, vivos)| p.as_str() == yo || **vivos > 0 || demanda(p))
+        .count();
+    let parte = parte_justa(tope, activos);
     let propios = conteo.get(yo).copied().unwrap_or(0);
     if (propios as f64) < parte {
+        return (true, None);
+    }
+    let otros: Vec<(usize, bool)> = conteo
+        .iter()
+        .filter(|(p, _)| p.as_str() != yo)
+        .map(|(p, vivos)| (*vivos, demanda(p)))
+        .collect();
+    if presta_libres(tope, total, parte, &otros) {
         return (true, None);
     }
     for (otra, vivos) in conteo {

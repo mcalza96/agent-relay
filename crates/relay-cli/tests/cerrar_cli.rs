@@ -275,3 +275,105 @@ fn a_superseded_delivery_points_to_discard() -> Result<(), String> {
     assert!(salida.contains("descartar --pedido"), "{salida}");
     Ok(())
 }
+
+/// Pushes a commit to `origin/main` that the delivery does not have.
+fn main_avanza(m: &Mundo, archivo: &str) -> Result<String, String> {
+    let otro = m.app.join("otro");
+    let otro_s = otro.to_string_lossy().to_string();
+    correr(&m.app, "git", &["fetch", "-q", "origin"])?;
+    correr(
+        &m.app,
+        "git",
+        &["worktree", "add", "-q", "--detach", &otro_s, "origin/main"],
+    )?;
+    std::fs::write(otro.join(archivo), "y").map_err(|e| e.to_string())?;
+    correr(&otro, "git", &["add", archivo])?;
+    correr(&otro, "git", &["commit", "-q", "-m", "main avanza"])?;
+    correr(
+        &otro,
+        "git",
+        &["push", "-q", "origin", "HEAD:refs/heads/main"],
+    )?;
+    correr(&m.app, "git", &["worktree", "remove", "--force", &otro_s])?;
+    correr(&m.app, "git", &["fetch", "-q", "origin"])?;
+    correr(&m.app, "git", &["rev-parse", "origin/main"])
+}
+
+/// 2026-12-09: RUST-92-DIST synced main into its worktree after delivering;
+/// the close refused «avanzó» though the head carried no work of its own.
+#[test]
+fn a_head_that_only_synced_main_after_delivery_closes() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.integrar()?;
+    let main = main_avanza(&m, "de-main.txt")?;
+    correr(&m.dir, "git", &["fetch", "-q", "origin"])?;
+    correr(
+        &m.dir,
+        "git",
+        &["merge", "-q", "--no-ff", "-m", "sync", "origin/main"],
+    )?;
+    let (rc, salida) = m.cerrar(&main);
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "closed");
+    Ok(())
+}
+
+#[test]
+fn a_head_with_its_own_commit_after_delivery_is_refused() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let sha = m.integrar()?;
+    std::fs::write(m.dir.join("tarde.txt"), "z").map_err(|e| e.to_string())?;
+    correr(&m.dir, "git", &["add", "tarde.txt"])?;
+    correr(&m.dir, "git", &["commit", "-q", "-m", "trabajo tardío"])?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_ne!(rc, 0, "{salida}");
+    assert!(salida.contains("avanzó después de entregar"), "{salida}");
+    assert!(m.dir.exists(), "the late work is kept");
+    Ok(())
+}
+
+/// 2026-12-09: six PRs merged by squash stayed `delivered` (files and
+/// dependants blocked): the delivered commit never enters main's ancestry,
+/// so the forge's word that the PR merged that head is the evidence.
+#[test]
+fn a_squash_merged_pr_closes_on_the_forge_word() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    // The squash: main gets the delivered change as a new commit.
+    let otro = m.app.join("sq");
+    let otro_s = otro.to_string_lossy().to_string();
+    correr(
+        &m.app,
+        "git",
+        &["worktree", "add", "-q", "--detach", &otro_s, "origin/main"],
+    )?;
+    std::fs::write(otro.join("hecho.txt"), "x").map_err(|e| e.to_string())?;
+    correr(&otro, "git", &["add", "hecho.txt"])?;
+    correr(&otro, "git", &["commit", "-q", "-m", "entrega (#7)"])?;
+    correr(
+        &otro,
+        "git",
+        &["push", "-q", "origin", "HEAD:refs/heads/main"],
+    )?;
+    correr(&m.app, "git", &["worktree", "remove", "--force", &otro_s])?;
+    correr(&m.app, "git", &["fetch", "-q", "origin"])?;
+    let merge = correr(&m.app, "git", &["rev-parse", "origin/main"])?;
+    let ruta = m.root.join(".lanzar").join(format!("{ID}.delivery"));
+    let mut recibo = m.recibo();
+    recibo["pr"] = json!(7);
+    recibo["pr_repo"] = json!("o/app");
+    recibo["pr_branch"] = json!(format!("dev/{ID}"));
+    recibo["pr_head"] = json!(m.tip);
+    std::fs::write(&ruta, recibo.to_string()).map_err(|e| e.to_string())?;
+    let pr = json!({"number": 7, "state": "closed", "merged_at": "2026-12-09T00:00:00Z",
+        "merge_commit_sha": merge, "head": {"sha": m.tip, "ref": format!("dev/{ID}")},
+        "base": {"ref": "main", "repo": {"full_name": "o/app"}}});
+    std::fs::write(
+        m.bin.join("gh"),
+        format!("#!/bin/sh\ncase \"$*\" in *pulls/7*) echo '{pr}';; *) echo '[]';; esac\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    let (rc, salida) = m.cerrar(&merge);
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "closed");
+    Ok(())
+}

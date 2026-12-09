@@ -23,9 +23,10 @@ TABLA = {
     "tecnico": ("pm", "buzon-despierta"),
     "resultado": ("pm", "buzon-silencioso"),
     "estado": ("po", "consultable"),
-    # VIGIA-MECANICO: clase con buzón para los [bloqueo] de sistema al PO
-    # (antes solo existia como etiqueta; `ruteo.enviar` la rechazaba).
-    "bloqueo": ("po", "buzon-despierta"),
+    # FLUJO-BLOQUEO-SOLO-PM: el [bloqueo] del dev llega solo a su PM (el
+    # `--to` original). Un bloqueo de sistema sin PM resoluble cae al
+    # asistente por `al-dueno` (fail-closed en `enviar`), nunca al PO.
+    "bloqueo": ("pm", "buzon-despierta"),
 }
 CLASES = frozenset(TABLA)
 MODOS = frozenset({"buzon-despierta", "buzon-silencioso", "consultable"})
@@ -117,13 +118,33 @@ def validar_entrada(root: str, to: str, sender: str, texto: str) -> None:
 
 
 def _pedido_abierto(root: str, pm: str, mid: str) -> bool:
-    """`mid` es un pedido del PO a `pm` que pide respuesta y sigue sin leer."""
+    """`mid` es un pedido del PO a `pm` que pide respuesta: sin leer, o un
+    `[encargo]` cuya obligación sigue abierta (T1e). Leer o ackear un encargo
+    no lo cierra; solo el `--re`, que por eso tiene que poder pasar después."""
+    if _encargo_abierto(root, pm, mid):
+        return True
     import messaging.mailbox as inbox
     import core.roles as roles
     po = roles.po(root)
     return any(m.id == mid and m.sender == po and m.unread
                and _etiqueta(m.text) in _RESponde
                for m in inbox.messages(root, pm))
+
+
+def _encargo_abierto(root: str, pm: str, mid: str) -> bool:
+    """La obligación T1e de `mid` debida por `pm` sigue abierta en `eventos.db`."""
+    import sqlite3
+    from core.paths import eventos_db
+    ruta = eventos_db(root)
+    if not os.path.isfile(ruta):
+        return False
+    try:
+        with sqlite3.connect(f"file:{ruta}?mode=ro", uri=True, timeout=5) as db:
+            fila = db.execute("SELECT 1 FROM encargos WHERE para = ? AND id = ?"
+                              " AND cerrada_ts IS NULL", (pm, mid)).fetchone()
+    except sqlite3.Error:
+        return False
+    return fila is not None
 
 
 def _aviso_firma_vigente(root: str, texto: str) -> tuple[str, str] | None:
@@ -195,9 +216,12 @@ def hecho_enviado(root: str, clase: str, objeto, head) -> bool:
                and f.get("head") == str(head) for f in filas)
 
 
-# BLOQUEO-AL-DECISOR: un [bloqueo] de dev que pide una autorización se copia al
-# buzón con `autoriza:<tipo>`; el PM recibe el original como siempre. La marca
-# distingue la copia para que esta misma regla no vuelva a copiar la copia.
+# BLOQUEO-AL-DECISOR: un [bloqueo] de dev que cita un tipo con decisor
+# técnico se copia a ese buzón; el PM recibe el original como siempre y el
+# PO no recibe nada por esta vía (FLUJO-BLOQUEO-SOLO-PM: el fan-out excluye
+# el buzón del PO; si `tecnica` y `po` comparten buzón no hay copia y el PM
+# escala a diseño con mensaje propio). La marca distingue la copia para que
+# esta misma regla no vuelva a copiar la copia.
 _COPIA = "(copia BLOQUEO-AL-DECISOR)"
 _DEV = re.compile(r"^dev-")
 _BLOQUEO = re.compile(r"^\[bloqueo\]", re.I)
@@ -216,18 +240,25 @@ def _tipos_autorizados_en(texto: str) -> list[str]:
 
 
 def _copiar_bloqueo_al_decisor(root: str, to: str, sender: str, texto: str) -> None:
-    """Copia con clave al que decide; un [bloqueo] sin pedido no se copia."""
+    """Copia con clave al que decide; un [bloqueo] sin pedido no se copia.
+
+    El buzón del PO nunca decide: queda fuera del fan-out aunque declare
+    `autoriza:<tipo>` (en la gestión real `tecnica` y `po` comparten buzón).
+    Sin decisor distinto del PO no hay copia; el original del PM no se pierde
+    y el PM escala a diseño con mensaje propio.
+    """
     if _COPIA in texto or not _DEV.match(sender or "") or not _BLOQUEO.match(texto or ""):
         return
     tipos = _tipos_autorizados_en(texto)
     if not tipos:
         return
     import core.roles as roles
+    po = roles.po(root)
     plano = " ".join(texto.split())
     head = hashlib.sha256(plano.encode("utf-8")).hexdigest()[:16]
     for tipo in tipos:
         for decisor in roles.roles_con_autoriza(f"autoriza:{tipo}", root):
-            if decisor == to:
+            if decisor == to or decisor == po:
                 continue
             enviar(root, "bloqueo", sender,
                    f"{texto} {_COPIA}: {decisor} · autoriza:{tipo}",
@@ -241,7 +272,8 @@ def reclasificar_entrada(root: str, to: str, sender: str, texto: str) -> str:
     El mensaje NO se pierde y NO levanta ValueError: cambia de etiqueta y el
     remitente ve por stderr cómo pedir respuesta. `[bloqueo]` de dev a PM y los
     de sistema siguen como antes. Si el dev pide una autorización, se copia al
-    buzón que la decide (`autoriza:<tipo>`); el original sigue hacia su PM.
+    buzón que la decide (`autoriza:<tipo>`), salvo el buzón del PO; el original
+    sigue hacia su PM.
     """
     _copiar_bloqueo_al_decisor(root, to, sender, texto)
     import messaging.to_owner as al_dueno
@@ -312,9 +344,6 @@ def reemplazar(root: str, anterior: dict, mid: str) -> None:
         return
     if os.path.isfile(ruta):
         inbox._locked_update(ruta, cambio)
-
-
-_reemplazar = reemplazar  # compatibilidad: nombre privado anterior
 
 
 def _pedido(root: str, ticket: str | None, pr: int | None) -> dict:

@@ -1,8 +1,9 @@
-//! Native `relay inbox send|leer|ack|check` (RUST-30): the only writer of mailboxes.
+//! Native `relay inbox send|leer|ack|check|retract` (RUST-30): the only writer of mailboxes.
 //!
 //! Same flags as `inbox.py`, plus `--payload-json` for the Python bridge.
 //! The clock is injected via `RELAY_INBOX_CUANDO` (tests) or `relay-core::Sistema`.
 
+use crate::inbox_encargo::{self as encargo, Encargo};
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_notify::mailbox::{check, mailboxes, token_delivered, Mailbox, SendRequest};
 use serde_json::{json, Value};
@@ -21,8 +22,10 @@ const VALUE_FLAGS: &[&str] = &[
     "--actor",
     "--max-hours",
     "--payload-json",
+    "--re",
+    "--objeto",
 ];
-const BOOL_FLAGS: &[&str] = &["--todos", "--sin-barrido"];
+const BOOL_FLAGS: &[&str] = &["--todos", "--closers"];
 
 struct Args {
     pos: Vec<String>,
@@ -71,13 +74,24 @@ fn root_of(args: &Args) -> Option<&str> {
 }
 
 fn usage() -> i32 {
-    eprintln!("usage: relay inbox <send|leer|ack|check> [root ...]");
+    eprintln!("usage: relay inbox <send|leer|ack|check|retract> [root ...]");
     2
 }
 
 fn fail(reason: &str) -> i32 {
     eprintln!("relay inbox: {reason}");
     1
+}
+
+/// `--to PO` is the role, not a mailbox name: it goes to the mailbox the
+/// project declares for `po` (`[roles.po] buzon`), so a project whose PO is
+/// another mailbox (agent-relay: `claude`) never leaves a message in a
+/// `PO.md` nobody reads. Any other name, or no declaration, stays as is.
+fn po_alias(root: &Path, to: &str) -> String {
+    if to != relay_config::roles::PO_POR_DEFECTO {
+        return to.to_string();
+    }
+    relay_engine::avisos_real::buzon_de_rol(root, "po").unwrap_or_else(|| to.to_string())
 }
 
 /// `send`: positional text or `--msg` (not both), plus `--to` and `--from`.
@@ -108,10 +122,22 @@ fn send(args: &Args) -> i32 {
         ticket,
         event: args.flags.get("--event").map(String::as_str),
     };
-    match Mailbox::new(Path::new(root), to).and_then(|b| b.send(&request)) {
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    let to = &po_alias(&resolved, to);
+    let obl = Encargo {
+        re: args.flags.get("--re").map(String::as_str),
+        objeto: args.flags.get("--objeto").map(String::as_str),
+    };
+    if let Err(e) = encargo::validar(&resolved, to, &request, &obl) {
+        return fail(&e);
+    }
+    match Mailbox::new(&resolved, to).and_then(|b| b.send(&request)) {
         Ok(result) => {
+            if let Err(e) = encargo::registrar(&resolved, to, &request, &result, &obl) {
+                eprintln!("relay inbox: {e}");
+            }
             if relay_avisos::ruteo::despierta(text, sender) {
-                despertar(root, to);
+                despertar(resolved.to_string_lossy().as_ref(), to);
             }
             println!("{}", result.id);
             0
@@ -145,19 +171,85 @@ fn despertar(root: &str, to: &str) {
     let _ = cmd.spawn();
 }
 
+/// `retract`: close what the sender opened by mistake (NO-ACK-NEEDED).
+/// `relay inbox retract <root> <M-NNN> --from <sender> <reason>`: only an
+/// open `[encargo]` sent by `sender` closes, with
+/// `cierre = "retirado: <reason>"`. Nothing is written to any mailbox.
+fn retract(args: &Args) -> i32 {
+    let (Some(root), Some(id)) = (args.pos.first(), args.pos.get(1)) else {
+        return usage();
+    };
+    let Some(sender) = args.flags.get("--from") else {
+        return usage();
+    };
+    let motivo = args
+        .flags
+        .get("--msg")
+        .cloned()
+        .unwrap_or_else(|| args.pos[2..].join(" "));
+    if id.trim().is_empty() || sender.trim().is_empty() || motivo.trim().is_empty() {
+        return usage();
+    }
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    let base = match relay_log::conectar(&relay_log::ruta_db(&resolved)) {
+        Ok(b) => b,
+        Err(e) => return fail(&e.to_string()),
+    };
+    match relay_log::encargos::retirar(&base, sender, id, motivo.trim(), &bridge_now()) {
+        Ok(true) => {
+            println!("{id}");
+            0
+        }
+        Ok(false) => fail(&format!(
+            "retract {id}: no open obligation {id} sent by {sender}"
+        )),
+        Err(e) => fail(&e.to_string()),
+    }
+}
+
 /// `leer` (alias `read`): unread rows, or all of them with `--todos`.
 fn read(args: &Args) -> i32 {
     let (Some(root), Some(pm)) = (root_of(args), args.pos.get(1)) else {
         return usage();
     };
-    match Mailbox::new(Path::new(root), pm).and_then(|b| b.read(args.booleans.contains("--todos")))
-    {
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    if args.booleans.contains("--closers") {
+        return closers(&resolved, pm);
+    }
+    match Mailbox::new(&resolved, pm).and_then(|b| b.read(args.booleans.contains("--todos"))) {
         Ok(text) => {
+            crate::inbox_traza::marcar_vistos(&resolved, pm, &bridge_now());
             println!("{text}");
             0
         }
         Err(e) => fail(&e.to_string()),
     }
+}
+
+/// `read --closers`: unread `[respuesta]` ids that already closed an
+/// obligation of `pm`. A wake-up hook skips them: they are recorded and shown
+/// with the next message that does need action.
+fn closers(inbox: &Path, pm: &str) -> i32 {
+    let mensajes = match Mailbox::new(inbox, pm).and_then(|b| b.messages()) {
+        Ok(m) => m,
+        Err(e) => return fail(&e.to_string()),
+    };
+    let ruta = relay_log::ruta_db(inbox);
+    if !ruta.exists() {
+        return 0;
+    }
+    let cierran = match relay_log::conectar(&ruta)
+        .and_then(|base| relay_log::encargos::respuestas_que_cierran(&base, pm))
+    {
+        Ok(ids) => ids,
+        Err(e) => return fail(&e.to_string()),
+    };
+    for m in mensajes {
+        if m.unread() && m.text.starts_with("[respuesta]") && cierran.contains(&m.id) {
+            println!("{}", m.id);
+        }
+    }
+    0
 }
 
 /// `ack`: mark IDs read; print `not found:` if any ID did not exist.
@@ -174,7 +266,8 @@ fn ack(args: &Args) -> i32 {
         .get("--actor")
         .cloned()
         .unwrap_or_else(|| args.flags.get("--sesion").cloned().unwrap_or_default());
-    match Mailbox::new(Path::new(root), pm).and_then(|b| b.ack(&ids, &bridge_now(), &actor)) {
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    match Mailbox::new(&resolved, pm).and_then(|b| b.ack(&ids, &bridge_now(), &actor)) {
         Ok(missing) => {
             if missing.is_empty() {
                 println!("ok");
@@ -198,7 +291,8 @@ fn check_cli(args: &Args) -> i32 {
         .get("--max-hours")
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(4.0);
-    match check(Path::new(root), max_hours, &bridge_now()) {
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    match check(&resolved, max_hours, &bridge_now()) {
         Ok(flags) => {
             for f in &flags {
                 println!("FLAG {f}");
@@ -227,7 +321,7 @@ fn bridge_mode(args: &Args) -> i32 {
     };
     let field = |key: &str| payload.get(key).and_then(Value::as_str).unwrap_or("");
     let action = field("accion");
-    let root = Path::new(field("root"));
+    let root = relay_core::inbox::resolve_inbox(Path::new(field("root")));
     let pm = field("pm");
     let result = match action {
         "send" => {
@@ -245,11 +339,23 @@ fn bridge_mode(args: &Args) -> i32 {
                 ticket: field("pedido"),
                 event: payload.get("evento").and_then(Value::as_str),
             };
-            Mailbox::new(root, pm)
+            let obl = Encargo {
+                re: payload.get("re").and_then(Value::as_str),
+                objeto: payload.get("objeto").and_then(Value::as_str),
+            };
+            if let Err(e) = encargo::validar(&root, pm, &request, &obl) {
+                return fail(&e);
+            }
+            Mailbox::new(&root, pm)
                 .and_then(|b| b.send(&request))
-                .map(|r| json!({ "id": r.id, "duplicado": r.duplicated }))
+                .map(|r| {
+                    if let Err(e) = encargo::registrar(&root, pm, &request, &r, &obl) {
+                        eprintln!("relay inbox: {e}");
+                    }
+                    json!({ "id": r.id, "duplicado": r.duplicated })
+                })
         }
-        "leer" | "read" => Mailbox::new(root, pm)
+        "leer" | "read" => Mailbox::new(&root, pm)
             .and_then(|b| {
                 b.read(
                     payload
@@ -270,7 +376,7 @@ fn bridge_mode(args: &Args) -> i32 {
                         .collect()
                 })
                 .unwrap_or_default();
-            Mailbox::new(root, pm)
+            Mailbox::new(&root, pm)
                 .and_then(|b| b.ack(&ids, field("when"), field("actor")))
                 .map(|missing| json!({ "faltan": missing }))
         }
@@ -279,11 +385,11 @@ fn bridge_mode(args: &Args) -> i32 {
                 .get("max_horas")
                 .and_then(Value::as_f64)
                 .unwrap_or(4.0);
-            check(root, max_hours, field("cuando")).map(|flags| json!({ "flags": flags }))
+            check(&root, max_hours, field("cuando")).map(|flags| json!({ "flags": flags }))
         }
-        "buzones" => mailboxes(root).map(|n| json!({ "buzones": n })),
+        "buzones" => mailboxes(&root).map(|n| json!({ "buzones": n })),
         "delivered" => token_delivered(
-            root,
+            &root,
             field("po"),
             field("token"),
             payload
@@ -306,16 +412,59 @@ fn bridge_mode(args: &Args) -> i32 {
 /// Native subcommand entry point.
 /// True when `relay inbox <args>` is served natively; anything else is routed
 /// to Python with argv intact.
+/// `relay inbox` with no action or `--help`: the native usage (the Python
+/// help it fell to listed neither `lanzar` nor `retract`).
+pub const AYUDA: &str = "usage: relay inbox <action> <inbox> ...
+
+One mailbox per PM so they can tell each other what they need to know
+(references/inbox.md).
+
+  send <inbox> --from X --to Y [--re M-N] [--objeto ticket:ID] \"[label] text\"
+  read <inbox> <mailbox>            unread messages of a mailbox
+  ack <inbox> <mailbox> M-N...      mark as read, after acting
+  check <inbox>                     messages left unread
+  retract <inbox> M-N               withdraw an open [encargo]
+  traza <inbox> <mailbox> M-N       where a message got: written, decision, wake, seen, read
+  lanzar <inbox> --pm PM-x --ticket ID --prompt <path> --repo <app> [--retry] [--linea L]
+                                    queue a dev; the launcher starts it, never by hand
+  pending | hook | registrar        (still routed to Python)
+";
+
+fn es_ayuda(args: &[String]) -> bool {
+    matches!(
+        args.first().map(String::as_str),
+        None | Some("-h" | "--help" | "help")
+    )
+}
+
 pub fn is_native(args: &[String]) -> bool {
     let parsed = parse_args(args);
-    parsed.flags.contains_key("--payload-json")
+    es_ayuda(args)
+        || parsed.flags.contains_key("--payload-json")
         || matches!(
             parsed.pos.first().map(String::as_str),
-            Some("send" | "leer" | "read" | "ack" | "check")
+            Some(
+                "send"
+                    | "leer"
+                    | "read"
+                    | "ack"
+                    | "check"
+                    | "retract"
+                    | "relevada"
+                    | "lanzar"
+                    | "traza"
+            )
         )
 }
 
 pub fn run(args: &[String]) -> i32 {
+    if es_ayuda(args) {
+        print!("{AYUDA}");
+        return 0;
+    }
+    if args.first().map(String::as_str) == Some("lanzar") {
+        return crate::inbox_lanzar::run(&args[1..]);
+    }
     let mut args = parse_args(args);
     if args.flags.contains_key("--payload-json") {
         return bridge_mode(&args);
@@ -329,6 +478,15 @@ pub fn run(args: &[String]) -> i32 {
         Some("leer") | Some("read") => read(&args),
         Some("ack") => ack(&args),
         Some("check") => check_cli(&args),
+        Some("retract") => retract(&args),
+        Some("traza") => match (args.pos.first(), args.pos.get(1), args.pos.get(2)) {
+            (Some(root), Some(buzon), Some(id)) => crate::inbox_traza::run(root, buzon, id),
+            _ => usage(),
+        },
+        Some("relevada") => match (args.pos.first(), args.flags.get("--sesion")) {
+            (Some(root), Some(sesion)) => crate::inbox_relevada::run(root, sesion),
+            _ => usage(),
+        },
         _ => usage(),
     }
 }

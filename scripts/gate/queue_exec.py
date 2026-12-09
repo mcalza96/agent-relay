@@ -1,8 +1,7 @@
 """Ejecución de pedidos reclamados, avisos y mecánica del fondo (RUST-42, M-6513).
 
 Movido tal cual desde `gate/queue.py`: `ejecutar` y `_avisar` viven aquí
-(llaman a `close.*`, que sigue en Python hasta F6), más el argv del
-drenador (`_argv_drenar`). `queue.py` los
+(llaman a `close.*`, que sigue en Python hasta F6). `queue.py` los
 re-exporta, así que `gate_cola._ejecutar` sigue resolviendo.
 """
 from __future__ import annotations
@@ -18,12 +17,6 @@ from worktree import approvals as _aprobaciones
 from messaging import routing as ruteo
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
-
-
-# `encolar` lanza el drenador ya (G-786 esperó 1218 s con 0 gates corriendo).
-def _argv_drenar(vacias: int) -> list[str]:
-    import core.paths
-    return [sys.executable, str(core.paths.ruta_vieja("relay")), "gate_cola", "drenar", str(vacias)]  # entrada única (incidente 2026-12-01)
 
 
 def _avisar(root: str, pedido: dict, estado: str, sha: str,
@@ -54,7 +47,9 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     resultado = None; clave = ruteo.hecho_merge(pedido["pr"], pedido["head"], "ok") if pedido.get("tipo") == "merge" and estado == "ok" and pedido.get("head") else None
     for buzon in destinos:
         try:
-            clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "tecnico" if pedido.get("tipo") == "entrega" and estado == "ok" and not integra else "resultado" if pedido.get("tipo") == "entrega" or estado == "ok" else "tecnico"
+            # GATE-ROJO-DESPIERTA (dueño 12-09): un rojo de entrega pide rehacer y despierta al PM;
+            # solo lo verde que ya integra el motor (o un merge ok) va silencioso.
+            clase = "estado" if pedido.get("tipo") == "merge" and buzon == roles.po(root) else "resultado" if estado == "ok" and (pedido.get("tipo") != "entrega" or integra) else "tecnico"
             resultado = ruteo.enviar(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase != "estado" else None, ticket=pedido.get("id"), pr=pedido.get("pr"), **(clave if clase != "estado" and clave else dict(objeto=pedido.get("ticket") or pedido.get("id"), head=pedido.get("sha")))) or resultado
         except Exception as exc:
             print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}", file=sys.stderr)
@@ -108,6 +103,15 @@ def continuar_merge(pedido: dict) -> dict:
     raise ValueError("el pedido de merge no trae origen; no se puede completar")
 
 
+def _veredicto_cohorte(pedido: dict, verde: bool) -> int:
+    """EVENTOS-T1c (MD-7): el veredicto entra como evento; cuántos pedidos de la cohorte lo tomaron."""
+    from core import rust_puente
+    try: r = rust_puente.llamar("motor", {"op": "gate.veredicto_merge", "root": pedido["root"],
+                                           "pr": pedido["pr"], "head": pedido["head"], "verde": verde})
+    except (KeyError, RuntimeError) as exc: print(f"aviso: veredicto {pedido.get('id')}: {exc}", file=sys.stderr); return 0
+    return int(r.get("cohorte") or 0)
+
+
 def ejecutar_merge(pedido: dict) -> tuple:
     """Merge encolado: cierra y avisa desde el worker; PR y firmas quedan."""
     from gate import runner as dw_gate
@@ -120,8 +124,10 @@ def ejecutar_merge(pedido: dict) -> tuple:
             return "interrumpido", f"{_aprobaciones.SIN_RESULTADOS}: {detalle}"  # infra (tope too): retried before any notice
         estado = "rojo"
         pedido.update(estado=estado, detalle=detalle, _avisado=True)
-        _q._avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
+        if not _veredicto_cohorte(pedido, False):  # cohorte: aviso, obligación y estado salen de la tabla
+            _q._avisar(pedido["root"], pedido, estado, pedido.get("head") or pedido.get("sha") or "", detalle)
     else:
+        _veredicto_cohorte(pedido, True)
         if isinstance(res, dict) and res.get("cierre-pendiente") and pedido.get("root"): nucleo.cerrar_pendiente_fila(os.path.dirname(pedido["root"]), pedido["id"], res["cierre-pendiente"])
         return "ok", (f"{nucleo.CIERRE_PENDIENTE} {res['cierre-pendiente']['motivo']}" if isinstance(res, dict) and res.get("cierre-pendiente") else res.get("constancia", "") if isinstance(res, dict) else "")
     return estado, detalle

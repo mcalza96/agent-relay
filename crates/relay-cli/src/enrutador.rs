@@ -25,7 +25,6 @@ pub const MARCA_DESDE_RUST: &str = "RELAY_DESDE_RUST";
 /// están sin migrar y se enrutan igual. Van aparte para que se vea que la
 /// lista completa de `relay --help` es `COMANDOS + PROPIOS`.
 pub const PROPIOS: &[&str] = &[
-    "ancla",
     "config",
     "fusionar-registro",
     "gate",
@@ -40,7 +39,7 @@ pub const PROPIOS: &[&str] = &[
 ];
 
 /// Subcomandos de hoy: `turn.modulos()` medido en RUST-00 (40; misma lista
-/// que `scripts/tests/fixtures/cli_baseline.json`). Un nombre listado aquí
+/// que `crates/relay-cli/tests/fixtures/cli_baseline.json`). Un nombre listado aquí
 /// existe como subcomando clap; los que `main.rs` atiende nativo (RUST-82
 /// `metricas`, RUST-84A-1 `check_report`, ...) se interceptan antes de
 /// enrutar, el resto se enruta a Python.
@@ -72,6 +71,7 @@ pub const COMANDOS: &[&str] = &[
     "pendientes",
     "proyectos",
     "publicar",
+    "recursos",
     "roles",
     "skill_al_dia",
     "stale_worktrees",
@@ -116,11 +116,6 @@ pub fn raiz_repo() -> Option<PathBuf> {
     })
 }
 
-/// Ruta a `scripts/cli/relay.py`, o `None` si no se encuentra la raíz.
-pub fn relay_python() -> Option<PathBuf> {
-    raiz_repo().map(|raiz| raiz.join("scripts").join("cli").join("relay.py"))
-}
-
 /// argv para Python: `[python3, cli/relay.py, subcomando, resto...]`.
 pub fn argv_python(cli: &Path, subcomando: &str, resto: &[String]) -> Vec<String> {
     let mut argv = Vec::with_capacity(resto.len() + 3);
@@ -136,7 +131,12 @@ pub fn argv_python(cli: &Path, subcomando: &str, resto: &[String]) -> Vec<String
 /// (invocar `cli/relay.py` directo no deja `core` importable sin él).
 /// `None` si no se encuentra `scripts/cli/relay.py`.
 pub fn comando(subcomando: &str, resto: &[String]) -> Option<Command> {
-    let cli = relay_python()?;
+    comando_en(&raiz_repo()?, subcomando, resto)
+}
+
+/// [`comando`] over a given skill root (a gate child runs on a snapshot).
+pub fn comando_en(raiz: &Path, subcomando: &str, resto: &[String]) -> Option<Command> {
+    let cli = raiz.join("scripts").join("cli").join("relay.py");
     let argv = argv_python(&cli, subcomando, resto);
     let scripts = cli.parent()?.parent()?.to_path_buf();
     let mut cmd = Command::new(&argv[0]);
@@ -187,7 +187,8 @@ mod pruebas {
     fn comandos_cubren_la_linea_base() {
         let raiz = raiz_repo().expect("el test corre dentro del repo");
         let texto = std::fs::read_to_string(
-            raiz.join("scripts")
+            raiz.join("crates")
+                .join("relay-cli")
                 .join("tests")
                 .join("fixtures")
                 .join("cli_baseline.json"),

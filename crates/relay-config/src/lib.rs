@@ -5,18 +5,23 @@
 //! Todo tipo que se lee de disco niega campos desconocidos (M-56).
 #![forbid(unsafe_code)]
 
+pub mod cache_arbol;
+pub mod pesado;
 pub mod proyecto;
 pub mod registro;
 pub mod roles;
 pub mod topes;
 
-pub use proyecto::{leer, LoteCfg, ProyectoConfig, Regla, StrOLista, UiValor};
+pub use proyecto::{
+    leer, HeavyResources, LoteCfg, ProyectoConfig, Regla, ResourcesCfg, StrOLista, UiValor,
+};
 pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};
 pub use roles::{exigir, harness, modelo, puede, RolEntrada, ACCIONES};
 pub use topes::{Topes, CLAVES as TOPES_CLAVES};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 /// Errores del lector: siempre con la ruta que falla, nunca en silencio.
 #[derive(Debug, thiserror::Error)]
@@ -59,4 +64,32 @@ pub struct RelayConfigV1 {
     pub config: ProyectoConfig,
     /// Una entrada del registro de proyectos.
     pub registro: EntradaRegistro,
+}
+
+/// Machine config file holding the `[dist]` section (RUST-FIRMA-ESTABLE).
+const MAQUINA_CONFIG: &str = ".agent-relay/config.toml";
+
+/// Configured `codesign` identity (`[dist] codesign_identity` of the machine
+/// config): the stable signature the installed binary keeps across versions.
+///
+/// `None` means ad-hoc signing: a missing file, a broken one, a missing key
+/// or a blank value all fall open to ad-hoc, never red (same fail-open as
+/// the machine slot limit in `relay_engine::ranuras`).
+#[must_use]
+pub fn codesign_identity() -> Option<String> {
+    codesign_identity_en(&pesado::home()?)
+}
+
+/// [`codesign_identity`] with its home injected (tests).
+#[must_use]
+pub fn codesign_identity_en(home: &Path) -> Option<String> {
+    let texto = std::fs::read_to_string(home.join(MAQUINA_CONFIG)).ok()?;
+    let tabla: toml::Table = texto.parse().ok()?;
+    tabla
+        .get("dist")?
+        .get("codesign_identity")?
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }

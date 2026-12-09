@@ -81,16 +81,16 @@ pub fn run(args: &[String]) -> i32 {
             let fuente = fuente_paso(&casa);
             let mut buzon = Buzon;
             let (relay_procesos, relay_umbral) = recursos_paso(&casa);
-            let mut runner = relay_engine::legacy_pass::LiveRunner;
+            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
             let mut runner_rec = relay_engine::legacy_pass::LiveRunner;
             let mut paso = relay_engine::reconciliar::PasoReal {
                 runner: &mut runner_rec,
-                relay: std::path::PathBuf::from(&argv_legado()[0]),
+                relay: exe.clone(),
             };
             let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
             let mut reglas = relay_engine::motor_real::PasoMotor {
                 runner: &mut runner_motor,
-                relay: std::path::PathBuf::from(&argv_legado()[0]),
+                relay: exe,
             };
             let reporte = daemon::tick(Tick {
                 casa: &casa,
@@ -101,11 +101,7 @@ pub fn run(args: &[String]) -> i32 {
                 avisos: &mut buzon,
                 relay_procesos,
                 relay_umbral,
-                legacy: Some(relay_engine::legacy_pass::LegacyPass {
-                    runner: &mut runner,
-                    argv: argv_legado(),
-                    timeout_secs: relay_engine::legacy_pass::LEGACY_TIMEOUT_SECS,
-                }),
+                legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
             });
@@ -351,16 +347,15 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             let fuente = fuente_paso(casa);
             let mut buzon = Buzon;
             let (relay_procesos, relay_umbral) = recursos_paso(casa);
-            let mut runner = relay_engine::legacy_pass::LiveRunner;
             let mut runner_rec = relay_engine::legacy_pass::LiveRunner;
             let mut paso = relay_engine::reconciliar::PasoReal {
                 runner: &mut runner_rec,
-                relay: std::path::PathBuf::from(&argv_legado()[0]),
+                relay: exe.clone(),
             };
             let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
             let mut reglas = relay_engine::motor_real::PasoMotor {
                 runner: &mut runner_motor,
-                relay: std::path::PathBuf::from(&argv_legado()[0]),
+                relay: exe.clone(),
             };
             let reporte = daemon::tick(Tick {
                 casa,
@@ -371,11 +366,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 avisos: &mut buzon,
                 relay_procesos,
                 relay_umbral,
-                legacy: Some(relay_engine::legacy_pass::LegacyPass {
-                    runner: &mut runner,
-                    argv: argv_legado(),
-                    timeout_secs: relay_engine::legacy_pass::LEGACY_TIMEOUT_SECS,
-                }),
+                legacy: None,
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
             });
@@ -388,12 +379,4 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             tokio::time::sleep(std::time::Duration::from_secs(cada)).await;
         }
     })
-}
-
-/// Child argv of the legacy pass: this same binary runs one pass and exits.
-fn argv_legado() -> Vec<String> {
-    let exe = std::env::current_exe()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "relay".to_string());
-    vec![exe, "barrido".to_string(), "--pass".to_string()]
 }

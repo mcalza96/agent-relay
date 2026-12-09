@@ -1,0 +1,365 @@
+//! `relay inbox lanzar` (RUST-91A-LANZADOR): ports `launch_queue.lanzar`.
+//! Validates the request, decides under the queue lock whether the ticket
+//! already has an open request (`vida::estado` with the harness port) and
+//! writes `<id>.json` plus its `encolado` receipt. A retry supersedes the
+//! ticket's `.blocked` requests.
+
+use super::cuota::registros;
+use super::encolar_reglas::{congelado, linea_de, validar};
+use super::tick::qdir;
+use crate::cola_lanzar::{pedido_abierto, EntradaCola};
+use crate::vida::{estado, Observado};
+use crate::vida_lecturas::{en_cola, en_gate, firmado, procesados};
+use relay_request::recibo_escritor::{actualizar, Cambio};
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+
+/// What enqueuing asks of the harness.
+pub trait Puerto {
+    /// `Some(running)` for an entry with a session; `None` unobservable.
+    fn corriendo(&self, entry: &Value) -> Option<bool>;
+    /// `ocupada`/`inactiva`/`muerta` of a session, `None` unobservable.
+    fn estado(&self, sid: &str) -> Option<&'static str>;
+    /// The last turn of `sid` ended `succeeded`.
+    fn turno_ok(&self, sid: &str) -> bool;
+    /// A running session that never worked (`nacio_muerta`): it frees its ticket.
+    fn nacio_muerta(&self, _entry: &Value) -> bool {
+        false
+    }
+}
+
+/// One `relay inbox lanzar` call.
+pub struct Pedido<'a> {
+    pub root: &'a Path,
+    pub pm: &'a str,
+    pub ticket: &'a str,
+    pub prompt: &'a str,
+    pub sender: Option<&'a str>,
+    pub retry: bool,
+    pub project: Option<&'a str>,
+    pub linea: Option<&'a str>,
+    pub harness: Option<&'a str>,
+}
+
+const FINAL: [&str; 4] = ["descartado", "superseded", "dropped", "closed"];
+
+pub(crate) fn s<'v>(v: &'v Value, k: &str) -> Option<&'v str> {
+    v.get(k).and_then(Value::as_str).filter(|t| !t.is_empty())
+}
+
+fn local(fmt: &str) -> String {
+    std::process::Command::new("date")
+        .arg(format!("+{fmt}"))
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+pub(crate) fn real(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// `_infer_expected`: `<epic>/reports/<T>.md` from the prompt's epic folder.
+fn esperado(ticket: &str, prompt: &Path) -> Option<String> {
+    let texto = prompt.to_string_lossy();
+    let i = texto.find("/epic-")?;
+    let epic = texto[i + 1..].split('/').next()?;
+    texto[i + 1..]
+        .contains('/')
+        .then(|| format!("{epic}/reports/{ticket}.md"))
+}
+
+/// The motor state of one entry (`store.estado_recibo`).
+pub(crate) fn estado_de(root: &Path, e: &Value, log_ids: &[String], p: &dyn Puerto) -> String {
+    let gestion = root.parent().unwrap_or(root).to_path_buf();
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).ok();
+    let (pid, ticket) = (s(e, "id"), s(e, "ticket"));
+    let recibo = match (
+        &base,
+        pid.and_then(|x| relay_core::ids::PedidoId::nuevo(x).ok()),
+    ) {
+        (Some(b), Some(id)) => relay_log::mostrar_recibo(b, root, &id).ok().flatten(),
+        _ => None,
+    };
+    let hechos = procesados(root);
+    let o = Observado {
+        recibo: recibo.as_ref(),
+        en_cola: &|| en_cola(root, pid, ticket),
+        lanzado: &|| pid.is_some_and(|x| log_ids.iter().any(|i| i == x)),
+        en_gate: &|| en_gate(&gestion, pid, ticket),
+        procesado: &|sid| hechos.contains(sid),
+        firmado: &|pr| firmado(&gestion, pr),
+        corriendo: &|| p.corriendo(e),
+        nacio_muerta: &|| p.nacio_muerta(e),
+    };
+    estado(e, &o).0.nombre().to_string()
+}
+
+fn cola_de(root: &Path, ticket: &str, sufijos: &[&str]) -> Vec<(PathBuf, Value)> {
+    let mut rutas: Vec<PathBuf> = std::fs::read_dir(qdir(root))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let n = p.file_name().unwrap_or_default().to_string_lossy();
+            sufijos.iter().any(|x| n.ends_with(x)) && !n.ends_with(".tmp")
+        })
+        .collect();
+    rutas.sort();
+    rutas
+        .into_iter()
+        .filter_map(|r| {
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(&r).ok()?).ok()?;
+            (s(&v, "ticket") == Some(ticket)).then_some((r, v))
+        })
+        .collect()
+}
+
+fn id_de(ruta: &Path, v: &Value) -> String {
+    s(v, "id").map_or_else(
+        || {
+            let n = ruta.file_name().unwrap_or_default().to_string_lossy();
+            n.split(".json").next().unwrap_or("").to_string()
+        },
+        str::to_string,
+    )
+}
+
+/// `pedido_abierto` with the entries gathered as Python does.
+pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option<String> {
+    let log = registros(root);
+    let ids: Vec<String> = log
+        .iter()
+        .filter_map(|e| s(e, "id").map(str::to_string))
+        .collect();
+    let sufijos: &[&str] = if retry {
+        &[".json", ".json.claim"]
+    } else {
+        &[".json", ".json.claim", ".json.blocked"]
+    };
+    let cola: Vec<EntradaCola> = cola_de(root, ticket, sufijos)
+        .iter()
+        .map(|(r, v)| EntradaCola {
+            id: id_de(r, v),
+            ticket: Some(ticket.into()),
+            estado: estado_de(root, v, &ids, p),
+        })
+        .collect();
+    let resueltos: Vec<EntradaCola> = log
+        .iter()
+        .filter(|e| s(e, "ticket") == Some(ticket))
+        .map(|e| EntradaCola {
+            id: s(e, "id").unwrap_or("").into(),
+            ticket: Some(ticket.into()),
+            estado: estado_de(root, e, &ids, p),
+        })
+        .collect();
+    pedido_abierto(&cola, &resueltos, ticket, retry)
+}
+
+/// `_review_pending`: a fresh report or a succeeded idle turn.
+fn revision_pendiente(root: &Path, e: &Value, p: &dyn Puerto) -> bool {
+    if let (Some(exp), Some(ts)) = (s(e, "expected"), s(e, "ts")) {
+        let reporte = real(root).parent().unwrap_or(root).join(exp);
+        let desde = crate::despertar_cuota::parsear_iso(ts);
+        let mtime = std::fs::metadata(&reporte)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64());
+        if let (Some(d), Some(m)) = (desde, mtime) {
+            if m >= d {
+                return true;
+            }
+        }
+    }
+    s(e, "session")
+        .is_some_and(|sid| !matches!(p.estado(sid), None | Some("ocupada")) && p.turno_ok(sid))
+}
+
+fn cambio(a: &str, datos: Map<String, Value>) -> Cambio {
+    Cambio {
+        a: Some(a.into()),
+        datos,
+        ..Cambio::default()
+    }
+}
+
+/// `_superseder_bloqueado`: the `.blocked` request goes terminal.
+fn superseder(root: &Path, pid: &str, nuevo: &str) -> Result<(), String> {
+    let actual = relay_log::conectar(&relay_log::ruta_db(root))
+        .ok()
+        .zip(relay_core::ids::PedidoId::nuevo(pid).ok())
+        .and_then(|(b, id)| relay_log::mostrar_recibo(&b, root, &id).ok().flatten())
+        .and_then(|r| s(&r, "status").map(str::to_string));
+    if actual.as_deref().is_some_and(|a| FINAL.contains(&a)) {
+        let _ = std::fs::remove_file(qdir(root).join(format!("{pid}.json.blocked")));
+        return Ok(());
+    }
+    match actual.as_deref() {
+        Some("en_gate") => drop(actualizar(
+            root,
+            pid,
+            &cambio("sin_entrega", Map::new()),
+            "lanzar",
+        )?),
+        None => drop(actualizar(
+            root,
+            pid,
+            &cambio("encolado", Map::new()),
+            "lanzar",
+        )?),
+        _ => {}
+    }
+    let mut d = Map::new();
+    d.insert("superseded_by".into(), json!(nuevo));
+    actualizar(root, pid, &cambio("superseded", d), "lanzar")?;
+    // The transition frees what the request owned, as `entregar` does: a
+    // superseded worktree has nobody left to work in it (RESOURCES-LIFECYCLE).
+    crate::recursos::on_superseded(root, pid, &relay_git::arbol::GitCli);
+    Ok(())
+}
+
+/// Enqueues the request and returns its id, or the refusal text.
+pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
+    let (prompt, project) = validar(q)?;
+    let root = real(q.root);
+    let linea = linea_de(q, &root, &project)?;
+    let qd = qdir(&root);
+    std::fs::create_dir_all(&qd).map_err(|e| e.to_string())?;
+    let (uniq, data, bloqueados) = {
+        let _candado = relay_request::lineas_descarte::candado_lanzar(&root)?;
+        let bloqueados: Vec<String> = if q.retry {
+            cola_de(&root, q.ticket, &[".json.blocked"])
+                .iter()
+                .map(|(r, v)| id_de(r, v))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let log = registros(&root);
+        if let Some(a) = abierto(&root, q.ticket, q.retry, p) {
+            let sid = log
+                .iter()
+                .find(|e| s(e, "id") == Some(&a))
+                .and_then(|e| s(e, "session"));
+            let detalle = match sid.map(|x| p.estado(x)) {
+                Some(Some("ocupada")) => format!(" con dev vivo {}", sid.unwrap_or("")),
+                Some(None | Some("muerta")) => " no observable".into(),
+                _ => String::new(),
+            };
+            return Err(format!(
+                "en cola, no reintentes, mira inbox/.lanzar/log (ticket {} abierto: {a}{detalle})",
+                q.ticket
+            ));
+        }
+        let ids: Vec<String> = log
+            .iter()
+            .filter_map(|e| s(e, "id").map(str::to_string))
+            .collect();
+        let previos: Vec<&Value> = log
+            .iter()
+            .filter(|e| s(e, "ticket") == Some(q.ticket))
+            .filter(|e| !FINAL.contains(&estado_crudo(&root, e).as_str()))
+            .collect();
+        if !q.retry
+            && previos
+                .last()
+                .is_some_and(|e| revision_pendiente(&root, e, p))
+        {
+            return Err(format!("{} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry", q.ticket));
+        }
+        congelado(&project, q.ticket)?;
+        let base = format!(
+            "{}--{}--{}-{}",
+            q.ticket,
+            q.pm,
+            local("%Y%m%d%H%M%S"),
+            std::process::id()
+        );
+        let mut uniq = base.clone();
+        let mut n = 0;
+        while qd.join(format!("{uniq}.json")).exists() || ids.contains(&uniq) {
+            n += 1;
+            uniq = format!("{base}-{n}");
+        }
+        let mut data = json!({"id": uniq, "pm": q.pm, "ticket": q.ticket, "prompt": prompt, "from": q.sender.unwrap_or(q.pm),
+            "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": q.retry, "project": project, "harness": q.harness});
+        if let Some(e) = esperado(q.ticket, &prompt) {
+            data["expected"] = json!(e);
+        }
+        if let Some(l) = &linea {
+            data["linea"] = json!(l);
+        }
+        let ruta = qd.join(format!("{uniq}.json"));
+        super::reserva::escribir(&root, &ruta, &data, "encolar")?;
+        (uniq, data, bloqueados)
+    };
+    for pid in bloqueados {
+        superseder(&root, &pid, &uniq)?;
+    }
+    // A retry is a request like any other: without its `encolado` receipt
+    // the launch finds no state to move to `lanzado`, the dev runs anyway
+    // and its delivery has no receipt to land on.
+    let mut d = data.as_object().cloned().unwrap_or_default();
+    d.retain(|k, _| k != "id" && k != "status");
+    actualizar(&root, &uniq, &cambio("encolado", d), "lanzar")?;
+    Ok(uniq)
+}
+
+/// `status_recibo`: the receipt's raw `status`.
+fn estado_crudo(root: &Path, e: &Value) -> String {
+    relay_log::conectar(&relay_log::ruta_db(root))
+        .ok()
+        .zip(s(e, "id").and_then(|x| relay_core::ids::PedidoId::nuevo(x).ok()))
+        .and_then(|(b, id)| relay_log::mostrar_recibo(&b, root, &id).ok().flatten())
+        .and_then(|r| s(&r, "status").map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// The opencode port (devs run on opencode; other harnesses: unobservable).
+pub struct PuertoOpencode {
+    pub root: PathBuf,
+    pub opencode: Option<relay_harness::sesion::Opencode>,
+}
+
+impl Puerto for PuertoOpencode {
+    fn corriendo(&self, entry: &Value) -> Option<bool> {
+        let hechos = procesados(&self.root);
+        super::vivos::corriendo_opencode(
+            self.opencode.as_ref()?,
+            &|sid| hechos.contains(sid),
+            entry,
+        )
+    }
+    fn estado(&self, sid: &str) -> Option<&'static str> {
+        use relay_harness::sesion::{Estado as S, ObservarSesion};
+        Some(match self.opencode.as_ref()?.estado(sid).ok()? {
+            S::Ocupada => "ocupada",
+            S::Inactiva => "inactiva",
+            S::Muerta => "muerta",
+        })
+    }
+    fn turno_ok(&self, sid: &str) -> bool {
+        self.opencode
+            .as_ref()
+            .and_then(|o| o.ultimo_resultado(sid))
+            .is_some_and(|r| r == "succeeded")
+    }
+    fn nacio_muerta(&self, entry: &Value) -> bool {
+        let (Some(o), Some(sid)) = (self.opencode.as_ref(), s(entry, "session")) else {
+            return false;
+        };
+        let desde = s(entry, "project").map_or(self.root.as_path(), Path::new);
+        let umbral = crate::avisos_real::config_de(desde)
+            .topes
+            .ocupada_frescura_s;
+        let ahora = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        #[allow(clippy::cast_precision_loss)]
+        o.sin_trabajo_desde(sid)
+            .is_some_and(|ms| (ahora - ms) as f64 >= umbral * 1000.0)
+    }
+}

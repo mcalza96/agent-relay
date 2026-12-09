@@ -420,6 +420,24 @@ def vivas_por_estado(h, root: str, entradas: list[dict]) -> list[dict]:
     return vivos
 
 
+def env_cache(directorio):
+    """`[resources.cache]` env from the relay binary; {} when unavailable.
+
+    The binary resolves, expands and creates: no logic here (fail-open).
+    """
+    import shutil
+    try:
+        relay = shutil.which("relay")
+        if not relay or not directorio:
+            return {}
+        out = subprocess.run([relay, "config", "env-cache", "--json", directorio],
+                             stdout=subprocess.PIPE, text=True, timeout=60)
+        env = json.loads(out.stdout or "{}").get("env") if out.returncode == 0 else None
+        return env if isinstance(env, dict) else {}
+    except Exception:
+        return {}
+
+
 def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
     """Cuerpo común de `lanzar`: `ejecutar(cmd, prompt, directorio, al_ver, leer)`
     corre el CLI, suelta el turno al primer id y `al_observar(sid)` es el recibo.
@@ -430,6 +448,9 @@ def lanzar_proceso(pedido: dict, cmd: list, leer_sid) -> str:
         vistos.append(sid)
         pedido["al_observar"](sid)
 
+    extra = env_cache(pedido.get("directorio"))
+    if extra:
+        cmd = ["env"] + ["%s=%s" % (k, v) for k, v in extra.items()] + cmd
     out, err, code = pedido["ejecutar"](cmd, pedido["prompt"], pedido["directorio"], al_ver, leer_sid)
     if not vistos:
         detectar = pedido.get("cuota_agotada")
@@ -987,6 +1008,48 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+# RUST-91A-LANZADOR: the request's port, moved from `launcher/launch.py`
+# (the launcher itself is the Rust `relay lanzar`).
+def propio(project: str | None = None) -> str:
+    """Default harness: declared by the config; fail closed without one."""
+    from core import paths as _paths, roles
+    repo = str(_paths.REPO)
+    nombre = roles.harness("dev", project or repo) or roles.harness("dev", repo)
+    if not nombre:
+        raise ValueError("default dev harness not declared in the project config")
+    return nombre
+
+
+def dev_config(project: str | None = None) -> tuple[str, str | None]:
+    """Harness/model of the dev role: the request wins; else the config's."""
+    from core import roles
+    harness_dev, modelo = roles.harness_modelo("dev", project)
+    return harness_dev or propio(project), modelo
+
+
+def puerto_del_pedido(pedido: dict, root: str, **opciones):
+    """Adapter of the request's harness, or LookupError if it cannot launch."""
+    import inspect
+    nombre = pedido.get("harness") or dev_config(pedido.get("project") or root)[0]
+    mod = cargar(_dir_adapters(), nombre)
+    if LANZAR not in mod.CAPACIDADES:
+        raise LookupError(f"{nombre}: its port does not declare the lanzar capacity")
+    try:
+        firmantes = inspect.signature(mod.crear).parameters
+        extra = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in firmantes.values())
+        kw = {k: v for k, v in opciones.items() if k in firmantes or extra}
+    except (TypeError, ValueError):
+        kw = {}
+    return mod.crear(root, **kw)
+
+
+def puerto_de_sesion(root: str, entry: dict | None = None, db_path: str | None = None):
+    """Session port of the request; public path of the motor and the sweep."""
+    pedido = dict(entry or {})
+    pedido.setdefault("harness", propio(entry.get("project") if entry else None))
+    return puerto_del_pedido(pedido, root, db_path=db_path)
+
 
 # F2: la evidencia por capacidad vive en su modulo (frontera R5: harness.py esta
 # en el tope de 1000 lineas y el encargo no autoriza subir deuda).

@@ -4,6 +4,7 @@
 //! write goes through [`Mundo`], so the decisions are testable with doubles.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -18,6 +19,11 @@ pub trait Mundo {
     fn sesion_viva(&self, datos: &Value) -> bool;
     /// `detenido_min` of the project, in seconds.
     fn tope_detenido_s(&self, proyecto: &str) -> f64;
+    /// Resumes a dev's harness session with `texto` (DEV-TURN-END); false
+    /// when it cannot (no harness session, refused prompt).
+    fn reanudar(&mut self, _sesion: &str, _texto: &str) -> bool {
+        false
+    }
     /// `gate_tope_s` of the project.
     fn tope_gate_s(&self, proyecto: &str) -> f64;
     /// The line record (`.lineas/<name>.json`), if any.
@@ -167,14 +173,73 @@ impl Regla for Integrar<'_> {
 pub struct Reanudar<'a> {
     pub mundo: &'a RefCell<dyn Mundo + 'a>,
     decision: Option<crate::reacciones::Resume>,
+    sesion: Option<String>,
 }
+
+/// Times a dev whose turn ended without delivering is resumed before its
+/// request is `sin_entrega` (DEV-TURN-END, owner 2026-12-09).
+pub const TOPE_REANUDAS: u64 = 2;
+/// Resumes sent so far, on the receipt.
+pub const MARCA_REANUDAS: &str = "reanudas";
+/// When the last resume went out: the stopped clock restarts there.
+pub const MARCA_REANUDADO: &str = "reanudado_ts";
 
 impl<'a> Reanudar<'a> {
     pub fn new(mundo: &'a RefCell<dyn Mundo + 'a>) -> Self {
         Self {
             mundo,
             decision: None,
+            sesion: None,
         }
+    }
+
+    /// A harness dev stopped without a commit nor an open dependency: its
+    /// turn ended without delivering. Resume it up to [`TOPE_REANUDAS`]
+    /// times; past that the request is `sin_entrega` and the PM is told.
+    /// False when the session is not a harness one or the resume failed:
+    /// the caller then writes the plain `sin-causa` wait.
+    fn turno_sin_entrega(
+        &mut self,
+        ctx: &mut Contexto,
+        datos: &mut Value,
+        pm: &str,
+        ticket: &str,
+        id: &str,
+    ) -> bool {
+        let Some(sesion) = self.sesion.clone().filter(|s| s.starts_with("ses_")) else {
+            return false;
+        };
+        let hechas = datos
+            .get(MARCA_REANUDAS)
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if hechas >= TOPE_REANUDAS {
+            *datos = ctx.proyectar(datos, json!({"status": "sin_entrega"}), &[]);
+            let texto = format!(
+                "[bloqueo] {ticket}: el dev {sesion} terminó su turno sin entregar {id} \
+                 tras {hechas} reanudaciones; quedó sin_entrega. Relánzalo con \
+                 `relay inbox lanzar … --retry` o retíralo con `descartar --motivo`."
+            );
+            ctx.efectos
+                .avisar(pm, ticket, Some("resume:sin-entrega"), &texto);
+            return true;
+        }
+        let texto = format!(
+            "[relay] Tu turno terminó sin entregar {ticket}. Si el trabajo está listo, \
+             entrégalo ahora con `dev_worktree entregar` como dice tu prompt. Si algo \
+             te traba, escríbelo en el reporte y entrega lo que tengas. Reanudación {} de {}.",
+            hechas + 1,
+            TOPE_REANUDAS
+        );
+        if !self.mundo.borrow_mut().reanudar(&sesion, &texto) {
+            return false;
+        }
+        *datos = ctx.proyectar(
+            datos,
+            json!({MARCA_REANUDAS: hechas + 1, MARCA_REANUDADO: ctx.ahora}),
+            &[],
+        );
+        true
     }
 }
 
@@ -215,10 +280,13 @@ impl Regla for Reanudar<'_> {
             .get("de")
             .or_else(|| entry.get("dependencias_abiertas"))
             .unwrap_or(&nulo);
-        let inicio = ["created", "lanzado_ts"]
-            .iter()
-            .find_map(|k| datos.get(*k))
+        // The clock starts at the launch record (`entry.ts`, written when the
+        // dev's session appears), not at `created`: time spent queued behind
+        // a resource guard is not a stopped dev.
+        let inicio = datos
+            .get(MARCA_REANUDADO)
             .or_else(|| entry.get("ts"))
+            .or_else(|| datos.get("created"))
             .or_else(|| datos.get("ts"))
             .and_then(|v| {
                 v.as_f64().or_else(|| {
@@ -227,6 +295,13 @@ impl Regla for Reanudar<'_> {
                         .map(|e| e as f64)
                 })
             });
+        let sesion = datos
+            .get("session")
+            .filter(|s| !s.is_null())
+            .or_else(|| entry.get("session"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        self.sesion = sesion.as_str().map(str::to_string);
         let datos_min = json!({
             "status": datos.get("status"), "commit": datos.get("commit"),
             "resume_enviado": datos.get("resume_enviado"), "espera": datos.get("espera"),
@@ -234,7 +309,12 @@ impl Regla for Reanudar<'_> {
         self.decision = crate::reacciones::resume(&crate::reacciones::Entrada {
             datos: &datos_min,
             de,
-            vivo: self.mundo.borrow().sesion_viva(datos),
+            // The launcher records the session in the launch record; the
+            // receipt may not carry it.
+            vivo: self
+                .mundo
+                .borrow()
+                .sesion_viva(&json!({ "session": sesion })),
             inicio,
             ahora: ctx.ahora,
             tope_s: self.mundo.borrow().tope_detenido_s(proyecto),
@@ -262,6 +342,8 @@ impl Regla for Reanudar<'_> {
                 ctx.efectos
                     .avisar(&pm, &ticket, Some("resume:retomar"), &texto);
             }
+            Some(crate::reacciones::Resume::Esperar { de: None })
+                if self.turno_sin_entrega(ctx, datos, &pm, &ticket, &id) => {}
             Some(crate::reacciones::Resume::Esperar { de }) => {
                 let tipo = if de.is_some() { "ticket" } else { "sin-causa" };
                 let espera = json!({"regla": crate::reacciones::RESUME, "tipo": tipo,
@@ -827,4 +909,40 @@ impl Regla for Registrar<'_> {
             Err(otra) => Err(otra),
         }
     }
+}
+
+// ---------------------------------------------------------------- lanzar
+
+/// Pure decision of the `lanzar` rule over the `lanzables` projection: the
+/// ticket of the first row without a block motive.
+///
+/// `evaluar` already folds the machine quota into the motives, so a free
+/// quota with a launchable request reads exactly as one `None` motive; a
+/// full quota or a blocked board leaves no `None` behind.
+#[must_use]
+pub fn lanzar_first(filas: &[crate::lanzables::Fila]) -> Option<&str> {
+    filas
+        .iter()
+        .find(|f| f.motivo.is_none())
+        .map(|f| f.ticket.as_str())
+}
+
+/// One `lanzar` tick of the motor: the same native tick `relay lanzar`
+/// runs, once (single launcher under the queue lock, quota,
+/// `Harness::lanzar`, receipt). It runs when the projection leaves a row
+/// unblocked or when the queue holds requests a PM already enqueued
+/// (`pendiente`): the PM's own consumer gives up after a few empty passes on
+/// a full quota, and only the motor's tick takes the queue once a slot frees
+/// (2026-12-09: seven enqueued requests waited an hour with room). Otherwise
+/// it is skipped; `vista` keeps one line per exhausted harness.
+pub fn lanzar_tick(
+    tick: &mut impl crate::lanzador::uno::Tick,
+    filas: &[crate::lanzables::Fila],
+    vista: &mut BTreeSet<String>,
+    pendiente: bool,
+) -> crate::lanzador::uno::Resultado {
+    if lanzar_first(filas).is_none() && !pendiente {
+        return crate::lanzador::uno::Resultado::Vacio;
+    }
+    crate::lanzador::uno::uno(tick, vista)
 }

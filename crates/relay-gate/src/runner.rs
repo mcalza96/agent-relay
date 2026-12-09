@@ -258,10 +258,12 @@ pub fn correr(
     // GATE-HANG-TRACE: readers append as bytes arrive, so a run killed at the
     // timeout (or one whose orphan keeps the pipe open) still reports what
     // it printed: the hung test is named in the log instead of lost.
-    let buf_fuera = Arc::new(Mutex::new(Vec::new()));
-    let buf_error = Arc::new(Mutex::new(Vec::new()));
-    let lector_fuera = leer_en(salida_fuera, Arc::clone(&buf_fuera));
-    let lector_error = leer_en(salida_error, Arc::clone(&buf_error));
+    // GATE-LOG-IN-ORDER: both streams append to one buffer as bytes arrive,
+    // so a failing phase's stdout (a `cargo fmt --check` diff) sits next to
+    // its stderr at the end of the log, not above the whole run's stderr.
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let lector_fuera = leer_en(salida_fuera, Arc::clone(&buf));
+    let lector_error = leer_en(salida_error, Arc::clone(&buf));
     let inicio = Instant::now();
     let mut expiro = false;
     loop {
@@ -307,8 +309,7 @@ pub fn correr(
     if lector_error.is_finished() {
         let _ = lector_error.join();
     }
-    let mut salida = volcado(&buf_fuera);
-    salida.push_str(&volcado(&buf_error));
+    let salida = volcado(&buf);
     Ok(Corrida {
         codigo: estado.code(),
         salida,

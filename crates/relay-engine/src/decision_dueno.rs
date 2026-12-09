@@ -84,7 +84,13 @@ fn roles_autoriza(base: &Path) -> HashMap<String, RolEntrada> {
     propios
 }
 
-/// Mailboxes of the roles that hold `accion`.
+/// Mailboxes of the roles that hold `accion`, with no role filtered.
+///
+/// FLUJO-BLOQUEO-SOLO-PM: the PO exclusion lives only at the dev-`[bloqueo]`
+/// copy site (`routing.py::_copiar_bloqueo_al_decisor`), never here: `tecnica`
+/// and `po` share a mailbox in the real gestion, and filtering it here would
+/// also silence the technical delegation that `--pide` and
+/// `autorizacion_citada` (registrar/aprobar/mergear) rely on.
 #[must_use]
 pub fn roles_con_autoriza(accion: &str, base: &Path) -> Vec<String> {
     let r = if accion.starts_with("autoriza:") {
@@ -99,7 +105,7 @@ pub fn roles_con_autoriza(accion: &str, base: &Path) -> Vec<String> {
 }
 
 /// `(mailbox, id, sender, text)` of every `| M-N | … |` row under `root`.
-fn filas_buzon(root: &Path) -> Vec<(String, String, String, String)> {
+pub(crate) fn filas_buzon(root: &Path) -> Vec<(String, String, String, String)> {
     let mut nombres: Vec<PathBuf> = std::fs::read_dir(root)
         .into_iter()
         .flatten()

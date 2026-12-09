@@ -179,6 +179,48 @@ pub fn wait(
     })
 }
 
+/// DROP-MERGED-PRS: takes out of the queue the merge rows whose PR is no
+/// longer open and stops the owner of the running ones, so no suite runs for
+/// a PR already merged by hand. GitHub is asked outside the lock; the lock
+/// only removes ids still live. Returns the removed ids.
+pub fn purge_closed_prs(
+    gestion: &Path,
+    abierta: &dyn Fn(&str, u64) -> Option<bool>,
+) -> Result<Vec<String>, Error> {
+    let candidatas = crate::cola_estado::sin_pr_abierta(&leer(gestion)?, abierta);
+    if candidatas.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (ids, duenos) = con_bloqueo(gestion, || {
+        let mut filas = leer(gestion)?;
+        let vivas: Vec<&Entrada> = filas
+            .iter()
+            .filter(|p| {
+                candidatas.contains(&p.id)
+                    && matches!(p.estado.as_str(), "encolado" | "corriendo" | "espera")
+            })
+            .collect();
+        let ids: Vec<String> = vivas.iter().map(|p| p.id.clone()).collect();
+        let duenos: Vec<i64> = vivas
+            .iter()
+            .filter(|p| p.estado == "corriendo")
+            .filter_map(|p| p.resto.get("dueno").and_then(Value::as_i64))
+            .collect();
+        filas.retain(|p| !ids.contains(&p.id));
+        escribir(gestion, &filas)?;
+        Ok((ids, duenos))
+    })?;
+    for pid in duenos.into_iter().filter(|p| *p > 1) {
+        if let Ok(pid) = i32::try_from(pid) {
+            let _ = nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(pid),
+                nix::sys::signal::Signal::SIGTERM,
+            );
+        }
+    }
+    Ok(ids)
+}
+
 /// Claims the next queued row under the lock and marks it `corriendo` with
 /// the drainer's pid. The order is `cola::orden_por_defecto`; under high load
 /// (`entregas_primero`) deliveries go before merges, the rest unchanged.
@@ -207,6 +249,53 @@ pub fn claim(
         escribir(gestion, &filas)?;
         Ok(Some(filas[i].clone()))
     })
+}
+
+/// Writes the child's pid as the owner of a running row, under the lock.
+/// False when the row is gone or no longer running (nothing is written).
+pub fn anotar_dueno(gestion: &Path, id: &str, pid: u32) -> Result<bool, Error> {
+    con_bloqueo(gestion, || {
+        let mut filas = leer(gestion)?;
+        let Some(fila) = filas
+            .iter_mut()
+            .find(|p| p.id == id && p.estado == "corriendo")
+        else {
+            return Ok(false);
+        };
+        fila.resto.insert("dueno".into(), Value::from(pid));
+        escribir(gestion, &filas)?;
+        Ok(true)
+    })
+}
+
+/// Harvest the registered book verdicts over `interrumpido` rows (GATE-COSECHA
+/// over the book): a verdict row for the request's exact tree lifts the stale
+/// `interrumpido`. Only rewrites when something was harvested.
+pub fn cosechar(gestion: &Path) -> Result<Vec<(String, String)>, Error> {
+    con_bloqueo(gestion, || {
+        let mut filas = leer(gestion)?;
+        let libro = leer_libro(gestion)?;
+        let hechos = crate::cola_estado::cosechar(&mut filas, &libro);
+        if !hechos.is_empty() {
+            escribir(gestion, &filas)?;
+        }
+        Ok(hechos)
+    })
+}
+
+/// Every book row; a missing book is an empty book, broken lines never guess.
+fn leer_libro(gestion: &Path) -> Result<Vec<Value>, Error> {
+    let ruta = crate::delivery::book_path(gestion);
+    let texto = match fs::read_to_string(&ruta) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(io(&ruta, e)),
+    };
+    Ok(texto
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect())
 }
 
 /// Leaves the run's verdict on its row (REGISTRO-MINIMO) under the lock.

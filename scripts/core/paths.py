@@ -27,6 +27,7 @@ TEMPLATES = REPO / "templates"
 # solo por saber dónde vive la cola.
 QUEUE_DIRNAME = ".lanzar"
 TICK_LOCK = "lanzar.lock"
+QUEUE_LOCK = QUEUE_DIRNAME + ".lock"  # the launch-queue lock inside the queue dir
 
 # Identidad de un worktree de dev: la ficha que suelta `dev_worktree.py` junto
 # al gitdir. Un punto de edición para quien decide si una ruta es código de dev.

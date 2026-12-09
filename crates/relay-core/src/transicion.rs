@@ -7,9 +7,11 @@
 
 use crate::avisos_tabla::avisos_de;
 use crate::efecto::Efecto;
-use crate::estado::{Estado, Fase, Intento, Pedido};
+use crate::estado::{Estado, Intento, Pedido};
 use crate::evento::Evento;
 use crate::ids::{ArbolId, IntentoId, NumeroPr, SesionId, Sha};
+
+mod pr;
 
 /// El pedido nuevo mas lo que el motor debe ejecutar fuera de el.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,15 +147,15 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::PrAbierta { pr, head, .. } => match p.estado() {
-            Estado::EnRevision | Estado::PrAbierta { .. } => abrir_pr(p, *pr, head),
-            Estado::Firmada { .. } => abrir_pr(p, *pr, head),
+            Estado::EnRevision | Estado::PrAbierta { .. } => pr::abrir_pr(p, *pr, head),
+            Estado::Firmada { .. } => pr::abrir_pr(p, *pr, head),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::Firmada { head, .. } => match p.estado() {
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => firmar(p, head),
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } => pr::firmar(p, head),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
@@ -161,7 +163,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::EncoladaMerge { .. } => match p.estado() {
-            Estado::Firmada { .. } | Estado::EnColaMerge => encolar(p),
+            Estado::Firmada { .. } | Estado::EnColaMerge => pr::encolar(p),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
             Estado::PrAbierta { .. } | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
@@ -169,7 +171,7 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::Mergeada { .. } => match p.estado() {
-            Estado::EnColaMerge | Estado::Mergeado => mergear(p),
+            Estado::EnColaMerge | Estado::Mergeado => pr::mergear(p),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
             Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
@@ -225,6 +227,15 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::GateTerminado { head, verde, .. } => match p.estado() {
+            Estado::EnColaMerge => pr::terminar_gate(p, head, *verde),
+            Estado::Mergeado if *verde => pr::terminar_gate(p, head, true),
+            Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
+            Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
+            Estado::Mergeado | Estado::Cerrado | Estado::Detenido => Err(invalida(p, e)),
+            Estado::Caido | Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
     }
 }
@@ -282,69 +293,6 @@ fn revisar(p: &Pedido, arbol: &ArbolId) -> Result<Transicion, Rechazo> {
             Efecto::obligacion("pm", "revision_min"),
         ],
     ))
-}
-
-fn abrir_pr(p: &Pedido, pr: NumeroPr, head: &Sha) -> Result<Transicion, Rechazo> {
-    let mut base = p.clone();
-    con_pr(&mut base, pr)?;
-    let primera = base.estado().fase() == Fase::EnRevision;
-    let mut efectos = vec![];
-    if primera {
-        efectos.push(Efecto::obligacion("po", "firma"));
-    }
-    Ok(mover(
-        &base,
-        Estado::PrAbierta {
-            pr: Some(pr),
-            head: Some(head.clone()),
-        },
-        efectos,
-    ))
-}
-
-fn firmar(p: &Pedido, head: &Sha) -> Result<Transicion, Rechazo> {
-    if p.pr().is_none() {
-        return Err(Rechazo::PrSinRegistrar);
-    }
-    match p.estado() {
-        Estado::Firmada { head: Some(h) } if h == head => Ok(mover(
-            p,
-            Estado::Firmada {
-                head: Some(head.clone()),
-            },
-            vec![],
-        )),
-        Estado::PrAbierta { head: Some(h), .. } | Estado::Firmada { head: Some(h) }
-            if h != head =>
-        {
-            Err(Rechazo::HeadDistinto)
-        }
-        Estado::PrAbierta { .. } | Estado::Firmada { .. } => Ok(mover(
-            p,
-            Estado::Firmada {
-                head: Some(head.clone()),
-            },
-            vec![],
-        )),
-        _ => Err(Rechazo::HeadDistinto),
-    }
-}
-
-fn encolar(p: &Pedido) -> Result<Transicion, Rechazo> {
-    if p.estado().fase() == Fase::EnColaMerge {
-        // `Rojo{Base}`: espera a main verde; se avisa al duenyo de main.
-        Ok(mover(
-            p,
-            Estado::EnColaMerge,
-            vec![Efecto::obligacion("pm-urgencias", "arreglar_main")],
-        ))
-    } else {
-        Ok(mover(p, Estado::EnColaMerge, vec![]))
-    }
-}
-
-fn mergear(p: &Pedido) -> Result<Transicion, Rechazo> {
-    Ok(mover(p, Estado::Mergeado, vec![]))
 }
 
 fn cerrar(p: &Pedido) -> Result<Transicion, Rechazo> {

@@ -99,13 +99,13 @@ reenviarlo sin comprobar en el runtime qué ocurrió. Los claims anteriores a es
 no se adjudican a una sesión por parecido de título.
 
 Una entrega existente o una sesión terminada con éxito bloquea otro encargo del mismo ticket.
-Después de revisar y devolver el trabajo, el PM usa `inbox.py lanzar ... --retry` con el prompt
+Después de revisar y devolver el trabajo, el PM usa `relay inbox lanzar ... --retry` con el prompt
 de devolución. El indicador queda registrado; no permite saltar un pedido activo o incierto.
 Al relanzar, el recibo `delivered` del intento anterior pasa a `superseded` con
 `superseded_by` apuntando al pedido nuevo: deja de contar como entrega abierta. Su worktree
 queda en disco hasta que se retire; si su PR ya se mergeó, se cierra con `cerrar` como cualquier otra entrega.
 
-El PM encola devs con `inbox.py lanzar inbox/ --pm PM-x --ticket CAL-n --prompt <ruta> --repo <aplicación>` en
+El PM encola devs con `relay inbox lanzar inbox/ --pm PM-x --ticket CAL-n --prompt <ruta> --repo <aplicación>` en
 `inbox/.lanzar/`; el plugin del servicio los lanza con `opencode run --title "dev <ticket>"`.
 `inbox/.lanzar/log` guarda la trazabilidad (pm, ticket, session, prompt); el título `dev <ticket>`
 permite a `medir-agentes.py` distinguir devs de PMs. Tope: 10 devs en la máquina, sin tope por PM
@@ -243,7 +243,7 @@ Antes (2026-11-10): Por qué (2026-11-10): repost fueron 5 PR de PM-nucleo en un
 
 ```bash
 dev_worktree.py linea abrir inbox/ --linea repost --pm PM-x --repo <aplicación>   # rama pm/repost desde main
-inbox.py lanzar inbox/ --pm PM-x --ticket SIM-n --prompt <ruta> --repo <aplicación> --linea repost
+relay inbox lanzar inbox/ --pm PM-x --ticket SIM-n --prompt <ruta> --repo <aplicación> --linea repost
 dev_worktree.py integrar inbox/ --pedido <id>          # tras verificar la entrega: merge --no-ff a pm/repost
 dev_worktree.py linea sincronizar inbox/ --linea repost # trae origin/main con merge, nunca rebase
 dev_worktree.py registrar-pr inbox/ --linea repost --pr <n> --sha <head de pm/repost>

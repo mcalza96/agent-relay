@@ -31,7 +31,8 @@ fn mostrar_lote(payload: &Value, ids: &[Value]) -> i32 {
         .filter_map(Value::as_str)
         .filter_map(|s| PedidoId::nuevo(s).ok())
         .collect();
-    let raiz = PathBuf::from(payload.get("inbox").and_then(Value::as_str).unwrap_or("."));
+    let raw = PathBuf::from(payload.get("inbox").and_then(Value::as_str).unwrap_or("."));
+    let raiz = relay_core::inbox::resolve_inbox(&raw);
     // PANEL-SIN-CREAR-BASE: a read never creates the event DB (the panel
     // must leave the management dir byte for byte as it found it).
     let ruta = relay_log::ruta_db(&raiz);
@@ -83,7 +84,9 @@ pub fn mostrar(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let raiz = PathBuf::from(payload.get("inbox").and_then(Value::as_str).unwrap_or("."));
+    let raiz = relay_core::inbox::resolve_inbox(&PathBuf::from(
+        payload.get("inbox").and_then(Value::as_str).unwrap_or("."),
+    ));
     let base = match relay_log::conectar(&relay_log::ruta_db(&raiz)) {
         Ok(base) => base,
         Err(e) => {
@@ -135,7 +138,8 @@ pub fn transicionar(args: &[String]) -> i32 {
         }
     };
     let datos = payload.get("datos").cloned().unwrap_or_default();
-    let raiz = PathBuf::from(payload.get("inbox").and_then(Value::as_str).unwrap_or("."));
+    let raw = PathBuf::from(payload.get("inbox").and_then(Value::as_str).unwrap_or("."));
+    let raiz = relay_core::inbox::resolve_inbox(&raw);
     let mut base = match relay_log::conectar(&relay_log::ruta_db(&raiz)) {
         Ok(base) => base,
         Err(e) => {

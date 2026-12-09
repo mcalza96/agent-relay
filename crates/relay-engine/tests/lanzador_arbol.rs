@@ -1,0 +1,215 @@
+//! The dev worktree of the Rust launcher (RUST-91A-LANZADOR L3): prompt, prepare, seed.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[test]
+fn the_dev_prompt_points_to_the_worktree_and_gestion_and_closes_with_the_pm() {
+    use relay_engine::lanzador::prompt::{armar, Contexto};
+    let d = tempfile::tempdir().unwrap();
+    let g = d.path().join("g");
+    std::fs::create_dir_all(g.join("epic-x")).unwrap();
+    let (gs, wt) = (g.to_str().unwrap().to_string(), d.path().join("wt"));
+    std::fs::create_dir_all(&wt).unwrap();
+    let mut c = Contexto {
+        id: "P1",
+        ticket: "T",
+        pm: "PM-a",
+        root: "/g/inbox",
+        project: "/repo",
+        gestion: &gs,
+        directorio: wt.to_str().unwrap(),
+        rama: "dev/P1",
+        base: "abc",
+        aviso_pm: "relay inbox send --to PM-a x",
+        helper: "dw.py",
+        ref_preview: "/r/pr-preview.md",
+        solo_lectura: None,
+    };
+    let p = armar(
+        "Lee epic-x/T.md y /repo/src/a.rs, no /repo2 ni /g/inbox/PM-a.md",
+        &c,
+    );
+    assert!(
+        p.contains(&format!("{gs}/epic-x/T.md")),
+        "gestion path made absolute"
+    );
+    assert!(
+        p.contains(&format!("{}/src/a.rs", c.directorio))
+            && p.contains("/repo2")
+            && p.contains("/g/inbox/PM-a.md")
+    );
+    assert!(
+        p.contains("5. Tell the PM: `relay inbox send --to PM-a x`")
+            && p.contains("--pedido P1 --commit <SHA>")
+    );
+    c.solo_lectura = Some("cerrar P1");
+    let ro = armar("ya: inbox send --to PM-a hecho", &c);
+    assert!(
+        !ro.contains("5. Tell the PM")
+            && ro.contains("solo lectura (P1)")
+            && ro.contains("cerrar P1")
+    );
+}
+
+#[test]
+fn prepare_creates_the_locked_worktree_once_and_refuses_another_requests_folder() {
+    use relay_engine::lanzador::preparar::{preparar, Comprobaciones};
+    use relay_git::arbol::{Git, GitCli};
+    use std::path::Path;
+    struct C;
+    impl Comprobaciones for C {
+        fn main_fresco(&self, p: &Path) -> Result<String, String> {
+            GitCli
+                .correr(p, &["rev-parse", "HEAD"])
+                .map_err(|e| e.to_string())
+        }
+        fn lanzable(&self, _: &Path, _: &serde_json::Value) -> Result<(), String> {
+            Ok(())
+        }
+        fn linea_al_dia(&self, _: &serde_json::Value, _: &Path, _: &str) -> Result<String, String> {
+            Err("sin línea".into())
+        }
+        fn validar_base(&self, _: &Path, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn sembrar(&self, _: &Path, _: &Path) {}
+    }
+    let d = tempfile::tempdir().unwrap();
+    let d = d.path().canonicalize().unwrap();
+    let (repo, root) = (d.join("app"), d.join("g/inbox"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    for a in [
+        &["init", "-q", "-b", "main"][..],
+        &[
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "user.name=a",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ],
+    ] {
+        GitCli.correr(&repo, a).unwrap();
+    }
+    let e = serde_json::json!({"id": "P1"});
+    let m = preparar(&GitCli, &C, &root, &repo, &e).unwrap();
+    let dir = d.join(".scrum-worktrees/app/P1");
+    assert_eq!(m["directory"], dir.to_string_lossy().as_ref());
+    assert_eq!(m["branch"], "dev/P1");
+    assert!(GitCli
+        .correr(&repo, &["worktree", "list", "--porcelain"])
+        .unwrap()
+        .contains("locked"));
+    assert_eq!(
+        preparar(&GitCli, &C, &root, &repo, &e).unwrap(),
+        m,
+        "recovered, not recreated"
+    );
+    let otro = serde_json::json!({"id": "P1", "rama_pr": "feat/x"});
+    assert!(preparar(&GitCli, &C, &root, &repo, &otro)
+        .unwrap_err()
+        .contains("otro pedido"));
+}
+
+#[test]
+fn the_seed_pins_the_trees_own_target_and_keeps_a_versioned_config() {
+    use relay_engine::lanzador::preparar::sembrar;
+    let d = tempfile::tempdir().unwrap();
+    let (app, wt) = (d.path().join("app"), d.path().join("wt"));
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&wt).unwrap();
+    std::fs::write(wt.join("Cargo.toml"), "").unwrap();
+    std::env::remove_var("CARGO_TARGET_DIR");
+    sembrar(&app, &wt).unwrap();
+    let c = std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap();
+    assert!(c.contains(&format!("{}/target", wt.canonicalize().unwrap().display())));
+    std::fs::write(wt.join(".cargo/config.toml"), "propio").unwrap();
+    sembrar(&app, &wt).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap(),
+        "propio"
+    );
+}
+
+#[test]
+fn a_project_without_its_canonical_entries_is_refused_before_the_worktree() {
+    use relay_engine::lanzador::comprobar::Reales;
+    use relay_engine::lanzador::preparar::Comprobaciones;
+    use relay_git::arbol::GitCli;
+    let d = tempfile::tempdir().unwrap();
+    let r = Reales {
+        root: d.path(),
+        git: &GitCli,
+    };
+    let e = r.validar_base(d.path(), "abc", "abc").unwrap_err();
+    assert!(
+        e.starts_with("instala las entradas canónicas antes de lanzar: "),
+        "{e}"
+    );
+    assert!(e.contains("CLAUDE.md"), "{e}");
+}
+
+#[test]
+fn the_seed_carries_the_projects_build_cache_into_cargo() {
+    use relay_config::cache_arbol::{asegurar, Estado};
+    let d = tempfile::tempdir().unwrap();
+    let wt = d.path();
+    std::fs::write(wt.join("Cargo.toml"), "").unwrap();
+    let mut cache = std::collections::BTreeMap::new();
+    cache.insert("RUSTC_WRAPPER".to_string(), "sccache".to_string());
+    cache.insert("SCCACHE_DIR".to_string(), "/c/build \"cache\"".to_string());
+    cache.insert("PATH".to_string(), "/shims:/bin".to_string());
+    std::fs::create_dir_all(wt.join(".cargo")).unwrap();
+    std::fs::write(
+        wt.join(".cargo/config.toml"),
+        "[build]\ntarget-dir = \"/wt/target\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        asegurar(&cache, wt, true).unwrap(),
+        Estado::Faltaban(vec!["build.rustc-wrapper".into(), "env.SCCACHE_DIR".into()])
+    );
+    let v: toml::Value =
+        toml::from_str(&std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap()).unwrap();
+    assert_eq!(v["build"]["target-dir"].as_str(), Some("/wt/target"));
+    assert_eq!(v["build"]["rustc-wrapper"].as_str(), Some("sccache"));
+    assert_eq!(v["env"]["SCCACHE_DIR"].as_str(), Some("/c/build \"cache\""));
+    assert!(v["env"].get("PATH").is_none());
+    assert!(v["env"].get("RUSTC_WRAPPER").is_none());
+    assert_eq!(asegurar(&cache, wt, true).unwrap(), Estado::Activa);
+    assert_eq!(
+        asegurar(&std::collections::BTreeMap::new(), wt, true).unwrap(),
+        Estado::NoAplica
+    );
+}
+
+#[test]
+fn the_cache_never_overrides_what_the_trees_owner_set_and_a_dry_run_writes_nothing() {
+    use relay_config::cache_arbol::{asegurar, Estado};
+    let d = tempfile::tempdir().unwrap();
+    let wt = d.path();
+    std::fs::write(wt.join("Cargo.toml"), "").unwrap();
+    std::fs::create_dir_all(wt.join(".cargo")).unwrap();
+    let propio = "[build]\nrustc-wrapper = \"mio\"\n";
+    std::fs::write(wt.join(".cargo/config.toml"), propio).unwrap();
+    let mut cache = std::collections::BTreeMap::new();
+    cache.insert("RUSTC_WRAPPER".to_string(), "sccache".to_string());
+    cache.insert("SCCACHE_DIR".to_string(), "/c".to_string());
+    assert_eq!(
+        asegurar(&cache, wt, false).unwrap(),
+        Estado::Faltaban(vec!["env.SCCACHE_DIR".into()])
+    );
+    assert_eq!(
+        std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap(),
+        propio
+    );
+    let sin_cargo = tempfile::tempdir().unwrap();
+    assert_eq!(
+        asegurar(&cache, sin_cargo.path(), true).unwrap(),
+        Estado::NoAplica
+    );
+    assert!(!sin_cargo.path().join(".cargo").exists());
+}

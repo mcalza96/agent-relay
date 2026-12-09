@@ -1,0 +1,297 @@
+//! The launch's real effects (RUST-91A-LANZADOR L3): the `Mundo` the
+//! launcher runs with outside tests. Each method is one of
+//! `launch._launch_entry`'s side effects, delegated to the module that
+//! already ports it.
+
+use super::comprobar::{skill, Reales};
+use super::lanzar::{FallaCli, Mundo};
+use super::prompt::{armar, Contexto};
+use super::tick::qdir;
+use crate::consumidor::ahora_iso;
+use relay_git::arbol::Git;
+use relay_harness::arrancar::{arrancar, LIMITE_CLI};
+use relay_harness::lanzar_opencode::{Arranque, Lanzar};
+use relay_harness::sesion::Opencode;
+use serde_json::{json, Value};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// Minutes a harness stays paused after a quota refusal (`cuota_reanudar`).
+pub const CUOTA_REANUDAR_MIN: u64 = 60;
+
+fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+/// The `relay` argv a dev types (`turn.cita_para`): the project's pyz in
+/// binary mode, else the installed skill's `relay.py`.
+#[must_use]
+pub fn relay_para(project: &Path) -> String {
+    let ruta = super::comprobar::pyz(project)
+        .or_else(|| {
+            std::env::var("RELAY_PY")
+                .ok()
+                .filter(|r| !r.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| skill().join("scripts/relay.py"));
+    format!(
+        "python3 {}",
+        relay_gate::runner::citar(&ruta.to_string_lossy())
+    )
+}
+
+pub(crate) fn cita(partes: &[&str]) -> String {
+    partes
+        .iter()
+        .map(|p| relay_gate::runner::citar(p))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The real world of one launch.
+pub struct Real<'a, G: Git> {
+    pub root: &'a Path,
+    /// `relay` binary for notices and the dev watcher.
+    pub relay: Option<&'a Path>,
+    pub git: &'a G,
+    pub adapter: &'a dyn Lanzar,
+    pub harness: &'a str,
+    /// CLI of the harness (`opencode`, `claude`).
+    pub binario: &'a str,
+    pub modelo: Option<&'a str>,
+    pub opencode: Option<Opencode>,
+    pub corriendo: &'a dyn Fn(&Value) -> Option<bool>,
+}
+
+impl<G: Git> Real<'_, G> {
+    fn ruta(entry: &Value) -> PathBuf {
+        PathBuf::from(s(entry, "_path"))
+    }
+
+    /// Spawns `relay lanzar vigia` for the dev, detached from the launcher.
+    fn vigilar(&self, entry: &Value, sid: &str, pid: u32, salida: &Path) {
+        let Some(relay) = self.relay else { return };
+        let _ = Command::new(relay)
+            .args(["lanzar", "vigia"])
+            .arg(self.root)
+            .args([
+                "--sid",
+                sid,
+                "--pid",
+                &pid.to_string(),
+                "--harness",
+                self.harness,
+            ])
+            .args(["--ticket", s(entry, "ticket"), "--pm", s(entry, "pm")])
+            .arg("--salida")
+            .arg(salida)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn();
+    }
+}
+
+impl<G: Git> Mundo for Real<'_, G> {
+    fn preparar(&mut self, entry: &Value) -> Result<Value, String> {
+        let mut pedido = entry.clone();
+        let extra = super::rama_pr::reusar(self.root, entry);
+        if let (Some(p), Some(e)) = (
+            pedido.as_object_mut(),
+            extra.as_ref().and_then(Value::as_object),
+        ) {
+            p.extend(e.clone());
+        }
+        let c = Reales {
+            root: self.root,
+            git: self.git,
+        };
+        let mut marca = super::preparar::preparar(
+            self.git,
+            &c,
+            self.root,
+            Path::new(s(entry, "project")),
+            &pedido,
+        )?;
+        if let (Some(m), Some(e)) = (
+            marca.as_object_mut(),
+            extra.as_ref().and_then(Value::as_object),
+        ) {
+            for (k, v) in e {
+                m.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
+        Ok(marca)
+    }
+
+    fn escribir(&mut self, entry: &Value) -> Result<(), String> {
+        let _candado = relay_request::lineas_descarte::candado_lanzar(self.root)?;
+        super::reserva::escribir(self.root, &Self::ruta(entry), entry, &ahora_iso()).map(|_| ())
+    }
+
+    fn arrancar(&mut self, entry: &Value, prompt: &str) -> Result<String, FallaCli> {
+        let a = Arranque {
+            binario: self.binario,
+            titulo: s(entry, "title"),
+            perfil: entry.get("perfil").and_then(Value::as_str),
+            expected: entry.get("expected").and_then(Value::as_str),
+            buzon: &format!("dev-{}", s(entry, "ticket")),
+            modelo: self.modelo,
+        };
+        let cmd = self.adapter.comando(&a).map_err(FallaCli::Otra)?;
+        let salida = qdir(self.root).join(format!("{}.out", s(entry, "id")));
+        let adapter = self.adapter;
+        match arrancar(
+            &cmd,
+            prompt,
+            Path::new(s(entry, "directory")),
+            &salida,
+            &|l| adapter.sesion_de_linea(l),
+            LIMITE_CLI,
+        ) {
+            Ok((sid, pid)) => {
+                self.vigilar(entry, &sid, pid, &salida);
+                Ok(sid)
+            }
+            Err(f) if adapter.cuota_agotada(&f.salida) => {
+                let ahora = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                Err(FallaCli::Cuota {
+                    harness: self.harness.to_string(),
+                    reanudar: Some(relay_gate::delivery::iso_utc(
+                        ahora + CUOTA_REANUDAR_MIN * 60,
+                    )),
+                })
+            }
+            Err(f) => Err(FallaCli::Otra(if f.salida.is_empty() {
+                format!("el CLI terminó sin sessionID (código {:?})", f.codigo)
+            } else {
+                f.salida
+            })),
+        }
+    }
+
+    fn sesion_recuperada(&mut self, entry: &Value) -> Option<String> {
+        self.opencode
+            .as_ref()?
+            .sesion_por_titulo(s(entry, "title"))
+            .ok()
+            .flatten()
+    }
+
+    fn registrar(&mut self, entry: &Value, sid: &str) -> Result<(), String> {
+        super::registrar::registrar(self.root, entry, sid, self.harness, &ahora_iso())
+    }
+
+    fn registrada(&mut self, id: &str) -> Option<String> {
+        super::cuota::registros(self.root)
+            .into_iter()
+            .find(|e| s(e, "id") == id)
+            .and_then(|e| e.get("session")?.as_str().map(str::to_string))
+    }
+
+    fn mover(&mut self, entry: &mut Value, sufijo: &str) -> Result<(), String> {
+        let origen = Self::ruta(entry);
+        let base = origen.to_string_lossy();
+        let raiz = base.trim_end_matches(".claim").trim_end_matches(".json");
+        let destino = if sufijo == ".json" {
+            format!("{raiz}.json")
+        } else {
+            format!("{raiz}.json{sufijo}")
+        };
+        std::fs::rename(&origen, &destino).map_err(|e| e.to_string())?;
+        if let Some(m) = entry.as_object_mut() {
+            m.insert("_path".into(), json!(destino));
+        }
+        Ok(())
+    }
+
+    fn pausar_harness(&mut self, harness: &str, reanudar: Option<&str>) {
+        let _ = super::pausa::atender(
+            self.root,
+            self.relay,
+            harness,
+            reanudar.unwrap_or(""),
+            self.corriendo,
+        );
+    }
+
+    fn avisar(&mut self, entry: &Value, msg: &str) {
+        super::aviso::avisar(self.root, self.relay, entry, msg);
+    }
+
+    fn omitir_tick(&mut self, motivo: &str) {
+        println!("{}", super::tick::omitido(self.root, motivo));
+    }
+
+    fn prompt(&mut self, entry: &Value) -> String {
+        let (root, project, id, ticket, pm) = (
+            self.root.to_string_lossy().to_string(),
+            s(entry, "project"),
+            s(entry, "id"),
+            s(entry, "ticket"),
+            s(entry, "pm"),
+        );
+        let relay = relay_para(Path::new(if project.is_empty() {
+            root.as_str()
+        } else {
+            project
+        }));
+        let aviso_pm = format!(
+            "{relay} {}",
+            cita(&[
+                "inbox",
+                "send",
+                "--to",
+                pm,
+                "--from",
+                &format!("dev-{ticket}"),
+                &root,
+                &format!("[listo] {ticket} reported: <report path>")
+            ])
+        );
+        let helper = format!("{relay} dev_worktree");
+        let cerrar = format!(
+            "python3 dev_worktree.py {}",
+            cita(&[
+                "cerrar",
+                &self
+                    .root
+                    .canonicalize()
+                    .unwrap_or_else(|_| self.root.into())
+                    .to_string_lossy(),
+                "--pedido",
+                id,
+                "--sin-merge",
+                "--reporte",
+                "<ruta-del-reporte>"
+            ])
+        );
+        let solo = crate::proyeccion::status::lane(Path::new(s(entry, "gestion")), ticket)
+            .as_deref()
+            == Some(crate::proyeccion::status::SOLO_LECTURA);
+        let preview = skill().join("references/pr-preview.md");
+        armar(
+            s(entry, "_prompt_text"),
+            &Contexto {
+                id,
+                ticket,
+                pm,
+                root: &root,
+                project,
+                gestion: s(entry, "gestion"),
+                directorio: s(entry, "directory"),
+                rama: s(entry, "branch"),
+                base: s(entry, "base"),
+                aviso_pm: &aviso_pm,
+                helper: &helper,
+                ref_preview: &preview.to_string_lossy(),
+                solo_lectura: solo.then_some(cerrar.as_str()),
+            },
+        )
+    }
+}

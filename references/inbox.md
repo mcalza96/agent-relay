@@ -36,6 +36,18 @@ nothing shows whether the other PM read it.
     el ítem escala al PO una sola vez. `[oportunidades]` queda para lo que pide decisión del PO.
   - Un `[bloqueo]` de PM al PO sin `?` («¿…?» o «dime cuál») se entrega igual, pero como
     `[aviso] reclasificado: sin pregunta`: no pide respuesta y no cuenta como obligación.
+  - OBLIGATIONS-ONE-STORE: an obligation is a row in `inbox/.relay/eventos.db`, opened by
+    `relay inbox send` itself. It opens for an `[encargo]` to a PM, any `[bloqueo]` from a
+    person (dev, PM, PO), and a PM's `[decisión]` to the PO. The PO's `[decisión]` to a PM is a
+    directive and opens nothing. A `dev-<TICKET>` sender implies `--objeto ticket:<TICKET>`.
+    It closes with `--re M-NNN` from whoever owes it (never a `[respuesta]` to the PO on
+    an encargo with an object: refused, it closes alone when the request is launched or
+    delivered), by itself when its object moves
+    (ticket relaunched, delivered or discarded; PR re-registered or closed), or when its
+    own sender withdraws it (`relay inbox retract <inbox> M-NNN --from <sender> "<reason>"`,
+    `cierre = "retirado: <reason>"`; someone else's row never closes). Open rows are
+    reminded after 30 min and escalated after 60. The technical role's own open rows go to
+    the owner as `[al-dueño]`. No pattern over the mailbox text decides what is pending.
 
   - Un `[aviso]` con imperativo en las primeras palabras (`haz`, `avanza`, `pide`, `corrige`,
     `lanza`, `revisa`, `cierra`) **sí despierta**: la skill ya dice que se trata como encargo.

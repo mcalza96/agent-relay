@@ -37,8 +37,6 @@ def _ctx() -> dict:
     return _EXTRA
 
 
-def _barrido(): return _ctx()["barrido"]
-def _focus(): return _ctx()["focus"]
 def _gestion(): return _ctx()["gestion"]
 def _buzon(): return _ctx()["inbox"]
 def _registro(): return _ctx()["pm_sessions"]
@@ -86,7 +84,7 @@ NUDGE = (NUDGE_MARK + ": {pm} lleva {minutes} min sin actividad. Relee tu STATUS
          "reportes por verificar, o cupo de devs libre y tickets pending sin dependencia abierta, "
          "avanza ahora. Si todo lo que queda espera al dueño o a otro PM, dilo en una línea: qué "
          "esperas y de quién.")
-# DESPERTAR-CON-MENSAJES: el texto lo construye `inbox.aviso_wake`; aquí no
+# DESPERTAR-CON-MENSAJES: el texto lo construye `relay despertar` (Rust); aquí no
 # queda ni `TEXT` ni formato propio.
 # Cada cuánto corre el barrido instalado (BARRIDO-SIN-CHECK, alcance 3): 300 s,
 # igual que el job operativo cl.jitdata.<repo>.sweep.
@@ -116,26 +114,6 @@ def _signers(db: sqlite3.Connection, sid: str) -> set[str]:
     return {plain(n) for (datos,) in filas for cmd in commands(datos)
             for n in _FIRMA.findall(cmd)}
 
-def _read_rows(db: sqlite3.Connection, candidatas=None):
-    """Compatibilidad con dos tests fuera de `## Files` que aún importan este nombre.
-
-    LECTURA-ACOTADA borró el escaneo global (6,21 s): ya no lee la tabla entera,
-    solo las sesiones que se le pasan. Ninguna ruta de producción lo llama; la
-    lectura real vive en `find_all_sessions`, acotada por cursor o por índice.
-    """
-    if not candidatas:
-        return []
-    marcas = ",".join("?" for _ in candidatas)
-    return db.execute(
-        "select m.session_id, s.directory, m.data from session_message m"
-        " join session_v2 s on s.id = m.session_id"
-        " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
-        " and m.session_id in (" + marcas + ")"
-        " and (m.data like '%inbox.py read %' or m.data like '%relay.py inbox read %'"
-        " or m.data like '%relay.pyz inbox read %'"
-        " or m.data like '%relay inbox read %') order by m.time_created desc",
-        tuple(candidatas)).fetchall()
-
 def _identidad(db: sqlite3.Connection, sid: str, cache: dict | None) -> tuple:
     """(addressee, signers) de la sesión, memoizados dentro de un mismo barrido."""
     if cache is not None and sid in cache:
@@ -146,7 +124,7 @@ def _identidad(db: sqlite3.Connection, sid: str, cache: dict | None) -> tuple:
     return ident
 
 def _find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
-                      _ident: dict | None = None) -> list[str]:
+                      _ident: dict | None = None, solo: str | None = None) -> list[str]:
     """Todas las sesiones que cumplen la regla de find_session, de nueva a vieja.
 
     La primera es la vigente (lo que find_session retorna); el resto son reemplazadas.
@@ -156,47 +134,33 @@ def _find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
     read = re.compile(r"(?:inbox\.py|relay(?:\.py|\.pyz)?\s+inbox)\s+read\s+(\S+)\s+" + re.escape(pm) + r"(?![\w.-])")
     real = os.path.realpath(root)
     out: list[str] = []
-    candidatas = _barrido().CANDIDATAS_REAP.get(root)
     likes = (f"%inbox.py read %{pm}%", f"%relay.py inbox read %{pm}%",
              f"%relay.pyz inbox read %{pm}%", f"%relay inbox read %{pm}%")
-    if candidatas is not None:
-        # REAP-COSTO: dentro del reap solo se leen mensajes de las sesiones que
-        # el cursor marcó como nuevas (o dentro de su ventana de inactividad).
-        # Con el conjunto vacío no se toca session_message: ni una consulta.
-        if not candidatas:
-            return []
-        marcas = ",".join("?" for _ in candidatas)
-        rows = db.execute(
-            "select m.session_id, s.directory, m.data from session_message m"
-            " join session_v2 s on s.id = m.session_id"
-            " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
-            " and m.session_id in (" + marcas + ")"
-            " and (m.data like ? or m.data like ? or m.data like ? or m.data like ?) order by m.time_created desc limit 500",
-            (*candidatas, *likes)).fetchall()
-    else:
-        # LECTURA-ACOTADA: la rama de respaldo ya no hace un LIKE global sobre
-        # session_message (6,33 s con la base real). Primero se toman como máximo
-        # 500 sesiones top-level no archivadas (índice `session_v2_parent_idx`)
-        # y luego se buscan sus lecturas por `session_id` (índice compuesto),
-        # nunca por el tamaño de la tabla de mensajes.
-        try:
-            ids = [r[0] for r in db.execute(
-                "select id from session_v2 where parent_id is null and time_archived is null"
-                " order by time_created desc limit 500")]
-        except sqlite3.OperationalError:  # fixture sin time_created (test_dist_modo)
-            ids = [r[0] for r in db.execute(
-                "select id from session_v2 where parent_id is null and time_archived is null"
-                " limit 500")]
-        if not ids:
-            return []
-        marcas = ",".join("?" for _ in ids)
-        rows = db.execute(
-            "select m.session_id, s.directory, m.data from session_message m"
-            " join session_v2 s on s.id = m.session_id"
-            " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
-            " and m.session_id in (" + marcas + ")"
-            " and (m.data like ? or m.data like ? or m.data like ? or m.data like ?) order by m.time_created desc limit 500",
-            (*ids, *likes)).fetchall()
+    # LECTURA-ACOTADA: la rama de respaldo ya no hace un LIKE global sobre
+    # session_message (6,33 s con la base real). Primero se toman como máximo
+    # 500 sesiones top-level no archivadas (índice `session_v2_parent_idx`)
+    # y luego se buscan sus lecturas por `session_id` (índice compuesto),
+    # nunca por el tamaño de la tabla de mensajes.
+    # `solo`: adopting one session only asks whether that one read the mailbox;
+    # scanning 500 sessions over the real base hit PLAZO_DB_S (costos, 12-09).
+    try:
+        ids = [solo] if solo else [r[0] for r in db.execute(
+            "select id from session_v2 where parent_id is null and time_archived is null"
+            " order by time_created desc limit 500")]
+    except sqlite3.OperationalError:  # fixture sin time_created (test_dist_modo)
+        ids = [r[0] for r in db.execute(
+            "select id from session_v2 where parent_id is null and time_archived is null"
+            " limit 500")]
+    if not ids:
+        return []
+    marcas = ",".join("?" for _ in ids)
+    rows = db.execute(
+        "select m.session_id, s.directory, m.data from session_message m"
+        " join session_v2 s on s.id = m.session_id"
+        " where m.type = 'assistant' and s.parent_id is null and s.time_archived is null"
+        " and m.session_id in (" + marcas + ")"
+        " and (m.data like ? or m.data like ? or m.data like ? or m.data like ?) order by m.time_created desc limit 500",
+        (*ids, *likes)).fetchall()
     for sid, cwd, data in rows:
         if sid in out:
             continue  # una sesión con varias lecturas cuenta una vez
@@ -324,53 +288,6 @@ def _has_inbox_send(db: sqlite3.Connection, sid: str, to: str | None = None) -> 
     return any(("inbox.py send" in cmd or "inbox send" in cmd) and (want is None or want.search(cmd))
                for cmd, _ in _shell_calls(db, sid))
 
-def _has_delivery_evidence(db: sqlite3.Connection, sid: str, ticket: str | None,
-                           repo: str, root: str) -> bool:
-    """Delegación de la evidencia de entrega al núcleo."""
-    return _nucleo().evidencia_entrega(
-        sid, ticket, repo, root, lambda: _has_inbox_send(db, sid))
-
-def _resolve_pm(db: sqlite3.Connection, root: str, sid: str, title: str | None,
-                parent_id) -> str:
-    # 1) registro de lanzamiento del buzón, por el lector canónico
-    for e in _buzon().launch_records(root):
-        if e.get("session") == sid and e.get("pm"):
-            return e["pm"]
-    # 2) addressee del dev — solo si es PM/PO, no "dev"
-    try:
-        pm = _addressee(db, sid)
-        if pm and _roles().es_pm(pm, root):
-            return pm
-    except Exception:
-        pass
-    # 3) parent
-    if parent_id:
-        try:
-            pm2 = _addressee(db, parent_id)
-            if pm2 and _roles().es_pm(pm2, root):
-                return pm2
-        except Exception:
-            pass
-        # fallback: parent may be a dev too, try its parent recursively? busca por title en STATUS
-        # si parent no tiene PM, busca el PM del ticket en STATUS
-
-    # 4) signers
-    try:
-        s = _signers(db, sid)
-        for n in s:
-            if n.startswith("PM-"):
-                return n
-        if s:
-            return next(iter(s))
-    except Exception:
-        pass
-    # 5) inferir del ticket en STATUS
-    ticket = _nucleo()._ticket_from_title(title) or _ticket_from_prompt(db, sid)
-    if ticket:
-        gr = os.path.dirname(root)  # root is always <gestion>/inbox
-        return _nucleo().pm_de_ticket(gr, ticket) or _roles().po(root)
-    return _roles().po(root)
-
 def _repo_principal(arg: str, root: str | None = None) -> str:
     """El reap corre en el checkout principal, nunca en un worktree de dev."""
     repo = os.path.abspath(arg)
@@ -474,113 +391,6 @@ def _ciclo_incremental(repo: str, root: str, correr, db_path: str = DB,
         registrar=registrar, avisar=avisar)
 
 
-def _detectar_terminados(repo: str, db_path: str = DB, en_seco: bool = False) -> list[str]:
-    """Respaldo del paso común: comparte cursor, candado y dedup con el reap.
-
-    El núcleo decide cuándo y a quién avisar, con su evidencia; aquí solo se
-    filtran las sesiones de este buzón dentro de la ventana y sin job fresco.
-    """
-    root = _gestion().inbox_root(repo)  # the app repo: its commits are where the candados live
-    if not os.path.exists(db_path) or not os.path.isdir(root):  # a stale root: never recreate it
-        return []
-    candado = _nucleo()._reap_try_lock(repo)
-    if candado is None:
-        return []  # el reap esta en curso: no se repite la lectura de historial
-    try:
-        ahora_s = time.time()
-        ahora_ms = ahora_s * _umbrales().MS_POR_SEG
-        u = _umbrales().leer(root)
-        buzon = os.path.abspath(root)
-        cursor = _cursor_leer(root).get(buzon, 0)
-        try:
-            db = _db(db_path)
-        except sqlite3.Error:
-            return []
-        try:
-            candidatas, max_upd = _sesiones_para_reap(
-                db, cursor, ahora_ms,
-                u["inactividad_min"] * _umbrales().SEG_POR_MIN * _umbrales().MS_POR_SEG,
-                root=root)
-        finally:
-            db.close()
-        # Solo lanzamientos de este buzon (sin registro no se consulta historial:
-        # un buzon nuevo nunca reclama devs de otro, como el reap incremental).
-        log_sids = {e["session"] for e in _buzon().launch_records(root) if e.get("session")}
-        candidatas &= log_sids
-        # Ya avisados: la dedup compartida evita repetir su historial.
-        candidatas -= _buzon().devs_procesados(root)
-        if candidatas:
-            try:
-                db = _db(db_path)
-            except sqlite3.Error:
-                return []
-            try:
-                marcas = {sid: (_busy or 0, idle or 0) for sid, _busy, idle in
-                          db.execute("select id, time_busy, time_idle from session_v2"
-                                     ).fetchall() if sid in candidatas}
-            finally:
-                db.close()
-            # Noticia vieja no avisa: fuera de la ventana no es novedad.
-            candidatas = {sid for sid in candidatas
-                          if (marcas.get(sid, (0, 0))[0] or marcas.get(sid, (0, 0))[1])
-                          and ahora_ms - max(marcas[sid]) <= u["recent_ms"]}
-        h = _puerto(root, db_path)
-        if candidatas:
-            # Job en segundo plano fresco: espera su suite sin avisar ni marcar;
-            # colgado mas alla del tope lo ve el nucleo.
-            frescos = set()
-            for sid in sorted(candidatas):
-                try:
-                    pend = h.trabajo_pendiente(sid)
-                except Exception:
-                    pend = None
-                if pend is not None and ahora_ms - (pend[1] or 0) <= u["job_tope_ms"]:
-                    frescos.add(sid)
-            candidatas -= frescos
-        lineas = _nucleo().detectar_terminados(h, root, candidatas=candidatas, en_seco=en_seco)
-        if not en_seco:
-            todos = _cursor_leer(root)
-            todos[buzon] = max_upd
-            _cursor_guardar(root, todos)
-        return lineas
-    finally:
-        candado.close()
-
-
-def _puerto_local(root: str, db_path: str | None = None):
-    """El puerto de este harness (harness.py hermano), cargado por ruta."""
-    import importlib.util
-    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
-    spec = importlib.util.spec_from_file_location("puerto_opencode_local", ruta)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_opencode_local"] = mod
-    spec.loader.exec_module(mod)
-    return mod.crear(root, db_path=db_path)
-
-
-def _borrar_sesion(sid: str, runner=None, archivo=None,
-                   db_path: str | None = None, root: str | None = None) -> None:
-    """Borra la sesión después de archivarla por el puerto (nunca se pierde una sesión sin archivo).
-
-    `archivo(sid, destino, h)` es el punto de archivo; por defecto usa el puerto.
-    Si archivar lanza, el `delete` real no se corre y el reap sigue.
-    """
-    if root is None:
-        raise RuntimeError(f"sin buzón no se archiva ni se borra {sid}")
-    h = _puerto_local(root, db_path=db_path)
-    if archivo is None:
-        archivo = lambda sid_, destino, h_: h_.archivar(sid_, destino)
-    destino = os.path.join(os.path.dirname(os.path.abspath(root)), ".sesiones")
-    archivo(sid, destino, h)
-    if runner is not None:
-        runner(sid)
-        return
-    r = subprocess.run([_opencode(), "session", "delete", sid],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(((r.stderr or r.stdout) or f"exit {r.returncode}").strip())
-
-
 def _sweep(repo: str, now: float | None = None, idle: float | None = None,
           stale: float | None = None, send=None) -> list[str]:
     """Nudge every idle PM once per idle stretch, then wake every registered
@@ -599,12 +409,6 @@ def _sweep(repo: str, now: float | None = None, idle: float | None = None,
         send = _send_prompt
     now = time.time() if now is None else now
     done: list[str] = []
-    # aviso de dev terminado: el paso comun como respaldo (mismo cursor,
-    # candado y dedup que el --reap; el sweep conserva sus tareas).
-    try:
-        done.extend(_detectar_terminados(repo, DB))
-    except Exception:
-        pass
     paused = _buzon().pause(root)
     if paused and not paused["owner"] and _nucleo()._once(root, f"pausa-sin-dueno {_nucleo()._mtime(root, '.pausa')}"):
         _buzon().send(root, _roles().po(root), "barrido", "[bloqueo] inbox/.pausa no dice quién la tiene: nadie "
@@ -707,9 +511,30 @@ def _send_prompt(sid: str, text: str):
     # El endpoint exige un ID existente. La CLI run --session puede crearlo si desapareció.
     return _registro().api(_opencode(), "session.prompt", sid, {"text": text, "delivery": "queue"})
 
-# El ancla lo compone `relay ancla` a través de focus.con_foco; aquí solo se
-# conserva la marca para reconocer en la base cuándo ya se entregó.
-FOCO_MARK = _focus().FOCO_MARK
+# RUST-70-STATUS deleted board/focus.py: the anchor comes from the native
+# `relay focus anchor`; the mark recognizes in the db when it was delivered.
+FOCO_MARK = "Ancla de foco"
+_RELAY_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../bin/relay")
+
+
+def _con_foco(root: str, pm: str, texto: str, *, pendiente: bool, linea: str | None) -> str:
+    """Prepend the turn anchor to a wake; the anchor never blocks a wake."""
+    if not pendiente:
+        return texto
+    proyecto = os.path.dirname(os.path.abspath(root))
+    foco = os.path.join(proyecto, "focus")
+    proyecto = foco if os.path.isfile(os.path.join(foco, "PROJECT.md")) else proyecto
+    argv = [_RELAY_BIN, "focus", "anchor", proyecto] + (["--line", linea] if linea else [])
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=30,
+                              env={**os.environ, "AGENT_RELAY_BUZON": pm})
+        ancla = proc.stdout.rstrip() if proc.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        ancla = ""
+    if not ancla:
+        return texto
+    return (f"{FOCO_MARK} de {pm} (sesión nueva o recién compactada): léela entera antes de "
+            f"actuar; manda sobre tu resumen de la conversación.\n\n{ancla}\n\n---\n\n{texto}")
 
 def _dispatch(db, root, pm, sid, text, send) -> bool:
     """Delegación: la decisión vive en el núcleo, la base y el envío aquí."""
@@ -724,7 +549,7 @@ def _dispatch(db, root, pm, sid, text, send) -> bool:
                               (sid, f"%{FOCO_MARK}%")).fetchone()[0]
             pendiente = comp is not None and (dada is None or dada < comp)
         linea = (_registro().registry(root).get(pm) or {}).get("linea")
-        texto = _focus().con_foco(root, pm, texto, pendiente=pendiente, linea=linea)
+        texto = _con_foco(root, pm, texto, pendiente=pendiente, linea=linea)
         if not _last_prompt(db, sid):
             texto = (f"TO: {pm}\nEres la sesión principal registrada de Agent Relay para {pm}. "
                      f"Lee la skill scrum-kanban-agents y usa tu buzón en {root}.\n\n" + texto)
@@ -740,69 +565,14 @@ def _dispatch(db, root, pm, sid, text, send) -> bool:
 # Driver opencode: las 3 operaciones del harness (spec despertar-multi-harness).
 # Todo lo que lee la base de opencode o la invoca vive aqui; el bucle vive en
 # scripts/despertar_nucleo.py y este driver solo le inyecta estas operaciones.
-def _encontrar_sesion(db, root, pm) -> str | None:
-    """Del buzon a la sesion del harness."""
-    return _find_session(db, root, pm)
-
 def _sesion_ocupada(db, sid: str) -> bool:
     """Si la sesion tiene un turno activo."""
     return _busy(db, sid)
 
-def _entregar_aviso(db, root, pm, sid: str, texto: str, send) -> bool:
-    """Lleva el aviso sin abrir un turno interactivo."""
-    return _dispatch(db, root, pm, sid, texto, send)
-
 def _run(root: str, pm: str, send=None) -> str:
-    """Wake pm's session while new unread ids arrive. Returns the last decision logged."""
-    # DESPERTAR-SIN-ESPERA (dueno 2026-11-24): con la sesion ocupada el
-    # bucle registra `busy: <sid>` y termina sin dormir; el reintento lo
-    # hace la siguiente pasada, que lleva todo lo no leido junto.
-    if send is None:
-        send = _send_prompt
-    with nucleo.candado_buzon(root, pm) as libre:
-        if not libre:
-            return "another waker is on it"
-        # COSTO-FONDO: sin nada que entregar no se abre la base: el bucle
-        # diría lo mismo ("nothing new unread") tras el scan de sesiones.
-        if not any(m.unread and _buzon().despierta(m.text)
-                   for m in _buzon().messages(root, pm)):
-            return "nothing new unread"
-        db = _db()
-        try:
-            return _loop(db, root, pm, send)
-        finally:
-            db.close()
-
-def _loop(db, root, pm, send) -> str:
-    vista = {"sid": None}
-
-    def _tras(sid: str) -> str | None:
-        if _alert_failed(db, root, pm, sid):
-            return "the turn failed, the PO was told"
-        return None
-
-    def _encontrar():
-        vista["sid"] = _encontrar_sesion(db, root, pm)
-        return vista["sid"]
-
-    return nucleo.bucle_despertar(
-        root, pm,
-        no_leidos=lambda: [m for m in _buzon().messages(root, pm)
-                           if m.unread and _buzon().despierta(m.text)],
-        anunciados=lambda sid: _nucleo().woken_ids(root, pm, sid),
-        encontrar_sesion=_encontrar,
-        ocupada=lambda sid: _sesion_ocupada(db, sid),
-        # El único constructor del aviso vive en inbox; el adapter solo lo llama.
-        construir_aviso=lambda ids: _buzon().aviso_wake(root, pm, vista["sid"]),
-        entregar=lambda sid, texto: _entregar_aviso(db, root, pm, sid, texto, send),
-        registrar_decision=lambda what: _nucleo().log(root, pm, what),
-        mensaje_sin_sesion=lambda: ("skipped: no opencode session registered for this mailbox"
-                                    if _registro().managed(pm) else
-                                    "skipped: no opencode session has run `relay inbox read`"
-                                    " on this mailbox"),
-        observar_ronda=lambda msgs: _nucleo()._stale_bloqueos(root, pm, msgs),
-        avisar_sin_sesion=lambda msgs: _nucleo()._notify_po_bloqueo(root, pm, msgs, "skipped sin sesión"),
-        tras_entregar=_tras)
+    """One wake of pm, in the native binary (WAKE-NATIVE); its decision line."""
+    import wakeup.wake as despertar
+    return despertar.despertar(root, pm)
 
 def _activos(repo: str, minutes: float | None = None, db_path: str = DB, at: float | None = None) -> list[str]:
     """One line per session of repo with activity in the last minutes, newest first.
@@ -904,7 +674,9 @@ def _manage_pm(argv: list[str]) -> int:
             return sid in _registro().api(_opencode(), "session.active")
 
         sid = _registro().configure(db, root, pm, adopt=args.adoptar, replace=args.reemplazar,
-                                    create=_create, candidates=_find_all_sessions, busy=_active)
+                                    create=_create, busy=_active,
+                                    candidates=lambda d, r, p: _find_all_sessions(
+                                        d, r, p, solo=args.adoptar))
         # El alta o el relevo entregan el correo pendiente en el acto (el mismo run del
         # watcher): el correo que llegó antes no genera ningún cambio después y sin este
         # wake la sesión nueva dormiría hasta el próximo mensaje (RELEVO-SIN-WAKE).

@@ -99,7 +99,7 @@ fn commit(f: &Fixture) -> String {
 fn a_new_head_from_its_worktree_passes_the_request_checks() {
     let f = fixture();
     let sha = commit(&f);
-    let (entry, got, errors) =
+    let (entry, got, errors, avisos) =
         validate(&GitCli, f.entry.clone(), &sha[..12], &f.dir, None).unwrap();
     assert_eq!(got, sha);
     assert_eq!(entry["ticket"], "EJ-1");
@@ -107,6 +107,7 @@ fn a_new_head_from_its_worktree_passes_the_request_checks() {
         errors.iter().all(|e| !e.contains("cambios sin commit")),
         "{errors:?}"
     );
+    assert_eq!(avisos, Vec::<String>::new(), "no ticket files: no notice");
 }
 
 #[test]
@@ -114,7 +115,7 @@ fn a_dirty_tree_is_listed_with_the_other_rules() {
     let f = fixture();
     let sha = commit(&f);
     std::fs::write(f.dir.join("suelto.txt"), "x\n").unwrap();
-    let (_, _, errors) = validate(&GitCli, f.entry.clone(), &sha, &f.dir, None).unwrap();
+    let (_, _, errors, _) = validate(&GitCli, f.entry.clone(), &sha, &f.dir, None).unwrap();
     assert!(
         errors.contains(
             &"el worktree tiene cambios sin commit o archivos sin seguimiento: suelto.txt"
@@ -241,4 +242,191 @@ fn a_retry_supersedes_the_open_attempts_of_its_ticket_only() {
     assert_eq!(ids, ["T-1--A", "T-1--B"]);
     let first = json!({"ticket": "T-1"});
     assert!(superseded(tmp.path(), &first, "T-1--D", &records).is_empty());
+}
+
+// FLUJO-RECIBO-RETRY: a `--retry` launch never projects the `.delivery`
+// file; the native receipt still answers. `proyectar_recibo` writes both,
+// so the retry is staged by projecting and then dropping the file.
+
+/// The native receipt of `id` with no projected file on disk.
+fn recibo_nativo_sin_archivo(root: &Path, id: &str, datos: serde_json::Value) {
+    use relay_core::ids::PedidoId;
+    let pid = PedidoId::nuevo(id).unwrap();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
+    let mut datos = datos;
+    datos["_ruta"] = json!(ruta.to_string_lossy().to_string());
+    relay_log::proyectar_recibo(
+        &mut base,
+        root,
+        &pid,
+        &datos,
+        "2026-12-08T00:00:00Z",
+        "dev-test",
+        "fluio-recibo-retry",
+    )
+    .unwrap();
+    drop(base);
+    std::fs::remove_file(&ruta).unwrap();
+    assert!(!ruta.is_file(), "retry sin archivo proyectado");
+}
+
+/// Criterio 1: `prior` sobre un retry sin `.delivery` devuelve lo mismo que
+/// con el archivo proyectado.
+#[test]
+fn prior_reads_the_native_receipt_when_the_retry_never_projected_the_file() {
+    use relay_engine::delivery::prior;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    let sha = "a".repeat(40);
+    recibo_nativo_sin_archivo(
+        &root,
+        "R-1",
+        json!({"id": "R-1", "status": "delivered", "commit": sha}),
+    );
+    let sin_archivo = prior(&root, "R-1", &sha).unwrap().unwrap();
+    assert_eq!(sin_archivo["commit"], json!(sha));
+    assert_eq!(
+        prior(&root, "R-1", &"b".repeat(40)).unwrap_err(),
+        "el pedido ya tiene otro commit entregado"
+    );
+    std::fs::write(
+        root.join(".lanzar/R-1.delivery"),
+        json!({"id": "R-1", "status": "delivered", "commit": sha}).to_string(),
+    )
+    .unwrap();
+    let con_archivo = prior(&root, "R-1", &sha).unwrap().unwrap();
+    assert_eq!(con_archivo["commit"], sin_archivo["commit"]);
+}
+
+/// Launch fixture with a managed worktree (`registro_preview::caso`): the
+/// receipt lives only in the native table, the file was never projected.
+struct Lanzado {
+    _d: tempfile::TempDir,
+    root: PathBuf,
+    head: String,
+}
+
+fn lanzado() -> Lanzado {
+    use relay_engine::lanzamiento::ubicacion;
+    let d = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(d.path()).unwrap();
+    let gestion = base.join("gestion");
+    let root = gestion.join("inbox");
+    let project = base.join("app");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+    git(&project, &["init", "-q", "-b", "main"]);
+    git(&project, &["config", "user.email", "t@t"]);
+    git(&project, &["config", "user.name", "t"]);
+    std::fs::write(
+        project.join(".agent-relay/proyecto.toml"),
+        format!("gestion = \"{}\"\nui = false\n", gestion.display()),
+    )
+    .unwrap();
+    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
+    git(&project, &["add", "."]);
+    git(&project, &["commit", "-qm", "base"]);
+    let main = git(&project, &["rev-parse", "HEAD"]);
+    git(&project, &["checkout", "-qb", "dev/T-1"]);
+    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
+    git(&project, &["commit", "-qam", "pr"]);
+    let head = git(&project, &["rev-parse", "HEAD"]);
+    git(&project, &["checkout", "-q", "main"]);
+    let (dir, rama) = ubicacion(&project, "T-1");
+    let lanz = json!({"id": "T-1", "project": project, "branch": rama, "base": main,
+                      "directory": dir, "gestion": gestion});
+    std::fs::write(root.join(".lanzar/log"), format!("{lanz}\n")).unwrap();
+    let mut rec = lanz.clone();
+    for (k, v) in [
+        ("status", json!("delivered")),
+        ("pr", json!(7)),
+        ("pr_head", json!(head)),
+        ("commit", json!(head)),
+    ] {
+        rec[k] = v;
+    }
+    recibo_nativo_sin_archivo(&root, "T-1", rec);
+    Lanzado { _d: d, root, head }
+}
+
+/// Criterio 2: `registrar_sin_preview` avanza sobre un retry sin archivo
+/// (equivale al archivo proyectado) y materializa la proyección.
+#[test]
+fn registrar_sin_preview_advances_on_a_retry_without_a_projected_file() {
+    use relay_core::testkit::github::FalsoGitHub;
+    use relay_engine::registro_preview::registrar_sin_preview;
+    let c = lanzado();
+    let pr = json!({"number": 7, "state": "open", "title": "T-1",
+        "html_url": "https://github.com/o/app/pull/7",
+        "base": {"ref": "main", "repo": {"full_name": "o/app"}},
+        "head": {"ref": "dev/T-1", "sha": c.head, "repo": {"full_name": "o/app"}}});
+    let f = FalsoGitHub::default()
+        .con("repo visto", Ok("o/app"))
+        .con("repo view", Ok("o/app"))
+        .con("api repos/o/app/pulls/7", Ok(&pr.to_string()));
+    registrar_sin_preview(&c.root, "T-1", Some(7), &GitCli, &f).unwrap();
+    let r: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(c.root.join(".lanzar/T-1.delivery")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(r["preview"], serde_json::Value::Null);
+    assert_eq!(r["preview_current"], json!(false));
+    assert_eq!(r["pr_repo"], json!("o/app"));
+}
+
+/// Criterio 3: `revisar` encuentra la entrega de un retry sin archivo (no
+/// más «sin entrega registrada»).
+#[test]
+fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
+    use relay_core::testkit::github::FalsoGitHub;
+    use relay_engine::revisar_aplicar::{revisar, Revision};
+    let d = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(d.path()).unwrap();
+    let project = base.join("app");
+    let gestion = base.join("gestion");
+    let root = gestion.join("inbox");
+    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::write(
+        project.join(".agent-relay/proyecto.toml"),
+        format!("gestion = \"{}\"\n", gestion.display()),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".lanzar/log"),
+        format!(
+            "{}\n",
+            json!({"id": "T-1", "ticket": "T", "pm": "PM-x", "project": project})
+        ),
+    )
+    .unwrap();
+    const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    recibo_nativo_sin_archivo(
+        &root,
+        "T-1",
+        json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
+    );
+    let hecho = revisar(&Revision {
+        root: &root,
+        id: "T-1",
+        veredicto: "ok",
+        motivo: "",
+        por: "PM-x",
+        git: &GitCli,
+        forja: &FalsoGitHub::default(),
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+    .unwrap();
+    assert_eq!(hecho.fila["veredicto"], "ok");
+    let r: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join(".lanzar/T-1.delivery")).unwrap())
+            .unwrap();
+    assert_eq!(r["revision"]["veredicto"], "ok");
 }

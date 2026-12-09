@@ -60,7 +60,8 @@ def despierta(texto: str, sender: str = "", clase: str | None = None) -> bool:
     """SISTEMA: modo de la clase; humanos y PO: la etiqueta de siempre."""
     if sender in SISTEMA: return ruteo.despierta_por_modo(clase or ruteo.clase_de(texto))
     et = (m.group(1).lower() if (m := ETIQUETA_RE.match(texto or "")) else "")
-    return et in DESPIERTAN or et not in INFORMATIVAS or bool(_aviso_imperativo(texto))
+    return (et in DESPIERTAN or et not in INFORMATIVAS or bool(_aviso_imperativo(texto))
+            or (et == "respuesta" and bool(re.search(r"(?<![0-9A-Za-z])M-[0-9]", texto or ""))))
 
 
 def aviso_no_respuesta(root: str, sender: str) -> str:
@@ -213,10 +214,13 @@ def named_mailbox(path: str) -> str | None:
 def gestion_de(root: str) -> str | None:
     """Carpeta de gestion si la raiz es su inbox (tiene epic-*/STATUS.md al lado)."""
     g = os.path.dirname(os.path.abspath(root))
-    import board.status as status
-    if status.hay_status(g):
-        return g
-    return None
+    # RUST-70-STATUS: the board is native; no board import.
+    try:
+        from core import rust_puente
+        hay = rust_puente.llamar("status", {"op": "hay_status", "gestion": g})["hay"]
+    except Exception:
+        return None
+    return g if hay else None
 
 
 def estado_celda(celdas: list[str]) -> str:
@@ -238,7 +242,7 @@ def _locked_update(path: str, change) -> str:
 
 
 def send(root: str, to: str, sender: str, text: str, when: str | None = None,
-         clase: str | None = None) -> str:
+         clase: str | None = None, re: str | None = None) -> str:
     # Keep the orphan-root guard that _locked_update used to apply: the Rust
     # writer creates the folder, so validation has to happen before the bridge.
     ensure_mailbox(root)
@@ -270,7 +274,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
     pm = roles.po(root) if to == roles.PO_POR_DEFECTO else to
     mid = rust_puente.llamar("inbox send", {
         "accion": "send", "root": root, "pm": pm, "sender": sender,
-        "texto": text, "when": when or now(), "pedido": "",
+        "texto": text, "when": when or now(), "pedido": "", "re": re,  # T1e: --re closes an [encargo]
         "evento": f"{text}#{uuid.uuid4().hex}",
     })["id"]
     # Solo lo que pide acción despierta; aviso_wake lleva los informativos después.
@@ -355,8 +359,10 @@ def launch_lock_unico(root: str):
     """
     if getattr(_bloqueo_hilo, "activo", False):
         raise ValueError("launch_lock already taken in this thread: it does not nest")
-    from worktree.state import lanzar_modulo  # lazy: the queue owns its lock path (R7)
-    _candado_path = lanzar_modulo()._candado_path  # single place building the queue path
+    import core.paths as _paths_cola
+
+    def _candado_path(r):  # the queue lock, shared with the Rust launcher
+        return os.path.join(_paths_cola.queue_dir(r), _paths_cola.QUEUE_LOCK)
     os.makedirs(os.path.dirname(_candado_path(root)), exist_ok=True)
     with open(_candado_path(root), "a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -538,8 +544,6 @@ TERMINALES = frozenset({"cerrado", "sin_entrega", "descartado", "superseded"})
 RETIRABLES = frozenset({"encolado", "lanzado", "en_gate"})
 CON_PR = frozenset({"registrado", "firmado", "mergeado"})
 
-_SUFIJOS_COLA = (".json", ".json.claim", ".json.blocked", ".json.discarded")
-
 def _clave(ruta: str) -> str:
     try:
         return os.path.realpath(ruta or "")
@@ -556,12 +560,8 @@ class MemoLectura:
         self._por_ticket: dict = {}
         self._por_ruta: dict = {}
         self._lanzamientos: dict = {}
-        self._procesados: dict = {}
-        self._firmas: dict = {}
-        self._cola: dict = {}
         self._pedidos: dict = {}
         self._pedidos_error: dict = {}
-        self._gate: dict = {}
         self._lotes: dict = {}
         self._veredictos: dict = {}
         self._lineas: dict = {}
@@ -598,22 +598,6 @@ class MemoLectura:
                 for datos, path in self.recibos(clave).values()}
         return self._por_ruta[clave]
 
-    def procesados(self, root: str) -> set:
-        clave = _clave(root)
-        if clave not in self._procesados:
-            try:
-                import messaging.mailbox as inbox  # perezoso: inbox importa este módulo
-                self._procesados[clave] = inbox.devs_procesados(clave)
-            except Exception:
-                self._procesados[clave] = set()
-        return self._procesados[clave]
-
-    def modulo_lanzar(self):
-        if not hasattr(self, "_lanzar"):
-            from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
-            self._lanzar = nucleo.lanzar_modulo()
-        return self._lanzar
-
     def lanzamientos(self, root: str) -> list:
         clave = _clave(root)
         if clave not in self._lanzamientos:
@@ -632,67 +616,6 @@ class MemoLectura:
         if estricto and clave in self._pedidos_error:
             raise self._pedidos_error[clave]
         return self._pedidos[clave]
-
-    def cola(self, root: str) -> dict:
-        ck = _clave(root)
-        if ck not in self._cola:
-            base, index = os.path.join(ck, LANZAR_DIR), {}
-            for sufijo in _SUFIJOS_COLA:
-                estado = ("descartado" if sufijo.endswith(".discarded")
-                          else "bloqueado" if sufijo.endswith(".blocked") else "encolado")
-                for path in sorted(glob.glob(os.path.join(base, "*" + sufijo))):
-                    try:
-                        datos = json.loads(Path(path).read_text(encoding="utf-8"))
-                    except (OSError, ValueError):
-                        continue
-                    if not isinstance(datos, dict):
-                        continue
-                    nombre = os.path.basename(path).split(".json")[0]
-                    for pid in (datos.get("id"), nombre):
-                        if pid:
-                            index.setdefault(pid, estado)
-                    ticket = datos.get("ticket")
-                    if ticket:
-                        index.setdefault("ticket:" + str(ticket), estado)
-            self._cola[ck] = index
-        return self._cola[ck]
-
-    def en_cola(self, root: str, pid, ticket) -> str | None:
-        index = self.cola(root)
-        if pid:
-            return index.get(pid)
-        return index.get("ticket:" + str(ticket)) if ticket else None
-
-    def en_gate_idx(self, gestion: str, pedidos=None) -> set:
-        ck = _clave(gestion)
-        if ck not in self._gate:
-            try:
-                import gate.queue as gate_cola  # perezoso: la cola no se abre fuera del refresco
-                vivos = gate_cola.VIVOS
-            except Exception:
-                vivos = ("encolado", "corriendo")
-            index = set()
-            for p in (self.pedidos(gestion) if pedidos is None else pedidos):
-                if (isinstance(p, dict) and p.get("tipo") == "entrega"
-                        and p.get("estado") in vivos):
-                    for k in (p.get("request_id"), p.get("ticket")):
-                        if k:
-                            index.add(str(k))
-            self._gate[ck] = index
-        return self._gate[ck]
-
-    def firmas(self, gestion: str) -> list:
-        ck = _clave(gestion)
-        if ck not in self._firmas:
-            ruta = Path(ck) / ".sesiones" / "aprobaciones.jsonl"
-            try:
-                self._firmas[ck] = [
-                    f for f in (json.loads(l) for l in
-                                ruta.read_text(encoding="utf-8").splitlines())
-                    if isinstance(f, dict)]
-            except (OSError, UnicodeError, ValueError):
-                self._firmas[ck] = []
-        return self._firmas[ck]
 
     def _lote(self, project: str):
         ck = _clave(project)
@@ -774,10 +697,9 @@ class MemoLectura:
     def filas_status(self, gestion: str) -> list:
         ck = _clave(gestion)
         if ck not in self._filas:
+            # RUST-70-STATUS: the board is native; the memo index is gone.
             import messaging.mailbox as inbox  # perezoso: inbox importa este módulo
-            from board.status import con_indice_recibos  # perezoso: status importa el motor de entrega
-            with con_indice_recibos(self.indice(gestion)):
-                self._filas[ck] = inbox._filas_status(ck, lector=self)
+            self._filas[ck] = inbox._filas_status(ck)
         return self._filas[ck]
 
 
@@ -826,27 +748,6 @@ def _entrada(root: str, pedido, lector=None) -> dict:
     return next((e for e in registros if e.get("id") == pid), {"id": pid})
 
 
-def _en_cola(root: str, pid, ticket, lector=None) -> str | None:
-    if lector is not None:
-        return lector.en_cola(root, pid, ticket)
-    base = os.path.join(root, LANZAR_DIR)
-    for sufijo in _SUFIJOS_COLA:
-        estado = ("descartado" if sufijo.endswith(".discarded")
-                  else "bloqueado" if sufijo.endswith(".blocked") else "encolado")
-        for path in sorted(glob.glob(os.path.join(base, "*" + sufijo))):
-            try:
-                datos = json.loads(Path(path).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if not isinstance(datos, dict):
-                continue
-            nombre = os.path.basename(path).split(".json")[0]
-            if (pid and (datos.get("id") == pid or nombre == pid)) or \
-                    (not pid and ticket and datos.get("ticket") == ticket):
-                return estado
-    return None
-
-
 def _recibo(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
     if not pid and not ticket:
         return None
@@ -877,110 +778,34 @@ def _recibo(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
     return None
 
 
-def _en_gate(root: str, pid, ticket, pedidos, lector=None) -> bool:
-    if not pid and not ticket:
-        return False
-    try:
-        import gate.queue as gate_cola  # perezoso: la cola no se abre en el camino recibido
-    except Exception:
-        return False
-    gestion = os.path.dirname(os.path.abspath(root))
-    if pedidos is None:
-        if lector is not None:
-            return str(pid or ticket) in lector.en_gate_idx(gestion)
-        try:
-            pedidos = gate_cola._leer(gestion)
-        except Exception:
-            return False
-    if lector is not None:
-        return str(pid or ticket) in lector.en_gate_idx(gestion, pedidos)
-    return any(p.get("tipo") == "entrega"
-               and ((pid and p.get("request_id") == pid)
-                    or (not pid and ticket and p.get("ticket") == ticket))
-               and p.get("estado") in gate_cola.VIVOS
-               for p in pedidos if isinstance(p, dict))
-
-
-def _firmado(root: str, pr, lector=None) -> bool:
-    if pr is None:
-        return False
-    gestion = os.path.dirname(os.path.abspath(root))
-    if lector is not None:
-        filas = lector.firmas(gestion)
-    else:
-        ruta = Path(gestion) / ".sesiones" / "aprobaciones.jsonl"
-        try:
-            filas = [json.loads(l) for l in ruta.read_text(encoding="utf-8").splitlines()]
-        except (OSError, UnicodeError, ValueError):
-            return False
-    return any(isinstance(f, dict) and f.get("pr") == pr
-               and f.get("por") in ("po", "tecnica") for f in filas)
-
-
 def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
            db_path=None, desconocidos=None, lector=None) -> str:
-    """Uno de `ESTADOS`. El recibo manda; sin memo rige el camino de hoy (puente)."""
+    """Uno de `ESTADOS`: decide `relay motor` (`vida.estado`, c2 del dueño 2026-12-08).
+
+    Aquí queda solo el puerto del harness: el binario responde `harness` cuando
+    la decisión llega a él, y entonces `activas`/`nacio_muerta` deciden.
+    """
     from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
     entry = _entrada(root, pedido, lector)
-    pid, ticket, sit, sid = (entry.get("id"), entry.get("ticket"),
-                             entry.get("status"), entry.get("session"))
-    datos = _recibo(root, pid, ticket, recibo, lector)
-    # `lanzado` con sesión no dice si el dev sigue vivo: lo decide el puerto (abajo).
-    if datos is not None and not (sid and datos.get("status") == "lanzado"):
-        sit = datos.get("status")
-        # MOTOR-RECIBO-UNICO: nace encolado y cubre hasta cerrado, sin sufijos.
-        if sit in ("encolado", "bloqueado", "lanzado", "en_gate", "sin_entrega"):
-            return sit
-        if sit == "closed":
-            return "cerrado"
-        if sit in SIN_ENTREGA:
-            return "superseded" if sit == "superseded" else "descartado"
-        if datos.get("excepcion"):
-            return "excepcion"
-        if datos.get("merged_at"):
-            return "mergeado"
-        pr = datos.get("pr")
-        if _firmado(root, pr, lector):
-            return "firmado"
-        if datos.get("linea_integrada"):
-            return "integrado"
-        return "registrado" if pr else "entregado"
-
-    # Sin recibo materializado, el sufijo de la cola dice el estado. Esta
-    # lectura se retira en RUST-94, cuando migre su último lector (PLAN §6.2).
-    en_cola = _en_cola(root, pid, ticket, lector) if datos is None else None
-    if en_cola:
-        if en_cola == "encolado" and any(e.get("id") == pid
-                                         for e in launch_records(root)):
-            return "lanzado"  # el registro de lanzamiento manda sobre el sufijo
-        return en_cola
-
-    if sit not in FINAL and _en_gate(root, pid, ticket, pedidos, lector):
-        return "en_gate"
-
-    if sit in SIN_ENTREGA:
-        return "superseded" if sit == "superseded" else "descartado"
-    if sit == "closed":
-        return "cerrado"
-    if not pid:
-        if desconocidos is not None:
-            desconocidos.append(pid or "")
-        return "lanzado"  # fail-closed para el cupo; sin id no hay observación
-
-    if _procesado(root, sid, lector):
-        return "sin_entrega"
+    carga = {"op": "vida.estado", "root": root, "entry": entry,
+             "recibo": _recibo(root, entry.get("id"), entry.get("ticket"), recibo, lector)}
+    if pedidos is not None:
+        carga["pedidos"] = [p for p in pedidos if isinstance(p, dict)]
+    r = rust_puente.llamar("motor", carga)
+    if r.get("desconocido") and desconocidos is not None:
+        desconocidos.append(entry.get("id") or "")
+    if not r.get("harness"):
+        return r["estado"]
     try:
         if puerto is None:
-            modulos = (lector.modulo_lanzar() if lector is not None
-                       else nucleo.lanzar_modulo())  # perezoso: lanzar importa wake_nucleo
-            puerto = modulos._puerto(entry, root, db_path=db_path)
+            import harness as _puerto_mod
+            puerto = _puerto_mod.puerto_del_pedido(entry, root, db_path=db_path)
         corriendo = bool(puerto.activas(root, [entry]))
     except Exception:
         if desconocidos is not None:
-            desconocidos.append(pid)
+            desconocidos.append(entry.get("id"))
         return "lanzado"  # fail-closed: sin puerto no se inventa vida ni muerte
-    # SESION-NACE-MUERTA: único punto de decisión. `pedido_abierto` y `estado_pedido`
-    # heredan de aquí, sin preguntarle al predicado por su cuenta.
+    # SESION-NACE-MUERTA: único punto de decisión.
     if corriendo and nucleo.nacio_muerta(root, entry):
         return "sin_entrega"
     return "lanzado" if corriendo else "sin_entrega"
@@ -1010,7 +835,8 @@ def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
         observable = puerto
         if observable is None and entry.get("session"):
             try:  # vía pública del lanzador: sin acceso a nombres privados ajenos
-                observable = nucleo.lanzar_modulo().puerto_de_sesion(
+                import harness as _puerto_mod
+                observable = _puerto_mod.puerto_de_sesion(
                     entry, root, db_path=db_path)
             except Exception:
                 continue  # sin puerto no se inventa muerte
@@ -1023,19 +849,6 @@ def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
         proyectar_recibo(root, pid, "superseded", superseded_by=nuevo, motivo=motivo)
         retirados.append(pid)
     return retirados
-
-
-def _procesado(root: str, sid: str | None, lector=None) -> bool:
-    """El reap ya procesó la sesión: terminal, igual que siempre."""
-    if not sid:
-        return False
-    if lector is not None:
-        return sid in lector.procesados(root)
-    try:
-        import messaging.mailbox as inbox  # perezoso: inbox importa status, que importa el motor de entrega
-        return sid in inbox.devs_procesados(root)
-    except Exception:
-        return False
 
 
 def abierto(estado: str, *, retry: bool = False) -> bool:

@@ -7,6 +7,31 @@ use std::path::Path;
 
 use super::rutas::glob_simple;
 
+/// Lane of a read-only ticket (`state.SOLO_LECTURA`).
+pub const SOLO_LECTURA: &str = "solo lectura";
+
+/// The normalized Lane of the ticket's only row in `epic-*/STATUS.md`;
+/// `None` without exactly one row (`state.lane`).
+#[must_use]
+pub fn lane(gestion: &Path, ticket: &str) -> Option<String> {
+    let filas: Vec<_> = filas_status(gestion)
+        .into_iter()
+        .filter(|(_, t, _)| t == ticket)
+        .collect();
+    let [(_, _, celdas)] = filas.as_slice() else {
+        return None;
+    };
+    let celda = celdas.get(1)?.trim_matches(|c| c == '*' || c == ' ');
+    Some(
+        celda
+            .to_lowercase()
+            .replace('-', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 /// One board row: (epic, ticket, cells).
 pub fn filas_status(gestion: &Path) -> Vec<(String, String, Vec<String>)> {
     let mut filas = Vec::new();

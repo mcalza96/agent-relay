@@ -1,9 +1,9 @@
 //! Bridge ops (RUST-50): the JSON surface the Python bridges call.
 //!
 //! One entry point, [`atender`], mapping `{"op": …}` payloads to JSON
-//! answers. Every op is pure over the payload except `json.cola` (which
-//! receives file text) and `aviso.linea` (which receives the gate rows):
-//! effects stay in the Python caller, decisions live here.
+//! answers. Every op is pure over the payload except `aviso.linea` (which
+//! receives the gate rows): effects stay in the Python caller, decisions
+//! live here.
 
 use serde_json::{json, Value};
 use std::path::Path;
@@ -44,6 +44,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "motor: la carga trae {\"op\": …}".to_string())?;
     match op {
+        "vida.estado" => crate::vida_lecturas::atender_estado(payload),
         "reloj.minutos" => {
             let desde = payload.get("desde").and_then(Value::as_f64).unwrap_or(0.0);
             let hasta = payload.get("hasta").and_then(Value::as_f64).unwrap_or(0.0);
@@ -123,10 +124,17 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         "delivery.live_entry" => crate::delivery::op_live_entry(payload),
         "delivery.prior" => crate::delivery::op_prior(payload),
         "delivery.superseded" => crate::delivery::op_superseded(payload),
+        "recursos.delivered" => crate::recursos::op_delivered(payload),
+        "recursos.superseded" => crate::recursos::op_superseded(payload),
         "empujon.decidir" => crate::empujon::op_empujon(payload),
         "harness.alarma" => crate::alarma_harness::op_harness_alarma(payload),
         "registro.reparar" => crate::reparo_registro::op_reparar(payload),
+        "merge.alarma" => crate::alarma_merge::op_alarma(payload),
+        "gate.veredicto_merge" => crate::alarma_merge::op_veredicto(payload),
+        "cola.reencolar_espera" => crate::alarma_merge::op_reencolar_espera(payload),
         "request.check_launch" => crate::launch_check::op_check_launch(payload),
+        "request.check_duplicado" => crate::launch_check::op_check_duplicado(payload),
+        "request.check_mecanico" => crate::launch_check::op_check_mecanico(payload),
         "request.sign" => crate::firma_ops::op_sign(payload),
         "request.approve" => crate::firma_ops::op_approve(payload),
         "request.policy" => crate::firma_ops::op_policy(payload),
@@ -136,16 +144,6 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         "request.double_sign" => crate::firma_ops::op_double_sign(payload),
         "request.review" => crate::revisar::op_review(payload),
         "request.review_brakes" => crate::revisar::op_review_brakes(payload),
-        "json.acotado" => {
-            let texto = payload.get("texto").and_then(Value::as_str).unwrap_or("");
-            let tope = payload.get("tope").and_then(Value::as_u64).unwrap_or(0) as usize;
-            Ok(json!({"valor": acotado(texto, tope)}))
-        }
-        "json.cola" => {
-            let texto = payload.get("texto").and_then(Value::as_str).unwrap_or("");
-            let tope = payload.get("tope").and_then(Value::as_u64).unwrap_or(0) as usize;
-            Ok(json!({"filas": cola(texto, tope)}))
-        }
         "aviso.linea" => Ok(json!({"texto": linea_aviso(payload)})),
         "argv.relay" => Ok(json!({"argv": argv_relay(payload)})),
         op if op.starts_with("plan.") || op.starts_with("cola.") => {
@@ -157,19 +155,12 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
 }
 
 /// Parses JSON only when it fits the cap; `None` without parsing.
-fn acotado(texto: &str, tope: usize) -> Option<Value> {
-    if texto.len() > tope {
-        return None;
-    }
-    serde_json::from_str(texto).ok()
-}
-
 /// Last log entries, reading at most the tail of `tope` bytes.
 ///
 /// Only recent sessions matter (the notice sentinel dedups by sid), so
 /// cutting at the tail loses nothing operational and bounds the parse loop
 /// that fed the incident. A split first line drops; an overlong line skips.
-fn cola(texto: &str, tope: usize) -> Vec<Value> {
+pub(crate) fn cola(texto: &str, tope: usize) -> Vec<Value> {
     let bytes = texto.as_bytes();
     let crudo: &[u8] = if bytes.len() > tope {
         let corte = bytes.len() - tope;

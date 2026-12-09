@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 /// Native ops of `dev_worktree linea`.
-const NATIVAS: &[&str] = &["abrir", "descartar", "podar-remotas", "sincronizar"];
+pub(crate) const NATIVAS: &[&str] = &["abrir", "descartar", "podar-remotas", "sincronizar"];
 
 /// Native top-level actions (they take `<root> --pedido ID`).
 const ACCIONES: &[&str] = &["retener", "soltar"];
@@ -93,7 +93,8 @@ pub fn is_native(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
         Some("linea") => args.get(1).is_some_and(|op| NATIVAS.contains(&op.as_str())),
         Some(
-            "aprobar" | "registrar-pr" | "registrar-preview" | "integrar" | "revisar" | "mergear",
+            "aprobar" | "registrar-pr" | "registrar-preview" | "integrar" | "revisar" | "mergear"
+            | "retocar",
         ) => true,
         Some("cerrar") => crate::dev_worktree_cerrar::es_nativo(args),
         // `--detener` interrupts the dev through the Python harness port (RUST-55).
@@ -218,6 +219,9 @@ pub fn run(args: &[String]) -> i32 {
     if accion == "mergear" {
         return crate::dev_worktree_mergear::run(args);
     }
+    if accion == "retocar" {
+        return crate::dev_worktree_retocar::run(args);
+    }
     if accion == "descartar" {
         return crate::dev_worktree_descartar::run(args);
     }
@@ -340,6 +344,7 @@ mod tests {
         assert!(is_native(&v(&["soltar", "/g/inbox", "--pedido", "p"])));
         assert!(is_native(&v(&["aprobar", "/g/inbox", "--pr", "7"])));
         assert!(is_native(&v(&["integrar", "/g/inbox", "--pedido", "p"])));
+        assert!(is_native(&v(&["retocar", "/g/inbox", "--pedido", "p"])));
         assert!(is_native(&v(&["mergear", "/g/inbox", "--pr", "7"])));
     }
 

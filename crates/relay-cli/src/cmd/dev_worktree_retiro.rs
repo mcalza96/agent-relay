@@ -38,7 +38,7 @@ impl ProcessTable for SystemProcesses {
             chain.push(ppid);
         }
         let (mut rows, mut pid) = (vec![], 0);
-        for line in run("lsof", &["-a", "-d", "cwd", "-Fpn"])?.lines() {
+        for line in run("lsof", relay_avisos::limpieza::LSOF_CWD)?.lines() {
             match (line.strip_prefix('p'), line.strip_prefix('n')) {
                 (Some(id), _) => pid = id.parse().unwrap_or(0),
                 (_, Some(dir)) if !chain.contains(&pid) => rows.push((pid, dir.into())),

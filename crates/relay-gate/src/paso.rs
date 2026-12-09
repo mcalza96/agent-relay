@@ -1,0 +1,238 @@
+#![forbid(unsafe_code)]
+//! GATE-PASO: the queue moves by events, no process waits on it.
+//!
+//! One step claims every queued row the slots allow and launches its child
+//! detached, then returns. It runs when a row is queued, when a child
+//! finishes (the child itself calls it) and on each motor tick as the
+//! backstop. Nothing loops, sleeps or polls: with no gate running the queue
+//! costs nothing. The launcher is injected so tests never spawn.
+
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::cola::Entrada;
+use crate::cola_io;
+use crate::Error;
+
+/// Suites at once when the machine config sets none.
+pub const CONCURRENCIA_DEFECTO: usize = 2;
+/// Extra delivery lane when the machine config sets none.
+pub const CARRIL_DEFECTO: i64 = 1;
+
+/// Slots of one step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cupo {
+    /// Suites at once.
+    pub concurrencia: usize,
+    /// Extra lane reserved for deliveries.
+    pub carril: usize,
+    /// Deliveries before merges (high load).
+    pub entregas_primero: bool,
+}
+
+impl Cupo {
+    /// The configured slots, narrowed to one gate with no extra lane and
+    /// deliveries first when the 1-minute load exceeds the CPU count
+    /// (GATE-ADMISION-CARGA).
+    #[must_use]
+    pub fn con_carga(concurrencia: usize, carril: usize, carga: Option<f64>, cpus: usize) -> Self {
+        let alta = carga.is_some_and(|c| c > cpus.max(1) as f64);
+        if alta {
+            Cupo {
+                concurrencia: 1,
+                carril: 0,
+                entregas_primero: true,
+            }
+        } else {
+            Cupo {
+                concurrencia: concurrencia.max(1),
+                carril,
+                entregas_primero: false,
+            }
+        }
+    }
+}
+
+/// `[topes]` of the machine `config.toml` under `casa`: `(concurrencia,
+/// carril)`. Missing file, table, key or a bad value: the defaults (the
+/// same rule `core.thresholds` applies).
+#[must_use]
+pub fn topes(casa: &Path) -> (usize, usize) {
+    let tabla = std::fs::read_to_string(casa.join("config.toml"))
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| t.get("topes").and_then(toml::Value::as_table).cloned());
+    let entero = |k: &str| {
+        tabla
+            .as_ref()
+            .and_then(|t| t.get(k))
+            .and_then(toml::Value::as_integer)
+    };
+    let concurrencia = entero("gate_concurrencia")
+        .filter(|n| *n >= 1)
+        .map_or(CONCURRENCIA_DEFECTO, |n| n as usize);
+    let carril = crate::carriles::cupo(entero("gate_carril_entrega"), CARRIL_DEFECTO) as usize;
+    (concurrencia, carril)
+}
+
+/// Launches the child of a claimed row; returns its pid.
+pub trait Lanzador {
+    /// Starts `gate_cola ejecutar <gestion> <id>` detached.
+    fn lanzar(&mut self, gestion: &Path, fila: &Entrada) -> Result<u32, String>;
+}
+
+/// What one step did: rows launched (`id`, pid) and rows it could not
+/// launch (`id`, reason). An unlaunched row stays `corriendo` with no live
+/// owner, so the orphan harvest retries it once and then tells the PM.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Paso {
+    /// Rows whose child started.
+    pub lanzados: Vec<(String, u32)>,
+    /// Rows whose child could not start.
+    pub fallidos: Vec<(String, String)>,
+}
+
+/// Claims and launches until no slot or no queued row is left.
+///
+/// `yo` is this step's pid: it owns a claimed row only until the child's
+/// pid is written, so the row never looks orphaned in between.
+pub fn paso(
+    gestion: &Path,
+    cupo: Cupo,
+    lanzador: &mut dyn Lanzador,
+    yo: i64,
+) -> Result<Paso, Error> {
+    let mut hecho = Paso::default();
+    while let Some(fila) = cola_io::claim(
+        gestion,
+        cupo.concurrencia,
+        cupo.carril,
+        cupo.entregas_primero,
+        yo,
+    )? {
+        match lanzador.lanzar(gestion, &fila) {
+            Ok(pid) => {
+                cola_io::anotar_dueno(gestion, &fila.id, pid)?;
+                hecho.lanzados.push((fila.id, pid));
+            }
+            Err(motivo) => {
+                hecho.fallidos.push((fila.id, motivo));
+                break;
+            }
+        }
+    }
+    Ok(hecho)
+}
+
+/// Whether a pid is alive (`kill(pid, 0)` semantics).
+fn vivo(pid: i64) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+}
+
+/// Whether a running row still has an owner: the child (`dueno`) or the
+/// step that claimed it (`drenador`). A missing or dead pid counts as gone.
+fn dueno_vivo(fila: &Entrada) -> bool {
+    ["dueno", "drenador"]
+        .iter()
+        .filter_map(|k| fila.resto.get(*k).and_then(Value::as_i64))
+        .any(vivo)
+}
+
+/// Orphan rescue (SWEEP-OFF): `corriendo` rows with no live owner.
+///
+/// The periodic sweep used to run this (`reclamar_huerfanos`); the native
+/// step does it now, before claiming, so a killed child stops wedging its
+/// concurrency slot. A row carrying its run's verdict closes on it; any
+/// other orphan goes back to `interrumpido`, the book harvest lifts what
+/// the book already judged, and each orphan retries once per
+/// `(pr, head, main)`. Returns `(id, what)` per rescued row. PM notices
+/// stay with the queue readers: an unretried orphan keeps its `motivo`.
+pub fn rescatar(
+    gestion: &Path,
+    ahora_ts: f64,
+    ahora_iso: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    let muertos: Vec<String> = cola_io::con_bloqueo(gestion, || {
+        let mut filas = cola_io::leer(gestion)?;
+        let mut muertos = Vec::new();
+        for i in 0..filas.len() {
+            if filas[i].estado != "corriendo" || dueno_vivo(&filas[i]) {
+                continue;
+            }
+            let inicio = filas[i]
+                .resto
+                .get("inicio_ts")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            if let Some((estado, detalle)) = crate::cola::veredicto_de(&filas[i], inicio) {
+                let id = filas[i].id.clone();
+                crate::cola_estado::terminar(&mut filas, &id, &estado, Some(detalle), inicio);
+            } else {
+                filas[i].estado = "interrumpido".to_string();
+                filas[i]
+                    .resto
+                    .insert("fin".into(), Value::from(ahora_iso.to_string()));
+                filas[i].resto.insert(
+                    "motivo".into(),
+                    Value::from("worker muerto a mitad de corrida"),
+                );
+                filas[i].resto.insert(
+                    "detectado_por".into(),
+                    Value::from(format!("gate_cola paso pid {}", std::process::id())),
+                );
+            }
+            muertos.push(filas[i].id.clone());
+        }
+        if !muertos.is_empty() {
+            cola_io::escribir(gestion, &filas)?;
+        }
+        Ok(muertos)
+    })?;
+    if muertos.is_empty() {
+        return Ok(Vec::new());
+    }
+    // GATE-COSECHA over the rows just interrupted: a registered verdict for
+    // the exact tree lifts the stale row.
+    let _ = cola_io::cosechar(gestion)?;
+    let mut hechos = Vec::new();
+    for id in muertos {
+        let fila = cola_io::leer(gestion)?.into_iter().find(|p| p.id == id);
+        let Some(fila) = fila else {
+            continue;
+        };
+        if fila.estado != "interrumpido" {
+            hechos.push((id, fila.estado));
+            continue;
+        }
+        match crate::cola_reintento::reintentar(gestion, &fila, ahora_ts, ahora_iso)? {
+            Some(nuevo) => hechos.push((nuevo.id.clone(), "encolado".to_string())),
+            None => hechos.push((id, "interrumpido".to_string())),
+        }
+    }
+    Ok(hechos)
+}
+
+/// Log of a row's child: named by the root of its retry chain so a retry
+/// appends to the same file (GATE-STDERR-HIJO).
+#[must_use]
+pub fn nombre_log(fila: &Entrada) -> String {
+    let sha = fila
+        .sha
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map_or("sin-sha", |s| &s[..s.len().min(12)]);
+    let raiz = fila
+        .resto
+        .get("reencolado_de")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&fila.id);
+    format!("{sha}-{raiz}.log")
+}

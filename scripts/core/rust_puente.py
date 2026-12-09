@@ -38,27 +38,32 @@ def _serializable(valor):
 
 
 def _binario() -> Path | None:
-    """The `relay` binary: the checkout's own build wins over the installed skill (RUST-41 R4),
-    so a branch that adds a bridge op tests its own arm; a stale one is capped by `_PROF_MAX`."""
-    repo = Path(__file__).resolve().parent.parent.parent
-    candidatos = [repo / "target" / "release" / "relay",
-                  repo / "target" / "debug" / "relay"]
+    """The `relay` binary: the installed skill's `bin/relay` (RUST-FIRMA-ESTABLE).
+
+    One binary keeps one macOS signing identity: nothing launches
+    `target/release/relay` as the binary of use anymore. A packaged `relay.pyz`
+    run from a temp dist dir has neither a checkout nor an installed skill:
+    the caller names the binary, and anywhere else `AGENT_RELAY_BIN` names a
+    dev build testing its own arm."""
     try:
         # Same route as the rest of the repo: SCRUM_SKILL is an override, not
         # the only path.
         skill = Path(installation.skill_dir()).expanduser()
     except Exception:
         skill = None
-    if skill is not None:
-        candidatos += [skill / "bin" / "relay",
-                       skill / "target" / "release" / "relay"]
+    candidatos = [skill / "bin" / "relay"] if skill is not None else []
     # A packaged `relay.pyz` run from a temp dist dir has neither a checkout
     # nor an installed skill: the caller names the binary (RUST-56 R2).
     explicito = os.environ.get(_BIN_ENV, "").strip()
     if explicito:
         candidatos.append(Path(explicito).expanduser())
-    # Development and tests: `cargo build` leaves the binary here (RUST-02).
-    return next((c for c in candidatos if c.is_file()), None)
+    if explicito:
+        return candidatos[-1] if candidatos[-1].is_file() else None
+    # PUENTE-MAS-NUEVO: a stale build left in a shared checkout must not shadow
+    # the installed skill; the newest existing binary wins (a branch's own
+    # build is newer than the install it changes).
+    existentes = [c for c in candidatos if c.is_file()]
+    return max(existentes, key=lambda c: c.stat().st_mtime, default=None)
 
 
 def llamar(subcomando: str, payload: dict, timeout: float = 60) -> dict:

@@ -1,0 +1,203 @@
+//! `relay dist` cableado (RUST-92-DIST, part A): el binario sirve
+//! `build --seco`, niega el árbol sucio, cierra la puerta al dueño en
+//! checkouts dev (marcador válido o inconsistente) y el rollback sin
+//! anterior falla sin tocar la red.
+//!
+//! Replaces `test_dist_bin.py::DistBinPuro.test_build_desde_pyz_se_niega`
+//! (checkout detection now lives here) plus the `en_proceso` owner-gate
+//! cases of `test_publicar.py` (the dev/inconsistent rejections).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn relay(args: &[&str], env_extra: &[(&str, &str)]) -> (i32, String, String) {
+    let mut cmd = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")));
+    cmd.args(args);
+    for (k, v) in env_extra {
+        cmd.env(k, v);
+    }
+    cmd.env_remove("AGENT_RELAY_BUZON");
+    match cmd.output() {
+        Ok(o) => (
+            o.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&o.stdout).to_string(),
+            String::from_utf8_lossy(&o.stderr).to_string(),
+        ),
+        Err(e) => (-1, String::new(), e.to_string()),
+    }
+}
+
+fn git(repo: &Path, args: &[&str]) {
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@t")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@t")
+        .output()
+        .expect("git");
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+fn toca(repo: &Path, ruta: &str, contenido: &str) {
+    let destino = repo.join(ruta);
+    std::fs::create_dir_all(destino.parent().expect("padre")).expect("mkdir");
+    std::fs::write(&destino, contenido).expect("escribe");
+}
+
+fn repo_fixture() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path().join("repo");
+    for (ruta, contenido) in [
+        ("scripts/relay.py", "def main(argv=None):\n    return 0\n"),
+        ("scripts/cli/relay.py", "MAIN = 1\n"),
+        ("adapters/a/b.py", "B = 1\n"),
+    ] {
+        toca(&repo, ruta, contenido);
+    }
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "fixture"]);
+    tmp
+}
+
+#[test]
+fn seco_lista_el_paquete() {
+    let tmp = repo_fixture();
+    let repo = tmp.path().join("repo").to_string_lossy().to_string();
+    let (code, out, err) = relay(&["dist", "build", "--repo", &repo, "--seco"], &[]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("paquete: relay.pyz"), "{out}");
+    assert!(out.contains("scripts/cli/relay.py"), "{out}");
+    assert!(out.contains("adapters/a/b.py"), "{out}");
+}
+
+#[test]
+fn sucio_se_niega() {
+    let tmp = repo_fixture();
+    let repo = tmp.path().join("repo");
+    std::fs::write(repo.join("scripts").join("relay.py"), "sucio\n").expect("ensucia");
+    let arg = repo.to_string_lossy().to_string();
+    let (code, _, err) = relay(&["dist", "build", "--repo", &arg], &[]);
+    assert_ne!(code, 0);
+    assert!(err.contains("sucio"), "{err}");
+}
+
+fn arma_dev(base: &Path, marcador: Option<&str>) -> PathBuf {
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).expect("repo");
+    let gitdir = base.join("gitdir");
+    std::fs::create_dir_all(&gitdir).expect("gitdir");
+    std::fs::write(repo.join(".git"), format!("gitdir: {}\n", gitdir.display())).expect(".git");
+    if let Some(contenido) = marcador {
+        std::fs::write(gitdir.join("scrum-dev.json"), contenido).expect("marcador");
+    }
+    repo
+}
+
+#[test]
+fn dev_rechaza_publicar_antes_de_invocar_gh() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = arma_dev(tmp.path(), Some(r#"{"directory": "/otro"}"#));
+    let arg = repo.to_string_lossy().to_string();
+    let (code, _, err) = relay(
+        &["dist", "publish", "--repo", &arg, "--gh", "/no-existe-gh"],
+        &[],
+    );
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("publicar-solo-dueno (dev, worktree-dev)"),
+        "{err}"
+    );
+}
+
+#[test]
+fn inconsistente_tambien_es_dev() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = arma_dev(tmp.path(), Some(r#"{"directory": "no-es-este"}"#));
+    let arg = repo.to_string_lossy().to_string();
+    let (code, _, err) = relay(
+        &["dist", "publish", "--repo", &arg, "--gh", "/no-existe-gh"],
+        &[],
+    );
+    assert_ne!(code, 0, "el marcador inconsistente cierra, no abre");
+    assert!(
+        err.contains("publicar-solo-dueno (dev, worktree-dev)"),
+        "{err}"
+    );
+}
+
+#[test]
+fn no_dev_pasa_la_puerta_y_falla_en_git() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = arma_dev(tmp.path(), None);
+    let arg = repo.to_string_lossy().to_string();
+    let (code, _, err) = relay(
+        &["dist", "publish", "--repo", &arg, "--gh", "/no-existe-gh"],
+        &[],
+    );
+    assert_ne!(code, 0);
+    assert!(!err.contains("publicar-solo-dueno"), "{err}");
+}
+
+#[test]
+fn rollback_sin_anterior_falla() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let destino = tmp.path().join("relay.pyz");
+    std::fs::write(&destino, b"solo").expect("solo");
+    let arg = destino.to_string_lossy().to_string();
+    let (code, _, err) = relay(&["dist", "update", "--destino", &arg, "--rollback"], &[]);
+    assert_ne!(code, 0);
+    assert!(err.contains("anterior"), "{err}");
+    assert_eq!(std::fs::read(&destino).expect("lee"), b"solo");
+}
+
+#[test]
+fn sin_checkout_se_niega() {
+    let arg = "/tmp/no-existe-relay-dist-ni-aqui".to_string();
+    let (code, _, err) = relay(&["dist", "build", "--repo", &arg], &[]);
+    assert_ne!(code, 0);
+    assert!(err.contains("checkout"), "{err}");
+}
+
+#[test]
+fn install_en_home_temporal_deja_entradas_y_verifica() {
+    // Criterio 1 de RUST-92B-INSTALL: `relay dist install` en un HOME
+    // temporal instala las entradas, `--check` las verifica y el binario
+    // sigue respondiendo `--help`.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(&repo).expect("repo");
+    let arg = repo.to_string_lossy().to_string();
+    let home_arg = home.to_string_lossy().to_string();
+    let env = [("HOME", home_arg.as_str())];
+    let (code, out, err) = relay(
+        &[
+            "dist",
+            "install",
+            "--repo",
+            &arg,
+            "--adapters-dir",
+            "/tmp/ad-vacia-install-e2e",
+        ],
+        &env,
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("instaladas"), "{out}");
+    assert!(repo.join("scripts/inbox.py").is_file());
+    assert!(repo.join("AGENTS.md").is_file());
+    let (code, out, err) = relay(&["dist", "install", "--repo", &arg, "--check"], &env);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("verificadas"), "{out}");
+    let (code, _, err) = relay(&["--help"], &env);
+    assert_eq!(code, 0, "{err}");
+}

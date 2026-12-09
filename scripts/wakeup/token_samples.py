@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Productor de muestras de tokens de PO/PM (PANEL-TOKENS, M-2671).
 
-Movimiento puro desde `observe/observa_devs.py`: `muestrear_tokens`,
-`ruta_muestras` y lo que usan (`totales_sesion`, `_detalle_tokens`, el lector
-por defecto y el relevo de sesion) viven aca sin cambios de logica. Lo llama
-`wake.despertar` (M-2666); `observe_devs` solo lee el archivo de muestras.
+Puente RUST-84C: el puerto, el estado, el archivo y el relevo siguen en
+Python (solo el puerto del harness lee la sesión); la diferencia contra la
+muestra anterior y la marca de hueco salen del binario
+(`relay observar tokens-dif`). Lo llama `wake.despertar` (M-2666).
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import datetime
 import json
 import os
 
+from core import rust_puente as _puente
 import core.thresholds as umbrales
 from core.adapters_dir import dir_adapters
 
@@ -21,7 +22,6 @@ from core.adapters_dir import dir_adapters
 # anterior en `.sesiones/tokens.jsonl`. El último total vive en un estado
 # aparte; sin dato la fila dice `null`, nunca 0.
 MUESTRA_INTERVALO_S = umbrales.tokens_muestreo_cada_s
-TOKEN_CLAVES = ("entrada", "cache", "salida")
 
 
 def ruta_muestras(gestion: str) -> str:
@@ -84,7 +84,7 @@ def _rotar_si_corresponde(root: str, buzon: str, sid: str, cache: int, lector,
 
     def despertar(_root, pm):
         import wakeup.wake as despertar
-        despertar.despertar(_root, pm, crear=lambda *_: lector)
+        despertar.despertar(_root, pm)
 
     return pm_sessions.rotar_sobre_tope(root, buzon, sid, cache, puerto=lector,
                                         renovar=aplicar, despertar=despertar,
@@ -141,23 +141,23 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
         lector = lectores[nombre]
         totales, modelo_detalle = ((None, None) if isinstance(lector, Exception)
                                    else _detalle_tokens(lector, sid))
-        base = (anterior or {}).get("totales")
-        dif = None
-        if (isinstance(base, dict) and isinstance(totales, dict)
-                and all(isinstance(base.get(c), int) for c in TOKEN_CLAVES)):
-            d = {c: totales[c] - base[c] for c in TOKEN_CLAVES}
-            dif = d if all(v >= 0 for v in d.values()) else None
+        try:
+            calc = _puente.llamar("observar tokens-dif", {
+                "anterior": anterior, "totales": totales, "ts": ts,
+                "intervalo": MUESTRA_INTERVALO_S,
+                "ahora_iso": ahora.isoformat(timespec="seconds"),
+            })
+        except RuntimeError as e:
+            raise ValueError(f"nativo observar tokens-dif: {e}") from e
         muestras[sid] = {"ts": ts, "totales": totales}
-        if anterior is None and totales is not None:
-            continue  # primera muestra con dato: solo línea base
-        if totales is None and base is None and anterior is not None:
-            continue  # ya se informó CIEGO para esta sesión
+        if not calc["escribir"]:
+            continue
         fila = {
             "ts": ahora.isoformat(timespec="seconds"),
             "rol": "po" if buzon == roles.po(root) else "pm",
             "buzon": buzon, "harness": nombre,
             "modelo": entry.get("modelo") or modelo_detalle,
-            "sesion": sid, "tokens": dif, "totales": totales,
+            "sesion": sid, "tokens": calc["dif"], "totales": totales,
         }
         # PM-SESION-ROTA (M-2311): sobre el tope se marca la muestra y se intenta
         # el relevo solo si el puerto observa un momento seguro (fail-closed).
@@ -172,12 +172,10 @@ def muestrear_tokens(gestion: str, *, ahora=None, crear_lector=None) -> list[dic
                                       repo=repo, tope=tope)
         # TOKENS-SIN-HUECO: si el fondo no corrió en 2 intervalos o más, el delta
         # acumulado no es de un día: se acota para que el panel no lo adscriba a hoy.
-        prev_ts = anterior.get("ts") if isinstance(anterior, dict) else None
-        if isinstance(prev_ts, (int, float)) and ts - prev_ts > 2 * MUESTRA_INTERVALO_S:
+        if calc["hueco"]:
             fila["hueco"] = True
-            fila["desde"] = datetime.datetime.fromtimestamp(
-                prev_ts, ahora.tzinfo).isoformat(timespec="seconds")
-            fila["hasta"] = fila["ts"]
+            fila["desde"] = calc["desde"]
+            fila["hasta"] = calc["hasta"]
         escritas.append(fila)
     if muestras:
         os.makedirs(os.path.dirname(estado), exist_ok=True)

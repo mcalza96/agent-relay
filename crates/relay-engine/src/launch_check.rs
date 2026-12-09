@@ -6,8 +6,10 @@
 #![forbid(unsafe_code)]
 
 use crate::lanzables::deps_crudos;
+use crate::proyeccion::rutas::glob_simple;
 use crate::proyeccion::{estado_escrito, filas_status};
 use crate::puente_plan::plan_oportunidades;
+use relay_git::arbol::Git;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -107,9 +109,31 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
         {
             return Some(format!("dependencia inexistente {d}: corrige la fila"));
         }
+        // The written cell lags since nothing syncs STATUS anymore
+        // (SWEEP-OFF): a predecessor whose delivery is integrated in main
+        // is closed by derivation, like the launchables see it.
+        let recibos = crate::proyeccion::leer_recibos(&gestion.join("inbox"));
+        // A dropped predecessor no longer exists as work: it never closes
+        // by delivery (2026-12-09: RUST-90-HARNESS dropped premise-false
+        // held RUST-91C).
+        let dropped = |d: &str| {
+            by_ticket.get(d).is_some_and(|rows| {
+                rows.iter()
+                    .all(|c| written(c).as_deref() == Some("dropped"))
+            })
+        };
         let open: Vec<&str> = deps
             .iter()
             .filter(|d| !closed.contains(*d))
+            .filter(|d| !dropped(d))
+            .filter(|d| {
+                crate::proyeccion::tickets::derivacion(
+                    d,
+                    &recibos,
+                    &crate::proyeccion::CliDiffs,
+                    gestion,
+                ) != crate::proyeccion::tickets::Derivacion::Cerrada
+            })
             .map(String::as_str)
             .collect();
         if !open.is_empty() {
@@ -168,6 +192,85 @@ pub fn ticket_of(id: &str, ticket: Option<&str>) -> String {
     )
 }
 
+/// The launch refusal when the ticket already runs elsewhere: the open
+/// pedido or the live dev session, named so nobody launches blind twice.
+/// `None` when the ticket is free. Short, with the id, like the old
+/// `lanzar` message it replaces.
+#[must_use]
+pub fn live_refusal(ticket: &str, pedido: Option<&str>, sesion: Option<&str>) -> Option<String> {
+    let pedido = pedido.filter(|p| !p.is_empty());
+    let sesion = sesion.filter(|s| !s.is_empty());
+    let detalle = match (pedido, sesion) {
+        (Some(p), Some(s)) => format!("{p} con dev vivo {s}"),
+        (Some(p), None) => format!("{p} no observable"),
+        (None, Some(s)) => format!("dev vivo {s}"),
+        (None, None) => return None,
+    };
+    Some(format!(
+        "en cola, no reintentes, mira inbox/.lanzar/log (ticket {ticket} abierto: {detalle})"
+    ))
+}
+
+/// `request.check_duplicado`: `{ticket, pedido_abierto?, sesion_viva?}` → `{error}` (null when free).
+pub fn op_check_duplicado(payload: &Value) -> Result<Value, String> {
+    let ticket = payload.get("ticket").and_then(Value::as_str).unwrap_or("");
+    let pedido = payload.get("pedido_abierto").and_then(Value::as_str);
+    let sesion = payload.get("sesion_viva").and_then(Value::as_str);
+    Ok(json!({"error": live_refusal(ticket, pedido, sesion)}))
+}
+
+/// Row-creation data when the ticket has no STATUS row: the `status.py alta`
+/// inputs, so the caller creates it instead of refusing. `None` with a row
+/// (never duplicates) or without any STATUS table (fixtures skip the check,
+/// like `refusal`).
+#[must_use]
+pub fn falta_fila(gestion: &Path, ticket: &str) -> Option<Value> {
+    if !has_status(gestion) || ticket.is_empty() {
+        return None;
+    }
+    if filas_status(gestion).iter().any(|(_, id, _)| id == ticket) {
+        return None;
+    }
+    Some(json!({"ticket": ticket, "titulo": titulo_ticket(gestion, ticket)}))
+}
+
+/// Title of the ticket file (`epic-*/tickets/{T}.md`, first `#` line without
+/// the id prefix): the `status.py alta` title; the id itself when unreadable.
+fn titulo_ticket(gestion: &Path, ticket: &str) -> String {
+    let patron = gestion.join("epic-*");
+    let mut rutas: Vec<_> = glob_simple(&patron)
+        .unwrap_or_default()
+        .iter()
+        .map(|e| e.join("tickets").join(format!("{ticket}.md")))
+        .filter(|r| r.is_file())
+        .collect();
+    rutas.sort();
+    let texto = rutas
+        .first()
+        .and_then(|r| std::fs::read_to_string(r).ok())
+        .unwrap_or_default();
+    let titulo = texto
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with('#'))
+        .map_or_else(
+            || ticket.to_string(),
+            |l| l.trim_start_matches('#').trim().to_string(),
+        );
+    let sin_id = titulo
+        .strip_prefix(ticket)
+        .map_or_else(|| titulo.clone(), |r| r.trim().to_string());
+    let limpio = sin_id
+        .trim_start_matches(['·', '-', ':', ' '])
+        .trim()
+        .to_string();
+    if limpio.is_empty() {
+        ticket.to_string()
+    } else {
+        limpio
+    }
+}
+
 /// `request.check_launch`: `{gestion, id, ticket?, linea?, retry?}` → `{error}` (null when it may launch).
 pub fn op_check_launch(payload: &Value) -> Result<Value, String> {
     let gestion = payload
@@ -177,7 +280,7 @@ pub fn op_check_launch(payload: &Value) -> Result<Value, String> {
     let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
     let ticket = ticket_of(id, payload.get("ticket").and_then(Value::as_str));
     if ticket.is_empty() {
-        return Ok(json!({"error": null}));
+        return Ok(json!({"error": null, "sin_fila": null}));
     }
     let retry = payload
         .get("retry")
@@ -187,5 +290,362 @@ pub fn op_check_launch(payload: &Value) -> Result<Value, String> {
         .get("linea")
         .and_then(Value::as_str)
         .filter(|l| !l.is_empty());
-    Ok(json!({"error": refusal(Path::new(gestion), &ticket, linea, retry)}))
+    let raiz = Path::new(gestion);
+    Ok(
+        json!({"error": refusal(raiz, &ticket, linea, retry), "sin_fila": falta_fila(raiz, &ticket)}),
+    )
+}
+
+/// Gate row inputs of the mechanical check, read inside the op from
+/// `gates.jsonl` (the single `verde` predicate decides over them).
+#[derive(Debug, Clone, Default)]
+pub struct FilaMecanica {
+    /// Row start (`inicio`): the latest row of the head decides.
+    pub inicio: String,
+    /// Book result (`resultado`).
+    pub resultado: String,
+    /// Gated head (`sha`).
+    pub sha: String,
+    /// Skipped counts (`sin`).
+    pub sin: Vec<String>,
+    /// Gate mode (`modo`).
+    pub modo: Option<String>,
+    /// `"tests" in fila` (for `verde`).
+    pub tiene_tests: bool,
+    /// `fila["tests"] is None` (for `verde`).
+    pub tests_nulo: bool,
+    /// Inherited-red overlap (`_cruza_completa_pre_fix`, for `verde`).
+    pub cruza: bool,
+    /// No named failing test: a test red is never mechanical.
+    pub fallos_vacios: bool,
+    /// Red phase from the row's log (`[fase-roja]`), if any.
+    pub fase: Option<String>,
+}
+
+/// Whether `fase` is one of the mechanical phases: exact or cut to the 120
+/// characters `[fase-roja]` keeps, either way.
+fn es_mecanica(fase: &str, mecanicas: &[String]) -> bool {
+    let fase = fase.trim();
+    if fase.is_empty() {
+        return false;
+    }
+    mecanicas.iter().any(|m| {
+        let m = m.trim();
+        !m.is_empty() && (m == fase || fase.contains(m) || m.contains(fase))
+    })
+}
+
+/// The mechanical refusal of a relaunch (PM-MECHANICAL-BY-CODE 2), or `None`
+/// when it may launch.
+///
+/// A green head without delivery is delivered by the PM from its worktree,
+/// never relaunched; a red whose only failing phase the project declares
+/// mechanical (`[retoque] fases`) is fixed with `retocar`. Anything else
+/// (delivered, unknown, infra red, test red, non-mechanical phase) launches.
+/// An empty head or attempt fails open: nothing mechanical is known.
+#[must_use]
+pub fn rechazo_mecanico(
+    root: &str,
+    intento: &str,
+    cabeza: &str,
+    entregado: bool,
+    filas: &[FilaMecanica],
+    mecanicas: &[String],
+) -> Option<String> {
+    if intento.is_empty() || cabeza.is_empty() {
+        return None;
+    }
+    let ultima = filas
+        .iter()
+        .filter(|f| f.sha == cabeza)
+        .max_by_key(|f| f.inicio.clone())?;
+    if relay_gate::verdict::es_verde(
+        &ultima.resultado,
+        Some(&ultima.sha),
+        &ultima.sin,
+        ultima.modo.as_deref(),
+        ultima.tiene_tests,
+        ultima.tests_nulo,
+        ultima.cruza,
+    ) {
+        if entregado {
+            return None;
+        }
+        let corto = &cabeza[..12.min(cabeza.len())];
+        return Some(format!(
+            "el intento {intento} dejó {corto} en verde sin entregar: entrega tú desde su \
+             worktree: `relay dev_worktree entregar {root} --pedido {intento} --commit {cabeza}`"
+        ));
+    }
+    if !relay_gate::verdict::es_rojo(&ultima.resultado) || !ultima.fallos_vacios || entregado {
+        return None;
+    }
+    let fase = ultima.fase.as_deref().unwrap_or("");
+    if !es_mecanica(fase, mecanicas) {
+        return None;
+    }
+    Some(format!(
+        "el intento {intento} solo falla en fase mecánica ({fase}): retoque mecánico: \
+         `relay dev_worktree retocar {root} --pedido {intento}`"
+    ))
+}
+
+/// `request.check_mecanico`: `{root, ticket, intento, proyecto}` →
+/// `{"rechazo": str|null}`.
+///
+/// Reads the receipts, the gate rows and the `[retoque]` phases itself;
+/// the Python caller is a 2-3 line bridge (Python is frozen).
+pub fn op_check_mecanico(payload: &Value) -> Result<Value, String> {
+    let texto = |k: &str| {
+        payload
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let root = texto("root");
+    let intento = texto("intento");
+    let proyecto = texto("proyecto");
+    if intento.is_empty() {
+        return Ok(json!({ "rechazo": Value::Null }));
+    }
+    let (cabeza, entregado) = cabeza_y_entrega(&root, &intento, &proyecto);
+    if cabeza.is_empty() {
+        return Ok(json!({ "rechazo": Value::Null }));
+    }
+    let filas = filas_mecanicas(&root, &proyecto, &cabeza);
+    let mecanicas = fases_retoque(&proyecto);
+    Ok(json!({
+        "rechazo": rechazo_mecanico(&root, &intento, &cabeza, entregado, &filas, &mecanicas),
+    }))
+}
+
+/// Delivered head of the attempt and whether it was delivered: the receipt
+/// carries both (`commit`, else `sha`; `status == delivered`). Without a
+/// head in the receipt, the tip of the attempt's branch resolves it
+/// (the old caller-side git fallback, now inside). Fail open on anything
+/// unknown: an empty head refuses nothing.
+fn cabeza_y_entrega(root: &str, intento: &str, proyecto: &str) -> (String, bool) {
+    let raiz = Path::new(root);
+    let recibo = relay_request::recibos::recibos_con_ruta(raiz)
+        .into_iter()
+        .find(|(id, _, _)| id == intento)
+        .map(|(_, _, datos)| datos);
+    let Some(datos) = recibo else {
+        return (String::new(), false);
+    };
+    let campo = |k: &str| {
+        datos
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let entregado = campo("status") == "delivered";
+    let mut cabeza = campo("commit");
+    if cabeza.is_empty() {
+        cabeza = campo("sha");
+    }
+    if cabeza.is_empty() && !proyecto.is_empty() {
+        let rama = {
+            let directa = campo("branch");
+            if !directa.is_empty() {
+                directa
+            } else {
+                campo("rama")
+            }
+        };
+        if !rama.is_empty() {
+            let referencia = "refs/heads/".to_string() + &rama;
+            let args = ["rev-parse", referencia.as_str()];
+            cabeza = relay_git::arbol::GitCli
+                .correr(Path::new(proyecto), &args)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+        }
+    }
+    (cabeza, entregado)
+}
+
+/// Mechanical `[retoque]` phases declared by the project; empty on a broken
+/// or missing config (nothing is ever refused without declared phases).
+fn fases_retoque(proyecto: &str) -> Vec<String> {
+    relay_config::proyecto::leer(Path::new(proyecto))
+        .ok()
+        .and_then(|cfg| cfg.retoque)
+        .map(|r| r.fases)
+        .unwrap_or_default()
+}
+
+/// Gate rows of the head, read here from the project's `gates.jsonl`
+/// (same reader as the delivery notice: skip broken lines).
+fn filas_mecanicas(root: &str, proyecto: &str, cabeza: &str) -> Vec<FilaMecanica> {
+    let _ = root;
+    let ruta = crate::lanzamiento::gestion_de(Path::new(proyecto))
+        .join(".sesiones")
+        .join("gates.jsonl");
+    let nombre = Path::new(proyecto)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let texto = match std::fs::read_to_string(&ruta) {
+        Ok(t) => t,
+        Err(_) => return Vec::new(),
+    };
+    let todas: Vec<Value> = texto
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    todas
+        .iter()
+        .filter(|f| {
+            f.get("proyecto").and_then(Value::as_str) == Some(nombre.as_str())
+                && f.get("sha").and_then(Value::as_str) == Some(cabeza)
+        })
+        .map(|f| fila_mecanica(f, &todas))
+        .collect()
+}
+
+/// One gate row as the check reads it.
+fn fila_mecanica(fila: &Value, todas: &[Value]) -> FilaMecanica {
+    let texto = |k: &str| {
+        fila.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let sin: Vec<String> = fila
+        .get("sin")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let fallos_vacios = fila
+        .get("fallos")
+        .is_none_or(|v| v.as_array().is_none_or(std::vec::Vec::is_empty));
+    FilaMecanica {
+        inicio: texto("inicio"),
+        resultado: texto("resultado"),
+        sha: texto("sha"),
+        sin,
+        modo: fila.get("modo").and_then(Value::as_str).map(str::to_string),
+        tiene_tests: fila.get("tests").is_some(),
+        tests_nulo: fila.get("tests").is_none_or(Value::is_null),
+        cruza: cruza_completa(fila, todas),
+        fallos_vacios,
+        fase: fase_roja_de(fila),
+    }
+}
+
+/// Inherited-red overlap (`_cruza_completa_pre_fix` in Python): a complete
+/// row without `salida_por_hilo` whose interval overlaps another complete
+/// row's. The row excludes itself by `sha` + `inicio`.
+fn cruza_completa(fila: &Value, todas: &[Value]) -> bool {
+    if fila
+        .get("salida_por_hilo")
+        .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
+    {
+        return false;
+    }
+    if fila.get("modo").and_then(Value::as_str) != Some("completa") {
+        return false;
+    }
+    let Some((a, b)) = intervalo_gate(fila) else {
+        return false;
+    };
+    let propia = (
+        fila.get("sha").and_then(Value::as_str).unwrap_or(""),
+        fila.get("inicio").and_then(Value::as_str).unwrap_or(""),
+    );
+    todas
+        .iter()
+        .filter(|o| o.get("modo").and_then(Value::as_str) == Some("completa"))
+        .filter_map(|o| {
+            intervalo_gate(o).map(|(ini, fin)| {
+                (
+                    (
+                        o.get("sha").and_then(Value::as_str).unwrap_or(""),
+                        o.get("inicio").and_then(Value::as_str).unwrap_or(""),
+                    ),
+                    ini,
+                    fin,
+                )
+            })
+        })
+        .any(|(clave, ini, fin)| clave != propia && a <= fin && ini <= b)
+}
+
+/// `[inicio, inicio + duracion_s + espera_s]` of a row; `None` when the row
+/// carries no usable start or durations (the old code summed `espera_s`
+/// into the run: upper bound, fails closed).
+fn intervalo_gate(fila: &Value) -> Option<(f64, f64)> {
+    let a = epoch_segundos(fila.get("inicio")?.as_str()?)?;
+    let dur = fila.get("duracion_s")?.as_f64()?;
+    let espera = fila.get("espera_s").and_then(Value::as_f64).unwrap_or(0.0);
+    Some((a, a + dur + espera))
+}
+
+/// Epoch seconds of an ISO-8601 start (`fromisoformat` output, `Z` or numeric
+/// offset, optional fraction); `None` on anything else.
+fn epoch_segundos(inicio: &str) -> Option<f64> {
+    let (fecha, resto) = inicio.split_once('T')?;
+    let mut f = fecha.split('-');
+    let (anio, mes, dia): (i64, i64, i64) = (
+        f.next()?.parse().ok()?,
+        f.next()?.parse().ok()?,
+        f.next()?.parse().ok()?,
+    );
+    let (hora, resto) = match resto.split_once(['+', '-', 'Z']) {
+        Some((h, _)) => (h, &resto[h.len()..]),
+        None => (resto, ""),
+    };
+    let mut t = hora.split(':');
+    let (hh, mm): (i64, i64) = (t.next()?.parse().ok()?, t.next()?.parse().ok()?);
+    let seg: f64 = t.next()?.parse().ok()?;
+    let compensacion: f64 = if resto.is_empty() || resto == "Z" {
+        0.0
+    } else {
+        let signo = if resto.starts_with('-') { -1.0 } else { 1.0 };
+        let cuerpo = &resto[1..];
+        let (oh, om) = match cuerpo.split_once(':') {
+            Some((h, m)) => (h.parse::<f64>().ok()?, m.parse::<f64>().ok()?),
+            None if cuerpo.len() == 4 => (
+                cuerpo[..2].parse::<f64>().ok()?,
+                cuerpo[2..].parse::<f64>().ok()?,
+            ),
+            None => (cuerpo.parse::<f64>().ok()?, 0.0),
+        };
+        signo * (oh * 3600.0 + om * 60.0)
+    };
+    let dias = dias_desde_civil(anio, mes, dia)?;
+    Some(dias as f64 * 86400.0 + hh as f64 * 3600.0 + mm as f64 * 60.0 + seg - compensacion)
+}
+
+/// Days since 1970-01-01 (Hinnant's civil calendar); `None` on out-of-range input.
+fn dias_desde_civil(anio: i64, mes: i64, dia: i64) -> Option<i64> {
+    if !(1..=12).contains(&mes) || !(1..=31).contains(&dia) {
+        return None;
+    }
+    let y = if mes <= 2 { anio - 1 } else { anio };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (mes + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + dia - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146097 + doe - 719468)
+}
+
+/// Red phase from the row's log (`[fase-roja]`), if any.
+fn fase_roja_de(fila: &Value) -> Option<String> {
+    let ruta = fila.get("log")?.as_str()?;
+    if std::fs::metadata(ruta).ok()?.len() > 16 * 1024 * 1024 {
+        return None;
+    }
+    let contenido = std::fs::read_to_string(ruta).ok()?;
+    relay_gate::verdict::fase_roja(&contenido).map(str::to_string)
 }

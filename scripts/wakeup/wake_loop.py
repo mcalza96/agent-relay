@@ -34,7 +34,6 @@ import core.roles as roles  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import core.thresholds as umbrales  # noqa: E402
 from core import main as refmain  # noqa: E402
-from core import sweep_primitives as _fondo  # noqa: E402 -- CORTE-CAPAS-FONDO R3: primitivas bajas
 from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
                            procesos_en_worktree)
 from core import bridge as _bridge  # noqa: E402
@@ -161,19 +160,14 @@ def _ticket_from_title(title: str | None) -> str | None:
 
 def _is_reported(ticket: str | None, repo: str) -> bool:
     """The ticket status cell reads `reported`, not a row substring."""
-    import board.status as status
-    return status.reportado(gestion.raiz_gestion(repo), ticket)
-
-
-def pm_de_ticket(gr: str, ticket: str | None) -> str | None:
-    """PM of the ticket row, from the single STATUS generator."""
-    import board.status as status
-    for archivo in ("STATUS.md", "STATUS-*.md"):
-        for _, _, celdas in status.filas(gr, ticket, archivo=archivo):
-            m = re.search(r"PM-[\w-]+", " | ".join(celdas))
-            if m:
-                return m.group(0)
-    return None
+    # RUST-70-STATUS: the board is native.
+    from core import rust_puente
+    try:
+        return bool(rust_puente.llamar(
+            "status", {"op": "reportado", "gestion": gestion.raiz_gestion(repo),
+                       "ticket": ticket or ""})["reportado"])
+    except Exception:
+        return False
 
 
 def _expected_exists(expected: str | None, repo: str) -> bool:
@@ -432,18 +426,6 @@ def terminar_procesos_worktree(directorio: str, gracia_s: float = GRACIA_TERMINO
     return {"terminados": terminados, "siguen": siguen, "fallos": fallos}
 
 
-def detectar_terminados(h, root: str, candidatas=(), sesiones=None,
-                        en_seco: bool = False, esperar_job: bool = True) -> list[str]:
-    """Common detection step for the sweep: shares cursor and dedup with reap."""
-    import sweep.watch as vigilar
-    _fondo.CANDIDATAS_REAP[root] = set(candidatas)
-    try:
-        return vigilar.avisar_terminados(h, root, en_seco=en_seco, sesiones=sesiones,
-                                         esperar_job=esperar_job)
-    finally:
-        _fondo.CANDIDATAS_REAP.pop(root, None)
-
-
 def worktrees(repo: str) -> list[str]:
     """The repo's other worktrees: a dev launched in one still works for this repo."""
     out = subprocess.run(["git", "-C", repo, "worktree", "list", "--porcelain"],
@@ -668,7 +650,7 @@ def contexto(root=None) -> dict:
              "registrar": log, "enviar_con_cuota": enviar_con_cuota,
              "pid_vivo": pid_vivo.pid_vivo}
     for nombre in ("proyectos", "focus", "stale_worktrees", "vigilar",
-                   "barrido", "despertar_nucleo", "lanzar", "tick_plazo"):
+                   "despertar_nucleo", "lanzar", "tick_plazo"):
         try:
             destino = _bridge.destino_de(nombre) if nombre in _bridge.MODULES else nombre
             extra[nombre] = importlib.import_module(destino)
@@ -763,11 +745,29 @@ def _ex_pms_pendientes(root: str | None) -> set:
     return ids
 
 
+def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
+    """Warns the PO when the pass took longer than the threshold, else writes nothing.
+
+    `send(root, roles.po(root), "barrido", texto)` is the only effect. Returns the
+    notice text, or None when the pass stayed within the threshold.
+    """
+    if duracion_s <= umbral_s:
+        return None
+    destino = buzon or root
+    texto = (f"[bloqueo] reap de {destino} tardo {duracion_s:.0f} s "
+             f"(umbral {umbral_s:g} s): la maquina quedo al 100% de CPU. "
+             f"Revisa <gestion>/.sesiones/reap.jsonl antes de bajar el intervalo a 60 s.")
+    if send is not None:
+        send(root, roles.po(root), "barrido", texto)
+    else:
+        ruteo.enviar(root, "decision", "barrido", texto)
+    return texto
+
+
 def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
                       en_seco: bool = False, ahora: float | None = None,
                       registrar=None, avisar=None) -> dict:
     """One pass: cursor, adapter-chosen selection, run and notice."""
-    import sweep.sweep as barrido
     t0 = time.monotonic()
     ahora_s = time.time() if ahora is None else ahora
     u = umbrales.leer(root)
@@ -776,12 +776,8 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
     candidatas, max_upd = candidatas_fn(
         cursor, ahora_s * umbrales.MS_POR_SEG,
         u["inactividad_min"] * umbrales.SEG_POR_MIN * umbrales.MS_POR_SEG)
-    _fondo.CANDIDATAS_REAP[root] = candidatas
     aviso = None
-    try:
-        correr()
-    finally:
-        _fondo.CANDIDATAS_REAP.pop(root, None)
+    correr()
     try:
         from sweep import stale_worktrees
         for linea in stale_worktrees.reap(repo, refmain.NOMBRE, stale_worktrees.in_use(),
@@ -796,7 +792,7 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
         todos[buzon] = max_upd
         _cursor_guardar(root, todos)
         (registrar or _reap_registrar)(root, repo, duracion, len(candidatas), ahora_s)
-        aviso = (avisar or barrido.avisar_reap_lento)(
+        aviso = (avisar or avisar_reap_lento)(
             root, duracion, umbrales.reap_alarma_s, buzon=os.path.basename(root))
         if aviso:
             log(root, "reap", aviso)

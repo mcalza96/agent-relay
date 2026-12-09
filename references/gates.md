@@ -17,8 +17,8 @@ corre nada ni drena la cola.
 Un solo gate corre a la vez (`gate_concurrencia`); la cola `gate-cola.jsonl` solo guarda lo vivo y tiene
 dos tipos, con el merge primero:
 
-- **Registro** (`registrar-pr`): no corre suite ni se encola. Comprueba firmas, origen y
-  `rojo-sin-fix` (una vez por head).
+- **Registro** (`registrar-pr`): no corre suite ni se encola. Comprueba firmas y origen; el
+  rojo-sin-fix se retiró (dueño, 2026-12-08).
 - **Entrega** (`entregar`): previa que corre solo la selección de tests afectados sobre el commit del dev.
   Verde da recibo; rojo nombra los tests y no escala a la completa.
 - **Merge** (`mergear`): la fila fusiona main en la PR (F), corre la suite completa una vez sobre F y empuja
@@ -170,3 +170,11 @@ the difference. Don't edit the evaluator that produced the earlier numbers.
 - **If the expected verdict equals the verdict of an empty input, assert the size too.** Count the
   items that were really measured.
 - **Fixtures must not contain the token the gate forbids.** Watch comments and docstrings.
+
+## Routine approvals the PM grants (APPROVALS-TO-PM)
+
+- **PO signature only for the core.** A PR whose diff touches no protected
+  zone needs only the PM's `revisar ok` plus a green gate; the engine merges
+  it without `aprobar:tecnica`. Zones are globs from `proyecto.toml`
+  (`[firma] zonas`), never hard-coded paths. A PR with UI keeps its preview
+  rule, and an unreadable diff fails closed (it counts as touching).

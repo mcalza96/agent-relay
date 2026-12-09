@@ -22,7 +22,6 @@ import json
 import os
 import sys
 import time
-import tomllib
 
 from core import receipt_contract as contrato  # único lector de `.agent-relay/proyecto.toml`
 
@@ -84,9 +83,6 @@ arranque_poll_s = 2
 # POR_DEFECTO por el mismo candado que las constantes de maquina: ese dict
 # es la lista exacta de defaults historicos y test_umbrales lo compara literal.
 pendientes_tope_s = None
-
-# DRENADOR-SIN-BUCLE-ACTIVO: tope (s) de la espera del drenador entre eventos.
-drenador_espera_max_s = 1.0
 
 # LIBRO-GATE-INDEXADO (dueño 2026-11-28): tope de avisos que quedan en la fila
 # liviana del libro; el resto va al archivo de detalle. Fuera de POR_DEFECTO:
@@ -277,100 +273,8 @@ barrido_intervalo_s = POR_DEFECTO["barrido_intervalo_s"]
 # reap_alarma_s: ese dict es un candado global con la lista exacta de defaults
 # historicos y test_umbrales la compara literal. 2 por defecto (antes 1; el
 # semaforo original dejaba pasar 2). La lee el worker (`gate_cola._concurrencia`).
-gate_concurrencia = 2
-
-# GATE-CONCURRENCIA-3 (dueño 11:4x): el valor efectivo se lee de config, no se
-# cambia la constante de arriba. Nivel máquina (`~/.agent-relay/config.toml`,
-# sección `[topes]`) porque los turnos del gate son globales. `AGENT_RELAY_DIR`
-# es el mismo override de solo-tests que usa `proyectos.base`. Sin caché: se
-# relee en cada llamada para que un cambio no exija reiniciar el worker.
-CONFIG_NOMBRE = "config.toml"
-
-
-def ruta_config() -> str:
-    """Ruta del config.toml de la máquina: el resolvedor es `proyectos.base`."""
-    from core.projects import base  # perezoso: proyectos ya importa umbrales
-    return os.path.join(base(), CONFIG_NOMBRE)
-
-
-def _aviso_config(ruta: str, motivo: str, nombre: str = "gate_concurrencia",
-                  valor=gate_concurrencia) -> None:
-    try:
-        print(f"[bloqueo] {ruta}: {motivo}; {nombre} = {valor}", file=sys.stderr)
-    except OSError:
-        pass
-
-
-def _topes_config(ruta: str, nombre: str, valor):
-    """La tabla [topes] de config.toml, o None si no aplica; nunca lanza.
-
-    Unico lector del config de máquina: lo comparten los topes del gate
-    (GATE-CONCURRENCIA-3 y ENTREGA-SIN-INANICION).
-    """
-    try:
-        with open(ruta, "rb") as f:
-            datos = tomllib.load(f)
-    except FileNotFoundError:
-        return None
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        _aviso_config(ruta, f"config.toml ilegible ({exc})", nombre, valor)
-        return None
-    topes = datos.get("topes")
-    if topes is None:
-        return None
-    if not isinstance(topes, dict):
-        _aviso_config(ruta, "[topes] no es una tabla", nombre, valor)
-        return None
-    return topes
-
-
-def gate_concurrencia_efectiva() -> int:
-    """Suites del gate: `[topes].gate_concurrencia` de config.toml, o el default.
-
-    Relee el archivo en cada llamada (sin caché), así que cambiar el config se
-    ve en el próximo reclamo sin reiniciar. Nunca lanza: sin archivo rige el
-    default `gate_concurrencia`; si está roto o el valor no es un entero >= 1,
-    avisa por stderr y usa el default.
-    """
-    ruta = ruta_config()
-    topes = _topes_config(ruta, "gate_concurrencia", gate_concurrencia)
-    if topes is None:
-        return gate_concurrencia
-    valor = topes.get("gate_concurrencia")
-    if valor is None:
-        return gate_concurrencia
-    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 1:
-        _aviso_config(ruta, f"gate_concurrencia inválido ({valor!r})")
-        return gate_concurrencia
-    return valor
-
-
-# GATE-CARRIL-ENTREGA (dueño 2026-11-30, «haz ambas palancas»): cupo extra
-# para entregas que no esperan detrás de un merge. Fuera de POR_DEFECTO por el
-# mismo candado que gate_concurrencia. 0 apaga el carril; inválido o ausente,
-# default 1 con aviso (fail-closed). Lo sirve `relay gate` (`carril.cupo`).
-gate_carril_entrega = 1
-
-
-def gate_carril_entrega_efectiva() -> int:
-    """Carril extra: `[topes].gate_carril_entrega` de config.toml, o el default.
-
-    Misma lectura sin caché que `gate_concurrencia_efectiva`; a diferencia de
-    ella, 0 es válido (apaga el carril) y solo negativos/no enteros son
-    inválidos. Nunca lanza.
-    """
-    ruta = ruta_config()
-    topes = _topes_config(ruta, "gate_carril_entrega", gate_carril_entrega)
-    if topes is None:
-        return gate_carril_entrega
-    valor = topes.get("gate_carril_entrega")
-    if valor is None:
-        return gate_carril_entrega
-    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 0:
-        _aviso_config(ruta, f"gate_carril_entrega inválido ({valor!r})",
-                      "gate_carril_entrega", gate_carril_entrega)
-        return gate_carril_entrega
-    return valor
+# GATE-PASO: `[topes].gate_concurrencia` (default 2) and `gate_carril_entrega`
+# (default 1) of the machine config.toml are read by `relay gate_cola paso`.
 
 
 # CUPO-MAQUINA (dueño 2026-11-24): tope de devs vivos en la máquina, repartido

@@ -184,11 +184,10 @@ _JS_COMENTARIO = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 _TOKEN = re.compile(r"[^\W_]+")  # palabra = letras/dígitos; '_' y puntuación separan
 _DEUDA_RE = re.compile(r"^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
 # R7 (LANZAR-LECTOR-CANDADO): el literal del directorio de cola solo vive en
-# core/paths.py (dueño) y en el lanzar.py. `(?![\w(])` deja fuera el método
+# core/paths.py (dueño); el lanzador es Rust. `(?![\w(])` deja fuera el método
 # `lanzar` y los tests no hacen política, como en R5.
 _LANZAR = re.compile(r"\.lanzar(?![\w(])")
-LECTORES_LANZAR = frozenset({"scripts/core/paths.py"}) | frozenset(
-    _ruta_nueva(c) for c in ("lanzar",))
+LECTORES_LANZAR = frozenset({"scripts/core/paths.py"})
 _NUMERICAS = frozenset({"R5", "R7"})  # deuda con conteo que solo puede achicar
 
 
@@ -829,18 +828,6 @@ def _leer_junit_xml(ruta: str, test_max_s: float = 0) -> tuple:
     """(resumen|None, aviso|None) para el trinquete; un solo parseo."""
     resumen, aviso, _ = _parsear(ruta, test_max_s)
     return resumen, aviso
-
-
-def cupo_carril() -> int:
-    """Tope del carril extra: 0 lo apaga; ausente o inválido, default 1 (fail-closed)."""
-    import core.thresholds as umbrales
-    try:
-        efectivo = max(0, int(umbrales.gate_carril_entrega_efectiva()))
-    except (AttributeError, TypeError, ValueError):
-        efectivo = max(0, int(getattr(umbrales, "gate_carril_entrega", 1)))
-    return int(_puerta({"op": "carril.cupo", "valor": efectivo, "defecto": 1})["cupo"])
-
-
 
 
 def topes_tiempo(proyecto: str | None = None) -> dict:

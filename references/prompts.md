@@ -8,7 +8,7 @@ prompt points to, the dev does not know it.
 1. **First line: `TO: <agent>`.** With several agents and terminals open, a prompt without an
    addressee ends up with the wrong agent. This happened once, and the agent did work in another
    lane.
-   For a dev prompt queued with `inbox.py lanzar`, the launcher writes `TO: dev-<ticket>` itself
+   For a dev prompt queued with `relay inbox lanzar`, the launcher writes `TO: dev-<ticket>` itself
    when the file lacks it.
 2. **Assume a brand-new session.** Don't write «as we discussed» or «continue». Give the ticket
    path and the files to read first.
@@ -28,10 +28,10 @@ prompt points to, the dev does not know it.
    decision stops the dev.
 6. **Say where to stop.** Give the ticket part and the STOP point. Say what to do if a gate change
    seems necessary: stop and report.
-7. **Say how to report.** Give the report path and the `dev_worktree.py entregar` command: it compares
-   the diff with Files and with `## Decisiones fuera del ticket`, and rejects an undeclared path.
-   Before it, the dev runs `entregar --revisar` until it answers `listo-para-entregar` (every
-   delivery rule at once: clean tree, report cites the SHA, Files, boundary, prefirma), and once,
+7. **Say how to report.** Give the report path and the `dev_worktree.py entregar` command: it prints
+   the off-estimate paths (outside Files and unnamed in `## Decisiones fuera del ticket`) for the
+   owning PM and never blocks on them. Before it, the dev runs `entregar --revisar` until it answers `listo-para-entregar` (every
+   delivery rule at once: clean tree, report cites the SHA, boundary, prefirma), and once,
    as closing verification, the gate's own selection over its commit
    (`adapters/gate/python_unittest.py afectados --base origin/main --head HEAD --junit <scratch>/junit.xml`): it runs the
    callers of what changed, not only the touched modules. Ask for the logbook (`traceability.md`).
@@ -60,9 +60,10 @@ En su lugar:
 1. Escribe el prompt del dev en `epic-*/prompts/<ticket>-dev.md` (como antes).
 2. Encola el pedido sin bloquearse: `relay inbox lanzar inbox/ --pm PM-x --ticket CAL-n --prompt <ruta> --repo <aplicación>`.
    Esto crea `inbox/.lanzar/<id>.json` y vuelve al instante con el id de la petición. Si el mismo ticket ya está en cola, tomado (`.claim`) o con dev vivo, `lanzar` rechaza el segundo pedido y dice `en cola, no reintentes, mira inbox/.lanzar/log` (candado D-285). No toques `inbox/.lanzar/` a mano (rm/mv/cp): deja que el lanzador lo gestione.
-3. El plugin del servicio (`adapters/opencode/inbox.js` → `adapters/opencode/lanzar.py`) observa
-   `inbox/.lanzar/` y arranca `opencode run --title "dev <ticket>"` con el contenido del prompt.
-   Usa el mismo modelo y agente que hoy, en un worktree temporal propio desde main. El PM no queda esperando.
+3. El lanzador del binario `relay` toma `inbox/.lanzar/` (al encolar y en cada pasada del motor)
+   y arranca al dev en el harness del proyecto (`[roles.dev] harness` en `.agent-relay/proyecto.toml`),
+   en un worktree temporal propio desde main que ya compila con la caché del proyecto. El PM no
+   queda esperando ni corre el lanzador a mano.
 4. El dev entrega un commit mediante `dev_worktree.py entregar`; el PM verifica, sube la rama
    y abre el PR. El PO presenta localhost y los cambios al dueño; tras su merge apaga el preview
    y ejecuta el gate integrado y el cierre con
@@ -86,6 +87,12 @@ The return prompt:
 - starts with `TO: <agent>`;
 - points to the ticket, the original report, and the review;
 - lists **only** the findings to fix (E1, E2, ...), each with the expected evidence;
+- never includes a cherry-pick step: a `--retry` without a PR already starts at the previous
+  attempt's head (delivered SHA, else its `dev/<id>` tip), even against main;
 - says whether the code may change. Usually it must not: «the code is approved, only the evidence
   is returned»;
 - asks for the corrected sections to be appended or replaced in the same report file.
+
+A mechanical return (green gate, `fmt`/`clippy` red) is not a new dev: deliver from the
+attempt's worktree or run `relay dev_worktree retocar <inbox> --pedido <id>` instead of
+relaunching. Only `--no-mecanico "<reason>"` relaunches anyway, and the reason is recorded.

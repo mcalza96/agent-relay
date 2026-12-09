@@ -1,0 +1,395 @@
+//! EVENTOS-T1e, OBLIGATIONS-ONE-STORE: a request for action stays open until
+//! answered with `--re M-NNN` (or its object moves); the ack never closes it.
+//!
+//! End to end over the built binary (both the native `send` and the Python
+//! bridge payload end in `cmd/inbox.rs`, the single writer).
+#![allow(clippy::expect_used)]
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+const CUANDO: &str = "2026-12-08 15:04 +0000";
+
+fn relay(inbox: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_relay"))
+        .args(args)
+        .env("RELAY_INBOX_CUANDO", CUANDO)
+        .env("SCRUM_TEST_REPO", inbox)
+        .env_remove("RELAY_INBOX")
+        .output()
+        .expect("relay runs")
+}
+
+fn send(inbox: &Path, from: &str, to: &str, text: &str, re: Option<&str>) -> Output {
+    let root = inbox.to_string_lossy().into_owned();
+    let mut args = vec![
+        "inbox",
+        "send",
+        root.as_str(),
+        "--to",
+        to,
+        "--from",
+        from,
+        text,
+    ];
+    if let Some(id) = re {
+        args.extend(["--re", id]);
+    }
+    relay(inbox, &args)
+}
+
+fn id_of(out: &Output) -> String {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn abiertos(inbox: &Path) -> Vec<(String, String)> {
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::encargos::abiertos(&base)
+        .expect("rows")
+        .into_iter()
+        .map(|e| (e.para, e.id))
+        .collect()
+}
+
+fn mensajes(inbox: &Path, buzon: &str) -> usize {
+    relay_notify::mailbox::Mailbox::new(inbox, buzon)
+        .and_then(|m| m.messages())
+        .expect("mailbox")
+        .len()
+}
+
+#[test]
+fn an_encargo_stays_open_after_the_ack_and_closes_only_with_re() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let root = inbox.to_string_lossy().into_owned();
+
+    let id = id_of(&send(
+        inbox,
+        "claude",
+        "PM-x",
+        "[encargo] registra la PR #1268",
+        None,
+    ));
+    assert_eq!(abiertos(inbox), vec![("PM-x".to_string(), id.clone())]);
+
+    // The ack says it was read; the obligation stays open.
+    let ack = relay(inbox, &["inbox", "ack", root.as_str(), "PM-x", id.as_str()]);
+    assert!(
+        ack.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ack.stderr)
+    );
+    assert_eq!(abiertos(inbox), vec![("PM-x".to_string(), id.clone())]);
+
+    // A message without --re is delivered but does not close it (a
+    // [bloqueo] opens its own obligation, owed by its addressee).
+    let bloqueo = id_of(&send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[bloqueo] falta rebase",
+        None,
+    ));
+    assert_eq!(
+        abiertos(inbox),
+        vec![
+            ("PM-x".to_string(), id.clone()),
+            ("claude".to_string(), bloqueo.clone())
+        ]
+    );
+
+    // --re with the answer closes it.
+    id_of(&send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[respuesta] registrada",
+        Some(&id),
+    ));
+    assert_eq!(abiertos(inbox), vec![("claude".to_string(), bloqueo)]);
+}
+
+#[test]
+fn every_request_for_action_opens_one_and_a_dev_implies_its_ticket() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let bloqueo = id_of(&send(
+        inbox,
+        "dev-RESOURCES-CACHE",
+        "PM-x",
+        "[bloqueo] falta un archivo",
+        None,
+    ));
+    let pregunta = id_of(&send(inbox, "PM-x", "claude", "[decisión] ¿A o B?", None));
+    // The PO's [decisión] to a PM is a directive: it opens nothing.
+    id_of(&send(inbox, "claude", "PM-x", "[decisión] hazlo así", None));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let filas: Vec<_> = relay_log::encargos::abiertos(&base)
+        .expect("rows")
+        .into_iter()
+        .map(|e| (e.para, e.id, e.objeto))
+        .collect();
+    assert_eq!(
+        filas,
+        vec![
+            (
+                "PM-x".to_string(),
+                bloqueo,
+                Some("ticket:RESOURCES-CACHE".to_string())
+            ),
+            ("claude".to_string(), pregunta, None),
+        ]
+    );
+}
+
+#[test]
+fn re_naming_no_open_encargo_fails_before_writing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let id = id_of(&send(inbox, "claude", "PM-x", "[encargo] revisa", None));
+    let antes = mensajes(inbox, "claude");
+
+    // Someone else cannot close PM-x's encargo, and an unknown id fails.
+    for (from, re) in [("PM-y", id.as_str()), ("PM-x", "M-9999")] {
+        let out = send(inbox, from, "claude", "[respuesta] hecho", Some(re));
+        assert!(!out.status.success(), "--re {re} from {from} was accepted");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("no open obligation"));
+    }
+    assert_eq!(
+        mensajes(inbox, "claude"),
+        antes,
+        "a rejected --re wrote a message"
+    );
+    assert_eq!(abiertos(inbox).len(), 1);
+}
+
+#[test]
+fn only_an_encargo_from_a_person_to_a_pm_opens_one() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    // A system sender ("no se responde"), a non-PM addressee, another label.
+    id_of(&send(
+        inbox,
+        "gate-cola",
+        "PM-x",
+        "[encargo] G-1 ok {clase:resultado}",
+        None,
+    ));
+    id_of(&send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[encargo] firma la PR",
+        None,
+    ));
+    id_of(&send(inbox, "claude", "PM-x", "[aviso] main avanzó", None));
+    assert!(abiertos(inbox).is_empty());
+}
+
+#[test]
+fn objeto_is_checked_before_writing_and_kept_on_the_obligation() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let root = inbox.to_string_lossy().into_owned();
+    let con_objeto = |to: &str, text: &str, objeto: &str| {
+        relay(
+            inbox,
+            &[
+                "inbox",
+                "send",
+                root.as_str(),
+                "--to",
+                to,
+                "--from",
+                "claude",
+                "--objeto",
+                objeto,
+                text,
+            ],
+        )
+    };
+    // A malformed object, or an object on a message that opens nothing.
+    for (to, text, objeto) in [
+        ("PM-x", "[encargo] registra", "pr:12a"),
+        ("PM-x", "[encargo] registra", "issue:3"),
+        ("PM-x", "[aviso] registrada", "pr:12"),
+        ("claude", "[encargo] registra", "pr:12"),
+    ] {
+        let out = con_objeto(to, text, objeto);
+        assert!(!out.status.success(), "--objeto {objeto} to {to} accepted");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--objeto"));
+    }
+    assert_eq!(mensajes(inbox, "PM-x") + mensajes(inbox, "claude"), 0);
+
+    id_of(&con_objeto("PM-x", "[encargo] registra la R3", "pr:1288"));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    assert_eq!(filas.len(), 1);
+    assert_eq!(filas[0].objeto.as_deref(), Some("pr:1288"));
+}
+
+#[test]
+fn respuesta_al_po_sobre_encargo_con_objeto_se_rechaza() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let root = inbox.to_string_lossy().into_owned();
+    let con_objeto = |texto: &str, objeto: &str| {
+        relay(
+            inbox,
+            &[
+                "inbox",
+                "send",
+                root.as_str(),
+                "--to",
+                "PM-x",
+                "--from",
+                "claude",
+                "--objeto",
+                objeto,
+                texto,
+            ],
+        )
+    };
+    let con = id_of(&con_objeto("[encargo] registra la R3", "pr:1288"));
+    let sin = id_of(&send(
+        inbox,
+        "claude",
+        "PM-x",
+        "[encargo] revisa el texto",
+        None,
+    ));
+    let antes = mensajes(inbox, "claude");
+
+    // Con objeto: la máquina de estados lo cierra sola; no se responde.
+    let out = send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[respuesta] registrada",
+        Some(&con),
+    );
+    assert!(
+        !out.status.success(),
+        "respuesta a encargo con objeto aceptada"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("se cierra solo cuando el pedido se lanza o se entrega; no respondas"));
+    assert_eq!(
+        mensajes(inbox, "claude"),
+        antes,
+        "el rechazo escribió un mensaje"
+    );
+    assert_eq!(abiertos(inbox).len(), 2);
+
+    // Sin objeto: la respuesta sí cierra.
+    id_of(&send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[respuesta] revisado",
+        Some(&sin),
+    ));
+    assert_eq!(abiertos(inbox).len(), 1);
+}
+
+#[test]
+fn retract_cierra_solo_el_encargo_propio() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let root = inbox.to_string_lossy().into_owned();
+    let a = id_of(&send(inbox, "claude", "PM-x", "[encargo] A", None));
+    let b = id_of(&send(inbox, "claude", "PM-x", "[encargo] B", None));
+    let retract = |id: &str, from: &str, motivo: &str| {
+        relay(
+            inbox,
+            &[
+                "inbox",
+                "retract",
+                root.as_str(),
+                id,
+                "--from",
+                from,
+                motivo,
+            ],
+        )
+    };
+
+    // Otro remitente no retira lo ajeno; un id desconocido tampoco.
+    for (id, from) in [(b.as_str(), "PM-y"), ("M-9999", "claude")] {
+        let out = retract(id, from, "me equivoqué");
+        assert!(!out.status.success(), "retract {id} de {from} aceptado");
+    }
+    assert_eq!(abiertos(inbox).len(), 2);
+
+    // El propio remitente sí retira, sin escribir en ningún buzón.
+    let out = retract(&a, "claude", "me equivoqué de pedido");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(abiertos(inbox).len(), 1);
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let cierre: String = base
+        .query_row(
+            "SELECT cierre FROM encargos WHERE para = 'PM-x' AND id = ?1",
+            [a.as_str()],
+            |f| f.get(0),
+        )
+        .expect("cierre");
+    assert_eq!(cierre, "retirado: me equivoqué de pedido");
+    assert_eq!(mensajes(inbox, "PM-x"), 2);
+    assert_eq!(mensajes(inbox, "claude"), 0);
+
+    // Retirar dos veces falla: ya está cerrado.
+    let out = retract(&a, "claude", "otra vez");
+    assert!(!out.status.success(), "doble retract aceptado");
+}
+
+#[test]
+fn only_an_unread_answer_that_closed_an_obligation_is_a_closer() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let root = inbox.to_string_lossy().into_owned();
+    let encargo = id_of(&send(inbox, "claude", "PM-x", "[encargo] lanza A", None));
+
+    let cierra = id_of(&send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[respuesta] A lanzado",
+        Some(&encargo),
+    ));
+    id_of(&send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[bloqueo] B sin Files",
+        None,
+    ));
+    id_of(&send(inbox, "PM-x", "claude", "[respuesta] suelta", None));
+
+    let closers = |inbox: &Path| {
+        let out = relay(
+            inbox,
+            &["inbox", "read", root.as_str(), "claude", "--closers"],
+        );
+        id_of(&out)
+    };
+    // Only the answer that closed the obligation is skipped by a wake-up.
+    assert_eq!(closers(inbox), cierra);
+
+    // Once acked it is no longer pending at all.
+    let ack = relay(
+        inbox,
+        &["inbox", "ack", root.as_str(), "claude", cierra.as_str()],
+    );
+    assert!(ack.status.success());
+    assert_eq!(closers(inbox), "");
+}

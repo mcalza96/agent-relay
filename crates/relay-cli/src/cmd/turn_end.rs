@@ -198,10 +198,35 @@ fn pregunta(texto: &str) -> bool {
     ultimo_parrafo(texto).trim_end().ends_with('?')
 }
 
+/// Nudge fingerprint: the next list plus `avance`. Progress between two
+/// nudges starts the count over.
+#[must_use]
+pub fn huella(s: &crate::mandate::Siguiente, avance: &str, esperando: bool) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.next.hash(&mut h);
+    avance.hash(&mut h);
+    esperando.hash(&mut h);
+    format!("{:x}", h.finish())
+}
+
+/// The hook's answer for a consecutive-nudge count (this nudge included).
+/// The first nudge past the cap is a [`Empuje::Tope`]; later ones close
+/// quietly (one notice per stall).
+fn decidir(
+    m: &relay_log::mandato::Mandato,
+    s: &crate::mandate::Siguiente,
+    seguidos: usize,
+    esperando: bool,
+) -> Option<Empuje> {
+    if seguidos <= TOPE_EMPUJES {
+        return Some(Empuje::Seguir(razon_mandato(m, s)));
+    }
+    (!esperando && seguidos == TOPE_EMPUJES + 1).then(|| Empuje::Tope(aviso_tope(m, &m.to)))
+}
+
 /// The live mandate's next work as a block reason; `None` lets the turn close.
-/// The nudge fingerprint is the next list plus `avance`: progress between two
-/// nudges starts the count over. The first nudge past the cap is a
-/// [`Empuje::Tope`]; later ones close quietly (one notice per stall).
+/// Records the nudge, so the cap sees it.
 ///
 /// `esperando`: a background task the agent launched has no completion notice
 /// yet. Those nudges count apart (the fingerprint carries the wait), and
@@ -213,26 +238,32 @@ pub fn por_mandato(
     avance: &str,
     esperando: bool,
 ) -> Option<Empuje> {
-    use std::hash::{Hash, Hasher};
     if s.next.is_empty() {
         return None;
     }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    s.next.hash(&mut h);
-    avance.hash(&mut h);
-    esperando.hash(&mut h);
+    let h = huella(&s, avance, esperando);
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
-    let seguidos = relay_log::mandato::empujar(
-        &mut base,
-        &m.id,
-        &format!("{:x}", h.finish()),
-        &crate::mandate::ahora(),
-    )
-    .ok()?;
-    if seguidos <= TOPE_EMPUJES {
-        return Some(Empuje::Seguir(razon_mandato(&m, &s)));
+    let seguidos =
+        relay_log::mandato::empujar(&mut base, &m.id, &h, &crate::mandate::ahora()).ok()?;
+    decidir(&m, &s, seguidos, esperando)
+}
+
+/// Dry consult for `mandate nudge` without `--send`: what the next real
+/// nudge would hand back, with the consecutive nudges already recorded for
+/// its fingerprint. Writes nothing, so asking never spends the cap.
+pub fn por_mandato_seco(
+    inbox: &std::path::Path,
+    (m, s): (relay_log::mandato::Mandato, crate::mandate::Siguiente),
+    avance: &str,
+    esperando: bool,
+) -> Option<(Empuje, usize)> {
+    if s.next.is_empty() {
+        return None;
     }
-    (!esperando && seguidos == TOPE_EMPUJES + 1).then(|| Empuje::Tope(aviso_tope(&m, &m.to)))
+    let h = huella(&s, avance, esperando);
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
+    let seguidos = relay_log::mandato::seguidos(&base, &m.id, &h).ok()?;
+    decidir(&m, &s, seguidos + 1, esperando).map(|e| (e, seguidos))
 }
 
 /// Owner-facing notice when the cap closes a turn with the mandate still live.

@@ -320,7 +320,43 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             let ruta = relay_log::ruta_db(&raiz);
             if ruta.is_file() {
                 if let Ok(base) = relay_log::conectar(&ruta) {
-                    let _ = relay_avisos::drenar::pasar(&base, &raiz, ahora as i64);
+                    let efectos = crate::efectos_motor::EfectosMotor { raiz: &raiz };
+                    let _ = relay_avisos::drenar::pasar(&base, &raiz, ahora as i64, &efectos);
+                    // 3a. Stuck tickets become obligations (EVENTOS-TRABADOS).
+                    let mut lineas = crate::trabados_pase::pasar_si_toca(
+                        &base,
+                        &raiz,
+                        Some(casa),
+                        ahora as i64,
+                        &cuando,
+                        &efectos,
+                    );
+                    // 3b. Terminal requests whose worktree outlived the
+                    // transition effect (live session at the time) free it
+                    // once the guards allow.
+                    lineas.extend(crate::recursos::reconcile_terminal(
+                        &raiz,
+                        &relay_git::arbol::GitCli,
+                    ));
+                    // 3c. PR preview waits: poll the deploy status, tell the
+                    // PO once the preview is ready (PREVIEW-LISTA-AVISA).
+                    lineas.extend(crate::preview_espera::pasar(
+                        &raiz,
+                        ahora as i64,
+                        &cuando,
+                        &relay_git::github::GhCli,
+                        &mut *avisos,
+                    ));
+                    if !lineas.is_empty() {
+                        use std::io::Write;
+                        if let Ok(mut log) = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(casa.join("motor.log"))
+                        {
+                            let _ = writeln!(log, "{}", lineas.join("\n"));
+                        }
+                    }
                 }
             }
         }

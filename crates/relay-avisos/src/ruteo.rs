@@ -50,7 +50,11 @@ impl Clase {
             Self::Tecnico => "pm",
             Self::Resultado => "pm",
             Self::Estado => "po",
-            Self::Bloqueo => "po",
+            // FLUJO-BLOQUEO-SOLO-PM: el bloqueo del dev llega solo a su PM
+            // (el `--to` original); el PM escala a diseño con mensaje propio.
+            // Un bloqueo de sistema sin PM resoluble cae a `al-dueno`
+            // (fail-closed en `envio`), nunca al buzón del PO.
+            Self::Bloqueo => "pm",
         }
     }
 
@@ -184,7 +188,7 @@ mod pruebas {
                 ("tecnico", "pm", "buzon-despierta"),
                 ("resultado", "pm", "buzon-silencioso"),
                 ("estado", "po", "consultable"),
-                ("bloqueo", "po", "buzon-despierta"),
+                ("bloqueo", "pm", "buzon-despierta"),
             ]
         );
     }
@@ -263,6 +267,48 @@ fn aviso_imperativo(texto: &str) -> bool {
     })
 }
 
+/// Leading `[label]` of a message, lowercased; empty when there is none.
+#[must_use]
+pub fn etiqueta(texto: &str) -> String {
+    texto
+        .strip_prefix('[')
+        .and_then(|r| r.split_once(']'))
+        .filter(|(et, resto)| {
+            !et.is_empty() && (resto.is_empty() || resto.starts_with(char::is_whitespace))
+        })
+        .map(|(et, _)| et.to_lowercase())
+        .unwrap_or_default()
+}
+
+/// Whether `sender` is a system sender (its messages are never answered).
+#[must_use]
+pub fn es_sistema(sender: &str) -> bool {
+    SISTEMA.contains(&sender)
+}
+
+/// The class of a system notice whose writer names none, by its label:
+/// `[bloqueo]` blocks, `[al-dueño]` goes to the owner, `[encargo]` asks
+/// for an action; anything else is a result that waits to be read.
+#[must_use]
+pub fn clase_de_aviso(texto: &str) -> Clase {
+    match etiqueta(texto).as_str() {
+        "bloqueo" => Clase::Bloqueo,
+        "al-dueño" | "al-dueno" => Clase::AlDueno,
+        "encargo" => Clase::Tecnico,
+        _ => Clase::Resultado,
+    }
+}
+
+/// `texto` with the class mark a system sender needs to wake anyone
+/// ([`despierta`] is fail-closed without it); a marked text is kept.
+#[must_use]
+pub fn marcado(texto: &str) -> String {
+    if clase_de(texto).is_some() {
+        return texto.to_string();
+    }
+    format!("{texto} {{clase:{}}}", clase_de_aviso(texto).nombre())
+}
+
 /// `messaging.store.despierta`: does a message to a mailbox wake it?
 /// System senders follow the class mode; people and the PO, the label.
 #[must_use]
@@ -270,22 +316,38 @@ pub fn despierta(texto: &str, sender: &str) -> bool {
     if SISTEMA.contains(&sender) {
         return despierta_por_modo(clase_de(texto).as_deref());
     }
-    let etiqueta = texto
-        .strip_prefix('[')
-        .and_then(|r| r.split_once(']'))
-        .filter(|(et, resto)| {
-            !et.is_empty() && (resto.is_empty() || resto.starts_with(char::is_whitespace))
-        })
-        .map(|(et, _)| et.to_lowercase())
-        .unwrap_or_default();
+    let etiqueta = etiqueta(texto);
     DESPIERTAN.contains(&etiqueta.as_str())
         || !INFORMATIVAS.contains(&etiqueta.as_str())
         || aviso_imperativo(texto)
+        || (etiqueta == "respuesta" && cita_mensaje(texto))
+}
+
+/// An answer that cites a message (`M-<digits>`) answers a question the
+/// recipient asked and may be waiting on: it wakes, unlike a bare report.
+fn cita_mensaje(texto: &str) -> bool {
+    texto.match_indices("M-").any(|(i, _)| {
+        texto[i + 2..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit())
+            && texto[..i]
+                .chars()
+                .last()
+                .is_none_or(|c| !c.is_alphanumeric())
+    })
 }
 
 #[cfg(test)]
 mod tests_despierta {
     use super::despierta;
+
+    #[test]
+    fn an_answer_citing_a_message_wakes_and_a_bare_answer_does_not() {
+        assert!(despierta("[respuesta] M-7910: D-228 is gone", "claude"));
+        assert!(!despierta("[respuesta] D-228 is gone", "claude"));
+        assert!(!despierta("[respuesta] see ATM-12", "claude"));
+    }
 
     #[test]
     fn people_wake_by_label_and_informative_ones_only_with_an_imperative() {

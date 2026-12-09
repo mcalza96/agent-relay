@@ -118,9 +118,9 @@ fn no_migrado_llega_a_python_con_argv_intacto() {
     let falso = Falso::nuevo();
     let (codigo, log) = falso.corre(
         &[
-            // RUST-30: `inbox` ya es nativo; el candado de enrutamiento se
-            // comprueba con otro subcomando todavía no migrado.
-            "archivar",
+            // RUST-70-STATUS: `archivar` ya es nativo; el candado de
+            // enrutamiento se comprueba con `wake`, todavía no migrado.
+            "wake",
             "--help",
             "valor con espacios",
             "--flag=con=iguales",
@@ -136,7 +136,7 @@ fn no_migrado_llega_a_python_con_argv_intacto() {
     );
     for (i, esperado) in [
         cli.display().to_string(),
-        "archivar".to_string(),
+        "wake".to_string(),
         "--help".to_string(),
         "valor con espacios".to_string(),
         "--flag=con=iguales".to_string(),
@@ -178,8 +178,9 @@ fn con_marca_no_hay_bucle() {
 #[test]
 fn inbox_actions_not_native_reach_python() {
     // RUST-30 routed every `inbox` action to the native code, which only knows
-    // send|leer|ack|check: `inbox lanzar` and `inbox hook` died with usage.
-    for action in ["lanzar", "hook", "pending", "registrar", "relevada"] {
+    // send|leer|read|ack|check: `inbox hook` died with usage. RUST-91A-LANZADOR
+    // made `inbox lanzar` native, so only the still-routed actions reach Python.
+    for action in ["hook", "pending", "registrar"] {
         let falso = Falso::nuevo();
         let (codigo, log) = falso.corre(&["inbox", action, "/raiz", "--pm", "PM-x"], None, "5");
         assert_eq!(

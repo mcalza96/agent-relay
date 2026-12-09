@@ -1,0 +1,8 @@
+devs /gestion: n=3 sin-datos=1
+turnos p50=2.5 p90=3 | dur_s p50=2 p90=2.5
+ctx_ult p50=31500 p90=50000 | tok ent=1500 cache=157000 sal=350 raz=150
+costo=1400 (read 29% tests 71% resto 0%) | relectura 2t en 1p
+top:
+T-B 1000
+T-A 400
+detalle: observabilidad/devs-FIJA.jsonl

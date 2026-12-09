@@ -163,8 +163,11 @@ pub fn decisiones_tomadas(gestion: &Path) -> BTreeSet<String> {
                 let nombre = ruta
                     .file_stem()
                     .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                if !documento_vigente(&texto) {
+                    continue;
+                }
                 for id in candidatos_decision(&nombre, &texto) {
-                    if decision_vigente(&texto, &id) {
+                    if texto.contains(&id) {
                         tomadas.insert(id);
                     }
                 }
@@ -210,14 +213,11 @@ fn candidatos_decision(nombre: &str, texto: &str) -> Vec<String> {
     ids
 }
 
-/// A taken decision: `estado: cumplida|vigente|tomada`, `in force`,
-/// `OK del dueño` or `[decisión-dueño]`, citing the id.
-fn decision_vigente(texto: &str, id: &str) -> bool {
+/// A taken decision document: `estado: cumplida|vigente|tomada`, `in force`,
+/// `OK del dueño` or `[decisión-dueño]`; an id it cites is taken. It does not
+/// depend on the id, so it is computed once per file.
+fn documento_vigente(texto: &str) -> bool {
     let lower = texto.to_lowercase();
-    let cita = texto.contains(id);
-    if !cita {
-        return false;
-    }
     for linea in lower.lines() {
         let t = linea.trim();
         if let Some(valor) = t.strip_prefix("estado:") {
@@ -303,43 +303,69 @@ pub fn turno_actual(casa: Option<&Path>) -> i64 {
 /// by the caller: env access lives outside the libraries). `ahora` is epoch
 /// seconds from the caller's clock; `None` (unknown age) means demand.
 pub fn demanda_de_barrido(memo_dir: &Path, gestion: &str, turno: i64, ahora: Option<f64>) -> bool {
+    memo_de_demanda(memo_dir, gestion, turno, ahora).unwrap_or(true)
+}
+
+/// Memo file of a gestion: sha256 of its resolved path, first 24 hex
+/// (`_ruta_demanda_memo`).
+fn ruta_memo(memo_dir: &Path, real: &str) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
-    // `_ruta_demanda_memo`: sha256 of the resolved gestion, first 24 hex.
-    let real = crate::proyeccion::rutas::realpath(Path::new(gestion));
     let mut hex = String::with_capacity(64);
     for b in Sha256::digest(real.as_bytes()) {
         hex.push_str(&format!("{b:02x}"));
     }
-    let ruta = memo_dir.join(format!("{}.json", &hex[..24]));
-    let texto = match std::fs::read_to_string(&ruta) {
-        Ok(t) => t,
-        Err(_) => return true,
-    };
-    let dato: serde_json::Value = match serde_json::from_str(&texto) {
-        Ok(v) => v,
-        Err(_) => return true,
-    };
+    memo_dir.join(format!("{}.json", &hex[..24]))
+}
+
+/// The fresh memoized demand of `gestion`, or `None` when the memo is
+/// missing, broken, from another gestion, older than one sweep (120 s) or
+/// more than one turn behind, or when the clock is unknown.
+pub fn memo_de_demanda(
+    memo_dir: &Path,
+    gestion: &str,
+    turno: i64,
+    ahora: Option<f64>,
+) -> Option<bool> {
+    let real = crate::proyeccion::rutas::realpath(Path::new(gestion));
+    let texto = std::fs::read_to_string(ruta_memo(memo_dir, &real)).ok()?;
+    let dato: serde_json::Value = serde_json::from_str(&texto).ok()?;
     if dato.get("gestion").and_then(serde_json::Value::as_str) != Some(real.as_str()) {
-        return true;
+        return None;
     }
-    let ts = dato.get("ts").and_then(serde_json::Value::as_f64);
-    let turno_memo = dato.get("turno").and_then(serde_json::Value::as_i64);
-    let (Some(ts), Some(turno_memo)) = (ts, turno_memo) else {
-        return true;
-    };
-    let Some(ahora) = ahora else {
-        return true;
-    };
-    // `umbrales.barrido_intervalo_s` (120 s): older than one sweep = demand.
-    if ahora - ts > 120.0 {
-        return true;
+    let ts = dato.get("ts").and_then(serde_json::Value::as_f64)?;
+    let turno_memo = dato.get("turno").and_then(serde_json::Value::as_i64)?;
+    let ahora = ahora?;
+    // `umbrales.barrido_intervalo_s` (120 s): older than one sweep = stale.
+    if ahora - ts > 120.0 || turno - turno_memo > 1 {
+        return None;
     }
-    if turno - turno_memo > 1 {
-        return true;
+    dato.get("demanda").and_then(serde_json::Value::as_bool)
+}
+
+/// Writes the demand memo of `gestion` (atomic rename; best-effort: a write
+/// failure only means the next reader computes it again).
+pub fn escribir_memo_demanda(
+    memo_dir: &Path,
+    gestion: &str,
+    turno: i64,
+    ahora: f64,
+    demanda: bool,
+) {
+    let real = crate::proyeccion::rutas::realpath(Path::new(gestion));
+    let ruta = ruta_memo(memo_dir, &real);
+    let dato = serde_json::json!({
+        "demanda": demanda,
+        "gestion": real,
+        "ts": ahora,
+        "turno": turno,
+    });
+    if std::fs::create_dir_all(memo_dir).is_err() {
+        return;
     }
-    dato.get("demanda")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(true)
+    let tmp = ruta.with_extension(format!("json.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, dato.to_string()).is_ok() && std::fs::rename(&tmp, &ruta).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 /// Short gestion name for the fair-share motive (`-gestion` suffix trimmed).

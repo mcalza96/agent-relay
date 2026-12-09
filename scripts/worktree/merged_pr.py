@@ -18,8 +18,6 @@ from core.records import deriva_returned, epoch, launch_records, recibos
 import json
 import os
 
-import core.roles as roles
-
 
 def _vista_pr(project: str, number: int) -> dict:
     """Una sola consulta `pr view`: estado, merge, head y nombre de la rama de la PR.
@@ -192,7 +190,8 @@ def _aviso_pr(root: str, pid: str, datos: dict, ticket: str | None, quieto: floa
 
     PR mergeada → propone el cierre; devuelta o relanzada → dice el estado real;
     si no, el aviso de espera de siempre con el mismo texto y etiqueta (el
-    llamador hace un solo `items.append`).
+    llamador hace un solo `items.append`). El buzón técnico lo resuelve el
+    binario una vez por pasada en el `cache` del llamador (RUST-93B1).
     """
     propuesta = _propuesta_mergeada(root, pid, datos, ticket, cache)
     if propuesta is not None:
@@ -200,6 +199,13 @@ def _aviso_pr(root: str, pid: str, datos: dict, ticket: str | None, quieto: floa
     estado = _estado_no_pendiente(root, pid, datos, ticket)
     if estado is not None:
         return (estado, f"PR #{datos['pr']}")
+    clave = "tecnica:" + root
+    if clave not in cache:
+        from core import rust_puente
+        r = rust_puente.llamar("motor", {"op": "worktree.buzones", "base": root})
+        if r.get("error"):
+            raise ValueError(r["error"])
+        cache[clave] = dict(r.get("buzones") or {}).get("tecnica", "")
     return ((f"espera: PR #{datos['pr']} ({ticket or pid}) registrado hace {quieto:.0f} min "
-             f"sin merge. Accion: avisa a {roles.tecnica(root)} para que revise y mergee "
+             f"sin merge. Accion: avisa a {cache[clave]} para que revise y mergee "
              f"(el PO no mergea)"), f"PR #{datos['pr']}")

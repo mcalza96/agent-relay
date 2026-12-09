@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CLI `relay`: entrada única a los comandos Python del proyecto (meta A).
 
-Solo stdlib y la primitiva baja `core.hash_tree`. Delega en el `main()`
+Solo stdlib. Delega en el `main()`
 existente de cada módulo de `scripts/` que lo define (descubrimiento por AST,
 sin tabla a mano: agregar un script con `main` no exige tocar este archivo).
 `relay init` instala los puntos de entrada y recursos en un repo nuevo (reusa
@@ -18,7 +18,7 @@ MIN_PYTHON = (3, 10)
 # Comandos con parser propio en este relay. El resto se delega por descubrimiento
 # de `main()` en los módulos de `scripts/` (sin tabla a mano): cada módulo trae
 # su propio argparse, así que sus opciones llegan sin que este archivo las nombre.
-PROPIOS = ("init", "ancla", "generar", "registrar", "quien",
+PROPIOS = ("init", "generar", "registrar", "quien",
            "verificar", "registro", "gate", "fusionar-registro",
            "hotspots", "config")  # TOPES-POR-COHESION: informe a demanda
 
@@ -62,8 +62,9 @@ if _ERROR_PYTHON is not None:
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # RELAY-PY-PATH: scripts/ before core, not via PYTHONPATH
 from core import paths as _paths  # noqa: E402 -- rutas del paquete movido
 from core import config as config_nucleo  # noqa: E402 -- bajo la puerta _revisa_python (D-RUST-3)
-from core import hash_tree  # noqa: E402 -- bajo la puerta _revisa_python (D-RUST-3)
-ARCHIVOS_GENERADOS = hash_tree.ARCHIVOS_GENERADOS  # noqa: E402 -- idem
+# RUST-93A: la regla vivía en `core.hash_tree` (borrado); el canónico es
+# `relay-gate::arbol_generado::hash_archivos`. Copia local hasta RUST-94.
+ARCHIVOS_GENERADOS = ("README.md", "ORG.md", "FLUJO.md")
 from core import records as lanzamientos  # noqa: E402 -- nombre canónico del buzón
 from dist.install import install as instalar
 from core import receipt_contract as contrato
@@ -78,16 +79,15 @@ from core import turn  # noqa: E402
 from core.consumer import invoca_consumidor, registrar_ruta_relay  # noqa: E402
 (ruta, _pyz, invoca, resuelve, cita, cita_para, _declara_main, _despachable,
  _fuente_real, _nombre_despacho, _texto_despacho, _fuentes, modulos,
- _lee_modulo, _lee_fuente, linea_turno, identidad_turno, _modulo_anclas,
+ _lee_modulo, _lee_fuente, linea_turno, identidad_turno,
  ancla_texto, raiz_pendientes) = (
     getattr(turn, nombre) for nombre in (
         "ruta", "_pyz", "invoca", "resuelve", "cita", "cita_para",
         "_declara_main", "_despachable", "_fuente_real", "_nombre_despacho",
         "_texto_despacho", "_fuentes", "modulos", "_lee_modulo", "_lee_fuente",
-        "linea_turno", "identidad_turno", "_modulo_anclas", "ancla_texto",
+        "linea_turno", "identidad_turno", "ancla_texto",
         "raiz_pendientes"))
-# El bloque de pendientes y su composición con el ancla viven en board (capa 1).
-from board.pending import ancla_con_pendientes, pendientes_bloque  # noqa: E402
+# RUST-70-STATUS: el ancla y su bloque de pendientes los imprime `relay ancla`.
 import tomllib  # noqa: E402 -- 3.11+; bajo la puerta _revisa_python (D-RUST-3)
 
 
@@ -279,8 +279,16 @@ def generar(project) -> list:
 
 
 def hash_archivos(project) -> str | None:
-    """Hash del árbol generado vigente, con la regla única de `core.hash_tree`."""
-    return hash_tree.hash_archivos(project)
+    """Hash del árbol generado vigente (RUST-93A: copia local de `core.hash_tree`)."""
+    base = Path(project) / ".agent-relay"
+    rutas = [base / nombre for nombre in sorted(ARCHIVOS_GENERADOS)]
+    if not all(ruta.is_file() for ruta in rutas):
+        return None
+    suma = hashlib.sha256()
+    for ruta in rutas:
+        suma.update(ruta.read_text(encoding="utf-8").encode("utf-8"))
+        suma.update(b"\x00")
+    return suma.hexdigest()
 
 
 def hash_fuente(project) -> str:
@@ -377,7 +385,12 @@ def _reparar_tras_generar(proyecto):
 
 
 def _reparar(candidatas, proyecto, actual, filas):
-    """REGISTRO-TRAS-MERGE B/C: `registro.reparar` decide; sin binario no se toca nada."""
+    """REGISTRO-TRAS-MERGE B/C: `registro.reparar` decide; sin binario no se toca nada.
+
+    REGISTRO-DEV: el dev vivo que acredita `lanzar` no espera al binario:
+    cae al re-registro automático en Python (la misma `registrar`,
+    sin segunda vía). Lo no acreditado nunca se toca (fail-closed).
+    """
     try:
         import messaging.mailbox as inbox
         from core import rust_puente as puente
@@ -393,6 +406,45 @@ def _reparar(candidatas, proyecto, actual, filas):
         for rep in r.get("reparar") or []:
             archivo_sesiones.registrar(raiz, rol=rep.get("rol"), hash=actual,
                 buzon=rep.get("buzon") or None, sesion=rep.get("sesion"))
+    except Exception:
+        pass
+    _reparar_dev_vivo(proyecto, actual, filas)
+
+
+def _reparar_dev_vivo(proyecto, actual, filas):
+    """REGISTRO-DEV: el dev vivo registrado por `lanzar` sobrevive a la regeneración.
+
+    Si `.agent-relay/` cambió después del lanzamiento, la fila del dev queda con
+    hash viejo y el binario no siempre la repara (sin binario es no-op; con
+    binario `registro.reparar` no devuelve filas sin rol). Con recibo de
+    lanzamiento + sesión viva, se re-registra con el hash actual en Python, con
+    la propia clave de la fila (sin rol → se mantiene sin rol, con buzón dev;
+    nunca inventa rol). Sin recibo, sin marca dev conocida o muerta, nada.
+    """
+    try:
+        raiz = gestion.raiz_gestion(os.path.abspath(proyecto))
+        vigentes = {(f.get("sesion"), archivo_sesiones.rol_normalizado(f.get("rol")))
+                    for f in archivo_sesiones.registrados(raiz)
+                    if str(f.get("hash") or "") == actual}
+        recibos = {s.get("session") for s in lanzamientos.launch_records(raiz)}
+        recibos.discard(None)
+        recibos.discard("")
+        archivadas = archivo_sesiones.sesiones_archivadas(raiz)
+        cubo = os.path.join(raiz, lanzamientos.INBOX)
+        for fila in filas or []:
+            sesion = fila.get("sesion")
+            if not sesion or sesion not in recibos or sesion in archivadas:
+                continue
+            rol = archivo_sesiones.rol_normalizado(fila.get("rol"))
+            if rol:
+                if not archivo_sesiones.es_dev(rol):
+                    continue
+            elif not archivo_sesiones.es_dev(fila.get("buzon")):
+                continue
+            if (sesion, rol) in vigentes or _muerta(cubo, fila):
+                continue
+            archivo_sesiones.registrar(raiz, rol=rol, hash=actual,
+                buzon=fila.get("buzon"), harness=fila.get(_CLAVE_HARNESS), sesion=sesion)
     except Exception:
         pass
 
@@ -439,31 +491,39 @@ def exigir_registro(project=None, sesion=None, buzon=None) -> str | None:
     return actual
 
 
+def own_mailbox(root, session, rows=None):
+    """Own mailbox of a session: previous row or `.pm-sessions.json`; never the environment."""
+    if not session: return None
+    hit = next((r.get("buzon") for r in (rows if rows is not None else archivo_sesiones.registrados(root)) if r.get("sesion") == session and r.get("buzon")), None)
+    try:
+        known = lanzamientos.sesiones(os.path.join(root, lanzamientos.INBOX))
+    except (OSError, ValueError): known = {}
+    return hit or next((m for m, e in known.items() if (e if isinstance(e, str) else (e or {}).get("id")) == session and not (isinstance(e, dict) and e.get("creating"))), None)
+
+
 def aviso_rechazo_registro(rechazo) -> bool:
     """Salida de emergencia: `[bloqueo]` al PO sin pasar por el guard.
 
-    El rechazo de `inbox send`/`ack` también callaba al PM: aquí el aviso se
-    escribe con `ruteo.enviar` (que va directo a `inbox.send`), nunca por
-    `relay main`. La dedup la da el índice de hechos por (sesión, hash, buzón):
-    un mismo rechazo no se repite y un hash nuevo abre un aviso nuevo. Nunca
-    registra a la sesión: solo dice al PO el comando exacto para hacerlo.
+    Nombra el buzón registrado de la sesión; sin buzón registrado lo dice
+    en vez de inventar uno. Nunca registra a la sesión: solo da el comando.
     """
-    sesion, buzon, actual, proyecto = (
-        rechazo.sesion, rechazo.buzon, rechazo.hash, rechazo.proyecto)
-    if not (sesion and actual and proyecto):
-        return False
-    raiz = os.path.join(gestion.raiz_gestion(os.path.abspath(proyecto)),
-                        lanzamientos.INBOX)
-    filas = [f for f in archivo_sesiones.registrados(os.path.dirname(raiz))
-             if f.get("sesion") == sesion]
-    buzon = buzon or next((f.get("buzon") for f in filas if f.get("buzon")), None)
-    if not buzon:
-        return False
-    rol = (filas[0].get("rol") if filas else None) or "pm"
-    comando = (f"relay registrar {os.path.abspath(proyecto)} --rol {rol} "
-               f"--sesion {sesion}")
-    texto = (f"[bloqueo] registro rechazado: sesión {sesion} del buzón {buzon} "
-             f"con hash {actual}; re-regístrala con `{comando}`")
+    sesion, actual, proyecto = (rechazo.sesion, rechazo.hash, rechazo.proyecto)
+    if not (sesion and actual and proyecto): return False
+    raiz = os.path.join(gestion.raiz_gestion(os.path.abspath(proyecto)), lanzamientos.INBOX)
+    filas = [f for f in archivo_sesiones.registrados(os.path.dirname(raiz)) if f.get("sesion") == sesion]
+    buzon = own_mailbox(os.path.dirname(raiz), sesion, filas)
+    # REGISTRO-DEV: una sesión del buzón `dev` nunca cae en rol `pm`; sin rol
+    # conocido el aviso no sugiere comando (fail-closed, sin inventar rol).
+    rol = (filas[0].get("rol") if filas else None) or None
+    if rol is None and archivo_sesiones.es_dev(buzon):
+        rol = archivo_sesiones.rol_normalizado(buzon)
+    if rol is None:
+        texto = (f"[bloqueo] registro rechazado: sesión {sesion} {'del buzón ' + buzon if buzon else 'sin buzón registrado'} "
+                 f"con hash {actual}; sin rol conocido, sin comando sugerido")
+    else:
+        comando = f"relay registrar {os.path.abspath(proyecto)} --rol {rol} --sesion {sesion}"
+        texto = (f"[bloqueo] registro rechazado: sesión {sesion} {'del buzón ' + buzon if buzon else 'sin buzón registrado'} "
+                 f"con hash {actual}; regístrala con `{comando}`")
     try:
         ruteo.enviar(raiz, "bloqueo", "relay", texto, pm=roles.po(proyecto),
                      objeto=sesion, head=actual)
@@ -495,10 +555,10 @@ def cmd_registrar(args) -> int:
     rol = args.rol or "?"
     sesion = args.sesion
     harness = None
-    if not sesion:
-        turno = sesion_turno()
-        if turno:
-            harness, sesion = turno
+    turno = sesion_turno()
+    if not sesion and turno:
+        harness, sesion = turno
+    propia = not args.sesion or args.sesion == (turno or (None, None))[1]
     if sesion is not None and len(sesion) == 1:
         print("relay registrar: id de sesión de un solo carácter no válido; "
               "entrega el id completo", file=sys.stderr)
@@ -506,9 +566,9 @@ def cmd_registrar(args) -> int:
     try:
         archivo_sesiones.registrar(
             gestion.raiz_gestion(os.path.abspath(proyecto)),
-            rol=rol, hash=actual, buzon=buzon,
+            rol=rol, hash=actual, buzon=(args.buzon or "").strip() or own_mailbox(gestion.raiz_gestion(os.path.abspath(proyecto)), sesion) or (buzon if propia else None),
             harness=harness, sesion=sesion)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print("relay registrar: no se pudo escribir el registro: " + str(exc),
               file=sys.stderr)
         return 1
@@ -534,42 +594,35 @@ def cmd_registro(args) -> int:
     return 0
 
 
-def ancla_flags(proyecto=None) -> list[str]:
-    """Flags del ancla que este turno recibe (D6): el tope se hace cumplir al
-    imprimirlo, sobre los MISMOS archivos que `ancla_texto` incluyó.
-
-    No cambia el formato del ancla ni bloquea el turno: solo dice qué archivos
-    pasan del tope, para que el PO lo vea en el primer wake. Reutiliza `check`
-    del propio módulo de anclas: un solo juez.
-    """
-    modulo = _modulo_anclas()
-    root = str(Path(proyecto).resolve()) if proyecto else os.getcwd()
-    foco = modulo.focus_dir(root) if hasattr(modulo, "focus_dir") else root
-    paths = [os.path.join(foco, "PROJECT.md")]
-    linea = linea_turno()
-    buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip()
-    if linea:
-        paths.append(os.path.join(foco, "lines", f"{linea}.md"))
-    elif buzon and hasattr(modulo, "pm_lines"):
-        paths += [os.path.join(foco, "lines", f"{l}.md")
-                  for l in modulo.pm_lines(root, buzon)]
-    flags = []
-    for path in paths:
-        if not os.path.isfile(path):
-            continue
-        try:
-            encontrados = modulo.check(modulo.read(path) or "", 60, 12000)
-        except Exception as e:  # un flag nunca bloquea la entrega del ancla
-            flags.append(f"[ancla] {os.path.basename(path)}: no verificable: {e}")
-            continue
-        flags += [f"[ancla] {os.path.basename(path)}: {f}" for f in encontrados]
-    return flags
-
-
 def cmd_ancla(args) -> int:
-    print(ancla_con_pendientes(args.proyecto))
-    for flag in ancla_flags(args.proyecto):
-        print(flag)
+    # `relay ancla` es nativo (main.rs lo intercepta antes que este router):
+    # aquí solo se llega con `python scripts/relay.py ancla`, y se delega al
+    # binario para no duplicar el formato.
+    import subprocess
+    from core import rust_puente
+    from pathlib import Path as _P
+    binario = None
+    try:
+        from core import installation
+        cand = _P(installation.skill_dir()) / "bin" / "relay"
+        if cand.is_file():
+            binario = str(cand)
+    except Exception:
+        binario = None
+    explicito = os.environ.get("AGENT_RELAY_BIN", "").strip()
+    if explicito:
+        binario = binario or explicito
+    if binario:
+        argv = [binario, "ancla"]
+        if args.proyecto:
+            argv.append(str(args.proyecto))
+        try:
+            r = subprocess.run(argv, capture_output=False, timeout=120)
+            return r.returncode
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # Sin binario: ancla estática por el puente, sin bloque ni flags.
+    print(ancla_texto(args.proyecto))
     return 0
 
 
@@ -775,10 +828,6 @@ def build_parser(mods=None):
     p.add_argument("project", nargs="?", default=None,
                    help="ruta del repo (por defecto, el directorio actual)")
     p.set_defaults(func=cmd_init)
-    p = sub.add_parser("ancla", help="imprime el ancla del proyecto y de la línea del turno")
-    p.add_argument("proyecto", nargs="?", default=None,
-                   help="raíz del proyecto (por defecto, el directorio actual)")
-    p.set_defaults(func=cmd_ancla)
     p = sub.add_parser("generar", help="genera .agent-relay/ desde la fuente real")
     p.add_argument("proyecto", nargs="?", default=None,
                    help="raíz del proyecto (por defecto, el directorio actual)")
@@ -787,6 +836,7 @@ def build_parser(mods=None):
     p.add_argument("--rol", default=None, help="rol que se registra")
     p.add_argument("--hash", default=None, help="hash declarado por la sesión")
     p.add_argument("--sesion", default=None, help="id de sesión (por defecto, la del turno)")
+    p.add_argument("--buzon", default=None, help="buzón propio de la sesión (por defecto, su fila previa o .pm-sessions.json)")
     p.add_argument("proyecto", nargs="?", default=None,
                    help="raíz del proyecto (por defecto, el directorio actual)")
     p.set_defaults(func=cmd_registrar)

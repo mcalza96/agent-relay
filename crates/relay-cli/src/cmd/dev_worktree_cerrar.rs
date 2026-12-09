@@ -12,7 +12,6 @@ use crate::dev_worktree_cerrar_pasos::{
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
 use relay_engine::cierre_git::{esperados, integrado, marker_coincide};
 use relay_engine::cierre_main::{en_main, sincronizar};
-use relay_engine::consumidor::{self, Evento, MaquinaReal};
 use relay_engine::delivery::{dirty, resolve};
 use relay_engine::lanzamiento::{entrada, ubicacion, vinculo};
 use relay_git::arbol::{Git, GitCli};
@@ -27,6 +26,35 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
 const SIN_LANZAMIENTO: &str = "pedido sin lanzamiento único registrado";
+
+/// GitHub says the receipt's PR merged `tip` as its head and `sha` is that
+/// merge: a squash or rebase merge never puts `tip` in main's ancestry, so
+/// the forge is the only witness that the delivery reached main.
+fn mergeada_por_forja(data: &Value, tip: &str, sha: &str) -> bool {
+    relay_engine::reconciliar::pr_de_forja(&GhCli, data)
+        .and_then(|pr| relay_engine::reconciliar::merge_de_forja(&pr, tip))
+        .is_some_and(|merge| merge == sha)
+}
+
+/// A head past the delivered `tip` that loses no work once `tip` is in main:
+/// every non-merge commit of `tip..head` is already in `origin/main`, so the
+/// head only synced with main after the delivery.
+fn ya_en_main(git: &dyn Git, project: &Path, head: &str, tip: &str, tip_en_main: bool) -> bool {
+    let rango = format!("{tip}..{head}");
+    tip_en_main
+        && (en_main(git, project, head)
+            || git
+                .correr(
+                    project,
+                    &[
+                        "rev-list",
+                        "--no-merges",
+                        &rango,
+                        "^refs/remotes/origin/main",
+                    ],
+                )
+                .is_ok_and(|propios| propios.trim().is_empty()))
+}
 
 fn rama_actual(git: &dyn Git, project: &Path, branch: &str) -> Option<String> {
     git.correr(
@@ -96,7 +124,8 @@ pub fn cerrar(
     } else {
         None
     };
-    let tip_en_main = en_main(&git, &project, &tip);
+    let por_forja = !en_main(&git, &project, &tip) && mergeada_por_forja(&data, &tip, &sha);
+    let tip_en_main = por_forja || en_main(&git, &project, &tip);
     if data.get("preview").is_none() && !tip_en_main {
         return Err("falta registrar preview o --sin-preview; no se retira la entrega".into());
     }
@@ -119,7 +148,7 @@ pub fn cerrar(
         if !reanudado {
             (cabeza, huerfano) = cabeza_o_huerfano(&git, &directory, tip_en_main)?;
             if let Some(c) = cabeza.as_deref().filter(|_| !huerfano) {
-                if !validos.contains(c) && !(tip_en_main && en_main(&git, &project, c)) {
+                if !validos.contains(c) && !ya_en_main(&git, &project, c, &tip, tip_en_main) {
                     return Err("el worktree avanzó después de entregar".into());
                 }
             }
@@ -128,7 +157,9 @@ pub fn cerrar(
         return Err("el worktree desapareció antes del cierre; requiere revisión".into());
     }
     let base = texto(&entry, "base");
-    integrado(&git, &project, &sha, &tip, base)?;
+    if !por_forja {
+        integrado(&git, &project, &sha, &tip, base)?;
+    }
     let branch = texto(&entry, "branch");
     let actual = rama_actual(&git, &project, branch);
     if let Some(a) = actual.as_deref() {
@@ -139,7 +170,7 @@ pub fn cerrar(
                 &a[..a.len().min(12)]
             ));
         }
-        if !reanudado && !validos.contains(a) && !(tip_en_main && en_main(&git, &project, a)) {
+        if !reanudado && !validos.contains(a) && !ya_en_main(&git, &project, a, &tip, tip_en_main) {
             return Err("la rama avanzó durante el cierre".into());
         }
     }
@@ -272,37 +303,6 @@ fn cerrar_manual(
     Ok(fuera)
 }
 
-/// FONDO-A-EVENTOS: a close frees a slot, so it wakes the launcher (`suelto`).
-pub(crate) fn soltar_lanzador(root: &Path) {
-    soltar(
-        root,
-        "lanzar",
-        Some(&root.join(".lanzar").join("lanzar.lock")),
-    );
-}
-
-/// `core.projects.suelto`: wakes the consumer `nombre` over `root`, best-effort.
-pub(crate) fn soltar(root: &Path, nombre: &str, candado: Option<&Path>) {
-    let Ok(relay) = std::env::current_exe() else {
-        return;
-    };
-    let argv = [
-        relay.display().to_string(),
-        nombre.into(),
-        root.display().to_string(),
-    ];
-    let env: Vec<(String, String)> = std::env::vars().collect();
-    let evento = Evento {
-        nombre,
-        raiz: root,
-        argv: &argv,
-        log: None,
-        env: &env,
-        candado,
-    };
-    consumidor::asegurar(&evento, &MaquinaReal);
-}
-
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.windows(2)
         .find(|w| w[0] == name)
@@ -369,7 +369,6 @@ pub fn run(args: &[String]) -> i32 {
 fn terminar(args: &[String], root: &Path, resultado: Result<Value, String>) -> i32 {
     match resultado {
         Ok(v) => {
-            soltar_lanzador(root);
             if args.iter().any(|a| a == "--completo") {
                 println!("{v}");
             } else {

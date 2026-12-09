@@ -1,11 +1,11 @@
 //! REGISTRO-TRAS-MERGE B/C: la reparación del registro vive en el binario.
 //!
 //! Puerto de `wake.reparar_registro`: una sesión que el buzón ya acredita
-//! (`.pm-sessions.json` o el recibo de su pedido) vuelve a quedar vigente
-//! con el hash actual, sin re-registrarse a mano. Las muertas o archivadas
-//! no: el llamador solo pasa filas vivas, y lo no acreditado nunca se toca
-//! (fail-closed). La decisión vive aquí; el efecto (reescribir filas) queda
-//! en quien llama.
+//! (`.pm-sessions.json`, el recibo de su pedido o su propia fila viva para
+//! ese buzón) vuelve a quedar vigente con el hash actual, sin re-registrarse
+//! a mano. Las muertas o archivadas no: el llamador solo pasa filas vivas, y
+//! lo no acreditado nunca se toca (fail-closed). La decisión vive aquí; el
+//! efecto (reescribir filas) queda en quien llama.
 
 #![forbid(unsafe_code)]
 
@@ -57,6 +57,27 @@ fn acredita_registro(
     mapa.get("id").and_then(Value::as_str) == Some(sesion)
 }
 
+/// ¿Alguna fila viva es la propia sesión ya registrada para `buzon`?
+///
+/// Re-alta por buzón ya acreditado (FLUJO-REREGISTRO-HASH): el llamador ya
+/// sacó muertas y archivadas, así que una fila viva con la misma sesión es
+/// la sesión conocida con hash viejo y se re-emite sola con el actual. Casa
+/// en plano (`PM-auditoría` vale por `PM-auditoria`); la fila sin buzón
+/// (dev) solo casa con candidata sin buzón. Sin fila del mismo buzón no hay
+/// re-alta (fail-closed).
+fn acredita_fila(filas: &[Value], buzon: &str, sesion: &str) -> bool {
+    let plano = relay_avisos::identidad::plain(buzon);
+    filas.iter().any(|fila| {
+        if texto(fila, "sesion").as_deref() != Some(sesion) {
+            return false;
+        }
+        let fila_plano = texto(fila, "buzon")
+            .map(|b| relay_avisos::identidad::plain(&b))
+            .unwrap_or_default();
+        fila_plano == plano
+    })
+}
+
 /// Una reparación: reescribir la fila de (`sesion`, `rol`) con el hash actual.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reparacion {
@@ -69,7 +90,9 @@ pub struct Reparacion {
 ///
 /// `filas` son sus filas vivas (el llamador ya sacó muertas y archivadas);
 /// `declarados` los roles del buzón para el alta sin filas (regla del wake:
-/// `declarados or ["pm"]`). Sin acreditación, nada.
+/// `declarados or ["pm"]`). Sin acreditación, nada. Acredita el registro, el
+/// recibo del pedido o la propia fila viva del mismo buzón (re-alta sola con
+/// el hash actual tras un cambio de hash).
 #[allow(clippy::too_many_arguments)]
 pub fn reparar_una(
     sesion: &str,
@@ -86,7 +109,8 @@ pub fn reparar_una(
         return Vec::new();
     }
     let acreditada = acredita_registro(registro, buzon, sesion, harness, propio)
-        || recibos.iter().any(|s| s == sesion);
+        || recibos.iter().any(|s| s == sesion)
+        || acredita_fila(filas, buzon, sesion);
     if !acreditada {
         return Vec::new();
     }
@@ -305,5 +329,64 @@ mod pruebas {
         );
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].rol, "pm");
+    }
+
+    // FLUJO-REREGISTRO-HASH, criterio 1: fila viva del mismo buzón con hash
+    // viejo se re-emite sola, sin registro ni recibo que la respalde.
+    #[test]
+    fn fila_viva_del_mismo_buzon_repara_sola() {
+        let filas = vec![json!({"sesion": "s1", "rol": "PM", "hash": "viejo", "buzon": "PM-rust"})];
+        let r = reparar_una(
+            "s1",
+            "PM-rust",
+            "opencode",
+            "opencode",
+            "nuevo",
+            &Value::Null,
+            &[],
+            &filas,
+            &[],
+        );
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].rol, "pm");
+        assert_eq!(r[0].buzon.as_deref(), Some("PM-rust"));
+    }
+
+    // FLUJO-REREGISTRO-HASH, criterio 2: sesión sin fila previa para el
+    // buzón y sin otro respaldo se rechaza igual que hoy (nada que reparar).
+    #[test]
+    fn sesion_nueva_sin_filas_no_se_da_de_alta() {
+        let r = reparar_una(
+            "nueva",
+            "PM-rust",
+            "opencode",
+            "opencode",
+            "nuevo",
+            &Value::Null,
+            &[],
+            &[],
+            &["pm".to_string()],
+        );
+        assert!(r.is_empty(), "sin acreditación no hay re-alta: {r:?}");
+    }
+
+    // FLUJO-REREGISTRO-HASH, criterio 3: la fila viva es solo del buzón que
+    // la escribió; para otro buzón no acredita ni revive nada (fail-closed).
+    // La archivada o muerta no llega aquí: el llamador solo pasa filas vivas.
+    #[test]
+    fn fila_de_otro_buzon_no_revive_para_este() {
+        let filas = vec![json!({"sesion": "s1", "rol": "pm", "hash": "viejo", "buzon": "PM-otro"})];
+        let r = reparar_una(
+            "s1",
+            "PM-rust",
+            "opencode",
+            "opencode",
+            "nuevo",
+            &Value::Null,
+            &[],
+            &filas,
+            &[],
+        );
+        assert!(r.is_empty(), "otro buzón no revive: {r:?}");
     }
 }

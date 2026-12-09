@@ -7,8 +7,8 @@ use std::path::Path;
 
 use crate::cola_lanzar::EntradaCola;
 use crate::lanzables::Cupo;
+use relay_harness::sesion::ObservarSesion;
 
-use super::recibos::{estados_cola, leer_cola, leer_recibos, leer_registro};
 use super::rutas::{realpath, ruta_normal};
 
 /// `registros por línea` of the project config (empty without the key).
@@ -103,7 +103,6 @@ pub(crate) fn cupo_de(
     _estados: &(Vec<EntradaCola>, Vec<EntradaCola>),
     root: &Path,
 ) -> Cupo {
-    use crate::cola_lanzar::CupoEntrada;
     let gestion = entrada.gestion;
     let casa = entrada.casa;
     let memo_dir = entrada.memo_dir;
@@ -128,82 +127,171 @@ pub(crate) fn cupo_de(
         vivos_cuenta(&raiz)
     };
     let turno = crate::contexto::turno_actual(casa);
-    let entradas: Vec<CupoEntrada> = gestiones
-        .iter()
-        .map(|g| CupoEntrada {
-            gestion: g.clone(),
-            nombre: crate::contexto::nombre_proyecto(g),
-            vivos: cuenta(g),
-            demanda: if *g == real {
-                false
-            } else {
-                crate::contexto::demanda_de_barrido(memo_dir, g, turno, ahora_epoch)
-            },
-        })
-        .collect();
-    let (puede, motivo) = crate::cola_lanzar::puede_lanzar(&real, 12, &entradas);
+    let mut conteo = std::collections::HashMap::new();
+    let mut con_demanda = BTreeSet::new();
+    for g in &gestiones {
+        conteo.insert(g.clone(), cuenta(g) as usize);
+        if *g != real && demanda_de(entrada, memo_dir, g, turno, ahora_epoch) {
+            con_demanda.insert(g.clone());
+        }
+    }
+    let (puede, motivo) =
+        crate::cupo::reparto(crate::cupo::cupo_maquina(casa), &conteo, &real, &|g| {
+            con_demanda.contains(g)
+        });
     Cupo { puede, motivo }
 }
 
-/// States that hold a machine slot: queued to launch or with a dev or gate
-/// running. A delivered or registered request whose dev already finished
-/// waits for review or merge and holds no slot (owner, 2026-12-06).
-fn ocupa_maquina(estado: &str) -> bool {
-    estado == "encolado" || crate::cola_lanzar::VIVOS.contains(&estado)
+thread_local! {
+    /// Set while this thread computes another gestion's demand: the nested
+    /// gather must not compute demands again (two stale gestiones would
+    /// recurse into each other); it falls back to the memo, fail-closed.
+    static CALCULANDO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Live count for the quota: log records that hold a slot plus claim files
-/// without a log id (`records.vivos_en`, file-visible subset).
-fn vivos_cuenta(raiz: &Path) -> u64 {
-    let cola = leer_cola(raiz);
-    let registros = leer_registro(raiz);
-    let recibos = leer_recibos(raiz);
-    let estados = estados_cola(raiz, &cola, &registros, &recibos, None);
-    let por_id: BTreeMap<&str, &str> = estados
-        .1
-        .iter()
-        .map(|e| (e.id.as_str(), e.estado.as_str()))
-        .collect();
-    let mut n = registros
-        .iter()
-        .filter(|e| {
-            let id = e.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            ocupa_maquina(por_id.get(id).copied().unwrap_or("encolado"))
-        })
-        .count() as u64;
-    let ids: BTreeSet<&str> = por_id.keys().copied().collect();
-    for (nombre, _, _) in &cola {
-        if !nombre.ends_with(".json.claim") {
-            continue;
-        }
-        let pid = nombre.split(".json").next().unwrap_or(nombre);
-        if !ids.contains(pid) {
-            n += 1;
-        }
+/// Clears [`CALCULANDO`] even if the nested gather panics.
+struct FinCalculo;
+
+impl Drop for FinCalculo {
+    fn drop(&mut self) {
+        CALCULANDO.with(|c| c.set(false));
     }
-    n
+}
+
+/// Whether another gestion has something launchable, quota aside.
+///
+/// A fresh memo answers. Otherwise the reader computes it (the gestion's
+/// rows before the machine quota, any without a motive) and memoizes it for
+/// one sweep: the Python sweep that wrote the memo every 2 minutes is gone
+/// (SWEEP-OFF), and a stale memo read as demand capped every project at its
+/// fair share while the others sat idle. Unknown clock or a nested call:
+/// fail-closed, demand.
+fn demanda_de(
+    entrada: &super::armar::Entrada,
+    memo_dir: &Path,
+    gestion: &str,
+    turno: i64,
+    ahora_epoch: Option<f64>,
+) -> bool {
+    demanda_de_otra(
+        entrada.casa,
+        entrada.ahora_min,
+        memo_dir,
+        gestion,
+        turno,
+        ahora_epoch,
+    )
+}
+
+/// [`demanda_de`] for callers without a gather of their own (the native
+/// launcher's machine quota): the same memo, the same computation.
+pub fn demanda_de_otra(
+    casa: Option<&Path>,
+    ahora_min: Option<u32>,
+    memo_dir: &Path,
+    gestion: &str,
+    turno: i64,
+    ahora_epoch: Option<f64>,
+) -> bool {
+    if let Some(d) = crate::contexto::memo_de_demanda(memo_dir, gestion, turno, ahora_epoch) {
+        return d;
+    }
+    let Some(ahora) = ahora_epoch else {
+        return true;
+    };
+    if !Path::new(gestion).join("inbox").is_dir() {
+        // A registered gestion without a mailbox can queue nothing.
+        return false;
+    }
+    if CALCULANDO.with(std::cell::Cell::get) {
+        return true;
+    }
+    CALCULANDO.with(|c| c.set(true));
+    let _fin = FinCalculo;
+    let otra = super::armar::Entrada {
+        gestion: Path::new(gestion),
+        casa,
+        ahora_min,
+        ahora_epoch,
+        memo_dir,
+        registros_linea: None,
+        estados: None,
+    };
+    let proyeccion = super::armar::leer(&otra, &super::diffs::CliDiffs);
+    let demanda = crate::lanzables::evaluar_sin_cupo(&proyeccion)
+        .iter()
+        .any(|f| f.motivo.is_none());
+    crate::contexto::escribir_memo_demanda(memo_dir, gestion, turno, ahora, demanda);
+    demanda
+}
+
+/// Live count for the quota: the launcher's own count (`vivos_en`), so the
+/// projection, the panel and the launch agree. A `lanzado` request holds a
+/// slot only while its session runs a turn and an `en_gate` one while its
+/// gate runs; a store that cannot answer counts it (fail closed). Before,
+/// the projection counted by written state, and dead devs left `lanzado`
+/// filled the machine with nobody working (2026-12-09: 12/12, 0 alive).
+fn vivos_cuenta(raiz: &Path) -> u64 {
+    let store = relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema);
+    vivos_cuenta_con(raiz, store.as_ref().map(|o| o as &dyn ObservarSesion))
+}
+
+fn vivos_cuenta_con(raiz: &Path, store: Option<&dyn ObservarSesion>) -> u64 {
+    let hechos = crate::vida_lecturas::procesados(raiz);
+    let corriendo = |e: &serde_json::Value| {
+        crate::lanzador::vivos::corriendo_opencode(store?, &|sid| hechos.contains(sid), e)
+    };
+    crate::lanzador::vivos::vivos_en(raiz, &corriendo).len() as u64
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use super::{ocupa_maquina, vivos_cuenta};
+    use super::{vivos_cuenta, vivos_cuenta_con, ObservarSesion};
+
+    struct Tienda(relay_harness::sesion::Estado);
+    impl ObservarSesion for Tienda {
+        fn estado(
+            &self,
+            _s: &str,
+        ) -> Result<relay_harness::sesion::Estado, relay_harness::sesion::NoObservada> {
+            Ok(self.0)
+        }
+    }
+
+    fn lanzado_con_sesion(dir: &std::path::Path) {
+        let lanzar = dir.join(".lanzar");
+        std::fs::create_dir_all(&lanzar).unwrap();
+        std::fs::write(
+            lanzar.join("log"),
+            "{\"id\":\"B--PM-x--2\",\"ticket\":\"B\",\"session\":\"ses_b\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            lanzar.join("B--PM-x--2.delivery"),
+            "{\"id\":\"B--PM-x--2\",\"status\":\"lanzado\",\"session\":\"ses_b\"}",
+        )
+        .unwrap();
+    }
 
     #[test]
-    fn only_queued_and_running_requests_hold_a_slot() {
-        for e in ["encolado", "lanzado", "en_gate", "vivo", "desconocido"] {
-            assert!(ocupa_maquina(e), "{e}");
-        }
-        for e in [
-            "entregado",
-            "registrado",
-            "integrado",
-            "bloqueado",
-            "cerrado",
-            "descartado",
-        ] {
-            assert!(!ocupa_maquina(e), "{e}");
-        }
+    fn a_launched_dev_whose_session_is_idle_holds_no_slot() {
+        use relay_harness::sesion::Estado;
+        let dir = tempfile::tempdir().unwrap();
+        lanzado_con_sesion(dir.path());
+        assert_eq!(
+            vivos_cuenta_con(dir.path(), Some(&Tienda(Estado::Inactiva))),
+            0
+        );
+        assert_eq!(
+            vivos_cuenta_con(dir.path(), Some(&Tienda(Estado::Ocupada))),
+            1
+        );
+        assert_eq!(
+            vivos_cuenta_con(dir.path(), None),
+            1,
+            "blind store counts it"
+        );
     }
 
     #[test]

@@ -156,7 +156,13 @@ export const register: Register = on => {
         $.ui.status(ids.length ? `buzón: ${ids.length} sin leer` : undefined)
         const clave = `${root}|${buzon}`
         const vistos = (await read($, avisados))?.[clave] ?? []
-        const nuevos = ids.filter(id => !vistos.includes(id))
+        // An answer that already closed an obligation is recorded, not woken on:
+        // it shows up with the next message that does need action.
+        const c = await $.process.run([...argv, 'inbox', 'read', root, buzon, '--closers'], {
+          cwd: e.cwd, timeoutMs: 15_000, env: entorno(sesion, buzon),
+        })
+        const cierran = c.exitCode === 0 ? c.stdout.split('\n').map(l => l.trim()) : []
+        const nuevos = ids.filter(id => !vistos.includes(id) && !cierran.includes(id))
         if (!nuevos.length || enTurno) return
         // Marca antes de submit: un prompt droppado no se repite.
         await update($, avisados, previos => ({

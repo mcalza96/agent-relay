@@ -11,8 +11,6 @@ Este módulo no importa `inbox`: la dependencia va hacia acá (stdlib y el lecto
 """
 from __future__ import annotations
 
-import fnmatch
-import glob
 import os
 import re
 

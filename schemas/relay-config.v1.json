@@ -1,5 +1,40 @@
 {
   "$defs": {
+    "CacheResources": {
+      "additionalProperties": false,
+      "description": "`[resources.cache]`: one shared compiled-dependency cache per project.\n\nThe project declares the cache directory and the environment every\nprocess of the project runs with. The core only creates `dir`, expands\n`{dir}` in the values and injects the result; it never shares outputs.",
+      "properties": {
+        "dir": {
+          "description": "Cache directory; a leading `~` expands to the home directory.",
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra environment for every process of the project; `{dir}` expands\nto the cache directory.",
+          "type": "object"
+        },
+        "requires": {
+          "description": "Program that must be on PATH for the env to apply (e.g. `sccache`);\nmissing it fails open (no env, one warning), never red.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "server": {
+          "description": "Command that starts the cache's shared server, if it has one\n(`sccache --start-server`). The core runs it before handing out the\nenv, from a stable environment: the declared env plus `TMPDIR` under\n`dir`, so a server started by one gate never keeps that gate's\ntemporary directory (which the gate deletes when it ends). Already\nrunning or failing changes nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "dir"
+      ],
+      "type": "object"
+    },
     "EntradaRegistro": {
       "additionalProperties": false,
       "description": "Un proyecto registrado: repo y gestión, nada más.",
@@ -14,6 +49,37 @@
       "required": [
         "repo",
         "gestion"
+      ],
+      "type": "object"
+    },
+    "FirmaCfg": {
+      "additionalProperties": false,
+      "description": "`[firma]`: protected zones whose diffs still need the technical signature.\n\nA PR whose diff touches none of these globs merges with the PM's\n`revisar ok` plus a green gate, without `aprobar:tecnica`. Globs come\nfrom config, never from hard-coded paths. A missing or empty `zonas`\nfails closed: every PR keeps requiring the signature.",
+      "properties": {
+        "zonas": {
+          "description": "Glob patterns (same matching as `ui`), relative to the repo root.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "HeavyResources": {
+      "additionalProperties": false,
+      "description": "`[resources.heavy]`: commands that take one of the machine's slots.\n\nEach entry is a program plus the argument prefix that makes it heavy\n(`\"cargo build\"`); a bare program makes every call heavy. The core puts a\nshim per program first on PATH; nothing here names a language.",
+      "properties": {
+        "commands": {
+          "description": "Heavy commands, as `program [argument prefix]`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "commands"
       ],
       "type": "object"
     },
@@ -87,6 +153,17 @@
             "string",
             "null"
           ]
+        },
+        "firma": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirmaCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Protected zones (`[firma] zonas`): diffs outside them need no\ntechnical signature, only the PM's `revisar ok` plus a green gate."
         },
         "gate": {
           "anyOf": [
@@ -213,6 +290,28 @@
             "null"
           ]
         },
+        "resources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourcesCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Project-declared resource locations: shared stores (`[resources.cache]`, absent changes nothing) and build dirs (RESOURCES-LIFECYCLE)."
+        },
+        "retoque": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetoqueCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[retoque]`: mechanical fix-up of the PM; absent changes nothing\n(`retocar` refuses naming the section)."
+        },
         "rojo": {
           "type": [
             "string",
@@ -335,6 +434,63 @@
         "ticket",
         "ruta"
       ],
+      "type": "object"
+    },
+    "ResourcesCfg": {
+      "additionalProperties": false,
+      "description": "`[resources]`: project-declared resource locations: shared stores plus\nbuild output. The core never names a language: each language lists its\nown build output under `build_dirs` (`target`, `node_modules/.cache`,\n`dist`, ...); the engine only removes what is listed.",
+      "properties": {
+        "build_dirs": {
+          "description": "Build output inside the request worktree, freed on PR registration.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cache": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CacheResources"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Shared project stores (`[resources.cache]`); absent changes nothing."
+        },
+        "heavy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeavyResources"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Heavy commands that take a machine slot (`[resources.heavy]`,\nRESOURCES-SLOTS); absent changes nothing."
+        }
+      },
+      "type": "object"
+    },
+    "RetoqueCfg": {
+      "additionalProperties": false,
+      "description": "`[retoque]`: mechanical fix-up the PM runs in the request's worktree\n(`relay dev_worktree retocar`, PM-MECHANICAL-BY-CODE): language-agnostic\nshell commands plus the gate phases those commands heal (the launcher\nrefuses a relaunch whose red is only in one of them).",
+      "properties": {
+        "comandos": {
+          "description": "Shell commands, run with `sh -c` in the worktree (`cargo fmt`, ...).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fases": {
+          "description": "Gate phases these commands heal (`cargo fmt --check`, clippy, ...).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "RolEntrada": {

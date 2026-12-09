@@ -1,23 +1,27 @@
 //! The git side of the D-41 gate (RUST-66 B): ports `close._exigir_capacidades_harness`,
 //! `register._cambia_matriz_harness`, `state.es_de_adapter` and
 //! `receipt_contract.fuente_puerto`. The pure comparison is
-//! `relay_rules::capacidades`.
+//! `relay_rules::capacidades`. The adapter mark is
+//! `adapters/<name>/adapter.toml` ([`relay_dist::entradas::adapter_mark`]);
+//! the port stays `scripts/harness.py`.
 
+use relay_dist::entradas::ADAPTER_MARK;
 use relay_git::arbol::Git;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 const ADAPTERS: &str = "adapters";
-const HARNESS: &str = "harness.py";
+const PUERTO: &str = "harness.py";
 
-/// `scripts/harness.py` or `adapters/<name>/harness.py`.
+/// The port (`scripts/harness.py`) or one adapter mark
+/// (`adapters/<name>/adapter.toml`).
 pub fn es_de_adapter(ruta: &str) -> bool {
     let r = ruta.replace('\\', "/");
-    if r == format!("scripts/{HARNESS}") {
+    if r == format!("scripts/{PUERTO}") {
         return true;
     }
     let partes: Vec<&str> = r.split('/').collect();
-    partes.len() == 3 && partes[0] == ADAPTERS && !partes[1].is_empty() && partes[2] == HARNESS
+    partes.len() == 3 && partes[0] == ADAPTERS && !partes[1].is_empty() && partes[2] == ADAPTER_MARK
 }
 
 /// Whether `base...head` touches the port or an adapter (the D-41 matrix runs).
@@ -38,7 +42,7 @@ pub fn cambia_matriz(
 
 /// The port body at `ref`: the package wins, then the flat file.
 fn fuente_puerto(git: &dyn Git, project: &Path, r: &str) -> Option<String> {
-    ["harness/__init__.py", HARNESS].iter().find_map(|ruta| {
+    ["harness/__init__.py", PUERTO].iter().find_map(|ruta| {
         git.correr(project, &["show", &format!("{r}:scripts/{ruta}")])
             .ok()
     })
@@ -51,7 +55,7 @@ fn fuentes(git: &dyn Git, project: &Path, r: &str) -> Result<BTreeMap<String, St
     let mut m = BTreeMap::new();
     for ruta in rutas
         .lines()
-        .filter(|l| l.ends_with(&format!("/{HARNESS}")))
+        .filter(|l| l.ends_with(&format!("/{ADAPTER_MARK}")))
     {
         let Some(nombre) = ruta.split('/').nth(1) else {
             continue;
