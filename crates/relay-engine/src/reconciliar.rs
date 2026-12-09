@@ -45,6 +45,8 @@ pub enum Efecto {
     CerrarLinea { linea: String, sha: String },
     /// Its PR was closed without merge and nothing relays it.
     Descartar { id: String, pr: u64 },
+    /// Its ticket is closed and the request carries no work (C5).
+    Superseder { id: String, motivo: String },
     /// Its PR was closed without merge; an open PR carries the same head.
     Relevar { id: String, pr: u64, nuevo: u64 },
 }
@@ -57,6 +59,16 @@ pub trait Vista {
     fn pr_cerrada(&self, datos: &Value) -> Option<(u64, String)>;
     /// Another open PR of the same repo with that head.
     fn relevo(&self, datos: &Value, pr: u64, head: &str) -> Option<u64>;
+    /// The ticket is already terminal on the board (`dropped`/`closed`).
+    /// Default: unknown, the request stays (fail closed).
+    fn ticket_cerrado(&self, _datos: &Value, _gestion: &Path) -> bool {
+        false
+    }
+    /// The request carries no work to rescue: no commit and no live
+    /// worktree. Default: unknown, the request stays (fail closed).
+    fn sin_trabajo(&self, _datos: &Value) -> bool {
+        false
+    }
     /// The merge commit in [`MAIN`] of the receipt's PR when the forge says
     /// it merged that exact head: a squash or rebase merge leaves the
     /// delivered commit out of main's ancestry, so [`Vista::en_main`] misses it.
@@ -171,7 +183,9 @@ fn punta_de_linea(recibos: &[(String, Value)], linea: &str, id: &str) -> bool {
         .iter()
         .filter(|(_, d)| {
             texto(d, "linea") == Some(linea)
-                && !relay_log::consultas::FINALES.contains(&texto(d, "status").unwrap_or(""))
+                && !relay_log::consultas::FINALES.contains(&relay_log::consultas::normalizar(
+                    texto(d, "status").unwrap_or(""),
+                ))
         })
         .find(|(_, d)| texto(d, "pr_head").is_some())
         .is_none_or(|(otro, _)| otro == id)
@@ -234,6 +248,31 @@ pub fn decidir(
     efectos
 }
 
+/// C5: receipts that will never deliver (no commit, no gate, no wait) whose
+/// ticket is already terminal on the board and which carry no work: one
+/// `Superseder` effect each. Delivered/verified receipts belong to
+/// [`decidir`]; final ones to nobody.
+pub fn decidir_huerfanos(
+    recibos: &[(String, Value)],
+    vista: &dyn Vista,
+    gestion: &Path,
+) -> Vec<Efecto> {
+    recibos
+        .iter()
+        .filter(|(_, d)| {
+            let estado = relay_log::consultas::normalizar(texto(d, "status").unwrap_or(""));
+            !matches!(estado, "delivered" | "verified")
+                && !relay_log::consultas::es_final(estado)
+                && estado != "en_gate"
+        })
+        .filter(|(_, d)| vista.ticket_cerrado(d, gestion) && vista.sin_trabajo(d))
+        .map(|(id, _)| Efecto::Superseder {
+            id: id.clone(),
+            motivo: "ticket cerrado sin commits".to_string(),
+        })
+        .collect()
+}
+
 /// One pass over a gestion's mailbox: reads, decides, applies. Returns one
 /// line per effect for the motor log, and the notices for failed effects.
 pub fn pasar(
@@ -254,10 +293,15 @@ pub fn pasar(
         .collect();
     let mut salidas = Vec::new();
     let mut avisos = Vec::new();
-    for efecto in decidir(&recibos, vista, ahora, gracia_s) {
+    let huerfanos = decidir_huerfanos(&recibos, vista, inbox.parent().unwrap_or(inbox));
+    for efecto in decidir(&recibos, vista, ahora, gracia_s)
+        .into_iter()
+        .chain(huerfanos)
+    {
         let id = match &efecto {
             Efecto::Cerrar { id, .. }
             | Efecto::Descartar { id, .. }
+            | Efecto::Superseder { id, .. }
             | Efecto::Relevar { id, .. } => id.as_str(),
             Efecto::CerrarLinea { .. } => "",
         };
@@ -325,6 +369,37 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
             .find(|p| p.numero != pr && p.head.as_str() == head)
             .map(|p| p.numero)
     }
+
+    fn ticket_cerrado(&self, datos: &Value, gestion: &Path) -> bool {
+        let ticket = texto(datos, "ticket").unwrap_or("");
+        matches!(
+            relay_request::lineas_limpia::estado_del_ticket(gestion, ticket),
+            Some("closed" | "dropped")
+        )
+    }
+
+    fn sin_trabajo(&self, datos: &Value) -> bool {
+        let con_commit = ["commit", "pr_head", "linea_integrada"]
+            .iter()
+            .any(|k| texto(datos, k).is_some_and(|v| !v.is_empty()))
+            || datos
+                .get("pr")
+                .and_then(Value::as_u64)
+                .is_some_and(|n| n > 0)
+            || datos.get("verified").is_some_and(|v| match v {
+                Value::Bool(b) => *b,
+                Value::String(t) => !t.is_empty(),
+                Value::Number(_) => true,
+                _ => false,
+            });
+        if con_commit {
+            return false;
+        }
+        match texto(datos, "directory") {
+            Some(dir) if !dir.is_empty() => !Path::new(dir).exists(),
+            _ => true,
+        }
+    }
 }
 
 /// Real effects: the PO's own CLI for close and discard; the relay is a
@@ -367,6 +442,9 @@ impl Ejecutor for EjecutorReal<'_> {
             Efecto::Descartar { id, pr } => {
                 let motivo = format!("PR #{pr} cerrada sin merge");
                 self.correr(&["descartar", "--pedido", id, "--motivo", &motivo])
+            }
+            Efecto::Superseder { id, motivo } => {
+                self.proyectar(id, datos, json!({"status": "superseded", "motivo": motivo}))
             }
             Efecto::Relevar { id, pr, nuevo } => {
                 self.proyectar(id, datos, json!({"pr": nuevo, "pr_reemplazado": pr}))

@@ -76,7 +76,9 @@ fn alcance(root: &Path, entry: &Value) -> String {
         let mut ids: Vec<String> = relay_request::recibos::recibos_con_ruta(root)
             .into_iter()
             .filter(|(_, _, d)| {
-                campo(d, "linea") == linea && !crate::avanzar::FINAL.contains(&campo(d, "status"))
+                campo(d, "linea") == linea
+                    && !crate::avanzar::FINAL
+                        .contains(&relay_log::consultas::normalizar(campo(d, "status")))
             })
             .map(|(_, _, d)| campo(&d, "id").to_string())
             .filter(|i| !i.is_empty())

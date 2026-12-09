@@ -92,9 +92,9 @@ fn texto<'v>(v: &'v Value, k: &str) -> Option<&'v str> {
 }
 
 fn sin_entrega(status: &str) -> Option<Estado> {
-    match status {
+    match relay_log::consultas::normalizar(status) {
         "superseded" => Some(Estado::Superseded),
-        "descartado" | "dropped" => Some(Estado::Descartado),
+        "discarded" => Some(Estado::Descartado),
         "closed" => Some(Estado::Cerrado),
         _ => None,
     }
@@ -121,8 +121,8 @@ pub fn estado(entry: &Value, o: &Observado) -> (Estado, bool) {
         return (cola, true);
     }
     let final_ = matches!(
-        sit.as_str(),
-        "closed" | "descartado" | "superseded" | "dropped"
+        relay_log::consultas::normalizar(sit.as_str()),
+        "closed" | "discarded" | "superseded"
     );
     if !final_ && (o.en_gate)() {
         return (Estado::EnGate, true);
@@ -145,9 +145,9 @@ pub fn estado(entry: &Value, o: &Observado) -> (Estado, bool) {
 }
 
 fn de_recibo(d: &Value, st: &str, o: &Observado) -> Estado {
-    match st {
+    match relay_log::consultas::normalizar(st) {
         "encolado" => return Estado::Encolado,
-        "bloqueado" => return Estado::Bloqueado,
+        "blocked" => return Estado::Bloqueado,
         "lanzado" => return Estado::Lanzado,
         "en_gate" => return Estado::EnGate,
         "sin_entrega" => return Estado::SinEntrega,

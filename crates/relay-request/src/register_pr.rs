@@ -12,9 +12,9 @@
 use serde::{Deserialize, Serialize};
 
 /// Statuses that never deliver again (`core.records.FINAL`).
-pub const FINAL: [&str; 4] = ["descartado", "superseded", "dropped", "closed"];
+pub const FINAL: [&str; 4] = ["discarded", "superseded", "dropped", "closed"];
 /// A live launch with no receipt yet counts as alive (`SIN_ENTREGA` + `None`).
-const SIN_ENTREGA: [&str; 3] = ["descartado", "superseded", "dropped"];
+const SIN_ENTREGA: [&str; 3] = ["discarded", "superseded", "dropped"];
 /// `register.MOTIVO_SHA_REVISADO`.
 pub const MOTIVO_SHA_REVISADO: &str = "el SHA revisado no corresponde al head real del PR";
 /// `register.REGLA_REINTENTABLE`.
@@ -112,7 +112,11 @@ pub fn rama_de_recibos(
         if ticket_de(datos.ticket.as_deref(), por_id, &datos.id).as_deref() != Some(ticket) {
             return None;
         }
-        if datos.estado.as_deref().is_some_and(|e| FINAL.contains(&e)) {
+        if datos
+            .estado
+            .as_deref()
+            .is_some_and(|e| FINAL.contains(&relay_log::consultas::normalizar(e)))
+        {
             return None;
         }
         let pr = datos.pr.or(datos.pr_abierta)?;
@@ -172,7 +176,11 @@ pub fn previa_sin_pr(
             return None;
         }
         let rec = por_recibo.get(e.id.as_str());
-        if rec.is_some_and(|r| r.estado.as_deref().is_some_and(|s| FINAL.contains(&s))) {
+        if rec.is_some_and(|r| {
+            r.estado
+                .as_deref()
+                .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
+        }) {
             return None;
         }
         let rama = rec
@@ -337,7 +345,7 @@ pub fn exigir_unica(
             if ajena
                 .estado
                 .as_deref()
-                .is_some_and(|e| SIN_ENTREGA.contains(&e))
+                .is_some_and(|e| SIN_ENTREGA.contains(&relay_log::consultas::normalizar(e)))
             {
                 cierres.push(DecisionAjenas::Cerrar {
                     pr: ajena.numero,

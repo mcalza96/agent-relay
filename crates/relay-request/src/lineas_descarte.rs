@@ -50,9 +50,9 @@ pub fn descartar_linea_con(
         .into_iter()
         .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
         .filter(|(_, _, d)| {
-            !d.get("status")
-                .and_then(Value::as_str)
-                .is_some_and(|s| crate::register_pr::FINAL.contains(&s))
+            !d.get("status").and_then(Value::as_str).is_some_and(|s| {
+                crate::register_pr::FINAL.contains(&relay_log::consultas::normalizar(s))
+            })
         })
         .filter(|(_, _, d)| d.get("linea_integrada").is_some_and(verdadero))
         .map(|(id, _, _)| id)

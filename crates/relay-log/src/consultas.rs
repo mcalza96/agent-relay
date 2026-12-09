@@ -29,7 +29,54 @@ use rusqlite::Connection;
 use crate::Error;
 
 /// Estados finales (`core.records.FINAL`): no cuentan como vivos.
-pub const FINALES: &[&str] = &["closed", "descartado", "superseded", "dropped"];
+///
+/// Jarra legacy: los recibos viejos escriben `descartado`; los nuevos,
+/// `discarded`. Ambas grafías cuentan; [`normalizar`] las unifica y los
+/// lectores comparan la forma normalizada.
+pub const FINALES: &[&str] = &["closed", "discarded", "superseded", "dropped"];
+
+/// Vocabulario canónico de la máquina de pedidos (REQUEST-STATES-CLEAN).
+///
+/// Un solo lugar: los lectores normalizan contra [`normalizar`] y los
+/// escritores nuevos solo emiten estas grafías. `queued`/`launching`/`launched`
+/// nombran la cola y el arranque; `delivered`/`in_gate`/`blocked` la entrega;
+/// `integrated`/`superseded`/`discarded`/`closed` son finales.
+pub const ESTADOS: &[&str] = &[
+    "queued",
+    "launching",
+    "launched",
+    "delivered",
+    "in_gate",
+    "blocked",
+    "integrated",
+    "superseded",
+    "discarded",
+    "closed",
+];
+
+/// Estados finales en grafía canónica.
+pub const FINALES_CANONICOS: &[&str] = &["closed", "discarded", "superseded"];
+
+/// Una grafía vieja a la canónica (`descartado` → `discarded`,
+/// `bloqueado` → `blocked`, `cerrado` → `closed`, `dropped` → `discarded`).
+/// Lo desconocido pasa intacto: normalizar nunca inventa un estado.
+#[must_use]
+pub fn normalizar(estado: &str) -> &str {
+    match estado {
+        "descartado" | "discarded" => "discarded",
+        "bloqueado" | "blocked" => "blocked",
+        "cerrado" | "closed" => "closed",
+        "dropped" => "discarded",
+        otro => otro,
+    }
+}
+
+/// ¿Estado final? Compara la forma normalizada: `descartado` y `discarded`
+/// cuentan igual, sin listas gemelas en cada lector.
+#[must_use]
+pub fn es_final(estado: &str) -> bool {
+    FINALES_CANONICOS.contains(&normalizar(estado))
+}
 
 /// Sufijo vigente: la misma fuente que `records.recibos` (solo `.delivery`).
 const SUFIJO_VIGENTE: &str = ".delivery";
@@ -61,7 +108,7 @@ pub fn vivos(base: &Connection) -> Result<Vec<String>, Error> {
     let mut consulta = base.prepare(
         "SELECT id FROM recibos
          WHERE sufijo = ?1
-           AND json_extract(datos, '$.status') NOT IN ('closed', 'descartado', 'superseded', 'dropped')
+           AND json_extract(datos, '$.status') NOT IN ('closed', 'cerrado', 'descartado', 'discarded', 'superseded', 'dropped')
          ORDER BY id",
     )?;
     let filas = consulta.query_map([SUFIJO_VIGENTE], |fila| fila.get(0))?;
@@ -79,7 +126,7 @@ pub fn por_linea(base: &Connection) -> Result<BTreeMap<String, Vec<String>>, Err
     let mut consulta = base.prepare(
         "SELECT id, json_extract(datos, '$.linea') FROM recibos
          WHERE sufijo = ?1
-           AND json_extract(datos, '$.status') NOT IN ('closed', 'descartado', 'superseded', 'dropped')
+           AND json_extract(datos, '$.status') NOT IN ('closed', 'cerrado', 'descartado', 'discarded', 'superseded', 'dropped')
            AND json_extract(datos, '$.linea') IS NOT NULL
          ORDER BY id",
     )?;
@@ -94,6 +141,24 @@ pub fn por_linea(base: &Connection) -> Result<BTreeMap<String, Vec<String>>, Err
         grupos.entry(linea).or_default().push(id);
     }
     Ok(grupos)
+}
+
+/// `status` of the `recibos` table row for `id`, if any (C7: the table vote,
+/// read straight from the table, never through the file fallback).
+pub fn estado_fila(base: &Connection, id: &str) -> Option<String> {
+    let mut consulta = base
+        .prepare("SELECT datos FROM recibos WHERE id = ?1")
+        .ok()?;
+    let texto: String = consulta
+        .query_map([id], |fila| fila.get(0))
+        .ok()?
+        .filter_map(|r| r.ok())
+        .next()?;
+    let datos: serde_json::Value = serde_json::from_str(&texto).ok()?;
+    datos
+        .get("status")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
 }
 
 /// ¿Cuantos estados finales cubre la consulta? (los tests clavan la lista).

@@ -10,7 +10,7 @@
 //! the PO after `gate_tope_s` each.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -23,7 +23,7 @@ pub const REVISION_MERGE_S: f64 = 600.0;
 /// Notice marks cleared with the exception.
 pub const MARCAS_AVISO: [&str; 3] = ["avisado_ts", "recordado_ts", "escalado_ts"];
 /// Final receipt states: the motor never touches them.
-pub const FINAL: [&str; 4] = ["closed", "descartado", "superseded", "dropped"];
+pub const FINAL: [&str; 4] = ["closed", "discarded", "superseded", "dropped"];
 
 /// Why a rule did not finish.
 #[derive(Debug, Clone, PartialEq)]
@@ -284,6 +284,95 @@ pub fn aplazar(
     }
 }
 
+/// Seconds a `launching` claim may wait for its session (C3).
+pub const TOPE_LANZAMIENTO_S: f64 = 900.0;
+
+/// C3: `launching` claims without a session past `tope_s` are discarded with
+/// reason `launch failed`, one notice to their PM each. Returns the
+/// discarded ids. The decision is [`crate::reacciones::lanzamiento_vencido`];
+/// this only moves the queue files and notifies (a claim has no receipt yet).
+pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> {
+    let mut vencidos = Vec::new();
+    let Ok(_candado) = relay_request::lineas_descarte::candado_lanzar(root) else {
+        return vencidos;
+    };
+    let dir = root.join(".lanzar");
+    let mut rutas: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().ends_with(".json.claim"))
+        })
+        .collect();
+    rutas.sort();
+    for ruta in rutas {
+        let datos: Value = std::fs::read_to_string(&ruta)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null);
+        let inicio = std::fs::metadata(&ruta)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64());
+        let entrada = crate::reacciones::Lanzamiento {
+            estado: datos.get("status").and_then(Value::as_str).unwrap_or(""),
+            sesion: datos.get("session").and_then(Value::as_str),
+            inicio,
+            ahora,
+            tope_s,
+        };
+        if !crate::reacciones::lanzamiento_vencido(&entrada) {
+            continue;
+        }
+        let id = datos
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                ruta.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .split(".json.claim")
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            });
+        let mut nuevo = datos.as_object().cloned().unwrap_or_default();
+        nuevo.insert("status".into(), json!("discarded"));
+        nuevo.insert("motivo".into(), json!("launch failed"));
+        nuevo.insert("fecha".into(), json!(crate::consumidor::ahora_iso()));
+        let destino = dir.join(format!("{id}.json.discarded"));
+        let Ok(texto) = serde_json::to_string(&Value::Object(nuevo)) else {
+            continue;
+        };
+        if std::fs::write(&destino, texto).is_err() {
+            continue;
+        }
+        if std::fs::remove_file(&ruta).is_err() {
+            let _ = std::fs::remove_file(&destino);
+            continue;
+        }
+        let aviso = json!({
+            "ticket": datos.get("ticket").cloned().unwrap_or(Value::Null),
+            "pm": datos.get("pm").cloned().unwrap_or(Value::Null),
+            "status": "launching",
+            "id": id.clone(),
+        });
+        crate::lanzador::aviso::avisar(
+            root,
+            None,
+            &aviso,
+            &format!("launch failed: {id} launching 15 min sin sesión; descartado"),
+        );
+        vencidos.push(id);
+    }
+    vencidos
+}
+
 /// One pass over `recibos`: true when some receipt changed.
 pub fn pasar(
     ctx: &mut Contexto,
@@ -292,6 +381,9 @@ pub fn pasar(
     proyecto: &dyn Fn(&str) -> Proyecto,
     reglas: &mut [&mut dyn Regla],
 ) -> bool {
+    // C3 runs with every motor pass: expired `launching` claims never reach a
+    // receipt, so they are reaped here instead of in a receipt rule.
+    let _ = vencer_lanzamientos(ctx.inbox, ctx.ahora, TOPE_LANZAMIENTO_S);
     let mut avance = false;
     let mut vistos: BTreeMap<String, Proyecto> = BTreeMap::new();
     for (id, original) in recibos {
@@ -299,7 +391,8 @@ pub fn pasar(
         let Some(dir) = texto(&datos, "project").map(str::to_string) else {
             continue;
         };
-        if texto(&datos, "status").is_some_and(|s| FINAL.contains(&s))
+        if texto(&datos, "status")
+            .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
             || datos
                 .get("retenido")
                 .is_some_and(|r| r.as_bool().unwrap_or(true))

@@ -142,3 +142,29 @@ pub fn op_resume(payload: &Value) -> Result<Value, String> {
         }
     })
 }
+
+/// A `launching` claim that never got a session (C3).
+#[derive(Debug, Clone, Copy)]
+pub struct Lanzamiento<'a> {
+    /// The claim's `status` (`launching` while the launcher owns it).
+    pub estado: &'a str,
+    /// The claim's `session`, when the dev started.
+    pub sesion: Option<&'a str>,
+    /// Claim start (file mtime); `None` never expires.
+    pub inicio: Option<f64>,
+    pub ahora: f64,
+    pub tope_s: f64,
+}
+
+/// The launch never got a session and the deadline passed: the request is
+/// discarded with reason `launch failed`, one notice to its PM.
+#[must_use]
+pub fn lanzamiento_vencido(l: &Lanzamiento) -> bool {
+    if l.estado != "launching" || l.sesion.is_some_and(|s| !s.is_empty()) {
+        return false;
+    }
+    match l.inicio {
+        Some(inicio) if l.ahora > inicio => l.ahora - inicio > l.tope_s,
+        _ => false,
+    }
+}

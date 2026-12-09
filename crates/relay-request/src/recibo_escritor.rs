@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 /// Receipts in these states are final: nothing updates them.
-const TERMINALES: &[&str] = &["closed", "descartado"];
+const TERMINALES: &[&str] = &["closed", "discarded"];
 
 /// Suffixes the projection keeps on the legacy path.
 const SUFIJOS: &[&str] = &[
@@ -108,7 +108,10 @@ pub fn aplicar(id: &str, vigente: Value, cambio: &Cambio) -> Result<Map<String, 
         .and_then(Value::as_str)
         .map(str::to_string);
     let a = cambio.a.as_deref();
-    if let Some(e) = estado.as_deref().filter(|e| TERMINALES.contains(e)) {
+    if let Some(e) = estado
+        .as_deref()
+        .filter(|e| TERMINALES.contains(&relay_log::consultas::normalizar(e)))
+    {
         return Err(format!(
             "el recibo está en «{e}»: solo se actualizan recibos abiertos"
         ));

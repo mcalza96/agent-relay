@@ -52,7 +52,7 @@ fn de_linea(root: &Path, linea: &str) -> Vec<String> {
                 && !d
                     .get("status")
                     .and_then(Value::as_str)
-                    .is_some_and(|s| FINAL.contains(&s))
+                    .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
                 && d.get("linea_integrada")
                     .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
         })

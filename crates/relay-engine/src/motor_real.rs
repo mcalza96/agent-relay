@@ -108,7 +108,8 @@ impl MundoReal<'_> {
                 .iter()
                 .filter(|(_, d)| {
                     texto(d, "linea") == Some(nombre)
-                        && !texto(d, "status").is_some_and(|s| FINAL.contains(&s))
+                        && !texto(d, "status")
+                            .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
                         && texto(d, "linea_integrada").is_some()
                 })
                 .map(|(pid, d)| {
@@ -357,7 +358,10 @@ impl Mundo for MundoReal<'_> {
             celda
                 .split_whitespace()
                 .next()
-                .filter(|w| ["descartado", "superseded", "dropped"].contains(w))
+                .filter(|w| {
+                    ["discarded", "superseded", "dropped"]
+                        .contains(&relay_log::consultas::normalizar(w))
+                })
                 .map(str::to_string)
         })
     }
@@ -446,7 +450,8 @@ impl Mundo for MundoReal<'_> {
                 .iter()
                 .filter(|(_, d)| {
                     texto(d, "linea") == Some(nombre)
-                        && !texto(d, "status").is_some_and(|s| FINAL.contains(&s))
+                        && !texto(d, "status")
+                            .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
                 })
                 .filter_map(|(_, d)| d.get("pr").and_then(Value::as_u64))
                 .min()

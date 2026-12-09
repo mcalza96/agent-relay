@@ -39,8 +39,8 @@ use std::path::{Path, PathBuf};
 
 const SIN_LANZAMIENTO: &str = "pedido sin lanzamiento único registrado";
 /// Receipts that no longer hold anything (`records.SIN_ENTREGA`).
-const TERMINALES: [&str; 3] = ["descartado", "superseded", "dropped"];
-const STUBS: [&str; 4] = ["lanzado", "encolado", "bloqueado", "sin_entrega"];
+const TERMINALES: [&str; 3] = ["discarded", "superseded", "dropped"];
+const STUBS: [&str; 4] = ["lanzado", "encolado", "blocked", "sin_entrega"];
 
 fn recibo(root: &Path, id: &str) -> PathBuf {
     root.join(".lanzar").join(format!("{id}.delivery"))
@@ -138,7 +138,9 @@ fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
     let campo = |d: &Value, k: &str| d.get(k).and_then(Value::as_str).map(str::to_string);
     relay_request::recibos::recibos_con_ruta(root)
         .into_iter()
-        .filter(|(_, _, d)| !TERMINALES.contains(&texto(d, "status")))
+        .filter(|(_, _, d)| {
+            !TERMINALES.contains(&relay_log::consultas::normalizar(texto(d, "status")))
+        })
         .map(|(pid, _, d)| PedidoVivo {
             pid,
             branch: campo(&d, "branch"),
@@ -249,7 +251,7 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     }
     let entry = entrada(root, id, git)?;
     if let Some(data) = leer(&recibo(root, id)) {
-        if texto(&data, "status") == "descartado" {
+        if relay_log::consultas::normalizar(texto(&data, "status")) == "discarded" {
             return Ok(data);
         }
         return Err(format!(
@@ -289,9 +291,9 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     if IDENTIDAD.iter().any(|k| data.get(*k) != entry.get(*k)) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
-    let estado = texto(&data, "status");
+    let estado = relay_log::consultas::normalizar(texto(&data, "status"));
     match estado {
-        "descartado" => return Ok(data),
+        "discarded" => return Ok(data),
         "closed" => return Err("la entrega ya está cerrada; no se descarta".into()),
         "verified" => {
             let v = texto(&data, "verified");
@@ -334,6 +336,35 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
         return Err("descartar exige --motivo no vacío".into());
     }
     sacar_de_la_cola(root, id)?;
+    // C6: the discard is already logged (`.json.discarded`) but the receipt
+    // is not terminal: the event is the single source of truth, so project
+    // the receipt before following the normal path (which then sees it).
+    {
+        let base = root.join(".lanzar").join(format!("{id}.json"));
+        if con_sufijo(&base, ".discarded").is_file() {
+            let vigente = recibo_escritor::leer_recibo(root, id);
+            let terminal = vigente.as_ref().is_none_or(|r| {
+                relay_log::consultas::es_final(
+                    r.get("status").and_then(Value::as_str).unwrap_or(""),
+                )
+            });
+            if !terminal {
+                let motivo_log = vigente
+                    .as_ref()
+                    .and_then(|r| r.get("motivo").and_then(Value::as_str))
+                    .unwrap_or(motivo);
+                let mut datos = Map::new();
+                datos.insert("motivo".into(), motivo_log.into());
+                datos.insert("fecha".into(), ahora_iso().into());
+                let cambio = Cambio {
+                    a: Some("discarded".into()),
+                    datos,
+                    ..Cambio::default()
+                };
+                recibo_escritor::actualizar(root, id, &cambio, "descartar")?;
+            }
+        }
+    }
     let sin_recibo = {
         let _candado = candado_lanzar(root)?;
         let entry = match entrada(root, id, git) {
@@ -343,7 +374,8 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
         };
         let ruta = recibo(root, id);
         let stub = leer(&ruta).is_some_and(|d| {
-            STUBS.contains(&texto(&d, "status")) && texto(&d, "commit").is_empty()
+            STUBS.contains(&relay_log::consultas::normalizar(texto(&d, "status")))
+                && texto(&d, "commit").is_empty()
         });
         if stub {
             std::fs::remove_file(&ruta).map_err(|e| e.to_string())?;

@@ -611,3 +611,302 @@ pub fn show(args: &[String]) -> i32 {
         }
     }
 }
+
+/// One request whose sources disagree (C7): the receipt file, the `recibos`
+/// row, the launch queue/log and the event projection, as observed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Desacuerdo {
+    pub id: String,
+    pub archivo: Option<String>,
+    pub tabla: Option<String>,
+    pub lanzamiento: Option<String>,
+    pub evento: Option<String>,
+}
+
+fn mostrar(valor: &Option<String>) -> &str {
+    valor.as_deref().unwrap_or("-")
+}
+
+/// True when two or more present sources name different states (old
+/// spellings count as their canonical one; a missing source never votes).
+#[must_use]
+pub fn en_desacuerdo(d: &Desacuerdo) -> bool {
+    let mut vistos = std::collections::BTreeSet::new();
+    for fuente in [&d.archivo, &d.tabla, &d.lanzamiento, &d.evento] {
+        if let Some(estado) = fuente.as_deref() {
+            vistos.insert(relay_log::consultas::normalizar(estado));
+        }
+    }
+    vistos.len() > 1
+}
+
+/// The event state as a receipt `status` (engine spellings, the ones the
+/// readers derive from; new writers use the canonical alias when one exists).
+fn estado_a_recibo(nombre: &str) -> Option<&'static str> {
+    match nombre {
+        "Alta" | "Encolado" | "Devuelto" => Some("encolado"),
+        "Trabajando" => Some("lanzado"),
+        "Entregado" => Some("delivered"),
+        "EnRevision" | "EnColaMerge" => Some("en_gate"),
+        "PrAbierta" => Some("registrado"),
+        "Firmada" => Some("firmado"),
+        "Mergeado" => Some("mergeado"),
+        "Cerrado" => Some("closed"),
+        "Detenido" => Some("bloqueado"),
+        "Caido" => Some("sin_entrega"),
+        "Descartado" => Some("discarded"),
+        _ => None,
+    }
+}
+
+fn estado_archivo(inbox: &Path, id: &str) -> Option<String> {
+    let texto =
+        std::fs::read_to_string(inbox.join(".lanzar").join(format!("{id}.delivery"))).ok()?;
+    let datos: serde_json::Value = serde_json::from_str(&texto).ok()?;
+    datos
+        .get("status")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+}
+
+fn estado_lanzamiento(inbox: &Path, id: &str, en_log: bool) -> Option<String> {
+    let dir = inbox.join(".lanzar");
+    for (sufijo, defecto) in [
+        (".json.discarded", "discarded"),
+        (".json.blocked", "bloqueado"),
+        (".json.claim", "launching"),
+        (".json", "encolado"),
+    ] {
+        let ruta = dir.join(format!("{id}{sufijo}"));
+        if !ruta.is_file() {
+            continue;
+        }
+        let estado = std::fs::read_to_string(&ruta)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v.get("status").and_then(|s| s.as_str()).map(str::to_string));
+        return Some(estado.unwrap_or_else(|| defecto.to_string()));
+    }
+    en_log.then(|| "lanzado".to_string())
+}
+
+/// Every request whose present sources disagree. Missing sources never vote:
+/// without an event row an old request simply has nothing to project.
+pub fn comparar(inbox: &Path) -> Result<Vec<Desacuerdo>, String> {
+    let ruta = relay_log::ruta_db(inbox);
+    let base = relay_log::conectar(&ruta).map_err(|e| format!("no database ({e})"))?;
+    let mut ids = std::collections::BTreeSet::new();
+    let lanzar = inbox.join(".lanzar");
+    if let Ok(entradas) = std::fs::read_dir(&lanzar) {
+        for entrada in entradas.flatten() {
+            let nombre = entrada.file_name().to_string_lossy().to_string();
+            for sufijo in [
+                ".delivery",
+                ".json.discarded",
+                ".json.blocked",
+                ".json.claim",
+                ".json",
+            ] {
+                if let Some(id) = nombre.strip_suffix(sufijo) {
+                    if !id.is_empty() && !id.starts_with('.') {
+                        ids.insert(id.to_string());
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    let en_log: std::collections::BTreeSet<String> = std::fs::read_to_string(lanzar.join("log"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter_map(|v| v.get("id").and_then(|s| s.as_str()).map(str::to_string))
+        .collect();
+    ids.extend(en_log.iter().cloned());
+    for tabla in [
+        "SELECT id FROM recibos",
+        "SELECT DISTINCT pedido FROM eventos",
+    ] {
+        if let Ok(mut consulta) = base.prepare(tabla) {
+            if let Ok(filas) = consulta.query_map([], |fila| fila.get::<_, String>(0)) {
+                ids.extend(filas.filter_map(|r| r.ok()));
+            }
+        }
+    }
+    let mut desacuerdos = Vec::new();
+    for id in ids {
+        let pid = match PedidoId::nuevo(&id) {
+            Ok(pid) => pid,
+            Err(_) => continue,
+        };
+        let evento = relay_log::leer(&base, &pid)
+            .ok()
+            .flatten()
+            .and_then(|p| estado_a_recibo(p.estado().nombre()).map(str::to_string));
+        let d = Desacuerdo {
+            archivo: estado_archivo(inbox, &id),
+            tabla: relay_log::consultas::estado_fila(&base, &id),
+            lanzamiento: estado_lanzamiento(inbox, &id, en_log.contains(&id)),
+            evento,
+            id,
+        };
+        if en_desacuerdo(&d) {
+            desacuerdos.push(d);
+        }
+    }
+    Ok(desacuerdos)
+}
+
+/// `relay request reconcile [--dry-run] [--inbox DIR]`: C7. The dry run
+/// lists every request whose receipt, `recibos` row and launch log disagree
+/// (the PO reviews it first); without it, each disagreement with an event
+/// row projects the event state. Never reconciles without `--dry-run` by
+/// accident: the flag is what separates listing from writing.
+pub fn reconcile(args: &[String]) -> i32 {
+    let seco = args.iter().any(|a| a == "--dry-run");
+    let inbox = inbox_root(args);
+    let desacuerdos = match comparar(&inbox) {
+        Ok(desacuerdos) => desacuerdos,
+        Err(e) => {
+            eprintln!("relay request reconcile: {e}");
+            return 1;
+        }
+    };
+    if seco {
+        for d in &desacuerdos {
+            println!(
+                "reconcile: {} archivo={} tabla={} lanzamiento={} evento={}",
+                d.id,
+                mostrar(&d.archivo),
+                mostrar(&d.tabla),
+                mostrar(&d.lanzamiento),
+                mostrar(&d.evento),
+            );
+        }
+        println!(
+            "reconcile: {} desacuerdos (--dry-run, sin cambios)",
+            desacuerdos.len()
+        );
+        return 0;
+    }
+    let sistema = Sistema;
+    let mut base = match relay_log::conectar(&relay_log::ruta_db(&inbox)) {
+        Ok(base) => base,
+        Err(e) => {
+            eprintln!("relay request reconcile: no database ({e})");
+            return 1;
+        }
+    };
+    let mut aplicados = 0;
+    for d in &desacuerdos {
+        let (Some(evento), Ok(pid)) = (d.evento.as_deref(), PedidoId::nuevo(&d.id)) else {
+            println!("reconcile: {} sin evento; no se proyecta", d.id);
+            continue;
+        };
+        let ruta = inbox.join(".lanzar").join(format!("{}.delivery", d.id));
+        let mut datos = relay_log::mostrar_recibo(&base, &inbox, &pid)
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        datos.insert("id".into(), serde_json::Value::String(d.id.clone()));
+        datos.insert(
+            "status".into(),
+            serde_json::Value::String(evento.to_string()),
+        );
+        datos.insert(
+            "_sufijo".into(),
+            serde_json::Value::String(".delivery".to_string()),
+        );
+        datos.insert(
+            "_ruta".into(),
+            serde_json::Value::String(ruta.display().to_string()),
+        );
+        let cuando = sistema.ahora();
+        match relay_log::proyectar_recibo(
+            &mut base,
+            &inbox,
+            &pid,
+            &serde_json::Value::Object(datos),
+            cuando.as_str(),
+            "reconcile",
+            "request-reconcile",
+        ) {
+            Ok(_) => {
+                aplicados += 1;
+                println!("reconcile: {} -> {evento}", d.id);
+            }
+            Err(e) => {
+                eprintln!("relay request reconcile: {} no se proyecta ({e})", d.id);
+                return 1;
+            }
+        }
+    }
+    println!(
+        "reconcile: {aplicados} proyectados de {} desacuerdos",
+        desacuerdos.len()
+    );
+    0
+}
+
+#[cfg(test)]
+mod pruebas_reconcile {
+    use super::*;
+
+    fn d(
+        archivo: Option<&str>,
+        tabla: Option<&str>,
+        lanzamiento: Option<&str>,
+        evento: Option<&str>,
+    ) -> Desacuerdo {
+        Desacuerdo {
+            id: "x".to_string(),
+            archivo: archivo.map(str::to_string),
+            tabla: tabla.map(str::to_string),
+            lanzamiento: lanzamiento.map(str::to_string),
+            evento: evento.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn el_desacuerdo_exige_dos_fuentes_distintas() {
+        assert!(!en_desacuerdo(&d(None, None, None, None)));
+        assert!(!en_desacuerdo(&d(Some("lanzado"), None, None, None)));
+        assert!(en_desacuerdo(&d(
+            Some("lanzado"),
+            Some("descartado"),
+            None,
+            None
+        )));
+    }
+
+    #[test]
+    fn las_grafias_viejas_no_desacuerdan() {
+        assert!(!en_desacuerdo(&d(
+            Some("descartado"),
+            Some("discarded"),
+            Some("dropped"),
+            None
+        )));
+        assert!(!en_desacuerdo(&d(
+            Some("bloqueado"),
+            Some("blocked"),
+            None,
+            None
+        )));
+        assert!(!en_desacuerdo(&d(
+            Some("cerrado"),
+            Some("closed"),
+            None,
+            None
+        )));
+    }
+
+    #[test]
+    fn el_evento_mapea_a_recibo_conocido() {
+        assert_eq!(estado_a_recibo("Descartado"), Some("discarded"));
+        assert_eq!(estado_a_recibo("Cerrado"), Some("closed"));
+        assert_eq!(estado_a_recibo("Trabajando"), Some("lanzado"));
+        assert_eq!(estado_a_recibo("Roto"), None);
+    }
+}

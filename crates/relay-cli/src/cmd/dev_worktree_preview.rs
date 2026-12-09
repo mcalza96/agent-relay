@@ -10,7 +10,7 @@ use relay_request::recibos::leer_recibos;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-const FINAL: [&str; 4] = ["closed", "descartado", "superseded", "dropped"];
+const FINAL: [&str; 4] = ["closed", "discarded", "superseded", "dropped"];
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.windows(2)
@@ -32,7 +32,9 @@ pub fn pedidos_de_linea(root: &Path, nombre: &str) -> Vec<String> {
         .into_iter()
         .filter(|(_, d)| {
             d.get("linea").and_then(Value::as_str) == Some(nombre)
-                && !FINAL.contains(&d.get("status").and_then(Value::as_str).unwrap_or(""))
+                && !FINAL.contains(&relay_log::consultas::normalizar(
+                    d.get("status").and_then(Value::as_str).unwrap_or(""),
+                ))
                 && integrada(d)
         })
         .map(|(id, _)| id)

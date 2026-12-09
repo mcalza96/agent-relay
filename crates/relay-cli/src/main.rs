@@ -188,7 +188,7 @@ fn cli() -> Command {
     );
     toplevel = toplevel.subcommand(
         Command::new("request")
-            .about("request state (native, RUST-20): transition | show")
+            .about("request state (native, RUST-20): transition | show | reconcile")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -592,8 +592,13 @@ fn main() {
                 Some("register-pr") => std::process::exit(request_register::ejecutar(&args[1..])),
                 Some("show") => std::process::exit(request::show(&args[1..])),
                 Some("close") => std::process::exit(request::close(&args[1..])),
+                // REQUEST-STATES-CLEAN C7: `reconcile --dry-run` lists, without
+                // it projects the event state (the PO reviews the dry run first).
+                Some("reconcile") => std::process::exit(request::reconcile(&args[1..])),
                 _ => {
-                    eprintln!("usage: relay request <transition|register-pr|show|close> ...");
+                    eprintln!(
+                        "usage: relay request <transition|register-pr|show|close|reconcile> ..."
+                    );
                     std::process::exit(2);
                 }
             }

@@ -76,7 +76,9 @@ pub fn poda_recibos(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
             let estado = mapa
                 .and_then(|m| m.get("status").and_then(|v| v.as_str()))
                 .unwrap_or("");
-            if !a::FINALES.contains(&estado) || !objetivo.contains(&ticket) {
+            if !a::FINALES.contains(&relay_log::consultas::normalizar(estado))
+                || !objetivo.contains(&ticket)
+            {
                 continue;
             }
             let sello = por_id
@@ -208,7 +210,7 @@ fn nota_final(p: PathBuf, finales: &mut HashSet<String>) {
                 .and_then(|v| v.as_str())
                 .map(str::to_string)
                 .unwrap_or_else(|| nombre.trim_end_matches(".delivery").to_string());
-            if a::FINALES.contains(&estado) {
+            if a::FINALES.contains(&relay_log::consultas::normalizar(estado)) {
                 finales.insert(pid);
             }
         }
