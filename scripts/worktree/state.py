@@ -11,11 +11,10 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 import time
 
 from datetime import datetime, timezone
-from core.paths import QUEUE_DIRNAME, script as _script
+from core.paths import QUEUE_DIRNAME
 from core.worktree_marker import MARKER, _gitdir, gitdir, metadata  # CORTE-CAPAS-CORE: capa 0
 from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, _id, _line_path,
                           launch_records, line, recibos)  # CORTE-CAPAS-MAILBOX: capa 0
@@ -250,42 +249,8 @@ def _binding(root: str, project: str) -> str:
     return project
 
 
-# LANZAR-POR-RUTA: un solo resolutor del lanzador por ruta. Vive aquí, donde
-# ya está LANZAR_DIR, y no importa lanzar al cargar el módulo: lanzar importa
-# inbox, que a su vez importa este núcleo. Ningún sitio resuelve el lanzador
-# por nombre desnudo (adapters/opencode/lanzar.py hace sombra).
-_LANZAR_NOMBRE = "_lanzar_nucleo_por_ruta"
-
-
-def lanzar_modulo():
-    """Devuelve SIEMPRE el lanzador canónico, por ruta, sin segunda copia.
-
-    La ruta la da `core.paths.script("lanzar")`: tras el retiro resuelve al
-    módulo canónico `launcher.launch`, no al puente borrado. Se carga bajo
-    `_LANZAR_NOMBRE` para que el alias de comando `lanzar` no produzca una
-    segunda copia del núcleo (inundación del 29-11).
-
-    Si `sys.modules["lanzar"]` ya es ese archivo se reusa (TICK-MODULO-UNICO:
-    lanzar se registra a sí mismo al cargarse). Si no, se carga por ruta bajo
-    nombre propio y se cachea; una sombra anterior en `sys.path` no interviene.
-    """
-    objetivo = os.path.realpath(str(_script("lanzar")))
-    for nombre in ("lanzar", _LANZAR_NOMBRE):
-        modulo = sys.modules.get(nombre)
-        if modulo is not None and os.path.realpath(getattr(modulo, "__file__", "") or "") == objetivo:
-            return modulo
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(_LANZAR_NOMBRE, objetivo)
-    modulo = importlib.util.module_from_spec(spec)
-    sys.modules[_LANZAR_NOMBRE] = modulo
-    try:
-        spec.loader.exec_module(modulo)
-    except BaseException:
-        sys.modules.pop(_LANZAR_NOMBRE, None)
-        raise
-    return modulo
-
-
+# LANZAR-POR-RUTA: retirado en RUST-91A-LANZADOR; el lanzador es Rust.
+# Ningún sitio resuelve el lanzador por nombre desnudo.
 def receipt(root: str, request_id: str) -> Path:
     return Path(root) / LANZAR_DIR / f"{_id(request_id)}.delivery"
 
@@ -443,7 +408,7 @@ def nacio_muerta(root: str, entry: dict, port=None, ahora: datetime | None = Non
         return False
     try:
         if port is None:
-            nombre = entry.get("harness") or lanzar_modulo().propio(entry.get("project") or root)
+            nombre = entry.get("harness") or puerto.propio(entry.get("project") or root)
             port = puerto.cargar(ADAPTERS, nombre).crear(root)
         visto = port.estado(sid)
         texto = visto.get("actividad") or visto.get("desde")
@@ -480,9 +445,8 @@ def _detener(root: str, entry: dict) -> None:
     `INTERRUMPIR`, falla con un mensaje que manda repetir; nunca se señala un
     pid a mano.
     """
-    lanzar = lanzar_modulo()
     import harness
-    nombre, sid = entry.get("harness") or lanzar.propio(entry.get("project")), entry["session"]
+    nombre, sid = entry.get("harness") or harness.propio(entry.get("project")), entry["session"]
     try:
         port = harness.cargar(ADAPTERS, nombre).crear(root)
         port.interrumpir(sid)

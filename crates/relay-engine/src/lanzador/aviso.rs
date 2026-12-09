@@ -1,0 +1,74 @@
+//! The launcher's notice to the PM (RUST-91A-LANZADOR L3): ports
+//! `launch._notify_launch_error`. A blocked request is a task for the
+//! technical role with the relaunch and discard commands; anything else
+//! (an uncertain start) is a result notice to the request's PM.
+
+use relay_gate::runner::citar;
+use serde_json::Value;
+use std::path::Path;
+
+fn s<'a>(e: &'a Value, k: &str) -> &'a str {
+    e.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn cita(args: &[&str]) -> String {
+    let mut t = "python3 scripts/relay.py".to_string();
+    for a in args {
+        t.push(' ');
+        t.push_str(&citar(a));
+    }
+    t
+}
+
+/// `(class, text)` of the notice for `entry` and `msg`.
+#[must_use]
+pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
+    let (ticket, pm) = (s(entry, "ticket"), s(entry, "pm"));
+    if s(entry, "status") != "blocked" {
+        return ("resultado", format!("[bloqueo] {ticket}: {msg}"));
+    }
+    let r = root.to_string_lossy();
+    let prompt = Some(s(entry, "prompt"))
+        .filter(|p| !p.is_empty())
+        .unwrap_or("<prompt>");
+    let motivo = Some(s(entry, "error"))
+        .filter(|p| !p.is_empty())
+        .unwrap_or(msg);
+    let relanzar = cita(&[
+        "inbox", "lanzar", &r, "--pm", pm, "--ticket", ticket, "--prompt", prompt, "--retry",
+    ]);
+    let descartar = cita(&[
+        "dev_worktree",
+        "descartar",
+        &r,
+        "--pedido",
+        s(entry, "id"),
+        "--motivo",
+        motivo,
+    ]);
+    (
+        "tecnico",
+        format!(
+            "[encargo] {ticket}: {msg} Corrige y relanza con {relanzar}, o descarta con {descartar}; \
+             revisa cualquier worktree conservado."
+        ),
+    )
+}
+
+/// Sends the notice; a send failure never stops the launcher.
+pub fn avisar(root: &Path, relay: Option<&Path>, entry: &Value, msg: &str) {
+    let (clase, texto) = texto(root, entry, msg);
+    let envio = relay_avisos::envio::Envio {
+        clase,
+        remitente: "lanzador",
+        texto: &texto,
+        ticket: Some(s(entry, "ticket")).filter(|t| !t.is_empty()),
+        pm: Some(s(entry, "pm")).filter(|p| !p.is_empty()),
+        ..relay_avisos::envio::Envio::default()
+    };
+    let entorno = crate::avisos_real::EntornoReal {
+        root: root.to_path_buf(),
+        relay: relay.map(Path::to_path_buf),
+    };
+    let _ = relay_avisos::envio::enviar(root, &envio, &entorno);
+}

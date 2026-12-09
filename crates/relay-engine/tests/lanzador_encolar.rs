@@ -1,0 +1,198 @@
+//! `relay inbox lanzar` (RUST-91A-LANZADOR): the criteria of
+//! `launch_queue.lanzar` and `pedido_abierto`, one test each. Replaces the Python enqueue tests
+//! (`test_retry_bloqueado`, `test_retry_blocked_rancio`, the open-request
+//! cases of `test_pedido_vivo_unico` and `test_solape_sin_historia`).
+
+#![allow(clippy::unwrap_used)]
+
+use relay_engine::lanzador::encolar::{abierto, encolar, Pedido, Puerto};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Caido;
+impl Puerto for Caido {
+    fn corriendo(&self, _: &Value) -> Option<bool> {
+        None
+    }
+    fn estado(&self, _: &str) -> Option<&'static str> {
+        None
+    }
+    fn turno_ok(&self, _: &str) -> bool {
+        false
+    }
+}
+
+/// A project whose `.agent-relay/local.toml` points at a separate mailbox.
+struct Mundo {
+    _d: tempfile::TempDir,
+    project: PathBuf,
+    root: PathBuf,
+    prompt: PathBuf,
+}
+
+fn mundo() -> Mundo {
+    let d = tempfile::tempdir().unwrap();
+    let base = d.path().canonicalize().unwrap();
+    let (project, gestion) = (base.join("app"), base.join("gestion"));
+    let root = gestion.join("inbox");
+    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&project)
+        .status()
+        .unwrap();
+    std::fs::write(
+        project.join(".agent-relay/local.toml"),
+        format!("gestion = \"{}\"\n", gestion.display()),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".pm-sessions.json"),
+        json!({"PM-x": {"session": "ses_pm"}}).to_string(),
+    )
+    .unwrap();
+    let prompt = gestion.join("T-1.md");
+    std::fs::write(&prompt, "TO: dev T-1\n").unwrap();
+    Mundo {
+        _d: d,
+        project,
+        root,
+        prompt,
+    }
+}
+
+fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool) -> Pedido<'a> {
+    Pedido {
+        root: &m.root,
+        pm: "PM-x",
+        ticket: "T-1",
+        prompt,
+        sender: None,
+        retry,
+        project: m.project.to_str(),
+        linea: None,
+        harness: None,
+    }
+}
+
+fn cola(root: &Path, sufijo: &str) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(root.join(".lanzar"))
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.ends_with(sufijo))
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn writes_the_request_with_its_id_and_fields() {
+    let m = mundo();
+    let epic = m.root.parent().unwrap().join("epic-ui/prompts/T-1.md");
+    std::fs::create_dir_all(epic.parent().unwrap()).unwrap();
+    std::fs::write(&epic, "TO: dev T-1\n").unwrap();
+    let id = encolar(&pedido(&m, epic.to_str().unwrap(), false), &Caido).unwrap();
+    assert!(id.starts_with("T-1--PM-x--"), "{id}");
+    let datos: Value = serde_json::from_str(
+        &std::fs::read_to_string(m.root.join(format!(".lanzar/{id}.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(datos["status"], "pending");
+    assert_eq!(datos["ticket"], "T-1");
+    assert_eq!(datos["from"], "PM-x");
+    assert_eq!(datos["project"], json!(m.project));
+    assert_eq!(datos["expected"], "epic-ui/reports/T-1.md");
+}
+
+#[test]
+fn an_open_request_refuses_a_second_one() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    let primero = encolar(&pedido(&m, p, false), &Caido).unwrap();
+    assert_eq!(
+        abierto(&m.root, "T-1", false, &Caido),
+        Some(primero.clone())
+    );
+    let err = encolar(&pedido(&m, p, false), &Caido).unwrap_err();
+    assert!(
+        err.contains("en cola, no reintentes") && err.contains(&primero),
+        "{err}"
+    );
+    assert_eq!(cola(&m.root, ".json").len(), 1);
+}
+
+#[test]
+fn retry_enqueues_and_supersedes_the_blocked_request() {
+    let m = mundo();
+    let viejo = "T-1--PM-x--20261201000000-1";
+    std::fs::write(
+        m.root.join(format!(".lanzar/{viejo}.json.blocked")),
+        json!({"id": viejo, "ticket": "T-1", "pm": "PM-x", "status": "blocked"}).to_string(),
+    )
+    .unwrap();
+    let p = m.prompt.to_str().unwrap();
+    let nuevo = encolar(&pedido(&m, p, true), &Caido).unwrap();
+    assert_ne!(nuevo, viejo);
+    assert_eq!(cola(&m.root, ".json"), vec![format!("{nuevo}.json")]);
+    let datos = std::fs::read_to_string(m.root.join(format!(".lanzar/{nuevo}.json"))).unwrap();
+    assert!(
+        !datos.contains("expected"),
+        "no epic folder, no expected: {datos}"
+    );
+    let recibo = std::fs::read_to_string(m.root.join(format!(".lanzar/{viejo}.delivery")))
+        .unwrap_or_default();
+    assert!(
+        recibo.contains("superseded") && recibo.contains(&nuevo),
+        "{recibo}"
+    );
+}
+
+#[test]
+fn refuses_bad_names_a_missing_prompt_and_the_project_as_mailbox() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    let mut q = pedido(&m, p, false);
+    q.pm = "-x";
+    assert!(encolar(&q, &Caido).unwrap_err().starts_with("bad pm"));
+    let q = pedido(&m, "/no/existe.md", false);
+    assert!(encolar(&q, &Caido)
+        .unwrap_err()
+        .starts_with("prompt not found"));
+    let gestion = m.root.parent().unwrap().to_path_buf();
+    let mut q = pedido(&m, p, false);
+    q.root = &gestion;
+    let err = encolar(&q, &Caido).unwrap_err();
+    assert!(err.contains("es el proyecto, no el buzón"), "{err}");
+    assert!(cola(&m.root, ".json").is_empty());
+}
+
+struct Nacio(bool);
+impl Puerto for Nacio {
+    fn corriendo(&self, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn estado(&self, _: &str) -> Option<&'static str> {
+        Some("ocupada")
+    }
+    fn turno_ok(&self, _: &str) -> bool {
+        false
+    }
+    fn nacio_muerta(&self, _: &Value) -> bool {
+        self.0
+    }
+}
+
+#[test]
+fn a_session_born_dead_frees_the_retry_and_a_live_one_blocks() {
+    let m = mundo();
+    let pid = "T-1--PM-x--20261201000000-1";
+    let fila = json!({"id": pid, "ticket": "T-1", "session": "ses_d", "status": "launched"});
+    std::fs::write(m.root.join(".lanzar/log"), format!("{fila}\n")).unwrap();
+    assert_eq!(abierto(&m.root, "T-1", true, &Nacio(true)), None);
+    assert_eq!(
+        abierto(&m.root, "T-1", true, &Nacio(false)),
+        Some(pid.to_string())
+    );
+}

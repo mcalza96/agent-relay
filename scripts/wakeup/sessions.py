@@ -32,9 +32,8 @@ REGISTRY = REGISTRO_SESIONES
 
 def _propio():
     """Harness declarado en la config, importado tarde para no cerrar ciclos."""
-    from worktree.state import lanzar_modulo
-    lanzar = lanzar_modulo()
-    return lanzar.propio()
+    import harness
+    return harness.propio()
 
 _TABLA = None
 

@@ -624,11 +624,9 @@ def _puerto_de(root, nombre, puerto=None):
     """Injectable for tests; in production, the port the registry declares."""
     if puerto is not None:
         return puerto(root, nombre) if callable(puerto) else puerto
-    from worktree.state import lanzar_modulo
-    lanzar = lanzar_modulo()
     import harness
     from core.adapters_dir import dir_adapters
-    return harness.cargar(dir_adapters(), nombre or lanzar.propio()).crear(root)
+    return harness.cargar(dir_adapters(), nombre or harness.propio()).crear(root)
 
 def anotar_pintada(gestion: str, t0_ms) -> None:
     """Each paint logs its cost with the same background writer."""

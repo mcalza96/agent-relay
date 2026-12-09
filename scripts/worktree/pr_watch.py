@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from core import main as refmain
 import datetime
+import glob
+from core.paths import queue_dir
 import json
 import os
 import re
@@ -198,10 +200,16 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
     # su cola). Mismo dato local, sin gh: se leen UNA vez y se emparejan por
     # rama, pedido/ticket, SHA o número de PR de la línea.
     sesiones = os.path.join(os.path.dirname(os.path.abspath(root)), '.sesiones')
-    import gate.queue as gate_cola, launcher.launch as lanzar  # el estado vigente lo da la cola; los pedidos, su único lector
+    import gate.queue as gate_cola  # el estado vigente lo da la cola; los pedidos, su único lector
     cola = gate_cola._leer(os.path.dirname(os.path.abspath(root)))
     vigentes = {p.get('id'): p.get('estado') for p in cola}
-    pedidos = lanzar._load_queue(str(root))
+    pedidos = []  # the queue's pending requests, FIFO by mtime
+    for p in sorted(glob.glob(os.path.join(queue_dir(str(root)), '*.json')), key=os.path.getmtime):
+        try:
+            with open(p, encoding='utf-8') as f:
+                pedidos.append(dict(json.load(f), _path=p))
+        except (OSError, ValueError):
+            continue
     filas_registro: list[dict] = []
     for archivo in ('gates.jsonl', 'gate-cola.jsonl'):
         try:
