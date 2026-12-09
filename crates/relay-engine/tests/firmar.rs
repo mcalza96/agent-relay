@@ -8,7 +8,9 @@
 use relay_engine::firma_ops::{
     op_approve, op_candados, op_candados_stamp, op_policy, op_sign, op_ui,
 };
-use relay_engine::firmar::{cabeza_ok, doble_firma, politica, rol_firmante, Exigir};
+use relay_engine::firmar::{
+    cabeza_ok, doble_firma, politica, politica_zonas, rol_firmante, toca_zona, Exigir,
+};
 use serde_json::{json, Map, Value};
 
 const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -132,6 +134,48 @@ fn politica_por_defecto_y_receta() {
     assert!(politica(true, Some(&dup)).is_err());
     let mala = vec!["inventado".to_string()];
     assert!(politica(true, Some(&mala)).is_err());
+}
+
+// APPROVALS-TO-PM change 3: protected zones are globs from config, never
+// hard-coded. Outside every zone no signature is required (the PM's
+// `revisar ok` plus a green gate merge); inside, the usual policy applies.
+#[test]
+fn zonas_protegidas_deciden_firmas_requeridas() {
+    let zonas = vec![
+        "crates/relay-gate/**".to_string(),
+        "crates/relay-engine/**".to_string(),
+        "crates/relay-core/**".to_string(),
+        ".agent-relay/proyecto.toml".to_string(),
+    ];
+    assert!(toca_zona(&zonas, &["crates/relay-gate/src/borrados.rs"]));
+    assert!(toca_zona(&zonas, &["crates/relay-engine/src/firmar.rs"]));
+    assert!(toca_zona(&zonas, &[".agent-relay/proyecto.toml"]));
+    assert!(!toca_zona(&zonas, &["scripts/worktree/away.py"]));
+    assert!(!toca_zona(&zonas, &[]));
+    assert!(!toca_zona(&[], &["crates/relay-gate/src/borrados.rs"]));
+    // Outside the zones nothing is required without UI: `revisar ok` plus the gate merge.
+    assert_eq!(
+        politica_zonas(false, false, None).unwrap(),
+        Vec::<String>::new()
+    );
+    // With UI the preview rule always applies, even outside every zone.
+    assert_eq!(
+        politica_zonas(true, false, Some(&["po".to_string()])).unwrap(),
+        vec!["po".to_string()]
+    );
+    assert_eq!(
+        politica_zonas(true, false, None).unwrap(),
+        vec!["po".to_string()]
+    );
+    // Inside the zones the usual policy still applies.
+    assert_eq!(
+        politica_zonas(false, true, None).unwrap(),
+        vec!["tecnica".to_string()]
+    );
+    assert_eq!(
+        politica_zonas(true, true, None).unwrap(),
+        vec!["po".to_string()]
+    );
 }
 
 #[test]

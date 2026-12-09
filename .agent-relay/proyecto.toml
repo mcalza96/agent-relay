@@ -118,6 +118,14 @@ espera_max_min = 45
 [resources.heavy]
 commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "cargo check"]
 
+# PM-MECHANICAL-BY-CODE: retoque mecánico del PM en el worktree del pedido
+# (`relay dev_worktree retocar`): comandos que corren con `sh -c` y fases del
+# gate que esos comandos curan (un relanzamiento cuyo rojo vive solo en una
+# de ellas se rehúsa con el comando exacto).
+[retoque]
+comandos = ["cargo fmt", "cargo clippy --fix --allow-dirty -- -D warnings"]
+fases = ["cargo fmt --check", "cargo clippy"]
+
 [resources.cache]
 dir = "~/.cache/agent-relay/agent-relay/build-cache"
 requires = "sccache"
@@ -225,3 +233,9 @@ ruta = "scripts/core/paths.py"
 
 
 
+# APPROVALS-TO-PM (owner 2026-12-08): a PR whose diff touches none of these
+# zones merges with the PM's `revisar ok` plus a green gate, without
+# `aprobar:tecnica`. Globs from config, never hard-coded paths.
+[firma]
+zonas = ["crates/relay-gate/**", "crates/relay-engine/**",
+         "crates/relay-core/**", ".agent-relay/proyecto.toml"]

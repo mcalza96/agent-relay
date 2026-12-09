@@ -86,6 +86,12 @@ The return prompt:
 - starts with `TO: <agent>`;
 - points to the ticket, the original report, and the review;
 - lists **only** the findings to fix (E1, E2, ...), each with the expected evidence;
+- never includes a cherry-pick step: a `--retry` without a PR already starts at the previous
+  attempt's head (delivered SHA, else its `dev/<id>` tip), even against main;
 - says whether the code may change. Usually it must not: «the code is approved, only the evidence
   is returned»;
 - asks for the corrected sections to be appended or replaced in the same report file.
+
+A mechanical return (green gate, `fmt`/`clippy` red) is not a new dev: deliver from the
+attempt's worktree or run `relay dev_worktree retocar <inbox> --pedido <id>` instead of
+relaunching. Only `--no-mecanico "<reason>"` relaunches anyway, and the reason is recorded.

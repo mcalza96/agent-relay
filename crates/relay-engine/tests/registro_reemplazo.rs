@@ -1,4 +1,4 @@
-//! D-332 `Replacement:` check of `registrar-pr` (REEMPLAZO-CHEQUEO-NATIVO),
+//! `Replacement:` check of `registrar-pr` (REEMPLAZO-CHEQUEO-NATIVO),
 //! one test per criterion, over a real git repo.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -89,18 +89,33 @@ fn a_missing_test_in_an_existing_file_is_fatal_and_named() {
     assert!(e.contains("relay-x::d::nueva"), "{e}");
 }
 
+/// Adds `lines` production Python lines on top of the case head.
+fn crecer_python(c: &mut (tempfile::TempDir, String, String), lines: usize) {
+    let p = c.0.path();
+    put(p, "scripts/x.py", &"x = 1\n".repeat(lines));
+    git(p, &["add", "."]);
+    git(p, &["commit", "-qm", "grow"]);
+    c.2 = git(p, &["rev-parse", "HEAD"]);
+}
+
 #[test]
-fn an_exception_must_cite_a_real_message() {
-    let c = caso(20, None);
+fn more_rust_than_deleted_python_passes() {
+    let c = caso(500, None);
+    assert!(run(&c, OK, inbox("").path()).is_ok());
+}
+
+#[test]
+fn growing_production_python_needs_a_real_exception() {
+    let mut c = caso(0, None);
+    crecer_python(&mut c, 5);
     let row = "| M-77 | claude | 2026-12-08 | [decisión] ok |\n";
     let body = |m: &str| format!("{OK}\nExcepción: {m}");
     assert!(run(&c, &body("M-77"), inbox(row).path()).is_ok());
     assert!(run(&c, &body("M-99"), inbox(row).path())
         .unwrap_err()
         .contains("M-99"));
-    assert!(run(&c, OK, inbox(row).path())
-        .unwrap_err()
-        .contains("Excepción: M-NNN"));
+    let e = run(&c, OK, inbox(row).path()).unwrap_err();
+    assert!(e.contains("Excepción: M-NNN") && e.contains("+5"), "{e}");
 }
 
 #[test]

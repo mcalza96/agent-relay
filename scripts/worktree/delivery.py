@@ -116,6 +116,11 @@ def prepare(root: str, entry: dict) -> dict:
         raise ValueError("el directorio del pedido ya existe sin metadata válida")
     if rama_pr:
         base = git(project, "rev-parse", f"refs/heads/{branch}^{{commit}}")
+    elif entry.get("rama_previa"):
+        # RETRY-SIN-PR: el reintento parte de la cabeza previa aunque choque con main.
+        base = entry.get("base_previa") or git(project, "rev-parse", f"refs/heads/{entry['rama_previa']}^{{commit}}")
+        if not _ancestor(project, main, base):
+            print(f"aviso: la base {base[:12]} del intento previo {entry.get('intento_previo')} choca con main ({main[:12]}); se parte de ella de todos modos")
     elif entry.get("linea"):
         ln = line(root, entry["linea"])
         if ln["project"] != project or ln["pm"] != entry.get("pm"):

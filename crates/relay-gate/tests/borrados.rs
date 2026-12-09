@@ -77,6 +77,11 @@ fn an_added_assertion_or_an_unknown_head_never_asks_for_a_reason() {
     git(repo, &["init", "-q", "-b", "main"]);
     let main = commit(repo, "tests/test_a.py", TEST);
     git(repo, &["update-ref", "refs/remotes/origin/main", &main]);
+    // A new test file alone would trip test-types rule 1 (D-334), which
+    // is not what this test probes: the delivery also touches a
+    // non-test module, so the check passes and only the lock verdict
+    // below is exercised.
+    commit(repo, "src/b.py", "VALOR = 2\n");
     let head = commit(repo, "tests/test_b.py", TEST);
     assert_eq!(
         revisar(&GitCli, repo, &head, None, GLOBS).unwrap(),

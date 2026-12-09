@@ -13,8 +13,8 @@ use relay_request::register_pr::validacion::{
     Observada,
 };
 use relay_request::register_pr::{
-    debe_reusar, es_reintentable, exigir_unica, otras_ajenas, rama_de_recibos, ticket_de, Ajena,
-    Lanzamiento, PullLista, Recibo,
+    debe_reusar, es_reintentable, exigir_unica, otras_ajenas, previa_sin_pr, rama_de_recibos,
+    ticket_de, Ajena, Lanzamiento, PullLista, Recibo,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -139,7 +139,19 @@ pub fn ejecutar(args: &[String]) -> i32 {
                 Some((rama, pr)) => responder(json!({
                     "rama_pr": rama, "branch": rama, "pr_retry": pr,
                 })),
-                None => responder(json!({"ninguno": true})),
+                None => {
+                    let pid = payload.get("pid").and_then(Value::as_str).unwrap_or("");
+                    let lanzamientos = lista_lanzamientos(payload.get("lanzamientos"));
+                    let cabezas = mapa(payload.get("cabezas"));
+                    match previa_sin_pr(&recibos, &por_id, ticket, pid, &lanzamientos, &cabezas) {
+                        Some(p) => responder(json!({
+                            "base_previa": p.base,
+                            "intento_previo": p.intento,
+                            "rama_previa": p.rama,
+                        })),
+                        None => responder(json!({"ninguno": true})),
+                    }
+                }
             }
         }
         "ajenas" => {

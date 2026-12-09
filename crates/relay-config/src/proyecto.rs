@@ -37,6 +37,20 @@ pub enum UiValor {
     Globs(Vec<String>),
 }
 
+/// `[firma]`: protected zones whose diffs still need the technical signature.
+///
+/// A PR whose diff touches none of these globs merges with the PM's
+/// `revisar ok` plus a green gate, without `aprobar:tecnica`. Globs come
+/// from config, never from hard-coded paths. A missing or empty `zonas`
+/// fails closed: every PR keeps requiring the signature.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FirmaCfg {
+    /// Glob patterns (same matching as `ui`), relative to the repo root.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zonas: Vec<String>,
+}
+
 /// `[resources.cache]`: one shared compiled-dependency cache per project.
 ///
 /// The project declares the cache directory and the environment every
@@ -120,6 +134,21 @@ pub struct Regla {
     pub ruta: String,
 }
 
+/// `[retoque]`: mechanical fix-up the PM runs in the request's worktree
+/// (`relay dev_worktree retocar`, PM-MECHANICAL-BY-CODE): language-agnostic
+/// shell commands plus the gate phases those commands heal (the launcher
+/// refuses a relaunch whose red is only in one of them).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RetoqueCfg {
+    /// Shell commands, run with `sh -c` in the worktree (`cargo fmt`, ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comandos: Vec<String>,
+    /// Gate phases these commands heal (`cargo fmt --check`, clippy, ...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fases: Vec<String>,
+}
+
 /// Config del proyecto: cada clave de hoy, estricta (M-56).
 ///
 /// `ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`
@@ -158,6 +187,10 @@ pub struct ProyectoConfig {
     pub skill_min: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merge_autoriza: Vec<String>,
+    /// Protected zones (`[firma] zonas`): diffs outside them need no
+    /// technical signature, only the PM's `revisar ok` plus a green gate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firma: Option<FirmaCfg>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motor: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -206,6 +239,10 @@ pub struct ProyectoConfig {
     /// Project-declared resource locations: shared stores (`[resources.cache]`, absent changes nothing) and build dirs (RESOURCES-LIFECYCLE).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<ResourcesCfg>,
+    /// `[retoque]`: mechanical fix-up of the PM; absent changes nothing
+    /// (`retocar` refuses naming the section).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retoque: Option<RetoqueCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -223,6 +260,7 @@ impl Default for ProyectoConfig {
             registros_por_linea: Vec::new(),
             skill_min: None,
             merge_autoriza: Vec::new(),
+            firma: None,
             motor: None,
             ui: None,
             rojo: None,
@@ -244,6 +282,7 @@ impl Default for ProyectoConfig {
             estado: None,
             fallos_conocidos: None,
             resources: None,
+            retoque: None,
         }
     }
 }

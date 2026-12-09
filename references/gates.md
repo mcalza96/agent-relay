@@ -170,3 +170,11 @@ the difference. Don't edit the evaluator that produced the earlier numbers.
 - **If the expected verdict equals the verdict of an empty input, assert the size too.** Count the
   items that were really measured.
 - **Fixtures must not contain the token the gate forbids.** Watch comments and docstrings.
+
+## Routine approvals the PM grants (APPROVALS-TO-PM)
+
+- **PO signature only for the core.** A PR whose diff touches no protected
+  zone needs only the PM's `revisar ok` plus a green gate; the engine merges
+  it without `aprobar:tecnica`. Zones are globs from `proyecto.toml`
+  (`[firma] zonas`), never hard-coded paths. A PR with UI keeps its preview
+  rule, and an unreadable diff fails closed (it counts as touching).

@@ -3,7 +3,7 @@
 //! scan and the verdict. The pure pieces already lived in `red`, `candados`
 //! and `relay_rules::locks`; this module adds the git half the Python kept.
 
-use crate::candados;
+use crate::{candados, tipos_test};
 use relay_git::arbol::Git;
 use relay_rules::locks::{veredicto, Veredicto};
 use relay_rules::red;
@@ -52,11 +52,26 @@ pub fn revisar(
         candados::borrados_en_diff(&diff, &sha, &pruebas)
     };
     let resumen = candados::resumen(&hallados, 3);
-    Ok(
-        match veredicto(!hallados.is_empty(), candados_ok.unwrap_or(""), &resumen) {
-            Veredicto::Verde => Salida::Pasa(None),
-            Veredicto::ConMotivo(m) => Salida::Pasa(Some(m)),
-            Veredicto::Rechazo(texto) => Salida::Rechazo(texto),
-        },
-    )
+    let salida = match veredicto(!hallados.is_empty(), candados_ok.unwrap_or(""), &resumen) {
+        Veredicto::Verde => Salida::Pasa(None),
+        Veredicto::ConMotivo(m) => Salida::Pasa(Some(m)),
+        Veredicto::Rechazo(texto) => Salida::Rechazo(texto),
+    };
+    // D-334: test-type violations reject a delivery the lock rule would
+    // pass. An existing rejection is left untouched, and the check runs
+    // on the same base...head `diff` above: no new git plumbing. The
+    // diff already lists every touched path, so no file list is needed.
+    if !matches!(salida, Salida::Pasa(_)) {
+        return Ok(salida);
+    }
+    let failed = tipos_test::check(&diff, &[]);
+    if failed.is_empty() {
+        return Ok(salida);
+    }
+    let texto = failed
+        .iter()
+        .map(|r| r.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(Salida::Rechazo(texto))
 }

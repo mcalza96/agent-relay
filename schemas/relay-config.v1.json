@@ -52,6 +52,20 @@
       ],
       "type": "object"
     },
+    "FirmaCfg": {
+      "additionalProperties": false,
+      "description": "`[firma]`: protected zones whose diffs still need the technical signature.\n\nA PR whose diff touches none of these globs merges with the PM's\n`revisar ok` plus a green gate, without `aprobar:tecnica`. Globs come\nfrom config, never from hard-coded paths. A missing or empty `zonas`\nfails closed: every PR keeps requiring the signature.",
+      "properties": {
+        "zonas": {
+          "description": "Glob patterns (same matching as `ui`), relative to the repo root.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "HeavyResources": {
       "additionalProperties": false,
       "description": "`[resources.heavy]`: commands that take one of the machine's slots.\n\nEach entry is a program plus the argument prefix that makes it heavy\n(`\"cargo build\"`); a bare program makes every call heavy. The core puts a\nshim per program first on PATH; nothing here names a language.",
@@ -139,6 +153,17 @@
             "string",
             "null"
           ]
+        },
+        "firma": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirmaCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Protected zones (`[firma] zonas`): diffs outside them need no\ntechnical signature, only the PM's `revisar ok` plus a green gate."
         },
         "gate": {
           "anyOf": [
@@ -275,6 +300,17 @@
             }
           ],
           "description": "Project-declared resource locations: shared stores (`[resources.cache]`, absent changes nothing) and build dirs (RESOURCES-LIFECYCLE)."
+        },
+        "retoque": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetoqueCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[retoque]`: mechanical fix-up of the PM; absent changes nothing\n(`retocar` refuses naming the section)."
         },
         "rojo": {
           "type": [
@@ -432,6 +468,27 @@
             }
           ],
           "description": "Heavy commands that take a machine slot (`[resources.heavy]`,\nRESOURCES-SLOTS); absent changes nothing."
+        }
+      },
+      "type": "object"
+    },
+    "RetoqueCfg": {
+      "additionalProperties": false,
+      "description": "`[retoque]`: mechanical fix-up the PM runs in the request's worktree\n(`relay dev_worktree retocar`, PM-MECHANICAL-BY-CODE): language-agnostic\nshell commands plus the gate phases those commands heal (the launcher\nrefuses a relaunch whose red is only in one of them).",
+      "properties": {
+        "comandos": {
+          "description": "Shell commands, run with `sh -c` in the worktree (`cargo fmt`, ...).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fases": {
+          "description": "Gate phases these commands heal (`cargo fmt --check`, clippy, ...).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"

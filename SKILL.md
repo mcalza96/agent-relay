@@ -77,6 +77,15 @@ nuevo en el reporte (que `entregar` exige citar) y ejecuta
 `dev_worktree.py entregar <inbox> --pedido <id> --commit <sha>` desde el worktree. Los rechazos
 por el código del dev (prefirma, candados, tests) siguen volviendo al PM.
 
+**Reintento y retoque mecánico.** `lanzar --retry` sin PR parte de la cabeza del intento
+anterior (SHA entregado o punta de su `dev/<id>`); el prompt nunca pide cherry-pick: si esa
+base choca con main, el lanzamiento avisa y parte de ella igual (el dev resuelve). Un
+relanzamiento mecánico se rehúsa con el comando del PM: verde sin entregar → `relay
+dev_worktree entregar <buzón> --pedido <id> --commit <sha>` desde su worktree; rojo solo en
+fases de `[retoque] fases` → `relay dev_worktree retocar <buzón> --pedido <id>`, que corre
+`[retoque] comandos` en ese worktree, commitea como PM con trailer `Retoque: <pedido>` y lo
+entrega de nuevo. Solo `--no-mecanico "<motivo>"` lo salta, y el motivo queda registrado.
+
 ## Two ways to run the board
 
 - **Board mode**: a kanban tool spawns devs from cards. Read `references/board-mode.md`. The most
@@ -190,6 +199,7 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     Al buzón con rol `po`, un PM solo escribe lo que pide (`[decisión]`, `[bloqueo]`, `[encargo]`, `[al-dueño]`); `[respuesta]`, `[aviso]` y `[reporte]` salen con 2 y nombran `relay estado`, `status.py` o `inbox send --pide`.
     Una `[respuesta]` de PM al PO pasa solo si cita un `M-NNN` abierto del PO a ese PM y ese encargo no tiene objeto (con objeto se rechaza: se cierra solo cuando el pedido se lanza o se entrega; no respondas); quien abrió un encargo por error lo retira con `relay inbox retract <inbox> M-NNN --from <remitente> "<motivo>"` (`cierre = "retirado: <motivo>"`); los mensajes de sistema llevan clave (clase, objeto, head) y un head nuevo deja una sola fila sin leer (la anterior queda reemplazada por el sistema).
     Autorizaciones: `inbox send --pide sin-rojo|candados-ok|tope --ticket <ID> [--head <sha>] [--reemplazo <test::nombre>]… "<motivo>"` no escribe `--to`: el tipo resuelve el buzón con `autoriza:<tipo>` y, si ninguno lo tiene, va por `al-dueño` (fail-closed). `candados-ok` sin `--reemplazo` va al dueño. `--pide files` no longer exists: Files is only an overlap estimate at launch and needs no permission (delivery, registration and merge proceed; `entregar` only prints the off-estimate paths for the owning PM). La autorización queda abierta hasta que ese buzón responda citando su `M-NNN`; `relay estado --rol tecnica` la lista en «Autorizaciones pendientes».
+    APPROVALS-TO-PM (owner 2026-12-08): a PR whose diff touches no protected `[firma]` zone needs only the PM's `revisar ok` plus a green gate; the engine merges it without `aprobar:tecnica`. Protected zones are globs from `proyecto.toml`, never hard-coded; a PR with UI keeps its preview rule.
 
     A hook puts that PM's own unread messages in front of every
     PM turn (`pending --titulo <PM> --sesion <id>` o `hook` con `AGENT_RELAY_BUZON`); sin identidad conocida no imprime

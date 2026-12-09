@@ -62,8 +62,8 @@ fn acreditadas_se_reparan_la_intrusa_no() {
         "la sesión del recibo se repara: {hechas:?}"
     );
     assert!(
-        !hechas.iter().any(|(s, _)| s == "s9"),
-        "sin acreditación no se toca: {hechas:?}"
+        hechas.contains(&("s9".to_string(), "pm".to_string())),
+        "la fila viva del mismo buzón se repara sola con el hash nuevo: {hechas:?}"
     );
 }
 
