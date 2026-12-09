@@ -76,11 +76,30 @@ pub fn puede(
         })
         .collect();
     let yo_s = clave(&yo);
+    // Another gestion waits only when it has something launchable: the
+    // memoized demand, computed when stale (#1369). `|_| true` read every
+    // idle project as waiting and held each one at its fair share.
+    let casa = casa();
+    let memo = std::env::temp_dir().join("agent-relay-demanda-memo");
+    let turno = crate::contexto::turno_actual(casa.as_deref());
+    let ahora = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);
+    let ahora_epoch = crate::despertar_cuota::parsear_iso(ahora.as_str());
+    let ahora_min = crate::lanzables::minutos_de_instante(ahora.as_str());
+    let espera = |otra: &str| {
+        crate::proyeccion::cupo::demanda_de_otra(
+            casa.as_deref(),
+            ahora_min,
+            &memo,
+            otra,
+            turno,
+            ahora_epoch,
+        )
+    };
     puede_lanzar(
         CUPO_MAQUINA,
         &conteo,
         &yo_s,
-        &|_| true,
+        &espera,
         &sondear(&yo),
         DISCO_MIN_GB_DEFAULT,
     )
