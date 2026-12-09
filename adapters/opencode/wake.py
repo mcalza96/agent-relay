@@ -125,7 +125,7 @@ def _identidad(db: sqlite3.Connection, sid: str, cache: dict | None) -> tuple:
     return ident
 
 def _find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
-                      _ident: dict | None = None) -> list[str]:
+                      _ident: dict | None = None, solo: str | None = None) -> list[str]:
     """Todas las sesiones que cumplen la regla de find_session, de nueva a vieja.
 
     La primera es la vigente (lo que find_session retorna); el resto son reemplazadas.
@@ -142,8 +142,10 @@ def _find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
     # 500 sesiones top-level no archivadas (índice `session_v2_parent_idx`)
     # y luego se buscan sus lecturas por `session_id` (índice compuesto),
     # nunca por el tamaño de la tabla de mensajes.
+    # `solo`: adopting one session only asks whether that one read the mailbox;
+    # scanning 500 sessions over the real base hit PLAZO_DB_S (costos, 12-09).
     try:
-        ids = [r[0] for r in db.execute(
+        ids = [solo] if solo else [r[0] for r in db.execute(
             "select id from session_v2 where parent_id is null and time_archived is null"
             " order by time_created desc limit 500")]
     except sqlite3.OperationalError:  # fixture sin time_created (test_dist_modo)
@@ -707,7 +709,9 @@ def _manage_pm(argv: list[str]) -> int:
             return sid in _registro().api(_opencode(), "session.active")
 
         sid = _registro().configure(db, root, pm, adopt=args.adoptar, replace=args.reemplazar,
-                                    create=_create, candidates=_find_all_sessions, busy=_active)
+                                    create=_create, busy=_active,
+                                    candidates=lambda d, r, p: _find_all_sessions(
+                                        d, r, p, solo=args.adoptar))
         # El alta o el relevo entregan el correo pendiente en el acto (el mismo run del
         # watcher): el correo que llegó antes no genera ningún cambio después y sin este
         # wake la sesión nueva dormiría hasta el próximo mensaje (RELEVO-SIN-WAKE).
