@@ -3,6 +3,14 @@
     "scripts/tests/__init__.py",
     "scripts/tests/integracion.py"
   ],
+  "firma": {
+    "zonas": [
+      "crates/relay-gate/**",
+      "crates/relay-engine/**",
+      "crates/relay-core/**",
+      ".agent-relay/proyecto.toml"
+    ]
+  },
   "gate": [
     "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml --workers auto -- discover -s scripts/tests",
     "cargo nextest run --workspace --profile ci",

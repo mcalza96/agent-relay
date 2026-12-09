@@ -52,6 +52,20 @@
       ],
       "type": "object"
     },
+    "FirmaCfg": {
+      "additionalProperties": false,
+      "description": "`[firma]`: protected zones whose diffs still need the technical signature.\n\nA PR whose diff touches none of these globs merges with the PM's\n`revisar ok` plus a green gate, without `aprobar:tecnica`. Globs come\nfrom config, never from hard-coded paths. A missing or empty `zonas`\nfails closed: every PR keeps requiring the signature.",
+      "properties": {
+        "zonas": {
+          "description": "Glob patterns (same matching as `ui`), relative to the repo root.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "HeavyResources": {
       "additionalProperties": false,
       "description": "`[resources.heavy]`: commands that take one of the machine's slots.\n\nEach entry is a program plus the argument prefix that makes it heavy\n(`\"cargo build\"`); a bare program makes every call heavy. The core puts a\nshim per program first on PATH; nothing here names a language.",
@@ -139,6 +153,17 @@
             "string",
             "null"
           ]
+        },
+        "firma": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirmaCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Protected zones (`[firma] zonas`): diffs outside them need no\ntechnical signature, only the PM's `revisar ok` plus a green gate."
         },
         "gate": {
           "anyOf": [

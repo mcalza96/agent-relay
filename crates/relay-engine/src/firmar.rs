@@ -70,6 +70,36 @@ pub fn politica(ui: bool, configuradas: Option<&[String]>) -> Result<Vec<String>
     Ok(firmas)
 }
 
+/// Whether any touched file falls inside a protected zone.
+///
+/// Zones are globs from config (`[firma] zonas`), never hard-coded paths;
+/// matching is the same case-sensitive `fnmatch` the UI rule uses (`*`
+/// crosses `/`, so `crates/relay-gate/**` covers nested files).
+#[must_use]
+pub fn toca_zona(zonas: &[String], archivos: &[&str]) -> bool {
+    zonas
+        .iter()
+        .any(|g| archivos.iter().any(|a| relay_rules::red::fnmatch(g, a)))
+}
+
+/// Required roles with protected zones in force (APPROVALS-TO-PM).
+///
+/// A PR without UI whose diff touches no protected zone needs no signature:
+/// the PM's `revisar ok` plus a green gate merge it. With UI the preview
+/// rule always applies, even outside every zone. Inside a zone the usual
+/// `politica` applies. Callers fail closed: an unknown diff counts as
+/// touching, so this function never sees the unknown case as `false`.
+pub fn politica_zonas(
+    ui: bool,
+    toca: bool,
+    configuradas: Option<&[String]>,
+) -> Result<Vec<String>, String> {
+    if ui || toca {
+        politica(ui, configuradas)
+    } else {
+        Ok(Vec::new())
+    }
+}
 /// Which role the mailbox signs as (`aprobar`): its first role in mailbox
 /// order, or — when that one is not required — another required role the
 /// mailbox also holds (FIRMA-ROLES-UNIDOS). `ocupados` is never empty (the

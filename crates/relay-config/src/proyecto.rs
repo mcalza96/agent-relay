@@ -37,6 +37,20 @@ pub enum UiValor {
     Globs(Vec<String>),
 }
 
+/// `[firma]`: protected zones whose diffs still need the technical signature.
+///
+/// A PR whose diff touches none of these globs merges with the PM's
+/// `revisar ok` plus a green gate, without `aprobar:tecnica`. Globs come
+/// from config, never from hard-coded paths. A missing or empty `zonas`
+/// fails closed: every PR keeps requiring the signature.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FirmaCfg {
+    /// Glob patterns (same matching as `ui`), relative to the repo root.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zonas: Vec<String>,
+}
+
 /// `[resources.cache]`: one shared compiled-dependency cache per project.
 ///
 /// The project declares the cache directory and the environment every
@@ -173,6 +187,10 @@ pub struct ProyectoConfig {
     pub skill_min: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merge_autoriza: Vec<String>,
+    /// Protected zones (`[firma] zonas`): diffs outside them need no
+    /// technical signature, only the PM's `revisar ok` plus a green gate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firma: Option<FirmaCfg>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motor: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +260,7 @@ impl Default for ProyectoConfig {
             registros_por_linea: Vec::new(),
             skill_min: None,
             merge_autoriza: Vec::new(),
+            firma: None,
             motor: None,
             ui: None,
             rojo: None,
