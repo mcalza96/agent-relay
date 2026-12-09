@@ -28,11 +28,16 @@ pub struct SinSesion {
 /// Runs `cmd prompt` in `dir`, stdout to `salida` and stderr to `salida.err`,
 /// and returns the first id `sesion` finds in a stdout line with the CLI pid
 /// (the dev watcher follows it until it ends).
+///
+/// `env` adds variables to the child's environment (TARGET-COMPARTIDO: the
+/// project's `[entorno_dev]`); anything already set on the launcher wins
+/// and is never overridden here — resolve that before calling.
 pub fn arrancar(
     cmd: &[String],
     prompt: &str,
     dir: &Path,
     salida: &Path,
+    env: &[(String, String)],
     sesion: &dyn Fn(&str) -> Option<String>,
     limite: Duration,
 ) -> Result<(String, u32), SinSesion> {
@@ -50,6 +55,7 @@ pub fn arrancar(
         .args(args)
         .arg(prompt)
         .current_dir(dir)
+        .envs(env.iter().cloned())
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)

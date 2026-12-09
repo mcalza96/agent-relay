@@ -213,3 +213,44 @@ fn the_cache_never_overrides_what_the_trees_owner_set_and_a_dry_run_writes_nothi
     );
     assert!(!sin_cargo.path().join(".cargo").exists());
 }
+
+#[test]
+fn the_seed_writes_the_declared_shared_target_for_both_devs() {
+    use relay_engine::lanzador::preparar::sembrar_con;
+    let d = tempfile::tempdir().unwrap();
+    let app = d.path().join("app");
+    std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+    std::fs::write(
+        app.join(".agent-relay/proyecto.toml"),
+        "[entorno_dev]\nCARGO_TARGET_DIR = \"/c/compartido/target\"\n",
+    )
+    .unwrap();
+    // Two devs of the same project seed different trees: both point at the
+    // same directory (criterion 1); the user value still wins.
+    for (i, usuario) in [None, Some("/u/mio")].into_iter().enumerate() {
+        let wt = d.path().join(format!("wt{i}"));
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join("Cargo.toml"), "").unwrap();
+        sembrar_con(&app, &wt, usuario).unwrap();
+        let c = std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap();
+        let esperado = usuario.unwrap_or("/c/compartido/target");
+        assert!(c.contains(&format!("target-dir = \"{esperado}\"")), "{c}");
+    }
+}
+
+#[test]
+fn the_seed_keeps_the_trees_own_target_without_the_key() {
+    use relay_engine::lanzador::preparar::sembrar_con;
+    let d = tempfile::tempdir().unwrap();
+    let (app, wt) = (d.path().join("app"), d.path().join("wt"));
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&wt).unwrap();
+    std::fs::write(wt.join("Cargo.toml"), "").unwrap();
+    // No `[entorno_dev]` anywhere: per-tree target, as today (criterion 2).
+    sembrar_con(&app, &wt, None).unwrap();
+    let c = std::fs::read_to_string(wt.join(".cargo/config.toml")).unwrap();
+    assert!(
+        c.contains(&format!("{}/target", wt.canonicalize().unwrap().display())),
+        "{c}"
+    );
+}

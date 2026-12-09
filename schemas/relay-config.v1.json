@@ -144,6 +144,13 @@
           },
           "type": "array"
         },
+        "entorno_dev": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "`[entorno_dev]`: project-declared environment for the dev child and\nthe gate children (TARGET-COMPARTIDO): free-form `CLAVE = \"valor\"`,\npassed through as is; the core names no language. A leading `~` in a\nvalue expands to the home directory, like `[resources.cache] dir`.\nA non-string value fails the read closed (malformed table).",
+          "type": "object"
+        },
         "estado": {
           "description": "`[estado]`: dependencies, caches and keys of the gate tree."
         },

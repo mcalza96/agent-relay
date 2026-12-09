@@ -133,6 +133,21 @@ espera_max_min = 45
 [resources]
 build_dirs = ["target"]
 
+# TARGET-COMPARTIDO: opt-in shared cargo target for the devs of this
+# project (disk relief: one `target/` instead of one per worktree).
+# The launcher exports every key to the dev child and to the gate
+# children; the core passes them through as is (language-agnostic) and a
+# leading `~` expands to HOME. Precedence: the user's own value wins,
+# then the declared one, then each tree's own `target/`. Without this
+# table nothing changes. Cargo serializes concurrent builds with the
+# target-dir file lock (the wait is measured, never silent), and only
+# same-commit trees share artifacts — a project whose tests embed
+# absolute build paths (BUILD-POR-ÁRBOL #1034, incident #1050) must not
+# declare it.
+# Example (commented: declaring it changes where this project builds):
+# [entorno_dev]
+# CARGO_TARGET_DIR = "~/.cache/agent-relay/agent-relay/target"
+
 [resources.heavy]
 commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "cargo check"]
 
