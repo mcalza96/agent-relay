@@ -135,6 +135,32 @@ pub fn detalle_rechazo(
     }
 }
 
+/// Mark of a machine-dependent red: every failed test fails in the gate
+/// run and passes alone on the same tree. The delivery is not returned
+/// for it, but the notice names the tests.
+///
+/// The row `resultado` carries this same value. It is neither green nor
+/// one of the 13 historical reds on purpose: the green judges
+/// ([`es_verde`]) and the red ones ([`es_rojo`], `rojo_real`) miss it by
+/// exact match, so every existing reader fails closed (no green cache,
+/// no red harvest, no attribution) until one learns the mark.
+pub const ENVIRONMENT_DEPENDENT: &str = "environment-dependent";
+
+/// Is this the environment-dependent row result (never guessed)?
+#[must_use]
+pub fn is_environment_result(result: &str) -> bool {
+    result == ENVIRONMENT_DEPENDENT
+}
+
+/// Row `motivo` of an environment-dependent run: the mark plus the tests.
+#[must_use]
+pub fn environment_motive(tests: &[String]) -> String {
+    if tests.is_empty() {
+        return ENVIRONMENT_DEPENDENT.to_string();
+    }
+    format!("{ENVIRONMENT_DEPENDENT}: {}", tests.join(", "))
+}
+
 /// Does the load message quote an id the PR adds?
 ///
 /// A load error is legitimate only when it names something the diff adds
@@ -374,5 +400,32 @@ mod tests {
                 selection: "one::step".to_string()
             }
         );
+    }
+
+    #[test]
+    fn the_environment_mark_is_neither_green_nor_red() {
+        assert!(is_environment_result(ENVIRONMENT_DEPENDENT));
+        assert!(!is_environment_result("rojo"));
+        assert!(!es_verde(
+            ENVIRONMENT_DEPENDENT,
+            Some("abc"),
+            &[],
+            Some("completa"),
+            true,
+            false,
+            false
+        ));
+        assert!(!es_rojo(ENVIRONMENT_DEPENDENT));
+        assert!(!is_known_value(ENVIRONMENT_DEPENDENT));
+        assert!(from_result(ENVIRONMENT_DEPENDENT, &Context::default()).is_err());
+    }
+
+    #[test]
+    fn the_environment_motive_names_the_tests() {
+        assert_eq!(
+            environment_motive(&["m > a".to_string(), "m > b".to_string()]),
+            "environment-dependent: m > a, m > b"
+        );
+        assert_eq!(environment_motive(&[]), "environment-dependent");
     }
 }

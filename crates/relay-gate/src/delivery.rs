@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -658,7 +658,10 @@ fn save_log(gestion: &Path, row: &mut Map<String, Value>, output: &str) {
     let red = matches!(
         row.get("resultado").and_then(Value::as_str),
         Some("rojo" | "tope")
-    );
+    ) || row
+        .get("resultado")
+        .and_then(Value::as_str)
+        .is_some_and(crate::verdict::is_environment_result);
     if !red {
         let _ = std::fs::remove_file(&failures_txt);
         return;
@@ -727,6 +730,222 @@ fn classify(
         );
     }
     ("ok", Outcome::Ok, json!([]))
+}
+
+/// What re-running the failed tests alone on the same tree found.
+///
+/// The rerun is behavioral and bounded: at most three tests (the same
+/// bound the rejection detail and the attribution use), no test names,
+/// machines or thresholds anywhere.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Isolation {
+    /// No isolation run: nothing to isolate with (no names, or the project
+    /// declares no `rojo` command to run them alone). Silent, as today.
+    Unavailable,
+    /// The rerun left no usable result: the red stands as today, with a note.
+    Inconclusive { reason: String, secs: f64 },
+    /// Per-test partition of the rerun: `environment` passed alone.
+    Done {
+        repeating: Vec<String>,
+        environment: Vec<String>,
+        secs: f64,
+    },
+}
+
+/// Split the rerun-tested failures into still-red and passing-alone.
+///
+/// Order follows the gate run; the emitted names are the gate's own. The
+/// comparison is on the attribution key ([`crate::atribucion::clave`]): the
+/// rerun may name a test `m.roto` while the gate read `m > roto` (same
+/// test, like [`crate::heredado::heredados`]). Tests the rerun never
+/// covered are not decided here: the caller keeps them red (fail-closed).
+#[must_use]
+pub fn partition_failures(
+    tested: &[String],
+    still_red: &BTreeSet<String>,
+) -> (Vec<String>, Vec<String>) {
+    let still: BTreeSet<String> = still_red
+        .iter()
+        .map(|t| crate::atribucion::clave(t))
+        .collect();
+    let mut repeating = Vec::new();
+    let mut environment = Vec::new();
+    for name in tested {
+        if still.contains(&crate::atribucion::clave(name)) {
+            repeating.push(name.clone());
+        } else {
+            environment.push(name.clone());
+        }
+    }
+    (repeating, environment)
+}
+
+/// Re-run the failed tests alone on the tested tree (`order.base`).
+///
+/// `order` comes from [`crate::heredado::pedido`] pointed at the tested
+/// tree instead of the base: the same `rojo` template and selectors the
+/// attribution runs, on the same tree the gate ran on. Only a clean pass
+/// clears a test; anything unclear keeps it red.
+#[must_use]
+pub fn isolate_same_tree(
+    order: &crate::atribucion::Pedido,
+    failures: &[String],
+    git: &dyn relay_git::arbol::Git,
+) -> Isolation {
+    let raw: Vec<String> = failures.iter().take(3).cloned().collect();
+    let untested: Vec<String> = failures.iter().skip(3).cloned().collect();
+    let tested: Vec<String> = raw
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if tested.is_empty() || order.rojo.as_deref().is_none_or(|c| !c.contains("{tests}")) {
+        return Isolation::Unavailable;
+    }
+    let start = std::time::Instant::now();
+    let base = order.base.clone();
+    match crate::atribucion::repeat_on(order, &tested, &base, git) {
+        Ok(still_red) => {
+            let secs = start.elapsed().as_secs_f64();
+            let (mut repeating, environment) = partition_failures(&tested, &still_red);
+            repeating.extend(untested);
+            Isolation::Done {
+                repeating,
+                environment,
+                secs,
+            }
+        }
+        Err(reason) => Isolation::Inconclusive {
+            reason,
+            secs: start.elapsed().as_secs_f64(),
+        },
+    }
+}
+
+/// The gate verdict once the isolation rerun is settled.
+pub struct Settlement {
+    pub result: &'static str,
+    pub outcome: Outcome,
+    pub names: Option<Vec<String>>,
+    pub motive: Option<String>,
+    pub notices: Vec<String>,
+    pub secs: Option<f64>,
+    pub marker: Option<String>,
+}
+
+/// Settle a red with the isolation rerun.
+///
+/// - Every failure passes alone: environment-dependent (not a regression:
+///   the delivery completes and the notice names the tests).
+/// - Some failure repeats alone: it stays red with today's detail, over
+///   the repeating tests only; the passing ones ride the notices.
+/// - No rerun or an inconclusive one: exactly today's red, plus a note
+///   when a rerun ran and left nothing usable.
+#[must_use]
+pub fn settle_red(
+    code: i32,
+    names: Option<Vec<String>>,
+    incremental: bool,
+    phase: Option<&str>,
+    result: &'static str,
+    outcome: Outcome,
+    isolation: &Isolation,
+) -> Settlement {
+    if !matches!(outcome, Outcome::Red { .. }) {
+        return Settlement {
+            result,
+            outcome,
+            names,
+            motive: None,
+            notices: Vec::new(),
+            secs: None,
+            marker: None,
+        };
+    }
+    match isolation {
+        Isolation::Unavailable => Settlement {
+            result,
+            outcome,
+            names,
+            motive: None,
+            notices: Vec::new(),
+            secs: None,
+            marker: None,
+        },
+        Isolation::Inconclusive { reason, secs } => Settlement {
+            result,
+            outcome,
+            names,
+            motive: None,
+            notices: vec![format!(
+                "[alone] re-run inconclusive ({reason}); the red stands"
+            )],
+            secs: Some(*secs),
+            marker: Some(format!(
+                "[alone] re-ran the failed tests alone: inconclusive ({reason}) ({secs:.1} s)\n"
+            )),
+        },
+        Isolation::Done {
+            repeating,
+            environment,
+            secs,
+        } => {
+            let marker = Some(format!(
+                "[alone] re-ran {} alone: {} repeat, {} pass alone ({secs:.1} s)\n",
+                tested_word(repeating.len() + environment.len()),
+                repeating.len(),
+                environment.len()
+            ));
+            if repeating.is_empty() {
+                Settlement {
+                    result: crate::verdict::ENVIRONMENT_DEPENDENT,
+                    outcome: Outcome::Ok,
+                    names: Some(environment.clone()),
+                    motive: Some(crate::verdict::environment_motive(environment)),
+                    notices: vec![format!(
+                        "environment-dependent: {} pass alone on the same tree; not a PR regression",
+                        environment.join(", ")
+                    )],
+                    secs: Some(*secs),
+                    marker,
+                }
+            } else {
+                Settlement {
+                    result: "rojo",
+                    outcome: Outcome::Red {
+                        failures: repeating.clone(),
+                        detail: crate::verdict::detalle_rechazo(
+                            code,
+                            repeating,
+                            incremental,
+                            phase,
+                        ),
+                    },
+                    names: Some(repeating.clone()),
+                    motive: None,
+                    notices: if environment.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![format!(
+                            "environment-dependent (pass alone): {}",
+                            environment.join(", ")
+                        )]
+                    },
+                    secs: Some(*secs),
+                    marker,
+                }
+            }
+        }
+    }
+}
+
+/// `1 test` or `n tests` for the `[alone]` output marker.
+fn tested_word(count: usize) -> String {
+    if count == 1 {
+        "1 test".to_string()
+    } else {
+        format!("{count} tests")
+    }
 }
 
 /// Count, JUnit, failures, warnings and parallel profile of a finished run.
@@ -880,14 +1099,14 @@ pub fn deliver(
     };
     let started = std::time::Instant::now();
     let crate::tree::Ran {
-        run,
+        mut run,
         summary,
         warnings: warnings_run,
     } = crate::tree::run(&setup, git)?;
-    let warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
+    let mut warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
     let elapsed = started.elapsed().as_secs_f64().round() as u64;
     let names = crate::resumen::failure_names(summary.as_ref());
-    let (result, outcome, failures) = classify(
+    let (result, outcome, _) = classify(
         &run,
         summary.as_ref(),
         names.as_ref(),
@@ -895,28 +1114,62 @@ pub fn deliver(
         NO_RESULTS,
         true,
     );
-    let result = if result == "ok" {
+    // A red with named failures is re-run alone on the tested tree: what
+    // passes alone is machine-dependent, not a regression of the PR.
+    let rerun_tree = probado.clone().unwrap_or_else(|| tip.clone());
+    let isolation = match (&outcome, &names) {
+        (Outcome::Red { .. }, Some(failed)) if !failed.is_empty() => {
+            match crate::heredado::pedido(&req.project, &req.gestion, tool, &rerun_tree, failed) {
+                Ok(order) => isolate_same_tree(&order, failed, git),
+                Err(_) => Isolation::Unavailable,
+            }
+        }
+        _ => Isolation::Unavailable,
+    };
+    let settled = settle_red(
+        run.code,
+        names,
+        true,
+        crate::verdict::fase_roja(&run.output),
+        result,
+        outcome,
+        &isolation,
+    );
+    if let Some(marker) = settled.marker.as_deref() {
+        run.output.push_str(marker);
+    }
+    warnings.extend(settled.notices);
+    let result = if settled.result == "ok" {
         "ok-incremental"
     } else {
-        result
+        settled.result
     };
     let mut row = row(&head, result, elapsed);
     if let Some(fusion) = &probado {
         // The tree tested is this fusion, not the bare tip (/).
         row.insert("fusion".to_string(), Value::from(fusion.clone()));
     }
-    if matches!(outcome, Outcome::NoResults { .. }) {
+    if matches!(settled.outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
     }
     fill(
         &mut row,
-        (&run, summary.as_ref(), names, &warnings),
-        failures,
+        (&run, summary.as_ref(), settled.names.clone(), &warnings),
+        json!(settled.names.clone().unwrap_or_default()),
     );
+    if let Some(motive) = settled.motive.as_deref() {
+        row.insert("motivo".to_string(), Value::from(motive));
+    }
+    if let Some(secs) = settled.secs {
+        row.insert(
+            "ambiente_s".to_string(),
+            json!((secs * 100.0).round() / 100.0),
+        );
+    }
     save_log(&req.gestion, &mut row, &run.output);
     record(&req.gestion, &row)?;
     Ok(Report {
-        outcome,
+        outcome: settled.outcome,
         row,
         output: run.output,
     })
@@ -1295,7 +1548,7 @@ pub fn full(
     }
     let elapsed = started.elapsed().as_secs_f64().round() as u64;
     let names = crate::resumen::failure_names(summary.as_ref());
-    let (result, outcome, failures) = classify(
+    let (result, outcome, _) = classify(
         &run,
         summary.as_ref(),
         names.as_ref(),
@@ -1303,10 +1556,36 @@ pub fn full(
         NO_RESULTS_FULL,
         false,
     );
+    // A red with named failures is re-run alone on the tested tree: what
+    // passes alone is machine-dependent, not a regression of the PR.
+    let isolation = match (&outcome, &names) {
+        (Outcome::Red { .. }, Some(failed)) if !failed.is_empty() => {
+            match crate::heredado::pedido(&req.project, &req.gestion, tool, &tip, failed) {
+                Ok(order) => isolate_same_tree(&order, failed, git),
+                Err(_) => Isolation::Unavailable,
+            }
+        }
+        _ => Isolation::Unavailable,
+    };
+    let settled = settle_red(
+        run.code,
+        names,
+        false,
+        crate::verdict::fase_roja(&run.output),
+        result,
+        outcome,
+        &isolation,
+    );
+    if let Some(marker) = settled.marker.as_deref() {
+        run.output.push_str(marker);
+    }
+    let mut warnings = warnings;
+    warnings.extend(settled.notices);
+    let result = settled.result;
     if let Some(phase) = inherited {
         row.insert("fase_heredada".to_string(), Value::from(phase));
     }
-    if matches!(outcome, Outcome::NoResults { .. }) {
+    if matches!(settled.outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
     }
     for (k, v) in [
@@ -1332,16 +1611,25 @@ pub fn full(
     }
     fill(
         &mut row,
-        (&run, summary.as_ref(), names, &warnings),
-        failures,
+        (&run, summary.as_ref(), settled.names.clone(), &warnings),
+        json!(settled.names.clone().unwrap_or_default()),
     );
+    if let Some(motive) = settled.motive.as_deref() {
+        row.insert("motivo".to_string(), Value::from(motive));
+    }
+    if let Some(secs) = settled.secs {
+        row.insert(
+            "ambiente_s".to_string(),
+            json!((secs * 100.0).round() / 100.0),
+        );
+    }
     save_log(&req.gestion, &mut row, &run.output);
     record(&req.gestion, &row)?;
     if green(&row) {
         mark_green(git, &req.project, &req.gestion, &tree);
     }
     Ok(Report {
-        outcome,
+        outcome: settled.outcome,
         row,
         output: run.output,
     })
