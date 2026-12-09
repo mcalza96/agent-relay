@@ -53,7 +53,10 @@ impl Tienda {
     /// Store at `db` (tests).
     #[must_use]
     pub fn en(db: PathBuf) -> Self {
-        Self { observador: Opencode::en(db.clone()), db }
+        Self {
+            observador: Opencode::en(db.clone()),
+            db,
+        }
     }
 
     fn abrir(&self) -> Option<Connection> {
@@ -64,7 +67,9 @@ impl Tienda {
 }
 
 fn texto_fila(fila: &rusqlite::Row<'_>, i: usize) -> String {
-    fila.get::<_, Option<String>>(i).unwrap_or_default().unwrap_or_default()
+    fila.get::<_, Option<String>>(i)
+        .unwrap_or_default()
+        .unwrap_or_default()
 }
 
 impl Sesiones for Tienda {
@@ -73,26 +78,46 @@ impl Sesiones for Tienda {
     }
 
     fn turno(&self, sesion: &str) -> Turno {
-        let Some(base) = self.abrir() else { return Turno::default() };
-        let prompt: String = base.query_row(
-            "select data from session_message where session_id = ?1 and type = 'user'
+        let Some(base) = self.abrir() else {
+            return Turno::default();
+        };
+        let prompt: String = base
+            .query_row(
+                "select data from session_message where session_id = ?1 and type = 'user'
              order by time_created desc limit 1",
-            [sesion], |f| Ok(texto_fila(f, 0))).unwrap_or_default();
-        let shell: Vec<String> = comandos(&base, sesion).into_iter().map(|(c, _)| c).collect();
+                [sesion],
+                |f| Ok(texto_fila(f, 0)),
+            )
+            .unwrap_or_default();
+        let shell: Vec<String> = comandos(&base, sesion)
+            .into_iter()
+            .map(|(c, _)| c)
+            .collect();
         let mut stamp: Option<i64> = None;
         for columna in ["time_updated", "time_created"] {
-            stamp = base.query_row(
-                &format!("select max({columna}) from session_message where session_id = ?1"),
-                [sesion], |f| f.get(0)).ok().flatten();
+            stamp = base
+                .query_row(
+                    &format!("select max({columna}) from session_message where session_id = ?1"),
+                    [sesion],
+                    |f| f.get(0),
+                )
+                .ok()
+                .flatten();
             if stamp.is_some() {
                 break;
             }
         }
-        Turno { vivo: stamp.is_some(), prompt: texto_usuario(&prompt), shell }
+        Turno {
+            vivo: stamp.is_some(),
+            prompt: texto_usuario(&prompt),
+            shell,
+        }
     }
 
     fn commits(&self, sesion: &str) -> Vec<String> {
-        let Some(base) = self.abrir() else { return Vec::new() };
+        let Some(base) = self.abrir() else {
+            return Vec::new();
+        };
         let mut shas = Vec::new();
         for (cmd, salida) in comandos(&base, sesion) {
             if es_commit(&cmd) {
@@ -106,31 +131,58 @@ impl Sesiones for Tienda {
 
     fn trabajo(&self, sesion: &str) -> Option<(String, i64)> {
         let base = self.abrir()?;
-        let mut stmt = base.prepare(
-            "select type, time_created, data from session_message where session_id = ?1
-             and (data like '%shellID%' or data like '%jobID%')").ok()?;
-        let filas = stmt.query_map([sesion], |f| {
-            Ok((texto_fila(f, 0), f.get::<_, i64>(1).unwrap_or(0), texto_fila(f, 2)))
-        }).ok()?;
-        let (mut lanzados, mut ultima, mut cerrados): (Vec<String>, HashMap<String, i64>, HashSet<String>) =
-            (Vec::new(), HashMap::new(), HashSet::new());
+        let mut stmt = base
+            .prepare(
+                "select type, time_created, data from session_message where session_id = ?1
+             and (data like '%shellID%' or data like '%jobID%')",
+            )
+            .ok()?;
+        let filas = stmt
+            .query_map([sesion], |f| {
+                Ok((
+                    texto_fila(f, 0),
+                    f.get::<_, i64>(1).unwrap_or(0),
+                    texto_fila(f, 2),
+                ))
+            })
+            .ok()?;
+        let (mut lanzados, mut ultima, mut cerrados): (
+            Vec<String>,
+            HashMap<String, i64>,
+            HashSet<String>,
+        ) = (Vec::new(), HashMap::new(), HashSet::new());
         for (tipo, creado, datos) in filas.flatten() {
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&datos) else { continue };
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&datos) else {
+                continue;
+            };
             if tipo == "assistant" {
                 for job in trabajos_lanzados(&v) {
-                    ultima.entry(job.clone()).and_modify(|t| *t = (*t).max(creado)).or_insert(creado);
+                    ultima
+                        .entry(job.clone())
+                        .and_modify(|t| *t = (*t).max(creado))
+                        .or_insert(creado);
                     if !lanzados.contains(&job) {
                         lanzados.push(job);
                     }
                 }
             } else if tipo == "synthetic" {
-                let Some(job) = v.get("metadata").and_then(|m| m.get("jobID")).and_then(|j| j.as_str())
-                else { continue };
+                let Some(job) = v
+                    .get("metadata")
+                    .and_then(|m| m.get("jobID"))
+                    .and_then(|j| j.as_str())
+                else {
+                    continue;
+                };
                 cerrados.insert(job.to_string());
-                ultima.entry(job.to_string()).and_modify(|t| *t = (*t).max(creado)).or_insert(creado);
+                ultima
+                    .entry(job.to_string())
+                    .and_modify(|t| *t = (*t).max(creado))
+                    .or_insert(creado);
             }
         }
-        lanzados.into_iter().find(|j| !cerrados.contains(j))
+        lanzados
+            .into_iter()
+            .find(|j| !cerrados.contains(j))
             .map(|j| (j.clone(), ultima.get(&j).copied().unwrap_or(0)))
     }
 }
@@ -138,25 +190,44 @@ impl Sesiones for Tienda {
 /// `(command, output)` of every shell tool call the session ran.
 fn comandos(base: &Connection, sid: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let filas = base.prepare(
-        "select data from session_message where session_id = ?1 and type = 'assistant'")
-        .and_then(|mut s| s.query_map([sid], |f| f.get::<_, String>(0)).map(|f| f.collect::<Vec<_>>()));
+    let filas = base
+        .prepare("select data from session_message where session_id = ?1 and type = 'assistant'")
+        .and_then(|mut s| {
+            s.query_map([sid], |f| f.get::<_, String>(0))
+                .map(|f| f.collect::<Vec<_>>())
+        });
     for datos in filas.unwrap_or_default().into_iter().flatten() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&datos) else { continue };
-        let partes = v.get("content").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&datos) else {
+            continue;
+        };
+        let partes = v
+            .get("content")
+            .and_then(|c| c.as_array())
+            .cloned()
+            .unwrap_or_default();
         for parte in partes {
             if parte.get("type").and_then(|t| t.as_str()) != Some("tool") {
                 continue;
             }
             let estado = parte.get("state").cloned().unwrap_or_default();
-            let Some(cmd) = estado.get("input").and_then(|i| i.get("command")).and_then(|c| c.as_str())
-            else { continue };
-            out.push((cmd.to_string(), match estado.get("content") {
-                Some(serde_json::Value::Array(t)) => t.iter()
-                    .filter_map(|t| t.get("text").and_then(|t| t.as_str())).collect(),
-                Some(serde_json::Value::String(t)) => t.clone(),
-                _ => String::new(),
-            }));
+            let Some(cmd) = estado
+                .get("input")
+                .and_then(|i| i.get("command"))
+                .and_then(|c| c.as_str())
+            else {
+                continue;
+            };
+            out.push((
+                cmd.to_string(),
+                match estado.get("content") {
+                    Some(serde_json::Value::Array(t)) => t
+                        .iter()
+                        .filter_map(|t| t.get("text").and_then(|t| t.as_str()))
+                        .collect(),
+                    Some(serde_json::Value::String(t)) => t.clone(),
+                    _ => String::new(),
+                },
+            ));
         }
     }
     out
@@ -167,25 +238,37 @@ fn texto_usuario(datos: &str) -> String {
     if datos.is_empty() {
         return String::new();
     }
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(datos) else { return datos.to_string() };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(datos) else {
+        return datos.to_string();
+    };
     if let Some(t) = v.get("text").and_then(|t| t.as_str()) {
         return t.to_string();
     }
-    v.get("content").and_then(|c| c.as_array()).map(|a| {
-        a.iter().filter_map(|p| p.get("text").and_then(|t| t.as_str())).collect::<Vec<_>>().join("")
-    }).unwrap_or_default()
+    v.get("content")
+        .and_then(|c| c.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default()
 }
 
 /// Shell words of `s` (`\b` words, like the Python `re`).
 fn palabras(s: &str) -> Vec<&str> {
-    s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect()
+    s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .collect()
 }
 
 /// Whether `cmd` runs `git ... commit` in one command segment.
 fn es_commit(cmd: &str) -> bool {
     cmd.split(['|', ';', '&', '\n']).any(|trozo| {
         let ws = palabras(trozo);
-        ws.iter().position(|w| *w == "git").is_some_and(|g| ws.iter().skip(g + 1).any(|w| *w == "commit"))
+        ws.iter()
+            .position(|w| *w == "git")
+            .is_some_and(|g| ws.iter().skip(g + 1).any(|w| *w == "commit"))
     })
 }
 
@@ -193,11 +276,19 @@ fn es_commit(cmd: &str) -> bool {
 fn shas_de(salida: &str) -> Vec<String> {
     let mut shas = Vec::new();
     for linea in salida.lines() {
-        let Some(resto) = linea.trim_start().strip_prefix('[') else { continue };
+        let Some(resto) = linea.trim_start().strip_prefix('[') else {
+            continue;
+        };
         let Some(fin) = resto.find(']') else { continue };
-        let (rama, sha) = match resto[..fin].split_once(' ') { Some(p) => p, None => continue };
+        let (rama, sha) = match resto[..fin].split_once(' ') {
+            Some(p) => p,
+            None => continue,
+        };
         let rama_limpia = !rama.is_empty() && !rama.bytes().any(|b| b == b' ' || b == b'\t');
-        if !rama_limpia || !(7..=40).contains(&sha.len()) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !rama_limpia
+            || !(7..=40).contains(&sha.len())
+            || !sha.bytes().all(|b| b.is_ascii_hexdigit())
+        {
             continue;
         }
         if !shas.contains(&sha.to_string()) {
@@ -210,14 +301,24 @@ fn shas_de(salida: &str) -> Vec<String> {
 /// `shellID`s the assistant tools of a message launched.
 fn trabajos_lanzados(v: &serde_json::Value) -> Vec<String> {
     let mut out = Vec::new();
-    let partes = v.get("content").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+    let partes = v
+        .get("content")
+        .and_then(|c| c.as_array())
+        .cloned()
+        .unwrap_or_default();
     for parte in partes {
         if parte.get("type").and_then(|t| t.as_str()) != Some("tool") {
             continue;
         }
-        if let Some(job) = parte.get("state").and_then(|e| e.get("metadata"))
-            .and_then(|m| m.get("shellID")).and_then(|j| j.as_str()).filter(|j| !j.is_empty())
-        { out.push(job.to_string()); }
+        if let Some(job) = parte
+            .get("state")
+            .and_then(|e| e.get("metadata"))
+            .and_then(|m| m.get("shellID"))
+            .and_then(|j| j.as_str())
+            .filter(|j| !j.is_empty())
+        {
+            out.push(job.to_string());
+        }
     }
     out
 }
@@ -226,7 +327,9 @@ fn trabajos_lanzados(v: &serde_json::Value) -> Vec<String> {
 #[must_use]
 pub fn escribio_a_pm(shell: &[String], buzon: &str) -> bool {
     shell.iter().any(|c| {
-        (c.contains("inbox.py send") || c.contains("inbox send")) && envia_a(c, buzon) && !c.contains("[listo]")
+        (c.contains("inbox.py send") || c.contains("inbox send"))
+            && envia_a(c, buzon)
+            && !c.contains("[listo]")
     })
 }
 
@@ -238,8 +341,12 @@ fn envia_a(cmd: &str, buzon: &str) -> bool {
         tras = tras.strip_prefix([' ', '=']).unwrap_or(tras);
         tras = tras.strip_prefix(['\'', '"']).unwrap_or(tras);
         if tras.strip_prefix(buzon).is_some_and(|cola| {
-            cola.chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
-        }) { return true; }
+            cola.chars()
+                .next()
+                .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+        }) {
+            return true;
+        }
         resto = tras;
     }
     false
@@ -248,8 +355,16 @@ fn envia_a(cmd: &str, buzon: &str) -> bool {
 /// Summary of the last turn for the notice.
 #[must_use]
 pub fn ultimo_mensaje(turno: &Turno) -> String {
-    let plano: String = turno.prompt.split_whitespace().collect::<Vec<_>>().join(" ");
-    let texto = if plano.is_empty() { turno.shell.join(" ") } else { plano };
+    let plano: String = turno
+        .prompt
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let texto = if plano.is_empty() {
+        turno.shell.join(" ")
+    } else {
+        plano
+    };
     if texto.trim().is_empty() {
         return "(sin mensaje)".to_string();
     }
@@ -259,20 +374,38 @@ pub fn ultimo_mensaje(turno: &Turno) -> String {
 /// The gestion the mailbox belongs to (its parent when it is `inbox`).
 #[must_use]
 pub fn gestion_de(raiz: &Path) -> PathBuf {
-    if raiz.file_name().is_some_and(|n| n == "inbox") { raiz.parent().map(Path::to_path_buf).unwrap_or(raiz.into()) } else { raiz.to_path_buf() }
+    if raiz.file_name().is_some_and(|n| n == "inbox") {
+        raiz.parent().map(Path::to_path_buf).unwrap_or(raiz.into())
+    } else {
+        raiz.to_path_buf()
+    }
 }
 
 /// Fresh-job wait, ms: `umbrales.json` over the default.
 #[must_use]
 pub fn tope_job_ms(raiz: &Path) -> i64 {
-    std::fs::read_to_string(gestion_de(raiz).join("umbrales.json")).ok()
+    std::fs::read_to_string(gestion_de(raiz).join("umbrales.json"))
+        .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v.get("job_tope_ms").and_then(|n| n.as_f64()).map(|n| n as i64))
-        .filter(|n| *n >= 0).unwrap_or(JOB_TOPE_MS)
+        .and_then(|v| {
+            v.get("job_tope_ms")
+                .and_then(|n| n.as_f64())
+                .map(|n| n as i64)
+        })
+        .filter(|n| *n >= 0)
+        .unwrap_or(JOB_TOPE_MS)
 }
 
 /// Known STATUS states, longest first (like the Python table parser).
-const CONOCIDOS: [&str; 7] = ["in progress", "reported", "deferred", "dropped", "returned", "closed", "pending"];
+const CONOCIDOS: [&str; 7] = [
+    "in progress",
+    "reported",
+    "deferred",
+    "dropped",
+    "returned",
+    "closed",
+    "pending",
+];
 
 /// Cells of a `| a | b |` row; `None` outside a table row.
 fn celdas(linea: &str) -> Option<Vec<String>> {
@@ -281,10 +414,17 @@ fn celdas(linea: &str) -> Option<Vec<String>> {
     }
     let (mut cs, mut actual, mut esc) = (Vec::new(), String::new(), false);
     for c in linea.trim().chars() {
-        if esc { actual.push(c); esc = false; }
-        else if c == '\\' { esc = true; }
-        else if c == '|' { cs.push(actual.trim().to_string()); actual = String::new(); }
-        else { actual.push(c); }
+        if esc {
+            actual.push(c);
+            esc = false;
+        } else if c == '\\' {
+            esc = true;
+        } else if c == '|' {
+            cs.push(actual.trim().to_string());
+            actual = String::new();
+        } else {
+            actual.push(c);
+        }
     }
     cs.push(actual.trim().to_string());
     if cs.first().is_some_and(String::is_empty) {
@@ -301,7 +441,9 @@ fn estado_de(celda: &str) -> Option<&str> {
     let texto = celda.trim().trim_matches('*').trim();
     CONOCIDOS.iter().find_map(|e| {
         texto.strip_prefix(e).filter(|cola| {
-            cola.chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            cola.chars()
+                .next()
+                .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
         })?;
         Some(*e)
     })
@@ -310,19 +452,42 @@ fn estado_de(celda: &str) -> Option<&str> {
 /// Whether the ticket's STATUS row reads `reported` (the cell wins).
 #[must_use]
 pub fn reportado(gestion: &Path, ticket: Option<&str>) -> bool {
-    let Some(t) = ticket.filter(|t| !t.is_empty() && *t != "?") else { return false };
-    let Ok(rd) = std::fs::read_dir(gestion) else { return false };
+    let Some(t) = ticket.filter(|t| !t.is_empty() && *t != "?") else {
+        return false;
+    };
+    let Ok(rd) = std::fs::read_dir(gestion) else {
+        return false;
+    };
     for entrada in rd.flatten() {
-        if !entrada.file_name().to_string_lossy().starts_with("epic-") || !entrada.path().is_dir() { continue }
-        let Ok(archivos) = std::fs::read_dir(entrada.path()) else { continue };
+        if !entrada.file_name().to_string_lossy().starts_with("epic-") || !entrada.path().is_dir() {
+            continue;
+        }
+        let Ok(archivos) = std::fs::read_dir(entrada.path()) else {
+            continue;
+        };
         for archivo in archivos.flatten() {
             let nombre = archivo.file_name().to_string_lossy().into_owned();
-            if nombre != "STATUS.md" && !(nombre.starts_with("STATUS-") && nombre.ends_with(".md")) { continue }
-            for linea in std::fs::read_to_string(archivo.path()).unwrap_or_default().lines() {
-                let Some(mut cs) = celdas(linea) else { continue };
-                if cs.len() < 2 || (cs[0] != t && !cs[0].starts_with(&format!("{t} "))) { continue }
-                while cs.len() < 4 { cs.push(String::new()); }
-                if estado_de(&cs[3]) == Some("reported") || cs[1..4].iter().any(|c| c == "reported") { return true }
+            if nombre != "STATUS.md" && !(nombre.starts_with("STATUS-") && nombre.ends_with(".md"))
+            {
+                continue;
+            }
+            for linea in std::fs::read_to_string(archivo.path())
+                .unwrap_or_default()
+                .lines()
+            {
+                let Some(mut cs) = celdas(linea) else {
+                    continue;
+                };
+                if cs.len() < 2 || (cs[0] != t && !cs[0].starts_with(&format!("{t} "))) {
+                    continue;
+                }
+                while cs.len() < 4 {
+                    cs.push(String::new());
+                }
+                if estado_de(&cs[3]) == Some("reported") || cs[1..4].iter().any(|c| c == "reported")
+                {
+                    return true;
+                }
             }
         }
     }
@@ -359,9 +524,13 @@ fn existe_glob(base: &Path, patron: &str) -> bool {
         let mut siguientes = Vec::new();
         for dir in &dirs {
             if parte.contains('*') {
-                let Ok(rd) = std::fs::read_dir(dir) else { continue };
+                let Ok(rd) = std::fs::read_dir(dir) else {
+                    continue;
+                };
                 for e in rd.flatten() {
-                    if calza(parte, &e.file_name().to_string_lossy()) && (ultimo || e.path().is_dir()) {
+                    if calza(parte, &e.file_name().to_string_lossy())
+                        && (ultimo || e.path().is_dir())
+                    {
                         siguientes.push(e.path());
                     }
                 }
@@ -384,11 +553,18 @@ pub fn artefacto(ticket: Option<&str>, gestion: &Path, expected: Option<&str>) -
             return true;
         }
     }
-    let Some(exp) = expected.filter(|e| !e.is_empty()) else { return false };
+    let Some(exp) = expected.filter(|e| !e.is_empty()) else {
+        return false;
+    };
     if exp.contains('*') {
         return existe_glob(gestion, exp);
     }
     let ruta = Path::new(exp);
-    (if ruta.is_absolute() { ruta.to_path_buf() } else { gestion.join(exp) }).exists()
+    (if ruta.is_absolute() {
+        ruta.to_path_buf()
+    } else {
+        gestion.join(exp)
+    })
+    .exists()
         || existe_glob(gestion, exp)
 }

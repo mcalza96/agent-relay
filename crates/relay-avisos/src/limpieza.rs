@@ -132,13 +132,24 @@ fn espero(pid: i64, veces: u32) -> bool {
 }
 
 /// Ends the worktree processes of a finished dev; every step hits `.wakes.log`.
-pub fn limpiar(raiz: &std::path::Path, buzon: &str, sid: &str, directorio: Option<&str>, cuando: &str) {
+pub fn limpiar(
+    raiz: &std::path::Path,
+    buzon: &str,
+    sid: &str,
+    directorio: Option<&str>,
+    cuando: &str,
+) {
     use nix::sys::signal::{kill, Signal};
     let Some(dir) = directorio.filter(|d| !d.is_empty()) else {
         return;
     };
     if !std::path::Path::new(dir).is_absolute() {
-        registra_log(raiz, buzon, cuando, &format!("limpieza falló {sid}: directorio inválido"));
+        registra_log(
+            raiz,
+            buzon,
+            cuando,
+            &format!("limpieza falló {sid}: directorio inválido"),
+        );
         return;
     }
     let tope = std::fs::canonicalize(dir)
@@ -150,7 +161,12 @@ pub fn limpiar(raiz: &std::path::Path, buzon: &str, sid: &str, directorio: Optio
             continue;
         }
         if espero(pid, 20) {
-            registra_log(raiz, buzon, cuando, &format!("limpieza {sid}: terminado {pid} (cwd en worktree)"));
+            registra_log(
+                raiz,
+                buzon,
+                cuando,
+                &format!("limpieza {sid}: terminado {pid} (cwd en worktree)"),
+            );
             continue;
         }
         let _ = kill(vivo, Signal::SIGKILL);

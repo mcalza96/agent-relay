@@ -14,12 +14,14 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use rusqlite::Connection;
 use relay_notify::mailbox::{Mailbox, SendRequest};
+use rusqlite::Connection;
 
-use crate::Error;
-use crate::evidencia::{artefacto, escribio_a_pm, gestion_de, reportado, tope_job_ms, ultimo_mensaje, Sesiones, Tienda};
+use crate::evidencia::{
+    artefacto, escribio_a_pm, gestion_de, reportado, tope_job_ms, ultimo_mensaje, Sesiones, Tienda,
+};
 use crate::limpieza::limpiar;
+use crate::Error;
 
 /// Who sends the finished-dev notices.
 pub const REMITENTE: &str = "lanzador";
@@ -53,17 +55,23 @@ pub fn leer_registro(raiz: &Path) -> Vec<Lanzamiento> {
             Ok(v) => v,
             Err(_) => continue,
         };
-        let (Some(sesion), Some(pm)) = (texto(&v, "session"), texto(&v, "pm")) else { continue };
+        let (Some(sesion), Some(pm)) = (texto(&v, "session"), texto(&v, "pm")) else {
+            continue;
+        };
         if sesion.is_empty() || pm.is_empty() {
             continue;
         }
         // Another harness owns an explicit foreign record; the opencode
         // store below would misread it as dead.
-        if v.get("harness").and_then(|h| h.as_str()).is_some_and(|h| h != "opencode") {
+        if v.get("harness")
+            .and_then(|h| h.as_str())
+            .is_some_and(|h| h != "opencode")
+        {
             continue;
         }
         out.push(Lanzamiento {
-            sesion, pm,
+            sesion,
+            pm,
             ticket: texto(&v, "ticket"),
             pedido: texto(&v, "id"),
             directorio: texto(&v, "directory"),
@@ -76,8 +84,14 @@ pub fn leer_registro(raiz: &Path) -> Vec<Lanzamiento> {
 /// A finished-dev send: the message id, or why it failed.
 pub trait Destino {
     /// Sends `texto` to `para`; opens the `ticket:<T>` obligation with it.
-    fn enviar(&mut self, para: &str, texto: &str, cuando: &str, clave: &str, objeto: Option<&str>)
-        -> Result<String, Error>;
+    fn enviar(
+        &mut self,
+        para: &str,
+        texto: &str,
+        cuando: &str,
+        clave: &str,
+        objeto: Option<&str>,
+    ) -> Result<String, Error>;
 }
 
 /// Mailboxes plus the obligation rows, like the stuck-ticket pass.
@@ -87,11 +101,20 @@ pub struct Buzones<'a> {
 }
 
 impl Destino for Buzones<'_> {
-    fn enviar(&mut self, para: &str, texto: &str, cuando: &str, clave: &str, objeto: Option<&str>)
-        -> Result<String, Error>
-    {
+    fn enviar(
+        &mut self,
+        para: &str,
+        texto: &str,
+        cuando: &str,
+        clave: &str,
+        objeto: Option<&str>,
+    ) -> Result<String, Error> {
         let r = Mailbox::new(self.raiz, para)?.send(&SendRequest {
-            sender: REMITENTE, text: texto, when: cuando, ticket: "", event: Some(clave),
+            sender: REMITENTE,
+            text: texto,
+            when: cuando,
+            ticket: "",
+            event: Some(clave),
         })?;
         if r.duplicated {
             return Ok(r.id);
@@ -109,17 +132,29 @@ impl Destino for Buzones<'_> {
 
 /// Sids in a one-per-line dedup file (a missing file reads empty).
 fn leer_marcas(ruta: &Path) -> HashSet<String> {
-    std::fs::read_to_string(ruta).unwrap_or_default()
-        .lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
+    std::fs::read_to_string(ruta)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 /// Adds `sid` under an exclusive lock (the lock the Python writers take).
 fn anotar(ruta: &Path, sid: &str) {
     use std::io::{Read, Seek, SeekFrom, Write};
-    if ruta.parent().is_some_and(|d| std::fs::create_dir_all(d).is_err()) {
+    if ruta
+        .parent()
+        .is_some_and(|d| std::fs::create_dir_all(d).is_err())
+    {
         return;
     }
-    let Ok(mut arch) = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(ruta)
+    let Ok(mut arch) = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(ruta)
     else {
         return;
     };
@@ -138,7 +173,12 @@ fn anotar(ruta: &Path, sid: &str) {
 /// Drops `sid` from a dedup file, locked.
 fn desanotar(ruta: &Path, sid: &str) {
     use std::io::{Read, Seek, SeekFrom, Write};
-    let Ok(mut arch) = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(ruta)
+    let Ok(mut arch) = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(ruta)
     else {
         return;
     };
@@ -157,9 +197,12 @@ fn desanotar(ruta: &Path, sid: &str) {
 }
 
 /// One pass over the finished devs: a notice per dev that ended silent.
-pub fn pasar_terminados(raiz: &Path, ahora_ms: i64, sesiones: &dyn Sesiones, destino: &mut dyn Destino)
-    -> Vec<String>
-{
+pub fn pasar_terminados(
+    raiz: &Path,
+    ahora_ms: i64,
+    sesiones: &dyn Sesiones,
+    destino: &mut dyn Destino,
+) -> Vec<String> {
     let mut lineas = Vec::new();
     let mut registros = leer_registro(raiz);
     if registros.is_empty() {
@@ -176,12 +219,17 @@ pub fn pasar_terminados(raiz: &Path, ahora_ms: i64, sesiones: &dyn Sesiones, des
         if hechos.contains(&r.sesion) {
             continue;
         }
-        let Some(estado) = sesiones.estado(&r.sesion) else { continue };
+        let Some(estado) = sesiones.estado(&r.sesion) else {
+            continue;
+        };
         if estado == relay_harness::sesion::Estado::Ocupada {
             continue;
         }
         let turno = sesiones.turno(&r.sesion);
-        let con_recibo = r.pedido.as_deref().is_some_and(|p| cola.join(format!("{p}.delivery")).is_file());
+        let con_recibo = r
+            .pedido
+            .as_deref()
+            .is_some_and(|p| cola.join(format!("{p}.delivery")).is_file());
         if estado == relay_harness::sesion::Estado::Inactiva && (!turno.vivo || con_recibo) {
             continue;
         }
@@ -195,7 +243,9 @@ pub fn pasar_terminados(raiz: &Path, ahora_ms: i64, sesiones: &dyn Sesiones, des
             }
             colgado = format!(
                 " Job {job} sin cierre hace {} min (tope {} min): se da por colgado.",
-                (ahora_ms - ultima).div_euclid(60_000), tope.div_euclid(60_000));
+                (ahora_ms - ultima).div_euclid(60_000),
+                tope.div_euclid(60_000)
+            );
         }
         if escribio_a_pm(&turno.shell, &r.pm) {
             limpiar(raiz, &r.pm, &r.sesion, r.directorio.as_deref(), &cuando);
@@ -203,7 +253,9 @@ pub fn pasar_terminados(raiz: &Path, ahora_ms: i64, sesiones: &dyn Sesiones, des
             hechos.insert(r.sesion.clone());
             continue;
         }
-        let nombre = r.ticket.clone()
+        let nombre = r
+            .ticket
+            .clone()
             .unwrap_or_else(|| format!("pedido {}", r.pedido.as_deref().unwrap_or(&r.sesion)));
         let muerta = estado == relay_harness::sesion::Estado::Muerta;
         let trabajo = !shas.is_empty() || reportada || hay_artefacto;
@@ -221,7 +273,11 @@ pub fn pasar_terminados(raiz: &Path, ahora_ms: i64, sesiones: &dyn Sesiones, des
         } else {
             "sesión inactiva sin commits observables"
         };
-        let evidencia = if shas.is_empty() { format!("sin commits ({causa})") } else { format!("commits {}", shas.join(" ")) };
+        let evidencia = if shas.is_empty() {
+            format!("sin commits ({causa})")
+        } else {
+            format!("commits {}", shas.join(" "))
+        };
         let texto = format!(
             "[encargo] {nombre} {que}: {evidencia} | session {} | reported: {} | último mensaje: {}. Verifica y cierra o devuelve.{colgado}",
             r.sesion, if reportada { "sí" } else { "no" }, ultimo_mensaje(&turno));
