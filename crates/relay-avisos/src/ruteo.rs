@@ -216,7 +216,7 @@ mod pruebas {
 }
 
 /// Senders of the system (`messaging.store.SISTEMA`): their wake rule is the class mode.
-pub const SISTEMA: [&str; 14] = [
+pub const SISTEMA: [&str; 16] = [
     "check",
     "wake",
     "barrido",
@@ -231,6 +231,8 @@ pub const SISTEMA: [&str; 14] = [
     "pr-watch",
     "motor",
     "main-rojo",
+    "relay",
+    "lanzables",
 ];
 const DESPIERTAN: [&str; 8] = [
     "encargo",

@@ -145,6 +145,91 @@ fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
 }
 
 #[test]
+fn a_system_bloqueo_opens_nothing_and_reminds_nobody() {
+    // M-8237/M-8291: a `[bloqueo]` from `relay` opened an obligation nobody
+    // could answer (`inbox send --to relay` is refused), so the "sigue
+    // abierto" reminder fired forever.
+    for de in ["relay", "lanzables", "motor"] {
+        assert!(!abre("[bloqueo] x", de, "PM-x", false), "{de}");
+        assert!(!abre("[bloqueo] x", de, "PM-x", true), "{de}");
+        assert!(!abre("[encargo] x", de, "PM-x", false), "{de}");
+    }
+    // A real sender still opens one.
+    assert!(abre("[bloqueo] x", "dev-T", "PM-x", false));
+
+    // A legacy row from a system sender goes silent: no reminder, no
+    // escalation, even past both terms.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let tecnica = Tecnica::default();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::encargos::abrir(&base, "PM-x", "M-7", "relay", ABIERTA, None).expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &tecnica).expect("pass");
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "reminded a system bloqueo"
+    );
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated a system bloqueo"
+    );
+    assert!(
+        tecnica.0.borrow().is_empty(),
+        "woke anyone over a system bloqueo"
+    );
+}
+
+#[test]
+fn a_system_encargo_with_an_object_closes_on_its_fact_without_reminding() {
+    // S1 still holds: a system `[encargo]` with a declared object opens one,
+    // but it closes when the fact resolves instead of reminding (the reminder
+    // would tell the PM to answer `--to lanzador`, which is refused).
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let tecnica = Tecnica::default();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    assert!(abre("[encargo] x", "lanzador", "PM-rust", true));
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
+         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"in progress\"}',
+          'test', '2026-12-08T15:00:00Z', 'o-1')",
+        [],
+    )
+    .expect("launch");
+    relay_log::encargos::abrir(&base, "PM-x", "M-9", "lanzador", ABIERTA, Some("ticket:T"))
+        .expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+
+    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica).expect("pass");
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "reminded a system encargo before its fact"
+    );
+    assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
+
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
+         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"delivered\"}',
+          'test', '2026-12-08T15:40:00Z', 'o-2')",
+        [],
+    )
+    .expect("delivery");
+    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica).expect("pass");
+    assert!(relay_log::encargos::abiertos(&base)
+        .expect("rows")
+        .is_empty());
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "reminded a fulfilled encargo"
+    );
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated a fulfilled encargo"
+    );
+}
+
+#[test]
 fn the_pass_lines_name_the_mailbox_to_wake() {
     use relay_avisos::{terminados, trabados};
     assert_eq!(

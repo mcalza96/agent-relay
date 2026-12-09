@@ -299,6 +299,31 @@ fn respuesta_al_po_sobre_encargo_con_objeto_se_rechaza() {
 }
 
 #[test]
+fn a_bloqueo_from_relay_leaves_no_obligation_and_stays_unanswerable() {
+    // M-8237/M-8291: a `[bloqueo]` from `relay` opened an obligation nobody
+    // could close, so the "sigue abierto" reminder fired forever.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let id = id_of(&send(
+        inbox,
+        "relay",
+        "PM-x",
+        "[bloqueo] skill atrasada",
+        None,
+    ));
+    assert!(abiertos(inbox).is_empty(), "relay bloqueo opened {id}");
+
+    // Answering it stays refused: `relay` takes no mail.
+    let out = send(inbox, "PM-x", "relay", "[respuesta] hecho", None);
+    assert!(!out.status.success(), "--to relay was accepted");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("remitente de sistema"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
 fn retract_cierra_solo_el_encargo_propio() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();

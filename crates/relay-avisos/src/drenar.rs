@@ -365,6 +365,7 @@ fn pasar_encargos(
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
     use crate::encargos::{clave, escalamiento, escalamiento_al_dueno, paso, recordatorio, Paso};
+    use crate::ruteo::es_sistema;
     let inbox = raiz.to_string_lossy();
     for e in relay_log::encargos::abiertos(base)? {
         if let Some(cierre) = relay_log::encargos::cumplido(base, &e)? {
@@ -372,6 +373,12 @@ fn pasar_encargos(
             reporte
                 .lineas
                 .push(format!("encargo {} de {}: {cierre}", e.id, e.para));
+            continue;
+        }
+        // A system sender takes no reply (`inbox send --to <sistema>` is
+        // refused), so its rows never remind nor escalate: they only close
+        // when their fact resolves above.
+        if es_sistema(&e.de) {
             continue;
         }
         let Some(abierta) = crate::obligaciones::epoch_of(&e.abierta_ts) else {
