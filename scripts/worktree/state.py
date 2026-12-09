@@ -272,6 +272,7 @@ class IndiceRecibos:
         por_id = {e.get("id"): e for e in self.lanzamientos}
         self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
         from messaging import store as puente  # perezoso: el puente lee por relay-log
+        import board.auto_close as _parseo  # perezoso: status ya es nativo; el parseo puro sigue en auto_close
         for pid, (datos, _path) in puente._recibos_de(root).items():
             if datos.get("status") in SIN_ENTREGA:
                 continue
@@ -279,7 +280,7 @@ class IndiceRecibos:
             # `status.recibos` admitía el recibo si su ticket O el prefijo del
             # id coincidían. Indexar por ambos conserva esa doble pertenencia
             # sin duplicar el recibo cuando los dos coinciden.
-            for ticket in {datos.get("ticket"), status.ticket_de_pedido(pid)}:
+            for ticket in {datos.get("ticket"), _parseo.ticket_de_pedido(pid)}:
                 if ticket:
                     self.por_ticket.setdefault(ticket, []).append(triple)
 
