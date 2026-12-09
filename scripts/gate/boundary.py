@@ -238,13 +238,13 @@ def _modulos_nucleo(raiz: Path) -> set[str]:
 
 
 def _familias(raiz: Path) -> dict[str, bool]:
-    """Directorio de adapters -> tiene harness.py."""
+    """Directorio de adapters -> tiene adapter.toml (marca de puerto, M-1671)."""
     out = {}
     base = raiz / "adapters"
     if base.is_dir():
         for hijo in sorted(base.iterdir()):
             if hijo.is_dir():
-                out[hijo.name] = (hijo / "harness.py").is_file()
+                out[hijo.name] = (hijo / "adapter.toml").is_file()
     return out
 
 
