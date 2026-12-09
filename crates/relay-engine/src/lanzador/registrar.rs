@@ -147,10 +147,12 @@ pub fn registrar(
         .and_then(|t| serde_json::from_str(&t).ok())
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
-    let estado = vigente
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or("lanzado");
+    let estado = relay_log::consultas::normalizar(
+        vigente
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("lanzado"),
+    );
     if !["encolado", "en_gate"].contains(&estado) {
         return Err(format!("transición {estado} → lanzado no permitida"));
     }

@@ -48,7 +48,9 @@ pub fn descartar(root: &Path, nombre: &str, motivo: &str) -> Result<Value, Strin
     }
     let git = GitCli;
     for (id, _, data) in recibos_con_ruta(root) {
-        if texto(&data, "linea") != nombre || FINAL.contains(&texto(&data, "status")) {
+        if texto(&data, "linea") != nombre
+            || FINAL.contains(&relay_log::consultas::normalizar(texto(&data, "status")))
+        {
             continue;
         }
         if integrado(&data) {

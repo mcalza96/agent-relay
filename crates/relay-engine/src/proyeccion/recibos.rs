@@ -115,7 +115,9 @@ fn estado_de_entrada(
         ".blocked" => "bloqueado".to_string(),
         ".discarded" => "descartado".to_string(),
         _ => {
-            let sit = datos.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            let sit = relay_log::consultas::normalizar(
+                datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+            );
             if ["sin_entrega", "superseded"].contains(&sit) {
                 return "descartado".to_string();
             }
@@ -134,12 +136,14 @@ fn estado_de_entrada(
 
 /// Motor state from a receipt (no harness: `lanzado` stays open, fail-closed).
 fn estado_de_recibo(recibo: &serde_json::Value) -> String {
-    let sit = recibo.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    let sit = relay_log::consultas::normalizar(
+        recibo.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+    );
     match sit {
-        "encolado" | "bloqueado" | "lanzado" | "en_gate" => return sit.to_string(),
+        "encolado" | "blocked" | "lanzado" | "en_gate" => return sit.to_string(),
         "closed" => return "cerrado".to_string(),
         "superseded" => return "superseded".to_string(),
-        "descartado" | "discarded" | "dropped" => return "descartado".to_string(),
+        "discarded" => return "descartado".to_string(),
         _ => {}
     }
     if recibo.get("excepcion").is_some() {
@@ -284,7 +288,7 @@ pub(crate) fn pedidos_vivos(
         }
         let id = e.get("id").and_then(|v| v.as_str()).unwrap_or("");
         let estado = por_id.get(id).copied().unwrap_or("encolado");
-        if crate::cola_lanzar::TERMINALES.contains(&estado) {
+        if crate::cola_lanzar::TERMINALES.contains(&relay_log::consultas::normalizar(estado)) {
             continue;
         }
         if crate::cola_lanzar::abierto(estado, false) {
@@ -313,7 +317,7 @@ pub fn vivos_por_linea(
 }
 
 pub(crate) fn es_terminal(estado: &str) -> bool {
-    crate::cola_lanzar::TERMINALES.contains(&estado)
+    crate::cola_lanzar::TERMINALES.contains(&relay_log::consultas::normalizar(estado))
 }
 
 pub(crate) fn estados_registro(estados: &(Vec<EntradaCola>, Vec<EntradaCola>), i: usize) -> &str {

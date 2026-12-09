@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Motor states, as `messaging.store.ESTADOS` plus the legacy readers.
-pub const ABIERTOS: &[&str] = &["lanzado", "en_gate", "encolado", "bloqueado"];
+pub const ABIERTOS: &[&str] = &["lanzado", "en_gate", "encolado", "blocked"];
 /// Receipt states: only open without `--retry`.
 pub const CON_RECIBO: &[&str] = &[
     "entregado",
@@ -19,8 +19,8 @@ pub const CON_RECIBO: &[&str] = &[
     "registrado",
     "firmado",
     "mergeado",
-    "cerrado",
-    "descartado",
+    "closed",
+    "discarded",
     "superseded",
     "excepcion",
 ];
@@ -28,7 +28,7 @@ pub const CON_RECIBO: &[&str] = &[
 /// stops blocking its Files once its PR exists (PR-SIN-LINEA-ABIERTA-YA-NO-FRENA).
 pub const CON_PR: &[&str] = &["registrado", "firmado", "mergeado"];
 /// Terminal motor states.
-pub const TERMINALES: &[&str] = &["cerrado", "sin_entrega", "descartado", "superseded"];
+pub const TERMINALES: &[&str] = &["closed", "sin_entrega", "discarded", "superseded"];
 /// Legacy reader states, still open.
 pub const LEGADO: &[&str] = &["vivo", "desconocido"];
 
@@ -49,6 +49,7 @@ pub struct EntradaCola {
 /// Whether a request in `estado` still blocks its ticket (`store.abierto`).
 #[must_use]
 pub fn abierto(estado: &str, retry: bool) -> bool {
+    let estado = relay_log::consultas::normalizar(estado);
     if TERMINALES.contains(&estado) {
         return false;
     }

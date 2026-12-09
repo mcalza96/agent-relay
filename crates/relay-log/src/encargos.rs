@@ -233,7 +233,7 @@ pub fn cumplido(base: &Connection, e: &Encargo) -> Result<Option<String>, Error>
         _ => return Ok(None),
     };
     for (pedido, status, head, previo) in filas {
-        if FINALES.contains(&status.as_str()) {
+        if FINALES.contains(&crate::consultas::normalizar(status.as_str())) {
             return Ok(Some(format!("{clase} {valor} {status} ({pedido})")));
         }
         match clase {

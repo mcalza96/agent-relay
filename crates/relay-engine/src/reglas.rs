@@ -59,7 +59,7 @@ pub trait Mundo {
 
 /// Statuses whose request no longer lives.
 fn final_(datos: &Value) -> bool {
-    texto(datos, "status").is_some_and(|s| FINAL.contains(&s))
+    texto(datos, "status").is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
 }
 
 fn entero(datos: &Value, clave: &str) -> Option<u64> {
@@ -127,8 +127,10 @@ impl Regla for Integrar<'_> {
         }
         // Without a record there is nothing to check: `integrate` says the line is gone.
         if let Some(ln) = self.mundo.borrow().linea(nombre) {
-            let viva = !matches!(texto(&ln, "status"), Some("closed" | "discarded"))
-                && texto(&ln, "directory").is_some_and(|d| self.mundo.borrow().existe(d));
+            let viva = !matches!(
+                relay_log::consultas::normalizar(texto(&ln, "status").unwrap_or("")),
+                "closed" | "discarded"
+            ) && texto(&ln, "directory").is_some_and(|d| self.mundo.borrow().existe(d));
             if !viva {
                 return Ok(false);
             }

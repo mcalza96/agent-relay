@@ -41,7 +41,7 @@ pub struct Pedido<'a> {
     pub harness: Option<&'a str>,
 }
 
-const FINAL: [&str; 4] = ["descartado", "superseded", "dropped", "closed"];
+const FINAL: [&str; 4] = ["discarded", "superseded", "dropped", "closed"];
 
 pub(crate) fn s<'v>(v: &'v Value, k: &str) -> Option<&'v str> {
     v.get(k).and_then(Value::as_str).filter(|t| !t.is_empty())
@@ -193,7 +193,10 @@ fn superseder(root: &Path, pid: &str, nuevo: &str) -> Result<(), String> {
         .zip(relay_core::ids::PedidoId::nuevo(pid).ok())
         .and_then(|(b, id)| relay_log::mostrar_recibo(&b, root, &id).ok().flatten())
         .and_then(|r| s(&r, "status").map(str::to_string));
-    if actual.as_deref().is_some_and(|a| FINAL.contains(&a)) {
+    if actual
+        .as_deref()
+        .is_some_and(|a| FINAL.contains(&relay_log::consultas::normalizar(a)))
+    {
         let _ = std::fs::remove_file(qdir(root).join(format!("{pid}.json.blocked")));
         return Ok(());
     }
@@ -221,6 +224,71 @@ fn superseder(root: &Path, pid: &str, nuevo: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Work worth rescuing in an earlier request (C1): a receipt that already
+/// carries a commit (delivered, integrated, …), a dirty worktree, or commits
+/// of the worktree over its launch base. Pure over the entry except for the
+/// read-only `git` probes; a missing worktree means nothing to rescue only
+/// when the receipt carries no commit either.
+#[must_use]
+pub fn trabajo_por_rescatar(root: &Path, entry: &Value) -> bool {
+    let pid = s(entry, "id").unwrap_or("");
+    if let Some(recibo) = (!pid.is_empty())
+        .then(|| {
+            relay_log::conectar(&relay_log::ruta_db(root))
+                .ok()
+                .zip(relay_core::ids::PedidoId::nuevo(pid).ok())
+                .and_then(|(b, id)| relay_log::mostrar_recibo(&b, root, &id).ok().flatten())
+        })
+        .flatten()
+    {
+        if ["commit", "pr_head", "linea_integrada"].iter().any(|k| {
+            recibo
+                .get(k)
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.is_empty())
+        }) || recibo
+            .get("pr")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n > 0)
+        {
+            return true;
+        }
+    }
+    let dir = s(entry, "directory").unwrap_or("");
+    if dir.is_empty() || !Path::new(dir).exists() {
+        return false;
+    }
+    let sucio = std::process::Command::new("git")
+        .args([
+            "-C",
+            dir,
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            ":!target/",
+        ])
+        .output()
+        .is_ok_and(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty());
+    if sucio {
+        return true;
+    }
+    let base = s(entry, "base").unwrap_or("");
+    if base.is_empty() {
+        return false;
+    }
+    std::process::Command::new("git")
+        .args(["-C", dir, "rev-list", "--count", &format!("{base}..HEAD")])
+        .output()
+        .ok()
+        .and_then(|o| {
+            o.status
+                .success()
+                .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        })
+        .and_then(|t| t.parse::<u64>().ok())
+        .is_some_and(|n| n > 0)
+}
+
 /// Enqueues the request and returns its id, or the refusal text.
 pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     let (prompt, project) = validar(q)?;
@@ -228,7 +296,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     let linea = linea_de(q, &root, &project)?;
     let qd = qdir(&root);
     std::fs::create_dir_all(&qd).map_err(|e| e.to_string())?;
-    let (uniq, data, bloqueados) = {
+    let (uniq, data, bloqueados, supersedables, conservados) = {
         let _candado = relay_request::lineas_descarte::candado_lanzar(&root)?;
         let bloqueados: Vec<String> = if q.retry {
             cola_de(&root, q.ticket, &[".json.blocked"])
@@ -261,7 +329,11 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         let previos: Vec<&Value> = log
             .iter()
             .filter(|e| s(e, "ticket") == Some(q.ticket))
-            .filter(|e| !FINAL.contains(&estado_crudo(&root, e).as_str()))
+            .filter(|e| {
+                !FINAL.contains(&relay_log::consultas::normalizar(
+                    estado_crudo(&root, e).as_str(),
+                ))
+            })
             .collect();
         if !q.retry
             && previos
@@ -294,10 +366,48 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         }
         let ruta = qd.join(format!("{uniq}.json"));
         super::reserva::escribir(&root, &ruta, &data, "encolar")?;
-        (uniq, data, bloqueados)
+        // C1: a relaunch supersedes every earlier non-terminal request of the
+        // ticket with nothing to rescue (no commit, clean worktree); one with
+        // work stays and the PM gets a single notice naming it.
+        let mut supersedables: Vec<String> = Vec::new();
+        let mut conservados: Vec<String> = Vec::new();
+        for e in previos {
+            let Some(pid) = s(e, "id").map(str::to_string) else {
+                continue;
+            };
+            if trabajo_por_rescatar(&root, e) {
+                conservados.push(pid);
+            } else {
+                supersedables.push(pid);
+            }
+        }
+        (uniq, data, bloqueados, supersedables, conservados)
     };
     for pid in bloqueados {
         superseder(&root, &pid, &uniq)?;
+    }
+    for pid in &supersedables {
+        superseder(&root, pid, &uniq)?;
+    }
+    if !conservados.is_empty() {
+        let aviso = json!({
+            "ticket": q.ticket, "pm": q.pm, "status": "blocked",
+            "id": conservados.first().cloned().unwrap_or_default(),
+        });
+        super::aviso::avisar(
+            &root,
+            None,
+            &aviso,
+            &format!(
+                "relaunch {uniq} keeps {} with work to rescue ({}): revísalo antes de perderlo",
+                if conservados.len() == 1 {
+                    "this request"
+                } else {
+                    "these requests"
+                },
+                conservados.join(", "),
+            ),
+        );
     }
     // A retry is a request like any other: without its `encolado` receipt
     // the launch finds no state to move to `lanzado`, the dev runs anyway

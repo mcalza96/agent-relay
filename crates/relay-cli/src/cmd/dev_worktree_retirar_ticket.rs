@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 /// Not a delivery yet: retired with the ticket. Any other non-final state stays.
-const SIN_ENTREGAR: [&str; 4] = ["encolado", "lanzado", "bloqueado", "sin_entrega"];
-const FINAL: [&str; 4] = ["closed", "descartado", "superseded", "dropped"];
+const SIN_ENTREGAR: [&str; 4] = ["encolado", "lanzado", "blocked", "sin_entrega"];
+const FINAL: [&str; 4] = ["closed", "discarded", "superseded", "dropped"];
 
 /// Retires every undelivered request of `ticket`; idempotent.
 pub fn retirar_ticket(
@@ -39,8 +39,10 @@ pub fn retirar_ticket(
             continue;
         }
         match estado(id) {
-            Some(s) if FINAL.contains(&s.as_str()) => {}
-            Some(s) if !SIN_ENTREGAR.contains(&s.as_str()) => conservados.push(id.into()),
+            Some(s) if FINAL.contains(&relay_log::consultas::normalizar(s.as_str())) => {}
+            Some(s) if !SIN_ENTREGAR.contains(&relay_log::consultas::normalizar(s.as_str())) => {
+                conservados.push(id.into())
+            }
             _ => {
                 descartar(root, id, motivo, git)?;
                 retirados.push(id.into());

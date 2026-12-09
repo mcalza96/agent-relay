@@ -189,3 +189,25 @@ fn closed_verified_or_integrated_deliveries_are_refused() {
     );
     assert!(integrado.dir.exists());
 }
+
+/// C6 (REQUEST-STATES-CLEAN): the discard is already logged
+/// (`.json.discarded`) but the receipt is not terminal: the event wins, the
+/// receipt is projected to `discarded` and the retry is idempotent.
+#[test]
+fn un_descartado_logueado_proyecta_el_recibo_no_terminal() {
+    let m = Mundo::nuevo();
+    m.entregar("delivered");
+    let rancio = json!({"id": ID, "status": "pending", "motivo": "ya no"});
+    std::fs::write(
+        m.root.join(".lanzar").join(format!("{ID}.json.discarded")),
+        rancio.to_string(),
+    )
+    .unwrap();
+    let (code, v, err) = m.descartar(ID, "ya no");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["status"], "discarded");
+    assert_eq!(m.recibo()["status"], "discarded");
+    let (code, v, err) = m.descartar(ID, "otra vez");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["status"], "discarded");
+}

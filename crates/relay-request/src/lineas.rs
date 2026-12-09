@@ -160,9 +160,9 @@ pub fn pr_de_linea(root: &Path, nombre: &str) -> Option<u64> {
         .iter()
         .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
         .filter(|(_, _, d)| {
-            !d.get("status")
-                .and_then(Value::as_str)
-                .is_some_and(|s| crate::register_pr::FINAL.contains(&s))
+            !d.get("status").and_then(Value::as_str).is_some_and(|s| {
+                crate::register_pr::FINAL.contains(&relay_log::consultas::normalizar(s))
+            })
         })
         .filter_map(|(_, _, d)| pr_de(d))
         .min()

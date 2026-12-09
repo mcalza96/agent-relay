@@ -118,7 +118,10 @@ pub fn line_has_live_request(root: &Path, name: &str, running: &BTreeSet<String>
             .filter(|l| !l.is_empty())
             .or_else(|| by_id.get(&id).cloned())
             .unwrap_or_default();
-        if LIVE.contains(&text(&data, "status").as_str()) && line == name {
+        if LIVE.contains(&relay_log::consultas::normalizar(
+            text(&data, "status").as_str(),
+        )) && line == name
+        {
             return true;
         }
     }

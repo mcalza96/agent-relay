@@ -88,7 +88,11 @@ fn estado_final(celda: &str) -> Option<&'static str> {
 }
 
 /// `dropped`/`closed` when the ticket has exactly one live row in that state.
-fn estado_del_ticket(gestion: &Path, ticket: &str) -> Option<&'static str> {
+///
+/// C5 helper: the reconcile reads the ticket's board state through it and
+/// supersedes its commit-less requests when the ticket is already terminal.
+#[must_use]
+pub fn estado_del_ticket(gestion: &Path, ticket: &str) -> Option<&'static str> {
     let mut epicas: Vec<_> = std::fs::read_dir(gestion)
         .ok()?
         .filter_map(Result::ok)

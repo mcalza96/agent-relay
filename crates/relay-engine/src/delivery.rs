@@ -230,7 +230,10 @@ pub fn superseded(inbox: &Path, entry: &Value, id: &str, records: &[Value]) -> V
             std::fs::read_to_string(path)
                 .ok()
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                .is_some_and(|d| !relay_log::consultas::FINALES.contains(&text(&d, "status")))
+                .is_some_and(|d| {
+                    !relay_log::consultas::FINALES
+                        .contains(&relay_log::consultas::normalizar(text(&d, "status")))
+                })
         })
         .cloned()
         .collect()
