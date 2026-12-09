@@ -1,7 +1,10 @@
 //! `Harness` trait and adapters (epic-rust, `MODULOS.md` §2.4).
 #![forbid(unsafe_code)]
 
+pub mod arrancar;
 pub mod ficticio;
+pub mod lanzar_claude;
+pub mod lanzar_opencode;
 pub mod reclamo;
 pub mod sesion;
 pub mod testkit;

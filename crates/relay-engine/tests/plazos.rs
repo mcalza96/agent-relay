@@ -212,28 +212,6 @@ fn paridad_reposo_macos() {
 }
 
 #[test]
-fn paridad_json_acotado() {
-    let f = fixture("paridad.json");
-    let r = puente::atender(&json!({"op": "json.acotado", "texto": "{\"a\": 1}", "tope": 262144}))
-        .expect("op");
-    assert_eq!(r["valor"], f["tick.json_ok"]);
-    let r = puente::atender(&json!({"op": "json.acotado", "texto": "{\"a\":", "tope": 262144}))
-        .expect("op");
-    assert!(r["valor"].is_null());
-    let grande = "x".repeat(262145);
-    let r = puente::atender(&json!({"op": "json.acotado", "texto": grande, "tope": 262144}))
-        .expect("op");
-    assert!(r["valor"].is_null());
-    let r = puente::atender(&json!({
-        "op": "json.cola",
-        "texto": "{\"sid\": \"s1\"}\nno json\n{\"sid\": \"s2\", \"x\": 1}\n",
-        "tope": 262144
-    }))
-    .expect("op");
-    assert_eq!(r["filas"], f["tick.cola"]);
-}
-
-#[test]
 fn paridad_aviso() {
     let f = fixture("aviso.json");
     let base = |caso: &str| {

@@ -8,11 +8,12 @@
 //! Fixture the adapter needs before [`verificar_contrato`]:
 //! mailbox `buzon-1` bound to session `ses-1`, session `ses-ocupada` busy,
 //! session `ses-quieta` opted out of wakes, session `ses-1` compacted
-//! (anchor-once condition c fires), session `ses-libre` plain.
+//! (anchor-once condition c fires), session `ses-caida` failed with `boom`,
+//! session `ses-libre` plain.
 //! `Ficticio` preloads exactly that in [`ficticio_para_contrato`].
 
-use relay_harness::Harness;
 use relay_harness::ficticio::Ficticio;
+use relay_harness::Harness;
 
 /// Adapter under contract, preloaded as the contract requires.
 pub fn ficticio_para_contrato() -> Ficticio {
@@ -21,6 +22,7 @@ pub fn ficticio_para_contrato() -> Ficticio {
         .con_ocupada("ses-ocupada")
         .con_no_despertable("ses-quieta")
         .con_compactada("ses-1")
+        .con_fallida("ses-caida", "boom")
 }
 
 /// Runs every case of the contract over `harness`.
@@ -37,7 +39,7 @@ pub fn verificar_contrato<H: Harness>(nombre: &str, harness: &mut H) -> Vec<Stri
         falla(
             "encontrar_sesion",
             format!(
-                "buzon-1 debia dar ses-1, dio {:?}",
+                "buzon-1 had to give ses-1, gave {:?}",
                 harness.encontrar_sesion("buzon-1")
             ),
         );
@@ -46,38 +48,41 @@ pub fn verificar_contrato<H: Harness>(nombre: &str, harness: &mut H) -> Vec<Stri
         falla(
             "encontrar_sesion",
             format!(
-                "buzon sin sesion debia dar None, dio {:?}",
+                "mailbox without session had to give None, gave {:?}",
                 harness.encontrar_sesion("buzon-nadie")
             ),
         );
     }
 
     if !harness.ocupada("ses-ocupada") {
-        falla("ocupada", "ses-ocupada esta ocupada y debia decir true".into());
+        falla("ocupada", "ses-ocupada is busy and had to say true".into());
     }
     if harness.ocupada("ses-1") {
-        falla("ocupada", "ses-1 esta libre y debia decir false".into());
+        falla("ocupada", "ses-1 is free and had to say false".into());
     }
 
     if !harness.despertable("ses-1") {
-        falla("despertable", "ses-1 acepta avisos y debia decir true".into());
+        falla(
+            "despertable",
+            "ses-1 takes notices and had to say true".into(),
+        );
     }
     if harness.despertable("ses-quieta") {
         falla(
             "despertable",
-            "ses-quieta no acepta avisos y debia decir false".into(),
+            "ses-quieta takes no notices and had to say false".into(),
         );
     }
 
     if !harness.entregar("ses-1", "aviso-1") {
-        falla("entregar", "entregar a ses-1 debia decir true".into());
+        falla("entregar", "delivering to ses-1 had to say true".into());
     }
 
     if harness.compacto_desde("ses-1", 1.0) != Some(true) {
         falla(
             "compacto_desde",
             format!(
-                "ses-1 compacto y debia dar Some(true), dio {:?}",
+                "ses-1 is compacted and had to give Some(true), gave {:?}",
                 harness.compacto_desde("ses-1", 1.0)
             ),
         );
@@ -85,18 +90,40 @@ pub fn verificar_contrato<H: Harness>(nombre: &str, harness: &mut H) -> Vec<Stri
     if harness.compacto_desde("ses-libre", 1.0) == Some(true) {
         falla(
             "compacto_desde",
-            "ses-libre no compacto y no debia dar Some(true)".into(),
+            "ses-libre is not compacted and had to not give Some(true)".into(),
+        );
+    }
+
+    if harness.sesion_fallida("ses-caida").as_deref() != Some("boom") {
+        falla(
+            "sesion_fallida",
+            format!(
+                "ses-caida failed with boom, gave {:?}",
+                harness.sesion_fallida("ses-caida")
+            ),
+        );
+    }
+    if harness.sesion_fallida("ses-1").is_some() {
+        falla(
+            "sesion_fallida",
+            "a live session is not failed and had to give None".into(),
+        );
+    }
+    if harness.sesion_fallida("ses-desconocida").is_some() {
+        falla(
+            "sesion_fallida",
+            "an unknown session is not failed and had to give None".into(),
         );
     }
 
     if harness.despertar("buzon-1", "ses-ocupada", "aviso-2") {
         falla(
             "despertar",
-            "despertar ocupado debia decir false y no entregar".into(),
+            "waking a busy session had to say false and not deliver".into(),
         );
     }
     if !harness.despertar("buzon-1", "ses-1", "aviso-3") {
-        falla("despertar", "despertar libre debia decir true".into());
+        falla("despertar", "waking a free session had to say true".into());
     }
 
     fallos
@@ -105,7 +132,10 @@ pub fn verificar_contrato<H: Harness>(nombre: &str, harness: &mut H) -> Vec<Stri
 #[test]
 fn contrato_pasa_con_ficticio() {
     let mut ficticio = ficticio_para_contrato();
-    assert_eq!(verificar_contrato("ficticio", &mut ficticio), Vec::<String>::new());
+    assert_eq!(
+        verificar_contrato("ficticio", &mut ficticio),
+        Vec::<String>::new()
+    );
     assert!(ficticio
         .entregados()
         .contains(&("ses-1".to_string(), "aviso-1".to_string())));
@@ -154,15 +184,16 @@ fn un_fallo_del_contrato_nombra_al_adapter() {
         "despertable",
         "entregar",
         "compacto_desde",
+        "sesion_fallida",
         "despertar",
     ] {
         assert!(
             fallos.iter().any(|f| f.contains(metodo)),
-            "el contrato no atrapo la rotura de {metodo}: {fallos:?}"
+            "the contract did not catch the breakage of {metodo}: {fallos:?}"
         );
     }
     assert!(
         fallos.iter().all(|f| f.contains("roto")),
-        "todo fallo debe nombrar al adapter: {fallos:?}"
+        "every failure must name the adapter: {fallos:?}"
     );
 }

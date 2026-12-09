@@ -3,59 +3,59 @@
 use relay_harness::sesion::{exigir_terminada, Estado, NoObservada, ObservarSesion, Opencode};
 use rusqlite::Connection;
 
-type Fila<'a> = (&'a str, Option<i64>, Option<i64>, Option<i64>);
+type Row<'a> = (&'a str, Option<i64>, Option<i64>, Option<i64>);
 
-fn store(filas: &[Fila]) -> (tempfile::TempDir, Opencode) {
+fn store(rows: &[Row]) -> (tempfile::TempDir, Opencode) {
     let dir = tempfile::tempdir().unwrap();
-    let ruta = dir.path().join("opencode.db");
-    let db = Connection::open(&ruta).unwrap();
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
     db.execute_batch(
         "create table session_v2 (id text primary key, parent_id text, title text, \
          directory text, time_archived integer, time_busy integer, time_idle integer);",
     )
     .unwrap();
-    for (id, archivada, ocupada, libre) in filas {
+    for (id, archived, busy, idle) in rows {
         db.execute(
             "insert into session_v2 (id, time_archived, time_busy, time_idle) values (?1, ?2, ?3, ?4)",
-            rusqlite::params![id, archivada, ocupada, libre],
+            rusqlite::params![id, archived, busy, idle],
         )
         .unwrap();
     }
-    (dir, Opencode::en(ruta))
+    (dir, Opencode::en(path))
 }
 
 #[test]
 fn opencode_reads_dead_idle_and_busy_from_session_v2() {
     let (_dir, oc) = store(&[
-        ("archivada", Some(5), Some(9), Some(1)),
-        ("libre", None, Some(10), Some(20)),
-        ("ocupada", None, Some(30), Some(20)),
-        ("nueva", None, None, None),
+        ("archived", Some(5), Some(9), Some(1)),
+        ("idle", None, Some(10), Some(20)),
+        ("busy", None, Some(30), Some(20)),
+        ("new", None, None, None),
     ]);
-    assert_eq!(oc.estado("archivada"), Ok(Estado::Muerta));
-    assert_eq!(oc.estado("libre"), Ok(Estado::Inactiva));
-    assert_eq!(oc.estado("ocupada"), Ok(Estado::Ocupada));
-    assert_eq!(oc.estado("nueva"), Ok(Estado::Inactiva));
-    assert_eq!(oc.estado("no-existe"), Ok(Estado::Muerta));
+    assert_eq!(oc.estado("archived"), Ok(Estado::Muerta));
+    assert_eq!(oc.estado("idle"), Ok(Estado::Inactiva));
+    assert_eq!(oc.estado("busy"), Ok(Estado::Ocupada));
+    assert_eq!(oc.estado("new"), Ok(Estado::Inactiva));
+    assert_eq!(oc.estado("missing"), Ok(Estado::Muerta));
 }
 
 #[test]
 fn a_store_without_the_table_or_file_is_not_observed() {
     let dir = tempfile::tempdir().unwrap();
-    let ruta = dir.path().join("opencode.db");
-    Connection::open(&ruta)
+    let path = dir.path().join("opencode.db");
+    Connection::open(&path)
         .unwrap()
         .execute_batch("create table otra (x)")
         .unwrap();
-    assert!(Opencode::en(&ruta).estado("s").is_err());
+    assert!(Opencode::en(&path).estado("s").is_err());
     assert!(Opencode::en(dir.path().join("falta.db"))
         .estado("s")
         .is_err());
 }
 
-struct Fijo(Result<Estado, NoObservada>);
+struct Fixed(Result<Estado, NoObservada>);
 
-impl ObservarSesion for Fijo {
+impl ObservarSesion for Fixed {
     fn estado(&self, _: &str) -> Result<Estado, NoObservada> {
         self.0.clone()
     }
@@ -64,23 +64,106 @@ impl ObservarSesion for Fijo {
 #[test]
 fn idle_rule_lets_finished_sessions_through_and_stops_busy_ones() {
     for e in [Estado::Muerta, Estado::Inactiva] {
-        assert_eq!(exigir_terminada(&Fijo(Ok(e)), "s", false, false), Ok(()));
+        assert_eq!(exigir_terminada(&Fixed(Ok(e)), "s", false, false), Ok(()));
     }
-    let ocupada = Fijo(Ok(Estado::Ocupada));
-    assert!(exigir_terminada(&ocupada, "s", false, false)
+    let busy = Fixed(Ok(Estado::Ocupada));
+    assert!(exigir_terminada(&busy, "s", false, false)
         .unwrap_err()
         .contains("terminada/idle"));
-    assert!(exigir_terminada(&ocupada, "s", true, true)
+    assert!(exigir_terminada(&busy, "s", true, true)
         .unwrap_err()
         .contains("repite cuando termine"));
 }
 
 #[test]
 fn an_unobserved_session_passes_only_when_delivered_or_reaped() {
-    let ciega = Fijo(Err(NoObservada("sin base".into())));
-    assert_eq!(exigir_terminada(&ciega, "s", true, false), Ok(()));
-    assert_eq!(exigir_terminada(&ciega, "s", false, true), Ok(()));
-    assert!(exigir_terminada(&ciega, "s", false, false)
+    let blind = Fixed(Err(NoObservada("sin base".into())));
+    assert_eq!(exigir_terminada(&blind, "s", true, false), Ok(()));
+    assert_eq!(exigir_terminada(&blind, "s", false, true), Ok(()));
+    assert!(exigir_terminada(&blind, "s", false, false)
         .unwrap_err()
         .contains("sin base"));
+}
+
+#[test]
+fn only_a_failed_last_idle_turn_reports_its_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("create table session_message (session_id text, type text, data text, time_created integer);").unwrap();
+    let row = |sid: &str, kind: &str, data: &str, t: i64| {
+        db.execute(
+            "insert into session_message values (?1, ?2, ?3, ?4)",
+            rusqlite::params![sid, kind, data, t],
+        )
+        .unwrap();
+    };
+    row(
+        "a",
+        "idle",
+        r#"{"outcome":"failed","error":{"message":"boom"}}"#,
+        1,
+    );
+    row(
+        "b",
+        "idle",
+        r#"{"outcome":"failed","error":{"message":"old"}}"#,
+        1,
+    );
+    row("b", "idle", r#"{"outcome":"ok"}"#, 2);
+    row("c", "idle", r#"{"outcome":"failed"}"#, 1);
+    row("d", "idle", r#"{"outcome":"failed","error":"text"}"#, 1);
+    row("e", "text", r#"{"outcome":"failed"}"#, 1);
+    row(
+        "f",
+        "idle",
+        &format!(r#"{{"outcome":"failed","x":"{}"}}"#, "z".repeat(300 * 1024)),
+        1,
+    );
+    let o = relay_harness::sesion::Opencode::en(&path);
+    let r = |s| o.ultimo_fallo(s);
+    assert_eq!(
+        [r("a"), r("b"), r("c"), r("d"), r("e"), r("f"), r("zz")],
+        [
+            Some("boom".into()),
+            None,
+            Some("unknown error".into()),
+            Some("text".into()),
+            None,
+            None,
+            None
+        ]
+    );
+    assert_eq!(
+        relay_harness::sesion::Opencode::en(dir.path().join("no.db")).ultimo_fallo("a"),
+        None
+    );
+}
+
+#[test]
+fn a_session_that_never_worked_reports_its_last_activity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("create table session_message (session_id text, type text, data text, time_created integer);").unwrap();
+    for (sid, kind, data, t) in [
+        ("quiet", "user", "{}", 5),
+        (
+            "shell",
+            "assistant",
+            r#"{"content":[{"type":"tool","state":{"input":{"command":"ls"}}}]}"#,
+            5,
+        ),
+        ("done", "idle", r#"{"outcome":"succeeded"}"#, 5),
+    ] {
+        db.execute(
+            "insert into session_message values (?1, ?2, ?3, ?4)",
+            rusqlite::params![sid, kind, data, t],
+        )
+        .unwrap();
+    }
+    let o = Opencode::en(&path);
+    assert_eq!(o.sin_trabajo_desde("quiet"), Some(5));
+    assert_eq!(o.sin_trabajo_desde("shell"), None);
+    assert_eq!(o.sin_trabajo_desde("done"), None);
 }

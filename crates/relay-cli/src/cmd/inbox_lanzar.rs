@@ -1,0 +1,109 @@
+//! `relay inbox lanzar` (RUST-91A-LANZADOR): enqueues one dev request and
+//! fires the `lanzar` event so the launcher consumer runs now.
+
+use relay_core::entorno::Sistema;
+use relay_engine::consumidor::{asegurar, Evento, MaquinaReal};
+use relay_engine::lanzador::encolar::{encolar, Pedido, PuertoOpencode};
+use relay_harness::sesion::Opencode;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+const VALORES: [&str; 7] = [
+    "--pm",
+    "--ticket",
+    "--prompt",
+    "--from",
+    "--repo",
+    "--linea",
+    "--harness",
+];
+
+/// The relay that runs the consumer: the installed skill's binary, never a
+/// dev worktree's (`invoca_consumidor`).
+fn relay() -> PathBuf {
+    let instalado = relay_engine::lanzador::comprobar::skill().join("bin/relay");
+    if instalado.is_file() {
+        instalado
+    } else {
+        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"))
+    }
+}
+
+/// Fires the `lanzar` consumer event (`projects.suelto("lanzar", root)`).
+pub fn evento_lanzar(root: &Path) {
+    let argv = vec![
+        relay().to_string_lossy().into_owned(),
+        "lanzar".into(),
+        root.to_string_lossy().into_owned(),
+    ];
+    let qd = relay_engine::lanzador::tick::qdir(root);
+    let candado = qd.join(relay_engine::lanzador::consumo::TICK_LOCK);
+    let log = relay_engine::consumidor::ruta(root, "lanzar", "log");
+    let e = Evento {
+        nombre: "lanzar",
+        raiz: root,
+        argv: &argv,
+        log: Some(&log),
+        env: &[],
+        candado: Some(&candado),
+    };
+    let _ = asegurar(&e, &MaquinaReal);
+}
+
+pub fn run(args: &[String]) -> i32 {
+    let mut pos = Vec::new();
+    let mut flags: HashMap<&str, &str> = HashMap::new();
+    let mut retry = false;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if VALORES.contains(&a) && i + 1 < args.len() {
+            flags.insert(a, &args[i + 1]);
+            i += 2;
+            continue;
+        }
+        if a == "--retry" {
+            retry = true;
+        } else {
+            pos.push(a);
+        }
+        i += 1;
+    }
+    let (Some(root), Some(pm), Some(ticket), Some(prompt)) = (
+        pos.first(),
+        flags.get("--pm"),
+        flags.get("--ticket"),
+        flags.get("--prompt"),
+    ) else {
+        eprintln!("usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--linea L] [--harness H] [--retry]");
+        return 2;
+    };
+    let root = Path::new(root);
+    let q = Pedido {
+        root,
+        pm,
+        ticket,
+        prompt,
+        sender: flags.get("--from").copied(),
+        retry,
+        project: flags.get("--repo").copied(),
+        linea: flags.get("--linea").copied(),
+        harness: flags.get("--harness").copied(),
+    };
+    let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let puerto = PuertoOpencode {
+        root: real.clone(),
+        opencode: Opencode::del_entorno(&Sistema),
+    };
+    match encolar(&q, &puerto) {
+        Ok(id) => {
+            println!("{id}");
+            evento_lanzar(&real);
+            0
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            2
+        }
+    }
+}

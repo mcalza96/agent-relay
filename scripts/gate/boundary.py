@@ -184,11 +184,10 @@ _JS_COMENTARIO = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 _TOKEN = re.compile(r"[^\W_]+")  # palabra = letras/dígitos; '_' y puntuación separan
 _DEUDA_RE = re.compile(r"^(R[0-6]|R7|T[1-4])\s+(\S+)\s+#\s*(\S+)\s*$")
 # R7 (LANZAR-LECTOR-CANDADO): el literal del directorio de cola solo vive en
-# core/paths.py (dueño) y en el lanzar.py. `(?![\w(])` deja fuera el método
+# core/paths.py (dueño); el lanzador es Rust. `(?![\w(])` deja fuera el método
 # `lanzar` y los tests no hacen política, como en R5.
 _LANZAR = re.compile(r"\.lanzar(?![\w(])")
-LECTORES_LANZAR = frozenset({"scripts/core/paths.py"}) | frozenset(
-    _ruta_nueva(c) for c in ("lanzar",))
+LECTORES_LANZAR = frozenset({"scripts/core/paths.py"})
 _NUMERICAS = frozenset({"R5", "R7"})  # deuda con conteo que solo puede achicar
 
 

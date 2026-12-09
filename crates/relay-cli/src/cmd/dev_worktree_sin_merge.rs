@@ -9,14 +9,13 @@ use crate::dev_worktree_descartar::revertir;
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::lanzamiento::entrada;
-use relay_engine::proyeccion::status::filas_status;
+use relay_engine::proyeccion::status::{lane, SOLO_LECTURA};
 use relay_git::arbol::Git;
 use relay_request::lineas_sync::metadata;
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{Map, Value};
 use std::path::Path;
 
-pub const SOLO_LECTURA: &str = "solo lectura";
 const LLAVES: [&str; 7] = [
     "id",
     "project",
@@ -26,27 +25,6 @@ const LLAVES: [&str; 7] = [
     "directory",
     "session",
 ];
-
-/// The normalized Lane of the ticket's only row in `epic-*/STATUS.md`;
-/// `None` without exactly one row (`state.lane`).
-pub fn lane(gestion: &Path, ticket: &str) -> Option<String> {
-    let filas: Vec<_> = filas_status(gestion)
-        .into_iter()
-        .filter(|(_, t, _)| t == ticket)
-        .collect();
-    let [(_, _, celdas)] = filas.as_slice() else {
-        return None;
-    };
-    let celda = celdas.get(1)?.trim_matches(|c| c == '*' || c == ' ');
-    Some(
-        celda
-            .to_lowercase()
-            .replace('-', " ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
-}
 
 pub(crate) fn exigir_limpio(git: &dyn Git, dir: &Path) -> Result<(), String> {
     let sucios = git

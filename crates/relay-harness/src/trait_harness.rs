@@ -31,6 +31,12 @@ pub trait Harness {
         None
     }
 
+    /// The error of `sesion` when its last turn ended failed, else `None`.
+    /// The launcher reaps such devs: they died without a report.
+    fn sesion_fallida(&self, _sesion: &str) -> Option<String> {
+        None
+    }
+
     /// Wake `sesion` of `buzon` with `aviso`. The engine runs `Despertar`
     /// effects through this single entry point, never through the pieces.
     fn despertar(&mut self, buzon: &str, sesion: &str, aviso: &str) -> bool {

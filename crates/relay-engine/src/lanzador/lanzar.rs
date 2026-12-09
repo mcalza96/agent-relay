@@ -1,0 +1,132 @@
+//! One request's launch (RUST-91A-LANZADOR L3): ports the control flow of
+//! `launch._launch_entry`. Before the CLI starts a failure blocks the
+//! request; after it, without a session id, the launch is uncertain and the
+//! claim stays so nobody launches a duplicate; a quota refusal returns the
+//! request to the queue and pauses the harness.
+
+use serde_json::{json, Value};
+
+/// How the CLI attempt ended without a session id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FallaCli {
+    /// The harness refused for quota; `reanudar` is its retry hint.
+    Cuota {
+        harness: String,
+        reanudar: Option<String>,
+    },
+    Otra(String),
+}
+
+/// What the launch does to the world, one method per effect.
+pub trait Mundo {
+    /// `reusar_rama` then `prepare`: the worktree marker.
+    fn preparar(&mut self, entry: &Value) -> Result<Value, String>;
+    /// Writes the claimed request (phase change).
+    fn escribir(&mut self, entry: &Value) -> Result<(), String>;
+    /// Starts the CLI with `prompt`, returning its session id.
+    fn arrancar(&mut self, entry: &Value, prompt: &str) -> Result<String, FallaCli>;
+    /// The session id the harness store has for this request (fallback).
+    fn sesion_recuperada(&mut self, entry: &Value) -> Option<String>;
+    /// Records the session (log, sessions file, `lanzado` receipt).
+    fn registrar(&mut self, entry: &Value, sid: &str) -> Result<(), String>;
+    /// The session a concurrent launcher already recorded for this request.
+    fn registrada(&mut self, id: &str) -> Option<String>;
+    /// `.json.claim` → `suffix` (`.json` back to the queue, `.blocked`).
+    fn mover(&mut self, entry: &mut Value, sufijo: &str) -> Result<(), String>;
+    fn pausar_harness(&mut self, harness: &str, reanudar: Option<&str>);
+    fn avisar(&mut self, entry: &Value, msg: &str);
+    fn omitir_tick(&mut self, motivo: &str);
+    /// The dev prompt for the prepared entry.
+    fn prompt(&mut self, entry: &Value) -> String;
+}
+
+fn poner(entry: &mut Value, pares: &[(&str, Value)]) {
+    if let Some(m) = entry.as_object_mut() {
+        for (k, v) in pares {
+            m.insert((*k).to_string(), v.clone());
+        }
+    }
+}
+
+fn id(entry: &Value) -> String {
+    entry
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+/// The session id, or `None` when nothing was launched (blocked, returned
+/// to the queue or uncertain).
+pub fn lanzar(m: &mut impl Mundo, entry: &mut Value, ahora: i64) -> Option<String> {
+    // Before the CLI: any refusal blocks the request.
+    let antes = (|| -> Result<String, String> {
+        let marca = m.preparar(entry)?;
+        if let (Some(e), Some(d)) = (entry.as_object_mut(), marca.as_object()) {
+            for (k, v) in d {
+                e.insert(k.clone(), v.clone());
+            }
+        }
+        poner(
+            entry,
+            &[("isolation", json!(1)), ("fase", json!("preparado"))],
+        );
+        m.escribir(entry)?;
+        let prompt = m.prompt(entry);
+        poner(
+            entry,
+            &[("fase", json!("cli")), ("cli_desde", json!(ahora))],
+        );
+        m.escribir(entry)?;
+        Ok(prompt)
+    })();
+    let prompt = match antes {
+        Ok(p) => p,
+        Err(e) => {
+            poner(entry, &[("status", json!("blocked")), ("error", json!(e))]);
+            let _ = m.escribir(entry);
+            let _ = m.mover(entry, ".blocked");
+            m.avisar(entry, &format!("preparación rechazada antes del CLI: {e}. Revisa cualquier worktree conservado."));
+            return None;
+        }
+    };
+    let sid = match m.arrancar(entry, &prompt) {
+        Ok(sid) => Ok(sid),
+        Err(FallaCli::Cuota { harness, reanudar }) => {
+            poner(
+                entry,
+                &[("status", json!("pending")), ("error", Value::Null)],
+            );
+            if let Some(o) = entry.as_object_mut() {
+                o.remove("launcher_pid");
+            }
+            let _ = m.escribir(entry);
+            let _ = m.mover(entry, ".json");
+            m.pausar_harness(&harness, reanudar.as_deref());
+            m.omitir_tick(&format!(
+                "cuota {harness} agotada; pedido {} devuelto a la cola",
+                id(entry)
+            ));
+            return None;
+        }
+        Err(FallaCli::Otra(e)) => m.sesion_recuperada(entry).ok_or(e),
+    };
+    match sid.and_then(|s| m.registrar(entry, &s).map(|()| s)) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            if let Some(previa) = m.registrada(&id(entry)) {
+                return Some(previa);
+            }
+            poner(
+                entry,
+                &[("status", json!("uncertain")), ("error", json!(e))],
+            );
+            let _ = m.escribir(entry);
+            m.avisar(
+                entry,
+                &format!("inicio incierto, no reintentar automáticamente: {e}"),
+            );
+            None
+        }
+    }
+}

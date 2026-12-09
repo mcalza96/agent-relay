@@ -255,8 +255,7 @@ def registrar(root: str) -> None:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(fila, ensure_ascii=False) + "\n")
-        from worktree.state import lanzar_modulo
-        _recorta_tick_log = lanzar_modulo()._recorta_tick_log
+        from core.consumer import recorta_log as _recorta_tick_log
         _recorta_tick_log(path, CARGA_MAX_LINEAS)
         with open(marca, "w", encoding="utf-8") as f:
             f.write(minuto)

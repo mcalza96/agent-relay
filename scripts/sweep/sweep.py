@@ -6,7 +6,7 @@ No despierta buzones: el despertar lo lanza `inbox.send` en su propio proceso
 sus pasos propios (reap, pty).
 
 RUST-50: las decisiones del fondo (arriendos en `core.consumer`, arriendo del
-tick en `launcher.deadline_tick`, reloj sin reposo en `core.reposo` y
+tick en el consumidor nativo `relay lanzar`, reloj sin reposo en `core.reposo` y
 `messaging.reposo_macos`, formato de avisos en `core.sweep_primitives`)
 viven en `relay motor`; este barrido las llama por los puentes y convive con
 el daemon hasta que RUST-53A lo retire de launchd.
@@ -42,6 +42,7 @@ import messaging.mailbox as inbox
 import messaging.routing as ruteo
 import wakeup.sessions as pm_sessions
 import core.projects as proyectos
+import launcher.load as carga
 import core.roles as roles
 import wakeup.fresh_service as servicio_fresco
 import sweep.skill_sync as skill_al_dia
@@ -677,13 +678,28 @@ def marcar_barrido(repo: str, casa: str | None = None) -> None:
 
 
 def _tick_gestion(root: str, project: str) -> list[str]:
-    from worktree.state import lanzar_modulo
-    lanzar = lanzar_modulo()  # perezoso: el núcleo no se importa para barrer sin tick
-    try:
-        sid = lanzar.tick(root, project=project)
+    try:  # RUST-91A-LANZADOR: the native consumer runs the tick
+        proyectos.suelto("lanzar", root, "--repo", project) if project else proyectos.suelto("lanzar", root)
+        _historia_carga(root)
     except (Exception, SystemExit) as exc:
         return [f"tick: error ({exc})"]
-    return [f"tick: {sid}"] if sid else []
+    return []
+
+
+def _historia_carga(root: str) -> None:
+    """CARGA-EN-FONDO: one load row per launch, never on a pass without one.
+
+    The launcher is the Rust `relay lanzar`; a launch appends to the queue
+    log, so a log newer than the history means a launch since the last row.
+    """
+    from core.paths import queue_dir
+    log = os.path.join(queue_dir(root), "log")
+    try:
+        nuevo = os.path.getmtime(log) > os.path.getmtime(carga.ruta(root))
+    except FileNotFoundError:
+        nuevo = os.path.exists(log)
+    if nuevo:
+        carga.registrar(root)
 
 
 def _pasada_barrido_fondo(casa: str | None) -> list[str]:

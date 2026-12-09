@@ -18,6 +18,7 @@ pub struct Ficticio {
     ocupadas: HashSet<String>,
     no_despertables: HashSet<String>,
     compactadas: HashSet<String>,
+    fallidas: HashMap<String, String>,
     entregados: Vec<(String, String)>,
 }
 
@@ -52,6 +53,12 @@ impl Ficticio {
         self
     }
 
+    /// Marks the last turn of `sesion` as failed with `error`.
+    pub fn con_fallida(mut self, sesion: &str, error: &str) -> Self {
+        self.fallidas.insert(sesion.to_string(), error.to_string());
+        self
+    }
+
     /// Deliveries so far, in order.
     #[must_use]
     pub fn entregados(&self) -> &[(String, String)] {
@@ -80,5 +87,9 @@ impl Harness for Ficticio {
 
     fn compacto_desde(&self, sesion: &str, _ts: f64) -> Option<bool> {
         Some(self.compactadas.contains(sesion))
+    }
+
+    fn sesion_fallida(&self, sesion: &str) -> Option<String> {
+        self.fallidas.get(sesion).cloned()
     }
 }

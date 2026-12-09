@@ -98,11 +98,8 @@ MODULES: dict[str, tuple[str, str]] = {
     "muestreo_tokens": ("wakeup", "token_samples"),
     "servicio_fresco": ("wakeup", "fresh_service"),
     # launcher (2)
-    "lanzar": ("launcher", "launch"),
-    "drenador_dev": ("launcher", "dev_drainer"),
     "carga": ("launcher", "load"),
     "costo_fondo": ("launcher", "background_cost"),
-    "tick_plazo": ("launcher", "deadline_tick"),
     # sweep (3)
     "barrido": ("sweep", "sweep"),
     # RUST-53B: the machine loop moved to the motor; the loose post-merge

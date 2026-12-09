@@ -215,7 +215,7 @@ fn es_relay(comando: &str) -> bool {
 }
 
 /// `reserva.titulo`: one title per attempt, so a late session never clashes.
-pub(crate) fn titulo_op(payload: &Value) -> Value {
+pub fn titulo_op(payload: &Value) -> Value {
     let ticket = payload.get("ticket").and_then(Value::as_str).unwrap_or("");
     let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
     let intentos = payload.get("intentos").and_then(Value::as_i64).unwrap_or(0);
@@ -231,7 +231,7 @@ pub(crate) fn titulo_op(payload: &Value) -> Value {
 /// `reserva.vencida`: past the CLI margin (or the mtime, for phaseless
 /// claims)? Mirrors `launcher/reservas.py::_vencio`; the bridge passes the
 /// file mtime, a null mtime (unreadable file) never expires.
-pub(crate) fn vencida_op(payload: &Value) -> Value {
+pub fn vencida_op(payload: &Value) -> Value {
     let limite = payload.get("limite").and_then(Value::as_f64).unwrap_or(0.0);
     let ahora = payload.get("ahora").and_then(Value::as_f64).unwrap_or(0.0);
     if let Some(inicio) = payload.get("cli_desde").and_then(Value::as_f64) {
@@ -249,7 +249,7 @@ pub(crate) fn vencida_op(payload: &Value) -> Value {
 
 /// `reserva.accion`: return the claim to the queue or hold it uncertain?
 /// Only a sure, retryable, expired reservation without a session goes back.
-pub(crate) fn accion_op(payload: &Value) -> Value {
+pub fn accion_op(payload: &Value) -> Value {
     let seguro = payload
         .get("seguro")
         .and_then(Value::as_bool)
@@ -269,7 +269,7 @@ pub(crate) fn accion_op(payload: &Value) -> Value {
 }
 
 /// `reserva.motivo_incierto`: the single notice held with an uncertain claim.
-pub(crate) fn motivo_incierto_op(payload: &Value) -> Value {
+pub fn motivo_incierto_op(payload: &Value) -> Value {
     let fase = payload
         .get("fase")
         .and_then(Value::as_str)

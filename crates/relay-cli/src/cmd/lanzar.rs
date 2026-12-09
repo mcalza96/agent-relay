@@ -1,0 +1,201 @@
+//! `relay lanzar` (RUST-91A-LANZADOR): the launcher consumer (`launch.main`)
+//! and `relay lanzar vigia`, the watcher of one dev (`dev_drainer.Vigia`).
+
+use relay_avisos::envio::{enviar, Envio};
+use relay_core::entorno::Sistema;
+use relay_engine::avisos_real::{asistente, config_de, EntornoReal};
+use relay_engine::lanzador::consumo::tick;
+use relay_engine::lanzador::encolar::PuertoOpencode;
+use relay_engine::lanzador::tick_real::TickReal;
+use relay_engine::lanzador::uno::{uno, Resultado};
+use relay_engine::lanzador::vigia::{NoInterrumpe, Ojos, Vigia};
+use relay_harness::sesion::{interrumpir_opencode, Opencode};
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+fn flag<'a>(args: &'a [String], f: &str) -> Option<&'a str> {
+    args.iter()
+        .position(|a| a == f)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+}
+
+fn relay() -> PathBuf {
+    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"))
+}
+
+pub fn run(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("vigia") {
+        return vigia(&args[1..]);
+    }
+    let Some(root) = args.first().filter(|a| !a.starts_with("--")) else {
+        eprintln!("usage: relay lanzar ROOT [--repo P] | relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F");
+        return 2;
+    };
+    let root = std::path::absolute(root).unwrap_or_else(|_| PathBuf::from(root));
+    if !root.is_dir() {
+        eprintln!("error: no existe el buzón {}", root.display());
+        return 2;
+    }
+    let project = flag(args, "--repo").map(PathBuf::from).or_else(|| {
+        relay_engine::lanzador::cuota::registros(&root)
+            .iter()
+            .filter_map(|e| e.get("project").and_then(Value::as_str).map(PathBuf::from))
+            .find(|p| p.is_dir())
+    });
+    let relay = relay();
+    let mut lanzado: Option<String> = None;
+    let trabajar = |arriendo: &mut relay_engine::lanzador::consumo::ArriendoTick| {
+        let git = relay_git::arbol::GitCli;
+        let mut t = TickReal {
+            root: &root,
+            gestion: root.parent().unwrap_or(&root).to_path_buf(),
+            project: project.clone(),
+            relay: Some(&relay),
+            git: &git,
+            opencode: Opencode::del_entorno(&Sistema),
+            candado: None,
+        };
+        let puerto = PuertoOpencode {
+            root: root.clone(),
+            opencode: Opencode::del_entorno(&Sistema),
+        };
+        let (vivos, _) = relay_engine::lanzador::uno::Tick::vivos(&mut t);
+        relay_engine::lanzador::auto::lanzar_auto(
+            &root,
+            project.as_deref(),
+            Some(&relay),
+            vivos,
+            &puerto,
+        );
+        loop {
+            arriendo.renovar();
+            match uno(&mut t, &mut BTreeSet::new()) {
+                Resultado::Fallo => continue,
+                Resultado::Vacio => return lanzado.is_some(),
+                Resultado::Lanzado(sid) => lanzado = Some(sid),
+            }
+        }
+    };
+    tick(&root, trabajar, || {
+        crate::inbox_lanzar::evento_lanzar(&root)
+    });
+    println!(
+        "{}",
+        lanzado
+            .as_deref()
+            .unwrap_or("nada para lanzar o topes llenos")
+    );
+    0
+}
+
+struct OjosReales {
+    root: PathBuf,
+    salida: PathBuf,
+    pid: u64,
+    sid: String,
+    pm: String,
+    ticket: String,
+    harness: String,
+    opencode: Option<Opencode>,
+}
+
+impl Ojos for OjosReales {
+    fn tamano(&self) -> u64 {
+        std::fs::metadata(&self.salida).map_or(0, |m| m.len())
+    }
+    fn vivo(&self) -> bool {
+        relay_engine::lanzador::reconciliar::pid_vivo(self.pid)
+    }
+    fn herramienta(&self) -> Option<Option<(String, i64)>> {
+        let o = self
+            .opencode
+            .as_ref()
+            .filter(|_| self.harness.is_empty() || self.harness == "opencode")?;
+        Some(o.herramienta_en_curso(&self.sid))
+    }
+    fn interrumpir(&mut self) -> Result<(), NoInterrumpe> {
+        if !(self.harness.is_empty() || self.harness == "opencode") {
+            return Err(NoInterrumpe::NoSoportado);
+        }
+        let binario = relay_harness::lanzar_opencode::binario();
+        interrumpir_opencode(&binario, &self.sid).map_err(NoInterrumpe::Fallo)
+    }
+    fn avisar(&mut self, clase: &str, texto: &str) {
+        let e = Envio {
+            clase,
+            remitente: "vigilante",
+            texto,
+            ticket: Some(&self.ticket),
+            pm: Some(&self.pm),
+            ..Envio::default()
+        };
+        let entorno = EntornoReal {
+            root: self.root.clone(),
+            relay: Some(relay()),
+        };
+        let _ = enviar(&self.root, &e, &entorno);
+    }
+    fn registrar(&mut self, sin_s: u64, accion: &str, detalle: &str) {
+        let linea = serde_json::json!({"sid": self.sid, "sin_tokens_s": sin_s, "accion": accion, "detalle": detalle});
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.root.join(".vigilante-turnos.log"))
+        {
+            let _ = f.lock();
+            let _ = writeln!(f, "{linea}");
+        }
+    }
+    fn ahora_ms(&self) -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
+    }
+    fn dormir(&mut self, d: Duration) {
+        std::thread::sleep(d);
+    }
+}
+
+fn vigia(args: &[String]) -> i32 {
+    let (Some(root), Some(sid), Some(pid), Some(salida)) = (
+        args.first(),
+        flag(args, "--sid"),
+        flag(args, "--pid").and_then(|p| p.parse().ok()),
+        flag(args, "--salida"),
+    ) else {
+        eprintln!("usage: relay lanzar vigia ROOT --sid S --pid N --harness H --ticket T --pm PM --salida F");
+        return 2;
+    };
+    let root = PathBuf::from(root);
+    let po = relay_engine::avisos_real::buzon_de_rol(&root, "po")
+        .unwrap_or_else(|| relay_config::roles::PO_POR_DEFECTO.to_string());
+    let pm = flag(args, "--pm")
+        .filter(|p| !p.is_empty())
+        .map_or_else(|| po.clone(), str::to_string);
+    let topes = config_de(&root).topes;
+    let mut v = Vigia::nuevo(
+        sid,
+        flag(args, "--ticket").unwrap_or(""),
+        &pm,
+        topes.dp_turno_sin_tokens_s as u64,
+        topes.busy_largo_min,
+        asistente(&root) != po,
+    );
+    let mut o = OjosReales {
+        root: root.clone(),
+        salida: Path::new(salida).to_path_buf(),
+        pid,
+        sid: sid.into(),
+        pm,
+        ticket: flag(args, "--ticket").unwrap_or("").into(),
+        harness: flag(args, "--harness").unwrap_or("").into(),
+        opencode: Opencode::del_entorno(&Sistema),
+    };
+    v.vigilar(&mut o, Duration::from_secs(5));
+    v.eof(&mut o);
+    0
+}
