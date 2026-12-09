@@ -1,7 +1,8 @@
 //! D-41 capability gate (RUST-66 B): ports `harness.exigir_capacidades_nuevas`
 //! and its readers (`_constantes_de`, `_conocidas_de`, `_firma_adapter`,
 //! `_primitivas`) without a Python parser.
-//! The source reader is `pylit`.
+//! The source reader is `pylit`; the adapter mark (`adapter.toml`) reads
+//! through [`firma_toml`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -112,6 +113,65 @@ pub fn firma_adapter(fuente: &str, constantes: &BTreeMap<String, String>) -> Fir
         .collect()
 }
 
+/// What an adapter declares in its port mark (`adapters/<n>/adapter.toml`,
+/// `[matriz]`), without running it. Keys are capability values (or constant
+/// names, resolved through `constantes`); each entry carries `estado` plus
+/// `ticket` (pending), `evidencia` + `fecha` (verified) or `motivo`
+/// (unsupported). Unparseable text or a missing table yields no firm, like
+/// [`firma_adapter`] without a matrix.
+pub fn firma_toml(texto: &str, constantes: &BTreeMap<String, String>) -> Firma {
+    let tabla: toml::Table = texto.parse().unwrap_or_default();
+    let Some(matriz) = tabla.get("matriz").and_then(toml::Value::as_table) else {
+        return Firma::new();
+    };
+    let por_valor: BTreeMap<&str, &str> = constantes
+        .iter()
+        .map(|(n, v)| (v.as_str(), n.as_str()))
+        .collect();
+    let mut firma = Firma::new();
+    for (clave, entrada) in matriz {
+        let valor = if por_valor.contains_key(clave.as_str()) {
+            clave.clone()
+        } else if let Some(v) = constantes.get(clave) {
+            v.clone()
+        } else {
+            continue;
+        };
+        let Some(tabla) = entrada.as_table() else {
+            continue;
+        };
+        let estado = tabla
+            .get("estado")
+            .and_then(toml::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if !matches!(estado.as_str(), "verificado" | "pendiente" | "no-soporta") {
+            continue;
+        }
+        let extra = ["ticket", "evidencia", "motivo"]
+            .iter()
+            .find_map(|k| tabla.get(*k).and_then(toml::Value::as_str))
+            .map(str::to_string);
+        firma.insert(valor, (estado, extra));
+    }
+    firma
+}
+
+/// The adapter firm whatever the mark holds: the TOML matrix when the
+/// source declares one, else the Python matrix ([`firma_adapter`]). Python
+/// adapter sources never parse as a TOML table with `[matriz]`, so the
+/// fallback keeps the D-41 parity tests exact.
+fn firma_auto(fuente: &str, constantes: &BTreeMap<String, String>) -> Firma {
+    let es_toml = fuente
+        .parse::<toml::Table>()
+        .is_ok_and(|t| t.get("matriz").is_some_and(|m| m.is_table()));
+    if es_toml {
+        firma_toml(fuente, constantes)
+    } else {
+        firma_adapter(fuente, constantes)
+    }
+}
+
 /// `{capability: primitive signatures}` of the port (`_primitivas`).
 pub fn primitivas(
     fuente: &str,
@@ -177,7 +237,7 @@ pub fn exigir_capacidades_nuevas(
         .collect();
     let firmas: BTreeMap<&String, Firma> = adapter_sources
         .iter()
-        .map(|(a, f)| (a, firma_adapter(f, &head_v)))
+        .map(|(a, f)| (a, firma_auto(f, &head_v)))
         .collect();
     let viejos: BTreeSet<&String> = renombres.values().copied().collect();
     let todos: BTreeSet<&String> = firmas
@@ -187,7 +247,7 @@ pub fn exigir_capacidades_nuevas(
         .collect();
     for adapter in todos.into_iter().filter(|a| !viejos.contains(a)) {
         let origen = renombres.get(adapter).copied().unwrap_or(adapter);
-        let antes = firma_adapter(
+        let antes = firma_auto(
             base_adapter_sources.get(origen).map_or("", String::as_str),
             &base_v,
         );

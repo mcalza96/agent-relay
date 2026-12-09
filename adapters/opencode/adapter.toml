@@ -2,3 +2,69 @@
 # The core names no harness: it asks each adapter for these.
 variables_sesion = ["OPENCODE_SESSION_ID"]
 ejecutables = ["opencode", "opencode-real"]
+
+# Capability matrix of the adapter (ADAPTER-MARCA-TOML): this file is the
+# port mark. States mirror adapters/opencode/harness.py MATRIZ.
+[matriz.basica]
+estado = "verificado"
+fecha = "2026-11-22"
+evidencia = "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)"
+
+[matriz.historial]
+estado = "verificado"
+fecha = "2026-11-22"
+evidencia = "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)"
+
+[matriz.interrumpir]
+estado = "verificado"
+fecha = "2026-11-22"
+evidencia = "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)"
+
+[matriz.preguntas]
+estado = "verificado"
+fecha = "2026-11-22"
+evidencia = "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)"
+
+[matriz.borrar]
+estado = "verificado"
+fecha = "2026-11-22"
+evidencia = "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)"
+
+[matriz.lanzar]
+estado = "verificado"
+fecha = "2026-11-22"
+evidencia = "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)"
+
+[matriz.liberar]
+estado = "verificado"
+fecha = "2026-11-22"
+evidencia = "scripts/tests/test_mcp_huerfanos.py (opencode, dobles) + reporte MCP-HUERFANOS (runtime 2026-11-24)"
+
+[matriz.guard]
+estado = "pendiente"
+ticket = "GUARD-PUERTO"
+
+[matriz.entorno]
+estado = "pendiente"
+ticket = "HARNESS-MATRIZ-F2"
+
+[matriz."permisos-resume"]
+estado = "pendiente"
+ticket = "HARNESS-MATRIZ-F2"
+
+[matriz."modelo-por-rol"]
+estado = "pendiente"
+ticket = "HARNESS-MATRIZ-F2"
+
+[matriz.cuota]
+estado = "pendiente"
+ticket = "HARNESS-MATRIZ-F2"
+
+[matriz."ancla-compactacion"]
+estado = "pendiente"
+ticket = "HARNESS-MATRIZ-F2"
+
+[matriz.compactar]
+estado = "verificado"
+fecha = "2026-11-27"
+evidencia = "COMPACTAR-PM-ANTES §Mecanismo: OpenCode v2.3.1 session.compact (delivery queue) verificado en solo lectura"

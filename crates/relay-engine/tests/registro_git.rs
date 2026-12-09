@@ -91,35 +91,32 @@ fn the_d41_gate_reads_port_and_adapters_from_git() {
     use relay_engine::capacidades_harness::{
         cambia_matriz, es_de_adapter, exigir_capacidades_harness,
     };
-    assert!(es_de_adapter("scripts/harness.py") && es_de_adapter("adapters/x/harness.py"));
-    assert!(!es_de_adapter("adapters/x/y/harness.py") && !es_de_adapter("scripts/otro.py"));
-    for r in ",adapters//harness.py,adapters/x/harness.py/,/adapters/x/harness.py".split(',') {
+    assert!(es_de_adapter("scripts/harness.py") && es_de_adapter("adapters/x/adapter.toml"));
+    assert!(
+        !es_de_adapter("adapters/x/harness.py")
+            && !es_de_adapter("adapters/x/y/adapter.toml")
+            && !es_de_adapter("scripts/otro.py")
+    );
+    for r in ",adapters//adapter.toml,adapters/x/adapter.toml/,/adapters/x/adapter.toml".split(',')
+    {
         assert!(!es_de_adapter(r) && !es_de_adapter(&format!("o{r}")), "{r}");
     }
     let d = repo();
     let p = d.path();
     let puerto = "def exigir_capacidades_nuevas(): pass\nBASICA = \"basica\"\nCONOCIDAS = frozenset({BASICA})\n";
     commit(p, "scripts/harness.py", puerto);
-    let base = commit(
-        p,
-        "adapters/x/harness.py",
-        "CAPACIDADES = puerto.matriz({}, \"ev\")\n",
-    );
+    let marca = "[matriz]\n\"basica\" = { estado = \"verificado\", fecha = \"2026-11-22\", evidencia = \"ok\" }\n";
+    let base = commit(p, "adapters/x/adapter.toml", marca);
     let nuevo = format!("{puerto}NUEVA = \"nueva\"\nCONOCIDAS = frozenset({{BASICA, NUEVA}})\n");
     commit(p, "scripts/harness.py", &nuevo);
-    let head = commit(
-        p,
-        "adapters/x/harness.py",
-        "CAPACIDADES = puerto.matriz({puerto.NUEVA: \"T\"}, \"ev\")\n",
-    );
+    let pendiente =
+        format!("{marca}\"nueva\" = {{ estado = \"pendiente\", ticket = \"T-NUEVA\" }}\n");
+    let head = commit(p, "adapters/x/adapter.toml", &pendiente);
     assert!(cambia_matriz(&GitCli, p, &base, &head).unwrap());
     let e = exigir_capacidades_harness(&GitCli, p, &base, &head).unwrap_err();
     assert!(e.contains("x: nueva"), "{e}");
-    let ok = commit(
-        p,
-        "adapters/x/harness.py",
-        "CAPACIDADES = puerto.matriz({}, \"ev\")\n",
-    );
+    let completa = format!("{marca}\"nueva\" = {{ estado = \"verificado\", fecha = \"2026-11-22\", evidencia = \"ok\" }}\n");
+    let ok = commit(p, "adapters/x/adapter.toml", &completa);
     assert!(exigir_capacidades_harness(&GitCli, p, &base, &ok).is_ok());
 }
 
