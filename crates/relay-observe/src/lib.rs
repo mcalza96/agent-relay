@@ -3,6 +3,7 @@
 
 pub mod check;
 pub mod metricas;
+pub mod observar;
 pub mod panel;
 pub mod pulso;
 pub mod style;

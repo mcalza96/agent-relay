@@ -93,6 +93,8 @@ mod motor;
 mod motor_install;
 #[path = "cmd/notice.rs"]
 mod notice;
+#[path = "cmd/observar.rs"]
+mod observar;
 #[path = "cmd/panel.rs"]
 mod panel;
 #[path = "cmd/panel_live.rs"]
@@ -283,6 +285,21 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("pulso")
             .about("pulse derivation (native, RUST-81): foto|salud|estado|tope|sesiones --payload-json")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-84C: `observar` deriva indicadores y devs sobre el drenado
+    // (nativo; la reunión sigue en los puentes `observe.py`/`token_samples.py`).
+    toplevel = toplevel.subcommand(
+        Command::new("observar")
+            .about("observability derivation (native, RUST-84C): indicadores|fila|gates-resumen|dev-filas|dev-tabla|tokens-dif --payload-json")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -578,6 +595,11 @@ fn main() {
         "pulso" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(pulso::run(&args));
+        }
+        // RUST-84C: `observar` is native bridge mode (same signature).
+        "observar" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(observar::run(&args));
         }
         // RUST-12: `config show` is native; the rest of `config` stays in
         // Python until its ticket.
