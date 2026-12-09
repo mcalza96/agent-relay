@@ -82,7 +82,7 @@ def sesion_actual():
 # En esta máquina el binario real es `opencode-real`: lo instala el
 # wrapper del candado de modelo; `~/.opencode/bin/opencode` es un script
 # que hace exec al real; el PO corre bajo `opencode-real serve`.
-_EJECUTABLES = frozenset({"opencode", "opencode-real"})
+_EJECUTABLES = frozenset({"opencode", "opencode-real", "opencode-pty"})
 
 def proceso_sesion(**kw):
     return puerto.proceso_por_ejecutable(_EJECUTABLES, **kw)
