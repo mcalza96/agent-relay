@@ -131,22 +131,6 @@ fn ruta_plazo(raiz: &Path, nombre: &str, candado: Option<&Path>) -> PathBuf {
     )
 }
 
-/// Identity of the session that fires the event: a consumer is nobody's,
-/// so it never inherits who called it (AGENT_RELAY_BUZON woke the wrong
-/// mailbox when it leaked, 2026-11-29).
-const IDENTIDAD: &[&str] = &["AGENT_RELAY_BUZON"];
-
-/// The caller's environment minus its identity: what a detached consumer
-/// runs with. An empty env (2026-12-09: `inbox lanzar` passed `[]`) left the
-/// tick without HOME, PATH and SCRUM_SELF_HOSTED, so every launch a PM
-/// asked for refused agent-relay as a consumer project.
-#[must_use]
-pub fn entorno_heredado() -> Vec<(String, String)> {
-    std::env::vars()
-        .filter(|(k, _)| !IDENTIDAD.contains(&k.as_str()))
-        .collect()
-}
-
 /// What a consumer event needs from the machine: doubles answer it in tests.
 pub trait Maquina {
     fn ahora(&self) -> f64;
