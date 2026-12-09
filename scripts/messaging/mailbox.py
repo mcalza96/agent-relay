@@ -764,13 +764,15 @@ def main(argv: list[str] | None = None) -> int:
             proyectos.suelto("lanzar", args.root)  # FONDO-A-EVENTOS: el tick corre ya
             return 0
         elif args.cmd == "send":
-            if (args.msg is None) == (args.text is None): raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
+            if (args.msg is None) == (args.text is None):
+                raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
             if args.pide:
                 print(pedir(args.root, args.pide, args.ticket,
                             args.msg if args.msg is not None else args.text,
                             args.sender, args.head, args.reemplazo))
                 return 0
-            if not args.to: raise ValueError("send necesita --to (o --pide)")
+            if not args.to:
+                raise ValueError("send necesita --to (o --pide)")
             destino_valido.validar_cli(args.root, args.to)
             print(send(args.root, args.to, args.sender, args.msg if args.msg is not None else args.text, re=args.re))
         elif args.cmd == "read":

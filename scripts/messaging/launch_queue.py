@@ -36,23 +36,29 @@ _PUERTOS: list | None = None
 def _puertos() -> list:
     global _PUERTOS
     if _PUERTOS is None:
-        import harness as puerto; _PUERTOS = puerto.puertos()
+        import harness as puerto
+        _PUERTOS = puerto.puertos()
     return list(_PUERTOS)
 
 
 def sesiones_puerto(root: str) -> list[dict]:
     sesiones: list[dict] = []
     for mod in _puertos():
-        try: sesiones.extend(mod.crear(root).sesiones(root) or [])
-        except Exception: continue
+        try:
+            sesiones.extend(mod.crear(root).sesiones(root) or [])
+        except Exception:
+            continue
     return sesiones
 
 
 def turno_puerto(root: str, sid: str) -> dict:
     for mod in _puertos():
-        try: turno = mod.crear(root).ultimo_turno(sid)
-        except Exception: continue
-        if isinstance(turno, dict): return turno
+        try:
+            turno = mod.crear(root).ultimo_turno(sid)
+        except Exception:
+            continue
+        if isinstance(turno, dict):
+            return turno
     return {}
 
 
@@ -63,13 +69,17 @@ def contexto_reclamo_puerto(root: str, sid: str) -> dict | None:
     reads and sends leave its base); without it the caller falls back to
     the full turno, unchanged."""
     for mod in _puertos():
-        try: h = mod.crear(root)
-        except Exception: continue
+        try:
+            h = mod.crear(root)
+        except Exception:
+            continue
         fn = getattr(h, "_contexto_reclamo", None)
         if fn is None:
             continue
-        try: ctx = fn(sid)
-        except Exception: continue
+        try:
+            ctx = fn(sid)
+        except Exception:
+            continue
         if isinstance(ctx, dict) and ctx:
             return ctx
     return None
@@ -77,8 +87,10 @@ def contexto_reclamo_puerto(root: str, sid: str) -> dict | None:
 
 def estado_puerto(root: str, sid: str) -> str | None:
     for mod in _puertos():
-        try: est = mod.crear(root).estado(sid)
-        except Exception: continue
+        try:
+            est = mod.crear(root).estado(sid)
+        except Exception:
+            continue
         if isinstance(est, dict) and est.get("estado") in ("ocupada", "inactiva", "muerta"):
             return est["estado"]
     return None
@@ -103,8 +115,10 @@ def pending(root: str, buzon: str | None = None, sesion: str | None = None) -> s
 
 
 def age_hours(sent: str, today: datetime.datetime) -> float | None:
-    try: return (today - datetime.datetime.strptime(sent, FMT)).total_seconds() / 3600
-    except ValueError: return None
+    try:
+        return (today - datetime.datetime.strptime(sent, FMT)).total_seconds() / 3600
+    except ValueError:
+        return None
 
 
 def _infer_expected(ticket: str, prompt: str) -> str | None:
@@ -115,7 +129,8 @@ def _infer_expected(ticket: str, prompt: str) -> str | None:
         pp = os.path.abspath(prompt) if prompt else ""
         m = re.search(r"/(epic-[^/]+)/", pp)
         return os.path.join(m.group(1), "reports", f"{ticket}.md") if m else None
-    except Exception: return None
+    except Exception:
+        return None
 
 
 def write_request(path: str, data: dict) -> None:
@@ -154,13 +169,16 @@ def pedido_abierto(root: str, ticket: str, *, retry: bool = False,
     qdir = queue_dir(root)
     # RETRY-BLOQUEADO: el sufijo se filtra antes de decidir; el binario no
     # necesita una rama nueva para distinguir por qué se reintentó.
-    patrones = ("*.json", "*.json.claim") if retry else ("*.json", "*.json.claim", "*.json.blocked")
+    patrones = ("*.json", "*.json.claim") if retry else (
+        "*.json", "*.json.claim", "*.json.blocked")
     cola = []
     for patron in patrones:
         for p in sorted(glob.glob(os.path.join(qdir, patron))):
             try:
-                with open(p, encoding="utf-8") as f: datos = json.load(f)
-            except (OSError, ValueError): continue
+                with open(p, encoding="utf-8") as f:
+                    datos = json.load(f)
+            except (OSError, ValueError):
+                continue
             if datos.get("ticket") == ticket:
                 cola.append({"id": datos.get("id") or os.path.basename(p).split(".json")[0],
                              "ticket": ticket,
@@ -182,11 +200,14 @@ def _bloqueados_de(root: str, ticket: str) -> list[str]:
     ids = []
     for p in sorted(glob.glob(os.path.join(queue_dir(root), "*.json.blocked"))):
         try:
-            with open(p, encoding="utf-8") as f: datos = json.load(f)
-        except (OSError, ValueError): continue
+            with open(p, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            continue
         if datos.get("ticket") == ticket:
             pid = datos.get("id") or os.path.basename(p).split(".json")[0]
-            if pid: ids.append(pid)
+            if pid:
+                ids.append(pid)
     return ids
 
 
@@ -203,12 +224,18 @@ def _superseder_bloqueado(root: str, pid: str, nuevo: str) -> None:
     ruta_recibo = receipt(root, pid)
     actual = None
     if ruta_recibo.exists():
-        try: actual = json.loads(ruta_recibo.read_text(encoding="utf-8")).get("status")
-        except (OSError, ValueError): actual = None
+        try:
+            actual = json.loads(ruta_recibo.read_text(encoding="utf-8")).get("status")
+        except (OSError, ValueError):
+            actual = None
     if actual in FINAL:
-        # BLOQUEO-RANCIO: el recibo ya es terminal; se retira el `.blocked` sin proyectar.
-        try: borrar_estado(os.path.join(queue_dir(root), f"{pid}.json.blocked"))
-        except OSError: pass
+        # BLOQUEO-RANCIO: el recibo ya es terminal (p. ej. superseded por otra
+        # vía), no hay nada que superseder; se retira el `.blocked` sin
+        # proyectar en vez de chocar con `superseded → superseded`.
+        try:
+            borrar_estado(os.path.join(queue_dir(root), f"{pid}.json.blocked"))
+        except OSError:
+            pass
         return
     if actual == "en_gate":
         tienda.proyectar_recibo(root, pid, "sin_entrega")  # sin tabla: el puente persiste; el rastro en dos pasos se conserva
@@ -231,33 +258,11 @@ def _review_pending(root: str, entry: dict, db_path: str | None = None) -> bool:
     return False
 
 
-def _rechazar_mecanico(root: str, ticket: str, previous: list, project: str) -> None:
-    """PM-MECHANICAL-BY-CODE 2: el relanzamiento mecánico se rehúsa con el comando del PM (solo decide `request.check_mecanico`; aquí se juntan recibos, filas del gate y fases de `[retoque]`)."""
-    if not previous:
-        return
-    intento, pid = previous[-1], (previous[-1].get("id") or "")
-    cabeza = next((d.get("commit") or d.get("sha") for i, d, _ in leer_recibos(root) if i == pid), None)
-    if not cabeza:
-        try:
-            from worktree import state as nucleo  # diferido: state importa el puerto
-            cabeza = nucleo.git(project, "rev-parse", f"refs/heads/{intento.get('branch')}")
-        except Exception:
-            return
-    if not cabeza:
-        return
-    from gate import runner as _gate, red as _rojo  # diferido: el gate cuelga del lanzador
-    filas = [{"inicio": f.get("inicio"), "resultado": f.get("resultado"), "sha": f.get("sha"),
-              "sin": f.get("sin") or [], "modo": f.get("modo"), "tiene_tests": "tests" in f,
-              "tests_nulo": f.get("tests") is None, "cruza": _rojo._cruza_completa_pre_fix(f),
-              "fallos_vacios": not f.get("fallos")} for f in _gate._filas_gate(project) if f.get("sha") == cabeza]
-    try:
-        mecanicas = ((gestion.leer(project).get("retoque") or {}).get("fases") or []) if gestion else []
-    except ValueError:
-        mecanicas = []  # config rota: sin fases no se rehúsa nada
+def _rechazar_mecanico(root: str, ticket: str, intento: str, project: str) -> None:
+    """PM-MECHANICAL-BY-CODE 2: el binario decide (`request.check_mecanico` lee recibos, gates y [retoque])."""
     rechazo = rust_puente.llamar("motor", {"op": "request.check_mecanico", "root": root,
-                                           "intento": pid, "cabeza": cabeza,
-                                           "entregado": status_recibo(root, pid) == "delivered",
-                                           "filas": filas, "mecanicas": mecanicas}).get("rechazo")
+                                           "ticket": ticket, "intento": intento,
+                                           "proyecto": project}).get("rechazo")
     if rechazo:
         raise ValueError(rechazo)
 
@@ -288,28 +293,34 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
     if not re.match(r"^[A-Za-z0-9._-]+$", ticket):
         raise ValueError(f"bad ticket {ticket!r}")
     prompt = os.path.abspath(os.path.expanduser(prompt))
-    if not os.path.isfile(prompt): raise ValueError(f"prompt not found: {prompt}")
+    if not os.path.isfile(prompt):
+        raise ValueError(f"prompt not found: {prompt}")
     if harness is not None:  # misma regla del despacho: ruta o nombre sin adapter se rechazan al encolar
         import harness as _puerto
         try: _puerto.cargar(_puerto._dir_adapters(), harness)
         except (ValueError, LookupError) as exc: raise ValueError(f"harness invalido {harness!r}: usa el nombre de un adapter registrado o nada para el del servicio ({exc})") from exc
     # Solo la cola del buzón se observa; la primitiva decide cuál es (2026-11-04).
     buzon = gestion.buzon(root) if gestion else os.path.realpath(root)
-    if buzon != os.path.realpath(root): raise ValueError(f"{root} es el proyecto, no el buzón; ¿quisiste decir {buzon}?")
-    if not os.path.isdir(root): raise ValueError(f"no existe el buzón {root}")
+    if buzon != os.path.realpath(root):
+        raise ValueError(f"{root} es el proyecto, no el buzón; ¿quisiste decir {buzon}?")
+    if not os.path.isdir(root):
+        raise ValueError(f"no existe el buzón {root}")
     origen = "resuelto desde --repo" if project is not None else "resuelto desde el cwd (sin --repo)"
     if project is None:
-        result = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True); project = result.stdout.strip() if result.returncode == 0 else ""
+        result = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        project = result.stdout.strip() if result.returncode == 0 else ""
     project = os.path.realpath(project) if project else ""
     if proyectos.es_copia_de_skill(project):
         raise ValueError(proyectos.texto_no_aplicacion(project, origen))
     if not project or not gestion or os.path.realpath(gestion.inbox_root(project)) != os.path.realpath(root):
         raise ValueError("indica --repo con el repositorio de aplicación cuyo .agent-relay/local.toml apunta a este buzón")
     linea = linea or _linea_ticket(gestion_de(root) or "", ticket)
-    if not linea: exigir_sesion_pm(root, pm, project)  # también lo exige `relay dev_worktree linea abrir`
+    if not linea:
+        exigir_sesion_pm(root, pm, project)  # también lo exige `relay dev_worktree linea abrir`
     if linea:
         ln = leer_linea(root, linea)
-        if ln["pm"] != pm or os.path.realpath(ln["project"]) != project: raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
+        if ln["pm"] != pm or os.path.realpath(ln["project"]) != project:
+            raise ValueError(f"la línea {linea} es de {ln['pm']} en {ln['project']}")
         _linea_limpia(root, linea)
     qdir = queue_dir(root)
     crear_dir_estado(qdir)
@@ -327,10 +338,15 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
                      and e.get("session")
                      and motor.estado_recibo(root, e) not in motor.TERMINALES
                      and estado_puerto(root, e["session"]) == "ocupada"), None)
-        if abierto or viva: raise ValueError(rust_puente.llamar("motor", {"op": "request.check_duplicado", "ticket": ticket, "pedido_abierto": abierto, "sesion_viva": viva})["error"])
-        previous = [e for e in registros if e.get("ticket") == ticket and status_recibo(root, e.get("id") or "") not in FINAL]
-        if previous and not retry and _review_pending(root, previous[-1]): raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
-        if retry and not no_mecanico: _rechazar_mecanico(root, ticket, previous, project)
+        if abierto or viva:
+            raise ValueError(rust_puente.llamar("motor", {"op": "request.check_duplicado",
+                             "ticket": ticket, "pedido_abierto": abierto, "sesion_viva": viva})["error"])
+        previous = [e for e in registros if e.get("ticket") == ticket
+                    and status_recibo(root, e.get("id") or "") not in FINAL]
+        if previous and not retry and _review_pending(root, previous[-1]):
+            raise ValueError(f"{ticket} tiene una entrega pendiente de revisión; solo una devolución explícita del PM permite --retry")
+        if retry and not no_mecanico and previous:
+            _rechazar_mecanico(root, ticket, previous[-1].get("id") or "", project or "")
         exigir_descongelado(root, project, ticket, lanzables._archivos_ticket, gestion)
         stamp = datetime.datetime.now().astimezone().strftime("%Y%m%d%H%M%S")
         uniq = f"{ticket}--{pm}--{stamp}-{os.getpid()}"
@@ -338,13 +354,18 @@ def lanzar(root: str, pm: str, ticket: str, prompt: str, sender: str | None = No
         counter = 0
         known_ids = {e.get("id") for e in registros}
         while os.path.exists(path) or os.path.basename(path)[:-5] in known_ids:
-            counter += 1; path = os.path.join(qdir, f"{uniq}-{counter}.json")
+            counter += 1
+            path = os.path.join(qdir, f"{uniq}-{counter}.json")
         uniq = os.path.basename(path)[:-5]
         expected = _infer_expected(ticket, prompt)
-        data = {"id": uniq, "pm": pm, "ticket": ticket, "prompt": prompt, "from": sender, "created": now(), "status": "pending", "retry": retry, "project": project, "harness": harness}
-        if expected: data["expected"] = expected
-        if linea: data["linea"] = linea
-        if no_mecanico: data["no_mecanico"] = no_mecanico
+        data = {"id": uniq, "pm": pm, "ticket": ticket, "prompt": prompt, "from": sender,
+                "created": now(), "status": "pending", "retry": retry, "project": project, "harness": harness}
+        if expected:
+            data["expected"] = expected
+        if linea:
+            data["linea"] = linea
+        if no_mecanico:
+            data["no_mecanico"] = no_mecanico
         escribir_estado(path, data)
     for pid in bloqueados:
         _superseder_bloqueado(root, pid, uniq)

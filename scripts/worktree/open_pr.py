@@ -1,7 +1,7 @@
 """MOTOR-REGISTRAR: la única primitiva que abre la PR (de pedido o de línea).
 
 Empuja la rama, reutiliza la PR abierta si ya existe y, si no, la crea. No firma,
-mergea ni cambia la base: solo deja la PR lista para que el motor la
+no mergea y no cambia la base: solo deja la PR lista para que el motor la
 registre por pedido o, si el ticket declaró línea, con `via_linea=True`.
 RUST-62: the pure decisions live in `relay request register-pr`; git/gh stay here.
 """
@@ -12,6 +12,7 @@ from core import rust_puente
 from worktree import state as nucleo
 
 
+
 def _decidir(op: str, payload: dict):  # a binary decision; its rejection is a ValueError
     salida = rust_puente.llamar("request register-pr", {"op": op, **payload})
     if isinstance(salida, dict) and salida.get("error"):
@@ -20,9 +21,9 @@ def _decidir(op: str, payload: dict):  # a binary decision; its rejection is a V
 
 
 def _recibo_lite(datos: dict) -> dict:  # the receipt fields the binary reads
-    return {"id": datos.get("id"), "ticket": datos.get("ticket"),
-            "rama": datos.get("branch"), "estado": datos.get("status"),
-            "sha": datos.get("commit") or datos.get("sha"), "pr": datos.get("pr"),
+    return {"id": datos.get("id"), "ticket": datos.get("ticket"), "rama": datos.get("branch"),
+            "estado": datos.get("status"), "sha": datos.get("commit") or datos.get("sha"),
+            "pr": datos.get("pr"),
             "pr_rama": datos.get("pr_branch") or datos.get("pr_abierta_rama"),
             "pr_abierta": datos.get("pr_abierta"),
             "pr_abierta_rama": datos.get("pr_abierta_rama")}
@@ -30,7 +31,8 @@ def _recibo_lite(datos: dict) -> dict:  # the receipt fields the binary reads
 
 def tickets_por_id(root: str) -> dict[str, str]:
     """id → ticket según el log de lanzamientos; completa recibos escritos sin `ticket`."""
-    return {e["id"]: e["ticket"] for e in nucleo.launch_records(root) if e.get("id") and e.get("ticket")}
+    return {e["id"]: e["ticket"] for e in nucleo.launch_records(root)
+            if e.get("id") and e.get("ticket")}
 
 
 def _entradas(root: str) -> tuple:  # receipts + id→ticket for the binary
@@ -45,8 +47,11 @@ def rama_de_pr(root: str, ticket: str):
     consulta GitHub. La PR abierta se verifica después en `asegurar` contra las
     pulls de `origin`. Un recibo viejo sin `ticket` se resuelve por su `id`.
     """
-    recibos, por_id = _entradas(root)
-    salida = _decidir("rama_de_pr", {"recibos": recibos, "por_id": por_id, "ticket": ticket})
+    por_id = tickets_por_id(root)
+    salida = _decidir("rama_de_pr", {
+        "recibos": [_recibo_lite({**datos, "id": pid})
+                    for pid, datos, _ruta in nucleo.recibos(root)],
+        "por_id": por_id, "ticket": ticket})
     if salida.get("ninguna"):
         return None
     return salida["rama"], salida["pr"]
@@ -72,3 +77,5 @@ def reusar_rama(root: str, entry: dict) -> dict:
         entry.update(base_previa=salida["base_previa"], rama_previa=salida["rama_previa"],
                      intento_previo=salida["intento_previo"])
     return entry
+
+

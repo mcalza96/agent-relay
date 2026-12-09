@@ -152,12 +152,38 @@ fn relanzamiento_mecanico_se_rehusa_con_el_comando() {
         rechazo_mecanico(root, intento, HEAD_NUEVO, false, &[], &mecanicas),
         None
     );
-    // The bridge answers the same refusal as JSON.
+    // The bridge reads receipts, gates and [retoque] itself from fixtures.
+    let d = tempfile::tempdir().unwrap();
+    let base = d.path().canonicalize().unwrap();
+    let buzon = base.join("inbox");
+    let proyecto = base.join("app");
+    std::fs::create_dir_all(buzon.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(proyecto.join(".sesiones")).unwrap();
+    std::fs::create_dir_all(proyecto.join(".agent-relay")).unwrap();
+    let nombre = proyecto.file_name().unwrap().to_str().unwrap().to_string();
+    std::fs::write(
+        buzon.join(".lanzar").join(format!("{intento}.delivery")),
+        json!({"id": intento, "commit": HEAD_NUEVO, "status": "pending"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        proyecto.join(".agent-relay/proyecto.toml"),
+        "[retoque]\ncomandos = []\nfases = [\"cargo fmt --check\", \"cargo clippy\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        proyecto.join(".sesiones/gates.jsonl"),
+        format!(
+            "{}\n",
+            json!({"inicio": "2026-12-08T10:00:00+00:00", "resultado": "ok",
+                   "sha": HEAD_NUEVO, "sin": [], "modo": "completa",
+                   "proyecto": nombre})
+        ),
+    )
+    .unwrap();
     let salida = op_check_mecanico(&json!({
-        "root": root, "intento": intento, "cabeza": HEAD_NUEVO, "entregado": false,
-        "filas": [{"inicio": "2026-12-08T10:00:00+00:00", "resultado": "ok",
-                   "sha": HEAD_NUEVO, "sin": [], "modo": "completa"}],
-        "mecanicas": mecanicas,
+        "root": buzon, "ticket": TICKET, "intento": intento,
+        "proyecto": proyecto,
     }))
     .expect("el op responde");
     assert!(
@@ -165,6 +191,61 @@ fn relanzamiento_mecanico_se_rehusa_con_el_comando() {
             .get("rechazo")
             .and_then(|r| r.as_str())
             .is_some_and(|r| r.contains("relay dev_worktree entregar")),
+        "{salida}"
+    );
+    // Unknown attempt or empty head: fail open, the relaunch proceeds.
+    let salida = op_check_mecanico(&json!({
+        "root": buzon, "ticket": TICKET, "intento": "nadie--PM-x--0",
+        "proyecto": proyecto,
+    }))
+    .expect("el op responde");
+    assert_eq!(salida.get("rechazo"), Some(&serde_json::Value::Null));
+}
+
+// The red phase comes from the row's own log (`[fase-roja]`), not the caller.
+#[test]
+fn rojo_mecanico_sale_del_log_de_la_fila() {
+    let d = tempfile::tempdir().unwrap();
+    let base = d.path().canonicalize().unwrap();
+    let buzon = base.join("inbox");
+    let proyecto = base.join("app");
+    let intento = "T-2--PM-x--1";
+    std::fs::create_dir_all(buzon.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(proyecto.join(".sesiones")).unwrap();
+    std::fs::create_dir_all(proyecto.join(".agent-relay")).unwrap();
+    let nombre = proyecto.file_name().unwrap().to_str().unwrap().to_string();
+    std::fs::write(
+        buzon.join(".lanzar").join(format!("{intento}.delivery")),
+        json!({"id": intento, "commit": HEAD_NUEVO, "status": "pending"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        proyecto.join(".agent-relay/proyecto.toml"),
+        "[retoque]\ncomandos = []\nfases = [\"cargo fmt --check\"]\n",
+    )
+    .unwrap();
+    let log = proyecto.join("gate.log");
+    std::fs::write(&log, "salida del gate\n[fase-roja] cargo fmt --check\n").unwrap();
+    std::fs::write(
+        proyecto.join(".sesiones/gates.jsonl"),
+        format!(
+            "{}\n",
+            json!({"inicio": "2026-12-08T11:00:00+00:00", "resultado": "rojo",
+                   "sha": HEAD_NUEVO, "sin": [], "modo": "completa", "fallos": [],
+                   "log": log, "proyecto": nombre})
+        ),
+    )
+    .unwrap();
+    let salida = op_check_mecanico(&json!({
+        "root": buzon, "ticket": TICKET, "intento": intento,
+        "proyecto": proyecto,
+    }))
+    .expect("el op responde");
+    assert!(
+        salida
+            .get("rechazo")
+            .and_then(|r| r.as_str())
+            .is_some_and(|r| r.contains("relay dev_worktree retocar")),
         "{salida}"
     );
 }
