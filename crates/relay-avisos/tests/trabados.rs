@@ -20,6 +20,10 @@ impl Ejecutor for Tecnica {
     fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
         Ok(())
     }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, _: &str) {}
 }
 
 fn fila(ticket: &str, pm: Option<&str>, motivo: Option<&str>) -> Fila {

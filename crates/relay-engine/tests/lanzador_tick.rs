@@ -2,8 +2,10 @@
 //! harness, refusals and the claim, over a fake world.
 #![allow(clippy::unwrap_used)]
 
+use relay_engine::lanzables::Fila;
 use relay_engine::lanzador::elegir::Candidato;
 use relay_engine::lanzador::uno::{uno, Resultado, Tick};
+use relay_engine::reglas::{lanzar_first, lanzar_tick};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -98,4 +100,52 @@ fn a_tick_skips_paused_exhausted_and_refused_requests_and_claims_the_first_launc
             "P4 encolado",
         ]
     );
+}
+
+fn fila(ticket: &str, motivo: Option<&str>) -> Fila {
+    Fila {
+        ticket: ticket.into(),
+        pm: Some("PM-rust".into()),
+        files: Vec::new(),
+        motivo: motivo.map(str::to_string),
+        linea: None,
+        avisar: None,
+        cumplidas: Vec::new(),
+        alertas: Vec::new(),
+    }
+}
+
+/// Contract of the motor `lanzar` rule (corte A): one launchable row with
+/// room launches exactly one with its claim; a blocked board or a full
+/// quota (folded into the motives as `sin cupo`) launches nothing, without
+/// even running the tick; a second tick never relaunches the same request.
+#[test]
+fn motor_launch_tick_launches_one_receipt_and_never_twice() {
+    let filas = vec![fila("T-0", Some("pedido P0 abierto")), fila("T-1", None)];
+    assert_eq!(lanzar_first(&filas), Some("T-1"));
+    let mut vista = BTreeSet::new();
+    let mut m = Mundo {
+        cola: vec![json!({"id": "P1", "ticket": "T-1"})],
+        ..Mundo::default()
+    };
+    assert_eq!(
+        lanzar_tick(&mut m, &filas, &mut vista),
+        Resultado::Lanzado("ses_P1".into())
+    );
+    assert_eq!(m.log, vec!["reclama P1"]);
+    // Second tick: the claim took P1 out of the queue, nothing relaunches.
+    m.cola.clear();
+    assert_eq!(lanzar_tick(&mut m, &filas, &mut vista), Resultado::Vacio);
+    assert_eq!(m.log, vec!["reclama P1"]);
+    // Blocked board, and full quota folded into the motives: no tick at all.
+    for motivo in ["pedido P1 abierto", "sin cupo"] {
+        let mut m = Mundo {
+            cola: vec![json!({"id": "P1", "ticket": "T-1"})],
+            ..Mundo::default()
+        };
+        let filas = vec![fila("T-1", Some(motivo))];
+        assert_eq!(lanzar_first(&filas), None);
+        assert_eq!(lanzar_tick(&mut m, &filas, &mut vista), Resultado::Vacio);
+        assert!(m.log.is_empty(), "a blocked tick launches nothing");
+    }
 }

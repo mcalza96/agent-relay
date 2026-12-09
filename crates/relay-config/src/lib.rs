@@ -5,6 +5,7 @@
 //! Todo tipo que se lee de disco niega campos desconocidos (M-56).
 #![forbid(unsafe_code)]
 
+pub mod cache_arbol;
 pub mod pesado;
 pub mod proyecto;
 pub mod registro;

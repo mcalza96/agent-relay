@@ -22,6 +22,8 @@ mod archivar_piernas;
 mod archivar_tableros;
 #[path = "cmd/avisos.rs"]
 mod avisos;
+#[path = "cmd/away.rs"]
+mod away;
 #[path = "cmd/check_report.rs"]
 mod check_report;
 #[path = "cmd/config.rs"]
@@ -151,6 +153,8 @@ mod status;
 mod status_escrituras;
 #[path = "cmd/status_puente.rs"]
 mod status_puente;
+#[path = "cmd/trinquete.rs"]
+mod trinquete;
 #[path = "cmd/turn_end.rs"]
 mod turn_end;
 #[path = "cmd/verify.rs"]
@@ -668,6 +672,9 @@ fn main() {
             if args.first().is_some_and(|a| a == "env-cache") {
                 std::process::exit(config::env_cache(&args[1..]));
             }
+            if args.first().is_some_and(|a| a == "cache-arbol") {
+                std::process::exit(config::cache_arbol(&args[1..]));
+            }
         }
         // RUST-32: `avisos pasar` is native (single call point for the sweep).
         "avisos" => {
@@ -684,6 +691,15 @@ fn main() {
         "lanzar" => std::process::exit(lanzar::run(&remaining(&matches, subcommand))),
         // RUST-92-DIST: `dist build|publish|update` is native (part A).
         "dist" => std::process::exit(dist::run(&remaining(&matches, subcommand))),
+        // RUST-DIST-AWAY: `publicar|update|build` are direct aliases of the
+        // native `dist` subcommands (same flags, no logic rewritten).
+        "publicar" | "update" | "build" => {
+            std::process::exit(dist::alias(canonical, &remaining(&matches, subcommand)))
+        }
+        // RUST-DIST-AWAY: `away on|off|status|merge` is native (no bridge).
+        "away" => std::process::exit(away::run(&remaining(&matches, subcommand))),
+        // RUST-DIST-AWAY: `trinquete list|suite` is native (no bridge).
+        "trinquete" => std::process::exit(trinquete::run(&remaining(&matches, subcommand))),
         // RUST-50: `motor` is native (daemon, tick, install preview).
         // The Python background keeps running until RUST-53A retires it;
         // both daemons own disjoint data.

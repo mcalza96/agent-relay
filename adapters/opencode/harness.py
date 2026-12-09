@@ -36,20 +36,11 @@ def _proyectos(): return _ctx()["proyectos"]
 def _roles(): return _ctx()["roles"]
 def _umbrales(): return _ctx()["umbrales"]
 def _nucleo(): return _ctx()["nucleo"]
-MATRIZ = puerto.matriz(
-    {puerto.GUARD: "GUARD-PUERTO",
-     puerto.ENTORNO: "HARNESS-MATRIZ-F2", puerto.PERMISOS_RESUME: "HARNESS-MATRIZ-F2",
-     puerto.MODELO_POR_ROL: "HARNESS-MATRIZ-F2", puerto.CUOTA: "HARNESS-MATRIZ-F2",
-     puerto.ANCLA_COMPACTACION: "HARNESS-MATRIZ-F2"},
-    "scripts/tests/test_harness_contrato.py::ContratoParametrizadoTest (opencode, dobles)")
-# MCP-HUERFANOS: `liberar` verificado aparte (D-41: fuera del string
-# compartido de matriz para no marcar como modificadas las demás capacidades).
-MATRIZ[puerto.LIBERAR] = puerto.estado_verificado(
-    puerto.FECHA_EVIDENCIA,
-    "scripts/tests/test_mcp_huerfanos.py (opencode, dobles) + "
-    "reporte MCP-HUERFANOS (runtime 2026-11-24)")
-MATRIZ[puerto.COMPACTAR] = puerto.estado_verificado(
-    "2026-11-27", "COMPACTAR-PM-ANTES §Mecanismo: OpenCode v2.3.1 session.compact (delivery queue) verificado en solo lectura")
+# ADAPTER-MARCA-TOML: la matriz vive en adapter.toml; este es el shim.
+import tomllib as _tomllib
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "adapter.toml"), "rb") as _f:
+    _matriz_toml = _tomllib.load(_f)["matriz"]
+MATRIZ = {cap: dict(_matriz_toml[cap]) for cap in sorted(_matriz_toml)}
 CAPACIDADES = puerto.verificadas(MATRIZ)
 # CIERRE: el archivo neutral lo entrega el puerto en `contexto`, sin cargar
 # módulos de `scripts/` por ruta (frontera R3).
@@ -82,7 +73,7 @@ def sesion_actual():
 # En esta máquina el binario real es `opencode-real`: lo instala el
 # wrapper del candado de modelo; `~/.opencode/bin/opencode` es un script
 # que hace exec al real; el PO corre bajo `opencode-real serve`.
-_EJECUTABLES = frozenset({"opencode", "opencode-real"})
+_EJECUTABLES = frozenset({"opencode", "opencode-real", "opencode-pty"})
 
 def proceso_sesion(**kw):
     return puerto.proceso_por_ejecutable(_EJECUTABLES, **kw)

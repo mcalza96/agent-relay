@@ -18,28 +18,35 @@ const VALORES: [&str; 7] = [
     "--harness",
 ];
 
-/// The relay that runs the consumer: the installed skill's binary, never a
-/// dev worktree's (`invoca_consumidor`).
-fn relay() -> PathBuf {
-    let instalado = relay_engine::lanzador::comprobar::skill().join("bin/relay");
-    if instalado.is_file() {
-        instalado
-    } else {
-        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"))
-    }
+/// The relay that runs the consumer: the installed skill's binary, never the
+/// caller's (`invoca_consumidor`). `None` while the skill has no binary (a
+/// reinstall is replacing it): falling back to the caller once let a
+/// `target/debug/relay` own the launcher lock for minutes (2026-12-09).
+pub fn relay_instalado(skill: &Path) -> Option<PathBuf> {
+    let instalado = skill.join("bin/relay");
+    instalado.is_file().then_some(instalado)
 }
 
-/// Fires the `lanzar` consumer event (`projects.suelto("lanzar", root)`).
+/// Fires the `lanzar` consumer event so the launcher runs now.
+///
+/// Without an installed binary it fires nothing: the motor's own tick takes
+/// the queue.
 pub fn evento_lanzar(root: &Path) {
+    let Some(argv_relay) = relay_instalado(&relay_engine::lanzador::comprobar::skill()) else {
+        eprintln!("relay: sin binario instalado en la skill; el motor toma la cola");
+        return;
+    };
     let argv = vec![
-        relay().to_string_lossy().into_owned(),
+        argv_relay.to_string_lossy().into_owned(),
         "lanzar".into(),
         root.to_string_lossy().into_owned(),
     ];
     let qd = relay_engine::lanzador::tick::qdir(root);
     let candado = qd.join(relay_engine::lanzador::consumo::TICK_LOCK);
     let log = relay_engine::consumidor::ruta(root, "lanzar", "log");
-    let env = relay_engine::consumidor::entorno_heredado();
+    // The caller's environment minus its identity (IDENTIDAD-NO-SE-HEREDA):
+    // an empty env left the tick without HOME, PATH and SCRUM_SELF_HOSTED.
+    let env = relay_engine::merge_encolar::entorno_sin_identidad(&argv_relay);
     let e = Evento {
         nombre: "lanzar",
         raiz: root,
@@ -106,5 +113,21 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("error: {e}");
             2
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::relay_instalado;
+
+    #[test]
+    fn a_skill_without_binary_fires_no_consumer() {
+        let dir = std::env::temp_dir().join(format!("relay-sin-bin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        assert_eq!(relay_instalado(&dir), None);
+        std::fs::write(dir.join("bin/relay"), "").unwrap();
+        assert_eq!(relay_instalado(&dir), Some(dir.join("bin/relay")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

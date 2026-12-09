@@ -11,7 +11,6 @@ use crate::arbol_fuente::{contenidos, fuente_de, hash_de, Fuente};
 
 /// Nombres de la config en el árbol (misma precedencia que `config.leer`).
 pub(crate) const RUTA_CONFIG: &str = ".agent-relay/proyecto.toml";
-pub(crate) const RUTA_LOCAL: &str = ".agent-relay/local.toml";
 pub(crate) const RUTA_LEGACY: &str = ".scrum.toml";
 const TABLA_PROYECTO: &str = "project";
 
@@ -119,9 +118,9 @@ pub fn hash_fuente_de(valor: &toml::map::Map<String, toml::Value>) -> String {
 /// texto, misma idempotencia. Los tests la usan para montar árboles vigentes.
 pub fn escribir_vigente(arbol: &Path) -> Result<Vec<String>, String> {
     let propio = std::fs::read_to_string(arbol.join(RUTA_CONFIG)).ok();
-    let local = std::fs::read_to_string(arbol.join(RUTA_LOCAL)).ok();
     let legacy = std::fs::read_to_string(arbol.join(RUTA_LEGACY)).ok();
-    let valor = fusionar_config(propio.as_deref(), local.as_deref(), legacy.as_deref())?;
+    // Same source as the check: local.toml never feeds the generated tree.
+    let valor = fusionar_config(propio.as_deref(), None, legacy.as_deref())?;
     let textos = contenidos(&fuente_de_config(&valor));
     let base = arbol.join(".agent-relay");
     std::fs::create_dir_all(&base).map_err(|e| format!("no se crea .agent-relay: {e}"))?;

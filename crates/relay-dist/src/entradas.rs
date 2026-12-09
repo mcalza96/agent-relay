@@ -6,7 +6,20 @@
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The port mark of one adapter: `adapters/<name>/adapter.toml`.
+///
+/// Every reader of the adapter mark (the launcher, the enqueue rules, the
+/// D-41 gate and both entry sets) goes through [`adapter_mark`]: the
+/// `harness.py` file is never read as a mark.
+pub const ADAPTER_MARK: &str = "adapter.toml";
+
+/// The mark file of the adapter living in `dir` (`dir/adapter.toml`).
+#[must_use]
+pub fn adapter_mark(dir: &Path) -> PathBuf {
+    dir.join(ADAPTER_MARK)
+}
 
 /// Pointer the consumer owns in its project entries (parity with
 /// `core.installation.PUNTERO`).
@@ -96,9 +109,10 @@ pub fn entradas_enganches(adapters_dir: &Path, base: &Path) -> BTreeMap<String, 
         let mut carpetas: Vec<std::path::PathBuf> = Vec::new();
         for entrada in lectura.flatten() {
             let ruta = entrada.path();
-            if ruta.join("harness.py").is_file() {
-                carpetas.push(ruta);
+            if !adapter_mark(&ruta).is_file() {
+                continue;
             }
+            carpetas.push(ruta);
         }
         carpetas.sort();
         for carpeta in carpetas {

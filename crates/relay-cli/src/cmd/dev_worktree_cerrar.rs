@@ -12,7 +12,6 @@ use crate::dev_worktree_cerrar_pasos::{
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
 use relay_engine::cierre_git::{esperados, integrado, marker_coincide};
 use relay_engine::cierre_main::{en_main, sincronizar};
-use relay_engine::consumidor::{self, Evento, MaquinaReal};
 use relay_engine::delivery::{dirty, resolve};
 use relay_engine::lanzamiento::{entrada, ubicacion, vinculo};
 use relay_git::arbol::{Git, GitCli};
@@ -272,37 +271,6 @@ fn cerrar_manual(
     Ok(fuera)
 }
 
-/// FONDO-A-EVENTOS: a close frees a slot, so it wakes the launcher (`suelto`).
-pub(crate) fn soltar_lanzador(root: &Path) {
-    soltar(
-        root,
-        "lanzar",
-        Some(&root.join(".lanzar").join("lanzar.lock")),
-    );
-}
-
-/// `core.projects.suelto`: wakes the consumer `nombre` over `root`, best-effort.
-pub(crate) fn soltar(root: &Path, nombre: &str, candado: Option<&Path>) {
-    let Ok(relay) = std::env::current_exe() else {
-        return;
-    };
-    let argv = [
-        relay.display().to_string(),
-        nombre.into(),
-        root.display().to_string(),
-    ];
-    let env: Vec<(String, String)> = std::env::vars().collect();
-    let evento = Evento {
-        nombre,
-        raiz: root,
-        argv: &argv,
-        log: None,
-        env: &env,
-        candado,
-    };
-    consumidor::asegurar(&evento, &MaquinaReal);
-}
-
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.windows(2)
         .find(|w| w[0] == name)
@@ -369,7 +337,6 @@ pub fn run(args: &[String]) -> i32 {
 fn terminar(args: &[String], root: &Path, resultado: Result<Value, String>) -> i32 {
     match resultado {
         Ok(v) => {
-            soltar_lanzador(root);
             if args.iter().any(|a| a == "--completo") {
                 println!("{v}");
             } else {

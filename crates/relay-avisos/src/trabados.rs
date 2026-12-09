@@ -169,6 +169,7 @@ pub fn abrir(
             t.clase,
             cuando.get(..10).unwrap_or(cuando)
         );
+        let texto = crate::ruteo::marcado(&texto);
         let resultado = Mailbox::new(raiz, &t.para)?.send(&SendRequest {
             sender: REMITENTE,
             text: &texto,
@@ -186,11 +187,22 @@ pub fn abrir(
             params![t.para, resultado.id, format!("trabado:{}", t.clase)],
         )?;
         lineas.push(format!(
-            "trabado {} ({}) → {}: {}",
+            "{PREFIJO}{} ({}) → {}: {}",
             t.ticket, t.clase, t.para, resultado.id
         ));
     }
     Ok(lineas)
+}
+
+/// Head of a line whose stuck-ticket `[encargo]` reached a mailbox.
+const PREFIJO: &str = "trabado ";
+
+/// The mailbox an [`abrir`] line wrote to, if it wrote to one.
+#[must_use]
+pub fn avisado(linea: &str) -> Option<&str> {
+    let resto = linea.strip_prefix(PREFIJO)?;
+    let (_, tras) = resto.split_once(" → ")?;
+    tras.split_once(": ").map(|(para, _)| para)
 }
 
 /// Closes this module's open obligations whose ticket is no longer stuck for

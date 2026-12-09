@@ -61,6 +61,10 @@ pub fn preparar(
             if esperado.iter().any(|(k, v)| s(&actual, k) != *v) {
                 return Err("el directorio existente pertenece a otro pedido".into());
             }
+            // A reused tree predates the cache (or its config): add what is missing.
+            if let Err(e) = relay_config::cache_arbol::asegurar_proyecto(project, &dir, true) {
+                eprintln!("relay: build cache not applied to {ds}: {e}");
+            }
             return Ok(actual);
         }
     }
@@ -119,7 +123,8 @@ pub fn preparar(
 
 /// The seed of a new worktree (`build_cache.fijar_en_worktree` plus
 /// `_estado`): a Rust tree compiles in its own `target` unless the user set
-/// `CARGO_TARGET_DIR`, and the project's `[estado]` is cloned in.
+/// `CARGO_TARGET_DIR`, through the project's build cache
+/// ([`relay_config::cache_arbol`]), and the project's `[estado]` is cloned in.
 pub fn sembrar(project: &Path, dir: &Path) -> Result<(), String> {
     let config = dir.join(".cargo/config.toml");
     if dir.join("Cargo.toml").is_file() && !config.exists() {
@@ -130,10 +135,15 @@ pub fn sembrar(project: &Path, dir: &Path) -> Result<(), String> {
                 let real = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
                 real.join("target").to_string_lossy().to_string()
             });
+        let mut build = toml::Table::new();
+        build.insert("target-dir".into(), toml::Value::String(destino));
+        let mut tabla = toml::Table::new();
+        tabla.insert("build".into(), toml::Value::Table(build));
         std::fs::create_dir_all(dir.join(".cargo")).map_err(|e| e.to_string())?;
-        std::fs::write(&config, format!("[build]\ntarget-dir = \"{destino}\"\n"))
+        std::fs::write(&config, toml::to_string(&tabla).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
     }
+    relay_config::cache_arbol::asegurar_proyecto(project, dir, true)?;
     let conf = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
     let estado =
         relay_gate::tree::State::from_config(conf.estado.as_ref()).map_err(|e| e.to_string())?;

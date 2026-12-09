@@ -1,13 +1,13 @@
 //! Launch queue choice (RUST-91A-LANZADOR): ports `launch._load_queue`, the
 //! capability check of `launch._puerto`, `launch._rechazo_sin_guard`,
 //! `launch_queue.read_dev_prompt` and `wake_loop._rechazo_entrega_en_cola`.
-//! The adapter is read from its source, never run: the capability matrix
-//! comes from `relay_rules::capacidades::firma_adapter`.
+//! The adapter is read from its mark (`adapters/<name>/adapter.toml`), never
+//! run: the capability matrix comes from `relay_rules::capacidades::firma_toml`.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use relay_rules::capacidades::{constantes_de, firma_adapter};
+use relay_rules::capacidades::{constantes_de, firma_toml};
 use serde_json::Value;
 
 const LANZAR: &str = "lanzar";
@@ -98,10 +98,10 @@ fn matriz(
     if !nombre_valido(nombre) {
         return Err(format!("harness invalido '{nombre}'"));
     }
-    let ruta = adapters.join(nombre).join("harness.py");
-    let fuente = std::fs::read_to_string(&ruta)
+    let ruta = relay_dist::entradas::adapter_mark(&adapters.join(nombre));
+    let texto = std::fs::read_to_string(&ruta)
         .map_err(|_| format!("sin puerto para '{nombre}' ({})", ruta.display()))?;
-    Ok(firma_adapter(&fuente, &constantes_de(puerto)))
+    Ok(firma_toml(&texto, &constantes_de(puerto)))
 }
 
 /// Why the request cannot launch on its harness, or `None`.

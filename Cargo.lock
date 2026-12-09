@@ -841,6 +841,7 @@ dependencies = [
  "nix",
  "proptest",
  "quick-xml",
+ "regex",
  "relay-config",
  "relay-core",
  "relay-git",
@@ -938,6 +939,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
