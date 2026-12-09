@@ -686,17 +686,6 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
     return flags
 
 
-def _kick(root: str) -> None:
-    """EJEC-P3: dispara el barrido desde check/lanzar, sin Programador de tareas (D-15)."""
-    if not any(e.get("project") for e in launch_records(root)):
-        return  # sin repo conocido, nada que barrer
-    # El barrido es del núcleo: no depende de qué harness esté usando el buzón.
-    # Arranca por nombre de comando, igual antes y después del retiro del puente.
-    subprocess.Popen(argv_relay_puente("barrido", "--kick", root),
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"))
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -731,8 +720,6 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
-    c.add_argument("--sin-barrido", action="store_true",
-                   help="no dispara el barrido (lo usa `barrido.py`)")
     h = sub.add_parser("hook", help="for a harness hook: prints `pending`, never fails")
     h.add_argument("root", nargs="?", default=None,
                    help="carpeta de buzones; sin ella se resuelve desde el cwd")
@@ -785,8 +772,6 @@ def main(argv: list[str] | None = None) -> int:
             reposo_macos.instalar()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del check
             flags = check(args.root, args.max_hours)
             lineas, mas = diagnostico(args.root)
-            if not args.sin_barrido:
-                _kick(args.root)
             for l in lineas:
                 print(l)
             for f in flags + mas:

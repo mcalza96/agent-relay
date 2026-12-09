@@ -101,6 +101,19 @@ pub fn run(args: &[String]) -> i32 {
     let yo = i64::from(std::process::id());
     let mut codigo = 0;
     for gestion in objetivo {
+        let ahora_ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        match paso::rescatar(&gestion, ahora_ts, &relay_engine::consumidor::ahora_iso()) {
+            Ok(hechos) => {
+                for (id, estado) in hechos {
+                    println!("{id} rescatado ({estado})");
+                }
+            }
+            Err(e) => {
+                eprintln!("gate paso {}: rescate fallido ({e})", gestion.display());
+            }
+        }
         match paso::paso(&gestion, cupo, &mut hijo, yo) {
             Ok(hecho) => {
                 for (id, pid) in hecho.lanzados {

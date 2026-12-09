@@ -37,7 +37,6 @@ def _ctx() -> dict:
     return _EXTRA
 
 
-def _barrido(): return _ctx()["barrido"]
 def _focus(): return _ctx()["focus"]
 def _gestion(): return _ctx()["gestion"]
 def _buzon(): return _ctx()["inbox"]
@@ -136,7 +135,7 @@ def _find_all_sessions(db: sqlite3.Connection, root: str, pm: str, _rows=None,
     read = re.compile(r"(?:inbox\.py|relay(?:\.py|\.pyz)?\s+inbox)\s+read\s+(\S+)\s+" + re.escape(pm) + r"(?![\w.-])")
     real = os.path.realpath(root)
     out: list[str] = []
-    candidatas = _barrido().CANDIDATAS_REAP.get(root)
+    candidatas = _vigilar().CANDIDATAS_REAP.get(root)
     likes = (f"%inbox.py read %{pm}%", f"%relay.py inbox read %{pm}%",
              f"%relay.pyz inbox read %{pm}%", f"%relay inbox read %{pm}%")
     if candidatas is not None:

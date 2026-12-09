@@ -154,3 +154,63 @@ fn the_log_is_named_by_the_root_of_the_retry_chain() {
     fila.sha = None;
     assert_eq!(paso::nombre_log(&fila), "sin-sha-G-2.log");
 }
+
+/// No such pid on any machine: `kill` fails, so the owner counts as dead.
+const MUERTO: i64 = 2_000_000_000;
+
+#[test]
+fn rescue_marks_a_row_with_no_live_owner_interrupted_and_requeues_it_once() {
+    let dir = tempfile::tempdir().unwrap();
+    cola_io::enqueue(dir.path(), nuevo("aaa", "entrega", "T-1"), "t").unwrap();
+    let tomada = cola_io::claim(dir.path(), 1, 0, false, MUERTO)
+        .unwrap()
+        .unwrap();
+    let hechos = paso::rescatar(dir.path(), 2.0, "2030-01-01T00:00:00+00:00").unwrap();
+    let filas = cola_io::leer(dir.path()).unwrap();
+    let vieja = filas.iter().find(|p| p.id == tomada.id).unwrap();
+    assert_eq!(vieja.estado, "interrumpido");
+    assert_eq!(
+        vieja.resto.get("motivo"),
+        Some(&Value::from("worker muerto a mitad de corrida"))
+    );
+    let nueva = filas.iter().find(|p| p.estado == "encolado").unwrap();
+    assert_eq!(
+        nueva.resto.get("reencolado_de"),
+        Some(&Value::from(tomada.id.clone()))
+    );
+    assert!(hechos
+        .iter()
+        .any(|(id, e)| id == &nueva.id && e == "encolado"));
+}
+
+#[test]
+fn rescue_closes_a_row_carrying_its_run_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    cola_io::enqueue(dir.path(), nuevo("aaa", "entrega", "T-1"), "t").unwrap();
+    let tomada = cola_io::claim(dir.path(), 1, 0, false, MUERTO)
+        .unwrap()
+        .unwrap();
+    cola_io::record_verdict(dir.path(), &tomada.id, "ok", "d", 5.0).unwrap();
+    let hechos = paso::rescatar(dir.path(), 6.0, "2030-01-01T00:00:00+00:00").unwrap();
+    let filas = cola_io::leer(dir.path()).unwrap();
+    let fila = filas.iter().find(|p| p.id == tomada.id).unwrap();
+    assert_eq!(fila.estado, "ok");
+    assert!(filas.iter().all(|p| p.estado != "encolado"));
+    assert_eq!(hechos, vec![(tomada.id.clone(), "ok".to_string())]);
+}
+
+#[test]
+fn rescue_leaves_a_row_with_a_live_owner_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    cola_io::enqueue(dir.path(), nuevo("aaa", "entrega", "T-1"), "t").unwrap();
+    let tomada = cola_io::claim(dir.path(), 1, 0, false, MUERTO)
+        .unwrap()
+        .unwrap();
+    let yo = u32::try_from(std::process::id()).unwrap();
+    cola_io::anotar_dueno(dir.path(), &tomada.id, yo).unwrap();
+    let hechos = paso::rescatar(dir.path(), 2.0, "2030-01-01T00:00:00+00:00").unwrap();
+    assert!(hechos.is_empty());
+    let filas = cola_io::leer(dir.path()).unwrap();
+    let fila = filas.iter().find(|p| p.id == tomada.id).unwrap();
+    assert_eq!(fila.estado, "corriendo");
+}

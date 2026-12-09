@@ -1,6 +1,6 @@
 //! RUST-66 step 2: close after a merge, one notice, sweep; a failed close of a commit in main stays pending.
 
-use crate::dev_worktree_cerrar::{cerrar, soltar};
+use crate::dev_worktree_cerrar::cerrar;
 use crate::dev_worktree_cerrar_linea::cerrar_linea;
 use crate::dev_worktree_cerrar_pasos::texto;
 use relay_avisos::envio::{enviar, hecho_merge, Entorno, Envio};
@@ -72,7 +72,6 @@ pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
         Ok(r) => r,
         Err(e) => return pendiente(root, m, &entry, &data, &e),
     };
-    soltar(root, "barrido_maquina", None);
     if texto(&data, "status") == "closed" || recibo(root, m.id).get("cierre-pendiente").is_some() {
         return Ok(result); // a retry: the PM was already notified
     }
@@ -166,7 +165,6 @@ fn linea_tras_merge(
     );
     let head = recibo(root, m.id);
     integrado(root, m, &entry, &result, &cuerpo, texto(&head, "pr_head"));
-    soltar(root, "barrido_maquina", None);
     Ok(result)
 }
 

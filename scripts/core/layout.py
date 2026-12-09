@@ -103,17 +103,13 @@ MODULES: dict[str, tuple[str, str]] = {
     "carga": ("launcher", "load"),
     "costo_fondo": ("launcher", "background_cost"),
     "tick_plazo": ("launcher", "deadline_tick"),
-    # sweep (3)
-    "barrido": ("sweep", "sweep"),
-    # RUST-53B: the machine loop moved to the motor; the loose post-merge
-    # pass (`barrido_maquina <buzon>`) is served by `sweep.main` now.
-    "barrido_maquina": ("sweep", "sweep"),
+    # sweep (3): the periodic sweep is gone (SWEEP-OFF); watch, stale and
+    # skill_sync stay in Python.
     "vigilar": ("sweep", "watch"),
     "stale_worktrees": ("sweep", "stale_worktrees"),
     "archivo_sesiones": ("core", "session_archive"),  # CORTE-CAPAS-FONDO R3: primitiva baja (solo archivos de sesión)
     "skill_al_dia": ("sweep", "skill_sync"),
     "away": ("worktree", "away"),  # MERGE-URGENTE-NOCHE: owner-away window and the PO's urgent merge
-    "foco_juez": ("sweep", "foco"),  # FOCO-COHERENTE R2: el juez del ancla en el barrido
     # observe (3)
     "pulso": ("observe", "pulse"),
     "refresh_bg": ("observe", "refresh_bg"),
