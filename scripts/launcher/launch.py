@@ -261,14 +261,13 @@ def try_launch_one(root: str, binario: str | None = None, runner=None, db_path: 
 
 
 def _has_close_block(text: str, pm: str) -> bool:
-    return ("inbox send" in text or "inbox.py send" in text) and f"--to {pm}" in text
+    old = ("inbox send" in text or "inbox.py send" in text) and f"--to {pm}" in text
+    return "dev_worktree entregar" in text or old
 
 
 def _close_block(pm: str, root: str, ticket: str, project: str | None = None) -> str:
-    # Punto único: relay construye la invocación (mismo argv que el JS vía relayCmdPara)
-    return (
-        f'\n\n5. Tell the PM: `{turn.cita_para(project or root, "inbox", "send", "--to", pm, "--from", f"dev-{ticket}", root, f"[listo] {ticket} reported: <report path>")}`.\n'
-    )
+    # Single point: entregar emits [listo] on accept; the dev never sends it by hand.
+    return f'\n\n5. Deliver with `dev_worktree entregar` for `[listo] {ticket} reported: <report path>` (it notifies {pm} with SHA + gate state; never send `[listo]` by hand).\n'
 
 
 def _ensure_close_block(text: str, pm: str, root: str, ticket: str, project: str | None = None) -> str:

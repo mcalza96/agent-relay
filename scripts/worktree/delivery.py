@@ -5,6 +5,7 @@ from contextlib import suppress
 from pathlib import Path
 import json
 import os
+import sys
 from gate import runner as _gate
 from worktree import evidence as _evidencia
 from worktree import early_rules as _tempranas
@@ -204,7 +205,7 @@ def retirar_no_finales(root: str, ticket: str, motivo: str) -> dict:  # RUST-66:
     from worktree.close import _nativo
     return _nativo("retirar_ticket", root, "--ticket", ticket, "--motivo", motivo)
 
-def completar(root: str, request_id: str, sha: str) -> dict:
+def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde") -> dict:
     """Fase 2: revalida el HEAD y escribe el recibo bajo `launch_lock`; idempotente por SHA.
 
     La llama `deliver` y el worker tras el gate verde; las validaciones de contenido ya corrieron en fase 1.
@@ -224,6 +225,14 @@ def completar(root: str, request_id: str, sha: str) -> dict:
     # TRANSICION-UNICA: el único escritor toma el candado, relee y valida.
     campos = {k: v for k, v in data.items() if k != "id"}
     foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar
+    try:  # entregar emits [listo] on accept (SHA + gate state); devs never send it by hand
+        import messaging.routing as ruteo
+        ticket = entry.get("ticket") or request_id
+        ruteo.enviar(root, "tecnico", "dev_worktree", f"[listo] {ticket} {sha} {puerta}",
+                     pm=entry.get("pm"), ticket=request_id, objeto=ticket, head=sha)
+    except Exception as exc:  # a failed notice stays visible, never silent
+        print(f"entregar: [listo] notice to the PM failed ({exc}); delivery not recorded", file=sys.stderr)
+        raise ValueError(f"delivery without [listo] notice to the PM: {exc}") from exc
     vigente = proyectar_recibo(root, request_id, "delivered", _esperado=foto, **campos)
     with suppress(ValueError):
         _motor("recursos.delivered", root=str(root), id=request_id)

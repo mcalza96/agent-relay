@@ -41,7 +41,7 @@ def entregar_heredando(root: str, request_id: str, project: str, base: str | Non
     heredados = _entrega._gate.rojos_heredados(project, base, exc)
     if heredados is None:
         return None
-    _entrega.completar(root, request_id, sha)
+    _entrega.completar(root, request_id, sha, puerta="gate rojo heredado de la base: " + ", ".join(heredados))
     return _entrega.proyectar_recibo(root, request_id, rojo_base={"tests": heredados, "base": base},
                                      preexistente="rojo heredado de la base: " + ", ".join(heredados))
 
