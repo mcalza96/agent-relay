@@ -85,17 +85,30 @@ impl Cupo {
     }
 }
 
-/// Slots every project is guaranteed (owner, 2026-12-09): with a 12 cap,
-/// `a` may hold 8 and `b` 4; a third project with demand still gets up to 4
-/// as soon as slots free up, because whoever holds more than 4 yields.
-pub const PRIORIDAD_POR_PROYECTO: usize = 4;
+/// Machine cap when the user declares none.
+pub const CUPO_MAQUINA_DEFECTO: usize = 12;
 
-/// Guaranteed share of one project: [`PRIORIDAD_POR_PROYECTO`], never more
-/// than the machine cap. Not the cap split over the projects: that let a
-/// second project with demand hold the first at 6 while it needed only 4.
+/// Machine cap of this user: `[topes] devs_maquina` of `config.toml` in the
+/// agent-relay dir (`~/.agent-relay`), else [`CUPO_MAQUINA_DEFECTO`]. Each
+/// user sets it, as each user registers their own projects.
 #[must_use]
-pub fn parte_justa(tope: usize) -> f64 {
-    PRIORIDAD_POR_PROYECTO.min(tope) as f64
+pub fn cupo_maquina(dir_relay: Option<&std::path::Path>) -> usize {
+    dir_relay
+        .and_then(|d| std::fs::read_to_string(d.join("config.toml")).ok())
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| t.get("topes")?.get("devs_maquina")?.as_integer())
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(CUPO_MAQUINA_DEFECTO)
+}
+
+/// Guaranteed share of one project: the machine cap over the registered
+/// projects (owner, 2026-12-09: 12 over 3 guarantees 4 each). Free slots
+/// are lent: `a` 8 + `b` 4 is legal, and a `c` with demand below its share
+/// stops whoever holds more than theirs, so it gets up to 4.
+#[must_use]
+pub fn parte_justa(tope: usize, proyectos: usize) -> f64 {
+    tope as f64 / proyectos.max(1) as f64
 }
 
 /// Machine-wide floor: free GB on the gestion volume below this refuses.
@@ -206,7 +219,7 @@ pub fn puede_lanzar(
     if total >= tope {
         return (false, Some(format!("sin cupo de máquina ({total}/{tope})")));
     }
-    let parte = parte_justa(tope);
+    let parte = parte_justa(tope, conteo.len());
     let propios = conteo.get(yo).copied().unwrap_or(0);
     if (propios as f64) < parte {
         return (true, None);

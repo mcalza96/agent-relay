@@ -137,7 +137,8 @@ pub(crate) fn cupo_de(
             demanda: *g != real && demanda_de(entrada, memo_dir, g, turno, ahora_epoch),
         })
         .collect();
-    let (puede, motivo) = crate::cola_lanzar::puede_lanzar(&real, 12, &entradas);
+    let (puede, motivo) =
+        crate::cola_lanzar::puede_lanzar(&real, crate::cupo::cupo_maquina(casa) as u64, &entradas);
     Cupo { puede, motivo }
 }
 

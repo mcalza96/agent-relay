@@ -234,7 +234,7 @@ pub fn lanzar_auto(
     for f in &candidatos {
         avisar_cumplidas(root, relay, f);
     }
-    if vivos >= super::cupo_maquina::CUPO_MAQUINA {
+    if vivos >= super::cupo_maquina::tope() {
         return Vec::new();
     }
     let mut encolados = Vec::new();

@@ -113,9 +113,19 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
         // (SWEEP-OFF): a predecessor whose delivery is integrated in main
         // is closed by derivation, like the launchables see it.
         let recibos = crate::proyeccion::leer_recibos(&gestion.join("inbox"));
+        // A dropped predecessor no longer exists as work: it never closes
+        // by delivery (2026-12-09: RUST-90-HARNESS dropped premise-false
+        // held RUST-91C).
+        let dropped = |d: &str| {
+            by_ticket.get(d).is_some_and(|rows| {
+                rows.iter()
+                    .all(|c| written(c).as_deref() == Some("dropped"))
+            })
+        };
         let open: Vec<&str> = deps
             .iter()
             .filter(|d| !closed.contains(*d))
+            .filter(|d| !dropped(d))
             .filter(|d| {
                 crate::proyeccion::tickets::derivacion(
                     d,
