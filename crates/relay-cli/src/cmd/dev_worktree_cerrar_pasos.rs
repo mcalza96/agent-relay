@@ -148,7 +148,25 @@ pub(crate) fn borrar_rama_si_libre(
         eprintln!("no se borra {referencia}: sigue en checkout en {ajeno}");
         return Ok(());
     }
-    git.correr(project, &["update-ref", "-d", referencia, tip])
+    let Err(e) = git.correr(project, &["update-ref", "-d", referencia, tip]) else {
+        return Ok(());
+    };
+    // The branch moved past the recorded tip (e.g. the dev merged into it
+    // and pushed): its new head can still go when main already has it.
+    let actual = git
+        .correr(project, &["rev-parse", "--verify", referencia])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if actual.is_empty() || actual == tip {
+        return Err(e.to_string());
+    }
+    if !relay_engine::cierre_main::en_main(git, project, &actual) {
+        return Err(format!(
+            "{referencia} avanzó de {tip} a {actual} con commits que no están en origin/main: \
+             no se borra; intégralos o retíralos antes de descartar"
+        ));
+    }
+    git.correr(project, &["update-ref", "-d", referencia, &actual])
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
@@ -265,6 +283,38 @@ mod tests {
             ),
             Ok(())
         );
+    }
+
+    #[test]
+    fn a_branch_that_moved_goes_only_when_main_has_its_new_head() {
+        let base = || {
+            FalsoGit::default()
+                .con(
+                    "worktree list --porcelain",
+                    Ok("worktree /p\nbranch refs/heads/main\n"),
+                )
+                .con(
+                    "update-ref -d refs/heads/dev/x t",
+                    Err("cannot lock ref: is at n but expected t"),
+                )
+                .con("rev-parse --verify refs/heads/dev/x", Ok("n\n"))
+                .con("rev-parse refs/remotes/origin/main", Ok("m\n"))
+        };
+        let integrada = base()
+            .con("merge-base --is-ancestor n m", Ok(""))
+            .con("update-ref -d refs/heads/dev/x n", Ok(""));
+        let borrar = |g: &FalsoGit| {
+            borrar_rama_si_libre(
+                g,
+                Path::new("/p"),
+                "refs/heads/dev/x",
+                "t",
+                Path::new("/wt"),
+            )
+        };
+        assert_eq!(borrar(&integrada), Ok(()));
+        let fuera = base().con("merge-base --is-ancestor n m", Err(""));
+        assert!(borrar(&fuera).is_err_and(|e| e.contains("no están en origin/main")));
     }
 
     #[test]
