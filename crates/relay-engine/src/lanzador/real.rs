@@ -143,12 +143,21 @@ impl<G: Git> Mundo for Real<'_, G> {
         };
         let cmd = self.adapter.comando(&a).map_err(FallaCli::Otra)?;
         let salida = qdir(self.root).join(format!("{}.out", s(entry, "id")));
+        // TARGET-COMPARTIDO: the project's `[entorno_dev]` reaches the dev
+        // child; what the user already set on the launcher wins (same rule
+        // as the seeded `.cargo/config.toml`).
+        let proyecto = Path::new(s(entry, "project"));
+        let entorno: Vec<(String, String)> = relay_config::proyecto::dev_env_en(proyecto)
+            .into_iter()
+            .filter(|(k, _)| std::env::var(k).ok().filter(|v| !v.is_empty()).is_none())
+            .collect();
         let adapter = self.adapter;
         match arrancar(
             &cmd,
             prompt,
             Path::new(s(entry, "directory")),
             &salida,
+            &entorno,
             &|l| adapter.sesion_de_linea(l),
             LIMITE_CLI,
         ) {

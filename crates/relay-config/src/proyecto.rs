@@ -233,6 +233,13 @@ pub struct ProyectoConfig {
     /// `[estado]`: dependencies, caches and keys of the gate tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estado: Option<serde_json::Value>,
+    /// `[entorno_dev]`: project-declared environment for the dev child and
+    /// the gate children (TARGET-COMPARTIDO): free-form `CLAVE = "valor"`,
+    /// passed through as is; the core names no language. A leading `~` in a
+    /// value expands to the home directory, like `[resources.cache] dir`.
+    /// A non-string value fails the read closed (malformed table).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub entorno_dev: BTreeMap<String, String>,
     /// Known-failures list, relative inside the gate tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallos_conocidos: Option<String>,
@@ -283,6 +290,7 @@ impl Default for ProyectoConfig {
             fallos_conocidos: None,
             resources: None,
             retoque: None,
+            entorno_dev: BTreeMap::new(),
         }
     }
 }
@@ -459,6 +467,26 @@ fn on_path(programa: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|path| {
         std::env::split_paths(&path).any(|dir| is_executable(&dir.join(programa)))
     })
+}
+
+/// Resolved `[entorno_dev]`: the declared values with a leading `~`
+/// expanded to the home directory (TARGET-COMPARTIDO). Empty without the
+/// table; the core passes the keys through as is, naming no language.
+#[must_use]
+pub fn dev_env(config: &ProyectoConfig) -> BTreeMap<String, String> {
+    config
+        .entorno_dev
+        .iter()
+        .map(|(k, v)| (k.clone(), expand_home(v)))
+        .collect()
+}
+
+/// [`dev_env`] of the project at `project`, fail-open: an unreadable
+/// project changes nothing (the readers that need the config — delivery,
+/// `sembrar` — already fail closed on a malformed table themselves).
+#[must_use]
+pub fn dev_env_en(project: &Path) -> BTreeMap<String, String> {
+    leer(project).map(|c| dev_env(&c)).unwrap_or_default()
 }
 
 /// Resolved `[resources.cache]` env and warnings (fail-open).

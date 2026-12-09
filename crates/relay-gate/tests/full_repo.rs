@@ -234,6 +234,81 @@ fn state(dependencies: &[&str]) -> State {
 }
 
 #[test]
+fn target_para_el_usuario_gana_luego_el_explicito_y_el_declarado() {
+    use relay_gate::tree::target_para;
+    use std::path::Path;
+    let tree = Path::new("/arbol");
+    assert_eq!(target_para(Some("/u"), Some("/e"), Some("/d"), tree), "/u");
+    assert_eq!(target_para(Some(""), Some("/e"), Some("/d"), tree), "/e");
+    assert_eq!(target_para(None, Some("/e"), Some("/d"), tree), "/e");
+    assert_eq!(target_para(None, None, Some("/d"), tree), "/d");
+    assert_eq!(
+        target_para(None, None, None, tree),
+        "/arbol/target",
+        "sin la clave, el target por arbol de hoy (criterio 2)"
+    );
+}
+
+#[test]
+fn the_gate_child_sees_the_declared_shared_target() {
+    let previo = std::env::var("CARGO_TARGET_DIR").ok();
+    std::env::remove_var("CARGO_TARGET_DIR");
+    let (r, g, head) = repo(
+        "[entorno_dev]\nCARGO_TARGET_DIR = \"/c/compartido/target\"\n",
+        &[("Cargo.toml", "")],
+    );
+    let ran = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "echo CHILD=$CARGO_TARGET_DIR",
+            state(&[]),
+        ),
+        &GitCli,
+    )
+    .unwrap();
+    if let Some(v) = previo {
+        std::env::set_var("CARGO_TARGET_DIR", v);
+    }
+    assert_eq!(ran.run.code, 0, "{}", ran.run.output);
+    assert!(
+        ran.run.output.contains("CHILD=/c/compartido/target"),
+        "el hijo del gate ve la clave del proyecto (criterio 1): {}",
+        ran.run.output
+    );
+}
+
+#[test]
+fn the_gate_child_keeps_the_trees_own_target_without_the_key() {
+    let previo = std::env::var("CARGO_TARGET_DIR").ok();
+    std::env::remove_var("CARGO_TARGET_DIR");
+    let (r, g, head) = repo("", &[("Cargo.toml", "")]);
+    let ran = run(
+        &setup(
+            r.path(),
+            g.path(),
+            &head,
+            "echo CHILD=$CARGO_TARGET_DIR",
+            state(&[]),
+        ),
+        &GitCli,
+    )
+    .unwrap();
+    if let Some(v) = previo {
+        std::env::set_var("CARGO_TARGET_DIR", v);
+    }
+    assert_eq!(ran.run.code, 0, "{}", ran.run.output);
+    assert!(
+        ran.run.output.lines().any(|l| l
+            .strip_prefix("CHILD=")
+            .is_some_and(|t| t.ends_with("/target") && !t.starts_with("/c/compartido"))),
+        "sin la clave, target por arbol (criterio 2): {}",
+        ran.run.output
+    );
+}
+
+#[test]
 fn the_tree_gets_a_copy_of_the_declared_dependency_and_never_writes_back() {
     let (r, g, head) = repo("", &[(".gitignore", "vendor/\n")]);
     let p = r.path().join("app");

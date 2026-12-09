@@ -387,6 +387,41 @@ fn publish_state(project: &Path, tree: &Path, state: &State) {
     }
 }
 
+/// Which `CARGO_TARGET_DIR` a Rust gate child compiles with
+/// (TARGET-COMPARTIDO): the user's own value first (what the user set
+/// still wins), then the run's explicit one, then the project's declared
+/// `[entorno_dev]` one, then the tree's own `target` (today's default:
+/// without the key nothing changes).
+#[must_use]
+pub fn target_para(
+    usuario: Option<&str>,
+    explicito: Option<&str>,
+    declarado: Option<&str>,
+    tree: &Path,
+) -> String {
+    usuario
+        .filter(|v| !v.is_empty())
+        .or_else(|| explicito.filter(|v| !v.is_empty()))
+        .or_else(|| declarado.filter(|v| !v.is_empty()))
+        .map(str::to_string)
+        .unwrap_or_else(|| tree.join("target").display().to_string())
+}
+
+/// The project's `[entorno_dev]` merged under an explicit per-run `extra`:
+/// the explicit entries win, the file only fills the gaps (the core is
+/// agnostic to the language: keys pass through as is).
+#[must_use]
+pub fn con_entorno_dev(
+    project: &Path,
+    extra: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut salida = extra.clone();
+    for (k, v) in relay_config::proyecto::dev_env_en(project) {
+        salida.entry(k).or_insert(v);
+    }
+    salida
+}
+
 /// A short temporary root: the warnings quote report paths (AVISOS-CORTOS).
 fn temp_root() -> PathBuf {
     let nanos = SystemTime::now()
@@ -460,12 +495,14 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
             }
         }
         let env: BTreeMap<String, String> = std::env::vars().collect();
-        let mut extra = setup.extra.clone();
+        let mut extra = con_entorno_dev(&setup.project, &setup.extra);
         if tree.join("Cargo.toml").is_file() {
-            let target = env
-                .get("CARGO_TARGET_DIR")
-                .cloned()
-                .unwrap_or_else(|| tree.join("target").display().to_string());
+            let target = target_para(
+                env.get("CARGO_TARGET_DIR").map(String::as_str),
+                setup.extra.get("CARGO_TARGET_DIR").map(String::as_str),
+                extra.get("CARGO_TARGET_DIR").map(String::as_str),
+                &tree,
+            );
             extra.insert("CARGO_TARGET_DIR".to_string(), target);
         }
         if env.contains_key("GATE_COLA_TURNO_HIJO") {
@@ -518,11 +555,12 @@ pub fn in_place(setup: &Setup) -> Result<Ran, Error> {
     let tmpdir = base.join("tmp");
     std::fs::create_dir_all(&tmpdir).map_err(|e| io(&tmpdir, e))?;
     let env: BTreeMap<String, String> = std::env::vars().collect();
+    let extra = con_entorno_dev(&setup.project, &setup.extra);
     let run = run_phases(
         &setup.phases,
         &setup.project,
         &env,
-        &setup.extra,
+        &extra,
         &tmpdir,
         setup.timeout_s,
     );

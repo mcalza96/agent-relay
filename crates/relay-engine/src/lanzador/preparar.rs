@@ -123,14 +123,39 @@ pub fn preparar(
 
 /// The seed of a new worktree (`build_cache.fijar_en_worktree` plus
 /// `_estado`): a Rust tree compiles in its own `target` unless the user set
-/// `CARGO_TARGET_DIR`, through the project's build cache
-/// ([`relay_config::cache_arbol`]), and the project's `[estado]` is cloned in.
+/// `CARGO_TARGET_DIR` or the project declares `[entorno_dev]
+/// CARGO_TARGET_DIR` (TARGET-COMPARTIDO: opt-in shared target), through the
+/// project's build cache ([`relay_config::cache_arbol`]), and the project's
+/// `[estado]` is cloned in.
+///
+/// Precedence for the written `target-dir`: the user's own
+/// `CARGO_TARGET_DIR` first (what the user set still wins), then the
+/// project's declared one, then the tree's own `target` (today's default:
+/// without the key nothing changes).
+///
+/// Why sharing does not reintroduce BUILD-POR-ÁRBOL (#1034, incident
+/// #1050): the shared directory is never the silent default — it only
+/// applies when the project opts in with the key. Concurrent writers are
+/// serialized by cargo's own target-dir file lock (the wait is measured,
+/// never silent), and different commits still rebuild (fingerprints key on
+/// mtimes, rustc and flags). Residual: same-commit trees reuse each
+/// other's artifacts, so a project whose tests embed absolute build paths
+/// (what #1050 proved red) must not declare the key.
 pub fn sembrar(project: &Path, dir: &Path) -> Result<(), String> {
+    let usuario = std::env::var("CARGO_TARGET_DIR")
+        .ok()
+        .filter(|v| !v.is_empty());
+    sembrar_con(project, dir, usuario.as_deref())
+}
+
+/// [`sembrar`] with the user's `CARGO_TARGET_DIR` injected (tests).
+pub fn sembrar_con(project: &Path, dir: &Path, usuario: Option<&str>) -> Result<(), String> {
     let config = dir.join(".cargo/config.toml");
     if dir.join("Cargo.toml").is_file() && !config.exists() {
-        let destino = std::env::var("CARGO_TARGET_DIR")
-            .ok()
-            .filter(|v| !v.is_empty())
+        let declarado = relay_config::proyecto::dev_env_en(project).remove("CARGO_TARGET_DIR");
+        let destino = usuario
+            .map(str::to_string)
+            .or(declarado)
             .unwrap_or_else(|| {
                 let real = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
                 real.join("target").to_string_lossy().to_string()
