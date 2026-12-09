@@ -48,11 +48,16 @@ class NoVerificable(Exception):
     """The skill cannot be compared: not a clone, no prior fetch, alien error."""
 
 
+# `skill.publish_binary` compiles the release binary: under load it takes
+# minutes, and the bridge's 60 s default rolled the skill back (2026-12-09).
+_TOPE_S = {"skill.publish_binary": 900}
+
+
 def _responder(op: str, carga: dict) -> dict:
     """One binary call: serialize, call, deserialize (no logic)."""
     carga = dict(carga)
     carga["op"] = op
-    return _puente.llamar("motor", carga)
+    return _puente.llamar("motor", carga, timeout=_TOPE_S.get(op, 60))
 
 
 def _corre(skill: str, *args: str) -> str:
