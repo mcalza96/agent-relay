@@ -14,6 +14,7 @@ impl Ejecutor for Nadie {
     fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
         Ok(())
     }
+    fn despertar(&self, _: &str) {}
 }
 
 #[test]

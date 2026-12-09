@@ -292,12 +292,24 @@ pub fn pasar_terminados(
                 anotar(&cola.join(AVISO_DEV), &r.sesion);
                 desanotar(&cola.join(AVISO_PENDIENTE), &r.sesion);
                 hechos.insert(r.sesion.clone());
-                lineas.push(format!("{} {} {nombre}: aviso lanzador", r.pm, r.sesion));
+                lineas.push(format!("{} {} {nombre}{AVISADO}", r.pm, r.sesion));
             }
             Err(_) => anotar(&cola.join(AVISO_PENDIENTE), &r.sesion),
         }
     }
     lineas
+}
+
+/// Tail of a line whose finished-dev notice reached its PM.
+const AVISADO: &str = ": aviso lanzador";
+
+/// The PM a [`pasar_terminados`] line notified, if it notified one.
+#[must_use]
+pub fn avisado(linea: &str) -> Option<&str> {
+    linea
+        .ends_with(AVISADO)
+        .then(|| linea.split_whitespace().next())
+        .flatten()
 }
 
 /// The finished-dev step of `drenar::pasar`: silent without a store.
