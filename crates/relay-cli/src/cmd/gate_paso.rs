@@ -15,7 +15,9 @@ fn casa() -> PathBuf {
     if let Some(dir) = std::env::var_os("AGENT_RELAY_DIR") {
         return PathBuf::from(dir);
     }
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".agent-relay")
+    relay_core::entorno::casa()
+        .unwrap_or_default()
+        .join(".agent-relay")
 }
 
 fn gestiones(casa: &Path) -> Vec<PathBuf> {

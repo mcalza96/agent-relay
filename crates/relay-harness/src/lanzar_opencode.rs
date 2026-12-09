@@ -105,7 +105,8 @@ pub fn binario() -> String {
                 .find(|f| f.is_file())
         })
         .unwrap_or_else(|| {
-            std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+            relay_core::entorno::casa()
+                .unwrap_or_default()
                 .join(".opencode/bin/opencode")
         })
         .to_string_lossy()

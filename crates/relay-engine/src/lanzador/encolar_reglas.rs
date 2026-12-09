@@ -20,9 +20,13 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     if !nombre_ok(q.ticket, false) {
         return Err(format!("bad ticket '{}'", q.ticket));
     }
-    let crudo = q
-        .prompt
-        .replacen('~', &std::env::var("HOME").unwrap_or_default(), 1);
+    let crudo = q.prompt.replacen(
+        '~',
+        &relay_core::entorno::casa()
+            .unwrap_or_default()
+            .to_string_lossy(),
+        1,
+    );
     let prompt = std::path::absolute(&crudo).map_err(|e| e.to_string())?;
     if !prompt.is_file() {
         return Err(format!("prompt not found: {}", prompt.display()));

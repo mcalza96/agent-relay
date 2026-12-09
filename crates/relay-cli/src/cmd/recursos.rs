@@ -250,9 +250,7 @@ fn slot(args: &[String]) -> i32 {
         return 2;
     };
     let ya = std::env::var_os(ranuras::HELD_ENV).is_some();
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let home = relay_core::entorno::casa().unwrap_or_default();
     let _ranura = if !ya && ranuras::es_pesado(&prefijos, resto) {
         let limite = ranuras::limite_maquina(&home);
         let dir = ranuras::dir_ranuras(&home);
