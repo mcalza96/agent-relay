@@ -108,7 +108,7 @@ fn banderas(
 }
 
 /// Pending block through the unmigrated `relay pendientes` child.
-fn bloque(ent: &dyn Entorno, proyecto: &std::path::Path, buzon: &str) -> String {
+pub(crate) fn bloque(ent: &dyn Entorno, proyecto: &std::path::Path, buzon: &str) -> String {
     let raiz = raiz_pendientes(ent, proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
     let cuerpo = hijo_pendientes(&raiz, buzon);
     match cuerpo {
