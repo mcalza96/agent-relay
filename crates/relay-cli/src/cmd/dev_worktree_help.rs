@@ -4,8 +4,7 @@
 //!
 //! Live set verified with `git grep` on `is_native`/`run` in
 //! `crates/relay-cli/src/cmd/dev_worktree*.rs` plus the actions
-//! `scripts/cli/dev_worktree.py` still serves
-//! (`entregar`, `reubicar`, `cerrar`, `descartar`).
+//! `scripts/cli/dev_worktree.py` still serves (`entregar`).
 
 use crate::dev_worktree::NATIVAS;
 

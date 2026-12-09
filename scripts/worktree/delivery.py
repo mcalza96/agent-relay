@@ -10,7 +10,7 @@ from gate import runner as _gate
 from worktree import evidence as _evidencia
 from worktree import early_rules as _tempranas
 from worktree.pr_boundary import _conciliar_frontera
-from worktree.state import CAMPOS_MARKER, MARKER, _ancestor, _binding, _commit, _entry, _gitdir, _estado, _location, _main_fresco, _validar_blobs, clase_del_pedido, git, line, metadata, receipt
+from worktree.state import _commit, _entry, clase_del_pedido, git, receipt
 from messaging.store import proyectar_recibo
 
 def _blob(project: str, base: str, relative: str) -> str:
@@ -20,142 +20,6 @@ def _blob(project: str, base: str, relative: str) -> str:
     if contenido is None:
         raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
     return contenido
-
-
-def _validar_base_consumidor(project: str, main: str) -> None:
-    """Consumidores (D-12): los stubs siguen pasando la validación sin cambios."""
-    from core import installation
-    _validar_blobs(project, main, installation.entries(installation.modo(project)))
-
-
-def _validar_base_auto_hospedada(project: str, base: str, main: str) -> None:
-    """Base auto-hospedada (D-12): fuentes contra origin/main, plugins contra el commit base.
-
-    No contra la skill instalada: se rechaza una skill desfasada de main, no un buzón cambiado en el ticket.
-    """
-    from core import installation
-    pares = list(installation.entradas_plugins().items())
-    vigentes = installation.entradas_vigentes(
-        [(relative, _blob(project, base, relative), expected) for relative, expected in pares])
-    for (relative, _expected), vigente in zip(pares, vigentes):
-        if not vigente:
-            raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
-    for name in installation.MODULOS_FUENTE:
-        fuente = installation.contenido_fuente(name)
-        if fuente is None: raise ValueError("sin skill instalada no se valida el modo auto-hospedado")
-        relativa = installation.ruta_fuente(name)
-        # La fuente real no es una entrada generada: no está en el lote de
-        # `_blob` (rutas de `entries`), se lee directo del commit de main.
-        try:
-            en_main = _blob(project, main, relativa)
-        except ValueError:
-            try:
-                en_main = git(project, "show", f"{main}:{relativa}")
-            except Exception:
-                en_main = None
-        if (en_main or "").strip() != fuente.strip():
-            raise ValueError(f"la skill está desfasada de origin/main: {relativa}")
-
-
-def _exigir_lanzable(gestion: str, entry: dict) -> None:
-    """Fila única lanzable y predecesores cerrados (RUST-60: `request.check_launch`); sin fila la crea vía alta."""
-    from core import rust_puente
-    carga = {"op": "request.check_launch", "gestion": gestion, "id": entry.get("id", ""),
-             "ticket": entry.get("ticket"), "linea": entry.get("linea"), "retry": bool(entry.get("retry"))}
-    answer = rust_puente.llamar("motor", carga)
-    if isinstance(answer.get("sin_fila"), dict) and entry.get("ticket"):
-        # RUST-70-STATUS: the row is created natively (`relay status alta`).
-        faltante = answer["sin_fila"]
-        rc = rust_puente.llamar("status", {
-            "op": "alta", "gestion": gestion, "ticket": entry["ticket"],
-            "titulo": faltante.get("titulo") or entry["ticket"],
-            "pm": entry.get("pm") or ""})["rc"]
-        if rc != 0:
-            raise ValueError(f"{entry['ticket']}: no se pudo dar de alta la fila")
-        answer = rust_puente.llamar("motor", carga)
-    if answer.get("error"):
-        raise ValueError(answer["error"])
-
-
-def _exigir_linea_al_dia(root: str, entry: dict, project: str, main: str) -> None:
-    """Sincroniza la línea atrasada antes de crear el pedido; solo el conflicto bloquea."""
-    if not entry.get("linea"):
-        return
-    ln = line(root, entry["linea"])
-    tip = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
-    if _ancestor(project, main, tip):
-        return
-    # El aborto del merge automático vive en sync_line, bajo el mismo launch_lock
-    # que lo inició. Aquí solo se propaga: un merge ajeno en curso queda intacto.
-    sync_line(root, entry["linea"], abort_on_conflict=True)
-
-
-def prepare(root: str, entry: dict) -> dict:
-    """Crea o recupera únicamente el worktree de este pedido, sin tocar el principal."""
-    from core import installation
-    project = _binding(root, entry.get("project", "")) if entry.get("project") else None
-    if project is None:
-        raise ValueError("pedido sin project; encola con --repo del proyecto de aplicación")
-    errors = installation.instalar(Path(project), check=True)
-    if errors:
-        raise ValueError("instala las entradas canónicas antes de lanzar: " + ", ".join(errors))
-    main = _main_fresco(project)
-    auto = installation.modo_auto_hospedado(project)
-    if not auto:
-        _validar_base_consumidor(project, main)
-    rama_pr = entry.get("rama_pr")
-    directory, branch = _location(project, entry["id"])
-    if rama_pr:
-        branch = rama_pr  # RETRY-MISMA-PR: el worktree nace en la rama de la PR abierta
-    current = metadata(directory) if Path(directory).exists() else None
-    if current:
-        expected = {"id": entry["id"], "project": project, "branch": branch,
-                    "gestion": str(Path(root).resolve().parent), "directory": directory}
-        if any(current.get(key) != value for key, value in expected.items()):
-            raise ValueError("el directorio existente pertenece a otro pedido")
-        return current
-    gestion = str(Path(root).resolve().parent)
-    # Antes de mover la fila a in progress: un predecesor abierto no crea worktree.
-    _exigir_lanzable(gestion, entry)
-    if Path(directory).exists():
-        raise ValueError("el directorio del pedido ya existe sin metadata válida")
-    if rama_pr:
-        base = git(project, "rev-parse", f"refs/heads/{branch}^{{commit}}")
-    elif entry.get("rama_previa"):
-        # RETRY-SIN-PR: el reintento parte de la cabeza previa aunque choque con main.
-        base = entry.get("base_previa") or git(project, "rev-parse", f"refs/heads/{entry['rama_previa']}^{{commit}}")
-        if not _ancestor(project, main, base):
-            print(f"aviso: la base {base[:12]} del intento previo {entry.get('intento_previo')} choca con main ({main[:12]}); se parte de ella de todos modos")
-    elif entry.get("linea"):
-        ln = line(root, entry["linea"])
-        if ln["project"] != project or ln["pm"] != entry.get("pm"):
-            raise ValueError(f"la línea {entry['linea']} es de otro PM o proyecto")
-        _exigir_linea_al_dia(root, entry, project, main)
-        base = git(project, "rev-parse", f"refs/heads/{ln['branch']}^{{commit}}")
-    else:
-        base = main
-    if auto:
-        _validar_base_auto_hospedada(project, base, main)
-    Path(directory).parent.mkdir(parents=True, exist_ok=True)
-    if rama_pr:
-        git(project, "worktree", "add", "--force", directory, branch)
-    else:
-        git(project, "worktree", "add", "-b", branch, directory, base)
-    # El lock de Git añade protección aun frente a limpiadores que no conocen la metadata.
-    git(project, "worktree", "lock", "--reason", "pedido pendiente de integración y gate", directory)
-    # BUILD-COMPARTIDO: cualquier `cargo` del dev usa la caché del repo.
-    from core import build_cache
-    build_cache.fijar_en_worktree(directory)
-    valores = {"id": entry["id"], "project": project, "branch": branch, "base": base,
-               "gestion": str(Path(root).resolve().parent), "directory": directory}
-    data = {key: valores[key] for key in CAMPOS_MARKER}
-    if rama_pr:
-        data["rama_pr"] = rama_pr
-    gd = _gitdir(directory)
-    assert gd is not None
-    (gd / MARKER).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    _estado(project, directory)
-    return data
 
 
 def _motor(op: str, **payload) -> dict:
@@ -211,9 +75,6 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         with suppress(ValueError):
             _motor("recursos.superseded", root=str(root), id=prev["id"])
 
-def retirar_no_finales(root: str, ticket: str, motivo: str) -> dict:  # RUST-66: native
-    from worktree.close import _nativo
-    return _nativo("retirar_ticket", root, "--ticket", ticket, "--motivo", motivo)
 
 def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde") -> dict:
     """Fase 2: revalida el HEAD y escribe el recibo bajo `launch_lock`; idempotente por SHA.
@@ -283,16 +144,3 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
         gate_base=_gate._destino_entrega(root, entry), root=root, request_id=request_id, regate=regate)
     return {"id": request_id, "status": "gate-encolado", "sha": sha, "gate_pedido": pedido["id"],
             "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}
-
-def _linea_rust(op: str, **datos) -> dict:
-    """`relay request line` (RUST-66 3): un `error` del Rust sale como ValueError."""
-    from core import rust_puente
-    respuesta = rust_puente.llamar("request line", {"op": op, **datos})
-    if "error" in respuesta:
-        raise ValueError(respuesta["error"])
-    return respuesta
-
-
-def sync_line(root: str, name: str, *, abort_on_conflict: bool = False) -> dict:
-    """Merge de origin/main en la línea bajo launch_lock. RUST-66 3: relay-request::lineas_sync."""
-    return _linea_rust("line.sincronizar", root=str(root), nombre=name, abortar=abort_on_conflict)

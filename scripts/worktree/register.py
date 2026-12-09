@@ -68,15 +68,3 @@ def _pedido_de_pr(root: str, pr: int) -> str:
     if len(found) != 1:
         raise ValueError(f"PR #{pr}: {len(found)} entregas pendientes lo registran; usa --pedido")
     return found[0]
-
-
-def registrar_sin_preview(root: str, request_id: str, pr: int | None = None) -> dict:
-    """PREVIEW-FUERA: `relay dev_worktree registrar-preview` is native (RUST-66 paso 2a)."""
-    import subprocess
-    from core import rust_puente
-    r = subprocess.run([str(rust_puente._binario()), "dev_worktree", "registrar-preview", str(root),
-                        "--pedido", request_id, *(["--pr", str(pr)] if pr is not None else []), "--completo"],
-                       capture_output=True, text=True)
-    if r.returncode:
-        raise ValueError(r.stderr.removeprefix("error: ").strip())
-    return json.loads(r.stdout)
