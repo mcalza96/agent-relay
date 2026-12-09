@@ -20,7 +20,20 @@ from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, _id, _line_path,
                           launch_records, line, recibos)  # CORTE-CAPAS-MAILBOX: capa 0
 from core import receipt_contract as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
-import core.thresholds as umbrales
+
+# Frescura de sesión ocupada (RUST-93B1): la fija el binario.
+_TOPES: dict[str, float] = {}
+
+
+def _frescura_ocupada_s(root: str) -> float:
+    if root not in _TOPES:
+        from core import rust_puente
+        try:
+            t = rust_puente.llamar("motor", {"op": "worktree.topes", "base": root}).get("topes") or {}
+            _TOPES[root] = float(t.get("ocupada_frescura_s") or 900.0)
+        except Exception:
+            _TOPES[root] = 900.0
+    return _TOPES[root]
 
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -374,7 +387,6 @@ def clase_del_pedido(entry: dict) -> str:
     """
     # RUST-70-STATUS: the board is native; the class comes from `relay focus`.
     from core import rust_puente
-    import core.roles as roles
     ruta = _ruta_ticket(entry)
     try:
         texto = open(ruta, encoding="utf-8").read() if ruta else ""
@@ -384,9 +396,8 @@ def clase_del_pedido(entry: dict) -> str:
         return "mejora"
     try:
         base = entry.get("gestion")
-        return rust_puente.llamar(
-            "focus", {"op": "clase", "texto": texto,
-                      "buzones": roles.buzones_del_rol(base)})["clase"]
+        buzones = rust_puente.llamar("motor", {"op": "worktree.buzones", "base": base or ""}).get("buzones") or {}
+        return rust_puente.llamar("focus", {"op": "clase", "texto": texto, "buzones": list(buzones.values())})["clase"]
     except Exception:
         return "mejora"
 
@@ -445,8 +456,7 @@ def nacio_muerta(root: str, entry: dict, port=None, ahora: datetime | None = Non
         ahora = ahora or datetime.now(timezone.utc)
         if cuando.tzinfo is None:
             cuando = cuando.replace(tzinfo=ahora.tzinfo)
-        umbral = float(umbrales.leer(root).get(
-            "ocupada_frescura_s", umbrales.POR_DEFECTO["ocupada_frescura_s"]))
+        umbral = _frescura_ocupada_s(root)
         return (ahora - cuando).total_seconds() >= umbral
     except Exception:
         return False

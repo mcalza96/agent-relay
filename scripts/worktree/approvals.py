@@ -1,11 +1,8 @@
 """Registro único de firmas que autorizan integrar un head exacto.
 
-Bridge (RUST-61): the signing decisions live in the `relay` binary
-(`request.sign`, `request.approve`, `request.policy`, `request.ui`,
-`request.candados`, `request.double_sign`); this module keeps the same
-public API, gathers receipts, rows and mailbox roles, and applies the
-effects (writing `aprobaciones.jsonl`, the merge trigger, notices).
-Queue, mailbox and git effects stay caller-side.
+Bridge (RUST-61, config en Rust en RUST-93B1): las decisiones y la config
+viven en el binario; aquí se reúnen recibos, filas y sesiones y se aplican
+los efectos. Queue, mailbox y git siguen del lado del llamador.
 """
 from __future__ import annotations
 
@@ -18,7 +15,6 @@ from pathlib import Path
 import re
 import sys
 import time
-import core.roles as roles
 import messaging.routing as ruteo
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -27,37 +23,26 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 _TICKET_PREVIEW = re.compile(
     r"^(?:preview[ \t]*:|\*\*preview:[ \t]*\*\*|\*\*preview\*\*[ \t]*:)[ \t]*si[ \t]*$",
     re.IGNORECASE)
-_ROLES = ("po", "tecnica")
 MSJ_SIN_ROJO_CON_PEDIDO = ("--sin-rojo solo vale en el retoque del PO (mergear --pr sin pedido registrado); "
                            "en el camino registrado el gate ya corrió en registrar-pr")
 
 
-def _buzon_de_rol(base: str | os.PathLike | None, rol: str) -> str:
-    """Buzón que ocupa hoy `rol` (FIRMA-ROLES-UNIDOS)."""
-    return roles.po(base) if rol == "po" else roles.tecnica(base)
-
-
-def _firmas() -> dict[str, str]:
-    """Buzones de los roles al usarlos (ROLES-AL-LLAMAR), sin caché de módulo."""
-    return {rol: _buzon_de_rol(None, rol) for rol in _ROLES}
-
-
-def _roles_de_buzon(base: str | os.PathLike | None, buzon: str) -> frozenset[str]:
-    """Roles que ocupa hoy `buzón`: los dos cuando po y técnica coinciden."""
-    return frozenset(rol for rol in _ROLES if _buzon_de_rol(base, rol) == buzon)
+def _buzones(base: str | os.PathLike | None) -> dict[str, str]:
+    """Buzones por rol vigente; la config la lee el binario (RUST-93B1)."""
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {
+        "op": "worktree.buzones",
+        "base": "" if base is None else str(base)})
+    if respuesta.get("error"):
+        raise ValueError(respuesta["error"])
+    return dict(respuesta.get("buzones") or {})
 
 
 def politica(project: str, ui: bool = True) -> list[str]:
-    """La única regla de firmas: con UI las de `merge_autoriza`, sin UI `tecnica`.
-
-    Bridge: la decisión vive en el binario (`request.policy`); aquí solo se
-    recoge la configuración (`roles.config`, reserva `.scrum.toml`).
-    """
-    clave = "merge_autoriza" if ui else "merge_autoriza_sin_ui"
+    """La única regla de firmas: con UI las de `merge_autoriza`, sin UI `tecnica`."""
     from core import rust_puente
     respuesta = rust_puente.llamar("motor", {
-        "op": "request.policy", "ui": bool(ui),
-        "firmas_config": roles.config(project)["datos"].get(clave)})
+        "op": "request.policy", "ui": bool(ui), "project": project})
     if respuesta.get("error"):
         raise ValueError(respuesta["error"])
     return list(respuesta["roles"])
@@ -253,7 +238,7 @@ def frenos_del_pm(root: str, pr: int) -> list[str]:
 
 def _sign_payload(project: str, root: str, pr: int, sha: str,
                   ui: bool | None) -> dict:
-    """Carga útil de `request.sign`: recibos, filas y roles, sin decidir."""
+    """Carga útil de `request.sign`: recibos, filas y sesiones, sin decidir."""
     from worktree.register import head_de_pr
     if ui is None:
         ui = _ui_de_pr(root, pr) is not False
@@ -265,9 +250,8 @@ def _sign_payload(project: str, root: str, pr: int, sha: str,
         if (origen != sha and isinstance(origen, str) and _SHA.fullmatch(origen)):
             misma.setdefault(
                 origen, bool(fila_merge.misma_fusion(project, origen, sha)))
-    buzones = {rol: _buzon_de_rol(root, rol) for rol in _ROLES}
-    roles_por_buzon = {buzon: sorted(_roles_de_buzon(root, buzon))
-                       for buzon in set(buzones.values())}
+    todos = _buzones(root)
+    buzones = {rol: todos[rol] for rol in ("po", "tecnica")}
     sesiones = {}
     for buzon in set(buzones.values()):
         sesion = _sesion_de_buzon(root, buzon)
@@ -276,11 +260,9 @@ def _sign_payload(project: str, root: str, pr: int, sha: str,
     return {
         "op": "request.sign", "pr": pr, "sha": sha, "root": root,
         "registrado": head_de_pr(root, pr), "ui": ui,
-        "firmas_config": roles.config(project)["datos"].get(
-            "merge_autoriza" if ui else "merge_autoriza_sin_ui"),
+        "project": project,
         "frenos": frenos_del_pm(root, pr),
         "filas": filas, "misma": misma,
-        "buzon_por_rol": buzones, "roles_por_buzon": roles_por_buzon,
         "sesion_por_buzon": sesiones}
 
 

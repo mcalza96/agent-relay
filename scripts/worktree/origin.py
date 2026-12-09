@@ -17,12 +17,13 @@ import os
 from pathlib import Path
 
 from worktree.state import _proyectos_del_buzon, git
-import core.thresholds as umbrales
-from core import rust_puente
 
 
-# LIBRO-GATE-INDEXADO: un solo tope (el K del ticket) para los avisos de tiempo de la fila.
-LIBRO_AVISOS_TIEMPO = umbrales.libro_gate_avisos_k
+# LIBRO-GATE-INDEXADO (RUST-93B1): el tope K lo fija el binario; 1 llamada por barrido.
+def _libro_avisos_tiempo() -> int:
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {"op": "worktree.topes", "base": ""})
+    return int(((respuesta.get("constantes") or {}).get("libro_gate_avisos_k")) or 20)
 
 
 TOPE_FILA_BYTES = 64 * 1024
@@ -97,7 +98,7 @@ def _registrar_gate(project: str, fila: dict) -> None:
         os.makedirs(os.path.dirname(base), exist_ok=True)
         liviana = dict(rust_puente.llamar(
             "gate_cola", {"op": "evidencia.book_row", "fila": dict(fila),
-                          "tope": int(LIBRO_AVISOS_TIEMPO)})["fila"])
+                          "tope": _libro_avisos_tiempo()})["fila"])
         linea = json.dumps(liviana, ensure_ascii=False)
         if len(linea.encode("utf-8")) > TOPE_FILA_BYTES:
             print(f"aviso: fila de {_puerta.GATES} de {len(linea) // 1024} KB (tope "

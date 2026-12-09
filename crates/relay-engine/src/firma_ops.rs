@@ -7,8 +7,9 @@
 #![forbid(unsafe_code)]
 
 use crate::firmar::{doble_firma, exigir, politica, rol_firmante, sha_valido, Exigir, ROLES};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// The raw `firmas_config` payload: missing/null means the key is absent
 /// (the default applies); anything else goes through `politica` untouched,
@@ -58,6 +59,45 @@ fn texto(valor: Option<&Value>) -> Option<String> {
     valor.and_then(Value::as_str).map(str::to_string)
 }
 
+/// Project whose config resolves `firmas_config` when the caller stops
+/// gathering it (RUST-93B1: the worktree family no longer reads TOML).
+fn proyecto_de(carga: &Value) -> Option<String> {
+    texto(carga.get("project")).filter(|p| !p.is_empty())
+}
+
+/// `firmas_config` from disk: `merge_autoriza` over `project` (absent project
+/// keeps the old default). A broken config errors like the Python did.
+fn firmas_desde_disco(carga: &Value, ui: bool) -> Result<Option<Vec<String>>, String> {
+    let Some(project) = proyecto_de(carga) else {
+        return Ok(None);
+    };
+    let config = crate::ops_worktree::config_vigente(Path::new(&project))?;
+    // `merge_autoriza_sin_ui` is not a ProyectoConfig key (RUST-93A denies
+    // unknown fields): undeclared, it always falls to the `tecnica` default,
+    // exactly like `datos.get(clave)` returning None did.
+    let lista: Vec<String> = if ui {
+        config.merge_autoriza.clone()
+    } else {
+        Vec::new()
+    };
+    Ok(if lista.is_empty() { None } else { Some(lista) })
+}
+
+/// Mailbox maps from disk over `root` (then `project`): mailbox per role plus
+/// roles per mailbox (what `approvals._sign_payload` gathered from `core.roles`).
+pub(crate) type MapasBuzon = (BTreeMap<String, String>, BTreeMap<String, Vec<String>>);
+
+fn buzones_desde_disco(carga: &Value) -> Result<MapasBuzon, String> {
+    let base = texto(carga.get("root"))
+        .filter(|r| !r.is_empty())
+        .or_else(|| proyecto_de(carga))
+        .unwrap_or_default();
+    let config = crate::ops_worktree::config_vigente(Path::new(&base))?;
+    let buzones = crate::ops_worktree::buzones_vigentes(&config);
+    let roles = crate::ops_worktree::roles_por_buzon(&buzones);
+    Ok((buzones, roles))
+}
+
 /// `request.sign`: the full `exigir` decision over gathered rows.
 pub fn op_sign(payload: &Value) -> Result<Value, String> {
     let pr = payload
@@ -71,7 +111,15 @@ pub fn op_sign(payload: &Value) -> Result<Value, String> {
     let root = payload.get("root").and_then(Value::as_str).unwrap_or("");
     let registrado = payload.get("registrado").and_then(Value::as_str);
     let ui = payload.get("ui").and_then(Value::as_bool).unwrap_or(true);
-    let firmas_config = configuradas(payload);
+    let firmas_config = match configuradas(payload) {
+        Some(firmas) => Some(firmas),
+        // A broken config answers with its recipe (business refusal as
+        // data), like the Python `ValueError` the caller raised with.
+        None => match firmas_desde_disco(payload, ui) {
+            Ok(firmas) => firmas,
+            Err(motivo) => return Ok(json!({"error": motivo})),
+        },
+    };
     let requeridas = politica(ui, firmas_config.as_deref())?;
     let frenos: Vec<String> = payload
         .get("frenos")
@@ -93,16 +141,27 @@ pub fn op_sign(payload: &Value) -> Result<Value, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let buzon_mapa: BTreeMap<String, String> = payload
-        .get("buzon_por_rol")
-        .and_then(Value::as_object)
-        .map(|m| {
-            m.iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                .collect()
-        })
-        .unwrap_or_default();
-    let roles_mapa = mapa_cadenas(payload.get("roles_por_buzon"));
+    let (buzon_mapa, roles_mapa): MapasBuzon =
+        match (payload.get("buzon_por_rol"), payload.get("roles_por_buzon")) {
+            (Some(_), Some(_)) => (
+                payload
+                    .get("buzon_por_rol")
+                    .and_then(Value::as_object)
+                    .map(|m| {
+                        m.iter()
+                            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                mapa_cadenas(payload.get("roles_por_buzon")),
+            ),
+            // The caller stopped gathering mailboxes (RUST-93B1): resolve
+            // them from the config governing `root`, or refuse with its recipe.
+            _ => match buzones_desde_disco(payload) {
+                Ok(maps) => maps,
+                Err(motivo) => return Ok(json!({"error": motivo})),
+            },
+        };
     let sesion_mapa: BTreeMap<String, Option<(String, String)>> = payload
         .get("sesion_por_buzon")
         .and_then(Value::as_object)
@@ -192,7 +251,15 @@ pub fn op_approve(payload: &Value) -> Result<Value, String> {
 /// `request.policy`: the required roles for a PR with/without UI.
 pub fn op_policy(payload: &Value) -> Result<Value, String> {
     let ui = payload.get("ui").and_then(Value::as_bool).unwrap_or(true);
-    let firmas_config = configuradas(payload);
+    let firmas_config = match configuradas(payload) {
+        Some(firmas) => Some(firmas),
+        // The caller stopped gathering it (RUST-93B1): resolve `project`
+        // from disk, or refuse with its recipe.
+        None => match firmas_desde_disco(payload, ui) {
+            Ok(firmas) => firmas,
+            Err(motivo) => return Ok(serde_json::json!({"error": motivo})),
+        },
+    };
     match politica(ui, firmas_config.as_deref()) {
         Ok(roles) => Ok(serde_json::json!({"roles": roles})),
         Err(motivo) => Ok(serde_json::json!({"error": motivo})),
