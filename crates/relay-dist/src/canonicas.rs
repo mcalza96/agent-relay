@@ -180,13 +180,10 @@ pub fn errores(project: &Path, i: &Instalacion) -> Vec<String> {
     errores
 }
 
-/// Real source of each entry in the skill (`installation.ruta_fuente`).
-pub const FUENTES: [&str; 4] = [
-    "scripts/messaging/mailbox.py",
-    "scripts/board/focus.py",
-    "scripts/board/archive.py",
-    "scripts/core/config.py",
-];
+/// Real source of each entry in the skill that is still Python
+/// (`installation.ruta_fuente`). `focus` and `archivar` went native in
+/// RUST-70-STATUS: their sources no longer exist, so they are not compared.
+pub const FUENTES: [&str; 2] = ["scripts/messaging/mailbox.py", "scripts/core/config.py"];
 
 fn en_commit(project: &Path, sha: &str, rel: &str) -> Option<String> {
     let out = std::process::Command::new("git")
