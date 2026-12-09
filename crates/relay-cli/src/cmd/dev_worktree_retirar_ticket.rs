@@ -80,9 +80,6 @@ pub fn run(args: &[String]) -> i32 {
     };
     match hecho {
         Ok(v) => {
-            // FONDO-A-EVENTOS: a retirement frees a slot.
-            root.iter()
-                .for_each(|r| crate::dev_worktree_cerrar::soltar_lanzador(r));
             println!("{v}");
             0
         }

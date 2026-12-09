@@ -6,14 +6,17 @@
 //! use (`relay dev_worktree integrar|registrar-pr|mergear`), so no
 //! integration, register or merge logic is duplicated here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use relay_core::entorno::Sistema;
 use relay_core::GitHub;
 use relay_git::{Git, GitCli};
+use relay_harness::sesion::Opencode;
 use serde_json::{json, Value};
 
 use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
+use crate::lanzador::tick_real::TickReal;
 use crate::legacy_pass::ChildRunner;
 use crate::reconciliar::{Aviso, Paso, TOPE_HIJO_S};
 use crate::reglas::{Integrar, Mundo, Reanudar, Registrar};
@@ -258,6 +261,27 @@ pub fn tickets_por_id(entradas: &BTreeMap<String, Value>) -> BTreeMap<String, St
         .iter()
         .filter_map(|(id, e)| texto(e, "ticket").map(|t| (id.clone(), t.to_string())))
         .collect()
+}
+
+/// `lanzables` rows for the `lanzar` rule: the native gather over the
+/// gestion files with the caller's clock and no machine registry (one
+/// gestion quota). Same [`crate::proyeccion::Entrada`] shape the panel and
+/// the demand writer use; reads files only, never env nor the real clock.
+fn filas_lanzables(inbox: &Path, ahora: f64, cuando: &str) -> Vec<crate::lanzables::Fila> {
+    let gestion = inbox
+        .parent()
+        .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
+    let entrada = crate::proyeccion::Entrada {
+        gestion: &gestion,
+        casa: None,
+        ahora_min: crate::lanzables::minutos_de_instante(cuando),
+        ahora_epoch: Some(ahora),
+        memo_dir: Path::new(""),
+        registros_linea: None,
+        estados: None,
+    };
+    let diffs = crate::proyeccion::CacheDiffs::default();
+    crate::lanzables::evaluar(&crate::proyeccion::leer(&entrada, &diffs))
 }
 
 impl Mundo for MundoReal<'_> {
@@ -638,9 +662,32 @@ impl Paso for PasoMotor<'_> {
             },
             &mut [&mut integrar, &mut registrar, &mut reanudar],
         );
+        // LANZAR (corte A): one native launch tick when the `lanzables`
+        // projection leaves a row unblocked. Same tick `relay lanzar` runs,
+        // once per motor tick: single launcher under the queue lock, quota,
+        // `Harness::lanzar`, receipt. A blocked board or a full quota
+        // launches nothing.
+        let filas = filas_lanzables(inbox, ahora, cuando);
+        let mut vista = BTreeSet::new();
+        let git = GitCli;
+        let mut lanzamiento = TickReal {
+            root: inbox,
+            gestion,
+            project: Some(PathBuf::from(repo)),
+            relay: Some(&self.relay),
+            git: &git,
+            opencode: Opencode::del_entorno(&Sistema),
+            candado: None,
+        };
+        let lanzo = matches!(
+            crate::reglas::lanzar_tick(&mut lanzamiento, &filas, &mut vista),
+            crate::lanzador::uno::Resultado::Lanzado(_)
+        );
         // REGISTRO-TRAS-MERGE D: tras avanzar, el tick empuja a los PM
         // inactivos con trabajo (evento, no ronda).
-        let mut salidas = if avance {
+        let mut salidas = if lanzo {
+            vec![format!("motor: lanzó un pedido en {}", inbox.display())]
+        } else if avance {
             vec![format!("motor: pasada con cambios en {}", inbox.display())]
         } else {
             Vec::new()
