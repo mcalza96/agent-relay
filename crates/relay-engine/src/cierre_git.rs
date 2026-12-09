@@ -53,6 +53,11 @@ pub fn integrado(
     if squash_integrado(git, project, sha, tip, base) {
         return Ok(());
     }
+    // Its content landed under another commit (a reubicar onto main after a
+    // squash): merging it into main changes nothing (#1435's rule).
+    if crate::cierre_main::fusion_vacia(git, project, tip) {
+        return Ok(());
+    }
     Err("el commit entregado todavía no está integrado en main".into())
 }
 
@@ -129,6 +134,17 @@ mod tests {
         marker["base"] = json!("otra");
         assert!(!marker_coincide(Some(&marker), &entry));
         assert!(!marker_coincide(None, &entry));
+    }
+
+    #[test]
+    fn a_tip_whose_merge_leaves_main_tree_is_integrated() {
+        const ARBOL: &str = "dddddddddddddddddddddddddddddddddddddddd";
+        let main = "refs/remotes/origin/main";
+        let git = ancestro(Err(""))
+            .con(&format!("cherry {MAIN} {TIP} {BASE}"), Ok("+ 1111"))
+            .con(&format!("merge-tree --write-tree {main} {TIP}"), Ok(ARBOL))
+            .con(&format!("rev-parse {main}^{{tree}}"), Ok(ARBOL));
+        assert_eq!(integrado(&git, Path::new("/p"), MAIN, TIP, BASE), Ok(()));
     }
 
     #[test]

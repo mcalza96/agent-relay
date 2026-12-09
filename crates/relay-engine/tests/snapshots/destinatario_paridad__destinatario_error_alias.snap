@@ -1,0 +1,5 @@
+---
+source: crates/relay-engine/tests/destinatario_paridad.rs
+expression: "error(&inbox, \"PO-otro\")"
+---
+destino 'PO-otro' sin sesión registrada ni rol válido; buzones válidos más parecidos: PO, PM-otra, PM-tec

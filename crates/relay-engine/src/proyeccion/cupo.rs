@@ -103,7 +103,6 @@ pub(crate) fn cupo_de(
     _estados: &(Vec<EntradaCola>, Vec<EntradaCola>),
     root: &Path,
 ) -> Cupo {
-    use crate::cola_lanzar::CupoEntrada;
     let gestion = entrada.gestion;
     let casa = entrada.casa;
     let memo_dir = entrada.memo_dir;
@@ -128,17 +127,18 @@ pub(crate) fn cupo_de(
         vivos_cuenta(&raiz)
     };
     let turno = crate::contexto::turno_actual(casa);
-    let entradas: Vec<CupoEntrada> = gestiones
-        .iter()
-        .map(|g| CupoEntrada {
-            gestion: g.clone(),
-            nombre: crate::contexto::nombre_proyecto(g),
-            vivos: cuenta(g),
-            demanda: *g != real && demanda_de(entrada, memo_dir, g, turno, ahora_epoch),
-        })
-        .collect();
+    let mut conteo = std::collections::HashMap::new();
+    let mut con_demanda = BTreeSet::new();
+    for g in &gestiones {
+        conteo.insert(g.clone(), cuenta(g) as usize);
+        if *g != real && demanda_de(entrada, memo_dir, g, turno, ahora_epoch) {
+            con_demanda.insert(g.clone());
+        }
+    }
     let (puede, motivo) =
-        crate::cola_lanzar::puede_lanzar(&real, crate::cupo::cupo_maquina(casa) as u64, &entradas);
+        crate::cupo::reparto(crate::cupo::cupo_maquina(casa), &conteo, &real, &|g| {
+            con_demanda.contains(g)
+        });
     Cupo { puede, motivo }
 }
 

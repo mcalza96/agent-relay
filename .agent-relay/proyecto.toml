@@ -10,7 +10,7 @@
 # GATE-6-WORKERS (dueño 2026-12-04 23:4x, D-241): con un gate a la vez (gate_carril_entrega = 0)
 # la suite completa usa 6 intérpretes; 10 núcleos. Medir contra 304 s (G-2796 F, 4 workers).
 gate = [
-  "CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci",
+  "CARGO_BUILD_JOBS=6 cargo build -p relay-cli --bin relay && export AGENT_RELAY_BIN=\"${CARGO_TARGET_DIR:-$PWD/target}/debug/relay\" && CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci",
   "CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings",
   "cargo fmt --check",
   'if [ -n "$GATE_BASE" ]; then git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; else cargo deny check; fi',
@@ -35,8 +35,13 @@ gate = [
 # and its JUnit names the failing entry check, on green the selection run
 # below overwrites the JUnit with its own results.
 gate_entrega = [
-  'crates=$(git diff --name-only --no-renames "$GATE_BASE" "$GATE_HEAD" -- crates/ | cut -d/ -f2 | sort -u | while read c; do if [ -d "crates/$c" ]; then echo "$c"; fi; done) && if [ -z "$crates" ] || printf "%s\n" "$crates" | grep -qx "relay-core"; then CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; else pkgs=$(printf " -p %s" $crates) && CARGO_BUILD_JOBS=6 cargo nextest run --profile ci -p relay-gate --test humo_entradas && CARGO_BUILD_JOBS=6 cargo nextest run --profile ci $pkgs && CARGO_BUILD_JOBS=6 cargo clippy --all-targets $pkgs -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; fi',
+  'CARGO_BUILD_JOBS=6 cargo build -p relay-cli --bin relay && export AGENT_RELAY_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/relay" && crates=$(git diff --name-only --no-renames "$GATE_BASE" "$GATE_HEAD" -- crates/ | cut -d/ -f2 | sort -u | while read c; do if [ -d "crates/$c" ]; then echo "$c"; fi; done) && if [ -z "$crates" ] || printf "%s\n" "$crates" | grep -qx "relay-core"; then CARGO_BUILD_JOBS=6 cargo nextest run --workspace --profile ci && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; else pkgs=$(printf " -p %s" $crates) && CARGO_BUILD_JOBS=6 cargo nextest run --profile ci -p relay-gate --test humo_entradas && CARGO_BUILD_JOBS=6 cargo nextest run --profile ci $pkgs && CARGO_BUILD_JOBS=6 cargo clippy --all-targets $pkgs -- -D warnings && cargo fmt --check && { git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; }; fi',
 ]
+# GATE-BINARIO-FRESCO (M-8201, 2026-12-09): Python under test reaches Rust
+# through rust_puente, which falls back to the installed skill binary; a
+# branch adding a bridge op was judged by the old binary (RUST-93B3 red on an
+# op its own tree has). Both gates build this tree's `relay` first and name it
+# in AGENT_RELAY_BIN for every test that follows.
 # FRONTERA-Y-FRENO-CHECKS (dueño 2026-12-07: «ok a frontera y freno como checks»):
 # registrar-pr corre estas reglas sobre un árbol limpio del head, como el gate
 # corre sus fases; un rojo no registra y su salida es el motivo.
