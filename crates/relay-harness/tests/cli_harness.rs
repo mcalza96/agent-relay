@@ -7,12 +7,9 @@
 //! (`paridad_91c.py` output in the ticket report).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "contrato.rs"]
-mod contrato;
-
-use contrato::verificar_contrato;
 use relay_harness::cli_harness::{CliHarness, MODELO_CODEX};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
+use relay_harness::testkit::{ficticio_para_contrato, verificar_contrato};
 
 fn claude_falso() -> CliHarness {
     CliHarness::claude(
@@ -28,7 +25,7 @@ fn el_contrato_pasa_para_claude_y_codex_con_un_binario_falso() {
         ("claude", claude_falso()),
         ("codex", CliHarness::codex("/fake/codex")),
     ] {
-        *h.nucleo_mut() = contrato::ficticio_para_contrato();
+        *h.nucleo_mut() = ficticio_para_contrato();
         assert_eq!(verificar_contrato(nombre, &mut h), Vec::<String>::new());
         assert!(h
             .nucleo_mut()
