@@ -156,6 +156,16 @@ fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
         .collect()
 }
 
+/// Best-effort: the declared build output goes even when the worktree is
+/// kept (live session, kept branch, removal error). Never fails the caller:
+/// build output is regenerable, keeping it is never needed to rescue work.
+fn free_kept_build_dirs(project: &Path, dir: &Path) {
+    let dirs = relay_config::leer(project)
+        .map(|c| relay_engine::recursos::build_dirs(&c))
+        .unwrap_or_default();
+    let _ = relay_engine::recursos::remove_build_dirs(dir, &dirs);
+}
+
 /// Retires the worktree (and the preview one) and the branch at `tip`; the
 /// branch stays while another checkout or live request holds it
 /// (DESCARTAR-RAMA-CON-PR).
@@ -168,6 +178,7 @@ pub(crate) fn retirar_restos(
 ) -> Result<(), String> {
     let project = Path::new(texto(entry, "project"));
     let dir = Path::new(texto(entry, "directory"));
+    free_kept_build_dirs(project, dir);
     retirar_worktree(git, project, dir, true)?;
     if let Some(x) = extra {
         retirar_worktree(git, project, x, true)?;
@@ -240,6 +251,7 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
             );
         }
         let project = PathBuf::from(texto(&entry, "project"));
+        free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
         exigir_idle(root, &entry, None, &harness_propio(&project))?;
         if !Path::new(texto(&entry, "directory")).exists() {
             return Err("el pedido no tiene worktree: nada que abortar".into());
@@ -310,6 +322,7 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
         _ => return Err("solo una entrega pendiente o superada se descarta".into()),
     }
     let project = PathBuf::from(texto(&entry, "project"));
+    free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
     let tip = resolve(git, &project, texto(&data, "commit"))?;
     if estado != "superseded" && en_main(git, &project, &tip) {
         return Err("el commit entregado ya está integrado en main: usa cerrar".into());

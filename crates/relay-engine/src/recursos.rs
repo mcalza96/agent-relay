@@ -321,21 +321,34 @@ pub fn on_pr_registered(project: &Path, directory: &Path) -> Vec<String> {
 }
 
 /// `superseded` effect: worktree, branch, temp dirs and processes go
-/// (criterion 3). Fail closed: a live session keeps everything with the
-/// reason; an unpushed, unintegrated commit keeps only the branch.
+/// (criterion 3). Fail closed: a live session keeps the worktree with the
+/// reason; an unpushed, unintegrated commit keeps only the branch. Kept
+/// worktrees still lose their declared `build_dirs` first, best-effort.
 pub fn on_superseded(root: &Path, id: &str, git: &dyn Git) -> Value {
     let Some((entry, receipt)) = entry_and_receipt(root, id, git) else {
         return json!({"freed": [], "kept": "no launch entry"});
     };
-    if session_alive(entry.get("session")) {
-        return json!({"freed": [], "kept": "live session in the worktree"});
-    }
     let project = PathBuf::from(text(&entry, "project"));
     let dir = PathBuf::from(text(&entry, "directory"));
+    if session_alive(entry.get("session")) {
+        // A live session keeps the worktree, but build output is regenerable:
+        // it goes first, best-effort, and never fails the transition.
+        let build = on_pr_registered(&project, &dir);
+        let mut freed = Vec::new();
+        if !build.is_empty() {
+            freed.push("build_dirs");
+        }
+        return json!({"freed": freed, "kept": "live session in the worktree"});
+    }
     let branch = text(&entry, "branch").to_string();
     let base = text(&receipt, "base").to_string();
     if branch.is_empty() || base.is_empty() {
-        return json!({"freed": [], "kept": "receipt without branch or base"});
+        let build = on_pr_registered(&project, &dir);
+        let mut freed = Vec::new();
+        if !build.is_empty() {
+            freed.push("build_dirs");
+        }
+        return json!({"freed": freed, "kept": "receipt without branch or base"});
     }
     let keep_branch = unpushed_unintegrated(git, &project, &branch, &base);
     let mut freed = vec!["processes"];
