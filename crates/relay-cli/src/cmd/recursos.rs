@@ -2,8 +2,9 @@
 //!
 //! One-time sweep: lists every worktree with its request state and frees
 //! those whose request is terminal or has no receipt and no live process.
-//! Same fail-closed rules as the transitions: a live session or an
-//! unpushed, unintegrated commit keeps the worktree with the reason.
+//! Same fail-closed rules as the transitions: a live session keeps the
+//! worktree with the reason; an unpushed, unintegrated commit keeps only
+//! the branch.
 //! `--dry-run` frees nothing; the PO reviews its output before any real run.
 #![forbid(unsafe_code)]
 
@@ -102,42 +103,54 @@ fn apply_free_all(root: &Path, dir: &Path, id: Option<&str>) -> (String, Option<
             Err(e) => ("keep".to_string(), Some(e)),
         }
     } else {
-        terminate_under(dir);
-        if let Some(m) = marker_of(dir) {
-            let project = PathBuf::from(text(&m, "project"));
-            on_pr_registered(&project, dir);
-            if let Some(id) = m.get("id").and_then(Value::as_str) {
-                remove_temp_dirs(id);
-            }
-            let branch = text(&m, "branch").to_string();
-            let dir_s = dir.to_string_lossy().to_string();
-            let _ = GitCli.correr(&project, &["worktree", "unlock", &dir_s]);
-            if GitCli
-                .correr(&project, &["worktree", "remove", "--force", &dir_s])
-                .is_err()
-            {
-                return (
-                    "keep".to_string(),
-                    Some("worktree remove refused".to_string()),
-                );
-            }
-            if !branch.is_empty() {
-                let reference = format!("refs/heads/{branch}");
-                let tip = GitCli
-                    .correr(&project, &["rev-parse", &reference])
-                    .map(|t| t.trim().to_string())
-                    .unwrap_or_default();
-                if !tip.is_empty() {
-                    let _ = GitCli.correr(&project, &["update-ref", "-d", &reference, &tip]);
-                }
-            }
-            ("free-all".to_string(), None)
-        } else {
-            (
-                "keep".to_string(),
-                Some("no marker, owner unknown".to_string()),
-            )
+        free_by_marker(dir, false)
+    }
+}
+
+/// Frees a worktree by its launch marker; `keep_branch` leaves the branch,
+/// which carries commits no other ref holds.
+fn free_by_marker(dir: &Path, keep_branch: bool) -> (String, Option<String>) {
+    terminate_under(dir);
+    if let Some(m) = marker_of(dir) {
+        let project = PathBuf::from(text(&m, "project"));
+        on_pr_registered(&project, dir);
+        if let Some(id) = m.get("id").and_then(Value::as_str) {
+            remove_temp_dirs(id);
         }
+        let branch = text(&m, "branch").to_string();
+        let dir_s = dir.to_string_lossy().to_string();
+        let _ = GitCli.correr(&project, &["worktree", "unlock", &dir_s]);
+        if GitCli
+            .correr(&project, &["worktree", "remove", "--force", &dir_s])
+            .is_err()
+        {
+            return (
+                "keep".to_string(),
+                Some("worktree remove refused".to_string()),
+            );
+        }
+        if keep_branch {
+            return (
+                "free-worktree".to_string(),
+                Some(recursos::BRANCH_KEPT.to_string()),
+            );
+        }
+        if !branch.is_empty() {
+            let reference = format!("refs/heads/{branch}");
+            let tip = GitCli
+                .correr(&project, &["rev-parse", &reference])
+                .map(|t| t.trim().to_string())
+                .unwrap_or_default();
+            if !tip.is_empty() {
+                let _ = GitCli.correr(&project, &["update-ref", "-d", &reference, &tip]);
+            }
+        }
+        ("free-all".to_string(), None)
+    } else {
+        (
+            "keep".to_string(),
+            Some("no marker, owner unknown".to_string()),
+        )
     }
 }
 
@@ -194,6 +207,7 @@ pub fn run(args: &[String]) -> i32 {
                     (format!("freed-processes({})", pids.len()), None)
                 }
                 "free-build-dirs" => (r.action.clone(), r.reason.clone()),
+                "free-worktree" => free_by_marker(&r.directory, true),
                 _ => apply_free_all(
                     &root,
                     &r.directory,

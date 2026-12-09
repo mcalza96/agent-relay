@@ -5,9 +5,10 @@
 //! (worktree, branch, processes, temp dirs) is language-agnostic.
 //!
 //! Effects run on the transition; the event stays the only truth, no
-//! command to remember. Every effect fails closed: a live session or an
-//! unpushed, unintegrated commit keeps the worktree and writes the reason
-//! instead of removing anything.
+//! command to remember. Every effect fails closed: a live session keeps the
+//! worktree and writes the reason. An unpushed, unintegrated commit keeps
+//! only the branch, which holds the commits; the worktree goes, since a
+//! terminal request has nobody left to work in it.
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
@@ -17,6 +18,9 @@ use std::time::Duration;
 
 use relay_git::arbol::Git;
 use serde_json::{json, Value};
+
+/// Why a terminal request's branch outlives its worktree.
+pub const BRANCH_KEPT: &str = "branch kept: unpushed, unintegrated commit";
 
 /// Receipts whose request is over: the worktree may go.
 pub const TERMINAL: [&str; 4] = ["superseded", "descartado", "dropped", "closed"];
@@ -30,6 +34,9 @@ pub enum Outcome {
     FreeBuildDirs,
     /// Worktree, branch, temp dirs and processes are gone.
     FreeAll,
+    /// Worktree, temp dirs and processes are gone; the branch stays because
+    /// it carries unpushed, unintegrated commits.
+    FreeWorktree,
     /// Nothing is removed; the receipt carries the reason.
     Keep(String),
 }
@@ -47,8 +54,9 @@ pub enum Transition {
 
 /// Pure decision: what `transition` frees given the evidence.
 ///
-/// A live session always keeps; an unpushed, unintegrated commit keeps a
-/// terminal worktree. The worktree stays on `delivered` by design.
+/// A live session always keeps; an unpushed, unintegrated commit keeps the
+/// branch of a terminal request, never its worktree. The worktree stays on
+/// `delivered` by design.
 #[must_use]
 pub fn plan(transition: Transition, session_alive: bool, unpushed_unintegrated: bool) -> Outcome {
     match transition {
@@ -60,9 +68,7 @@ pub fn plan(transition: Transition, session_alive: bool, unpushed_unintegrated: 
         Transition::Terminal if session_alive => {
             Outcome::Keep("live session in the worktree".to_string())
         }
-        Transition::Terminal if unpushed_unintegrated => {
-            Outcome::Keep("unpushed, unintegrated commit".to_string())
-        }
+        Transition::Terminal if unpushed_unintegrated => Outcome::FreeWorktree,
         Transition::Terminal => Outcome::FreeAll,
     }
 }
@@ -315,8 +321,8 @@ pub fn on_pr_registered(project: &Path, directory: &Path) -> Vec<String> {
 }
 
 /// `superseded` effect: worktree, branch, temp dirs and processes go
-/// (criterion 3). Fail closed: a live session or an unpushed,
-/// unintegrated commit keeps everything with the reason.
+/// (criterion 3). Fail closed: a live session keeps everything with the
+/// reason; an unpushed, unintegrated commit keeps only the branch.
 pub fn on_superseded(root: &Path, id: &str, git: &dyn Git) -> Value {
     let Some((entry, receipt)) = entry_and_receipt(root, id, git) else {
         return json!({"freed": [], "kept": "no launch entry"});
@@ -331,9 +337,7 @@ pub fn on_superseded(root: &Path, id: &str, git: &dyn Git) -> Value {
     if branch.is_empty() || base.is_empty() {
         return json!({"freed": [], "kept": "receipt without branch or base"});
     }
-    if unpushed_unintegrated(git, &project, &branch, &base) {
-        return json!({"freed": [], "kept": "unpushed, unintegrated commit"});
-    }
+    let keep_branch = unpushed_unintegrated(git, &project, &branch, &base);
     let mut freed = vec!["processes"];
     terminate_under(&dir);
     let build = on_pr_registered(&project, &dir);
@@ -369,6 +373,9 @@ pub fn on_superseded(root: &Path, id: &str, git: &dyn Git) -> Value {
         return json!({"freed": freed, "kept": "worktree remove refused"});
     }
     freed.push("worktree");
+    if keep_branch {
+        return json!({"freed": freed, "kept": BRANCH_KEPT});
+    }
     if !tip.is_empty()
         && git
             .correr(&project, &["update-ref", "-d", &reference, &tip])
@@ -433,8 +440,8 @@ pub fn plan_sweep(
                     directory: cand.directory,
                     request: cand.request,
                     state,
-                    action: "keep".to_string(),
-                    reason: Some("unpushed, unintegrated commit".to_string()),
+                    action: "free-worktree".to_string(),
+                    reason: Some(BRANCH_KEPT.to_string()),
                 }
             } else {
                 Row {
