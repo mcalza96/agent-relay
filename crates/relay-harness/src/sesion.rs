@@ -40,9 +40,10 @@ pub trait ObservarSesion {
 #[derive(Debug, Clone)]
 pub struct Opencode {
     db: PathBuf,
-    /// Start (epoch ms) of the oldest live opencode process, when known: a
-    /// turn that went busy before it cannot be running (see [`Self::con_procesos`]).
-    arranque: Option<i64>,
+    /// Command lines of the live `opencode run` processes, when known: a dev
+    /// session busy with no run carrying its title is not running (see
+    /// [`Self::con_procesos`]).
+    corridas: Option<Vec<String>>,
 }
 
 impl Opencode {
@@ -51,7 +52,7 @@ impl Opencode {
     pub fn en(db: impl Into<PathBuf>) -> Self {
         Self {
             db: db.into(),
-            arranque: None,
+            corridas: None,
         }
     }
 
@@ -65,24 +66,27 @@ impl Opencode {
     /// `~/.local/share/opencode/opencode.db`. `None` without a home.
     pub fn del_entorno(entorno: &dyn Entorno) -> Option<Self> {
         if let Some(db) = entorno.var("OPENCODE_DB").filter(|v| !v.is_empty()) {
-            return Some(Self::en(db).con_procesos(arranque_mas_antiguo()));
+            return Some(Self::en(db).con_procesos(corridas_vivas()));
         }
         let casa = entorno.var("HOME").filter(|v| !v.is_empty())?;
         Some(
             Self::en(Path::new(&casa).join(".local/share/opencode/opencode.db"))
-                .con_procesos(arranque_mas_antiguo()),
+                .con_procesos(corridas_vivas()),
         )
     }
 
-    /// Bind the start of the oldest live opencode process (epoch ms). A
-    /// session marked busy before every live opencode process started lost
-    /// its turn to a restart (the service died mid-turn and never wrote the
-    /// idle): it reads [`Estado::Inactiva`] (no turn runs), not [`Estado::Ocupada`]
-    /// (2026-12-09: the 15:56 restart left PANEL-SOLO-GLOBAL busy forever,
-    /// blocking its `--retry` and its `descartar`).
+    /// Bind the command lines of the live `opencode run` processes. Devs run
+    /// as `opencode run --title "dev <ticket> [<request>]"`: a dev session
+    /// still marked busy with no live run carrying its title lost its turn to
+    /// a restart (the process died mid-turn and never wrote the idle), so it
+    /// reads [`Estado::Inactiva`], not [`Estado::Ocupada`]. Other sessions
+    /// (PMs in the service or a TUI) keep the stored reading.
+    /// 2026-12-09: the 15:56 restart left PANEL-SOLO-GLOBAL busy forever,
+    /// blocking its `--retry` and its `descartar`; the owner's TUIs older
+    /// than the turn defeated a process-age rule (M-8220).
     #[must_use]
-    pub fn con_procesos(mut self, arranque: Option<i64>) -> Self {
-        self.arranque = arranque;
+    pub fn con_procesos(mut self, corridas: Option<Vec<String>>) -> Self {
+        self.corridas = corridas;
         self
     }
 }
@@ -320,51 +324,39 @@ pub fn interrumpir_opencode(binario: &str, sesion: &str) -> Result<(), String> {
     })
 }
 
-/// Start (epoch ms) of the oldest live opencode process; `None` when `ps`
-/// cannot answer or none runs (then no busy session is judged orphaned).
-fn arranque_mas_antiguo() -> Option<i64> {
+/// Command lines of the live `opencode run` processes; `None` when `ps`
+/// cannot answer (then no busy session is judged orphaned).
+fn corridas_vivas() -> Option<Vec<String>> {
     let out = std::process::Command::new("ps")
-        .args(["-Ao", "etime=,args="])
+        .args(["-Ao", "args="])
         .stdin(std::process::Stdio::null())
         .output()
-        .ok()?;
-    let ahora = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_millis();
-    let ahora = i64::try_from(ahora).ok()?;
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| {
-            let (etime, args) = l.trim().split_once(char::is_whitespace)?;
-            let prog = args.split_whitespace().next()?;
-            prog.rsplit('/')
-                .next()
-                .is_some_and(|n| n.starts_with("opencode"))
-                .then(|| segundos_de_etime(etime))
-                .flatten()
-        })
-        .max()
-        .map(|s| ahora - s * 1000)
+        .ok()
+        .filter(|o| o.status.success())?;
+    Some(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| {
+                let mut partes = l.split_whitespace();
+                partes.next().is_some_and(|p| {
+                    p.rsplit('/')
+                        .next()
+                        .is_some_and(|n| n.starts_with("opencode"))
+                }) && partes.next() == Some("run")
+            })
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
-/// `ps` etime `[[dd-]hh:]mm:ss` in seconds.
-fn segundos_de_etime(etime: &str) -> Option<i64> {
-    let (dias, resto) = match etime.split_once('-') {
-        Some((d, r)) => (d.parse::<i64>().ok()?, r),
-        None => (0, etime),
-    };
-    let partes: Vec<i64> = resto
-        .split(':')
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
-    let (h, m, s) = match partes.as_slice() {
-        [m, s] => (0, *m, *s),
-        [h, m, s] => (*h, *m, *s),
-        _ => return None,
-    };
-    Some(((dias * 24 + h) * 60 + m) * 60 + s)
+impl Opencode {
+    /// A dev session (`dev …`) with no live `opencode run` carrying its title.
+    fn sin_corrida(&self, titulo: Option<&str>) -> bool {
+        let (Some(corridas), Some(titulo)) = (&self.corridas, titulo) else {
+            return false;
+        };
+        titulo.starts_with("dev ") && !corridas.iter().any(|c| c.contains(titulo))
+    }
 }
 
 impl ObservarSesion for Opencode {
@@ -380,22 +372,23 @@ impl ObservarSesion for Opencode {
         let _ = db.busy_timeout(std::time::Duration::from_secs(60));
         let fila = db
             .query_row(
-                "select time_archived, time_busy, time_idle from session_v2 where id = ?1",
+                "select time_archived, time_busy, time_idle, title from session_v2 where id = ?1",
                 [sesion],
                 |f| {
                     Ok((
                         f.get::<_, Option<i64>>(0)?,
                         f.get::<_, Option<i64>>(1)?,
                         f.get::<_, Option<i64>>(2)?,
+                        f.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
             .optional()
             .map_err(|e| NoObservada(format!("sesion no observada por el puerto: {e}")))?;
         Ok(match fila {
-            None | Some((Some(_), _, _)) => Estado::Muerta,
-            Some((None, Some(ocupada), libre)) if ocupada > libre.unwrap_or(0) => {
-                if self.arranque.is_some_and(|a| ocupada < a) {
+            None | Some((Some(_), _, _, _)) => Estado::Muerta,
+            Some((None, Some(ocupada), libre, titulo)) if ocupada > libre.unwrap_or(0) => {
+                if self.sin_corrida(titulo.as_deref()) {
                     Estado::Inactiva
                 } else {
                     Estado::Ocupada
