@@ -55,6 +55,10 @@ fn a_dev_implies_its_ticket_without_the_round() {
             Some("ticket:FLUJO-BLOQUEO-SOLO-PM"),
         ),
         ("dev-T-REX", Some("ticket:T-REX")),
+        (
+            "dev-PM-MECHANICAL-BY-CODE--PM-calidad--20261208214036-69690",
+            Some("ticket:PM-MECHANICAL-BY-CODE"),
+        ),
         ("PM-x", None),
         ("claude", None),
         ("dev-", None),
