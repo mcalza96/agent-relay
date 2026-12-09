@@ -219,7 +219,15 @@ pub fn puede_lanzar(
     if total >= tope {
         return (false, Some(format!("sin cupo de máquina ({total}/{tope})")));
     }
-    let parte = parte_justa(tope, conteo.len());
+    // The share splits among the active projects only: live devs, demand,
+    // or the caller. An idle registered project lends its slots (owner,
+    // 2026-12-09: «solo cuenten los proyectos con devs vivos o trabajo
+    // esperando»).
+    let activos = conteo
+        .iter()
+        .filter(|(p, vivos)| p.as_str() == yo || **vivos > 0 || demanda(p))
+        .count();
+    let parte = parte_justa(tope, activos);
     let propios = conteo.get(yo).copied().unwrap_or(0);
     if (propios as f64) < parte {
         return (true, None);
