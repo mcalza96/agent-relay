@@ -319,6 +319,9 @@ pub fn pasar(
         }
     }
     pasar_encargos(base, raiz, ahora, &cuando, ejecutor, &mut reporte)?;
+    for linea in crate::terminados::pasar_si_toca(base, raiz, ahora) {
+        reporte.lineas.push(linea);
+    }
     let dia = cuando.get(..10).unwrap_or(&cuando);
     let libre = crate::disco::libre_gb(raiz);
     if let Some((texto, clave)) = crate::disco::aviso(libre, crate::disco::DISCO_MIN_GB, dia) {
