@@ -99,6 +99,8 @@ mod inbox_encargo;
 mod inbox_lanzar;
 #[path = "cmd/inbox_relevada.rs"]
 mod inbox_relevada;
+#[path = "cmd/inbox_traza.rs"]
+mod inbox_traza;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
 #[path = "cmd/lanzar.rs"]
