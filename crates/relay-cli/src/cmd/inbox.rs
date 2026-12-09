@@ -83,6 +83,17 @@ fn fail(reason: &str) -> i32 {
     1
 }
 
+/// `--to PO` is the role, not a mailbox name: it goes to the mailbox the
+/// project declares for `po` (`[roles.po] buzon`), so a project whose PO is
+/// another mailbox (agent-relay: `claude`) never leaves a message in a
+/// `PO.md` nobody reads. Any other name, or no declaration, stays as is.
+fn po_alias(root: &Path, to: &str) -> String {
+    if to != relay_config::roles::PO_POR_DEFECTO {
+        return to.to_string();
+    }
+    relay_engine::avisos_real::buzon_de_rol(root, "po").unwrap_or_else(|| to.to_string())
+}
+
 /// `send`: positional text or `--msg` (not both), plus `--to` and `--from`.
 fn send(args: &Args) -> i32 {
     let Some(root) = root_of(args) else {
@@ -112,6 +123,7 @@ fn send(args: &Args) -> i32 {
         event: args.flags.get("--event").map(String::as_str),
     };
     let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    let to = &po_alias(&resolved, to);
     let obl = Encargo {
         re: args.flags.get("--re").map(String::as_str),
         objeto: args.flags.get("--objeto").map(String::as_str),
