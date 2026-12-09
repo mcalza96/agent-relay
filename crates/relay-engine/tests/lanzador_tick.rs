@@ -129,13 +129,16 @@ fn motor_launch_tick_launches_one_receipt_and_never_twice() {
         ..Mundo::default()
     };
     assert_eq!(
-        lanzar_tick(&mut m, &filas, &mut vista),
+        lanzar_tick(&mut m, &filas, &mut vista, false),
         Resultado::Lanzado("ses_P1".into())
     );
     assert_eq!(m.log, vec!["reclama P1"]);
     // Second tick: the claim took P1 out of the queue, nothing relaunches.
     m.cola.clear();
-    assert_eq!(lanzar_tick(&mut m, &filas, &mut vista), Resultado::Vacio);
+    assert_eq!(
+        lanzar_tick(&mut m, &filas, &mut vista, false),
+        Resultado::Vacio
+    );
     assert_eq!(m.log, vec!["reclama P1"]);
     // Blocked board, and full quota folded into the motives: no tick at all.
     for motivo in ["pedido P1 abierto", "sin cupo"] {
@@ -145,7 +148,29 @@ fn motor_launch_tick_launches_one_receipt_and_never_twice() {
         };
         let filas = vec![fila("T-1", Some(motivo))];
         assert_eq!(lanzar_first(&filas), None);
-        assert_eq!(lanzar_tick(&mut m, &filas, &mut vista), Resultado::Vacio);
+        assert_eq!(
+            lanzar_tick(&mut m, &filas, &mut vista, false),
+            Resultado::Vacio
+        );
         assert!(m.log.is_empty(), "a blocked tick launches nothing");
     }
+}
+
+/// 2026-12-09: a PM enqueued seven requests while the quota was full; its
+/// consumer gave up, and the motor skipped the tick because every row of
+/// the projection was blocked (an enqueued request is not launchable
+/// again). The queue itself now wakes the tick.
+#[test]
+fn an_enqueued_request_launches_on_the_motor_tick_with_a_blocked_board() {
+    let mut vista = BTreeSet::new();
+    let mut m = Mundo {
+        cola: vec![json!({"id": "P1", "ticket": "T-1"})],
+        ..Mundo::default()
+    };
+    let filas = vec![fila("T-1", Some("pedido P1 abierto"))];
+    assert_eq!(
+        lanzar_tick(&mut m, &filas, &mut vista, true),
+        Resultado::Lanzado("ses_P1".into())
+    );
+    assert_eq!(m.log, vec!["reclama P1"]);
 }
