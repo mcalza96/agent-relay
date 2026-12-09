@@ -28,7 +28,15 @@ pub fn not_inbox_reason(root: &Path) -> Option<String> {
             root.display()
         ));
     }
-    if root.join(INBOX_DIR).is_dir() {
+    if nombrado_inbox(root) && root.parent().is_some_and(nombrado_inbox) {
+        return Some(format!(
+            "{} is an inbox nested in an inbox; use {}",
+            root.display(),
+            root.parent()
+                .map_or_else(String::new, |p| p.display().to_string())
+        ));
+    }
+    if root.join(INBOX_DIR).is_dir() && !nombrado_inbox(root) {
         return Some(format!(
             "{} is a gestion root (it holds inbox/); use {}",
             root.display(),
@@ -36,6 +44,14 @@ pub fn not_inbox_reason(root: &Path) -> Option<String> {
         ));
     }
     None
+}
+
+/// A directory named `inbox` is the mailbox root, never a gestion: a stray
+/// `inbox/inbox` child must not capture it. Without this, the first stray
+/// child made every later send resolve into it and the stray fed itself
+/// (2026-12-09 15:57: PM mail went to `<gestion>/inbox/inbox`).
+fn nombrado_inbox(root: &Path) -> bool {
+    root.file_name().is_some_and(|n| n == INBOX_DIR)
 }
 
 /// Whether `root` passes [`not_inbox_reason`].
