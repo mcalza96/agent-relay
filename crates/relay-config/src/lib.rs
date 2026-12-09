@@ -76,8 +76,7 @@ const MAQUINA_CONFIG: &str = ".agent-relay/config.toml";
 /// the machine slot limit in `relay_engine::ranuras`).
 #[must_use]
 pub fn codesign_identity() -> Option<String> {
-    let home = std::env::var_os("HOME")?;
-    codesign_identity_en(Path::new(&home))
+    codesign_identity_en(&pesado::home()?)
 }
 
 /// [`codesign_identity`] with its home injected (tests).
