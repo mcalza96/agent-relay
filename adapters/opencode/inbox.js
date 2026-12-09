@@ -60,15 +60,108 @@ function nudge(title, sessionID) {
   }
 }
 
+// TURN-END-OPENCODE (owner 2026-12-09): an idle PM whose closing message
+// promises work with nothing running keeps the turn. The core decides
+// (`relay turn-end` reads stdin JSON, no transcript_path); on
+// `decision: block` the reason is injected as a synthetic message, which the
+// loop treats as new input and keeps the turn. Order: turn-end first, the
+// mandate nudge only runs when turn-end did not keep the turn.
+function textOfMessage(msg) {
+  if (typeof msg?.content === "string") return msg.content;
+  const content = Array.isArray(msg?.content) ? msg.content : msg?.data?.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts = [];
+  for (const p of content) {
+    if (typeof p === "string") parts.push(p);
+    else if (p && typeof p === "object") {
+      if (typeof p.text === "string" && (p.type === "text" || !p.type)) parts.push(p.text);
+    }
+  }
+  return parts.join("\n");
+}
+
+function lastAssistantText(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if ((m?.role ?? m?.type) !== "assistant") continue;
+    const t = textOfMessage(m).trim();
+    if (t) return t;
+  }
+  return "";
+}
+
+async function readLastAssistant(api, sessionID) {
+  try {
+    let messages = null;
+    if (api?.session && typeof api.session.messages === "function") {
+      const res = await api.session.messages({ sessionID });
+      messages = Array.isArray(res) ? res : (res?.messages ?? res?.data ?? null);
+    }
+    if (!messages) {
+      const session = await api.session.get({ sessionID });
+      if (Array.isArray(session?.messages)) messages = session.messages;
+      else if (Array.isArray(session?.data?.messages)) messages = session.data.messages;
+    }
+    if (!Array.isArray(messages)) return "";
+    return lastAssistantText(messages);
+  } catch {
+    return "";
+  }
+}
+
+// Fail-open: any error (or empty output, or unparsable JSON) lets the turn close.
+function checkTurnEnd(projectDir, relayPy, text, stopActive) {
+  try {
+    const [cmd, ...args] = relayCmdPara(projectDir, relayPy, "turn-end");
+    const payload = JSON.stringify({ last_assistant_message: text, stop_hook_active: !!stopActive });
+    const out = execFileSync(cmd, args, { encoding: "utf8", timeout: 5000, input: payload }).trim();
+    if (!out) return null;
+    let parsed;
+    try {
+      parsed = JSON.parse(out);
+    } catch {
+      return null;
+    }
+    if (parsed && parsed.decision === "block" && typeof parsed.reason === "string" && parsed.reason) {
+      return parsed.reason;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function injectTurnEnd(api, sessionID, reason) {
+  try {
+    if (typeof api?.session?.synthetic === "function") {
+      await api.session.synthetic({ sessionID, text: reason });
+      return true;
+    }
+    if (typeof api?.session?.prompt === "function") {
+      await api.session.prompt({ sessionID, text: reason });
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 return {
   id: "scrum-kanban-agents.inbox",
   setup: async (api) => {
+    // One turn-end push per turn: after an inject, the next idle of the same
+    // turn reports stop_hook_active so the core lets it close (and a retry
+    // never injects twice). A new user message starts a new turn.
+    const turnEndPushed = new Set();
     // FONDO-A-EVENTOS parte 5: sin reloj. El despertar lo lanza `inbox.send`; terminado e
     // inactividad del dev los vigila su drenador (`scripts/drenador_dev.py`).
     await api.session.hook("context", async (req) => {
       try {
         const last = req.messages?.at(-1);
         if (last?.role !== "user" || !Array.isArray(last.content)) return; // once per turn
+        turnEndPushed.delete(req.sessionID); // a new turn may be pushed again
         const session = await api.session.get({ sessionID: req.sessionID });
         if (session?.parentID) return; // a one-shot dev
         const text = pending(session?.title, req.sessionID);
@@ -80,6 +173,13 @@ return {
         if (req?.background?.length) return; // its own background work will wake it
         const session = await api.session.get({ sessionID: req.sessionID });
         if (session?.parentID || !session?.title) return; // devs are one-shot
+        const stopActive = turnEndPushed.has(req.sessionID);
+        const lastText = await readLastAssistant(api, req.sessionID);
+        const reason = lastText ? checkTurnEnd(PROJECT, RELAY, lastText, stopActive) : null;
+        if (reason && !stopActive) {
+          if (await injectTurnEnd(api, req.sessionID, reason)) turnEndPushed.add(req.sessionID);
+          return; // the turn continues; the mandate nudge waits for the next idle
+        }
         nudge(session.title, req.sessionID);
       } catch {}
     });
