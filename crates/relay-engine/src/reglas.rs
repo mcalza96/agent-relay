@@ -855,15 +855,19 @@ pub fn lanzar_first(filas: &[crate::lanzables::Fila]) -> Option<&str> {
 
 /// One `lanzar` tick of the motor: the same native tick `relay lanzar`
 /// runs, once (single launcher under the queue lock, quota,
-/// `Harness::lanzar`, receipt). A blocked projection skips the tick
-/// entirely, so a blocked request or a full quota launches nothing; `vista`
-/// keeps one line per exhausted harness, like the manual command.
+/// `Harness::lanzar`, receipt). It runs when the projection leaves a row
+/// unblocked or when the queue holds requests a PM already enqueued
+/// (`pendiente`): the PM's own consumer gives up after a few empty passes on
+/// a full quota, and only the motor's tick takes the queue once a slot frees
+/// (2026-12-09: seven enqueued requests waited an hour with room). Otherwise
+/// it is skipped; `vista` keeps one line per exhausted harness.
 pub fn lanzar_tick(
     tick: &mut impl crate::lanzador::uno::Tick,
     filas: &[crate::lanzables::Fila],
     vista: &mut BTreeSet<String>,
+    pendiente: bool,
 ) -> crate::lanzador::uno::Resultado {
-    if lanzar_first(filas).is_none() {
+    if lanzar_first(filas).is_none() && !pendiente {
         return crate::lanzador::uno::Resultado::Vacio;
     }
     crate::lanzador::uno::uno(tick, vista)
