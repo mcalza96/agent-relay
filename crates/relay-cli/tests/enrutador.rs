@@ -118,9 +118,9 @@ fn no_migrado_llega_a_python_con_argv_intacto() {
     let falso = Falso::nuevo();
     let (codigo, log) = falso.corre(
         &[
-            // RUST-30: `inbox` ya es nativo; el candado de enrutamiento se
-            // comprueba con otro subcomando todavía no migrado.
-            "archivar",
+            // RUST-70-STATUS: `archivar` ya es nativo; el candado de
+            // enrutamiento se comprueba con `wake`, todavía no migrado.
+            "wake",
             "--help",
             "valor con espacios",
             "--flag=con=iguales",
@@ -136,7 +136,7 @@ fn no_migrado_llega_a_python_con_argv_intacto() {
     );
     for (i, esperado) in [
         cli.display().to_string(),
-        "archivar".to_string(),
+        "wake".to_string(),
         "--help".to_string(),
         "valor con espacios".to_string(),
         "--flag=con=iguales".to_string(),

@@ -213,10 +213,13 @@ def named_mailbox(path: str) -> str | None:
 def gestion_de(root: str) -> str | None:
     """Carpeta de gestion si la raiz es su inbox (tiene epic-*/STATUS.md al lado)."""
     g = os.path.dirname(os.path.abspath(root))
-    import board.status as status
-    if status.hay_status(g):
-        return g
-    return None
+    # RUST-70-STATUS: the board is native; no board import.
+    try:
+        from core import rust_puente
+        hay = rust_puente.llamar("status", {"op": "hay_status", "gestion": g})["hay"]
+    except Exception:
+        return None
+    return g if hay else None
 
 
 def estado_celda(celdas: list[str]) -> str:
@@ -693,10 +696,9 @@ class MemoLectura:
     def filas_status(self, gestion: str) -> list:
         ck = _clave(gestion)
         if ck not in self._filas:
+            # RUST-70-STATUS: the board is native; the memo index is gone.
             import messaging.mailbox as inbox  # perezoso: inbox importa este módulo
-            from board.status import con_indice_recibos  # perezoso: status importa el motor de entrega
-            with con_indice_recibos(self.indice(gestion)):
-                self._filas[ck] = inbox._filas_status(ck, lector=self)
+            self._filas[ck] = inbox._filas_status(ck)
         return self._filas[ck]
 
 

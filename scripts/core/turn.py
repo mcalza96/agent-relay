@@ -191,25 +191,22 @@ def identidad_turno(buzon: str, linea: str | None = None):
     return _contexto()
 
 
-def _modulo_anclas():
-    """El módulo que sabe imprimir anclas, descubierto por su fuente."""
-    for nombre, texto in _fuentes():
-        if "def anchor(" in texto:
-            return importlib.import_module(_nombre_despacho(nombre))  # puente retirado: el destino
-    raise LookupError("no hay módulo que imprima anclas")
-
-
 def ancla_texto(proyecto=None) -> str:
-    """El ancla del turno: proyecto y, si el entorno la da, su línea."""
-    modulo = _modulo_anclas()
+    """El ancla del turno: proyecto y, si el entorno la da, su línea.
+
+    RUST-70-STATUS: the anchor is native (`relay focus anchor`); no Python
+    module prints anchors anymore.
+    """
+    from core import rust_puente
     root = str(Path(proyecto).resolve()) if proyecto else os.getcwd()
     buzon = os.environ.get("AGENT_RELAY_BUZON", "").strip()
     linea = linea_turno()
-    if linea:
-        return modulo.anchor(root, linea)
-    if roles.es_pm(buzon, root):
-        return modulo.anchor_pm(root, buzon)
-    return modulo.anchor(root)
+    try:
+        return rust_puente.llamar(
+            "focus", {"op": "anchor", "root": root,
+                      "linea": linea or "", "buzon": buzon})["ancla"]
+    except Exception as exc:
+        return f"[focus] ancla no disponible: {exc}"
 
 
 def raiz_pendientes(proyecto=None) -> str:

@@ -10,6 +10,16 @@
 use anyhow::Context;
 use clap::{Arg, ArgAction, Command};
 
+#[path = "cmd/ancla.rs"]
+mod ancla;
+#[path = "cmd/archivar.rs"]
+mod archivar;
+#[path = "cmd/archivar_cola.rs"]
+mod archivar_cola;
+#[path = "cmd/archivar_piernas.rs"]
+mod archivar_piernas;
+#[path = "cmd/archivar_tableros.rs"]
+mod archivar_tableros;
 #[path = "cmd/avisos.rs"]
 mod avisos;
 #[path = "cmd/away.rs"]
@@ -65,6 +75,12 @@ mod dev_worktree_tras_merge;
 #[path = "cmd/dist.rs"]
 mod dist;
 mod enrutador;
+#[path = "cmd/focus.rs"]
+mod focus;
+#[path = "cmd/focus_escrituras.rs"]
+mod focus_escrituras;
+#[path = "cmd/focus_revision.rs"]
+mod focus_revision;
 #[path = "cmd/gate.rs"]
 mod gate;
 #[path = "cmd/gate_cola.rs"]
@@ -109,6 +125,12 @@ mod panel;
 mod panel_live;
 #[path = "cmd/payload.rs"]
 mod payload;
+#[path = "cmd/pendientes.rs"]
+mod pendientes;
+#[path = "cmd/pendientes_puente.rs"]
+mod pendientes_puente;
+#[path = "cmd/pendientes_secciones.rs"]
+mod pendientes_secciones;
 #[path = "cmd/pr_watch.rs"]
 mod pr_watch;
 #[path = "cmd/pulso.rs"]
@@ -125,6 +147,12 @@ mod request_register;
 mod rules;
 #[path = "cmd/signatures.rs"]
 mod signatures;
+#[path = "cmd/status.rs"]
+mod status;
+#[path = "cmd/status_escrituras.rs"]
+mod status_escrituras;
+#[path = "cmd/status_puente.rs"]
+mod status_puente;
 #[path = "cmd/trinquete.rs"]
 mod trinquete;
 #[path = "cmd/turn_end.rs"]
@@ -685,6 +713,16 @@ fn main() {
         // still live in Python and fall through to the router.
         // `inbox lanzar` is native (RUST-91A-LANZADOR).
         // RUST-66: `despliegue` is native (deploy.py deleted).
+        // RUST-70-STATUS: the board is native end to end.
+        "status" => std::process::exit(status::run(&remaining(&matches, subcommand))),
+        // RUST-70-STATUS: the pending projection is native (read-only).
+        "pendientes" => std::process::exit(pendientes::run(&remaining(&matches, subcommand))),
+        // RUST-70-STATUS (RUST-71-FOCO): focus files are native.
+        "focus" => std::process::exit(focus::run(&remaining(&matches, subcommand))),
+        // RUST-70-STATUS (RUST-72-ARCHIVO): the archive is native.
+        "archivar" => std::process::exit(archivar::run(&remaining(&matches, subcommand))),
+        // RUST-70-STATUS: the turn anchor plus the pending block is native.
+        "ancla" => std::process::exit(ancla::run(&remaining(&matches, subcommand))),
         "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
         "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
