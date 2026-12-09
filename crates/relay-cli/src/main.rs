@@ -50,6 +50,8 @@ mod dev_worktree_descartar;
 mod dev_worktree_descartar_linea;
 #[path = "cmd/dev_worktree_fusionar.rs"]
 mod dev_worktree_fusionar;
+#[path = "cmd/dev_worktree_help.rs"]
+mod dev_worktree_help;
 #[path = "cmd/dev_worktree_integrar.rs"]
 mod dev_worktree_integrar;
 #[path = "cmd/dev_worktree_integrar_pr.rs"]
@@ -753,6 +755,23 @@ fn main() {
             let args = remaining(&matches, subcommand);
             if dev_worktree::is_native(&args) {
                 std::process::exit(dev_worktree::run(&args));
+            }
+            // DW-AYUDA-NATIVOS: a missing or unknown action answers here with
+            // the native help (every live action, one per line). Known actions
+            // still routed to Python fall through to the router below.
+            if args.is_empty() || !dev_worktree_help::is_known(&args) {
+                let wants_help = args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h");
+                if !wants_help {
+                    let shown = args
+                        .iter()
+                        .take(2)
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    eprintln!("error: unknown dev_worktree action '{shown}'");
+                }
+                eprint!("{}", dev_worktree_help::help());
+                std::process::exit(2);
             }
         }
         "despertar" => {
