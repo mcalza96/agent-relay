@@ -106,23 +106,9 @@ fn main_de(repo: &str) -> Main {
     }
 }
 
-/// Empty merge: delivering `sha` leaves the main tree (`_fusion_sin_aporte`).
 fn fusion_vacia(repo: &str, sha: &str) -> bool {
-    if !relay_rules::trailer::sha_valido(sha) {
-        return false;
-    }
-    let fusion = relay_git::GitCli.correr(
-        Path::new(repo),
-        &["merge-tree", "--write-tree", "origin/main", sha],
-    );
-    let main = relay_git::GitCli.correr(Path::new(repo), &["rev-parse", "origin/main^{tree}"]);
-    match (fusion, main) {
-        (Ok(f), Ok(m)) => {
-            let arbol = f.split('\n').next().unwrap_or("").trim();
-            !arbol.is_empty() && arbol == m.trim()
-        }
-        _ => false,
-    }
+    relay_rules::trailer::sha_valido(sha)
+        && relay_engine::cierre_main::fusion_vacia(&relay_git::GitCli, Path::new(repo), sha)
 }
 
 /// App repo of a gestion through the projects registry, if registered.

@@ -11,7 +11,7 @@ use crate::dev_worktree_cerrar_pasos::{
 };
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
 use relay_engine::cierre_git::{esperados, integrado, marker_coincide};
-use relay_engine::cierre_main::{en_main, sincronizar};
+use relay_engine::cierre_main::{en_main, fusion_vacia, sincronizar};
 use relay_engine::delivery::{dirty, resolve};
 use relay_engine::lanzamiento::{entrada, ubicacion, vinculo};
 use relay_git::arbol::{Git, GitCli};
@@ -125,7 +125,12 @@ pub fn cerrar(
         None
     };
     let por_forja = !en_main(&git, &project, &tip) && mergeada_por_forja(&data, &tip, &sha);
-    let tip_en_main = por_forja || en_main(&git, &project, &tip);
+    // A delivery whose content already landed under another commit (a
+    // squash, a reubicar onto main) needs no PR nor preview to close: the
+    // board derives it in main by the same empty-merge rule (2026-12-09,
+    // GUARD-SESION-RELEVADA and RUST-91A could not close).
+    let tip_en_main =
+        por_forja || en_main(&git, &project, &tip) || fusion_vacia(&git, &project, &tip);
     if data.get("preview").is_none() && !tip_en_main {
         return Err("falta registrar preview o --sin-preview; no se retira la entrega".into());
     }
