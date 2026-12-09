@@ -135,6 +135,22 @@ fn no_junit_written_or_an_empty_one_is_no_results_not_red() {
 }
 
 #[test]
+fn a_phase_that_exits_red_before_any_result_is_red_not_no_results() {
+    // A build that does not compile writes no JUnit; retrying the same tree
+    // reds again, so it is the tree's verdict, not infrastructure (#1418:
+    // three merge turns on one compile error).
+    let (p, g, head) = repo(
+        "gate_entrega = \"echo 'error: could not compile' && exit 101\"\njunit = \"r/a.xml\"\n",
+    );
+    let report = run(p.path(), g.path(), &head);
+    match &report.outcome {
+        Outcome::Red { detail, .. } => assert!(detail.contains("código 101"), "{detail}"),
+        otro => panic!("expected red, got {otro:?}"),
+    }
+    assert_ne!(book(g.path())[0]["motivo"], "sin-resultados");
+}
+
+#[test]
 fn a_declared_command_without_junit_is_an_error_and_says_what_to_declare() {
     let (p, g, head) = repo("gate_entrega = \"true\"\n");
     let req = Request {
