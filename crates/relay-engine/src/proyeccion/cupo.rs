@@ -134,15 +134,74 @@ pub(crate) fn cupo_de(
             gestion: g.clone(),
             nombre: crate::contexto::nombre_proyecto(g),
             vivos: cuenta(g),
-            demanda: if *g == real {
-                false
-            } else {
-                crate::contexto::demanda_de_barrido(memo_dir, g, turno, ahora_epoch)
-            },
+            demanda: *g != real && demanda_de(entrada, memo_dir, g, turno, ahora_epoch),
         })
         .collect();
     let (puede, motivo) = crate::cola_lanzar::puede_lanzar(&real, 12, &entradas);
     Cupo { puede, motivo }
+}
+
+thread_local! {
+    /// Set while this thread computes another gestion's demand: the nested
+    /// gather must not compute demands again (two stale gestiones would
+    /// recurse into each other); it falls back to the memo, fail-closed.
+    static CALCULANDO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Clears [`CALCULANDO`] even if the nested gather panics.
+struct FinCalculo;
+
+impl Drop for FinCalculo {
+    fn drop(&mut self) {
+        CALCULANDO.with(|c| c.set(false));
+    }
+}
+
+/// Whether another gestion has something launchable, quota aside.
+///
+/// A fresh memo answers. Otherwise the reader computes it (the gestion's
+/// rows before the machine quota, any without a motive) and memoizes it for
+/// one sweep: the Python sweep that wrote the memo every 2 minutes is gone
+/// (SWEEP-OFF), and a stale memo read as demand capped every project at its
+/// fair share while the others sat idle. Unknown clock or a nested call:
+/// fail-closed, demand.
+fn demanda_de(
+    entrada: &super::armar::Entrada,
+    memo_dir: &Path,
+    gestion: &str,
+    turno: i64,
+    ahora_epoch: Option<f64>,
+) -> bool {
+    if let Some(d) = crate::contexto::memo_de_demanda(memo_dir, gestion, turno, ahora_epoch) {
+        return d;
+    }
+    let Some(ahora) = ahora_epoch else {
+        return true;
+    };
+    if !Path::new(gestion).join("inbox").is_dir() {
+        // A registered gestion without a mailbox can queue nothing.
+        return false;
+    }
+    if CALCULANDO.with(std::cell::Cell::get) {
+        return true;
+    }
+    CALCULANDO.with(|c| c.set(true));
+    let _fin = FinCalculo;
+    let otra = super::armar::Entrada {
+        gestion: Path::new(gestion),
+        casa: entrada.casa,
+        ahora_min: entrada.ahora_min,
+        ahora_epoch,
+        memo_dir,
+        registros_linea: None,
+        estados: None,
+    };
+    let proyeccion = super::armar::leer(&otra, &super::diffs::CliDiffs);
+    let demanda = crate::lanzables::evaluar_sin_cupo(&proyeccion)
+        .iter()
+        .any(|f| f.motivo.is_none());
+    crate::contexto::escribir_memo_demanda(memo_dir, gestion, turno, ahora, demanda);
+    demanda
 }
 
 /// States that hold a machine slot: queued to launch or with a dev or gate
