@@ -99,7 +99,7 @@ pub fn plan_prompt_dev(payload: &Value) -> Result<Value, String> {
 /// Same single read as `_datos_ticket`: the section runs to the next `##`
 /// header, blank edges trim, the first line names the recipient and at least
 /// one more non-blank line makes it self-contained (prompts.md, regla 5).
-fn prompt_dev(gestion: &std::path::Path, ticket: &str) -> Option<String> {
+pub(crate) fn prompt_dev(gestion: &std::path::Path, ticket: &str) -> Option<String> {
     let ruta = crate::proyeccion::tickets::ruta_ticket(gestion, ticket)?;
     let texto = std::fs::read_to_string(&ruta).ok()?;
     let mut dentro = false;

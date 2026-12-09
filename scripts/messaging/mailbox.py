@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One mailbox per PM so they can tell each other what they need to know (references/inbox.md).
 Each inbox/<PM>.md is one row per message; the last cell is `unread` until `ack`. `pending` is injected in
-PM turns, `check` flags unread mail and runs the diagnostic; see --help for send/read/ack/hook/lanzar. Exit: 0
+PM turns, `check` flags unread mail and runs the diagnostic; see --help for send/read/ack/hook; `relay inbox lanzar` is native. Exit: 0
 ok, 1 flagged, 2 usage error.
 """
 from __future__ import annotations
@@ -40,8 +40,8 @@ from messaging.store import (  # noqa: E402
     pause, named_mailbox, _locked_update, send, ack, ack_propio,
     _linea_mensaje, read, gestion_de as _gestion_de, estado_celda as _estado)
 from messaging.launch_queue import (  # noqa: E402
-    pending, age_hours, _infer_expected, write_request, devs_procesados,
-    status_recibo, pedido_abierto, _review_pending, read_dev_prompt, lanzar,
+    pending, age_hours, write_request, devs_procesados,
+    status_recibo, read_dev_prompt,
     sesiones_puerto, sesiones_puerto as _sesiones_puerto,
     turno_puerto, contexto_reclamo_puerto,
     estado_puerto, estado_puerto as _estado_puerto, ms_de)
@@ -686,17 +686,6 @@ def check(root: str, max_hours: float, today: datetime.datetime | None = None) -
     return flags
 
 
-def _kick(root: str) -> None:
-    """EJEC-P3: dispara el barrido desde check/lanzar, sin Programador de tareas (D-15)."""
-    if not any(e.get("project") for e in launch_records(root)):
-        return  # sin repo conocido, nada que barrer
-    # El barrido es del núcleo: no depende de qué harness esté usando el buzón.
-    # Arranca por nombre de comando, igual antes y después del retiro del puente.
-    subprocess.Popen(argv_relay_puente("barrido", "--kick", root),
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"))
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -731,8 +720,6 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("check", help="flag messages unread for too long")
     c.add_argument("root")
     c.add_argument("--max-hours", type=float, default=4)
-    c.add_argument("--sin-barrido", action="store_true",
-                   help="no dispara el barrido (lo usa `barrido.py`)")
     h = sub.add_parser("hook", help="for a harness hook: prints `pending`, never fails")
     h.add_argument("root", nargs="?", default=None,
                    help="carpeta de buzones; sin ella se resuelve desde el cwd")
@@ -742,28 +729,12 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--harness", required=True,
                    help="nombre del adapter; el harness del servicio usa su alta propia --pm")
     g.add_argument("--sesion", required=True, help="id de sesion en ese harness")
-    lz = sub.add_parser("lanzar", help="encola un dev para el lanzador del servicio")
-    lz.add_argument("root")
-    lz.add_argument("--pm", required=True, help="PM dueño, ej. PM-ui")
-    lz.add_argument("--ticket", required=True, help="id del ticket, ej. CAL-25")
-    lz.add_argument("--prompt", required=True, help="ruta al prompt del dev")
-    lz.add_argument("--from", dest="sender", default=None, help="quien pide el lanzamiento (por defecto, el PM)")
-    lz.add_argument("--repo", dest="project", help="repositorio de aplicación (por defecto, repo del directorio actual)")
-    lz.add_argument("--linea", help="rama pm/<línea>; por defecto, la línea abierta del PM (se abre si no tiene)")
-    lz.add_argument("--harness", help="nombre del adapter; por defecto, el del servicio")
-    lz.add_argument("--retry", action="store_true", help="devolución explícita del PM tras revisar una entrega; no salta pedidos activos o inciertos")
-    lz.add_argument("--no-mecanico", metavar="MOTIVO", default=None, help="el relanzamiento no es mecánico porque MOTIVO; queda registrado en el evento")
     args = ap.parse_args(argv)
 
     try:
-        if args.cmd not in ("lanzar", "hook"):  # lanzar has its own check; a hook never fails
+        if args.cmd != "hook":  # a hook never fails
             args.root = mailbox_arg(args.root, create=args.cmd == "send")
-        if args.cmd == "lanzar":
-            print(lanzar(args.root, args.pm, args.ticket, args.prompt, args.sender, retry=args.retry, project=args.project,
-                         linea=args.linea, harness=args.harness, no_mecanico=args.no_mecanico))
-            proyectos.suelto("lanzar", args.root)  # FONDO-A-EVENTOS: el tick corre ya
-            return 0
-        elif args.cmd == "send":
+        if args.cmd == "send":
             if (args.msg is None) == (args.text is None):
                 raise ValueError("send necesita el texto posicional o --msg, no ambos ni ninguno")
             if args.pide:
@@ -787,8 +758,6 @@ def main(argv: list[str] | None = None) -> int:
             reposo_macos.instalar()  # RELOJ-SIN-REPOSO R3: fuente de reposo desde el arranque del check
             flags = check(args.root, args.max_hours)
             lineas, mas = diagnostico(args.root)
-            if not args.sin_barrido:
-                _kick(args.root)
             for l in lineas:
                 print(l)
             for f in flags + mas:

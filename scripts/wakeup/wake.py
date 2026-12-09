@@ -44,44 +44,9 @@ HARNESS_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
 def _propio():
-    """Harness declarado en la config: una sola fuente, importada tarde para no cerrar ciclos.
-
-    M-975 (D-49, núcleo primero): el núcleo se carga por ruta, no por nombre.
-    Un `import lanzar` pelado resolvería al adapter cuando un test antepone
-    `adapters/opencode` al `sys.path`, y el adapter ya no define `propio`
-    (G-1045). Desde la #693 `scripts/lanzar.py` es un puente: `alias(__name__)`
-    registra el módulo canónico en `sys.modules` pero el objeto local del
-    puente no tiene `propio`. Se resuelven ruta y nombre con
-    `core.paths.script`, igual que `dw/nucleo.lanzar_modulo`, sin pasar por el
-    puente ni depender del orden de import de los tests.
-    """
-    import importlib.util
-    from core.paths import script as _script
-
-    modulo = sys.modules.get("lanzar")
-    if modulo is not None and hasattr(modulo, "propio"):
-        return modulo.propio()
-    objetivo = os.path.realpath(str(_script("lanzar")))
-    nombre = "_lanzar_nucleo_por_ruta"
-    for candidato in ("lanzar", nombre):
-        previo = sys.modules.get(candidato)
-        if previo is not None and os.path.realpath(
-                getattr(previo, "__file__", "") or "") == objetivo:
-            modulo = previo
-            break
-    else:
-        spec = importlib.util.spec_from_file_location(nombre, objetivo)
-        modulo = importlib.util.module_from_spec(spec)
-        sys.modules[nombre] = modulo
-        try:
-            spec.loader.exec_module(modulo)
-        except BaseException:
-            sys.modules.pop(nombre, None)
-            raise
-    if not hasattr(modulo, "propio"):
-        raise RuntimeError(
-            f"lanzador canónico {objetivo} no define `propio`; no se puede resolver el harness")
-    return modulo.propio()
+    """Harness declarado en la config: una sola fuente (`harness.propio`)."""
+    import harness
+    return harness.propio()
 
 
 def _harness_de_legado(path: str) -> str | None:

@@ -103,36 +103,6 @@ fn lanzables_json_trae_los_tickets_y_motivos() {
 }
 
 #[test]
-fn puente_cola_pedido_abierto_responde_el_id() {
-    let carga = serde_json::json!({
-        "op": "cola.pedido_abierto",
-        "cola": [{"id": "Q-1", "ticket": "T-1", "estado": "lanzado"}],
-        "registros": [],
-        "ticket": "T-1",
-    });
-    let salida = Command::new(binario())
-        .args(["lanzables", "--payload-json", &carga.to_string()])
-        .output()
-        .expect("el binario relay corre");
-    assert_eq!(salida.status.code(), Some(0), "rc 0");
-    let respuesta: serde_json::Value = serde_json::from_slice(&salida.stdout).unwrap();
-    assert_eq!(respuesta.get("id").and_then(|v| v.as_str()), Some("Q-1"));
-    let cerrado = serde_json::json!({
-        "op": "cola.pedido_abierto",
-        "cola": [{"id": "Q-9", "ticket": "T-9", "estado": "cerrado"}],
-        "registros": [],
-        "ticket": "T-9",
-    });
-    let salida = Command::new(binario())
-        .args(["lanzables", "--payload-json", &cerrado.to_string()])
-        .output()
-        .expect("el binario relay corre");
-    assert_eq!(salida.status.code(), Some(0), "rc 0");
-    let respuesta: serde_json::Value = serde_json::from_slice(&salida.stdout).unwrap();
-    assert!(respuesta.get("id").is_none() || respuesta.get("id") == Some(&serde_json::Value::Null));
-}
-
-#[test]
 fn puente_op_desconocida_falla_1_y_sin_json_uso_2() {
     let salida = Command::new(binario())
         .args(["lanzables", "--payload-json", r#"{"op":"no.existe"}"#])

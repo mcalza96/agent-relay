@@ -806,6 +806,7 @@ dependencies = [
  "relay-avisos",
  "relay-config",
  "relay-core",
+ "relay-dist",
  "relay-gate",
  "relay-git",
  "relay-harness",
@@ -857,10 +858,9 @@ dependencies = [
 name = "relay-harness"
 version = "0.1.0"
 dependencies = [
- "relay-config",
  "relay-core",
- "relay-notify",
  "rusqlite",
+ "serde_json",
  "tempfile",
 ]
 

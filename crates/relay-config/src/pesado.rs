@@ -22,7 +22,7 @@ pub const SHIMS: &str = ".agent-relay/shims";
 /// `[resources.heavy]`. Uses the running binary as `relay`.
 #[must_use]
 pub fn heavy_env(config: &ProyectoConfig) -> (BTreeMap<String, String>, Vec<String>) {
-    let (Ok(relay), Some(home)) = (std::env::current_exe(), std::env::var_os("HOME")) else {
+    let (Ok(relay), Some(home)) = (std::env::current_exe(), home()) else {
         return (BTreeMap::new(), Vec::new());
     };
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -120,4 +120,14 @@ fn escribir_shim(dir: &Path, programa: &str, texto: &str) -> std::io::Result<()>
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
     }
     std::fs::rename(&tmp, &ruta)
+}
+
+/// `HOME` when set and non-empty, else the account's home directory
+/// (`relay_core::entorno::casa`'s rule; this crate does not depend on core).
+pub(crate) fn home() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(std::env::home_dir)
+        .filter(|h| !h.as_os_str().is_empty())
 }

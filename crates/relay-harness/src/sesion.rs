@@ -97,6 +97,210 @@ impl Opencode {
     }
 }
 
+/// A failed turn's `data` is parsed only under this cap (the queue tick log can grow unbounded).
+const DATA_MAX_BYTES: usize = 256 * 1024;
+
+impl Opencode {
+    /// The error of the last idle turn of `sesion` when it ended `failed`.
+    ///
+    /// Ports `adapters/opencode/lanzar.py::_is_session_failed`: no store,
+    /// no idle turn, an oversized or unreadable `data`, or any other outcome
+    /// all mean `None`.
+    #[must_use]
+    pub fn ultimo_fallo(&self, sesion: &str) -> Option<String> {
+        let data = self.ultimo_idle(sesion)?;
+        if data.get("outcome").and_then(serde_json::Value::as_str) != Some("failed") {
+            return None;
+        }
+        let mensaje = match data.get("error") {
+            Some(serde_json::Value::Object(e)) => e
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(s)) => Some(s.clone()),
+            Some(otro) => Some(otro.to_string()),
+        };
+        Some(
+            mensaje
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| "unknown error".to_string()),
+        )
+    }
+
+    /// `ultimo_turno(sid).outcome` of the last idle turn (`succeeded`, ...).
+    #[must_use]
+    pub fn ultimo_resultado(&self, sesion: &str) -> Option<String> {
+        self.ultimo_idle(sesion)?
+            .get("outcome")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    }
+
+    fn ultimo_idle(&self, sesion: &str) -> Option<serde_json::Value> {
+        if !self.db.is_file() {
+            return None;
+        }
+        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let texto: String = db
+            .query_row(
+                "select data from session_message where session_id = ?1 and type = 'idle' \
+                 order by time_created desc limit 1",
+                [sesion],
+                |f| f.get(0),
+            )
+            .ok()?;
+        if texto.len() > DATA_MAX_BYTES {
+            return None;
+        }
+        serde_json::from_str(&texto).ok()
+    }
+}
+
+impl Opencode {
+    /// `(tool, start ms)` when the last assistant message ends in a running
+    /// tool (`_tool_en_curso`); `None` otherwise or when unreadable.
+    #[must_use]
+    pub fn herramienta_en_curso(&self, sesion: &str) -> Option<(String, i64)> {
+        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let (creado, texto): (i64, String) = db
+            .query_row(
+                "select time_created, data from session_message where session_id = ?1 \
+                 and type = 'assistant' order by time_created desc limit 1",
+                [sesion],
+                |f| Ok((f.get(0)?, f.get(1)?)),
+            )
+            .ok()?;
+        let data: serde_json::Value = serde_json::from_str(&texto).ok()?;
+        let ultimo = data.get("content")?.as_array()?.last()?;
+        let estado = ultimo.get("state")?;
+        if ultimo.get("type")?.as_str()? != "tool"
+            || estado.get("status").and_then(serde_json::Value::as_str) != Some("running")
+        {
+            return None;
+        }
+        let nombre = ["tool", "name"]
+            .iter()
+            .find_map(|k| ultimo.get(*k).and_then(serde_json::Value::as_str))
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                estado
+                    .pointer("/input/command")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|c| c.chars().take(60).collect())
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+        Some((nombre, creado))
+    }
+}
+
+impl Opencode {
+    /// Last activity (ms) of a session that never worked (`nacio_muerta` over
+    /// `ultimo_turno`): no idle outcome, no running tool, no shell call.
+    /// `None` when it worked or is unreadable (fail-closed: keeps blocking).
+    #[must_use]
+    pub fn sin_trabajo_desde(&self, sesion: &str) -> Option<i64> {
+        if self.ultimo_resultado(sesion).is_some() || self.herramienta_en_curso(sesion).is_some() {
+            return None;
+        }
+        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let mut q = db
+            .prepare(
+                "select data from session_message where session_id = ?1 and type = 'assistant'",
+            )
+            .ok()?;
+        let datos: Vec<String> = q
+            .query_map([sesion], |f| f.get(0))
+            .ok()?
+            .flatten()
+            .collect();
+        let shell = datos.iter().any(|d| {
+            serde_json::from_str::<serde_json::Value>(d)
+                .ok()
+                .is_some_and(|v| {
+                    v.get("content")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|c| {
+                            c.iter().any(|p| {
+                                p.get("type").and_then(serde_json::Value::as_str) == Some("tool")
+                                    && p.pointer("/state/input/command")
+                                        .and_then(serde_json::Value::as_str)
+                                        .is_some_and(|x| !x.is_empty())
+                            })
+                        })
+                })
+        });
+        if shell {
+            return None;
+        }
+        ["time_updated", "time_created"].iter().find_map(|col| {
+            db.query_row(
+                &format!("select max({col}) from session_message where session_id = ?1"),
+                [sesion],
+                |f| f.get::<_, Option<i64>>(0),
+            )
+            .ok()
+            .flatten()
+        })
+    }
+}
+
+impl Opencode {
+    /// The session whose title is the request's (`_fallback_session_id`):
+    /// `Ok(None)` without a store or a match, `Err` when two share it.
+    ///
+    /// # Errors
+    /// More than one session carries `titulo`.
+    pub fn sesion_por_titulo(&self, titulo: &str) -> Result<Option<String>, String> {
+        if titulo.is_empty() || !self.db.is_file() {
+            return Ok(None);
+        }
+        let Ok(db) = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+            return Ok(None);
+        };
+        let Ok(mut q) = db.prepare("select id from session_v2 where title = ?1") else {
+            return Ok(None);
+        };
+        let ids: Vec<String> = q
+            .query_map([titulo], |f| f.get(0))
+            .map(|filas| filas.flatten().collect())
+            .unwrap_or_default();
+        if ids.len() > 1 {
+            return Err(format!(
+                "more than one session titled {titulo}; needs review"
+            ));
+        }
+        Ok(ids.into_iter().next())
+    }
+}
+
+/// `opencode api session.interrupt`: stops the running turn of `sesion`.
+///
+/// # Errors
+/// The CLI's stderr (or exit code) when the call fails.
+pub fn interrumpir_opencode(binario: &str, sesion: &str) -> Result<(), String> {
+    let out = std::process::Command::new(binario)
+        .args([
+            "api",
+            "session.interrupt",
+            "--param",
+            &format!("sessionID={sesion}"),
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(if err.is_empty() {
+        format!("session.interrupt: {}", out.status)
+    } else {
+        format!("session.interrupt: {err}")
+    })
+}
+
 impl ObservarSesion for Opencode {
     fn estado(&self, sesion: &str) -> Result<Estado, NoObservada> {
         if !self.db.is_file() {

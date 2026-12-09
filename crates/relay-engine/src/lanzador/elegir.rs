@@ -1,0 +1,172 @@
+//! Launch queue choice (RUST-91A-LANZADOR): ports `launch._load_queue`, the
+//! capability check of `launch._puerto`, `launch._rechazo_sin_guard`,
+//! `launch_queue.read_dev_prompt` and `wake_loop._rechazo_entrega_en_cola`.
+//! The adapter is read from its source, never run: the capability matrix
+//! comes from `relay_rules::capacidades::firma_adapter`.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use relay_rules::capacidades::{constantes_de, firma_adapter};
+use serde_json::Value;
+
+const LANZAR: &str = "lanzar";
+const GUARD: &str = "guard";
+
+/// One pending request of the launch queue (`*.json`), with its file.
+#[derive(Debug, Clone)]
+pub struct Candidato {
+    pub ruta: PathBuf,
+    pub datos: Value,
+    mtime: SystemTime,
+}
+
+impl Candidato {
+    /// A request read elsewhere (the claim file, a test).
+    #[must_use]
+    pub fn nuevo(ruta: PathBuf, datos: Value) -> Self {
+        Self {
+            ruta,
+            datos,
+            mtime: SystemTime::UNIX_EPOCH,
+        }
+    }
+
+    /// A text field of the request, if present.
+    pub fn campo(&self, clave: &str) -> Option<&str> {
+        self.datos.get(clave).and_then(Value::as_str)
+    }
+}
+
+/// Pending requests of `qdir`, oldest first (FIFO by mtime); unreadable files are skipped.
+pub fn cola_pendiente(qdir: &Path) -> Vec<Candidato> {
+    let Ok(dir) = std::fs::read_dir(qdir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Candidato> = dir
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|ruta| {
+            let mtime = std::fs::metadata(&ruta).and_then(|m| m.modified()).ok()?;
+            let texto = std::fs::read_to_string(&ruta).ok()?;
+            let datos: Value = serde_json::from_str(&texto).ok()?;
+            datos
+                .is_object()
+                .then_some(Candidato { ruta, datos, mtime })
+        })
+        .collect();
+    out.sort_by_key(|c| c.mtime);
+    out
+}
+
+/// The dev prompt; without a leading `TO:` line the launcher adds `TO: dev-<ticket>`.
+pub fn prompt_dev(texto: &str, ticket: &str) -> String {
+    let texto = texto.strip_prefix('\u{feff}').unwrap_or(texto);
+    let primera = texto.split('\n').next().unwrap_or("");
+    let resto = primera.strip_prefix("TO:").unwrap_or("");
+    let con_destino = resto.starts_with([' ', '\t'])
+        && resto
+            .trim_start_matches([' ', '\t'])
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace());
+    if con_destino {
+        texto.to_string()
+    } else {
+        format!("TO: dev-{ticket}\n\n{texto}")
+    }
+}
+
+/// Python's `repr` of an optional request field.
+fn repr(valor: Option<&str>) -> String {
+    valor.map_or_else(|| "None".to_string(), |v| format!("'{v}'"))
+}
+
+fn nombre_valido(nombre: &str) -> bool {
+    let mut c = nombre.chars();
+    c.next().is_some_and(|p| p.is_ascii_lowercase())
+        && c.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '-')
+}
+
+/// `(capability -> state, ticket)` the adapter `nombre` declares, or the load error.
+fn matriz(
+    adapters: &Path,
+    puerto: &str,
+    nombre: &str,
+) -> Result<relay_rules::capacidades::Firma, String> {
+    if !nombre_valido(nombre) {
+        return Err(format!("harness invalido '{nombre}'"));
+    }
+    let ruta = adapters.join(nombre).join("harness.py");
+    let fuente = std::fs::read_to_string(&ruta)
+        .map_err(|_| format!("sin puerto para '{nombre}' ({})", ruta.display()))?;
+    Ok(firma_adapter(&fuente, &constantes_de(puerto)))
+}
+
+/// Why the request cannot launch on its harness, or `None`.
+///
+/// `pedido` is the harness the request names; `nombre` the one in force
+/// (request or project default); `defecto` the project default; `puerto`
+/// the source of `scripts/harness.py` (capability constants).
+pub fn rechazo_harness(
+    adapters: &Path,
+    puerto: &str,
+    pedido: Option<&str>,
+    nombre: &str,
+    defecto: &str,
+) -> Option<String> {
+    let desconocido = |e: String| {
+        format!(
+            "harness desconocido {}: {e}; reencola el pedido sin harness o con uno que tenga puerto",
+            repr(pedido)
+        )
+    };
+    let firma = match matriz(adapters, puerto, nombre) {
+        Ok(f) => f,
+        Err(e) => return Some(desconocido(e)),
+    };
+    let estado = |cap: &str| firma.get(cap).map(|(e, t)| (e.as_str(), t.clone()));
+    if estado(LANZAR).map(|(e, _)| e) != Some("verificado") {
+        return Some(desconocido(format!(
+            "{nombre}: su puerto no declara la capacidad lanzar"
+        )));
+    }
+    if nombre == defecto {
+        return None;
+    }
+    match estado(GUARD) {
+        Some(("verificado", _)) => None,
+        otro => {
+            let ticket = otro
+                .and_then(|(_, t)| t)
+                .unwrap_or_else(|| "el ticket pendiente de GUARD de este adapter".to_string());
+            Some(format!(
+                "{nombre}: su puerto no declara la capacidad guard (la cubre {ticket}); no se lanza sin guard"
+            ))
+        }
+    }
+}
+
+/// ENTREGA-EN-COLA-VIVA: a ticket with a live delivery in the gate queue is not relaunched.
+pub fn rechazo_entrega_en_cola(ticket: Option<&str>, gate: &[Value]) -> Option<String> {
+    let ticket = ticket.filter(|t| !t.is_empty())?;
+    let viva = gate.iter().find(|p| {
+        p.get("tipo").and_then(Value::as_str) == Some("entrega")
+            && p.get("ticket").and_then(Value::as_str) == Some(ticket)
+            && p.get("estado")
+                .and_then(Value::as_str)
+                .is_some_and(|e| relay_gate::cola::VIVOS.contains(&e))
+    })?;
+    let campo = |k: &str| {
+        viva.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("None")
+            .to_string()
+    };
+    Some(format!(
+        "en cola, no reintentes: {ticket} tiene la entrega {} esperando en la cola del gate ({}); espera a que termine antes de relanzar",
+        campo("id"),
+        campo("estado")
+    ))
+}

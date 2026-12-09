@@ -73,7 +73,7 @@ pub fn linea(log: &Path, texto: &str) {
 }
 
 /// Atomic counter under a short flock: `n + subir`, or 0 on failure.
-fn numero(path: &Path, subir: i64) -> i64 {
+pub(crate) fn numero(path: &Path, subir: i64) -> i64 {
     let Ok(mut f) = std::fs::OpenOptions::new()
         .read(true)
         .write(true)

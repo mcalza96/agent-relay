@@ -115,6 +115,12 @@ espera_max_min = 45
 # the gate warns once; builds work either way.
 # RESOURCES-SLOTS: these commands take a machine slot (limit: `[resources]
 # heavy_slots` in ~/.agent-relay/config.toml, else half the cores).
+# RESOURCES-LIFECYCLE: build output the engine frees when a request ends;
+# without it every finished worktree keeps its target/ (2026-12-08: the disk
+# fell under the 20 GB launch guard with 11 stale target/ dirs).
+[resources]
+build_dirs = ["target"]
+
 [resources.heavy]
 commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "cargo check"]
 

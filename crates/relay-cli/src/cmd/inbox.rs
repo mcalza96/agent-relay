@@ -25,7 +25,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--re",
     "--objeto",
 ];
-const BOOL_FLAGS: &[&str] = &["--todos", "--sin-barrido", "--closers"];
+const BOOL_FLAGS: &[&str] = &["--todos", "--closers"];
 
 struct Args {
     pos: Vec<String>,
@@ -404,11 +404,14 @@ pub fn is_native(args: &[String]) -> bool {
     parsed.flags.contains_key("--payload-json")
         || matches!(
             parsed.pos.first().map(String::as_str),
-            Some("send" | "leer" | "read" | "ack" | "check" | "retract" | "relevada")
+            Some("send" | "leer" | "read" | "ack" | "check" | "retract" | "relevada" | "lanzar")
         )
 }
 
 pub fn run(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("lanzar") {
+        return crate::inbox_lanzar::run(&args[1..]);
+    }
     let mut args = parse_args(args);
     if args.flags.contains_key("--payload-json") {
         return bridge_mode(&args);

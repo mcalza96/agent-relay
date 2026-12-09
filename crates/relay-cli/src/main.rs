@@ -77,10 +77,14 @@ mod gate_paso;
 mod inbox;
 #[path = "cmd/inbox_encargo.rs"]
 mod inbox_encargo;
+#[path = "cmd/inbox_lanzar.rs"]
+mod inbox_lanzar;
 #[path = "cmd/inbox_relevada.rs"]
 mod inbox_relevada;
 #[path = "cmd/lanzables.rs"]
 mod lanzables;
+#[path = "cmd/lanzar.rs"]
+mod lanzar;
 #[path = "cmd/log.rs"]
 mod log;
 #[path = "cmd/mandate.rs"]
@@ -389,7 +393,7 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // `lanzar` stays routed to Python until RUST-53A owns the tick loop.
+    // `lanzar` is native (RUST-91A-LANZADOR owns the tick loop).
     toplevel = toplevel.subcommand(
         Command::new("lanzables")
             .about("launchables (native, RUST-52): --json [--gestion DIR]")
@@ -643,11 +647,13 @@ fn main() {
             std::process::exit(avisos::run(&args));
         }
         // RUST-52: `lanzables --json` is native; `--payload-json` serves
-        // the Python bridges. `lanzar` stays routed to Python (RUST-53A).
+        // the Python bridges.
         "lanzables" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(lanzables::run(&args));
         }
+        // RUST-91A-LANZADOR: the launcher consumer and its dev watcher.
+        "lanzar" => std::process::exit(lanzar::run(&remaining(&matches, subcommand))),
         // RUST-92-DIST: `dist build|publish|update` is native (part A).
         "dist" => std::process::exit(dist::run(&remaining(&matches, subcommand))),
         // RUST-50: `motor` is native (daemon, tick, install preview).
@@ -659,8 +665,9 @@ fn main() {
         }
         // RUST-30: `inbox send|leer|ack|check` es nativo y es el único escritor
         // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.
-        // Other actions (`lanzar`, `hook`, `pending`, `registrar`, `relevada`)
+        // Other actions (`hook`, `pending`, `registrar`, `relevada`)
         // still live in Python and fall through to the router.
+        // `inbox lanzar` is native (RUST-91A-LANZADOR).
         // RUST-66: `despliegue` is native (deploy.py deleted).
         "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),

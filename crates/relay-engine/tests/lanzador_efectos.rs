@@ -1,0 +1,302 @@
+//! The launch effects of the Rust dev launcher (RUST-91A-LANZADOR L3): prompt,
+//! worktree, launch flow, PR-branch reuse, recording, notices, quota pause, orphans.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod lanzar_doble {
+    use relay_engine::lanzador::lanzar::{FallaCli, Mundo};
+    use serde_json::Value;
+    #[derive(Default)]
+    pub struct M {
+        pub falla_prep: Option<String>,
+        pub cli: Option<Result<String, FallaCli>>,
+        pub recuperada: Option<String>,
+        pub previa: Option<String>,
+        pub hechos: Vec<String>,
+    }
+    impl Mundo for M {
+        fn preparar(&mut self, _: &Value) -> Result<Value, String> {
+            self.falla_prep
+                .clone()
+                .map_or_else(|| Ok(serde_json::json!({"directory": "/wt"})), Err)
+        }
+        fn escribir(&mut self, e: &Value) -> Result<(), String> {
+            self.hechos
+                .push(format!("escribir {}", e["fase"].as_str().unwrap_or("")));
+            Ok(())
+        }
+        fn arrancar(&mut self, _: &Value, p: &str) -> Result<String, FallaCli> {
+            self.hechos.push(format!("cli {p}"));
+            self.cli.take().unwrap()
+        }
+        fn sesion_recuperada(&mut self, _: &Value) -> Option<String> {
+            self.recuperada.clone()
+        }
+        fn registrar(&mut self, _: &Value, s: &str) -> Result<(), String> {
+            self.hechos.push(format!("registrar {s}"));
+            Ok(())
+        }
+        fn registrada(&mut self, _: &str) -> Option<String> {
+            self.previa.clone()
+        }
+        fn mover(&mut self, _: &mut Value, s: &str) -> Result<(), String> {
+            self.hechos.push(format!("mover {s}"));
+            Ok(())
+        }
+        fn pausar_harness(&mut self, h: &str, _: Option<&str>) {
+            self.hechos.push(format!("pausa {h}"));
+        }
+        fn avisar(&mut self, _: &Value, m: &str) {
+            self.hechos.push(format!("aviso {m}"));
+        }
+        fn omitir_tick(&mut self, m: &str) {
+            self.hechos.push(format!("tick {m}"));
+        }
+        fn prompt(&mut self, e: &Value) -> String {
+            format!("en {}", e["directory"].as_str().unwrap_or(""))
+        }
+    }
+}
+
+#[test]
+fn a_launch_blocks_before_the_cli_requeues_on_quota_and_is_uncertain_without_a_session() {
+    use lanzar_doble::M;
+    use relay_engine::lanzador::lanzar::{lanzar, FallaCli};
+    let e = || serde_json::json!({"id": "P1", "ticket": "T"});
+    let mut ok = M {
+        cli: Some(Ok("ses_1".into())),
+        ..M::default()
+    };
+    let mut x = e();
+    assert_eq!(lanzar(&mut ok, &mut x, 9).as_deref(), Some("ses_1"));
+    assert_eq!(
+        ok.hechos,
+        [
+            "escribir preparado",
+            "escribir cli",
+            "cli en /wt",
+            "registrar ses_1"
+        ]
+    );
+    assert_eq!(
+        (x["cli_desde"].as_i64(), x["isolation"].as_i64()),
+        (Some(9), Some(1))
+    );
+
+    let mut prep = M {
+        falla_prep: Some("línea de otro PM".into()),
+        ..M::default()
+    };
+    let mut x = e();
+    assert_eq!(lanzar(&mut prep, &mut x, 9), None);
+    assert_eq!(x["status"], "blocked");
+    assert!(
+        prep.hechos.contains(&"mover .blocked".to_string())
+            && !prep.hechos.iter().any(|h| h.starts_with("cli"))
+    );
+
+    let cuota = FallaCli::Cuota {
+        harness: "opencode".into(),
+        reanudar: None,
+    };
+    let mut q = M {
+        cli: Some(Err(cuota)),
+        ..M::default()
+    };
+    let mut x = e();
+    assert_eq!(lanzar(&mut q, &mut x, 9), None);
+    assert_eq!(x["status"], "pending");
+    assert!(
+        q.hechos.contains(&"mover .json".to_string())
+            && q.hechos.contains(&"pausa opencode".to_string())
+    );
+
+    let mut rec = M {
+        cli: Some(Err(FallaCli::Otra("rc 1".into()))),
+        recuperada: Some("ses_r".into()),
+        ..M::default()
+    };
+    assert_eq!(lanzar(&mut rec, &mut e(), 9).as_deref(), Some("ses_r"));
+
+    let mut inc = M {
+        cli: Some(Err(FallaCli::Otra("rc 1".into()))),
+        ..M::default()
+    };
+    let mut x = e();
+    assert_eq!(lanzar(&mut inc, &mut x, 9), None);
+    assert_eq!(x["status"], "uncertain");
+    assert!(
+        !inc.hechos.iter().any(|h| h.starts_with("mover")),
+        "the claim stays"
+    );
+}
+
+#[test]
+fn a_retry_outside_a_line_reuses_the_open_pr_branch_found_through_the_launch_log() {
+    use relay_engine::lanzador::rama_pr::reusar;
+    let d = tempfile::tempdir().unwrap();
+    let q = d.path().join(".lanzar");
+    std::fs::create_dir_all(q.join("archivo/2026")).unwrap();
+    std::fs::write(
+        q.join("P0.delivery"),
+        r#"{"status":"descartado","ticket":"T","pr":7,"branch":"dev/P0"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        q.join("archivo/2026/P1.delivery"),
+        r#"{"status":"registered","pr":9,"branch":"dev/P1"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        q.join("log"),
+        "{\"id\":\"P1\",\"ticket\":\"T\",\"session\":\"s\"}\n",
+    )
+    .unwrap();
+    let retry = serde_json::json!({"id": "P2", "ticket": "T", "retry": true});
+    assert_eq!(
+        reusar(d.path(), &retry).unwrap(),
+        serde_json::json!({"rama_pr": "dev/P1", "branch": "dev/P1", "pr_retry": 9})
+    );
+    assert!(
+        reusar(d.path(), &serde_json::json!({"id": "P2", "ticket": "T"})).is_none(),
+        "no retry"
+    );
+    assert!(reusar(
+        d.path(),
+        &serde_json::json!({"id": "P2", "ticket": "T", "retry": true, "linea": "l"})
+    )
+    .is_none());
+}
+
+#[test]
+fn recording_a_session_logs_it_once_takes_the_receipt_and_refuses_a_second_session() {
+    use relay_engine::lanzador::registrar::registrar;
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("g/inbox");
+    let q = root.join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    let claim = q.join("P1.json.claim");
+    std::fs::write(&claim, "{}").unwrap();
+    std::fs::write(
+        q.join("P1.delivery"),
+        r#"{"id":"P1","status":"encolado","ticket":"T"}"#,
+    )
+    .unwrap();
+    let e = serde_json::json!({"id": "P1", "ticket": "T", "pm": "PM-a", "_path": claim.to_str().unwrap(), "branch": "dev/P1"});
+    registrar(&root, &e, "ses_1", "opencode", "2026-12-08T10:00:00-03:00").unwrap();
+    let log = std::fs::read_to_string(q.join("log")).unwrap();
+    assert_eq!(log.lines().count(), 1);
+    assert!(
+        log.contains("\"session\":\"ses_1\"")
+            && log.contains("\"harness\":\"opencode\"")
+            && !log.contains("_path")
+    );
+    assert!(!claim.exists());
+    let r: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(q.join("P1.delivery")).unwrap()).unwrap();
+    assert_eq!(
+        (r["status"].as_str(), r["branch"].as_str()),
+        (Some("lanzado"), Some("dev/P1"))
+    );
+    let otra = registrar(&root, &e, "ses_2", "opencode", "x").unwrap_err();
+    assert!(otra.contains("dos sesiones"), "{otra}");
+}
+
+#[test]
+fn a_blocked_launch_is_a_task_with_relaunch_and_discard_and_an_uncertain_one_a_result() {
+    use relay_engine::lanzador::aviso::texto;
+    let root = std::path::Path::new("/g/inbox");
+    let b = serde_json::json!({"id": "P1", "ticket": "T", "pm": "PM-a", "status": "blocked", "error": "línea ajena", "prompt": "/g/T.md"});
+    let (clase, t) = texto(root, &b, "preparación rechazada.");
+    assert_eq!(clase, "tecnico");
+    assert!(t.starts_with("[encargo] T: preparación rechazada."));
+    assert!(t.contains("inbox lanzar /g/inbox --pm PM-a --ticket T --prompt /g/T.md --retry"));
+    assert!(t.contains("descartar /g/inbox --pedido P1 --motivo 'línea ajena'"));
+    let u = serde_json::json!({"id": "P1", "ticket": "T", "status": "uncertain"});
+    assert_eq!(
+        texto(root, &u, "inicio incierto"),
+        ("resultado", "[bloqueo] T: inicio incierto".to_string())
+    );
+}
+
+#[test]
+fn a_quota_pause_marks_the_live_sessions_of_that_harness_once() {
+    use relay_engine::lanzador::pausa::atender;
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("g/inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::write(
+        root.join(".lanzar/log"),
+        "{\"id\":\"P1\",\"ticket\":\"T\",\"session\":\"ses_vivo\",\"harness\":\"opencode\"}\n\
+         {\"id\":\"P2\",\"ticket\":\"U\",\"session\":\"ses_muerto\",\"harness\":\"opencode\"}\n\
+         {\"id\":\"P3\",\"ticket\":\"V\",\"session\":\"ses_otro\",\"harness\":\"claude\"}\n",
+    )
+    .unwrap();
+    let corre = |e: &serde_json::Value| Some(e["session"] != "ses_muerto");
+    assert!(atender(&root, None, "opencode", "2026-12-08T15:00:00+00:00", &corre).unwrap());
+    let marca: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join(".cuota-opencode")).unwrap())
+            .unwrap();
+    assert_eq!(marca["sesiones"], serde_json::json!(["ses_vivo"]));
+    assert!(
+        !atender(&root, None, "opencode", "2026-12-08T16:00:00+00:00", &corre).unwrap(),
+        "once"
+    );
+    assert!(atender(&root, None, "Mal Nombre", "x", &corre).is_err());
+}
+
+#[test]
+fn orphan_claims_record_return_or_hold_uncertain_with_one_notice() {
+    use relay_engine::lanzador::reconciliar::{reconciliar, Reconcilio};
+    use serde_json::{json, Value};
+    #[derive(Default)]
+    struct Doble {
+        registradas: Vec<String>,
+        avisos: Vec<String>,
+    }
+    impl Reconcilio for Doble {
+        fn respaldo(&mut self, _: &Value) -> (Option<String>, bool) {
+            (None, true)
+        }
+        fn registrar(&mut self, e: &Value, sid: &str) -> Result<(), String> {
+            self.registradas
+                .push(format!("{}={sid}", e["id"].as_str().unwrap()));
+            Ok(())
+        }
+        fn pid_vivo(&self, _: u64) -> bool {
+            false
+        }
+        fn escribir(&mut self, ruta: &std::path::Path, e: &Value) -> Result<(), String> {
+            std::fs::write(ruta, e.to_string()).map_err(|x| x.to_string())
+        }
+        fn avisar_pm(&mut self, _: &Value, t: &str) {
+            self.avisos.push(t.into());
+        }
+        fn avisar_error(&mut self, _: &Value, m: &str) {
+            self.avisos.push(m.into());
+        }
+    }
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("inbox");
+    let q = root.join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
+    std::fs::write(q.join("log"), "{\"id\":\"P1\",\"session\":\"ses_a\"}\n").unwrap();
+    let reclamo = |id: &str, intentos: u64| {
+        json!({"id": id, "ticket": "T", "status": "launching", "launcher_pid": 999_999,
+               "fase": "reservado", "intentos": intentos})
+    };
+    for (id, n) in [("P1", 0), ("P2", 0), ("P3", 2)] {
+        std::fs::write(
+            q.join(format!("{id}.json.claim")),
+            reclamo(id, n).to_string(),
+        )
+        .unwrap();
+    }
+    let mut r = Doble::default();
+    reconciliar(&mut r, &root, 1e10);
+    assert_eq!(r.registradas, vec!["P1=ses_a"]);
+    assert!(q.join("P2.json").is_file(), "sure + expired goes back");
+    assert!(q.join("P3.json.claim").is_file(), "out of retries stays");
+    assert_eq!(r.avisos.len(), 2);
+    reconciliar(&mut r, &root, 1e10);
+    assert_eq!(r.avisos.len(), 2, "the uncertain notice goes once");
+}

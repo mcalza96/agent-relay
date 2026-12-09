@@ -644,7 +644,7 @@ def contexto(root=None) -> dict:
              "registrar": log, "enviar_con_cuota": enviar_con_cuota,
              "pid_vivo": pid_vivo.pid_vivo}
     for nombre in ("proyectos", "focus", "stale_worktrees", "vigilar",
-                   "barrido", "despertar_nucleo", "lanzar", "tick_plazo"):
+                   "despertar_nucleo", "lanzar", "tick_plazo"):
         try:
             destino = _bridge.destino_de(nombre) if nombre in _bridge.MODULES else nombre
             extra[nombre] = importlib.import_module(destino)
@@ -739,11 +739,29 @@ def _ex_pms_pendientes(root: str | None) -> set:
     return ids
 
 
+def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
+    """Warns the PO when the pass took longer than the threshold, else writes nothing.
+
+    `send(root, roles.po(root), "barrido", texto)` is the only effect. Returns the
+    notice text, or None when the pass stayed within the threshold.
+    """
+    if duracion_s <= umbral_s:
+        return None
+    destino = buzon or root
+    texto = (f"[bloqueo] reap de {destino} tardo {duracion_s:.0f} s "
+             f"(umbral {umbral_s:g} s): la maquina quedo al 100% de CPU. "
+             f"Revisa <gestion>/.sesiones/reap.jsonl antes de bajar el intervalo a 60 s.")
+    if send is not None:
+        send(root, roles.po(root), "barrido", texto)
+    else:
+        ruteo.enviar(root, "decision", "barrido", texto)
+    return texto
+
+
 def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
                       en_seco: bool = False, ahora: float | None = None,
                       registrar=None, avisar=None) -> dict:
     """One pass: cursor, adapter-chosen selection, run and notice."""
-    import sweep.sweep as barrido
     t0 = time.monotonic()
     ahora_s = time.time() if ahora is None else ahora
     u = umbrales.leer(root)
@@ -768,7 +786,7 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
         todos[buzon] = max_upd
         _cursor_guardar(root, todos)
         (registrar or _reap_registrar)(root, repo, duracion, len(candidatas), ahora_s)
-        aviso = (avisar or barrido.avisar_reap_lento)(
+        aviso = (avisar or avisar_reap_lento)(
             root, duracion, umbrales.reap_alarma_s, buzon=os.path.basename(root))
         if aviso:
             log(root, "reap", aviso)
