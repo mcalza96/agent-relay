@@ -11,7 +11,7 @@ import os
 import subprocess
 import time
 
-import core.thresholds as umbrales
+from messaging.store import REPOSO_CACHE_S  # espejo de relay-avisos::messaging
 
 from core import reposo
 from core import rust_puente as _puente
@@ -107,7 +107,7 @@ def leer() -> list[tuple[float, float]]:
     fin = time.time()
     recientes = _puente.llamar(
         "motor", {"op": "reloj.intervalos",
-                  "desde": fin - umbrales.reposo_cache_s, "hasta": fin,
+                  "desde": fin - REPOSO_CACHE_S, "hasta": fin,
                   "pares": [list(par) for par in pares]})["pares"]
     recientes = [tuple(par) for par in recientes]
     if actual is not None:

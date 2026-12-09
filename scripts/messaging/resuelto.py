@@ -213,10 +213,11 @@ def hecho_en_curso(referencia, desde, *, root) -> str | None:
                 and f.get("hecho") and f.get("objeto") == objeto and f.get("head") == sha]
         devoluciones = []
         if sha:
-            import core.thresholds as umbrales
+            from messaging import store as origen  # diferido: store importa este módulo
             from core import records
             from wakeup import wake_core  # diferido: permitido por capas
-            vivo_min = float(umbrales.leer(root).get("pm_vivo_min", 10))
+            # Default de relay-config::Topes; el binario siempre lo trae, salvo fail-open.
+            vivo_min = float(origen.topes_de(root).get("pm_vivo_min", 10))
             ahora = time.time()
             for pid, datos, _path in records.recibos(root):
                 if datos.get("pr_head") != sha and datos.get("commit") != sha:

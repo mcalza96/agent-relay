@@ -14,8 +14,6 @@ import os
 import re
 
 import core.config as gestion
-import core.roles as roles
-import core.thresholds as umbrales
 from core.records import recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from messaging import resuelto  # AVISO-OBSOLETO-SE-CIERRA: módulo nuevo del paquete
 from core import rust_puente
@@ -84,6 +82,7 @@ def asistente(root: str) -> str:
     `roles.tecnica(root)` y se habrían ido a la sesión técnica. Sin PO
     resoluble falla cerrado: nunca se inventa un buzón.
     """
+    from messaging import store as origen  # perezoso: store importa este módulo
     candidatos = []
     if gestion is not None:
         d = os.path.abspath(root)
@@ -107,18 +106,18 @@ def asistente(root: str) -> str:
         # nombran el rol sin buzón (p. ej. la del repo) no inventan destino.
         for cand in candidatos:
             try:
-                entrada = roles.config(cand)["roles"].get("po") or {}
+                entrada = origen.roles_vigentes_de(cand).get("po") or {}
             except Exception:
                 continue
             if entrada.get("buzon"):
                 return entrada["buzon"]
-    buzon = roles.po()
+    buzon = origen.po_buzon()
     if not buzon:
         raise ValueError("sin buzón declarado para el rol po: el asistente del dueño no se inventa")
-    # Ninguna config declaró buzones: `roles.po()` da el nombre abstracto del
+    # Ninguna config declaró buzones: `po_buzon()` da el nombre abstracto del
     # rol. El asistente sigue en el buzón compartido de siempre (el de la
     # instalación actual, donde po y técnica coinciden), no en el del rol.
-    return roles.buzon_historico()
+    return origen.BUZON_TECNICO_HISTORICO
 
 
 def instruccion(root: str, pm: str, noleidos: list) -> str | None:
@@ -185,8 +184,10 @@ def alarma(root: str, corte, today, asis: str,
     (uno solo por mensaje)."""
     import messaging.mailbox as inbox  # diferido: inbox importa este módulo
     import messaging.routing as ruteo
+    from messaging import store as origen  # diferido: store importa este módulo
     lineas, flags, sin_respuesta = [], [], []
-    umbral = inbox.umbrales.leer(root)["al_dueno_min"]
+    # Default de relay-config::Topes; el binario siempre lo trae, salvo fail-open.
+    umbral = origen.topes_de(root).get("al_dueno_min", 10)
     # AVISO-OBSOLETO-SE-CIERRA: la pregunta cuyo hecho ya se resolvió no se
     # re-avisa; el original queda leído con la nota (fail-open ante duda).
     pendientes, _ = resuelto.revisar(root, preguntas_pendientes(root, corte), memo=memo)

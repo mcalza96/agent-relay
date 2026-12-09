@@ -16,6 +16,7 @@ pub mod envio;
 pub mod evidencia;
 pub mod identidad;
 pub mod limpieza;
+pub mod messaging;
 pub mod obligaciones;
 pub mod resuelto;
 pub mod ruteo;

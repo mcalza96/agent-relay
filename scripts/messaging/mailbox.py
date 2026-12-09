@@ -17,12 +17,12 @@ import re
 import sys
 import subprocess
 
-import core.projects as proyectos, core.roles as roles, messaging.recipient as destino_valido  # AVISO-OBSOLETO-SE-CIERRA
+import core.projects as proyectos, messaging.recipient as destino_valido  # AVISO-OBSOLETO-SE-CIERRA
 from messaging import reposo_macos, unregistered  # CORTE-CAPAS-CORE / RELOJ-SIN-REPOSO R3: adaptador del sistema fuera del núcleo
 from core.records import sesiones, FINAL, LANZAR_DIR, launch_records, line as leer_linea, recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
 from core.lecturas import alarma_servicio, items_nuevos, procesos_en_worktree  # CORTE-CAPAS-MAILBOX
 import messaging.routing as ruteo
-import core.thresholds as umbrales
+from messaging.store import topes_de as _topes_de, BUZON_TECNICO_HISTORICO as _BUZON_TECNICO, es_buzon_gestionado as _gestionado, buzones_con_accion as _con_accion
 import messaging.to_owner as al_dueno
 
 try:
@@ -185,11 +185,11 @@ def buzon_propio(root: str, titulo: str | None = None, sesion: str | None = None
         except Exception:
             cand, con_identidad = None, False
         if cand:
-            return None if records is not None and roles.es_buzon_gestionado(cand) else cand
+            return None if records is not None and _gestionado(cand) else cand
         if con_identidad:
             return None
     titulo = (titulo or "").strip()
-    if records is not None and roles.es_buzon_gestionado(plain(titulo)):
+    if records is not None and _gestionado(plain(titulo)):
         return None
     return titulo if titulo in mailboxes(root) else None
 
@@ -218,7 +218,7 @@ def _pedir_destino(root: str, tipo: str, reemplazos=()) -> str | None:
     """Buzón que tiene `autoriza:<tipo>`, o None (fail-closed → al-dueño)."""
     salida = _notice({"op": "autorizacion.destino", "tipo": tipo,
                       "reemplazos": list(reemplazos),
-                      "buzones": roles.roles_con_autoriza(f"autoriza:{tipo}", root)})
+                      "buzones": _con_accion(f"autoriza:{tipo}", root)})
     return salida.get("destino")
 
 
@@ -312,7 +312,7 @@ def _orden_drop(gestion: str, t: str) -> str:
 
 def _visto_tecnico(reg: dict) -> bool:
     """Visto del técnico: clave neutral, con la histórica como reserva de lectura."""
-    return bool(reg.get("tecnica", reg.get(roles.BUZON_TECNICO_HISTORICO, False)))
+    return bool(reg.get("tecnica", reg.get(_BUZON_TECNICO, False)))
 
 
 def _previo_vigilancia(estado: dict) -> dict:
@@ -495,7 +495,8 @@ def _conteo_wakes(root: str, pm: str, ids: list[str],
 def _tope_reenvios(root: str) -> float:
     """Tope M-598 desde UMBRALES-UNICO (R4 fix 4): reenvios sin ack antes del
     resumen + ATASCO con sesion activa."""
-    return umbrales.leer(root)["dp_tope_reenvios"]
+    # Default de relay-config::Topes; el binario siempre lo trae, salvo fail-open.
+    return _topes_de(root).get("dp_tope_reenvios", 5)
 
 
 def resumen_wake(root: str, pm: str) -> str | None:
@@ -580,7 +581,9 @@ def _cupo_ocioso(root: str, gestion: str, today: datetime.datetime, estado: dict
     """Sección de cupo del aviso único (`motivo` None, quietud > umbral): calcula
     la firma estable de tickets; el aviso (`_oportunidades`) lo envía a cada PM
     con `hecho="oportunidad"` y `head="ocioso"`, no en un `[oportunidades]`."""
-    u = umbrales.leer(root)
+    # Default de relay-config::Topes; el binario siempre lo trae, salvo fail-open.
+    u = _topes_de(root)
+    tope_ocioso = u.get("cupo_ocioso_min", 10)
     celdas_por_ticket = {t: c for _, t, c in filas}
     quietos = []
     for item in lanz:
@@ -588,20 +591,20 @@ def _cupo_ocioso(root: str, gestion: str, today: datetime.datetime, estado: dict
             continue
         celdas = celdas_por_ticket.get(item["ticket"])
         mins = edad_fila(celdas, today) if celdas else None
-        if mins is not None and mins > u["cupo_ocioso_min"]:
+        if mins is not None and mins > tope_ocioso:
             quietos.append((item, mins))
     vistos = estado.setdefault("cupo_ocioso", {})
     if not isinstance(vistos, dict):
         vistos = estado["cupo_ocioso"] = {}
     if not quietos:
         vistos.pop("firma", None)
-        return [f"cupo ocioso: ninguno > {u['cupo_ocioso_min']} min"], "", ""
+        return [f"cupo ocioso: ninguno > {tope_ocioso} min"], "", ""
     firma = "|".join(item["ticket"] for item, _ in quietos)
     detalle = " · ".join(
         f"{item['ticket']} (PM {item['pm']}, {', '.join(item['files'])}) quieto {mins:.0f} min"
         for item, mins in quietos)
     vistos["firma"] = firma
-    return ([f"cupo ocioso: {len(quietos)} lanzables quietos > {u['cupo_ocioso_min']} min: "
+    return ([f"cupo ocioso: {len(quietos)} lanzables quietos > {tope_ocioso} min: "
              + ", ".join(item["ticket"] for item, _ in quietos)], detalle, firma)
 
 

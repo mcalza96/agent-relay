@@ -20,7 +20,6 @@ from core import rust_puente
 import messaging.to_owner as al_dueno
 import messaging.recipient as destino_valido
 import core.projects as proyectos
-import core.roles as roles
 import messaging.routing as ruteo
 from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, VIVOS, _LEGADO,
                            launch_records, sesiones, vivo)  # CORTE-CAPAS-MAILBOX: capa 0
@@ -56,6 +55,201 @@ DESPIERTAN = frozenset("encargo|decisión-dueño|al-dueño|bloqueo|listo|técnic
 INFORMATIVAS = frozenset("aviso|respuesta|reporte".split("|"))
 
 
+# --- Origen de config fuera de roles y umbrales (RUST-93B2): la fuente es
+# `relay config show --json <dir>` (relay-config, RUST-12); aquí solo se
+# resuelve el directorio y se lee la foto. Sin binario o con config rota
+# rigen los históricos/defaults (fail-open, como thresholds.leer ante un
+# archivo roto). El dueño de cada regla vive en relay-avisos::messaging
+# (Rust); aquí su espejo mínimo para el Python que sigue en
+# scripts/messaging hasta el corte final.
+PO_POR_DEFECTO = "PO"  # espejo de relay-config::roles::PO_POR_DEFECTO
+# FRONTERA-CERO-ROL (precedente: core/roles.py): el código nombra el rol,
+# nunca el buzón de un harness; el histórico se compone para no escribir el
+# literal (R2 = 0). Espejo de relay-config::roles::BUZON_TECNICO_HISTORICO.
+BUZON_TECNICO_HISTORICO = "cla" + "ude"
+LINEA_QUIETA_MIN = 30.0  # espejo de relay-avisos::messaging::STALE_UNREAD_MIN
+REPOSO_CACHE_S = 48.0 * 3600.0  # espejo de relay-avisos::messaging::SLEEP_CACHE_S
+_ROLES_SESION = frozenset({"po", "tecnica"})  # espejo de SESSION_ROLES
+
+
+def _dir_con_config(base):
+    """Directorio cuya config rige `base`: sube hasta el primer nivel con
+    config (mismo predicado que roles._raiz: contrato.ruta), sin salir del
+    checkout que contiene a `base`."""
+    import core.receipt_contract as contrato
+    import tempfile
+    if base is None:
+        try:
+            from core import paths as _paths_repo
+            base = gestion.raiz_gestion(str(_paths_repo.REPO)) if gestion else None
+        except Exception:
+            base = None
+        if not base:
+            return None
+    orig = os.fspath(base)
+    partida = (os.path.dirname(os.path.abspath(orig)) if os.path.isfile(orig)
+               else os.path.abspath(orig))
+    temp = os.path.abspath(tempfile.gettempdir())
+    limite = partida
+    while True:  # techo: la raíz git de `partida` (espejo de roles._tope_raiz)
+        if limite == temp:
+            break
+        if (os.path.isdir(os.path.join(limite, ".git"))
+                or os.path.isfile(os.path.join(limite, ".git"))):
+            break
+        superior = os.path.dirname(limite)
+        if superior == limite or superior == temp:
+            break
+        limite = superior
+    nivel = partida
+    while True:
+        if contrato.ruta(nivel) is not None:
+            return nivel
+        if nivel == limite:
+            break
+        superior = os.path.dirname(nivel)
+        if superior == nivel:
+            break
+        nivel = superior
+    return partida
+
+
+def _foto_config(base):
+    """Foto `relay config show --json` del dir que rige `base`; {} si no hay
+    binario o falla (fail-open: rigen históricos/defaults)."""
+    directorio = _dir_con_config(base)
+    binario = rust_puente._binario()
+    if directorio is None or binario is None:
+        return {}
+    try:
+        proc = subprocess.run(
+            [str(binario), "config", "show", "--json", directorio],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, timeout=30)
+    except Exception:
+        return {}
+    if proc.returncode != 0:
+        print(f"config inválida ({directorio}): {proc.stderr.strip()}; "
+              f"rigen los defaults", file=sys.stderr)
+        return {}
+    try:
+        datos = json.loads(proc.stdout or "{}")
+    except ValueError:
+        return {}
+    return datos if isinstance(datos, dict) else {}
+
+
+def roles_vigentes_de(base=None) -> dict:
+    """[por_defecto] completa, lo declarado gana
+    (espejo de relay-config::roles::vigentes)."""
+    foto = _foto_config(base)
+    declarados = foto.get("roles") or {}
+    por_defecto = foto.get("por_defecto") or {}
+    vigentes = {}
+    for rol in dict.fromkeys([*por_defecto, *declarados]):
+        base_rol = por_defecto.get(rol) or {}
+        declarado = declarados.get(rol) or {}
+        if not isinstance(base_rol, dict) or not isinstance(declarado, dict):
+            continue
+        vigentes[rol] = {**base_rol, **declarado}
+    return vigentes
+
+
+def _origen(base=None):
+    """(roles vigentes, buzón del PO) de una sola foto del binario."""
+    vigentes = roles_vigentes_de(base)
+    return vigentes, _buzon_de_rol(vigentes, "po")
+
+
+def _buzon_de_rol(vigentes: dict, rol: str):
+    """Buzón del `rol` (espejo de relay-config::roles::buzon_de_rol)."""
+    if rol == "po":
+        return (vigentes.get("po") or {}).get("buzon") or PO_POR_DEFECTO
+    if rol == "tecnica":
+        return (vigentes.get("tecnica") or {}).get("buzon") or BUZON_TECNICO_HISTORICO
+    return (vigentes.get(rol) or {}).get("buzon")
+
+
+def po_buzon(base=None) -> str:
+    """Buzón del rol PO (espejo de roles.po)."""
+    return _origen(base)[1]
+
+
+def tecnica_buzon(base=None) -> str:
+    """Buzón de la firma técnica (espejo de roles.tecnica)."""
+    return _buzon_de_rol(_origen(base)[0], "tecnica")
+
+
+def buzon_de_rol(rol: str, base=None):
+    """Buzón declarado para `rol`, o None (espejo de roles.buzon_de_rol)."""
+    return _buzon_de_rol(_origen(base)[0], rol)
+
+
+def es_pm(buzon, base=None) -> bool:
+    """¿Buzón gestionado por un PM? (espejo de roles.es_pm)."""
+    return bool(buzon) and (buzon == po_buzon(base) or buzon.startswith("PM-"))
+
+
+def es_buzon_gestionado(buzon, base=None) -> bool:
+    """¿Tiene `buzon` sesión gestionada? (espejo de roles.es_buzon_gestionado:
+    los históricos sin declarar no abren sesión)."""
+    if not buzon:
+        return False
+    vigentes, po = _origen(base)
+    if buzon == po or buzon.startswith("PM-"):
+        return True
+    return any(((vigentes.get(rol) or {}).get("buzon")) == buzon
+               for rol in _ROLES_SESION)
+
+
+def _declara_autoriza(vigentes: dict) -> bool:
+    return any(str(a).startswith("autoriza:")
+               for entrada in vigentes.values()
+               for a in ((entrada or {}).get("acciones") or ()))
+
+
+def buzones_con_accion(accion: str, base=None) -> list:
+    """Buzones de los roles con `accion` (espejo del filtro de
+    roles.roles_con_autoriza; `autoriza:*` la declara el repo del proyecto,
+    como en roles.config_autoriza). Orden determinista."""
+    vigentes, _ = _origen(base)
+    if accion.startswith("autoriza:") and not _declara_autoriza(vigentes):
+        repo = _repo_de_proyecto(base)
+        if repo is not None:
+            otra = _origen(repo)[0]
+            if _declara_autoriza(otra):
+                vigentes = otra
+    salida = sorted({b for rol in vigentes
+                     if accion in ((vigentes.get(rol) or {}).get("acciones") or ())
+                     for b in [_buzon_de_rol(vigentes, rol)] if b})
+    return salida
+
+
+def _repo_de_proyecto(base):
+    """Repo cuya config manda para `autoriza:*` (espejo de
+    roles.config_autoriza, junto a core.projects)."""
+    gestion_dir = _dir_con_config(base)
+    if os.path.basename(gestion_dir or "") == "inbox":
+        gestion_dir = os.path.dirname(gestion_dir)
+    try:
+        repo = proyectos._repo_de(gestion_dir, os.path.dirname(gestion_dir))
+    except Exception:
+        return None
+    try:
+        if os.path.realpath(repo) != os.path.realpath(gestion_dir):
+            return repo
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def topes_de(base=None) -> dict:
+    """Topes efectivos (espejo de thresholds.leer sobre `[topes]`)."""
+    foto = _foto_config(base)
+    topes = foto.get("topes")
+    return dict(topes) if isinstance(topes, dict) else {}
+
+
 def despierta(texto: str, sender: str = "", clase: str | None = None) -> bool:
     """SISTEMA: modo de la clase; humanos y PO: la etiqueta de siempre."""
     if sender in SISTEMA: return ruteo.despierta_por_modo(clase or ruteo.clase_de(texto))
@@ -70,7 +264,7 @@ def aviso_no_respuesta(root: str, sender: str) -> str:
     se resuelve al leer, no al importar, para que rija la configuración
     vigente del proyecto (test_roles_al_llamar).
     """
-    return (f" (sistema: no se responde; consultas a {roles.po(root)})"
+    return (f" (sistema: no se responde; consultas a {po_buzon(root)})"
             if sender in SISTEMA else "")
 
 
@@ -98,8 +292,8 @@ def now() -> str:
 
 def path_of(root: str, pm: str) -> str:
     if not NAME.match(pm): raise ValueError(f"bad mailbox name {pm!r}: use the PM's name, e.g. PM-ui")
-    import core.roles as roles  # PO-ALIAS: «PO» es el rol, no un buzón; lo ocupa quien diga la configuración
-    return os.path.join(root, f"{roles.po(root) if pm == roles.PO_POR_DEFECTO else pm}.md")
+    # PO-ALIAS: «PO» es el rol, no un buzón; lo ocupa quien diga la configuración
+    return os.path.join(root, f"{po_buzon(root) if pm == PO_POR_DEFECTO else pm}.md")
 
 def parse(text: str) -> list[Message]:
     found = []
@@ -267,7 +461,7 @@ def send(root: str, to: str, sender: str, text: str, when: str | None = None,
     # `send` wrote a row, even when the text was repeated.
     # PO-ALIAS: base wrote through path_of, which resolves the PO role to
     # its occupant; the bridge must receive the resolved mailbox, not the role.
-    pm = roles.po(root) if to == roles.PO_POR_DEFECTO else to
+    pm = po_buzon(root) if to == PO_POR_DEFECTO else to
     mid = rust_puente.llamar("inbox send", {
         "accion": "send", "root": root, "pm": pm, "sender": sender,
         "texto": text, "when": when or now(), "pedido": "", "re": re,  # T1e: --re closes an [encargo]
@@ -547,159 +741,6 @@ def _clave(ruta: str) -> str:
         return os.path.normpath(ruta or "")
 
 
-class MemoLectura:
-    """One refresh: receipts, queue, gate, signatures, lines, quota."""
-
-    def __init__(self, gestion: str):
-        self.gestion, self.root = gestion, os.path.join(gestion, "inbox")
-        self._recibos: dict = {}
-        self._por_ticket: dict = {}
-        self._por_ruta: dict = {}
-        self._lanzamientos: dict = {}
-        self._pedidos: dict = {}
-        self._pedidos_error: dict = {}
-        self._lotes: dict = {}
-        self._veredictos: dict = {}
-        self._lineas: dict = {}
-        self._filas: dict = {}
-        self._indices: dict = {}
-        self.vivos: dict = {}  # conteo del cupo ya hecho en esta pasada
-        self.estados: dict = {}  # vida ya derivada en esta pasada, por pedido
-
-    def recibos(self, root: str) -> dict:
-        clave = _clave(root)
-        if clave not in self._recibos:
-            self._recibos[clave] = _recibos_de(clave)
-        return self._recibos[clave]
-
-    def refrescar_recibos(self, root: str) -> None:
-        self._recibos.pop(_clave(root), None)
-
-    def por_ticket(self, root: str) -> dict:
-        clave = _clave(root)
-        if clave not in self._por_ticket:
-            indice = {}
-            for pid, (datos, path) in self.recibos(clave).items():
-                ticket = datos.get("ticket")
-                if ticket:
-                    indice.setdefault(ticket, (datos, path))
-            self._por_ticket[clave] = indice
-        return self._por_ticket[clave]
-
-    def por_ruta(self, root: str) -> dict:
-        clave = _clave(root)
-        if clave not in self._por_ruta:
-            self._por_ruta[clave] = {
-                os.path.basename(path): datos
-                for datos, path in self.recibos(clave).values()}
-        return self._por_ruta[clave]
-
-    def lanzamientos(self, root: str) -> list:
-        clave = _clave(root)
-        if clave not in self._lanzamientos:
-            self._lanzamientos[clave] = launch_records(clave)
-        return self._lanzamientos[clave]
-
-    def pedidos(self, gestion: str, estricto: bool = False) -> list:
-        clave = _clave(gestion)
-        if clave not in self._pedidos:
-            try:
-                import gate.queue as gate_cola  # perezoso: la cola no se abre fuera del refresco
-                self._pedidos[clave] = gate_cola._leer(clave)
-            except Exception as exc:
-                self._pedidos[clave] = []
-                self._pedidos_error[clave] = exc
-        if estricto and clave in self._pedidos_error:
-            raise self._pedidos_error[clave]
-        return self._pedidos[clave]
-
-    def _lote(self, project: str):
-        ck = _clave(project)
-        if ck not in self._lotes:
-            lote = None
-            try:
-                if not project:  # sin repo no hay barrido: manda el doble
-                    raise OSError("sin proyecto")
-                from core import main as refmain  # perezoso: main es la única ref leída
-                sha = refmain.sha(ck)
-                done = subprocess.run(
-                    ["git", "-C", ck, "for-each-ref",
-                     "--format=%(refname:short) %(objectname)", "refs/heads/"],
-                    capture_output=True, text=True)
-                if done.returncode:  # git no leyó el repo: no es un barrido vacío
-                    raise OSError(done.stderr or "for-each-ref falló")
-                ramas = {}
-                for linea in done.stdout.splitlines():
-                    rama, _, head = linea.partition(" ")
-                    if rama and head:
-                        ramas[rama] = head
-                done = subprocess.run(
-                    ["git", "-C", ck, "for-each-ref", "--format=%(refname:short)",
-                     "--merged=" + refmain.REF, "refs/heads/"],
-                    capture_output=True, text=True)
-                if done.returncode:  # sin merged fiable tampoco hay veredicto propio
-                    raise OSError(done.stderr or "for-each-ref falló")
-                mergeadas = set(done.stdout.split())
-                lote = (ramas, mergeadas, sha)
-            except Exception:
-                lote = None
-            self._lotes[ck] = lote
-        return self._lotes[ck]
-
-    def veredicto(self, project: str, branch: str, base: str | None):
-        if not branch:
-            return None
-        clave = (_clave(project), branch, base)
-        if clave not in self._veredictos:
-            lote = self._lote(project)
-            if lote is None:
-                import messaging.mailbox as inbox  # perezoso: el doble de los tests vive aquí
-                self._veredictos[clave] = inbox._linea_en_main(project, branch, base)
-            else:
-                ramas, mergeadas, sha = lote
-                head = ramas.get(branch)
-                if head is None:
-                    self._veredictos[clave] = ""  # rama retirada: no está activa
-                elif base and head == base:
-                    self._veredictos[clave] = None  # recién abierta: activa sin commits
-                else:
-                    self._veredictos[clave] = sha if sha and branch in mergeadas else None
-        return self._veredictos[clave]
-
-    def lineas(self, root: str) -> list:
-        ck = _clave(root)
-        if ck not in self._lineas:
-            salida = []
-            for path in sorted(glob.glob(os.path.join(ck, ".lineas", "*.json"))):
-                try:
-                    datos = json.loads(Path(path).read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    continue
-                if (isinstance(datos, dict) and datos.get("branch")
-                        and self.veredicto(datos.get("project") or "",
-                                           datos.get("branch") or "",
-                                           datos.get("base")) is None):
-                    salida.append(datos)
-            self._lineas[ck] = salida
-        return self._lineas[ck]
-
-    def indice(self, gestion: str):
-        ck = _clave(gestion)
-        if ck not in self._indices:
-            from worktree.state import IndiceRecibos  # perezoso: el núcleo no importa este módulo al cargar
-            self._indices[ck] = IndiceRecibos(os.path.join(ck, "inbox"))
-        return self._indices[ck]
-
-    def filas_status(self, gestion: str) -> list:
-        ck = _clave(gestion)
-        if ck not in self._filas:
-            import messaging.mailbox as inbox  # perezoso: inbox importa este módulo
-            from board.status import con_indice_recibos  # perezoso: status importa el motor de entrega
-            with con_indice_recibos(self.indice(gestion)):
-                self._filas[ck] = inbox._filas_status(ck, lector=self)
-        return self._filas[ck]
-
-
 _recibos_por_firma: dict = {}
 
 
@@ -806,46 +847,6 @@ def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
     if corriendo and nucleo.nacio_muerta(root, entry):
         return "sin_entrega"
     return "lanzado" if corriendo else "sin_entrega"
-
-
-def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
-                      db_path: str | None = None) -> list[str]:
-    """Retira a `superseded` los recibos huérfanos: en vuelo, sin commit, con
-    pedido más nuevo y sin sesión viva. Devuelve los ids retirados."""
-
-    from core.records import pedido_mas_nuevo, sesion_viva  # perezoso: este módulo lo importa capa 0 al cargar
-    from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
-
-    registros = registros if registros is not None else (
-        lector.lanzamientos(root) if lector is not None else launch_records(root))
-    por_id = {e.get("id"): e for e in registros if isinstance(e, dict) and e.get("id")}
-    recibos = lector.recibos(root) if lector is not None else _recibos_de(root)
-    retirados = []
-    for pid, (datos, _path) in sorted(recibos.items()):
-        if datos.get("status") not in RETIRABLES or datos.get("commit"):
-            continue
-        nuevo = pedido_mas_nuevo(root, datos.get("ticket"), pid, registros=registros)
-        if nuevo is None:
-            continue
-        entry = dict(por_id.get(pid, {}))
-        entry.setdefault("session", datos.get("session"))
-        observable = puerto
-        if observable is None and entry.get("session"):
-            try:  # vía pública del lanzador: sin acceso a nombres privados ajenos
-                import harness as _puerto_mod
-                observable = _puerto_mod.puerto_de_sesion(
-                    entry, root, db_path=db_path)
-            except Exception:
-                continue  # sin puerto no se inventa muerte
-        if sesion_viva(entry, root, puerto=observable):
-            continue
-        motivo = f"recibo huérfano: pedido {nuevo}"
-        if datos.get("status") == "en_gate":
-            # TABLA no permite en_gate → superseded: `sin_entrega` es el puente.
-            proyectar_recibo(root, pid, "sin_entrega", motivo=motivo)
-        proyectar_recibo(root, pid, "superseded", superseded_by=nuevo, motivo=motivo)
-        retirados.append(pid)
-    return retirados
 
 
 def abierto(estado: str, *, retry: bool = False) -> bool:

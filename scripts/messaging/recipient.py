@@ -8,7 +8,6 @@ from __future__ import annotations
 import difflib
 
 import messaging.to_owner as al_dueno
-import core.roles as roles
 from core.records import sesiones  # CORTE-CAPAS-MAILBOX: capa 0
 
 
@@ -38,7 +37,8 @@ def nombres_validos(root: str, registros: dict) -> set[str]:
     Sin devs: `validar_cli` resuelve `dev-*` antes, y consultar el puerto por
     cada dev solo para sugerir dejaba colgado minutos un `send` a un destino
     inválido (`check`, 29 min el 2026-11-26 23:2x)."""
-    validos = {roles.PO_POR_DEFECTO, roles.po(root), roles.tecnica(root),
+    from messaging import store as origen  # perezoso: store importa este módulo
+    validos = {origen.PO_POR_DEFECTO, origen.po_buzon(root), origen.tecnica_buzon(root),
                al_dueno.asistente(root)}
     validos.update(pm for pm, e in registros.items() if sesion_de(e))
     return validos
@@ -59,8 +59,9 @@ def error(destino: str, validos: set[str]) -> ValueError:
 
 
 def alias_de_rol(destino: str, root: str) -> bool:
+    from messaging import store as origen  # perezoso: store importa este módulo
     return any(destino.startswith(rol + "-")
-               for rol in (roles.PO_POR_DEFECTO, roles.po(root)))
+               for rol in (origen.PO_POR_DEFECTO, origen.po_buzon(root)))
 
 
 def validar(root: str, to: str) -> None:
@@ -73,6 +74,7 @@ def validar(root: str, to: str) -> None:
 def validar_cli(root: str, to: str) -> None:
     """Chokepoint de la CLI: roles/sesiones/devs vivos; el resto no se escribe."""
     import messaging.mailbox as inbox
+    from messaging import store as origen  # perezoso: store importa este módulo
     # Los remitentes de sistema no tienen buzón al que contestar: falla al
     # tiro, antes de abrir el registro o consultar devs (M-4380/M-4384, #520).
     if to in inbox.SISTEMA:
@@ -80,7 +82,7 @@ def validar_cli(root: str, to: str) -> None:
         # quienes aún la consultan (test_send_destino_valido); la pista nueva
         # va primero y es la que manda.
         raise ValueError(f"{to} es un remitente de sistema y no recibe mensajes; "
-                         f"escribe a {roles.po(root)} (sin sesión registrada ni rol válido)")
+                         f"escribe a {origen.po_buzon(root)} (sin sesión registrada ni rol válido)")
     if to.startswith("dev-"):
         if not inbox._dev_buzon_vivo(root, to):
             raise ValueError("dev terminado: usa inbox.py lanzar")

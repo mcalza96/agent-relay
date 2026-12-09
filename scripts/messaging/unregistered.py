@@ -1,7 +1,7 @@
 """PROYECTO-SIN-REGISTRO: aviso de gestión con correo viejo sin registrar.
 
 Casa de `sin_registro` (antes en `core.projects`): lee buzones con la primeritiva
-de `messaging.mailbox` y el tope de `core.thresholds`; su único llamador,
+de `messaging.mailbox` y el tope de minutos quietos de este paquete; su único llamador,
 `messaging.mailbox.check`, la importa de aquí. Solo lectura: no registra nada.
 """
 from __future__ import annotations
@@ -11,8 +11,8 @@ import glob
 import os
 
 from messaging import mailbox as inbox  # el mismo módulo que el puente `inbox`
+from messaging.store import LINEA_QUIETA_MIN  # espejo de relay-avisos::messaging
 import core.projects as proyectos
-import core.thresholds as umbrales
 
 
 def sin_registro(root: str, hoy=None, raiz: str | None = None,
@@ -42,7 +42,7 @@ def sin_registro(root: str, hoy=None, raiz: str | None = None,
                 if not m.unread:
                     continue
                 horas = inbox.age_hours(m.sent, hoy)
-                if horas is not None and horas * 60 > umbrales.LINEA_QUIETA_MIN:
+                if horas is not None and horas * 60 > LINEA_QUIETA_MIN:
                     viejo = horas if viejo is None else max(viejo, horas)
         if viejo is None:
             continue

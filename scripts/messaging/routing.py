@@ -97,13 +97,13 @@ def validar_entrada(root: str, to: str, sender: str, texto: str) -> None:
     PO→PM, PM→PM, dev→PM y los remitentes de sistema siguen como antes.
     """
     import messaging.mailbox as inbox
-    import core.roles as roles
+    from messaging import store as origen
     # `PO` es alias del buzón del rol: se compara la ruta resuelta, no el nombre.
     if os.path.abspath(inbox.path_of(root, to)) != os.path.abspath(
-            inbox.path_of(root, roles.po(root))):
+            inbox.path_of(root, origen.po_buzon(root))):
         return
-    if (sender in (to, roles.po(root), roles.PO_POR_DEFECTO)
-            or sender in inbox.SISTEMA or not roles.es_pm(sender, root)):
+    if (sender in (to, origen.po_buzon(root), origen.PO_POR_DEFECTO)
+            or sender in inbox.SISTEMA or not origen.es_pm(sender, root)):
         return
     if aviso := _aviso_firma_vigente(root, texto):
         raise ValueError(_RECHAZO_FIRMA_DUP.format(objeto=aviso[0], head=aviso[1][:12]))
@@ -124,8 +124,8 @@ def _pedido_abierto(root: str, pm: str, mid: str) -> bool:
     if _encargo_abierto(root, pm, mid):
         return True
     import messaging.mailbox as inbox
-    import core.roles as roles
-    po = roles.po(root)
+    from messaging import store as origen
+    po = origen.po_buzon(root)
     return any(m.id == mid and m.sender == po and m.unread
                and _etiqueta(m.text) in _RESponde
                for m in inbox.messages(root, pm))
@@ -252,12 +252,12 @@ def _copiar_bloqueo_al_decisor(root: str, to: str, sender: str, texto: str) -> N
     tipos = _tipos_autorizados_en(texto)
     if not tipos:
         return
-    import core.roles as roles
-    po = roles.po(root)
+    from messaging import store as origen
+    po = origen.po_buzon(root)
     plano = " ".join(texto.split())
     head = hashlib.sha256(plano.encode("utf-8")).hexdigest()[:16]
     for tipo in tipos:
-        for decisor in roles.roles_con_autoriza(f"autoriza:{tipo}", root):
+        for decisor in origen.buzones_con_accion(f"autoriza:{tipo}", root):
             if decisor == to or decisor == po:
                 continue
             enviar(root, "bloqueo", sender,
@@ -278,12 +278,12 @@ def reclasificar_entrada(root: str, to: str, sender: str, texto: str) -> str:
     _copiar_bloqueo_al_decisor(root, to, sender, texto)
     import messaging.to_owner as al_dueno
     import messaging.mailbox as inbox
-    import core.roles as roles
+    from messaging import store as origen
     if os.path.abspath(inbox.path_of(root, to)) != os.path.abspath(
-            inbox.path_of(root, roles.po(root))):
+            inbox.path_of(root, origen.po_buzon(root))):
         return texto
-    if (sender in (to, roles.po(root), roles.PO_POR_DEFECTO)
-            or sender in inbox.SISTEMA or not roles.es_pm(sender, root)):
+    if (sender in (to, origen.po_buzon(root), origen.PO_POR_DEFECTO)
+            or sender in inbox.SISTEMA or not origen.es_pm(sender, root)):
         return texto
     if not re.match(r"^\[bloqueo\]", texto or "", re.I):
         return texto
@@ -367,11 +367,11 @@ def _buzon_firma(root: str, pedido: dict, pr: int | None) -> list[str]:
     if not project:
         return []
     from worktree.approvals import _ui_de_pr, politica
-    import core.roles as roles
+    from messaging import store as origen
     ui = _ui_de_pr(root, pr) if pr is not None else None
     firmantes = politica(project, ui=(ui is not False))
     return [b for rol in firmantes
-            if (b := roles.buzon_de_rol(rol, root))]
+            if (b := origen.buzon_de_rol(rol, root))]
 
 
 def _destinos(root: str, clase: str, *, ticket: str | None,
@@ -388,14 +388,14 @@ def _destinos(root: str, clase: str, *, ticket: str | None,
     pedido = _pedido(root, ticket, pr)
     if rol == "firma":
         return _buzon_firma(root, pedido, pr)
-    import core.roles as roles
-    return [b for b in [roles.buzon_de_rol(rol, root)] if b]
+    from messaging import store as origen
+    return [b for b in [origen.buzon_de_rol(rol, root)] if b]
 
 
 def _ventana(root: str) -> float:
     """UN-AVISO-POR-ESTADO: la ventana es un número de la config de relojes."""
-    import core.thresholds as umbrales
-    return float(umbrales.leer(root).get("aviso_ventana_s", 0))
+    from messaging import store as origen
+    return float(origen.topes_de(root).get("aviso_ventana_s", 0))
 
 
 def _juntar(root: str, buzon: str, mid: str, texto: str, clase: str,
@@ -427,18 +427,6 @@ def _juntar(root: str, buzon: str, mid: str, texto: str, clase: str,
 def hecho_merge(pr: int, head: str, desenlace: str) -> dict:
     """La única forma de armar la clave de un merge para `enviar`."""
     return {"hecho": "merge", "objeto": f"PR {pr}", "head": f"{head} · {desenlace}"}
-
-
-def warn_broken_planner(root: str, cause: Exception | str) -> str | None:
-    """Broken planner warns the PO once per error; the queue stays unchanged."""
-    primera = (str(cause).strip().splitlines() or ["sin causa"])[0]
-    clave = {"hecho": "lanzador", "objeto": "lanzables", "head": primera}
-    if hecho_enviado(root, clave["hecho"], clave["objeto"], clave["head"]):
-        return None
-    try:
-        return enviar(root, "bloqueo", "lanzador", f"[bloqueo] lanzador: sin lista de lanzables: {primera}", **clave)
-    except Exception:
-        return None
 
 
 def marca_prefirma(resultado: dict) -> str | None:

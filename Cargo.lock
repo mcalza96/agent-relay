@@ -712,6 +712,7 @@ dependencies = [
  "insta",
  "nix",
  "proptest",
+ "relay-config",
  "relay-core",
  "relay-harness",
  "relay-log",
