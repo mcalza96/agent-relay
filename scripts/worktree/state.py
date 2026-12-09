@@ -265,7 +265,7 @@ class IndiceRecibos:
     """
 
     def __init__(self, root: str):
-        import board.status as status  # perezoso: status importa dw.entrega, que importa dw.nucleo
+        # RUST-70-STATUS: the board is native; receipts come from the store.
 
         self.root = root
         self.lanzamientos = launch_records(root)
@@ -371,8 +371,23 @@ def clase_del_pedido(entry: dict) -> str:
     La entrega y el merge la usan para encolar: un mismo pedido no puede tener
     dos clases según quién lo encole.
     """
-    import board.focus as focus  # perezoso: focus no importa el núcleo al cargarse
-    return focus.clase_ticket(_ruta_ticket(entry))
+    # RUST-70-STATUS: the board is native; the class comes from `relay focus`.
+    from core import rust_puente
+    import core.roles as roles
+    ruta = _ruta_ticket(entry)
+    try:
+        texto = open(ruta, encoding="utf-8").read() if ruta else ""
+    except OSError:
+        texto = ""
+    if not texto:
+        return "mejora"
+    try:
+        base = entry.get("gestion")
+        return rust_puente.llamar(
+            "focus", {"op": "clase", "texto": texto,
+                      "buzones": roles.buzones_del_rol(base)})["clase"]
+    except Exception:
+        return "mejora"
 
 
 ADAPTERS = Path(puerto._dir_adapters())
@@ -469,11 +484,12 @@ SOLO_LECTURA = "solo lectura"
 
 def lane(gestion: str, ticket: str) -> str | None:
     """Lane normalizada de la única fila del ticket en los epic-*/STATUS.md; None si no hay una sola."""
-    import board.status as status
-    filas = list(status.filas(gestion, ticket))
-    if len(filas) != 1 or len(filas[0][2]) < 2:
+    # RUST-70-STATUS: the board is native.
+    from core import rust_puente
+    try:
+        return rust_puente.llamar("status", {"op": "lane", "gestion": gestion, "ticket": ticket})["lane"]
+    except Exception:
         return None
-    return " ".join(filas[0][2][1].strip("* ").lower().replace("-", " ").split())
 
 
 def close_sin_merge_command(root: str, request_id: str, reporte: str = "<ruta-del-reporte>") -> str:

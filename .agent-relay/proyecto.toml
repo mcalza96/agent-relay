@@ -38,7 +38,7 @@ gate_entrega = [
 # corre sus fases; un rojo no registra y su salida es el motivo.
 checks_registro = [
   'PYTHONPATH=scripts python3 -m worktree.pr_boundary "$GATE_BASE" "$GATE_HEAD" "$RELAY_CANDADOS_OK"',
-  'PYTHONPATH=scripts python3 -m board.status sin-retroceso . "$GATE_HEAD" "$RELAY_INBOX" --main "$GATE_BASE" --estado-ok "$RELAY_ESTADO_OK"',
+  'relay status sin-retroceso . "$GATE_HEAD" "$RELAY_INBOX" --main "$GATE_BASE" --estado-ok "$RELAY_ESTADO_OK"',
 ]
 # REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
 # línea; no bloquean lanzamientos por choque de Files ni por congelamiento.

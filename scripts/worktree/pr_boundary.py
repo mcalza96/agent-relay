@@ -37,13 +37,17 @@ def _es_epic_rust(entry: dict) -> bool:
     ruta = _ruta_ticket(entry)
     if ruta is not None:
         return ruta.parent.parent.name == "epic-rust"
-    import board.status as status
+    # RUST-70-STATUS: the board is native; find the row over the bridge.
+    from core import rust_puente
     ticket = entry.get("ticket") or entry["id"].split("--")[0]
     gestion = entry.get("gestion")
     if not gestion:
         return False
-    return any(Path(f).parent.name == "epic-rust"
-               for f, _i, _cs in status._filas(gestion, ticket))
+    try:
+        filas = rust_puente.llamar("status", {"op": "filas_derivadas", "gestion": gestion})["filas"]
+    except Exception:
+        return False
+    return any(f.get("epic") == "epic-rust" and f.get("ticket") == ticket for f in filas)
 
 
 def _neto_python(project: str, main: str, head: str) -> int:
