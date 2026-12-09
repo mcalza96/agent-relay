@@ -31,20 +31,15 @@ fn casa() -> Option<PathBuf> {
         .ok()
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".agent-relay"))
-        })
+        .or_else(|| relay_core::entorno::casa().map(|h| h.join(".agent-relay")))
 }
 
 /// `projects.gestiones`: real, existing, deduplicated.
 #[must_use]
 pub fn gestiones() -> Vec<PathBuf> {
     let casa = casa();
-    let registro_real = std::env::var("HOME").ok().is_some_and(|h| {
-        casa.as_deref().map(real) == Some(real(&Path::new(&h).join(".agent-relay")))
-    });
+    let registro_real = relay_core::entorno::casa()
+        .is_some_and(|h| casa.as_deref().map(real) == Some(real(&h.join(".agent-relay"))));
     let mut vistas: Vec<PathBuf> = proyectos_registrados(casa.as_deref())
         .into_iter()
         .filter(|(_, g)| Path::new(g).is_dir())

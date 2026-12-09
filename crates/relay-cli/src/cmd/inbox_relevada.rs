@@ -177,7 +177,7 @@ fn firmas(cmd: &str) -> Vec<String> {
 }
 
 fn expandir(ruta: &str) -> PathBuf {
-    match (ruta.strip_prefix("~/"), std::env::var_os("HOME")) {
+    match (ruta.strip_prefix("~/"), relay_core::entorno::casa()) {
         (Some(resto), Some(casa)) => Path::new(&casa).join(resto),
         _ => PathBuf::from(ruta),
     }

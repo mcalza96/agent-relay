@@ -1261,9 +1261,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
+    relay_core::entorno::casa().unwrap_or_default()
 }
 
 /// Registered projects (`~/.agent-relay/proyectos.toml`) as pulses.

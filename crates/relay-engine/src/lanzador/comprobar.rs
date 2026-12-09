@@ -20,7 +20,8 @@ pub fn skill() -> PathBuf {
         .filter(|s| !s.trim().is_empty())
         .map_or_else(
             || {
-                PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                relay_core::entorno::casa()
+                    .unwrap_or_default()
                     .join(".agents/skills/scrum-kanban-agents")
             },
             PathBuf::from,

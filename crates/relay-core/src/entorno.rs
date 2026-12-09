@@ -20,8 +20,27 @@ pub struct Sistema;
 
 impl Entorno for Sistema {
     fn var(&self, nombre: &str) -> Option<String> {
+        if nombre == "HOME" {
+            return casa().map(|c| c.to_string_lossy().into_owned());
+        }
         std::env::var(nombre).ok()
     }
+}
+
+/// The user's home: `HOME` when set and non-empty, else the account's home
+/// directory from the system user database.
+///
+/// A process started by launchd or another supervisor may run without
+/// `HOME`; joining onto an empty one silently yields a path relative to the
+/// working directory (the native launcher then found no harness adapter and
+/// blocked every launch). `None` only when neither source knows the user.
+#[must_use]
+pub fn casa() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(std::env::home_dir)
+        .filter(|h| !h.as_os_str().is_empty())
 }
 
 impl Reloj for Sistema {
