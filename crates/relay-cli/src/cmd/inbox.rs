@@ -399,9 +399,34 @@ fn bridge_mode(args: &Args) -> i32 {
 /// Native subcommand entry point.
 /// True when `relay inbox <args>` is served natively; anything else is routed
 /// to Python with argv intact.
+/// `relay inbox` with no action or `--help`: the native usage (the Python
+/// help it fell to listed neither `lanzar` nor `retract`).
+pub const AYUDA: &str = "usage: relay inbox <action> <inbox> ...
+
+One mailbox per PM so they can tell each other what they need to know
+(references/inbox.md).
+
+  send <inbox> --from X --to Y [--re M-N] [--objeto ticket:ID] \"[label] text\"
+  read <inbox> <mailbox>            unread messages of a mailbox
+  ack <inbox> <mailbox> M-N...      mark as read, after acting
+  check <inbox>                     messages left unread
+  retract <inbox> M-N               withdraw an open [encargo]
+  lanzar <inbox> --pm PM-x --ticket ID --prompt <path> --repo <app> [--retry] [--linea L]
+                                    queue a dev; the launcher starts it, never by hand
+  pending | hook | registrar        (still routed to Python)
+";
+
+fn es_ayuda(args: &[String]) -> bool {
+    matches!(
+        args.first().map(String::as_str),
+        None | Some("-h" | "--help" | "help")
+    )
+}
+
 pub fn is_native(args: &[String]) -> bool {
     let parsed = parse_args(args);
-    parsed.flags.contains_key("--payload-json")
+    es_ayuda(args)
+        || parsed.flags.contains_key("--payload-json")
         || matches!(
             parsed.pos.first().map(String::as_str),
             Some("send" | "leer" | "read" | "ack" | "check" | "retract" | "relevada" | "lanzar")
@@ -409,6 +434,10 @@ pub fn is_native(args: &[String]) -> bool {
 }
 
 pub fn run(args: &[String]) -> i32 {
+    if es_ayuda(args) {
+        print!("{AYUDA}");
+        return 0;
+    }
     if args.first().map(String::as_str) == Some("lanzar") {
         return crate::inbox_lanzar::run(&args[1..]);
     }
