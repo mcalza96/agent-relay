@@ -57,6 +57,41 @@ pub trait Vista {
     fn pr_cerrada(&self, datos: &Value) -> Option<(u64, String)>;
     /// Another open PR of the same repo with that head.
     fn relevo(&self, datos: &Value, pr: u64, head: &str) -> Option<u64>;
+    /// The merge commit in [`MAIN`] of the receipt's PR when the forge says
+    /// it merged that exact head: a squash or rebase merge leaves the
+    /// delivered commit out of main's ancestry, so [`Vista::en_main`] misses it.
+    fn pr_mergeada(&self, _datos: &Value) -> Option<String> {
+        None
+    }
+}
+
+/// The receipt's PR as the forge reports it, when it is the PR the receipt
+/// registered: same number, base `main` of the same repo, same head branch.
+pub fn pr_de_forja(gh: &dyn GitHub, datos: &Value) -> Option<Value> {
+    let numero = datos.get("pr").and_then(Value::as_u64).filter(|n| *n > 0)?;
+    let nombre = texto(datos, "pr_repo")?;
+    let proyecto = texto(datos, "project")?;
+    let rama = texto(datos, "pr_branch").or_else(|| texto(datos, "branch"))?;
+    let crudo = gh
+        .api(proyecto, &format!("repos/{nombre}/pulls/{numero}"))
+        .ok()?;
+    let pr: Value = serde_json::from_str(&crudo).ok()?;
+    let valida = pr.get("number").and_then(Value::as_u64) == Some(numero)
+        && pr.pointer("/base/ref").and_then(Value::as_str) == Some("main")
+        && pr.pointer("/base/repo/full_name").and_then(Value::as_str) == Some(nombre)
+        && pr.pointer("/head/ref").and_then(Value::as_str) == Some(rama);
+    valida.then_some(pr)
+}
+
+/// The merge commit of `pr` when it merged with `tip` as its head.
+#[must_use]
+pub fn merge_de_forja(pr: &Value, tip: &str) -> Option<String> {
+    let head = pr.pointer("/head/sha").and_then(Value::as_str)?;
+    texto(pr, "merged_at")?;
+    if head != tip {
+        return None;
+    }
+    texto(pr, "merge_commit_sha").map(str::to_string)
 }
 
 /// Runs the effects; production uses [`EjecutorReal`].
@@ -173,6 +208,7 @@ pub fn decidir(
             .iter()
             .filter_map(|clave| texto(datos, clave))
             .find_map(|valor| vista.en_main(proyecto, valor))
+            .or_else(|| vista.pr_mergeada(datos))
         else {
             continue;
         };
@@ -268,22 +304,17 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     }
 
     fn pr_cerrada(&self, datos: &Value) -> Option<(u64, String)> {
-        let numero = datos.get("pr").and_then(Value::as_u64).filter(|n| *n > 0)?;
-        let nombre = texto(datos, "pr_repo")?;
-        let proyecto = texto(datos, "project")?;
-        let rama = texto(datos, "pr_branch").or_else(|| texto(datos, "branch"))?;
-        let crudo = self
-            .gh
-            .api(proyecto, &format!("repos/{nombre}/pulls/{numero}"))
-            .ok()?;
-        let pr: Value = serde_json::from_str(&crudo).ok()?;
-        let valida = pr.get("number").and_then(Value::as_u64) == Some(numero)
-            && pr.pointer("/base/ref").and_then(Value::as_str) == Some("main")
-            && pr.pointer("/base/repo/full_name").and_then(Value::as_str) == Some(nombre)
-            && pr.pointer("/head/ref").and_then(Value::as_str) == Some(rama);
+        let pr = pr_de_forja(self.gh, datos)?;
+        let numero = pr.get("number").and_then(Value::as_u64)?;
         let cerrada = texto(&pr, "state") == Some("closed") && texto(&pr, "merged_at").is_none();
         let head = pr.pointer("/head/sha").and_then(Value::as_str)?;
-        (valida && cerrada).then(|| (numero, head.to_string()))
+        cerrada.then(|| (numero, head.to_string()))
+    }
+
+    fn pr_mergeada(&self, datos: &Value) -> Option<String> {
+        let tip = texto(datos, "pr_head").or_else(|| texto(datos, "commit"))?;
+        let merge = merge_de_forja(&pr_de_forja(self.gh, datos)?, tip)?;
+        self.en_main(texto(datos, "project")?, &merge)
     }
 
     fn relevo(&self, datos: &Value, pr: u64, head: &str) -> Option<u64> {
