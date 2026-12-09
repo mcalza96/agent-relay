@@ -120,7 +120,14 @@ pub fn preparar(
 /// The seed of a new worktree (`build_cache.fijar_en_worktree` plus
 /// `_estado`): a Rust tree compiles in its own `target` unless the user set
 /// `CARGO_TARGET_DIR`, and the project's `[estado]` is cloned in.
+///
+/// The project's `[resources.cache]` env goes into that cargo config too
+/// (`RUSTC_WRAPPER` as `build.rustc-wrapper`, the rest under `[env]`): a
+/// dev's commands run inside the harness service, not under the launcher's
+/// env, so without it every dev compiled the whole workspace from scratch
+/// (2026-12-09: a dev rebuilding `libsqlite3-sys` with clang).
 pub fn sembrar(project: &Path, dir: &Path) -> Result<(), String> {
+    let conf = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
     let config = dir.join(".cargo/config.toml");
     if dir.join("Cargo.toml").is_file() && !config.exists() {
         let destino = std::env::var("CARGO_TARGET_DIR")
@@ -130,13 +137,49 @@ pub fn sembrar(project: &Path, dir: &Path) -> Result<(), String> {
                 let real = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
                 real.join("target").to_string_lossy().to_string()
             });
+        let (cache, _) = relay_config::proyecto::cache_env(&conf);
         std::fs::create_dir_all(dir.join(".cargo")).map_err(|e| e.to_string())?;
-        std::fs::write(&config, format!("[build]\ntarget-dir = \"{destino}\"\n"))
-            .map_err(|e| e.to_string())?;
+        std::fs::write(&config, config_cargo(&destino, &cache)).map_err(|e| e.to_string())?;
     }
-    let conf = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
     let estado =
         relay_gate::tree::State::from_config(conf.estado.as_ref()).map_err(|e| e.to_string())?;
     relay_gate::tree::clone_state(project, dir, &estado);
     Ok(())
+}
+
+/// TOML basic string for `v`.
+fn toml_texto(v: &str) -> String {
+    let mut out = String::with_capacity(v.len() + 2);
+    out.push('"');
+    for c in v.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The worktree's `.cargo/config.toml`: its own target plus the project's
+/// cache env (`PATH`, owned by the heavy-command shims, stays out).
+#[must_use]
+pub fn config_cargo(destino: &str, cache: &std::collections::BTreeMap<String, String>) -> String {
+    let mut texto = format!("[build]\ntarget-dir = {}\n", toml_texto(destino));
+    if let Some(wrapper) = cache.get("RUSTC_WRAPPER") {
+        texto.push_str(&format!("rustc-wrapper = {}\n", toml_texto(wrapper)));
+    }
+    let resto: Vec<_> = cache
+        .iter()
+        .filter(|(k, _)| k.as_str() != "RUSTC_WRAPPER" && k.as_str() != "PATH")
+        .collect();
+    if !resto.is_empty() {
+        texto.push_str("\n[env]\n");
+        for (k, v) in resto {
+            texto.push_str(&format!("{k} = {}\n", toml_texto(v)));
+        }
+    }
+    texto
 }

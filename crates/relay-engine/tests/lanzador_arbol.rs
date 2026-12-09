@@ -151,3 +151,23 @@ fn a_project_without_its_canonical_entries_is_refused_before_the_worktree() {
     );
     assert!(e.contains("CLAUDE.md"), "{e}");
 }
+
+#[test]
+fn the_seed_carries_the_projects_build_cache_into_cargo() {
+    use relay_engine::lanzador::preparar::config_cargo;
+    let mut cache = std::collections::BTreeMap::new();
+    cache.insert("RUSTC_WRAPPER".to_string(), "sccache".to_string());
+    cache.insert("SCCACHE_DIR".to_string(), "/c/build \"cache\"".to_string());
+    cache.insert("PATH".to_string(), "/shims:/bin".to_string());
+    let texto = config_cargo("/wt/target", &cache);
+    let v: toml::Value = toml::from_str(&texto).unwrap();
+    assert_eq!(v["build"]["target-dir"].as_str(), Some("/wt/target"));
+    assert_eq!(v["build"]["rustc-wrapper"].as_str(), Some("sccache"));
+    assert_eq!(v["env"]["SCCACHE_DIR"].as_str(), Some("/c/build \"cache\""));
+    assert!(v["env"].get("PATH").is_none());
+    assert!(v["env"].get("RUSTC_WRAPPER").is_none());
+    assert_eq!(
+        config_cargo("/wt/target", &std::collections::BTreeMap::new()),
+        "[build]\ntarget-dir = \"/wt/target\"\n"
+    );
+}
