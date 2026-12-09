@@ -510,12 +510,6 @@ def resumen_wake(root: str, pm: str) -> str | None:
     return " ".join(partes) if partes else None
 
 
-def aviso_wake(root: str, pm: str, sid: str | None):
-    """Constructor único del aviso (implementado en `despertar.py`, su núcleo)."""
-    import wakeup.wake as despertar  # diferido: despertar importa inbox
-    return despertar.aviso_wake(root, pm, sid)
-
-
 def _dev_buzon_vivo(root: str, buzon: str) -> bool:
     """Pedido vigente con sesión activa para este buzón, según `sesiones`/`estado` del puerto."""
     # RUST-70-STATUS: prune `.wakes.log` in place (7-day retention, monthly

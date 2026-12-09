@@ -757,9 +757,7 @@ fn main() {
         }
         "despertar" => {
             let args = remaining(&matches, subcommand);
-            if despertar::is_native(&args) {
-                std::process::exit(despertar::run(&args));
-            }
+            std::process::exit(despertar::run(&args));
         }
         "inbox" => {
             let args = remaining(&matches, subcommand);

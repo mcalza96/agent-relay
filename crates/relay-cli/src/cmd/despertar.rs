@@ -1,14 +1,14 @@
 //! `relay despertar <inbox> <mailbox>`: the wake, natively (WAKE-NATIVE).
 //!
-//! Replaces `wakeup/wake.py` for mailboxes bound to an opencode session.
+//! Replaces `wakeup/wake.py`.
 //! One process per mailbox (a non-blocking flock), one notice per sleeping
 //! batch (the nucleus in `relay_engine::despertar`), delivery through the
 //! opencode service, confirmed by the session turning busy. Every woken id
 //! leaves an `aviso.despertado` fact in `eventos.db`, so `relay inbox traza`
 //! proves the wake from the database, not from the sender's word.
 //!
-//! Mailboxes of another harness, or under `inbox/.pausa`, still go to
-//! Python until their port lands.
+//! A mailbox of another harness (claude) wakes through its own plugin hook;
+//! under `inbox/.pausa` only its owner and the PO wake.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
@@ -67,15 +67,47 @@ fn entrada(inbox: &Path, buzon: &str) -> Option<(String, String, bool, Option<St
     Some((harness, id, creando, linea))
 }
 
-/// Whether this wake runs natively: two positional args, an opencode
-/// registry entry and no pause.
-#[must_use]
-pub fn is_native(args: &[String]) -> bool {
-    let [root, buzon] = args else {
+/// `inbox/.pausa`: only its owner and the PO wake while it exists.
+fn pausa_niega(inbox: &Path, gestion: &Path, buzon: &str) -> bool {
+    let Ok(texto) = std::fs::read_to_string(inbox.join(".pausa")) else {
         return false;
     };
-    let inbox = relay_core::inbox::resolve_inbox(Path::new(root));
-    !inbox.join(".pausa").exists() && entrada(&inbox, buzon).is_some_and(|(h, ..)| h == HARNESS)
+    let dueno = serde_json::from_str::<Value>(&texto)
+        .ok()
+        .and_then(|v| v.get("owner").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    let po = relay_board::ancla::buzon_po(gestion).unwrap_or_default();
+    buzon != dueno && buzon != po
+}
+
+/// Pending marks left by a busy wake: each mailbox not being woken right
+/// now gets its own `relay despertar` (DESPERTAR-PENDIENTE, event-driven).
+fn retomar_pendientes(inbox: &Path, propio: &str) {
+    let Ok(entradas) = std::fs::read_dir(dir_pendiente(inbox)) else {
+        return;
+    };
+    let Ok(binario) = std::env::current_exe() else {
+        return;
+    };
+    for e in entradas.flatten() {
+        let nombre = e.file_name().to_string_lossy().to_string();
+        if nombre == propio || nombre.ends_with(".en-curso") {
+            continue;
+        }
+        let Some(candado) = en_curso(inbox, &nombre) else {
+            continue;
+        };
+        drop(candado);
+        let _ = std::fs::remove_file(e.path());
+        let _ = std::process::Command::new(&binario)
+            .arg("despertar")
+            .arg(inbox)
+            .arg(&nombre)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
 }
 
 fn dir_pendiente(inbox: &Path) -> PathBuf {
@@ -436,14 +468,34 @@ pub fn run(args: &[String]) -> i32 {
     let [root, buzon] = args else {
         return uso();
     };
+    if root.starts_with('-') || buzon.starts_with('-') {
+        return uso();
+    }
     let inbox = relay_core::inbox::resolve_inbox(Path::new(root));
-    let Some(_candado) = en_curso(&inbox, buzon) else {
-        println!("skipped: ya hay un despertar en curso para {buzon}");
-        return 0;
-    };
     let gestion = inbox
         .parent()
         .map_or_else(|| inbox.clone(), Path::to_path_buf);
+    if pausa_niega(&inbox, &gestion, buzon) {
+        println!("pausa: {buzon} no despierta");
+        return 0;
+    }
+    match entrada(&inbox, buzon) {
+        None => {
+            println!("skipped: no hay sesion registrada para {buzon} (hook+check)");
+            return 0;
+        }
+        Some((h, ..)) if h != HARNESS => {
+            // The claude mailbox wakes through its own plugin hook
+            // (buzon-relay): no CLI delivery reaches an app session.
+            println!("skipped: {buzon} ({h}) despierta por el hook de su harness");
+            return 0;
+        }
+        Some(_) => {}
+    }
+    let Some(candado) = en_curso(&inbox, buzon) else {
+        println!("skipped: ya hay un despertar en curso para {buzon}");
+        return 0;
+    };
     let limite = Instant::now()
         + Duration::from_secs_f64(
             relay_engine::avisos_real::config_de(&gestion)
@@ -463,6 +515,8 @@ pub fn run(args: &[String]) -> i32 {
     } else {
         let _ = std::fs::remove_file(&marca);
     }
+    drop(candado);
+    retomar_pendientes(&inbox, buzon);
     println!("{linea}");
     0
 }
@@ -544,22 +598,14 @@ mod tests {
     }
 
     #[test]
-    fn only_an_opencode_entry_without_pause_runs_natively() {
+    fn a_paused_inbox_wakes_only_its_owner() {
         let dir = tempfile::tempdir().expect("tempdir");
         let inbox = dir.path().join("inbox");
         std::fs::create_dir_all(&inbox).expect("inbox");
-        std::fs::write(
-            inbox.join(".pm-sessions.json"),
-            r#"{"PM-a":{"harness":"opencode","id":"ses_1"},"claude":{"harness":"claude","id":"x"}}"#,
-        )
-        .expect("registry");
-        let raiz = inbox.to_string_lossy().to_string();
-        let args = |b: &str| vec![raiz.clone(), b.to_string()];
-        assert!(is_native(&args("PM-a")));
-        assert!(!is_native(&args("claude")));
-        assert!(!is_native(&args("PM-z")));
-        std::fs::write(inbox.join(".pausa"), "{}").expect("pause");
-        assert!(!is_native(&args("PM-a")));
+        assert!(!pausa_niega(&inbox, dir.path(), "PM-a"));
+        std::fs::write(inbox.join(".pausa"), r#"{"owner":"PM-a"}"#).expect("pause");
+        assert!(!pausa_niega(&inbox, dir.path(), "PM-a"));
+        assert!(pausa_niega(&inbox, dir.path(), "PM-b"));
     }
 
     #[test]
