@@ -526,6 +526,34 @@ pub fn op_superseded(payload: &Value) -> Result<Value, String> {
     ))
 }
 
+/// Terminal receipts whose worktree outlived its transition effect.
+///
+/// The effect runs on the transition, but fails closed while the dev's
+/// session is still alive (a relaunch supersedes a running dev) or a
+/// `worktree remove` is refused; nothing retried it, so those worktrees
+/// stayed forever. The motor calls this on each drain pass: only receipts
+/// in [`TERMINAL`] whose `directory` still exists get the same terminal
+/// effect again, under the same guards. Returns one line per request that
+/// freed something.
+pub fn reconcile_terminal(root: &Path, git: &dyn Git) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (id, receipt) in receipts_by_id(root) {
+        if !TERMINAL.contains(&text(&receipt, "status")) {
+            continue;
+        }
+        let dir = text(&receipt, "directory");
+        if dir.is_empty() || !Path::new(dir).is_dir() {
+            continue;
+        }
+        let out = on_superseded(root, &id, git);
+        let freed = out.get("freed").and_then(Value::as_array);
+        if freed.is_some_and(|f| !f.is_empty()) {
+            lines.push(format!("recursos {id}: freed {}", out["freed"]));
+        }
+    }
+    lines
+}
+
 /// Receipts by request id for the sweep.
 #[must_use]
 pub fn receipts_by_id(root: &Path) -> BTreeMap<String, Value> {
