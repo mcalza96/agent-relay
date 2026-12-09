@@ -299,11 +299,12 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     for pid in bloqueados {
         superseder(&root, &pid, &uniq)?;
     }
-    if !q.retry {
-        let mut d = data.as_object().cloned().unwrap_or_default();
-        d.retain(|k, _| k != "id" && k != "status");
-        actualizar(&root, &uniq, &cambio("encolado", d), "lanzar")?;
-    }
+    // A retry is a request like any other: without its `encolado` receipt
+    // the launch finds no state to move to `lanzado`, the dev runs anyway
+    // and its delivery has no receipt to land on.
+    let mut d = data.as_object().cloned().unwrap_or_default();
+    d.retain(|k, _| k != "id" && k != "status");
+    actualizar(&root, &uniq, &cambio("encolado", d), "lanzar")?;
     Ok(uniq)
 }
 
