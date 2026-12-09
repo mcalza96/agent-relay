@@ -109,9 +109,21 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
         {
             return Some(format!("dependencia inexistente {d}: corrige la fila"));
         }
+        // The written cell lags since nothing syncs STATUS anymore
+        // (SWEEP-OFF): a predecessor whose delivery is integrated in main
+        // is closed by derivation, like the launchables see it.
+        let recibos = crate::proyeccion::leer_recibos(&gestion.join("inbox"));
         let open: Vec<&str> = deps
             .iter()
             .filter(|d| !closed.contains(*d))
+            .filter(|d| {
+                crate::proyeccion::tickets::derivacion(
+                    d,
+                    &recibos,
+                    &crate::proyeccion::CliDiffs,
+                    gestion,
+                ) != crate::proyeccion::tickets::Derivacion::Cerrada
+            })
             .map(String::as_str)
             .collect();
         if !open.is_empty() {
