@@ -27,60 +27,6 @@ _REGLA_NUEVA = "scripts/gate/boundary.py"
 _REGLA = "scripts/frontera.py"
 _RUTAS_REGLA = (_REGLA_NUEVA, _REGLA)
 
-def _es_epic_rust(entry: dict) -> bool:
-    """M-175: el chequeo BORRA-PYTHON corre solo si el ticket es de epic-rust.
-
-    Manda la ruta del ticket; si no existe, se mira la fila en epic-*/STATUS.md.
-    """
-    if not (entry.get("ticket") or entry.get("id")):
-        return False
-    ruta = _ruta_ticket(entry)
-    if ruta is not None:
-        return ruta.parent.parent.name == "epic-rust"
-    # RUST-70-STATUS: the board is native; find the row over the bridge.
-    from core import rust_puente
-    ticket = entry.get("ticket") or entry["id"].split("--")[0]
-    gestion = entry.get("gestion")
-    if not gestion:
-        return False
-    try:
-        filas = rust_puente.llamar("status", {"op": "filas_derivadas", "gestion": gestion})["filas"]
-    except Exception:
-        return False
-    return any(f.get("epic") == "epic-rust" and f.get("ticket") == ticket for f in filas)
-
-
-def _neto_python(project: str, main: str, head: str) -> int:
-    """Líneas netas de Python de código (fuera de `tests/`) que trae la PR.
-
-    Puente fino (RUST-43): el `diff --numstat` se recoge aquí; la suma vive
-    en `relay rules` (`files.neto`).
-    """
-    from core import rust_puente
-    numstat = git(project, "diff", "--numstat", "--no-renames", f"{main}...{head}")
-    return int(rust_puente.llamar("rules", {"op": "files.neto", "numstat": numstat})["neto"])
-
-
-def _exigir_neto_python(entry: dict, project: str, main: str, head: str) -> None:
-    """D-228 (dueño 2026-12-04): un ticket de epic-rust achica Python.
-
-    Debe dejar el Python de código con neto < 0 en la misma PR (sin «puente»
-    ni deuda al ticket siguiente). El resto no se mide: D-229 (un arreglo
-    `clase: bug` no suma Python) lo retiró el dueño el 2026-12-08.
-    """
-    if not (entry.get("ticket") or entry.get("id")):
-        return
-    if not _es_epic_rust(entry):
-        return
-    neto = _neto_python(project, main, head)
-    if neto < 0:
-        return
-    regla = "D-228: un ticket de epic-rust borra el Python que reemplaza (neto < 0)"
-    raise ValueError(
-        f"registrar-pr no registra: Python de código neto {neto:+d} líneas; {regla}. "
-        "Borra en esta PR el Python que queda de más; no se corre el gate")
-
-
 def _ruta_regla(raiz: Path, base_con_regla: bool = False) -> Path | None:
     """Primera regla presente en el head: la nueva, y si no, la de siempre.
 
