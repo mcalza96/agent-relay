@@ -104,14 +104,29 @@ pub fn abrir(
 
 /// Whether `id` is an open `[encargo]` owed by `quien`.
 pub fn abierto(base: &Connection, quien: &str, id: &str) -> Result<bool, Error> {
-    let fila: Option<i64> = base
-        .query_row(
-            "SELECT 1 FROM encargos WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
-            params![quien, id],
-            |f| f.get(0),
-        )
-        .optional()?;
-    Ok(fila.is_some())
+    Ok(obtener(base, quien, id)?.is_some())
+}
+
+/// The open `[encargo]` `id` owed by `quien`, if any.
+pub fn obtener(base: &Connection, quien: &str, id: &str) -> Result<Option<Encargo>, Error> {
+    base.query_row(
+        "SELECT para, id, de, abierta_ts, objeto, desde, head FROM encargos
+          WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![quien, id],
+        |f| {
+            Ok(Encargo {
+                para: f.get(0)?,
+                id: f.get(1)?,
+                de: f.get(2)?,
+                abierta_ts: f.get(3)?,
+                objeto: f.get(4)?,
+                desde: f.get(5)?,
+                head: f.get(6)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(Error::from)
 }
 
 /// Close `id` owed by `quien` with the answer `cierre` (e.g. `respuesta M-2720
@@ -127,6 +142,25 @@ pub fn cerrar(
         "UPDATE encargos SET cerrada_ts = ?3, cierre = ?4
          WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
         params![quien, id, ts, cierre],
+    )?;
+    Ok(n > 0)
+}
+
+/// Withdraw what the sender opened by mistake: close every open `[encargo]`
+/// with `id` sent by `de` (NO-ACK-NEEDED). Returns false when nothing open
+/// matched: someone else's row is never touched.
+pub fn retirar(
+    base: &Connection,
+    de: &str,
+    id: &str,
+    motivo: &str,
+    ts: &str,
+) -> Result<bool, Error> {
+    let cierre = format!("retirado: {motivo}");
+    let n = base.execute(
+        "UPDATE encargos SET cerrada_ts = ?4, cierre = ?3
+          WHERE de = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![de, id, cierre, ts],
     )?;
     Ok(n > 0)
 }

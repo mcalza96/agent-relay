@@ -1,4 +1,4 @@
-//! Native `relay inbox send|leer|ack|check` (RUST-30): the only writer of mailboxes.
+//! Native `relay inbox send|leer|ack|check|retract` (RUST-30): the only writer of mailboxes.
 //!
 //! Same flags as `inbox.py`, plus `--payload-json` for the Python bridge.
 //! The clock is injected via `RELAY_INBOX_CUANDO` (tests) or `relay-core::Sistema`.
@@ -74,7 +74,7 @@ fn root_of(args: &Args) -> Option<&str> {
 }
 
 fn usage() -> i32 {
-    eprintln!("usage: relay inbox <send|leer|ack|check> [root ...]");
+    eprintln!("usage: relay inbox <send|leer|ack|check|retract> [root ...]");
     2
 }
 
@@ -157,6 +157,42 @@ fn despertar(root: &str, to: &str) {
         cmd.process_group(0);
     }
     let _ = cmd.spawn();
+}
+
+/// `retract`: close what the sender opened by mistake (NO-ACK-NEEDED).
+/// `relay inbox retract <root> <M-NNN> --from <sender> <reason>`: only an
+/// open `[encargo]` sent by `sender` closes, with
+/// `cierre = "retirado: <reason>"`. Nothing is written to any mailbox.
+fn retract(args: &Args) -> i32 {
+    let (Some(root), Some(id)) = (args.pos.first(), args.pos.get(1)) else {
+        return usage();
+    };
+    let Some(sender) = args.flags.get("--from") else {
+        return usage();
+    };
+    let motivo = args
+        .flags
+        .get("--msg")
+        .cloned()
+        .unwrap_or_else(|| args.pos[2..].join(" "));
+    if id.trim().is_empty() || sender.trim().is_empty() || motivo.trim().is_empty() {
+        return usage();
+    }
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    let base = match relay_log::conectar(&relay_log::ruta_db(&resolved)) {
+        Ok(b) => b,
+        Err(e) => return fail(&e.to_string()),
+    };
+    match relay_log::encargos::retirar(&base, sender, id, motivo.trim(), &bridge_now()) {
+        Ok(true) => {
+            println!("{id}");
+            0
+        }
+        Ok(false) => fail(&format!(
+            "retract {id}: no open obligation {id} sent by {sender}"
+        )),
+        Err(e) => fail(&e.to_string()),
+    }
 }
 
 /// `leer` (alias `read`): unread rows, or all of them with `--todos`.
@@ -368,7 +404,7 @@ pub fn is_native(args: &[String]) -> bool {
     parsed.flags.contains_key("--payload-json")
         || matches!(
             parsed.pos.first().map(String::as_str),
-            Some("send" | "leer" | "read" | "ack" | "check" | "relevada")
+            Some("send" | "leer" | "read" | "ack" | "check" | "retract" | "relevada")
         )
 }
 
@@ -386,6 +422,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("leer") | Some("read") => read(&args),
         Some("ack") => ack(&args),
         Some("check") => check_cli(&args),
+        Some("retract") => retract(&args),
         Some("relevada") => match (args.pos.first(), args.flags.get("--sesion")) {
             (Some(root), Some(sesion)) => crate::inbox_relevada::run(root, sesion),
             _ => usage(),

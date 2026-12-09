@@ -235,6 +235,124 @@ fn objeto_is_checked_before_writing_and_kept_on_the_obligation() {
 }
 
 #[test]
+fn respuesta_al_po_sobre_encargo_con_objeto_se_rechaza() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let root = inbox.to_string_lossy().into_owned();
+    let con_objeto = |texto: &str, objeto: &str| {
+        relay(
+            inbox,
+            &[
+                "inbox",
+                "send",
+                root.as_str(),
+                "--to",
+                "PM-x",
+                "--from",
+                "claude",
+                "--objeto",
+                objeto,
+                texto,
+            ],
+        )
+    };
+    let con = id_of(&con_objeto("[encargo] registra la R3", "pr:1288"));
+    let sin = id_of(&send(
+        inbox,
+        "claude",
+        "PM-x",
+        "[encargo] revisa el texto",
+        None,
+    ));
+    let antes = mensajes(inbox, "claude");
+
+    // Con objeto: la máquina de estados lo cierra sola; no se responde.
+    let out = send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[respuesta] registrada",
+        Some(&con),
+    );
+    assert!(
+        !out.status.success(),
+        "respuesta a encargo con objeto aceptada"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("se cierra solo cuando el pedido se lanza o se entrega; no respondas"));
+    assert_eq!(
+        mensajes(inbox, "claude"),
+        antes,
+        "el rechazo escribió un mensaje"
+    );
+    assert_eq!(abiertos(inbox).len(), 2);
+
+    // Sin objeto: la respuesta sí cierra.
+    id_of(&send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[respuesta] revisado",
+        Some(&sin),
+    ));
+    assert_eq!(abiertos(inbox).len(), 1);
+}
+
+#[test]
+fn retract_cierra_solo_el_encargo_propio() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let root = inbox.to_string_lossy().into_owned();
+    let a = id_of(&send(inbox, "claude", "PM-x", "[encargo] A", None));
+    let b = id_of(&send(inbox, "claude", "PM-x", "[encargo] B", None));
+    let retract = |id: &str, from: &str, motivo: &str| {
+        relay(
+            inbox,
+            &[
+                "inbox",
+                "retract",
+                root.as_str(),
+                id,
+                "--from",
+                from,
+                motivo,
+            ],
+        )
+    };
+
+    // Otro remitente no retira lo ajeno; un id desconocido tampoco.
+    for (id, from) in [(b.as_str(), "PM-y"), ("M-9999", "claude")] {
+        let out = retract(id, from, "me equivoqué");
+        assert!(!out.status.success(), "retract {id} de {from} aceptado");
+    }
+    assert_eq!(abiertos(inbox).len(), 2);
+
+    // El propio remitente sí retira, sin escribir en ningún buzón.
+    let out = retract(&a, "claude", "me equivoqué de pedido");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(abiertos(inbox).len(), 1);
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let cierre: String = base
+        .query_row(
+            "SELECT cierre FROM encargos WHERE para = 'PM-x' AND id = ?1",
+            [a.as_str()],
+            |f| f.get(0),
+        )
+        .expect("cierre");
+    assert_eq!(cierre, "retirado: me equivoqué de pedido");
+    assert_eq!(mensajes(inbox, "PM-x"), 2);
+    assert_eq!(mensajes(inbox, "claude"), 0);
+
+    // Retirar dos veces falla: ya está cerrado.
+    let out = retract(&a, "claude", "otra vez");
+    assert!(!out.status.success(), "doble retract aceptado");
+}
+
+#[test]
 fn only_an_unread_answer_that_closed_an_obligation_is_a_closer() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();

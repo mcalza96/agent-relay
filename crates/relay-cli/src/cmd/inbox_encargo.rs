@@ -40,14 +40,22 @@ pub fn validar(
         return Ok(());
     };
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
-    match relay_log::encargos::abierto(&base, req.sender, id) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(format!(
+    let fila = relay_log::encargos::obtener(&base, req.sender, id).map_err(|e| e.to_string())?;
+    let Some(fila) = fila else {
+        return Err(format!(
             "--re {id}: no open obligation {id} owed by {}",
             req.sender
-        )),
-        Err(e) => Err(e.to_string()),
+        ));
+    };
+    if relay_avisos::ruteo::etiqueta(req.text) == "respuesta" && !to.starts_with("PM-") {
+        if let Some(objeto) = fila.objeto.as_deref() {
+            return Err(format!(
+                "--re {id}: se cierra solo cuando el pedido se lanza o se entrega; \
+                 no respondas (tiene objeto {objeto})"
+            ));
+        }
     }
+    Ok(())
 }
 
 /// After a delivery, close the answered `[encargo]` and open the obligation
