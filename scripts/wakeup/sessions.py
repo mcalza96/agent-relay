@@ -15,7 +15,7 @@ import tempfile
 import uuid
 
 import core.config as gestion
-import core.roles as roles
+import wakeup.wake_core as despertar_nucleo
 from core.records import REGISTRO_SESIONES, sesiones  # CORTE-CAPAS-MAILBOX: capa 0
 
 
@@ -49,13 +49,13 @@ def _tabla_sesiones():
     return _TABLA
 
 def managed(pm: str) -> bool:
-    """¿ Este buzón tiene sesión gestionada? La regla vive en `roles.py`.
+    """¿ Este buzón tiene sesión gestionada? La regla vive en Rust.
 
     Incluye los buzones declarados para roles con sesión (`po`, `tecnica`),
     no solo al PO y las líneas `PM-`: un buzón técnico propio se despierta
     sin convertirse en PM (no lanza ni recibe tickets).
     """
-    return roles.es_buzon_gestionado(pm)
+    return bool(despertar_nucleo.ficha(pm)["gestionada"])
 
 
 registry = sesiones  # CORTE-CAPAS-MAILBOX: única definición, en core.records
@@ -210,11 +210,11 @@ def rotar_sobre_tope(root, buzon, sid, cache, *, puerto, renovar,
     del proyecto (M-2330): sin umbral no se rota. `despertar` entrega el
     anclaje y los no leídos a la sesión nueva.
     """
-    import wakeup.wake_core as despertar_nucleo
     import messaging.mailbox as inbox
-    import core.roles as roles
 
-    if not (managed(buzon) and roles.es_pm(buzon) and buzon != roles.po(root)):
+    ficha = despertar_nucleo.ficha(buzon)
+    if not (ficha["gestionada"] and ficha["es_pm"]
+            and buzon != despertar_nucleo.po(root)):
         return False
     if not isinstance(cache, int) or isinstance(cache, bool):
         return False
