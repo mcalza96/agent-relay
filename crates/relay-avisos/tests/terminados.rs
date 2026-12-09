@@ -356,10 +356,10 @@ fn store_history_reads_prompt_shell_commits_and_jobs() {
     let base = rusqlite::Connection::open(&db_path).expect("open");
     base.execute_batch(
         "CREATE TABLE session_v2(id TEXT PRIMARY KEY, time_archived INTEGER, time_busy INTEGER,
-          time_idle INTEGER, directory TEXT);
+          time_idle INTEGER, directory TEXT, title TEXT);
          CREATE TABLE session_message(session_id TEXT, type TEXT, time_created INTEGER,
           time_updated INTEGER, data TEXT);
-         INSERT INTO session_v2 VALUES ('ses-9', 1700000000000, 3, 2, '/tmp/wt');
+         INSERT INTO session_v2 VALUES ('ses-9', 1700000000000, 3, 2, '/tmp/wt', 'dev T');
          INSERT INTO session_message VALUES ('ses-9', 'user', 100, NULL, '{\"text\":\"haz X\"}');
          INSERT INTO session_message VALUES ('ses-9', 'assistant', 200, NULL,
           '{\"content\":[{\"type\":\"tool\",\"state\":{\"input\":{\"command\":\"git commit -m avance\"},
