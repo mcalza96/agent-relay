@@ -55,7 +55,7 @@ fn es_dev(checkout: &Path) -> bool {
     checkout.join(rel).join("scrum-dev.json").is_file()
 }
 
-fn po_de(repo: &Path) -> String {
+pub(crate) fn po_de(repo: &Path) -> String {
     relay_config::leer(repo)
         .ok()
         .map(|cfg| cfg.roles_vigentes())
@@ -237,7 +237,7 @@ fn modo_crudo(args: &[String], repo: &Path) -> Result<Option<String>, String> {
 /// launcher variables, the project config, else the project itself
 /// (parity with `core.config.raiz_gestion`, minus the dev-marker route the
 /// bridge still owns).
-fn gestion_de(args: &[String], repo: &Path) -> PathBuf {
+pub(crate) fn gestion_de(args: &[String], repo: &Path) -> PathBuf {
     if let Some(gestion) = valor(args, "--gestion") {
         return PathBuf::from(gestion);
     }
@@ -379,6 +379,33 @@ fn puente(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// Legacy `relay publicar|update|build` (RUST-DIST-AWAY): direct aliases of
+/// `dist publish|update|build`. No logic is rewritten: the argv is mapped to
+/// the native subcommand and [`run`] does the rest.
+pub fn alias(nombre: &str, args: &[String]) -> i32 {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        match nombre {
+            "publicar" => println!(
+                "usage: relay publicar [--repo DIR] [--salida DIR] [--releases R] [--gh G] [--notas N]"
+            ),
+            "update" => println!(
+                "usage: relay update [--destino RUTA] [--releases R] [--gh G] [--token-env V] [--rollback]"
+            ),
+            _ => println!("usage: relay build [--repo DIR] [--salida DIR]"),
+        }
+        return 0;
+    }
+    let sub = match nombre {
+        "publicar" => "publish",
+        "update" => "update",
+        _ => "build",
+    };
+    let mut argv = Vec::with_capacity(args.len() + 1);
+    argv.push(sub.to_string());
+    argv.extend(args.iter().cloned());
+    run(&argv)
 }
 
 /// Runs the subcommand; returns the process exit code.
