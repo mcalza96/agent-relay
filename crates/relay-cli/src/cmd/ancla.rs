@@ -200,7 +200,6 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// `core/turn.py::ancla_texto` over the native focus composition.
-
 /// Visible for tests: the non-UTF-8 focus path also matters.
 pub fn _texto_para_prueba(path: &std::path::Path, texto: &str) -> String {
     texto_ancla(path, texto)
@@ -223,7 +222,7 @@ mod pruebas {
     fn bloque_largo_recorta_por_bytes_con_cola() {
         let cuerpo = "línea con tildes áéíóú\n".repeat(100);
         let salida = etiqueta(&cuerpo);
-        assert!(salida.as_bytes().len() <= TOPE_BLOQUE_BYTES, "cabe en 2 KB");
+        assert!(salida.len() <= TOPE_BLOQUE_BYTES, "cabe en 2 KB");
         assert!(
             salida.ends_with("`relay pendientes`"),
             "la cola nombra el comando"
