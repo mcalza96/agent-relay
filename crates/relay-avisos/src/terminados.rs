@@ -109,9 +109,10 @@ impl Destino for Buzones<'_> {
         clave: &str,
         objeto: Option<&str>,
     ) -> Result<String, Error> {
+        let texto = crate::ruteo::marcado(texto);
         let r = Mailbox::new(self.raiz, para)?.send(&SendRequest {
             sender: REMITENTE,
-            text: texto,
+            text: &texto,
             when: cuando,
             ticket: "",
             event: Some(clave),

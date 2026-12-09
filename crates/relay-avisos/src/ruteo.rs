@@ -286,6 +286,29 @@ pub fn es_sistema(sender: &str) -> bool {
     SISTEMA.contains(&sender)
 }
 
+/// The class of a system notice whose writer names none, by its label:
+/// `[bloqueo]` blocks, `[al-dueño]` goes to the owner, `[encargo]` asks
+/// for an action; anything else is a result that waits to be read.
+#[must_use]
+pub fn clase_de_aviso(texto: &str) -> Clase {
+    match etiqueta(texto).as_str() {
+        "bloqueo" => Clase::Bloqueo,
+        "al-dueño" | "al-dueno" => Clase::AlDueno,
+        "encargo" => Clase::Tecnico,
+        _ => Clase::Resultado,
+    }
+}
+
+/// `texto` with the class mark a system sender needs to wake anyone
+/// ([`despierta`] is fail-closed without it); a marked text is kept.
+#[must_use]
+pub fn marcado(texto: &str) -> String {
+    if clase_de(texto).is_some() {
+        return texto.to_string();
+    }
+    format!("{texto} {{clase:{}}}", clase_de_aviso(texto).nombre())
+}
+
 /// `messaging.store.despierta`: does a message to a mailbox wake it?
 /// System senders follow the class mode; people and the PO, the label.
 #[must_use]

@@ -27,6 +27,9 @@ impl Ejecutor for EfectosMotor<'_> {
         relay_git::github::estado::publicar(Path::new(proyecto), head, verde)
     }
 
+    fn libre_gb(&self, raiz: &std::path::Path) -> f64 {
+        relay_avisos::disco::libre_gb(raiz)
+    }
     fn despertar(&self, buzon: &str) {
         if let Ok(exe) = std::env::current_exe() {
             crate::avisos_real::despertar_buzon(&exe, self.raiz, buzon);

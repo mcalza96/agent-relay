@@ -169,6 +169,7 @@ pub fn abrir(
             t.clase,
             cuando.get(..10).unwrap_or(cuando)
         );
+        let texto = crate::ruteo::marcado(&texto);
         let resultado = Mailbox::new(raiz, &t.para)?.send(&SendRequest {
             sender: REMITENTE,
             text: &texto,
