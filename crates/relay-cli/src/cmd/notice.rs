@@ -237,21 +237,8 @@ pub fn run(args: &[String]) -> i32 {
                 None => answer(json!({"referencia": Value::Null})),
             }
         }
-        "resuelto.evidencia_pr" => {
-            let repo = text(payload.get("repo")).unwrap_or_default();
-            let num = payload.get("num").and_then(Value::as_u64).unwrap_or(0);
-            let sha = text(payload.get("sha"));
-            let estado = text(payload.get("estado")).unwrap_or_default();
-            answer(
-                json!({"evidencia": resuelto::evidencia_pr(&repo, num, sha.as_deref(), &estado)
-                .map(|e| e.0)}),
-            )
-        }
-        "resuelto.evidencia_ticket" => {
-            let ticket = text(payload.get("ticket")).unwrap_or_default();
-            let estado = text(payload.get("estado")).unwrap_or_default();
-            answer(json!({"evidencia": resuelto::evidencia_ticket(&ticket, &estado).map(|e| e.0)}))
-        }
+        "resuelto.evidencia_pr" => answer(crate::notice_resuelto::evidencia_pr(&payload)),
+        "resuelto.evidencia_ticket" => answer(crate::notice_resuelto::evidencia_ticket(&payload)),
         "resuelto.clave_curso" => {
             let referencia = referencia_de(&payload);
             match resuelto::clave_en_curso(referencia.as_ref()) {
@@ -262,26 +249,10 @@ pub fn run(args: &[String]) -> i32 {
         }
         "resuelto.hecho_curso" => {
             let referencia = referencia_de(&payload);
-            let posteriores: Vec<(String, String, String)> = match serde_json::from_value(
-                payload.get("posteriores").cloned().unwrap_or(Value::Null),
-            ) {
-                Ok(posteriores) => posteriores,
-                Err(e) => return fail(format!("posteriores: {e}")),
-            };
-            let mids: Vec<(String, String)> =
-                match serde_json::from_value(payload.get("mids").cloned().unwrap_or(Value::Null)) {
-                    Ok(mids) => mids,
-                    Err(e) => return fail(format!("mids: {e}")),
-                };
-            let devoluciones: Vec<(String, String, bool)> = match serde_json::from_value(
-                payload.get("devoluciones").cloned().unwrap_or(Value::Null),
-            ) {
-                Ok(devoluciones) => devoluciones,
-                Err(e) => return fail(format!("devoluciones: {e}")),
-            };
-            answer(json!({"evidencia": resuelto::hecho_en_curso(
-                    referencia.as_ref(), &posteriores, &mids, &devoluciones,
-                ).map(|e| e.0)}))
+            answer(crate::notice_resuelto::hecho_curso(
+                &payload,
+                referencia.as_ref(),
+            ))
         }
         "resuelto.revisar" => {
             let pares: Vec<resuelto::Par> = match serde_json::from_value(

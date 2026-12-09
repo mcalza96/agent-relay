@@ -7,6 +7,7 @@
 //! reads, the decision lives here so unit tests answer without processes.
 #![forbid(unsafe_code)]
 
+use relay_config::topes::LINEA_QUIETA_MIN;
 use relay_config::{proyecto, roles, ProyectoConfig};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -14,9 +15,9 @@ use std::path::{Path, PathBuf};
 
 /// Seconds per minute: the unit conversion `thresholds.SEG_POR_MIN` existed for.
 pub const SEG_POR_MIN: f64 = 60.0;
-/// A line with no dev and no movement past this is offered for discard
-/// (`thresholds.LINEA_QUIETA_MIN`, a machine constant, not a `[topes]` key).
-pub const LINEA_QUIETA_MIN: f64 = 30.0;
+// Quiet-line floor for the discard offer: single home is
+// `relay_config::topes::LINEA_QUIETA_MIN` (same machine constant the
+// unregistered-mail flag uses).
 
 /// Config file names the single reader looks for (`NOMBRES` in `core/config.py`).
 const NOMBRES: [&str; 3] = [

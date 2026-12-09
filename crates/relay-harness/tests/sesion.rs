@@ -40,6 +40,32 @@ fn opencode_reads_dead_idle_and_busy_from_session_v2() {
 }
 
 #[test]
+fn a_busy_dev_session_without_its_live_run_is_not_running() {
+    let (dir, _) = store(&[]);
+    let path = dir.path().join("opencode.db");
+    let db = Connection::open(&path).unwrap();
+    for (id, titulo) in [
+        ("huerfana", "dev A [A--PM-x--1]"),
+        ("viva", "dev B [B--PM-x--2]"),
+        ("pm", "PM-x"),
+    ] {
+        db.execute(
+            "insert into session_v2 (id, title, time_busy, time_idle) values (?1, ?2, 30, 20)",
+            rusqlite::params![id, titulo],
+        )
+        .unwrap();
+    }
+    let oc = Opencode::en(&path).con_procesos(Some(vec![
+        "/bin/opencode-real run --model m --title dev B [B--PM-x--2] --format json".into(),
+    ]));
+    assert_eq!(oc.estado("huerfana"), Ok(Estado::Inactiva));
+    assert_eq!(oc.estado("viva"), Ok(Estado::Ocupada));
+    assert_eq!(oc.estado("pm"), Ok(Estado::Ocupada));
+    let sin_ps = Opencode::en(&path);
+    assert_eq!(sin_ps.estado("huerfana"), Ok(Estado::Ocupada));
+}
+
+#[test]
 fn a_store_without_the_table_or_file_is_not_observed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("opencode.db");
