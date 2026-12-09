@@ -338,6 +338,15 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                         &raiz,
                         &relay_git::arbol::GitCli,
                     ));
+                    // 3c. PR preview waits: poll the deploy status, tell the
+                    // PO once the preview is ready (PREVIEW-LISTA-AVISA).
+                    lineas.extend(crate::preview_espera::pasar(
+                        &raiz,
+                        ahora as i64,
+                        &cuando,
+                        &relay_git::github::GhCli,
+                        &mut *avisos,
+                    ));
                     if !lineas.is_empty() {
                         use std::io::Write;
                         if let Ok(mut log) = std::fs::OpenOptions::new()

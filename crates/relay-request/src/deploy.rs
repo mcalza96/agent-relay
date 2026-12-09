@@ -25,6 +25,16 @@ fn estado_de(s: &Value) -> &str {
     s.get("state").and_then(Value::as_str).unwrap_or("")
 }
 
+fn url_de(s: &Value) -> Option<&str> {
+    s.get("target_url")
+        .and_then(Value::as_str)
+        .filter(|u| !u.is_empty())
+}
+
+fn url_nula(url: Option<&str>) -> Value {
+    url.map_or(Value::Null, |u| Value::String(u.to_string()))
+}
+
 /// Pure: GitHub lists statuses newest first; the newest of each context wins.
 #[must_use]
 pub fn clasificar(statuses: &[Value]) -> Value {
@@ -48,13 +58,18 @@ pub fn clasificar(statuses: &[Value]) -> Value {
                 "estado": if cupo { "bloqueado_cupo" } else { "fallido" },
                 "contexto": s.get("context").cloned().unwrap_or(Value::Null),
                 "detalle": desc,
+                "target_url": url_nula(url_de(s)),
             });
         }
     }
-    if ultimos.iter().any(|(_, s)| estado_de(s) == "pending") {
-        return json!({"estado": "pendiente"});
+    if let Some(pend) = ultimos.iter().find(|(_, s)| estado_de(s) == "pending") {
+        return json!({"estado": "pendiente", "target_url": url_nula(url_de(pend.1))});
     }
-    json!({"estado": "desplegado"})
+    let url = ultimos
+        .iter()
+        .filter(|(_, s)| estado_de(s) == "success")
+        .find_map(|(_, s)| url_de(s));
+    json!({"estado": "desplegado", "target_url": url_nula(url)})
 }
 
 /// Pure: deploys created in the window (ahora − 24 h, ahora].
@@ -90,7 +105,7 @@ pub fn evaluar_cupo(usados: u64, tope: Option<u64>) -> Value {
     }
 }
 
-fn api(gh: &impl GitHub, project: &str, ruta: &str) -> Result<Vec<Value>, String> {
+fn api(gh: &dyn GitHub, project: &str, ruta: &str) -> Result<Vec<Value>, String> {
     // The origin remote names a GitHub repo with no API call (gh quota);
     // only another forge pays `gh repo view`.
     let repo = gh
@@ -101,7 +116,7 @@ fn api(gh: &impl GitHub, project: &str, ruta: &str) -> Result<Vec<Value>, String
 }
 
 /// Deploy status of `sha` from its commit statuses.
-pub fn estado(gh: &impl GitHub, project: &str, sha: &str) -> Value {
+pub fn estado(gh: &dyn GitHub, project: &str, sha: &str) -> Value {
     match api(
         gh,
         project,
@@ -120,7 +135,7 @@ pub fn estado(gh: &impl GitHub, project: &str, sha: &str) -> Value {
 }
 
 /// Deploys of the last 24 h against `tope` (`AGENT_RELAY_TOPE_DESPLIEGUES`).
-pub fn cupo(gh: &impl GitHub, project: &str, ahora: i64, tope: Option<u64>) -> Value {
+pub fn cupo(gh: &dyn GitHub, project: &str, ahora: i64, tope: Option<u64>) -> Value {
     match api(gh, project, "repos/{repo}/deployments?per_page=100") {
         Ok(lista) => evaluar_cupo(contar(&lista, ahora), tope),
         Err(e) => json!({"ultimas_24h": null, "tope": tope, "cerca": false, "detalle": e}),
