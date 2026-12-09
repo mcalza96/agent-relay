@@ -172,6 +172,26 @@ fn demanda_de(
     turno: i64,
     ahora_epoch: Option<f64>,
 ) -> bool {
+    demanda_de_otra(
+        entrada.casa,
+        entrada.ahora_min,
+        memo_dir,
+        gestion,
+        turno,
+        ahora_epoch,
+    )
+}
+
+/// [`demanda_de`] for callers without a gather of their own (the native
+/// launcher's machine quota): the same memo, the same computation.
+pub fn demanda_de_otra(
+    casa: Option<&Path>,
+    ahora_min: Option<u32>,
+    memo_dir: &Path,
+    gestion: &str,
+    turno: i64,
+    ahora_epoch: Option<f64>,
+) -> bool {
     if let Some(d) = crate::contexto::memo_de_demanda(memo_dir, gestion, turno, ahora_epoch) {
         return d;
     }
@@ -189,8 +209,8 @@ fn demanda_de(
     let _fin = FinCalculo;
     let otra = super::armar::Entrada {
         gestion: Path::new(gestion),
-        casa: entrada.casa,
-        ahora_min: entrada.ahora_min,
+        casa,
+        ahora_min,
         ahora_epoch,
         memo_dir,
         registros_linea: None,
