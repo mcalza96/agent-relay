@@ -17,14 +17,29 @@ pub fn leer_recibos(root: &Path) -> BTreeMap<String, serde_json::Value> {
     out
 }
 
+/// Ticket from a request id: the prefix before the first `--`, like
+/// `board.auto_close.ticket_de_pedido`; `None` when it is not a ticket id.
+#[must_use]
+pub fn ticket_de_pedido(pid: &str) -> Option<String> {
+    let prefijo = pid.split("--").next().unwrap_or("");
+    let mut letras = prefijo.chars();
+    if !letras.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        || !letras.all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+    {
+        return None;
+    }
+    Some(prefijo.to_string())
+}
+
 /// Receipts with their file: `(id, path, data)`, sorted by path.
 ///
 /// Same walk as [`leer_recibos`] (`_rutas_recibos` in `store.py`); the id
 /// falls back to the file stem when the receipt carries none.
+/// A receipt without `ticket` gets it from its id.
 pub fn recibos_con_ruta(root: &Path) -> Vec<(String, PathBuf, serde_json::Value)> {
     let mut out = Vec::new();
     for ruta in rutas_recibos(root) {
-        let datos: serde_json::Value = match std::fs::read_to_string(&ruta)
+        let mut datos: serde_json::Value = match std::fs::read_to_string(&ruta)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
         {
@@ -38,6 +53,14 @@ pub fn recibos_con_ruta(root: &Path) -> Vec<(String, PathBuf, serde_json::Value)
             },
             str::to_string,
         );
+        // 143 of 231 live receipts (2026-12-09) carry no `ticket`: every
+        // reader matches by it, so a closed RUST-91A-LANZADOR still read
+        // as an open predecessor. The id always starts with the ticket.
+        if datos.get("ticket").and_then(|v| v.as_str()).is_none() {
+            if let (Some(t), Some(m)) = (ticket_de_pedido(&id), datos.as_object_mut()) {
+                m.insert("ticket".into(), serde_json::Value::String(t));
+            }
+        }
         out.push((id, ruta, datos));
     }
     out
