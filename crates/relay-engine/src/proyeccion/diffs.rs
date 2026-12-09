@@ -91,7 +91,25 @@ impl Diffs for CliDiffs {
 /// [`CliDiffs`] with the line git answered from one refs read per repo
 /// ([`relay_request::lineas::GitRefsLinea`]); build one per reading.
 #[derive(Default)]
-pub struct CacheDiffs(relay_request::lineas::GitRefsLinea);
+pub struct CacheDiffs(
+    relay_request::lineas::GitRefsLinea,
+    std::cell::RefCell<std::collections::HashMap<String, Option<std::collections::BTreeSet<String>>>>,
+);
+
+impl CacheDiffs {
+    /// Every commit of `origin/main` in `repo`, read once (`rev-list`).
+    fn main_de(&self, repo: &str) -> Option<std::collections::BTreeSet<String>> {
+        if let Some(c) = self.1.borrow().get(repo) {
+            return c.clone();
+        }
+        let leidos = relay_git::GitCli
+            .correr(Path::new(repo), &["rev-list", "origin/main"])
+            .ok()
+            .map(|s| s.lines().map(|l| l.trim().to_ascii_lowercase()).collect());
+        self.1.borrow_mut().insert(repo.to_string(), leidos.clone());
+        leidos
+    }
+}
 
 impl Diffs for CacheDiffs {
     fn nombres(&self, repo: &str, rango: &str) -> Vec<String> {
@@ -104,7 +122,18 @@ impl Diffs for CacheDiffs {
         self.0.revision(repo, rev)
     }
     fn en_main(&self, repo: &str, sha: &str) -> bool {
-        CliDiffs.en_main(repo, sha)
+        // `merge-base --is-ancestor sha origin/main` is membership in its
+        // rev-list; a short sha matches by unique prefix, else asks git.
+        let Some(main) = self.main_de(repo) else {
+            return CliDiffs.en_main(repo, sha);
+        };
+        let sha = sha.to_ascii_lowercase();
+        let mut con_prefijo = main.range(sha.clone()..).take_while(|c| c.starts_with(&sha));
+        match (con_prefijo.next(), con_prefijo.next()) {
+            (Some(_), None) => true,
+            (None, _) => false,
+            (Some(_), Some(_)) => CliDiffs.en_main(repo, &sha),
+        }
     }
     fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
         self.0.ancestro(repo, head, main)

@@ -163,8 +163,11 @@ pub fn decisiones_tomadas(gestion: &Path) -> BTreeSet<String> {
                 let nombre = ruta
                     .file_stem()
                     .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                if !documento_vigente(&texto) {
+                    continue;
+                }
                 for id in candidatos_decision(&nombre, &texto) {
-                    if decision_vigente(&texto, &id) {
+                    if texto.contains(&id) {
                         tomadas.insert(id);
                     }
                 }
@@ -210,14 +213,11 @@ fn candidatos_decision(nombre: &str, texto: &str) -> Vec<String> {
     ids
 }
 
-/// A taken decision: `estado: cumplida|vigente|tomada`, `in force`,
-/// `OK del dueño` or `[decisión-dueño]`, citing the id.
-fn decision_vigente(texto: &str, id: &str) -> bool {
+/// A taken decision document: `estado: cumplida|vigente|tomada`, `in force`,
+/// `OK del dueño` or `[decisión-dueño]`; an id it cites is taken. It does not
+/// depend on the id, so it is computed once per file.
+fn documento_vigente(texto: &str) -> bool {
     let lower = texto.to_lowercase();
-    let cita = texto.contains(id);
-    if !cita {
-        return false;
-    }
     for linea in lower.lines() {
         let t = linea.trim();
         if let Some(valor) = t.strip_prefix("estado:") {

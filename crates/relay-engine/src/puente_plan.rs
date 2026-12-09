@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 
-/// `plan.lanzables`: native gather (`proyeccion::leer` with `CliDiffs`) and
+/// `plan.lanzables`: native gather (`proyeccion::leer` with `CacheDiffs`: one refs read per repo) and
 /// `lanzables::evaluar`, shaped like `board/launchable.py::lanzables`.
 ///
 /// Without `ahora_min` the `hora:` conditions stay pending (fail-closed):
@@ -29,7 +29,7 @@ pub fn plan_lanzables(payload: &Value) -> Result<Value, String> {
     };
     let filas = crate::lanzables::evaluar(&crate::proyeccion::leer(
         &entrada,
-        &crate::proyeccion::CliDiffs,
+        &crate::proyeccion::CacheDiffs::default(),
     ));
     Ok(json!({"filas": filas}))
 }
@@ -72,7 +72,7 @@ pub fn plan_sin_cupo(payload: &Value) -> Result<Value, String> {
     };
     let filas = crate::lanzables::evaluar_sin_cupo(&crate::proyeccion::leer(
         &entrada,
-        &crate::proyeccion::CliDiffs,
+        &crate::proyeccion::CacheDiffs::default(),
     ));
     Ok(json!({"filas": filas}))
 }
@@ -240,7 +240,7 @@ pub fn plan_oportunidades(payload: &Value) -> Result<Value, String> {
         .map(|(t, _)| t.clone())
         .collect();
     if let Some(root) = root {
-        let lineas_leidas = crate::proyeccion::leer_lineas(&root, &crate::proyeccion::CliDiffs);
+        let lineas_leidas = crate::proyeccion::leer_lineas(&root, &crate::proyeccion::CacheDiffs::default());
         let recibos = crate::proyeccion::leer_recibos(&root);
         for nombre in &lineas {
             let activa = lineas_leidas
