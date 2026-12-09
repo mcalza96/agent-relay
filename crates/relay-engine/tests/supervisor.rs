@@ -123,10 +123,10 @@ fn cupo_lleno_rechaza() {
     assert_eq!(cupo.vivos_de("p1"), 1);
 }
 
-/// Guaranteed share (owner, 2026-12-09): the cap over the registered
-/// projects, 12 over 3 = 4 each; free slots are lent. `a` 8 + `b` 4 is
-/// legal; `c` with demand stops `a` from taking more and gets up to its 4.
-/// Another user's cap and projects change the share (10 over 2 = 5).
+/// Fair share (owner, 2026-12-09): the cap over the ACTIVE projects only
+/// (live devs, demand, or the caller); an idle registered project lends its
+/// slots. With `c` idle, `a` and `b` split 12 as 6 each; `c` with demand
+/// makes it 4 each. Another user's cap and projects change the share.
 #[test]
 fn parte_justa_por_proyecto() {
     let sanos = Recursos::default();
@@ -139,16 +139,26 @@ fn parte_justa_por_proyecto() {
     let (puede, razon) = puede_lanzar(tope, &solo, "a", &|_| false, &sanos, 20.0);
     assert!(puede, "sin demanda ajena se presta lo libre: {razon:?}");
 
-    let ocho_cuatro = h(&[("a", 7), ("b", 4), ("c", 0)]);
-    let (puede, razon) = puede_lanzar(tope, &ocho_cuatro, "a", &|o| o == "b", &sanos, 20.0);
-    assert!(puede, "b ya tiene sus 4: a sube a 8: {razon:?}");
+    let idle_c = h(&[("a", 5), ("b", 2), ("c", 0)]);
+    let (puede, razon) = puede_lanzar(tope, &idle_c, "a", &|o| o == "b", &sanos, 20.0);
+    assert!(
+        puede,
+        "c ocioso no reserva: a y b se reparten 6 y 6: {razon:?}"
+    );
+
+    let b_sin_demanda = h(&[("a", 8), ("b", 2), ("c", 0)]);
+    let (puede, _) = puede_lanzar(tope, &b_sin_demanda, "a", &|_| false, &sanos, 20.0);
+    assert!(
+        puede,
+        "b vivo pero sin demanda: a toma lo libre sobre su parte"
+    );
 
     let b_bajo = h(&[("a", 6), ("b", 3), ("c", 0)]);
     let (puede, razon) = puede_lanzar(tope, &b_bajo, "a", &|o| o == "b", &sanos, 20.0);
-    assert!(!puede, "b bajo sus 4 con demanda: a sobre 4 espera");
+    assert!(!puede, "b bajo sus 6 con demanda: a en 6 espera");
     assert!(razon
         .unwrap_or_default()
-        .contains("parte justa llena (6/4)"));
+        .contains("parte justa llena (6/6)"));
 
     let llega_c = h(&[("a", 8), ("b", 3), ("c", 0)]);
     let (puede, _) = puede_lanzar(tope, &llega_c, "c", &|_| true, &sanos, 20.0);
