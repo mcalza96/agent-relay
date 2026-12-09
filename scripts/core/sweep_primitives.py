@@ -19,8 +19,6 @@ from core import rust_puente as _puente
 
 VIGIA_NOMBRE = "vigia.jsonl"
 
-# Hogar del reap: un solo diccionario compartido por watch, sweep y wake_loop.
-CANDIDATAS_REAP: dict = {}
 
 
 def iso_a_ms(iso) -> int | None:
