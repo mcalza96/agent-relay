@@ -147,6 +147,15 @@ build_dirs = ["target"]
 # Example (commented: declaring it changes where this project builds):
 # [entorno_dev]
 # CARGO_TARGET_DIR = "~/.cache/agent-relay/agent-relay/target"
+#
+# This project shares compiled crates instead (owner 2026-12-09): sccache
+# caches each rustc call by content, so a fresh worktree or gate tree stops
+# compiling the workspace from scratch, while every tree keeps its own
+# `target/` and its own `target/debug/relay` (no clobbering, #1050).
+# sccache skips incremental units, hence CARGO_INCREMENTAL=0.
+[entorno_dev]
+RUSTC_WRAPPER = "sccache"
+CARGO_INCREMENTAL = "0"
 
 [resources.heavy]
 commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "cargo check"]
