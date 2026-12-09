@@ -56,10 +56,11 @@ def prechequear(project: str, root: str, pr: int, head: str | None, *,
     candados y frontera. Si no puede consultar (sin red, head no local), no
     rechaza: lo decide el worker.
     """
-    import core.roles as roles
     from worktree import approvals as aprobaciones; from worktree import pr_boundary as frontera_pr; from gate import runner as gate; from worktree import merged_pr as pr_mergeada; from worktree import register as registro
-    if (m := _motivo(roles.config, root)) is not None:
-        return m
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {"op": "worktree.config_valida", "base": root})
+    if respuesta.get("motivo") is not None:
+        return (respuesta["motivo"].strip().splitlines() or ["rechazado sin detalle"])[0]
     if not registro._pedidos_de_pr(root, pr):
         return f"PR #{pr} sin pedido: la línea o el pedido ya no tiene entregas para mergear"
     try:

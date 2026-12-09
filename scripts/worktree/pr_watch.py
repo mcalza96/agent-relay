@@ -13,7 +13,6 @@ import subprocess
 from urllib.parse import urlsplit
 
 import messaging.mailbox as inbox
-import core.thresholds as umbrales
 from worktree.state import FINAL, Espera, fallo, recibos as leer_recibos
 import board.pr_close as cierre_pr  # noqa: E402
 from core.records import estado_pedido, vivo_para  # CORTE-CAPAS-BOARD: capa 0
@@ -134,7 +133,7 @@ def pull_identity(repo: str, number: int, *, require_open: bool = False) -> dict
                 pr_title=titulo)
 
 
-def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
+def _minutos_iso(texto: str, today: datetime.datetime, seg_por_min: float) -> float | None:
     """Minutos entre un timestamp ISO (o Z) y `today`, o None si ilegible."""
     try:
         momento = datetime.datetime.fromisoformat(str(texto).replace('Z', '+00:00'))
@@ -142,7 +141,7 @@ def _minutos_iso(texto: str, today: datetime.datetime) -> float | None:
         return None
     if momento.tzinfo is None:
         momento = momento.replace(tzinfo=today.tzinfo)
-    return (today - momento).total_seconds() / umbrales.SEG_POR_MIN
+    return (today - momento).total_seconds() / seg_por_min
 
 
 def pedidos_vivos_por_linea(root: str, lector=None) -> dict[str, list[dict]]:
@@ -165,7 +164,14 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
     `[decisión-dueño]` o escalada sin respuesta deja la línea fuera: esa espera
     la mide el indicador de MEJORA-CICLO, no este aviso. Lo consume
     `inbox._oportunidades` desde su import diferido (inbox importa pr_watch).
+    Una llamada al binario por pasada (RUST-93B1).
     """
+    from core import rust_puente
+    try:
+        c = rust_puente.llamar("motor", {"op": "worktree.topes", "base": root}).get("constantes") or {}
+        seg_por_min, linea_quieta_min = float(c.get("seg_por_min") or 60.0), float(c.get("linea_quieta_min") or 30.0)
+    except Exception:
+        seg_por_min, linea_quieta_min = 60.0, 30.0
     corriendo = inbox._devs_corriendo(root, db)
     ocupados = {t for ts in corriendo.values() for t in ts}
     try:
@@ -262,16 +268,16 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
             if recibo.get('status') == 'delivered' and not recibo.get('linea_integrada'):
                 sin_integrar = (recibo.get('commit') or recibo.get('pr_head') or '')[:12]
             if recibo.get('status') in FINAL and recibo.get('fecha'):
-                edad = _minutos_iso(recibo['fecha'], today)
+                edad = _minutos_iso(recibo['fecha'], today, seg_por_min)
             else:
                 try:
-                    edad = (today.timestamp() - path.stat().st_mtime) / umbrales.SEG_POR_MIN
+                    edad = (today.timestamp() - path.stat().st_mtime) / seg_por_min
                 except OSError:
                     edad = None
             if edad is not None and edad >= 0:
                 minutos.append(edad)
         if linea.get('fecha'):
-            edad = _minutos_iso(linea['fecha'], today)
+            edad = _minutos_iso(linea['fecha'], today, seg_por_min)
             if edad is not None and edad >= 0:
                 minutos.append(edad)
         vistos: set[int] = set()
@@ -290,13 +296,13 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
         if linea.get('project') and linea.get('branch'):
             try:
                 ct = int(subprocess.check_output(['git', '-C', str(linea['project']), 'log', '-1', '--format=%ct', f"refs/heads/{linea['branch']}"], stderr=subprocess.DEVNULL, text=True, timeout=5))
-                minutos.append((today.timestamp() - ct) / umbrales.SEG_POR_MIN)
+                minutos.append((today.timestamp() - ct) / seg_por_min)
             except (ValueError, OSError, subprocess.SubprocessError):
                 pass
         if not minutos:
             continue
         quieto = min(minutos)
-        if quieto > umbrales.LINEA_QUIETA_MIN:
+        if quieto > linea_quieta_min:
             registro: tuple[int, str] | None = None
             for fila in filas_registro:
                 estado = fila.get('estado') or fila.get('resultado')
@@ -323,22 +329,4 @@ def lineas_quietas(root: str, today: datetime.datetime, db,
                 registro = (pr, motivo.strip() or 'sin motivo')  # la última fila gana
             quietas.append((nombre, pm, quieto, sin_integrar, registro))
     return quietas
-
-
-def oportunidades_lineas_quietas(root: str, today, db, pendientes):
-    """Avisos al PM de cada línea, con firma estable `linea-quieta:<línea>`."""
-    quietas = lineas_quietas(root, today, db, pendientes)
-    items = []
-    for nombre, pm, quieto, sha, registro in quietas:
-        if registro:
-            pr, motivo = registro
-            accion = f"PR {pr} rechazada en registro: {motivo}; re-registra o resuelve el rechazo"
-        else:
-            accion = (f"entrega {sha} sin integrar: revisa, integra o relanza con `--retry`" if sha
-                      else "revisa la línea: sin dev, sin gate ni pedido en cola; si ya no sirve, descártala por el cauce")
-        items.append((f"línea quieta: {nombre} (PM {pm}) hace {quieto:.0f} min sin dev ni movimiento. "
-                      f"{accion}", f"linea-quieta:{nombre}", pm))
-    flags = [f"lineas quietas por PM: " + ", ".join(
-        f"{pm} {sum(q[1] == pm for q in quietas)}" for pm in sorted({q[1] for q in quietas}))] if quietas else []
-    return items, flags
 

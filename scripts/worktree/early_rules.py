@@ -11,7 +11,9 @@ import subprocess
 
 from core import receipt_contract as _contrato
 from worktree import prefirma as _prefirma
-import core.thresholds as _topes
+
+# Default de `reglas_entrega_s` (RUST-93B1): lo fija el binario.
+_TOPE_REGLAS_DEFECTO = 120.0
 
 SUFIJO = "corrige en este worktree, haz commit y vuelve a entregar; no es una ronda nueva"
 ULTIMAS_LINEAS = 20
@@ -30,14 +32,12 @@ def _comando_reglas(project: str) -> str | None:
 
 
 def _tope_reglas(project: str) -> float:
-    """Tope en segundos para las reglas, desde `[topes]` o el default."""
-    try:
-        vigentes = _topes.leer(project)
-    except (OSError, ValueError):
-        return float(_topes.POR_DEFECTO["reglas_entrega_s"])
-    valor = vigentes.get("reglas_entrega_s", _topes.POR_DEFECTO["reglas_entrega_s"])
+    """Tope en segundos para las reglas (RUST-93B1): lo resuelve el binario."""
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {"op": "worktree.topes", "base": project})
+    valor = (respuesta.get("topes") or {}).get("reglas_entrega_s")
     if isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor <= 0:
-        return float(_topes.POR_DEFECTO["reglas_entrega_s"])
+        return _TOPE_REGLAS_DEFECTO
     return float(valor)
 
 
