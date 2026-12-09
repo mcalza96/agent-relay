@@ -45,6 +45,58 @@ pub fn mostrar(args: &[String]) -> i32 {
     0
 }
 
+/// `relay config --payload-json {"op":"board_gate.valores","proyecto":...}`
+/// (RUST-93B4): po, buzones, espera y tope que gate leía de `core.roles` /
+/// `core.thresholds`. La decisión vive en `relay-board::identidad`; aquí solo
+/// se compone el JSON. Con config rota responde `{"error", "mensaje"}` y 0
+/// (el llamador Python degrada a `ValueError`, como `gate_cola.encolar`).
+pub fn puente(args: &[String]) -> i32 {
+    let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
+        eprintln!("uso: relay config --payload-json {{\"op\":\"board_gate.valores\", ...}}");
+        return 2;
+    };
+    let payload: serde_json::Value = match args
+        .get(indice + 1)
+        .and_then(|crudo| serde_json::from_str(crudo).ok())
+    {
+        Some(valor) => valor,
+        None => {
+            eprintln!("relay config: --payload-json no es JSON");
+            return 2;
+        }
+    };
+    if payload.get("op").and_then(|v| v.as_str()) != Some("board_gate.valores") {
+        eprintln!("uso: relay config --payload-json {{\"op\":\"board_gate.valores\", ...}}");
+        return 2;
+    }
+    let base = match payload.get("proyecto").and_then(|v| v.as_str()) {
+        Some(p) => PathBuf::from(p),
+        None => match std::env::current_dir() {
+            Ok(dir) => dir,
+            Err(e) => {
+                eprintln!("relay config: sin cwd ({e})");
+                return 1;
+            }
+        },
+    };
+    match relay_board::identidad::valores_en(&base) {
+        Ok(v) => println!(
+            "{}",
+            serde_json::json!({
+                "po": v.po,
+                "buzones": v.buzones,
+                "po_espera_min": v.po_espera_min,
+                "pendientes_tope_s": v.pendientes_tope_s,
+            })
+        ),
+        Err(e) => println!(
+            "{}",
+            serde_json::json!({"error": "Config", "mensaje": e.to_string()})
+        ),
+    }
+    0
+}
+
 /// `relay config env-cache [--json] [proyecto]`: resolved `[resources.cache]`
 /// env as `{"env": {...}, "warnings": [...]}`; 1 when the config won't read.
 ///

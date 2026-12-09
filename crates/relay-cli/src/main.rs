@@ -684,9 +684,13 @@ fn main() {
             std::process::exit(observar::run(&args));
         }
         // RUST-12: `config show` is native; the rest of `config` stays in
-        // Python until its ticket.
+        // Python until its ticket. RUST-93B4: `--payload-json` serves the
+        // gate bridge (`board_gate.valores`).
         "config" => {
             let args = remaining(&matches, subcommand);
+            if args.iter().any(|a| a == "--payload-json") {
+                std::process::exit(config::puente(&args));
+            }
             if args.first().is_some_and(|a| a == "show") {
                 std::process::exit(config::mostrar(&args[1..]));
             }

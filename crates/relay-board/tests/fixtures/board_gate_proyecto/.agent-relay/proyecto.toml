@@ -1,0 +1,8 @@
+[roles.po]
+buzon = "PO-JEFE"
+
+[roles.tecnica]
+buzon = "tec-1"
+
+[topes]
+po_espera_min = 25
