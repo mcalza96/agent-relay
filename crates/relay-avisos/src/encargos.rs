@@ -39,12 +39,13 @@ pub fn abre(texto: &str, de: &str, para: &str, con_objeto: bool) -> bool {
 }
 
 /// The object a sender implies when it declares none: a dev session is named
-/// `dev-<TICKET>` (a rework may add `-R<n>`), so what it asks for is about
-/// that ticket and ends when the ticket's request moves (relaunched,
+/// `dev-<TICKET>` (a rework may add `-R<n>`) or after the whole request,
+/// `dev-<TICKET>--<PM>--<stamp>`, so what it asks for is about that ticket and ends when the ticket's request moves (relaunched,
 /// delivered, discarded).
 #[must_use]
 pub fn objeto_implicito(de: &str) -> Option<String> {
     let ticket = de.strip_prefix("dev-")?;
+    let ticket = ticket.split("--").next().unwrap_or(ticket);
     let ticket = match ticket.rsplit_once("-R") {
         Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
         _ => ticket,
