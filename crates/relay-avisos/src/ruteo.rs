@@ -50,7 +50,11 @@ impl Clase {
             Self::Tecnico => "pm",
             Self::Resultado => "pm",
             Self::Estado => "po",
-            Self::Bloqueo => "po",
+            // FLUJO-BLOQUEO-SOLO-PM: el bloqueo del dev llega solo a su PM
+            // (el `--to` original); el PM escala a diseño con mensaje propio.
+            // Un bloqueo de sistema sin PM resoluble cae a `al-dueno`
+            // (fail-closed en `envio`), nunca al buzón del PO.
+            Self::Bloqueo => "pm",
         }
     }
 
@@ -184,7 +188,7 @@ mod pruebas {
                 ("tecnico", "pm", "buzon-despierta"),
                 ("resultado", "pm", "buzon-silencioso"),
                 ("estado", "po", "consultable"),
-                ("bloqueo", "po", "buzon-despierta"),
+                ("bloqueo", "pm", "buzon-despierta"),
             ]
         );
     }

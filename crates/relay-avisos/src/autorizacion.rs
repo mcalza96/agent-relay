@@ -232,6 +232,11 @@ pub fn validar(
 
 /// Mailbox holding `autoriza:<tipo>`, or `None` (fail-closed to the owner).
 ///
+/// FLUJO-BLOQUEO-SOLO-PM: the callers pass the full `roles_con_autoriza` list
+/// (that function filters no role); the PO exclusion applies only at the
+/// dev-`[bloqueo]` copy site. With no authorizer left the answer is `None`
+/// and the bridge routes through `al-dueno`, never dropping the request.
+///
 /// `candados-ok` without replacements never authorizes raising a frozen cap.
 pub fn destino<'a>(
     tipo: Tipo,

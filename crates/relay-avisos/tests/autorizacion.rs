@@ -88,6 +88,55 @@ fn destino_fail_closed() {
 }
 
 #[test]
+fn destino_fail_closed_sin_autorizante_para_todos_los_tipos() {
+    // Criterio 2 (FLUJO-BLOQUEO-SOLO-PM): si ningún buzón tiene
+    // `autoriza:<tipo>`, nadie decide por defecto; el `None` lo rutea el
+    // puente por `al-dueño`: el pedido no se pierde.
+    for tipo in Tipo::todos() {
+        assert_eq!(destino(tipo, &[], &[]), None, "{}", tipo.nombre());
+    }
+}
+
+#[test]
+fn el_buzon_del_po_nunca_decide() {
+    // Candado FLUJO-BLOQUEO-SOLO-PM: la exclusión del buzón del PO vive en
+    // la copia del [bloqueo] de dev, no en `roles_con_autoriza`; aquí la
+    // lista la decide el llamador y el primer buzón restante sí decide, y una
+    // respuesta desde un buzón fuera de la lista no autoriza nada.
+    let sin_po = vec!["tecnica".to_string()];
+    assert_eq!(destino(Tipo::Tope, &[], &sin_po), Some("tecnica"));
+    let solicitud = "pedido [encargo] autorizacion tipo=tope ticket=AX-1 head=h PM=PM-x motivo=x";
+    let solo_po_responde = vec![
+        fila("PO", "M-1", "PM-x", solicitud),
+        fila("PO", "M-2", "PO", "responde M-1"),
+    ];
+    assert_eq!(
+        cita(
+            &solo_po_responde,
+            Tipo::Tope,
+            Some("AX-1"),
+            "responde M-1",
+            &sin_po
+        ),
+        ("sin-respuesta".to_string(), "M-1".to_string())
+    );
+    let tecnica_responde = vec![
+        fila("PO", "M-1", "PM-x", solicitud),
+        fila("tecnica", "M-9", "tecnica", "ok M-1"),
+    ];
+    assert_eq!(
+        cita(
+            &tecnica_responde,
+            Tipo::Tope,
+            Some("AX-1"),
+            "responde M-1",
+            &sin_po
+        ),
+        ("ok".to_string(), "M-1".to_string())
+    );
+}
+
+#[test]
 fn cita_responde_por_buzon_mas_id() {
     let solicitud = "pedido [encargo] autorizacion tipo=tope ticket=AX-1 head=h PM=PM-x motivo=x";
     let filas = vec![
