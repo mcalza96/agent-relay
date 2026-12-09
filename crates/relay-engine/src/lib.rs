@@ -73,6 +73,7 @@ pub mod registro_git;
 pub mod registro_linea;
 pub mod registro_pr;
 pub mod registro_preview;
+pub mod registro_reemplazo;
 pub mod registro_rojo;
 pub mod reglas;
 pub mod reparo_registro;

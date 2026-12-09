@@ -72,7 +72,7 @@ fn ticket_de(entry: &Value) -> Option<String> {
         })
 }
 
-fn es_epic_rust(gestion: &Path, ticket: &str) -> bool {
+pub(crate) fn es_epic_rust(gestion: &Path, ticket: &str) -> bool {
     if let Some(r) = ruta_ticket(gestion, ticket) {
         return r
             .parent()

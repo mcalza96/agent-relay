@@ -107,6 +107,15 @@ fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
     })
 }
 
+/// Body of the PR as the forge serves it (empty when it has none).
+fn reemplazo_cuerpo(forja: &dyn GitHub, project: &Path, pr: u64) -> Result<String, String> {
+    let repo = project.to_string_lossy();
+    let nombre = forja.nombre_forja(&repo)?;
+    let crudo = forja.api(&repo, &format!("repos/{nombre}/pulls/{pr}"))?;
+    let v: Value = serde_json::from_str(&crudo).map_err(|_| "respuesta de PR inválida")?;
+    Ok(campo(&v, "body").to_string())
+}
+
 /// Phase 1; answers the receipt as phase 2 wrote it.
 pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
     let (root, id, pr) = (r.root, r.request_id, r.pr);
@@ -189,6 +198,14 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         }
     }
     exigir_neto_python(r.git, &entry, project, &main, &head)?;
+    if !ticket.is_empty()
+        && !gestion_entry.as_os_str().is_empty()
+        && crate::registro_git::es_epic_rust(gestion_entry, ticket)
+    {
+        let cuerpo = reemplazo_cuerpo(&*r.forja, project, pr)?;
+        crate::registro_reemplazo::exigir_reemplazos(r.git, project, &main, &head, &cuerpo, root)
+            .map_err(|e| format!("registrar-pr no registra el PR #{pr}: {e}; no se corre el gate"))?;
+    }
     observado.insert("archivos_diff".into(), json!(archivos));
     if cambia_matriz {
         crate::capacidades_harness::exigir_capacidades_harness(r.git, project, &main, &head)?;
