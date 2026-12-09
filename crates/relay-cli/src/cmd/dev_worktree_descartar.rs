@@ -376,8 +376,6 @@ pub fn run(args: &[String]) -> i32 {
     let root = std::path::absolute(root).unwrap_or_else(|_| PathBuf::from(root));
     match descartar(&root, id, motivo, &GitCli) {
         Ok(v) => {
-            // FONDO-A-EVENTOS: the retirement frees a slot.
-            crate::dev_worktree_cerrar::soltar_lanzador(&root);
             if args.iter().any(|a| a == "--completo") {
                 println!("{v}");
             } else {

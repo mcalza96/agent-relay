@@ -4,6 +4,7 @@
 //! write goes through [`Mundo`], so the decisions are testable with doubles.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -834,4 +835,36 @@ impl Regla for Registrar<'_> {
             Err(otra) => Err(otra),
         }
     }
+}
+
+// ---------------------------------------------------------------- lanzar
+
+/// Pure decision of the `lanzar` rule over the `lanzables` projection: the
+/// ticket of the first row without a block motive.
+///
+/// `evaluar` already folds the machine quota into the motives, so a free
+/// quota with a launchable request reads exactly as one `None` motive; a
+/// full quota or a blocked board leaves no `None` behind.
+#[must_use]
+pub fn lanzar_first(filas: &[crate::lanzables::Fila]) -> Option<&str> {
+    filas
+        .iter()
+        .find(|f| f.motivo.is_none())
+        .map(|f| f.ticket.as_str())
+}
+
+/// One `lanzar` tick of the motor: the same native tick `relay lanzar`
+/// runs, once (single launcher under the queue lock, quota,
+/// `Harness::lanzar`, receipt). A blocked projection skips the tick
+/// entirely, so a blocked request or a full quota launches nothing; `vista`
+/// keeps one line per exhausted harness, like the manual command.
+pub fn lanzar_tick(
+    tick: &mut impl crate::lanzador::uno::Tick,
+    filas: &[crate::lanzables::Fila],
+    vista: &mut BTreeSet<String>,
+) -> crate::lanzador::uno::Resultado {
+    if lanzar_first(filas).is_none() {
+        return crate::lanzador::uno::Resultado::Vacio;
+    }
+    crate::lanzador::uno::uno(tick, vista)
 }

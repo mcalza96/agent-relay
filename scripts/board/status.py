@@ -1007,9 +1007,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if args.cmd in ("marcar", "reactivar", "reasignar"):  # FONDO-A-EVENTOS: una decisión a mano puede liberar un lanzable
-        import core.projects as proyectos
-        proyectos.suelto("lanzar", _root(args.raiz))
+    # No trigger here: the motor's `lanzar` rule launches from its own tick.
     return 0
 
 
