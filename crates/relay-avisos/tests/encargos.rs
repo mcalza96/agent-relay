@@ -20,6 +20,9 @@ impl Ejecutor for Tecnica {
     fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
         Ok(())
     }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
     fn despertar(&self, buzon: &str) {
         self.0.borrow_mut().push(buzon.to_string());
     }
@@ -125,7 +128,8 @@ fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
     );
     assert!(
         textos(inbox, "claude").is_empty(),
-        "escalated a fulfilled encargo"
+        "escalated a fulfilled encargo: {:?}",
+        textos(inbox, "claude")
     );
     assert!(relay_log::encargos::abiertos(&base)
         .expect("rows")
@@ -153,4 +157,14 @@ fn the_pass_lines_name_the_mailbox_to_wake() {
         Some("PM-x")
     );
     assert_eq!(terminados::avisado("PM-x ses_1 dev T-1: otra cosa"), None);
+}
+
+#[test]
+fn a_system_notice_carries_the_class_that_wakes_its_reader() {
+    use relay_avisos::ruteo::{despierta, marcado};
+    assert!(despierta(&marcado("[encargo] M-1 sigue abierto"), "motor"));
+    assert!(despierta(&marcado("[bloqueo] obligacion vencida"), "motor"));
+    assert!(!despierta(&marcado("[aviso] pedido P: x"), "motor"));
+    assert!(!despierta("[encargo] M-1 sigue abierto", "motor"));
+    assert_eq!(marcado("[x] y {clase:estado}"), "[x] y {clase:estado}");
 }

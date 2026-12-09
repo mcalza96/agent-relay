@@ -55,6 +55,9 @@ pub trait Ejecutor {
     /// message written without a wake waits for the next one: a PM that was
     /// busy when the original arrived never sees its reminder.
     fn despertar(&self, buzon: &str);
+    /// Free GB where `raiz` lives. Behind the trait so a test pass never
+    /// reads the machine's disk (a full laptop turned unrelated tests red).
+    fn libre_gb(&self, raiz: &Path) -> f64;
 }
 
 /// Mailbox of a recipient: the PM by branch, any other role by registry.
@@ -218,9 +221,10 @@ fn enviar(
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
     let destino = Mailbox::new(raiz, buzon)?;
+    let texto = crate::ruteo::marcado(texto);
     let resultado = destino.send(&SendRequest {
         sender: REMITENTE,
-        text: texto,
+        text: &texto,
         when: cuando,
         ticket: pedido,
         event: Some(clave),
@@ -334,7 +338,7 @@ pub fn pasar(
         reporte.lineas.push(linea);
     }
     let dia = cuando.get(..10).unwrap_or(&cuando);
-    let libre = crate::disco::libre_gb(raiz);
+    let libre = ejecutor.libre_gb(raiz);
     if let Some((texto, clave)) = crate::disco::aviso(libre, crate::disco::DISCO_MIN_GB, dia) {
         let buzon = buzon_de("tecnica", "", ejecutor);
         enviar(raiz, &buzon, &texto, &cuando, "", &clave, &mut reporte)?;
