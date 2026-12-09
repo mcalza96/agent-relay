@@ -37,7 +37,6 @@ def _ctx() -> dict:
     return _EXTRA
 
 
-def _focus(): return _ctx()["focus"]
 def _gestion(): return _ctx()["gestion"]
 def _buzon(): return _ctx()["inbox"]
 def _registro(): return _ctx()["pm_sessions"]
@@ -512,9 +511,30 @@ def _send_prompt(sid: str, text: str):
     # El endpoint exige un ID existente. La CLI run --session puede crearlo si desapareció.
     return _registro().api(_opencode(), "session.prompt", sid, {"text": text, "delivery": "queue"})
 
-# El ancla lo compone `relay ancla` a través de focus.con_foco; aquí solo se
-# conserva la marca para reconocer en la base cuándo ya se entregó.
-FOCO_MARK = _focus().FOCO_MARK
+# RUST-70-STATUS deleted board/focus.py: the anchor comes from the native
+# `relay focus anchor`; the mark recognizes in the db when it was delivered.
+FOCO_MARK = "Ancla de foco"
+_RELAY_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../bin/relay")
+
+
+def _con_foco(root: str, pm: str, texto: str, *, pendiente: bool, linea: str | None) -> str:
+    """Prepend the turn anchor to a wake; the anchor never blocks a wake."""
+    if not pendiente:
+        return texto
+    proyecto = os.path.dirname(os.path.abspath(root))
+    foco = os.path.join(proyecto, "focus")
+    proyecto = foco if os.path.isfile(os.path.join(foco, "PROJECT.md")) else proyecto
+    argv = [_RELAY_BIN, "focus", "anchor", proyecto] + (["--line", linea] if linea else [])
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=30,
+                              env={**os.environ, "AGENT_RELAY_BUZON": pm})
+        ancla = proc.stdout.rstrip() if proc.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        ancla = ""
+    if not ancla:
+        return texto
+    return (f"{FOCO_MARK} de {pm} (sesión nueva o recién compactada): léela entera antes de "
+            f"actuar; manda sobre tu resumen de la conversación.\n\n{ancla}\n\n---\n\n{texto}")
 
 def _dispatch(db, root, pm, sid, text, send) -> bool:
     """Delegación: la decisión vive en el núcleo, la base y el envío aquí."""
@@ -529,7 +549,7 @@ def _dispatch(db, root, pm, sid, text, send) -> bool:
                               (sid, f"%{FOCO_MARK}%")).fetchone()[0]
             pendiente = comp is not None and (dada is None or dada < comp)
         linea = (_registro().registry(root).get(pm) or {}).get("linea")
-        texto = _focus().con_foco(root, pm, texto, pendiente=pendiente, linea=linea)
+        texto = _con_foco(root, pm, texto, pendiente=pendiente, linea=linea)
         if not _last_prompt(db, sid):
             texto = (f"TO: {pm}\nEres la sesión principal registrada de Agent Relay para {pm}. "
                      f"Lee la skill scrum-kanban-agents y usa tu buzón en {root}.\n\n" + texto)
