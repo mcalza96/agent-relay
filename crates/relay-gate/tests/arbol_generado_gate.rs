@@ -209,3 +209,38 @@ fn arbol_vigente_pasa_el_check_y_corre_las_fases() {
     assert_eq!(report.outcome, Outcome::Ok);
     assert_eq!(book(g.path())[0]["resultado"], "ok-incremental");
 }
+
+#[test]
+fn local_role_does_not_invalidate_tree() {
+    // A role declared only in unversioned local.toml must not demand a
+    // change to a versioned file nor block registrar.
+    let (p, g) = repo_vigente(
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+    );
+    std::fs::write(
+        p.path().join(".agent-relay/local.toml"),
+        "[roles.extra]\nharness = \"opencode\"\n",
+    )
+    .unwrap();
+    assert!(
+        relay_gate::arbol_generado::verificar(p.path()).is_ok(),
+        "on-disk check must ignore local.toml"
+    );
+    assert_eq!(
+        relay_gate::arbol_generado::escribir_vigente(p.path()).unwrap(),
+        Vec::<String>::new(),
+        "writer stays idempotent with local.toml present"
+    );
+    git(p.path(), &["add", "."]);
+    git(p.path(), &["commit", "-q", "-m", "local role"]);
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        class: "mejora".to_string(),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, p.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok);
+    assert_eq!(book(g.path())[0]["resultado"], "ok-incremental");
+}
