@@ -84,7 +84,13 @@ fn roles_autoriza(base: &Path) -> HashMap<String, RolEntrada> {
     propios
 }
 
-/// Mailboxes of the roles that hold `accion`.
+/// Mailboxes of the roles that hold `accion`, with no role filtered.
+///
+/// FLUJO-BLOQUEO-SOLO-PM: the PO exclusion lives only at the dev-`[bloqueo]`
+/// copy site (`routing.py::_copiar_bloqueo_al_decisor`), never here: `tecnica`
+/// and `po` share a mailbox in the real gestion, and filtering it here would
+/// also silence the technical delegation that `--pide` and
+/// `autorizacion_citada` (registrar/aprobar/mergear) rely on.
 #[must_use]
 pub fn roles_con_autoriza(accion: &str, base: &Path) -> Vec<String> {
     let r = if accion.starts_with("autoriza:") {
@@ -92,18 +98,9 @@ pub fn roles_con_autoriza(accion: &str, base: &Path) -> Vec<String> {
     } else {
         roles_de(config_con_ruta(base).ok().flatten().as_ref())
     };
-    // FLUJO-BLOQUEO-SOLO-PM: the PO mailbox never decides, even when it
-    // declares `autoriza:<tipo>` (in the real gestion `tecnica` and `po`
-    // share a mailbox). With nobody else authorizing, the callers fail
-    // closed to `al-dueno` instead of leaking the copy to the PO.
-    let po = accion
-        .starts_with("autoriza:")
-        .then(|| roles::buzon_de_rol(&r, "po").map(str::to_string))
-        .flatten();
     r.iter()
         .filter(|(_, e)| e.acciones.iter().any(|a| a == accion))
         .filter_map(|(rol, _)| roles::buzon_de_rol(&r, rol).map(str::to_string))
-        .filter(|b| Some(b) != po.as_ref())
         .collect()
 }
 

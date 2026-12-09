@@ -3,7 +3,9 @@
 //! authorization checks of `roles.autorizacion_citada`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::decision_dueno::{autorizacion_citada, exigir_decision_dueno, Exigencia};
+use relay_engine::decision_dueno::{
+    autorizacion_citada, exigir_decision_dueno, roles_con_autoriza, Exigencia,
+};
 use std::path::Path;
 
 fn config(base: &Path, texto: &str) {
@@ -87,25 +89,35 @@ fn a_typed_authorization_counts_only_once_answered_by_its_role() {
     )
     .unwrap();
     assert!(exigir(base, "dueno", "M-7", Some("sin-rojo")).is_ok());
-    // FLUJO-BLOQUEO-SOLO-PM: el buzon del PO nunca decide, aunque declare
-    // autoriza:<tipo>: la misma respuesta desde claude no autoriza (fail-closed).
-    let d2 = tempfile::tempdir().unwrap();
-    let base2 = d2.path();
+}
+
+#[test]
+fn roles_con_autoriza_devuelve_el_buzon_compartido_por_tecnica_y_po() {
+    // FLUJO-BLOQUEO-SOLO-PM R2 (rework del PO): `tecnica` y `po` comparten
+    // buzón en la gestión real; el filtro del PO vive solo en la copia del
+    // [bloqueo] de dev (`routing.py::_copiar_bloqueo_al_decisor`), así que
+    // aquí el buzón compartido sí autoriza y la respuesta técnica cuenta.
+    let d = tempfile::tempdir().unwrap();
+    let base = d.path();
     config(
-        base2,
+        base,
         "[roles.dueno]\nbuzon = \"dueno\"\nacciones = [\"sin-rojo\"]\n\
-         [roles.po]\nbuzon = \"claude\"\nacciones = [\"autoriza:sin-rojo\"]\n",
+         [roles.tecnica]\nbuzon = \"claude\"\nacciones = [\"autoriza:candados-ok\", \"autoriza:sin-rojo\"]\n\
+         [roles.po]\nbuzon = \"claude\"\n",
+    );
+    assert_eq!(
+        roles_con_autoriza("autoriza:candados-ok", base),
+        vec!["claude".to_string()]
     );
     std::fs::write(
-        base2.join("claude.md"),
+        base.join("claude.md"),
         "| M-7 | PM-x | hoy | autorizacion tipo=sin-rojo ticket=T-1 head=- PM=PM-x motivo=rojo ajeno |\n",
     )
     .unwrap();
     std::fs::write(
-        base2.join("PM-x.md"),
+        base.join("PM-x.md"),
         "| M-9 | claude | hoy | [respuesta] OK a M-7 |\n",
     )
     .unwrap();
-    let e = exigir(base2, "dueno", "M-7", Some("sin-rojo")).unwrap_err();
-    assert!(e.contains("no fue respondido"), "{e}");
+    assert!(exigir(base, "dueno", "M-7", Some("sin-rojo")).is_ok());
 }

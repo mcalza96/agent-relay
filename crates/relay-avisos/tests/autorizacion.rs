@@ -99,10 +99,10 @@ fn destino_fail_closed_sin_autorizante_para_todos_los_tipos() {
 
 #[test]
 fn el_buzon_del_po_nunca_decide() {
-    // Candado FLUJO-BLOQUEO-SOLO-PM: la lista que entra a `destino` ya
-    // excluye el buzón del PO (lo filtra `roles_con_autoriza`); el primer
-    // buzón restante sí decide, y una respuesta desde el buzón del PO no
-    // autoriza nada.
+    // Candado FLUJO-BLOQUEO-SOLO-PM: la exclusión del buzón del PO vive en
+    // la copia del [bloqueo] de dev, no en `roles_con_autoriza`; aquí la
+    // lista la decide el llamador y el primer buzón restante sí decide, y una
+    // respuesta desde un buzón fuera de la lista no autoriza nada.
     let sin_po = vec!["tecnica".to_string()];
     assert_eq!(destino(Tipo::Tope, &[], &sin_po), Some("tecnica"));
     let solicitud = "pedido [encargo] autorizacion tipo=tope ticket=AX-1 head=h PM=PM-x motivo=x";
