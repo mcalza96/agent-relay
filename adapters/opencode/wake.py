@@ -84,7 +84,7 @@ NUDGE = (NUDGE_MARK + ": {pm} lleva {minutes} min sin actividad. Relee tu STATUS
          "reportes por verificar, o cupo de devs libre y tickets pending sin dependencia abierta, "
          "avanza ahora. Si todo lo que queda espera al dueño o a otro PM, dilo en una línea: qué "
          "esperas y de quién.")
-# DESPERTAR-CON-MENSAJES: el texto lo construye `inbox.aviso_wake`; aquí no
+# DESPERTAR-CON-MENSAJES: el texto lo construye `relay despertar` (Rust); aquí no
 # queda ni `TEXT` ni formato propio.
 # Cada cuánto corre el barrido instalado (BARRIDO-SIN-CHECK, alcance 3): 300 s,
 # igual que el job operativo cl.jitdata.<repo>.sweep.
@@ -565,69 +565,14 @@ def _dispatch(db, root, pm, sid, text, send) -> bool:
 # Driver opencode: las 3 operaciones del harness (spec despertar-multi-harness).
 # Todo lo que lee la base de opencode o la invoca vive aqui; el bucle vive en
 # scripts/despertar_nucleo.py y este driver solo le inyecta estas operaciones.
-def _encontrar_sesion(db, root, pm) -> str | None:
-    """Del buzon a la sesion del harness."""
-    return _find_session(db, root, pm)
-
 def _sesion_ocupada(db, sid: str) -> bool:
     """Si la sesion tiene un turno activo."""
     return _busy(db, sid)
 
-def _entregar_aviso(db, root, pm, sid: str, texto: str, send) -> bool:
-    """Lleva el aviso sin abrir un turno interactivo."""
-    return _dispatch(db, root, pm, sid, texto, send)
-
 def _run(root: str, pm: str, send=None) -> str:
-    """Wake pm's session while new unread ids arrive. Returns the last decision logged."""
-    # DESPERTAR-SIN-ESPERA (dueno 2026-11-24): con la sesion ocupada el
-    # bucle registra `busy: <sid>` y termina sin dormir; el reintento lo
-    # hace la siguiente pasada, que lleva todo lo no leido junto.
-    if send is None:
-        send = _send_prompt
-    with nucleo.candado_buzon(root, pm) as libre:
-        if not libre:
-            return "another waker is on it"
-        # COSTO-FONDO: sin nada que entregar no se abre la base: el bucle
-        # diría lo mismo ("nothing new unread") tras el scan de sesiones.
-        if not any(m.unread and _buzon().despierta(m.text)
-                   for m in _buzon().messages(root, pm)):
-            return "nothing new unread"
-        db = _db()
-        try:
-            return _loop(db, root, pm, send)
-        finally:
-            db.close()
-
-def _loop(db, root, pm, send) -> str:
-    vista = {"sid": None}
-
-    def _tras(sid: str) -> str | None:
-        if _alert_failed(db, root, pm, sid):
-            return "the turn failed, the PO was told"
-        return None
-
-    def _encontrar():
-        vista["sid"] = _encontrar_sesion(db, root, pm)
-        return vista["sid"]
-
-    return nucleo.bucle_despertar(
-        root, pm,
-        no_leidos=lambda: [m for m in _buzon().messages(root, pm)
-                           if m.unread and _buzon().despierta(m.text)],
-        anunciados=lambda sid: _nucleo().woken_ids(root, pm, sid),
-        encontrar_sesion=_encontrar,
-        ocupada=lambda sid: _sesion_ocupada(db, sid),
-        # El único constructor del aviso vive en inbox; el adapter solo lo llama.
-        construir_aviso=lambda ids: _buzon().aviso_wake(root, pm, vista["sid"]),
-        entregar=lambda sid, texto: _entregar_aviso(db, root, pm, sid, texto, send),
-        registrar_decision=lambda what: _nucleo().log(root, pm, what),
-        mensaje_sin_sesion=lambda: ("skipped: no opencode session registered for this mailbox"
-                                    if _registro().managed(pm) else
-                                    "skipped: no opencode session has run `relay inbox read`"
-                                    " on this mailbox"),
-        observar_ronda=lambda msgs: _nucleo()._stale_bloqueos(root, pm, msgs),
-        avisar_sin_sesion=lambda msgs: _nucleo()._notify_po_bloqueo(root, pm, msgs, "skipped sin sesión"),
-        tras_entregar=_tras)
+    """One wake of pm, in the native binary (WAKE-NATIVE); its decision line."""
+    import wakeup.wake as despertar
+    return despertar.despertar(root, pm)
 
 def _activos(repo: str, minutes: float | None = None, db_path: str = DB, at: float | None = None) -> list[str]:
     """One line per session of repo with activity in the last minutes, newest first.

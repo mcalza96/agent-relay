@@ -84,7 +84,7 @@ def _rotar_si_corresponde(root: str, buzon: str, sid: str, cache: int, lector,
 
     def despertar(_root, pm):
         import wakeup.wake as despertar
-        despertar.despertar(_root, pm, crear=lambda *_: lector)
+        despertar.despertar(_root, pm)
 
     return pm_sessions.rotar_sobre_tope(root, buzon, sid, cache, puerto=lector,
                                         renovar=aplicar, despertar=despertar,

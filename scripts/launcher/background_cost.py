@@ -374,7 +374,7 @@ def medir(n: int = N_POR_TAREA, tope_s: float = TOPE_S) -> int:
         for _ in range(n):
             if time.monotonic() > limite:
                 break
-            despertar.despertar(root, "PM-X")
+            despertar.despertar(root, "PM-X")  # el binario: WAKE-NATIVE
             hechas["despertar"] = hechas.get("despertar", 0) + 1
     finally:
         wake.DB = viejo
