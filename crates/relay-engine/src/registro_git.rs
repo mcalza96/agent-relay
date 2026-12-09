@@ -7,7 +7,6 @@ use crate::merge_encolar::ruta_ticket;
 use crate::merge_previo::en_conflicto;
 use crate::registro_preview::commit;
 use relay_git::arbol::Git;
-use serde_json::Value;
 use std::path::Path;
 
 /// Whether `older` is an ancestor of `newer`; an unknown commit is an error.
@@ -56,20 +55,6 @@ pub fn traer_revision(git: &dyn Git, project: &Path, pr: u64, head: &str) -> Res
     git.correr(project, &["fetch", "origin", &format!("pull/{pr}/head")])
         .map(|_| ())
         .map_err(|e| e.to_string())
-}
-
-fn ticket_de(entry: &Value) -> Option<String> {
-    entry
-        .get("ticket")
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            entry
-                .get("id")
-                .and_then(Value::as_str)
-                .map(|i| i.split("--").next().unwrap_or(i).to_string())
-        })
 }
 
 pub(crate) fn es_epic_rust(gestion: &Path, ticket: &str) -> bool {
