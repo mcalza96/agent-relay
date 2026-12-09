@@ -155,6 +155,31 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
         eprintln!("error: {e}");
         return 2;
     }
+    // Same block as `cmd_depende`: format, anti-cycle (`deps_de_argumento`)
+    // and existence against the derived rows, before building the row, so
+    // no writer path leaves a dep without a row (RUST-68 → RUST-60-ENTREGAR).
+    let ids = match mando::deps_de_argumento(&ticket, &depende) {
+        Ok(ids) => ids,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 2;
+        }
+    };
+    for dep in &ids {
+        if filas::filas(gestion, Some(dep), "STATUS.md").is_empty()
+            && filas::filas(gestion, Some(dep), "STATUS-archivo.md").is_empty()
+        {
+            eprintln!("error: {ticket}: dependencia inexistente {dep}");
+            return 2;
+        }
+    }
+    // Normalized exactly like `cmd_depende` (`ids.join(",")`, `—` when none),
+    // so the row matches a later `depende` write.
+    let depende = if ids.is_empty() {
+        "—".to_string()
+    } else {
+        ids.join(",")
+    };
     let mut candidatas: Vec<PathBuf> = Vec::new();
     if let Ok(epicas) = std::fs::read_dir(gestion) {
         let mut epicas: Vec<PathBuf> = epicas
