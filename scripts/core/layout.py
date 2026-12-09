@@ -87,7 +87,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.gate": ("gate", "runner"),
     "dw.gate_estado": ("gate", "gate_status"),
     "gate_cola": ("gate", "queue"),
-    "trinquete": ("gate", "ratchet"),
     "frontera": ("gate", "boundary"),
     "candados": ("gate", "lock_scan"),  # RUST-41 R7: escaneo de candados fuera de boundary (R5)
     # wakeup (2) — el paquete se llama wakeup/ (DUDA 2b)
@@ -106,15 +105,11 @@ MODULES: dict[str, tuple[str, str]] = {
     "stale_worktrees": ("sweep", "stale_worktrees"),
     "archivo_sesiones": ("core", "session_archive"),  # CORTE-CAPAS-FONDO R3: primitiva baja (solo archivos de sesión)
     "skill_al_dia": ("sweep", "skill_sync"),
-    "away": ("worktree", "away"),  # MERGE-URGENTE-NOCHE: owner-away window and the PO's urgent merge
     # cli (4)
     "relay": ("cli", "relay"),
     "dev_worktree": ("cli", "dev_worktree"),
     "wake": ("cli", "wake"),
     # dist (4)
-    "build": ("dist", "build"),
-    "publicar": ("dist", "publish"),
-    "update": ("dist", "update"),
     "install": ("dist", "install"),
 }
 

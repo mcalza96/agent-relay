@@ -26,6 +26,7 @@ pub mod heredado;
 pub mod junit;
 mod nulo;
 pub mod paso;
+pub mod ratchet;
 pub mod resumen;
 pub mod runner;
 pub mod tipos_test;
