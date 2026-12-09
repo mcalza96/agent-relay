@@ -320,11 +320,34 @@ pub fn despierta(texto: &str, sender: &str) -> bool {
     DESPIERTAN.contains(&etiqueta.as_str())
         || !INFORMATIVAS.contains(&etiqueta.as_str())
         || aviso_imperativo(texto)
+        || (etiqueta == "respuesta" && cita_mensaje(texto))
+}
+
+/// An answer that cites a message (`M-<digits>`) answers a question the
+/// recipient asked and may be waiting on: it wakes, unlike a bare report.
+fn cita_mensaje(texto: &str) -> bool {
+    texto.match_indices("M-").any(|(i, _)| {
+        texto[i + 2..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit())
+            && texto[..i]
+                .chars()
+                .last()
+                .is_none_or(|c| !c.is_alphanumeric())
+    })
 }
 
 #[cfg(test)]
 mod tests_despierta {
     use super::despierta;
+
+    #[test]
+    fn an_answer_citing_a_message_wakes_and_a_bare_answer_does_not() {
+        assert!(despierta("[respuesta] M-7910: D-228 is gone", "claude"));
+        assert!(!despierta("[respuesta] D-228 is gone", "claude"));
+        assert!(!despierta("[respuesta] see ATM-12", "claude"));
+    }
 
     #[test]
     fn people_wake_by_label_and_informative_ones_only_with_an_imperative() {
