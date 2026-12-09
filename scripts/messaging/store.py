@@ -60,7 +60,8 @@ def despierta(texto: str, sender: str = "", clase: str | None = None) -> bool:
     """SISTEMA: modo de la clase; humanos y PO: la etiqueta de siempre."""
     if sender in SISTEMA: return ruteo.despierta_por_modo(clase or ruteo.clase_de(texto))
     et = (m.group(1).lower() if (m := ETIQUETA_RE.match(texto or "")) else "")
-    return et in DESPIERTAN or et not in INFORMATIVAS or bool(_aviso_imperativo(texto))
+    return (et in DESPIERTAN or et not in INFORMATIVAS or bool(_aviso_imperativo(texto))
+            or (et == "respuesta" and bool(re.search(r"(?<![0-9A-Za-z])M-[0-9]", texto or ""))))
 
 
 def aviso_no_respuesta(root: str, sender: str) -> str:
