@@ -186,11 +186,22 @@ pub fn abrir(
             params![t.para, resultado.id, format!("trabado:{}", t.clase)],
         )?;
         lineas.push(format!(
-            "trabado {} ({}) → {}: {}",
+            "{PREFIJO}{} ({}) → {}: {}",
             t.ticket, t.clase, t.para, resultado.id
         ));
     }
     Ok(lineas)
+}
+
+/// Head of a line whose stuck-ticket `[encargo]` reached a mailbox.
+const PREFIJO: &str = "trabado ";
+
+/// The mailbox an [`abrir`] line wrote to, if it wrote to one.
+#[must_use]
+pub fn avisado(linea: &str) -> Option<&str> {
+    let resto = linea.strip_prefix(PREFIJO)?;
+    let (_, tras) = resto.split_once(" → ")?;
+    tras.split_once(": ").map(|(para, _)| para)
 }
 
 /// Closes this module's open obligations whose ticket is no longer stuck for

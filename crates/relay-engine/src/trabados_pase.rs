@@ -71,7 +71,13 @@ pub fn pasar(
         Err(e) => lineas.push(format!("trabados: {e}")),
     }
     match abrir(base, raiz, &vigentes, &tecnica, ahora, cuando) {
-        Ok(l) => lineas.extend(l),
+        Ok(l) => {
+            // A new [encargo] that nobody wakes waits for the next message.
+            for buzon in l.iter().filter_map(|x| relay_avisos::trabados::avisado(x)) {
+                ejecutor.despertar(buzon);
+            }
+            lineas.extend(l);
+        }
         Err(e) => lineas.push(format!("trabados: {e}")),
     }
     lineas

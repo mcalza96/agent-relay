@@ -29,6 +29,9 @@ pub struct Reporte {
     pub omitidas: usize,
     /// Human lines, one per delivery plus a summary.
     pub lineas: Vec<String>,
+    /// Mailboxes that got a new message this pass: each is woken once at
+    /// the end, so a reminder reaches a PM that was busy at the original.
+    pub despertar: std::collections::BTreeSet<String>,
 }
 
 /// One undelivered `outbox` row.
@@ -48,6 +51,10 @@ pub trait Ejecutor {
     fn buzon_de_rol(&self, rol: &str) -> Option<String>;
     /// Publishes the `agent-relay/gate` status of `head` for `pedido`.
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String>;
+    /// Wakes the session of `buzon` after a new message lands there. A
+    /// message written without a wake waits for the next one: a PM that was
+    /// busy when the original arrived never sees its reminder.
+    fn despertar(&self, buzon: &str);
 }
 
 /// Mailbox of a recipient: the PM by branch, any other role by registry.
@@ -222,6 +229,7 @@ fn enviar(
         return Ok(());
     }
     reporte.lineas.push(format!("{buzon}: {}", resultado.id));
+    reporte.despertar.insert(buzon.to_string());
     Ok(())
 }
 
@@ -320,6 +328,9 @@ pub fn pasar(
     }
     pasar_encargos(base, raiz, ahora, &cuando, ejecutor, &mut reporte)?;
     for linea in crate::terminados::pasar_si_toca(base, raiz, ahora) {
+        if let Some(pm) = crate::terminados::avisado(&linea) {
+            reporte.despertar.insert(pm.to_string());
+        }
         reporte.lineas.push(linea);
     }
     let dia = cuando.get(..10).unwrap_or(&cuando);
@@ -332,6 +343,9 @@ pub fn pasar(
         "avisos: {} entregados, {} escalados, {} omitidos",
         reporte.entregados, reporte.escalados, reporte.omitidas
     ));
+    for buzon in &reporte.despertar {
+        ejecutor.despertar(buzon);
+    }
     Ok(reporte)
 }
 
