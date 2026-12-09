@@ -10,8 +10,11 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// `umbrales.cupo_maquina`: one cap for the whole machine.
-pub const CUPO_MAQUINA: usize = 12;
+/// The machine cap of this user (`[topes] devs_maquina`, default 12).
+#[must_use]
+pub fn tope() -> usize {
+    crate::cupo::cupo_maquina(casa().as_deref())
+}
 
 fn real(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
@@ -96,7 +99,7 @@ pub fn puede(
         )
     };
     puede_lanzar(
-        CUPO_MAQUINA,
+        tope(),
         &conteo,
         &yo_s,
         &espera,

@@ -160,7 +160,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
             self.root,
             vivos,
             desconocidos,
-            super::cupo_maquina::CUPO_MAQUINA,
+            super::cupo_maquina::tope(),
             razon,
         );
     }

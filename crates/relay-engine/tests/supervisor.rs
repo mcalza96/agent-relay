@@ -123,9 +123,10 @@ fn cupo_lleno_rechaza() {
     assert_eq!(cupo.vivos_de("p1"), 1);
 }
 
-/// Guaranteed share (owner, 2026-12-09): each project has 4 of the 12
-/// slots; free slots are lent. `a` 8 + `b` 4 is legal; a new `c` with demand
-/// stops `a` from taking more, and `c` launches up to its 4.
+/// Guaranteed share (owner, 2026-12-09): the cap over the registered
+/// projects, 12 over 3 = 4 each; free slots are lent. `a` 8 + `b` 4 is
+/// legal; `c` with demand stops `a` from taking more and gets up to its 4.
+/// Another user's cap and projects change the share (10 over 2 = 5).
 #[test]
 fn parte_justa_por_proyecto() {
     let sanos = Recursos::default();
@@ -134,18 +135,15 @@ fn parte_justa_por_proyecto() {
         v.iter().map(|(k, n)| ((*k).to_string(), *n)).collect()
     };
 
-    let solo = h(&[("a", 4), ("b", 0)]);
+    let solo = h(&[("a", 4), ("b", 0), ("c", 0)]);
     let (puede, razon) = puede_lanzar(tope, &solo, "a", &|_| false, &sanos, 20.0);
     assert!(puede, "sin demanda ajena se presta lo libre: {razon:?}");
 
-    let ocho_cuatro = h(&[("a", 7), ("b", 4)]);
-    let (puede, razon) = puede_lanzar(tope, &ocho_cuatro, "a", &|_| true, &sanos, 20.0);
-    assert!(
-        puede,
-        "b ya tiene sus 4: a sube a 8 aunque b espere: {razon:?}"
-    );
+    let ocho_cuatro = h(&[("a", 7), ("b", 4), ("c", 0)]);
+    let (puede, razon) = puede_lanzar(tope, &ocho_cuatro, "a", &|o| o == "b", &sanos, 20.0);
+    assert!(puede, "b ya tiene sus 4: a sube a 8: {razon:?}");
 
-    let b_bajo = h(&[("a", 6), ("b", 3)]);
+    let b_bajo = h(&[("a", 6), ("b", 3), ("c", 0)]);
     let (puede, razon) = puede_lanzar(tope, &b_bajo, "a", &|o| o == "b", &sanos, 20.0);
     assert!(!puede, "b bajo sus 4 con demanda: a sobre 4 espera");
     assert!(razon
@@ -154,7 +152,7 @@ fn parte_justa_por_proyecto() {
 
     let llega_c = h(&[("a", 8), ("b", 3), ("c", 0)]);
     let (puede, _) = puede_lanzar(tope, &llega_c, "c", &|_| true, &sanos, 20.0);
-    assert!(puede, "c entra bajo su prioridad");
+    assert!(puede, "c entra bajo su parte");
     let (puede, _) = puede_lanzar(tope, &llega_c, "a", &|o| o == "c", &sanos, 20.0);
     assert!(!puede, "a sobre 4 cede a c");
 
@@ -162,6 +160,32 @@ fn parte_justa_por_proyecto() {
     let (puede, razon) = puede_lanzar(tope, &lleno, "c", &|_| true, &sanos, 20.0);
     assert!(!puede, "máquina llena: c espera a que a libere");
     assert!(razon.unwrap_or_default().contains("sin cupo"));
+
+    let otro_usuario = h(&[("a", 5), ("b", 2)]);
+    let (puede, razon) = puede_lanzar(10, &otro_usuario, "a", &|_| true, &sanos, 20.0);
+    assert!(!puede, "10 sobre 2 = 5: a en su parte cede a b");
+    assert!(razon.unwrap_or_default().contains("(5/5)"));
+}
+
+/// The machine cap is each user's: `[topes] devs_maquina`, default 12.
+#[test]
+fn cupo_maquina_del_usuario() {
+    use relay_engine::cupo::cupo_maquina;
+    let tmp = tempfile::tempdir().expect("tmp");
+    assert_eq!(cupo_maquina(None), 12);
+    assert_eq!(cupo_maquina(Some(tmp.path())), 12, "sin config.toml");
+    std::fs::write(
+        tmp.path().join("config.toml"),
+        "[topes]\ndevs_maquina = 9\n",
+    )
+    .expect("w");
+    assert_eq!(cupo_maquina(Some(tmp.path())), 9);
+    std::fs::write(
+        tmp.path().join("config.toml"),
+        "[topes]\ndevs_maquina = 0\n",
+    )
+    .expect("w");
+    assert_eq!(cupo_maquina(Some(tmp.path())), 12, "0 no es un tope");
 }
 
 /// GUARDA-RECURSOS: low disk refuses before the quota, naming both amounts.

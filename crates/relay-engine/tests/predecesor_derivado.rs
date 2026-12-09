@@ -72,3 +72,29 @@ fn a_receipt_without_ticket_is_read_by_its_id() {
         "{rechazo:?}"
     );
 }
+
+/// A dropped predecessor does not hold its successor (RUST-90-HARNESS was
+/// dropped premise-false and still refused RUST-91C).
+#[test]
+fn a_dropped_predecessor_does_not_hold_the_launch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let g = tmp.path().join("gestion");
+    std::fs::create_dir_all(g.join("epic-x/tickets")).unwrap();
+    std::fs::create_dir_all(g.join("inbox/.lanzar")).unwrap();
+    std::fs::write(
+        g.join("epic-x/STATUS.md"),
+        "| Ticket | PM | Depende | Estado | Nota | Archivo | Actualizado |\n\
+         |---|---|---|---|---|---|---|\n\
+         | PRED-1 primero | PM-x | — | dropped 2026-12-09 (premise-false) | — | epic-x/tickets/PRED-1.md | 2026-12-09 |\n\
+         | SUC-1 después | PM-x | PRED-1 | pending 2026-12-08 | — | epic-x/tickets/SUC-1.md | 2026-12-08 |\n",
+    )
+    .unwrap();
+    for t in ["PRED-1", "SUC-1"] {
+        std::fs::write(g.join(format!("epic-x/tickets/{t}.md")), format!("# {t}\n")).unwrap();
+    }
+    let rechazo = relay_engine::launch_check::refusal(&g, "SUC-1", None, false);
+    assert!(
+        !rechazo.as_deref().unwrap_or("").contains("predecesor"),
+        "{rechazo:?}"
+    );
+}
