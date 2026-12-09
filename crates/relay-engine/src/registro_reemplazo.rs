@@ -1,4 +1,4 @@
-//! D-332 replacement check of `registrar-pr` (REEMPLAZO-CHEQUEO-NATIVO). The
+//! Replacement check of `registrar-pr` (REEMPLAZO-CHEQUEO-NATIVO). The
 //! PR body maps every deleted Python test to a native one:
 //! `Replacement: crates/<crate>/<path>.rs::<test>`. Everything here is fatal
 //! at registration, like the other pre-signature checks.
@@ -86,12 +86,12 @@ fn nombre_test(l: &str) -> Option<String> {
     n.starts_with("test").then(|| n.to_string())
 }
 
-/// `(total, rust test lines added, python test lines deleted)` of the diff.
-fn medir(git: &dyn Git, project: &Path, rango: &str) -> Result<(i64, i64, i64), String> {
+/// Net production Python lines of the diff (`.py` outside any `tests` dir).
+fn python_neto(git: &dyn Git, project: &Path, rango: &str) -> Result<i64, String> {
     let n = git
         .correr(project, &["diff", "--numstat", "--no-renames", rango])
         .map_err(|e| e.to_string())?;
-    let (mut total, mut rust_tests, mut py_tests) = (0i64, 0i64, 0i64);
+    let mut neto = 0i64;
     for l in n.lines() {
         let p: Vec<&str> = l.split('\t').collect();
         let (Some(Ok(a)), Some(Ok(b)), Some(f)) = (
@@ -101,20 +101,11 @@ fn medir(git: &dyn Git, project: &Path, rango: &str) -> Result<(i64, i64, i64), 
         ) else {
             continue;
         };
-        let es_test = f.split('/').any(|c| c == "tests");
-        if f.ends_with(".py") {
-            total += a - b;
-            if es_test {
-                py_tests += b;
-            }
-        } else if f.ends_with(".rs") {
-            total += a - b;
-            if es_test {
-                rust_tests += a;
-            }
+        if f.ends_with(".py") && !f.split('/').any(|c| c == "tests") {
+            neto += a - b;
         }
     }
-    Ok((total, rust_tests, py_tests))
+    Ok(neto)
 }
 
 /// `Excepción: M-NNN` must cite a real `| M-NNN |` row of the inbox.
@@ -186,16 +177,15 @@ pub fn exigir_reemplazos(
             ));
         }
     }
-    let (total, rust_tests, py_tests) = medir(git, project, &rango)?;
-    let ratio_ok = rust_tests * 2 <= py_tests;
-    if total < 0 && ratio_ok {
+    // Owner 2026-12-08: Rust has no cap and no test ratio while migrating;
+    // an epic-rust ticket only must not grow production Python.
+    let neto = python_neto(git, project, &rango)?;
+    if neto <= 0 {
         return Ok(());
     }
     excepcion_real(cuerpo, inbox).map_err(|e| {
-        let causa = format!(
-            "D-332 total {total:+} (needs < 0), Rust tests {rust_tests} vs {py_tests} deleted \
-             Python test lines (needs <= 50%)"
-        );
+        let causa =
+            format!("production Python grows {neto:+} lines (an epic-rust ticket must not)");
         if e.is_empty() {
             format!("{causa}; add `Excepción: M-NNN` citing the owner's message")
         } else {
