@@ -18,20 +18,24 @@ const VALORES: [&str; 7] = [
     "--harness",
 ];
 
-/// The relay that runs the consumer: the installed skill's binary, never a
-/// dev worktree's (`invoca_consumidor`).
-fn relay() -> PathBuf {
-    let instalado = relay_engine::lanzador::comprobar::skill().join("bin/relay");
-    if instalado.is_file() {
-        instalado
-    } else {
-        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"))
-    }
+/// The relay that runs the consumer: the installed skill's binary, never the
+/// caller's (`invoca_consumidor`). `None` while the skill has no binary (a
+/// reinstall is replacing it): falling back to the caller once let a
+/// `target/debug/relay` own the launcher lock for minutes (2026-12-09).
+pub fn relay_instalado(skill: &Path) -> Option<PathBuf> {
+    let instalado = skill.join("bin/relay");
+    instalado.is_file().then_some(instalado)
 }
 
 /// Fires the `lanzar` consumer event (`projects.suelto("lanzar", root)`).
+///
+/// Without an installed binary it fires nothing: the motor's own tick takes
+/// the queue.
 pub fn evento_lanzar(root: &Path) {
-    let argv_relay = relay();
+    let Some(argv_relay) = relay_instalado(&relay_engine::lanzador::comprobar::skill()) else {
+        eprintln!("relay: sin binario instalado en la skill; el motor toma la cola");
+        return;
+    };
     let argv = vec![
         argv_relay.to_string_lossy().into_owned(),
         "lanzar".into(),
@@ -109,5 +113,21 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("error: {e}");
             2
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::relay_instalado;
+
+    #[test]
+    fn a_skill_without_binary_fires_no_consumer() {
+        let dir = std::env::temp_dir().join(format!("relay-sin-bin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        assert_eq!(relay_instalado(&dir), None);
+        std::fs::write(dir.join("bin/relay"), "").unwrap();
+        assert_eq!(relay_instalado(&dir), Some(dir.join("bin/relay")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
