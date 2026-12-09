@@ -3,7 +3,7 @@
 //! Which mailbox a session claims, from what its own store shows: its title
 //! and the raw rows of its mailbox reads and sends. Only primary-key lookups
 //! and LIKE-prefiltered single-session scans run, so the transcript is never
-//! folded. Mirrors `adapters/opencode/detalle_sesion.py::_contexto_reclamo`.
+//! folded. The full detail now lives native in [`crate::detalle`].
 #![forbid(unsafe_code)]
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
