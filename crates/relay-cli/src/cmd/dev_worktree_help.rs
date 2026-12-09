@@ -86,7 +86,7 @@ mod tests {
         for action in KNOWN {
             let line = HELP
                 .lines()
-                .find(|l| l.split_whitespace().nth(0) == Some(*action));
+                .find(|l| l.split_whitespace().next() == Some(*action));
             assert!(line.is_some(), "{action}");
         }
     }
