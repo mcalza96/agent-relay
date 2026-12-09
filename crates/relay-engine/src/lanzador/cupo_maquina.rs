@@ -5,7 +5,7 @@
 
 use super::vivos::vivos_en;
 use crate::contexto::proyectos_registrados;
-use crate::cupo::{puede_lanzar, sondear, DISCO_MIN_GB_DEFAULT};
+use crate::cupo::{puede_lanzar, DISCO_MIN_GB_DEFAULT};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -55,11 +55,15 @@ pub fn gestiones() -> Vec<PathBuf> {
 }
 
 /// `(puede, motivo)` for launching one more dev from `gestion`, whose own
-/// live count is `vivos_local`.
+/// live count is `vivos_local`, with the machine's resources probed by the
+/// caller (`cupo::sondear`): the quota rule never reads the real disk, so a
+/// test of it cannot go red when the machine runs low (2026-12-09: 10 gate
+/// reds on `cupo_lanzador_demanda` while the disk sat under 20 GB).
 pub fn puede(
     gestion: &Path,
     vivos_local: usize,
     corriendo: &dyn Fn(&Value) -> Option<bool>,
+    recursos: &crate::cupo::Recursos,
 ) -> (bool, Option<String>) {
     let yo = real(gestion);
     let mut todas = gestiones();
@@ -103,7 +107,7 @@ pub fn puede(
         &conteo,
         &yo_s,
         &espera,
-        &sondear(&yo),
+        recursos,
         DISCO_MIN_GB_DEFAULT,
     )
 }
