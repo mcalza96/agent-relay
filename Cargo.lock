@@ -713,6 +713,7 @@ dependencies = [
  "nix",
  "proptest",
  "relay-core",
+ "relay-harness",
  "relay-log",
  "relay-notify",
  "rusqlite",

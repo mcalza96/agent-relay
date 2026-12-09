@@ -12,9 +12,8 @@ reap cada 10 min sobre todas las sesiones, ahora en el evento de cada dev:
 - **Herramienta larga:** callado con una herramienta corriendo más de
   `busy_largo_min`, se avisa al PO y al asistente una vez, sin cortar (antes
   `vigilar.avisar_busy_largo`).
-- **EOF sin corte:** el aviso de dev terminado de siempre
-  (`wake_nucleo.detectar_terminados` solo para esta sesión); un job pendiente
-  se cita sin esperarlo (decisión (b)).
+- **EOF sin corte:** el aviso de dev terminado vive en Rust
+  (`relay avisos pasar`); el drenador solo suelta el tick.
 
 Al final, el tick suelto de ese buzón. Best-effort: nada de esto tumba al
 drenador.
@@ -105,8 +104,8 @@ class Vigia:
 
     def eof(self) -> None:
         try:
-            sid = self._sid()
             if self.cortado == "corte":
+                sid = self._sid()
                 self._enviar("tecnico", (
                     f"[bloqueo] {self._entry.get('ticket')} {sid}: turno dev sin salida "
                     f"{round(self._callado * self.plazo_s / umbrales.SEG_POR_MIN)} min; el drenador "
@@ -114,10 +113,6 @@ class Vigia:
                     pm=self._pm())
                 wake_nucleo._registrar_vigilante(self._root, sid, self._callado * self.plazo_s,
                                                  "bloqueo", "EOF tras el corte")
-            elif self.cortado is None and sid:
-                ses = [{"id": sid, "buzon": self._pm(), "ticket": self._entry.get("ticket")}]
-                wake_nucleo.detectar_terminados(self._h, self._root, candidatas={sid},
-                                                sesiones=ses, esperar_job=False)
         except Exception as e:
             wake_nucleo.log(self._root, "vigilante", f"EOF falló: {e}")
         finally:

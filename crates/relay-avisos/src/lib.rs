@@ -13,10 +13,13 @@ pub mod drenar;
 pub mod dueno;
 pub mod encargos;
 pub mod envio;
+pub mod evidencia;
 pub mod identidad;
+pub mod limpieza;
 pub mod obligaciones;
 pub mod resuelto;
 pub mod ruteo;
+pub mod terminados;
 pub mod trabados;
 
 pub use autorizacion::{Decision, Denegado, Marca, Tipo};
