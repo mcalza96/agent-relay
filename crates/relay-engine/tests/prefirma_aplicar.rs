@@ -124,6 +124,59 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
 }
 
 #[test]
+fn una_devolucion_abre_obligacion_con_objeto_que_solo_cierra_el_hecho() {
+    let d = repo();
+    let p = d.path();
+    commit(p, "a.txt", "uno\n");
+    git(p, &["checkout", "-qb", "pr"]);
+    let head = commit(p, "a.txt", "pr\n");
+    git(p, &["checkout", "-q", "main"]);
+    let main = commit(p, "a.txt", "main\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    let recibo = root.join(".lanzar/T-1--PM-x--1.delivery");
+    std::fs::write(&recibo, r#"{"id": "T-1--PM-x--1", "status": "delivered"}"#).unwrap();
+    let entry =
+        json!({"id": "T-1--PM-x--1", "project": p.to_str().unwrap(), "base": main, "pm": "PM-x"});
+    let data = json!({"pr": 7, "pr_repo": "owner/app", "pr_head": head});
+
+    let r = aplicar(root, &entry, &data, &GitCli, &Mundo).unwrap();
+    assert!(r.is_none(), "a returned PR emits no notice");
+    let pm = std::fs::read_to_string(root.join("PM-x.md")).unwrap();
+    assert!(
+        pm.contains("[bloqueo] prefirma: la PR #7 vuelve al PM; merge-tree: conflicto en a.txt"),
+        "{pm}"
+    );
+
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).expect("db");
+    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    let e = filas.into_iter().next().unwrap();
+    assert_eq!(e.para, "PM-x");
+    assert_eq!(e.de, "registrar-pr");
+    assert_eq!(
+        e.objeto.as_deref(),
+        Some(format!("pr:owner/app#7@{head}").as_str())
+    );
+
+    // The ack only marks the message read: the obligation stays open until
+    // the PR moves.
+    let buzon = relay_notify::mailbox::Mailbox::new(root, "PM-x").expect("mailbox");
+    let ids: Vec<String> = buzon
+        .messages()
+        .expect("messages")
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    buzon
+        .ack(&ids, "2026-12-07T12:01:00-03:00", "PM-x")
+        .expect("ack");
+    assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
+    assert_eq!(relay_log::encargos::cumplido(&base, &e).expect("q"), None);
+}
+
+#[test]
 fn sin_hallazgos_devuelve_la_salida_para_el_aviso() {
     let d = repo();
     let p = d.path();

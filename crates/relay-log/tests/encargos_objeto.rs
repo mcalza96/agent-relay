@@ -2,7 +2,7 @@
 //! event of that object after its watermark; nothing else fulfils it.
 #![allow(clippy::expect_used)]
 
-use relay_log::encargos::{abiertos, abrir, cumplido, objeto_valido, Encargo};
+use relay_log::encargos::{abiertos, abrir, cumplido, objeto_valido, pr_de_objeto, Encargo};
 use rusqlite::{params, Connection};
 
 const TS: &str = "2026-12-08 18:22 +0000";
@@ -46,6 +46,123 @@ fn only_pr_and_ticket_objects_are_valid() {
     ] {
         assert!(!objeto_valido(malo), "{malo}");
     }
+}
+
+#[test]
+fn new_pr_object_shapes_validate_and_parse() {
+    for ok in [
+        "pr:1288",
+        "pr:1288@aaa",
+        "pr:owner/app#1288@aaa",
+        "pr:o-r.app_1#7@abcdef123456",
+    ] {
+        assert!(objeto_valido(ok), "{ok}");
+    }
+    for malo in [
+        "pr:",
+        "pr:12a",
+        "pr:@aaa",
+        "pr:#7@aaa",
+        "pr:repo#@aaa",
+        "pr:repo#7@",
+        "pr:0",
+        "pr:0@aaa",
+        "pr:repo#0@aaa",
+        "pr:ow ner/app#7@aaa",
+        "pr:repo#7@a a",
+        "ticket:",
+        "issue:3",
+        "1288",
+    ] {
+        assert!(!objeto_valido(malo), "{malo}");
+    }
+    assert_eq!(pr_de_objeto("pr:1288"), Some((None, 1288, None)));
+    assert_eq!(
+        pr_de_objeto("pr:1288@aaa"),
+        Some((None, 1288, Some("aaa".to_string())))
+    );
+    assert_eq!(
+        pr_de_objeto("pr:owner/app#7@abc"),
+        Some((Some("owner/app".to_string()), 7, Some("abc".to_string())))
+    );
+    assert_eq!(pr_de_objeto("ticket:X"), None);
+    assert_eq!(pr_de_objeto("pr:12a"), None);
+}
+
+#[test]
+fn a_full_pr_object_opens_with_its_head_and_ignores_other_repos() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db = base(tmp.path());
+    recibo(
+        &db,
+        "T--1",
+        r#"{"status":"delivered","pr":7,"pr_repo":"owner/app","pr_head":"aaa"}"#,
+    );
+    abrir(
+        &db,
+        "PM-e",
+        "M-1",
+        "mergear",
+        TS,
+        Some("pr:owner/app#7@aaa"),
+    )
+    .expect("open");
+    let e = uno(&db, "M-1");
+    assert_eq!(e.head.as_deref(), Some("aaa"), "head comes from the object");
+    assert_eq!(
+        cumplido(&db, &e).expect("q"),
+        None,
+        "events before the watermark"
+    );
+
+    // Same number, another repo: not this PR.
+    recibo(
+        &db,
+        "T--2",
+        r#"{"status":"delivered","pr":7,"pr_repo":"other/repo","pr_head":"bbb"}"#,
+    );
+    assert_eq!(cumplido(&db, &e).expect("q"), None, "another repo");
+
+    // Same repo, same head rewritten: nothing new.
+    recibo(
+        &db,
+        "T--2",
+        r#"{"status":"delivered","pr":7,"pr_repo":"owner/app","pr_head":"aaa"}"#,
+    );
+    assert_eq!(cumplido(&db, &e).expect("q"), None, "same head");
+
+    // A legacy recibo without a repo still matches by number.
+    recibo(
+        &db,
+        "T--2",
+        r#"{"status":"delivered","pr":7,"pr_head":"ccc"}"#,
+    );
+    assert_eq!(
+        cumplido(&db, &e).expect("q").as_deref(),
+        Some("pr 7 registrada en ccc")
+    );
+
+    // The close ends it: open past the delivery so the close is first.
+    abrir(
+        &db,
+        "PM-e",
+        "M-2",
+        "mergear",
+        TS,
+        Some("pr:owner/app#7@ccc"),
+    )
+    .expect("open");
+    let e = uno(&db, "M-2");
+    assert_eq!(e.head.as_deref(), Some("ccc"));
+    recibo(
+        &db,
+        "T--3",
+        r#"{"status":"closed","pr":7,"pr_repo":"owner/app","pr_head":"ccc"}"#,
+    );
+    assert_eq!(
+        cumplido(&db, &e).expect("q").as_deref(),
+        Some("pr 7 closed (T--3)")
+    );
 }
 
 #[test]

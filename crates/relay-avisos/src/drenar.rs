@@ -376,9 +376,17 @@ fn pasar_encargos(
             continue;
         }
         // A system sender takes no reply (`inbox send --to <sistema>` is
-        // refused), so its rows never remind nor escalate: they only close
-        // when their fact resolves above.
-        if es_sistema(&e.de) {
+        // refused), so its rows stay silent unless they are PR obligations
+        // the system opened for the PM (PR-AVISO-OBLIGACION, object
+        // `pr:...`): those remind and escalate like any other, and close
+        // when their fact resolves above. Any other system row (no object,
+        // or a non-PR object such as `ticket:...`) never reminds.
+        if es_sistema(&e.de)
+            && !e
+                .objeto
+                .as_deref()
+                .is_some_and(|o| relay_log::encargos::pr_de_objeto(o).is_some())
+        {
             continue;
         }
         let Some(abierta) = crate::obligaciones::epoch_of(&e.abierta_ts) else {
@@ -390,7 +398,11 @@ fn pasar_encargos(
             continue;
         }
         let antes = reporte.lineas.len();
-        let texto = recordatorio(&e, &inbox);
+        // The PO mailbox is the one the project declares for the `po`
+        // role (same resolver as `inbox send` and `al-dueño`), never a
+        // literal `PO.md` nobody reads.
+        let po = buzon_de("po", "", ejecutor);
+        let texto = recordatorio(&e, &inbox, &po);
         enviar(raiz, &e.para, &texto, cuando, "", &clave(&e, ""), reporte)?;
         if paso == Paso::Escalar {
             let buzon = buzon_de("tecnica", "", ejecutor);

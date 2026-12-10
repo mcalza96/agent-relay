@@ -2,11 +2,12 @@
 //!
 //! The mailbox ack only says a message was read; it never closes an
 //! `[encargo]` (owner 2026-12-08). A row opens when `relay inbox send`
-//! delivers an `[encargo]` to a PM mailbox and closes only on a recorded fact:
-//! a message from that PM with `--re M-NNN`, or (T1f) an event on the object
-//! the sender declared with `--objeto pr:N|ticket:ID`, read from `eventos`
-//! after the watermark taken when it opened. `relay avisos pasar` closes the
-//! fulfilled rows and reminds and escalates the rest
+//! delivers an `[encargo]` to a PM mailbox (or a system notice opens one
+//! explicitly with `abrir`) and closes only on a recorded fact: a message
+//! from that PM with `--re M-NNN`, or (T1f) an event on the object the
+//! sender declared (`pr:<repo>#<N>@<head>`, `ticket:ID`), read from
+//! `eventos` after the watermark taken when it opened. `relay avisos pasar`
+//! closes the fulfilled rows and reminds and escalates the rest
 //! (`relay_avisos::encargos`). No message text is parsed beyond the label the
 //! sender command already validates.
 
@@ -25,7 +26,7 @@ pub struct Encargo {
     pub de: String,
     /// Opening instant, as the mailbox stamps it.
     pub abierta_ts: String,
-    /// Declared object (`pr:1288`, `ticket:RUST-84B-FIRMAS`), if any.
+    /// Declared object (`pr:<repo>#<N>@<head>`, `ticket:RUST-84B-FIRMAS`), if any.
     pub objeto: Option<String>,
     /// Last `eventos.id` when it opened: only later events fulfil it.
     pub desde: i64,
@@ -36,10 +37,13 @@ pub struct Encargo {
 /// Recibo statuses that end a PR or a ticket's request.
 const FINALES: &[&str] = &["closed", "discarded", "descartado"];
 
-/// `pr:<digits>` or `ticket:<ID>`; anything else is refused before writing.
+/// `pr:<digits>`, `pr:<digits>@<head>`, `pr:<repo>#<digits>@<head>` or
+/// `ticket:<ID>`; anything else is refused before writing.
 pub fn objeto_valido(objeto: &str) -> bool {
+    if pr_de_objeto(objeto).is_some() {
+        return true;
+    }
     match objeto.split_once(':') {
-        Some(("pr", n)) => !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()),
         Some(("ticket", id)) => {
             !id.is_empty()
                 && id
@@ -48,6 +52,47 @@ pub fn objeto_valido(objeto: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// (`repo`, number, `head`) of a `pr:` object; `None` when it is not one.
+///
+/// Accepted shapes: `pr:<digits>` (legacy), `pr:<digits>@<head>` and
+/// `pr:<repo>#<digits>@<head>`. The repo never holds whitespace or
+/// `:`, `#`, `@`; the head neither. `0` is no PR number.
+pub fn pr_de_objeto(objeto: &str) -> Option<(Option<String>, u64, Option<String>)> {
+    let resto = objeto.strip_prefix("pr:")?;
+    if resto.is_empty() {
+        return None;
+    }
+    let (repo, resto) = match resto.split_once('#') {
+        Some((r, x)) => (Some(r), x),
+        None => (None, resto),
+    };
+    if let Some(r) = repo {
+        if r.is_empty() || r.bytes().any(|b| b.is_ascii_whitespace()) || r.contains([':', '#', '@'])
+        {
+            return None;
+        }
+    }
+    let (num_txt, head) = match resto.split_once('@') {
+        Some((n, h)) => (n, Some(h)),
+        None => (resto, None),
+    };
+    if num_txt.is_empty() || !num_txt.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let num: u64 = num_txt.parse().ok()?;
+    if num == 0 {
+        return None;
+    }
+    if let Some(h) = head {
+        if h.is_empty() || h.bytes().any(|b| b.is_ascii_whitespace()) || h.contains([':', '#', '@'])
+        {
+            return None;
+        }
+        return Some((repo.map(str::to_string), num, Some(h.to_string())));
+    }
+    Some((repo.map(str::to_string), num, None))
 }
 
 /// Add the T1f columns to a table created by T1e (idempotent).
@@ -80,19 +125,12 @@ pub fn abrir(
 ) -> Result<(), Error> {
     let desde: i64 =
         base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
-    let head = match objeto.and_then(|o| o.strip_prefix("pr:")) {
-        Some(n) => base
-            .query_row(
-                "SELECT json_extract(datos, '$.pr_head') FROM eventos
-                 WHERE tipo = 'recibo.escrito'
-                   AND CAST(json_extract(datos, '$.pr') AS TEXT) = ?1
-                   AND json_extract(datos, '$.pr_head') IS NOT NULL
-                 ORDER BY id DESC LIMIT 1",
-                params![n],
-                |f| f.get::<_, String>(0),
-            )
-            .optional()?,
-        None => None,
+    let head = match objeto.map(pr_de_objeto) {
+        // The object already names the opening head: no lookup needed.
+        Some(Some((_, _, Some(h)))) => Some(h),
+        // Legacy `pr:N` without a head: keep the last registered one.
+        Some(Some((_, n, None))) => lookup_head(base, &n.to_string())?,
+        Some(None) | None => None,
     };
     base.execute(
         "INSERT OR IGNORE INTO encargos(para, id, de, abierta_ts, objeto, desde, head)
@@ -100,6 +138,21 @@ pub fn abrir(
         params![para, id, de, ts, objeto, desde, head],
     )?;
     Ok(())
+}
+
+/// Last `pr_head` registered for PR `n`, if any.
+fn lookup_head(base: &Connection, n: &str) -> Result<Option<String>, Error> {
+    base.query_row(
+        "SELECT json_extract(datos, '$.pr_head') FROM eventos
+         WHERE tipo = 'recibo.escrito'
+           AND CAST(json_extract(datos, '$.pr') AS TEXT) = ?1
+           AND json_extract(datos, '$.pr_head') IS NOT NULL
+         ORDER BY id DESC LIMIT 1",
+        params![n],
+        |f| f.get(0),
+    )
+    .optional()
+    .map_err(Error::from)
 }
 
 /// Whether `id` is an open `[encargo]` owed by `quien`.
@@ -209,21 +262,37 @@ pub fn abiertos(base: &Connection) -> Result<Vec<Encargo>, Error> {
 /// The recorded fact that fulfils `e`'s object after its watermark, as the
 /// closing note; `None` while nothing happened (or no object was declared).
 ///
-/// - `pr:N`: a recibo of PR N registers a head other than the one at opening,
-///   or ends (`closed`, `discarded`).
+/// - `pr:[<repo>#]<N>[@<head>]`: a recibo of PR N registers a head other than
+///   the one at opening, or ends (`closed`, `discarded`). When the object
+///   names a repo, recibos of another repo do not count.
 /// - `ticket:ID`: a request of ticket ID first appears (launched), becomes
 ///   `delivered` (S1: the dev's work was handed in), or ends.
 pub fn cumplido(base: &Connection, e: &Encargo) -> Result<Option<String>, Error> {
+    if let Some((repo, num, apertura)) = e.objeto.as_deref().and_then(pr_de_objeto) {
+        let valor = num.to_string();
+        let apertura = apertura.or(e.head.clone());
+        for (pedido, status, head, _, pr_repo) in recibos(base, pr_filtro(), e.desde, &valor)? {
+            if let Some(r) = repo.as_deref() {
+                if let Some(visto) = pr_repo.as_deref().filter(|s| !s.is_empty()) {
+                    if visto != r {
+                        continue;
+                    }
+                }
+            }
+            if FINALES.contains(&crate::consultas::normalizar(status.as_str())) {
+                return Ok(Some(format!("pr {num} {status} ({pedido})")));
+            }
+            if status == "delivered" && head.is_some() && head != apertura {
+                let corto: String = head.unwrap_or_default().chars().take(12).collect();
+                return Ok(Some(format!("pr {num} registrada en {corto}")));
+            }
+        }
+        return Ok(None);
+    }
     let Some((clase, valor)) = e.objeto.as_deref().and_then(|o| o.split_once(':')) else {
         return Ok(None);
     };
     let filas = match clase {
-        "pr" => recibos(
-            base,
-            "CAST(json_extract(datos, '$.pr') AS TEXT) = ?2",
-            e.desde,
-            valor,
-        )?,
         "ticket" => recibos(
             base,
             "substr(pedido, 1, length(?2) + 2) = ?2 || '--'",
@@ -232,15 +301,11 @@ pub fn cumplido(base: &Connection, e: &Encargo) -> Result<Option<String>, Error>
         )?,
         _ => return Ok(None),
     };
-    for (pedido, status, head, previo) in filas {
+    for (pedido, status, _, previo, _) in filas {
         if FINALES.contains(&crate::consultas::normalizar(status.as_str())) {
             return Ok(Some(format!("{clase} {valor} {status} ({pedido})")));
         }
         match clase {
-            "pr" if status == "delivered" && head.is_some() && head != e.head => {
-                let corto: String = head.unwrap_or_default().chars().take(12).collect();
-                return Ok(Some(format!("pr {valor} registrada en {corto}")));
-            }
             "ticket" if previo.is_none() => {
                 return Ok(Some(format!("ticket {valor} lanzado ({pedido})")));
             }
@@ -253,24 +318,37 @@ pub fn cumplido(base: &Connection, e: &Encargo) -> Result<Option<String>, Error>
     Ok(None)
 }
 
-/// One recibo event: request, status, `pr_head`, previous status.
-type Fila = (String, String, Option<String>, Option<String>);
+/// SQL filter matching recibos of one PR number.
+fn pr_filtro() -> &'static str {
+    "CAST(json_extract(datos, '$.pr') AS TEXT) = ?2"
+}
+
+/// One recibo event: request, status, `pr_head`, previous status, `pr_repo`.
+type Fila = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 /// Recibo events after `desde` matching `filtro`: (request, status, pr_head,
-/// the request's last status at or before `desde`, `None` if it had none).
+/// the request's last status at or before `desde`, `None` if it had none,
+/// pr_repo).
 fn recibos(base: &Connection, filtro: &str, desde: i64, valor: &str) -> Result<Vec<Fila>, Error> {
     let sql = format!(
         "SELECT pedido, COALESCE(json_extract(datos, '$.status'), ''),
                 json_extract(datos, '$.pr_head'),
                 (SELECT COALESCE(json_extract(a.datos, '$.status'), '') FROM eventos a
                  WHERE a.pedido = eventos.pedido AND a.id <= ?1 AND a.tipo = 'recibo.escrito'
-                 ORDER BY a.id DESC LIMIT 1)
+                 ORDER BY a.id DESC LIMIT 1),
+                json_extract(datos, '$.pr_repo')
          FROM eventos WHERE id > ?1 AND tipo = 'recibo.escrito' AND {filtro}
          ORDER BY id"
     );
     let mut stmt = base.prepare(&sql)?;
     let filas = stmt.query_map(params![desde, valor], |f| {
-        Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?))
+        Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?, f.get(4)?))
     })?;
     Ok(filas.collect::<Result<Vec<_>, _>>()?)
 }
