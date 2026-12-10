@@ -433,7 +433,7 @@ fn register_validates_like_python() {
         )
         .unwrap_err()
         .to_string(),
-        "PM-x: opencode se registra con wake.py --pm, no con registrar"
+        "PM-x: opencode se registra con relay wake --pm, no con registrar"
     );
     assert_eq!(
         relay_harness::sesiones_decision::register(

@@ -27,6 +27,32 @@ use crate::lanzador::tick::qdir;
 /// Seconds a transitory receipt may sit without progress (6 h).
 pub const STUCK_TIMEOUT_S: f64 = 21_600.0;
 
+/// Terminal status every discard path writes in the same step.
+///
+/// The old spelling (`descartado`); readers normalize it to `discarded`
+/// through `relay_log::consultas::normalizar`, so both spellings count as
+/// terminal everywhere.
+pub const DISCARDED_STATUS: &str = "descartado";
+
+/// The terminal receipt every discard path writes in the same step.
+///
+/// One shared function for `descartar`, `Stuck` and the one-shot migration:
+/// the receipt status plus its motive. Each path adds its own clock stamp
+/// on top (`fecha` in the CLI, `avisado_ts` in the motor).
+#[must_use]
+pub fn discard_fields(reason: &str) -> serde_json::Map<String, serde_json::Value> {
+    serde_json::Map::from_iter([
+        (
+            "status".to_string(),
+            serde_json::Value::String(DISCARDED_STATUS.to_string()),
+        ),
+        (
+            "motivo".to_string(),
+            serde_json::Value::String(reason.to_string()),
+        ),
+    ])
+}
+
 /// Receipt states that must never persist forever.
 pub const TRANSITORY_STATES: &[&str] = &["encolado", "lanzado", "en_gate"];
 

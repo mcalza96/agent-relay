@@ -22,9 +22,9 @@ sys.path.insert(0, str(_paths.SCRIPTS))
 import core.consumer as consumidor  # noqa: E402
 import wakeup.wake_core as nucleo  # noqa: E402
 import harness as puerto  # noqa: E402
-import messaging.mailbox as inbox  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 from core import rust_puente as _puente  # noqa: E402
+from core.receipt_contract import plano as _plano, inbox_messages, inbox_mailboxes  # noqa: E402
 
 
 try:
@@ -59,11 +59,13 @@ def migrar(root: str) -> dict:
 
 def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
     """Alta por la propia sesion. Relevo: gana el ultimo registro."""
-    buzon = inbox.plain((buzon or "").strip())
-    inbox.path_of(root, buzon)  # valida el nombre
+    import re as _re
+    buzon = _plano((buzon or "").strip())
+    if not _re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*$", buzon):
+        raise ValueError(f"bad mailbox name {buzon!r}")
     harness = (harness or "").strip().lower()
     if harness == _propio():
-        raise ValueError(f"{buzon}: {_propio()} se registra con wake.py --pm, no con registrar")
+        raise ValueError(f"{buzon}: {_propio()} se registra con relay wake --pm, no con registrar")
     migrar(root)  # legado al unico, bajo su propio lock
     with pm_sessions.locked(root):
         return _llamar("register", {"op": "register", "root": root, "buzon": buzon,
@@ -75,7 +77,7 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
 def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     """(harness, sid) del buzon. Plano o sin harness (legado) vale el propio."""
     respuesta = _llamar("resolve", {"op": "resolve", "root": root,
-                                    "buzon": inbox.plain(buzon), "own": _propio()})
+                                    "buzon": _plano(buzon), "own": _propio()})
     if "missing" in respuesta:
         return nucleo.ficha(buzon, root)["harness"], None
     if "blank" in respuesta:
@@ -83,26 +85,50 @@ def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     return respuesta.get("harness"), respuesta.get("sid")
 
 
+def _sesion_registrada(root: str, pm: str) -> str | None:
+    """Id de sesión del buzón en el registro, o None (RUST-93B2-HUBS: sin inbox)."""
+    from core.records import sesiones
+    try:
+        entrada = sesiones(root).get(pm)
+    except Exception:
+        return None
+    if isinstance(entrada, str):
+        return entrada or None
+    if isinstance(entrada, dict) and not entrada.get("creating"):
+        return entrada.get("id") or None
+    return None
+
+
+def _aviso_no_respuesta(root: str, sender: str) -> str:
+    """Sufijo de los mensajes de sistema; el PO se resuelve al leer (nativo)."""
+    _SISTEMA = {"check", "wake", "barrido", "lanzador", "registrar-pr",
+                "vigilante", "vigia", "gate-cola", "mergear", "aprobar",
+                "dev_worktree", "pr-watch", "motor", "main-rojo",
+                "relay", "lanzables"}
+    return (f" (sistema: no se responde; consultas a {nucleo.po(root)})"
+            if sender in _SISTEMA else "")
+
+
 def texto_pending(root, buzon, sesion=None):
     """Línea del hook: `read` solo para lo no entregado; lo ya anunciado pide `ack`."""
-    if buzon not in inbox.mailboxes(root): return ""
-    unread = [m for m in inbox.messages(root, buzon) if m.unread]
+    if buzon not in inbox_mailboxes(root): return ""
+    unread = [m for m in inbox_messages(root, buzon) if m.unread]
     if not unread: return ""
-    sid = sesion or inbox._sesion_registrada(root, buzon)
+    sid = sesion or _sesion_registrada(root, buzon)
     anunciados = nucleo.ids_anunciados(root, buzon, sid) if sid else set()
     nuevos, ya = [], []
     for m in unread:
         (ya if m.id in anunciados else nuevos).append(m)
     partes = []
     if nuevos:
-        aviso = next((a for a in (inbox.aviso_no_respuesta(root, m.sender) for m in nuevos) if a), "")
+        aviso = next((a for a in (_aviso_no_respuesta(root, m.sender) for m in nuevos) if a), "")
         partes.append(f"[inbox] {buzon}: {len(nuevos)} sin leer "
                       f"({', '.join(m.id for m in nuevos)}), el más antiguo {nuevos[0].sent}. "
                       f"Léelos antes que nada: inbox.py read {root} {buzon}{aviso}")
     if ya:
         # PM-RUIDO: el comando `ack` cubre también los ya anunciados; antes solo
         # se nombraban y el PM acababa con decenas de ids sin cerrar.
-        script_pending = " ".join(_paths.script("inbox"))
+        script_pending = " ".join([str(_paths.ruta_vieja("relay")), "inbox"])
         partes.append(f"[inbox] {buzon}: ya en tu historial: "
                       f"{', '.join(m.id for m in ya)}; tras actuar: "
                       f"`python3 {script_pending} ack {root} {buzon} "

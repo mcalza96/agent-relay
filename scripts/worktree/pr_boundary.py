@@ -13,11 +13,10 @@ from __future__ import annotations
 from core import main as refmain
 from pathlib import Path
 import os
-import re
 import shutil
 import tempfile
 
-from worktree.state import _commit, _ruta_ticket, git
+from worktree.state import _commit, git
 
 
 _FRONTERA = "scripts/frontera.txt"
@@ -199,32 +198,3 @@ def _conciliar_frontera(project: str, base: str, head: str, quien: str | None = 
     if estado is not None:
         return _conciliar(estado[2], estado[1], project, quien)
     return []
-
-
-def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = None) -> None:
-    """Conciliación + crecimiento: `registrar-pr` (con OK) y merge de respaldo."""
-    import gate.boundary as frontera
-    estado = _estado_frontera(project, base, head)
-    if estado is None:
-        return
-    _texto, violaciones, deuda, crecimientos = estado
-    _conciliar(deuda, violaciones, project)
-    if crecimientos and not frontera.ok_dueno(motivo):
-        raise ValueError(f"frontera: la deuda crece sin OK del dueño ({'; '.join(crecimientos[:5])}). "
-                         'Repite con --candados-ok "OK del dueño M-NNN: <motivo>" '
-                         "(el motivo y la firma quedan en el recibo)")
-
-
-def main(argv: list[str]) -> int:
-    """Check `frontera` de registrar-pr: `<base> <head> [motivo]` sobre el árbol del head."""
-    try:
-        _exigir_frontera(".", argv[0], argv[1], argv[2] if len(argv) > 2 else None)
-    except ValueError as exc:
-        print(exc)
-        return 1
-    return 0
-
-
-if __name__ == "__main__":
-    import sys
-    sys.exit(main(sys.argv[1:]))

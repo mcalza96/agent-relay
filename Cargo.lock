@@ -748,6 +748,7 @@ dependencies = [
  "anyhow",
  "clap",
  "nix",
+ "regex",
  "relay-avisos",
  "relay-board",
  "relay-config",
@@ -784,6 +785,7 @@ dependencies = [
 name = "relay-core"
 version = "0.1.0"
 dependencies = [
+ "nix",
  "proptest",
  "proptest-state-machine",
  "schemars",

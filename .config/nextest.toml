@@ -1,16 +1,30 @@
-# RUST-02-GATE-CARGO: perfil `ci` con JUnit para el gate.
+# RUST-02-GATE-CARGO: perfiles `default` y `ci` con JUnit para el gate.
 #
 # `cargo nextest run --workspace --profile ci` escribe `reports/junit-rust.xml`
 # (el gate lo une con `reports/junit.xml`; el junit nombra el test que falla).
 # La ruta del junit es relativa a `store.dir/<perfil>` (`target/nextest/ci/`),
 # de ahí los `../..`: `target/nextest/ci/../../../reports/junit-rust.xml`
 # es `<raíz>/reports/junit-rust.xml`. `reports/` está en `.gitignore`.
+#
+# DEV-MUERE-ENTERO: los tests colgados mataron devs enteros (13 h 50, 2 h) sin
+# devolver el control; `slow-timeout` corta el test que duerme más del tope
+# en vez de colgar la sesión para siempre.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
 [profile.ci]
 # Sin fail-fast: el gate nombra todos los tests que fallan, no solo el primero.
 fail-fast = false
 # GATE-RUST-LIVIANO: the gate shares 10 cores with the Python workers, other
 # gates and devs; one test process per core oversubscribed it (load 15-30).
 test-threads = 4
+slow-timeout = { period = "60s", terminate-after = 5 }
 
 [profile.ci.junit]
 path = "../../../reports/junit-rust.xml"
+
+# DEV-MUERE-ENTERO (criterio 4): perfil de prueba con tope corto para
+# comprobar a mano que un test que duerme más del tope sale timeout en vez
+# de colgarse (`cargo nextest run --profile tope-corto -E 'test(sleeper)'`).
+[profile.tope-corto]
+slow-timeout = { period = "5s", terminate-after = 1 }

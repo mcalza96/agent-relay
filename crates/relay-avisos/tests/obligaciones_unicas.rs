@@ -88,7 +88,7 @@ fn a_dev_bloqueo_closes_when_its_ticket_is_delivered() {
         .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
-    pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica, &|_: &str| false).expect("pass");
     assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
     base.execute(
         "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
@@ -98,7 +98,10 @@ fn a_dev_bloqueo_closes_when_its_ticket_is_delivered() {
     )
     .expect("delivery");
 
-    let reporte = pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica).expect("pass");
+    let reporte = pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
     assert!(relay_log::encargos::abiertos(&base)
         .expect("rows")
         .is_empty());
@@ -124,8 +127,14 @@ fn the_technical_role_own_obligation_escalates_to_the_owner() {
     relay_log::encargos::abrir(&base, "claude", "M-7", "PM-x", ABIERTA, None).expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
-    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica).expect("pass");
-    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &Tecnica).expect("pass");
+    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &Tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
     let propios = textos(inbox, "claude");
     let dueno: Vec<_> = propios
         .iter()

@@ -127,8 +127,6 @@ fn candidato(ticket: &str) -> Candidato {
         linea_declarada: Some("linea-0".to_string()),
         semilla: false,
         hijo: None,
-        solape: BTreeMap::new(),
-        sin_linea: BTreeMap::new(),
     }
 }
 
@@ -140,7 +138,6 @@ fn proyeccion(candidatos: Vec<Candidato>) -> Proyeccion {
         pms: vec!["PM-linea-0".to_string()],
         duenos: BTreeMap::new(),
         integrados: BTreeMap::new(),
-        lineas_llenas: BTreeSet::new(),
         registros_linea: BTreeSet::new(),
         cupo: Cupo {
             puede: true,
@@ -167,17 +164,32 @@ fn motivo_bloqueado_por_pedido_abierto() {
     );
 }
 
+/// A ticket with only discarded requests is launchable with motive `None`:
+/// discarded requests (any spelling) are no live attempt. One live attempt
+/// keeps the ticket blocked naming its id.
 #[test]
-fn motivo_choque_en_una_linea() {
-    let mut c = candidato("T-1");
-    c.solape.insert(
-        "src/a.py".to_string(),
-        BTreeMap::from([("linea-0".to_string(), vec!["T-X".to_string()])]),
-    );
+fn ticket_with_only_discarded_requests_is_launchable() {
+    use relay_engine::cola_lanzar::{pedido_abierto, EntradaCola};
+    let discarded = |id: &str, estado: &str| EntradaCola {
+        id: id.to_string(),
+        ticket: Some("T-1".to_string()),
+        estado: estado.to_string(),
+    };
+    for estado in ["discarded", "descartado", "superseded", "dropped", "closed"] {
+        assert_eq!(
+            pedido_abierto(&[], &[discarded("Q-9", estado)], "T-1", false),
+            None,
+            "{estado} is no live attempt"
+        );
+    }
     assert_eq!(
-        motivo_de(&proyeccion(vec![c]), "T-1").as_deref(),
-        Some("espera a T-X en la línea linea-0")
+        pedido_abierto(&[], &[discarded("Q-1", "lanzado")], "T-1", false),
+        Some("Q-1".to_string())
     );
+    let filas = evaluar(&proyeccion(vec![candidato("T-1")]));
+    let fila = filas.iter().find(|f| f.ticket == "T-1").unwrap();
+    assert_eq!(fila.motivo, None);
+    assert_eq!(fila.avisar, Some(String::new()));
 }
 
 #[test]
@@ -225,10 +237,7 @@ fn motivo_sin_cupo_cierra_las_lanzables() {
     assert_eq!(por_ticket["T-1"].motivo.as_deref(), Some("sin cupo"));
     assert_eq!(por_ticket["T-1"].avisar, None);
     assert!(por_ticket["T-1"].cumplidas.is_empty());
-    assert_eq!(
-        por_ticket["T-0"].motivo.as_deref(),
-        Some("sin archivos declarados")
-    );
+    assert_eq!(por_ticket["T-0"].motivo.as_deref(), Some("sin cupo"));
     let filas = evaluar(&Proyeccion {
         candidatos: vec![candidato("T-1")],
         cupo: Cupo {
@@ -407,22 +416,6 @@ fn al_cumplirse_avisar_conserva_un_solo_separador() {
         None,
     );
     assert_eq!(aviso.as_deref(), Some("avisar:claude"));
-}
-
-#[test]
-fn diff_de_dos_lineas_abiertas_bloquea_por_solape() {
-    let mut c = candidato("T-1");
-    c.solape.insert(
-        "src/a.py".to_string(),
-        BTreeMap::from([
-            ("a".to_string(), vec!["T-X".to_string()]),
-            ("b".to_string(), vec!["T-Y".to_string()]),
-        ]),
-    );
-    assert_eq!(
-        motivo_de(&proyeccion(vec![c]), "T-1").as_deref(),
-        Some("solapa en líneas abiertas a, b")
-    );
 }
 
 #[cfg(unix)]

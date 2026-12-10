@@ -134,6 +134,18 @@ fn send(args: &Args) -> i32 {
         objeto: args.flags.get("--objeto").map(String::as_str),
     };
     if let Err(e) = relay_engine::destinatario_envio::validar_para_envio(&resolved, to) {
+        // OBLIGACION-DEV-TERMINADO: a `--re` reply to a terminated dev never
+        // delivers, but it closes the obligation it answers.
+        if let Some(re) = obl.re {
+            match encargo::cerrar_para_terminado(&resolved, to, sender, re, request.when) {
+                Ok(Some(linea)) => {
+                    println!("{linea}");
+                    return 0;
+                }
+                Ok(None) => {}
+                Err(db) => return fail(&db),
+            }
+        }
         return fail(&e);
     }
     if let Err(e) = encargo::validar(&resolved, to, &request, &obl) {
@@ -433,6 +445,16 @@ fn bridge_mode(args: &Args) -> i32 {
                 objeto: payload.get("objeto").and_then(Value::as_str),
             };
             if let Err(e) = relay_engine::destinatario_envio::validar_para_envio(&root, pm) {
+                if let Some(re) = obl.re {
+                    match encargo::cerrar_para_terminado(&root, pm, field("sender"), re, when) {
+                        Ok(Some(linea)) => {
+                            println!("{linea}");
+                            return 0;
+                        }
+                        Ok(None) => {}
+                        Err(db) => return fail(&db),
+                    }
+                }
                 return fail(&e);
             }
             if let Err(e) = encargo::validar(&root, pm, &request, &obl) {

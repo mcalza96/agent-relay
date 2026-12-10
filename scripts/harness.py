@@ -313,26 +313,6 @@ class Harness:
         raise NoSoportado("enviar")
 
     # -- relevo de sesion --------------------------------------------------
-    def renovar(self, root: str, pm: str, actual: str, *, repo: str) -> str | None:
-        """Renueva la sesión de `pm` por la CLI pública de este adapter (M-2330).
-
-        El puerto resuelve su propio `wake.py` y lee el id nuevo del último
-        token de stdout; el núcleo no arma rutas ni nombra harnesses (R1).
-        Sin CLI, error o salida vacía devuelve None (fail-closed en la decisión).
-        """
-        nombre = type(self).__module__.removeprefix("puerto_")
-        wake = os.path.join(_dir_adapters(), nombre, "wake.py")
-        if not os.path.isfile(wake):
-            return None
-        resultado = subprocess.run(
-            [sys.executable, wake, "--pm", root, pm, "--repo", repo,
-             "--reemplazar", actual],
-            capture_output=True, text=True, timeout=30)
-        if resultado.returncode:
-            return None
-        lineas = [linea for linea in resultado.stdout.splitlines() if linea.strip()]
-        return lineas[-1].split()[-1] if lineas else None
-
     def activas(self, root: str, entradas: list[dict]) -> list[dict]:
         """De los pedidos lanzados, los que este harness ve todavia vivos (cupo).
 

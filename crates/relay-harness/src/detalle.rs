@@ -11,7 +11,6 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
@@ -428,64 +427,4 @@ impl Opencode {
     pub fn presente(&self, sid: &str) -> bool {
         self.detalle(sid).is_ok()
     }
-
-    /// Renews the PM session over the cache cap through this port's own
-    /// wake CLI (`adapters/opencode/wake.py --pm --reemplazar`), like the
-    /// Python port did: the sampler core never names adapters or harnesses.
-    /// Returns the new session id, or `None` (fail-closed, 30 s cap).
-    #[must_use]
-    pub fn renovar_pm(&self, inbox: &Path, buzon: &str, sid: &str, repo: &str) -> Option<String> {
-        let wake = adapters_wake()?;
-        let mut hijo = std::process::Command::new("python3")
-            .arg(wake)
-            .arg("--pm")
-            .arg(inbox)
-            .arg(buzon)
-            .arg("--repo")
-            .arg(repo)
-            .arg("--reemplazar")
-            .arg(sid)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?;
-        let fin = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            match hijo.try_wait().ok()? {
-                Some(estado) if estado.success() => break,
-                Some(_) => return None,
-                None if std::time::Instant::now() >= fin => {
-                    let _ = hijo.kill();
-                    return None;
-                }
-                None => std::thread::sleep(std::time::Duration::from_millis(100)),
-            }
-        }
-        let salida = hijo.wait_with_output().ok()?;
-        if !salida.status.success() {
-            return None;
-        }
-        String::from_utf8_lossy(&salida.stdout)
-            .split_whitespace()
-            .last()
-            .map(str::to_string)
-    }
-}
-
-/// This port's wake CLI: `adapters/opencode/wake.py` above the running
-/// binary's tree (dev worktree or installed skill); `None` without it.
-fn adapters_wake() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let mut nivel = exe.parent()?.to_path_buf();
-    for _ in 0..6 {
-        let wake = nivel.join("adapters").join("opencode").join("wake.py");
-        if wake.is_file() {
-            return Some(wake);
-        }
-        if !nivel.pop() {
-            return None;
-        }
-    }
-    None
 }

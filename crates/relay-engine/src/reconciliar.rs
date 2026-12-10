@@ -19,7 +19,7 @@
 #![forbid(unsafe_code)]
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet}; // R2+main: cache por pasada (BTreeMap, #1544) y origen unico (HashSet)
 use std::path::{Path, PathBuf};
 
 use relay_core::GitHub;
@@ -435,9 +435,33 @@ pub fn pasar_con_memoria(
 }
 
 /// Real evidence: `git` over the project and the forge through `gh`.
+/// One pass asks the forge once per PR: `pr_cerrada` and `pr_mergeada`
+/// share the answer.
 pub struct VistaReal<'a, G: GitHub> {
     /// Forge client.
     pub gh: &'a G,
+    prs: RefCell<BTreeMap<(String, u64), Option<Value>>>,
+}
+
+impl<'a, G: GitHub> VistaReal<'a, G> {
+    /// A view with an empty per-pass PR cache.
+    pub fn new(gh: &'a G) -> Self {
+        Self {
+            gh,
+            prs: RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    fn pr(&self, datos: &Value) -> Option<Value> {
+        let numero = datos.get("pr").and_then(Value::as_u64)?;
+        let clave = (texto(datos, "pr_repo")?.to_string(), numero);
+        if let Some(pr) = self.prs.borrow().get(&clave) {
+            return pr.clone();
+        }
+        let pr = pr_de_forja(self.gh, datos);
+        self.prs.borrow_mut().insert(clave, pr.clone());
+        pr
+    }
 }
 
 impl<G: GitHub> Vista for VistaReal<'_, G> {
@@ -460,7 +484,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     }
 
     fn pr_cerrada(&self, datos: &Value) -> Option<(u64, String)> {
-        let pr = pr_de_forja(self.gh, datos)?;
+        let pr = self.pr(datos)?;
         let numero = pr.get("number").and_then(Value::as_u64)?;
         let cerrada = texto(&pr, "state") == Some("closed") && texto(&pr, "merged_at").is_none();
         let head = pr.pointer("/head/sha").and_then(Value::as_str)?;
@@ -470,7 +494,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     fn pr_mergeada(&self, datos: &Value) -> Option<String> {
         // El head se movió tras entregar y la forja mergeó el commit
         // entregado: se prueba el `pr_head` y luego el `commit`.
-        let pr = pr_de_forja(self.gh, datos)?;
+        let pr = self.pr(datos)?;
         let proyecto = texto(datos, "project")?;
         ["pr_head", "commit"]
             .into_iter()
@@ -645,7 +669,7 @@ impl Paso for PasoReal<'_> {
         let gracia_min =
             relay_config::leer(Path::new(repo)).map_or(30.0, |cfg| cfg.topes.gracia_cierre_min);
         let gh = relay_git::GhCli;
-        let vista = VistaReal { gh: &gh };
+        let vista = VistaReal::new(&gh);
         let mut ejecutor = EjecutorReal {
             runner: &mut *self.runner,
             relay: self.relay.clone(),

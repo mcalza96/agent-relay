@@ -23,8 +23,27 @@ MODULES: dict[str, tuple[str, str]] = {\n\
 fn la_tabla_real_del_repo() {
     let fuente = include_str!("../../../scripts/core/layout.py");
     let m = modulos(fuente);
-    assert!(m.len() > 50, "{}", m.len());
-    assert_eq!(m["roles"], "scripts/core/roles.py");
+    // Unión de borrados (M-93589): 59 en la base, 53 en main, 48 tras HUBS.
+    // El candado es anti-truncado, no censo: las filas que importan se
+    // afirman por nombre abajo.
+    assert!(m.len() > 40, "{}", m.len());
+    assert!(
+        !m.contains_key("roles"),
+        "roles.py went native in RUST-93B2-HUBS"
+    );
+    assert!(
+        !m.contains_key("inbox"),
+        "mailbox.py went native in RUST-93B2-HUBS"
+    );
+    let esperadas = fuente
+        .lines()
+        .filter(|l| {
+            let t = l.trim_start();
+            t.starts_with('"') && t.contains(": (\"")
+        })
+        .count();
+    assert!(esperadas > 0);
+    assert_eq!(m.len(), esperadas);
     assert!(!m.contains_key("reviewer"));
 }
 

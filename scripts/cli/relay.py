@@ -412,19 +412,19 @@ def _reparar(candidatas, proyecto, actual, filas):
     sin segunda vía). Lo no acreditado nunca se toca (fail-closed).
     """
     try:
-        import messaging.mailbox as inbox
+        from core.receipt_contract import plano
         from core import rust_puente as puente
         raiz = gestion.raiz_gestion(os.path.abspath(proyecto))
-        plano = [{**c, "buzon": inbox.plain(c.get("buzon") or "")} for c in candidatas or []]
+        plano_lista = [{**c, "buzon": plano(c.get("buzon") or "")} for c in candidatas or []]
         foto = _puente_config(proyecto, "roles.valores",
-            buzones=[c["buzon"] for c in plano], roles=["dev"])
+            buzones=[c["buzon"] for c in plano_lista], roles=["dev"])
         r = puente.llamar("motor", {"op": "registro.reparar", "hash": actual,
             "propio": (foto.get("harness") or {}).get("dev") or "",
             "registro": lanzamientos.sesiones(os.path.join(raiz, lanzamientos.INBOX)),
             "recibos": [s.get("session") for s in lanzamientos.launch_records(raiz)],
             "filas": filas, "declarados":
-            {c["buzon"]: sorted((foto.get("roles_de") or {}).get(c["buzon"]) or []) for c in plano},
-            "candidatas": plano})
+            {c["buzon"]: sorted((foto.get("roles_de") or {}).get(c["buzon"]) or []) for c in plano_lista},
+            "candidatas": plano_lista})
         for rep in r.get("reparar") or []:
             archivo_sesiones.registrar(raiz, rol=rep.get("rol"), hash=actual,
                 buzon=rep.get("buzon") or None, sesion=rep.get("sesion"))
@@ -656,9 +656,9 @@ def cmd_ancla(args) -> int:
 
 def cmd_quien(args) -> int:
     """IDENTIDAD-POR-REGISTRO: carpeta de buzones y buzón de la sesión, en JSON."""
-    import messaging.mailbox as inbox
+    import wakeup.sessions as pm_sessions
     try:
-        root, buzon = inbox.identidad(os.path.abspath(args.cwd or os.getcwd()), args.sesion)
+        root, buzon = pm_sessions.identidad(os.path.abspath(args.cwd or os.getcwd()), args.sesion)
     except (ValueError, OSError) as exc:
         print("relay quien: " + str(exc), file=sys.stderr)
         return 1

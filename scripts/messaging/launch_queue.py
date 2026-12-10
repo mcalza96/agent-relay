@@ -9,7 +9,8 @@ import re
 from core import rust_puente
 from core.paths import queue_dir  # COLA-RUTA-EN-CORE
 from core.records import recibos as leer_recibos  # CORTE-CAPAS-MAILBOX
-from messaging.store import FMT
+
+FMT = "%Y-%m-%d %H:%M %z"  # RUST-93B2-HUBS: formato Unico, antes en messaging.store
 
 try:
     import core.config as gestion  # type: ignore

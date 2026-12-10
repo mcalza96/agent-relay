@@ -11,13 +11,16 @@ Sin adaptadores, sin proyecto y sin escritura: solo stdlib y solo lectura.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
+import fcntl
 import functools
 import glob
 import json
 import math
 import os
 import re
+import threading
 from pathlib import Path
 from typing import NamedTuple
 
@@ -904,7 +907,7 @@ def _firma_pedido(root: str, pid: str) -> tuple:
 def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None,
                   pedidos=None, lector=None) -> str:
     """Vida del pedido: `vivo`, `terminal` o `desconocido`."""
-    from messaging import store as motor  # perezoso: el motor comparte el lector único
+    from core.lecturas import estado_recibo as _vida  # el lector único vive con el índice
     pid = entry.get("id")
     clave = (os.path.realpath(root), pid, entry.get("ticket"))
     memo = MEMO_TERMINALES if pid and puerto is None and db_path is None else None
@@ -917,11 +920,11 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
         return lector.estados[clave]
     recibo = os.path.join(root, LANZAR_DIR, pid + ".delivery") if pid else ""
     sin_observacion = []
-    maquina = motor.estado_recibo(root, entry, recibo=recibo, puerto=puerto,
-                           pedidos=pedidos, db_path=db_path,
-                           desconocidos=sin_observacion, lector=lector)
+    maquina = _vida(root, entry, recibo=recibo, puerto=puerto,
+                    pedidos=pedidos, db_path=db_path,
+                    desconocidos=sin_observacion, lector=lector)
     vida = ("desconocido" if sin_observacion
-            else "vivo" if motor.vivo(maquina) else "terminal")
+            else "vivo" if vivo(maquina) else "terminal")
     if (lector is not None and puerto is None and db_path is None
             and getattr(lector, "estados", None) is not None):
         lector.estados[clave] = vida
@@ -1062,23 +1065,32 @@ def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,
 
 # Pedidos vivos por línea (antes `worktree/pr_watch.py`): una sola unión
 # `launch_records` × línea, con el mismo predicado del cupo.
+#
+# Clasificación de la máquina (`TERMINALES`, `CON_RECIBO`): la máquina la
+# decide el nativo (`vida.estado`); estos conjuntos solo la clasifican para
+# el control local, junto a `VIVOS`/`FINAL` de arriba.
+TERMINALES = frozenset({"cerrado", "sin_entrega", "descartado", "superseded"})
+CON_RECIBO = frozenset({"entregado", "integrado", "registrado", "firmado", "mergeado",
+                        "cerrado", "descartado", "superseded", "excepcion"})
+
+
 def pedidos_vivos_por_linea(root: str, *, predicado=None, lector=None) -> dict[str, list[dict]]:
     """Única unión `launch_records` × línea; el motor decide si el pedido vive.
 
     `predicado` es el criterio de vida que inyecta el llamador; por defecto rige
     el mismo `vivo_para(estado_pedido(...), cupo=True)` de siempre.
     """
-    from messaging import store as motor  # perezoso: el motor y el índice comparten lectura
+    from core.lecturas import estado_recibo as _vida  # el lector único vive con el índice
     decide = predicado or (lambda entry: vivo_para(estado_pedido(entry, root, lector=lector), cupo=True))
     por_linea: dict[str, list[dict]] = {}
     for entry in launch_records(root):
         nombre = entry.get("linea")
         if not nombre:
             continue
-        maquina = motor.estado_recibo(root, entry, lector=lector)
-        if maquina in motor.TERMINALES:
+        maquina = _vida(root, entry, lector=lector)
+        if maquina in TERMINALES:
             continue
-        if maquina in motor.CON_RECIBO or decide(entry):
+        if maquina in CON_RECIBO or decide(entry):
             por_linea.setdefault(nombre, []).append(entry)
     return por_linea
 
@@ -1116,3 +1128,30 @@ def parse_deuda(texto: str | None) -> dict[tuple[str, str, str], str]:
 
 # Pedidos por línea (antes `worktree/lines.py`).
 TOPE_LINEA = 5
+
+
+# --- Candado de la cola (RUST-93B2-HUBS): mudado de `messaging.store` ---
+#
+# El binario y Python comparten el mismo candado (`queue_dir` + `QUEUE_LOCK`);
+# `flock` no es reentrante en el mismo hilo, así que falla de inmediato.
+
+_bloqueo_hilo = threading.local()
+
+
+@contextlib.contextmanager
+def launch_lock(root: str):
+    """Candado de la cola de lanzamientos; no anida en el mismo hilo."""
+    if getattr(_bloqueo_hilo, "activo", False):
+        raise ValueError("launch_lock already taken in this thread: it does not nest")
+    from core import paths as _paths_cola
+
+    def _candado_path(r):
+        return os.path.join(_paths_cola.queue_dir(r), _paths_cola.QUEUE_LOCK)
+    os.makedirs(os.path.dirname(_candado_path(root)), exist_ok=True)
+    with open(_candado_path(root), "a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        _bloqueo_hilo.activo = True
+        try:
+            yield
+        finally:
+            _bloqueo_hilo.activo = False

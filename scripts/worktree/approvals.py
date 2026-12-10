@@ -399,7 +399,7 @@ def merge_si_cumple(root: str, pr: int, sha: str | None = None, *,
     conserva por compatibilidad con `registrar-pr`: ya no hay aviso en línea,
     así que tampoco hay segundo mensaje al PO.
     """
-    import messaging.mailbox as inbox
+    from core.records import launch_records as _lanzamientos
     from worktree.state import receipt
     from worktree.register import _pedidos_de_pr, head_de_pr
     try:
@@ -417,7 +417,7 @@ def merge_si_cumple(root: str, pr: int, sha: str | None = None, *,
         return None
     # Mismo origen que `aprobar`: el lanzamiento único del buzón. El recibo
     # puede no existir en pruebas con dobles; el proyecto sí está en el log.
-    lanzamientos = {e.get("id"): e for e in inbox.launch_records(root) if e.get("project")}
+    lanzamientos = {e.get("id"): e for e in _lanzamientos(root) if e.get("project")}
     proyectos = {e["project"] for e in lanzamientos.values()}
     if len(proyectos) != 1:
         return None
@@ -485,7 +485,7 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None, *,
     cambios = respuesta.get("cambios")
     if not isinstance(cambios, dict):
         return None
-    from messaging.store import proyectar_recibo
+    from core.receipt_contract import proyectar_recibo
     proyectar_recibo(root, request_id, **cambios)
     return firma
 

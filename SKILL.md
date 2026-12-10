@@ -54,11 +54,11 @@ La regla one-shot corresponde a los devs, no a los PM.
 Antes de asignar una línea, el PO comprueba y registra en su focus: rol, línea, ID de sesión,
 buzón y archivo focus del PM. Un título «PM» o una respuesta de subagente no acredita el rol:
 debe ser una sesión principal independiente, con identidad verificada en el runtime y alta en el
-registro del harness (`wake.py --pm`) para que el wake pueda encontrarla: la identidad ya no
+registro del harness (`relay wake --pm`) para que el wake pueda encontrarla: la identidad ya no
 depende de haber corrido `inbox.py read`. En OpenCode,
 ver [adapters/opencode.md](adapters/opencode.md), «Sesiones persistentes de PM».
 
-En OpenCode, usa `wake.py --pm` para consultar, adoptar, crear o reemplazar el ID registrado
+En OpenCode, usa `relay wake --pm` para consultar, adoptar, crear o reemplazar el ID registrado
 por buzón. El guard y el wake comparten el registro. La sesión vive siempre en el checkout
 principal de la app, nunca en la carpeta de gestión: ahí el dueño la monitorea. Ver [adapters/opencode.md](adapters/opencode.md).
 Antes de un relevo, verifica encargos activos y conserva su focus. Si no puedes reanudar la
@@ -387,7 +387,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `scripts/relay.py auditoria` | Read-only audit epics: `fase0` runs the epic's `git grep` on freshly fetched origin/main and prints the floor by folder (lines and files) plus the skeleton table; `validar` checks every `archivo:línea`, its fragment and the `**Criticidad:**` line against the base SHA (exit 1 on mismatch); `muestrear N` shows N random rows next to the real line. The epic's command must search `origin/main` (e.g. `` `git grep -nE '…' origin/main -- . ':(exclude)node_modules'` ``) and may only use `-n -E -P -i -w -c -l -I -e --` plus pathspecs; anything else (`-O`, `--open-files-in-pager`, …) is rejected |
 | `scripts/relay.py stale_worktrees` | Lists worktrees a closed ticket left behind (removable, dirty, ahead, in use); `--reap` removes the stale ones, saving their work as `conserva/wt-<name>`, and stops idle agent postgres |
 | `adapters/opencode/inbox.js` | Plugin: own unread mail in every PM turn; wakes idle PMs on new mail; runs the launcher and the dev-finished check every minute |
-| `adapters/opencode/wake.py` | Wakes a PM for its mail as soon as its session stops, with everything unread in one turn; `--reap` tells a PM its dev finished; `--sweep <repo>` (launchd, 5 min) nudges idle PMs, reaps stale worktrees, runs `archivar.py`; `--activos <repo>` lists sessions with real activity, the only evidence that someone is working |
+| `adapters/opencode/wake.py` | Read-only opencode store lookups (session state, live sessions) for the Python still pending migration; waking is native: `relay wake <inbox> <buzon>` by hand, the motor otherwise |
 | `adapters/opencode/lanzar.py` | The launcher: starts queued dev sessions with `opencode run`, up to 10 per machine (no per-PM cap), and tells the PM when one fails |
 | `adapters/opencode/guard.js` | Plugin: blocks sleep loops, `kill` of processes the session did not start, and git that touches others' work in the shared checkout (rule 12), and subagents posing as PM or dev |
 | `references/hermes-kanban/` | Board mode with Hermes kanban |

@@ -6,6 +6,7 @@
 //! use (`relay dev_worktree integrar|registrar-pr|mergear`), so no
 //! integration, register or merge logic is duplicated here.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -21,7 +22,9 @@ use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
 use crate::lanzador::tick_real::TickReal;
 use crate::legacy_pass::ChildRunner;
 use crate::reconciliar::{Aviso, Paso, SalidaPaso, TOPE_HIJO_S};
-use crate::reglas::{EntregaAutorizada, Integrar, Mundo, Reanudar, Registrar, Reglas, Stuck};
+use crate::reglas::{
+    EntregaAutorizada, Integrar, Mundo, PrQuieta, Reanudar, Registrar, Reglas, Stuck,
+};
 
 /// The only main ref that is read (the background fetch keeps it fresh).
 const MAIN: &str = "origin/main";
@@ -65,6 +68,15 @@ pub struct MundoReal<'a> {
     pub entradas: &'a BTreeMap<String, Value>,
     /// Event timestamp for the projection.
     pub cuando: String,
+    /// One open-PR listing per project per tick: every `pr_abierta`
+    /// answer comes from this set, never from a GET per PR.
+    abiertas: RefCell<BTreeMap<String, Option<BTreeSet<u64>>>>,
+    /// `gates.jsonl` rows per project, read once per tick.
+    gates: RefCell<BTreeMap<String, Option<Vec<Value>>>>,
+    /// `aprobaciones.jsonl` rows, read once per tick.
+    firmas_cache: RefCell<Option<Vec<Value>>>,
+    /// Quiet-PR tope per project, in seconds.
+    tope_quieta: RefCell<BTreeMap<String, f64>>,
 }
 
 impl MundoReal<'_> {
@@ -80,6 +92,20 @@ impl MundoReal<'_> {
             .unwrap_or_default()
     }
 
+    /// A `gates.jsonl` row judges `head` with `resultado`.
+    fn gate_resultado(filas: &Option<Vec<Value>>, head: &str, resultado: &str) -> bool {
+        filas.as_ref().is_some_and(|f| {
+            f.iter().any(|fila| {
+                let sha = fila
+                    .get("sha")
+                    .or_else(|| fila.get("head"))
+                    .and_then(Value::as_str);
+                sha == Some(head)
+                    && fila.get("resultado").and_then(Value::as_str) == Some(resultado)
+            })
+        })
+    }
+
     fn git(repo: &str, args: &[&str]) -> Result<String, Falla> {
         GitCli
             .correr(Path::new(repo), args)
@@ -91,13 +117,36 @@ impl MundoReal<'_> {
         relay_git::GhCli.nombre_forja(proyecto).map_err(falla_forja)
     }
 
-    fn pull(&self, proyecto: &str, pr: u64) -> Result<Value, Falla> {
-        let nombre = Self::forja(proyecto)?;
-        let crudo = relay_git::GhCli
-            .api(proyecto, &format!("repos/{nombre}/pulls/{pr}"))
-            .map_err(falla_forja)?;
-        serde_json::from_str(&crudo)
-            .map_err(|e| Falla::Error(format!("respuesta de PR inválida: {e}")))
+    /// Open PR numbers of the project, listed once per tick.
+    fn abiertas_de(&self, proyecto: &str) -> Option<BTreeSet<u64>> {
+        if let Some(v) = self.abiertas.borrow().get(proyecto) {
+            return v.clone();
+        }
+        let lista = relay_git::abiertas(&relay_git::GhCli, proyecto)
+            .ok()
+            .map(|(_, pulls)| pulls.into_iter().map(|p| p.numero).collect());
+        self.abiertas
+            .borrow_mut()
+            .insert(proyecto.to_string(), lista.clone());
+        lista
+    }
+
+    /// `gates.jsonl` rows of the project, read once per tick.
+    fn filas_gate_lectura(&self, proyecto: &str) -> Option<Vec<Value>> {
+        let nombre = Path::new(proyecto)
+            .file_name()?
+            .to_string_lossy()
+            .into_owned();
+        let ruta = self.gestion().join(".sesiones").join("gates.jsonl");
+        if ruta.exists() && std::fs::metadata(&ruta).is_err() {
+            return None;
+        }
+        Some(
+            leer_jsonl(&ruta)
+                .into_iter()
+                .filter(|f| texto(f, "proyecto") == Some(nombre.as_str()))
+                .collect(),
+        )
     }
 
     /// `(project, branch, directory, pedidos, es_linea)` of a line or a request.
@@ -378,8 +427,12 @@ impl Mundo for MundoReal<'_> {
     }
 
     fn pr_abierta(&self, proyecto: &str, pr: u64) -> Option<bool> {
-        let p = self.pull(proyecto, pr).ok()?;
-        Some(texto(&p, "state") == Some("open") && texto(&p, "merged_at").is_none())
+        self.abiertas_de(proyecto)
+            .map(|abiertas| abiertas.contains(&pr))
+    }
+
+    fn prs_abiertas(&self, proyecto: &str) -> Option<BTreeSet<u64>> {
+        self.abiertas_de(proyecto)
     }
 
     fn head_real(&self, proyecto: &str, pr: u64) -> Result<String, Falla> {
@@ -395,24 +448,23 @@ impl Mundo for MundoReal<'_> {
     }
 
     fn firmas(&self) -> Vec<Value> {
-        leer_jsonl(&self.gestion().join(".sesiones").join("aprobaciones.jsonl"))
+        if let Some(filas) = self.firmas_cache.borrow().clone() {
+            return filas;
+        }
+        let filas = leer_jsonl(&self.gestion().join(".sesiones").join("aprobaciones.jsonl"));
+        *self.firmas_cache.borrow_mut() = Some(filas.clone());
+        filas
     }
 
     fn filas_gate(&self, proyecto: &str) -> Option<Vec<Value>> {
-        let nombre = Path::new(proyecto)
-            .file_name()?
-            .to_string_lossy()
-            .into_owned();
-        let ruta = self.gestion().join(".sesiones").join("gates.jsonl");
-        if ruta.exists() && std::fs::metadata(&ruta).is_err() {
-            return None;
+        if let Some(filas) = self.gates.borrow().get(proyecto) {
+            return filas.clone();
         }
-        Some(
-            leer_jsonl(&ruta)
-                .into_iter()
-                .filter(|f| texto(f, "proyecto") == Some(nombre.as_str()))
-                .collect(),
-        )
+        let filas = self.filas_gate_lectura(proyecto);
+        self.gates
+            .borrow_mut()
+            .insert(proyecto.to_string(), filas.clone());
+        filas
     }
 
     fn arbol_de_main(&self, proyecto: &str, head: &str) -> Option<String> {
@@ -496,6 +548,47 @@ impl Mundo for MundoReal<'_> {
 
     fn cerrar_pr(&mut self, proyecto: &str, pr: u64, comentario: &str) -> Result<(), String> {
         relay_git::GhCli.cerrar_pr(proyecto, pr, comentario)
+    }
+
+    fn tope_quieta_s(&self, proyecto: &str) -> f64 {
+        if let Some(tope) = self.tope_quieta.borrow().get(proyecto) {
+            return *tope;
+        }
+        let tope = crate::pr_quieta::tope_s(Self::topes(proyecto).pr_quieta_min);
+        self.tope_quieta
+            .borrow_mut()
+            .insert(proyecto.to_string(), tope);
+        tope
+    }
+
+    fn gate_rojo(&self, proyecto: &str, _pr: u64, head: &str) -> bool {
+        let filas = self.filas_gate(proyecto);
+        Self::gate_resultado(&filas, head, "rojo")
+    }
+
+    fn gate_verde(&self, proyecto: &str, _pr: u64, head: &str) -> bool {
+        let filas = self.filas_gate(proyecto);
+        Self::gate_resultado(&filas, head, "ok")
+            || Self::gate_resultado(&filas, head, "ok-incremental")
+    }
+
+    fn firmado_pr(&self, pr: u64, head: &str) -> bool {
+        self.firmas().iter().any(|f| {
+            f.get("pr").and_then(Value::as_u64) == Some(pr)
+                && f.get("sha").and_then(Value::as_str) == Some(head)
+                && matches!(f.get("por").and_then(Value::as_str), Some("po" | "tecnica"))
+        })
+    }
+
+    fn diff_vacio(&self, proyecto: &str, head: &str) -> Option<bool> {
+        if head.is_empty() {
+            return None;
+        }
+        Some(crate::cierre_main::fusion_vacia(
+            &GitCli,
+            Path::new(proyecto),
+            head,
+        ))
     }
 
     fn autorizacion_concedida(
@@ -820,6 +913,10 @@ impl Paso for PasoMotor<'_> {
             inbox: inbox.to_path_buf(),
             entradas: &entradas,
             cuando: cuando.to_string(),
+            abiertas: RefCell::new(BTreeMap::new()),
+            gates: RefCell::new(BTreeMap::new()),
+            firmas_cache: RefCell::new(None),
+            tope_quieta: RefCell::new(BTreeMap::new()),
         });
         let mut integrar = Integrar { mundo: &mundo };
         let mut registrar = Registrar::new(&mundo, &recibos, &tickets);
@@ -830,6 +927,7 @@ impl Paso for PasoMotor<'_> {
             mundo: &mundo,
             inbox: inbox.to_path_buf(),
         };
+        let mut quieta = PrQuieta::new(&mundo);
         let avance = avanzar::pasar(
             &mut ctx,
             &recibos,
@@ -842,11 +940,17 @@ impl Paso for PasoMotor<'_> {
                 &mut atascado,
                 &mut integrar,
                 &mut registrar,
+                &mut quieta,
                 &mut reanudar,
                 &mut reglas,
                 &mut autorizada,
             ],
         );
+        // PR-QUIETA: a `closed` receipt with a still-open, empty-diff PR
+        // retires the PR on the forge (2026-12-10: 7 h open with an empty
+        // diff and a `closed` receipt). The rule above never sees final
+        // receipts, so this sweep reads them directly, fail closed.
+        let salidas_quieta = PrQuieta::barrer(&recibos, &mundo, &po, &mut efectos.avisos);
         // LANZAR (corte A): one native launch tick when the `lanzables`
         // projection leaves a row unblocked. Same tick `relay lanzar` runs,
         // once per motor tick: single launcher under the queue lock, quota,
@@ -886,6 +990,7 @@ impl Paso for PasoMotor<'_> {
             ahora,
             &mut efectos,
         ));
+        salidas.extend(salidas_quieta);
         // Rule failures surface as notices (counted as alarms by the tick),
         // so every line here is applied work.
         let ok = salidas.len();

@@ -43,6 +43,8 @@ mod despertar;
 #[cfg(test)]
 #[path = "cmd/despertar_fixture.rs"]
 mod despertar_fixture;
+#[path = "cmd/despertar_tokens.rs"]
+mod despertar_tokens;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
 #[path = "cmd/dev_worktree_abrir.rs"]
@@ -69,6 +71,8 @@ mod dev_worktree_integrar;
 mod dev_worktree_integrar_pr;
 #[path = "cmd/dev_worktree_mergear.rs"]
 mod dev_worktree_mergear;
+#[path = "cmd/dev_worktree_migrar_descartes.rs"]
+mod dev_worktree_migrar_descartes;
 #[path = "cmd/dev_worktree_preview.rs"]
 mod dev_worktree_preview;
 #[path = "cmd/dev_worktree_registrar.rs"]
@@ -186,12 +190,17 @@ mod status_escrituras;
 mod status_puente;
 #[path = "cmd/trinquete.rs"]
 mod trinquete;
+#[path = "cmd/turn_end_pendientes.rs"]
+mod turn_end_pendientes;
+
 #[path = "cmd/turn_end.rs"]
 mod turn_end;
 #[path = "cmd/verify.rs"]
 mod verify;
 #[path = "cmd/wake.rs"]
 mod wake;
+#[path = "cmd/wake_pm.rs"]
+mod wake_pm;
 
 fn cli() -> Command {
     let mut toplevel = Command::new("relay")
@@ -559,12 +568,10 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-55: `wake` is the native manual wake (two args). Flag shapes
-    // (`--pm`, `--activos`, `--instala-barrido`, `--reap`) still route to
-    // the Python adapter driver (RUST-91B owns it).
+    // RUST-55: `wake` is native: the manual wake (two args) and `--pm`.
     toplevel = toplevel.subcommand(
         Command::new("wake")
-            .about("manual wake (native, RUST-55): <inbox> <buzon>; flags route to Python")
+            .about("manual wake (native, RUST-55): <inbox> <buzon> | --pm")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -821,13 +828,10 @@ fn main() {
             let args = remaining(&matches, subcommand);
             std::process::exit(sesiones::run(&args));
         }
-        // RUST-55: `wake` is native for the bare manual shape; flag shapes
-        // fall through to the Python adapter driver below.
+        // RUST-55: `wake` is fully native; no shape routes to Python.
         "wake" => {
             let args = remaining(&matches, subcommand);
-            if wake::is_native(&args) {
-                std::process::exit(wake::run(&args));
-            }
+            std::process::exit(wake::run(&args));
         }
         // RUST-43: `rules --payload-json` enables bridge mode (same signature).
         "rules" => {

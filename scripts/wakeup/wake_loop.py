@@ -24,18 +24,17 @@ import traceback
 
 import wakeup.wake_core as nucleo  # noqa: E402
 import core.config as gestion  # noqa: E402
-import messaging.to_owner as al_dueno  # noqa: E402
 import harness as puerto  # noqa: E402
-import messaging.mailbox as inbox  # noqa: E402
 import core.pid as pid_vivo  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import procesos  # noqa: E402
-import messaging.routing as ruteo  # noqa: E402
 from core import main as refmain  # noqa: E402
 from core.lecturas import _tabla_cwd  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
 from core import bridge as _bridge  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-from messaging.store import escribir_estado  # noqa: E402  RUST-25: único escritor de la cola
+from messaging.launch_queue import age_hours as _edad_horas, write_request as _escribir_cola  # noqa: E402
+from core.records import launch_records as _lanzamientos, launch_lock as _candado_cola  # noqa: E402
+from core.receipt_contract import avisar as _avisar_hub, asistente as _asistente, plano as _plano  # noqa: E402
 from core import rust_puente as _puente  # noqa: E402  RUST-54: las decisiones viven en el binario
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
@@ -85,7 +84,7 @@ def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
     texto = (f"[bloqueo] {pm} {len(candidatos)} sin leer: {reason}; "
              f"ids {', '.join(ids[:5])}; más antiguo {antiguo}")
     try:
-        ruteo.enviar(root, "estado", "wake", texto, objeto=f"bloqueo:{pm}")
+        _avisar_hub(root, "estado", "wake", texto, objeto=f"bloqueo:{pm}")
     except Exception as e:
         log(root, pm, f"bloqueo PO failed {pm}: {e}\n{traceback.format_exc()}")
 
@@ -94,7 +93,7 @@ def _stale_bloqueos(root: str, pm: str, msgs: list) -> None:
     now = datetime.datetime.now().astimezone()
     limite = nucleo.topes(root)["bloqueo_stale_min"]
     visibles = [m for m in msgs if m.sender != "wake" and m.unread]
-    stale = [m for m in visibles if (inbox.age_hours(m.sent, now) or 0) * 60.0 > limite]
+    stale = [m for m in visibles if (_edad_horas(m.sent, now) or 0) * 60.0 > limite]
     if stale:
         _notify_po_bloqueo(root, pm, stale, f"sin leer >{limite}min")
 
@@ -482,7 +481,41 @@ def vivos_en(root, *, estado_pedido=None, vivo_para=None,
 
 def _tiene_demanda(gestion: str) -> bool:
     """Real demand: a launchable ticket short of quota, from the single list."""
-    return any(f["motivo"] is None for f in inbox._filas_plan(gestion, "plan.sin_cupo"))
+    # Unión de borrados (M-93589): ni `board.launchable` ni `messaging.mailbox`
+    # viven; la fila sale del nativo (`plan.sin_cupo`) con las entradas que el
+    # borde resuelve (reloj, memo, registro, vida por `core.lecturas`).
+    import tempfile
+    import core.projects as _proyectos
+    from core.lecturas import estado_recibo as _vida
+    from core.receipt_contract import registros_por_linea as _reg_linea
+    ahora = datetime.datetime.now().astimezone()
+    g = os.path.realpath(gestion)
+    repo = next((e["repo"] for e in _proyectos.leer().values()
+                 if os.path.realpath(e.get("gestion", "")) == g), "")
+    root = os.path.join(str(gestion), "inbox")
+    try:
+        registros = _lanzamientos(root)
+    except (OSError, ValueError):
+        registros = []
+    estados = {}
+    for entry in registros:
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        try:
+            estados[entry["id"]] = _vida(root, entry)
+        except Exception:  # noqa: BLE001 -- sin vida legible no se inventa bloqueo
+            continue
+    carga: dict = {"gestion": str(gestion),
+                   "memo_dir": os.path.join(tempfile.gettempdir(), "agent-relay-demanda-memo"),
+                   "registros_linea": sorted(_reg_linea(repo)) if repo else [],
+                   "estados": estados,
+                   "ahora_min": ahora.hour * 60 + ahora.minute,
+                   "ahora_epoch": ahora.timestamp(),
+                   "op": "plan.sin_cupo"}
+    casa = os.environ.get("AGENT_RELAY_DIR") or None
+    if casa is not None:
+        carga["casa"] = casa
+    return any(f["motivo"] is None for f in _puente.llamar("lanzables", carga)["filas"])
 
 
 def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
@@ -505,7 +538,7 @@ def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
 def devs_sin_entregar(root: str, harness: str) -> list[dict]:
     """LIVE orders of this harness when the quota runs out (single criterion)."""
     out = []
-    for entry in inbox.launch_records(root):
+    for entry in _lanzamientos(root):
         if entry.get("harness") != harness or not entry.get("session"):
             continue
         if vivo_para(estado_pedido(entry, root), cupo=False):
@@ -520,9 +553,9 @@ def atender_cuota(root: str, harness: str, reanudar, sesiones=None,
     The resume time and the text come from `despertar.cuota_atender`; the
     lock, the mark file and the sends stay here.
     """
-    enviar = enviar or (lambda r, to, src, txt: ruteo.enviar(
-        r, "al-dueno" if to == al_dueno.asistente(r) else "decision", src, txt))
-    with inbox.launch_lock(root):
+    enviar = enviar or (lambda r, to, src, txt: _avisar_hub(
+        r, "al-dueno" if to == _asistente(r) else "decision", src, txt))
+    with _candado_cola(root):
         ruta = ruta_cuota(root, harness)
         try:
             with open(ruta, encoding="utf-8") as f:
@@ -544,7 +577,7 @@ def atender_cuota(root: str, harness: str, reanudar, sesiones=None,
         with open(ruta, "w", encoding="utf-8") as f:
             json.dump(respuesta["marca"], f, ensure_ascii=False)
         texto = respuesta["texto"]
-        for dest in (al_dueno.asistente(root), nucleo.po()):
+        for dest in (_asistente(root), nucleo.po()):
             try:
                 enviar(root, dest, "cuota", texto)
             except Exception:
@@ -601,58 +634,50 @@ class _PrWatch:
         return out.stdout.splitlines()
 
 
-class _StaleNativo:
-    """`sweep.stale_worktrees` surface backed by `relay stale_worktrees` (PY-CUT-SWEEP-R2).
-
-    The adapter only reads `.reap/.in_use/.stop_postgres` through
-    `contexto()`; the policy lives in the binary now. `now` is accepted
-    and ignored: the binary stamps its own clock (second-scale drift
-    against the pass start, invisible next to the 24 h threshold).
-    """
-
-    OLDER_POR_DEFECTO = 24.0
-
-    @staticmethod
-    def in_use() -> set:
-        return set()  # the binary computes the busy set itself per call
-
-    @staticmethod
-    def reap(repo: str, base: str = "main", busy=(), older: float = 24.0,
-             now=None, dry: bool = False) -> list[str]:
-        binario = _puente._binario()
-        if binario is None:
-            raise RuntimeError("sin binario relay para el reap")
-        argv = [str(binario), "stale_worktrees", repo, "--base", base,
-                "--reap", "--older-than", str(older)]
-        if dry:
-            argv.append("--dry-run")
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=600)
-        if r.returncode != 0:
-            raise RuntimeError(((r.stderr or r.stdout) or "").strip()
-                               or "stale_worktrees salida %d" % r.returncode)
-        return [l for l in (r.stdout or "").splitlines() if l.strip()]
-
-    @staticmethod
-    def stop_postgres(pg_root: str, older: float = 24.0, dry: bool = False) -> list[str]:
-        binario = _puente._binario()
-        if binario is None:
-            raise RuntimeError("sin binario relay para el reap")
-        argv = [str(binario), "stale_worktrees", "--solo-postgres",
-                "--pg-root", pg_root, "--older-than", str(older)]
-        if dry:
-            argv.append("--dry-run")
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=600)
-        if r.returncode != 0:
-            raise RuntimeError(((r.stderr or r.stdout) or "").strip()
-                               or "stale_worktrees salida %d" % r.returncode)
-        return [l for l in (r.stdout or "").splitlines() if l.strip()]
-
-
 def contexto(root=None) -> dict:
     """Resolved data the port hands to the adapter in `crear(root)`."""
     from core import session_archive as archivo_sesiones
+    from core.receipt_contract import inbox_messages as _mensajes, inbox_mailboxes as _cajas, send as _enviar
+    from messaging.launch_queue import devs_procesados as _procesados
+    import re as _re
     u = nucleo.topes(root)
-    extra = {"gestion": gestion, "inbox": inbox, "pm_sessions": pm_sessions,
+
+    class _Buzon:
+        """Fachada mínima del buzón sobre el nativo (RUST-93B2-HUBS).
+
+        Los adapters solo pueden importar el puerto (frontera R3): cada
+        método delega en `records` / `launch_queue` / `receipt_contract` /
+        `wakeup.sessions`, sin lógica propia. El parseo vive en
+        `sessions`; aquí solo se reexporta.
+        """
+        launch_records = staticmethod(_lanzamientos)
+        devs_procesados = staticmethod(_procesados)
+        messages = staticmethod(_mensajes)
+        mailboxes = staticmethod(_cajas)
+        send = staticmethod(_enviar)
+        plain = staticmethod(_plano)
+        age_hours = staticmethod(_edad_horas)
+        texto_usuario = staticmethod(pm_sessions._texto_usuario)
+        commands = staticmethod(pm_sessions._commands)
+        named_mailbox = staticmethod(pm_sessions._named_mailbox)
+
+        @staticmethod
+        def path_of(root_, pm_):
+            if not _re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*$", pm_):
+                raise ValueError(f"bad mailbox name {pm_!r}")
+            return os.path.join(root_, f"{pm_}.md")
+
+        @staticmethod
+        def pause(root_):
+            try:
+                with open(os.path.join(root_, ".pausa"), encoding="utf-8") as f:
+                    words = (f.readline().split() + [None, None])[:2]
+            except FileNotFoundError:
+                return None
+            owner = words[0] if words[0] and words[0].startswith("PM") else None
+            return {"owner": owner, "ticket": words[1] if owner else None}
+
+    extra = {"gestion": gestion, "inbox": _Buzon, "pm_sessions": pm_sessions,
              "roles": nucleo.RolesAdapters, "umbrales": nucleo.UmbralesAdapters,
              "nucleo": None,
              "dw_nucleo": dw_nucleo, "archivo": archivo_sesiones,
@@ -665,12 +690,11 @@ def contexto(root=None) -> dict:
             extra[nombre] = importlib.import_module(destino)
         except (ImportError, ValueError):
             extra[nombre] = None
-    # PY-CUT-SWEEP-R2: the stale policy is native; the adapter keeps its
-    # surface through this shim (same `.reap/.in_use/.stop_postgres`).
-    extra["stale_worktrees"] = _StaleNativo
+    # PY-CUT-SWEEP-R3: sin puente Python→Rust para el barrido; el binario
+    # lo cubre por su lado.
     extra["pr_watch"] = _PrWatch
     extra["nucleo"] = sys.modules[__name__]
-    return {"registro": pm_sessions, "plano": inbox.plain,
+    return {"registro": pm_sessions, "plano": _plano,
             "archivo": archivo_sesiones,
             "numeros": {"ocupada_frescura_s": u["ocupada_frescura_s"],
                         "cuota_reanudar_min": 60.0,  # wakeup_config::CUOTA_REANUDAR_MIN
@@ -769,7 +793,7 @@ def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
     if send is not None:
         send(root, nucleo.po(root), "barrido", texto)
     else:
-        ruteo.enviar(root, "decision", "barrido", texto)
+        _avisar_hub(root, "decision", "barrido", texto)
     return texto
 
 
@@ -787,17 +811,6 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
         u["inactividad_min"] * 60.0 * 1000.0)  # SEG_POR_MIN
     aviso = None
     correr()
-    try:
-        # PY-CUT-SWEEP-R2: the stale policy is native (`relay
-        # stale_worktrees`); same lines to the log, same failure line.
-        # `now` stays with the binary (second-scale drift, invisible
-        # next to the 24 h threshold).
-        for linea in _StaleNativo.reap(repo, refmain.NOMBRE, (),
-                                       _StaleNativo.OLDER_POR_DEFECTO,
-                                       dry=en_seco):
-            log(root, "worktrees", linea)
-    except Exception as exc:
-        log(root, "worktrees", f"reap falló: {exc}")
     duracion = time.monotonic() - t0
     if not en_seco:
         todos = _cursor_leer(root)
@@ -818,7 +831,7 @@ def evidencia_entrega(sid: str, ticket: str | None, repo: str, root: str,
         return bool(tiene_inbox_send())
     if tiene_inbox_send() or _is_reported(ticket, repo):
         return True
-    exp = next((e.get("expected") for e in inbox.launch_records(root)
+    exp = next((e.get("expected") for e in _lanzamientos(root)
                 if e.get("session") == sid and e.get("expected")), None)
     if exp and _expected_exists(exp, repo):
         return True
@@ -844,7 +857,7 @@ def dispatch(root: str, pm: str, sid: str, text: str, *, encontrar, ocupada,
 def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
     """Past the hour: clears the mark and requeues ONLY `marca["sesiones"]`."""
     ahora = ahora or datetime.datetime.now().astimezone()
-    with inbox.launch_lock(root):
+    with _candado_cola(root):
         ruta = ruta_cuota(root, harness)
         try:
             with open(ruta, encoding="utf-8") as f:
@@ -860,7 +873,7 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
                                              "marca": marca,
                                              "registros": [
                                                  {"session": e.get("session"), "id": e.get("id")}
-                                                 for e in inbox.launch_records(root)]})
+                                                 for e in _lanzamientos(root)]})
         reencolados = respuesta.get("reencolados", [])
         os.remove(ruta)
         qdir = os.path.join(root, dw_nucleo.LANZAR_DIR)
@@ -871,7 +884,7 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
             if rid in vistos:
                 continue
             vistos.add(rid)
-            entry = next((e for e in inbox.launch_records(root) if e.get("id") == rid), None)
+            entry = next((e for e in _lanzamientos(root) if e.get("id") == rid), None)
             if entry is None:
                 continue
             pid = f"{entry['ticket']}--{entry.get('pm') or 'PO'}--{stamp}-cuota-{entry['id']}"
@@ -879,7 +892,7 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
             datos.update(id=pid, status="pending", retry=True,
                          cuota_reencolado=entry["id"])
             datos.pop("session", None)
-            escribir_estado(os.path.join(qdir, pid + ".json"), datos)
+            _escribir_cola(os.path.join(qdir, pid + ".json"), datos)
             salidos.append(entry["id"])
         log(root, "cuota", f"reanudado {harness}; reencolados {len(salidos)}")
         return salidos

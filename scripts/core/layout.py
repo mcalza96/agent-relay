@@ -20,7 +20,6 @@ LAYERS: dict[str, int] = {
     "worktree": 2,
     "gate": 2,
     "wakeup": 2,
-    "launcher": 2,
     "sweep": 3,
     "observe": 3,
     "cli": 4,
@@ -41,8 +40,6 @@ ENTRADAS: tuple[str, ...] = ("inbox", "focus", "archivar", "gestion")
 MODULES: dict[str, tuple[str, str]] = {
     # core (0)
     "gestion": ("core", "config"),
-    "umbrales": ("core", "thresholds"),
-    "roles": ("core", "roles"),
     "build_cache": ("core", "build_cache"),  # BUILD-COMPARTIDO (#1034): nace con nombre en inglés
     "proyectos": ("core", "projects"),
     "registros": ("core", "records"),
@@ -57,9 +54,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "archivar": ("board", "archive"),
     "archivar_foco": ("board", "focus_mantener"),  # FOCO-COHERENTE R2: mantenimiento del ancla
     # messaging (1) — enmienda PAQUETE-MESSAGING: mailbox/ tapaba a la stdlib.
-    "inbox": ("messaging", "mailbox"),
-    "al_dueno": ("messaging", "to_owner"),
-    "ruteo": ("messaging", "routing"),
+    # RUST-93B2-HUBS: inbox/al_dueno/ruteo van al nativo; sin filas.
     # harness (1) — el puerto vive en harness/__init__.py (DUDA 2a)
     "harness": ("harness", "__init__"),
     "harness_evidencia": ("harness", "evidence"),
@@ -89,19 +84,14 @@ MODULES: dict[str, tuple[str, str]] = {
     "despertar_nucleo": ("wakeup", "wake_core"),
     "wake_nucleo": ("wakeup", "wake_loop"),
     "pm_sessions": ("wakeup", "sessions"),
-    # launcher (2)
-    "carga": ("launcher", "load"),
-    "costo_fondo": ("launcher", "background_cost"),
     # sweep (3): the periodic sweep is gone (SWEEP-OFF); the stale and skill
-    # policies are native (PY-CUT-SWEEP-R2), only watch stays in Python
-    # (its module keeps its tests running there; the reap cycle and the
-    # skill gate shell out to `relay` from wake_loop/close).
+    # policies live in the binary (PY-CUT-SWEEP-R2/R3) and no Python bridge
+    # calls them: only watch stays in Python.
     "vigilar": ("sweep", "watch"),
     "archivo_sesiones": ("core", "session_archive"),  # CORTE-CAPAS-FONDO R3: primitiva baja (solo archivos de sesión)
-    # cli (4)
+    # cli (2)
     "relay": ("cli", "relay"),
     "dev_worktree": ("cli", "dev_worktree"),
-    "wake": ("cli", "wake"),
     # dist (4)
     "install": ("dist", "install"),
 }

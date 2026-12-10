@@ -348,7 +348,14 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             if ruta.is_file() {
                 if let Ok(base) = relay_log::conectar(&ruta) {
                     let efectos = crate::efectos_motor::EfectosMotor { raiz: &raiz };
-                    let _ = relay_avisos::drenar::pasar(&base, &raiz, ahora as i64, &efectos);
+                    let terminado = |de: &str| crate::destinatario_envio::dev_terminado(&raiz, de);
+                    let _ = relay_avisos::drenar::pasar(
+                        &base,
+                        &raiz,
+                        ahora as i64,
+                        &efectos,
+                        &terminado,
+                    );
                     // 3a. Stuck tickets become obligations (EVENTOS-TRABADOS).
                     let mut lineas = crate::trabados_pase::pasar_si_toca(
                         &base,
