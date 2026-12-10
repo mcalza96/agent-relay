@@ -193,6 +193,7 @@ mod trinquete;
 #[path = "cmd/turn_end_pendientes.rs"]
 mod turn_end_pendientes;
 
+mod tiempos;
 #[path = "cmd/turn_end.rs"]
 mod turn_end;
 #[path = "cmd/verify.rs"]
@@ -701,12 +702,21 @@ fn main() {
     };
     let Some((subcommand, _)) = matches.subcommand() else {
         eprintln!("relay: missing subcommand (see `relay --help`)");
-        std::process::exit(2);
+        tiempos::salir(2);
     };
     let canonical = subcommand;
+    tiempos::empezar({
+        let primero = matches
+            .subcommand_matches(subcommand)
+            .and_then(|m| m.get_many::<String>("resto"))
+            .and_then(|mut v| v.next())
+            .filter(|p| !p.starts_with(['/', '-', '.', '~']))
+            .map_or(String::new(), |p| format!(" {p}"));
+        format!("{canonical}{primero}")
+    });
     if enrutador::es_migrado(canonical) {
         eprintln!("relay: {canonical} is marked as migrated but has no native command");
-        std::process::exit(1);
+        tiempos::salir(1);
     }
     // PY-CUT-SWEEP-R2: layer-2 skill gate (SKILL-AL-DIA-2). The installed
     // skill is verified before delegating, like `cli/relay.py` did in
@@ -726,7 +736,7 @@ fn main() {
             let veredicto = skill_al_dia::verify(None, None, false);
             if let Some(rechazo) = veredicto.rejection {
                 eprintln!("relay: {rechazo}");
-                std::process::exit(1);
+                tiempos::salir(1);
             }
         }
     }
@@ -735,49 +745,49 @@ fn main() {
         // RUST-21: `log import [--seco]` is native; any other `log ...` is misuse.
         "log" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(log::run(&args));
+            tiempos::salir(log::run(&args));
         }
         // RUST-20: `request transition|show` is native.
         "request" => {
             let args = remaining(&matches, subcommand);
             // RUST-62: `register-pr --payload-json` is bridge mode already here.
             if args.first().is_some_and(|a| a == "register-pr") {
-                std::process::exit(request_register::ejecutar(&args[1..]));
+                tiempos::salir(request_register::ejecutar(&args[1..]));
             }
             // RUST-66: `request deploy` reads the hosted deploy from GitHub.
             if args.first().is_some_and(|a| a == "deploy") {
-                std::process::exit(deploy::request(&args[1..]));
+                tiempos::salir(deploy::request(&args[1..]));
             }
             // RUST-66 (3a/2): `request line` answers the line readers (temporary
             // bridge, owner exception to D-329; deleted when tramo 3 closes).
             if args.first().is_some_and(|a| a == "line") {
-                std::process::exit(request::line(&args[1..]));
+                tiempos::salir(request::line(&args[1..]));
             }
             // RUST-64: `request close` is native bridge mode (same signature).
             if args.first().is_some_and(|a| a == "close") {
-                std::process::exit(request::close(&args[1..]));
+                tiempos::salir(request::close(&args[1..]));
             }
             // RUST-22: `--payload-json` enables bridge mode (same signature).
             // RUST-25B: `show` reads through the same bridge (`request show`).
             if args.iter().any(|a| a == "--payload-json") {
                 match args.first().map(String::as_str) {
-                    Some("show") => std::process::exit(payload::mostrar(&args)),
-                    _ => std::process::exit(payload::transicionar(&args)),
+                    Some("show") => tiempos::salir(payload::mostrar(&args)),
+                    _ => tiempos::salir(payload::transicionar(&args)),
                 }
             }
             match args.first().map(String::as_str) {
-                Some("transition") => std::process::exit(request::transition(&args[1..])),
-                Some("register-pr") => std::process::exit(request_register::ejecutar(&args[1..])),
-                Some("show") => std::process::exit(request::show(&args[1..])),
-                Some("close") => std::process::exit(request::close(&args[1..])),
+                Some("transition") => tiempos::salir(request::transition(&args[1..])),
+                Some("register-pr") => tiempos::salir(request_register::ejecutar(&args[1..])),
+                Some("show") => tiempos::salir(request::show(&args[1..])),
+                Some("close") => tiempos::salir(request::close(&args[1..])),
                 // REQUEST-STATES-CLEAN C7: `reconcile --dry-run` lists, without
                 // it projects the event state (the PO reviews the dry run first).
-                Some("reconcile") => std::process::exit(request::reconcile(&args[1..])),
+                Some("reconcile") => tiempos::salir(request::reconcile(&args[1..])),
                 _ => {
                     eprintln!(
                         "usage: relay request <transition|register-pr|show|close|reconcile> ..."
                     );
-                    std::process::exit(2);
+                    tiempos::salir(2);
                 }
             }
         }
@@ -785,104 +795,104 @@ fn main() {
         "gate" => {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
-                std::process::exit(gate::ejecutar(&args));
+                tiempos::salir(gate::ejecutar(&args));
             }
             if args.first().map(String::as_str) == Some("deliver") {
-                std::process::exit(gate_deliver::ejecutar(&args[1..], false));
+                tiempos::salir(gate_deliver::ejecutar(&args[1..], false));
             }
             if args.first().map(String::as_str) == Some("tree-run") {
-                std::process::exit(gate_deliver::tree_run(&args[1..]));
+                tiempos::salir(gate_deliver::tree_run(&args[1..]));
             }
             if args.first().map(String::as_str) == Some("full") {
-                std::process::exit(gate_deliver::ejecutar(&args[1..], true));
+                tiempos::salir(gate_deliver::ejecutar(&args[1..], true));
             }
             if args.first().map(String::as_str) == Some("inherited") {
-                std::process::exit(gate_deliver::inherited(&args[1..]));
+                tiempos::salir(gate_deliver::inherited(&args[1..]));
             }
         }
         // RUST-31: `notice --payload-json` enables bridge mode (same signature).
         "notice" => {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
-                std::process::exit(notice::run(&args));
+                tiempos::salir(notice::run(&args));
             }
         }
         // RUST-42: `gate_cola --payload-json` enables bridge mode (same signature).
         "gate_cola" => {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
-                std::process::exit(gate_cola::ejecutar(&args));
+                tiempos::salir(gate_cola::ejecutar(&args));
             }
             // GATE-PASO: the queue moves by one native step, no drainer waits.
             if args.first().is_some_and(|a| a == "paso") {
-                std::process::exit(gate_paso::run(&args[1..]));
+                tiempos::salir(gate_paso::run(&args[1..]));
             }
             // PY-CUT-R1A: the worker is native (dispatch over the native
             // callees); the Python shim only execs this same binary.
             if args.first().is_some_and(|a| a == "ejecutar") {
-                std::process::exit(gate_ejecutar::run(&args));
+                tiempos::salir(gate_ejecutar::run(&args));
             }
         }
         // RUST-55: `sesiones` is native (registry verbs and bridge mode).
         "sesiones" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(sesiones::run(&args));
+            tiempos::salir(sesiones::run(&args));
         }
         // RUST-55: `wake` is fully native; no shape routes to Python.
         "wake" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(wake::run(&args));
+            tiempos::salir(wake::run(&args));
         }
         // RUST-43: `rules --payload-json` enables bridge mode (same signature).
         "rules" => {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
-                std::process::exit(rules::ejecutar(&args));
+                tiempos::salir(rules::ejecutar(&args));
             }
         }
         // PANEL-SOLO-GLOBAL: `panel` is the native live global view.
         "panel" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(panel_live::run(&args));
+            tiempos::salir(panel_live::run(&args));
         }
         // RUST-84B: `signatures` is native bridge mode only.
         "signatures" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(signatures::run(&args));
+            tiempos::salir(signatures::run(&args));
         }
         // RUST-84A-1: `check_report` is native end to end.
         "check_report" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(check_report::run(&args));
+            tiempos::salir(check_report::run(&args));
         }
         // RESOURCES-LIFECYCLE: `recursos barrer` is native (one-time sweep).
         "recursos" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(recursos::run(&args));
+            tiempos::salir(recursos::run(&args));
         }
         // RUST-ANCLA: `ancla` is native end to end (anchor plus block).
-        "ancla" => std::process::exit(ancla::run(&remaining(&matches, subcommand))),
+        "ancla" => tiempos::salir(ancla::run(&remaining(&matches, subcommand))),
         // RUST-97: `medir` is native end to end.
         "medir" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(medir::run(&args));
+            tiempos::salir(medir::run(&args));
         }
         // MAQUINA-CONTRATO-B: `maquina` renders the contract doc natively.
-        "maquina" => std::process::exit(maquina::run(&remaining(&matches, subcommand))),
+        "maquina" => tiempos::salir(maquina::run(&remaining(&matches, subcommand))),
         // RUST-82: `metricas` is native end to end.
         "metricas" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(metricas::run(&args));
+            tiempos::salir(metricas::run(&args));
         }
         // RUST-81: `pulso foto|...` is native over a drained payload.
         "pulso" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(pulso::run(&args));
+            tiempos::salir(pulso::run(&args));
         }
         // RUST-84C: `observar` is native bridge mode (same signature).
         "observar" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(observar::run(&args));
+            tiempos::salir(observar::run(&args));
         }
         // RUST-12: `config show` is native; the rest of `config` stays in
         // Python until its ticket. RUST-93B4: `--payload-json` serves the
@@ -890,60 +900,60 @@ fn main() {
         "config" => {
             let args = remaining(&matches, subcommand);
             if args.iter().any(|a| a == "--payload-json") {
-                std::process::exit(config::puente(&args));
+                tiempos::salir(config::puente(&args));
             }
             if args.first().is_some_and(|a| a == "show") {
-                std::process::exit(config::mostrar(&args[1..]));
+                tiempos::salir(config::mostrar(&args[1..]));
             }
             if args.first().is_some_and(|a| a == "env-cache") {
-                std::process::exit(config::env_cache(&args[1..]));
+                tiempos::salir(config::env_cache(&args[1..]));
             }
             if args.first().is_some_and(|a| a == "cache-arbol") {
-                std::process::exit(config::cache_arbol(&args[1..]));
+                tiempos::salir(config::cache_arbol(&args[1..]));
             }
         }
         // RUST-32: `avisos pasar` is native (single call point for the sweep).
         "avisos" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(avisos::run(&args));
+            tiempos::salir(avisos::run(&args));
         }
         // RUST-93B2-HUBS-OPS B3: `alarma` is native (no Python logic).
         "alarma" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(alarma::run(&args));
+            tiempos::salir(alarma::run(&args));
         }
         // RUST-52: `lanzables --json` is native; `--payload-json` serves
         // the Python bridges.
         "lanzables" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(lanzables::run(&args));
+            tiempos::salir(lanzables::run(&args));
         }
         // PY-CUT-LAUNCHER-BOARD: the background cost ledger is native
         // (`resumen` aggregates, `anotar` appends, `--payload-json`
         // serves the Python callers through `costo.anotar`).
         "costo_fondo" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(costo_fondo::run(&args));
+            tiempos::salir(costo_fondo::run(&args));
         }
         // RUST-91A-LANZADOR: the launcher consumer and its dev watcher.
-        "lanzar" => std::process::exit(lanzar::run(&remaining(&matches, subcommand))),
+        "lanzar" => tiempos::salir(lanzar::run(&remaining(&matches, subcommand))),
         // RUST-92-DIST: `dist build|publish|update` is native (part A).
-        "dist" => std::process::exit(dist::run(&remaining(&matches, subcommand))),
+        "dist" => tiempos::salir(dist::run(&remaining(&matches, subcommand))),
         // RUST-DIST-AWAY: `publicar|update|build` are direct aliases of the
         // native `dist` subcommands (same flags, no logic rewritten).
         "publicar" | "update" | "build" => {
-            std::process::exit(dist::alias(canonical, &remaining(&matches, subcommand)))
+            tiempos::salir(dist::alias(canonical, &remaining(&matches, subcommand)))
         }
         // RUST-DIST-AWAY: `away on|off|status|merge` is native (no bridge).
-        "away" => std::process::exit(away::run(&remaining(&matches, subcommand))),
+        "away" => tiempos::salir(away::run(&remaining(&matches, subcommand))),
         // RUST-DIST-AWAY: `trinquete list|suite` is native (no bridge).
-        "trinquete" => std::process::exit(trinquete::run(&remaining(&matches, subcommand))),
+        "trinquete" => tiempos::salir(trinquete::run(&remaining(&matches, subcommand))),
         // RUST-50: `motor` is native (daemon, tick, install preview).
         // The Python background keeps running until RUST-53A retires it;
         // both daemons own disjoint data.
         "motor" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(motor::run(&args));
+            tiempos::salir(motor::run(&args));
         }
         // RUST-30: `inbox send|leer|ack|check` es nativo y es el único escritor
         // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.
@@ -952,27 +962,27 @@ fn main() {
         // `inbox lanzar` is native (RUST-91A-LANZADOR).
         // RUST-66: `despliegue` is native (deploy.py deleted).
         // RUST-70-STATUS: the board is native end to end.
-        "status" => std::process::exit(status::run(&remaining(&matches, subcommand))),
+        "status" => tiempos::salir(status::run(&remaining(&matches, subcommand))),
         // RUST-70-STATUS: the pending projection is native (read-only).
-        "pendientes" => std::process::exit(pendientes::run(&remaining(&matches, subcommand))),
+        "pendientes" => tiempos::salir(pendientes::run(&remaining(&matches, subcommand))),
         // RUST-70-STATUS (RUST-71-FOCO): focus files are native.
-        "focus" => std::process::exit(focus::run(&remaining(&matches, subcommand))),
+        "focus" => tiempos::salir(focus::run(&remaining(&matches, subcommand))),
         // RUST-70-STATUS (RUST-72-ARCHIVO): the archive is native.
-        "archivar" => std::process::exit(archivar::run(&remaining(&matches, subcommand))),
-        "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
+        "archivar" => tiempos::salir(archivar::run(&remaining(&matches, subcommand))),
+        "despliegue" => tiempos::salir(deploy::cli(&remaining(&matches, subcommand))),
         // DB-CONSULTAS-B: `db` is native end to end (read-only queries).
-        "db" => std::process::exit(db::run(&remaining(&matches, subcommand))),
-        "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
-        "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
-        "pr_watch" => std::process::exit(pr_watch::run(&remaining(&matches, subcommand))),
+        "db" => tiempos::salir(db::run(&remaining(&matches, subcommand))),
+        "turn-end" => tiempos::salir(turn_end::run(&remaining(&matches, subcommand))),
+        "mandate" => tiempos::salir(mandate::run(&remaining(&matches, subcommand))),
+        "pr_watch" => tiempos::salir(pr_watch::run(&remaining(&matches, subcommand))),
         // PY-CUT-OPENCODE: `control` is native (control.sh deleted).
-        "control" => std::process::exit(control::run(&remaining(&matches, subcommand))),
+        "control" => tiempos::salir(control::run(&remaining(&matches, subcommand))),
         // RUST-66 paso 2 (A2): `dev_worktree linea podar-remotas|sincronizar`
         // are native; every other action routes to Python.
         "dev_worktree" => {
             let args = remaining(&matches, subcommand);
             if dev_worktree::is_native(&args) {
-                std::process::exit(dev_worktree::run(&args));
+                tiempos::salir(dev_worktree::run(&args));
             }
             // DW-AYUDA-NATIVOS: a missing or unknown action answers here with
             // the native help (every live action, one per line). Known actions
@@ -989,24 +999,24 @@ fn main() {
                     eprintln!("error: unknown dev_worktree action '{shown}'");
                 }
                 eprint!("{}", dev_worktree_help::help());
-                std::process::exit(2);
+                tiempos::salir(2);
             }
         }
         "despertar" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(despertar::run(&args));
+            tiempos::salir(despertar::run(&args));
         }
         "inbox" => {
             let args = remaining(&matches, subcommand);
             if inbox::is_native(&args) {
-                std::process::exit(inbox::run(&args));
+                tiempos::salir(inbox::run(&args));
             }
         }
         // PY-CUT-SWEEP-R2: `stale_worktrees` is native end to end (the sweep
         // ports `scripts/sweep/stale_worktrees.py` whole, no Python left).
         "stale_worktrees" => {
             let args = remaining(&matches, subcommand);
-            std::process::exit(stale_worktrees::run(&args));
+            tiempos::salir(stale_worktrees::run(&args));
         }
         // PY-CUT-SWEEP-R2: `skill_al_dia` is native end to end (fetch plus
         // gate, then one line out). `--forzar` still advances the owning
@@ -1014,7 +1024,7 @@ fn main() {
         "skill_al_dia" => {
             let args = remaining(&matches, subcommand);
             skill_al_dia::avanzar_si_forzar(&args);
-            std::process::exit(skill_al_dia::run(&args));
+            tiempos::salir(skill_al_dia::run(&args));
         }
         _ => {}
     }
@@ -1024,22 +1034,22 @@ fn main() {
         .with_context(|| format!("could not find scripts/cli/relay.py from {subcommand}"))
         .unwrap_or_else(|e| {
             eprintln!("relay: {e:?}");
-            std::process::exit(1);
+            tiempos::salir(1);
         });
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         let e = cmd.exec();
         eprintln!("relay: could not route to Python: {e}");
-        std::process::exit(1);
+        tiempos::salir(1);
     }
     #[cfg(not(unix))]
     {
         match cmd.status() {
-            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+            Ok(status) => tiempos::salir(status.code().unwrap_or(1)),
             Err(e) => {
                 eprintln!("relay: could not route to Python: {e}");
-                std::process::exit(1);
+                tiempos::salir(1);
             }
         }
     }
