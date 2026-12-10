@@ -378,11 +378,8 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
     sacar_de_la_cola(root, id)?;
     // C6: the discard is already logged (`.json.discarded`) but the receipt
     // is not terminal: the event is the single source of truth, so project
-    // the receipt before following the normal path (which then sees it). The
-    // read and the write share one guard, so no concurrent writer slips in
-    // between.
+    // the receipt before following the normal path (which then sees it).
     {
-        let guardia = candado_lanzar(root)?;
         let base = root.join(".lanzar").join(format!("{id}.json"));
         if con_sufijo(&base, ".discarded").is_file() {
             terminalizar_recibo(root, id, motivo)?;
