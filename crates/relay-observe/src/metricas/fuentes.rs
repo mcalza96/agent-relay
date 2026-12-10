@@ -80,9 +80,64 @@ pub fn texto_de(v: Option<&Value>) -> String {
 }
 
 fn leer_entregas(gestion: &Path) -> Vec<Value> {
-    archivos(&gestion.join("inbox").join(QUEUE_DIRNAME), "delivery")
+    // Single source (FUENTE-UNICA-R1): the id set unions the live `.delivery`
+    // files with the `recibos` table, and every payload comes from
+    // `mostrar_recibos` in one pass (file first, then the table row, so a
+    // projected row without its file still answers). `vivos` is the liveness
+    // check downstream; this list keeps every object receipt, as before.
+    let inbox = gestion.join("inbox");
+    let mut ids: BTreeSet<String> = BTreeSet::new();
+    let mut por_archivo: BTreeMap<String, Value> = BTreeMap::new();
+    for ruta in archivos(&inbox.join(QUEUE_DIRNAME), "delivery") {
+        let id = fs::read_to_string(&ruta)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| {
+                let id = v
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| ruta.file_stem().map(|n| n.to_string_lossy().into_owned()))?;
+                por_archivo.entry(id.clone()).or_insert(v);
+                Some(id)
+            });
+        if let Some(id) = id {
+            ids.insert(id);
+        }
+    }
+    // Table-only rows (projected, file pruned): the walk never sees them.
+    // Read-only: never creates a missing database.
+    let ruta_db = relay_log::ruta_db(&inbox);
+    let base = ruta_db
+        .is_file()
+        .then(|| relay_log::conectar(&ruta_db).ok())
+        .flatten();
+    if let Some(ref base) = base {
+        if let Ok(mut consulta) = base.prepare("SELECT id FROM recibos") {
+            if let Ok(filas) = consulta.query_map([], |fila| fila.get::<_, String>(0)) {
+                for fila in filas.flatten() {
+                    ids.insert(fila);
+                }
+            }
+        }
+    }
+    let validos: Vec<relay_core::ids::PedidoId> = ids
         .iter()
-        .filter_map(|r| serde_json::from_str::<Value>(&fs::read_to_string(r).ok()?).ok())
+        .filter_map(|id| relay_core::ids::PedidoId::nuevo(id).ok())
+        .collect();
+    let lote = base
+        .as_ref()
+        .map_or_else(
+            || relay_log::mostrar_recibos(None, &inbox, &validos),
+            |base| relay_log::mostrar_recibos(Some(base), &inbox, &validos),
+        )
+        .unwrap_or_default();
+    ids.into_iter()
+        .filter_map(|id| {
+            lote.get(&id)
+                .and_then(|v| v.clone())
+                .or_else(|| por_archivo.remove(&id))
+        })
         .filter(Value::is_object)
         .collect()
 }

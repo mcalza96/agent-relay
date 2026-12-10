@@ -21,6 +21,11 @@ fn flag(args: &[String], name: &str) -> bool {
 }
 
 /// Inbox roots already known here: launches, receipts, queue and lines.
+///
+/// Single source (FUENTE-UNICA-R1): project fields come from the `recibos`
+/// table first (`vivos` ids through `mostrar_recibos`, live file first), then
+/// the launch log and the queue files join as a union, so a receipt never
+/// projected still counts and no known root is lost.
 fn projects(root: &Path) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     let mut add = |v: &Value| {
@@ -29,6 +34,25 @@ fn projects(root: &Path) -> Vec<String> {
             seen.push(p.to_string());
         }
     };
+    // Read-only: never creates a missing database.
+    let ruta_db = relay_log::ruta_db(root);
+    let base = ruta_db
+        .is_file()
+        .then(|| relay_log::conectar(&ruta_db).ok())
+        .flatten();
+    if let Some(ref base) = base {
+        if let Ok(vivos) = relay_log::vivos(base) {
+            let validos: Vec<relay_core::ids::PedidoId> = vivos
+                .iter()
+                .filter_map(|id| relay_core::ids::PedidoId::nuevo(id).ok())
+                .collect();
+            if let Ok(lote) = relay_log::mostrar_recibos(Some(base), root, &validos) {
+                for datos in lote.values().flatten() {
+                    add(datos);
+                }
+            }
+        }
+    }
     for e in relay_engine::proyeccion::recibos::leer_registro(root) {
         add(&e);
     }

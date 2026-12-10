@@ -2,10 +2,16 @@
 //!
 //! Moved from relay-engine::proyeccion::recibos (RUST-66 3a/2); the engine
 //! re-exports it.
+//!
+//! Single source (FUENTE-UNICA-R1): id enumeration unions the file walk with
+//! the `recibos` table, and every payload goes through the single reader
+//! (`recibo_escritor::leer_recibo`, file first then the table). The table
+//! alone cannot enumerate: the importer only reads the live `.lanzar`, never
+//! `archivo/`, so archived-only receipts still come from the walk.
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Receipts by id: live `*.delivery` plus `archivo/**`.
@@ -33,26 +39,52 @@ pub fn ticket_de_pedido(pid: &str) -> Option<String> {
 
 /// Receipts with their file: `(id, path, data)`, sorted by path.
 ///
-/// Same walk as [`leer_recibos`] (`_rutas_recibos` in `store.py`); the id
-/// falls back to the file stem when the receipt carries none.
+/// Same id set as [`leer_recibos`] (file walk plus the `recibos` table);
+/// every payload reads through the single reader
+/// (`crate::recibo_escritor::leer_recibo`: live file first, then the table,
+/// so a retry without a projected file still answers). The path is the live
+/// file when present, the archived one when only archived, and the canonical
+/// `ruta_recibo` for table-only rows.
 /// A receipt without `ticket` gets it from its id.
 pub fn recibos_con_ruta(root: &Path) -> Vec<(String, PathBuf, serde_json::Value)> {
+    use crate::recibo_escritor::{leer_recibo, ruta_recibo};
+    let rutas = rutas_recibos(root);
+    // First path per file name wins; the walk sorts live `.lanzar/<name>`
+    // before `.lanzar/archivo/...`, so live wins over archived.
+    let mut por_nombre: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for ruta in &rutas {
+        if let Some(nombre) = ruta.file_name().and_then(|n| n.to_str()) {
+            por_nombre
+                .entry(nombre.to_string())
+                .or_insert_with(|| ruta.clone());
+        }
+    }
+    let mut ids: BTreeSet<String> = BTreeSet::new();
+    for ruta in &rutas {
+        if let Some(id) = id_de_ruta(ruta) {
+            ids.insert(id);
+        }
+    }
+    // Table-only rows (projected, file pruned): the walk never sees them.
+    // Read-only: never creates a missing database.
+    let db_path = relay_log::ruta_db(root);
+    if db_path.is_file() {
+        if let Ok(base) = relay_log::conectar(&db_path) {
+            if let Ok(mut stmt) = base.prepare("SELECT id FROM recibos") {
+                if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
+                    for row in rows.flatten() {
+                        ids.insert(row);
+                    }
+                }
+            }
+        }
+    }
     let mut out = Vec::new();
-    for ruta in rutas_recibos(root) {
-        let mut datos: serde_json::Value = match std::fs::read_to_string(&ruta)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-        {
-            Some(v) => v,
-            None => continue,
+    for id in ids {
+        let Some(datos) = leer_recibo(root, &id) else {
+            continue;
         };
-        let id = datos.get("id").and_then(|v| v.as_str()).map_or_else(
-            || {
-                ruta.file_stem()
-                    .map_or(String::new(), |n| n.to_string_lossy().into_owned())
-            },
-            str::to_string,
-        );
+        let mut datos = datos;
         // 143 of 231 live receipts (2026-12-09) carry no `ticket`: every
         // reader matches by it, so a closed RUST-91A-LANZADOR still read
         // as an open predecessor. The id always starts with the ticket.
@@ -61,9 +93,42 @@ pub fn recibos_con_ruta(root: &Path) -> Vec<(String, PathBuf, serde_json::Value)
                 m.insert("ticket".into(), serde_json::Value::String(t));
             }
         }
+        let ruta = ruta_viva_o_archivo(root, &id, &por_nombre);
+        // Canonical path for table-only rows (no file on disk).
+        let ruta = match ruta {
+            Some(p) => p,
+            None => match relay_core::ids::PedidoId::nuevo(&id) {
+                Ok(pid) => ruta_recibo(root, &pid),
+                Err(_) => root.join(".lanzar").join(format!("{id}.delivery")),
+            },
+        };
         out.push((id, ruta, datos));
     }
+    out.sort_by(|a, b| a.1.cmp(&b.1));
     out
+}
+
+/// Receipt id of a `.delivery` path: the `id` field wins, else the stem.
+fn id_de_ruta(ruta: &Path) -> Option<String> {
+    let texto = std::fs::read_to_string(ruta).ok()?;
+    let datos: serde_json::Value = serde_json::from_str(&texto).ok()?;
+    if let Some(id) = datos.get("id").and_then(|v| v.as_str()) {
+        return Some(id.to_string());
+    }
+    ruta.file_stem().map(|n| n.to_string_lossy().into_owned())
+}
+
+/// Live file when present, else the archived one seen in the walk.
+fn ruta_viva_o_archivo(
+    root: &Path,
+    id: &str,
+    por_nombre: &BTreeMap<String, PathBuf>,
+) -> Option<PathBuf> {
+    let viva = root.join(".lanzar").join(format!("{id}.delivery"));
+    if viva.is_file() {
+        return Some(viva);
+    }
+    por_nombre.get(&format!("{id}.delivery")).cloned()
 }
 
 /// Live `*.delivery` plus `archivo/**`, sorted and deduplicated.
@@ -96,19 +161,32 @@ fn rutas_recibos(root: &Path) -> Vec<PathBuf> {
 }
 
 /// Ids of the `delivered` receipts of PR `pr`, sorted (`records.pedidos_de_pr`).
+///
+/// Single source: `consultas::pedidos_de_pr` on the table first, union the
+/// file walk (archived-only receipts never reach the table, and a live file
+/// may predate its import). Without a database the walk answers alone.
 #[must_use]
 pub fn pedidos_de_pr(root: &Path, pr: u64) -> Vec<String> {
-    let mut ids: Vec<String> = recibos_con_ruta(root)
-        .into_iter()
-        .filter(|(_, _, d)| {
-            d.get("pr").and_then(serde_json::Value::as_u64) == Some(pr)
-                && d.get("status").and_then(|s| s.as_str()) == Some("delivered")
-        })
-        .map(|(id, _, _)| id)
-        .collect();
-    ids.sort();
-    ids.dedup();
-    ids
+    let mut ids = BTreeSet::new();
+    let want: i64 = pr.min(i64::MAX as u64) as i64;
+    let db_path = relay_log::ruta_db(root);
+    if db_path.is_file() {
+        if let Ok(base) = relay_log::conectar(&db_path) {
+            if let Ok(filas) = relay_log::consultas::pedidos_de_pr(&base, want) {
+                ids.extend(filas);
+            }
+        }
+    }
+    ids.extend(
+        recibos_con_ruta(root)
+            .into_iter()
+            .filter(|(_, _, d)| {
+                d.get("pr").and_then(serde_json::Value::as_u64) == Some(pr)
+                    && d.get("status").and_then(|s| s.as_str()) == Some("delivered")
+            })
+            .map(|(id, _, _)| id),
+    );
+    ids.into_iter().collect()
 }
 
 /// The head to merge of PR `pr`: the one `pr_head` of its delivered

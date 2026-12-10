@@ -659,7 +659,13 @@ fn estado_a_recibo(nombre: &str) -> Option<&'static str> {
     }
 }
 
-fn estado_archivo(inbox: &Path, id: &str) -> Option<String> {
+fn estado_archivo(base: Option<&rusqlite::Connection>, inbox: &Path, id: &str) -> Option<String> {
+    // Single source first: the `recibos` row. The live file stays as the
+    // fallback for rows never projected (a retry without a projected file
+    // writes no row yet).
+    if let Some(estado) = base.and_then(|b| relay_log::consultas::estado_fila(b, id)) {
+        return Some(estado);
+    }
     let texto =
         std::fs::read_to_string(inbox.join(".lanzar").join(format!("{id}.delivery"))).ok()?;
     let datos: serde_json::Value = serde_json::from_str(&texto).ok()?;
@@ -669,7 +675,19 @@ fn estado_archivo(inbox: &Path, id: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn estado_lanzamiento(inbox: &Path, id: &str, en_log: bool) -> Option<String> {
+fn estado_lanzamiento(
+    base: Option<&rusqlite::Connection>,
+    vivos: &std::collections::BTreeSet<String>,
+    inbox: &Path,
+    id: &str,
+    en_log: bool,
+) -> Option<String> {
+    // The projected row wins over a stale queue file; otherwise the queue
+    // files decide, and a live id (`vivos`) counts as launched like a log row.
+    if let Some(estado) = base.and_then(|b| relay_log::consultas::estado_fila(b, id)) {
+        return Some(estado);
+    }
+    let en_log = en_log || vivos.contains(id);
     let dir = inbox.join(".lanzar");
     for (sufijo, defecto) in [
         (".json.discarded", "discarded"),
@@ -692,10 +710,22 @@ fn estado_lanzamiento(inbox: &Path, id: &str, en_log: bool) -> Option<String> {
 
 /// Every request whose present sources disagree. Missing sources never vote:
 /// without an event row an old request simply has nothing to project.
+///
+/// Single source (FUENTE-UNICA-R1): the id set starts from the table
+/// (`vivos`, plus `por_linea` as the line-grouped check) and keeps the
+/// legacy origins as a union — the launch files, the legacy `log` list and
+/// both tables — so no id the files knew is lost. The `log` stays only a
+/// membership list; liveness also counts `vivos`.
 pub fn comparar(inbox: &Path) -> Result<Vec<Desacuerdo>, String> {
     let ruta = relay_log::ruta_db(inbox);
     let base = relay_log::conectar(&ruta).map_err(|e| format!("no database ({e})"))?;
+    let vivos: std::collections::BTreeSet<String> = relay_log::vivos(&base)
+        .map(|v| v.into_iter().collect())
+        .unwrap_or_default();
+    let lineas = relay_log::consultas::por_linea(&base).unwrap_or_default();
     let mut ids = std::collections::BTreeSet::new();
+    ids.extend(vivos.iter().cloned());
+    ids.extend(lineas.values().flatten().cloned());
     let lanzar = inbox.join(".lanzar");
     if let Ok(entradas) = std::fs::read_dir(&lanzar) {
         for entrada in entradas.flatten() {
@@ -744,9 +774,9 @@ pub fn comparar(inbox: &Path) -> Result<Vec<Desacuerdo>, String> {
             .flatten()
             .and_then(|p| estado_a_recibo(p.estado().nombre()).map(str::to_string));
         let d = Desacuerdo {
-            archivo: estado_archivo(inbox, &id),
+            archivo: estado_archivo(Some(&base), inbox, &id),
             tabla: relay_log::consultas::estado_fila(&base, &id),
-            lanzamiento: estado_lanzamiento(inbox, &id, en_log.contains(&id)),
+            lanzamiento: estado_lanzamiento(Some(&base), &vivos, inbox, &id, en_log.contains(&id)),
             evento,
             id,
         };
@@ -803,7 +833,7 @@ pub fn reconcile(args: &[String]) -> i32 {
             println!("reconcile: {} sin evento; no se proyecta", d.id);
             continue;
         };
-        let ruta = inbox.join(".lanzar").join(format!("{}.delivery", d.id));
+        let ruta = relay_request::recibo_escritor::ruta_recibo(&inbox, &pid);
         let mut datos = relay_log::mostrar_recibo(&base, &inbox, &pid)
             .ok()
             .flatten()

@@ -51,8 +51,79 @@ pub fn leer_lanzamientos(inbox: &Path) -> Vec<serde_json::Value> {
 }
 
 /// Read every live `.delivery` receipt (plus archived ones, like `_rutas_recibos`).
+///
+/// Single source (FUENTE-UNICA-R1): the id set unions the file walk with the
+/// `recibos` table, and every payload comes from `mostrar_recibos` in one
+/// pass (live file first, then archived, then the table row). Table-only
+/// rows join with their stored payload; unreadable files stay out, as before.
 pub fn leer_recibos(inbox: &Path) -> BTreeMap<String, serde_json::Value> {
+    use std::collections::BTreeSet;
+    let rutas = rutas_delivery(inbox);
+    let mut ids: BTreeSet<String> = BTreeSet::new();
+    let mut por_archivo: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    for ruta in &rutas {
+        let Ok(texto) = std::fs::read_to_string(ruta) else {
+            continue;
+        };
+        let Ok(datos) = serde_json::from_str::<serde_json::Value>(&texto) else {
+            continue;
+        };
+        let id = datos.get("id").and_then(|v| v.as_str()).map_or_else(
+            || {
+                ruta.file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            },
+            str::to_string,
+        );
+        if !id.is_empty() {
+            ids.insert(id.clone());
+            // Invalid ids never reach the table batch; keep the file payload.
+            por_archivo.entry(id).or_insert(datos);
+        }
+    }
+    // Table-only rows (projected, file pruned): the walk never sees them.
+    // Read-only: never creates a missing database.
+    let ruta_db = relay_log::ruta_db(inbox);
+    let base = ruta_db
+        .is_file()
+        .then(|| relay_log::conectar(&ruta_db).ok())
+        .flatten();
+    if let Some(ref base) = base {
+        if let Ok(mut consulta) = base.prepare("SELECT id FROM recibos") {
+            if let Ok(filas) = consulta.query_map([], |fila| fila.get::<_, String>(0)) {
+                for fila in filas.flatten() {
+                    ids.insert(fila);
+                }
+            }
+        }
+    }
+    let validos: Vec<relay_core::ids::PedidoId> = ids
+        .iter()
+        .filter_map(|id| relay_core::ids::PedidoId::nuevo(id).ok())
+        .collect();
+    let lote = base
+        .as_ref()
+        .map_or_else(
+            || relay_log::mostrar_recibos(None, inbox, &validos),
+            |base| relay_log::mostrar_recibos(Some(base), inbox, &validos),
+        )
+        .unwrap_or_default();
     let mut out = BTreeMap::new();
+    for id in ids {
+        if let Some(datos) = lote
+            .get(&id)
+            .and_then(|v| v.clone())
+            .or_else(|| por_archivo.remove(&id))
+        {
+            out.insert(id, datos);
+        }
+    }
+    out
+}
+
+/// Live `.lanzar/*.delivery` plus `archivo/**`, sorted.
+fn rutas_delivery(inbox: &Path) -> Vec<PathBuf> {
     let lanzar = inbox.join(".lanzar");
     let mut rutas: Vec<PathBuf> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(&lanzar) {
@@ -80,26 +151,7 @@ pub fn leer_recibos(inbox: &Path) -> BTreeMap<String, serde_json::Value> {
         }
     }
     rutas.sort();
-    for ruta in rutas {
-        let Ok(texto) = std::fs::read_to_string(&ruta) else {
-            continue;
-        };
-        let Ok(datos) = serde_json::from_str::<serde_json::Value>(&texto) else {
-            continue;
-        };
-        let id = datos.get("id").and_then(|v| v.as_str()).map_or_else(
-            || {
-                ruta.file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            },
-            str::to_string,
-        );
-        if !id.is_empty() {
-            out.insert(id, datos);
-        }
-    }
-    out
+    rutas
 }
 
 /// Ticket of a receipt: `datos.ticket`, or the id prefix before `--`.
