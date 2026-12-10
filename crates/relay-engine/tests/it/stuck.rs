@@ -279,6 +279,30 @@ fn old_queued_receipt_with_a_live_queue_file_keeps_its_receipt() {
     assert_eq!(effects.notices.len(), 1);
 }
 
+/// Both discard paths share one function: a stuck sweep writes exactly the
+/// shared terminal fields plus its own clock stamp.
+#[test]
+fn a_stuck_sweep_writes_the_shared_discard_fields() {
+    let age = stuck::STUCK_TIMEOUT_S + 100.0;
+    let (_, effects) = run(
+        Fake::default(),
+        one("r1", receipt("r1", "lanzado", age)),
+        vec![("r1".into(), entry("r1", "T-9", json!({})))],
+        NOW,
+        Effects::default(),
+    );
+    let swept = &effects.receipts["r1"];
+    let reason = stuck::reason_for("lanzado").unwrap();
+    assert_eq!(swept["status"], stuck::DISCARDED_STATUS);
+    assert_eq!(swept["motivo"].as_str().unwrap(), reason);
+    let mut expected = stuck::discard_fields(&reason);
+    expected.insert("avisado_ts".into(), NOW.into());
+    let got = swept.as_object().unwrap();
+    for (key, value) in &expected {
+        assert_eq!(got.get(key), Some(value), "{key}");
+    }
+}
+
 /// An old `en_gate` receipt with a green verdict and no live row waits for
 /// register/signature: it keeps its receipt however old. A red verdict with
 /// no new row, or no verdict at all, lets it go.
