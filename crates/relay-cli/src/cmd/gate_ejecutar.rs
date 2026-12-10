@@ -143,6 +143,7 @@ impl Puertas for Produccion {
         let mundo = MundoFusion {
             project: project.clone(),
             gestion: gestion.to_path_buf(),
+            root: root.clone(),
             tool: self.tool.clone(),
             numero: pr,
             fila: fila.id.clone(),
@@ -167,7 +168,7 @@ impl Puertas for Produccion {
             Ok(relay_engine::merge_cadena::Fin::Conflicto(detalle)) => {
                 return ("error".to_string(), primera(&detalle));
             }
-            Err(e) if e.contains("cambió durante el gate") => {
+            Err(e) if e.contains("durante el gate") => {
                 return ("reemplazado".to_string(), primera(&e));
             }
             Err(e) => return ("error".to_string(), primera(&e)),
@@ -189,6 +190,7 @@ impl Puertas for Produccion {
 struct MundoFusion {
     project: PathBuf,
     gestion: PathBuf,
+    root: PathBuf,
     tool: PathBuf,
     numero: u64,
     fila: String,
@@ -249,6 +251,10 @@ impl relay_engine::merge_cadena::Mundo for MundoFusion {
 
     fn turno(&self, _base: &str) -> Option<String> {
         None
+    }
+
+    fn frenos(&self) -> Vec<String> {
+        relay_engine::firma_nativa::frenos(&self.root, self.numero).unwrap_or_else(|e| vec![e])
     }
 
     fn publicar(&self, campos: Value) {

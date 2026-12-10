@@ -396,3 +396,59 @@ test("an unreadable core answer logs core-error and falls back to the nudge", as
   assert.equal(lineas.length, 1);
   assert.match(lineas[0], /ses1 "turn-end" idle-no-push core-error/);
 });
+
+// TURN-END-PENDIENTES: the idle consult carries the session mailbox and the
+// inbox root (`--to`, `--inbox`), like the mandate nudge; a pendientes block
+// logs its count.
+test("turn-end argv carries --to and --inbox, and a pendientes push logs its count", async () => {
+  const { base, repo, inbox } = scratch();
+  const seen = join(base, "llamadas.jsonl");
+  const fake = join(base, "fake-pend.py");
+  writeFileSync(
+    fake,
+    "import json,sys\n" +
+      `SEEN = ${JSON.stringify(seen)}\n` +
+      "raw = sys.stdin.read()\n" +
+      "open(SEEN, 'a').write(json.dumps({'argv': sys.argv[1:], 'stdin': json.loads(raw)}) + '\\n')\n" +
+      "print(json.dumps({'decision': 'block', 'reason': 'turn-end: PM-x has 2 pending items', 'pendientes': 2}))\n",
+  );
+  const REPORT = [{ role: "assistant", content: [{ type: "text", text: "Hecho: PR mergeada." }] }];
+  const synthetics = [];
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(repo, { ses1: { title: "PM-x" } }, { ses1: REPORT }, synthetics);
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+  });
+  const hechas = turnEndCalls(seen);
+  assert.equal(hechas.length, 1);
+  const argv = hechas[0].argv;
+  assert.ok(argv.includes("turn-end"), JSON.stringify(argv));
+  assert.ok(argv.includes("--to") && argv.includes("PM-x"), JSON.stringify(argv));
+  const at = argv.indexOf("--inbox");
+  assert.notEqual(at, -1, JSON.stringify(argv));
+  assert.equal(argv[at + 1], inbox);
+  assert.equal(synthetics.length, 1, "a pendientes push keeps the turn");
+  const lineas = turnEndLog(inbox);
+  assert.equal(lineas.length, 1);
+  assert.match(lineas[0], /ses1 "turn-end" push pendientes:2 injected:synthetic/);
+});
+
+// TURN-END-PENDIENTES: the cap closes the turn (no inject) and logs why.
+test("a pendientes cap closes the turn and logs tope-pendientes", async () => {
+  const { base, repo, inbox } = scratch();
+  const fake = join(base, "fake-tope.py");
+  writeFileSync(
+    fake,
+    "import json,sys\n" +
+      "sys.stdin.read()\n" +
+      "print(json.dumps({'systemMessage': 'turn-end: PM-x stopped with 1 pending items', 'tope': 'pendientes'}))\n",
+  );
+  const synthetics = [];
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(repo, { ses1: { title: "PM-x" } }, { ses1: PROMISE }, synthetics);
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+  });
+  assert.deepEqual(synthetics, [], "the cap lets the turn close");
+  const lineas = turnEndLog(inbox);
+  assert.equal(lineas.length, 1);
+  assert.match(lineas[0], /ses1 "turn-end" idle-no-push tope-pendientes/);
+});

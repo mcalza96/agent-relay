@@ -64,6 +64,7 @@ struct Falso {
     rojo: Option<String>,
     tope: bool,
     head: Option<String>,
+    frenos: Vec<String>,
     turnos: RefCell<Vec<Option<String>>>,
     al_gate: Option<Box<dyn Fn()>>,
     publicado: RefCell<Vec<Value>>,
@@ -83,6 +84,9 @@ impl Mundo for Falso {
     }
     fn head_actual(&self) -> Option<String> {
         self.head.clone()
+    }
+    fn frenos(&self) -> Vec<String> {
+        self.frenos.clone()
     }
     fn turno(&self, _base: &str) -> Option<String> {
         self.turnos.borrow_mut().pop().flatten()
@@ -181,6 +185,20 @@ fn a_head_changed_during_the_gate_is_refused_without_pushing() {
     let e = correr(&repo, &head, &main, &m).unwrap_err();
     assert!(e.contains("repite registrar-pr; no se mergeó"), "{e}");
     assert_eq!(remoto(&repo), main);
+}
+
+#[test]
+fn a_brake_written_during_the_gate_is_refused_without_pushing() {
+    let (_t, repo, main, head) = nuevo();
+    let m = Falso {
+        frenos: vec!["el PM devolvió el pedido P-1: motivo".to_string()],
+        ..Falso::default()
+    };
+    let e = correr(&repo, &head, &main, &m).unwrap_err();
+    assert!(e.contains("devuelta durante el gate"), "{e}");
+    assert!(e.contains("no se mergeó"), "{e}");
+    assert_eq!(remoto(&repo), main, "a brake never pushes");
+    assert_eq!(m.puertas.borrow().len(), 1, "the gate already ran");
 }
 
 #[test]

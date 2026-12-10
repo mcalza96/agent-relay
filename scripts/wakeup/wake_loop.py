@@ -683,13 +683,15 @@ def contexto(root=None) -> dict:
              "dw_nucleo": dw_nucleo, "archivo": archivo_sesiones,
              "registrar": log, "enviar_con_cuota": enviar_con_cuota,
              "pid_vivo": pid_vivo.pid_vivo}
-    for nombre in ("proyectos", "focus", "stale_worktrees", "vigilar",
+    for nombre in ("proyectos", "focus", "vigilar",
                    "despertar_nucleo", "lanzar", "tick_plazo"):
         try:
             destino = _bridge.destino_de(nombre) if nombre in _bridge.MODULES else nombre
             extra[nombre] = importlib.import_module(destino)
         except (ImportError, ValueError):
             extra[nombre] = None
+    # PY-CUT-SWEEP-R3: sin puente Python→Rust para el barrido; el binario
+    # lo cubre por su lado.
     extra["pr_watch"] = _PrWatch
     extra["nucleo"] = sys.modules[__name__]
     return {"registro": pm_sessions, "plano": _plano,
@@ -809,14 +811,6 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
         u["inactividad_min"] * 60.0 * 1000.0)  # SEG_POR_MIN
     aviso = None
     correr()
-    try:
-        from sweep import stale_worktrees
-        for linea in stale_worktrees.reap(repo, refmain.NOMBRE, stale_worktrees.in_use(),
-                                          stale_worktrees.OLDER_POR_DEFECTO,
-                                          now=ahora_s, dry=en_seco):
-            log(root, "worktrees", linea)
-    except Exception as exc:
-        log(root, "worktrees", f"reap falló: {exc}")
     duracion = time.monotonic() - t0
     if not en_seco:
         todos = _cursor_leer(root)

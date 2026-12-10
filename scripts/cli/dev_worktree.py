@@ -10,8 +10,9 @@ import core.config as _gestion
 from worktree import close as _cierre
 from worktree import delivery as _entrega
 # Puente para lectores en tiempo de ejecución que no se tocan en este corte:
-# scripts/relay.py inbox (line), scripts/relay.py gestion y scripts/stale_worktrees.py
-# (metadata). `prepare` se fue con el lanzador nativo (RUST-68).
+# scripts/relay.py inbox (line), scripts/relay.py gestion y el binario
+# `relay stale_worktrees` (metadata, PY-CUT-SWEEP-R2).
+# `prepare` se fue con el lanzador nativo (RUST-68).
 # No son superficie para tests: test_corte_dw.py prohíbe parchear dev_worktree.
 from worktree.state import SOLO_LECTURA, close_sin_merge_command, lane, line, metadata  # noqa: F401
 

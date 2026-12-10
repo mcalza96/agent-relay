@@ -378,7 +378,7 @@ A `completed` status without an artifact is a **delivery failure**, not a succes
 | `scripts/relay.py candados` | Lists the assertions a set of commits removed from test files (rule 4) |
 | `scripts/relay.py trinquete` | Ratchet for a red trunk: only the known failures may fail, and their list only shrinks (DoD 2) |
 | `scripts/hooks/pre-push` | Refuses a push whose commit does not build in a clean worktree |
-| `adapters/opencode/control.sh` | The auditor's read-only check of the last N minutes (references/lessons.md, «Supervision») |
+| `relay control` | The auditor's read-only check of the last N minutes (references/lessons.md, «Supervision») |
 | `scripts/relay.py archivar` | Archiva mensajes leídos y logs en el barrido. STATUS/focus solo con `--tableros` manual, sin editores activos |
 | `scripts/relay.py focus` | Prints a PM's anchors for a session-start hook, flags what lets an objective drift |
 | `scripts/relay.py inbox` | Sends, reads, acks and checks the PM mailboxes; `pending --titulo/--sesion` for a per-turn hook (own mailbox only) |

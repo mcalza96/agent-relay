@@ -121,18 +121,53 @@ pub fn run(args: &[String]) -> i32 {
             por_encargo(&raiz, p, &marca, esperando, activo)
         })
     });
+    // TURNO-CON-PENDIENTES: no mandate push and no open encargo, so the
+    // PM's own actionable pending list still holds the turn while none of
+    // its items waits on someone else. After promise/mandate/encargo, with
+    // `--to` and `--inbox`, no background task and no closing question.
+    let encargo_razon = encargo.flatten();
+    let promesa = if mandato.is_none() && encargo_razon.is_none() {
+        veredicto(&texto, &cola, activo)
+    } else {
+        None
+    };
+    let pendientes = if mandato.is_none() && encargo_razon.is_none() && promesa.is_none() {
+        para.as_ref().and_then(|p| {
+            (!pregunta(&texto) && !esperando).then_some(())?;
+            (!sin_leer(&raiz, p, &crate::mandate::ahora())).then_some(())?;
+            crate::turn_end_pendientes::por_pendientes(&raiz, p, &marca, esperando)
+        })
+    } else {
+        None
+    };
     let salida = match mandato {
-        Some(empuje) => empuje,
-        None => match encargo.flatten() {
-            Some(razon) => Some(Empuje::Seguir(razon)),
-            None => veredicto(&texto, &cola, activo).map(Empuje::Seguir),
+        Some(empuje) => empuje.map(|e| (e, 0)),
+        None => match encargo_razon {
+            Some(razon) => Some((Empuje::Seguir(razon), 0)),
+            None => match pendientes {
+                Some((empuje, n)) => Some((empuje, n)),
+                None => promesa.map(|razon| (Empuje::Seguir(razon), 0)),
+            },
         },
     };
     match salida {
-        Some(Empuje::Seguir(razon)) => {
-            println!("{}", json!({"decision": "block", "reason": razon}));
+        Some((Empuje::Seguir(razon), n)) => {
+            if n > 0 {
+                println!(
+                    "{}",
+                    json!({"decision": "block", "reason": razon, "pendientes": n})
+                );
+            } else {
+                println!("{}", json!({"decision": "block", "reason": razon}));
+            }
         }
-        Some(Empuje::Tope(aviso)) => println!("{}", json!({"systemMessage": aviso})),
+        Some((Empuje::Tope(aviso), n)) => {
+            if n > 0 {
+                println!("{}", json!({"systemMessage": aviso, "tope": "pendientes"}));
+            } else {
+                println!("{}", json!({"systemMessage": aviso}));
+            }
+        }
         None => {}
     }
     0
@@ -336,7 +371,11 @@ fn huella_encargo(avance: &str, esperando: bool) -> String {
 /// `.delivery` outlives the discard it shadows (DESCARTE-CIERRA-RECIBO), so a
 /// discarded request with a `lanzado` delivery still pushes. A `delivered` or
 /// `blocked` row waits on the PM, so it never counts as running work.
-fn tiene_trabajo(base: &rusqlite::Connection, gestion: &std::path::Path, objeto: &str) -> bool {
+pub(crate) fn tiene_trabajo(
+    base: &rusqlite::Connection,
+    gestion: &std::path::Path,
+    objeto: &str,
+) -> bool {
     match objeto.split_once(':') {
         Some(("ticket", id)) if !id.is_empty() => trabajo_para_ticket(base, gestion, id),
         Some(("pr", n)) => n

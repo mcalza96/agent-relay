@@ -35,6 +35,15 @@ fn la_tabla_real_del_repo() {
         !m.contains_key("inbox"),
         "mailbox.py went native in RUST-93B2-HUBS"
     );
+    let esperadas = fuente
+        .lines()
+        .filter(|l| {
+            let t = l.trim_start();
+            t.starts_with('"') && t.contains(": (\"")
+        })
+        .count();
+    assert!(esperadas > 0);
+    assert_eq!(m.len(), esperadas);
     assert!(!m.contains_key("reviewer"));
 }
 
