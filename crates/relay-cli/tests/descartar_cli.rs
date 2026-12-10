@@ -53,6 +53,34 @@ fn a_pending_or_blocked_request_is_discarded_from_the_queue() {
     assert!(err.contains("descartar exige --motivo no vacío"), "{err}");
 }
 
+/// A never-launched request with a stub receipt still leaves the receipt
+/// terminal with the motive in the same step: the pending path shares the
+/// single discard function with `Stuck`.
+#[test]
+fn a_pending_request_with_a_stub_receipt_leaves_it_terminal() {
+    let m = Mundo::nuevo();
+    let id = "T-9--PM-a--001";
+    let pendiente = en_cola(&m, &format!("{id}.json"), "pending");
+    std::fs::write(
+        m.root.join(".lanzar").join(format!("{id}.delivery")),
+        json!({"id": id, "ticket": "T-9", "status": "encolado"}).to_string(),
+    )
+    .unwrap();
+    let (code, _, err) = m.descartar(id, "ya no");
+    assert_eq!(code, 0, "{err}");
+    assert!(!pendiente.exists());
+    let recibo: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(m.root.join(".lanzar").join(format!("{id}.delivery"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(recibo["status"], "descartado");
+    assert_eq!(recibo["motivo"], "ya no");
+    // Idempotent: a second discard keeps the first motive.
+    let (code, v, err) = m.descartar(id, "otra vez");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["motivo"], "ya no");
+}
+
 /// Was `DescartarSinReciboTest` and `AbortarPreEntregaTest`: without a
 /// delivery the worktree and branch are retired and the receipt is written
 /// `descartado` with the launch identity; idempotent; a launched stub
