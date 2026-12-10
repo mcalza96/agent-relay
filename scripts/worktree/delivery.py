@@ -8,7 +8,6 @@ import os
 import sys
 from gate import runner as _gate
 from worktree import evidence as _evidencia
-from worktree import early_rules as _tempranas
 from worktree.pr_boundary import _conciliar_frontera
 from worktree.state import _commit, _entry, clase_del_pedido, git, receipt
 from messaging.store import proyectar_recibo
@@ -30,15 +29,21 @@ def _motor(op: str, **payload) -> dict:
     return answer
 
 
+# El sufijo de todo rechazo en el worktree: arreglar aquí, commit, re-entregar.
+SUFIJO = "corrige en este worktree, haz commit y vuelve a entregar; no es una ronda nueva"
+
+
 def pedido_vivo(root: str, request_id: str) -> dict:
     """RUST-60: the request is still launched and its worktree is the launch's (`delivery.live_entry`)."""
     return _motor("delivery.live_entry", entry=_entry(root, request_id))["entry"]
 
 
-def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple[dict, str]:
+def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple[dict, str, list]:
     """RUST-60: request, head, clean tree and content rules are the binary's (`delivery.validate`).
 
-    The frontier reconcile stays here until its ticket; every failure is reported at once (ENTREGAR-REVISAR).
+    The frontier reconcile decides in the binary (`delivery.boundary`); every
+    failure is reported at once (ENTREGAR-REVISAR). Returns the inherited
+    boundary violations for the receipt.
     """
     answer = _motor("delivery.validate", entry=_entry(root, request_id), commit=commit, cwd=str(cwd),
                     casa=os.environ.get("AGENT_RELAY_DIR") or None)
@@ -47,13 +52,14 @@ def _validar_entrega(root: str, request_id: str, commit: str, cwd: str) -> tuple
     # returns them as notices and entregar only prints them for the owning PM.
     for aviso in answer.get("avisos") or []:
         print(aviso)
+    heredadas: list = []
     try:
-        _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))
+        heredadas = _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))
     except ValueError as exc:
         errores.append(str(exc))
     if errores:
         raise ValueError("\n".join(errores))
-    return entry, sha
+    return entry, sha, heredadas
 
 
 def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
@@ -76,10 +82,12 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
             _motor("recursos.superseded", root=str(root), id=prev["id"])
 
 
-def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde") -> dict:
+def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde", inherited: list | None = None) -> dict:
     """Fase 2: revalida el HEAD y escribe el recibo bajo `launch_lock`; idempotente por SHA.
 
     La llama `deliver` y el worker tras el gate verde; las validaciones de contenido ya corrieron en fase 1.
+    `inherited` son las violaciones de frontera heredadas de main (van al recibo); sin ellas se
+    reconcilian aquí, punto de decisión para las vías que no pasaron por `deliver`.
     """
     import messaging.mailbox as inbox
     entry = pedido_vivo(root, request_id)
@@ -93,6 +101,10 @@ def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde") 
             return old
         data = {key: entry[key] for key in ("id", "project", "branch", "base", "gestion", "directory", "session")}
         data.update(commit=sha, **({"linea": entry["linea"]} if entry.get("linea") else {}))
+        if inherited is None:
+            inherited = _conciliar_frontera(entry["project"], entry["base"], sha, quien=entry.get("pm"))
+        if inherited:
+            data["inherited"] = list(inherited)
     # TRANSICION-UNICA: el único escritor toma el candado, relee y valida.
     campos = {k: v for k, v in data.items() if k != "id"}
     foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar
@@ -111,11 +123,50 @@ def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde") 
     return vigente
 
 
+def _exigir_rapidas(entry: dict) -> None:
+    """Quick `gate_entrega` phases in the worktree; a red one rejects at once with its output.
+
+    Native (`delivery.quick`): a project with only plain-string phases runs nothing here.
+    """
+    rapidas = _motor("delivery.quick", project=entry["project"], directory=entry["directory"])
+    if not rapidas.get("ok"):
+        detalle = str(rapidas.get("output") or "").strip()
+        fase = rapidas.get("phase") or "?"
+        if rapidas.get("timeout"):
+            raise ValueError(f"entrega rechazada: fase rápida excedió el tope ({fase}):\n{detalle}. {SUFIJO}")
+        raise ValueError(f"entrega rechazada: fase rápida en rojo ({fase}):\n{detalle}. {SUFIJO}")
+
+
+def _exigir_tempranas(root: str, request_id: str, entry: dict, sha: str, revisar: bool) -> dict | None:
+    """Early rules, native (`delivery.reglas`): prefirma + `gate_reglas`, also under --revisar.
+
+    A timeout is not a red: the request is projected `queued` for the engine
+    to re-check (except under --revisar, which writes no receipt and reports
+    the timeout instead). Returns the queued receipt, or None on pass.
+    """
+    respuesta = _motor("delivery.reglas", project=entry["project"], base=entry.get("base"),
+                       sha=sha, directory=entry.get("directory"))
+    for aviso in respuesta.get("avisos") or []:
+        print(aviso)
+    if respuesta.get("ok"):
+        return None
+    if respuesta.get("timeout"):
+        if revisar:
+            raise ValueError(f"entrega no verificada: reglas excedieron el tope de "
+                             f"{respuesta.get('tope_s', '?')} s; repite la revisión. {SUFIJO}")
+        return proyectar_recibo(root, request_id, "queued", commit=sha, reglas="revisar",
+                                motivo=f"reglas excedieron el tope de {respuesta.get('tope_s', '?')} s bajo carga")
+    error = ValueError(respuesta.get("refusal") or "entrega rechazada: reglas en rojo")
+    error.fallos = respuesta.get("fallos")
+    raise error
+
+
 def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | None = None, revisar=False) -> dict:
     import gate.queue as gate_cola
-    entry, sha = _validar_entrega(root, request_id, commit, cwd)
+    entry, sha, heredadas = _validar_entrega(root, request_id, commit, cwd)
+    _exigir_rapidas(entry)  # quick phases in the worktree, before queueing; also under --revisar
     try:
-        _tempranas.exigir(entry, sha)  # prefirma + gate_reglas, also under --revisar
+        encolada = _exigir_tempranas(root, request_id, entry, sha, revisar)  # native early rules
     except ValueError as exc:
         if revisar or not getattr(exc, "fallos", None):
             raise
@@ -123,6 +174,9 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
         if (recibo := base_red.entregar_heredando(root, request_id, entry["project"], entry.get("base"), sha, exc)) is None:
             raise
         return recibo
+    if encolada is not None:  # rules timed out: queued for re-check, no gate yet
+        print("queued: rules timed out under load; the engine re-runs them and enqueues the gate on pass")
+        return encolada
     if revisar or (old := _recibo_previo(root, request_id, sha)) is not None:  # --revisar: no gate, no receipt
         return {"id": request_id, "sha": sha, "status": "listo-para-entregar"} if revisar else old  # reentrega idempotente: sin gate
     tree = git(entry["project"], "rev-parse", f"{sha}^{{tree}}")
@@ -137,7 +191,7 @@ def deliver(root: str, request_id: str, commit: str, cwd: str, *, regate: str | 
                 raise ValueError(f"entrega rechazada: gate en rojo sobre {sha[:12]}; no se escribe el recibo. "
                                  f"Corrige y repite la entrega. {exc}") from exc
             return recibo
-        return completar(root, request_id, sha)
+        return completar(root, request_id, sha, inherited=heredadas)
     pedido = gate_cola.encolar(
         entry["project"], sha=sha, tipo="entrega", ticket=entry.get("ticket"),
         clase=clase_del_pedido(entry), quien=entry.get("pm"), etapa="entrega",

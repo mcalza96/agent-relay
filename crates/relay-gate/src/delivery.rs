@@ -41,14 +41,41 @@ pub enum Outcome {
 }
 
 /// Phases of a gate command: a list is one phase per element.
+///
+/// A table entry `{ cmd = "...", quick = ... }` runs its command like a
+/// plain string (the gate runs every phase; `entregar` runs the quick ones
+/// early in the worktree).
 #[must_use]
 pub fn phases(command: &Value) -> Vec<String> {
     match command {
         Value::String(s) => vec![s.clone()],
+        Value::Array(items) => items.iter().filter_map(fase_cmd).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The command of one phase entry: a plain string or a `{ cmd }` table.
+fn fase_cmd(item: &Value) -> Option<String> {
+    match item {
+        Value::String(s) => Some(s.clone()),
+        Value::Object(m) => m.get("cmd")?.as_str().map(str::to_string),
+        _ => None,
+    }
+}
+
+/// Quick phases of a gate command: the `{ cmd, quick = true }` tables, in
+/// order. A project with only plain-string phases runs nothing early.
+#[must_use]
+pub fn quick_phases(command: &Value) -> Vec<String> {
+    match command {
         Value::Array(items) => items
             .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
+            .filter_map(|item| match item {
+                Value::Object(m) if m.get("quick").and_then(Value::as_bool) == Some(true) => {
+                    m.get("cmd")?.as_str().map(str::to_string)
+                }
+                _ => None,
+            })
             .collect(),
         _ => Vec::new(),
     }
@@ -94,7 +121,6 @@ pub fn run_phases(
             salida,
             expiro,
         } = runner::correr(&argv, cwd, env, &allow, extra, tmpdir, Some(timeout_s))?;
-        output.push_str(&salida);
         let key = if phase.chars().count() <= 80 {
             phase.clone()
         } else {
@@ -105,6 +131,7 @@ pub fn run_phases(
             (started.elapsed().as_secs_f64() * 100.0).round() / 100.0,
         ));
         if expiro {
+            output.push_str(&salida);
             return Ok(PhasesRun {
                 code: codigo.unwrap_or(-9),
                 output,
@@ -118,8 +145,13 @@ pub fn run_phases(
         if code != 0 {
             let cut: String = phase.chars().take(120).collect();
             output.push_str(&format!("\n[fase-roja] {cut}\n"));
+            // The failing phase's own stdout+stderr stays after the marker:
+            // the log tail names the red itself (a bare `fmt` diff), not
+            // just the phase that produced it.
+            output.push_str(&salida);
             break;
         }
+        output.push_str(&salida);
     }
     Ok(PhasesRun {
         code,

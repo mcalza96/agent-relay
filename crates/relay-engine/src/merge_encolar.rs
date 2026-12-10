@@ -106,7 +106,7 @@ pub(crate) fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
     hallados.into_iter().next()
 }
 
-fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>) -> &'static str {
+pub(crate) fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>) -> &'static str {
     let firmantes: Vec<String> = ["po", "tecnica"]
         .iter()
         .filter_map(|r| buzon_de_rol(root, r))
