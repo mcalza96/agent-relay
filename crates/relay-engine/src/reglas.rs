@@ -326,18 +326,24 @@ impl Regla for Reanudar<'_> {
         // The clock starts at the launch record (`entry.ts`, written when the
         // dev's session appears), not at `created`: time spent queued behind
         // a resource guard is not a stopped dev.
-        let inicio = datos
-            .get(MARCA_REANUDADO)
-            .or_else(|| entry.get("ts"))
-            .or_else(|| datos.get("created"))
-            .or_else(|| datos.get("ts"))
-            .and_then(|v| {
-                v.as_f64().or_else(|| {
-                    v.as_str()
-                        .and_then(relay_avisos::obligaciones::epoch_of)
-                        .map(|e| e as f64)
-                })
-            });
+        // First stamp that parses: an unreadable one never stops the clock
+        // (2026-12-10: the log's `-03:00` stamp read as None, so no dev
+        // was ever resumed).
+        let inicio = [
+            datos.get(MARCA_REANUDADO),
+            entry.get("ts"),
+            datos.get("created"),
+            datos.get("ts"),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|v| {
+            v.as_f64().or_else(|| {
+                v.as_str()
+                    .and_then(relay_avisos::obligaciones::epoch_of)
+                    .map(|e| e as f64)
+            })
+        });
         let sesion = datos
             .get("session")
             .filter(|s| !s.is_null())
