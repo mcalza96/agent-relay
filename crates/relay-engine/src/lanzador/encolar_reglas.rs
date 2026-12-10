@@ -20,6 +20,12 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     if !nombre_ok(q.ticket, false) {
         return Err(format!("bad ticket '{}'", q.ticket));
     }
+    if let Some(sha) = q.retry_sha.filter(|s| !s.is_empty()) {
+        let hex = (7..=40).contains(&sha.len()) && sha.chars().all(|c| c.is_ascii_hexdigit());
+        if !hex {
+            return Err("se requiere un SHA de commit para --retry".to_string());
+        }
+    }
     let crudo = q.prompt.replacen(
         '~',
         &relay_core::entorno::casa()
@@ -74,6 +80,18 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     };
     if crate::lanzamiento::es_copia_de_skill(&project) {
         return Err(format!("el repo resuelto ({}) es la skill instalada o un snapshot suyo, no la aplicación; encola desde el checkout de la aplicación o con --repo <checkout de la aplicación> ({origen})", project.display()));
+    }
+    // DELIVER-NATIVE-UNBLOCK C8: a ticket whose `## Files` names a path
+    // missing on the base and not marked new never launches.
+    if let Some(falta) = crate::lanzamiento::files_faltantes(
+        root.parent().unwrap_or(&root),
+        &project,
+        q.ticket,
+    ) {
+        return Err(format!(
+            "lanzar no encola {}: `## Files` nombra {falta}, que no existe en la base y no está marcado nuevo (`(new)` / `New module`)",
+            q.ticket
+        ));
     }
     if project.as_os_str().is_empty()
         || real(&crate::lanzamiento::gestion_de(&project).join("inbox")) != root

@@ -8,7 +8,7 @@ use crate::proyeccion::rutas::ruta_relativa;
 use crate::proyeccion::tickets::{archivos_ticket, ruta_ticket};
 use relay_git::arbol::{Git, GitCli};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Report section where a dev names what it decided outside the ticket.
@@ -231,4 +231,211 @@ pub fn op_check_delivery(payload: &Value) -> Result<Value, String> {
         .into_iter()
         .collect();
     Ok(json!({"errors": rules(git, &delivery), "avisos": avisos}))
+}
+
+/// Suffix of every worktree delivery refusal (same literal as the Python step).
+const SUFIJO_REGLAS: &str =
+    "corrige en este worktree, haz commit y vuelve a entregar; no es una ronda nueva";
+/// Tailed lines of a red rules output (Python's `ULTIMAS_LINEAS`).
+const COLA_REGLAS: usize = 20;
+
+/// Failing `modulo.test` of a unittest run (`FAIL: test (module)`), kept
+/// only when the `FAILED (...)` summary counts them all (like Python:
+/// `fallos` is set only when the summary exists and the count covers it).
+fn fallos_reglas(salida: &str) -> Option<Vec<String>> {
+    let mut hallados = Vec::new();
+    for linea in salida.lines() {
+        let Some(resto) = linea
+            .strip_prefix("FAIL: ")
+            .or_else(|| linea.strip_prefix("ERROR: "))
+        else {
+            continue;
+        };
+        let (test, modulo) = resto.split_once(" (")?;
+        let modulo = modulo.split(')').next()?;
+        if test.split_whitespace().next() != Some(test) || test.is_empty() {
+            continue;
+        }
+        if modulo.is_empty()
+            || !modulo
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+        {
+            continue;
+        }
+        hallados.push(format!("{modulo}.{test}"));
+    }
+    let resumen = salida
+        .lines()
+        .filter_map(|l| l.strip_prefix("FAILED ("))
+        .next()?
+        .split(')')
+        .next()?;
+    let mut suma = 0usize;
+    let mut visto = false;
+    for parte in resumen.split(", ") {
+        let (k, n) = parte.split_once('=')?;
+        if k == "failures" || k == "errors" {
+            suma += n.parse::<usize>().ok()?;
+            visto = true;
+        }
+    }
+    (visto && hallados.len() >= suma).then_some(hallados)
+}
+
+/// `delivery.reglas`: `{project, base, sha, directory?}` → the early rules.
+///
+/// The presign over `base...sha` plus the project's `gate_reglas` under
+/// `reglas_entrega_s` (DELIVER-NATIVE-UNBLOCK C3):
+/// - `{ok: true, avisos}` when both pass (no `gate_reglas`: presign only);
+/// - `{ok: false, refusal, fallos}` on red;
+/// - `{ok: false, timeout: true, tope_s}` when `gate_reglas` exceeds the
+///   tope: a timeout is not a red, the delivery is queued for re-check.
+pub fn op_reglas(payload: &Value) -> Result<Value, String> {
+    let text = |k: &str| payload.get(k).and_then(Value::as_str);
+    let need = |k: &str| {
+        text(k)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("delivery.reglas: missing `{k}`"))
+    };
+    let (project, base, sha) = (Path::new(need("project")?), need("base")?, need("sha")?);
+    let dir = text("directory")
+        .filter(|s| !s.is_empty())
+        .map_or(project, Path::new);
+    let firma = crate::prefirma::chequear(&GitCli, project, base, sha, &[sha.to_string()]);
+    if !firma.devoluciones.is_empty() {
+        let detalle = firma.devoluciones.join("; ");
+        let detalle = detalle
+            .split("; ")
+            .take(5)
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Ok(json!({
+            "ok": false,
+            "refusal": format!("entrega rechazada: prefirma en rojo: {detalle}. {SUFIJO_REGLAS}"),
+            "fallos": Value::Null,
+            "avisos": firma.avisos,
+        }));
+    }
+    let config = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
+    let comando = config.gate_reglas.unwrap_or_default();
+    if comando.trim().is_empty() {
+        return Ok(json!({"ok": true, "avisos": firma.avisos}));
+    }
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let extra = relay_gate::tree::con_entorno_dev(project, &BTreeMap::new());
+    let allow: Vec<String> = relay_gate::runner::ENTORNO_SUITE
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let argv = ["sh".to_string(), "-c".to_string(), comando];
+    let tope = config.topes.reglas_entrega_s;
+    let corrida = match relay_gate::runner::correr(
+        &argv,
+        dir,
+        &env,
+        &allow,
+        &extra,
+        &std::env::temp_dir(),
+        Some(tope),
+    ) {
+        Ok(c) => c,
+        Err(e) => {
+            return Ok(json!({
+                "ok": false,
+                "refusal": format!("entrega rechazada: reglas no corrieron ({e}). {SUFIJO_REGLAS}"),
+                "fallos": Value::Null,
+                "avisos": firma.avisos,
+            }));
+        }
+    };
+    if corrida.expiro {
+        return Ok(json!({"ok": false, "timeout": true, "tope_s": tope}));
+    }
+    if corrida.codigo.unwrap_or(1) != 0 {
+        let lineas: Vec<&str> = corrida
+            .salida
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        let cola = lineas
+            .iter()
+            .rev()
+            .take(COLA_REGLAS)
+            .rev()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Ok(json!({
+            "ok": false,
+            "refusal": format!("entrega rechazada: reglas en rojo: {cola}. {SUFIJO_REGLAS}"),
+            "fallos": fallos_reglas(&corrida.salida).map(|f| json!(f)).unwrap_or(Value::Null),
+            "avisos": firma.avisos,
+        }));
+    }
+    Ok(json!({"ok": true, "avisos": firma.avisos}))
+}
+
+/// `delivery.quick`: `{project, directory}` → `{ok, output, phase?}`.
+///
+/// Runs the `{ cmd, quick = true }` phases of `gate_entrega` in the
+/// worktree, stopping at the first red like the gate (fail-fast). A project
+/// with only plain-string phases runs nothing and answers ok. `entregar`
+/// (and `--revisar`) call this before queueing and reject at once with the
+/// output; the gate still runs every phase on the queued tree.
+pub fn op_quick(payload: &Value) -> Result<Value, String> {    let text = |k: &str| payload.get(k).and_then(Value::as_str);
+    let need = |k: &str| text(k).ok_or_else(|| format!("delivery.quick: missing `{k}`"));
+    let (project, dir) = (Path::new(need("project")?), Path::new(need("directory")?));
+    let config = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
+    let command = serde_json::to_value(config.gate_entrega).unwrap_or(Value::Null);
+    let quick = relay_gate::delivery::quick_phases(&command);
+    if quick.is_empty() {
+        return Ok(json!({"ok": true, "output": ""}));
+    }
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let extra = relay_gate::tree::con_entorno_dev(project, &BTreeMap::new());
+    let run = relay_gate::delivery::run_phases(
+        &quick,
+        dir,
+        &env,
+        &extra,
+        &std::env::temp_dir(),
+        config.topes.gate_tope_s,
+    )
+    .map_err(|e| e.to_string())?;
+    if run.code == 0 && !run.timed_out {
+        return Ok(json!({"ok": true, "output": run.output}));
+    }
+    Ok(json!({
+        "ok": false,
+        "output": run.output,
+        "timeout": run.timed_out,
+        "phase": relay_gate::verdict::fase_roja(&run.output).unwrap_or("?"),
+    }))
+}
+
+/// `delivery.boundary`: `{violaciones: [...], base: [...]}` →
+/// `{inherited: [...], nuevas: [...]}`.
+///
+/// The reconcile decision of `entregar` (DELIVER-NATIVE-UNBLOCK C1): a
+/// violation set that is a subset of the base's passes — the delivery notes
+/// the inherited ones in the receipt instead of rejecting; any new
+/// violation rejects. The AST gathering stays caller-side (Python).
+pub fn op_boundary(payload: &Value) -> Result<Value, String> {
+    let lista = |k: &str| {
+        payload
+            .get(k)
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .ok_or_else(|| format!("delivery.boundary: missing `{k}`"))
+    };
+    let (violaciones, base) = (lista("violaciones")?, lista("base")?);
+    let en_base: BTreeSet<String> = base.into_iter().collect();
+    let (inherited, nuevas) = relay_gate::heredado::conciliar(&violaciones, &en_base);
+    Ok(json!({"inherited": inherited, "nuevas": nuevas}))
 }

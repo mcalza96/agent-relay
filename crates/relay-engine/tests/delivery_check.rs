@@ -206,3 +206,79 @@ fn off_estimate_paths_alone_never_fail_the_rules() {
         "the unnamed off-estimate path only notifies"
     );
 }
+
+// DELIVER-NATIVE-UNBLOCK C3: `gate_reglas` past the tope is a timeout, not
+// a red; a unittest red refuses naming `modulo.test`.
+#[test]
+fn rules_timeout_is_queued_not_rejected_and_red_names_its_tests() {
+    use relay_engine::delivery_check::op_reglas;
+    use std::process::Command;
+    let run = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+    run(&app, &["init", "-q", "-b", "main"]);
+    run(&app, &["config", "user.email", "t@t"]);
+    run(&app, &["config", "user.name", "t"]);
+    std::fs::write(app.join("a.txt"), "a\n").unwrap();
+    run(&app, &["add", "."]);
+    run(&app, &["commit", "-qm", "base"]);
+    let head = run(&app, &["rev-parse", "HEAD"]);
+    let toml = |reglas: &str, tope: &str| {
+        std::fs::write(
+            app.join(".agent-relay/proyecto.toml"),
+            format!("gate_reglas = \"{reglas}\"\n[topes]\nreglas_entrega_s = {tope}\n"),
+        )
+        .unwrap();
+    };
+    let payload = |dir: &std::path::Path| {
+        serde_json::json!({"project": app, "base": head, "sha": head, "directory": dir})
+    };
+    toml("exit 0", "30");
+    let verde = op_reglas(&payload(&app)).unwrap();
+    assert_eq!(verde["ok"], serde_json::json!(true), "{verde}");
+    toml("printf 'FAIL: test_x (mod.y)\\nFAILED (failures=1)\\n'; exit 1", "30");
+    let rojo = op_reglas(&payload(&app)).unwrap();
+    assert_eq!(rojo["ok"], serde_json::json!(false), "{rojo}");
+    assert!(rojo["timeout"].is_null(), "{rojo}");
+    assert!(
+        rojo["refusal"].as_str().unwrap().contains("reglas en rojo"),
+        "{rojo}"
+    );
+    assert_eq!(rojo["fallos"], serde_json::json!(["mod.y.test_x"]), "{rojo}");
+    toml("sleep 30", "0.2");
+    let lento = op_reglas(&payload(&app)).unwrap();
+    assert_eq!(lento["ok"], serde_json::json!(false), "{lento}");
+    assert_eq!(lento["timeout"], serde_json::json!(true), "{lento}");
+    assert!(lento.get("refusal").is_none(), "{lento}");
+}
+
+// DELIVER-NATIVE-UNBLOCK C1: boundary violations already on main pass and
+// the receipt lists them as `inherited`; one extra violation rejects.
+#[test]
+fn boundary_subset_of_main_passes_as_inherited() {
+    use relay_engine::delivery_check::op_boundary;
+    let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let base = v(&["violación sin deuda R scripts/a.py:d", "entrada muerta R scripts/b.py:d"]);
+    let respuesta = op_boundary(&serde_json::json!({"violaciones": base, "base": base}))
+        .unwrap_or_else(|e| panic!("op: {e}"));
+    assert_eq!(respuesta["nuevas"], serde_json::json!([]), "{respuesta}");
+    assert_eq!(
+        respuesta["inherited"],
+        serde_json::json!(["violación sin deuda R scripts/a.py:d", "entrada muerta R scripts/b.py:d"]),
+        "{respuesta}"
+    );
+    let mas = [base.clone(), v(&["violación sin deuda R scripts/c.py:d"])].concat();
+    let respuesta = op_boundary(&serde_json::json!({"violaciones": mas, "base": base}))
+        .unwrap_or_else(|e| panic!("op: {e}"));
+    assert_eq!(
+        respuesta["nuevas"],
+        serde_json::json!(["violación sin deuda R scripts/c.py:d"]),
+        "{respuesta}"
+    );
+    assert!(op_boundary(&serde_json::json!({"violaciones": base})).is_err());
+}

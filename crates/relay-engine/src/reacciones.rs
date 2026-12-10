@@ -143,10 +143,22 @@ pub fn op_resume(payload: &Value) -> Result<Value, String> {
     })
 }
 
+/// A `queued` delivery with its commit: the early rules timed out under
+/// load and the engine re-runs them (DELIVER-NATIVE-UNBLOCK C3). Only the
+/// delivery's own receipt qualifies: without a commit there is nothing the
+/// re-check could enqueue into the gate.
+#[must_use]
+pub fn revision_reglas(datos: &Value) -> bool {
+    datos.get("status").and_then(Value::as_str) == Some("queued")
+        && datos
+            .get("commit")
+            .and_then(Value::as_str)
+            .is_some_and(|c| !c.is_empty())
+}
+
 /// A `launching` claim that never got a session (C3).
 #[derive(Debug, Clone, Copy)]
-pub struct Lanzamiento<'a> {
-    /// The claim's `status` (`launching` while the launcher owns it).
+pub struct Lanzamiento<'a> {    /// The claim's `status` (`launching` while the launcher owns it).
     pub estado: &'a str,
     /// The claim's `session`, when the dev started.
     pub sesion: Option<&'a str>,

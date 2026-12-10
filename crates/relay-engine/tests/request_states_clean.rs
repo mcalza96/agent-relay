@@ -97,6 +97,7 @@ fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool) -> Pedido<'a> {
         prompt,
         sender: None,
         retry,
+        retry_sha: None,
         project: m.project.to_str(),
         linea: None,
         harness: None,

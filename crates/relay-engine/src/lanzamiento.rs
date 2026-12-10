@@ -97,6 +97,23 @@ pub fn vinculo(root: &Path, project: &Path, git: &dyn Git) -> Result<PathBuf, St
     Ok(project)
 }
 
+/// The first `## Files` path that does not exist on the base and is not
+/// marked new (`(new)` / `New module`), or `None` when every entry resolves.
+///
+/// `lanzar` rejects the ticket with it (DELIVER-NATIVE-UNBLOCK C8): a dev
+/// cannot start on a ticket pointing at files that are not there. Globs are
+/// not verifiable and never block. The project checkout is the base at
+/// launch time, so existence is checked in the workdir.
+#[must_use]
+pub fn files_faltantes(gestion: &Path, project: &Path, ticket: &str) -> Option<String> {
+    crate::proyeccion::tickets::archivos_marcados(gestion, project, ticket)
+        .into_iter()
+        .filter(|(_, nuevo)| !nuevo)
+        .map(|(ruta, _)| ruta)
+        .filter(|ruta| !ruta.contains(['*', '?', '[']))
+        .find(|ruta| !project.join(ruta).exists())
+}
+
 fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)
 }

@@ -36,6 +36,9 @@ pub struct Pedido<'a> {
     pub prompt: &'a str,
     pub sender: Option<&'a str>,
     pub retry: bool,
+    /// `--retry <sha>`: the rescued commit the new worktree resumes at.
+    /// `None` is a plain request (or a bare `--retry` that only supersedes).
+    pub retry_sha: Option<&'a str>,
     pub project: Option<&'a str>,
     pub linea: Option<&'a str>,
     pub harness: Option<&'a str>,
@@ -358,6 +361,9 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         }
         let mut data = json!({"id": uniq, "pm": q.pm, "ticket": q.ticket, "prompt": prompt, "from": q.sender.unwrap_or(q.pm),
             "created": local("%Y-%m-%d %H:%M %z"), "status": "pending", "retry": q.retry, "project": project, "harness": q.harness});
+        if let Some(sha) = q.retry_sha.filter(|s| !s.is_empty()) {
+            data["retry_sha"] = json!(sha);
+        }
         if let Some(e) = esperado(q.ticket, &prompt) {
             data["expected"] = json!(e);
         }

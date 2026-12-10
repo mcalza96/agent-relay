@@ -62,6 +62,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut pos = Vec::new();
     let mut flags: HashMap<&str, &str> = HashMap::new();
     let mut retry = false;
+    let mut retry_sha: Option<&str> = None;
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -72,6 +73,11 @@ pub fn run(args: &[String]) -> i32 {
         }
         if a == "--retry" {
             retry = true;
+            if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                retry_sha = Some(&args[i + 1]);
+                i += 2;
+                continue;
+            }
         } else {
             pos.push(a);
         }
@@ -83,7 +89,7 @@ pub fn run(args: &[String]) -> i32 {
         flags.get("--ticket"),
         flags.get("--prompt"),
     ) else {
-        eprintln!("usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--linea L] [--harness H] [--retry]");
+        eprintln!("usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--linea L] [--harness H] [--retry [SHA]]");
         return 2;
     };
     let root = Path::new(root);
@@ -94,6 +100,7 @@ pub fn run(args: &[String]) -> i32 {
         prompt,
         sender: flags.get("--from").copied(),
         retry,
+        retry_sha,
         project: flags.get("--repo").copied(),
         linea: flags.get("--linea").copied(),
         harness: flags.get("--harness").copied(),

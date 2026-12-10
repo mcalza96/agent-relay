@@ -98,6 +98,26 @@ pub fn heredados(tests: &[String], en_base: Option<&BTreeSet<String>>) -> Option
     todos.then(|| tests.to_vec())
 }
 
+/// Partition boundary violations into inherited (already on the base) and
+/// new ones (DELIVER-NATIVE-UNBLOCK C1): the same contract as [`heredados`]
+/// for test reds. A violation set that is a subset of the base's passes —
+/// the delivery notes the inherited ones in the receipt instead of
+/// rejecting; any new violation rejects. Empty violations pass with
+/// nothing inherited.
+#[must_use]
+pub fn conciliar(violaciones: &[String], en_base: &BTreeSet<String>) -> (Vec<String>, Vec<String>) {
+    let mut heredadas = Vec::new();
+    let mut nuevas = Vec::new();
+    for v in violaciones {
+        if en_base.contains(v) {
+            heredadas.push(v.clone());
+        } else {
+            nuevas.push(v.clone());
+        }
+    }
+    (heredadas, nuevas)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]

@@ -71,6 +71,7 @@ fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool) -> Pedido<'a> {
         prompt,
         sender: None,
         retry,
+        retry_sha: None,
         project: m.project.to_str(),
         linea: None,
         harness: None,
@@ -155,9 +156,33 @@ fn retry_enqueues_and_supersedes_the_blocked_request() {
     );
 }
 
+// DELIVER-NATIVE-UNBLOCK C8: a ticket whose `## Files` names a path missing
+// on the base and not marked new is rejected naming it; marked new launches.
 #[test]
-fn refuses_bad_names_a_missing_prompt_and_the_project_as_mailbox() {
+fn files_naming_a_missing_path_refuses_launch_unless_marked_new() {
     let m = mundo();
+    let tickets = m.root.parent().unwrap().join("epic-x/tickets");
+    std::fs::create_dir_all(&tickets).unwrap();
+    std::fs::write(
+        tickets.join("T-1.md"),
+        "## Files\n- `falta/a.py`\n- `existe.py`\n",
+    )
+    .unwrap();
+    std::fs::write(m.project.join("existe.py"), "x\n").unwrap();
+    let p = m.prompt.to_str().unwrap();
+    let err = encolar(&pedido(&m, p, false), &Caido).unwrap_err();
+    assert!(err.contains("falta/a.py"), "{err}");
+    std::fs::write(
+        tickets.join("T-1.md"),
+        "## Files\n- `falta/a.py` (new)\n- `existe.py`\n",
+    )
+    .unwrap();
+    let id = encolar(&pedido(&m, p, false), &Caido).unwrap();
+    assert!(id.starts_with("T-1--PM-x--"), "{id}");
+}
+
+#[test]
+fn refuses_bad_names_a_missing_prompt_and_the_project_as_mailbox() {    let m = mundo();
     let p = m.prompt.to_str().unwrap();
     let mut q = pedido(&m, p, false);
     q.pm = "-x";

@@ -19,6 +19,14 @@ fn a_list_is_one_phase_per_element_and_text_is_one() {
     assert_eq!(phases(&json!(["a", "b"])), vec!["a", "b"]);
     assert_eq!(phases(&json!("a && b")), vec!["a && b"]);
     assert!(phases(&json!(null)).is_empty());
+    let mixto = json!([{ "cmd": "cargo fmt --check", "quick": true }, "lenta"]);
+    assert_eq!(
+        phases(&mixto),
+        vec!["cargo fmt --check".to_string(), "lenta".to_string()]
+    );
+    assert_eq!(quick_phases(&mixto), vec!["cargo fmt --check".to_string()]);
+    assert!(quick_phases(&json!(["a", "b"])).is_empty());
+    assert!(quick_phases(&json!("a")).is_empty());
 }
 
 #[test]
@@ -43,6 +51,27 @@ fn the_first_red_phase_stops_the_run_and_is_named() {
     assert!(run.output.contains("uno"));
     assert!(!run.output.contains("nunca"));
     assert!(run.output.contains("[fase-roja] exit 3"));
+}
+
+#[test]
+fn a_stdout_only_red_keeps_its_output_after_the_marker() {
+    // DELIVER-NATIVE-UNBLOCK C7: a `cargo fmt --check` diff (stdout only)
+    // stays in the gate log, after `[fase-roja]`.
+    let dir = tempfile::tempdir().unwrap();
+    let steps = vec!["printf 'Diff in x.rs\\n'; exit 1".to_string()];
+    let run = run_phases(
+        &steps,
+        dir.path(),
+        &env(),
+        &BTreeMap::new(),
+        dir.path(),
+        30.0,
+    )
+    .unwrap();
+    assert_eq!(run.code, 1);
+    let marca = run.output.find("[fase-roja]").expect("marker");
+    let diff = run.output.find("Diff in x.rs").expect("failing output");
+    assert!(marca < diff, "{}", run.output);
 }
 
 #[test]
