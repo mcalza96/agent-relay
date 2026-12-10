@@ -279,6 +279,14 @@ fn migracion_agrega_generadas_y_es_idempotente() {
         |f| f.get(0),
     ));
     assert_eq!(cuantos, 4);
+    // RELANZAR-MOTIVO: la migracion tambien crea el indice de `causa`
+    // (VERSION_ESQUEMA 2 lo recoge en bases ya creadas).
+    let causa: i64 = valor(base.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_recibos_causa'",
+        [],
+        |f| f.get(0),
+    ));
+    assert_eq!(causa, 1);
 }
 
 /// Definicion (`sql`) de cada vista, en orden: si `migrar` las recreara,
