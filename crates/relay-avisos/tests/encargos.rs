@@ -4,7 +4,7 @@
 #![allow(clippy::expect_used)]
 
 use relay_avisos::drenar::{pasar, Ejecutor};
-use relay_avisos::encargos::{abre, paso, Paso, PLAZO_SECS};
+use relay_avisos::encargos::{abre, paso, recordatorio, Paso, PLAZO_SECS};
 use relay_avisos::obligaciones::epoch_of;
 use relay_notify::mailbox::Mailbox;
 
@@ -227,6 +227,99 @@ fn a_system_encargo_with_an_object_closes_on_its_fact_without_reminding() {
         textos(inbox, "claude").is_empty(),
         "escalated a fulfilled encargo"
     );
+}
+
+#[test]
+fn a_system_pr_obligation_reminds_and_still_closes_on_its_fact() {
+    // PR-AVISO-OBLIGACION: a system notice that opens an obligation on a
+    // `pr:...` object reminds and escalates through the same machine; the
+    // fact still closes it first. Any other system row (no object, or a
+    // non-PR object such as `ticket:...`, covered above) stays silent.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let tecnica = Tecnica::default();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::encargos::abrir(
+        &base,
+        "PM-x",
+        "M-9",
+        "mergear",
+        ABIERTA,
+        Some("pr:owner/app#7@abc"),
+    )
+    .expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+
+    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica).expect("pass");
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(
+        pm.len(),
+        1,
+        "the PM is reminded of the system PR obligation: {pm:?}"
+    );
+    assert!(
+        !pm[0].contains("--to mergear"),
+        "the reminder names a refused reply: {}",
+        pm[0]
+    );
+    assert!(pm[0].contains("[bloqueo]"), "{}", pm[0]);
+    assert!(pm[0].contains("--to PO"), "{}", pm[0]);
+    assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
+
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
+         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"delivered\",\"pr\":7,\"pr_repo\":\"owner/app\",\"pr_head\":\"def\"}',
+          'test', '2026-12-08T15:40:00Z', 'o-2')",
+        [],
+    )
+    .expect("delivery");
+    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica).expect("pass");
+    assert!(relay_log::encargos::abiertos(&base)
+        .expect("rows")
+        .is_empty());
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated a fulfilled obligation"
+    );
+}
+
+fn encargo(de: &str) -> relay_log::encargos::Encargo {
+    relay_log::encargos::Encargo {
+        para: "PM-x".to_string(),
+        id: "M-9".to_string(),
+        de: de.to_string(),
+        abierta_ts: ABIERTA.to_string(),
+        objeto: Some("pr:owner/app#7@abc".to_string()),
+        desde: 0,
+        head: Some("abc".to_string()),
+    }
+}
+
+#[test]
+fn a_person_reminder_names_the_reply_that_closes_it() {
+    let texto = recordatorio(&encargo("claude"), "inbox");
+    assert!(
+        texto.contains("--to claude --from PM-x --re M-9"),
+        "{texto}"
+    );
+}
+
+#[test]
+fn a_system_reminder_names_the_fact_and_the_blocker_path() {
+    // `inbox send --to mergear` is refused, so the reminder must never
+    // name it: the obligation closes on the fact, and blockers go to the
+    // PO as `[bloqueo]` citing the id.
+    for de in ["mergear", "lanzador"] {
+        let texto = recordatorio(&encargo(de), "inbox");
+        assert!(!texto.contains(&format!("--to {de}")), "{texto}");
+        assert!(!texto.contains("[respuesta]"), "{texto}");
+        assert!(texto.contains("head nuevo"), "{texto}");
+        assert!(texto.contains("merge"), "{texto}");
+        assert!(texto.contains("cierre"), "{texto}");
+        assert!(texto.contains("[bloqueo]"), "{texto}");
+        assert!(texto.contains("--to PO"), "{texto}");
+        assert!(texto.contains("--re M-9"), "{texto}");
+    }
 }
 
 #[test]

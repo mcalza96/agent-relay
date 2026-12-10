@@ -376,9 +376,17 @@ fn pasar_encargos(
             continue;
         }
         // A system sender takes no reply (`inbox send --to <sistema>` is
-        // refused), so its rows never remind nor escalate: they only close
-        // when their fact resolves above.
-        if es_sistema(&e.de) {
+        // refused), so its rows stay silent unless they are PR obligations
+        // the system opened for the PM (PR-AVISO-OBLIGACION, object
+        // `pr:...`): those remind and escalate like any other, and close
+        // when their fact resolves above. Any other system row (no object,
+        // or a non-PR object such as `ticket:...`) never reminds.
+        if es_sistema(&e.de)
+            && !e
+                .objeto
+                .as_deref()
+                .is_some_and(|o| relay_log::encargos::pr_de_objeto(o).is_some())
+        {
             continue;
         }
         let Some(abierta) = crate::obligaciones::epoch_of(&e.abierta_ts) else {
