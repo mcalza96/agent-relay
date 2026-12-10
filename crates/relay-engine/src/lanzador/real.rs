@@ -13,6 +13,7 @@ use relay_harness::arrancar::{arrancar, LIMITE_CLI};
 use relay_harness::lanzar_opencode::{Arranque, Lanzar};
 use relay_harness::sesion::Opencode;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -40,6 +41,20 @@ pub fn relay_para(project: &Path) -> String {
         "python3 {}",
         relay_gate::runner::citar(&ruta.to_string_lossy())
     )
+}
+
+/// Child environment of a dev session: the project's `[entorno_dev]` under
+/// what the launcher already set (same rule as the seeded
+/// `.cargo/config.toml`), with the non-interactive session editor pinned:
+/// a headless dev must never hang on an editor.
+#[must_use]
+pub fn entorno_hijo(declarado: BTreeMap<String, String>) -> Vec<(String, String)> {
+    let mut entorno: Vec<(String, String)> = declarado
+        .into_iter()
+        .filter(|(k, _)| std::env::var(k).ok().filter(|v| !v.is_empty()).is_none())
+        .collect();
+    relay_core::entorno::pin_no_editor(&mut entorno);
+    entorno
 }
 
 pub(crate) fn cita(partes: &[&str]) -> String {
@@ -147,10 +162,7 @@ impl<G: Git> Mundo for Real<'_, G> {
         // child; what the user already set on the launcher wins (same rule
         // as the seeded `.cargo/config.toml`).
         let proyecto = Path::new(s(entry, "project"));
-        let entorno: Vec<(String, String)> = relay_config::proyecto::dev_env_en(proyecto)
-            .into_iter()
-            .filter(|(k, _)| std::env::var(k).ok().filter(|v| !v.is_empty()).is_none())
-            .collect();
+        let entorno = entorno_hijo(relay_config::proyecto::dev_env_en(proyecto));
         let adapter = self.adapter;
         match arrancar(
             &cmd,
@@ -302,5 +314,39 @@ impl<G: Git> Mundo for Real<'_, G> {
                 solo_lectura: solo.then_some(cerrar.as_str()),
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::entorno_hijo;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn the_dev_child_pins_a_non_interactive_editor() {
+        // A unique launcher-side variable passes through; the pinned
+        // editor wins over both the launcher and the declared project env.
+        let declarado = BTreeMap::from([
+            ("RELAY_TEST_ENTORNO_HIJO_X".to_string(), "1".to_string()),
+            ("GIT_EDITOR".to_string(), "vi".to_string()),
+        ]);
+        let entorno = entorno_hijo(declarado);
+        let git_editor = entorno
+            .iter()
+            .filter(|(k, _)| k == "GIT_EDITOR")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            git_editor,
+            [("GIT_EDITOR".to_string(), "true".to_string())]
+                .iter()
+                .collect::<Vec<_>>()
+        );
+        assert!(entorno.contains(&("RELAY_TEST_ENTORNO_HIJO_X".to_string(), "1".to_string())));
+        for (k, v) in relay_core::entorno::SESSION_NO_EDITOR {
+            assert!(
+                entorno.contains(&(k.to_string(), v.to_string())),
+                "dev child pins {k}={v}"
+            );
+        }
     }
 }

@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { raizGestion } from "./gestion.js";
 import { relayCmdPara } from "./relay.js";
+import { interactiveEditorBlock, messagelessDetail } from "./git_editor.js";
 import { esMergeDirectoPo, esSesionPo, logBloqueo, shellSegments } from "./shell_guard.js";
 
 export function isLaunchctlBlocked(cmd) {
@@ -198,7 +199,7 @@ export const esSkillForzarCmd = cmd => shellSegments(cmd.split("<<")[0]).some(pa
 });
 
 // `sesionPo`: el adapter ya resolvió que la sesión es el PO (dato, no regla).
-export function isGitBlocked(cmd, cwd, isShared, isApp = () => false, sesionPo = false) {
+export function isGitBlocked(cmd, cwd, isShared, isApp = () => false, sesionPo = false, env = process.env) {
   let dir = cwd;
   for (const palabras of shellSegments(cmd.split("<<")[0])) {
     const words = palabras.slice();
@@ -219,6 +220,8 @@ export function isGitBlocked(cmd, cwd, isShared, isApp = () => false, sesionPo =
       continue;
     }
     if (words.shift() !== "git") continue;
+    const sinEditor = messagelessDetail(words, env);
+    if (sinEditor) return { blocked: true, regla: "git-interactive-editor", detalle: sinEditor };
     let target = dir;
     while (words[0]?.startsWith("-")) {
       const option = words.shift();
@@ -439,6 +442,8 @@ export function enforceGit(root, event, projectDir) {
       `un pedido o una línea con su PR registrado. Todo cambio pasa por un PM: pídele el pedido, ` +
       `él lo lanza, verifica y registra el PR antes del merge.`);
   }
+  if (gitRes.regla === "git-interactive-editor")
+    throw new Error(interactiveEditorBlock(gitRes.detalle));
   if (gitRes.regla === "git-cierre-administrado") {
     throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). El PO debe cerrar con preview apagado e integración verificada. Ejecuta: ${gitRes.command}.${gitRes.alternativa ? ` Si la entrega no se va a integrar, descártala con: ${gitRes.alternativa}.` : ""} Si falla, conserva el worktree y reporta el error; no uses force ni borres la rama a mano.`);
   }
