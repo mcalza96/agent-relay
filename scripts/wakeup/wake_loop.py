@@ -481,8 +481,41 @@ def vivos_en(root, *, estado_pedido=None, vivo_para=None,
 
 def _tiene_demanda(gestion: str) -> bool:
     """Real demand: a launchable ticket short of quota, from the single list."""
-    from board.launchable import _iter_sin_cupo
-    return any(f["motivo"] is None for f in _iter_sin_cupo(gestion))
+    # Unión de borrados (M-93589): ni `board.launchable` ni `messaging.mailbox`
+    # viven; la fila sale del nativo (`plan.sin_cupo`) con las entradas que el
+    # borde resuelve (reloj, memo, registro, vida por `core.lecturas`).
+    import tempfile
+    import core.projects as _proyectos
+    from core.lecturas import estado_recibo as _vida
+    from core.receipt_contract import registros_por_linea as _reg_linea
+    ahora = datetime.datetime.now().astimezone()
+    g = os.path.realpath(gestion)
+    repo = next((e["repo"] for e in _proyectos.leer().values()
+                 if os.path.realpath(e.get("gestion", "")) == g), "")
+    root = os.path.join(str(gestion), "inbox")
+    try:
+        registros = _lanzamientos(root)
+    except (OSError, ValueError):
+        registros = []
+    estados = {}
+    for entry in registros:
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        try:
+            estados[entry["id"]] = _vida(root, entry)
+        except Exception:  # noqa: BLE001 -- sin vida legible no se inventa bloqueo
+            continue
+    carga: dict = {"gestion": str(gestion),
+                   "memo_dir": os.path.join(tempfile.gettempdir(), "agent-relay-demanda-memo"),
+                   "registros_linea": sorted(_reg_linea(repo)) if repo else [],
+                   "estados": estados,
+                   "ahora_min": ahora.hour * 60 + ahora.minute,
+                   "ahora_epoch": ahora.timestamp(),
+                   "op": "plan.sin_cupo"}
+    casa = os.environ.get("AGENT_RELAY_DIR") or None
+    if casa is not None:
+        carga["casa"] = casa
+    return any(f["motivo"] is None for f in _puente.llamar("lanzables", carga)["filas"])
 
 
 def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,

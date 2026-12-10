@@ -30,10 +30,15 @@ mod away;
 mod check_report;
 #[path = "cmd/config.rs"]
 mod config;
+#[path = "cmd/costo_fondo.rs"]
+mod costo_fondo;
 #[path = "cmd/deploy.rs"]
 mod deploy;
 #[path = "cmd/despertar.rs"]
 mod despertar;
+#[cfg(test)]
+#[path = "cmd/despertar_fixture.rs"]
+mod despertar_fixture;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
 #[path = "cmd/dev_worktree_abrir.rs"]
@@ -95,6 +100,8 @@ mod gate_cola;
 mod gate_cola_git;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
+#[path = "cmd/gate_ejecutar.rs"]
+mod gate_ejecutar;
 #[path = "cmd/gate_paso.rs"]
 mod gate_paso;
 #[path = "cmd/inbox.rs"]
@@ -369,7 +376,7 @@ fn cli() -> Command {
             ),
     );
     // RUST-84C: `observar` deriva indicadores y devs sobre el drenado
-    // (nativo; la reunión sigue en los puentes `observe.py`/`token_samples.py`).
+    // (nativo; el muestreo de tokens también es nativo).
     toplevel = toplevel.subcommand(
         Command::new("observar")
             .about("observability derivation (native, RUST-84C): indicadores|fila|gates-resumen|dev-filas|dev-tabla|tokens-dif --payload-json")
@@ -696,6 +703,11 @@ fn main() {
             if args.first().is_some_and(|a| a == "paso") {
                 std::process::exit(gate_paso::run(&args[1..]));
             }
+            // PY-CUT-R1A: the worker is native (dispatch over the native
+            // callees); the Python shim only execs this same binary.
+            if args.first().is_some_and(|a| a == "ejecutar") {
+                std::process::exit(gate_ejecutar::run(&args));
+            }
         }
         // RUST-55: `sesiones` is native (registry verbs and bridge mode).
         "sesiones" => {
@@ -792,6 +804,13 @@ fn main() {
         "lanzables" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(lanzables::run(&args));
+        }
+        // PY-CUT-LAUNCHER-BOARD: the background cost ledger is native
+        // (`resumen` aggregates, `anotar` appends, `--payload-json`
+        // serves the Python callers through `costo.anotar`).
+        "costo_fondo" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(costo_fondo::run(&args));
         }
         // RUST-91A-LANZADOR: the launcher consumer and its dev watcher.
         "lanzar" => std::process::exit(lanzar::run(&remaining(&matches, subcommand))),

@@ -50,14 +50,10 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.contrato": ("core", "receipt_contract"),
     # board (1)
     "status": ("board", "status"),
-    "cierra_trailer": ("board", "closes_trailer"),
-    "cierre_auto": ("board", "auto_close"),
-    "lanzables": ("board", "launchable"),
     "pendientes": ("board", "pending"),
     "focus": ("board", "focus"),
     "archivar": ("board", "archive"),
     "archivar_foco": ("board", "focus_mantener"),  # FOCO-COHERENTE R2: mantenimiento del ancla
-    "cierre_pr": ("board", "pr_close"),
     # messaging (1) — enmienda PAQUETE-MESSAGING: mailbox/ tapaba a la stdlib.
     # RUST-93B2-HUBS: inbox/al_dueno/ruteo van al nativo; sin filas.
     # harness (1) — el puerto vive en harness/__init__.py (DUDA 2a)
@@ -89,8 +85,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "despertar_nucleo": ("wakeup", "wake_core"),
     "wake_nucleo": ("wakeup", "wake_loop"),
     "pm_sessions": ("wakeup", "sessions"),
-    "muestreo_tokens": ("wakeup", "token_samples"),
-    "servicio_fresco": ("wakeup", "fresh_service"),
     # launcher (2)
     "carga": ("launcher", "load"),
     "costo_fondo": ("launcher", "background_cost"),

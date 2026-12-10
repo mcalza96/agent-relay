@@ -120,7 +120,7 @@ pub fn mostrar(args: &[String]) -> i32 {
 ///   change (`recibo_escritor::Cambio`) and `datos` its partial fields; the
 ///   merge, the compare-and-swap photo, the worktree proof and the launch
 ///   lock live in `recibo_escritor::actualizar`. Production callers
-///   (`gate/queue`, `gate/queue_exec`, `worktree/delivery`) send this shape
+///   (`gate/queue`, `gate_ejecutar`, `worktree/delivery`) send this shape
 ///   instead of importing `messaging.store`.
 /// - Legacy merged receipt: `datos` is the whole receipt (queue stages and
 ///   direct file updates). It is validated with the same rule

@@ -272,15 +272,19 @@ class IndiceRecibos:
         por_id = {e.get("id"): e for e in self.lanzamientos}
         self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
         from core import lecturas as puente  # perezoso: el puente lee por relay-log
-        import board.auto_close as _parseo  # perezoso: status ya es nativo; el parseo puro sigue en auto_close
-        for pid, (datos, _path) in puente._recibos_de(root).items():
-            if datos.get("status") in SIN_ENTREGA:
-                continue
+        from core import rust_puente  # perezoso: el parseo vive en relay rules (RUST-70-STATUS)
+        recibos = [(pid, datos) for pid, (datos, _path) in puente._recibos_de(root).items()
+                   if datos.get("status") not in SIN_ENTREGA]
+        _tickets = (rust_puente.llamar(
+            "rules", {"op": "trailer.tickets_de_pedidos",
+                      "ids": [pid for pid, _ in recibos]}).get("tickets") or {}
+                    if recibos else {})
+        for pid, datos in recibos:
             triple = (pid, datos, por_id.get(pid) or {})
             # `status.recibos` admitía el recibo si su ticket O el prefijo del
             # id coincidían. Indexar por ambos conserva esa doble pertenencia
             # sin duplicar el recibo cuando los dos coinciden.
-            for ticket in {datos.get("ticket"), _parseo.ticket_de_pedido(pid)}:
+            for ticket in {datos.get("ticket"), _tickets.get(pid)}:
                 if ticket:
                     self.por_ticket.setdefault(ticket, []).append(triple)
 
