@@ -762,6 +762,7 @@ dependencies = [
  "relay-observe",
  "relay-request",
  "relay-rules",
+ "rusqlite",
  "serde_json",
  "tempfile",
  "tokio",
