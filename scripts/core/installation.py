@@ -167,10 +167,10 @@ def instalar(project, **kwargs):
     return _OPERACIONES["instalar"](project, **kwargs)
 
 
-def entries(modo="codigo", adapters_dir=None):
+def entries(modo="codigo", dir_adapters=None):
     if "entries" not in _OPERACIONES:
         raise LookupError("entries op not registered (import install first)")
-    return _OPERACIONES["entries"](modo, adapters_dir)
+    return _OPERACIONES["entries"](modo, dir_adapters)
 
 
 def entradas_plugins():

@@ -34,15 +34,15 @@ def _llama(subcomando: str, carga: dict) -> dict:
         raise ValueError(str(exc)) from exc
 
 
-def _dir_adapters(adapters_dir=None) -> Path:
-    return Path(adapters_dir) if adapters_dir is not None else Path(puerto._dir_adapters())
+def _dir_adapters(override=None) -> Path:
+    return Path(override) if override is not None else Path(puerto.dir_adapters())
 
 
-def entries(modo="codigo", adapters_dir=None):
+def entries(modo="codigo", dir_adapters=None):
     return dict(_llama("dist install", {
         "op": "dist.entries", "modo": modo,
-        "adapters_dir": str(_dir_adapters(adapters_dir)),
-        "adapters_base": str(_dir_adapters()),
+        "dir_adapters": str(_dir_adapters(dir_adapters)),
+        "dir_base": str(_dir_adapters()),
         "modulos": list(ENTRADAS)})["entries"])
 
 
@@ -67,10 +67,10 @@ def comando_ancla() -> str:
 RAIZ_PLANTILLAS = _paths.ruta("templates/gate")
 
 
-def instalar_enganches(project, adapters_dir=None) -> list:
+def instalar_enganches(project, dir_adapters=None) -> list:
     """Pide a cada adapter registrado que instale sus propios enganches (P8)."""
     import harness as puerto
-    base = str(_dir_adapters(adapters_dir))
+    base = str(_dir_adapters(dir_adapters))
     fallidos = []
     for nombre in puerto.registrados(base):
         try:
@@ -85,7 +85,7 @@ def instalar_enganches(project, adapters_dir=None) -> list:
     return fallidos
 
 
-def conectar_anclas(project, comando=None, adapters_dir=None) -> list:
+def conectar_anclas(project, comando=None, dir_adapters=None) -> list:
     """Llama a conectar_ancla por cada harness registrado; devuelve los False.
 
     Los nombres salen del puerto (`harness.registrados`), nunca de un literal
@@ -94,7 +94,7 @@ def conectar_anclas(project, comando=None, adapters_dir=None) -> list:
     """
     try:
         import harness as puerto
-        base = str(_dir_adapters(adapters_dir))
+        base = str(_dir_adapters(dir_adapters))
         comando = comando or comando_ancla()
         return [nombre for nombre in puerto.registrados(base)
                 if not puerto.conectar_ancla(str(project), comando, nombre, base)]
@@ -151,7 +151,7 @@ def proponer_gate(project, confirmar=None):
     return escribio
 
 
-def install(project, check=False, replace=False, modo=None, proponer=False, adapters_dir=None):
+def install(project, check=False, replace=False, modo=None, proponer=False, dir_adapters=None):
     auto = installation.modo_auto_hospedado(project)
     modo = modo if modo is not None else installation.modo(project)
     pyz = None
@@ -161,18 +161,18 @@ def install(project, check=False, replace=False, modo=None, proponer=False, adap
     respuesta = _llama("dist install", {"op": "dist.install",
                                        "project": str(Path(project).resolve()),
                                        "gestion": raiz_gestion(str(project)),
-                                       "adapters_dir": str(_dir_adapters(adapters_dir)),
-                                       "adapters_base": str(_dir_adapters()),
+                                       "dir_adapters": str(_dir_adapters(dir_adapters)),
+                                       "dir_base": str(_dir_adapters()),
                                        "modo": modo, "check": check,
                                        "replace": replace, "auto": auto,
                                        "pyz": pyz or "",
                                        "modulos": list(ENTRADAS)})
     errors = list(respuesta["errores"])
     if not check:
-        fallidos = conectar_anclas(project, adapters_dir=adapters_dir)
+        fallidos = conectar_anclas(project, dir_adapters=dir_adapters)
         if fallidos:
             print("ancla no conectada en: " + ", ".join(fallidos), file=sys.stderr)
-        if instalar_enganches(project, adapters_dir):
+        if instalar_enganches(project, dir_adapters):
             print("enganche no instalado en algún adapter", file=sys.stderr)
         receipt_contract.asegurar_driver_registros(str(project))
     if proponer and not check:

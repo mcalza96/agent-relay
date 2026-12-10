@@ -6,6 +6,7 @@
 //! parseada entra por valor; nada de `std::env` ni reloj.
 
 use relay_config::ProyectoConfig;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Valores que board y gate leían de `core.roles` / `core.thresholds`.
@@ -108,6 +109,78 @@ fn raiz_config(partida: &Path) -> PathBuf {
         }
     }
     nivel
+}
+
+/// Valores que `scripts/cli/relay.py`, el puerto y el archivo de sesiones
+/// leían de `core.roles`.
+///
+/// `po` y `tecnica` con sus históricos sin config; `roles_de` resuelve cada
+/// buzón pedido (`roles.roles_de_buzon`); `es_pm` dice si cada buzón pedido
+/// está gestionado (`roles.es_pm`); `harness` y `modelo` declaran cada rol
+/// pedido (`roles.harness`, `roles.modelo`), `None` si no se declara.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValoresRoles {
+    /// Buzón del rol PO (`roles.po`).
+    pub po: String,
+    /// Buzón del rol técnica (`roles.tecnica`).
+    pub tecnica: String,
+    /// Roles que ocupa cada buzón pedido, ordenados.
+    pub roles_de: BTreeMap<String, Vec<String>>,
+    /// Si cada buzón pedido está gestionado (`roles.es_pm`).
+    pub es_pm: BTreeMap<String, bool>,
+    /// Harness declarado de cada rol pedido.
+    pub harness: BTreeMap<String, Option<String>>,
+    /// Modelo declarado de cada rol pedido.
+    pub modelo: BTreeMap<String, Option<String>>,
+}
+
+/// Los valores de roles sobre la config vigente para `partida`.
+///
+/// `partida` puede ser repo, gestión, buzón o archivo: se sube como
+/// `roles._raiz` antes de leer. Sin config rigen los históricos, igual que
+/// en Python; con config rota falla, igual que `roles.po`.
+pub fn valores_roles_en(
+    partida: &Path,
+    buzones: &[String],
+    roles: &[String],
+) -> Result<ValoresRoles, relay_config::Error> {
+    let config = relay_config::leer(&raiz_config(partida))?;
+    let vigentes = config.roles_vigentes();
+    Ok(ValoresRoles {
+        po: po_de(&config),
+        tecnica: tecnica_de(&config),
+        roles_de: buzones
+            .iter()
+            .map(|b| {
+                (
+                    b.clone(),
+                    relay_engine::wakeup_config::roles_de_buzon(b, &config),
+                )
+            })
+            .collect(),
+        es_pm: buzones
+            .iter()
+            .map(|b| (b.clone(), relay_engine::wakeup_config::es_pm(b, &config)))
+            .collect(),
+        harness: roles
+            .iter()
+            .map(|r| {
+                (
+                    r.clone(),
+                    relay_config::roles::harness(&vigentes, r).map(str::to_string),
+                )
+            })
+            .collect(),
+        modelo: roles
+            .iter()
+            .map(|r| {
+                (
+                    r.clone(),
+                    relay_config::roles::modelo(&vigentes, r).map(str::to_string),
+                )
+            })
+            .collect(),
+    })
 }
 
 /// Lee la config vigente para `partida` y devuelve los valores de board+gate.

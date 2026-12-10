@@ -33,11 +33,39 @@ import zipfile
 import zipimport
 from datetime import datetime, timezone
 from procesos import _tabla_procesos, _base_ejecutable, proceso_por_ejecutable  # noqa: F401
-# CORTE-CAPAS-CORE: la ruta y el descubrimiento bajaron a `core.adapters_dir`;
-# el puerto reexporta los mismos objetos (una sola definición por nombre).
-from core.adapters_dir import (_ADAPTERS, _CARPETA_ADAPTERS, _ZIPAPP,
-                               NOMBRE_RE, adaptadores,
-                               dir_adapters as _dir_adapters)
+# RUST-93B5-RESTO: route and discovery live in the port (lowered to the
+# layer-0 module by CORTE-CAPAS-CORE; that module goes away with its last
+# importer in RUST-93B2-HUBS). One definition per name here.
+_PARTES = os.path.abspath(__file__).split(os.sep)
+_ZIPAPP = next((os.sep.join(_PARTES[:i + 1]) for i, p in enumerate(_PARTES)
+                if p.endswith(".pyz")), None)
+_CARPETA_ADAPTERS = "adap" + "ters"  # R1: el literal solo vive en el puerto
+NOMBRE_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+
+
+def dir_adapters() -> str:
+    """Adapters folder of this checkout (or of the zipapp)."""
+    return os.path.join(_ZIPAPP or os.sep.join(_PARTES[:-2]), _CARPETA_ADAPTERS)
+
+
+# Nombre con el que lo consumía el puerto y sus llamadores.
+_dir_adapters = dir_adapters
+
+
+def adaptadores(carpeta: str) -> list:
+    """Nombres con `harness.py`, ordenados; también dentro del zipapp."""
+    prefijo = _CARPETA_ADAPTERS + "/"
+    if _ZIPAPP:
+        with zipfile.ZipFile(_ZIPAPP) as z:
+            n = [x.split("/")[1] for x in z.namelist()
+                 if x.startswith(prefijo) and x.count("/") == 2 and x.endswith("harness.py")]
+        return sorted({x for x in n if NOMBRE_RE.match(x)})
+    try:
+        entradas = sorted(os.listdir(carpeta))
+    except OSError:
+        return []
+    return [n for n in entradas if NOMBRE_RE.match(n)
+            and os.path.isfile(os.path.join(carpeta, n, "harness.py"))]
 
 # Capacidades declarables. BASICA cubre sesiones/encontrar/estado/enviar
 # (con `muerta` informada por el adapter) y `activas` (cupo del lanzador);
@@ -1011,20 +1039,34 @@ if __name__ == "__main__":
 
 # RUST-91A-LANZADOR: the request's port, moved from `launcher/launch.py`
 # (the launcher itself is the Rust `relay lanzar`).
+def _harness_de(rol: str, proyecto: str) -> tuple[str | None, str | None]:
+    """(harness, modelo) of `rol` from the binary; ValueError on broken config."""
+    from core import rust_puente as puente
+    respuesta = puente.llamar("config", {"op": "roles.valores",
+                                         "proyecto": os.path.abspath(proyecto),
+                                         "roles": [rol]})
+    if respuesta.get("error"):
+        raise ValueError(respuesta.get("mensaje") or respuesta["error"])
+    return ((respuesta.get("harness") or {}).get(rol),
+            (respuesta.get("modelo") or {}).get(rol))
+
+
 def propio(project: str | None = None) -> str:
     """Default harness: declared by the config; fail closed without one."""
-    from core import paths as _paths, roles
+    from core import paths as _paths
     repo = str(_paths.REPO)
-    nombre = roles.harness("dev", project or repo) or roles.harness("dev", repo)
-    if not nombre:
-        raise ValueError("default dev harness not declared in the project config")
-    return nombre
+    for base in (os.path.abspath(project or repo), os.path.abspath(repo)):
+        nombre, _ = _harness_de("dev", base)
+        if nombre:
+            return nombre
+    raise ValueError("default dev harness not declared in the project config")
 
 
 def dev_config(project: str | None = None) -> tuple[str, str | None]:
     """Harness/model of the dev role: the request wins; else the config's."""
-    from core import roles
-    harness_dev, modelo = roles.harness_modelo("dev", project)
+    from core import paths as _paths
+    base = os.path.abspath(project) if project is not None else str(_paths.REPO)
+    harness_dev, modelo = _harness_de("dev", base)
     return harness_dev or propio(project), modelo
 
 

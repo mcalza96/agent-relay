@@ -13,7 +13,7 @@ import sys
 import launcher.background_cost as costo_fondo  # noqa: E402
 import wakeup.wake as despertar  # noqa: E402
 import harness as puerto  # noqa: E402
-import core.thresholds as umbrales  # noqa: E402
+import wakeup.wake_core as wake_core  # noqa: E402
 import sweep.watch as vigilar  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     if len(args) in (2, 3) and args[0] == "--activos":
         repo = os.path.abspath(args[1])
-        mins = float(args[2]) if len(args) == 3 else umbrales.leer(repo)["activos_min"]
+        mins = float(args[2]) if len(args) == 3 else wake_core.topes(repo)["activos_min"]
         print("\n".join(d._activos(repo, mins)) or f"nadie con actividad en los últimos {mins:g} min")
         return 0
     if len(args) == 2 and args[0] == "--instala-barrido":

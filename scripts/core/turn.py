@@ -15,7 +15,6 @@ from pathlib import Path
 
 from core import main as refmain
 from core import paths as _paths
-from core import roles
 from core import rust_puente as _puente
 from core.bridge import destino_de, es_puente
 from core.consumer import _pyz_relay as _pyz, _ruta_relay as ruta, invoca_relay as invoca

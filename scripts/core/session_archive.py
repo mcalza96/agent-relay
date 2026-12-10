@@ -38,7 +38,7 @@ import re
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 import core.signatures as firmas
-import core.roles as roles
+from core import rust_puente as _puente
 from core import records as _records  # CORTE-CAPAS-FONDO R3: lecturas de capa 0
 
 DIR = ".sesiones"
@@ -123,6 +123,21 @@ def _ticket(ses: dict, mensajes: list) -> str | None:
     return m.group(1) if m else None
 
 
+def _valores(buzones) -> tuple[str, dict]:
+    """po y es_pm por buzón desde el binario (una llamada `roles.valores`).
+
+    Misma base que los viejos `roles.*` sin `base`: la gestión de este
+    checkout. Falla con config rota, como `roles.po`; el llamador decide.
+    """
+    import core.config as gestion
+    base = os.path.abspath(gestion.raiz_gestion(str(_paths.REPO)))
+    r = _puente.llamar("config", {"op": "roles.valores", "proyecto": base,
+                                  "buzones": [b for b in buzones if b], "roles": []})
+    if r.get("error"):
+        raise ValueError(r.get("mensaje") or r["error"])
+    return r["po"], r.get("es_pm") or {}
+
+
 def _rol(ses: dict, mensajes: list) -> str:
     if ses.get("parent_id") is not None:
         return "dev"
@@ -132,16 +147,17 @@ def _rol(ses: dict, mensajes: list) -> str:
     if _ticket(ses, mensajes):
         return "dev"
     dest = _destinatario(mensajes)
-    if dest == roles.po() or (titulo or "").strip() == roles.po():
+    firmas_ = _firmantes(mensajes)
+    po, es = _valores([dest, *firmas_])
+    if dest == po or (titulo or "").strip() == po:
         return "po"
-    if dest and (roles.es_pm(dest) or dest.startswith("Director-")):
+    if dest and (es.get(dest) or dest.startswith("Director-")):
         return "pm"
     if dest == "dev":
         return "dev"
-    firmas_ = _firmantes(mensajes)
-    if roles.po() in firmas_:
+    if po in firmas_:
         return "po"
-    if any(roles.es_pm(f) for f in firmas_):
+    if any(es.get(f) for f in firmas_):
         return "pm"
     return "pm"
 
@@ -150,15 +166,16 @@ def _buzon(ses: dict, mensajes: list, rol: str, raiz_gestion: str | None,
            padres: list | None = None) -> str | None:
     dest = _destinatario(mensajes)
     firmas_ = _firmantes(mensajes)
-    pms = sorted(f for f in firmas_ if roles.es_pm(f) and f != roles.po())
+    po, es = _valores([dest, *firmas_])
+    pms = sorted(f for f in firmas_ if es.get(f) and f != po)
 
     def pm_o_po(nombre: str | None) -> str | None:
-        if roles.es_pm(nombre):
+        if es.get(nombre):
             return nombre
         return None
 
     if rol in ("pm", "po"):
-        return pm_o_po(dest) or (pms[0] if pms else (roles.po() if roles.po() in firmas_ else None))
+        return pm_o_po(dest) or (pms[0] if pms else (po if po in firmas_ else None))
     # dev: 1) registro de lanzamiento, 2) sesión padre, 3) firmantes
     if raiz_gestion:
         for e in _records.launch_records(os.path.join(raiz_gestion, "inbox")):
