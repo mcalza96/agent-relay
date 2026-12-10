@@ -65,6 +65,7 @@ pub struct Topes {
     pub pt_fallos_max: f64,
     pub pt_test_max_s: f64,
     pub vigia_intervalo_s: f64,
+    pub vigia_corte_gracia_s: f64,
     pub vigia_huella_mb: f64,
     pub aviso_pm_sin_leer_min: f64,
     pub pm_vivo_min: f64,
@@ -120,6 +121,7 @@ impl Default for Topes {
             pt_fallos_max: 0.0,
             pt_test_max_s: 10.0,
             vigia_intervalo_s: 60.0,
+            vigia_corte_gracia_s: 300.0,
             vigia_huella_mb: 2048.0,
             aviso_pm_sin_leer_min: 30.0,
             pm_vivo_min: 10.0,
@@ -175,6 +177,7 @@ pub const CLAVES: &[&str] = &[
     "pt_fallos_max",
     "pt_test_max_s",
     "vigia_intervalo_s",
+    "vigia_corte_gracia_s",
     "vigia_huella_mb",
     "aviso_pm_sin_leer_min",
     "pm_vivo_min",
@@ -255,6 +258,7 @@ impl<'de> Deserialize<'de> for Topes {
         tope!(mapa, salida, pt_fallos_max);
         tope!(mapa, salida, pt_test_max_s);
         tope!(mapa, salida, vigia_intervalo_s);
+        tope!(mapa, salida, vigia_corte_gracia_s);
         tope!(mapa, salida, vigia_huella_mb);
         tope!(mapa, salida, aviso_pm_sin_leer_min);
         tope!(mapa, salida, pm_vivo_min);
@@ -278,7 +282,7 @@ impl Serialize for Topes {
         S: serde::Serializer,
     {
         use serde::ser::SerializeStruct as _;
-        let mut estado = salida.serialize_struct("Topes", 49)?;
+        let mut estado = salida.serialize_struct("Topes", 50)?;
         macro_rules! campo {
             ($f:ident) => {{
                 let v = self.$f;
@@ -330,6 +334,7 @@ impl Serialize for Topes {
         campo!(pt_fallos_max);
         campo!(pt_test_max_s);
         campo!(vigia_intervalo_s);
+        campo!(vigia_corte_gracia_s);
         campo!(vigia_huella_mb);
         campo!(aviso_pm_sin_leer_min);
         campo!(pm_vivo_min);
