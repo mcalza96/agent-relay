@@ -417,22 +417,14 @@ fn atender_sirve_las_cuatro_ops() {
 #[test]
 fn atender_lee_claves_nuevas_y_viejas() {
     let adapters = adapters_vacios();
-    let nueva = serde_json::json!({
-        "op": "dist.entries",
-        "modo": "codigo",
-        "dir_adapters": adapters.path().to_string_lossy(),
-        "modulos": ["inbox"],
-    });
-    let vieja = serde_json::json!({
-        "op": "dist.entries",
-        "modo": "codigo",
-        "adapters_dir": adapters.path().to_string_lossy(),
-        "modulos": ["inbox"],
-    });
-    assert_eq!(
-        instalar::atender(&nueva).expect("claves nuevas"),
-        instalar::atender(&vieja).expect("claves viejas")
-    );
+    let dir = adapters.path().to_string_lossy();
+    let mut base =
+        serde_json::json!({"op": "dist.entries", "modo": "codigo", "modulos": ["inbox"]});
+    base["dir_adapters"] = dir.clone().into();
+    let nueva = instalar::atender(&base).expect("nueva");
+    base.as_object_mut().expect("objeto").remove("dir_adapters");
+    base["adapters_dir"] = dir.into();
+    assert_eq!(nueva, instalar::atender(&base).expect("vieja"));
 }
 
 #[test]

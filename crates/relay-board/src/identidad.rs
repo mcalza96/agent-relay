@@ -111,11 +111,13 @@ fn raiz_config(partida: &Path) -> PathBuf {
     nivel
 }
 
-/// Valores que `scripts/cli/relay.py` y el puerto leían de `core.roles`.
+/// Valores que `scripts/cli/relay.py`, el puerto y el archivo de sesiones
+/// leían de `core.roles`.
 ///
 /// `po` y `tecnica` con sus históricos sin config; `roles_de` resuelve cada
-/// buzón pedido (`roles.roles_de_buzon`); `harness` y `modelo` declaran cada
-/// rol pedido (`roles.harness`, `roles.modelo`), `None` si no se declara.
+/// buzón pedido (`roles.roles_de_buzon`); `es_pm` dice si cada buzón pedido
+/// está gestionado (`roles.es_pm`); `harness` y `modelo` declaran cada rol
+/// pedido (`roles.harness`, `roles.modelo`), `None` si no se declara.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValoresRoles {
     /// Buzón del rol PO (`roles.po`).
@@ -124,6 +126,8 @@ pub struct ValoresRoles {
     pub tecnica: String,
     /// Roles que ocupa cada buzón pedido, ordenados.
     pub roles_de: BTreeMap<String, Vec<String>>,
+    /// Si cada buzón pedido está gestionado (`roles.es_pm`).
+    pub es_pm: BTreeMap<String, bool>,
     /// Harness declarado de cada rol pedido.
     pub harness: BTreeMap<String, Option<String>>,
     /// Modelo declarado de cada rol pedido.
@@ -153,6 +157,10 @@ pub fn valores_roles_en(
                     relay_engine::wakeup_config::roles_de_buzon(b, &config),
                 )
             })
+            .collect(),
+        es_pm: buzones
+            .iter()
+            .map(|b| (b.clone(), relay_engine::wakeup_config::es_pm(b, &config)))
             .collect(),
         harness: roles
             .iter()

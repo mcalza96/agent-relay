@@ -90,10 +90,13 @@ fn roles_valores_igual_que_python() {
     assert!(v.roles_de["nadie"].is_empty());
     assert_eq!(v.harness["dev"], None);
     assert_eq!(v.modelo["dev"], None);
+    assert!(v.es_pm["PO-JEFE"]);
+    assert!(!v.es_pm["tec-1"]);
+    assert!(!v.es_pm["nadie"]);
     insta::assert_snapshot!(serde_json::to_string(&serde_json::json!({
         "po": v.po, "tecnica": v.tecnica, "roles_de": v.roles_de,
-        "harness": v.harness, "modelo": v.modelo,
-    })).expect("serializa"), @r###"{"harness":{"dev":null},"modelo":{"dev":null},"po":"PO-JEFE","roles_de":{"PO-JEFE":["po"],"nadie":[],"tec-1":["tecnica"]},"tecnica":"tec-1"}"###);
+        "harness": v.harness, "modelo": v.modelo, "es_pm": v.es_pm,
+    })).expect("serializa"), @r###"{"es_pm":{"PO-JEFE":true,"nadie":false,"tec-1":false},"harness":{"dev":null},"modelo":{"dev":null},"po":"PO-JEFE","roles_de":{"PO-JEFE":["po"],"nadie":[],"tec-1":["tecnica"]},"tecnica":"tec-1"}"###);
 }
 
 #[test]
@@ -107,5 +110,6 @@ fn roles_valores_sin_config_rigen_historicos() {
     .expect("sin config no falla");
     assert_eq!((v.po.as_str(), v.tecnica.as_str()), ("PO", "claude"));
     assert_eq!(v.roles_de["PO"], vec!["po"]);
+    assert!(v.es_pm["PO"]);
     assert_eq!(v.harness["dev"], None);
 }

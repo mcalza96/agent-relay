@@ -144,6 +144,7 @@ pub fn valores(payload: &serde_json::Value) -> i32 {
                 "roles_de": v.roles_de,
                 "harness": v.harness,
                 "modelo": v.modelo,
+                "es_pm": v.es_pm,
             })
         ),
         Err(e) => println!(

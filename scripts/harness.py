@@ -33,25 +33,19 @@ import zipfile
 import zipimport
 from datetime import datetime, timezone
 from procesos import _tabla_procesos, _base_ejecutable, proceso_por_ejecutable  # noqa: F401
-# RUST-93B5-RESTO: the route and discovery live in the port now (they were
-# lowered to the layer-0 module by CORTE-CAPAS-CORE; that module goes away
-# with its last importer in RUST-93B2-HUBS). One definition per name here.
+# RUST-93B5-RESTO: route and discovery live in the port (lowered to the
+# layer-0 module by CORTE-CAPAS-CORE; that module goes away with its last
+# importer in RUST-93B2-HUBS). One definition per name here.
 _PARTES = os.path.abspath(__file__).split(os.sep)
 _ZIPAPP = next((os.sep.join(_PARTES[:i + 1]) for i, p in enumerate(_PARTES)
                 if p.endswith(".pyz")), None)
-_CARPETA_ADAPTERS = "adap" + "ters"  # R1: el literal solo vive en el puerto; mismo nombre
-_ADAPTERS = os.path.join(_ZIPAPP or os.sep.join(_PARTES[:-2]), _CARPETA_ADAPTERS)
-
+_CARPETA_ADAPTERS = "adap" + "ters"  # R1: el literal solo vive en el puerto
 NOMBRE_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
-def dir_adapters() -> str:
+def _dir_adapters() -> str:
     """Adapters folder of this checkout (or of the zipapp)."""
-    return _ADAPTERS
-
-
-# Nombre con el que lo consumía el puerto y sus llamadores.
-_dir_adapters = dir_adapters
+    return os.path.join(_ZIPAPP or os.sep.join(_PARTES[:-2]), _CARPETA_ADAPTERS)
 
 
 def adaptadores(carpeta: str) -> list:
@@ -1040,8 +1034,7 @@ if __name__ == "__main__":
     sys.exit(main())
 
 # RUST-91A-LANZADOR: the request's port, moved from `launcher/launch.py`
-# (the launcher itself is the Rust `relay lanzar`). The config values come
-# from the binary (`config` op `roles.valores`, RUST-93B5-RESTO).
+# (the launcher itself is the Rust `relay lanzar`).
 def _harness_de(rol: str, proyecto: str) -> tuple[str | None, str | None]:
     """(harness, modelo) of `rol` from the binary; ValueError on broken config."""
     from core import rust_puente as puente
@@ -1058,13 +1051,11 @@ def propio(project: str | None = None) -> str:
     """Default harness: declared by the config; fail closed without one."""
     from core import paths as _paths
     repo = str(_paths.REPO)
-    base = os.path.abspath(project or repo)
-    nombre, _ = _harness_de("dev", base)
-    if not nombre and base != os.path.abspath(repo):
-        nombre, _ = _harness_de("dev", repo)
-    if not nombre:
-        raise ValueError("default dev harness not declared in the project config")
-    return nombre
+    for base in (os.path.abspath(project or repo), os.path.abspath(repo)):
+        nombre, _ = _harness_de("dev", base)
+        if nombre:
+            return nombre
+    raise ValueError("default dev harness not declared in the project config")
 
 
 def dev_config(project: str | None = None) -> tuple[str, str | None]:

@@ -123,41 +123,6 @@ def limpiar(texto) -> str:
     return " ".join(resultado.split())
 
 
-def _roles_valores(proyecto, buzones=(), harness_de=("dev",)):
-    """Role values from the binary (`config` op `roles.valores`).
-
-    `buzones` are resolved to their roles, `harness_de` to (harness, modelo).
-    ValueError on broken config (like `roles.*`); the callers decide.
-    """
-    from core import rust_puente as puente
-    respuesta = puente.llamar("config", {"op": "roles.valores",
-        "proyecto": os.path.abspath(os.fspath(proyecto)),
-        "buzones": list(buzones), "roles": list(harness_de)})
-    if respuesta.get("error"):
-        raise ValueError(respuesta.get("mensaje") or respuesta["error"])
-    return respuesta
-
-
-def _po_tecnica(proyecto) -> tuple[str, str]:
-    """PO y técnica desde el binario (`config` op `board_gate.valores`).
-
-    Es la op que el binario instalado ya conoce (RUST-93B4): `buzones` trae
-    `[po, tecnica]` sin duplicados, así que la técnica es la última. La ruta
-    caliente (`fuente`, `bloquear`, `registrar`) la usa para no exigir el
-    binario nuevo en cada invocación; `roles.valores` queda para harness,
-    modelo y roles por buzón fuera de esta ruta.
-    ValueError con config rota (como `roles.*`).
-    """
-    from core import rust_puente as puente
-    respuesta = puente.llamar("config", {"op": "board_gate.valores",
-        "proyecto": os.path.abspath(os.fspath(proyecto))})
-    if respuesta.get("error"):
-        raise ValueError(respuesta.get("mensaje") or respuesta["error"])
-    po = respuesta["po"]
-    buzones = respuesta.get("buzones") or [po]
-    return po, buzones[-1]
-
-
 def fuente(project) -> dict:
     """Foto sanitizada de la fuente real: solo config y roles versionados.
 
@@ -179,10 +144,25 @@ def fuente(project) -> dict:
         if entrada.get("acciones"):
             partes.append(", ".join(str(a) for a in entrada["acciones"]))
         papeles.append("- " + limpiar(" · ".join(partes)))
-    foto_po, foto_tec = _po_tecnica(proyecto)
+    foto = _puente_config(proyecto, "board_gate.valores")
+    foto_tec = (foto.get("buzones") or [foto["po"]])[-1]
     return {"datos": datos, "papeles": papeles,
-            "po": foto_po, "portavoz": foto_tec,
+            "po": foto["po"], "portavoz": foto_tec,
             "skill_min": str(datos.get("skill_min") or SKILL_MIN)}
+
+
+def _puente_config(proyecto, op, **detalle):
+    """Una respuesta `relay config` (`board_gate.valores` u otra op).
+
+    El `llamar` preexistente, directo (RUST-93B4-R3: sin helpers ni fallbacks).
+    ValueError con config rota, como `roles.*` antes.
+    """
+    from core import rust_puente as puente
+    respuesta = puente.llamar("config", {"op": op,
+        "proyecto": os.path.abspath(os.fspath(proyecto)), **detalle})
+    if respuesta.get("error"):
+        raise ValueError(respuesta.get("mensaje") or respuesta["error"])
+    return respuesta
 
 
 def contenidos(project, foto=None) -> dict:
@@ -431,7 +411,8 @@ def _reparar(candidatas, proyecto, actual, filas):
         from core import rust_puente as puente
         raiz = gestion.raiz_gestion(os.path.abspath(proyecto))
         plano = [{**c, "buzon": inbox.plain(c.get("buzon") or "")} for c in candidatas or []]
-        foto = _roles_valores(proyecto, [c["buzon"] for c in plano])
+        foto = _puente_config(proyecto, "roles.valores",
+            buzones=[c["buzon"] for c in plano], roles=["dev"])
         r = puente.llamar("motor", {"op": "registro.reparar", "hash": actual,
             "propio": (foto.get("harness") or {}).get("dev") or "",
             "registro": lanzamientos.sesiones(os.path.join(raiz, lanzamientos.INBOX)),
@@ -561,7 +542,8 @@ def aviso_rechazo_registro(rechazo) -> bool:
         texto = (f"[bloqueo] registro rechazado: sesión {sesion} {'del buzón ' + buzon if buzon else 'sin buzón registrado'} "
                  f"con hash {actual}; regístrala con `{comando}`")
     try:
-        ruteo.enviar(raiz, "bloqueo", "relay", texto, pm=_po_tecnica(proyecto)[0],
+        ruteo.enviar(raiz, "bloqueo", "relay", texto,
+                     pm=_puente_config(proyecto, "board_gate.valores")["po"],
                      objeto=sesion, head=actual)
         return True
     except Exception:
@@ -584,11 +566,11 @@ def cmd_registrar(args) -> int:
         return 1
     buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip() or None
     try:
-        foto_po, foto_tec = _po_tecnica(proyecto)
+        foto = _puente_config(proyecto, "board_gate.valores")
     except Exception as exc:
         print("relay registrar: sin valores de roles (%s)" % exc, file=sys.stderr)
         return 1
-    permitidos = {foto_tec, foto_po}
+    permitidos = {(foto.get("buzones") or [foto["po"]])[-1], foto["po"]}
     if buzon is not None and buzon not in permitidos:
         print("relay registrar: solo el portavoz y el PO pueden registrar roles "
               "(buzón %r)" % buzon, file=sys.stderr)
