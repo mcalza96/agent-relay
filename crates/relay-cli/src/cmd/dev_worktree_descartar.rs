@@ -177,13 +177,16 @@ fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
 }
 
 /// Best-effort: the declared build output goes even when the worktree is
-/// kept (live session, kept branch, removal error). Never fails the caller:
-/// build output is regenerable, keeping it is never needed to rescue work.
-fn free_kept_build_dirs(project: &Path, dir: &Path) {
+/// kept (live session, kept branch, removal error), plus always Rust's own
+/// `target/`, which needs no declaration (DESCARTE-LIBERA-TARGET). Never
+/// fails the caller: build output is regenerable, keeping it is never
+/// needed to rescue work. Returns the freed `target/` bytes.
+fn free_kept_build_dirs(project: &Path, dir: &Path) -> u64 {
     let dirs = relay_config::leer(project)
         .map(|c| relay_engine::recursos::build_dirs(&c))
         .unwrap_or_default();
     let _ = relay_engine::recursos::remove_build_dirs(dir, &dirs);
+    relay_engine::recursos::liberar_target(dir)
 }
 
 /// Retires the worktree (and the preview one) and the branch at `tip`; the
@@ -273,7 +276,7 @@ fn retirar_si_huerfana(root: &Path, entry: &Value, hecho: Value) -> Result<Value
 /// write; it drops before `retirar_si_huerfana`, which takes the lock again
 /// to discard the line.
 fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
-    {
+    let target_liberado = {
         let _candado = candado_lanzar(root)?;
         let entry = entrada(root, id, git)?;
         if recibo(root, id).exists() {
@@ -283,7 +286,7 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
             );
         }
         let project = PathBuf::from(texto(&entry, "project"));
-        free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
+        let liberado = free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
         exigir_idle(root, &entry, None, &harness_propio(&project))?;
         if !Path::new(texto(&entry, "directory")).exists() {
             return Err("el pedido no tiene worktree: nada que abortar".into());
@@ -292,7 +295,8 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
         let rama = format!("refs/heads/{}^{{commit}}", texto(&entry, "branch"));
         let tip = git.correr(&project, &["rev-parse", &rama]).ok();
         retirar_restos(root, git, &entry, tip.as_deref().map(str::trim), None)?;
-    }
+        liberado
+    };
     let entry = entrada(root, id, git)?;
     if let Some(data) = leer(&recibo(root, id)) {
         if relay_log::consultas::normalizar(texto(&data, "status")) == "discarded" {
@@ -318,6 +322,7 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     if !texto(&entry, "linea").is_empty() {
         campos.insert("linea".into(), entry["linea"].clone());
     }
+    campos.insert("target_liberado".into(), target_liberado.into());
     let hecho = escribir_descartado(root, id, motivo, campos, None)?;
     retirar_si_huerfana(root, &entry, hecho)
 }
@@ -352,7 +357,7 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
         _ => return Err("solo una entrega pendiente o superada se descarta".into()),
     }
     let project = PathBuf::from(texto(&entry, "project"));
-    free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
+    let target_liberado = free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
     let tip = resolve(git, &project, texto(&data, "commit"))?;
     if estado != "superseded" && en_main(git, &project, &tip) {
         return Err("el commit entregado ya está integrado en main: usa cerrar".into());
@@ -365,7 +370,9 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     }
     let extra = preview_extra(git, &entry, &data)?;
     retirar_restos(root, git, &entry, Some(&tip), extra.as_deref())?;
-    let hecho = escribir_descartado(root, id, motivo, Map::new(), Some(data))?;
+    let mut extra_campos = Map::new();
+    extra_campos.insert("target_liberado".into(), target_liberado.into());
+    let hecho = escribir_descartado(root, id, motivo, extra_campos, Some(data))?;
     retirar_si_huerfana(root, &entry, hecho)
 }
 
