@@ -2,10 +2,10 @@
 //! `relay inbox send` (`[encargo]`, `[bloqueo]`, a PM's `[decisión]`).
 //!
 //! Before writing, `--re M-NNN` must name an `[encargo]` still open for the
-//! sender and `--objeto` must be `pr:N|ticket:ID` on a message that opens one
-//! (fail-closed). After delivery the answered row closes and a new
-//! obligation opens its own, with its object (declared, or implied by a
-//! `dev-<TICKET>` sender) and watermark.
+//! sender and `--objeto` must be `pr:[<repo>#]<N>[@<head>]|ticket:ID` on a
+//! message that opens one (fail-closed). After delivery the answered row
+//! closes and a new obligation opens its own, with its object (declared, or
+//! implied by a `dev-<TICKET>` sender) and watermark.
 
 use relay_notify::mailbox::{SendRequest, SendResult};
 use std::path::Path;
@@ -14,7 +14,7 @@ use std::path::Path;
 pub struct Encargo<'a> {
     /// `--re M-NNN`: the `[encargo]` this message answers.
     pub re: Option<&'a str>,
-    /// `--objeto pr:N|ticket:ID`: the object whose event fulfils it.
+    /// `--objeto pr:[<repo>#]<N>[@<head>]|ticket:ID`: the object whose event fulfils it.
     pub objeto: Option<&'a str>,
 }
 
@@ -27,7 +27,9 @@ pub fn validar(
 ) -> Result<(), String> {
     if let Some(objeto) = e.objeto {
         if !relay_log::encargos::objeto_valido(objeto) {
-            return Err(format!("--objeto {objeto}: expected pr:<N> or ticket:<ID>"));
+            return Err(format!(
+                "--objeto {objeto}: expected pr:[<repo>#]<N>[@<head>] or ticket:<ID>"
+            ));
         }
         if !relay_avisos::encargos::abre(req.text, req.sender, to, true) {
             return Err(format!(

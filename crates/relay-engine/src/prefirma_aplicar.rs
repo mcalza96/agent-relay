@@ -39,6 +39,9 @@ fn campo<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 }
 
 /// The PR returns to its PM with the literal finding; never to the PO.
+/// It opens an obligation on `pr:<repo>#<N>@<head>` (PR-AVISO-OBLIGACION):
+/// the ack never closes it, a new registered head, the merge or the close
+/// does.
 pub fn devolucion(
     root: &Path,
     entry: &Value,
@@ -58,19 +61,46 @@ pub fn devolucion(
         "[bloqueo] prefirma: la PR #{pr_txt} vuelve al PM; {}",
         s.devoluciones.join(" · ")
     );
-    let objeto = campo(data, "objeto").map_or(format!("#{pr_txt}"), str::to_string);
+    let head = campo(data, "pr_head")
+        .or_else(|| campo(data, "commit"))
+        .unwrap_or("");
+    let repo = campo(data, "pr_repo").unwrap_or("");
+    let objeto = match (repo, pr.filter(|n| *n > 0)) {
+        (r, Some(n)) if !r.is_empty() && !head.is_empty() => {
+            format!("pr:{r}#{n}@{head}")
+        }
+        (_, Some(n)) if !head.is_empty() => format!("pr:{n}@{head}"),
+        _ => campo(data, "objeto").map_or(format!("#{pr_txt}"), str::to_string),
+    };
+    let pm = campo(data, "pm").or_else(|| campo(entry, "pm"));
+    let buzon_pm = pm.filter(|p| !p.is_empty());
     let envio = Envio {
         clase: "tecnico",
         remitente: "registrar-pr",
         texto: &texto,
         ticket: campo(entry, "id"),
         pr,
-        pm: campo(data, "pm").or_else(|| campo(entry, "pm")),
+        pm: buzon_pm,
         objeto: Some(&objeto),
-        head: campo(data, "pr_head").or_else(|| campo(data, "commit")),
+        head: if head.is_empty() { None } else { Some(head) },
         hecho: None,
     };
-    enviar(root, &envio, e)
+    let mid = enviar(root, &envio, e)?;
+    if let (Some(buzon), Some(id)) = (buzon_pm, mid) {
+        if relay_log::encargos::objeto_valido(&objeto) {
+            let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+            relay_log::encargos::abrir(
+                &base,
+                buzon,
+                &id,
+                "registrar-pr",
+                &e.cuando(),
+                Some(&objeto),
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(None)
 }
 
 /// Runs the presign, records details and notices on the receipt (when it

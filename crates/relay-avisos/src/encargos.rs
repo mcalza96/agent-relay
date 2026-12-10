@@ -89,9 +89,28 @@ pub fn clave(e: &Encargo, sufijo: &str) -> String {
     }
 }
 
-/// Reminder to the PM: names the id and the one command that closes it.
+/// Reminder to the PM: names the id and what closes it.
+///
+/// A person sender is answered with `--re M-NNN`. A system sender takes no
+/// reply (`inbox send --to <sistema>` is refused), so its reminder names the
+/// fact that closes the obligation instead — a new head registered on the
+/// PR, the merge, or the closed PR — and the blocker path (`[bloqueo]` to
+/// the resolved PO mailbox citing the id, never a literal `PO.md` nobody
+/// reads).
 #[must_use]
-pub fn recordatorio(e: &Encargo, inbox: &str) -> String {
+pub fn recordatorio(e: &Encargo, inbox: &str, po: &str) -> String {
+    if es_sistema(&e.de) {
+        return format!(
+            "[encargo] {id} de {de} sigue abierto desde {ts}. No se cierra respondiendo: \
+             se cierra cuando la PR registre un head nuevo, se mergee o se cierre. \
+             Si te traba, avisa al PO: `relay inbox send {inbox} --to {po} --from {para} --re {id} \
+             \"[bloqueo] ...\"`. El ack no lo cierra; escribirlo en tu turno tampoco.",
+            id = e.id,
+            de = e.de,
+            ts = e.abierta_ts,
+            para = e.para,
+        );
+    }
     format!(
         "[encargo] {id} de {de} sigue abierto desde {ts}. Hazlo y responde, o di qué te \
          traba: `relay inbox send {inbox} --to {de} --from {para} --re {id} \"[respuesta] ...\"` \

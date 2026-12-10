@@ -130,6 +130,51 @@ fn sin_leer(root: &Path, buzon: &str, mid: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// `pr:<repo>#<N>@<head>` for the notice; the repo is the last one recorded
+/// for the PR (no new forge queries). Without a PR number or a usable head
+/// there is no object and no obligation.
+fn objeto_pr(root: &Path, pr: Option<u64>, head: &str) -> Option<String> {
+    let n = pr.filter(|n| *n > 0)?;
+    if head.is_empty() || head.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    match repo_de_pr(root, n) {
+        Some(r) => Some(format!("pr:{r}#{n}@{head}")),
+        None => Some(format!("pr:{n}@{head}")),
+    }
+}
+
+/// Latest `pr_repo` recorded for `pr`, reusing the existing recibo events.
+fn repo_de_pr(root: &Path, pr: u64) -> Option<String> {
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).ok()?;
+    base.query_row(
+        "SELECT json_extract(datos, '$.pr_repo') FROM eventos
+         WHERE tipo = 'recibo.escrito'
+           AND CAST(json_extract(datos, '$.pr') AS TEXT) = ?1
+           AND json_extract(datos, '$.pr_repo') IS NOT NULL
+         ORDER BY id DESC LIMIT 1",
+        rusqlite::params![pr.to_string()],
+        |f| f.get::<_, Option<String>>(0),
+    )
+    .ok()?
+    .filter(|s| !s.is_empty())
+}
+
+/// Open the `[encargo]` row the notice owes its PM (PR-AVISO-OBLIGACION).
+/// The ack never closes it; only a new registered head, the merge or the
+/// close of the PR does, via the object.
+fn abrir_obligacion(
+    root: &Path,
+    para: &str,
+    id: &str,
+    cuando: &str,
+    objeto: &str,
+) -> Result<(), String> {
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+    relay_log::encargos::abrir(&base, para, id, "mergear", cuando, Some(objeto))
+        .map_err(|e| e.to_string())
+}
+
 /// One notice per mailbox, keyless (no grouping: the caller replaces the
 /// previous rows itself). Returns `(buzon, mid)` of every row written.
 fn enviar_uno(
@@ -304,6 +349,27 @@ pub fn alarma_merge_rojo(
                 },
                 e,
             )?;
+            // A main red the queue will not retry leaves the PR with its
+            // owner: the PM gets a technical notice that opens an
+            // obligation on the PR (PR-AVISO-OBLIGACION). The `estado`
+            // notice above stays as-is (consultable, no mailbox).
+            if fase == "sin reencola" {
+                let pm = p
+                    .quien
+                    .as_deref()
+                    .filter(|q| !q.is_empty())
+                    .or_else(|| resto(p, "pm"));
+                let texto_pm = format!(
+                    "[bloqueo] #{pr_txt} main rojo sin reencola, actúa: relay gate_cola estado {}",
+                    p.id
+                );
+                let objeto_abierto = objeto_pr(root, p.pr, &head);
+                for (buzon, mid) in enviar_uno(root, e, "tecnico", &texto_pm, ticket, p.pr, pm)? {
+                    if let Some(objeto) = objeto_abierto.as_deref() {
+                        abrir_obligacion(root, &buzon, &mid, &cuando, objeto)?;
+                    }
+                }
+            }
             // Marker row (no mailbox row): a repeat is a no-op.
             envio::escribir_hechos(root, |mut filas| {
                 let mut fila = Map::new();
@@ -383,8 +449,20 @@ pub fn alarma_merge_rojo(
         None => base.clone(),
     };
     let plano_tec = llano(&texto_tec);
+    let objeto_abierto = objeto_pr(root, p.pr, &head);
     for (buzon, mid) in enviar_uno(root, e, "tecnico", &texto_tec, ticket, p.pr, pm)? {
-        hechas.push(("tecnico".to_string(), buzon, mid, plano_tec.clone()));
+        hechas.push((
+            "tecnico".to_string(),
+            buzon.clone(),
+            mid.clone(),
+            plano_tec.clone(),
+        ));
+        // The technical notice asks the PM to act on the PR: it opens an
+        // obligation on the PR object (PR-AVISO-OBLIGACION). The ack never
+        // closes it; a new registered head, the merge or the close does.
+        if let Some(objeto) = objeto_abierto.as_deref() {
+            abrir_obligacion(root, &buzon, &mid, &cuando, objeto)?;
+        }
     }
     // The newer red replaces the unread previous ones (any mailbox).
     for f in previas(root, &objeto) {
