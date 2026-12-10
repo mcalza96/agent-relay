@@ -153,7 +153,7 @@ pub(crate) fn resumir(valor: Value, root: &Path) -> Value {
     }
     for (k, sub) in [
         ("preview", &["pid", "puerto", "port", "sha", "cwd"][..]),
-        ("merge_auto", &["estado", "aviso"][..]),
+        ("merge_auto", &["estado", "motivo", "aviso"][..]),
     ] {
         if let Some(v) = corto.get(k).filter(|v| v.is_object()) {
             let recorte = solo(v, sub);
@@ -357,6 +357,20 @@ mod tests {
             Path::new("/g/inbox"),
         );
         assert_eq!(corto, json!({"gate_pedido": "G-1"}));
+    }
+
+    /// MERGE-MOTIVO-PERDIDO: a rejecting precheck keeps its literal motive
+    /// in the short `merge_auto` summary.
+    #[test]
+    fn the_rejected_merge_summary_keeps_the_motive() {
+        let corto = resumir(
+            json!({"merge_auto": {"estado": "merge-rechazado", "motivo": "test-types rule 2 (D-334): rename"}}),
+            Path::new("/g/inbox"),
+        );
+        assert_eq!(
+            corto["merge_auto"],
+            json!({"estado": "merge-rechazado", "motivo": "test-types rule 2 (D-334): rename"})
+        );
     }
 
     #[test]

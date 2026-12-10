@@ -114,7 +114,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         })?;
         fila["merge_auto"] = match auto {
             Some(Resultado::Encolado(_)) => json!("merge-encolado"),
-            Some(Resultado::Rechazado(_)) => json!("merge-rechazado"),
+            Some(Resultado::Rechazado(m)) => json!({"estado": "merge-rechazado", "motivo": m}),
             Some(Resultado::Pendiente(_)) => json!("merge-pendiente"),
             None => Value::Null,
         };
