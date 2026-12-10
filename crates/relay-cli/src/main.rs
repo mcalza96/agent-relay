@@ -188,6 +188,9 @@ mod status_escrituras;
 mod status_puente;
 #[path = "cmd/trinquete.rs"]
 mod trinquete;
+#[path = "cmd/turn_end_pendientes.rs"]
+mod turn_end_pendientes;
+
 #[path = "cmd/turn_end.rs"]
 mod turn_end;
 #[path = "cmd/verify.rs"]
