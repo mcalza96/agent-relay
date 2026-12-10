@@ -219,6 +219,133 @@ pub fn op_check_duplicado(payload: &Value) -> Result<Value, String> {
     Ok(json!({"error": live_refusal(ticket, pedido, sesion)}))
 }
 
+/// Mother of a ticket: the id whose route its file declares in
+/// `**Madre:** `<ruta>``. `None` without such a declaration or when the
+/// ticket file cannot be read (fixtures and motherless tickets launch as
+/// before, for `LANZAR-SEMILLA-Y-CADENA` reuse).
+#[must_use]
+pub fn madre_de(gestion: &Path, ticket: &str) -> Option<String> {
+    if ticket.is_empty() {
+        return None;
+    }
+    let patron = gestion.join("epic-*");
+    let mut rutas: Vec<_> = glob_simple(&patron)
+        .unwrap_or_default()
+        .iter()
+        .map(|e| e.join("tickets").join(format!("{ticket}.md")))
+        .filter(|r| r.is_file())
+        .collect();
+    rutas.sort();
+    let texto = rutas
+        .first()
+        .and_then(|r| std::fs::read_to_string(r).ok())?;
+    madre_en_texto(&texto)
+}
+
+/// Children of a mother ticket: every `epic-*/tickets/*.md` (id by file
+/// name) whose `**Madre:** `<ruta>`` points at `ticket`'s route. Sorted,
+/// deduplicated. A `X-` prefix alone never makes a mother (GATE-MOTIVO vs
+/// GATE-MOTIVO-OCUPADO, PY-CUT-GATE vs PY-CUT-GATE-R1, OBSERVA vs
+/// OBSERVA-TABLA): only the `**Madre:**` declaration counts.
+#[must_use]
+pub fn hijos(gestion: &Path, ticket: &str) -> Vec<String> {
+    if ticket.is_empty() {
+        return Vec::new();
+    }
+    let mut hijos = Vec::new();
+    let patron = gestion.join("epic-*");
+    for epica in glob_simple(&patron).unwrap_or_default() {
+        let dir = epica.join("tickets");
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entrada in rd.filter_map(Result::ok) {
+            let ruta = entrada.path();
+            if ruta.extension().is_none_or(|e| e != "md") {
+                continue;
+            }
+            let id = ruta
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if id.is_empty() || id == ticket {
+                continue;
+            }
+            let Ok(texto) = std::fs::read_to_string(&ruta) else {
+                continue;
+            };
+            if madre_en_texto(&texto).as_deref() == Some(ticket) {
+                hijos.push(id);
+            }
+        }
+    }
+    hijos.sort();
+    hijos.dedup();
+    hijos
+}
+
+/// The mother id declared in a ticket file's `**Madre:** `<ruta>``, or
+/// `None` without it. The route identifies the mother by file stem
+/// (`epic-rust/tickets/MAQUINA-CONTRATO.md` → `MAQUINA-CONTRATO`).
+fn madre_en_texto(texto: &str) -> Option<String> {
+    let marca = "**Madre:**";
+    let i = texto.find(marca)?;
+    let resto = &texto[i + marca.len()..];
+    let inicio = resto.find('`')?;
+    let fin = resto[inicio + 1..].find('`')?;
+    let ruta = resto[inicio + 1..inicio + 1 + fin].trim();
+    if ruta.is_empty() {
+        return None;
+    }
+    let nombre = ruta.rsplit('/').next().unwrap_or(ruta);
+    let id = nombre.strip_suffix(".md").unwrap_or(nombre).trim();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_string())
+    }
+}
+
+/// The refusal of `ticket:X` as an encargo object, or `None` when it may
+/// still close.
+///
+/// A mother never closes (requests launch with a child's id, so the motor
+/// would remember and escalate forever); a ticket without a row cannot be
+/// launched either (reuses [`falta_fila`]); a row in `dropped` or `closed`
+/// will see no new request. `None` without any STATUS table: fixtures
+/// without a gestion accept as before.
+#[must_use]
+pub fn rechazo_objeto(gestion: &Path, ticket: &str) -> Option<String> {
+    if ticket.is_empty() || !has_status(gestion) {
+        return None;
+    }
+    let hijos = hijos(gestion, ticket);
+    if !hijos.is_empty() {
+        return Some(format!(
+            "--objeto ticket:{ticket}: {ticket} es madre de {}: usa --objeto ticket:<hijo>",
+            hijos.join(", ")
+        ));
+    }
+    if falta_fila(gestion, ticket).is_some() {
+        return Some(format!(
+            "--objeto ticket:{ticket}: sin fila en epic-*/STATUS.md; \
+             agrega la fila antes de encargar"
+        ));
+    }
+    let estados: Vec<String> = filas_status(gestion)
+        .into_iter()
+        .filter(|(_, id, _)| id == ticket)
+        .filter_map(|(_, _, celdas)| estado_escrito(cell(&celdas, 3)))
+        .collect();
+    if !estados.is_empty() && estados.iter().all(|e| e == "dropped" || e == "closed") {
+        return Some(format!(
+            "--objeto ticket:{ticket}: la fila de {ticket} está en «{}»; ya no habrá pedido nuevo",
+            estados[0]
+        ));
+    }
+    None
+}
+
 /// Row-creation data when the ticket has no STATUS row: the `status.py alta`
 /// inputs, so the caller creates it instead of refusing. `None` with a row
 /// (never duplicates) or without any STATUS table (fixtures skip the check,
