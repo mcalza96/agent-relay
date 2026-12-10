@@ -51,12 +51,12 @@ fn con_sufijo(base: &Path, sufijo: &str) -> PathBuf {
     PathBuf::from(format!("{}{sufijo}", base.display()))
 }
 
-/// Kills a running gate owner and its group (`gate/queue.py::_matar`).
+/// Ends a running gate owner and its whole tree (`gate/queue.py::_matar`):
+/// the owner is a harness whose children (a background `cargo test`, the test
+/// binary, the `relay` it spawns) outlive a bare PID kill.
 fn matar(pid: i64) {
-    for blanco in [format!("-{pid}"), pid.to_string()] {
-        let _ = std::process::Command::new("kill")
-            .args(["-9", &blanco])
-            .output();
+    if let Ok(pid) = i32::try_from(pid) {
+        relay_core::proceso::terminar_arbol(pid);
     }
 }
 
@@ -267,7 +267,11 @@ fn retirar_si_huerfana(root: &Path, entry: &Value, hecho: Value) -> Result<Value
     Ok(hecho)
 }
 
-/// Pre-delivery exit (`delivery.abort`) and the `descartado` receipt.
+/// Pre-delivery exit (`delivery.abort`) and the `descartado` receipt. The
+/// launch lock covers the receipt check, the retirement and the `descartado`
+/// write, so a concurrent delivery cannot slip between the check and the
+/// write; it drops before `retirar_si_huerfana`, which takes the lock again
+/// to discard the line.
 fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
     {
         let _candado = candado_lanzar(root)?;

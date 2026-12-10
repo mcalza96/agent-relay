@@ -8,7 +8,9 @@
 
 #![forbid(unsafe_code)]
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
@@ -124,15 +126,61 @@ pub fn gh_cli(repo: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&salida.stdout).to_string())
 }
 
+/// Lock files held by this process (CANDADO-LANZAR-REENTRADA): on macOS two
+/// `flock`s of the same process on different descriptors of the same file
+/// block each other forever, so retaking the same lock in the same process
+/// fails fast instead of hanging the dev for hours. Different lock files
+/// take independently, and cross-process exclusion is untouched: another
+/// process still waits on the `flock` as before.
+static EN_MANO: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// The launch-queue lock, held until dropped. Retaking the same lock while
+/// it is already held by this process is an instant `Err`; pass the guard to
+/// [`crate::recibo_escritor::actualizar_con`] instead of locking again.
+pub struct Guardia {
+    archivo: std::fs::File,
+    llave: PathBuf,
+}
+
+impl Drop for Guardia {
+    fn drop(&mut self) {
+        let _ = &self.archivo;
+        if let Ok(mut en_mano) = EN_MANO.lock() {
+            en_mano.remove(&self.llave);
+        }
+    }
+}
+
+fn llave(ruta: &Path) -> PathBuf {
+    std::fs::canonicalize(ruta).unwrap_or_else(|_| ruta.to_path_buf())
+}
+
 /// The launch queue lock (`inbox.launch_lock`): the same flock Python takes.
-pub fn candado_lanzar(root: &Path) -> Result<std::fs::File, String> {
+/// Retaking the same lock in the same process returns `Err` at once (pass
+/// the guard around instead); a lock held by another process still blocks
+/// here.
+pub fn candado_lanzar(root: &Path) -> Result<Guardia, String> {
     let dir = root.join(".lanzar");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let ruta = dir.join(".lanzar.lock");
     let archivo = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join(".lanzar.lock"))
+        .open(&ruta)
         .map_err(|e| e.to_string())?;
-    archivo.lock().map_err(|e| e.to_string())?;
-    Ok(archivo)
+    let llave = llave(&ruta);
+    {
+        let mut en_mano = EN_MANO.lock().map_err(|e| e.to_string())?;
+        if en_mano.contains(&llave) {
+            return Err("candado_lanzar: ya tomado por este proceso; pasa el guardia".into());
+        }
+        en_mano.insert(llave.clone());
+    }
+    if let Err(e) = archivo.lock().map_err(|e| e.to_string()) {
+        if let Ok(mut en_mano) = EN_MANO.lock() {
+            en_mano.remove(&llave);
+        }
+        return Err(e);
+    }
+    Ok(Guardia { archivo, llave })
 }
