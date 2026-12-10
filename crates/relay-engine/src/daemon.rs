@@ -6,7 +6,9 @@
 //! clock. The clock (`ahora`), the sleep source and the alarm sink are
 //! injected: tests run the whole pass simulated.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use relay_config::{leer_registro, roles};
 use relay_core::reloj::FuenteReposo;
@@ -46,6 +48,21 @@ pub struct ReporteTick {
     pub alarmas: u32,
     /// Deadline actions, `(lease id, action)`.
     pub acciones: Vec<(String, Accion)>,
+    /// Whole-pass wall time.
+    pub dur_ms: u64,
+    /// Wall time per phase (`alarmas`, `drenar`, `reconciliar`, `reglas`).
+    pub ms: BTreeMap<String, u64>,
+    /// Step effects applied without error.
+    pub efectos_ok: u32,
+    /// Step effects that failed (each logged once).
+    pub efectos_fallidos: u32,
+    /// Step effects skipped by the failure memory.
+    pub efectos_omitidos: u32,
+}
+
+/// Whole milliseconds of a duration, saturating.
+fn ms_totales(duracion: Duration) -> u64 {
+    duracion.as_millis().min(u128::from(u64::MAX)) as u64
 }
 
 /// Tick knobs.
@@ -231,6 +248,11 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         mut motor,
     } = cfg;
     let mut reporte = ReporteTick::default();
+    let inicio = Instant::now();
+    let mut ms_drenar = Duration::ZERO;
+    let mut ms_reconciliar = Duration::ZERO;
+    let mut ms_reglas = Duration::ZERO;
+    let mut ms_alarmas = Duration::ZERO;
     let registro = leer_registro(&casa.join("proyectos.toml")).unwrap_or_default();
     let cuando = instante_de(ahora);
     let validas: Vec<_> = registro
@@ -240,6 +262,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         .collect();
     // Process storm: one alarm per episode over the live `relay` processes,
     // addressed to the first project; the latch clears silently below it.
+    let marca_tormenta = Instant::now();
     if relay_procesos > relay_umbral {
         if !tormenta_abierta(casa) {
             if let Some(primera) = validas.first() {
@@ -263,6 +286,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     } else if tormenta_abierta(casa) {
         marcar_tormenta(casa, false);
     }
+    ms_alarmas += marca_tormenta.elapsed();
     // Last tick of the machine, for the sleep discount.
     let ultimo_path = casa.join(DIR_ESTADO).join("ultimo.json");
     let ultimo: f64 = std::fs::read_to_string(&ultimo_path)
@@ -281,6 +305,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         let ticket = format!("motor-{nombre}");
         // 1-2. Silent-machine alarm first (over the *previous* heartbeat),
         // then the heartbeat of this pass.
+        let marca_alarmas = Instant::now();
         let previo = ultimo_latido(&estado);
         let min = latido_min(&entrada.repo, sin_latido_min);
         let callado = ahora - previo > min as f64 * 60.0;
@@ -315,7 +340,9 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             &serde_json::json!({"ts": ahora}).to_string(),
         );
         reporte.latidos += 1;
+        ms_alarmas += marca_alarmas.elapsed();
         // 3. Outbox drain, best-effort: a missing database is not an error.
+        let marca_drenar = Instant::now();
         if drenar {
             let ruta = relay_log::ruta_db(&raiz);
             if ruta.is_file() {
@@ -360,13 +387,23 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                 }
             }
         }
+        ms_drenar += marca_drenar.elapsed();
         // 3b. Receipts merged outside `mergear` close or discard (RUST-65 B);
         // 3c. then the motor rules advance the open ones (RUST-65 C).
         for paso in [reconciliar.as_deref_mut(), motor.as_deref_mut()]
             .into_iter()
             .flatten()
         {
-            let (salidas, pendientes) = paso.pasar(&raiz, &entrada.repo, ahora, &cuando);
+            let marca_paso = Instant::now();
+            let salida = paso.pasar(&raiz, &entrada.repo, ahora, &cuando);
+            match paso.evento() {
+                "motor-avanzar" => ms_reglas += marca_paso.elapsed(),
+                _ => ms_reconciliar += marca_paso.elapsed(),
+            }
+            reporte.efectos_ok += salida.ok;
+            reporte.efectos_fallidos += salida.fallidos;
+            reporte.efectos_omitidos += salida.omitidos;
+            let (salidas, pendientes) = (salida.lineas, salida.avisos);
             if !salidas.is_empty() {
                 use std::io::Write;
                 if let Ok(mut log) = std::fs::OpenOptions::new()
@@ -384,6 +421,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             }
         }
         // 4. Sleep-discounted deadlines: warn once, cut once.
+        let marca_plazos = Instant::now();
         plazos.registrar(arriendos_de(&entrada.gestion));
         for accion in plazos.tick(ahora) {
             match &accion {
@@ -420,6 +458,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             };
             reporte.acciones.push((id, accion));
         }
+        ms_alarmas += marca_plazos.elapsed();
     }
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));
     guardar_json(&ultimo_path, &serde_json::json!({"ts": ahora}).to_string());
@@ -439,6 +478,13 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             &mut avisa,
         );
     }
+    reporte.dur_ms = ms_totales(inicio.elapsed());
+    reporte.ms = BTreeMap::from([
+        ("alarmas".to_string(), ms_totales(ms_alarmas)),
+        ("drenar".to_string(), ms_totales(ms_drenar)),
+        ("reconciliar".to_string(), ms_totales(ms_reconciliar)),
+        ("reglas".to_string(), ms_totales(ms_reglas)),
+    ]);
     reporte.proyectos.sort();
     reporte.proyectos.dedup();
     reporte

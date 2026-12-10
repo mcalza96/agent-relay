@@ -18,7 +18,8 @@
 //! duplicated here, and the relay projection goes through `relay-log`.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use relay_core::GitHub;
@@ -116,6 +117,75 @@ pub trait Ejecutor {
 
 /// Rule name written in the receipt's `excepcion`.
 pub const REGLA: &str = "reconciliar";
+
+/// Stable fingerprint of a JSON value (FNV-1a over its canonical text).
+/// `serde_json` maps sort their keys, so the same value hashes the same.
+fn huella_valor(valor: &Value) -> String {
+    let texto = serde_json::to_string(valor).unwrap_or_default();
+    let mut estado: u64 = 0xcbf29ce484222325;
+    for byte in texto.bytes() {
+        estado ^= u64::from(byte);
+        estado = estado.wrapping_mul(0x100000001b3);
+    }
+    format!("{estado:016x}")
+}
+
+/// In-process memory of failed effects.
+///
+/// After an [`Ejecutor`] error the `(effect, receipt)` pair is recorded;
+/// while the receipt does not change the effect is neither re-run nor
+/// logged. The key drops the failure bookkeeping (`excepcion`,
+/// `avisado_ts`) the motor itself writes, so that bookkeeping alone does
+/// not re-arm the effect; any other receipt change does. Memory only: a
+/// restart retries once, which is fine.
+#[derive(Debug, Default)]
+pub struct MemoriaFallos {
+    fallos: HashSet<String>,
+}
+
+impl MemoriaFallos {
+    /// Empty memory.
+    #[must_use]
+    pub fn nuevo() -> Self {
+        Self::default()
+    }
+
+    /// Key of an effect over a receipt, without the failure bookkeeping.
+    fn clave(efecto: &Efecto, datos: &Value) -> String {
+        let mut neto = datos.clone();
+        if let Some(mapa) = neto.as_object_mut() {
+            mapa.remove("excepcion");
+            mapa.remove("avisado_ts");
+        }
+        format!("{efecto:?}#{}", huella_valor(&neto))
+    }
+
+    /// Whether this effect already failed over these receipt contents.
+    #[must_use]
+    pub fn omitir(&self, efecto: &Efecto, datos: &Value) -> bool {
+        self.fallos.contains(&Self::clave(efecto, datos))
+    }
+
+    /// Records the failure of this effect over these receipt contents.
+    pub fn recordar(&mut self, efecto: &Efecto, datos: &Value) {
+        self.fallos.insert(Self::clave(efecto, datos));
+    }
+}
+
+/// What one pass over a gestion produced, with effect counters.
+#[derive(Debug, Default)]
+pub struct SalidaPaso {
+    /// One line per applied effect, for the motor log.
+    pub lineas: Vec<String>,
+    /// Notices for failed effects.
+    pub avisos: Vec<Aviso>,
+    /// Effects applied without error.
+    pub ok: u32,
+    /// Effects that failed (each logged once, see [`MemoriaFallos`]).
+    pub fallidos: u32,
+    /// Effects skipped by [`MemoriaFallos`].
+    pub omitidos: u32,
+}
 
 /// A notice for the request's PM: `(mailbox, ticket, text)`.
 pub type Aviso = (String, String, String);
@@ -226,6 +296,11 @@ pub fn decidir(
         else {
             continue;
         };
+        // An empty SHA closes nothing: `cerrar --integrado ""` fails every
+        // pass, so the effect is skipped instead of emitted.
+        if sha.is_empty() {
+            continue;
+        }
         if en_gracia(datos, ahora, gracia_s) {
             continue;
         }
@@ -277,6 +352,9 @@ pub fn decidir_huerfanos(
 
 /// One pass over a gestion's mailbox: reads, decides, applies. Returns one
 /// line per effect for the motor log, and the notices for failed effects.
+/// its own thread-local [`MemoriaFallos`]: within this motor process an
+/// effect that already failed over the current receipt contents is skipped
+/// silently instead of retried every pass.
 pub fn pasar(
     inbox: &Path,
     vista: &dyn Vista,
@@ -284,6 +362,26 @@ pub fn pasar(
     ahora: f64,
     gracia_s: f64,
 ) -> (Vec<String>, Vec<Aviso>) {
+    thread_local! {
+        static MEMORIA: RefCell<MemoriaFallos> = RefCell::new(MemoriaFallos::nuevo());
+    }
+    MEMORIA.with(|memoria| {
+        let mut memoria = memoria.borrow_mut();
+        let salida = pasar_con_memoria(inbox, vista, ejecutor, ahora, gracia_s, &mut memoria);
+        (salida.lineas, salida.avisos)
+    })
+}
+
+/// [`pasar`] over an explicit [`MemoriaFallos`]: skipped failures count as
+/// `omitidos` instead of running again.
+pub fn pasar_con_memoria(
+    inbox: &Path,
+    vista: &dyn Vista,
+    ejecutor: &mut dyn Ejecutor,
+    ahora: f64,
+    gracia_s: f64,
+    memoria: &mut MemoriaFallos,
+) -> SalidaPaso {
     let recibos: Vec<(String, Value)> = crate::proyeccion::recibos::recibos_con_ruta(inbox)
         .into_iter()
         .map(|(id, ruta, mut datos)| {
@@ -293,8 +391,7 @@ pub fn pasar(
             (id, datos)
         })
         .collect();
-    let mut salidas = Vec::new();
-    let mut avisos = Vec::new();
+    let mut salida = SalidaPaso::default();
     let huerfanos = decidir_huerfanos(&recibos, vista, inbox.parent().unwrap_or(inbox));
     for efecto in decidir(&recibos, vista, ahora, gracia_s)
         .into_iter()
@@ -311,17 +408,30 @@ pub fn pasar(
             .iter()
             .find(|(otro, _)| otro == id)
             .map_or(Value::Null, |(_, d)| d.clone());
+        if memoria.omitir(&efecto, &datos) {
+            salida.omitidos += 1;
+            continue;
+        }
         match ejecutor.aplicar(&efecto, &datos) {
-            Ok(()) => salidas.push(format!("reconciliar: {efecto:?}")),
+            Ok(()) => {
+                salida.lineas.push(format!("reconciliar: {efecto:?}"));
+                salida.ok += 1;
+            }
             Err(e) => {
-                salidas.push(format!("reconciliar: {efecto:?} falló ({e})"));
+                memoria.recordar(&efecto, &datos);
+                salida.fallidos += 1;
+                salida
+                    .lineas
+                    .push(format!("reconciliar: {efecto:?} falló ({e})"));
                 if !id.is_empty() {
-                    avisos.extend(fallo(ejecutor, id, &datos, &e, ahora, inbox));
+                    salida
+                        .avisos
+                        .extend(fallo(ejecutor, id, &datos, &e, ahora, inbox));
                 }
             }
         }
     }
-    (salidas, avisos)
+    salida
 }
 
 /// Real evidence: `git` over the project and the forge through `gh`.
@@ -471,18 +581,41 @@ impl Ejecutor for EjecutorReal<'_> {
         let pid = relay_core::ids::PedidoId::nuevo(id).map_err(|e| e.to_string())?;
         let mut base =
             relay_log::conectar(&relay_log::ruta_db(&self.inbox)).map_err(|e| e.to_string())?;
-        relay_log::proyectar_recibo(
+        // `origen` is UNIQUE in `eventos`: one deterministic origin per
+        // transition, so re-applying the same transition collides on this
+        // origin instead of piling rows or failing forever.
+        let origen = format!("motor-reconciliar/{id}#{}", huella_valor(&campos));
+        match relay_log::proyectar_recibo(
             &mut base,
             &self.inbox,
             &pid,
             &nuevos,
             &self.cuando,
             "motor",
-            "motor-reconciliar",
-        )
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+            &origen,
+        ) {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                let texto = e.to_string();
+                if texto.contains("UNIQUE constraint failed") && origen_aplicado(&base, &origen) {
+                    Ok(())
+                } else {
+                    Err(texto)
+                }
+            }
+        }
     }
+}
+
+/// Whether `origen` already owns its event row: the same transition
+/// applied twice is already applied, not an error.
+fn origen_aplicado(base: &rusqlite::Connection, origen: &str) -> bool {
+    base.query_row(
+        "SELECT COUNT(*) FROM eventos WHERE origen = ?1",
+        [origen],
+        |fila| fila.get::<_, i64>(0),
+    )
+    .is_ok_and(|n| n > 0)
 }
 
 /// The step as the motor tick sees it, injected so the tick test fakes it.
@@ -491,14 +624,8 @@ pub trait Paso {
     fn evento(&self) -> &'static str {
         "motor-reconciliar"
     }
-    /// One pass over `inbox` (gestion of `repo`).
-    fn pasar(
-        &mut self,
-        inbox: &Path,
-        repo: &str,
-        ahora: f64,
-        cuando: &str,
-    ) -> (Vec<String>, Vec<Aviso>);
+    /// One pass over `inbox` (gestion of `repo`), with effect counters.
+    fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso;
 }
 
 /// Production step: `git` and `gh` evidence, the `relay` CLI for effects.
@@ -507,16 +634,14 @@ pub struct PasoReal<'a> {
     pub runner: &'a mut dyn ChildRunner,
     /// The `relay` executable.
     pub relay: PathBuf,
+    /// Failure memory across the passes of this motor process.
+    pub memoria: MemoriaFallos,
+    /// Effects skipped by [`MemoriaFallos`] on the last pass.
+    pub omitidos: u32,
 }
 
 impl Paso for PasoReal<'_> {
-    fn pasar(
-        &mut self,
-        inbox: &Path,
-        repo: &str,
-        ahora: f64,
-        cuando: &str,
-    ) -> (Vec<String>, Vec<Aviso>) {
+    fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso {
         let gracia_min =
             relay_config::leer(Path::new(repo)).map_or(30.0, |cfg| cfg.topes.gracia_cierre_min);
         let gh = relay_git::GhCli;
@@ -527,6 +652,15 @@ impl Paso for PasoReal<'_> {
             inbox: inbox.to_path_buf(),
             cuando: cuando.to_string(),
         };
-        pasar(inbox, &vista, &mut ejecutor, ahora, gracia_min * 60.0)
+        let salida = pasar_con_memoria(
+            inbox,
+            &vista,
+            &mut ejecutor,
+            ahora,
+            gracia_min * 60.0,
+            &mut self.memoria,
+        );
+        self.omitidos = salida.omitidos;
+        salida
     }
 }

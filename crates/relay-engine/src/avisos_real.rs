@@ -165,7 +165,8 @@ pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
         return;
     }
     use std::os::unix::process::CommandExt;
-    let _ = std::process::Command::new(exe)
+    let mut mando = std::process::Command::new(exe);
+    mando
         .arg("despertar")
         .arg(root)
         .arg(buzon)
@@ -173,6 +174,6 @@ pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .process_group(0)
-        .spawn();
+        .process_group(0);
+    let _ = relay_core::proceso::soltar(&mut mando);
 }
