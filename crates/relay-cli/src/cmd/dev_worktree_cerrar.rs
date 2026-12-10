@@ -67,6 +67,16 @@ fn rama_actual(git: &dyn Git, project: &Path, branch: &str) -> Option<String> {
     .map(|s| s.trim().to_string())
 }
 
+/// An already-closed close keeps the worktree: it still sheds `target/`
+/// (DESCARTE-LIBERA-TARGET), reported on the returned value only — the
+/// stored closed receipt is never rewritten.
+fn anotar_target_liberado(hecho: &mut Value, dir: &Path) {
+    let n = relay_engine::recursos::liberar_target(dir);
+    if n > 0 {
+        hecho["target_liberado"] = n.into();
+    }
+}
+
 /// Close of request `id` at the integrated `integrado` (any SHA of main
 /// holding the delivery).
 pub fn cerrar(
@@ -101,7 +111,9 @@ pub fn cerrar(
     let directory = PathBuf::from(texto(&entry, "directory"));
     if texto(&data, "status") == "closed" {
         let sha = resolve(&git, &project, integrado_sha)?;
-        return ya_cerrado(&git, &project, data, &sha);
+        let mut hecho = ya_cerrado(&git, &project, data, &sha)?;
+        anotar_target_liberado(&mut hecho, &directory);
+        return Ok(hecho);
     }
     exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;
     let sha = resolve(&git, &project, integrado_sha)?;
@@ -207,7 +219,8 @@ pub fn cerrar(
     if let Some(sello) = sello_cierre(&cuadro) {
         cambios.insert("cerrado-por".into(), json!(sello));
     }
-    if let Some(c) = releer_ya_cerrado(&git, &ruta, &project, &sha)? {
+    if let Some(mut c) = releer_ya_cerrado(&git, &ruta, &project, &sha)? {
+        anotar_target_liberado(&mut c, &directory);
         return Ok(c);
     }
     let pr_para_cierre = data.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
@@ -243,7 +256,8 @@ pub fn cerrar(
             }
         }
     }
-    if let Some(c) = releer_ya_cerrado(&git, &ruta, &project, &sha)? {
+    if let Some(mut c) = releer_ya_cerrado(&git, &ruta, &project, &sha)? {
+        anotar_target_liberado(&mut c, &directory);
         return Ok(c);
     }
     let cerrado = transicionar(root, id, "closed", cierre, None)?;

@@ -559,6 +559,18 @@ impl Regla for Stuck<'_> {
         let pm = pm_de(entry, datos, ctx.po).to_string();
         let mut campos = crate::stuck::discard_fields(&motivo);
         campos.insert("avisado_ts".into(), ctx.ahora.into());
+        // DESCARTE-LIBERA-TARGET: the sweep frees the same `<worktree>/target/`
+        // the manual discard frees, keeping worktree and code for rescue. Only
+        // without a live session (fail closed); without a worktree nothing is
+        // freed and the sweep never fails.
+        let viva = self.mundo.borrow().sesion_viva(datos);
+        let dir = texto(entry, "directory").unwrap_or("");
+        let liberado = if !viva && !dir.is_empty() {
+            crate::recursos::liberar_target(Path::new(dir))
+        } else {
+            0
+        };
+        campos.insert("target_liberado".into(), liberado.into());
         *datos = ctx.proyectar(datos, json!(campos), &["espera"]);
         ctx.efectos.avisar(
             &pm,
