@@ -349,7 +349,6 @@ def pedir(root: str, tipo: str, ticket: str | None, motivo: str,
                         ticket=ticket, pm=dest)
 from messaging.store import (  # noqa: E402
     abrir_estado, crear_dir_estado, mover_estado, borrar_estado)
-from worktree.freeze import exigir_descongelado  # noqa: E402
 from messaging.store import launch_lock_unico as launch_lock  # noqa: E402,E501
 
 

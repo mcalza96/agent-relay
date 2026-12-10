@@ -7,25 +7,14 @@ avisos se quedan aquí: son lectura y mecánica del llamador, no decisión.
 from __future__ import annotations
 
 from core import main as refmain
-import os
 
 from core import rust_puente
 from gate import runner as gate; from worktree import state as nucleo
-
-# Motivos de infraestructura: nunca son un rojo real. `sin-conteo` ya no se escribe,
-# pero las filas históricas se leen.
-INFRA = ("sin-conteo", "sin-resultados", "error", "tope", "conteo-ambiguo")
-AVISADO = "main-rojo-avisado"  # una línea: el SHA de main ya avisado al dueño
 
 
 def _verdes(filas: list) -> list:
     """Veredicto vigente por fila con el juez único (ya nativo): el pliegue no re-juzga."""
     return [bool(gate.verde(f)) for f in filas]
-
-
-def rojo_real(fila: dict) -> bool:
-    """Rojo real sobre el resultado único: conteo del JUnit y fallos nombrados."""
-    return bool(rust_puente.llamar("gate_cola", {"op": "evidencia.real_red", "fila": fila})["roja"])
 
 
 def verde_vigente(filas: list, arbol: str, nivel: str = "seleccion") -> dict | None:
@@ -39,70 +28,6 @@ def verde_vigente(filas: list, arbol: str, nivel: str = "seleccion") -> dict | N
 def evidencia_verde(project: str, arbol: str, nivel: str = "seleccion") -> dict | None:
     """Fila verde vigente del árbol en el libro, o None. Reemplaza al antiguo `veredicto.vigente`."""
     return verde_vigente(gate._filas_gate(project), arbol, nivel)
-
-
-def fallos_en(project: str, arbol: str) -> list:
-    """Tests que fallan en `arbol` según el libro; [] si tiene verde vigente o no hay rojo real."""
-    filas = gate._filas_gate(project)
-    return list(rust_puente.llamar("gate_cola", {"op": "evidencia.failures_in", "filas": filas,
-                                                 "verdes": _verdes(filas), "arbol": arbol})["fallos"])
-
-
-def fallos_de_main(project: str) -> list:
-    """MAIN-ROJO-UNA-REGLA: los tests rojos de main; [] si su árbol tiene evidencia (o no hay dato)."""
-    try:
-        return fallos_en(project, nucleo.git(project, "rev-parse", f"{gate.MAIN}^{{tree}}"))
-    except (ValueError, OSError):
-        return []
-
-
-def clasificar(estado: str, pedido: dict) -> str:
-    """`rojo` pasa a `rojo-base` si todos los fallos de la fila de la PR ya fallan en main:
-    la PR espera el arreglo, sin rebote, y se avisa al dueño una vez por SHA de main."""
-    try:
-        if estado != "rojo" or not pedido.get("project"):
-            return estado
-        project = pedido["project"]
-        shas = {pedido.get("sha"), pedido.get("head")} - {None}
-        fila = next((f for f in reversed(gate._filas_gate(project))
-                     if rojo_real(f) and (f.get("sha") in shas or f.get("sha_dev") in shas)), None)
-        en_main = sorted(set(fallos_de_main(project)))
-        salida = rust_puente.llamar("gate_cola", {"op": "evidencia.classify", "estado": estado,
-                                                  "fila": fila, "fallos_main": en_main})
-        if salida.get("base_roja"):
-            if salida.get("avisar_dueno"):
-                _avisar_dueno(project, en_main)
-            return "rojo-base"
-        return estado
-    except Exception:
-        return estado
-
-
-def _avisar_dueno(project: str, fallos: list) -> None:
-    """Un solo aviso a urgencias por SHA de main sin evidencia en rojo (best-effort)."""
-    import core.config as gestion
-    from core import rust_puente
-    from core.receipt_contract import avisar as _avisar
-    sha = nucleo.git(project, "rev-parse", gate.MAIN)
-    marca = os.path.join(gestion.raiz_gestion(project), ".sesiones", AVISADO)
-    try:
-        if os.path.exists(marca):
-            with open(marca, encoding="utf-8") as f:
-                if f.read().strip() == sha:
-                    return
-        raiz = gestion.inbox_root(project)
-        respuesta = rust_puente.llamar("motor", {"op": "worktree.buzones", "base": raiz})
-        buzones = respuesta.get("buzones") or {}
-        if respuesta.get("error"):
-            raise ValueError(respuesta["error"])
-        _avisar(raiz, "resultado", "main-rojo",
-                f"[encargo] main {sha[:12]} está en rojo y sin evidencia: {'; '.join(fallos[:8])}; "
-                "las PR esperan el arreglo, sin revertir",
-                pm=buzones.get("urgencias") or buzones.get("po"))
-        with open(marca, "w", encoding="utf-8") as f:
-            f.write(sha + "\n")
-    except Exception:
-        return
 
 
 def sin_evidencia(project: str, filas: list, ref: str = refmain.REMOTO, desde: str | None = None) -> list:

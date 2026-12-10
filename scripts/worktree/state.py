@@ -2,23 +2,19 @@
 """Primitivas compartidas de dev_worktree (git, recibos, worktrees)."""
 from __future__ import annotations
 
-from core import main as refmain
 from pathlib import Path
 import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
-import time
 
 from datetime import datetime, timezone
 from core.paths import QUEUE_DIRNAME
-from core.worktree_marker import MARKER, _gitdir, gitdir, metadata  # CORTE-CAPAS-CORE: capa 0
-from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, _id, _line_path,
+from core.worktree_marker import metadata  # CORTE-CAPAS-CORE: capa 0
+from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, _id,
                           launch_records, line, recibos)  # CORTE-CAPAS-MAILBOX: capa 0
-from core import receipt_contract as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 
 # Frescura de sesión ocupada (RUST-93B1): la fija el binario.
@@ -34,15 +30,6 @@ def _frescura_ocupada_s(root: str) -> float:
         except Exception:
             _TOPES[root] = 900.0
     return _TOPES[root]
-
-
-NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-
-
-# Dueño de los campos gestionados del marker: quien escribe (entrega, lineas) y
-# quien compara (cierre) derivan de aquí. Claves extra del recibo (rama_pr,
-# session, linea, pm, futuras) no forman parte de la identidad del worktree.
-CAMPOS_MARKER = ("id", "project", "branch", "base", "gestion", "directory")
 
 
 SHA = re.compile(r"^[0-9a-f]{40}(\^\{commit\})?$")
@@ -130,48 +117,6 @@ def git(repo: str, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _blobs_en_lote(project: str, base: str, relativos) -> dict:
-    """Contenido de varias entradas de un commit con un solo `cat-file --batch`.
-
-    Devuelve `{relativo: texto | None}`; None significa «no commiteada». El
-    protocolo se consume en bytes: cortar `tamano` bytes sobre texto ya
-    decodificado descuadra con cualquier no-ASCII y una línea de contenido
-    termina parseada como cabecera.
-    """
-    nombres = [f"{base}:{r}" for r in relativos]
-    result = subprocess.run(["git", "-C", project, "cat-file", "--batch"],
-                            input=("\n".join(nombres) + "\n").encode(), capture_output=True)
-    if result.returncode:
-        raise ValueError("no se pudieron leer las entradas de main con git cat-file")
-    out, pos, stdout = {}, 0, result.stdout
-    for _nombre, relativo in zip(nombres, relativos):
-        fin = stdout.find(b"\n", pos)
-        cabecera = stdout[pos:fin] if fin >= 0 else b""
-        pos = fin + 1
-        campos = cabecera.split()
-        if len(campos) == 3:
-            tamano = int(campos[2])
-            contenido = stdout[pos:pos + tamano].decode("utf-8")
-            out[relativo] = contenido.strip()
-            pos += tamano + 1  # `--batch` agrega un salto de línea tras el contenido
-        else:
-            out[relativo] = None
-    return out
-
-
-_LOTES: dict = {}
-
-
-def _lote_de(project: str, base: str) -> dict:
-    """Un solo `cat-file --batch` por (project, SHA resuelto), compartido por las entradas."""
-    sha = git(project, "rev-parse", f"{base}^{{commit}}")
-    clave = (project, sha)
-    if clave not in _LOTES:
-        from core import installation
-        _LOTES[clave] = _blobs_en_lote(project, sha, installation.entries(installation.modo(project)))
-    return _LOTES[clave]
-
-
 def _location(project: str, request_id: str) -> tuple[str, str]:
     parent = Path(project).parent / ".scrum-worktrees" / Path(project).name
     return str(parent / _id(request_id)), f"dev/{request_id}"
@@ -220,12 +165,6 @@ def _ancestor(project: str, older: str, newer: str) -> bool:
     if SHA.match(older) and SHA.match(newer):  # entre dos commits fijos la respuesta no cambia
         _memo[clave] = result.returncode == 0
     return result.returncode == 0
-
-
-def _main_fresco(project: str) -> str:
-    """SHA de origin/main recién traído: todo worktree nace de ahí, nunca de un main local atrasado."""
-    git(project, "fetch", "origin", refmain.NOMBRE)
-    return git(project, "rev-parse", refmain.COMMIT)
 
 
 def _binding(root: str, project: str) -> str:
@@ -338,24 +277,6 @@ def _proyectos_del_buzon(root: str) -> list[str]:
     return proyectos
 
 
-def _clean(directory: str) -> None:
-    sucios = git(directory, "status", "--porcelain", "--untracked-files=all", ":!target/")
-    if sucios:
-        lista = ", ".join(linea[3:].strip() for linea in sucios.splitlines())
-        raise ValueError("el worktree tiene cambios sin commit o archivos sin seguimiento: " + lista)
-
-
-CIERRE_PENDIENTE = "cierre pendiente:"
-
-
-def cerrar_pendiente_fila(gestion: str, pedido_id: str, pendiente: dict) -> None:
-    """Marca la fila ya terminada con el cierre pendiente, aparte del veredicto ok."""
-    import gate.queue as gate_cola
-    gate_cola.actualizar(gestion, lambda filas: [
-        p.update(**{"cierre-pendiente": pendiente})
-        for p in filas if p.get("id") == pedido_id])
-
-
 def _commit(project: str, value: str) -> str:
     if not re.fullmatch(r"[0-9a-fA-F]{7,40}", value):
         raise ValueError("se requiere un SHA de commit")
@@ -394,20 +315,6 @@ def clase_del_pedido(entry: dict) -> str:
 
 
 ADAPTERS = Path(puerto._dir_adapters())
-
-
-# Las devoluciones de C2-E1 (jszip) y C2-D3b (compatibilidad 2-arg) salieron de decisiones del dev
-# que el ticket no pedía; con esta sección el PM las ve antes de registrar-pr (dueño, 2026-11-13).
-DECISIONES = "Decisiones fuera del ticket"
-
-
-def _seccion(reporte: Path | None, titulo: str) -> str | None:
-    """La sección `## <titulo>` del reporte en una línea; None si no está."""
-    if reporte is None or not reporte.is_file():
-        return None
-    m = re.search(rf"^##\s*{re.escape(titulo)}\s*\n(.*?)(?=^##\s|\Z)",
-                  reporte.read_text(encoding="utf-8", errors="replace"), re.M | re.S)
-    return " ".join(m.group(1).split()) if m else None
 
 
 def nacio_muerta(root: str, entry: dict, port=None, ahora: datetime | None = None) -> bool:
@@ -476,118 +383,3 @@ def _detener(root: str, entry: dict) -> None:
         raise ValueError(
             f"no se pudo detener la sesión {sid} del pedido {entry['id']}: "
             "sigue ocupada tras interrumpirla; repite")
-
-
-# Dueño 2026-11-17 (TEMPORIZADORES en costos): una auditoría de solo lectura no deja commit ni PR,
-# y su cierre quedaba a mano (worktree y rama ancla vivos, fila editada sin flujo). La Lane se lee
-# de STATUS.md, nunca de un flag: sin fila única o con otra Lane, el cierre sin merge falla.
-SOLO_LECTURA = "solo lectura"
-
-
-def lane(gestion: str, ticket: str) -> str | None:
-    """Lane normalizada de la única fila del ticket en los epic-*/STATUS.md; None si no hay una sola."""
-    # RUST-70-STATUS: the board is native.
-    from core import rust_puente
-    try:
-        return rust_puente.llamar("status", {"op": "lane", "gestion": gestion, "ticket": ticket})["lane"]
-    except Exception:
-        return None
-
-
-def close_sin_merge_command(root: str, request_id: str, reporte: str = "<ruta-del-reporte>") -> str:
-    return shlex.join([_contrato.INTERPRETE, _contrato.HERRAMIENTA, "cerrar", str(Path(root).resolve()),
-                       "--pedido", request_id, "--sin-merge", "--reporte", reporte])
-
-
-class CheckoutConCambios(ValueError):
-    """El checkout que tiene `main` tiene cambios rastreados: no se sincroniza.
-
-    Subclase de ValueError para que `sync_main`, CHECKOUT-AL-DIA y sus candados
-    sigan rechazando igual; solo el camino del cierre decide seguir adelante.
-    """
-
-    def __init__(self, checkout: str):
-        self.checkout = checkout
-        super().__init__(f"main está en uso por un checkout con cambios ({checkout}); "
-                         "sincronízalo allí sin descartarlos")
-
-
-def _avanzar_main(project: str, remote: str) -> None:
-    """Avanza main local hasta el remoto (solo avance directo, sin reescribir historia).
-
-    Si el remoto no avanza al local, no hay nada que traer: se sigue con el
-    main local (M-154: cerrar acepta cualquier SHA de main, así que un local
-    que ya contiene al remoto sirve igual).
-    """
-    old = git(project, "rev-parse", refmain.LOCAL)
-    if old == remote:
-        return
-    if _ancestor(project, remote, old):
-        return
-    ancestry = subprocess.run(["git", "-C", project, "merge-base", "--is-ancestor", old, remote], capture_output=True)
-    if ancestry.returncode == 1:
-        raise ValueError("main local diverge de origin/main; se conserva la historia y se requiere revisión antes de sincronizar")
-    if ancestry.returncode:
-        raise ValueError("no se pudo comprobar el avance directo de main")
-    for bloque in git(project, "worktree", "list", "--porcelain").split("\n\n"):
-        if f"branch {refmain.LOCAL}" in bloque.splitlines():
-            checkout = bloque.splitlines()[0].removeprefix("worktree ")
-            # Lo sin seguimiento no es "cambio" del checkout: si el avance lo pisaría, el propio
-            # `git merge --ff-only` se niega y su error se propaga. Solo bloquea lo con seguimiento.
-            if git(checkout, "status", "--porcelain", "--untracked-files=no"):
-                raise CheckoutConCambios(checkout)
-            git(checkout, "merge", "--ff-only", remote)  # limpio: avanzar es lo mismo que haría el dueño a mano
-            return
-    git(project, "update-ref", refmain.LOCAL, remote, old)
-
-
-def _traer_main(project: str, *, reintentos: int = 3, espera: float = 0.2) -> str:
-    """fetch + avance directo de main local; retorna el tip remoto.
-
-    M-154: cerrar ya no exige un SHA esperado (acepta cualquier SHA de main
-    que contenga la entrega), así que no se compara contra un SHA previo.
-
-    El fetch choca con otro fetch concurrente (`cannot lock ref`, PR 285):
-    se reintenta con tope corto. Otro error no reintenta.
-    """
-    for intento in range(reintentos):
-        try:
-            git(project, "fetch", "origin", refmain.NOMBRE)
-            break
-        except ValueError as exc:
-            if "cannot lock ref" not in str(exc) or intento == reintentos - 1:
-                raise
-            time.sleep(espera)
-    remote = git(project, "rev-parse", refmain.REF)
-    _avanzar_main(project, remote)
-    return remote
-
-
-def sync_main(project: str, expected: str) -> None:
-    """Actualiza solo main, nunca el checkout/index compartidos de otra rama."""
-    git(project, "fetch", "origin", refmain.NOMBRE)
-    remote = git(project, "rev-parse", refmain.REF)
-    if remote != expected:
-        raise ValueError("origin/main cambió; usa el SHA remoto actual y repite el cierre")
-    _avanzar_main(project, remote)
-
-
-def linea_del_pedido(root: str, request_id: str) -> str | None:
-    """Fuente única de la línea del pedido: recibo con fallback al lanzamiento.
-
-    El recibo manda; el lanzamiento solo cubre el hueco cuando el recibo aún no trae línea
-    (MERGE-LOTE-LINEA #994: el recibo trae `lote-X` y el lanzamiento no).
-    Sin línea en ninguno, None. Nunca lanza: recibo ilegible o pedido sin
-    lanzamiento verificable es «sin línea», no un error.
-    """
-    try:
-        datos = json.loads(receipt(root, request_id).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        datos = {}
-    if isinstance(datos, dict) and datos.get("linea"):
-        return datos["linea"]
-    try:  # lectura pura del lanzamiento: `_entry` valida el worktree con git (proceso real)
-        hallados = [e for e in launch_records(root) if e.get("id") == request_id]
-    except (OSError, ValueError):
-        return None
-    return hallados[0].get("linea") if len(hallados) == 1 else None
