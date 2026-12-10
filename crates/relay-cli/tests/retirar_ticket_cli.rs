@@ -18,7 +18,15 @@ fn a_ticket_retires_its_undelivered_requests_once_and_keeps_its_delivery() {
     let mut lanzado = m.entry.clone();
     lanzado["status"] = json!("lanzado");
     std::fs::write(m.ruta(), lanzado.to_string()).unwrap();
-    let retirar = || m.cli(&["retirar_ticket", "--ticket", "TK-1", "--motivo", "sin cupo"]);
+    let retirar = || {
+        m.cli(&[
+            "retirar_ticket",
+            "--ticket",
+            "TK-1",
+            "--causa",
+            "premisa-falsa",
+        ])
+    };
     let (code, data, err) = retirar();
     assert_eq!(code, 0, "{err}");
     assert_eq!(

@@ -328,9 +328,19 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
 TOPE_RETOQUE = 150
 
 
-def descartar(root: str, request_id: str, motivo: str, db_path: str = "", detener: bool = False) -> dict:
+#: Closed relaunch cause list (RELANZAR-MOTIVO). Mirrors
+#: `relay-log::relaunch_cause::RELAUNCH_CAUSES`: the single closed list lives
+#: in Rust; this tuple only validates the `--detener` bridge before forwarding.
+CAUSAS = ("rojo-dev", "alcance-partido", "bug-flujo", "choque-pr", "premisa-falsa")
+
+
+def descartar(root: str, request_id: str, causa: str, db_path: str = "", detener: bool = False) -> dict:
     """RUST-66 step 2: `relay dev_worktree descartar` is native. `--detener` first interrupts
-    the dev's turn through the Python harness port (until the harness chain, RUST-55)."""
+    the dev's turn through the Python harness port (until the harness chain, RUST-55).
+    RELANZAR-MOTIVO: `causa` is one of the closed CAUSAS (no free text)."""
+    if causa not in CAUSAS:
+        raise ValueError(
+            "descartar exige --causa de la lista cerrada: " + "|".join(CAUSAS))
     if detener:
         try:
             entry = _entry(root, request_id)
@@ -338,4 +348,4 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str = "", detene
             entry = None  # never launched: nothing to interrupt
         if entry is not None:
             _detener(root, entry)
-    return _nativo("descartar", root, "--pedido", request_id, "--motivo", motivo)
+    return _nativo("descartar", root, "--pedido", request_id, "--causa", causa)
