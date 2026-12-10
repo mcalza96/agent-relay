@@ -5,7 +5,8 @@
 //! doubles, and it finishes in seconds:
 //!
 //! 1. every `adapters/*/wake.py` imports (would have caught #1398, where a
-//!    deleted `focus.py` broke the opencode wake at import);
+//!    deleted `focus.py` broke the opencode wake at import; vacuous since
+//!    RUST-91B deleted the last one — the drivers are native now);
 //! 2. every path in `relay_dist::canonicas::FUENTES` exists in the repo
 //!    (would have caught #1404, a stale canonical source);
 //! 3. every harness named in `[roles.*]` of `.agent-relay/proyecto.toml`
@@ -53,6 +54,10 @@ fn run_python(script: &str, args: &[&Path], cwd: &Path) -> Result<String, String
 }
 
 /// `adapters/<name>` directories carrying a `wake.py`, sorted.
+///
+/// Empty since RUST-91B (the opencode driver went native; no adapter ships
+/// a `wake.py` anymore): the import check below passes vacuously, which is
+/// the point — there is nothing left to import.
 fn wake_adapters(root: &Path) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     let entries = std::fs::read_dir(root.join("adapters"))
@@ -69,9 +74,6 @@ fn wake_adapters(root: &Path) -> Result<Vec<String>, String> {
         }
     }
     names.sort();
-    if names.is_empty() {
-        return Err("no adapters/*/wake.py found".to_string());
-    }
     Ok(names)
 }
 

@@ -188,6 +188,8 @@ mod status;
 mod status_escrituras;
 #[path = "cmd/status_puente.rs"]
 mod status_puente;
+#[path = "cmd/store.rs"]
+mod store;
 #[path = "cmd/trinquete.rs"]
 mod trinquete;
 #[path = "cmd/turn_end_pendientes.rs"]
@@ -502,6 +504,21 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("signatures")
             .about("friction signatures (native, RUST-84B): <op> --payload-json '{...}'")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-91B: `store` is the native opencode store reads (bridge only;
+    // the last Python readers of `adapters/opencode/wake.py` call here).
+    toplevel = toplevel.subcommand(
+        Command::new("store")
+            .about("opencode store reads (native, RUST-91B): <op> --payload-json '{...}'")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -829,6 +846,11 @@ fn main() {
         "sesiones" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(sesiones::run(&args));
+        }
+        // RUST-91B: `store` is the native opencode store reads (bridge only).
+        "store" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(store::run(&args));
         }
         // RUST-55: `wake` is native for the bare manual shape; flag shapes
         // fall through to the Python adapter driver below.
