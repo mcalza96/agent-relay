@@ -155,6 +155,25 @@ fn the_base_a_foreign_cwd_or_a_non_sha_is_refused_at_once() {
     );
 }
 
+// DELIVER-NATIVE-UNBLOCK C2: a `--retry <sha>` lane delivers the rescued
+// commit itself; a plain request with HEAD == base is still refused.
+#[test]
+fn a_retry_lane_delivers_its_rescued_commit_while_a_plain_base_is_refused() {
+    let f = fixture();
+    let sha = commit(&f);
+    let mut retry = f.entry.clone();
+    retry["retry_sha"] = json!(sha);
+    let (entry, got, _, _) = validate(&GitCli, retry, &sha, &f.dir, None).unwrap();
+    assert_eq!(got, sha);
+    assert_eq!(entry["retry_sha"], json!(sha));
+    let mut ajeno = f.entry.clone();
+    ajeno["retry_sha"] = json!(f.base);
+    assert_eq!(
+        validate(&GitCli, ajeno, &sha, &f.dir, None).unwrap_err(),
+        "el commit entregado debe ser el HEAD nuevo del worktree"
+    );
+}
+
 #[test]
 fn the_worktree_marker_must_match_the_launch_record() {
     let f = fixture();

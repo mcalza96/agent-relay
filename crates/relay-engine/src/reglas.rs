@@ -55,6 +55,47 @@ pub trait Mundo {
     fn comentar(&mut self, proyecto: &str, pr: u64, texto: &str) -> Result<(), Falla>;
     /// Closes the PR with a comment.
     fn cerrar_pr(&mut self, proyecto: &str, pr: u64, comentario: &str) -> Result<(), String>;
+    /// Re-runs the delivery early rules (`delivery.reglas`) over `head`:
+    /// the presign on `base...head` plus the project's `gate_reglas` under
+    /// `reglas_entrega_s`. `Ok(Pasa)` is green, `Ok(Expiro)` exceeded the
+    /// tope again, `Err` is the red detail. Doubles decide (default refuses).
+    fn reglas_entrega(
+        &mut self,
+        proyecto: &str,
+        base: &str,
+        head: &str,
+        dir: &str,
+    ) -> Result<RevisionReglas, String> {
+        let _ = (proyecto, base, head, dir);
+        Err("mundo sin reglas de entrega".to_string())
+    }
+    /// Enqueues the delivery gate of the request (the same row `entregar`
+    /// queues: tipo `entrega`, etapa `entrega`, the line branch or main as
+    /// its base) and wakes the gate worker. Returns the queue row id.
+    /// Doubles decide (default refuses).
+    fn encolar_gate(
+        &mut self,
+        inbox: &Path,
+        entry: &Value,
+        datos: &Value,
+    ) -> Result<String, String> {
+        let _ = (inbox, entry, datos);
+        Err("mundo sin cola de gate".to_string())
+    }
+    /// The granted authorization of type `tipo` over `head`, if any
+    /// (DELIVER-NATIVE-UNBLOCK C4): the `candados-ok` stamp in force comes
+    /// from `merge_encolar::candados_ok_vigente`; anything else is fail
+    /// closed. Doubles decide (default: nothing granted).
+    fn autorizacion_concedida(
+        &mut self,
+        inbox: &Path,
+        tipo: &str,
+        head: &str,
+        pr: Option<u64>,
+    ) -> Option<String> {
+        let _ = (inbox, tipo, head, pr);
+        None
+    }
 }
 
 /// Statuses whose request no longer lives.
@@ -1034,6 +1075,156 @@ impl Regla for Registrar<'_> {
             ))),
             Err(otra) => Err(otra),
         }
+    }
+}
+
+// ---------------------------------------------------------------- reglas
+
+/// Outcome of re-running the delivery early rules for one head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevisionReglas {
+    /// Green: enqueue the delivery gate.
+    Pasa,
+    /// The tope was exceeded again: stay queued for a later tick.
+    Expiro,
+}
+
+/// Rule 4: a `queued` delivery re-runs its early rules and, on pass,
+/// enqueues the delivery gate (DELIVER-NATIVE-UNBLOCK C3).
+///
+/// A timeout is not a red: the receipt stays `queued` under a transient
+/// wait and the next tick re-runs. A red is an error for the PM (the dev
+/// already left with `queued`). On pass the gate is always enqueued
+/// (`in_gate`), never skipped, even with green evidence.
+pub struct Reglas<'a> {
+    pub mundo: &'a RefCell<dyn Mundo + 'a>,
+}
+
+impl Regla for Reglas<'_> {
+    fn nombre(&self) -> &'static str {
+        "reglas"
+    }
+
+    fn aplica(
+        &mut self,
+        _ctx: &mut Contexto,
+        _entry: &Value,
+        datos: &mut Value,
+    ) -> Result<bool, Falla> {
+        Ok(crate::reacciones::revision_reglas(datos))
+    }
+
+    fn avanzar(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<(), Falla> {
+        let proyecto = texto(entry, "project")
+            .or_else(|| texto(datos, "project"))
+            .unwrap_or("")
+            .to_string();
+        let base = texto(entry, "base")
+            .or_else(|| texto(datos, "base"))
+            .unwrap_or("")
+            .to_string();
+        let head = texto(datos, "commit").unwrap_or("").to_string();
+        let dir = texto(entry, "directory")
+            .or_else(|| texto(datos, "directory"))
+            .unwrap_or(&proyecto)
+            .to_string();
+        let revision = self
+            .mundo
+            .borrow_mut()
+            .reglas_entrega(&proyecto, &base, &head, &dir);
+        match revision {
+            Ok(RevisionReglas::Expiro) => Err(Falla::Espera {
+                tipo: "transitorio".into(),
+                de: Value::Null,
+                motivo: "reglas excedieron el tope bajo carga; re-revisión en curso".into(),
+            }),
+            Err(detalle) => Err(Falla::Error(detalle)),
+            Ok(RevisionReglas::Pasa) => {
+                self.mundo
+                    .borrow_mut()
+                    .encolar_gate(ctx.inbox, entry, datos)
+                    .map_err(Falla::Error)?;
+                *datos = ctx.proyectar(
+                    datos,
+                    json!({"status": "en_gate", "commit": head}),
+                    &["espera"],
+                );
+                Ok(())
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- entrega autorizada
+
+/// Rule 5: a `blocked` delivery whose awaited authorization was granted is
+/// delivered by the engine itself (DELIVER-NATIVE-UNBLOCK C4).
+///
+/// The dev is gone: after `candados-ok` is granted for its head nobody needs
+/// a new session just to run `entregar`. The receipt turns `delivered` with
+/// the head and the granted authorization, and the PM gets the usual
+/// `[listo]` notice. While the grant is missing the receipt stays `blocked`
+/// under a quiet transient wait: no notice, the next tick re-checks.
+pub struct EntregaAutorizada<'a> {
+    pub mundo: &'a RefCell<dyn Mundo + 'a>,
+}
+
+impl Regla for EntregaAutorizada<'_> {
+    fn nombre(&self) -> &'static str {
+        crate::reacciones::ENTREGA_AUTORIZADA
+    }
+
+    fn aplica(
+        &mut self,
+        _ctx: &mut Contexto,
+        _entry: &Value,
+        datos: &mut Value,
+    ) -> Result<bool, Falla> {
+        Ok(crate::reacciones::entrega_bloqueada(datos))
+    }
+
+    fn avanzar(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<(), Falla> {
+        let head = texto(datos, "commit").unwrap_or("").to_string();
+        let tipo = texto(datos, "espera_autorizacion")
+            .unwrap_or("")
+            .to_string();
+        let pr = datos.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
+        let Some(concedida) = self
+            .mundo
+            .borrow_mut()
+            .autorizacion_concedida(ctx.inbox, &tipo, &head, pr)
+        else {
+            return Err(Falla::Espera {
+                tipo: "autorizacion".into(),
+                de: Value::Null,
+                motivo: format!("entrega bloqueada: espera {tipo} sobre {head}"),
+            });
+        };
+        let id = texto(datos, "id").unwrap_or("").to_string();
+        let ticket = ticket_de(entry, datos, &id).to_string();
+        let pm = pm_de(entry, datos, ctx.po).to_string();
+        *datos = ctx.proyectar(
+            datos,
+            json!({"status": "delivered", "commit": head, "autorizacion": concedida}),
+            &["espera"],
+        );
+        ctx.efectos.avisar(
+            &pm,
+            &ticket,
+            Some("entrega:autorizada"),
+            &format!("[listo] {ticket} {head} entregado con autorización {tipo}"),
+        );
+        Ok(())
     }
 }
 

@@ -289,6 +289,7 @@ pub fn lanzar_auto(
             prompt: &prompt_s,
             sender: Some("lanzador"),
             retry: false,
+            retry_sha: None,
             project: Some(&project_s),
             linea: None,
             harness: harness.as_deref(),

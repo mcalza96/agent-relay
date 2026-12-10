@@ -73,7 +73,24 @@ pub fn preparar(
         return Err("el directorio del pedido ya existe sin metadata válida".into());
     }
     let g = |args: &[&str]| git.correr(project, args).map_err(|e| e.to_string());
-    let base = if !rama_pr.is_empty() {
+    // DELIVER-NATIVE-UNBLOCK C2: a `--retry <sha>` worktree resumes at the
+    // rescued commit; its base is the parent, so the rescued head delivers.
+    let rescate = s(entry, "retry_sha");
+    let rescate = (!rescate.is_empty()).then(|| {
+        let sha = g(&["rev-parse", &format!("{rescate}^{{commit}}")])?;
+        let base = g(&["rev-parse", &format!("{sha}^{{commit}}^")])?;
+        Ok::<(String, String), String>((sha, base))
+    });
+    let (rescate_sha, base_rescate): (Option<String>, Option<String>) = match rescate {
+        Some(r) => {
+            let (sha, base) = r?;
+            (Some(sha), Some(base))
+        }
+        None => (None, None),
+    };
+    let base = if let Some(base) = base_rescate {
+        base
+    } else if !rama_pr.is_empty() {
         g(&["rev-parse", &format!("refs/heads/{rama}^{{commit}}")])?
     } else if !s(entry, "linea").is_empty() {
         let rama_linea = c.linea_al_dia(entry, project, &main)?;
@@ -86,7 +103,8 @@ pub fn preparar(
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
     if rama_pr.is_empty() {
-        g(&["worktree", "add", "-b", &rama, &ds, &base])?;
+        let inicio = rescate_sha.as_deref().unwrap_or(&base);
+        g(&["worktree", "add", "-b", &rama, &ds, inicio])?;
     } else {
         g(&["worktree", "add", "--force", &ds, &rama])?;
     }
@@ -110,6 +128,9 @@ pub fn preparar(
     }
     if !rama_pr.is_empty() {
         data.insert("rama_pr".into(), json!(rama_pr));
+    }
+    if let Some(sha) = rescate_sha.as_deref() {
+        data.insert("retry_sha".into(), json!(sha));
     }
     let gitdir = git
         .correr(&dir, &["rev-parse", "--path-format=absolute", "--git-dir"])

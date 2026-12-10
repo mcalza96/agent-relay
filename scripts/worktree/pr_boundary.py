@@ -161,26 +161,44 @@ def _frontera_de_main(project: str) -> list:
 
 
 def _conciliar(deuda: dict, violaciones: set, project: str | None = None,
-               quien: str | None = None) -> None:
-    """Violación sin deuda o entrada muerta: único punto de este rechazo."""
+               quien: str | None = None) -> list:
+    """Violación sin deuda o entrada muerta: único punto de este rechazo.
+
+    La decisión es nativa (`delivery.boundary`): lo heredado de main pasa y
+    el llamador lo anota en el recibo como `inherited`; lo nuevo rechaza.
+    """
     import gate.boundary as frontera
     faltan, muertas = frontera.conciliar(deuda, violaciones)
-    if faltan or muertas:
-        detalle = detalle_frontera(faltan, muertas)
-        if project and set(detalle) <= set(_frontera_de_main(project)):  # MAIN-ROJO-UNA-REGLA: ya es rojo en main
-            raise ValueError("frontera: rojo de base de main, ya avisado; espera el arreglo: "
-                             f"{'; '.join(detalle[:8])}" + ("..." if len(detalle) > 8 else ""))
-        raise ValueError("frontera: " + "; ".join(detalle[:8])
-                         + ("..." if len(detalle) > 8 else "")
+    if not (faltan or muertas):
+        return []
+    detalle = detalle_frontera(faltan, muertas)
+    if project is None:
+        heredadas, nuevas = [], detalle
+    else:
+        heredadas, nuevas = _reconciliar_nativa(detalle, project)
+    if nuevas:
+        raise ValueError("frontera: " + "; ".join(nuevas[:8])
+                         + ("..." if len(nuevas) > 8 else "")
                          + ". El código va en su capa (núcleo, puerto o directorio de adapter) "
                            "o se paga la deuda en la misma PR; no se corre el gate")
+    return heredadas
 
 
-def _conciliar_frontera(project: str, base: str, head: str, quien: str | None = None) -> None:
-    """Solo la conciliación: la llama `entregar`, que no pasa motivo de OK."""
+def _reconciliar_nativa(detalle: list, project: str) -> tuple[list, list]:
+    """Decisión nativa de la conciliación: el git se recoge aquí, la regla decide ahí."""
+    from core import rust_puente
+    respuesta = rust_puente.llamar("motor", {"op": "delivery.boundary",
+                                             "violaciones": detalle,
+                                             "base": _frontera_de_main(project)})
+    return list(respuesta.get("inherited") or []), list(respuesta.get("nuevas") or [])
+
+
+def _conciliar_frontera(project: str, base: str, head: str, quien: str | None = None) -> list:
+    """Solo la conciliación: la llama `entregar`, que anota las heredadas en el recibo."""
     estado = _estado_frontera(project, base, head)
     if estado is not None:
-        _conciliar(estado[2], estado[1], project, quien)
+        return _conciliar(estado[2], estado[1], project, quien)
+    return []
 
 
 def _exigir_frontera(project: str, base: str, head: str, motivo: str | None = None) -> None:
