@@ -92,7 +92,7 @@ fn a_typed_authorization_counts_only_once_answered_by_its_role() {
 }
 
 #[test]
-fn respuesta_que_cita_la_copia_cierra_el_original_m2924() {
+fn respuesta_que_cita_la_copia_cierra_el_original() {
     // M-2924: la solicitud con marca, su copia BLOQUEO-AL-DECISOR con
     // `(orig …)` y la respuesta del rol autorizado citando la copia.
     let d = tempfile::tempdir().unwrap();

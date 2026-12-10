@@ -195,7 +195,7 @@ fn cita_responde_por_buzon_mas_id() {
 }
 
 #[test]
-fn respuesta_que_cita_la_copia_cierra_el_original_m2924() {
+fn respuesta_que_cita_la_copia_cierra_el_original() {
     // M-2924: el [bloqueo] del dev a su PM y su copia BLOQUEO-AL-DECISOR al
     // decisor; el dueño responde citando la copia. Sin el fix el check dice
     // sin-respuesta (escala de más); con él, citar cualquiera cierra ambos.

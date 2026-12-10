@@ -149,7 +149,7 @@ fn every_request_for_action_opens_one_and_a_dev_implies_its_ticket() {
 }
 
 #[test]
-fn respuesta_que_cita_la_copia_cierra_el_original_m2924() {
+fn respuesta_que_cita_la_copia_cierra_el_original() {
     // M-2924: bloqueo del dev a su PM con copia BLOQUEO-AL-DECISOR al
     // decisor (la que produce routing.py con `(orig <buzon> <M-NNN>)`); el
     // dueño responde citando la copia. Sin el fix el original sigue abierto
@@ -185,7 +185,7 @@ fn respuesta_que_cita_la_copia_cierra_el_original_m2924() {
 }
 
 #[test]
-fn respuesta_que_cita_el_original_cierra_la_copia_m2924() {
+fn respuesta_que_cita_el_original_cierra_la_copia() {
     // Viceversa: el PM responde citando el original y la copia al decisor
     // también cierra (sin objeto declarado para poder responder a no-PM).
     let tmp = tempfile::tempdir().expect("tempdir");
