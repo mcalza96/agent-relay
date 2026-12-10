@@ -30,8 +30,12 @@ mod away;
 mod check_report;
 #[path = "cmd/config.rs"]
 mod config;
+#[path = "cmd/control.rs"]
+mod control;
 #[path = "cmd/costo_fondo.rs"]
 mod costo_fondo;
+#[path = "cmd/db.rs"]
+mod db;
 #[path = "cmd/deploy.rs"]
 mod deploy;
 #[path = "cmd/despertar.rs"]
@@ -39,6 +43,8 @@ mod despertar;
 #[cfg(test)]
 #[path = "cmd/despertar_fixture.rs"]
 mod despertar_fixture;
+#[path = "cmd/despertar_tokens.rs"]
+mod despertar_tokens;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
 #[path = "cmd/dev_worktree_abrir.rs"]
@@ -124,6 +130,8 @@ mod lanzar;
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/maquina.rs"]
+mod maquina;
 #[path = "cmd/medir.rs"]
 mod medir;
 #[path = "cmd/metricas.rs"]
@@ -252,6 +260,21 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("pr_watch")
             .about("tell the PO about open PRs once per head (native, RUST-66): <repo>")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // PY-CUT-OPENCODE: the auditor's read-only check of the last N minutes
+    // (native port of `adapters/opencode/control.sh`).
+    toplevel = toplevel.subcommand(
+        Command::new("control")
+            .about("auditor's check of the last N minutes, read-only (native, PY-CUT-OPENCODE): <repo> [minutes]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -412,6 +435,20 @@ fn cli() -> Command {
     );
     // RUST-97: `medir` es nativo (buzon y rojos-post-merge, solo lectura).
     toplevel = toplevel.subcommand(
+        Command::new("maquina")
+            .about("machine contract (native, MAQUINA-CONTRATO-B): render docs/MAQUINA.md from the table")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-97: `medir` es nativo (buzon y rojos-post-merge, solo lectura).
+    toplevel = toplevel.subcommand(
         Command::new("medir")
             .about("mailbox and post-merge red metrics (native, RUST-97): buzon|rojos-post-merge <gestion> [...]")
             .disable_help_flag(true)
@@ -475,6 +512,19 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("dist")
             .about("distribution (native, RUST-92-DIST): build|publish|update")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    toplevel = toplevel.subcommand(
+        Command::new("db")
+            .about("read-only event database (native, DB-CONSULTAS): pedido|ticket|pr|pendientes|esquema")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -818,6 +868,8 @@ fn main() {
             let args = remaining(&matches, subcommand);
             std::process::exit(medir::run(&args));
         }
+        // MAQUINA-CONTRATO-B: `maquina` renders the contract doc natively.
+        "maquina" => std::process::exit(maquina::run(&remaining(&matches, subcommand))),
         // RUST-82: `metricas` is native end to end.
         "metricas" => {
             let args = remaining(&matches, subcommand);
@@ -909,9 +961,13 @@ fn main() {
         // RUST-70-STATUS (RUST-72-ARCHIVO): the archive is native.
         "archivar" => std::process::exit(archivar::run(&remaining(&matches, subcommand))),
         "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
+        // DB-CONSULTAS-B: `db` is native end to end (read-only queries).
+        "db" => std::process::exit(db::run(&remaining(&matches, subcommand))),
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
         "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
         "pr_watch" => std::process::exit(pr_watch::run(&remaining(&matches, subcommand))),
+        // PY-CUT-OPENCODE: `control` is native (control.sh deleted).
+        "control" => std::process::exit(control::run(&remaining(&matches, subcommand))),
         // RUST-66 paso 2 (A2): `dev_worktree linea podar-remotas|sincronizar`
         // are native; every other action routes to Python.
         "dev_worktree" => {

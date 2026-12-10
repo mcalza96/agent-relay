@@ -20,7 +20,6 @@ LAYERS: dict[str, int] = {
     "worktree": 2,
     "gate": 2,
     "wakeup": 2,
-    "launcher": 2,
     "sweep": 3,
     "observe": 3,
     "cli": 4,
@@ -89,9 +88,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "despertar_nucleo": ("wakeup", "wake_core"),
     "wake_nucleo": ("wakeup", "wake_loop"),
     "pm_sessions": ("wakeup", "sessions"),
-    # launcher (2)
-    "carga": ("launcher", "load"),
-    "costo_fondo": ("launcher", "background_cost"),
     # sweep (3): the periodic sweep is gone (SWEEP-OFF); the stale and skill
     # policies are native (PY-CUT-SWEEP-R2), only watch stays in Python
     # (its module keeps its tests running there; the reap cycle and the

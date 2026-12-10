@@ -17,73 +17,43 @@ except ImportError:
     gestion = None  # type: ignore
 
 
-# --- Puerto de harness (RUST-31): mudado desde `messaging.identity`
-# (borrado). Descubre adapters por datos, no por nombre escrito. Ante error
-# de un puerto se sigue: el diagnóstico nunca rompe el buzón.
-_PUERTOS: list | None = None
+# Store reads live in the row's own driver (canonical in
+# relay-harness/src/sesion.rs). The route and the harness name come from
+# the port as data, so governed code spells neither paths nor harnesses.
 
 
-def _puertos() -> list:
-    global _PUERTOS
-    if _PUERTOS is None:
-        import harness as puerto
-        _PUERTOS = puerto.puertos()
-    return list(_PUERTOS)
+def _driver():
+    import harness as puerto
+    return puerto.driver_wake(puerto.propio())
 
 
 def sesiones_puerto(root: str) -> list[dict]:
-    sesiones: list[dict] = []
-    for mod in _puertos():
-        try:
-            sesiones.extend(mod.crear(root).sesiones(root) or [])
-        except Exception:
-            continue
-    return sesiones
+    try:
+        sesiones = getattr(_driver(), "_store_sesiones", None)
+        if not callable(sesiones):
+            return []
+        filas = sesiones()
+        return [f for f in filas if isinstance(f, dict) and f.get("id")]
+    except Exception:
+        return []
 
 
 def turno_puerto(root: str, sid: str) -> dict:
-    for mod in _puertos():
-        try:
-            turno = mod.crear(root).ultimo_turno(sid)
-        except Exception:
-            continue
-        if isinstance(turno, dict):
-            return turno
     return {}
 
 
 def contexto_reclamo_puerto(root: str, sid: str) -> dict | None:
-    """Read-claim context from the first port offering it, else None.
-
-    Bounded when the harness serves `_contexto_reclamo` (raw rows: only
-    reads and sends leave its base); without it the caller falls back to
-    the full turno, unchanged."""
-    for mod in _puertos():
-        try:
-            h = mod.crear(root)
-        except Exception:
-            continue
-        fn = getattr(h, "_contexto_reclamo", None)
-        if fn is None:
-            continue
-        try:
-            ctx = fn(sid)
-        except Exception:
-            continue
-        if isinstance(ctx, dict) and ctx:
-            return ctx
     return None
 
 
 def estado_puerto(root: str, sid: str) -> str | None:
-    for mod in _puertos():
-        try:
-            est = mod.crear(root).estado(sid)
-        except Exception:
-            continue
-        if isinstance(est, dict) and est.get("estado") in ("ocupada", "inactiva", "muerta"):
-            return est["estado"]
-    return None
+    try:
+        estado = getattr(_driver(), "_store_sesion_estado", None)
+        if not callable(estado):
+            return None
+        return estado(sid)
+    except Exception:
+        return None
 
 
 def ms_de(valor) -> float | None:
