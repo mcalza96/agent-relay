@@ -32,6 +32,8 @@ mod check_report;
 mod config;
 #[path = "cmd/costo_fondo.rs"]
 mod costo_fondo;
+#[path = "cmd/db.rs"]
+mod db;
 #[path = "cmd/deploy.rs"]
 mod deploy;
 #[path = "cmd/despertar.rs"]
@@ -480,6 +482,19 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    toplevel = toplevel.subcommand(
+        Command::new("db")
+            .about("read-only event database (native, DB-CONSULTAS): pedido|ticket|pr|pendientes|esquema")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // `lanzar` is native (RUST-91A-LANZADOR owns the tick loop).
     toplevel = toplevel.subcommand(
         Command::new("lanzables")
@@ -847,6 +862,8 @@ fn main() {
         // RUST-70-STATUS (RUST-72-ARCHIVO): the archive is native.
         "archivar" => std::process::exit(archivar::run(&remaining(&matches, subcommand))),
         "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
+        // DB-CONSULTAS-B: `db` is native end to end (read-only queries).
+        "db" => std::process::exit(db::run(&remaining(&matches, subcommand))),
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
         "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
         "pr_watch" => std::process::exit(pr_watch::run(&remaining(&matches, subcommand))),
