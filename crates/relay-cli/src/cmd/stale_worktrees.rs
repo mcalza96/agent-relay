@@ -461,7 +461,11 @@ fn sweep_close(
     }
     match crate::dev_worktree_retirar_ticket::retirar_dir(&root, path, &GitCli) {
         Ok(_) => {
-            let kind = if saved.is_empty() { "removable" } else { "dirty" };
+            let kind = if saved.is_empty() {
+                "removable"
+            } else {
+                "dirty"
+            };
             Some(format!(
                 "removed {} ({kind}){saved}; rama y candado retirados",
                 path.display()
@@ -484,9 +488,7 @@ fn reap(
     let mut done = Vec::new();
     let listed = worktree::list(&git, Path::new(repo)).unwrap_or_default();
     for path in listed {
-        let meta = relay_request::lineas_sync::metadata(&path)
-            .ok()
-            .flatten();
+        let meta = relay_request::lineas_sync::metadata(&path).ok().flatten();
         let had_meta = meta.is_some();
         if let Some(meta) = meta {
             if let Some(line) = sweep_close(repo, &meta, &path, dry, busy, older, now) {
@@ -650,7 +652,11 @@ fn idle_postgres(pg_root: Option<&str>, older: f64, now: f64) -> Vec<(String, St
         let Some(datadir) = rest.get(at + 1) else {
             continue;
         };
-        if !real(Path::new(datadir)).display().to_string().starts_with(&prefix) {
+        if !real(Path::new(datadir))
+            .display()
+            .to_string()
+            .starts_with(&prefix)
+        {
             continue;
         }
         let clients = procs.iter().any(|(_, ppid, c)| {
@@ -819,10 +825,16 @@ mod tests {
     #[test]
     fn parses_solo_postgres() {
         let opts = parse(
-            &["--solo-postgres", "--pg-root", "/tmp/pg", "--older-than", "48"]
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect::<Vec<_>>(),
+            &[
+                "--solo-postgres",
+                "--pg-root",
+                "/tmp/pg",
+                "--older-than",
+                "48",
+            ]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect::<Vec<_>>(),
         )
         .expect("solo-postgres args parse");
         assert!(opts.solo_postgres);

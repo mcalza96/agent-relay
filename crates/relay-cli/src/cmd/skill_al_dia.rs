@@ -29,7 +29,8 @@ const EXPECTED_BRANCH: &str = "main";
 /// Mail sender (`skill_sync.REMITENTE`).
 const SENDER: &str = "relay";
 /// Stuck-skill warning, same text as the Python gate.
-const STUCK_TEMPLATE: &str = "[bloqueo] skill atrasada en {behind} commits y no se puede avanzar: {detail}";
+const STUCK_TEMPLATE: &str =
+    "[bloqueo] skill atrasada en {behind} commits y no se puede avanzar: {detail}";
 /// Clone lock, taken inside `.merge.lock` (innermost of the two).
 const CLONE_LOCK: &str = "skill_al_dia.lock";
 /// PO warning mark: one notice per sha.
@@ -168,36 +169,58 @@ pub struct Verdict {
 
 /// A verdict with its cost row recorded.
 fn held(rejection: Option<String>, cost: &str) -> Verdict {
-    Verdict { rejection, cost: cost.to_string(), row_set: true }
+    Verdict {
+        rejection,
+        cost: cost.to_string(),
+        row_set: true,
+    }
 }
 
 /// A verdict with no row (the command prints `skill al día` without rejection).
 fn unset() -> Verdict {
-    Verdict { rejection: None, cost: "al día".to_string(), row_set: false }
+    Verdict {
+        rejection: None,
+        cost: "al día".to_string(),
+        row_set: false,
+    }
 }
 
 /// Run `git -C skill …`; the trimmed stdout or the first stderr line.
 fn git(skill: &str, args: &[&str]) -> Result<String, String> {
-    GitCli.correr(Path::new(skill), args).map(|s| s.trim().to_string()).map_err(|e| {
-        e.to_string().lines().next().unwrap_or("falló").trim().to_string()
-    })
+    GitCli
+        .correr(Path::new(skill), args)
+        .map(|s| s.trim().to_string())
+        .map_err(|e| {
+            e.to_string()
+                .lines()
+                .next()
+                .unwrap_or("falló")
+                .trim()
+                .to_string()
+        })
 }
 
 /// Local snapshot; `Err` when the skill cannot be compared.
 fn snapshot(skill: &str) -> Result<Snapshot, String> {
     git(skill, &["rev-parse", "--git-dir"]).map_err(|_| format!("no es un clon git: {skill}"))?;
-    let remote =
-        git(skill, &["rev-parse", REMOTE]).map_err(|_| "sin fetch previo de origin/main".to_string())?;
+    let remote = git(skill, &["rev-parse", REMOTE])
+        .map_err(|_| "sin fetch previo de origin/main".to_string())?;
     let head = git(skill, &["rev-parse", "HEAD"])?;
     let branch = git(skill, &["rev-parse", "--abbrev-ref", "HEAD"])?;
     let expected = git(skill, &["rev-parse", "refs/heads/main"]).ok();
     let clean = git(skill, &["status", "--porcelain"]).map(|s| s.is_empty())?;
-    let behind: u64 = git(skill, &["rev-list", "--count", &format!("{head}..{remote}")])?
-        .parse()
-        .unwrap_or(0);
-    let ahead: u64 = git(skill, &["rev-list", "--count", &format!("{remote}..{head}")])?
-        .parse()
-        .unwrap_or(0);
+    let behind: u64 = git(
+        skill,
+        &["rev-list", "--count", &format!("{head}..{remote}")],
+    )?
+    .parse()
+    .unwrap_or(0);
+    let ahead: u64 = git(
+        skill,
+        &["rev-list", "--count", &format!("{remote}..{head}")],
+    )?
+    .parse()
+    .unwrap_or(0);
     Ok(Snapshot {
         head,
         remote,
@@ -216,7 +239,10 @@ fn skill_dir() -> Result<String, String> {
         return Ok(env);
     }
     let home = std::env::var("HOME").map_err(|_| "sin HOME para la skill instalada".to_string())?;
-    Ok(Path::new(&home).join(SKILL_DEFAULT).to_string_lossy().into_owned())
+    Ok(Path::new(&home)
+        .join(SKILL_DEFAULT)
+        .to_string_lossy()
+        .into_owned())
 }
 
 /// Gestion of `path`: `SCRUM_GESTION`/`GESTION`, the dev-worktree marker,
@@ -244,15 +270,17 @@ fn gestion_of(path: &Path) -> PathBuf {
     };
     while let Some(current) = dir {
         let declared = current.join(".scrum.toml").is_file().then(|| {
-            std::fs::read_to_string(current.join(".scrum.toml")).ok().and_then(|t| {
-                t.lines().find_map(|l| {
-                    l.split_once('=').and_then(|(k, v)| {
-                        (k.trim() == "gestion").then(|| {
-                            v.trim().trim_matches(|c| c == '"' || c == '\'').to_string()
+            std::fs::read_to_string(current.join(".scrum.toml"))
+                .ok()
+                .and_then(|t| {
+                    t.lines().find_map(|l| {
+                        l.split_once('=').and_then(|(k, v)| {
+                            (k.trim() == "gestion").then(|| {
+                                v.trim().trim_matches(|c| c == '"' || c == '\'').to_string()
+                            })
                         })
                     })
                 })
-            })
         });
         if let Some(Some(gestion)) = declared {
             if !gestion.is_empty() && gestion != "." && gestion != "./" {
@@ -298,7 +326,13 @@ fn lock_path(skill: &str) -> Option<PathBuf> {
 /// Non-blocking clone lock; `Some` means the caller holds it.
 fn try_lock(skill: &str) -> Option<std::fs::File> {
     let path = lock_path(skill)?;
-    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).ok()?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .ok()?;
     file.try_lock().ok()?;
     Some(file)
 }
@@ -333,7 +367,9 @@ fn source_project(skill: &str) -> Option<String> {
         return None;
     }
     repos.into_iter().find(|repo| {
-        git(repo, &["config", "--get", "remote.origin.url"]).map(|u| u == url).unwrap_or(false)
+        git(repo, &["config", "--get", "remote.origin.url"])
+            .map(|u| u == url)
+            .unwrap_or(false)
     })
 }
 
@@ -362,7 +398,10 @@ fn self_hosted(project: &str, raw: &str) -> bool {
 /// Rows of the project in `gates.jsonl`, each tagged with its gestion like
 /// `gate.runner._filas_gate` (the only other reader).
 fn gate_rows(project: &str) -> Vec<serde_json::Value> {
-    let name = Path::new(project).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let name = Path::new(project)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
     let gestion = gestion_of(Path::new(project));
     let path = gestion.join(".sesiones/gates.jsonl");
     std::fs::read_to_string(&path)
@@ -392,7 +431,11 @@ fn destination(skill: &str, foto: &Snapshot, force: bool) -> (String, Option<Str
         if let Some(project) = source_project(skill) {
             chain = git(
                 skill,
-                &["rev-list", "--first-parent", &format!("{}..{}", foto.head, foto.remote)],
+                &[
+                    "rev-list",
+                    "--first-parent",
+                    &format!("{}..{}", foto.head, foto.remote),
+                ],
             )
             .map(|s| s.lines().map(str::to_string).collect())
             .unwrap_or_default();
@@ -411,9 +454,20 @@ fn destination(skill: &str, foto: &Snapshot, force: bool) -> (String, Option<Str
     }))
     .unwrap_or(serde_json::Value::Null);
     (
-        answer.get("destino").and_then(|d| d.as_str()).unwrap_or("").to_string(),
-        answer.get("retenida").and_then(|r| r.as_str()).map(str::to_string),
-        answer.get("mensaje").and_then(|m| m.as_str()).unwrap_or("").to_string(),
+        answer
+            .get("destino")
+            .and_then(|d| d.as_str())
+            .unwrap_or("")
+            .to_string(),
+        answer
+            .get("retenida")
+            .and_then(|r| r.as_str())
+            .map(str::to_string),
+        answer
+            .get("mensaje")
+            .and_then(|m| m.as_str())
+            .unwrap_or("")
+            .to_string(),
     )
 }
 
@@ -448,7 +502,11 @@ fn send(raiz: &str, to: &str, texto: &str) -> Option<String> {
 
 /// Warn the PO once per sha (no noisy retry on every pass).
 fn warn_blocked(raiz: Option<&str>, mensaje: &str, sha: Option<&str>) {
-    let Some(root) = raiz.map(str::to_string).or_else(mailbox_root_str).filter(|r| !r.is_empty()) else {
+    let Some(root) = raiz
+        .map(str::to_string)
+        .or_else(mailbox_root_str)
+        .filter(|r| !r.is_empty())
+    else {
         return;
     };
     if let Some(sha) = sha {
@@ -457,7 +515,8 @@ fn warn_blocked(raiz: Option<&str>, mensaje: &str, sha: Option<&str>) {
         }
     }
     let base = Path::new(&root);
-    let po = relay_engine::avisos_real::buzon_de_rol(base, "po").unwrap_or_else(|| "PO".to_string());
+    let po =
+        relay_engine::avisos_real::buzon_de_rol(base, "po").unwrap_or_else(|| "PO".to_string());
     let _ = send(&root, &po, mensaje);
     if let Some(sha) = sha {
         mark_warned(&root, sha);
@@ -465,7 +524,9 @@ fn warn_blocked(raiz: Option<&str>, mensaje: &str, sha: Option<&str>) {
 }
 
 fn already_warned(raiz: &str, sha: &str) -> bool {
-    std::fs::read_to_string(Path::new(raiz).join(BLOCK_MARK)).map(|s| s.trim() == sha).unwrap_or(false)
+    std::fs::read_to_string(Path::new(raiz).join(BLOCK_MARK))
+        .map(|s| s.trim() == sha)
+        .unwrap_or(false)
 }
 
 fn mark_warned(raiz: &str, sha: &str) {
@@ -485,10 +546,19 @@ fn replace_previous(raiz: &str, buzon: &str, mid: Option<&str>) {
         return;
     };
     let now = crate::inbox::bridge_now();
-    for anterior in messages.iter().filter(|m| m.unread() && m.id != mid && m.text.starts_with("[aviso] skill actualizada")) {
+    for anterior in messages
+        .iter()
+        .filter(|m| m.unread() && m.id != mid && m.text.starts_with("[aviso] skill actualizada"))
+    {
         let mut map = serde_json::Map::new();
-        map.insert("buzon".to_string(), serde_json::Value::String(buzon.to_string()));
-        map.insert("mid".to_string(), serde_json::Value::String(anterior.id.clone()));
+        map.insert(
+            "buzon".to_string(),
+            serde_json::Value::String(buzon.to_string()),
+        );
+        map.insert(
+            "mid".to_string(),
+            serde_json::Value::String(anterior.id.clone()),
+        );
         relay_avisos::envio::reemplazar(&resolved, &map, mid, &now);
     }
 }
@@ -499,7 +569,11 @@ fn notice_boxes(raiz: &str) -> Vec<String> {
     let Ok(cfg) = relay_engine::wakeup_config::leer_para(Some(base)) else {
         return Vec::new();
     };
-    let registry: Vec<String> = relay_harness::sesiones::load(base).unwrap_or_default().keys().cloned().collect();
+    let registry: Vec<String> = relay_harness::sesiones::load(base)
+        .unwrap_or_default()
+        .keys()
+        .cloned()
+        .collect();
     relay_notify::mailbox::mailboxes(base)
         .unwrap_or_default()
         .into_iter()
@@ -513,7 +587,10 @@ fn notice_boxes(raiz: &str) -> Vec<String> {
 
 /// A live order or own message in the last 24 h (WAKE-AGRUPADO).
 fn has_activity(raiz: &str, buzon: &str) -> bool {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
     let cutoff = now - 86400.0;
     let resolved = relay_core::inbox::resolve_inbox(Path::new(raiz));
     if let Ok(mailbox) = relay_notify::mailbox::Mailbox::new(&resolved, buzon) {
@@ -584,11 +661,18 @@ fn announce_updated(raiz: Option<&str>, skill: &str, viejo: &str, nuevo: &str) {
         Ok(d) => d,
         Err(_) => return,
     };
-    let mds: Vec<String> = relay_dist::skill::atender(&serde_json::json!({"op": "skill.mds", "diff": diff}))
-        .ok()
-        .and_then(|r| r.get("mds").cloned())
-        .and_then(|m| m.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()))
-        .unwrap_or_default();
+    let mds: Vec<String> =
+        relay_dist::skill::atender(&serde_json::json!({"op": "skill.mds", "diff": diff}))
+            .ok()
+            .and_then(|r| r.get("mds").cloned())
+            .and_then(|m| {
+                m.as_array().map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
     if mds.is_empty() {
         return;
     }
@@ -617,7 +701,11 @@ fn binary_mark(skill: &str) -> Option<PathBuf> {
     let text = std::fs::read_to_string(&dot).ok()?;
     let gitdir = text.strip_prefix("gitdir: ")?.trim();
     let dir = Path::new(gitdir);
-    let abs = if dir.is_absolute() { dir.to_path_buf() } else { Path::new(skill).join(dir) };
+    let abs = if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        Path::new(skill).join(dir)
+    };
     Some(abs.join(BINARY_MARK))
 }
 
@@ -643,7 +731,11 @@ fn publish(skill: &str, viejo: &str) -> Result<String, String> {
         "op": "skill.publish_binary", "skill": skill,
     })) {
         Ok(answer) => {
-            let notice = answer.get("notice").and_then(|n| n.as_str()).unwrap_or("").trim();
+            let notice = answer
+                .get("notice")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .trim();
             if !notice.is_empty() {
                 eprintln!("skill publish: {notice}");
             }
@@ -678,7 +770,10 @@ fn note_cost(raiz: Option<&str>, started_ms: Option<f64>, resultado: &str) {
     let (Some(root), Some(t0)) = (raiz, started_ms) else {
         return;
     };
-    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(t0);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(t0);
     let mut row = serde_json::json!({
         "tarea": "skill",
         "inicio_s": t0 / 1000.0,
@@ -708,8 +803,9 @@ fn note_cost(raiz: Option<&str>, started_ms: Option<f64>, resultado: &str) {
 }
 
 fn self_usage() -> Option<(f64, f64)> {
-    use nix::sys::resource::{UsageWho, getrusage};
-    let ms = |tv: nix::sys::time::TimeVal| tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0;
+    use nix::sys::resource::{getrusage, UsageWho};
+    let ms =
+        |tv: nix::sys::time::TimeVal| tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0;
     let mut cpu = 0.0;
     let mut rss: i64 = 0;
     let mut ok = false;
@@ -742,7 +838,9 @@ fn merge_omitted(path: &Path, row: &serde_json::Value) -> bool {
     let Ok(mut prev) = serde_json::from_str::<serde_json::Value>(&last) else {
         return false;
     };
-    let same_minute = |v: &serde_json::Value| v.get("inicio_s").and_then(|x| x.as_f64()).unwrap_or(-1.0) as i64 / 60;
+    let same_minute = |v: &serde_json::Value| {
+        v.get("inicio_s").and_then(|x| x.as_f64()).unwrap_or(-1.0) as i64 / 60
+    };
     let same = prev.get("tarea") == row.get("tarea")
         && prev.get("resultado") == row.get("resultado")
         && prev.get("ppid") == row.get("ppid")
@@ -753,8 +851,14 @@ fn merge_omitted(path: &Path, row: &serde_json::Value) -> bool {
     }
     let n = prev.get("n").and_then(|v| v.as_u64()).unwrap_or(1) + 1;
     prev["n"] = n.into();
-    let sum = prev.get("duracion_ms").and_then(|v| v.as_f64()).unwrap_or(0.0)
-        + row.get("duracion_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let sum = prev
+        .get("duracion_ms")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0)
+        + row
+            .get("duracion_ms")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
     prev["duracion_ms"] = (((sum * 1000.0).round()) / 1000.0).into();
     if let (Some(a), Some(b)) = (
         prev.get("cpu_ms").and_then(|v| v.as_f64()),
@@ -813,15 +917,29 @@ fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> Verdict {
         payload["marca"] = marca.into();
     }
     let answer = relay_dist::skill::atender(&payload).unwrap_or(serde_json::Value::Null);
-    match answer.get("decision").and_then(|d| d.as_str()).unwrap_or("") {
+    match answer
+        .get("decision")
+        .and_then(|d| d.as_str())
+        .unwrap_or("")
+    {
         "al_dia" => {
-            if answer.get("recompilar").and_then(|r| r.as_bool()).unwrap_or(false) {
+            if answer
+                .get("recompilar")
+                .and_then(|r| r.as_bool())
+                .unwrap_or(false)
+            {
                 if let Err(detail) = recompile(skill) {
                     let first = detail.lines().next().unwrap_or("falló");
-                    let aviso = relay_dist::skill::atender(&serde_json::json!({"op": "skill.binario_viejo", "detalle": first}))
-                        .ok()
-                        .and_then(|r| r.get("mensaje").and_then(|m| m.as_str()).map(str::to_string))
-                        .unwrap_or_else(|| format!("binario de la skill viejo: {first}"));
+                    let aviso = relay_dist::skill::atender(
+                        &serde_json::json!({"op": "skill.binario_viejo", "detalle": first}),
+                    )
+                    .ok()
+                    .and_then(|r| {
+                        r.get("mensaje")
+                            .and_then(|m| m.as_str())
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| format!("binario de la skill viejo: {first}"));
                     warn_blocked(mailbox, &aviso, Some(&foto.head));
                 }
             }
@@ -830,10 +948,18 @@ fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> Verdict {
         "silencio" => held(None, "al día"),
         "rechazo" => {
             let cause = answer.get("causa").and_then(|c| c.as_str()).unwrap_or("");
-            let message = answer.get("mensaje").and_then(|m| m.as_str()).map(str::to_string).unwrap_or_default();
+            let message = answer
+                .get("mensaje")
+                .and_then(|m| m.as_str())
+                .map(str::to_string)
+                .unwrap_or_default();
             warn_blocked(mailbox, &message, Some(&foto.remote));
             held(
-                if message.is_empty() { None } else { Some(message) },
+                if message.is_empty() {
+                    None
+                } else {
+                    Some(message)
+                },
                 &format!("bloqueado: {cause}"),
             )
         }
@@ -842,13 +968,24 @@ fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> Verdict {
             if let Some(held_sha) = retenida.as_deref() {
                 warn_blocked(mailbox, &mensaje_retenida, Some(held_sha));
                 if destino == foto.head {
-                    return held(None, &format!("retenida {}", &held_sha[..held_sha.len().min(12)]));
+                    return held(
+                        None,
+                        &format!("retenida {}", &held_sha[..held_sha.len().min(12)]),
+                    );
                 }
             }
             if destino == foto.head {
                 return held(None, "al día");
             }
-            match advance_skill(skill, &foto.remote, if destino.is_empty() { None } else { Some(destino.as_str()) }) {
+            match advance_skill(
+                skill,
+                &foto.remote,
+                if destino.is_empty() {
+                    None
+                } else {
+                    Some(destino.as_str())
+                },
+            ) {
                 Ok(nuevo) => {
                     let cost = match retenida {
                         Some(h) => format!("retenida {}", &h[..h.len().min(12)]),
@@ -889,14 +1026,24 @@ pub fn verify(skill: Option<&str>, mailbox: Option<&str>, force: bool) -> Verdic
 }
 
 /// Single advance point of the installed skill: fetch + gate.
-pub fn synchronize(skill: Option<&str>, mailbox: Option<&str>, force: bool, consumer: bool, started_ms: Option<f64>) -> Verdict {
+pub fn synchronize(
+    skill: Option<&str>,
+    mailbox: Option<&str>,
+    force: bool,
+    consumer: bool,
+    started_ms: Option<f64>,
+) -> Verdict {
     let skill = match skill.map(str::to_string).or_else(|| skill_dir().ok()) {
         Some(s) => s,
         None => {
             return unset();
         }
     };
-    let root = if consumer { mailbox.map(str::to_string) } else { None };
+    let root = if consumer {
+        mailbox.map(str::to_string)
+    } else {
+        None
+    };
     if consumer && merge_locked() {
         let verdict = unset();
         note_cost(root.as_deref(), started_ms, "omitido: merge en curso");
@@ -945,7 +1092,10 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("skill_al_dia: falta la ruta del buzón");
         return 2;
     };
-    let started = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).ok();
+    let started = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .ok();
     let verdict = synchronize(None, Some(&root), force, true, started);
     if let Some(message) = verdict.rejection {
         println!("{message}");
@@ -973,7 +1123,11 @@ mod pruebas {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .expect("git runs");
-        assert!(salida.status.success(), "{}", String::from_utf8_lossy(&salida.stderr));
+        assert!(
+            salida.status.success(),
+            "{}",
+            String::from_utf8_lossy(&salida.stderr)
+        );
     }
 
     fn cabeza(repo: &Path, rev: &str) -> String {
@@ -993,11 +1147,19 @@ mod pruebas {
         std::fs::create_dir_all(&inbox).expect("inbox");
         git(&origin, &["init", "-q", "--bare", "-b", "main"]);
         relay_core::testkit::git::init(&seed, "f.txt", "one\n").expect("init");
-        git(&seed, &["remote", "add", "origin", &origin.to_string_lossy()]);
+        git(
+            &seed,
+            &["remote", "add", "origin", &origin.to_string_lossy()],
+        );
         git(&seed, &["push", "-q", "origin", "main"]);
         git(
             base.path(),
-            &["clone", "-q", &origin.to_string_lossy(), &checkout.to_string_lossy()],
+            &[
+                "clone",
+                "-q",
+                &origin.to_string_lossy(),
+                &checkout.to_string_lossy(),
+            ],
         );
         relay_core::testkit::git::cometer(&seed, "f.txt", "one\ntwo\n", "second").expect("cometer");
         git(&seed, &["push", "-q", "origin", "main"]);
@@ -1059,7 +1221,8 @@ mod pruebas {
         assert!(!merge_omitted(&path, &row));
         std::fs::write(&path, row.to_string() + "\n").unwrap();
         assert!(merge_omitted(&path, &row));
-        let folded: serde_json::Value = serde_json::from_str(std::fs::read_to_string(&path).unwrap().trim()).unwrap();
+        let folded: serde_json::Value =
+            serde_json::from_str(std::fs::read_to_string(&path).unwrap().trim()).unwrap();
         assert_eq!(folded.get("n").and_then(|v| v.as_u64()), Some(2));
         std::fs::remove_dir_all(&dir).ok();
     }
