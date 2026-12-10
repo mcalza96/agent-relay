@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::cuota::registros;
 use super::tick::qdir;
 use crate::vida::{estado, vida, Estado, Observado};
-use crate::vida_lecturas::{en_cola, en_gate, firmado, procesados};
+use crate::vida_lecturas::{procesados, Lecturas};
 
 /// The launch-log entries whose life counts for the quota, plus the claims
 /// not logged yet. `corriendo` is the harness answer for one entry
@@ -48,9 +48,9 @@ pub fn con_vida(
     corriendo: &dyn Fn(&Value) -> Option<bool>,
     cupo: bool,
 ) -> Vec<Value> {
-    let gestion = root.parent().unwrap_or(root).to_path_buf();
     let base = relay_log::conectar(&relay_log::ruta_db(root)).ok();
     let hechos = procesados(root);
+    let leido = Lecturas::leer(root);
     log.iter()
         .filter(|e| {
             let campo = |k: &str| e.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
@@ -64,16 +64,16 @@ pub fn con_vida(
             };
             let o = Observado {
                 recibo: recibo.as_ref(),
-                en_cola: &|| en_cola(root, pid, ticket),
+                en_cola: &|| leido.en_cola(pid, ticket),
                 lanzado: &|| true,
-                en_gate: &|| en_gate(&gestion, pid, ticket),
+                en_gate: &|| leido.en_gate(pid, ticket),
                 procesado: &|s| hechos.contains(s),
-                firmado: &|pr| firmado(&gestion, pr),
+                firmado: &|pr| leido.firmado(pr),
                 corriendo: &|| corriendo(e),
                 nacio_muerta: &|| false,
             };
             let (est, visto) = estado(e, &o);
-            cuenta(est, visto, cupo, &|| en_gate(&gestion, pid, ticket))
+            cuenta(est, visto, cupo, &|| leido.en_gate(pid, ticket))
         })
         .cloned()
         .collect()
