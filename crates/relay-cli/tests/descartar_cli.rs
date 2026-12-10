@@ -245,18 +245,24 @@ fn a_refused_discard_still_frees_declared_build_dirs() {
     assert!(m.dir.join("kept.rs").is_file(), "tracked files stay");
     assert!(m.dir.exists(), "the worktree itself stays");
 
-    // Without `[resources]` the same refusal keeps everything, as before.
+    // Without `[resources]` the same refusal still frees the fixed `target/`,
+    // keeping code and worktree (DESCARTE-LIBERA-TARGET).
     let intacto = Mundo::nuevo();
     std::fs::remove_file(intacto.root.join(".lanzar").join(".aviso-dev")).unwrap();
     std::fs::create_dir_all(intacto.dir.join("target")).unwrap();
+    std::fs::write(intacto.dir.join("target").join("blob.o"), b"output").unwrap();
+    std::fs::write(intacto.dir.join("kept.rs"), b"tracked").unwrap();
     let (code, _, err) = intacto.descartar(ID, "ocupada");
     assert_eq!(code, 2, "{err}");
     assert!(
-        intacto.dir.join("target").is_dir(),
-        "nothing declared, nothing removed"
+        !intacto.dir.join("target").exists(),
+        "the fixed target goes even with nothing declared"
     );
+    assert!(intacto.dir.join("kept.rs").is_file(), "tracked files stay");
+    assert!(intacto.dir.exists(), "the worktree itself stays");
 
-    // Absolute and `..` declarations never leave the worktree.
+    // Absolute and `..` declarations never leave the worktree; other
+    // undeclared output stays, but the fixed `target/` still goes.
     let escapes = Mundo::nuevo();
     std::fs::remove_file(escapes.root.join(".lanzar").join(".aviso-dev")).unwrap();
     std::fs::create_dir_all(escapes.app.join(".agent-relay")).unwrap();
@@ -268,12 +274,17 @@ fn a_refused_discard_still_frees_declared_build_dirs() {
     let sibling = escapes.dir.parent().unwrap().join("outside-sibling");
     std::fs::create_dir_all(&sibling).unwrap();
     std::fs::create_dir_all(escapes.dir.join("target")).unwrap();
+    std::fs::create_dir_all(escapes.dir.join("dist")).unwrap();
     let (code, _, err) = escapes.descartar(ID, "ocupada");
     assert_eq!(code, 2, "{err}");
     assert!(sibling.is_dir(), "outside the worktree stays");
     assert!(
-        escapes.dir.join("target").is_dir(),
-        "undeclared output stays"
+        !escapes.dir.join("target").exists(),
+        "the fixed target goes even when undeclared"
+    );
+    assert!(
+        escapes.dir.join("dist").is_dir(),
+        "other undeclared output stays"
     );
 }
 
@@ -361,4 +372,27 @@ fn detener_is_native_and_discards_a_stopped_dev() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "descartado");
     assert!(!m.dir.exists() && !m.rama());
+}
+
+/// DESCARTE-LIBERA-TARGET: a successful discard reports the freed bytes in
+/// the JSON output; without `target/` it reports zero and never fails.
+#[test]
+fn a_successful_discard_reports_the_freed_target_bytes() {
+    let m = Mundo::nuevo();
+    std::fs::create_dir_all(m.dir.join("target")).unwrap();
+    std::fs::write(m.dir.join("target").join("blob.o"), vec![0u8; 1234]).unwrap();
+    let (code, v, err) = m.descartar(ID, "base vieja");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["status"], "descartado");
+    assert!(
+        v["target_liberado"].as_u64().is_some_and(|n| n >= 1234),
+        "{v}"
+    );
+    assert_eq!(m.recibo()["target_liberado"], v["target_liberado"]);
+    assert!(!m.dir.exists(), "the worktree still retires as before");
+
+    let otro = Mundo::nuevo();
+    let (code, v, err) = otro.descartar(ID, "base vieja");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["target_liberado"], json!(0), "no target, no failure");
 }
