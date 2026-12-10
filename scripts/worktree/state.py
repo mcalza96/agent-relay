@@ -17,7 +17,8 @@ from datetime import datetime, timezone
 from core.paths import QUEUE_DIRNAME
 from core.worktree_marker import MARKER, _gitdir, gitdir, metadata  # CORTE-CAPAS-CORE: capa 0
 from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, _id, _line_path,
-                          _recibos_de, launch_records, line, recibos)  # CORTE-CAPAS-MAILBOX: capa 0
+                          launch_records, line, recibos)  # CORTE-CAPAS-MAILBOX: capa 0
+from core.lecturas import _recibos_de  # CORTE-HUBS: el lote vive en capa 0
 from core import receipt_contract as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 

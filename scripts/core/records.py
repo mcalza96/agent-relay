@@ -29,7 +29,7 @@ from core.paths import QUEUE_DIRNAME, eventos_db as _ruta_eventos_db, REPO as _R
 from core.lecturas import (
     DURACIONES, VENTANA_TEST, _ventana_por_id, indices_ventana_duraciones,
     _CONGELA_RE, _CONGELA_PARA_RE, _CONGELA_DUENO_RE, _CONGELA_ESTADO_RE,
-    congelamientos, congelado, firma_recibos,
+    congelamientos, congelado, _recibo_de,
 )
 
 # CORTE-CAPAS-MAILBOX: la cola y sus lectores bajan a capa 0. `dw.nucleo` y el
@@ -901,96 +901,17 @@ def _firma_pedido(root: str, pid: str) -> tuple:
     return tuple(firma)
 
 
-# CORTE-HUBS (RUST-93B2): el motor vivía en store, que se borra en este
-# corte. `estado_recibo`, `_recibos_de` y `_mostrar_recibo` se mudan aquí
-# con la misma lógica: mismo payload `vida.estado`, misma llamada
-# `request show` en lote con el mismo fallback por id, misma rama del
-# puerto (`activas` + `nacio_muerta`). Única copia: no duplicar en otro módulo.
+# CORTE-HUBS (RUST-93B2): la decisión vivía en store, que se borra en este
+# corte. `estado_recibo` se muda aquí con la misma lógica: mismo payload
+# `vida.estado`, misma rama del puerto (`activas` + `nacio_muerta`). La
+# lectura (lote `request show` con repliegue a archivo) vive en
+# `core.lecturas` (capa 0): misma pertenencia, sin duplicar.
 # Conjuntos de store (la clasificación no la expone ningún op del puente:
 # `vida.estado` devuelve el estado crudo): misma pertenencia.
 TERMINALES = frozenset({"cerrado", "sin_entrega", "descartado", "superseded"})
 CON_RECIBO = frozenset({"entregado", "integrado", "registrado", "firmado",
                         "mergeado", "cerrado", "descartado", "superseded",
                         "excepcion"})
-
-_recibos_por_firma: dict = {}
-
-
-def _rutas_recibos(root: str) -> list:
-    base = Path(root) / LANZAR_DIR
-    try:
-        rutas = list(base.glob("*.delivery"))
-    except OSError:
-        rutas = []
-    try:
-        rutas += list((base / "archivo").rglob("*.delivery"))
-    except OSError:
-        pass
-    return sorted(set(rutas))
-
-
-def _ruta_delivery(root: str, pid: str) -> str | None:
-    """`.delivery` vivo, si no el archivado; None sin recibo."""
-    base = os.path.join(str(root), LANZAR_DIR)
-    viva = os.path.join(base, f"{pid}.delivery")
-    if os.path.isfile(viva):
-        return viva
-    archivo = os.path.join(base, "archivo")
-    candidatos = []
-    try:
-        for dirpath, _, filenames in os.walk(archivo):
-            if f"{pid}.delivery" in filenames:
-                candidatos.append(os.path.join(dirpath, f"{pid}.delivery"))
-    except OSError:
-        pass
-    return sorted(candidatos)[0] if candidatos else None
-
-
-def _leer_delivery(root: str, pid: str) -> dict | None:
-    ruta = _ruta_delivery(root, pid)
-    if ruta is None:
-        return None
-    try:
-        with open(ruta, encoding="utf-8") as f:
-            datos = json.load(f)
-    except (OSError, ValueError):
-        return None
-    return datos if isinstance(datos, dict) else None
-
-
-def _mostrar_recibo(root: str, pid: str) -> dict | None:
-    """Un recibo por el puente; sin binario o puente viejo, el archivo."""
-    if not pid:
-        return None
-    try:
-        from core import rust_puente  # perezoso: el puente es cliente, no capa 0
-        datos = rust_puente.llamar("request show", {"id": pid, "inbox": str(root)})
-    except RuntimeError:
-        datos = _leer_delivery(root, pid)
-    return datos if isinstance(datos, dict) else None
-
-
-def _recibos_de(root: str) -> dict:
-    """Foto barata por firma; el contenido sale del puente en lote."""
-    ck, sello = os.path.realpath(root), firma_recibos(root)
-    anterior = _recibos_por_firma.get(ck)
-    if anterior is None or anterior[0] != sello:
-        recibos = {}
-        rutas = _rutas_recibos(root)
-        try:  # PANEL-RECIBOS-LOTE: una llamada; un binario viejo la ignora por id
-            from core import rust_puente  # perezoso: el puente es cliente, no capa 0
-            lote = rust_puente.llamar(
-                "request show",
-                {"ids": [p.stem for p in rutas], "inbox": str(root)})["recibos"]
-        except (RuntimeError, KeyError, TypeError):
-            lote = {}
-        for path in rutas:
-            datos = lote[path.stem] if path.stem in lote else _mostrar_recibo(root, path.stem)
-            if not isinstance(datos, dict):
-                continue
-            recibos[datos.get("id") or path.stem] = (datos, str(path))
-        anterior = _recibos_por_firma[ck] = (sello, recibos)
-    return anterior[1]
 
 
 def _entrada(root: str, pedido, lector=None) -> dict:
@@ -999,35 +920,6 @@ def _entrada(root: str, pedido, lector=None) -> dict:
     pid = str(pedido)
     registros = lector.lanzamientos(root) if lector is not None else launch_records(root)
     return next((e for e in registros if e.get("id") == pid), {"id": pid})
-
-
-def _recibo_de(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
-    if not pid and not ticket:
-        return None
-    objetivo = os.path.basename(str(ruta)) if ruta else None
-    if lector is not None:
-        if pid:
-            found = lector.recibos(root).get(pid)
-            if found:
-                return found[0]
-            if objetivo:
-                return lector.por_ruta(root).get(objetivo)
-            return None
-        return lector.por_ticket(root).get(ticket, (None,))[0] if ticket else None
-    if pid:
-        datos = _mostrar_recibo(root, pid)
-        if datos is None:
-            datos = _recibos_de(root).get(pid, (None,))[0]
-        if datos is not None:
-            return datos
-        if not objetivo:
-            return None
-        return next((d for d, p in _recibos_de(root).values()
-                     if os.path.basename(p) == objetivo), None)
-    if ticket:
-        return next((datos for datos, _ in _recibos_de(root).values()
-                     if datos.get("ticket") == ticket), None)
-    return None
 
 
 def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,

@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+from pathlib import Path
 
 import core.projects as proyectos
 
@@ -218,3 +219,120 @@ def finales_recibos(indice: dict) -> set:
     from core.records import FINAL  # perezoso: ver arriba
     return {pid for pid, (datos, path) in indice.items()
             if datos.get("status") in FINAL or os.sep + "archivo" + os.sep in path}
+
+
+# CORTE-HUBS (RUST-93B2): lectura de recibos por el puente con repliegue a
+# archivo (antes `messaging/store.py`, vía `core.records`). Capa 0: no importa
+# worktree ni records al cargar (LANZAR_DIR llega perezoso). Caché propia
+# (`_recibos_puente_por_firma`), separada de `_recibos_por_firma`: la fuente
+# difiere (puente en lote vs archivos), aunque la firma sea la misma.
+_recibos_puente_por_firma: dict = {}
+
+
+def _rutas_recibos(root: str) -> list:
+    from core.records import LANZAR_DIR  # perezoso: records ya importa este módulo
+    base = Path(root) / LANZAR_DIR
+    try:
+        rutas = list(base.glob("*.delivery"))
+    except OSError:
+        rutas = []
+    try:
+        rutas += list((base / "archivo").rglob("*.delivery"))
+    except OSError:
+        pass
+    return sorted(set(rutas))
+
+
+def _ruta_delivery(root: str, pid: str) -> str | None:
+    """`.delivery` vivo, si no el archivado; None sin recibo."""
+    from core.records import LANZAR_DIR  # perezoso: ver arriba
+    base = os.path.join(str(root), LANZAR_DIR)
+    viva = os.path.join(base, f"{pid}.delivery")
+    if os.path.isfile(viva):
+        return viva
+    archivo = os.path.join(base, "archivo")
+    candidatos = []
+    try:
+        for dirpath, _, filenames in os.walk(archivo):
+            if f"{pid}.delivery" in filenames:
+                candidatos.append(os.path.join(dirpath, f"{pid}.delivery"))
+    except OSError:
+        pass
+    return sorted(candidatos)[0] if candidatos else None
+
+
+def _leer_delivery(root: str, pid: str) -> dict | None:
+    ruta = _ruta_delivery(root, pid)
+    if ruta is None:
+        return None
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return datos if isinstance(datos, dict) else None
+
+
+def _mostrar_recibo(root: str, pid: str) -> dict | None:
+    """Un recibo por el puente; sin binario o puente viejo, el archivo."""
+    if not pid:
+        return None
+    try:
+        from core import rust_puente  # perezoso: el puente es cliente, no capa 0
+        datos = rust_puente.llamar("request show", {"id": pid, "inbox": str(root)})
+    except RuntimeError:
+        datos = _leer_delivery(root, pid)
+    return datos if isinstance(datos, dict) else None
+
+
+def _recibos_de(root: str) -> dict:
+    """Foto barata por firma; el contenido sale del puente en lote."""
+    ck, sello = os.path.realpath(root), firma_recibos(root)
+    anterior = _recibos_puente_por_firma.get(ck)
+    if anterior is None or anterior[0] != sello:
+        recibos = {}
+        rutas = _rutas_recibos(root)
+        try:  # PANEL-RECIBOS-LOTE: una llamada; un binario viejo la ignora por id
+            from core import rust_puente  # perezoso: el puente es cliente, no capa 0
+            lote = rust_puente.llamar(
+                "request show",
+                {"ids": [p.stem for p in rutas], "inbox": str(root)})["recibos"]
+        except (RuntimeError, KeyError, TypeError):
+            lote = {}
+        for path in rutas:
+            datos = lote[path.stem] if path.stem in lote else _mostrar_recibo(root, path.stem)
+            if not isinstance(datos, dict):
+                continue
+            recibos[datos.get("id") or path.stem] = (datos, str(path))
+        anterior = _recibos_puente_por_firma[ck] = (sello, recibos)
+    return anterior[1]
+
+
+def _recibo_de(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
+    if not pid and not ticket:
+        return None
+    objetivo = os.path.basename(str(ruta)) if ruta else None
+    if lector is not None:
+        if pid:
+            found = lector.recibos(root).get(pid)
+            if found:
+                return found[0]
+            if objetivo:
+                return lector.por_ruta(root).get(objetivo)
+            return None
+        return lector.por_ticket(root).get(ticket, (None,))[0] if ticket else None
+    if pid:
+        datos = _mostrar_recibo(root, pid)
+        if datos is None:
+            # Legado con id interno distinto del archivo: la foto lo indexa igual.
+            datos = _recibos_de(root).get(pid, (None,))[0]
+        if datos is not None:
+            return datos
+        if not objetivo:
+            return None
+        return next((d for d, p in _recibos_de(root).values()
+                     if os.path.basename(p) == objetivo), None)
+    if ticket:
+        return next((datos for datos, _ in _recibos_de(root).values()
+                     if datos.get("ticket") == ticket), None)
+    return None
