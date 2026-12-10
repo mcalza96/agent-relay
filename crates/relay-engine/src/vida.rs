@@ -133,6 +133,13 @@ pub fn estado(entry: &Value, o: &Observado) -> (Estado, bool) {
     if pid.is_none() {
         return (Estado::Lanzado, false);
     }
+    // M-2933 (pedido nonato): un registro del log sin sesión nunca arrancó:
+    // no guarda cupo ni bloquea su ticket. Los `.json` en cola sin sesión
+    // siguen `encolado` (volvieron arriba por `en_cola`) y un recibo sin
+    // sesión ya volvió por `de_recibo`.
+    if sid.is_none() && (o.lanzado)() {
+        return (Estado::SinEntrega, true);
+    }
     if sid.is_some_and(|s| (o.procesado)(s)) {
         return (Estado::SinEntrega, true);
     }
