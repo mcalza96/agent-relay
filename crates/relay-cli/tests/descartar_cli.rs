@@ -342,3 +342,23 @@ fn a_launched_discard_goes_terminal_in_the_table_and_leaves_vivos() {
         "sigue en vivos"
     );
 }
+
+/// 2026-12-10 (M-11150): `--detener` routed to the Python harness, whose
+/// opencode adapter was retired, so no live dev could be discarded. It is
+/// native now: with no live `opencode run` for the request there is nothing
+/// to interrupt and the discard proceeds.
+#[test]
+fn detener_is_native_and_discards_a_stopped_dev() {
+    let m = Mundo::nuevo();
+    let (code, v, err) = m.cli(&[
+        "descartar",
+        "--pedido",
+        ID,
+        "--motivo",
+        "parar",
+        "--detener",
+    ]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["status"], "descartado");
+    assert!(!m.dir.exists() && !m.rama());
+}

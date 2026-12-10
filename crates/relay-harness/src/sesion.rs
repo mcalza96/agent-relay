@@ -324,6 +324,35 @@ pub fn interrumpir_opencode(binario: &str, sesion: &str) -> Result<(), String> {
     })
 }
 
+/// PIDs of the live `opencode run` processes whose command line carries
+/// `marca` (a dev's request id is in its run title).
+#[must_use]
+pub fn pids_corrida(marca: &str) -> Vec<i32> {
+    if marca.is_empty() {
+        return Vec::new();
+    }
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-Ao", "pid=,args="])
+        .stdin(std::process::Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let (pid, args) = l.trim_start().split_once(' ')?;
+            let mut partes = args.split_whitespace();
+            let es_run = partes.next().is_some_and(|p| {
+                p.rsplit('/')
+                    .next()
+                    .is_some_and(|n| n.starts_with("opencode"))
+            }) && partes.next() == Some("run");
+            (es_run && args.contains(marca)).then(|| pid.parse().ok())?
+        })
+        .collect()
+}
+
 /// Command lines of the live `opencode run` processes; `None` when `ps`
 /// cannot answer (then no busy session is judged orphaned).
 fn corridas_vivas() -> Option<Vec<String>> {
