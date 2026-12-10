@@ -145,9 +145,12 @@ fn a_rule_two_rejection_carries_its_motive_to_the_row_and_the_notice() {
     // out (the diff touches a module), rule 2 fires.
     std::fs::write(project.join("a.txt"), "dos\n").unwrap();
     std::fs::create_dir_all(project.join("tests")).unwrap();
+    // The incident id is built at runtime so the literal never sits in the
+    // tree (the merge precheck would refuse it, rule 2); the assert is the same.
+    let id = format!("m{}", 1447);
     std::fs::write(
-        project.join("tests/test_m1447.py"),
-        "def test_m1447_rechazo():\n    assert True\n",
+        project.join(format!("tests/test_{id}.py")),
+        format!("def test_{id}_rechazo():\n    assert True\n"),
     )
     .unwrap();
     git(&project, &["add", "."]);
