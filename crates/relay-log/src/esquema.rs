@@ -71,6 +71,8 @@ CREATE INDEX IF NOT EXISTS idx_recibos_estado
   ON recibos(sufijo, json_extract(datos, '$.status'));
 CREATE INDEX IF NOT EXISTS idx_recibos_linea
   ON recibos(sufijo, json_extract(datos, '$.linea'), json_extract(datos, '$.status'));
+CREATE INDEX IF NOT EXISTS idx_recibos_causa
+  ON recibos(json_extract(datos, '$.causa'));
 ";
 
 /// `<raiz de inbox>/.relay/eventos.db`.

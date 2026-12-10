@@ -8,7 +8,7 @@ use relay_harness::sesion::Opencode;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-const VALORES: [&str; 7] = [
+const VALORES: [&str; 8] = [
     "--pm",
     "--ticket",
     "--prompt",
@@ -16,6 +16,7 @@ const VALORES: [&str; 7] = [
     "--repo",
     "--linea",
     "--harness",
+    "--causa",
 ];
 
 /// The relay that runs the consumer: the installed skill's binary, never the
@@ -83,8 +84,28 @@ pub fn run(args: &[String]) -> i32 {
         flags.get("--ticket"),
         flags.get("--prompt"),
     ) else {
-        eprintln!("usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--linea L] [--harness H] [--retry]");
+        eprintln!("{}", relay_log::launch_usage());
         return 2;
+    };
+    // A retry relaunches with a cause from the closed list only (no free
+    // text): without it the superseded event could not be counted per day.
+    let cause = match (retry, flags.get("--causa").copied()) {
+        (true, Some(raw)) => match relay_log::parse_relaunch_cause(raw) {
+            Some(cause) => Some(cause),
+            None => {
+                eprintln!("{}", relay_log::launch_usage());
+                return 2;
+            }
+        },
+        (true, None) => {
+            eprintln!("{}", relay_log::launch_usage());
+            return 2;
+        }
+        (false, None) => None,
+        (false, Some(_)) => {
+            eprintln!("{}", relay_log::launch_usage());
+            return 2;
+        }
     };
     let root = Path::new(root);
     let q = Pedido {
@@ -94,6 +115,7 @@ pub fn run(args: &[String]) -> i32 {
         prompt,
         sender: flags.get("--from").copied(),
         retry,
+        cause,
         project: flags.get("--repo").copied(),
         linea: flags.get("--linea").copied(),
         harness: flags.get("--harness").copied(),

@@ -36,6 +36,8 @@ pub struct Pedido<'a> {
     pub prompt: &'a str,
     pub sender: Option<&'a str>,
     pub retry: bool,
+    /// Closed relaunch cause, required when `retry` (RELANZAR-MOTIVO).
+    pub cause: Option<&'a str>,
     pub project: Option<&'a str>,
     pub linea: Option<&'a str>,
     pub harness: Option<&'a str>,
@@ -186,8 +188,9 @@ fn cambio(a: &str, datos: Map<String, Value>) -> Cambio {
     }
 }
 
-/// `_superseder_bloqueado`: the `.blocked` request goes terminal.
-fn superseder(root: &Path, pid: &str, nuevo: &str) -> Result<(), String> {
+/// `_superseder_bloqueado`: the `.blocked` request goes terminal with the
+/// relaunch cause (RELANZAR-MOTIVO), so the per-day reader can count it.
+fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> Result<(), String> {
     let actual = relay_log::conectar(&relay_log::ruta_db(root))
         .ok()
         .zip(relay_core::ids::PedidoId::nuevo(pid).ok())
@@ -217,6 +220,9 @@ fn superseder(root: &Path, pid: &str, nuevo: &str) -> Result<(), String> {
     }
     let mut d = Map::new();
     d.insert("superseded_by".into(), json!(nuevo));
+    if let Some(cause) = cause {
+        d.insert("causa".into(), json!(cause));
+    }
     actualizar(root, pid, &cambio("superseded", d), "lanzar")?;
     // The transition frees what the request owned, as `entregar` does: a
     // superseded worktree has nobody left to work in it (RESOURCES-LIFECYCLE).
@@ -291,6 +297,17 @@ pub fn trabajo_por_rescatar(root: &Path, entry: &Value) -> bool {
 
 /// Enqueues the request and returns its id, or the refusal text.
 pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
+    // A retry without a closed cause is refused with the exact usage: the
+    // cause lands in every superseded event below, and without it the
+    // per-day reader could not account the relaunch (RELANZAR-MOTIVO).
+    let cause = if q.retry {
+        match q.cause.and_then(relay_log::parse_relaunch_cause) {
+            Some(cause) => Some(cause),
+            None => return Err(relay_log::launch_usage()),
+        }
+    } else {
+        None
+    };
     let (prompt, project) = validar(q)?;
     let root = real(q.root);
     let linea = linea_de(q, &root, &project)?;
@@ -384,10 +401,10 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         (uniq, data, bloqueados, supersedables, conservados)
     };
     for pid in bloqueados {
-        superseder(&root, &pid, &uniq)?;
+        superseder(&root, &pid, &uniq, cause)?;
     }
     for pid in &supersedables {
-        superseder(&root, pid, &uniq)?;
+        superseder(&root, pid, &uniq, cause)?;
     }
     if !conservados.is_empty() {
         let aviso = json!({

@@ -10,18 +10,23 @@ use descartar_mundo::{correr, en_cola, Mundo, ID};
 use serde_json::json;
 
 /// Was `DescartarPendienteTest`: a never-launched request leaves the queue
-/// as `.json.discarded` with its reason; idempotent; blocked too; nothing
-/// registered fails as before; the reason is required.
+/// as `.json.discarded` with its cause, projected so the cause lands in the
+/// transition event; idempotent; blocked too; nothing registered fails as
+/// before; the closed cause is required.
 #[test]
 fn a_pending_or_blocked_request_is_discarded_from_the_queue() {
     let m = Mundo::nuevo();
     let id = "T-9--PM-a--001";
     let pendiente = en_cola(&m, &format!("{id}.json"), "pending");
-    let (code, v, err) = m.descartar(id, "ya no");
+    let (code, v, err) = m.descartar(id, "bug-flujo");
     assert_eq!(code, 0, "{err}");
     assert_eq!(
-        (v["status"].as_str(), v["motivo"].as_str()),
-        (Some("discarded"), Some("ya no"))
+        (
+            v["status"].as_str(),
+            v["causa"].as_str(),
+            v["motivo"].as_str()
+        ),
+        (Some("discarded"), Some("bug-flujo"), Some("bug-flujo"))
     );
     assert!(!pendiente.exists());
     assert!(m
@@ -29,20 +34,20 @@ fn a_pending_or_blocked_request_is_discarded_from_the_queue() {
         .join(".lanzar")
         .join(format!("{id}.json.discarded"))
         .is_file());
-    let (code, v, err) = m.descartar(id, "otra vez");
-    assert_eq!((code, v["motivo"].as_str()), (0, Some("ya no")), "{err}");
+    let (code, v, err) = m.descartar(id, "rojo-dev");
+    assert_eq!((code, v["causa"].as_str()), (0, Some("bug-flujo")), "{err}");
 
     let otro = Mundo::nuevo();
     let bloqueado = en_cola(&otro, &format!("{id}.json.blocked"), "blocked");
-    let (code, v, err) = otro.descartar(id, "bloqueado");
+    let (code, v, err) = otro.descartar(id, "choque-pr");
     assert_eq!(
-        (code, v["status"].as_str()),
-        (0, Some("discarded")),
+        (code, v["status"].as_str(), v["causa"].as_str()),
+        (0, Some("discarded"), Some("choque-pr")),
         "{err}"
     );
     assert!(!bloqueado.exists());
 
-    let (code, _, err) = otro.descartar("T-8--PM-a--001", "nada");
+    let (code, _, err) = otro.descartar("T-8--PM-a--001", "premisa-falsa");
     assert_eq!(code, 2);
     assert!(
         err.contains("pedido sin lanzamiento único registrado"),
@@ -50,7 +55,7 @@ fn a_pending_or_blocked_request_is_discarded_from_the_queue() {
     );
     let (code, _, err) = otro.descartar(id, "  ");
     assert_eq!(code, 2);
-    assert!(err.contains("descartar exige --motivo no vacío"), "{err}");
+    assert!(err.contains("usage: relay dev_worktree descartar"), "{err}");
 }
 
 /// Was `DescartarSinReciboTest` and `AbortarPreEntregaTest`: without a
@@ -60,30 +65,28 @@ fn a_pending_or_blocked_request_is_discarded_from_the_queue() {
 #[test]
 fn without_a_delivery_the_worktree_and_branch_go_and_the_receipt_says_discarded() {
     let m = Mundo::nuevo();
-    let (code, v, err) = m.descartar(ID, "base vieja");
+    let (code, v, err) = m.descartar(ID, "rojo-dev");
     assert_eq!(code, 0, "{err}");
-    assert_eq!(v["status"], "descartado");
+    assert_eq!(v["status"], "discartado");
     assert!(!m.dir.exists() && !m.rama());
     let recibo = m.recibo();
     assert_eq!(recibo["status"], "descartado");
-    assert_eq!(recibo["motivo"], "base vieja");
+    assert_eq!(recibo["causa"], "rojo-dev");
+    assert_eq!(recibo["motivo"], "rojo-dev");
     for k in ["project", "branch", "base", "directory", "session"] {
         assert_eq!(recibo[k], m.entry[k], "{k}");
     }
-    let (code, v, err) = m.descartar(ID, "de nuevo");
-    assert_eq!(
-        (code, v["motivo"].as_str()),
-        (0, Some("base vieja")),
-        "{err}"
-    );
+    let (code, v, err) = m.descartar(ID, "bug-flujo");
+    assert_eq!((code, v["causa"].as_str()), (0, Some("rojo-dev")), "{err}");
 
     let stub = Mundo::nuevo();
     let mut lanzado = stub.entry.clone();
     lanzado["status"] = json!("lanzado");
     std::fs::write(stub.ruta(), lanzado.to_string()).unwrap();
-    let (code, _, err) = stub.descartar(ID, "stub");
+    let (code, _, err) = stub.descartar(ID, "alcance-partido");
     assert_eq!(code, 0, "{err}");
     assert_eq!(stub.recibo()["status"], "descartado");
+    assert_eq!(stub.recibo()["causa"], "alcance-partido");
     assert!(!stub.dir.exists() && !stub.rama());
 }
 
@@ -94,7 +97,7 @@ fn without_a_delivery_the_worktree_and_branch_go_and_the_receipt_says_discarded(
 fn an_unobserved_session_refuses_and_keeps_the_worktree() {
     let m = Mundo::nuevo();
     std::fs::remove_file(m.root.join(".lanzar").join(".aviso-dev")).unwrap();
-    let (code, _, err) = m.descartar(ID, "ocupada");
+    let (code, _, err) = m.descartar(ID, "premisa-falsa");
     assert_eq!(code, 2);
     assert!(err.contains("terminada/idle"), "{err}");
     assert!(m.dir.exists() && m.rama() && !m.ruta().exists());
@@ -106,7 +109,7 @@ fn without_a_worktree_nothing_is_aborted() {
     let m = Mundo::nuevo();
     let d = m.dir.to_string_lossy().to_string();
     correr(&m.app, "git", &["worktree", "remove", "--force", &d]);
-    let (code, _, err) = m.descartar(ID, "sin worktree");
+    let (code, _, err) = m.descartar(ID, "bug-flujo");
     assert_eq!(code, 2);
     assert!(
         err.contains("el pedido no tiene worktree: nada que abortar"),
@@ -121,30 +124,32 @@ fn without_a_worktree_nothing_is_aborted() {
 fn a_delivery_is_retired_over_its_commit() {
     let m = Mundo::nuevo();
     m.entregar("delivered");
-    let (code, v, err) = m.descartar(ID, "no se integra");
+    let (code, v, err) = m.descartar(ID, "choque-pr");
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "descartado");
     assert!(!m.dir.exists() && !m.rama());
     let recibo = m.recibo();
     assert_eq!(
-        (recibo["commit"].as_str(), recibo["motivo"].as_str()),
-        (Some(m.tip.as_str()), Some("no se integra"))
+        (recibo["commit"].as_str(), recibo["causa"].as_str()),
+        (Some(m.tip.as_str()), Some("choque-pr"))
     );
 
     let sup = Mundo::nuevo();
     sup.entregar("superseded");
-    let (code, _, err) = sup.descartar(ID, "superada");
+    let (code, _, err) = sup.descartar(ID, "rojo-dev");
     assert_eq!(code, 0, "{err}");
     assert_eq!(sup.recibo()["status"], "descartado");
+    assert_eq!(sup.recibo()["causa"], "rojo-dev");
 
     let verde = Mundo::nuevo();
     verde.entregar("en_gate");
-    let (code, _, err) = verde.descartar(ID, "gate verde sin firma, se relanza");
+    let (code, _, err) = verde.descartar(ID, "bug-flujo");
     assert_eq!(
         code, 0,
         "an en_gate receipt with no live gate row retires: {err}"
     );
     assert_eq!(verde.recibo()["status"], "descartado");
+    assert_eq!(verde.recibo()["causa"], "bug-flujo");
 }
 
 /// Final, foreign and integrated deliveries are not discarded (was
@@ -153,13 +158,13 @@ fn a_delivery_is_retired_over_its_commit() {
 fn closed_verified_or_integrated_deliveries_are_refused() {
     let m = Mundo::nuevo();
     m.entregar("closed");
-    let (code, _, err) = m.descartar(ID, "x");
+    let (code, _, err) = m.descartar(ID, "rojo-dev");
     assert!(code == 2 && err.contains("ya está cerrada"), "{err}");
     let mut verificado = m.recibo();
     verificado["status"] = json!("verified");
     verificado["verified"] = json!(m.tip);
     std::fs::write(m.ruta(), verificado.to_string()).unwrap();
-    let (code, _, err) = m.descartar(ID, "x");
+    let (code, _, err) = m.descartar(ID, "rojo-dev");
     assert!(
         code == 2 && err.contains("termina el cierre con cerrar --pedido"),
         "{err}"
@@ -170,7 +175,7 @@ fn closed_verified_or_integrated_deliveries_are_refused() {
     let mut otra = ajena.recibo();
     otra["branch"] = json!("dev/otra");
     std::fs::write(ajena.ruta(), otra.to_string()).unwrap();
-    let (code, _, err) = ajena.descartar(ID, "x");
+    let (code, _, err) = ajena.descartar(ID, "rojo-dev");
     assert!(
         code == 2 && err.contains("la entrega no corresponde al lanzamiento"),
         "{err}"
@@ -182,7 +187,7 @@ fn closed_verified_or_integrated_deliveries_are_refused() {
     let main = format!("{}:refs/heads/main", integrado.tip);
     correr(&integrado.app, "git", &["push", "-q", "origin", &main]);
     correr(&integrado.app, "git", &["fetch", "-q", "origin"]);
-    let (code, _, err) = integrado.descartar(ID, "x");
+    let (code, _, err) = integrado.descartar(ID, "rojo-dev");
     assert!(
         code == 2 && err.contains("ya está integrado en main: usa cerrar"),
         "{err}"
@@ -207,7 +212,7 @@ fn a_refused_discard_still_frees_declared_build_dirs() {
     std::fs::create_dir_all(m.dir.join("target")).unwrap();
     std::fs::write(m.dir.join("target").join("blob.o"), b"output").unwrap();
     std::fs::write(m.dir.join("kept.rs"), b"tracked").unwrap();
-    let (code, _, err) = m.descartar(ID, "ocupada");
+    let (code, _, err) = m.descartar(ID, "rojo-dev");
     assert_eq!(code, 2);
     assert!(err.contains("terminada/idle"), "{err}");
     assert!(
@@ -221,7 +226,7 @@ fn a_refused_discard_still_frees_declared_build_dirs() {
     let intacto = Mundo::nuevo();
     std::fs::remove_file(intacto.root.join(".lanzar").join(".aviso-dev")).unwrap();
     std::fs::create_dir_all(intacto.dir.join("target")).unwrap();
-    let (code, _, err) = intacto.descartar(ID, "ocupada");
+    let (code, _, err) = intacto.descartar(ID, "rojo-dev");
     assert_eq!(code, 2, "{err}");
     assert!(
         intacto.dir.join("target").is_dir(),
@@ -240,7 +245,7 @@ fn a_refused_discard_still_frees_declared_build_dirs() {
     let sibling = escapes.dir.parent().unwrap().join("outside-sibling");
     std::fs::create_dir_all(&sibling).unwrap();
     std::fs::create_dir_all(escapes.dir.join("target")).unwrap();
-    let (code, _, err) = escapes.descartar(ID, "ocupada");
+    let (code, _, err) = escapes.descartar(ID, "rojo-dev");
     assert_eq!(code, 2, "{err}");
     assert!(sibling.is_dir(), "outside the worktree stays");
     assert!(
@@ -256,17 +261,68 @@ fn a_refused_discard_still_frees_declared_build_dirs() {
 fn un_descartado_logueado_proyecta_el_recibo_no_terminal() {
     let m = Mundo::nuevo();
     m.entregar("delivered");
-    let rancio = json!({"id": ID, "status": "pending", "motivo": "ya no"});
+    let rancio =
+        json!({"id": ID, "status": "pending", "motivo": "premisa-falsa", "causa": "premisa-falsa"});
     std::fs::write(
         m.root.join(".lanzar").join(format!("{ID}.json.discarded")),
         rancio.to_string(),
     )
     .unwrap();
-    let (code, v, err) = m.descartar(ID, "ya no");
+    let (code, v, err) = m.descartar(ID, "premisa-falsa");
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "discarded");
+    assert_eq!(v["causa"], "premisa-falsa");
     assert_eq!(m.recibo()["status"], "discarded");
-    let (code, v, err) = m.descartar(ID, "otra vez");
+    let (code, v, err) = m.descartar(ID, "rojo-dev");
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "discarded");
+    assert_eq!(v["causa"], "premisa-falsa");
+}
+
+/// The exact usage refusing `descartar` without a closed cause.
+const DISCARD_USAGE: &str = "usage: relay dev_worktree descartar <root> --pedido ID --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa}";
+
+#[test]
+fn without_a_cause_descartar_refuses_with_the_exact_usage() {
+    let m = Mundo::nuevo();
+    let (code, _, err) = m.cli(&["descartar", "--pedido", ID]);
+    assert_eq!(code, 2);
+    assert_eq!(err.trim(), DISCARD_USAGE, "{err}");
+}
+
+#[test]
+fn with_a_free_text_cause_descartar_refuses_with_the_exact_usage() {
+    let m = Mundo::nuevo();
+    for raw in ["ya no", "Rojo-dev", ""] {
+        let (code, _, err) = m.cli(&["descartar", "--pedido", ID, "--causa", raw]);
+        assert_eq!(code, 2, "{raw:?}");
+        assert_eq!(err.trim(), DISCARD_USAGE, "{raw:?}: {err}");
+    }
+    assert!(m.dir.exists(), "a refused discard touches nothing");
+}
+
+#[test]
+fn the_cause_lands_in_the_transition_event_and_counts_per_day() {
+    let m = Mundo::nuevo();
+    m.entregar("delivered");
+    let (code, _, err) = m.descartar(ID, "choque-pr");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(m.recibo()["causa"], "choque-pr");
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let events: Vec<String> = base
+        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'recibo.escrito'")
+        .unwrap()
+        .query_map([ID], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        events.iter().any(|d| d.contains("\"causa\":\"choque-pr\"")),
+        "the cause lands in the transition event: {events:?}"
+    );
+    let counts = relay_log::cause_counts_by_day(&base).unwrap();
+    assert_eq!(counts.len(), 1, "{counts:?}");
+    let day = counts.keys().next().unwrap();
+    assert_eq!(day.len(), 10, "{day:?}");
+    assert_eq!(counts[day].get("choque-pr"), Some(&1), "{counts:?}");
 }
