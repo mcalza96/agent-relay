@@ -218,3 +218,122 @@ def finales_recibos(indice: dict) -> set:
     from core.records import FINAL  # perezoso: ver arriba
     return {pid for pid, (datos, path) in indice.items()
             if datos.get("status") in FINAL or os.sep + "archivo" + os.sep in path}
+
+
+# --- Vida del recibo (RUST-93B2-HUBS): cliente delgado, mudado de `messaging.store` ---
+#
+# El binario decide (`relay motor vida.estado` y `relay request show`);
+# aquí solo se arman la carga y la reserva del puerto, como antes. El índice
+# de archivos ya vivía aquí (`indice_recibos_de`, con su caché por firma):
+# la foto por firma del puente lo reusa y solo pisa el contenido con el lote.
+
+_recibos_puente_por_firma: dict = {}
+
+
+def _recibos_de(root: str) -> dict:
+    """Foto barata por firma; el contenido lo pisa el puente cuando responde."""
+    from core import rust_puente  # perezoso: el puente es cliente, no capa 0
+    ck, sello = os.path.realpath(root), firma_recibos(root)
+    anterior = _recibos_puente_por_firma.get(ck)
+    if anterior is None or anterior[0] != sello:
+        indice = indice_recibos_de(root)
+        try:  # PANEL-RECIBOS-LOTE: una llamada al puente; el archivo repone si falla
+            lote = rust_puente.llamar("request show", {"ids": list(indice),
+                                                       "inbox": str(root)})["recibos"]
+        except (RuntimeError, KeyError, TypeError):
+            lote = {}
+        recibos = {}
+        for pid, (datos, path) in indice.items():
+            dato = lote.get(pid) if isinstance(lote, dict) else None
+            if isinstance(dato, dict):
+                datos = dato
+            if isinstance(datos, dict):
+                recibos[pid] = (datos, path)
+        anterior = _recibos_puente_por_firma[ck] = (sello, recibos)
+    return anterior[1]
+
+
+def mostrar_recibo(root: str, pid: str) -> dict | None:
+    """Lector único: `relay request show`; el `.delivery` gana aquí también."""
+    from core import rust_puente  # perezoso: ver arriba
+    if not pid:
+        return None
+    try:
+        datos = rust_puente.llamar("request show", {"id": pid, "inbox": str(root)})
+    except RuntimeError:  # sin binario, o uno instalado más viejo que `request show`
+        found = indice_recibos_de(root).get(pid)
+        datos = found[0] if found else None  # misma respuesta: el archivo gana en el puente también
+    return datos if isinstance(datos, dict) else None
+
+
+def _entrada_recibo(root: str, pedido, lector=None) -> dict:
+    if isinstance(pedido, dict):
+        return pedido
+    from core.records import launch_records  # perezoso: records ya importa este módulo
+    pid = str(pedido)
+    registros = lector.lanzamientos(root) if lector is not None else launch_records(root)
+    return next((e for e in registros if e.get("id") == pid), {"id": pid})
+
+
+def _recibo_de(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
+    if not pid and not ticket:
+        return None
+    objetivo = os.path.basename(str(ruta)) if ruta else None
+    if lector is not None:
+        if pid:
+            found = lector.recibos(root).get(pid)
+            if found:
+                return found[0]
+            if objetivo:
+                return lector.por_ruta(root).get(objetivo)
+            return None
+        return lector.por_ticket(root).get(ticket, (None,))[0] if ticket else None
+    if pid:
+        datos = mostrar_recibo(root, pid)
+        if datos is None:
+            # Legado con id interno distinto del archivo: la foto lo indexa igual.
+            datos = _recibos_de(root).get(pid, (None,))[0]
+        if datos is not None:
+            return datos
+        if not objetivo:
+            return None
+        return next((d for d, p in _recibos_de(root).values()
+                     if os.path.basename(p) == objetivo), None)
+    if ticket:
+        return next((datos for datos, _ in _recibos_de(root).values()
+                     if datos.get("ticket") == ticket), None)
+    return None
+
+
+def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
+           db_path=None, desconocidos=None, lector=None) -> str:
+    """Uno de ESTADOS: decide `relay motor` (`vida.estado`).
+
+    Aquí queda solo el puerto del harness: el binario responde `harness`
+    cuando la decisión llega a él, y entonces `activas`/`nacio_muerta` deciden.
+    """
+    from core import rust_puente  # perezoso: ver arriba
+    from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
+    entry = _entrada_recibo(root, pedido, lector)
+    carga = {"op": "vida.estado", "root": root, "entry": entry,
+             "recibo": _recibo_de(root, entry.get("id"), entry.get("ticket"), recibo, lector)}
+    if pedidos is not None:
+        carga["pedidos"] = [p for p in pedidos if isinstance(p, dict)]
+    r = rust_puente.llamar("motor", carga)
+    if r.get("desconocido") and desconocidos is not None:
+        desconocidos.append(entry.get("id") or "")
+    if not r.get("harness"):
+        return r["estado"]
+    try:
+        if puerto is None:
+            import harness as _puerto_mod
+            puerto = _puerto_mod.puerto_del_pedido(entry, root, db_path=db_path)
+        corriendo = bool(puerto.activas(root, [entry]))
+    except Exception:
+        if desconocidos is not None:
+            desconocidos.append(entry.get("id"))
+        return "lanzado"  # fail-closed: sin puerto no se inventa vida ni muerte
+    # SESION-NACE-MUERTA: único punto de decisión.
+    if corriendo and nucleo.nacio_muerta(root, entry):
+        return "sin_entrega"
+    return "lanzado" if corriendo else "sin_entrega"
