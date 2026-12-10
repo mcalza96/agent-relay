@@ -1,0 +1,311 @@
+#![allow(clippy::expect_used)]
+//! Contract table of the order machine, derived from `aplicar`.
+//!
+//! `maquina::is_allowed` must agree with `transicion::aplicar` on the full
+//! matrix (14 states x 15 events x gate green/red = 420 pairs): the probe
+//! order built here is independent from the one inside `maquina`, so a
+//! mismatch means the probe lost a valid pair (or admits an invalid one).
+//! The allowed-pair counts (45 green, 44 red) pin the known contract, and
+//! the reachability tests pin it further: every state is reachable from
+//! `Alta`, and every non-terminal state reaches a terminal
+//! (`Cerrado`/`Descartado`).
+
+use relay_core::maquina;
+use relay_core::{
+    Actor, ArbolId, Estado, Evento, Instante, IntentoId, NumeroPr, Pedido, PedidoId, Sha, Ticket,
+};
+
+fn pedido_id() -> PedidoId {
+    PedidoId::nuevo("P-A").expect("fixed")
+}
+
+fn intento_id() -> IntentoId {
+    IntentoId::nuevo("I-1").expect("fixed")
+}
+
+fn actor() -> Actor {
+    Actor::nuevo("pm").expect("fixed")
+}
+
+fn at() -> Instante {
+    Instante::nuevo("2026-12-02T12:00:00Z").expect("fixed")
+}
+
+fn sha() -> Sha {
+    Sha::nuevo("ab12cd34").expect("fixed")
+}
+
+fn pr() -> NumeroPr {
+    NumeroPr::nuevo(7).expect("fixed")
+}
+
+fn all_states() -> Vec<Estado> {
+    vec![
+        Estado::Alta,
+        Estado::Encolado,
+        Estado::Trabajando,
+        Estado::Entregado,
+        Estado::EnRevision,
+        Estado::PrAbierta {
+            pr: Some(pr()),
+            head: Some(sha()),
+        },
+        Estado::Firmada { head: Some(sha()) },
+        Estado::EnColaMerge,
+        Estado::Mergeado,
+        Estado::Cerrado,
+        Estado::Detenido,
+        Estado::Caido,
+        Estado::Devuelto,
+        Estado::Descartado,
+    ]
+}
+
+fn all_events(verde: bool) -> Vec<Evento> {
+    let (p, a, t) = (pedido_id(), actor(), at());
+    vec![
+        Evento::Lanzado {
+            pedido: p.clone(),
+            intento: intento_id(),
+            base: sha(),
+            rama: "dev/a".to_string(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::Arrancado {
+            pedido: p.clone(),
+            intento: intento_id(),
+            sesion: relay_core::SesionId::nuevo("ses_1").expect("fixed"),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::Entregado {
+            pedido: p.clone(),
+            intento: intento_id(),
+            head: sha(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::ARevision {
+            pedido: p.clone(),
+            arbol: ArbolId::nuevo("beef0102").expect("fixed"),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::PrAbierta {
+            pedido: p.clone(),
+            pr: pr(),
+            head: sha(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::Firmada {
+            pedido: p.clone(),
+            head: sha(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::EncoladaMerge {
+            pedido: p.clone(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::Mergeada {
+            pedido: p.clone(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::Cerrado {
+            pedido: p.clone(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::Detenido {
+            pedido: p.clone(),
+            motivo: "alto".to_string(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::Caido {
+            pedido: p.clone(),
+            intento: intento_id(),
+            motivo: "boom".to_string(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::Devuelto {
+            pedido: p.clone(),
+            motivo: "revisa".to_string(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::Descartado {
+            pedido: p.clone(),
+            motivo: "fuera".to_string(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::Reintentado {
+            pedido: p.clone(),
+            intento: IntentoId::nuevo("I-2").expect("fixed"),
+            base: sha(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
+        Evento::GateTerminado {
+            pedido: p.clone(),
+            head: sha(),
+            verde,
+            actor: a.clone(),
+            en: t.clone(),
+        },
+    ]
+}
+
+/// Probe order in `state`, built independently from the one inside
+/// `maquina`: instead of synthesising a probe, replay the canonical event
+/// path from `Alta` so the order is one `aplicar` really produces. The
+/// fixtures share ids on purpose (`I-1` everywhere, PR 7, one `head`), so
+/// every state-valid pair finds the attempt/PR/head it needs; the
+/// `Reintentado` fixture carries a fresh `I-2` because a retry always
+/// brings a new attempt.
+fn probe(state: &Estado, _event: &Evento) -> Pedido {
+    fn ev(i: usize) -> Evento {
+        all_events(false)[i].clone()
+    }
+    fn go(pedido: &Pedido, i: usize) -> Pedido {
+        relay_core::aplicar(pedido, &ev(i))
+            .expect("canonical path")
+            .nuevo_pedido()
+            .clone()
+    }
+    fn fresh() -> Pedido {
+        Pedido::nuevo(
+            pedido_id(),
+            Ticket::nuevo("T-A").expect("fixed"),
+            "dev/a".to_string(),
+        )
+    }
+    let encolado = go(&fresh(), 0);
+    let trabajando = go(&encolado, 1);
+    let entregado = go(&trabajando, 2);
+    let en_revision = go(&entregado, 3);
+    let p_abierta = go(&en_revision, 4);
+    let firmada = go(&p_abierta, 5);
+    let en_cola_merge = go(&firmada, 6);
+    let mergeado = go(&en_cola_merge, 7);
+    match state {
+        Estado::Alta => fresh(),
+        Estado::Encolado => encolado,
+        Estado::Trabajando => trabajando,
+        Estado::Entregado => entregado,
+        Estado::EnRevision => en_revision,
+        Estado::PrAbierta { .. } => p_abierta,
+        Estado::Firmada { .. } => firmada,
+        Estado::EnColaMerge => en_cola_merge,
+        Estado::Mergeado => mergeado,
+        Estado::Cerrado => go(&mergeado, 8),
+        Estado::Detenido => go(&encolado, 9),
+        Estado::Caido => go(&encolado, 10),
+        Estado::Devuelto => go(&entregado, 11),
+        Estado::Descartado => go(&fresh(), 12),
+    }
+}
+
+/// Successor states of `state`: where `aplicar` lands for each event that
+/// the probe accepts (both gate verdicts).
+fn successors(state: &Estado) -> Vec<Estado> {
+    let mut out = vec![];
+    for verde in [false, true] {
+        for event in all_events(verde) {
+            if let Ok(done) = relay_core::aplicar(&probe(state, &event), &event) {
+                let next = done.nuevo_pedido().estado().clone();
+                if !out.contains(&next) {
+                    out.push(next);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn is_allowed_matches_aplicar_on_the_full_matrix() {
+    let states = all_states();
+    assert_eq!(states.len(), 14, "one fixture per state");
+    let mut pairs = 0;
+    for verde in [false, true] {
+        let events = all_events(verde);
+        assert_eq!(events.len(), 15, "one fixture per event");
+        let mut allowed = 0;
+        for state in &states {
+            for event in &events {
+                pairs += 1;
+                let expected = relay_core::aplicar(&probe(state, event), event).is_ok();
+                assert_eq!(
+                    maquina::is_allowed(state, event),
+                    expected,
+                    "divergence at {} + {} (gate verde={verde})",
+                    maquina::state_name(state),
+                    maquina::event_name(event),
+                );
+                allowed += usize::from(expected);
+            }
+        }
+        // Known contract: green gate opens Mergeado, red does not; the rest
+        // of the table is identical.
+        assert_eq!(allowed, if verde { 45 } else { 44 }, "gate verde={verde}");
+    }
+    assert_eq!(pairs, 420, "14 states x 15 events x green/red");
+}
+
+#[test]
+fn every_state_is_reachable_from_alta() {
+    let mut seen = vec![Estado::Alta];
+    let mut queue = vec![Estado::Alta];
+    while let Some(state) = queue.pop() {
+        for next in successors(&state) {
+            if !seen.contains(&next) {
+                queue.push(next.clone());
+                seen.push(next);
+            }
+        }
+    }
+    for state in all_states() {
+        assert!(
+            seen.contains(&state),
+            "unreachable from Alta: {}",
+            maquina::state_name(&state)
+        );
+    }
+}
+
+#[test]
+fn every_open_state_reaches_a_terminal() {
+    let terminal = [Estado::Cerrado, Estado::Descartado];
+    for start in all_states() {
+        if terminal.contains(&start) {
+            continue;
+        }
+        let mut seen = vec![start.clone()];
+        let mut queue = vec![start.clone()];
+        let mut reaches_terminal = false;
+        while let Some(state) = queue.pop() {
+            for next in successors(&state) {
+                if terminal.contains(&next) {
+                    reaches_terminal = true;
+                    break;
+                }
+                if !seen.contains(&next) {
+                    queue.push(next.clone());
+                    seen.push(next);
+                }
+            }
+        }
+        assert!(
+            reaches_terminal,
+            "no path to Cerrado/Descartado from {}",
+            maquina::state_name(&start)
+        );
+    }
+}

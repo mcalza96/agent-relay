@@ -11,6 +11,7 @@ pub mod ids;
 pub mod inbox;
 pub mod invariantes;
 pub mod legacy;
+pub mod maquina;
 pub mod reloj;
 pub mod transicion;
 
