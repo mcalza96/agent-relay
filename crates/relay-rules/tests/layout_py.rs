@@ -23,7 +23,15 @@ MODULES: dict[str, tuple[str, str]] = {\n\
 fn la_tabla_real_del_repo() {
     let fuente = include_str!("../../../scripts/core/layout.py");
     let m = modulos(fuente);
-    assert!(m.len() > 50, "{}", m.len());
+    let esperadas = fuente
+        .lines()
+        .filter(|l| {
+            let t = l.trim_start();
+            t.starts_with('"') && t.contains(": (\"")
+        })
+        .count();
+    assert!(esperadas > 0);
+    assert_eq!(m.len(), esperadas);
     assert_eq!(m["roles"], "scripts/core/roles.py");
     assert!(!m.contains_key("reviewer"));
 }

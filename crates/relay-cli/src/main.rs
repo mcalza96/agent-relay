@@ -43,6 +43,8 @@ mod despertar;
 #[cfg(test)]
 #[path = "cmd/despertar_fixture.rs"]
 mod despertar_fixture;
+#[path = "cmd/despertar_tokens.rs"]
+mod despertar_tokens;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
 #[path = "cmd/dev_worktree_abrir.rs"]
