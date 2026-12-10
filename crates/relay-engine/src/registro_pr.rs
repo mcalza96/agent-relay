@@ -202,8 +202,10 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         && crate::registro_git::es_epic_rust(gestion_entry, ticket)
     {
         let cuerpo = reemplazo_cuerpo(&*r.forja, project, pr)?;
-        crate::registro_reemplazo::exigir_reemplazos(r.git, project, &main, &head, &cuerpo, root)
-            .map_err(|e| format!("registrar-pr no registra el PR #{pr}: {e}; no se corre el gate"))?;
+        crate::registro_reemplazo::exigir_reemplazos(r.git, project, &main, &head, &cuerpo)
+            .map_err(|e| {
+                format!("registrar-pr no registra el PR #{pr}: {e}; no se corre el gate")
+            })?;
     }
     observado.insert("archivos_diff".into(), json!(archivos));
     if cambia_matriz {

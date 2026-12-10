@@ -86,52 +86,6 @@ fn nombre_test(l: &str) -> Option<String> {
     n.starts_with("test").then(|| n.to_string())
 }
 
-/// Net production Python lines of the diff (`.py` outside any `tests` dir).
-fn python_neto(git: &dyn Git, project: &Path, rango: &str) -> Result<i64, String> {
-    let n = git
-        .correr(project, &["diff", "--numstat", "--no-renames", rango])
-        .map_err(|e| e.to_string())?;
-    let mut neto = 0i64;
-    for l in n.lines() {
-        let p: Vec<&str> = l.split('\t').collect();
-        let (Some(Ok(a)), Some(Ok(b)), Some(f)) = (
-            p.first().map(|x| x.parse::<i64>()),
-            p.get(1).map(|x| x.parse::<i64>()),
-            p.get(2),
-        ) else {
-            continue;
-        };
-        if f.ends_with(".py") && !f.split('/').any(|c| c == "tests") {
-            neto += a - b;
-        }
-    }
-    Ok(neto)
-}
-
-/// `Excepción: M-NNN` must cite a real `| M-NNN |` row of the inbox.
-fn excepcion_real(cuerpo: &str, inbox: &Path) -> Result<(), String> {
-    let Some(linea) = cuerpo.lines().find(|l| l.starts_with("Excepción:")) else {
-        return Err(String::new());
-    };
-    let id = linea["Excepción:".len()..].trim();
-    let valido = id
-        .strip_prefix("M-")
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    if !valido {
-        return Err(format!(
-            "malformed exception line `{linea}`; expected `Excepción: M-NNN`"
-        ));
-    }
-    if crate::decision_dueno::filas_buzon(inbox)
-        .iter()
-        .any(|(_, mid, _, _)| mid == id)
-    {
-        Ok(())
-    } else {
-        Err(format!("`Excepción: {id}` cites no message in the inbox"))
-    }
-}
-
 /// Runs the whole check over the PR `body` and the `base...head` diff.
 pub fn exigir_reemplazos(
     git: &dyn Git,
@@ -139,7 +93,6 @@ pub fn exigir_reemplazos(
     base: &str,
     head: &str,
     cuerpo: &str,
-    inbox: &Path,
 ) -> Result<(), String> {
     let rango = format!("{base}...{head}");
     let mut destinos = Vec::new();
@@ -177,19 +130,7 @@ pub fn exigir_reemplazos(
             ));
         }
     }
-    // Owner 2026-12-08: Rust has no cap and no test ratio while migrating;
-    // an epic-rust ticket only must not grow production Python.
-    let neto = python_neto(git, project, &rango)?;
-    if neto <= 0 {
-        return Ok(());
-    }
-    excepcion_real(cuerpo, inbox).map_err(|e| {
-        let causa =
-            format!("production Python grows {neto:+} lines (an epic-rust ticket must not)");
-        if e.is_empty() {
-            format!("{causa}; add `Excepción: M-NNN` citing the owner's message")
-        } else {
-            format!("{causa}; {e}")
-        }
-    })
+    // Owner 2026-12-10: no cap on production Python either; the
+    // migration only answers for deleted tests (their Replacement).
+    Ok(())
 }
