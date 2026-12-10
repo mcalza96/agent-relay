@@ -11,11 +11,12 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
-use crate::sesion::Opencode;
+use crate::sesion::{Estado, ObservarSesion, Opencode};
 
 /// Unknown session: neither table family knows this sid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -397,4 +398,94 @@ impl Opencode {
         }
         contexto_tokens(d.get("tokens").unwrap_or(&Value::Null))
     }
+
+    /// Token totals of `sid` for the PO/PM sampler, in a single port read
+    /// (`token_samples._detalle_tokens`).
+    ///
+    /// `None` on unknown session, unreadable store or non-integer totals —
+    /// never zeros. No model: the row carries none and the sampler takes it
+    /// from the registry card, like the Python sampler did.
+    #[must_use]
+    pub fn totales_sesion(&self, sid: &str) -> Option<Value> {
+        let totales = self.detalle(sid).ok()?.totales?;
+        let (entrada, cache, salida) = (totales.entrada?, totales.cache?, totales.salida?);
+        Some(serde_json::json!({"entrada": entrada, "cache": cache, "salida": salida}))
+    }
+
+    /// Rotation-gate state of `sid`, as `should_rotate` reads it.
+    #[must_use]
+    pub fn estado_cadena(&self, sid: &str) -> &'static str {
+        match self.estado(sid) {
+            Ok(Estado::Inactiva) => "inactiva",
+            Ok(Estado::Ocupada) => "ocupada",
+            Ok(Estado::Muerta) => "muerta",
+            Err(_) => "desconocida",
+        }
+    }
+
+    /// Whether the port still observes `sid`.
+    #[must_use]
+    pub fn presente(&self, sid: &str) -> bool {
+        self.detalle(sid).is_ok()
+    }
+
+    /// Renews the PM session over the cache cap through this port's own
+    /// wake CLI (`adapters/opencode/wake.py --pm --reemplazar`), like the
+    /// Python port did: the sampler core never names adapters or harnesses.
+    /// Returns the new session id, or `None` (fail-closed, 30 s cap).
+    #[must_use]
+    pub fn renovar_pm(&self, inbox: &Path, buzon: &str, sid: &str, repo: &str) -> Option<String> {
+        let wake = adapters_wake()?;
+        let mut hijo = std::process::Command::new("python3")
+            .arg(wake)
+            .arg("--pm")
+            .arg(inbox)
+            .arg(buzon)
+            .arg("--repo")
+            .arg(repo)
+            .arg("--reemplazar")
+            .arg(sid)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let fin = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            match hijo.try_wait().ok()? {
+                Some(estado) if estado.success() => break,
+                Some(_) => return None,
+                None if std::time::Instant::now() >= fin => {
+                    let _ = hijo.kill();
+                    return None;
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(100)),
+            }
+        }
+        let salida = hijo.wait_with_output().ok()?;
+        if !salida.status.success() {
+            return None;
+        }
+        String::from_utf8_lossy(&salida.stdout)
+            .split_whitespace()
+            .last()
+            .map(str::to_string)
+    }
+}
+
+/// This port's wake CLI: `adapters/opencode/wake.py` above the running
+/// binary's tree (dev worktree or installed skill); `None` without it.
+fn adapters_wake() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let mut nivel = exe.parent()?.to_path_buf();
+    for _ in 0..6 {
+        let wake = nivel.join("adapters").join("opencode").join("wake.py");
+        if wake.is_file() {
+            return Some(wake);
+        }
+        if !nivel.pop() {
+            return None;
+        }
+    }
+    None
 }
