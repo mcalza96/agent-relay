@@ -65,11 +65,17 @@ fn an_unanswered_encargo_reminds_then_escalates_once() {
         .expect("close");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
-    pasar(&base, inbox, t0 + PLAZO_SECS - 60, &tecnica).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS - 60, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
     assert!(textos(inbox, "PM-x").is_empty(), "reminded inside the term");
 
-    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica).expect("pass");
-    pasar(&base, inbox, t0 + PLAZO_SECS + 60, &tecnica).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica, &|_: &str| false).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS + 60, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
     let pm = textos(inbox, "PM-x");
     assert_eq!(pm.len(), 1, "one reminder, never repeated: {pm:?}");
     assert_eq!(
@@ -84,8 +90,14 @@ fn an_unanswered_encargo_reminds_then_escalates_once() {
         "escalated after one term"
     );
 
-    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica).expect("pass");
-    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &tecnica).expect("pass");
+    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
     let tecnica = textos(inbox, "claude");
     assert_eq!(
         tecnica.len(),
@@ -121,7 +133,10 @@ fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
     .expect("event");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
-    let reporte = pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica).expect("pass");
+    let reporte = pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
     assert!(
         textos(inbox, "PM-x").is_empty(),
         "reminded a fulfilled encargo"
@@ -165,7 +180,10 @@ fn a_system_bloqueo_opens_nothing_and_reminds_nobody() {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     relay_log::encargos::abrir(&base, "PM-x", "M-7", "relay", ABIERTA, None).expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
-    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &tecnica).expect("pass");
+    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
     assert!(
         textos(inbox, "PM-x").is_empty(),
         "reminded a system bloqueo"
@@ -201,7 +219,7 @@ fn a_system_encargo_with_an_object_closes_on_its_fact_without_reminding() {
         .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
-    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica, &|_: &str| false).expect("pass");
     assert!(
         textos(inbox, "PM-x").is_empty(),
         "reminded a system encargo before its fact"
@@ -215,7 +233,10 @@ fn a_system_encargo_with_an_object_closes_on_its_fact_without_reminding() {
         [],
     )
     .expect("delivery");
-    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica).expect("pass");
+    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
     assert!(relay_log::encargos::abiertos(&base)
         .expect("rows")
         .is_empty());
@@ -250,7 +271,7 @@ fn a_system_pr_obligation_reminds_and_still_closes_on_its_fact() {
     .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
-    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica, &|_: &str| false).expect("pass");
     let pm = textos(inbox, "PM-x");
     assert_eq!(
         pm.len(),
@@ -274,7 +295,10 @@ fn a_system_pr_obligation_reminds_and_still_closes_on_its_fact() {
         [],
     )
     .expect("delivery");
-    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica).expect("pass");
+    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
     assert!(relay_log::encargos::abiertos(&base)
         .expect("rows")
         .is_empty());

@@ -51,6 +51,7 @@ mod motor_i5;
 mod motor_origen;
 mod motor_pr_unica;
 mod motor_reglas;
+mod obligacion_dev_terminado;
 mod plazos;
 mod pr_quieta;
 mod predecesor_derivado;
