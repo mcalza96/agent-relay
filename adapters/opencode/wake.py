@@ -660,6 +660,52 @@ def _manage_pm(argv: list[str]) -> int:
         return 0
 
 
+def _store_db_path() -> str:
+    """Store path owned by this adapter; the core never spells it."""
+    return DB
+
+
+def _store_sesion_estado(sid: str, db_path: str | None = None) -> str | None:
+    """`ocupada`/`inactiva`/`muerta` from session_v2; None when unreadable.
+
+    Missing row counts as `muerta` (archived or never stored). Fail policy
+    stays with the caller: liveness treats None as running, reaping treats
+    missing as dead.
+    """
+    try:
+        with closing(_db(db_path)) as db:
+            row = db.execute(
+                "select time_archived, time_busy, time_idle from session_v2 where id = ?",
+                (sid,)).fetchone()
+    except Exception:
+        return None
+    if row is None or row[0] is not None:
+        return "muerta"
+    return "ocupada" if (row[1] or 0) > (row[2] or 0) else "inactiva"
+
+
+def _store_sesion_muerta(sid: str, db_path: str | None = None) -> bool:
+    """True when the session reads as archived or missing; False when alive or unreadable."""
+    return _store_sesion_estado(sid, db_path) == "muerta"
+
+
+def _store_sesion_activa(sid: str, db_path: str | None = None) -> bool:
+    """True only when the session reads as busy; missing/unreadable is not active."""
+    return _store_sesion_estado(sid, db_path) == "ocupada"
+
+
+def _store_sesiones(db_path: str | None = None) -> list[dict]:
+    """Live sessions (`time_archived is null`) as `{id, directorio, titulo}`."""
+    try:
+        with closing(_db(db_path)) as db:
+            rows = db.execute(
+                "select id, directory, title from session_v2 where time_archived is null").fetchall()
+    except Exception:
+        return []
+    return [{"id": sid, "directorio": d or "", "titulo": t or ""}
+            for sid, d, t in rows if sid]
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["--pm"]:

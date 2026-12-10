@@ -17,39 +17,25 @@ except ImportError:
     gestion = None  # type: ignore
 
 
-# Direct opencode store reads (canonical in relay-harness/src/sesion.rs).
-# No port module remains; adapters/opencode/harness.py is deleted.
-import sqlite3
-
-_DB = None
+# Store reads live in the row's own driver (canonical in
+# relay-harness/src/sesion.rs). The route and the harness name come from
+# the port as data, so governed code spells neither paths nor harnesses.
 
 
-def _db_path() -> str:
-    return os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
-
-
-def _open_db():
-    try:
-        return sqlite3.connect(f"file:{_db_path()}?mode=ro", uri=True)
-    except sqlite3.OperationalError:
-        return None
+def _driver():
+    import harness as puerto
+    return puerto.driver_wake(puerto.propio())
 
 
 def sesiones_puerto(root: str) -> list[dict]:
-    db = _open_db()
-    if db is None:
-        return []
     try:
-        try:
-            rows = db.execute("select id, directory, title from session_v2 where time_archived is null").fetchall()
-        except sqlite3.OperationalError:
+        sesiones = getattr(_driver(), "_store_sesiones", None)
+        if not callable(sesiones):
             return []
-        return [{"id": sid, "directorio": d or "", "titulo": t or ""} for sid, d, t in rows if sid]
-    finally:
-        try:
-            db.close()
-        except Exception:
-            pass
+        filas = sesiones()
+        return [f for f in filas if isinstance(f, dict) and f.get("id")]
+    except Exception:
+        return []
 
 
 def turno_puerto(root: str, sid: str) -> dict:
@@ -61,23 +47,13 @@ def contexto_reclamo_puerto(root: str, sid: str) -> dict | None:
 
 
 def estado_puerto(root: str, sid: str) -> str | None:
-    db = _open_db()
-    if db is None:
-        return None
     try:
-        try:
-            row = db.execute("select time_archived, time_busy, time_idle from session_v2 where id = ?", (sid,)).fetchone()
-        except sqlite3.OperationalError:
+        estado = getattr(_driver(), "_store_sesion_estado", None)
+        if not callable(estado):
             return None
-        if row is None or row[0] is not None:
-            return "muerta"
-        busy, idle = row[1] or 0, row[2] or 0
-        return "ocupada" if busy > idle else "inactiva"
-    finally:
-        try:
-            db.close()
-        except Exception:
-            pass
+        return estado(sid)
+    except Exception:
+        return None
 
 
 def ms_de(valor) -> float | None:

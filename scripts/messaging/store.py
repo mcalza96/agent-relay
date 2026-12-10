@@ -784,34 +784,24 @@ def _recibo(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
     return None
 
 
-def _opencode_db(db_path=None) -> str:
-    # Canonical store path (relay-harness/src/sesion.rs).
-    import os
-    if db_path:
-        return str(db_path)
-    return os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
+def _driver():
+    import harness as puerto
+    return puerto.driver_wake(puerto.propio())
 
 
 def _sesion_activa(sid: str | None, root: str, db_path=None) -> bool:
-    # Direct read of session_v2: busy beats idle means running.
-    # Missing store or unreadable row counts as running (fail-closed).
+    # Liveness from the driver's own store; missing/unreadable counts as
+    # running (fail-closed), a retired row counts as not alive.
     if not sid:
         return False
     try:
-        import sqlite3
-        db = sqlite3.connect(f"file:{_opencode_db(db_path)}?mode=ro", uri=True)
-        try:
-            row = db.execute("select time_archived, time_busy, time_idle from session_v2 where id = ?", (sid,)).fetchone()
-        finally:
-            try:
-                db.close()
-            except Exception:
-                pass
-        if row is None:
-            return False
-        if row[0] is not None:
-            return False
-        return (row[1] or 0) > (row[2] or 0)
+        estado = getattr(_driver(), "_store_sesion_estado", None)
+        if not callable(estado):
+            return True
+        visto = estado(sid)
+        if visto is None:
+            return True
+        return visto == "ocupada"
     except Exception:
         return True
 
@@ -821,7 +811,7 @@ def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
     """Uno de `ESTADOS`: decide `relay motor` (`vida.estado`, c2 del dueño 2026-12-08).
 
     The binary answers `harness` when the decision reaches it; the liveness
-    then reads the opencode store directly (canonical in relay-harness).
+    then reads the driver's own store (canonical in relay-harness).
     """
     from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
     entry = _entrada(root, pedido, lector)

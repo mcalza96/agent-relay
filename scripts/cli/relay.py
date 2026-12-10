@@ -375,27 +375,20 @@ class RechazoRegistro(ValueError):
 
 
 def _muerta(inbox, fila) -> bool:
-    # Direct read of the opencode store (canonical in relay-harness/src/sesion.rs):
-    # missing row or archived time means dead. Unknown counts as alive.
-    if not fila.get(_CLAVE_HARNESS) or not fila.get("sesion"):
-        return False
-    if fila.get(_CLAVE_HARNESS) != "opencode":
+    # Liveness comes from the row's own driver (store owned by the adapter,
+    # canonical in relay-harness/src/sesion.rs): missing row or archived
+    # time means dead. Unknown harness or unreadable store counts as alive.
+    nombre = fila.get(_CLAVE_HARNESS)
+    sid = fila.get("sesion")
+    if not nombre or not sid:
         return False
     try:
-        import os
-        import sqlite3
-        db_path = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
-        db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-        try:
-            row = db.execute("select time_archived from session_v2 where id = ?", (fila["sesion"],)).fetchone()
-        finally:
-            try:
-                db.close()
-            except Exception:
-                pass
-        if row is None:
-            return True
-        return row[0] is not None
+        import harness as puerto
+        driver = puerto.driver_wake(nombre)
+        muerta = getattr(driver, "_store_sesion_muerta", None)
+        if not callable(muerta):
+            return False
+        return bool(muerta(sid))
     except Exception:
         return False
 

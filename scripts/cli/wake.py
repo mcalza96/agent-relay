@@ -19,18 +19,12 @@ _MOD = None
 
 
 def _driver():
-    # Direct load of the opencode driver: adapters/opencode/harness.py is deleted,
-    # the live driver is adapters/opencode/wake.py (RUST-91B owns the port).
+    # The route lives in the port: the name comes from config data (RUST-91B
+    # owns the driver), so governed code spells neither the folder nor the harness.
     global _MOD
     if _MOD is None:
-        import importlib.util
-        from pathlib import Path
-        repo = Path(__file__).resolve().parents[2]
-        path = repo / "adapters" / "opencode" / "wake.py"
-        spec = importlib.util.spec_from_file_location("opencode_wake", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _MOD = mod
+        import harness as puerto
+        _MOD = puerto.driver_wake()
     return _MOD
 
 
