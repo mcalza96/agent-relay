@@ -5,12 +5,24 @@
 # La ruta del junit es relativa a `store.dir/<perfil>` (`target/nextest/ci/`),
 # de ahí los `../..`: `target/nextest/ci/../../../reports/junit-rust.xml`
 # es `<raíz>/reports/junit-rust.xml`. `reports/` está en `.gitignore`.
+[profile.default]
+# DEV-MUERE-ENTERO: a hanging test never holds the dev forever: slow after
+# a minute, dead after five (5 periods).
+slow-timeout = { period = "60s", terminate-after = 5 }
+
 [profile.ci]
 # Sin fail-fast: el gate nombra todos los tests que fallan, no solo el primero.
 fail-fast = false
 # GATE-RUST-LIVIANO: the gate shares 10 cores with the Python workers, other
 # gates and devs; one test process per core oversubscribed it (load 15-30).
 test-threads = 4
+# DEV-MUERE-ENTERO: same ceiling as the default profile (see above).
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+# DEV-MUERE-ENTERO: short-ceiling profile proving the timeout verdict without
+# waiting five real minutes (see `nextest_slow_timeout.rs`).
+[profile.tope-corto]
+slow-timeout = { period = "5s", terminate-after = 1 }
 
 [profile.ci.junit]
 path = "../../../reports/junit-rust.xml"
