@@ -131,6 +131,16 @@ impl Destino for Buzones<'_> {
     }
 }
 
+/// The open event base of `raiz`, or `None` without a base file yet.
+/// Never creates anything: readers must not materialize the base.
+fn abrir_base(raiz: &Path) -> Option<Connection> {
+    let ruta = relay_log::ruta_db(raiz);
+    if !ruta.is_file() {
+        return None;
+    }
+    relay_log::conectar(&ruta).ok()
+}
+
 /// Sids in a one-per-line dedup file (a missing file reads empty).
 fn leer_marcas(ruta: &Path) -> HashSet<String> {
     std::fs::read_to_string(ruta)
@@ -216,6 +226,9 @@ pub fn pasar_terminados(
     let dia = cuando.get(..10).unwrap_or(&cuando).to_string();
     let cola = raiz.join(".lanzar");
     let mut hechos: HashSet<String> = leer_marcas(&cola.join(AVISO_DEV));
+    // The base owns receipt presence: a row counts even when its file is
+    // gone; without a base the file decides, as before. Open once per pass.
+    let base = abrir_base(raiz);
     for r in &registros {
         if hechos.contains(&r.sesion) {
             continue;
@@ -227,10 +240,15 @@ pub fn pasar_terminados(
             continue;
         }
         let turno = sesiones.turno(&r.sesion);
-        let con_recibo = r
-            .pedido
-            .as_deref()
-            .is_some_and(|p| cola.join(format!("{p}.delivery")).is_file());
+        let en_base = r.pedido.as_deref().and_then(|p| {
+            let fila = base.as_ref()?;
+            relay_log::consultas::estado_fila(fila, p)
+        });
+        let con_recibo = match (r.pedido.as_deref(), en_base) {
+            (Some(_), Some(_)) => true,
+            (Some(p), None) => cola.join(format!("{p}.delivery")).is_file(),
+            (None, _) => false,
+        };
         if estado == relay_harness::sesion::Estado::Inactiva && (!turno.vivo || con_recibo) {
             continue;
         }

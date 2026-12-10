@@ -5,7 +5,7 @@
 
 use relay_request::register_pr::{debe_reusar, rama_de_recibos, Recibo};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 fn deliveries(dir: &Path, out: &mut Vec<PathBuf>, hondo: bool) {
@@ -21,6 +21,10 @@ fn deliveries(dir: &Path, out: &mut Vec<PathBuf>, hondo: bool) {
 
 /// `records.recibos`: every readable receipt, sorted by path, as the
 /// fields `rama_de_recibos` reads.
+///
+/// The event base votes first: rows without a file (native receipts, pruned
+/// files) join the walk. Files keep their order and win every tie, so with
+/// the single writer the result matches the file walk exactly.
 #[must_use]
 pub fn recibos(root: &Path) -> Vec<Recibo> {
     let vivos = root.join(".lanzar");
@@ -29,13 +33,12 @@ pub fn recibos(root: &Path) -> Vec<Recibo> {
     deliveries(&vivos.join("archivo"), &mut rutas, true);
     rutas.sort();
     rutas.dedup();
-    rutas
+    let mut vistos = BTreeSet::new();
+    let mut salida: Vec<Recibo> = rutas
         .iter()
         .filter_map(|p| {
             let d: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
-            let o = d.as_object()?;
-            let s = |k: &str| o.get(k).and_then(Value::as_str);
-            let id = s("id").map_or_else(
+            let id = d.get("id").and_then(Value::as_str).map_or_else(
                 || {
                     p.file_stem()
                         .unwrap_or_default()
@@ -44,14 +47,34 @@ pub fn recibos(root: &Path) -> Vec<Recibo> {
                 },
                 str::to_string,
             );
-            serde_json::from_value(json!({
-                "id": id, "ticket": s("ticket"), "rama": s("branch"), "estado": s("status"),
-                "pr": o.get("pr"), "pr_rama": s("pr_branch").or_else(|| s("pr_abierta_rama")),
-                "pr_abierta": o.get("pr_abierta"), "pr_abierta_rama": s("pr_abierta_rama"),
-            }))
-            .ok()
+            vistos.insert(id.clone());
+            a_recibo(&id, &d)
         })
-        .collect()
+        .collect();
+    if let Some(base) = crate::recibos_base::abrir(root) {
+        if let Ok(filas) = relay_log::deliveries(&base) {
+            let mut resto: Vec<Recibo> = filas
+                .iter()
+                .filter(|(id, _)| !vistos.contains(id))
+                .filter_map(|(id, d)| a_recibo(id, d))
+                .collect();
+            resto.sort_by(|a, b| a.id.cmp(&b.id));
+            salida.extend(resto);
+        }
+    }
+    salida
+}
+
+/// The `rama_de_recibos` view of one receipt JSON.
+fn a_recibo(id: &str, d: &Value) -> Option<Recibo> {
+    let o = d.as_object()?;
+    let s = |k: &str| o.get(k).and_then(Value::as_str);
+    serde_json::from_value(json!({
+        "id": id, "ticket": s("ticket"), "rama": s("branch"), "estado": s("status"),
+        "pr": o.get("pr"), "pr_rama": s("pr_branch").or_else(|| s("pr_abierta_rama")),
+        "pr_abierta": o.get("pr_abierta"), "pr_abierta_rama": s("pr_abierta_rama"),
+    }))
+    .ok()
 }
 
 /// The entry's fields for a retry on its PR branch (`rama_pr`, `branch`,

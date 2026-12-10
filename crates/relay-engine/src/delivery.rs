@@ -224,6 +224,8 @@ pub fn superseded(inbox: &Path, entry: &Value, id: &str, records: &[Value]) -> V
     {
         return Vec::new();
     }
+    // The base owns liveness; without a row the file decides, as before.
+    let base = crate::recibos_base::abrir(inbox);
     records
         .iter()
         .filter(|prev| {
@@ -231,9 +233,14 @@ pub fn superseded(inbox: &Path, entry: &Value, id: &str, records: &[Value]) -> V
             !pid.is_empty() && pid != id && text(prev, "ticket") == ticket
         })
         .filter(|prev| {
-            let path = inbox
-                .join(".lanzar")
-                .join(format!("{}.delivery", text(prev, "id")));
+            let pid = text(prev, "id");
+            if let Some(estado) = base
+                .as_ref()
+                .and_then(|b| relay_log::consultas::estado_fila(b, pid))
+            {
+                return !relay_log::consultas::es_final(&estado);
+            }
+            let path = inbox.join(".lanzar").join(format!("{pid}.delivery"));
             std::fs::read_to_string(path)
                 .ok()
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok())

@@ -10,7 +10,35 @@ use crate::cola_lanzar::EntradaCola;
 use super::tickets::es_sin_entrega;
 
 /// Raw queue entries: `*.json`, `*.json.claim`, `*.json.blocked`, `*.json.discarded`.
+///
+/// The files stay the enumeration (only they know renames); each entry
+/// resolves through its base row when the row tracks the same file
+/// (`relay_log::queue`). The single writer keeps both copies identical, so
+/// the base read changes nothing while the files live; it wins when they
+/// disagree, and it is what R4 keeps when the files go.
 pub fn leer_cola(root: &Path) -> Vec<(String, PathBuf, serde_json::Value)> {
+    let archivos = leer_cola_archivos(root);
+    let Some(base) = crate::recibos_base::abrir(root) else {
+        return archivos;
+    };
+    let Ok(filas) = relay_log::queue(&base) else {
+        return archivos;
+    };
+    let por_nombre: BTreeMap<String, &serde_json::Value> = filas
+        .iter()
+        .map(|(id, sufijo, datos)| (format!("{id}{sufijo}"), datos))
+        .collect();
+    archivos
+        .into_iter()
+        .map(|(nombre, ruta, datos)| match por_nombre.get(&nombre) {
+            Some(fila) => (nombre, ruta, (*fila).clone()),
+            None => (nombre, ruta, datos),
+        })
+        .collect()
+}
+
+/// The file walk behind [`leer_cola`].
+fn leer_cola_archivos(root: &Path) -> Vec<(String, PathBuf, serde_json::Value)> {
     let mut out = Vec::new();
     let dir = root.join(".lanzar");
     let entradas = match std::fs::read_dir(&dir) {

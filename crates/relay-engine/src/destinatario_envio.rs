@@ -57,8 +57,15 @@ pub fn procesados_de(inbox: &Path) -> HashSet<String> {
         .collect()
 }
 
-/// Terminal receipt of `pid`: any `.delivery` (live or archived) in state.
+/// Terminal receipt of `pid`: the base owns the verdict (`estado_fila` plus
+/// `es_final`); without a base (or without a row) the live and archived
+/// files decide, as before.
 pub fn recibo_terminal(inbox: &Path, pid: &str) -> bool {
+    if let Some(base) = crate::recibos_base::abrir(inbox) {
+        if let Some(estado) = relay_log::consultas::estado_fila(&base, pid) {
+            return relay_log::consultas::es_final(&estado);
+        }
+    }
     let nombre = format!("{pid}.delivery");
     let mut pila = vec![inbox.join(".lanzar/archivo")];
     if inbox.join(".lanzar").join(&nombre).is_file() {

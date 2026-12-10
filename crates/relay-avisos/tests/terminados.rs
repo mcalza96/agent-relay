@@ -393,3 +393,42 @@ fn store_history_reads_prompt_shell_commits_and_jobs() {
     assert_eq!(tienda.trabajo("ses-9"), Some(("job-8".to_string(), 600)));
     assert_eq!(tienda.trabajo("ses-otra"), None);
 }
+
+/// FUENTE-UNICA-R3: a base row without its file counts as a handed-over
+/// receipt. On main `pasar_terminados` only sees files, so the notice reads
+/// "sin entregar" and the assertion below fails there.
+#[test]
+fn base_row_without_file_counts_as_handed_over() {
+    let mut mundo = Mundo::nuevo();
+    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta("ses-1", turno_vivo("terminé el ticket"));
+    mundo
+        .base
+        .execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                "X--PM-x--1",
+                r#"{"id":"X--PM-x--1","status":"delivered"}"#,
+                "h",
+                ".delivery",
+                "2026-12-10T00:00:00Z"
+            ],
+        )
+        .expect("row");
+    assert!(
+        !mundo
+            .raiz
+            .join(".lanzar")
+            .join("X--PM-x--1.delivery")
+            .is_file(),
+        "no receipt file"
+    );
+
+    mundo.pasa();
+    let textos = mundo.textos("PM-x");
+    assert_eq!(textos.len(), 1, "{textos:?}");
+    assert!(
+        textos[0].contains("terminó y entregó sin avisarte"),
+        "{textos:?}"
+    );
+}

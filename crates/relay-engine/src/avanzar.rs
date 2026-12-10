@@ -291,11 +291,17 @@ pub const TOPE_LANZAMIENTO_S: f64 = 900.0;
 /// reason `launch failed`, one notice to their PM each. Returns the
 /// discarded ids. The decision is [`crate::reacciones::lanzamiento_vencido`];
 /// this only moves the queue files and notifies (a claim has no receipt yet).
+///
+/// Reads come from the claim files (only they know renames); a claim the
+/// base already resolved never expires again. The discarded claim is written
+/// through the single writer (`lanzador::reserva::escribir`), so the base row
+/// moves with the file.
 pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> {
     let mut vencidos = Vec::new();
     let Ok(_candado) = relay_request::lineas_descarte::candado_lanzar(root) else {
         return vencidos;
     };
+    let base = crate::recibos_base::abrir(root);
     let dir = root.join(".lanzar");
     let mut rutas: Vec<PathBuf> = std::fs::read_dir(&dir)
         .into_iter()
@@ -344,12 +350,21 @@ pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> 
         let mut nuevo = datos.as_object().cloned().unwrap_or_default();
         nuevo.insert("status".into(), json!("discarded"));
         nuevo.insert("motivo".into(), json!("launch failed"));
-        nuevo.insert("fecha".into(), json!(crate::consumidor::ahora_iso()));
+        let fecha = crate::consumidor::ahora_iso();
+        nuevo.insert("fecha".into(), json!(fecha.clone()));
         let destino = dir.join(format!("{id}.json.discarded"));
-        let Ok(texto) = serde_json::to_string(&Value::Object(nuevo)) else {
+        // The base owns the verdict: an id the base already closed never
+        // expires again from a leftover claim file.
+        if base
+            .as_ref()
+            .and_then(|b| relay_log::consultas::estado_fila(b, &id))
+            .is_some_and(|estado| relay_log::consultas::es_final(&estado))
+        {
             continue;
-        };
-        if std::fs::write(&destino, texto).is_err() {
+        }
+        if crate::lanzador::reserva::escribir(root, &destino, &Value::Object(nuevo), &fecha)
+            .is_err()
+        {
             continue;
         }
         if std::fs::remove_file(&ruta).is_err() {

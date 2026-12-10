@@ -241,7 +241,50 @@ fn vivos_cuenta_con(raiz: &Path, store: Option<&dyn ObservarSesion>) -> u64 {
     let corriendo = |e: &serde_json::Value| {
         crate::lanzador::vivos::corriendo_opencode(store?, &|sid| hechos.contains(sid), e)
     };
-    crate::lanzador::vivos::vivos_en(raiz, &corriendo).len() as u64
+    let base = crate::lanzador::vivos::vivos_en(raiz, &corriendo).len() as u64;
+    let Some(base_db) = crate::recibos_base::abrir(raiz) else {
+        return base;
+    };
+    let Ok(vivos) = relay_log::consultas::vivos(&base_db) else {
+        return base;
+    };
+    if vivos.is_empty() {
+        return base;
+    }
+    // Requests the base knows as live but the log/claim walk missed (native
+    // receipts, pruned files): judge them with the same machine. Disjoint
+    // from the walk above by construction, so the count only grows when the
+    // base knows a live request the files lost.
+    let mut conocidos: BTreeSet<String> = crate::lanzador::cuota::registros(raiz)
+        .iter()
+        .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))
+        .collect();
+    if let Ok(dir) = std::fs::read_dir(crate::lanzador::tick::qdir(raiz)) {
+        conocidos.extend(
+            dir.filter_map(Result::ok)
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter_map(|n| n.strip_suffix(".json.claim").map(str::to_string)),
+        );
+    }
+    let extra: Vec<String> = vivos
+        .into_iter()
+        .filter(|id| !conocidos.contains(id))
+        .collect();
+    if extra.is_empty() {
+        return base;
+    }
+    let ids: Vec<relay_core::ids::PedidoId> = extra
+        .iter()
+        .filter_map(|id| relay_core::ids::PedidoId::nuevo(id).ok())
+        .collect();
+    let Ok(recibos) = relay_log::mostrar_recibos(Some(&base_db), raiz, &ids) else {
+        return base;
+    };
+    let solo: Vec<serde_json::Value> = extra
+        .iter()
+        .filter_map(|id| recibos.get(id).cloned().flatten())
+        .collect();
+    base + crate::lanzador::vivos::con_vida(raiz, &solo, &corriendo, true).len() as u64
 }
 
 #[cfg(test)]
@@ -315,5 +358,51 @@ mod tests {
         )
         .unwrap();
         assert_eq!(vivos_cuenta(dir.path()), 1);
+    }
+
+    /// A base mirroring the files keeps the quota; a live row the files
+    /// lost counts through the same machine (FUENTE-UNICA-R3).
+    #[test]
+    fn base_mirroring_files_keeps_the_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let lanzar = dir.path().join(".lanzar");
+        std::fs::create_dir_all(&lanzar).unwrap();
+        std::fs::write(
+            lanzar.join("log"),
+            "{\"id\":\"A--PM-x--1\",\"ticket\":\"A\"}\n{\"id\":\"B--PM-x--2\",\"ticket\":\"B\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            lanzar.join("A--PM-x--1.delivery"),
+            "{\"id\":\"A--PM-x--1\",\"status\":\"delivered\",\"commit\":\"abc\"}",
+        )
+        .unwrap();
+        std::fs::write(
+            lanzar.join("B--PM-x--2.delivery"),
+            "{\"id\":\"B--PM-x--2\",\"status\":\"lanzado\"}",
+        )
+        .unwrap();
+        assert_eq!(vivos_cuenta(dir.path()), 1);
+        let base = relay_log::conectar(&relay_log::ruta_db(dir.path())).unwrap();
+        for (id, status) in [
+            ("A--PM-x--1", "delivered"),
+            ("B--PM-x--2", "lanzado"),
+            ("C--PM-x--3", "lanzado"),
+        ] {
+            base.execute(
+                "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![
+                    id,
+                    format!("{{\"id\":\"{id}\",\"status\":\"{status}\"}}"),
+                    "h",
+                    ".delivery",
+                    "2026-12-10T00:00:00Z"
+                ],
+            )
+            .unwrap();
+        }
+        drop(base);
+        // A and B ride the log walk as before; only the fileless C is extra.
+        assert_eq!(vivos_cuenta(dir.path()), 2);
     }
 }

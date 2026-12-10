@@ -56,7 +56,35 @@ impl Lecturas {
 }
 
 /// The queue files of `root` with a queue suffix, by name, parsed.
+///
+/// The files stay the enumeration (only they know renames); each entry
+/// resolves through its base row when the row tracks the same file
+/// (`relay_log::queue`), like `proyeccion::recibos::leer_cola`. The single
+/// writer keeps both copies identical, so the base read changes nothing
+/// while the files live.
 fn cola_leida(root: &Path) -> Vec<(String, Value)> {
+    let archivos = cola_leida_archivos(root);
+    let Some(base) = crate::recibos_base::abrir(root) else {
+        return archivos;
+    };
+    let Ok(filas) = relay_log::queue(&base) else {
+        return archivos;
+    };
+    let por_nombre: std::collections::BTreeMap<String, &Value> = filas
+        .iter()
+        .map(|(id, sufijo, datos)| (format!("{id}{sufijo}"), datos))
+        .collect();
+    archivos
+        .into_iter()
+        .map(|(nombre, datos)| match por_nombre.get(&nombre) {
+            Some(fila) => (nombre, (*fila).clone()),
+            None => (nombre, datos),
+        })
+        .collect()
+}
+
+/// The file walk behind [`cola_leida`].
+fn cola_leida_archivos(root: &Path) -> Vec<(String, Value)> {
     let Ok(dir) = std::fs::read_dir(qdir(root)) else {
         return Vec::new();
     };

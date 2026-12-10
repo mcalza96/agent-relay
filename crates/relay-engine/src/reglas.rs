@@ -396,7 +396,16 @@ impl Stuck<'_> {
         if let Some(inicio) = crate::stuck::started_of(entry, datos) {
             return Some(inicio);
         }
-        std::fs::metadata(self.inbox.join(".lanzar").join(format!("{id}.delivery")))
+        // Presence is the base (or the legacy file); the clock stays the
+        // receipt mtime until R4 cuts the files.
+        let en_base = crate::recibos_base::abrir(&self.inbox)
+            .and_then(|b| relay_log::consultas::estado_fila(&b, id))
+            .is_some();
+        let ruta = self.inbox.join(".lanzar").join(format!("{id}.delivery"));
+        if !en_base && !ruta.is_file() {
+            return None;
+        }
+        std::fs::metadata(ruta)
             .ok()?
             .modified()
             .ok()?

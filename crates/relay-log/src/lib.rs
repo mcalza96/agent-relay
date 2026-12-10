@@ -26,7 +26,7 @@ pub mod proyeccion;
 pub mod proyectar_recibo;
 pub mod registrar;
 
-pub use consultas::{pedidos_de_pr, por_linea, vivos};
+pub use consultas::{deliveries, pedidos_de_pr, por_linea, queue, vivos};
 pub use esquema::{conectar, ruta_db};
 pub use importar::{importar, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};

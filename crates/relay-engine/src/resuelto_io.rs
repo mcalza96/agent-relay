@@ -78,7 +78,32 @@ pub fn prs_mergeadas(root: &Path) -> HashSet<u64> {
 }
 
 /// `(pid, receipt)` of every legible `.delivery`, live or archived.
+///
+/// The files stay the enumeration; rows the base knows without a file join
+/// in from `deliveries` (same table behind `vivos` and `mostrar_recibos`,
+/// without their live-only filter: merged PRs are closed receipts). With the
+/// single writer both copies agree; the base wins when they disagree.
 pub fn recibos_de(root: &Path) -> Vec<(String, Value)> {
+    let mut salida = recibos_de_archivos(root);
+    let Some(base) = crate::recibos_base::abrir(root) else {
+        return salida;
+    };
+    let Ok(filas) = relay_log::deliveries(&base) else {
+        return salida;
+    };
+    let en_archivo: std::collections::BTreeSet<&str> =
+        salida.iter().map(|(pid, _)| pid.as_str()).collect();
+    let mut resto: Vec<(String, Value)> = filas
+        .into_iter()
+        .filter(|(id, _)| !en_archivo.contains(id.as_str()))
+        .collect();
+    resto.sort_by(|a, b| a.0.cmp(&b.0));
+    salida.extend(resto);
+    salida
+}
+
+/// The file walk behind [`recibos_de`]: live `*.delivery` plus `archivo/**`.
+fn recibos_de_archivos(root: &Path) -> Vec<(String, Value)> {
     let lanzar = root.join(".lanzar");
     let mut rutas = Vec::new();
     if let Ok(rd) = std::fs::read_dir(&lanzar) {

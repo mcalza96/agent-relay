@@ -26,7 +26,9 @@ pub const CADENCE_S: i64 = 60;
 /// Longest a wait lives before one `[bloqueo]` goes to the PO, in seconds.
 pub const WAIT_CAP_S: i64 = 2 * 3600;
 
-/// Receipt states where a wait is moot: the request is over.
+/// Receipt states where a wait is moot: the request is over. Compared through
+/// `es_final`, so every spelling of a final state counts (`descartado`,
+/// `dropped`, `cerrado`, like the motor pass).
 const TERMINAL: [&str; 4] = ["superseded", "descartado", "dropped", "closed"];
 
 /// Whether a deploy state opens a preview wait.
@@ -121,6 +123,9 @@ pub fn pasar(
 ) -> Vec<String> {
     let mut lineas = Vec::new();
     let vivo = raiz.join(".lanzar");
+    // The base owns finality: a row the base closed drops its wait even when
+    // the file still looks open; without a row the file decides, as before.
+    let base = crate::recibos_base::abrir(raiz);
     for (id, ruta, _) in recibos::recibos_con_ruta(raiz) {
         if ruta.parent() != Some(vivo.as_path()) {
             continue;
@@ -130,10 +135,15 @@ pub fn pasar(
         let Some(datos) = recibo_escritor::leer_recibo(raiz, &id) else {
             continue;
         };
-        if datos
-            .get("status")
-            .and_then(Value::as_str)
-            .is_some_and(|e| TERMINAL.contains(&e))
+        let final_base = base
+            .as_ref()
+            .and_then(|b| relay_log::consultas::estado_fila(b, &id))
+            .is_some_and(|estado| relay_log::consultas::es_final(&estado));
+        if final_base
+            || datos
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|e| TERMINAL.contains(&e))
         {
             continue;
         }

@@ -143,6 +143,63 @@ pub fn por_linea(base: &Connection) -> Result<BTreeMap<String, Vec<String>>, Err
     Ok(grupos)
 }
 
+/// Queue rows: `(id, suffix, data)` of the launch-queue suffixes, by id.
+///
+/// Parity with the queue files the engine walks (`.json`, `.json.claim`,
+/// `.json.blocked`, `.json.discarded`): the single writer projects every
+/// queue write, so these rows mirror those files. Readers enumerate the
+/// files and resolve each entry through these rows; files without a row
+/// (legacy) keep working until R4 cuts them.
+pub fn queue(base: &Connection) -> Result<Vec<(String, String, serde_json::Value)>, Error> {
+    let mut query = base.prepare(
+        "SELECT id, sufijo, datos FROM recibos
+         WHERE sufijo IN ('.json', '.json.claim', '.json.blocked', '.json.discarded')
+         ORDER BY id",
+    )?;
+    let rows = query.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, suffix, data): (String, String, String) = row.map_err(Error::Sql)?;
+        let data: serde_json::Value = serde_json::from_str(&data).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })?;
+        out.push((id, suffix, data));
+    }
+    Ok(out)
+}
+
+/// Delivery rows: `(id, data)` of the `.delivery` receipts in the table, by id.
+///
+/// Parity with the live plus archived `.delivery` files: archiving moves the
+/// file, never the row, so archived receipts stay here. Readers enumerate
+/// the files and resolve each id through these rows; files without a row
+/// (legacy) keep working until R4 cuts them.
+pub fn deliveries(base: &Connection) -> Result<Vec<(String, serde_json::Value)>, Error> {
+    let mut query = base.prepare(
+        "SELECT id, datos FROM recibos
+         WHERE sufijo = ?1
+         ORDER BY id",
+    )?;
+    let rows = query.query_map([SUFIJO_VIGENTE], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, data): (String, String) = row.map_err(Error::Sql)?;
+        let data: serde_json::Value = serde_json::from_str(&data).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })?;
+        out.push((id, data));
+    }
+    Ok(out)
+}
+
 /// `status` of the `recibos` table row for `id`, if any (C7: the table vote,
 /// read straight from the table, never through the file fallback).
 pub fn estado_fila(base: &Connection, id: &str) -> Option<String> {

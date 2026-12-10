@@ -70,6 +70,7 @@ pub mod puente_ficha;
 pub mod puente_plan;
 pub mod ranuras;
 pub mod reacciones;
+pub mod recibos_base;
 pub mod reconciliar;
 pub mod recursos;
 pub mod registro_completar;
