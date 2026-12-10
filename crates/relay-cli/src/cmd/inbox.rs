@@ -442,7 +442,7 @@ One mailbox per PM so they can tell each other what they need to know
   check <inbox>                     messages left unread
   retract <inbox> M-N               withdraw an open [encargo]
   traza <inbox> <mailbox> M-N       where a message got: written, decision, wake, seen, read
-  lanzar <inbox> --pm PM-x --ticket ID --prompt <path> --repo <app> [--retry] [--linea L]
+  lanzar <inbox> --pm PM-x --ticket ID --prompt <path> --repo <app> [--retry --causa CAUSA] [--linea L]
                                     queue a dev; the launcher starts it, never by hand
   pending | hook | registrar        (still routed to Python)
 ";

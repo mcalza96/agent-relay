@@ -163,7 +163,7 @@ function managedCloseBlocked(words, target) {
       { timeout: 2000, stdio: ["ignore", "pipe", "ignore"] });
   } catch { integrada = false; }
   const alternativa = integrada ? null :
-    citar("dev_worktree", "descartar", inbox, "--pedido", data.id, "--motivo", "<texto>");
+    citar("dev_worktree", "descartar", inbox, "--pedido", data.id, "--causa", "{rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa}");
   return { blocked: true, regla: "git-cierre-administrado", detalle: data.id,
     command: cerrar, alternativa };
 }

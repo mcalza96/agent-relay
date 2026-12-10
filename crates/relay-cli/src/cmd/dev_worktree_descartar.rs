@@ -1,15 +1,21 @@
-//! `relay dev_worktree descartar <root> --pedido ID --motivo M [--completo]`
-//! (RUST-66 step 2, MD-4): retires a request that will not be integrated.
+//! `relay dev_worktree descartar <root> --pedido ID --causa CAUSA`
+//! (RUST-66 step 2, MD-4; RELANZAR-MOTIVO): retires a request that will not be integrated.
 //! Port of `worktree/close.py::descartar`, `_descartar_pendiente`,
 //! `retirar_si_huerfana` and `worktree/delivery.py::abort`:
 //!
 //! - never launched (`.json`/`.json.blocked` pending or blocked) → renamed
-//!   `.json.discarded` with its reason;
+//!   `.json.discarded` with its cause, projected so the cause lands in the
+//!   transition event;
 //! - launched without a delivery (or a stub without commit) → the line's
 //!   integra is reverted, the worktree and branch are retired and the
-//!   receipt is written `descartado`;
+//!   receipt is written `descartado` with its cause;
 //! - delivered or superseded → same retirement over the delivered commit,
 //!   with the preview worktree too.
+//!
+//! The cause comes from the closed relaunch list only
+//! (`relay_log::relaunch_cause`): no free text. The receipt keeps the cause
+//! under both `causa` (the accounting key the per-day reader counts) and
+//! `motivo` (the legacy key summaries display).
 //!
 //! Then an open line left without live requests nor an open PR is discarded.
 //! `--detener` (interrupting the dev's turn) goes through the Python harness
@@ -68,14 +74,20 @@ fn sacar_de_la_cola(root: &Path, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A never-launched request leaves the launch queue (`_descartar_pendiente`).
-fn descartar_pendiente(root: &Path, id: &str, motivo: &str) -> Result<Value, String> {
+/// A never-launched request leaves the launch queue (`_descartar_pendiente`)
+/// with its closed cause, projected so the cause lands in the transition
+/// event and the per-day reader counts it (RELANZAR-MOTIVO).
+fn descartar_pendiente(root: &Path, id: &str, cause: &str) -> Result<Value, String> {
     let base = root.join(".lanzar").join(format!("{id}.json"));
+    let destino = con_sufijo(&base, ".discarded");
+    if !base.is_file() && !con_sufijo(&base, ".blocked").is_file() {
+        return leer(&destino).ok_or_else(|| SIN_LANZAMIENTO.into());
+    }
     let candidatas = [base.clone(), con_sufijo(&base, ".blocked")];
     let Some(actual) = candidatas.iter().find(|p| p.is_file()) else {
-        return leer(&con_sufijo(&base, ".discarded")).ok_or_else(|| SIN_LANZAMIENTO.into());
+        return leer(&destino).ok_or_else(|| SIN_LANZAMIENTO.into());
     };
-    let mut data = leer(actual).ok_or("el pedido en cola no se puede leer")?;
+    let data = leer(actual).ok_or("el pedido en cola no se puede leer")?;
     if texto(&data, "id") != id {
         return Err("el pedido en cola no corresponde".into());
     }
@@ -85,15 +97,23 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str) -> Result<Value, Str
             "el pedido en cola está en «{estado}»; solo pending o blocked se descarta sin lanzar"
         ));
     }
-    data["status"] = "discarded".into();
-    data["motivo"] = motivo.into();
-    data["fecha"] = ahora_iso().into();
-    let destino = con_sufijo(&base, ".discarded");
-    let temporal = con_sufijo(&base, ".discarded.tmp");
-    std::fs::write(&temporal, data.to_string()).map_err(|e| e.to_string())?;
-    std::fs::rename(&temporal, &destino).map_err(|e| e.to_string())?;
+    // The queue entry's own fields travel into the projection (pm, ticket,
+    // project, ...); only the terminal status and the cause are new.
+    let mut datos = data.as_object().cloned().unwrap_or_default();
+    datos.remove("status");
+    datos.remove("id");
+    datos.insert("causa".into(), cause.into());
+    datos.insert("motivo".into(), cause.into());
+    datos.insert("fecha".into(), ahora_iso().into());
+    let cambio = Cambio {
+        a: Some("discarded".into()),
+        datos,
+        ruta: Some(destino),
+        ..Cambio::default()
+    };
+    let hecho = recibo_escritor::actualizar(root, id, &cambio, "descartar")?;
     std::fs::remove_file(actual).map_err(|e| e.to_string())?;
-    Ok(data)
+    Ok(hecho)
 }
 
 /// Reverts the request's integra in its open line (`revertir_integra`); a
@@ -240,7 +260,7 @@ fn retirar_si_huerfana(root: &Path, entry: &Value, hecho: Value) -> Result<Value
 }
 
 /// Pre-delivery exit (`delivery.abort`) and the `descartado` receipt.
-fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
+fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
     {
         let _candado = candado_lanzar(root)?;
         let entry = entrada(root, id, git)?;
@@ -286,7 +306,8 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     if !texto(&entry, "linea").is_empty() {
         campos.insert("linea".into(), entry["linea"].clone());
     }
-    campos.insert("motivo".into(), motivo.into());
+    campos.insert("causa".into(), cause.into());
+    campos.insert("motivo".into(), cause.into());
     campos.insert("fecha".into(), ahora_iso().into());
     let hecho = marcar(root, id, campos, None)?;
     retirar_si_huerfana(root, &entry, hecho)
@@ -297,7 +318,7 @@ fn gate_vivo(root: &Path, id: &str) -> bool {
 }
 
 /// A pending or superseded delivery is retired over its commit.
-fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
+fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
     let data = leer(&recibo(root, id)).ok_or("falta una entrega con commit")?;
     if IDENTIDAD.iter().any(|k| data.get(*k) != entry.get(*k)) {
@@ -336,18 +357,17 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     let extra = preview_extra(git, &entry, &data)?;
     retirar_restos(root, git, &entry, Some(&tip), extra.as_deref())?;
     let mut datos = Map::new();
-    datos.insert("motivo".into(), motivo.into());
+    datos.insert("causa".into(), cause.into());
+    datos.insert("motivo".into(), cause.into());
     datos.insert("fecha".into(), ahora_iso().into());
     let hecho = marcar(root, id, datos, Some(data))?;
     retirar_si_huerfana(root, &entry, hecho)
 }
 
-/// Retires request `id` with `motivo`; idempotent.
-pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
-    let motivo = motivo.trim();
-    if motivo.is_empty() {
-        return Err("descartar exige --motivo no vacío".into());
-    }
+/// Retires request `id` with a closed `cause`; idempotent.
+pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
+    let cause =
+        relay_log::parse_relaunch_cause(cause.trim()).ok_or_else(relay_log::discard_usage)?;
     sacar_de_la_cola(root, id)?;
     // C6: the discard is already logged (`.json.discarded`) but the receipt
     // is not terminal: the event is the single source of truth, so project
@@ -362,12 +382,13 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
                 )
             });
             if !terminal {
-                let motivo_log = vigente
+                let cause_log = vigente
                     .as_ref()
-                    .and_then(|r| r.get("motivo").and_then(Value::as_str))
-                    .unwrap_or(motivo);
+                    .and_then(|r| r.get("causa").and_then(Value::as_str))
+                    .unwrap_or(cause);
                 let mut datos = Map::new();
-                datos.insert("motivo".into(), motivo_log.into());
+                datos.insert("causa".into(), cause_log.into());
+                datos.insert("motivo".into(), cause_log.into());
                 datos.insert("fecha".into(), ahora_iso().into());
                 let cambio = Cambio {
                     a: Some("discarded".into()),
@@ -382,7 +403,12 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
         let _candado = candado_lanzar(root)?;
         let entry = match entrada(root, id, git) {
             Ok(e) => e,
-            Err(e) if e == SIN_LANZAMIENTO => return descartar_pendiente(root, id, motivo),
+            Err(e) if e == SIN_LANZAMIENTO => {
+                // The pending projection takes the same launch lock: release
+                // it before following that path, or the flock blocks forever.
+                drop(_candado);
+                return descartar_pendiente(root, id, cause);
+            }
             Err(e) => return Err(e),
         };
         let ruta = recibo(root, id);
@@ -400,9 +426,9 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
         sin
     };
     if sin_recibo {
-        sin_entrega(root, id, motivo, git)
+        sin_entrega(root, id, cause, git)
     } else {
-        con_entrega(root, id, motivo, git)
+        con_entrega(root, id, cause, git)
     }
 }
 
@@ -414,18 +440,21 @@ pub(crate) fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 
 /// `args` start at `descartar`.
 pub fn run(args: &[String]) -> i32 {
-    let con_valor = ["--pedido", "--motivo"];
+    let con_valor = ["--pedido", "--causa"];
     let root = args.iter().enumerate().skip(1).find_map(|(i, a)| {
         (!a.starts_with("--") && !con_valor.contains(&args[i - 1].as_str())).then_some(a)
     });
-    let (Some(root), Some(id), Some(motivo)) =
-        (root, flag(args, "--pedido"), flag(args, "--motivo"))
+    let (Some(root), Some(id), Some(cause)) = (root, flag(args, "--pedido"), flag(args, "--causa"))
     else {
-        eprintln!("uso: relay dev_worktree descartar <root> --pedido ID --motivo M");
+        eprintln!("{}", relay_log::discard_usage());
         return 2;
     };
+    if relay_log::parse_relaunch_cause(cause).is_none() {
+        eprintln!("{}", relay_log::discard_usage());
+        return 2;
+    }
     let root = std::path::absolute(root).unwrap_or_else(|_| PathBuf::from(root));
-    match descartar(&root, id, motivo, &GitCli) {
+    match descartar(&root, id, cause, &GitCli) {
         Ok(v) => {
             if args.iter().any(|a| a == "--completo") {
                 println!("{v}");

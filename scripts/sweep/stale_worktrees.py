@@ -192,7 +192,7 @@ def _barrido_cierre(repo: str, meta: dict, path: str, dry: bool,
             sucio = bool(checked_git(path, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", ":!target/").stdout.strip())
             saved = f" saved as {conserve(repo, path)}" if sucio else ""
             if accion == "discard" and data.get("commit"):
-                cierre.descartar(root, meta.get("id"), "superseded", "")
+                cierre.descartar(root, meta.get("id"), "bug-flujo", "")
                 return f"discarded {path}: superseded delivery{saved}"
             cierre._nativo("retirar_restos", root, "--directorio", path)
             return f"removed {path} ({'dirty' if sucio else 'removable'}){saved}; rama y candado retirados"

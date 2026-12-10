@@ -31,11 +31,13 @@ pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
     let prompt = Some(s(entry, "prompt"))
         .filter(|p| !p.is_empty())
         .unwrap_or("<prompt>");
-    let motivo = Some(s(entry, "error"))
-        .filter(|p| !p.is_empty())
-        .unwrap_or(msg);
+    // Both commands need a closed cause (RELANZAR-MOTIVO): the PM picks one
+    // from the list, so the notice shows the choice instead of the free-text
+    // error (which is already in `msg` above).
+    let causas = relay_log::choice_syntax();
     let relanzar = cita(&[
         "inbox", "lanzar", &r, "--pm", pm, "--ticket", ticket, "--prompt", prompt, "--retry",
+        "--causa", &causas,
     ]);
     let descartar = cita(&[
         "dev_worktree",
@@ -43,8 +45,8 @@ pub fn texto(root: &Path, entry: &Value, msg: &str) -> (&'static str, String) {
         &r,
         "--pedido",
         s(entry, "id"),
-        "--motivo",
-        motivo,
+        "--causa",
+        &causas,
     ]);
     (
         "tecnico",

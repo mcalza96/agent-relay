@@ -132,10 +132,14 @@ fn planes_tocan_como_maximo_o_resultado() {
     let select_linea = "SELECT id FROM recibos WHERE sufijo = '.delivery'
         AND json_extract(datos, '$.status') NOT IN ('closed', 'descartado', 'superseded', 'dropped')
         AND json_extract(datos, '$.linea') IS NOT NULL";
+    let select_causa = "SELECT substr(ts, 1, 10), json_extract(datos, '$.causa'), COUNT(*) FROM recibos
+        WHERE json_extract(datos, '$.causa') IN ('rojo-dev', 'alcance-partido', 'bug-flujo', 'choque-pr', 'premisa-falsa')
+        GROUP BY 1, 2 ORDER BY 1, 2";
     for (nombre, sql, parametros) in [
         ("pr", select_pr, rusqlite::params![7i64]),
         ("vivos", select_vivos, rusqlite::params![]),
         ("linea", select_linea, rusqlite::params![]),
+        ("causa", select_causa, rusqlite::params![]),
     ] {
         let detalle = plan(&base, sql, parametros);
         assert!(

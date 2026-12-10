@@ -49,7 +49,8 @@ def main(argv: list[str] | None = None) -> int:
                                     help="ticket con Lane «solo lectura»: retira worktree y rama sin merge")
                 parser.add_argument("--reporte", help="con --sin-merge: el reporte en gestión")
         elif action == "descartar":
-            parser.add_argument("--motivo", required=True)
+            from worktree.close import CAUSAS
+            parser.add_argument("--causa", required=True, choices=CAUSAS)
             parser.add_argument("--detener", action="store_true",
                                 help="interrumpe la sesión del dev por el puerto antes de descartar")
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -67,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
             result = _cierre.rebase(args.root, args.pedido, "",
                 "continuar" if args.continuar else "abortar" if args.abortar else None)
         elif args.action == "descartar":
-            result = _cierre.descartar(args.root, args.pedido, args.motivo, "", detener=args.detener)
+            result = _cierre.descartar(args.root, args.pedido, args.causa, "", detener=args.detener)
         elif args.sin_merge:
             if not args.pedido or not args.reporte or args.integrado:
                 raise ValueError("--sin-merge exige --pedido y --reporte, y no lleva --integrado")
@@ -88,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
             return valor
         claves = ("id", "status", "linea", "pr", "pr_head", "head", "commit",
                   "sha", "integrado", refmain.NOMBRE, "branch", "project", "directory",
-                  "cwd", "gate_pedido", "merge_auto", "motivo", "aviso",
+                  "cwd", "gate_pedido", "merge_auto", "motivo", "causa", "aviso",
                   "avisos", "despliegue", "preview", "preview_current",
                   "accion", "url", "estado_portada", "log", "reporte", "firma",
                   "por", "harness", "sesion", "fecha", "nota", "sin_rojo",
