@@ -172,13 +172,20 @@ pub fn vencida(marca: &Value, ahora: f64, tope: f64) -> bool {
     }
 }
 
-/// The single `[encargo]` to the owner: names the ticket, the step and the
-/// PR object the facts close.
+/// The single `[encargo]` to the owner: names the ticket, the step, the
+/// configured quiet window in minutes and the PR object the facts close.
 #[must_use]
-pub fn texto_obligacion(ticket: &str, id: &str, pr: u64, head: &str, paso: Paso) -> String {
+pub fn texto_obligacion(
+    ticket: &str,
+    id: &str,
+    pr: u64,
+    head: &str,
+    paso: Paso,
+    tope_min: f64,
+) -> String {
     let corto = head.get(..12).unwrap_or(head);
     format!(
-        "[encargo] {ticket}: PR #{pr} quieta sin hecho nuevo en {DEFAULT_QUIETA_MIN:.0} min \
+        "[encargo] {ticket}: PR #{pr} quieta sin hecho nuevo en {tope_min:.0} min \
          ({id} sobre {corto}); próximo paso: {}. (--objeto pr:{pr})",
         paso.texto()
     )

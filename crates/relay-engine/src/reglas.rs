@@ -4,7 +4,7 @@
 //! write goes through [`Mundo`], so the decisions are testable with doubles.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -36,7 +36,15 @@ pub trait Mundo {
     /// `repos/{nombre}/pulls/{n}/commits`); a rate limit is a transient wait.
     fn conversacion(&self, proyecto: &str, nombre: &str, pr: u64) -> Result<(Value, Value), Falla>;
     /// Is the PR open and unmerged? `None` when the forge cannot tell.
+    /// Answered from the single per-tick listing, never with a GET per PR.
     fn pr_abierta(&self, proyecto: &str, pr: u64) -> Option<bool>;
+    /// Open PR numbers of the project, from the single per-tick listing
+    /// (one forge call per project per tick). `None` when the forge
+    /// cannot tell: callers fail closed.
+    fn prs_abiertas(&self, proyecto: &str) -> Option<std::collections::BTreeSet<u64>> {
+        let _ = proyecto;
+        None
+    }
     /// Head of the open PR (what the motor registers, never the receipt commit).
     fn head_real(&self, proyecto: &str, pr: u64) -> Result<String, Falla>;
     /// Rows of `.sesiones/aprobaciones.jsonl`.
@@ -573,8 +581,36 @@ impl Regla for Stuck<'_> {
 /// the mark silently — a fact closes it, never a timeout. Closed receipts
 /// with an empty diff never reach this rule (the pass skips final
 /// receipts); the motor sweep in `motor_real` retires their PR instead.
+///
+/// Cost: one open-PR listing per project per tick (shared with the sweep
+/// through the world's memo), the decision inputs computed once per
+/// receipt in `aplica` and reused in `avanzar`.
 pub struct PrQuieta<'a> {
     pub mundo: &'a RefCell<dyn Mundo + 'a>,
+    /// `aplica` runs right before `avanzar` for the same receipt: the
+    /// decision computed once is reused, never recomputed.
+    vista: Option<(String, Option<VistaQuieta>)>,
+    /// Open-PR sets already listed this pass, one entry per project.
+    conjuntos: BTreeMap<String, Option<BTreeSet<u64>>>,
+}
+
+/// The quiet-PR decision of one receipt: the step, its owner and where.
+#[derive(Debug, Clone)]
+struct VistaQuieta {
+    proyecto: String,
+    paso: crate::pr_quieta::Paso,
+    dueno: crate::pr_quieta::Dueno,
+}
+
+impl<'a> PrQuieta<'a> {
+    /// A quiet-PR rule over `mundo`.
+    pub fn new(mundo: &'a RefCell<dyn Mundo + 'a>) -> Self {
+        Self {
+            mundo,
+            vista: None,
+            conjuntos: BTreeMap::new(),
+        }
+    }
 }
 
 impl PrQuieta<'_> {
@@ -591,28 +627,54 @@ impl PrQuieta<'_> {
             || datos.get("merge").is_some_and(|m| !m.is_null())
     }
 
-    fn entrada_decision(&self, entry: &Value, datos: &Value) -> Option<crate::pr_quieta::Entrada> {
+    /// The open-PR set of the project, listed once per pass: every
+    /// `pr_abierta` answer of this rule comes from this set.
+    fn abiertas(&mut self, proyecto: &str) -> Option<BTreeSet<u64>> {
+        if let Some(v) = self.conjuntos.get(proyecto) {
+            return v.clone();
+        }
+        let v = self.mundo.borrow().prs_abiertas(proyecto);
+        self.conjuntos.insert(proyecto.to_string(), v.clone());
+        v
+    }
+
+    /// The quiet-PR decision of one receipt, computed once and memoized
+    /// for the `avanzar` right after. `pr_abierta` comes from the single
+    /// per-project listing, never from a GET per PR.
+    fn decision(&mut self, entry: &Value, datos: &Value, id: &str) -> Option<VistaQuieta> {
+        if let Some((guardado, vista)) = self.vista.as_ref() {
+            if guardado == id {
+                return vista.clone();
+            }
+        }
+        let vista = self.decision_fria(entry, datos);
+        self.vista = Some((id.to_string(), vista.clone()));
+        vista
+    }
+
+    fn decision_fria(&mut self, entry: &Value, datos: &Value) -> Option<VistaQuieta> {
         let pr = entero(datos, "pr")?;
-        let head = texto(datos, "pr_head")?;
-        if self
-            .mundo
-            .borrow()
-            .pr_abierta(Self::proyecto(entry, datos), pr)
-            != Some(true)
-        {
+        let head = texto(datos, "pr_head")?.to_string();
+        let proyecto = Self::proyecto(entry, datos).to_string();
+        if !self.abiertas(&proyecto)?.contains(&pr) {
             return None;
         }
-        let proyecto = Self::proyecto(entry, datos);
-        Some(crate::pr_quieta::Entrada {
+        let e = crate::pr_quieta::Entrada {
             pr_abierta: true,
             gate_rojo: datos.get("rojo").is_some()
-                || self.mundo.borrow().gate_rojo(proyecto, pr, head),
-            gate_verde: self.mundo.borrow().gate_verde(proyecto, pr, head),
+                || self.mundo.borrow().gate_rojo(&proyecto, pr, &head),
+            gate_verde: self.mundo.borrow().gate_verde(&proyecto, pr, &head),
             firma_pedida: true,
-            firmada: self.mundo.borrow().firmado_pr(pr, head),
+            firmada: self.mundo.borrow().firmado_pr(pr, &head),
             merge_encolado: Self::merge_encolado(datos),
             diff_vacio: false,
             recibo_cerrado: false,
+        };
+        let (paso, dueno) = crate::pr_quieta::decidir(&e)?;
+        Some(VistaQuieta {
+            proyecto,
+            paso,
+            dueno,
         })
     }
 }
@@ -634,10 +696,9 @@ impl Regla for PrQuieta<'_> {
         if texto(datos, "pr_head").is_none() || entero(datos, "pr").is_none() {
             return Ok(false);
         }
-        if let Some(e) = self.entrada_decision(entry, datos) {
-            if crate::pr_quieta::decidir(&e).is_some() {
-                return Ok(true);
-            }
+        let id = texto(datos, "id").unwrap_or("").to_string();
+        if self.decision(entry, datos, &id).is_some() {
+            return Ok(true);
         }
         Ok(datos.get(crate::pr_quieta::MARCA_QUIETA).is_some())
     }
@@ -651,27 +712,19 @@ impl Regla for PrQuieta<'_> {
         let id = texto(datos, "id").unwrap_or("").to_string();
         let pr = entero(datos, "pr").unwrap_or(0);
         let head = texto(datos, "pr_head").unwrap_or("").to_string();
-        let Some(e) = self.entrada_decision(entry, datos) else {
+        let Some(v) = self.decision(entry, datos, &id) else {
             if datos.get(crate::pr_quieta::MARCA_QUIETA).is_some() {
                 *datos = ctx.proyectar(datos, json!({}), &[crate::pr_quieta::MARCA_QUIETA]);
             }
             return Ok(());
         };
-        let Some((paso, dueno)) = crate::pr_quieta::decidir(&e) else {
-            if datos.get(crate::pr_quieta::MARCA_QUIETA).is_some() {
-                *datos = ctx.proyectar(datos, json!({}), &[crate::pr_quieta::MARCA_QUIETA]);
-            }
-            return Ok(());
-        };
+        let (paso, dueno) = (v.paso, v.dueno);
         let marca = datos
             .get(crate::pr_quieta::MARCA_QUIETA)
             .cloned()
             .unwrap_or(Value::Null);
         if crate::pr_quieta::misma_marca(&marca, pr, &head, paso) {
-            let tope = self
-                .mundo
-                .borrow()
-                .tope_quieta_s(Self::proyecto(entry, datos));
+            let tope = self.mundo.borrow().tope_quieta_s(&v.proyecto);
             if crate::pr_quieta::vencida(&marca, ctx.ahora, tope) {
                 let ticket = ticket_de(entry, datos, &id).to_string();
                 let buzon = match dueno {
@@ -682,7 +735,7 @@ impl Regla for PrQuieta<'_> {
                     &buzon,
                     &ticket,
                     Some("pr-quieta"),
-                    &crate::pr_quieta::texto_obligacion(&ticket, &id, pr, &head, paso),
+                    &crate::pr_quieta::texto_obligacion(&ticket, &id, pr, &head, paso, tope / 60.0),
                 );
                 let mut aviso = marca.clone();
                 if let Some(m) = aviso.as_object_mut() {
@@ -707,59 +760,79 @@ impl PrQuieta<'_> {
     /// empty (the pass skips final receipts, so the rule above never sees
     /// them): the forge close plus one notice per PR; a failed close is
     /// reported and retried next tick, a forge-closed PR needs nothing.
-    /// Returns one motor-log line per closed PR.
+    /// One open-PR listing per project per tick: receipts are grouped
+    /// first, the forge is never asked per receipt. Returns one motor-log
+    /// line per closed PR.
     pub fn barrer(
         recibos: &[(String, Value)],
         mundo: &RefCell<dyn Mundo + '_>,
         po: &str,
         avisos: &mut Vec<(String, String, String)>,
     ) -> Vec<String> {
-        let mut salidas = Vec::new();
-        for (id, datos) in recibos {
+        let mut por_proyecto: BTreeMap<String, Vec<&(String, Value)>> = BTreeMap::new();
+        for recibo in recibos {
+            let datos = &recibo.1;
             if texto(datos, "status") != Some("closed") {
                 continue;
             }
             let (Some(pr), Some(head)) = (entero(datos, "pr"), texto(datos, "pr_head")) else {
                 continue;
             };
+            if pr == 0 || head.is_empty() {
+                continue;
+            }
             let proyecto = texto(datos, "project").unwrap_or("");
             if proyecto.is_empty() {
                 continue;
             }
-            if mundo.borrow().pr_abierta(proyecto, pr) != Some(true) {
-                continue;
-            }
-            if mundo.borrow().diff_vacio(proyecto, head) != Some(true) {
-                continue;
-            }
-            let ticket = texto(datos, "ticket").unwrap_or(id).to_string();
-            let pm = texto(datos, "pm").unwrap_or(po).to_string();
-            match mundo.borrow_mut().cerrar_pr(
-                proyecto,
-                pr,
-                &crate::pr_quieta::texto_cierre(pr, head),
-            ) {
-                Ok(()) => {
-                    salidas.push(format!(
-                        "pr-quieta: PR #{pr} de {id} vacía contra main; cerrada en GitHub"
-                    ));
-                    avisos.push((
-                        pm,
-                        ticket,
-                        format!(
-                            "PR #{pr} de {id} cerrada en GitHub \
-                             (diff vacío contra main con recibo closed)."
-                        ),
-                    ));
+            por_proyecto
+                .entry(proyecto.to_string())
+                .or_default()
+                .push(recibo);
+        }
+        let mut salidas = Vec::new();
+        for (proyecto, grupo) in &por_proyecto {
+            let Some(abiertas) = mundo.borrow().prs_abiertas(proyecto) else {
+                continue; // the forge cannot tell: fail closed, no touch
+            };
+            for (id, datos) in grupo {
+                let pr = entero(datos, "pr").unwrap_or(0);
+                let head = texto(datos, "pr_head").unwrap_or("");
+                if !abiertas.contains(&pr) {
+                    continue;
                 }
-                Err(e) => avisos.push((
-                    pm,
-                    ticket.clone(),
-                    format!(
-                        "[encargo] {ticket}: el motor no pudo cerrar la PR #{pr} \
-                         vacía de {id}: {e}."
-                    ),
-                )),
+                if mundo.borrow().diff_vacio(proyecto, head) != Some(true) {
+                    continue;
+                }
+                let ticket = texto(datos, "ticket").unwrap_or(id).to_string();
+                let pm = texto(datos, "pm").unwrap_or(po).to_string();
+                match mundo.borrow_mut().cerrar_pr(
+                    proyecto,
+                    pr,
+                    &crate::pr_quieta::texto_cierre(pr, head),
+                ) {
+                    Ok(()) => {
+                        salidas.push(format!(
+                            "pr-quieta: PR #{pr} de {id} vacía contra main; cerrada en GitHub"
+                        ));
+                        avisos.push((
+                            pm,
+                            ticket,
+                            format!(
+                                "PR #{pr} de {id} cerrada en GitHub \
+                                 (diff vacío contra main con recibo closed)."
+                            ),
+                        ));
+                    }
+                    Err(e) => avisos.push((
+                        pm,
+                        ticket.clone(),
+                        format!(
+                            "[encargo] {ticket}: el motor no pudo cerrar la PR #{pr} \
+                             vacía de {id}: {e}."
+                        ),
+                    )),
+                }
             }
         }
         salidas

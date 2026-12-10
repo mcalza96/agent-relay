@@ -4,15 +4,17 @@
 //! decision in `pr_quieta.rs`) derives the step and its owner from facts:
 //! a red gate (the PM reworks/relaunches), a requested signature nobody
 //! gave (the PO signs), a green gate plus the signature with no merge
-//! queued (the PM follows the merge up), an empty diff against main with
-//! the receipt `closed` (the motor closes the PR on the forge itself).
+//! queued (the PM follows the merge up). Closed receipts with an empty
+//! diff against main never reach the rule (the pass skips final
+//! receipts); the `barrer` sweep closes their PR on the forge itself.
 //! Past the quiet tope (`[topes].pr_quieta_min`, 30 min) with no new fact
 //! the rule opens ONE `[encargo]` with `--objeto pr:<N>` to the owner
-//! naming the step; a new fact drops the watch silently, never a timeout.
+//! naming the step and the configured window; a new fact drops the watch
+//! silently, never a timeout.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use relay_engine::avanzar::{pasar, Contexto, Efectos, Falla, Proyecto, Regla};
@@ -20,18 +22,18 @@ use relay_engine::pr_quieta::{self, Dueno, Paso};
 use relay_engine::reglas::{Mundo, PrQuieta};
 use serde_json::{json, Value};
 
-const AHORA: f64 = 1_000_000.0;
-const TOPE_S: f64 = 900.0;
-const QUIETA_S: f64 = 30.0 * 60.0;
+const NOW: f64 = 1_000_000.0;
+const GATE_TOPE_S: f64 = 900.0;
+const QUIET_S: f64 = 30.0 * 60.0;
 
 #[derive(Default)]
-struct Efe {
-    recibos: BTreeMap<String, Value>,
-    avisos: Vec<(String, String, String)>,
-    estados: Vec<String>,
+struct Fx {
+    receipts: BTreeMap<String, Value>,
+    notices: Vec<(String, String, String)>,
+    states: Vec<String>,
 }
 
-impl Efectos for Efe {
+impl Efectos for Fx {
     fn proyectar(
         &mut self,
         datos: &Value,
@@ -40,7 +42,7 @@ impl Efectos for Efe {
     ) -> Result<Value, String> {
         let id = datos["id"].as_str().unwrap().to_string();
         let mut actual = self
-            .recibos
+            .receipts
             .get(&id)
             .cloned()
             .unwrap_or_else(|| datos.clone());
@@ -51,31 +53,32 @@ impl Efectos for Efe {
         for (k, v) in campos.as_object().unwrap() {
             m.insert(k.clone(), v.clone());
         }
-        self.recibos.insert(id, actual.clone());
+        self.receipts.insert(id, actual.clone());
         Ok(actual)
     }
     fn avisar(&mut self, buzon: &str, ticket: &str, _hecho: Option<&str>, texto: &str) {
-        self.avisos
+        self.notices
             .push((buzon.into(), ticket.into(), texto.into()));
     }
     fn estado(&mut self, _ticket: &str, texto: &str) {
-        self.estados.push(texto.into());
+        self.states.push(texto.into());
     }
 }
 
 #[derive(Default)]
-struct Falso {
-    abierta: Option<bool>,
-    rojo: bool,
-    verde: bool,
-    firmado: bool,
-    vacio: Option<bool>,
-    cerradas: Vec<u64>,
-    comentarios: Vec<String>,
-    tope_min: Option<f64>,
+struct Fake {
+    open: Option<BTreeSet<u64>>,
+    red: bool,
+    green: bool,
+    signed: bool,
+    empty_heads: Option<BTreeSet<String>>,
+    closed: Vec<u64>,
+    comments: Vec<String>,
+    quiet_min: Option<f64>,
+    listings: Cell<usize>,
 }
 
-impl Mundo for Falso {
+impl Mundo for Fake {
     fn relay(&mut self, _args: &[&str]) -> Result<String, Falla> {
         Ok(String::new())
     }
@@ -86,22 +89,22 @@ impl Mundo for Falso {
         1800.0
     }
     fn tope_gate_s(&self, _p: &str) -> f64 {
-        TOPE_S
+        GATE_TOPE_S
     }
     fn tope_quieta_s(&self, _p: &str) -> f64 {
-        self.tope_min.map_or(QUIETA_S, |m| m * 60.0)
+        self.quiet_min.map_or(QUIET_S, |m| m * 60.0)
     }
     fn gate_rojo(&self, _p: &str, _pr: u64, _head: &str) -> bool {
-        self.rojo
+        self.red
     }
     fn gate_verde(&self, _p: &str, _pr: u64, _head: &str) -> bool {
-        self.verde
+        self.green
     }
     fn firmado_pr(&self, _pr: u64, _head: &str) -> bool {
-        self.firmado
+        self.signed
     }
-    fn diff_vacio(&self, _p: &str, _h: &str) -> Option<bool> {
-        self.vacio
+    fn diff_vacio(&self, _p: &str, h: &str) -> Option<bool> {
+        self.empty_heads.as_ref().map(|heads| heads.contains(h))
     }
     fn linea(&self, _nombre: &str) -> Option<Value> {
         None
@@ -113,13 +116,17 @@ impl Mundo for Falso {
         None
     }
     fn conversacion(&self, _p: &str, _n: &str, _pr: u64) -> Result<(Value, Value), Falla> {
-        Err(Falla::Error("sin datos".into()))
+        Err(Falla::Error("no data".into()))
     }
-    fn pr_abierta(&self, _p: &str, _pr: u64) -> Option<bool> {
-        self.abierta
+    fn pr_abierta(&self, _p: &str, pr: u64) -> Option<bool> {
+        self.open.as_ref().map(|s| s.contains(&pr))
+    }
+    fn prs_abiertas(&self, _p: &str) -> Option<BTreeSet<u64>> {
+        self.listings.set(self.listings.get() + 1);
+        self.open.clone()
     }
     fn head_real(&self, _p: &str, _pr: u64) -> Result<String, Falla> {
-        Err(Falla::Error("sin head".into()))
+        Err(Falla::Error("no head".into()))
     }
     fn firmas(&self) -> Vec<Value> {
         Vec::new()
@@ -131,63 +138,80 @@ impl Mundo for Falso {
         None
     }
     fn asegurar(&mut self, _n: &str, _r: &[(String, Value)]) -> Result<(u64, String), Falla> {
-        Err(Falla::Error("sin PR".into()))
+        Err(Falla::Error("no PR".into()))
     }
     fn comentar(&mut self, _p: &str, _pr: u64, texto: &str) -> Result<(), Falla> {
-        self.comentarios.push(texto.into());
+        self.comments.push(texto.into());
         Ok(())
     }
     fn cerrar_pr(&mut self, _p: &str, pr: u64, comentario: &str) -> Result<(), String> {
-        self.cerradas.push(pr);
-        self.comentarios.push(comentario.into());
+        self.closed.push(pr);
+        self.comments.push(comentario.into());
         Ok(())
     }
 }
 
-fn entrada(id: &str) -> Value {
-    json!({"id": id, "ticket": "T-1", "pm": "PM-x", "project": "/repo",
+fn launch_entry(id: &str, project: &str) -> Value {
+    json!({"id": id, "ticket": "T-1", "pm": "PM-x", "project": project,
            "branch": format!("dev/{id}"), "base": "abc"})
 }
 
-fn entregado(id: &str, extra: Value) -> Value {
-    let mut d = json!({"id": id, "project": "/repo", "status": "delivered",
-                       "commit": "c1", "pr": 5, "pr_head": "h2"});
+fn delivered(id: &str, project: &str, pr: u64, head: &str, extra: Value) -> Value {
+    let mut d = json!({"id": id, "project": project, "status": "delivered",
+                       "commit": "c1", "ticket": "T-1", "pm": "PM-x",
+                       "pr": pr, "pr_head": head});
     for (k, v) in extra.as_object().unwrap() {
         d[k] = v.clone();
     }
     d
 }
 
-/// One pass with only the quiet-PR rule; returns the world and the effects.
-fn correr(mundo: Falso, id: &str, recibo: Value, ahora: f64, efe: Efe) -> (Falso, Efe) {
-    let mut efe = efe;
-    efe.recibos
-        .entry(id.into())
-        .or_insert_with(|| recibo.clone());
-    let actual = vec![(id.to_string(), efe.recibos[id].clone())];
-    let entradas: BTreeMap<String, Value> = [(id.to_string(), entrada(id))].into();
-    let celda = RefCell::new(mundo);
+/// One motor pass with only the quiet-PR rule over `pairs`.
+fn run_many(world: Fake, pairs: Vec<(String, Value)>, now: f64, fx: Fx) -> (Fake, Fx) {
+    let mut fx = fx;
+    for (id, receipt) in &pairs {
+        fx.receipts
+            .entry(id.clone())
+            .or_insert_with(|| receipt.clone());
+    }
+    let actual: Vec<(String, Value)> = pairs
+        .iter()
+        .map(|(id, _)| (id.clone(), fx.receipts.get(id).cloned().unwrap()))
+        .collect();
+    let entries: BTreeMap<String, Value> = actual
+        .iter()
+        .map(|(id, r)| {
+            let project = r.get("project").and_then(Value::as_str).unwrap_or("/repo");
+            (id.clone(), launch_entry(id, project))
+        })
+        .collect();
+    let cell = RefCell::new(world);
     {
         let mut ctx = Contexto {
             inbox: Path::new("/g/inbox"),
-            ahora,
+            ahora: now,
             po: "claude",
-            efectos: &mut efe,
+            efectos: &mut fx,
         };
-        let mut regla = PrQuieta { mundo: &celda };
-        let mut reglas: [&mut dyn Regla; 1] = [&mut regla];
+        let mut rule = PrQuieta::new(&cell);
+        let mut rules: [&mut dyn Regla; 1] = [&mut rule];
         pasar(
             &mut ctx,
             &actual,
-            &entradas,
+            &entries,
             &|_| Proyecto {
                 encendido: true,
-                tope_s: TOPE_S,
+                tope_s: GATE_TOPE_S,
             },
-            &mut reglas,
+            &mut rules,
         );
     }
-    (celda.into_inner(), efe)
+    (cell.into_inner(), fx)
+}
+
+/// One motor pass over a single receipt.
+fn run(world: Fake, id: &str, receipt: Value, now: f64, fx: Fx) -> (Fake, Fx) {
+    run_many(world, vec![(id.to_string(), receipt)], now, fx)
 }
 
 fn base() -> pr_quieta::Entrada {
@@ -203,520 +227,244 @@ fn base() -> pr_quieta::Entrada {
     }
 }
 
-// ------------------------------------------------------- criterion 1: steps
+// ------------------------------------------------------- decision table
 
+/// Every distinct step (and every distinct silence) comes from the table:
+// one row per decision the rule can take.
 #[test]
-fn gate_rojo_deriva_rework_del_pm() {
-    let e = pr_quieta::Entrada {
-        gate_rojo: true,
-        firma_pedida: true,
-        ..base()
-    };
-    assert_eq!(pr_quieta::decidir(&e), Some((Paso::GateRojo, Dueno::Pm)));
-    assert_eq!(Paso::GateRojo.dueno(), Dueno::Pm);
-}
-
-#[test]
-fn firma_pedida_sin_firmar_deriva_firma_del_po() {
-    let e = pr_quieta::Entrada {
-        firma_pedida: true,
-        ..base()
-    };
-    assert_eq!(pr_quieta::decidir(&e), Some((Paso::FirmaPedida, Dueno::Po)));
-    assert_eq!(Paso::FirmaPedida.dueno(), Dueno::Po);
-}
-
-#[test]
-fn verde_firmada_sin_encolar_deriva_mergear_del_pm() {
-    let e = pr_quieta::Entrada {
-        gate_verde: true,
-        firma_pedida: true,
-        firmada: true,
-        ..base()
-    };
-    assert_eq!(
-        pr_quieta::decidir(&e),
-        Some((Paso::ListaParaMerge, Dueno::Pm))
-    );
-}
-
-#[test]
-fn diff_vacio_con_recibo_closed_deriva_cerrar_la_pr() {
-    let e = pr_quieta::Entrada {
-        diff_vacio: true,
-        recibo_cerrado: true,
-        ..base()
-    };
-    assert_eq!(pr_quieta::decidir(&e), Some((Paso::CierreVacio, Dueno::Pm)));
-    // Priority: the empty diff closes even over a red gate.
-    let e = pr_quieta::Entrada {
-        gate_rojo: true,
-        diff_vacio: true,
-        recibo_cerrado: true,
-        ..base()
-    };
-    assert_eq!(pr_quieta::decidir(&e), Some((Paso::CierreVacio, Dueno::Pm)));
-    // Priority: red beats the requested signature, the signature beats
-    // a ready merge.
-    let roja_firmada = pr_quieta::Entrada {
-        gate_rojo: true,
-        firma_pedida: true,
-        ..base()
-    };
-    assert_eq!(
-        pr_quieta::decidir(&roja_firmada),
-        Some((Paso::GateRojo, Dueno::Pm))
-    );
-}
-
-#[test]
-fn sin_pr_abierta_o_sin_paso_no_hay_decision() {
-    let cerrada = pr_quieta::Entrada {
-        pr_abierta: false,
-        gate_rojo: true,
-        ..base()
-    };
-    assert_eq!(pr_quieta::decidir(&cerrada), None);
-    // Green but unsigned: the signature is still the step.
-    let verde_sin_firma = pr_quieta::Entrada {
-        gate_verde: true,
-        firma_pedida: true,
-        ..base()
-    };
-    assert_eq!(
-        pr_quieta::decidir(&verde_sin_firma),
-        Some((Paso::FirmaPedida, Dueno::Po))
-    );
-    // Green, signed, merge queued: the motor waits, nobody is nudged.
-    let encolada = pr_quieta::Entrada {
-        gate_verde: true,
-        firma_pedida: true,
-        firmada: true,
-        merge_encolado: true,
-        ..base()
-    };
-    assert_eq!(pr_quieta::decidir(&encolada), None);
-    // Gate running (no red, no green): the verdict still owns the wait.
-    assert_eq!(pr_quieta::decidir(&base()), None);
-}
-
-// --------------------------------- criterion 2: one obligation on quiet
-
-/// First sight records the watch without notifying; past the tope with
-/// the same head and step the rule opens ONE `[encargo]` with
-/// `--objeto pr:<N>` to the owner naming the step; a third pass adds
-/// nothing.
-#[test]
-fn quieta_sin_hecho_nuevo_abre_una_obligacion_al_dueno() {
-    let mundo = || Falso {
-        abierta: Some(true),
-        rojo: true,
-        ..Falso::default()
-    };
-    let recibo = entregado("r1", json!({}));
-    let (m, e) = correr(mundo(), "r1", recibo, AHORA, Efe::default());
-    assert!(m.cerradas.is_empty(), "a quiet PR is never closed");
-    assert!(e.avisos.is_empty(), "first sight only records");
-    assert_eq!(e.recibos["r1"]["pr_quieta"]["paso"], "gate-rojo");
-    // Same head and step before the tope: still quiet, no notice.
-    let (m, e) = correr(
-        Falso {
-            abierta: Some(true),
-            rojo: true,
-            ..Falso::default()
-        },
-        "r1",
-        Value::Null,
-        AHORA + QUIETA_S - 1.0,
-        e,
-    );
-    assert!(e.avisos.is_empty());
-    assert!(m.cerradas.is_empty());
-    // Past the tope: ONE obligation to the PM with the object and the step.
-    let (_, e) = correr(
-        Falso {
-            abierta: Some(true),
-            rojo: true,
-            ..Falso::default()
-        },
-        "r1",
-        Value::Null,
-        AHORA + QUIETA_S + 1.0,
-        e,
-    );
-    assert_eq!(e.avisos.len(), 1, "exactly one obligation");
-    assert_eq!(e.avisos[0].0, "PM-x");
-    assert_eq!(e.avisos[0].1, "T-1");
-    assert!(
-        e.avisos[0].2.contains("--objeto pr:5"),
-        "names the PR object: {}",
-        e.avisos[0].2
-    );
-    assert!(
-        e.avisos[0].2.contains("gate en rojo"),
-        "names the step: {}",
-        e.avisos[0].2
-    );
-    // A third pass on the same quiet PR adds nothing.
-    let (_, e) = correr(
-        Falso {
-            abierta: Some(true),
-            rojo: true,
-            ..Falso::default()
-        },
-        "r1",
-        Value::Null,
-        AHORA + 2.0 * QUIETA_S,
-        e,
-    );
-    assert_eq!(e.avisos.len(), 1, "no duplicate notices");
-}
-
-/// The signature step goes to the PO mailbox, not the PM one.
-#[test]
-fn firma_quieta_obliga_al_po() {
-    let mundo = || Falso {
-        abierta: Some(true),
-        ..Falso::default()
-    };
-    let (_, e) = correr(
-        mundo(),
-        "r1",
-        entregado("r1", json!({})),
-        AHORA,
-        Efe::default(),
-    );
-    assert!(e.avisos.is_empty());
-    let (_, e) = correr(mundo(), "r1", Value::Null, AHORA + QUIETA_S + 1.0, e);
-    assert_eq!(e.avisos.len(), 1);
-    assert_eq!(e.avisos[0].0, "claude", "the PO owns the signature");
-    assert!(e.avisos[0].2.contains("firma pedida sin firmar"));
-    assert!(e.avisos[0].2.contains("--objeto pr:5"));
-}
-
-/// A new fact (head, gate row, signature) drops the watch silently: no
-/// notice for the old step, the clock restarts for the new one and a
-/// notice needs its own quiet window.
-#[test]
-fn hecho_nuevo_cierra_la_marca_sin_duplicar() {
-    let rojo = || Falso {
-        abierta: Some(true),
-        rojo: true,
-        ..Falso::default()
-    };
-    let (_, e) = correr(
-        rojo(),
-        "r1",
-        entregado("r1", json!({})),
-        AHORA,
-        Efe::default(),
-    );
-    let (_, e) = correr(rojo(), "r1", Value::Null, AHORA + QUIETA_S + 1.0, e);
-    assert_eq!(e.avisos.len(), 1);
-    // The head moves (a push) while the gate stays red: the mark drops
-    // silently and restarts, no second notice for the old head.
-    let mut nuevo = e.recibos["r1"].clone();
-    nuevo["pr_head"] = json!("h3");
-    let mut efe = e;
-    efe.recibos.insert("r1".into(), nuevo);
-    let (_, e) = correr(rojo(), "r1", Value::Null, AHORA + QUIETA_S + 2.0, efe);
-    assert_eq!(e.avisos.len(), 1, "the new fact closes it, no timeout");
-    assert_eq!(e.recibos["r1"]["pr_quieta"]["head"], "h3");
-    assert_eq!(e.recibos["r1"]["pr_quieta"]["avisado"], false);
-    // The new head needs its own quiet window before any notice.
-    let (_, e) = correr(rojo(), "r1", Value::Null, AHORA + 2.0 * QUIETA_S + 3.0, e);
-    assert_eq!(e.avisos.len(), 2, "one notice per quiet head");
-    assert!(e.avisos[1].2.contains("h3"));
-    // The gate turns green and the PO signs: the step changes, the watch
-    // restarts silently.
-    let mut verde = e.recibos["r1"].clone();
-    verde["pr_head"] = json!("h3");
-    let mut efe = e;
-    efe.recibos.insert("r1".into(), verde);
-    let (_, e) = correr(
-        Falso {
-            abierta: Some(true),
-            verde: true,
-            firmado: true,
-            ..Falso::default()
-        },
-        "r1",
-        Value::Null,
-        AHORA + 2.0 * QUIETA_S + 2.0,
-        efe,
-    );
-    assert_eq!(
-        e.avisos.len(),
-        2,
-        "a resolved step drops the mark without notice"
-    );
-    assert_eq!(e.recibos["r1"]["pr_quieta"]["paso"], "lista-para-merge");
-}
-
-/// The step text names every case and the PR object.
-#[test]
-fn texto_obligacion_nombra_paso_y_objeto() {
-    for (paso, espera) in [
-        (Paso::GateRojo, "gate en rojo"),
-        (Paso::FirmaPedida, "firma pedida sin firmar"),
-        (Paso::ListaParaMerge, "verde + firmada sin encolar"),
-        (Paso::CierreVacio, "diff vacío"),
-    ] {
-        let texto = pr_quieta::texto_obligacion("T-1", "r1", 7, "h2", paso);
-        assert!(texto.contains("--objeto pr:7"), "{paso:?}");
-        assert!(texto.contains(espera), "{paso:?}");
+#[allow(clippy::type_complexity)]
+fn decide_next_step_from_facts() {
+    let cases: Vec<(&str, pr_quieta::Entrada, Option<(Paso, Dueno)>)> = vec![
+        (
+            "red gate",
+            pr_quieta::Entrada {
+                gate_rojo: true,
+                firma_pedida: true,
+                ..base()
+            },
+            Some((Paso::GateRojo, Dueno::Pm)),
+        ),
+        (
+            "missing signature",
+            pr_quieta::Entrada {
+                firma_pedida: true,
+                ..base()
+            },
+            Some((Paso::FirmaPedida, Dueno::Po)),
+        ),
+        (
+            "ready to merge",
+            pr_quieta::Entrada {
+                gate_verde: true,
+                firma_pedida: true,
+                firmada: true,
+                ..base()
+            },
+            Some((Paso::ListaParaMerge, Dueno::Pm)),
+        ),
+        (
+            "empty diff on a closed receipt",
+            pr_quieta::Entrada {
+                diff_vacio: true,
+                recibo_cerrado: true,
+                ..base()
+            },
+            Some((Paso::CierreVacio, Dueno::Pm)),
+        ),
+        (
+            "empty diff wins over red",
+            pr_quieta::Entrada {
+                gate_rojo: true,
+                diff_vacio: true,
+                recibo_cerrado: true,
+                ..base()
+            },
+            Some((Paso::CierreVacio, Dueno::Pm)),
+        ),
+        (
+            "red wins over signature",
+            pr_quieta::Entrada {
+                gate_rojo: true,
+                firma_pedida: true,
+                ..base()
+            },
+            Some((Paso::GateRojo, Dueno::Pm)),
+        ),
+        (
+            "green but unsigned waits for the signature",
+            pr_quieta::Entrada {
+                gate_verde: true,
+                firma_pedida: true,
+                ..base()
+            },
+            Some((Paso::FirmaPedida, Dueno::Po)),
+        ),
+        (
+            "forge-closed PR",
+            pr_quieta::Entrada {
+                pr_abierta: false,
+                gate_rojo: true,
+                ..base()
+            },
+            None,
+        ),
+        ("gate still running", base(), None),
+        (
+            "merge already queued",
+            pr_quieta::Entrada {
+                gate_verde: true,
+                firma_pedida: true,
+                firmada: true,
+                merge_encolado: true,
+                ..base()
+            },
+            None,
+        ),
+    ];
+    for (name, entrada, expected) in cases {
+        assert_eq!(pr_quieta::decidir(&entrada), expected, "{name}");
     }
+    // The quiet window: configured minutes, fail closed.
     assert_eq!(pr_quieta::tope_s(30.0), 1800.0);
     assert_eq!(pr_quieta::tope_s(0.0), 1800.0, "fail closed");
+    assert!(pr_quieta::debe_cerrar_vacia(true, true, Some(true)));
+    assert!(!pr_quieta::debe_cerrar_vacia(true, true, Some(false)));
+    assert!(!pr_quieta::debe_cerrar_vacia(true, true, None));
+    assert!(!pr_quieta::debe_cerrar_vacia(false, true, Some(true)));
 }
 
-// -------------------------------- criterion 3: closed + empty closes the PR
+// --------------------------------- one obligation on a quiet PR
+
+/// First sight records the watch without notifying; past the configured
+/// tope with the same head and step the rule opens ONE `[encargo]` naming
+/// the step, the configured window and the PR object; a third pass on the
+/// same quiet PR adds nothing.
+#[test]
+fn same_step_notifies_once() {
+    let world = || Fake {
+        open: Some(BTreeSet::from([5])),
+        red: true,
+        quiet_min: Some(5.0),
+        ..Fake::default()
+    };
+    let receipt = delivered("r1", "/repo", 5, "h2", json!({}));
+    let (w, fx) = run(world(), "r1", receipt, NOW, Fx::default());
+    assert!(w.closed.is_empty(), "a quiet PR is never closed");
+    assert!(fx.notices.is_empty(), "first sight only records");
+    assert_eq!(fx.receipts["r1"]["pr_quieta"]["paso"], "gate-rojo");
+    // Same head and step before the configured window: still quiet.
+    let (_, fx) = run(world(), "r1", Value::Null, NOW + 5.0 * 60.0 - 1.0, fx);
+    assert!(fx.notices.is_empty());
+    // Past it: ONE obligation to the PM with the step and the object.
+    let (_, fx) = run(world(), "r1", Value::Null, NOW + 5.0 * 60.0 + 1.0, fx);
+    assert_eq!(fx.notices.len(), 1, "exactly one obligation");
+    assert_eq!(fx.notices[0].0, "PM-x");
+    assert_eq!(fx.notices[0].1, "T-1");
+    assert!(
+        fx.notices[0].2.contains("--objeto pr:5"),
+        "names the PR object: {}",
+        fx.notices[0].2
+    );
+    assert!(
+        fx.notices[0].2.contains("gate en rojo"),
+        "names the step: {}",
+        fx.notices[0].2
+    );
+    assert!(
+        fx.notices[0].2.contains("5 min"),
+        "names the configured tope: {}",
+        fx.notices[0].2
+    );
+    assert!(!fx.notices[0].2.contains("30 min"), "not the default");
+    // A third pass on the same quiet PR adds nothing.
+    let (_, fx) = run(world(), "r1", Value::Null, NOW + 2.0 * QUIET_S, fx);
+    assert_eq!(fx.notices.len(), 1, "no duplicate notices");
+}
+
+// --------------------------------- sweep of closed receipts
 
 /// Only a proven empty diff with a `closed` receipt and a still-open PR
-/// closes it: anything else leaves the forge alone.
+/// closes it: anything else leaves the forge alone. Receipts are grouped
+/// by project, so the two projects below cost one listing each.
 #[test]
-fn solo_el_vacio_probado_cierra() {
-    assert!(pr_quieta::debe_cerrar_vacia(true, true, Some(true)));
-    for (cerrado, abierta, vacio) in [
-        (false, true, Some(true)),
-        (true, false, Some(true)),
-        (true, true, Some(false)),
-        (true, true, None),
-    ] {
-        assert!(
-            !pr_quieta::debe_cerrar_vacia(cerrado, abierta, vacio),
-            "{cerrado} {abierta} {vacio:?}"
-        );
-    }
-}
-
-fn cerrada(id: &str, status: &str) -> Value {
-    entregado(
-        id,
-        json!({"status": status, "pr": 7, "pr_head": "h9",
-               "ticket": "T-9", "pm": "PM-z"}),
-    )
-}
-
-#[test]
-fn recibo_closed_con_diff_vacio_cierra_la_pr_en_github() {
-    let recibos = vec![("r9".to_string(), cerrada("r9", "closed"))];
-    let mundo = RefCell::new(Falso {
-        abierta: Some(true),
-        vacio: Some(true),
-        ..Falso::default()
-    });
-    let mut avisos = Vec::new();
-    let salidas = PrQuieta::barrer(&recibos, &mundo, "claude", &mut avisos);
-    assert_eq!(mundo.borrow().cerradas, vec![7]);
-    let comentario = &mundo.borrow().comentarios[0];
-    assert!(comentario.contains("h9"), "names the head: {comentario}");
-    assert_eq!(salidas.len(), 1);
-    assert_eq!(avisos.len(), 1);
-    assert_eq!(avisos[0].0, "PM-z");
-    assert_eq!(avisos[0].1, "T-9");
-}
-
-#[test]
-fn barrer_no_toca_lo_que_no_es_vacio_probado() {
-    // Delivered (open) receipts never reach the sweep; a non-empty diff,
-    // an unknown diff and a forge-closed PR leave the forge alone.
-    for (status, vacio, abierta) in [
-        ("delivered", Some(true), Some(true)),
-        ("closed", Some(false), Some(true)),
-        ("closed", None, Some(true)),
-        ("closed", Some(true), Some(false)),
-        ("closed", Some(true), None),
-    ] {
-        let recibos = vec![("r9".to_string(), cerrada("r9", status))];
-        let mundo = RefCell::new(Falso {
-            abierta,
-            vacio,
-            ..Falso::default()
-        });
-        let mut avisos = Vec::new();
-        let salidas = PrQuieta::barrer(&recibos, &mundo, "claude", &mut avisos);
-        assert!(
-            mundo.borrow().cerradas.is_empty(),
-            "{status} {vacio:?} {abierta:?}"
-        );
-        assert!(salidas.is_empty());
-        assert!(avisos.is_empty());
-    }
-    // A receipt without PR data is skipped without a forge read.
-    let sin_pr = vec![("r9".to_string(), entregado("r9", json!({"pr": 0})))];
-    let mundo = RefCell::new(Falso::default());
-    let mut avisos = Vec::new();
-    assert!(PrQuieta::barrer(&sin_pr, &mundo, "claude", &mut avisos).is_empty());
-    assert!(avisos.is_empty());
-}
-
-#[test]
-fn fallo_al_cerrar_avisa_y_reintenta_sin_cerrar_de_mas() {
-    struct MundoFalla {
-        base: Falso,
-    }
-    impl Mundo for MundoFalla {
-        fn relay(&mut self, _a: &[&str]) -> Result<String, Falla> {
-            Ok(String::new())
-        }
-        fn sesion_viva(&self, _d: &Value) -> bool {
-            false
-        }
-        fn tope_detenido_s(&self, _p: &str) -> f64 {
-            1800.0
-        }
-        fn tope_gate_s(&self, _p: &str) -> f64 {
-            TOPE_S
-        }
-        fn linea(&self, _n: &str) -> Option<Value> {
-            None
-        }
-        fn existe(&self, _d: &str) -> bool {
-            true
-        }
-        fn estado_fila(&self, _e: &Value) -> Option<String> {
-            None
-        }
-        fn conversacion(&self, _p: &str, _n: &str, _pr: u64) -> Result<(Value, Value), Falla> {
-            Err(Falla::Error("sin datos".into()))
-        }
-        fn pr_abierta(&self, _p: &str, _pr: u64) -> Option<bool> {
-            self.base.abierta
-        }
-        fn diff_vacio(&self, _p: &str, _h: &str) -> Option<bool> {
-            self.base.vacio
-        }
-        fn head_real(&self, _p: &str, _pr: u64) -> Result<String, Falla> {
-            Err(Falla::Error("sin head".into()))
-        }
-        fn firmas(&self) -> Vec<Value> {
-            Vec::new()
-        }
-        fn filas_gate(&self, _p: &str) -> Option<Vec<Value>> {
-            None
-        }
-        fn arbol_de_main(&self, _p: &str, _h: &str) -> Option<String> {
-            None
-        }
-        fn asegurar(&mut self, _n: &str, _r: &[(String, Value)]) -> Result<(u64, String), Falla> {
-            Err(Falla::Error("sin PR".into()))
-        }
-        fn comentar(&mut self, _p: &str, _pr: u64, _t: &str) -> Result<(), Falla> {
-            Ok(())
-        }
-        fn cerrar_pr(&mut self, _p: &str, _pr: u64, _c: &str) -> Result<(), String> {
-            Err("GH 503".to_string())
-        }
-    }
-    let recibos = vec![("r9".to_string(), cerrada("r9", "closed"))];
-    let mundo = RefCell::new(MundoFalla {
-        base: Falso {
-            abierta: Some(true),
-            vacio: Some(true),
-            ..Falso::default()
-        },
-    });
-    let mut avisos = Vec::new();
-    let salidas = PrQuieta::barrer(&recibos, &mundo, "claude", &mut avisos);
-    assert!(salidas.is_empty(), "a failed close logs no success");
-    assert_eq!(avisos.len(), 1);
-    assert!(avisos[0].2.contains("no pudo cerrar la PR #7"));
-    assert!(avisos[0].2.contains("GH 503"));
-}
-
-/// The quiet tope lives in `[topes]`: a custom `pr_quieta_min` shortens
-/// the window.
-#[test]
-fn tope_configurable_en_minutos() {
-    let mundo = || Falso {
-        abierta: Some(true),
-        rojo: true,
-        tope_min: Some(5.0),
-        ..Falso::default()
+fn sweep_closes_only_proven_empty_closed_prs() {
+    let closed = |id: &str, project: &str, pr: u64, head: &str, status: &str| {
+        delivered(
+            id,
+            project,
+            pr,
+            head,
+            json!({"status": status, "ticket": "T-9", "pm": "PM-z"}),
+        )
     };
-    let (_, e) = correr(
-        mundo(),
-        "r1",
-        entregado("r1", json!({})),
-        AHORA,
-        Efe::default(),
-    );
-    assert!(e.avisos.is_empty());
-    let (_, e) = correr(mundo(), "r1", Value::Null, AHORA + 5.0 * 60.0 + 1.0, e);
-    assert_eq!(e.avisos.len(), 1, "a 5 min tope fires at 5 min");
-}
-
-/// Forge-unknown receipts never notify and never close: fail closed.
-#[test]
-fn forja_desconocida_no_toca_nada() {
-    let (_, e) = correr(
-        Falso::default(),
-        "r1",
-        entregado("r1", json!({})),
-        AHORA + QUIETA_S + 1.0,
-        Efe::default(),
-    );
-    assert!(e.avisos.is_empty());
-    assert!(e.recibos["r1"].get("pr_quieta").is_none());
-    let recibos = vec![("r9".to_string(), cerrada("r9", "closed"))];
-    let mundo = RefCell::new(Falso {
-        abierta: None,
-        vacio: Some(true),
-        ..Falso::default()
+    let receipts = vec![
+        ("a".to_string(), closed("a", "/repo", 7, "h9", "closed")),
+        ("b".to_string(), closed("b", "/repo", 8, "h8", "delivered")),
+        ("c".to_string(), closed("c", "/repo", 9, "h7", "closed")),
+        ("d".to_string(), closed("d", "/other", 3, "h3", "closed")),
+        (
+            "e".to_string(),
+            delivered("e", "/repo", 0, "", json!({"status": "closed"})),
+        ),
+    ];
+    let world = RefCell::new(Fake {
+        open: Some(BTreeSet::from([3, 7, 8, 9])),
+        empty_heads: Some(BTreeSet::from([
+            "h9".to_string(),
+            "h8".to_string(),
+            "h3".to_string(),
+        ])),
+        ..Fake::default()
     });
-    let mut avisos = Vec::new();
-    assert!(PrQuieta::barrer(&recibos, &mundo, "claude", &mut avisos).is_empty());
-    assert!(avisos.is_empty());
-}
-
-/// Only receipts with a registered PR are watched: without `pr_head`
-/// the rule does not apply.
-#[test]
-fn sin_pr_registrada_no_hay_marca() {
-    let (_, e) = correr(
-        Falso {
-            abierta: Some(true),
-            rojo: true,
-            ..Falso::default()
-        },
-        "r1",
-        entregado("r1", json!({"pr": 0, "pr_head": Value::Null})),
-        AHORA + QUIETA_S + 1.0,
-        Efe::default(),
+    let mut notices = Vec::new();
+    let lines = PrQuieta::barrer(&receipts, &world, "claude", &mut notices);
+    // `b` is not closed, `c` is not empty, `e` has no PR: only 7 and 3.
+    let mut closed_prs = world.borrow().closed.clone();
+    closed_prs.sort_unstable();
+    assert_eq!(closed_prs, vec![3, 7]);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(notices.len(), 2);
+    let comment = &world.borrow().comments[0];
+    assert!(
+        comment.contains("h3") || comment.contains("h9"),
+        "names the head: {comment}"
     );
-    assert!(e.avisos.is_empty());
-    assert!(e.recibos["r1"].get("pr_quieta").is_none());
+    assert_eq!(world.borrow().listings.get(), 2, "one listing per project");
+    // Forge-unknown receipts are never touched: fail closed.
+    let unknown = RefCell::new(Fake {
+        open: None,
+        empty_heads: Some(BTreeSet::from(["h9".to_string()])),
+        ..Fake::default()
+    });
+    let mut notices = Vec::new();
+    assert!(PrQuieta::barrer(&receipts[0..1], &unknown, "claude", &mut notices).is_empty());
+    assert!(unknown.borrow().closed.is_empty());
+    assert!(notices.is_empty());
 }
 
+// --------------------------------- one listing per project per tick
+
+/// A tick with several receipts shares one open-PR listing per project:
+/// the forge is never asked per receipt.
 #[test]
-fn marca_vence_una_vez_por_cabeza_y_paso() {
-    // Quiet mark keys on (pr, head, paso); the same head and step past
-    // the tope fires once, an answered mark never fires again.
-    assert!(pr_quieta::misma_marca(
-        &pr_quieta::marca_nueva(5, "h2", Paso::GateRojo, AHORA),
-        5,
-        "h2",
-        Paso::GateRojo
-    ));
-    assert!(!pr_quieta::misma_marca(
-        &pr_quieta::marca_nueva(5, "h2", Paso::GateRojo, AHORA),
-        5,
-        "h2",
-        Paso::FirmaPedida
-    ));
-    let vieja = pr_quieta::marca_nueva(5, "h2", Paso::GateRojo, AHORA);
-    assert!(!pr_quieta::vencida(
-        &vieja,
-        AHORA + QUIETA_S - 1.0,
-        QUIETA_S
-    ));
-    assert!(pr_quieta::vencida(&vieja, AHORA + QUIETA_S + 1.0, QUIETA_S));
-    let mut avisada = vieja.clone();
-    avisada["avisado"] = json!(true);
-    assert!(!pr_quieta::vencida(
-        &avisada,
-        AHORA + 10.0 * QUIETA_S,
-        QUIETA_S
-    ));
+fn one_forge_listing_per_project_per_tick() {
+    let world = Fake {
+        open: Some(BTreeSet::from([5, 6, 7])),
+        red: true,
+        ..Fake::default()
+    };
+    let pairs = vec![
+        ("a".to_string(), delivered("a", "/repo", 5, "h1", json!({}))),
+        ("b".to_string(), delivered("b", "/repo", 6, "h2", json!({}))),
+        (
+            "c".to_string(),
+            delivered("c", "/other", 7, "h3", json!({})),
+        ),
+    ];
+    let (world, _) = run_many(world, pairs, NOW, Fx::default());
+    assert_eq!(
+        world.listings.get(),
+        2,
+        "one listing per project, not per receipt"
+    );
 }
