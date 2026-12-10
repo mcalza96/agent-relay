@@ -89,10 +89,9 @@ MODULES: dict[str, tuple[str, str]] = {
     # calls them: only watch stays in Python.
     "vigilar": ("sweep", "watch"),
     "archivo_sesiones": ("core", "session_archive"),  # CORTE-CAPAS-FONDO R3: primitiva baja (solo archivos de sesión)
-    # cli (4)
+    # cli (2)
     "relay": ("cli", "relay"),
     "dev_worktree": ("cli", "dev_worktree"),
-    "wake": ("cli", "wake"),
     # dist (4)
     "install": ("dist", "install"),
 }

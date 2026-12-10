@@ -266,12 +266,11 @@ The same reap deletes what already served its purpose (`opencode session delete`
 that `reap_finished` already processed (in `.aviso-dev`, idle, with a parent or launched by
 `lanzar.py`) and the PM session replaced by a newer one of the same mailbox (idle, with no
 unprocessed children, and current in no other mailbox). Each deletion is a line in `.wakes.log`;
-`wake.py --reap <repo> --en-seco` shows what it would delete without deleting.
+The motor does it natively; there is no dry-run entry point.
 
 ## The PM never waits on its dev
 
-A PM launches a dev and goes on with other work. It does not poll. Every minute `inbox.js` runs
-`wake.py --reap`: for each dev session in `inbox/.lanzar/log` that finished in the last 30 minutes
+A PM launches a dev and goes on with other work. It does not poll. Every minute the motor checks: for each dev session in `inbox/.lanzar/log` that finished in the last 30 minutes
 and did not run `inbox.py send --to <its PM>`, the PM gets one `[encargo]` from `lanzador`:
 «<ticket> terminó y entregó sin avisarte» (a commit, a `reported` row, or the expected report) or
 «terminó sin entregar», with the commits and the session id. That wakes it. A dev that did write
