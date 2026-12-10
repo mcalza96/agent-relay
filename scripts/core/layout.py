@@ -89,8 +89,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "despertar_nucleo": ("wakeup", "wake_core"),
     "wake_nucleo": ("wakeup", "wake_loop"),
     "pm_sessions": ("wakeup", "sessions"),
-    "muestreo_tokens": ("wakeup", "token_samples"),
-    "servicio_fresco": ("wakeup", "fresh_service"),
     # sweep (3): the periodic sweep is gone (SWEEP-OFF); watch, stale and
     # skill_sync stay in Python.
     "vigilar": ("sweep", "watch"),
