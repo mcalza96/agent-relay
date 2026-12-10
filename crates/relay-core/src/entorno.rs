@@ -27,6 +27,34 @@ impl Entorno for Sistema {
     }
 }
 
+/// Non-interactive editor environment for agent sessions.
+///
+/// Every session the core spawns (dev, gate child) carries these pinned:
+/// no `git` invocation under them can open an editor and hang the turn.
+/// `GIT_EDITOR`/`GIT_SEQUENCE_EDITOR` cover git itself; `EDITOR`/`VISUAL`
+/// cover tools git shells out to and any other program asking for an
+/// editor. Values are `true` (exit 0, empty buffer), never a path.
+pub const SESSION_NO_EDITOR: [(&str, &str); 4] = [
+    ("GIT_EDITOR", "true"),
+    ("GIT_SEQUENCE_EDITOR", "true"),
+    ("EDITOR", "true"),
+    ("VISUAL", "true"),
+];
+
+/// Pins [`SESSION_NO_EDITOR`] into `env`, overriding any inherited value.
+///
+/// An interactive editor inherited from the launcher would hang a headless
+/// session on the first message-less `git commit` or `rebase --continue`,
+/// so the pinned values always win over what is already there.
+pub fn pin_no_editor(env: &mut Vec<(String, String)>) {
+    env.retain(|(k, _)| !SESSION_NO_EDITOR.iter().any(|(p, _)| p == k));
+    env.extend(
+        SESSION_NO_EDITOR
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string())),
+    );
+}
+
 /// The user's home: `HOME` when set and non-empty, else the account's home
 /// directory from the system user database.
 ///
@@ -135,3 +163,37 @@ pub trait GitHub {
 /// Doble comun para tests: vive en [`crate::testkit`]; esta ruta se conserva
 /// para los usos existentes (`relay_core::entorno::testkit`).
 pub use crate::testkit;
+
+#[cfg(test)]
+mod tests {
+    use super::{pin_no_editor, SESSION_NO_EDITOR};
+    use std::collections::HashMap;
+
+    #[test]
+    fn pinning_adds_the_four_editor_vars() {
+        let mut env = vec![("PATH".to_string(), "/bin".to_string())];
+        pin_no_editor(&mut env);
+        let map: HashMap<&str, &str> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(map["PATH"], "/bin");
+        for (k, v) in SESSION_NO_EDITOR {
+            assert_eq!(map[k], v, "session pins {k}={v}");
+        }
+    }
+
+    #[test]
+    fn pinning_overrides_an_inherited_interactive_editor() {
+        let mut env = vec![
+            ("GIT_EDITOR".to_string(), "vi".to_string()),
+            ("EDITOR".to_string(), "nano".to_string()),
+        ];
+        pin_no_editor(&mut env);
+        let map: HashMap<&str, &str> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(map["GIT_EDITOR"], "true");
+        assert_eq!(map["EDITOR"], "true");
+        assert_eq!(
+            env.iter().filter(|(k, _)| k == "GIT_EDITOR").count(),
+            1,
+            "no duplicate entries"
+        );
+    }
+}

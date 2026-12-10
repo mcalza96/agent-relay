@@ -48,36 +48,46 @@ function recordTurnEnd(dir) {
       "open(SEEN, 'a').write(json.dumps({'argv': sys.argv[1:], 'stdin': body}) + '\\n')\n" +
       "text = str((body.get('last_assistant_message') or '')).lower()\n" +
       "active = body.get('stop_hook_active') is True\n" +
-      "if not active and ('ahora hago' in text or 'lanzo ' in text):\n" +
+      "if not active and ('ahora hago' in text or 'ahora reviso' in text or 'lanzo ' in text):\n" +
       "  print(json.dumps({'decision': 'block', 'reason': 'turn-end: keep going'}))\n",
   );
   return { fake, seen };
 }
 
-function fakeApi(sessions, messagesBySession, synthetics) {
+function fakeApi(sessions, messagesBySession, synthetics, prompts = null, inject = "synthetic") {
   const hooks = {};
-  return {
-    hooks,
-    session: {
-      async hook(name, fn) {
-        hooks[name] = fn;
-      },
-      async get({ sessionID }) {
-        return sessions[sessionID];
-      },
-      async messages({ sessionID }) {
-        return messagesBySession[sessionID] ?? [];
-      },
-      async synthetic({ sessionID, text }) {
-        synthetics.push({ sessionID, text });
-      },
+  const session = {
+    async hook(name, fn) {
+      hooks[name] = fn;
+    },
+    async get({ sessionID }) {
+      return sessions[sessionID];
+    },
+    // Like the real v2 SDK (opencode 2.3.1): the transcript comes from
+    // `session.context`, and `get` returns the info without messages.
+    async context({ sessionID }) {
+      return messagesBySession[sessionID] ?? [];
+    },
+    async messages({ sessionID }) {
+      return messagesBySession[sessionID] ?? [];
     },
   };
+  if (inject === "synthetic" || inject === "both") {
+    session.synthetic = async ({ sessionID, text }) => {
+      synthetics.push({ sessionID, text });
+    };
+  }
+  if ((inject === "prompt" || inject === "both") && prompts) {
+    session.prompt = async ({ sessionID, text }) => {
+      prompts.push({ sessionID, text });
+    };
+  }
+  return { hooks, session };
 }
 
-async function idleHook(project, sessions, messagesBySession, synthetics) {
+async function idleHook(project, sessions, messagesBySession, synthetics, prompts = null, inject = "synthetic") {
   const plugin = crear(project);
-  const api = fakeApi(sessions, messagesBySession, synthetics);
+  const api = fakeApi(sessions, messagesBySession, synthetics, prompts, inject);
   await plugin.setup(api);
   return api.hooks;
 }
@@ -107,6 +117,16 @@ function turnEndCalls(seen) {
 
 function mandateCalls(seen) {
   return calls(seen).filter((c) => (c.argv || []).includes("mandate"));
+}
+
+// TURN-END-OPENCODE-VIVO: one line per push and per idle-no-push in
+// `<inbox>/.turn-end.log` (`date sid "turn-end" event [extra]`).
+function turnEndLog(inbox) {
+  const log = join(inbox, ".turn-end.log");
+  if (!existsSync(log)) return [];
+  return readFileSync(log, "utf8")
+    .split("\n")
+    .filter(Boolean);
 }
 
 const PROMISE = [{ role: "assistant", content: [{ type: "text", text: "Listo el commit.\n\nAhora hago la PR." }] }];
@@ -175,4 +195,204 @@ test("a one-shot dev session never calls turn-end", async () => {
   });
   assert.deepEqual(turnEndCalls(seen), []);
   assert.deepEqual(synthetics, []);
+});
+
+// TURN-END-OPENCODE-VIVO: both example closings push, one test each.
+test("'Ahora reviso la PR y luego la firmo.' pushes", async () => {
+  const { base, repo, inbox } = scratch();
+  const { fake, seen } = recordTurnEnd(base);
+  const synthetics = [];
+  const closing = [
+    { role: "assistant", content: [{ type: "text", text: "Ahora reviso la PR y luego la firmo." }] },
+  ];
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(repo, { ses1: { title: "PM-x" } }, { ses1: closing }, synthetics);
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+  });
+  assert.equal(turnEndCalls(seen).length, 1);
+  assert.equal(synthetics.length, 1);
+  assert.match(synthetics[0].text, /turn-end/);
+  const lineas = turnEndLog(inbox);
+  assert.equal(lineas.length, 1, "one line per push");
+  assert.match(lineas[0], /ses1 "turn-end" push injected:synthetic/);
+});
+
+test("'Ahora hago el merge.' pushes", async () => {
+  const { base, repo, inbox } = scratch();
+  const { fake, seen } = recordTurnEnd(base);
+  const synthetics = [];
+  const closing = [
+    { role: "assistant", content: [{ type: "text", text: "Ahora hago el merge." }] },
+  ];
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(repo, { ses1: { title: "PM-x" } }, { ses1: closing }, synthetics);
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+  });
+  assert.equal(turnEndCalls(seen).length, 1);
+  assert.equal(synthetics.length, 1);
+  const lineas = turnEndLog(inbox);
+  assert.equal(lineas.length, 1, "one line per push");
+  assert.match(lineas[0], /ses1 "turn-end" push injected:synthetic/);
+});
+
+test("every idle outcome leaves exactly one measurement line", async () => {
+  const { base, repo, inbox } = scratch();
+  const { fake } = recordTurnEnd(base);
+  const REPORT = [{ role: "assistant", content: [{ type: "text", text: "Hecho: PR mergeada." }] }];
+  const synthetics = [];
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(repo, { ses1: { title: "PM-x" } }, { ses1: REPORT }, synthetics);
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [{ kind: "x" }] });
+  });
+  assert.deepEqual(synthetics, [], "a plain report never pushes");
+  const lineas = turnEndLog(inbox);
+  assert.equal(lineas.length, 2, "one line per idle run, no spam");
+  assert.match(lineas[0], /ses1 "turn-end" idle-no-push no-promise/);
+  assert.match(lineas[1], /ses1 "turn-end" idle-no-push background/);
+});
+
+test("the retry and the empty cases log why idle did not push", async () => {
+  const { base, repo, inbox } = scratch();
+  const { fake } = recordTurnEnd(base);
+  const synthetics = [];
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(repo, { ses1: { title: "PM-x" } }, { ses1: PROMISE }, synthetics);
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+  });
+  const lineas = turnEndLog(inbox);
+  assert.equal(lineas.length, 2);
+  assert.match(lineas[0], /push injected:synthetic/);
+  assert.match(lineas[1], /idle-no-push already-pushed/);
+});
+
+test("no last message and dev sessions log their own idle-no-push reason", async () => {
+  const { base, repo, inbox } = scratch();
+  const { fake, seen } = recordTurnEnd(base);
+  const synthetics = [];
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(
+      repo,
+      { ses1: { title: "PM-x" }, "ses-dev": { parentID: "p", title: "PM-x" }, ses2: {} },
+      { ses1: [], "ses-dev": PROMISE },
+      synthetics,
+    );
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+    await hooks["experimental.idle"]({ sessionID: "ses-dev", background: [] });
+    await hooks["experimental.idle"]({ sessionID: "ses2", background: [] });
+  });
+  assert.deepEqual(turnEndCalls(seen), [], "nothing to consult without a message");
+  const lineas = turnEndLog(inbox);
+  assert.equal(lineas.length, 3);
+  assert.match(lineas[0], /ses1 "turn-end" idle-no-push no-message/);
+  assert.match(lineas[1], /ses-dev "turn-end" idle-no-push dev/);
+  assert.match(lineas[2], /ses2 "turn-end" idle-no-push no-title/);
+});
+
+test("prompt fallback and missing inject both log the via", async () => {
+  const { base, repo, inbox } = scratch();
+  const { fake } = recordTurnEnd(base);
+  const prompts = [];
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(
+      repo,
+      { ses1: { title: "PM-x" }, ses2: { title: "PM-x" } },
+      { ses1: PROMISE, ses2: PROMISE },
+      [],
+      prompts,
+      "prompt",
+    );
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+  });
+  assert.equal(prompts.length, 1);
+  let lineas = turnEndLog(inbox);
+  assert.equal(lineas.length, 1);
+  assert.match(lineas[0], /ses1 "turn-end" push injected:prompt/);
+
+  const none = [];
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(
+      repo,
+      { ses1: { title: "PM-x" } },
+      { ses1: PROMISE },
+      none,
+      null,
+      "none",
+    );
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+  });
+  assert.deepEqual(none, [], "no inject available");
+  lineas = turnEndLog(inbox);
+  assert.equal(lineas.length, 2, "the failed push still leaves its line");
+  assert.match(lineas[1], /ses1 "turn-end" push injected:failed/);
+});
+
+// TURN-END-OPENCODE-VIVO: the live `session.context` shape of opencode 2.3.1
+// (`{type: "user", text}`, `{type: "assistant", content: [...]}` with
+// reasoning parts). The plugin reads the transcript with `session.context`
+// because `session.messages` does not exist and `session.get` returns the
+// info without messages; reasoning parts never count as the closing.
+test("the live context shape yields the closing without reasoning", async () => {
+  const { base, repo, inbox } = scratch();
+  const { fake, seen } = recordTurnEnd(base);
+  const synthetics = [];
+  const live = [
+    { id: "m1", type: "user", text: "haz algo", files: [] },
+    {
+      id: "m2",
+      type: "assistant",
+      agent: "build",
+      content: [
+        { type: "reasoning", text: "Ahora hago trampa en el razonamiento." },
+        { type: "text", text: "Ahora reviso la PR y luego la firmo." },
+      ],
+    },
+  ];
+  await withRelayPy(fake, async () => {
+    const hooks = await idleHook(repo, { ses1: { title: "PM-x" } }, { ses1: live }, synthetics);
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+  });
+  const hechas = turnEndCalls(seen);
+  assert.equal(hechas.length, 1, "context feeds the core");
+  assert.equal(
+    hechas[0].stdin.last_assistant_message,
+    "Ahora reviso la PR y luego la firmo.",
+    "reasoning stays out of the closing",
+  );
+  assert.equal(synthetics.length, 1);
+  const lineas = turnEndLog(inbox);
+  assert.equal(lineas.length, 1);
+  assert.match(lineas[0], /ses1 "turn-end" push injected:synthetic/);
+});
+
+test("without context the legacy messages shape still feeds the core", async () => {
+  const { base, repo, inbox } = scratch();
+  const { fake, seen } = recordTurnEnd(base);
+  const synthetics = [];
+  await withRelayPy(fake, async () => {
+    const plugin = crear(repo);
+    const api = fakeApi({ ses1: { title: "PM-x" } }, { ses1: PROMISE }, synthetics);
+    delete api.session.context;
+    await plugin.setup(api);
+    await api.hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+  });
+  assert.equal(turnEndCalls(seen).length, 1);
+  assert.equal(synthetics.length, 1);
+  assert.equal(turnEndLog(inbox).length, 1);
+});
+
+test("an unreadable core answer logs core-error and falls back to the nudge", async () => {
+  const { base, repo, inbox } = scratch();
+  const rota = join(base, "fake-roto.py");
+  writeFileSync(rota, "import sys; sys.stdout.write('esto no es json');\n");
+  const synthetics = [];
+  await withRelayPy(rota, async () => {
+    const hooks = await idleHook(repo, { ses1: { title: "PM-x" } }, { ses1: PROMISE }, synthetics);
+    await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
+  });
+  assert.deepEqual(synthetics, [], "no push without a core decision");
+  const lineas = turnEndLog(inbox);
+  assert.equal(lineas.length, 1);
+  assert.match(lineas[0], /ses1 "turn-end" idle-no-push core-error/);
 });

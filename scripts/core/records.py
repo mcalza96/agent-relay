@@ -453,10 +453,11 @@ REGLAS_GUARD = frozenset({
     "kill-lsof-bloqueado",
     "kill-protegido", "kill-ajeno", "git-stash", "git-checkout",
     "git-reset-hard", "git-clean", "git-add-todo", "git-commit-todo",
-    "git-cierre-administrado", "integrar-a-main", "pm-sesion-directa",
+    "git-cierre-administrado", "git-interactive-editor", "integrar-a-main", "pm-sesion-directa",
     "mensaje-dolar", "skill-instalada", "sesion-solo-po", "error-plugin",
     "question", "sesion-relevada", "publicar-solo-dueno", "mergear-solo-po",
     "status-solo-statuspy", "away-owner-only", "skill-forzar-po",
+    "full-suite-dev",
 })
 
 _LINEA_BLOQUEO = re.compile(r'(\S+)\s+(\S+)\s+"((?:[^"\\]|\\.)*)"\s+(\S+)(.*)$')

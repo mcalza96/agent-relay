@@ -35,16 +35,21 @@ fn cola(salida: &str) -> String {
 
 /// Tracked modifications in `dir`: untracked tool droppings (`.cargo/`, …)
 /// never join the fix-up commit, and `target/` never counts.
-fn exigir_sin_modificados(git: &dyn Git, dir: &Path) -> Result<(), String> {
+fn tracked_paths(git: &dyn Git, dir: &Path) -> Result<Vec<String>, String> {
     let estado = git
         .correr(dir, &["status", "--porcelain", ":!target/"])
         .map_err(|e| e.to_string())?;
-    let tocados: Vec<&str> = estado
+    Ok(estado
         .lines()
         .filter(|l| !l.starts_with("??"))
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .collect();
+        .map(str::to_string)
+        .collect())
+}
+
+fn exigir_sin_modificados(git: &dyn Git, dir: &Path) -> Result<(), String> {
+    let tocados = tracked_paths(git, dir)?;
     if tocados.is_empty() {
         return Ok(());
     }
@@ -54,38 +59,19 @@ fn exigir_sin_modificados(git: &dyn Git, dir: &Path) -> Result<(), String> {
     ))
 }
 
-/// Runs the `[retoque] comandos` of the project in the request's worktree and
-/// commits the tracked fixes with the `Retoque: <pedido>` trailer.
-///
-/// Returns `{"id", "commit" (new head), "committed"}`. Without changes the
-/// head is delivered as is; the caller delivers it again.
-pub fn aplicar(root: &Path, id: &str, git: &dyn Git) -> Result<Value, String> {
-    let entry = entrada(root, id, git)?;
-    let project = PathBuf::from(
-        entry
-            .get("project")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    );
-    let config = relay_config::proyecto::leer(&project).map_err(|e| e.to_string())?;
-    let retoque = config.retoque.as_ref().ok_or_else(|| {
-        "el proyecto no declara [retoque] en .agent-relay/proyecto.toml: sin sección no hay comandos que correr".to_string()
-    })?;
-    let dir = PathBuf::from(
-        entry
-            .get("directory")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    );
-    if !dir.is_dir() {
-        return Err("el pedido no tiene worktree administrado".to_string());
-    }
-    exigir_sin_modificados(git, &dir)?;
-    for comando in &retoque.comandos {
+/// Declared `[retoque] comandos` of the project, `None` without the section.
+pub fn read_commands(project: &Path) -> Result<Option<Vec<String>>, String> {
+    let config = relay_config::proyecto::leer(project).map_err(|e| e.to_string())?;
+    Ok(config.retoque.map(|r| r.comandos))
+}
+
+/// Runs shell commands with `sh -c` in `dir`, stopping at the first red one.
+pub fn run_commands(dir: &Path, commands: &[String]) -> Result<(), String> {
+    for comando in commands {
         let salida = std::process::Command::new("sh")
             .arg("-c")
             .arg(comando)
-            .current_dir(&dir)
+            .current_dir(dir)
             .output()
             .map_err(|e| format!("no se pudo correr {comando:?} en {}: {e}", dir.display()))?;
         if !salida.status.success() {
@@ -102,6 +88,66 @@ pub fn aplicar(root: &Path, id: &str, git: &dyn Git) -> Result<Value, String> {
             ));
         }
     }
+    Ok(())
+}
+
+/// Tracked modifications after healing, for the delivery refusal.
+pub fn tracked_modified(git: &dyn Git, dir: &Path) -> Result<Vec<String>, String> {
+    tracked_paths(git, dir)
+}
+
+/// Runs `[retoque] comandos` in the dev worktree before the gate.
+///
+/// Without the section (or with an unreadable config) it changes nothing and
+/// reports `false`, so `entregar` behaves as today. With the section it runs
+/// the same commands `retocar` runs; when they touch tracked files it refuses
+/// with the exact commit command, so the dev commits the mechanical fix and
+/// delivers a healed head instead of sending mechanical red to the gate.
+pub fn heal_for_delivery(git: &dyn Git, project: &Path, dir: &Path) -> Result<bool, String> {
+    let Some(commands) = read_commands(project).unwrap_or(None) else {
+        return Ok(false);
+    };
+    run_commands(dir, &commands)?;
+    let touched = tracked_modified(git, dir)?;
+    if touched.is_empty() {
+        return Ok(true);
+    }
+    Err(format!(
+        "cambios mecánicos sin commit en {}: {}; commitea con: git -C {} add -u && git -C {} commit",
+        dir.display(),
+        touched.join(", "),
+        dir.display(),
+        dir.display()
+    ))
+}
+
+/// Runs the `[retoque] comandos` of the project in the request's worktree and
+/// commits the tracked fixes with the `Retoque: <pedido>` trailer.
+///
+/// Returns `{"id", "commit" (new head), "committed"}`. Without changes the
+/// head is delivered as is; the caller delivers it again.
+pub fn aplicar(root: &Path, id: &str, git: &dyn Git) -> Result<Value, String> {
+    let entry = entrada(root, id, git)?;
+    let project = PathBuf::from(
+        entry
+            .get("project")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
+    let comandos = read_commands(&project)?.ok_or_else(|| {
+        "el proyecto no declara [retoque] en .agent-relay/proyecto.toml: sin sección no hay comandos que correr".to_string()
+    })?;
+    let dir = PathBuf::from(
+        entry
+            .get("directory")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
+    if !dir.is_dir() {
+        return Err("el pedido no tiene worktree administrado".to_string());
+    }
+    exigir_sin_modificados(git, &dir)?;
+    run_commands(&dir, &comandos)?;
     git.correr(&dir, &["add", "-u"])
         .map_err(|e| e.to_string())?;
     // `diff --cached --quiet` fails exactly when something is staged.

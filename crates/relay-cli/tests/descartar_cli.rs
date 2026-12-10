@@ -190,6 +190,65 @@ fn closed_verified_or_integrated_deliveries_are_refused() {
     assert!(integrado.dir.exists());
 }
 
+/// DISCO-SUPERSEDED: a refused discard (live session) still frees the
+/// declared build dirs and keeps the rest of the worktree. Without
+/// `[resources]` the refusal keeps everything, as before; absolute and
+/// `..` declarations never leave the worktree.
+#[test]
+fn a_refused_discard_still_frees_declared_build_dirs() {
+    let m = Mundo::nuevo();
+    std::fs::remove_file(m.root.join(".lanzar").join(".aviso-dev")).unwrap();
+    std::fs::create_dir_all(m.app.join(".agent-relay")).unwrap();
+    std::fs::write(
+        m.app.join(".agent-relay").join("proyecto.toml"),
+        "[resources]\nbuild_dirs = [\"target\"]\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(m.dir.join("target")).unwrap();
+    std::fs::write(m.dir.join("target").join("blob.o"), b"output").unwrap();
+    std::fs::write(m.dir.join("kept.rs"), b"tracked").unwrap();
+    let (code, _, err) = m.descartar(ID, "ocupada");
+    assert_eq!(code, 2);
+    assert!(err.contains("terminada/idle"), "{err}");
+    assert!(
+        !m.dir.join("target").exists(),
+        "build output goes even when the worktree is kept"
+    );
+    assert!(m.dir.join("kept.rs").is_file(), "tracked files stay");
+    assert!(m.dir.exists(), "the worktree itself stays");
+
+    // Without `[resources]` the same refusal keeps everything, as before.
+    let intacto = Mundo::nuevo();
+    std::fs::remove_file(intacto.root.join(".lanzar").join(".aviso-dev")).unwrap();
+    std::fs::create_dir_all(intacto.dir.join("target")).unwrap();
+    let (code, _, err) = intacto.descartar(ID, "ocupada");
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        intacto.dir.join("target").is_dir(),
+        "nothing declared, nothing removed"
+    );
+
+    // Absolute and `..` declarations never leave the worktree.
+    let escapes = Mundo::nuevo();
+    std::fs::remove_file(escapes.root.join(".lanzar").join(".aviso-dev")).unwrap();
+    std::fs::create_dir_all(escapes.app.join(".agent-relay")).unwrap();
+    std::fs::write(
+        escapes.app.join(".agent-relay").join("proyecto.toml"),
+        "[resources]\nbuild_dirs = [\"/abs\", \"../outside-sibling\"]\n",
+    )
+    .unwrap();
+    let sibling = escapes.dir.parent().unwrap().join("outside-sibling");
+    std::fs::create_dir_all(&sibling).unwrap();
+    std::fs::create_dir_all(escapes.dir.join("target")).unwrap();
+    let (code, _, err) = escapes.descartar(ID, "ocupada");
+    assert_eq!(code, 2, "{err}");
+    assert!(sibling.is_dir(), "outside the worktree stays");
+    assert!(
+        escapes.dir.join("target").is_dir(),
+        "undeclared output stays"
+    );
+}
+
 /// C6 (REQUEST-STATES-CLEAN): the discard is already logged
 /// (`.json.discarded`) but the receipt is not terminal: the event wins, the
 /// receipt is projected to `discarded` and the retry is idempotent.

@@ -13,10 +13,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { crear } from "./inbox.js";
+import { crear } from "../inbox.js";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
-const REPO = resolve(HERE, "..", "..");
+const REPO = resolve(HERE, "..", "..", "..");
 const RELAY_BIN =
   process.env.RELAY_TEST_BIN || join(REPO, "target", "debug", "relay");
 

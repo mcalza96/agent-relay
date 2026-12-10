@@ -337,6 +337,17 @@
             "null"
           ]
         },
+        "suite-dev": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SuiteDevCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[suite-dev]`: full suite refused in dev sessions; absent changes nothing."
+        },
         "tests_glob": {
           "type": [
             "string",
@@ -544,6 +555,27 @@
         }
       ],
       "description": "Texto o lista (`gate`, `gate_entrega`, `rojo` aceptan ambas, como Python)."
+    },
+    "SuiteDevCfg": {
+      "additionalProperties": false,
+      "description": "`[suite-dev]`: full-suite commands the shared guard refuses in a dev\nsession, and the selection command it names instead (DEV-SIN-SUITE-COMPLETA).\nRead by the guard; absent changes nothing.",
+      "properties": {
+        "completa": {
+          "description": "Command fragments that run the whole suite.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "seleccion": {
+          "description": "Selection command suggested instead.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "Topes": {
       "description": "Umbrales efectivos: defaults históricos salvo lo declarado en `[topes]`.\n\nCada campo lleva su default de `POR_DEFECTO`; la deserialización es total\nsalvo clave desconocida (falla) para igualar a `thresholds.leer`.",

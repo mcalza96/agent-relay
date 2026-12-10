@@ -108,6 +108,21 @@ fn dichos(root: &Path, objeto: &str, head: &str) -> Vec<String> {
         .collect()
 }
 
+/// Short precheck-refusal notice naming the rejecting rule verbatim: one
+/// line within 160 chars pointing at the gate row. `reserva` budgets the
+/// authorization hint appended later to the technical copy.
+fn base_rechazo(pr_txt: &str, id: &str, detalle: &str, reserva: usize) -> String {
+    const MAX: usize = 160;
+    let mut motivo = llano(&primera(detalle, "rechazado sin detalle"));
+    let prefijo = format!("[bloqueo] #{pr_txt} merge rechazado · ");
+    let sufijo = format!(" · relay gate_cola estado {id}");
+    let cupo = MAX.saturating_sub(prefijo.len() + sufijo.len() + reserva);
+    while motivo.len() > cupo {
+        motivo.pop();
+    }
+    format!("{prefijo}{motivo}{sufijo}")
+}
+
 fn sin_leer(root: &Path, buzon: &str, mid: &str) -> bool {
     Mailbox::new(root, buzon)
         .and_then(|b| b.messages())
@@ -212,7 +227,9 @@ pub fn alarma_infra_interrumpida(
 }
 
 /// A red merge notices once per PR: one short line pointing at the gate
-/// row, never the detail. A newer notice replaces the unread previous one
+/// row, never the detail. A precheck refusal instead names the rejecting
+/// rule verbatim (it runs no tests, so there is no count to show). A newer
+/// notice replaces the unread previous one
 /// (any mailbox); a red main already has waits (same main) or goes back to
 /// the queue (main moved) without asking anyone. The authorization class
 /// comes from the gate's rejection reason (before `tests fallidos:`),
@@ -245,16 +262,27 @@ pub fn alarma_merge_rojo(
             let gest = m.gestion(p);
             let actual = m.main_actual(p).unwrap_or_else(|| main.clone());
             let avanzado = actual != main;
+            // A head red by tests never goes back on a main move: its code
+            // did not change, so the same tests would fail again. Only an
+            // infrastructure red with no JUnit may have healed with main.
+            let reencola = avanzado && cola_reintento::sin_resultados(Some(p), detalle);
             let (ts, iso) = m.ahora();
-            if avanzado {
+            if reencola {
                 cola_reintento::reencolar_rojo_de_base(&gest, &p.id, &actual, ts, &iso)
                     .map_err(|x| x.to_string())?;
-            } else if cola_io::wait(&gest, &p.id, &main, tests.clone(), &iso)
-                .map_err(|x| x.to_string())?
+            } else if !avanzado
+                && cola_io::wait(&gest, &p.id, &main, tests.clone(), &iso)
+                    .map_err(|x| x.to_string())?
             {
                 m.despertar_cola(&gest);
             }
-            let fase = if avanzado { "reencolado" } else { "en espera" };
+            let fase = if reencola {
+                "reencolado"
+            } else if avanzado {
+                "sin reencola"
+            } else {
+                "en espera"
+            };
             let texto = format!(
                 "[bloqueo] #{pr_txt} main rojo, {fase} · relay gate_cola estado {}",
                 p.id
@@ -297,11 +325,18 @@ pub fn alarma_merge_rojo(
             return Ok(Some(texto));
         }
     }
-    let n_tests = atribucion::tests_del_detalle(detalle).len();
-    let base = format!(
-        "[bloqueo] #{pr_txt} merge rojo · {n_tests} tests · relay gate_cola estado {}",
-        p.id
-    );
+    // A precheck refusal runs no tests: the notice names the rejecting
+    // rule verbatim (formulated once by the precheck, propagated here),
+    // never a `0 tests` count.
+    let base = if estado == "rojo" {
+        let n_tests = atribucion::tests_del_detalle(detalle).len();
+        format!(
+            "[bloqueo] #{pr_txt} merge rojo · {n_tests} tests · relay gate_cola estado {}",
+            p.id
+        )
+    } else {
+        base_rechazo(&pr_txt, &p.id, detalle, 0)
+    };
     let plano_base = llano(&base);
     if dichos(root, &objeto, &hclave)
         .iter()
@@ -332,9 +367,19 @@ pub fn alarma_merge_rojo(
         }
     }
     let texto_tec = match mid_autorizacion.as_deref() {
-        Some(a) => format!(
-            "{base} Pide autorización con `mergear --pr {pr_txt} --candados-ok \"<motivo>\"` ({a})."
-        ),
+        Some(a) => {
+            let resto = format!(
+                " Pide autorización con `mergear --pr {pr_txt} --candados-ok \"<motivo>\"` ({a})."
+            );
+            // The refusal copy already budgets the hint so the line stays
+            // within 160 chars; a red keeps its short text as is.
+            let base_corta = if estado == "rojo" {
+                base.clone()
+            } else {
+                base_rechazo(&pr_txt, &p.id, detalle, resto.len())
+            };
+            format!("{base_corta}{resto}")
+        }
         None => base.clone(),
     };
     let plano_tec = llano(&texto_tec);

@@ -204,6 +204,22 @@ fn a_session_born_dead_frees_the_retry_and_a_live_one_blocks() {
 }
 
 #[test]
+fn a_log_line_without_a_queue_file_or_session_does_not_block() {
+    // M-2933 (pedido nonato): una línea en el log sin `.json` ni sesión
+    // cuenta como no lanzada: no bloquea un lanzar nuevo del mismo ticket.
+    let m = mundo();
+    let pid = "T-1--PM-x--20261201000000-1";
+    let fila = json!({"id": pid, "ticket": "T-1", "pm": "PM-x", "project": "x",
+        "directory": "y", "branch": format!("dev/{pid}"), "base": "abc"});
+    std::fs::write(m.root.join(".lanzar/log"), format!("{fila}\n")).unwrap();
+    assert_eq!(abierto(&m.root, "T-1", false, &Caido), None);
+    assert_eq!(abierto(&m.root, "T-1", true, &Caido), None);
+    let p = m.prompt.to_str().unwrap();
+    let nuevo = encolar(&pedido(&m, p, false), &Caido).unwrap();
+    assert_ne!(nuevo, pid);
+}
+
+#[test]
 fn refuses_a_harness_without_its_mark() {
     let m = mundo();
     let p = m.prompt.to_str().unwrap();

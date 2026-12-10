@@ -409,7 +409,9 @@ pub fn target_para(
 
 /// The project's `[entorno_dev]` merged under an explicit per-run `extra`:
 /// the explicit entries win, the file only fills the gaps (the core is
-/// agnostic to the language: keys pass through as is).
+/// agnostic to the language: keys pass through as is). The non-interactive
+/// session editor is pinned on top of both: a gate child runs headless, so
+/// no phase under it may hang on an editor.
 #[must_use]
 pub fn con_entorno_dev(
     project: &Path,
@@ -418,6 +420,9 @@ pub fn con_entorno_dev(
     let mut salida = extra.clone();
     for (k, v) in relay_config::proyecto::dev_env_en(project) {
         salida.entry(k).or_insert(v);
+    }
+    for (k, v) in relay_core::entorno::SESSION_NO_EDITOR {
+        salida.insert(k.to_string(), v.to_string());
     }
     salida
 }

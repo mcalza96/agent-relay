@@ -594,6 +594,32 @@ fn terminar_sin_veredicto_interrumpe() {
 }
 
 #[test]
+fn a_new_head_enqueues_after_a_test_red() {
+    // ROJO-NO-REENCOLA: a red head never blocks its PR's next head.
+    let mut pedidos = Vec::new();
+    let mut viejo = nuevo(&"a".repeat(40), "merge", Some(7), Some("T-7"));
+    viejo.head = Some("head-old".to_string());
+    cola::encolar(&mut pedidos, viejo).expect("first enqueue");
+    let id = pedidos[0].id.clone();
+    let ts = pedidos[0].encolado_ts;
+    cola::terminar(
+        &mut pedidos,
+        &id,
+        "rojo",
+        Some("rojo · tests fallidos: a.B > t1".to_string()),
+        ts,
+    );
+    assert_eq!(pedidos[0].estado, "rojo");
+    let mut siguiente = nuevo(&"b".repeat(40), "merge", Some(7), Some("T-7"));
+    siguiente.head = Some("head-new".to_string());
+    let adonde = cola::encolar(&mut pedidos, siguiente).expect("second enqueue");
+    assert_eq!(pedidos.len(), 2);
+    assert_eq!(pedidos[adonde.indice].estado, "encolado");
+    assert_eq!(pedidos[adonde.indice].head.as_deref(), Some("head-new"));
+    assert!(invariante_i4(&pedidos));
+}
+
+#[test]
 fn un_solo_drenador_gana_el_candado() {
     // `test_un_solo_drenador`: one process drains the queue per gestion.
     // `flock` owners are processes on macOS, so the rival holder must be

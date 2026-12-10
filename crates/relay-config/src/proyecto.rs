@@ -149,6 +149,20 @@ pub struct RetoqueCfg {
     pub fases: Vec<String>,
 }
 
+/// `[suite-dev]`: full-suite commands the shared guard refuses in a dev
+/// session, and the selection command it names instead (DEV-SIN-SUITE-COMPLETA).
+/// Read by the guard; absent changes nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SuiteDevCfg {
+    /// Command fragments that run the whole suite.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub completa: Vec<String>,
+    /// Selection command suggested instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seleccion: Option<String>,
+}
+
 /// Config del proyecto: cada clave de hoy, estricta (M-56).
 ///
 /// `ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`
@@ -250,6 +264,9 @@ pub struct ProyectoConfig {
     /// (`retocar` refuses naming the section).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retoque: Option<RetoqueCfg>,
+    /// `[suite-dev]`: full suite refused in dev sessions; absent changes nothing.
+    #[serde(default, rename = "suite-dev", skip_serializing_if = "Option::is_none")]
+    pub suite_dev: Option<SuiteDevCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -290,6 +307,7 @@ impl Default for ProyectoConfig {
             fallos_conocidos: None,
             resources: None,
             retoque: None,
+            suite_dev: None,
             entorno_dev: BTreeMap::new(),
         }
     }
@@ -415,15 +433,21 @@ pub fn leer(proyecto: &Path) -> Result<ProyectoConfig, Error> {
         .iter()
         .map(|n| proyecto.join(n))
         .find(|c| c.is_file());
+    // The merged table loses provenance: name the first config file on disk
+    // so the error points at the broken one.
+    let origen = ruta
+        .clone()
+        .unwrap_or_else(|| proyecto.join(RUTA_CONFIG))
+        .display()
+        .to_string();
     let mut config: ProyectoConfig =
         toml::Value::Table(fusionado)
             .try_into()
             .map_err(|e: toml::de::Error| Error::TomlRoto {
-                ruta: RUTA_CONFIG.to_string(),
+                ruta: origen.clone(),
                 motivo: e.to_string(),
             })?;
     config.ruta = ruta;
-    let origen = RUTA_CONFIG.to_string();
     for (rol, entrada) in config.roles.iter().chain(config.por_defecto.iter()) {
         entrada.validar(rol, &origen)?;
     }
