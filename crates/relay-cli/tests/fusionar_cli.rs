@@ -40,6 +40,8 @@ fn a_deleted_assertion_without_reason_refuses_before_the_gate() {
     );
     git(&repo, &["update-ref", "refs/remotes/origin/main", &main]);
     let head = commit(&repo, "def test_a(self):\n    self.assertTrue(1)\n");
+    let refs_before = git(&repo, &["for-each-ref"]);
+    let count_before = git(&repo, &["rev-list", "--all", "--count"]);
     let out = Command::new(env!("CARGO_BIN_EXE_relay"))
         .args(["dev_worktree", "fusionar", "x", "--project"])
         .arg(&repo)
@@ -54,5 +56,20 @@ fn a_deleted_assertion_without_reason_refuses_before_the_gate() {
         git(&repo, &["rev-parse", "origin/main"]),
         main,
         "nothing pushed"
+    );
+    assert_eq!(
+        git(&repo, &["for-each-ref"]),
+        refs_before,
+        "refusal before the chain writes no ref"
+    );
+    assert_eq!(
+        git(&repo, &["rev-list", "--all", "--count"]),
+        count_before,
+        "refusal before the chain writes no commit"
+    );
+    assert_eq!(
+        git(&repo, &["status", "--porcelain"]),
+        "",
+        "refusal leaves the worktree untouched"
     );
 }
