@@ -119,7 +119,7 @@ def _estados_pedido(gestion: str) -> dict[str, str]:
     resuelve sus estados antes de llamar a `cola.pedido_abierto`. Sin puerto
     observable el lector único es fail-closed, como siempre.
     """
-    from messaging import store as motor  # perezoso: el motor comparte el lector único
+    from core.lecturas import estado_recibo as _vida  # el lector único vive con el índice
     root = os.path.join(str(gestion), "inbox")
     try:
         registros = launch_records(root)
@@ -133,7 +133,7 @@ def _estados_pedido(gestion: str) -> dict[str, str]:
         if not pid:
             continue
         try:
-            estados[pid] = motor.estado_recibo(root, entry)
+            estados[pid] = _vida(root, entry)
         except Exception:  # noqa: BLE001 -- sin vida legible no se inventa bloqueo
             continue
     return estados
@@ -277,12 +277,12 @@ def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
     cumplidas, avisar = fila.get("cumplidas") or [], fila.get("avisar")
     if not cumplidas or not avisar:
         return False
-    import messaging.mailbox as inbox  # perezoso: inbox importa lanzables
+    from core.records import launch_lock  # perezoso: inbox importa lanzables
     from core.receipt_contract import avisar as _avisar
     from worktree.state import LANZAR_DIR  # único literal del directorio de cola
     enviar = enviar or (lambda r, to, src, txt: _avisar(r, "resultado", src, txt, pm=to))
     ruta = os.path.join(root, LANZAR_DIR, "hitos-avisados.json")
-    with inbox.launch_lock(root):
+    with launch_lock(root):
         try:
             with open(ruta, encoding="utf-8") as f:
                 marcas = set(json.load(f))  # dict: la cola glob *.json y espera objetos
@@ -294,10 +294,10 @@ def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
         enviar(root, avisar.removeprefix("avisar:"), "lanzador",
                f"[encargo] {fila['ticket']}: hitos cumplidos ({', '.join(cumplidas)})")
         marcas.update(claves)
-        inbox.crear_dir_estado(os.path.dirname(ruta))
-        with inbox.abrir_estado(ruta + ".tmp", "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        with open(ruta + ".tmp", "w", encoding="utf-8") as f:
             json.dump({c: True for c in sorted(marcas)}, f)
-        inbox.mover_estado(ruta + ".tmp", ruta)
+        os.replace(ruta + ".tmp", ruta)
     return True
 
 

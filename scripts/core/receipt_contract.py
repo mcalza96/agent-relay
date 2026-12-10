@@ -594,6 +594,79 @@ def inbox_reemplazar(root: str, buzon: str, mid: str, por: str) -> None:
     _llamar("inbox", "reemplazar", root, "--buzon", buzon, "--mid", mid, "--por", por)
 
 
+def plano(nombre: str | None) -> str:
+    """`relay notice identidad.plain` (RUST-31): tildes fuera, mismo buzón."""
+    from core import rust_puente as _puente
+    return str(_puente.llamar("notice", {"op": "identidad.plain",
+                                        "nombre": nombre or ""})["plano"])
+
+
+def asistente(root: str) -> str:
+    """Buzón del asistente: `asistente_dueno`, si no el PO nativo.
+
+    RUST-93B2-HUBS: el asistente sin el módulo de roles; la reserva nace del
+    PO que ya resuelve el nativo (`wake_core.po`), que trae el histórico.
+    """
+    candidatos = []
+    d = os.path.abspath(root)
+    while True:
+        candidatos.append(d)
+        padre = os.path.dirname(d)
+        if padre == d:
+            break
+        d = padre
+    cwd = os.path.abspath(os.getcwd())
+    if cwd not in candidatos:
+        candidatos.append(cwd)
+    for cand in candidatos:
+        try:
+            valor = _config.asistente_dueno(cand)
+        except Exception:
+            continue
+        if valor:
+            return valor
+    import wakeup.wake_core as _nucleo
+    return _nucleo.po(root)
+
+
+def send(root: str, buzon: str, remitente: str, texto: str) -> str | None:
+    """`relay inbox send` directo (B4): solo lo usa quien ya resolvió el destino.
+
+    El ruteo por clase va por `avisar`; esto es el escritor único del buzón.
+    """
+    return _puerta(["inbox", "send", root, "--to", buzon, "--from", remitente,
+                    "--msg", texto], ())
+
+
+def proyectar_recibo(root: str, pid: str, a: str | None = None, **datos) -> dict:
+    """`request transition` con la forma vieja: `a` + datos sueltos.
+
+    RUST-93B2-HUBS: los llamadores de `store.proyectar_recibo` pasan aquí sin
+    importar el hub; los guardas (terminales, verified, commit) los pone el
+    nativo (`recibo_escritor::actualizar`). `_esperado`/`_cambio`/`_commit`/
+    `_path`/`_quitar` conservan su sentido; `status` en datos sigue vetado.
+    """
+    cambio = datos.pop("_cambio", "el recibo cambió durante la transición; reintenta")
+    esperado = datos.pop("_esperado", None)
+    commit = datos.pop("_commit", None)
+    datos.pop("_path", None)
+    quitar = datos.pop("_quitar", ())
+    if "status" in datos:
+        raise ValueError("proyectar_recibo: the state goes in `a`, not in the data")
+    carga: dict = {"id": pid, "inbox": str(root), "datos": dict(datos)}
+    if a is not None:
+        carga["a"] = a
+    if esperado is not None:
+        carga["esperado"] = esperado
+    if commit is not None:
+        carga["commit"] = commit
+    if cambio is not None:
+        carga["cambio"] = cambio
+    if quitar:
+        carga["quitar"] = list(quitar)
+    return transicionar(carga)
+
+
 def _sin_bloque(texto: str) -> str:
     """Quita el bloque marcado sin tocar ninguna otra línea (bytes intactos)."""
     dentro = False

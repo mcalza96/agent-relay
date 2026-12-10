@@ -9,7 +9,8 @@ import hashlib
 import harness
 import core.projects as proyectos
 import wakeup.wake_core as despertar_nucleo
-from messaging.mailbox import launch_records, send
+from core.records import launch_records
+from core.receipt_contract import send
 from core.lecturas import ESTADO_SERVICIO  # CORTE-CAPAS-MAILBOX: capa 0
 
 

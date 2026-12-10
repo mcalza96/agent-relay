@@ -168,12 +168,12 @@ def _barrido_cierre(repo: str, meta: dict, path: str, dry: bool,
                     busy: set[str], older: float, now: float) -> str | None:
     """Sweep line for a dev worktree: the engine decides, `worktree.close` acts."""
     from core import rust_puente; from worktree import close as cierre
-    import messaging.mailbox as inbox, wakeup.wake_loop as wake_nucleo
+    from core.records import launch_records as _lanzamientos, estado_pedido as _vida
     root = os.path.join(meta["gestion"], "inbox") if meta.get("gestion") else ""
     ilegibles: list = []
     data = {rid: d for rid, d, _ in dev_worktree.recibos(root, ilegibles)}.get(meta.get("id"), {}) if root else {}
-    entry = next((e for e in inbox.launch_records(root) if e.get("id") == meta.get("id")), None) if root else None
-    terminal = entry is not None and wake_nucleo.estado_pedido(entry, root) == "terminal"
+    entry = next((e for e in _lanzamientos(root) if e.get("id") == meta.get("id")), None) if root else None
+    terminal = entry is not None and _vida(entry, root) == "terminal"
     if not data and meta.get("id") not in {os.path.basename(p)[:-len(".delivery")] for p in ilegibles}: return None if terminal else f"kept {path}: entrega aislada pendiente de cierre verificado"
     estado, commit = data.get("status", "sin_recibo"), data.get("commit", "")
     terminal = terminal or (entry is None and estado in dev_worktree.FINAL)  # a final receipt ends the pedido

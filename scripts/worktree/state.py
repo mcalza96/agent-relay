@@ -271,7 +271,7 @@ class IndiceRecibos:
         self.lanzamientos = launch_records(root)
         por_id = {e.get("id"): e for e in self.lanzamientos}
         self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
-        from messaging import store as puente  # perezoso: el puente lee por relay-log
+        from core import lecturas as puente  # perezoso: el puente lee por relay-log
         import board.auto_close as _parseo  # perezoso: status ya es nativo; el parseo puro sigue en auto_close
         for pid, (datos, _path) in puente._recibos_de(root).items():
             if datos.get("status") in SIN_ENTREGA:

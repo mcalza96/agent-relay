@@ -95,8 +95,22 @@ def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, object]:
     """
     from worktree import approvals as aprobaciones
     from worktree.state import receipt
-    from messaging.store import proyectar_recibo
-    import messaging.routing as ruteo
+    from core.receipt_contract import proyectar_recibo, avisar as _avisar
+
+    def _marca_prefirma(resultado: dict) -> str | None:
+        if not (resultado.get("detalles") or resultado.get("avisos")
+                or resultado.get("devoluciones")):
+            return None
+        n = len(resultado.get("avisos", []))
+        return f"prefirma: ok, {n} avisos" if n else "prefirma: ok"
+
+    def _texto_con_prefirma(texto: str, resultado: dict) -> str:
+        marca = _marca_prefirma(resultado)
+        if not marca:
+            return texto
+        partes = [texto.strip()] if texto and texto.strip() else []
+        partes.append(marca)
+        return " · ".join(partes)
 
     resultado = aprobaciones.prefirma_de_pr(root, entry, data)
     registro = {"detalles": list(resultado.get("detalles", [])),
@@ -104,10 +118,16 @@ def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, object]:
     if (registro["detalles"] or registro["avisos"]) and receipt(root, entry["id"]).is_file():
         proyectar_recibo(root, entry["id"], None, prefirma=registro)
     if resultado["devoluciones"]:
-        ruteo.devolucion_prefirma(root, entry, data, resultado)
+        pr = data.get("pr")
+        texto = (f"[bloqueo] prefirma: la PR #{pr} vuelve al PM; "
+                 + " · ".join(resultado["devoluciones"]))
+        pm = data.get("pm") or entry.get("pm")
+        _avisar(root, "tecnico", "registrar-pr", texto, ticket=entry.get("id"),
+                pr=pr, pm=pm, objeto=data.get("objeto") or f"#{pr}",
+                head=data.get("pr_head") or data.get("commit"))
         return None, None
-    etiqueta, marca = "[encargo] ", " {clase:firma}"  # la marca la agrega ruteo.enviar
-    marca_prefirma = ruteo.marca_prefirma(resultado)
+    etiqueta, marca = "[encargo] ", " {clase:firma}"  # la marca la agrega avisar
+    marca_prefirma = _marca_prefirma(resultado)
     extra = len(" · ") + len(marca_prefirma) if marca_prefirma else 0
     margen = len(etiqueta) + len(marca) + extra
 
@@ -116,6 +136,6 @@ def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, object]:
         if callable(cuerpo):
             kwargs["margen"] = kwargs.get("margen", 0) + margen
             cuerpo = etiqueta + cuerpo(*args, **kwargs)
-        return ruteo.texto_con_prefirma(cuerpo, resultado)
+        return _texto_con_prefirma(cuerpo, resultado)
 
     return resultado, envolver

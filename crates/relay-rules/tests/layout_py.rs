@@ -24,7 +24,14 @@ fn la_tabla_real_del_repo() {
     let fuente = include_str!("../../../scripts/core/layout.py");
     let m = modulos(fuente);
     assert!(m.len() > 50, "{}", m.len());
-    assert_eq!(m["roles"], "scripts/core/roles.py");
+    assert!(
+        !m.contains_key("roles"),
+        "roles.py went native in RUST-93B2-HUBS"
+    );
+    assert!(
+        !m.contains_key("inbox"),
+        "mailbox.py went native in RUST-93B2-HUBS"
+    );
     assert!(!m.contains_key("reviewer"));
 }
 
