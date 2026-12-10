@@ -141,7 +141,9 @@ fn defined_name(line: &str) -> Option<String> {
     None
 }
 
-/// Incident id (`M-NNN`, `CAL-NN`, `D-NNN`) with a left boundary.
+/// Incident id (`M-NNN`, `CAL-NN`, `D-NNN`) with a left boundary, plus
+/// identifier shapes (`m452`, `m_452`, `d334`, `cal_12`, case-insensitive)
+/// with a left edge of start-or-`_` (D-334 rule 2 over `defined_name`).
 fn find_id(line: &str) -> Option<String> {
     for prefix in ["M-", "CAL-", "D-"] {
         let mut rest = line;
@@ -161,6 +163,39 @@ fn find_id(line: &str) -> Option<String> {
             rest = &rest[advance..];
             base += advance;
         }
+    }
+    find_identifier_id(line)
+}
+
+/// Identifier-shaped incident id: (`m`|`d`|`cal`) + `_`? + digits,
+/// case-insensitive, left edge is start-or-`_`, maximal digit run.
+/// `m`/`d` need 3+ digits, `cal` needs 2+ (coherent with `CAL-NN`).
+fn find_identifier_id(name: &str) -> Option<String> {
+    let bytes = name.as_bytes();
+    let lower: Vec<u8> = bytes.iter().map(|b| b.to_ascii_lowercase()).collect();
+    let mut i = 0;
+    while i < lower.len() {
+        let (prefix_len, min_digits) = if lower[i..].starts_with(b"cal") {
+            (3, 2)
+        } else if lower[i] == b'm' || lower[i] == b'd' {
+            (1, 3)
+        } else {
+            i += 1;
+            continue;
+        };
+        let left_ok = i == 0 || bytes[i - 1] == b'_';
+        let mut j = i + prefix_len;
+        if j < lower.len() && lower[j] == b'_' {
+            j += 1;
+        }
+        let digits_start = j;
+        while j < lower.len() && lower[j].is_ascii_digit() {
+            j += 1;
+        }
+        if left_ok && j - digits_start >= min_digits {
+            return Some(name[i..j].to_string());
+        }
+        i += 1;
     }
     None
 }
