@@ -476,11 +476,9 @@ impl Regla for Stuck<'_> {
         };
         let ticket = ticket_de(entry, datos, &id).to_string();
         let pm = pm_de(entry, datos, ctx.po).to_string();
-        *datos = ctx.proyectar(
-            datos,
-            json!({"status": "descartado", "motivo": motivo, "avisado_ts": ctx.ahora}),
-            &["espera"],
-        );
+        let mut campos = crate::stuck::discard_fields(&motivo);
+        campos.insert("avisado_ts".into(), ctx.ahora.into());
+        *datos = ctx.proyectar(datos, json!(campos), &["espera"]);
         ctx.efectos.avisar(
             &pm,
             &ticket,

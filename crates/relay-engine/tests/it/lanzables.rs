@@ -167,6 +167,34 @@ fn motivo_bloqueado_por_pedido_abierto() {
     );
 }
 
+/// A ticket with only discarded requests is launchable with motive `None`:
+/// discarded requests (any spelling) are no live attempt. One live attempt
+/// keeps the ticket blocked naming its id.
+#[test]
+fn ticket_with_only_discarded_requests_is_launchable() {
+    use relay_engine::cola_lanzar::{pedido_abierto, EntradaCola};
+    let discarded = |id: &str, estado: &str| EntradaCola {
+        id: id.to_string(),
+        ticket: Some("T-1".to_string()),
+        estado: estado.to_string(),
+    };
+    for estado in ["discarded", "descartado", "superseded", "dropped", "closed"] {
+        assert_eq!(
+            pedido_abierto(&[], &[discarded("Q-9", estado)], "T-1", false),
+            None,
+            "{estado} is no live attempt"
+        );
+    }
+    assert_eq!(
+        pedido_abierto(&[], &[discarded("Q-1", "lanzado")], "T-1", false),
+        Some("Q-1".to_string())
+    );
+    let filas = evaluar(&proyeccion(vec![candidato("T-1")]));
+    let fila = filas.iter().find(|f| f.ticket == "T-1").unwrap();
+    assert_eq!(fila.motivo, None);
+    assert_eq!(fila.avisar, Some(String::new()));
+}
+
 #[test]
 fn motivo_choque_en_una_linea() {
     let mut c = candidato("T-1");
