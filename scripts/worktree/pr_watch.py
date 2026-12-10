@@ -14,7 +14,6 @@ from urllib.parse import urlsplit
 
 import messaging.mailbox as inbox
 from worktree.state import FINAL, Espera, fallo, recibos as leer_recibos
-import board.pr_close as cierre_pr  # noqa: E402
 from core.records import estado_pedido, vivo_para  # CORTE-CAPAS-BOARD: capa 0
 
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -79,9 +78,9 @@ def merged_prs(repo: str, limite: int = 200) -> list[dict]:
     return datos
 
 
-cierre_pr.instalar(merged_prs)  # único cableado del puerto; el núcleo no lo nombra
-
-
+# PY-CUT-LAUNCHER-BOARD: el puerto de forja queda aquí para el cierre nativo
+# (FUENTE-UNICA-S6); `board/pr_close.py` murió sin llamadores vivos y el
+# tablero nativo fija `pr_closed=false` sin puerto (ver `status.rs`).
 def _origin_name(url: str) -> str:
     if '://' in url:
         path = urlsplit(url).path

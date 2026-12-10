@@ -470,13 +470,42 @@ def _destino(git, skill: str, foto: dict, forzar: bool) -> tuple[str, str | None
     return respuesta["destino"], respuesta.get("retenida"), respuesta.get("mensaje") or ""
 
 
+def _recursos_costo() -> dict:
+    """CPU y RSS propios+hijos para la fila de costo (background_cost._recursos)."""
+    try:
+        import resource
+    except ImportError:
+        return {}
+    try:
+        import sys
+        cpu_s, rss, ok = 0.0, 0, False
+        for quien in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN):
+            try:
+                uso = resource.getrusage(quien)
+            except Exception:
+                continue
+            ok = True
+            cpu_s += uso.ru_utime + uso.ru_stime
+            rss = max(rss, uso.ru_maxrss)
+        if not ok:
+            return {}
+        divisor = 1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0
+        return {"cpu_ms": round(cpu_s * 1000.0, 3),
+                "rss_max_mb": round(rss / divisor, 3)}
+    except Exception:
+        return {}
+
+
 def _anotar_costo(raiz: str | None, t0: float | None, resultado: str) -> None:
-    """One `tarea: skill` row in `costo_fondo`; best-effort."""
+    """One `tarea: skill` row in `costo_fondo` (`relay costo_fondo`, native)."""
     if raiz is None or t0 is None:
         return
     try:
-        import launcher.background_cost as costo_fondo
-        costo_fondo.anotar("skill", raiz, t0, resultado)
+        import os
+        carga = {"op": "costo.anotar", "tarea": "skill", "root": str(raiz),
+                 "t0_ms": t0, "resultado": resultado, "ppid": os.getppid()}
+        carga.update(_recursos_costo())
+        _puente.llamar("costo_fondo", carga)
     except Exception:
         pass
 
@@ -623,8 +652,7 @@ def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
     t0 = None
     if consumidor:
         try:
-            import launcher.background_cost as costo_fondo
-            t0 = costo_fondo.ahora_ms()
+            t0 = time.time() * 1000.0
         except Exception:
             pass
         try:

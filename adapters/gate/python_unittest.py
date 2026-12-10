@@ -218,13 +218,10 @@ def _ruta_nucleo() -> str:
 def _resolver_workers(valor: str) -> int:
     """`auto` lo decide el núcleo de carga; un entero, él mismo. Nunca < 1."""
     if valor == "auto":
-        try:
-            raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            hecho = subprocess.run([sys.executable, "-m", "launcher.load", "workers"],
-                                   cwd=os.path.join(raiz, "scripts"), capture_output=True, text=True, timeout=15)
-            numero = int(hecho.stdout.strip())
-        except (OSError, ValueError, subprocess.SubprocessError):
-            numero = min(4, os.cpu_count() or 1)
+        # GATE-N-FIJO (dueño 2026-11-29): la fila del gate es en serie y los
+        # intérpretes de suite son TOPE=4 fijos (`launcher.load.workers`
+        # siempre imprimía 4; el módulo murió en PY-CUT-LAUNCHER-BOARD).
+        numero = 4
     else:
         try:
             numero = int(valor)
