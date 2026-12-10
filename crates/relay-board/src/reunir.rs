@@ -183,9 +183,8 @@ pub fn derivar_ticket(
         .values()
         .filter(|r| r.ticket == ticket)
         .filter(|r| {
-            !matches!(
+            !relay_log::consultas::es_final(
                 r.datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
-                "descartado" | "superseded" | "dropped"
             )
         })
         .map(|r| Entrega {

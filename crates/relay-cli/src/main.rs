@@ -71,6 +71,8 @@ mod dev_worktree_integrar;
 mod dev_worktree_integrar_pr;
 #[path = "cmd/dev_worktree_mergear.rs"]
 mod dev_worktree_mergear;
+#[path = "cmd/dev_worktree_migrar_descartes.rs"]
+mod dev_worktree_migrar_descartes;
 #[path = "cmd/dev_worktree_preview.rs"]
 mod dev_worktree_preview;
 #[path = "cmd/dev_worktree_registrar.rs"]
