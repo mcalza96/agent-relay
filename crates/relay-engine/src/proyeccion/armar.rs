@@ -206,6 +206,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     let conocidos: BTreeSet<String> = conocidos.union(&cerrados).cloned().collect();
     let repo_topes = crate::contexto::topes_r5(&repo);
     let cupo = cupo_de(entrada, &vivos, &registros, &estados, &root);
+    let (semillas, hijos) = crate::launch_check::mapa_orden(gestion);
     let mut candidatos = Vec::new();
     for ticket in por_ticket.keys() {
         let filas_t = &por_ticket[ticket];
@@ -277,6 +278,8 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
             congelado,
             archivos,
             linea_declarada,
+            semilla: semillas.contains(ticket),
+            hijo: hijos.get(ticket).cloned(),
             solape: solape_t,
             sin_linea: sin_linea_t,
         });

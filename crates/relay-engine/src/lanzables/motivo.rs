@@ -30,6 +30,14 @@ pub enum Motivo {
     LineaLlena { linea: String },
     /// No files declared.
     SinArchivos,
+    /// The ticket is a seed (`estado: semilla`): detail it first.
+    Semilla { ticket: String },
+    /// A non-first sibling with an empty `Depende` cell.
+    HijoSinOrden {
+        ticket: String,
+        n: usize,
+        madre: String,
+    },
     /// The machine quota (or fair share) is full.
     SinCupo { texto: String },
 }
@@ -59,6 +67,12 @@ impl Motivo {
             },
             Motivo::LineaLlena { linea } => format!("línea {linea} llena"),
             Motivo::SinArchivos => "sin archivos declarados".to_string(),
+            Motivo::Semilla { ticket } => format!(
+                "{ticket} es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar"
+            ),
+            Motivo::HijoSinOrden { ticket, n, madre } => format!(
+                "{ticket} es hijo {n} de {madre}: declara Depende (al menos el hermano anterior)"
+            ),
             Motivo::SinCupo { texto } => texto.clone(),
         }
     }
