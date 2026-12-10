@@ -67,7 +67,7 @@ fn without_a_delivery_the_worktree_and_branch_go_and_the_receipt_says_discarded(
     let m = Mundo::nuevo();
     let (code, v, err) = m.descartar(ID, "rojo-dev");
     assert_eq!(code, 0, "{err}");
-    assert_eq!(v["status"], "discartado");
+    assert_eq!(v["status"], "descartado");
     assert!(!m.dir.exists() && !m.rama());
     let recibo = m.recibo();
     assert_eq!(recibo["status"], "descartado");

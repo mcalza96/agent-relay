@@ -403,7 +403,12 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
         let _candado = candado_lanzar(root)?;
         let entry = match entrada(root, id, git) {
             Ok(e) => e,
-            Err(e) if e == SIN_LANZAMIENTO => return descartar_pendiente(root, id, cause),
+            Err(e) if e == SIN_LANZAMIENTO => {
+                // The pending projection takes the same launch lock: release
+                // it before following that path, or the flock blocks forever.
+                drop(_candado);
+                return descartar_pendiente(root, id, cause);
+            }
             Err(e) => return Err(e),
         };
         let ruta = recibo(root, id);
