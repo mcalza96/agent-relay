@@ -100,7 +100,7 @@ pub struct Setup {
     /// `fallos_conocidos` file inside the tree, if declared.
     pub known_failures: Option<String>,
     pub extra: BTreeMap<String, String>,
-    /// Files written from `(commit, paths)` over the tree before running.
+    /// Paths written from `(commit, paths)` over the tree before running.
     pub overlay: Option<(String, Vec<String>)>,
     pub state: State,
     pub timeout_s: f64,

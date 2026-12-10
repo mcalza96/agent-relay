@@ -1,12 +1,12 @@
-//! Ticket headers: files, declared lines, parts and derived verdicts.
+//! Ticket headers: declared lines, parts and derived verdicts.
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::diffs::Diffs;
-use super::rutas::{glob_simple, repo_registrado, ruta_relativa};
+use super::rutas::glob_simple;
 
 /// Ticket file (`epic-*/tickets/<T>.md`), sorted first match, if any.
 pub(crate) fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
@@ -22,81 +22,16 @@ pub(crate) fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
     rutas.into_iter().next()
 }
 
-/// `(files, **Línea:**)` of a ticket header, like `_datos_ticket`.
-pub fn datos_ticket(gestion: &Path, repo: &Path, ticket: &str) -> (Vec<String>, Option<String>) {
-    let Some(ruta) = ruta_ticket(gestion, ticket) else {
-        return (Vec::new(), None);
-    };
-    let texto = match std::fs::read_to_string(&ruta) {
-        Ok(t) => t,
-        Err(_) => return (Vec::new(), None),
-    };
-    let mut declarada = None;
-    let mut dentro = false;
-    let mut archivos = BTreeSet::new();
+/// `**Línea:**` of a ticket header.
+pub fn linea_de(gestion: &Path, ticket: &str) -> Option<String> {
+    let ruta = ruta_ticket(gestion, ticket)?;
+    let texto = std::fs::read_to_string(&ruta).ok()?;
     for linea in texto.lines() {
-        if declarada.is_none() {
-            if let Some(l) = linea_declarada(linea) {
-                declarada = Some(l);
-            }
-        }
-        if linea.trim_start().to_lowercase().starts_with("##") {
-            let titulo = linea.trim().trim_start_matches('#').trim();
-            let es_files = titulo.to_lowercase() == "files";
-            dentro = es_files;
-            continue;
-        }
-        if !dentro {
-            continue;
-        }
-        let primero = primero_item(linea);
-        for m in backticks(linea) {
-            if m.contains('/') || primero.as_deref() == Some(&m) {
-                archivos.insert(ruta_relativa(&m, repo));
-            }
+        if let Some(l) = linea_declarada(linea) {
+            return Some(l);
         }
     }
-    (archivos.into_iter().collect(), declarada)
-}
-
-/// `## Files` with the new-file mark of each line (`(new)` / `New module`,
-/// case-insensitive): `(relativized path, is_new)`, like [`datos_ticket`].
-/// A path marked on any line counts as new.
-pub(crate) fn archivos_marcados(gestion: &Path, repo: &Path, ticket: &str) -> Vec<(String, bool)> {
-    let Some(ruta) = ruta_ticket(gestion, ticket) else {
-        return Vec::new();
-    };
-    let texto = match std::fs::read_to_string(&ruta) {
-        Ok(t) => t,
-        Err(_) => return Vec::new(),
-    };
-    let mut dentro = false;
-    let mut archivos = BTreeMap::new();
-    for linea in texto.lines() {
-        if linea.trim_start().to_lowercase().starts_with("##") {
-            let titulo = linea.trim().trim_start_matches('#').trim();
-            dentro = titulo.to_lowercase() == "files";
-            continue;
-        }
-        if !dentro {
-            continue;
-        }
-        let baja = linea.to_lowercase();
-        let nuevo = baja.contains("(new)") || baja.contains("new module");
-        let primero = primero_item(linea);
-        for m in backticks(linea) {
-            if m.contains('/') || primero.as_deref() == Some(&m) {
-                let rel = ruta_relativa(&m, repo);
-                if !rel.is_empty() {
-                    archivos
-                        .entry(rel)
-                        .and_modify(|n: &mut bool| *n = *n || nuevo)
-                        .or_insert(nuevo);
-                }
-            }
-        }
-    }
-    archivos.into_iter().collect()
+    None
 }
 pub(crate) fn linea_integrada(datos: &serde_json::Value) -> bool {
     let v = match datos.get("linea_integrada") {
@@ -113,12 +48,13 @@ pub(crate) fn linea_integrada(datos: &serde_json::Value) -> bool {
     }
 }
 
-/// Ticket `## Files` (`_archivos_ticket`); relativized against the registered repo.
-pub(crate) fn archivos_ticket(gestion: &Path, casa: Option<&Path>, ticket: &str) -> Vec<String> {
-    let repo = repo_registrado(gestion, casa);
-    datos_ticket(gestion, &repo, ticket).0
+/// Ticket from a request id (the id prefix before the first `--`).
+pub(crate) fn ticket_de_pedido(pid: &str) -> Option<String> {
+    relay_request::recibos::ticket_de_pedido(pid)
+}
 }
 
+/// Declared `**Línea:**` on a header line, if any.
 fn linea_declarada(linea: &str) -> Option<String> {
     let ini = linea.find("**Línea:**")?;
     let resto = linea[ini + "**Línea:**".len()..].trim_start();
@@ -134,43 +70,6 @@ fn linea_declarada(linea: &str) -> Option<String> {
         return None;
     }
     Some(nombre.to_string())
-}
-
-/// Backtick item opening a list line (`.gitignore` counts: no `/` needed).
-fn primero_item(linea: &str) -> Option<String> {
-    let t = linea.trim_start();
-    let t = t
-        .strip_prefix('-')
-        .or_else(|| t.strip_prefix('*'))?
-        .trim_start();
-    if !t.starts_with('`') {
-        return None;
-    }
-    let fin = t[1..].find('`')?;
-    Some(t[1..1 + fin].to_string())
-}
-
-fn backticks(linea: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut resto = linea;
-    while let Some(ini) = resto.find('`') {
-        let despues = &resto[ini + 1..];
-        if let Some(fin) = despues.find('`') {
-            let m = despues[..fin].trim();
-            if !m.is_empty() {
-                out.push(m.to_string());
-            }
-            resto = &despues[fin + 1..];
-        } else {
-            break;
-        }
-    }
-    out
-}
-
-/// Ticket from a request id (the id prefix before the first `--`).
-pub(crate) fn ticket_de_pedido(pid: &str) -> Option<String> {
-    relay_request::recibos::ticket_de_pedido(pid)
 }
 
 /// Derived verdict for an open-written row.
@@ -395,7 +294,7 @@ fn ids_dep(texto: &str) -> Vec<String> {
 
 /// `## Prompt dev` body with its `TO:`; `None` when unusable.
 ///
-/// Same single read as [`datos_ticket`]: the section runs to the next `##`
+/// The section runs to the next `##`
 /// header, blank edges trim, the first line names the recipient and at least
 /// one more non-blank line makes it self-contained (prompts.md, regla 5).
 #[must_use]

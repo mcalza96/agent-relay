@@ -3,8 +3,6 @@
 //! once (ENTREGAR-REVISAR). Messages keep the Python wording: devs and PMs
 //! read them, and the Python tests pin them.
 
-use crate::lanzables::glob_match;
-use crate::proyeccion::rutas::ruta_relativa;
 use crate::proyeccion::tickets::ruta_ticket;
 use relay_git::arbol::{Git, GitCli};
 use serde_json::Value;
@@ -26,11 +24,9 @@ pub struct Delivery<'a> {
     pub sha: &'a str,
     /// The request's ticket, if it has one.
     pub ticket: Option<&'a str>,
-    /// The ticket's `## Files`, relative to the repo.
-    pub declared: Vec<String>,
 }
 
-/// Files the commit changes: three dots over `origin/main`, else the base.
+/// Paths the commit changes: three dots over `origin/main`, else the base.
 pub fn changed(git: &dyn Git, d: &Delivery) -> Vec<String> {
     let range = format!("origin/main...{}", d.sha);
     git.correr(d.project, &["diff", "--name-only", &range])
@@ -159,45 +155,8 @@ pub fn named(text: &str) -> Vec<String> {
     out
 }
 
-/// Paths the diff touches outside the ticket's `## Files` estimate and not
-/// named in the decisions section: informative only, never blocking
-/// (FILES-SOLO-SOLAPE). The launch overlap still reads `## Files`; delivery,
-/// registration and merge proceed and print this list for the owning PM.
-#[must_use]
-pub fn off_estimate_paths(d: &Delivery, changed: &[String]) -> Vec<String> {
-    let Some(ticket) = d.ticket.filter(|_| !d.declared.is_empty()) else {
-        return Vec::new();
-    };
-    let text = report_of(d.gestion, ticket)
-        .and_then(|r| std::fs::read(r).ok())
-        .and_then(|b| section(&String::from_utf8_lossy(&b), DECISIONS))
-        .unwrap_or_default();
-    let relative = |p: &str| ruta_relativa(p, d.project);
-    let named: BTreeSet<String> = named(&text).iter().map(|p| relative(p)).collect();
-    changed
-        .iter()
-        .map(|p| relative(p))
-        .filter(|p| !named.contains(p) && !d.declared.iter().any(|g| glob_match(g, p)))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
-/// The informative notice for the owning PM, or `None` when the diff stays
-/// inside the estimate. Delivery is never blocked by it.
-#[must_use]
-pub fn estimate_notice(d: &Delivery, changed: &[String]) -> Option<String> {
-    let missing = off_estimate_paths(d, changed);
-    (!missing.is_empty()).then(|| {
-        format!(
-            "Files estimate note: paths outside Files not named in `## {DECISIONS}`: {}",
-            missing.join(", ")
-        )
-    })
-}
-
 /// Every blocking content rule, in the Python order; one error line per
-/// failure. Off-estimate Files paths are not a rule: they go to `avisos`.
+/// failure.
 pub fn rules(git: &dyn Git, d: &Delivery) -> Vec<String> {
     let changed = changed(git, d);
     [no_gestion_copies(git, d, &changed), report_cites(d)]

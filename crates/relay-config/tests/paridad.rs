@@ -75,7 +75,12 @@ fn roles_responden_como_python() {
     assert_eq!(relay_config::modelo(&roles, "dev"), Some("gpt-6-luna"));
     assert!(relay_config::puede(&roles, "claude", "mergear"));
     assert!(!relay_config::puede(&roles, "claude", "aprobar:po"));
-    assert!(!relay_config::puede(&roles, "nadie", "autoriza:files"));
+    assert!(!relay_config::puede(&roles, "nadie", "autoriza:tope"));
+    assert!(!relay_config::puede(
+        &roles,
+        "claude",
+        "autoriza:inexistente"
+    ));
 }
 
 #[test]

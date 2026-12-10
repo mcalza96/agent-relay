@@ -67,10 +67,11 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
    See `adapters/` for the queries for specific runtimes.
 4. **Check the times.** Compare the file mtimes and the session-log timestamps with the times the
    report gives.
-5. **Check the scope, with Files as an estimate.** Compare the diff with the ticket's `## Files` and
-   with `## Decisiones fuera del ticket` (every path outside Files must be named there with a why),
-   then check the files of other lanes, the frozen inputs (use their hashes), and the gates. Files
-   is not a STOP rule: the ticket's criteria decide scope.
+5. **Check the scope.** Compare the diff with the ticket's criteria and
+   with `## Decisiones fuera del ticket` (every path the ticket did not ask
+   for must be named there with a why), then check the files of other
+   lanes, the frozen inputs (use their hashes), and the gates. The ticket's
+   criteria decide scope.
 6. **Re-run the suites yourself** with the canonical command from `EPIC.md`. If there are new red
    tests, check whether they come from another ticket in progress (look at mtimes) before blaming
    this one.

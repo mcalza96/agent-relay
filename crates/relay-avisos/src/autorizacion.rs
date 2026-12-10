@@ -11,9 +11,6 @@ use std::str::FromStr;
 use crate::Error;
 
 /// The three authorized message classes travel as an enum.
-///
-/// `files` was retired (FILES-SOLO-SOLAPE): Files only estimates overlap at
-/// launch and needs no permission, so `--pide files` is refused outright.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tipo {
     SinRojo,
@@ -194,13 +191,6 @@ pub fn validar(
     ticket: Option<&str>,
     motivo: Option<&str>,
 ) -> Result<(Tipo, String, String), Denegado> {
-    if tipo == "files" {
-        return Err(Denegado::nuevo(
-            "--pide files no longer exists: Files is only an overlap estimate at launch \
-             and needs no permission; delivery is never blocked by it."
-                .to_string(),
-        ));
-    }
     let tipo: Tipo = tipo.parse().map_err(|_| {
         Denegado::nuevo(format!(
             "--pide '{tipo}' desconocido; usa uno de candados-ok, sin-rojo, tope"
@@ -223,7 +213,7 @@ pub fn validar(
     if tipo == Tipo::Tope && pide_tope_prohibido(motivo) {
         return Err(Denegado::nuevo(
             "--pide tope no autoriza subir el tope de frontera.txt; \
-             pide mover la lógica a un módulo nuevo o agregar el archivo a Files"
+             pide mover la lógica a un módulo nuevo"
                 .to_string(),
         ));
     }
@@ -425,16 +415,10 @@ mod pruebas {
     fn refusal_teaches_how_to_fix_it() {
         let err = validar("tope", Some("AX-1"), Some("subir el tope")).expect_err("must refuse");
         assert!(err.receta().contains("frontera.txt"));
-        let err = validar("files", Some("AX-1"), Some("mira\n/ruta/a.py")).expect_err("retired");
-        assert!(
-            err.receta().contains("no longer exists"),
-            "{}",
-            err.receta()
-        );
-        assert!(err.receta().contains("never blocked"), "{}", err.receta());
+        let err = validar("files", Some("AX-1"), Some("mira\n/ruta/a.py")).expect_err("unknown");
+        assert!(err.receta().contains("desconocido"), "{}", err.receta());
         let err = validar("otro", Some("AX-1"), Some("x")).expect_err("must refuse");
         assert!(err.receta().contains("desconocido"));
-        assert!(!err.receta().contains("files"));
     }
 
     #[test]

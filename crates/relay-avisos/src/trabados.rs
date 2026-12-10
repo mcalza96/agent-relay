@@ -51,7 +51,6 @@ pub fn de_lanzables(filas: &[Fila], tecnica: &str) -> Vec<Trabado> {
     for f in filas {
         let (clase, stuck) = match f.motivo.as_deref() {
             None => ("lanzable", crate::siguiente::Stuck::Launchable),
-            Some("sin archivos declarados") => ("sin-files", crate::siguiente::Stuck::MissingFiles),
             Some(m) if m.starts_with("sin PM dueño") => {
                 ("sin-pm", crate::siguiente::Stuck::NoPmOwner)
             }
