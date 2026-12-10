@@ -1,37 +1,29 @@
 """Cola visible de gates: encolar sin bloquear y lanzar el drenador único.
 `entregar`/`mergear` encolan en `<gestion>/.sesiones/gate-cola.jsonl`; cada pedido corre en su
 hijo (`gate_concurrencia`): merge primero, sobre la fusión F; entrega sobre el commit del dev.
+
+PY-CUT-R1A: el hijo es nativo (`relay gate_cola ejecutar`): `_ejecutar_hijo` lo
+lanza y este módulo conserva el carril R2 (encolar/despertar/actualizar/_leer)
+más las funciones del worker que el hijo heredado aún usa.
 """
 from __future__ import annotations
 
-import subprocess, core.paths as _paths
+import subprocess
 from core.records import GATE_VIVOS as VIVOS, gate_leer as _leer, gate_orden as _orden  # CORTE-CAPAS-BOARD: capa 0
 import contextlib
 import fcntl
 import core.config as _g
-from worktree import evidence as evidencia
 from gate import gate_status as gate_estado
 from worktree import state as nucleo
 from core import rust_puente
 import json
-from gate.queue_exec import (  # M-6513: ejecución y avisos viven en queue_exec
-    _avisar,
-    _ejecutar,
-    _ejecutar_entrega,
-    _ejecutar_merge,
-    continuar_merge,
-    ejecutar_merge,
-)
 _despertar = None  # se fija tras definir `despertar` (candado: tests vecinos)
 from subprocess import Popen
-from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: huerfano() es primitiva baja
-from worktree import approvals as _aprobaciones  # reintentos y avisos de infra (única política)
 import os
 import signal
 import sys
 import time
 from datetime import datetime
-# CORTE-CAPAS-MAILBOX R3: sin service locator; `seccion_check` se llama directo desde el buzón.
 
 try:
     import resource
@@ -137,24 +129,6 @@ if _despertar is None:
         despertar(gestion, *a, **k)
 
 
-def _terminar(gestion: str, pedido_id: str, estado: str,
-              extra: dict | None = None) -> dict | None:
-    """Marca el estado terminal: la fila manda si trae veredicto de esta corrida."""
-    with _bloqueo(gestion):
-        pedidos = _leer(gestion)
-        for p in pedidos:
-            if p.get("id") == pedido_id:
-                if p.get("estado") != REEMPLAZADO:
-                    v = _veredicto_de(p, p.get("inicio_ts"))
-                    if v is not None: estado, detalle = v; extra = {**(extra or {}), "detalle": detalle}
-                    elif estado == "error" and SIN_VEREDICTO in ((extra or {}).get("detalle") or ""): estado = "interrumpido"
-                    p["estado"], p["fin"] = estado, _ahora_iso()
-                    if extra: p.update(extra)
-                    _escribir(gestion, pedidos)
-                return dict(p)
-    return None
-
-
 def actualizar(gestion, fn):
     """Muta la cola: bloquea, lee, aplica fn(pedidos), escribe y despierta si cambió."""
     with _bloqueo(gestion):
@@ -165,98 +139,6 @@ def actualizar(gestion, fn):
 
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
-
-
-def seccion_check(root: str, gestion: str, today: datetime) -> tuple[list[str], list[str]]:
-    """Queue status for `check`: who waits. RUST-32: polling alarms are gone;
-    timeout escalation is an obligation drained by `relay avisos pasar`."""
-    lineas, flags = [], []
-    with contextlib.suppress(Exception):  # ROJO-ATRIBUIDO: main avanza y las esperas vuelven
-        from core import rust_puente  # EVENTOS-T1c: la regla vive en relay-gate::cola_reintento
-        rust_puente.llamar("motor", {"op": "cola.reencolar_espera", "gestion": gestion})
-    with contextlib.suppress(Exception):  # huérfanos se reencolan; CHECK-DESPIERTA-ENCOLADOS: lo encolado por un dev (negado) también despierta
-        if any(x[1] == "encolado" for x in reclamar_huerfanos(gestion)) or any(p.get("estado") == "encolado" for p in _leer(gestion)): despertar(gestion)
-    try:
-        pedidos = _leer(gestion)
-    except Exception as exc:
-        return [f"cola-gates: sin lectura ({exc})"], []
-    vivos = sorted((p for p in pedidos if p.get("estado") in VIVOS),
-                   key=_orden)
-    if not vivos:
-        return ["cola-gates: vacia"], []
-    espera_n = sum(1 for p in vivos if p.get("estado") == "encolado")
-    lineas.append(f"cola-gates: {espera_n} en espera, {len(vivos) - espera_n} corriendo")
-    for p in vivos:
-        lineas.append("  " + linea_estado(gestion, p))
-    return lineas, flags
-
-
-def reclamar_huerfanos(gestion: str) -> list:
-    """El veredicto registrado manda: el libro levanta al interrumpido (GATE-COSECHA);
-    corriendo con dueno muerto: veredicto del hijo o interrumpido + re-encola una vez."""
-    from core.pid import pid_vivo
-    muertos, cosechados = [], []
-    with _bloqueo(gestion):
-        pedidos = _leer(gestion)
-        for p in pedidos:
-            if p.get("estado") != "corriendo" or any(x and pid_vivo(x) for x in (p.get("dueno"), p.get("drenador"))):
-                continue
-            if (v := _veredicto_hijo(gestion, p)): cosechados.append((dict(p), *v)); continue
-            p.update(estado="interrumpido", fin=_ahora_iso(), motivo="worker muerto a mitad de corrida",
-                     **_fondo.huerfano(p))  # P0: quién detectó y si el wt seguía
-            muertos.append(p.get("id"))
-        if muertos: _escribir(gestion, pedidos)
-    hechos = [(pid, estado) for pid, estado in (rust_puente.llamar("gate_cola", {"op": "cola.cosechar", "gestion": gestion}).get("cosechados") or [])]
-    for p, estado, detalle in cosechados:  # fuera del bloqueo: _terminar lo toma
-        _terminar(gestion, p["id"], estado, {"detalle": detalle} if detalle else None)
-        if p.get("root") and not p.get("cierre-pendiente") and not _aprobaciones.sin_resultados(p, detalle):
-            _avisar(p["root"], p, estado, p.get("sha") or "")
-        hechos.append((p["id"], estado))
-    for pid in muertos:
-        if not (original := next((p for p in _leer(gestion) if p.get("id") == pid and p.get("estado") == "interrumpido"), None)): continue
-        if (nuevo := _reintentar(gestion, original)): hechos.append((nuevo["id"], "encolado"))
-        else: _avisar(original.get("root") or "", original, "interrumpido", original.get("sha") or "", original.get("motivo") or "muerto")
-    return hechos
-
-
-_reintentar = _aprobaciones.reintentar  # un reintento por (pr, head, main), agotado sin bucle
-
-
-# Guard SUITE-UNA-VEZ: la suite completa solo corre dentro de la fila; el hijo pone la
-# marca (la reenvía `_correr_en_temporal`) y el drenador único da un gate a la vez.
-TURNO_HIJO_ENV = "GATE_COLA_TURNO_HIJO"
-
-MENSAJE_SUITE_MANUAL = (
-    "[suite-completa] la suite completa no se corre a mano: la corre solo el gate "
-    "al llamar a `entregar`/`registrar-pr`, una vez por arbol, en `.sesiones/gates.jsonl`.\n"
-    "Usa `-k` o módulos afectados; `-p` con patrón ancho cuenta como suite completa; diagnóstico con `gate_cola.encolar`. Sin variable para saltarse el candado."
-)
-
-
-def es_suite_completa(argv, directorio=None) -> bool:
-    """True si la invocación no demuestra una selección acotada (fail-closed)."""
-    m = [f for _r, _d, fs in os.walk(directorio or os.path.join(str(_paths.SCRIPTS), "tests")) for f in fs if f.startswith("test_") and f.endswith("." + "py")]
-    return bool(rust_puente.llamar("gate_cola", {"op": "suite.is_complete", "argv": list(argv),
-                                                  "comando": str(list(argv)[0] if argv else ""),
-                                                  "inventario": m})["completa"])
-
-
-def reclamar_turno(argv, entorno=None):
-    if not es_suite_completa(argv): return None, 0.0
-    marca = TURNO_HIJO_ENV in (os.environ if entorno is None else entorno)
-    m = [f for _r, _d, fs in os.walk(os.path.join(str(_paths.SCRIPTS), "tests")) for f in fs if f.startswith("test_") and f.endswith("." + "py")]
-    turno = rust_puente.llamar("gate_cola", {"op": "suite.claim_turn", "argv": list(argv),
-                                              "comando": str(list(argv)[0] if argv else ""),
-                                              "inventario": m, "marca": bool(marca)})["turno"]
-    if turno is None: return None, 0.0
-    if turno == "heredado": return "heredado", 0.0
-    raise SystemExit(MENSAJE_SUITE_MANUAL)
-
-
-def reclamar_turno_con_salida(argv):
-    try: return reclamar_turno(argv)
-    except SystemExit as salida:
-        sys.stderr.write(str(salida.code) + "\n"); os._exit(1)  # discovery traga SystemExit
 
 
 # COSTO-RECURSOS Parte 2: la mide el hijo, un pedido por proceso. Sin
@@ -323,27 +205,13 @@ def _veredicto_hijo(gestion: str, pedido: dict) -> tuple | None:
 
 
 def _ejecutar_hijo(gestion: str, pedido_id: str) -> None:
-    """Hijo: pone la marca de la fila, fija `inicio` y corre la suite; deja el veredicto en el pedido."""
-    os.environ[TURNO_HIJO_ENV] = "1"  # el hijo es su propio proceso: la marca no se restaura
-    ahora = time.time()
-    with _bloqueo(gestion):
-        pedidos = _leer(gestion)
-        for p in pedidos:
-            if p.get("id") == pedido_id:
-                p.update(dueno=os.getpid(), inicio=_ahora_iso(), inicio_ts=ahora,
-                         espera_s=round(ahora - p.get("encolado_ts", ahora), 2))
-                pedido = dict(p); break
-        else: pedido = None
-        _escribir(gestion, pedidos)
-    _instalar_registrador()
-    estado, detalle = _ejecutar(pedido) if pedido else ("error", "pedido ausente")
-    rust_puente.llamar("gate_cola", {"op": "cola.record_verdict", "gestion": gestion, "id": pedido_id,  # REGISTRO-MINIMO
-                                     "estado": estado, "detalle": detalle or "", "ts": time.time()})
-    if pedido:  # GATE-PASO: the child closes its own row (was the drainer's) and moves the queue
-        final = _terminar(gestion, pedido_id, evidencia.clasificar(estado, pedido), {"detalle": detalle} if detalle else None) or {}
-        if pedido.get("root") and not final.get("cierre-pendiente") and not _reintentar(gestion, final) and not pedido.get("_avisado"):
-            _avisar(pedido["root"], pedido, final.get("estado", estado), pedido.get("sha") or "", causa=final.get("detalle", detalle))
-    despertar(gestion)
+    """Hijo heredado: el worker nativo (`relay gate_cola ejecutar`) ocupa su
+    lugar; esta envoltura lo lanza para que los llamadores antiguos del
+    `ejecutar` Python sigan funcionando."""
+    binario = rust_puente._binario()
+    if binario is None:
+        raise ValueError("sin binario relay: no se puede ejecutar el pedido")
+    os.execv(str(binario), [str(binario), "gate_cola", "ejecutar", gestion, pedido_id])
 
 
 def main(argv: list[str] | None = None) -> int:
