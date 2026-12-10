@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use relay_config::roles;
 use relay_rules::capacidades::{constantes_de, firma_toml};
 use serde_json::Value;
 
@@ -104,17 +105,28 @@ fn matriz(
     Ok(firma_toml(&texto, &constantes_de(puerto)))
 }
 
+/// Default harness of a dev request: `[roles.dev].harness` of the project
+/// config governing `project`; empty when the project declares none.
+pub fn default_dev_harness(project: &Path) -> String {
+    let roles = crate::avisos_real::config_de(project).roles_vigentes();
+    roles::harness(&roles, "dev")
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// Why the request cannot launch on its harness, or `None`.
 ///
 /// `pedido` is the harness the request names; `nombre` the one in force
-/// (request or project default); `defecto` the project default; `puerto`
-/// the source of `scripts/harness.py` (capability constants).
+/// (request or project default); `project` the application checkout, whose
+/// `[roles.dev].harness` is the default an explicit harness must equal to
+/// skip the guard check; `puerto` the source of `scripts/harness.py`
+/// (capability constants).
 pub fn rechazo_harness(
     adapters: &Path,
     puerto: &str,
     pedido: Option<&str>,
     nombre: &str,
-    defecto: &str,
+    project: &Path,
 ) -> Option<String> {
     let desconocido = |e: String| {
         format!(
@@ -132,7 +144,7 @@ pub fn rechazo_harness(
             "{nombre}: su puerto no declara la capacidad lanzar"
         )));
     }
-    if nombre == defecto {
+    if nombre == default_dev_harness(project) {
         return None;
     }
     match estado(GUARD) {

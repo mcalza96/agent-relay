@@ -28,6 +28,17 @@ fn pendiente(cap: &str, ticket: &str) -> String {
     format!("\"{cap}\" = {{ estado = \"pendiente\", ticket = \"{ticket}\" }}\n")
 }
 
+fn project_with_dev_harness(base: &std::path::Path, harness: &str) -> std::path::PathBuf {
+    let root = base.join(format!("proj-{harness}"));
+    std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+    std::fs::write(
+        root.join(".agent-relay").join("proyecto.toml"),
+        format!("[roles.dev]\nharness = \"{harness}\"\n"),
+    )
+    .unwrap();
+    root
+}
+
 #[test]
 fn the_queue_is_fifo_by_mtime_and_skips_what_is_not_a_pending_request() {
     let d = tempfile::tempdir().unwrap();
@@ -78,13 +89,19 @@ fn a_harness_launches_only_with_its_port_and_guard_unless_it_is_the_default() {
         "mudo",
         &format!("{}{}", pendiente("lanzar", "L-1"), verificado("guard")),
     );
-    let r =
-        |pedido: Option<&str>, nombre: &str| rechazo_harness(a, PUERTO, pedido, nombre, "singuard");
+    let base = tempfile::tempdir().unwrap();
+    let dev = project_with_dev_harness(base.path(), "singuard");
+    let r = |pedido: Option<&str>, nombre: &str| rechazo_harness(a, PUERTO, pedido, nombre, &dev);
     assert_eq!(r(None, "bueno"), None);
     assert_eq!(
         r(None, "singuard"),
         None,
         "the project default is never refused for guard"
+    );
+    assert_eq!(
+        r(Some("singuard"), "singuard"),
+        None,
+        "an explicit harness equal to [roles.dev] launches"
     );
     assert_eq!(
         r(Some("bueno2"), "bueno2").unwrap(),
@@ -100,8 +117,9 @@ fn a_harness_launches_only_with_its_port_and_guard_unless_it_is_the_default() {
         "singuard",
         &format!("{}{}", verificado("lanzar"), pendiente("guard", "G-1")),
     );
+    let other = project_with_dev_harness(base.path(), "otro");
     assert_eq!(
-        rechazo_harness(a2.path(), PUERTO, Some("singuard"), "singuard", "otro").unwrap(),
+        rechazo_harness(a2.path(), PUERTO, Some("singuard"), "singuard", &other).unwrap(),
         "singuard: su puerto no declara la capacidad guard (la cubre G-1); no se lanza sin guard"
     );
 }
