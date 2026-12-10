@@ -784,12 +784,44 @@ def _recibo(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
     return None
 
 
+def _opencode_db(db_path=None) -> str:
+    # Canonical store path (relay-harness/src/sesion.rs).
+    import os
+    if db_path:
+        return str(db_path)
+    return os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
+
+
+def _sesion_activa(sid: str | None, root: str, db_path=None) -> bool:
+    # Direct read of session_v2: busy beats idle means running.
+    # Missing store or unreadable row counts as running (fail-closed).
+    if not sid:
+        return False
+    try:
+        import sqlite3
+        db = sqlite3.connect(f"file:{_opencode_db(db_path)}?mode=ro", uri=True)
+        try:
+            row = db.execute("select time_archived, time_busy, time_idle from session_v2 where id = ?", (sid,)).fetchone()
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
+        if row is None:
+            return False
+        if row[0] is not None:
+            return False
+        return (row[1] or 0) > (row[2] or 0)
+    except Exception:
+        return True
+
+
 def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
            db_path=None, desconocidos=None, lector=None) -> str:
     """Uno de `ESTADOS`: decide `relay motor` (`vida.estado`, c2 del dueño 2026-12-08).
 
-    Aquí queda solo el puerto del harness: el binario responde `harness` cuando
-    la decisión llega a él, y entonces `activas`/`nacio_muerta` deciden.
+    The binary answers `harness` when the decision reaches it; the liveness
+    then reads the opencode store directly (canonical in relay-harness).
     """
     from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
     entry = _entrada(root, pedido, lector)
@@ -803,10 +835,7 @@ def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
     if not r.get("harness"):
         return r["estado"]
     try:
-        if puerto is None:
-            import harness as _puerto_mod
-            puerto = _puerto_mod.puerto_del_pedido(entry, root, db_path=db_path)
-        corriendo = bool(puerto.activas(root, [entry]))
+        corriendo = _sesion_activa(entry.get("session"), root, db_path)
     except Exception:
         if desconocidos is not None:
             desconocidos.append(entry.get("id"))
@@ -822,8 +851,7 @@ def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
     """Retira a `superseded` los recibos huérfanos: en vuelo, sin commit, con
     pedido más nuevo y sin sesión viva. Devuelve los ids retirados."""
 
-    from core.records import pedido_mas_nuevo, sesion_viva  # perezoso: este módulo lo importa capa 0 al cargar
-    from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
+    from core.records import pedido_mas_nuevo  # lazy: layer 0 imports this module
 
     registros = registros if registros is not None else (
         lector.lanzamientos(root) if lector is not None else launch_records(root))
@@ -838,15 +866,9 @@ def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
             continue
         entry = dict(por_id.get(pid, {}))
         entry.setdefault("session", datos.get("session"))
-        observable = puerto
-        if observable is None and entry.get("session"):
-            try:  # vía pública del lanzador: sin acceso a nombres privados ajenos
-                import harness as _puerto_mod
-                observable = _puerto_mod.puerto_de_sesion(
-                    entry, root, db_path=db_path)
-            except Exception:
-                continue  # sin puerto no se inventa muerte
-        if sesion_viva(entry, root, puerto=observable):
+        if entry.get("session") and _sesion_activa(entry.get("session"), root, db_path):
+            continue
+        if not entry.get("session"):
             continue
         motivo = f"recibo huérfano: pedido {nuevo}"
         if datos.get("status") == "en_gate":

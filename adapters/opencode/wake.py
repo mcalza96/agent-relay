@@ -603,32 +603,6 @@ def _activos(repo: str, minutes: float | None = None, db_path: str = DB, at: flo
     finally:
         db.close()
 
-def _puerto_mod():
-    """El modulo puerto opencode (harness.py hermano): pty y plist viven ahi."""
-    global _MOD_PUERTO
-    try:
-        return _MOD_PUERTO
-    except NameError:
-        pass
-    import importlib.util
-    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
-    spec = importlib.util.spec_from_file_location("puerto_opencode_mod", ruta)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_opencode_mod"] = mod
-    spec.loader.exec_module(mod)
-    _MOD_PUERTO = mod
-    return mod
-
-
-def _puerto(root: str, db_path: str | None = None):
-    """El puerto opencode (harness.py hermano) por ruta, con la base dada.
-
-    La vigilancia de `--reap` corre contra el puerto (`scripts/vigilar.py`);
-    las funciones de abajo quedan como implementacion local de referencia.
-    """
-    return _puerto_mod().crear(root, db_path=db_path or DB)
-
-
 def _manage_pm(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="wake.py --pm")
     parser.add_argument("inbox")

@@ -17,73 +17,67 @@ except ImportError:
     gestion = None  # type: ignore
 
 
-# --- Puerto de harness (RUST-31): mudado desde `messaging.identity`
-# (borrado). Descubre adapters por datos, no por nombre escrito. Ante error
-# de un puerto se sigue: el diagnóstico nunca rompe el buzón.
-_PUERTOS: list | None = None
+# Direct opencode store reads (canonical in relay-harness/src/sesion.rs).
+# No port module remains; adapters/opencode/harness.py is deleted.
+import sqlite3
+
+_DB = None
 
 
-def _puertos() -> list:
-    global _PUERTOS
-    if _PUERTOS is None:
-        import harness as puerto
-        _PUERTOS = puerto.puertos()
-    return list(_PUERTOS)
+def _db_path() -> str:
+    return os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
+
+
+def _open_db():
+    try:
+        return sqlite3.connect(f"file:{_db_path()}?mode=ro", uri=True)
+    except sqlite3.OperationalError:
+        return None
 
 
 def sesiones_puerto(root: str) -> list[dict]:
-    sesiones: list[dict] = []
-    for mod in _puertos():
+    db = _open_db()
+    if db is None:
+        return []
+    try:
         try:
-            sesiones.extend(mod.crear(root).sesiones(root) or [])
+            rows = db.execute("select id, directory, title from session_v2 where time_archived is null").fetchall()
+        except sqlite3.OperationalError:
+            return []
+        return [{"id": sid, "directorio": d or "", "titulo": t or ""} for sid, d, t in rows if sid]
+    finally:
+        try:
+            db.close()
         except Exception:
-            continue
-    return sesiones
+            pass
 
 
 def turno_puerto(root: str, sid: str) -> dict:
-    for mod in _puertos():
-        try:
-            turno = mod.crear(root).ultimo_turno(sid)
-        except Exception:
-            continue
-        if isinstance(turno, dict):
-            return turno
     return {}
 
 
 def contexto_reclamo_puerto(root: str, sid: str) -> dict | None:
-    """Read-claim context from the first port offering it, else None.
-
-    Bounded when the harness serves `_contexto_reclamo` (raw rows: only
-    reads and sends leave its base); without it the caller falls back to
-    the full turno, unchanged."""
-    for mod in _puertos():
-        try:
-            h = mod.crear(root)
-        except Exception:
-            continue
-        fn = getattr(h, "_contexto_reclamo", None)
-        if fn is None:
-            continue
-        try:
-            ctx = fn(sid)
-        except Exception:
-            continue
-        if isinstance(ctx, dict) and ctx:
-            return ctx
     return None
 
 
 def estado_puerto(root: str, sid: str) -> str | None:
-    for mod in _puertos():
+    db = _open_db()
+    if db is None:
+        return None
+    try:
         try:
-            est = mod.crear(root).estado(sid)
+            row = db.execute("select time_archived, time_busy, time_idle from session_v2 where id = ?", (sid,)).fetchone()
+        except sqlite3.OperationalError:
+            return None
+        if row is None or row[0] is not None:
+            return "muerta"
+        busy, idle = row[1] or 0, row[2] or 0
+        return "ocupada" if busy > idle else "inactiva"
+    finally:
+        try:
+            db.close()
         except Exception:
-            continue
-        if isinstance(est, dict) and est.get("estado") in ("ocupada", "inactiva", "muerta"):
-            return est["estado"]
-    return None
+            pass
 
 
 def ms_de(valor) -> float | None:
