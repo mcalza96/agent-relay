@@ -124,6 +124,8 @@ mod lanzar;
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/maquina.rs"]
+mod maquina;
 #[path = "cmd/medir.rs"]
 mod medir;
 #[path = "cmd/metricas.rs"]
@@ -395,6 +397,20 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("ancla")
             .about("session anchor (native, RUST-ANCLA): [<proyecto>]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-97: `medir` es nativo (buzon y rojos-post-merge, solo lectura).
+    toplevel = toplevel.subcommand(
+        Command::new("maquina")
+            .about("machine contract (native, MAQUINA-CONTRATO-B): render docs/MAQUINA.md from the table")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -756,6 +772,8 @@ fn main() {
             let args = remaining(&matches, subcommand);
             std::process::exit(medir::run(&args));
         }
+        // MAQUINA-CONTRATO-B: `maquina` renders the contract doc natively.
+        "maquina" => std::process::exit(maquina::run(&remaining(&matches, subcommand))),
         // RUST-82: `metricas` is native end to end.
         "metricas" => {
             let args = remaining(&matches, subcommand);
