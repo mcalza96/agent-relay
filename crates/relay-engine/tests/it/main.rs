@@ -47,6 +47,7 @@ mod merge_encolar;
 mod merge_previo;
 mod merged_watch;
 mod motor;
+mod motor_eficiente;
 mod motor_i5;
 mod motor_origen;
 mod motor_pr_unica;
