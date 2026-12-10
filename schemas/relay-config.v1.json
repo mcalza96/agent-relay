@@ -446,6 +446,7 @@
             "stale_s": 43200,
             "ticket_p90_s": 0,
             "ventana_wake_s": 300,
+            "vigia_corte_gracia_s": 300,
             "vigia_huella_mb": 2048,
             "vigia_intervalo_s": 60,
             "vigia_lento_s": 2
@@ -807,6 +808,10 @@
           "format": "double",
           "type": "number"
         },
+        "vigia_corte_gracia_s": {
+          "format": "double",
+          "type": "number"
+        },
         "vigia_huella_mb": {
           "format": "double",
           "type": "number"
@@ -862,6 +867,7 @@
         "pt_fallos_max",
         "pt_test_max_s",
         "vigia_intervalo_s",
+        "vigia_corte_gracia_s",
         "vigia_huella_mb",
         "aviso_pm_sin_leer_min",
         "pm_vivo_min",

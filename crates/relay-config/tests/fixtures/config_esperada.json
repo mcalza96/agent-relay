@@ -263,6 +263,7 @@
     "stale_s": 43200,
     "ticket_p90_s": 0,
     "ventana_wake_s": 300,
+    "vigia_corte_gracia_s": 300,
     "vigia_huella_mb": 2048,
     "vigia_intervalo_s": 5,
     "vigia_lento_s": 2

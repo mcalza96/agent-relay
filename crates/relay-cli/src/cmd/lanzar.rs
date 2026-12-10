@@ -124,6 +124,20 @@ impl Ojos for OjosReales {
         let binario = relay_harness::lanzar_opencode::binario();
         interrumpir_opencode(&binario, &self.sid).map_err(NoInterrumpe::Fallo)
     }
+    fn terminar(&mut self) {
+        let Ok(raw) = i32::try_from(self.pid) else {
+            return;
+        };
+        if raw <= 0 || !relay_engine::lanzador::reconciliar::pid_vivo(self.pid) {
+            return;
+        }
+        let pid = nix::unistd::Pid::from_raw(raw);
+        let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        if relay_engine::lanzador::reconciliar::pid_vivo(self.pid) {
+            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+        }
+    }
     fn avisar(&mut self, clase: &str, texto: &str) {
         let e = Envio {
             clase,
@@ -184,6 +198,7 @@ fn vigia(args: &[String]) -> i32 {
         topes.dp_turno_sin_tokens_s as u64,
         topes.busy_largo_min,
         asistente(&root) != po,
+        topes.vigia_corte_gracia_s as u64,
     );
     let mut o = OjosReales {
         root: root.clone(),
