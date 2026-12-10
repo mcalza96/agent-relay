@@ -97,6 +97,8 @@ mod gate_cola;
 mod gate_cola_git;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
+#[path = "cmd/gate_ejecutar.rs"]
+mod gate_ejecutar;
 #[path = "cmd/gate_paso.rs"]
 mod gate_paso;
 #[path = "cmd/inbox.rs"]
@@ -697,6 +699,11 @@ fn main() {
             // GATE-PASO: the queue moves by one native step, no drainer waits.
             if args.first().is_some_and(|a| a == "paso") {
                 std::process::exit(gate_paso::run(&args[1..]));
+            }
+            // PY-CUT-R1A: the worker is native (dispatch over the native
+            // callees); the Python shim only execs this same binary.
+            if args.first().is_some_and(|a| a == "ejecutar") {
+                std::process::exit(gate_ejecutar::run(&args));
             }
         }
         // RUST-55: `sesiones` is native (registry verbs and bridge mode).

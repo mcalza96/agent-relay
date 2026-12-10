@@ -37,31 +37,14 @@ fn gestiones(casa: &Path) -> Vec<PathBuf> {
     vistas
 }
 
-/// Spawns `gate_cola ejecutar <gestion> <id>` from a skill snapshot (or the
-/// installed skill), in its own process group, stderr to the row's log.
+/// Spawns `gate_cola ejecutar <gestion> <id>` from this same binary, in its
+/// own process group, stderr to the row's log.
 struct Hijo {
-    casa: PathBuf,
     relay: PathBuf,
 }
 
 impl Lanzador for Hijo {
     fn lanzar(&mut self, gestion: &Path, fila: &Entrada) -> Result<u32, String> {
-        let instalada = crate::enrutador::raiz_repo().ok_or("sin skill instalada")?;
-        let ahora = relay_dist::snapshot::ahora_epoch();
-        let raiz = match relay_dist::snapshot::instantanea(&instalada, &self.casa, ahora) {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("gate paso: {e}; el hijo corre sobre la skill instalada");
-                instalada
-            }
-        };
-        let resto = vec![
-            "ejecutar".to_string(),
-            gestion.display().to_string(),
-            fila.id.clone(),
-        ];
-        let mut cmd = crate::enrutador::comando_en(&raiz, "gate_cola", &resto)
-            .ok_or("sin scripts/cli/relay.py en la skill")?;
         let logs = gestion.join(".sesiones").join("gate-logs");
         std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
         let log = std::fs::OpenOptions::new()
@@ -69,13 +52,16 @@ impl Lanzador for Hijo {
             .append(true)
             .open(logs.join(paso::nombre_log(fila)))
             .map_err(|e| e.to_string())?;
-        let hijo = cmd
+        let hijo = std::process::Command::new(&self.relay)
+            .arg("gate_cola")
+            .arg("ejecutar")
+            .arg(gestion)
+            .arg(&fila.id)
             .env_clear()
             .envs(relay_engine::merge_encolar::entorno_sin_identidad(
                 &self.relay,
             ))
             .env("RELAY_DESDE_RUST", "1")
-            .env("PYTHONPATH", raiz.join("scripts").display().to_string())
             .current_dir(gestion)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -99,7 +85,7 @@ pub fn run(args: &[String]) -> i32 {
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
     let cupo = Cupo::con_carga(concurrencia, carril, relay_gate::delivery::load_1m(), cpus);
     let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
-    let mut hijo = Hijo { casa, relay };
+    let mut hijo = Hijo { relay };
     let yo = i64::from(std::process::id());
     let mut codigo = 0;
     for gestion in objetivo {

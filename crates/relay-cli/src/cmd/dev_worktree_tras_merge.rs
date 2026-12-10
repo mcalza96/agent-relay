@@ -23,6 +23,19 @@ pub struct Merge<'a> {
     candados_ok: Option<&'a str>,
 }
 
+impl<'a> Merge<'a> {
+    /// The merge `cerrar_tras_merge --pedido ID --pr N --sha SHA` closes.
+    #[must_use]
+    pub fn nuevo(id: &'a str, pr: u64, sha: &'a str, candados_ok: Option<&'a str>) -> Self {
+        Self {
+            id,
+            pr,
+            sha,
+            candados_ok,
+        }
+    }
+}
+
 fn recibo(root: &Path, id: &str) -> Value {
     recibos_con_ruta(root)
         .into_iter()
@@ -115,6 +128,16 @@ fn integrado(root: &Path, m: &Merge, entry: &Value, result: &Value, cuerpo: &str
         ..Envio::default()
     };
     avisar(root, envio, m.pr, head, "ok");
+}
+
+/// The line's close after its merge (`close._cerrar_merge_linea`); `m.id` is its first request.
+pub fn cerrar_tras_merge_linea(
+    root: &Path,
+    linea: &str,
+    m: &Merge,
+    pr_head: Option<&str>,
+) -> Result<Value, String> {
+    linea_tras_merge(root, linea, m, pr_head)
 }
 
 /// The line's close after its merge (`close._cerrar_merge_linea`); `m.id` is its first request.

@@ -2,7 +2,7 @@
 //! [`relay_request::alarmas`].
 //!
 //! `relay alarma infra-interrumpida <root> --id ID [--pr N] [--head H]
-//! [--sha S] [--detalle D]`: the live case is `gate/queue_exec`, which
+//! [--sha S] [--detalle D]`: the live case is `gate_ejecutar`, which
 //! invokes this subcommand instead of importing `worktree.approvals` for
 //! the notice. Routing, dedup and replacement live in
 //! [`relay_request::alarmas::alarma_infra_interrumpida`]; this file only
