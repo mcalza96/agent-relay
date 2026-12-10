@@ -1,7 +1,17 @@
 //! Shared fixture of the `descartar` CLI tests: a real repository with
 //! `origin`, the request's worktree with one commit, its launch record and
 //! marker (no receipt).
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
+//!
+//! Single-binary note: six `it/*_cli.rs` parents include this file via
+//! `#[path]`, so clippy sees one file as six modules (`duplicate_mod`).
+//! That mirrors the old layout (each test binary compiled its own copy);
+//! the allow keeps the shared fixture warning-free.
+#![allow(
+    dead_code,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::duplicate_mod
+)]
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};

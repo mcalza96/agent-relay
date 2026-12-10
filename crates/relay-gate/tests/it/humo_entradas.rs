@@ -95,7 +95,7 @@ fn every_wake_adapter_imports() -> Result<(), String> {
 /// so the test follows the constant instead of shadowing it. Any shape the
 /// parser does not recognize is an error, never a silent pass.
 fn fuentes() -> Result<Vec<String>, String> {
-    const SOURCE: &str = include_str!("../../relay-dist/src/canonicas.rs");
+    const SOURCE: &str = include_str!("../../../relay-dist/src/canonicas.rs");
     let marker = "pub const FUENTES";
     let start = SOURCE
         .find(marker)
