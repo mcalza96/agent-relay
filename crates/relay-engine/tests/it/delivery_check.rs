@@ -2,6 +2,7 @@
 //!
 //! Replace the Python tests of `_sin_copias_de_gestion`, `_reporte_cita` and
 //! `_files_vs_decisiones` (copia por hash, merge-base, glob, long decisions).
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_engine::delivery_check::{
     changed, estimate_notice, named, no_gestion_copies, off_estimate_paths, op_check_delivery,
@@ -204,5 +205,138 @@ fn off_estimate_paths_alone_never_fail_the_rules() {
         rules(&git, &delivery(g.path(), &["src/a.py"])),
         Vec::<String>::new(),
         "the unnamed off-estimate path only notifies"
+    );
+}
+
+// DELIVER-NATIVE-UNBLOCK C3: `gate_reglas` past the tope is a timeout, not
+// a red; a unittest red refuses naming `modulo.test`.
+#[test]
+fn rules_timeout_is_queued_not_rejected_and_red_names_its_tests() {
+    use relay_engine::delivery_check::op_reglas;
+    use std::process::Command;
+    let run = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+    run(&app, &["init", "-q", "-b", "main"]);
+    run(&app, &["config", "user.email", "t@t"]);
+    run(&app, &["config", "user.name", "t"]);
+    std::fs::write(app.join("a.txt"), "a\n").unwrap();
+    run(&app, &["add", "."]);
+    run(&app, &["commit", "-qm", "base"]);
+    let head = run(&app, &["rev-parse", "HEAD"]);
+    let toml = |reglas: &str, tope: &str| {
+        std::fs::write(
+            app.join(".agent-relay/proyecto.toml"),
+            format!("gate_reglas = \"{reglas}\"\n[topes]\nreglas_entrega_s = {tope}\n"),
+        )
+        .unwrap();
+    };
+    let payload = |dir: &std::path::Path| serde_json::json!({"project": app, "base": head, "sha": head, "directory": dir});
+    toml("exit 0", "30");
+    let verde = op_reglas(&payload(&app)).unwrap();
+    assert_eq!(verde["ok"], serde_json::json!(true), "{verde}");
+    toml(
+        "printf 'FAIL: test_x (mod.y)\\nFAILED (failures=1)\\n'; exit 1",
+        "30",
+    );
+    let rojo = op_reglas(&payload(&app)).unwrap();
+    assert_eq!(rojo["ok"], serde_json::json!(false), "{rojo}");
+    assert!(rojo["timeout"].is_null(), "{rojo}");
+    assert!(
+        rojo["refusal"].as_str().unwrap().contains("reglas en rojo"),
+        "{rojo}"
+    );
+    assert_eq!(
+        rojo["fallos"],
+        serde_json::json!(["mod.y.test_x"]),
+        "{rojo}"
+    );
+    toml("sleep 30", "0.2");
+    let lento = op_reglas(&payload(&app)).unwrap();
+    assert_eq!(lento["ok"], serde_json::json!(false), "{lento}");
+    assert_eq!(lento["timeout"], serde_json::json!(true), "{lento}");
+    assert!(lento.get("refusal").is_none(), "{lento}");
+}
+
+// DELIVER-NATIVE-UNBLOCK C1: boundary violations already on main pass and
+// the receipt lists them as `inherited`; one extra violation rejects.
+#[test]
+fn boundary_subset_of_main_passes_as_inherited() {
+    use relay_engine::delivery_check::op_boundary;
+    let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let base = v(&[
+        "violación sin deuda R scripts/a.py:d",
+        "entrada muerta R scripts/b.py:d",
+    ]);
+    let respuesta = op_boundary(&serde_json::json!({"violaciones": base, "base": base}))
+        .unwrap_or_else(|e| panic!("op: {e}"));
+    assert_eq!(respuesta["nuevas"], serde_json::json!([]), "{respuesta}");
+    assert_eq!(
+        respuesta["inherited"],
+        serde_json::json!([
+            "violación sin deuda R scripts/a.py:d",
+            "entrada muerta R scripts/b.py:d"
+        ]),
+        "{respuesta}"
+    );
+    let mas = [base.clone(), v(&["violación sin deuda R scripts/c.py:d"])].concat();
+    let respuesta = op_boundary(&serde_json::json!({"violaciones": mas, "base": base}))
+        .unwrap_or_else(|e| panic!("op: {e}"));
+    assert_eq!(
+        respuesta["nuevas"],
+        serde_json::json!(["violación sin deuda R scripts/c.py:d"]),
+        "{respuesta}"
+    );
+    assert!(op_boundary(&serde_json::json!({"violaciones": base})).is_err());
+}
+
+// DELIVER-NATIVE-UNBLOCK C6: a failing quick phase rejects at once with its
+// output; a project with only plain-string phases runs nothing early.
+#[test]
+fn quick_red_rejects_at_once_and_plain_strings_run_nothing() {
+    use relay_engine::delivery_check::op_quick;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+    let toml = |entrega: &str| {
+        std::fs::write(
+            app.join(".agent-relay/proyecto.toml"),
+            format!("gate_entrega = {entrega}\n"),
+        )
+        .unwrap();
+    };
+    let payload = || serde_json::json!({"project": app, "directory": app});
+    toml(r#"[{cmd = "printf 'detalle-rojo\\n'; exit 1", quick = true}, "exit 0"]"#);
+    let rojo = op_quick(&payload()).unwrap();
+    assert_eq!(rojo["ok"], serde_json::json!(false), "{rojo}");
+    assert!(
+        rojo["output"].as_str().unwrap().contains("detalle-rojo"),
+        "{rojo}"
+    );
+    assert_eq!(rojo["timeout"], serde_json::json!(false), "{rojo}");
+    assert!(rojo["phase"].as_str().unwrap().contains("printf"), "{rojo}");
+    toml(r#"[{cmd = "exit 0", quick = true}]"#);
+    let verde = op_quick(&payload()).unwrap();
+    assert_eq!(verde["ok"], serde_json::json!(true), "{verde}");
+    toml(r#""exit 0""#);
+    let nada = op_quick(&payload()).unwrap();
+    assert_eq!(
+        nada,
+        serde_json::json!({"ok": true, "output": ""}),
+        "{nada}"
     );
 }

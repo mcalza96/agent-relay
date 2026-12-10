@@ -21,12 +21,60 @@ pub const RUTA_LOCAL: &str = ".agent-relay/local.toml";
 pub const RUTA_RESERVA: &str = ".scrum.toml";
 const TABLA_PROYECTO: &str = "project";
 
-/// Texto o lista (`gate`, `gate_entrega`, `rojo` aceptan ambas, como Python).
+/// Texto o lista (`gate`, `rojo` aceptan ambas, como Python).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum StrOLista {
     Texto(String),
     Lista(Vec<String>),
+}
+
+/// Una fase de `gate_entrega`: el comando más si corre antes de encolar.
+///
+/// Una cadena es una fase lenta (como antes); una tabla
+/// `{ cmd = "...", quick = true }` también corre en el worktree cuando
+/// `entregar` revisa antes de encolar (DELIVER-NATIVE-UNBLOCK).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum FaseEntrega {
+    Lenta(String),
+    Rapida(FaseRapida),
+}
+
+/// Tabla de fase: el comando y si corre antes de encolar.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FaseRapida {
+    pub cmd: String,
+    /// Sin declarar es lenta, como una cadena.
+    #[serde(default)]
+    pub quick: bool,
+}
+
+/// `gate_entrega`: un comando o una fase por elemento de la lista.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ListaFases {
+    Uno(String),
+    Varias(Vec<FaseEntrega>),
+}
+
+impl ListaFases {
+    /// `(comando, quick)` por fase, en orden; una cadena es lenta.
+    #[must_use]
+    pub fn fases(&self) -> Vec<(String, bool)> {
+        let fases: Vec<FaseEntrega> = match self {
+            ListaFases::Uno(s) => vec![FaseEntrega::Lenta(s.clone())],
+            ListaFases::Varias(v) => v.clone(),
+        };
+        fases
+            .into_iter()
+            .map(|f| match f {
+                FaseEntrega::Lenta(s) => (s, false),
+                FaseEntrega::Rapida(t) => (t.cmd, t.quick),
+            })
+            .collect()
+    }
 }
 
 /// `ui`: booleano o lista de globs (fail closed: sin declaración, `None`).
@@ -176,7 +224,7 @@ pub struct ProyectoConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate: Option<StrOLista>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gate_entrega: Option<StrOLista>,
+    pub gate_entrega: Option<ListaFases>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_reglas: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

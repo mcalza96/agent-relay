@@ -52,6 +52,35 @@
       ],
       "type": "object"
     },
+    "FaseEntrega": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/FaseRapida"
+        }
+      ],
+      "description": "Una fase de `gate_entrega`: el comando más si corre antes de encolar.\n\nUna cadena es una fase lenta (como antes); una tabla\n`{ cmd = \"...\", quick = true }` también corre en el worktree cuando\n`entregar` revisa antes de encolar (DELIVER-NATIVE-UNBLOCK)."
+    },
+    "FaseRapida": {
+      "additionalProperties": false,
+      "description": "Tabla de fase: el comando y si corre antes de encolar.",
+      "properties": {
+        "cmd": {
+          "type": "string"
+        },
+        "quick": {
+          "default": false,
+          "description": "Sin declarar es lenta, como una cadena.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cmd"
+      ],
+      "type": "object"
+    },
     "FirmaCfg": {
       "additionalProperties": false,
       "description": "`[firma]`: protected zones whose diffs still need the technical signature.\n\nA PR whose diff touches none of these globs merges with the PM's\n`revisar ok` plus a green gate, without `aprobar:tecnica`. Globs come\nfrom config, never from hard-coded paths. A missing or empty `zonas`\nfails closed: every PR keeps requiring the signature.",
@@ -82,6 +111,20 @@
         "commands"
       ],
       "type": "object"
+    },
+    "ListaFases": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/FaseEntrega"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "`gate_entrega`: un comando o una fase por elemento de la lista."
     },
     "LoteCfg": {
       "additionalProperties": false,
@@ -185,7 +228,7 @@
         "gate_entrega": {
           "anyOf": [
             {
-              "$ref": "#/$defs/StrOLista"
+              "$ref": "#/$defs/ListaFases"
             },
             {
               "type": "null"
@@ -554,7 +597,7 @@
           "type": "array"
         }
       ],
-      "description": "Texto o lista (`gate`, `gate_entrega`, `rojo` aceptan ambas, como Python)."
+      "description": "Texto o lista (`gate`, `rojo` aceptan ambas, como Python)."
     },
     "SuiteDevCfg": {
       "additionalProperties": false,

@@ -59,7 +59,45 @@ pub fn datos_ticket(gestion: &Path, repo: &Path, ticket: &str) -> (Vec<String>, 
     (archivos.into_iter().collect(), declarada)
 }
 
-/// Receipt `linea_integrada` flag (`r.get("linea_integrada")` truthy in Python).
+/// `## Files` with the new-file mark of each line (`(new)` / `New module`,
+/// case-insensitive): `(relativized path, is_new)`, like [`datos_ticket`].
+/// A path marked on any line counts as new.
+pub(crate) fn archivos_marcados(gestion: &Path, repo: &Path, ticket: &str) -> Vec<(String, bool)> {
+    let Some(ruta) = ruta_ticket(gestion, ticket) else {
+        return Vec::new();
+    };
+    let texto = match std::fs::read_to_string(&ruta) {
+        Ok(t) => t,
+        Err(_) => return Vec::new(),
+    };
+    let mut dentro = false;
+    let mut archivos = BTreeMap::new();
+    for linea in texto.lines() {
+        if linea.trim_start().to_lowercase().starts_with("##") {
+            let titulo = linea.trim().trim_start_matches('#').trim();
+            dentro = titulo.to_lowercase() == "files";
+            continue;
+        }
+        if !dentro {
+            continue;
+        }
+        let baja = linea.to_lowercase();
+        let nuevo = baja.contains("(new)") || baja.contains("new module");
+        let primero = primero_item(linea);
+        for m in backticks(linea) {
+            if m.contains('/') || primero.as_deref() == Some(&m) {
+                let rel = ruta_relativa(&m, repo);
+                if !rel.is_empty() {
+                    archivos
+                        .entry(rel)
+                        .and_modify(|n: &mut bool| *n = *n || nuevo)
+                        .or_insert(nuevo);
+                }
+            }
+        }
+    }
+    archivos.into_iter().collect()
+}
 pub(crate) fn linea_integrada(datos: &serde_json::Value) -> bool {
     let v = match datos.get("linea_integrada") {
         Some(v) => v,

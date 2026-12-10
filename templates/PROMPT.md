@@ -34,6 +34,8 @@ that run in the container use `<exec prefix>`.
 
 If a gate seems to need a change: STOP and report.
 
+**Deliver:** run `entregar --revisar` until green, then `entregar`.
+
 **Close, in this order. It is the same for every task, also when the deliverable is a plan, a
 ticket, or a measurement and not code:**
 1. The deliverable is at `<exact path>`. Say that path in the report.

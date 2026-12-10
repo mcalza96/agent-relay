@@ -124,7 +124,15 @@ pub fn validate(
     let head = git
         .correr(&dir, &["rev-parse", "HEAD"])
         .map_err(|e| e.to_string())?;
-    if head != sha || sha == base {
+    // DELIVER-NATIVE-UNBLOCK C2: a `--retry <sha>` lane delivers the rescued
+    // commit itself (`base` is its parent); a plain request still needs a new
+    // HEAD over its base.
+    if !text(&entry, "retry_sha").is_empty() {
+        let esperado = resolve(git, &project, text(&entry, "retry_sha"))?;
+        if head != sha || sha != esperado {
+            return Err("el commit entregado debe ser el HEAD nuevo del worktree".to_string());
+        }
+    } else if head != sha || sha == base {
         return Err("el commit entregado debe ser el HEAD nuevo del worktree".to_string());
     }
     git.correr(&project, &["merge-base", "--is-ancestor", &base, &sha])
