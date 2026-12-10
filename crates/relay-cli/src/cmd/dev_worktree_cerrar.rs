@@ -16,7 +16,9 @@ use relay_engine::delivery::{dirty, resolve};
 use relay_engine::lanzamiento::{entrada, ubicacion, vinculo};
 use relay_git::arbol::{Git, GitCli};
 use relay_git::github::GhCli;
-use relay_request::close::{sello_cierre, verificar_cierre, Cuadro};
+use relay_request::close::{
+    cerrar_pr_huerfana, integrada_por_otro, sello_cierre, verificar_cierre, Cuadro,
+};
 use relay_request::deploy;
 use relay_request::integrar_reglas::IDENTIDAD;
 use relay_request::lineas_descarte::candado_lanzar;
@@ -208,6 +210,7 @@ pub fn cerrar(
     if let Some(c) = releer_ya_cerrado(&git, &ruta, &project, &sha)? {
         return Ok(c);
     }
+    let pr_para_cierre = data.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
     transicionar(root, id, "verified", cambios, Some(data))?;
     if let Some(dir) = extra.filter(|d| d.exists()) {
         git.correr(&project, &["worktree", "remove", &dir.to_string_lossy()])
@@ -228,6 +231,17 @@ pub fn cerrar(
     cierre.insert("despliegue".into(), deploy::estado(&GhCli, &p, &sha));
     if let Some(motivo) = borrar_rama_remota(&p, branch)? {
         cierre.insert("rama-remota".into(), json!(motivo));
+    }
+    // Content that reached main under another commit leaves the PR open with
+    // an empty diff: retire it too, best-effort, with a comment.
+    let tip_ancestro = en_main(&git, &project, &tip);
+    if integrada_por_otro(tip_en_main, por_forja, tip_ancestro) {
+        if let Some(n) = pr_para_cierre {
+            let mut gh = GhCli;
+            if let Some(nota) = cerrar_pr_huerfana(&mut gh, &p, &json!({"pr": n}), &sha, true) {
+                cierre.insert("pr-cerrada".into(), json!(nota));
+            }
+        }
     }
     if let Some(c) = releer_ya_cerrado(&git, &ruta, &project, &sha)? {
         return Ok(c);

@@ -13,6 +13,7 @@ use relay_core::estado::{Estado, Pedido};
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::PedidoId;
 use relay_git::Git;
+use serde_json::Value;
 
 /// What the close table decides for one request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +114,42 @@ pub struct Cuadro {
     pub sha: String,
 }
 
+/// Whether the close integrated the content through another commit: the tip
+/// is in main but neither the tip itself nor a forge merge put it there
+/// (an empty merge: the same content landed under a different commit). The
+/// PR then stays open with an empty diff and must be retired too.
+#[must_use]
+pub fn integrada_por_otro(tip_en_main: bool, por_forja: bool, tip_es_ancestro: bool) -> bool {
+    tip_en_main && !por_forja && !tip_es_ancestro
+}
+
+/// Comment posted when an integrated-by-another close retires the PR.
+#[must_use]
+pub fn comentario_huerfana(sha: &str) -> String {
+    let corto: String = sha.chars().take(12).collect();
+    format!("contenido ya en main en {corto} por otro commit; cierre automático de la entrega, se cierra la PR (diff vacío).")
+}
+
+/// Best-effort close of the receipt's PR when its content reached main under
+/// another commit (PR-AVISO-OBLIGACION): never fails, returns the posted
+/// comment when it closed. `proyecto` is the application checkout the forge
+/// seam shells out in. Reuses the receipt's PR number, never a new query.
+pub fn cerrar_pr_huerfana(
+    gh: &mut dyn relay_core::GitHub,
+    proyecto: &str,
+    datos: &Value,
+    sha: &str,
+    huerfana: bool,
+) -> Option<String> {
+    if !huerfana {
+        return None;
+    }
+    let pr = datos.get("pr").and_then(Value::as_u64).filter(|n| *n > 0)?;
+    let comentario = comentario_huerfana(sha);
+    gh.cerrar_pr(proyecto, pr, &comentario).ok()?;
+    Some(comentario)
+}
+
 /// The `cerrado-por` stamp: when the tip is already in main but the request
 /// still carried worktree, preview or PR data, the close notes it.
 #[must_use]
@@ -180,6 +217,7 @@ mod pruebas {
     //! Named pins for the already-closed verdict and the `cerrado-por`
     //! stamp the Python bridge used to compute inline.
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn already_closed_passes_when_verified_is_still_in_main() {
@@ -230,5 +268,63 @@ mod pruebas {
     #[test]
     fn stamp_stays_quiet_when_tip_is_not_in_main() {
         assert_eq!(sello_cierre(&stamp_case(false, true)), None);
+    }
+
+    #[test]
+    fn integrated_by_another_is_only_the_empty_merge_case() {
+        assert!(integrada_por_otro(true, false, false));
+        assert!(!integrada_por_otro(true, true, false), "forge merge");
+        assert!(!integrada_por_otro(true, false, true), "tip in main");
+        assert!(!integrada_por_otro(false, false, false));
+    }
+
+    #[test]
+    fn integrated_by_another_close_retires_the_pr_with_a_comment() {
+        use relay_core::testkit::github::FalsoGitHub;
+        let mut gh = FalsoGitHub::default();
+        let sha = "a".repeat(40);
+        let nota =
+            cerrar_pr_huerfana(&mut gh, "/p/app", &json!({"pr": 7}), &sha, true).expect("closed");
+        assert_eq!(gh.cerradas, vec![7]);
+        assert_eq!(gh.comentarios.len(), 1);
+        assert_eq!(gh.comentarios[0].0, 7);
+        assert!(
+            gh.comentarios[0].1.contains(&sha[..12]),
+            "the comment names the containing sha: {}",
+            gh.comentarios[0].1
+        );
+        assert_eq!(gh.comentarios[0].1, nota);
+    }
+
+    #[test]
+    fn no_pr_close_without_an_orphan_or_a_number() {
+        use relay_core::testkit::github::FalsoGitHub;
+        let sha = "b".repeat(40);
+        let mut gh = FalsoGitHub::default();
+        assert_eq!(
+            cerrar_pr_huerfana(&mut gh, "/p/app", &json!({"pr": 7}), &sha, false),
+            None
+        );
+        assert_eq!(
+            cerrar_pr_huerfana(&mut gh, "/p/app", &json!({}), &sha, true),
+            None
+        );
+        assert_eq!(
+            cerrar_pr_huerfana(&mut gh, "/p/app", &json!({"pr": 0}), &sha, true),
+            None
+        );
+        assert!(gh.cerradas.is_empty() && gh.comentarios.is_empty());
+    }
+
+    #[test]
+    fn a_forge_failure_never_fails_the_close() {
+        use relay_core::testkit::github::FalsoGitHub;
+        let sha = "c".repeat(40);
+        let mut gh = FalsoGitHub::default().con("pr close 7", Err("GH 503"));
+        assert_eq!(
+            cerrar_pr_huerfana(&mut gh, "/p/app", &json!({"pr": 7}), &sha, true),
+            None
+        );
+        assert!(gh.cerradas.is_empty());
     }
 }

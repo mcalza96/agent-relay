@@ -181,36 +181,38 @@ fn a_system_bloqueo_opens_nothing_and_reminds_nobody() {
 }
 
 #[test]
-fn a_system_encargo_with_an_object_closes_on_its_fact_without_reminding() {
-    // S1 still holds: a system `[encargo]` with a declared object opens one,
-    // but it closes when the fact resolves instead of reminding (the reminder
-    // would tell the PM to answer `--to lanzador`, which is refused).
+fn a_system_pr_obligation_reminds_and_still_closes_on_its_fact() {
+    // PR-AVISO-OBLIGACION: a system notice that opens an obligation on an
+    // object (a PR notice to its PM) reminds and escalates through the same
+    // machine; the fact still closes it first. Only object-less system rows
+    // stay silent (they take no reply).
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let tecnica = Tecnica::default();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    assert!(abre("[encargo] x", "lanzador", "PM-rust", true));
-    base.execute(
-        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
-         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"in progress\"}',
-          'test', '2026-12-08T15:00:00Z', 'o-1')",
-        [],
+    relay_log::encargos::abrir(
+        &base,
+        "PM-x",
+        "M-9",
+        "mergear",
+        ABIERTA,
+        Some("pr:owner/app#7@abc"),
     )
-    .expect("launch");
-    relay_log::encargos::abrir(&base, "PM-x", "M-9", "lanzador", ABIERTA, Some("ticket:T"))
-        .expect("open");
+    .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
     pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica).expect("pass");
-    assert!(
-        textos(inbox, "PM-x").is_empty(),
-        "reminded a system encargo before its fact"
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(
+        pm.len(),
+        1,
+        "the PM is reminded of the system PR obligation: {pm:?}"
     );
     assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
 
     base.execute(
         "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
-         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"delivered\"}',
+         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"delivered\",\"pr\":7,\"pr_repo\":\"owner/app\",\"pr_head\":\"def\"}',
           'test', '2026-12-08T15:40:00Z', 'o-2')",
         [],
     )
@@ -220,12 +222,8 @@ fn a_system_encargo_with_an_object_closes_on_its_fact_without_reminding() {
         .expect("rows")
         .is_empty());
     assert!(
-        textos(inbox, "PM-x").is_empty(),
-        "reminded a fulfilled encargo"
-    );
-    assert!(
         textos(inbox, "claude").is_empty(),
-        "escalated a fulfilled encargo"
+        "escalated a fulfilled obligation"
     );
 }
 

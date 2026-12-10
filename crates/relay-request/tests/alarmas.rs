@@ -8,6 +8,7 @@ use relay_gate::cola::{Entrada, Nuevo};
 use relay_gate::cola_io;
 use relay_notify::mailbox::Mailbox;
 use relay_request::alarmas::{alarma_infra_interrumpida, alarma_merge_rojo, Mundo};
+use rusqlite::params;
 use serde_json::Map;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -95,6 +96,26 @@ fn sin_leer(root: &Path, buzon: &str) -> Vec<String> {
         .into_iter()
         .map(|m| m.text)
         .collect()
+}
+
+/// A `recibo.escrito` event in the inbox database, reusing the recorded
+/// receipts (no forge involved).
+fn recibo(root: &Path, pedido: &str, datos: &str) {
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).expect("db");
+    let n: i64 = base
+        .query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0))
+        .expect("count");
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
+         VALUES (?1, 'recibo.escrito', ?2, 'test', '2026-12-08T18:30:00Z', ?3)",
+        params![pedido, datos, format!("o-{n}")],
+    )
+    .expect("event");
+}
+
+fn obligaciones(root: &Path) -> Vec<relay_log::encargos::Encargo> {
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).expect("db");
+    relay_log::encargos::abiertos(&base).expect("rows")
 }
 
 /// Unread rows starting with `[bloqueo]`, in any of the test mailboxes.
@@ -253,6 +274,123 @@ fn a_precheck_refusal_names_the_rejecting_rule_verbatim() {
     assert!(alarma_merge_rojo(&root, &fila, "rechazado", motivo, &m)
         .unwrap()
         .is_none());
+}
+
+#[test]
+fn a_closed_pr_fulfils_the_obligation_its_red_opened() {
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "pr-rojo", "m1");
+    alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+        .unwrap()
+        .unwrap();
+    let base = relay_log::conectar(&relay_log::ruta_db(&root)).expect("db");
+    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    let e = filas.into_iter().next().unwrap();
+    assert_eq!(relay_log::encargos::cumplido(&base, &e).expect("q"), None);
+    recibo(
+        &root,
+        "T-7--PM-x--1",
+        r#"{"status":"closed","pr":7,"pr_head":"abc"}"#,
+    );
+    assert_eq!(
+        relay_log::encargos::cumplido(&base, &e)
+            .expect("q")
+            .as_deref(),
+        Some("pr 7 closed (T-7--PM-x--1)")
+    );
+}
+
+#[test]
+fn a_red_pr_opens_a_pr_obligation_that_ack_does_not_close() {
+    let (d, root, fila) = gestion();
+    recibo(
+        &root,
+        "T-7--PM-x--1",
+        r#"{"status":"delivered","pr":7,"pr_repo":"owner/app","pr_head":"abc"}"#,
+    );
+    let m = prueba(d.path(), "pr-rojo", "m1");
+    let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+        .unwrap()
+        .unwrap();
+    assert!(t.contains("merge rojo"), "{t}");
+    assert_eq!(sin_leer(&root, "PM-x").len(), 1);
+
+    let filas = obligaciones(&root);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    let e = filas.into_iter().next().unwrap();
+    assert_eq!(e.para, "PM-x");
+    assert_eq!(e.objeto.as_deref(), Some("pr:owner/app#7@abc"));
+    assert_eq!(e.de, "mergear");
+
+    // The ack only marks the message read: the obligation stays open.
+    let buzon = Mailbox::new(&root, "PM-x").expect("mailbox");
+    let ids: Vec<String> = buzon
+        .messages()
+        .expect("messages")
+        .into_iter()
+        .map(|x| x.id)
+        .collect();
+    buzon
+        .ack(&ids, "2026-12-07T12:01:00-03:00", "PM-x")
+        .expect("ack");
+    let base = relay_log::conectar(&relay_log::ruta_db(&root)).expect("db");
+    assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
+    assert_eq!(relay_log::encargos::cumplido(&base, &e).expect("q"), None);
+
+    // A newly registered head of the same PR fulfils it.
+    recibo(
+        &root,
+        "T-7--PM-x--2",
+        r#"{"status":"delivered","pr":7,"pr_repo":"owner/app","pr_head":"def"}"#,
+    );
+    assert_eq!(
+        relay_log::encargos::cumplido(&base, &e)
+            .expect("q")
+            .as_deref(),
+        Some("pr 7 registrada en def")
+    );
+}
+
+#[test]
+fn a_rejected_pr_opens_a_pr_obligation_on_the_pm() {
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "pr-rojo", "m1");
+    let t = alarma_merge_rojo(&root, &fila, "rechazado", "Candados: 2 assert borrados", &m)
+        .unwrap()
+        .unwrap();
+    assert!(t.contains("Pide autorización"), "{t}");
+    let filas = obligaciones(&root);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].para, "PM-x");
+    assert_eq!(filas[0].objeto.as_deref(), Some("pr:7@abc"));
+}
+
+#[test]
+fn a_main_red_without_requeue_notices_the_pm_and_opens_an_obligation() {
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "main-rojo", "m2");
+    let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+        .unwrap()
+        .unwrap();
+    assert!(t.contains("main rojo, sin reencola"), "{t}");
+    // The `estado` notice stays consultable: no PO mailbox row.
+    assert!(sin_leer(&root, "PO").is_empty());
+    // But the PM gets a technical notice that opens the obligation.
+    let pm = sin_leer(&root, "PM-x");
+    assert_eq!(pm.len(), 1, "{pm:?}");
+    assert!(pm[0].starts_with("[bloqueo]"), "{}", pm[0]);
+    assert!(!pm[0].contains('\n'), "{}", pm[0]);
+    assert!(pm[0].len() <= 160, "{}", pm[0]);
+    assert!(
+        pm[0].contains(&format!("relay gate_cola estado {}", fila.id)),
+        "{}",
+        pm[0]
+    );
+    let filas = obligaciones(&root);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].para, "PM-x");
+    assert_eq!(filas[0].objeto.as_deref(), Some("pr:7@abc"));
 }
 
 #[test]

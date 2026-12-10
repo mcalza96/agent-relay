@@ -11,6 +11,8 @@ pub struct FalsoGitHub {
     pub respuestas: std::collections::HashMap<String, Result<String, String>>,
     /// Closed PRs, in order (the `cerrar_pr` calls the test asserts).
     pub cerradas: Vec<u64>,
+    /// `(number, comment)` of every `cerrar_pr` call, in order.
+    pub comentarios: Vec<(u64, String)>,
     /// Created PRs, in order (`base`, `head`).
     pub creadas: Vec<(String, String)>,
     /// Next number handed out by `crear_pr` when unscripted.
@@ -76,15 +78,19 @@ impl crate::entorno::GitHub for FalsoGitHub {
         Ok(numero)
     }
 
-    fn cerrar_pr(&mut self, _repo: &str, numero: u64, _comentario: &str) -> Result<(), String> {
+    fn cerrar_pr(&mut self, _repo: &str, numero: u64, comentario: &str) -> Result<(), String> {
         let clave = format!("pr close {numero}");
         if let Some(respuesta) = self.respuestas.get(&clave) {
             return match respuesta {
-                Ok(_) => Ok(()),
+                Ok(_) => {
+                    self.comentarios.push((numero, comentario.to_string()));
+                    Ok(())
+                }
                 Err(detalle) => Err(detalle.clone()),
             };
         }
         self.cerradas.push(numero);
+        self.comentarios.push((numero, comentario.to_string()));
         Ok(())
     }
 
