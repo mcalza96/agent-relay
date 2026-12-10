@@ -422,6 +422,21 @@ mod tests {
         assert!(r.unwrap().contains("Ahora hago la PR"));
     }
 
+    // TURN-END-OPENCODE-VIVO (owner 2026-12-09): both example closings push,
+    // one test each. `veredicto` reads the last paragraph only, so each
+    // closing is covered as a whole message here.
+    #[test]
+    fn reviso_y_firmo_pushes_the_turn() {
+        let r = veredicto("Ahora reviso la PR y luego la firmo.", "", false);
+        assert!(r.unwrap().contains("Ahora reviso la PR y luego la firmo."));
+    }
+
+    #[test]
+    fn hago_el_merge_pushes_the_turn() {
+        let r = veredicto("Ahora hago el merge.", "", false);
+        assert!(r.unwrap().contains("Ahora hago el merge."));
+    }
+
     #[test]
     fn a_pending_background_task_lets_it_close_until_its_notice_arrives() {
         let texto = "Después sigo con turn-end.";
