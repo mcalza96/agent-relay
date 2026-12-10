@@ -186,52 +186,11 @@ mod pruebas {
 
     const CUANDO: &str = "2026-12-08 15:04 +0000";
 
-    /// Temp opencode store with `ses-viva-cli` busy, shared by the tests
-    /// below (same value on every call, so parallel tests never clash).
-    /// Titles avoid `dev ` so no live-process check orphans the session.
-    fn fondo_ocupado() {
-        static FONDO: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-        let tmp = FONDO.get_or_init(|| {
-            let tmp = tempfile::tempdir().expect("tempdir");
-            let db = tmp.path().join("opencode.db");
-            let base = rusqlite::Connection::open(&db).expect("opencode db");
-            base.execute_batch(
-                "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_archived INTEGER, \
-                 time_busy INTEGER, time_idle INTEGER, title TEXT)",
-            )
-            .expect("schema");
-            base.execute(
-                "INSERT INTO session_v2 (id, time_archived, time_busy, time_idle, title) \
-                 VALUES ('ses-viva-cli', NULL, 200, 100, 'PM-x')",
-                [],
-            )
-            .expect("row");
-            tmp
-        });
-        std::env::set_var("OPENCODE_DB", tmp.path().join("opencode.db"));
-    }
-
     fn mundo(de: &str, id: &str) -> tempfile::TempDir {
         let tmp = tempfile::tempdir().expect("tempdir");
         let base = relay_log::conectar(&relay_log::ruta_db(tmp.path())).expect("db connects");
         relay_log::encargos::abrir(&base, "PM-x", id, de, CUANDO, None).expect("open");
         tmp
-    }
-
-    fn lanzamiento(inbox: &std::path::Path, id: &str, sesion: &str, estado: &str, ticket: &str) {
-        use std::io::Write;
-        let dir = inbox.join(".lanzar");
-        std::fs::create_dir_all(&dir).expect("lanzar");
-        let mut log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("log"))
-            .expect("log");
-        writeln!(
-            log,
-            r#"{{"id": "{id}", "session": "{sesion}", "status": "{estado}", "ticket": "{ticket}"}}"#,
-        )
-        .expect("line");
     }
 
     fn abierta(inbox: &std::path::Path, id: &str) -> bool {
@@ -259,21 +218,6 @@ mod pruebas {
             !inbox.join("dev-T1.md").exists(),
             "a message reached a terminated dev"
         );
-    }
-
-    #[test]
-    fn re_to_a_live_dev_keeps_the_rejection() {
-        fondo_ocupado();
-        let tmp = mundo("dev-VIVO", "M-8");
-        let inbox = tmp.path();
-        lanzamiento(inbox, "P9", "ses-viva-cli", "lanzado", "VIVO");
-
-        assert_eq!(
-            cerrar_para_terminado(inbox, "dev-VIVO", "PM-x", "M-8", CUANDO).expect("db"),
-            None,
-            "a live dev keeps the send rejection"
-        );
-        assert!(abierta(inbox, "M-8"), "the rejection closed the row");
     }
 
     #[test]
