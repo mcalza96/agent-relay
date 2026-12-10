@@ -8,6 +8,7 @@ import { enforceCopiaRepo, enforceEscrituraPrincipal, enforceEsperaVacia, enforc
   enforceLaunchctl, enforceServidor, enforceSleep, enforceSubagenteRol,
 } from "./reglas_shell.js";
 import { enforceHarnessDev } from "./regla_harness_dev.js";
+import { enforceSuiteDev } from "./regla_suite_dev.js";
 
 // Formato de `.bloqueos.log`: `fecha sid "cmd" regla [extra]`.
 // El lector es `scripts/firmas.py::_linea_bloqueo` (`"([^"]*)"`): no entiende
@@ -633,6 +634,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   enforceAwayOwnerOnly(root, event);
   enforceMergearSoloPo(root, event, dir);
   enforceHarnessDev(root, event, dir);
+  enforceSuiteDev(root, event, dir);
   enforceStatusSoloStatuspy(root, event);
   enforceServidor(root, event, dir);
   enforceSleep(root, event);

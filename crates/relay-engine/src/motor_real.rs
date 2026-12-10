@@ -21,7 +21,7 @@ use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
 use crate::lanzador::tick_real::TickReal;
 use crate::legacy_pass::ChildRunner;
 use crate::reconciliar::{Aviso, Paso, TOPE_HIJO_S};
-use crate::reglas::{Integrar, Mundo, Reanudar, Registrar};
+use crate::reglas::{Integrar, Mundo, Reanudar, Registrar, Stuck};
 
 /// The only main ref that is read (the background fetch keeps it fresh).
 const MAIN: &str = "origin/main";
@@ -679,6 +679,10 @@ impl Paso for PasoMotor<'_> {
         let mut integrar = Integrar { mundo: &mundo };
         let mut registrar = Registrar::new(&mundo, &recibos, &tickets);
         let mut reanudar = Reanudar::new(&mundo);
+        let mut atascado = Stuck {
+            mundo: &mundo,
+            inbox: inbox.to_path_buf(),
+        };
         let avance = avanzar::pasar(
             &mut ctx,
             &recibos,
@@ -687,7 +691,7 @@ impl Paso for PasoMotor<'_> {
                 encendido: true,
                 tope_s,
             },
-            &mut [&mut integrar, &mut registrar, &mut reanudar],
+            &mut [&mut atascado, &mut integrar, &mut registrar, &mut reanudar],
         );
         // LANZAR (corte A): one native launch tick when the `lanzables`
         // projection leaves a row unblocked. Same tick `relay lanzar` runs,

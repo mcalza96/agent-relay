@@ -62,13 +62,15 @@ impl<G: Git> TickReal<'_, G> {
         }
     }
 
-    fn defecto(&self, c: &Candidato) -> String {
-        let p = c
-            .campo("project")
+    fn project_path(&self, c: &Candidato) -> PathBuf {
+        c.campo("project")
             .map(PathBuf::from)
             .or_else(|| self.project.clone())
-            .unwrap_or_else(|| self.root.into());
-        dev_config(&p).0.unwrap_or_default()
+            .unwrap_or_else(|| self.root.into())
+    }
+
+    fn defecto(&self, c: &Candidato) -> String {
+        super::elegir::default_dev_harness(&self.project_path(c))
     }
 
     fn enviar(&self, clase: &str, entry: &Value, texto: &str) {
@@ -101,11 +103,7 @@ impl<G: Git> Reconcilio for TickReal<'_, G> {
         let harness = Some(s(entry, "harness"))
             .filter(|h| !h.is_empty())
             .map_or_else(
-                || {
-                    dev_config(Path::new(s(entry, "project")))
-                        .0
-                        .unwrap_or_default()
-                },
+                || super::elegir::default_dev_harness(Path::new(s(entry, "project"))),
                 str::to_string,
             );
         super::registrar::registrar(self.root, entry, sid, &harness, &ahora_iso())
@@ -192,13 +190,13 @@ impl<G: Git> Tick for TickReal<'_, G> {
     fn rechazo(&mut self, c: &mut Candidato, harness: &str) -> Option<String> {
         let puerto =
             std::fs::read_to_string(skill().join("scripts/harness.py")).unwrap_or_default();
-        let defecto = self.defecto(c);
+        let project = self.project_path(c);
         if let Some(e) = rechazo_harness(
             &skill().join("adapters"),
             &puerto,
             c.campo("harness"),
             harness,
-            &defecto,
+            &project,
         ) {
             return Some(e);
         }

@@ -99,6 +99,12 @@ pub fn dirty(git: &dyn Git, dir: &Path) -> Result<(), String> {
 /// `Err` is a refusal that stops at once (the request or the commit is not
 /// this delivery's); `Ok((entry, sha, errors, avisos))` lists every failed
 /// rule plus the off-estimate Files notice for the owning PM (never blocking).
+///
+/// Before the gate the dev worktree heals itself with the project's
+/// `[retoque] comandos` (the same commands `retocar` runs). Without the
+/// section the checks behave as before; with it a failing command refuses
+/// the delivery, and touched files refuse it with the exact commit command
+/// so the dev delivers a healed head instead of mechanical red.
 pub fn validate(
     git: &dyn Git,
     entry: Value,
@@ -123,6 +129,7 @@ pub fn validate(
     }
     git.correr(&project, &["merge-base", "--is-ancestor", &base, &sha])
         .map_err(|_| "el commit entregado no desciende de la base del pedido".to_string())?;
+    crate::retoque::heal_for_delivery(git, &project, &dir)?;
     let mut errors: Vec<String> = dirty(git, &dir).err().into_iter().collect();
     let gestion = PathBuf::from(text(&entry, "gestion"));
     let ticket = ticket_of(

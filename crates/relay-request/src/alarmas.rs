@@ -245,16 +245,27 @@ pub fn alarma_merge_rojo(
             let gest = m.gestion(p);
             let actual = m.main_actual(p).unwrap_or_else(|| main.clone());
             let avanzado = actual != main;
+            // A head red by tests never goes back on a main move: its code
+            // did not change, so the same tests would fail again. Only an
+            // infrastructure red with no JUnit may have healed with main.
+            let reencola = avanzado && cola_reintento::sin_resultados(Some(p), detalle);
             let (ts, iso) = m.ahora();
-            if avanzado {
+            if reencola {
                 cola_reintento::reencolar_rojo_de_base(&gest, &p.id, &actual, ts, &iso)
                     .map_err(|x| x.to_string())?;
-            } else if cola_io::wait(&gest, &p.id, &main, tests.clone(), &iso)
-                .map_err(|x| x.to_string())?
+            } else if !avanzado
+                && cola_io::wait(&gest, &p.id, &main, tests.clone(), &iso)
+                    .map_err(|x| x.to_string())?
             {
                 m.despertar_cola(&gest);
             }
-            let fase = if avanzado { "reencolado" } else { "en espera" };
+            let fase = if reencola {
+                "reencolado"
+            } else if avanzado {
+                "sin reencola"
+            } else {
+                "en espera"
+            };
             let texto = format!(
                 "[bloqueo] #{pr_txt} main rojo, {fase} · relay gate_cola estado {}",
                 p.id
