@@ -69,12 +69,6 @@ def ms_de(valor) -> float | None:
         return None
 
 
-def pending(root: str, buzon: str | None = None, sesion: str | None = None) -> str:
-    """Línea del hook (implementación en `despertar.py`, su núcleo)."""
-    import wakeup.wake as despertar  # diferido: despertar importa inbox
-    return despertar.texto_pending(root, buzon, sesion)
-
-
 def age_hours(sent: str, today: datetime.datetime) -> float | None:
     try:
         return (today - datetime.datetime.strptime(sent, FMT)).total_seconds() / 3600
