@@ -179,6 +179,103 @@ fn without_resources_only_worktree_branch_and_processes_apply() {
     );
 }
 
+// DISCO-SUPERSEDED: a superseded request with a live session keeps the
+// worktree but loses its declared build dirs; tracked files stay. Without
+// `[resources]` the same transition keeps everything, as before; absolute
+// and `..` declarations never leave the worktree.
+#[test]
+fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
+    use relay_engine::recursos::on_superseded;
+    use relay_git::arbol::FalsoGit;
+    let base = tempfile::tempdir().unwrap();
+    let base_path = std::fs::canonicalize(base.path()).unwrap();
+    let project = base_path.join("app");
+    let gestion = base_path.join("gestion");
+    let root = gestion.join("inbox");
+    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::write(
+        project.join(".agent-relay").join("proyecto.toml"),
+        format!(
+            "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"target\", \"dist\"]\n",
+            gestion.display()
+        ),
+    )
+    .unwrap();
+    let id = "T-1--PM-a--001";
+    let dir = base_path.join(".scrum-worktrees").join("app").join(id);
+    for d in ["target", "dist"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+        std::fs::write(dir.join(d).join("blob.o"), b"output").unwrap();
+    }
+    std::fs::write(dir.join("kept.rs"), b"tracked").unwrap();
+    let entry = json!({"id": id, "project": project.to_string_lossy(),
+        "branch": format!("dev/{id}"), "base": "abc123",
+        "gestion": gestion.to_string_lossy(), "directory": dir.to_string_lossy(),
+        "session": "ses_alive", "ticket": "T-1", "pm": "PM-a"});
+    std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n")).unwrap();
+    let receipt = json!({"id": id, "status": "superseded", "base": "abc123",
+        "branch": format!("dev/{id}")});
+    std::fs::write(
+        root.join(".lanzar").join(format!("{id}.delivery")),
+        receipt.to_string(),
+    )
+    .unwrap();
+    let top = project.to_string_lossy().to_string();
+    let porcelain = format!("worktree {top}\n");
+    let git = FalsoGit::default()
+        .con("rev-parse --show-toplevel", Ok(top.as_str()))
+        .con("worktree list --porcelain", Ok(porcelain.as_str()));
+    let out = on_superseded(&root, id, &git);
+    assert_eq!(out["kept"], json!("live session in the worktree"), "{out}");
+    assert!(
+        out["freed"]
+            .as_array()
+            .is_some_and(|f| f.iter().any(|v| v == "build_dirs")),
+        "{out}"
+    );
+    assert!(!dir.join("target").exists(), "declared build output goes");
+    assert!(!dir.join("dist").exists(), "declared build output goes");
+    assert!(dir.join("kept.rs").is_file(), "tracked files stay");
+    assert!(dir.is_dir(), "the worktree itself stays");
+
+    // Without `[resources]` the same live session keeps everything, as before.
+    std::fs::write(
+        project.join(".agent-relay").join("proyecto.toml"),
+        format!("gestion = \"{}\"\n", gestion.display()),
+    )
+    .unwrap();
+    for d in ["target", "dist"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let out = on_superseded(&root, id, &git);
+    assert_eq!(out["kept"], json!("live session in the worktree"), "{out}");
+    assert!(
+        out["freed"].as_array().is_some_and(|f| f.is_empty()),
+        "nothing declared, nothing freed: {out}"
+    );
+    assert!(dir.join("target").is_dir() && dir.join("dist").is_dir());
+
+    // Absolute and `..` declarations never leave the worktree.
+    std::fs::write(
+        project.join(".agent-relay").join("proyecto.toml"),
+        format!(
+            "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"/abs\", \"../outside\"]\n",
+            gestion.display()
+        ),
+    )
+    .unwrap();
+    let sibling = base_path.join("outside");
+    std::fs::create_dir_all(&sibling).unwrap();
+    let out = on_superseded(&root, id, &git);
+    assert!(
+        out["freed"].as_array().is_some_and(|f| f.is_empty()),
+        "escapes free nothing: {out}"
+    );
+    assert!(sibling.is_dir(), "outside the worktree stays");
+    assert!(dir.join("target").is_dir() && dir.join("dist").is_dir());
+}
+
 // Criterion 7: the disk refusal names the resource, never «cupo lleno».
 #[test]
 fn the_disk_refusal_says_low_disk() {

@@ -282,6 +282,18 @@ pub fn atender(op: &str, payload: &Value) -> Result<Value, String> {
                 json!({"candidatos": procesos_candidatos(&vistos, &scripts, &cadena(payload, "top"))}),
             )
         }
+        "despertar.wakeup_roles" => {
+            let base = payload.get("base").and_then(Value::as_str);
+            let buzon = cadena(payload, "buzon");
+            crate::wakeup_config::ficha_json(base.map(std::path::Path::new), &buzon)
+                .map_err(|e| format!("wakeup.roles: sin config válida ({e})"))
+        }
+        "despertar.wakeup_topes" => {
+            let base = payload.get("base").and_then(Value::as_str);
+            Ok(crate::wakeup_config::topes_respuesta(
+                base.map(std::path::Path::new),
+            ))
+        }
         _ => Err(format!("motor: op desconocida ({op})")),
     }
 }

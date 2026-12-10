@@ -195,6 +195,89 @@ fn cita_responde_por_buzon_mas_id() {
 }
 
 #[test]
+fn respuesta_que_cita_la_copia_cierra_el_original() {
+    // M-2924: el [bloqueo] del dev a su PM y su copia BLOQUEO-AL-DECISOR al
+    // decisor; el dueño responde citando la copia. Sin el fix el check dice
+    // sin-respuesta (escala de más); con él, citar cualquiera cierra ambos.
+    use relay_avisos::autorizacion::grupo_copia;
+    let solicitud = "pedido [encargo] autorizacion tipo=tope ticket=AX-1 head=h PM=PM-x motivo=x";
+    let copia = "[bloqueo] tope: ¿autorizas? (copia BLOQUEO-AL-DECISOR): \
+                 tecnica · autoriza:tope (orig claude M-1)";
+    let filas = vec![
+        fila("claude", "M-1", "PM-x", solicitud),
+        fila("tecnica", "M-2", "dev-X", copia),
+    ];
+    let autorizados = vec!["tecnica".to_string()];
+    let pares: Vec<(&str, &str, &str)> = filas
+        .iter()
+        .map(|(b, i, _, t)| (b.as_str(), i.as_str(), t.as_str()))
+        .collect();
+    assert_eq!(
+        grupo_copia(&pares, "claude", "M-1"),
+        vec![
+            ("claude".to_string(), "M-1".to_string()),
+            ("tecnica".to_string(), "M-2".to_string()),
+        ]
+    );
+    // La copia sola no responde: sin respuesta de un autorizado sigue pendiente.
+    assert_eq!(
+        cita(
+            &filas,
+            Tipo::Tope,
+            Some("AX-1"),
+            "responde M-1",
+            &autorizados
+        ),
+        ("sin-respuesta".to_string(), "M-1".to_string())
+    );
+    // Citar la copia cierra el original.
+    let con_respuesta = [
+        filas.clone(),
+        vec![fila("PM-x", "M-9", "tecnica", "ok M-2")],
+    ]
+    .concat();
+    assert_eq!(
+        cita(
+            &con_respuesta,
+            Tipo::Tope,
+            Some("AX-1"),
+            "responde M-1",
+            &autorizados
+        ),
+        ("ok".to_string(), "M-1".to_string())
+    );
+    // Y viceversa a nivel de respuesta: citar el original también vale con
+    // la copia presente (sin regresión del camino exacto).
+    let responde_orig = [
+        filas.clone(),
+        vec![fila("PM-x", "M-9", "tecnica", "ok M-1")],
+    ]
+    .concat();
+    assert_eq!(
+        cita(
+            &responde_orig,
+            Tipo::Tope,
+            Some("AX-1"),
+            "responde M-1",
+            &autorizados
+        ),
+        ("ok".to_string(), "M-1".to_string())
+    );
+    // Responder desde un buzón sin autoriza no cierra, ni citando el grupo.
+    let intruso = [filas.clone(), vec![fila("PM-x", "M-9", "PM-y", "ok M-2")]].concat();
+    assert_eq!(
+        cita(
+            &intruso,
+            Tipo::Tope,
+            Some("AX-1"),
+            "responde M-1",
+            &autorizados
+        ),
+        ("sin-respuesta".to_string(), "M-1".to_string())
+    );
+}
+
+#[test]
 fn fixed_mark_parses() {
     let marca =
         parse_marca("[encargo] autorizacion tipo=tope ticket=C-3 head=h PM=PM-ui motivo=mira")
