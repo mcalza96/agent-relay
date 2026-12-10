@@ -15,8 +15,8 @@
 //! read-write open of the event store outside `relay-log` fails the build.
 
 use crate::estado::{Estado, Intento, Pedido};
-use crate::evento::Evento;
-use crate::ids::{NumeroPr, Sha, Ticket};
+use crate::evento::{Actor, Evento, Instante};
+use crate::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
 
 pub use crate::transicion::{aplicar, Rechazo, Transicion};
 
@@ -137,4 +137,251 @@ fn probe_for(state: &Estado, event: &Evento) -> Option<Pedido> {
     }
     probe.fijar_estado(state.clone());
     Some(probe)
+}
+
+/// Relative path of the generated contract document from the workspace root.
+/// `relay maquina` writes it; the gate regenerates and compares byte for byte.
+pub const DOC_PATH: &str = "docs/MAQUINA.md";
+
+/// Every state of the contract, in table order.
+fn catalog_states() -> Option<Vec<Estado>> {
+    let pr = NumeroPr::nuevo(7).ok()?;
+    let head = Sha::nuevo("ab12cd34").ok()?;
+    Some(vec![
+        Estado::Alta,
+        Estado::Encolado,
+        Estado::Trabajando,
+        Estado::Entregado,
+        Estado::EnRevision,
+        Estado::PrAbierta {
+            pr: Some(pr),
+            head: Some(head.clone()),
+        },
+        Estado::Firmada { head: Some(head) },
+        Estado::EnColaMerge,
+        Estado::Mergeado,
+        Estado::Cerrado,
+        Estado::Detenido,
+        Estado::Caido,
+        Estado::Devuelto,
+        Estado::Descartado,
+    ])
+}
+
+/// Every event of the contract, in table order, over one gate verdict.
+/// Only `GateTerminado` reads `verde`; every other event ignores it.
+fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
+    let pedido = PedidoId::nuevo("P-A").ok()?;
+    let intento = IntentoId::nuevo("I-1").ok()?;
+    let actor = Actor::nuevo("doc").ok()?;
+    let en = Instante::nuevo("2026-12-02T12:00:00Z").ok()?;
+    let head = Sha::nuevo("ab12cd34").ok()?;
+    let arbol = ArbolId::nuevo("beef0102").ok()?;
+    let pr = NumeroPr::nuevo(7).ok()?;
+    let sesion = SesionId::nuevo("ses_1").ok()?;
+    Some(vec![
+        Evento::Lanzado {
+            pedido: pedido.clone(),
+            intento: intento.clone(),
+            base: head.clone(),
+            rama: "dev/a".to_string(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::Arrancado {
+            pedido: pedido.clone(),
+            intento: intento.clone(),
+            sesion: sesion.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::Entregado {
+            pedido: pedido.clone(),
+            intento: intento.clone(),
+            head: head.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::ARevision {
+            pedido: pedido.clone(),
+            arbol: arbol.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::PrAbierta {
+            pedido: pedido.clone(),
+            pr,
+            head: head.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::Firmada {
+            pedido: pedido.clone(),
+            head: head.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::EncoladaMerge {
+            pedido: pedido.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::Mergeada {
+            pedido: pedido.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::Cerrado {
+            pedido: pedido.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::Detenido {
+            pedido: pedido.clone(),
+            motivo: "alto".to_string(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::Caido {
+            pedido: pedido.clone(),
+            intento: intento.clone(),
+            motivo: "boom".to_string(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::Devuelto {
+            pedido: pedido.clone(),
+            motivo: "revisa".to_string(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::Descartado {
+            pedido: pedido.clone(),
+            motivo: "fuera".to_string(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::Reintentado {
+            pedido: pedido.clone(),
+            intento: intento.clone(),
+            base: head.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::GateTerminado {
+            pedido,
+            head,
+            verde,
+            actor,
+            en,
+        },
+    ])
+}
+
+/// Canonical machine section for dev prompts: states, writer rule, table home.
+/// Derived from the catalog, so a new state shows up here on its own.
+pub fn prompt_section() -> Option<String> {
+    let states = catalog_states()?;
+    let names: Vec<&str> = states.iter().map(state_name).collect();
+    Some(format!(
+        "Machine contract: {} states ({}). Single writer: only `{}` opens `{}` \
+         read-write; the motor writes through it, everything else reads. Table: \
+         `crates/relay-core/src/maquina.rs` (`is_allowed`, derived from \
+         `transicion::aplicar`); contract: `{}` (generated by `relay maquina`).",
+        names.len(),
+        names.join(", "),
+        SINGLE_WRITER_CRATE,
+        EVENT_STORE_FILE,
+        DOC_PATH,
+    ))
+}
+
+/// How `is_allowed` answers one state over one event list.
+fn allowed_row(state: &Estado, events: &[Evento]) -> Vec<bool> {
+    events.iter().map(|e| is_allowed(state, e)).collect()
+}
+
+/// Full text of `docs/MAQUINA.md`, derived from `is_allowed` over the catalog.
+/// Deterministic: fixed order, no timestamps. `None` only when the fixed
+/// fixtures above fail to build, which the contract tests pin as impossible.
+pub fn render_doc() -> Option<String> {
+    let states = catalog_states()?;
+    let green = catalog_events(true)?;
+    let red = catalog_events(false)?;
+    let mut doc = String::from(
+        "# MAQUINA - order state-machine contract\n\
+         \n\
+         One place says which transitions exist and who may write `eventos.db`: \
+         the motor. Everything else reads. Source of truth: \
+         `crates/relay-core/src/maquina.rs` (`is_allowed`, derived from \
+         `transicion::aplicar`; there is no second table). Generated by \
+         `relay maquina`. Do not edit by hand: the gate regenerates and compares.\n\
+         \n\
+         ## Single writer\n\
+         \n",
+    );
+    doc.push_str(&format!(
+        "`{}` is the only crate that opens `{}` read-write (SQLite WAL). \
+         The motor writes through it (`registrar`, `proyectar_recibo`); every \
+         other crate reads through `consultas` or the projections.\n",
+        SINGLE_WRITER_CRATE, EVENT_STORE_FILE,
+    ));
+    doc.push_str(&format!("\n## States ({})\n\n", states.len()));
+    for state in &states {
+        doc.push_str(&format!("- {}\n", state_name(state)));
+    }
+    doc.push_str(&format!("\n## Events ({})\n\n", green.len()));
+    for event in &green {
+        doc.push_str(&format!("- {}\n", event_name(event)));
+    }
+    doc.push_str(
+        "\n## Allowed transitions (green gate)\n\
+         \n\
+         `x` means the motor accepts the event in that state; `-` means it rejects it.\n\
+         \n",
+    );
+    doc.push_str("| state |");
+    for event in &green {
+        doc.push_str(&format!(" {} |", event_name(event)));
+    }
+    doc.push('\n');
+    doc.push_str("| --- |");
+    for _ in &green {
+        doc.push_str(" --- |");
+    }
+    doc.push('\n');
+    for state in &states {
+        doc.push_str(&format!("| {} |", state_name(state)));
+        for allowed in allowed_row(state, &green) {
+            doc.push_str(if allowed { " x |" } else { " - |" });
+        }
+        doc.push('\n');
+    }
+    doc.push_str("\n## Red gate\n\n");
+    let mut diffs = Vec::new();
+    for state in &states {
+        let ok_green = allowed_row(state, &green);
+        let ok_red = allowed_row(state, &red);
+        for (i, event) in green.iter().enumerate() {
+            if ok_green[i] != ok_red[i] {
+                diffs.push(format!(
+                    "- `{}` in `{}` is {} (green: {}).",
+                    event_name(event),
+                    state_name(state),
+                    if ok_red[i] { "allowed" } else { "rejected" },
+                    if ok_green[i] { "allowed" } else { "rejected" },
+                ));
+            }
+        }
+    }
+    if diffs.is_empty() {
+        doc.push_str("Same table: the red verdict changes nothing.\n");
+    } else {
+        doc.push_str("Same table, except:\n\n");
+        for diff in diffs {
+            doc.push_str(&diff);
+            doc.push('\n');
+        }
+    }
+    Some(doc)
 }
