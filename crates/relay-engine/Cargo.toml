@@ -3,6 +3,14 @@ name = "relay-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# TESTS-UN-BINARIO-ENGINE: integration tests ship as one binary
+# (tests/it/main.rs). autotests = false keeps a stray tests/*.rs from
+# silently becoming a second binary; add new files under tests/it/.
+autotests = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
 
 # RUST-12 (M-79): fuera de tests ni `unwrap` ni `expect`; el manejo de
 # errores va con `?`/`thiserror`. Cada crate lo activa con
