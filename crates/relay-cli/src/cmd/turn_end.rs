@@ -96,25 +96,37 @@ pub fn run(args: &[String]) -> i32 {
         .find(|w| w[0] == "--to")
         .map(|w| w[1].clone());
     let repo = evento["cwd"].as_str().map(std::path::Path::new);
+    let raiz = crate::mandate::raiz(args);
+    let marca = avance(&cola, repo);
+    let esperando = pendientes(&cola) > 0;
     let mandato = para.as_ref().and_then(|p| {
         (!pregunta(&texto)).then_some(())?;
         // TURN-END-BUZON (owner 2026-12-07): an unread message is a prompt the
         // mailbox plugin is holding until the turn ends; keeping the turn
         // would starve it, so the close is let through.
-        (!sin_leer(&crate::mandate::raiz(args), p, &crate::mandate::ahora())).then_some(())?;
+        (!sin_leer(&raiz, p, &crate::mandate::ahora())).then_some(())?;
         // One consult per stop: `lanzables` takes seconds and the hook has
         // a 10 s budget, so a second consult killed it (TURN-END-UNA-CONSULTA).
-        let consulta = crate::mandate::consultar(&crate::mandate::raiz(args), p).ok()??;
-        Some(por_mandato(
-            &crate::mandate::raiz(args),
-            consulta,
-            &avance(&cola, repo),
-            pendientes(&cola) > 0,
-        ))
+        let consulta = crate::mandate::consultar(&raiz, p).ok()??;
+        Some(por_mandato(&raiz, consulta, &marca, esperando))
+    });
+    // TURNO-CON-ENCARGO-ABIERTO: no mandate push, so the PM's own open
+    // obligations (with object) still hold the turn while none of them has
+    // running work. One injection per turn, never twice for the same
+    // obligation without a new fact.
+    let encargo = mandato.is_none().then(|| {
+        para.as_ref().and_then(|p| {
+            (!pregunta(&texto)).then_some(())?;
+            (!sin_leer(&raiz, p, &crate::mandate::ahora())).then_some(())?;
+            por_encargo(&raiz, p, &marca, esperando, activo)
+        })
     });
     let salida = match mandato {
         Some(empuje) => empuje,
-        None => veredicto(&texto, &cola, activo).map(Empuje::Seguir),
+        None => match encargo.flatten() {
+            Some(razon) => Some(Empuje::Seguir(razon)),
+            None => veredicto(&texto, &cola, activo).map(Empuje::Seguir),
+        },
     };
     match salida {
         Some(Empuje::Seguir(razon)) => {
@@ -264,6 +276,135 @@ pub fn por_mandato_seco(
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
     let seguidos = relay_log::mandato::seguidos(&base, &m.id, &h).ok()?;
     decidir(&m, &s, seguidos + 1, esperando).map(|e| (e, seguidos))
+}
+
+/// Open-obligation block (TURNO-CON-ENCARGO-ABIERTO): the addressee's oldest
+/// open `[encargo]` with a declared object and no running work for it holds
+/// the turn. `activo` is the same-stop dedup as [`veredicto`]: the second
+/// stop of the same turn never injects. Never twice in a row for the same
+/// obligation without a new fact: the nudge count per obligation id is
+/// fingerprinted by `avance`, so progress re-arms it and stillness lets the
+/// close through. Objects without work behind them are skipped; an unreadable
+/// store fails open (the close goes through).
+pub fn por_encargo(
+    inbox: &std::path::Path,
+    para: &str,
+    avance: &str,
+    esperando: bool,
+    activo: bool,
+) -> Option<String> {
+    if activo {
+        return None;
+    }
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
+    let abiertas = relay_log::encargos::abiertos(&base).ok()?;
+    let gestion = inbox.parent().unwrap_or(inbox);
+    for e in abiertas
+        .into_iter()
+        .filter(|e| e.para == para && e.objeto.is_some())
+    {
+        let objeto = e.objeto.as_deref().unwrap_or("");
+        if tiene_trabajo(&base, gestion, objeto) {
+            continue;
+        }
+        let h = huella_encargo(avance, esperando);
+        if relay_log::mandato::seguidos(&base, &e.id, &h).ok()? > 0 {
+            continue;
+        }
+        relay_log::mandato::empujar(&mut base, &e.id, &h, &crate::mandate::ahora()).ok()?;
+        return Some(format!(
+            "[encargo abierto] {}: hazlo o responde --re {} qué te traba",
+            e.id, e.id
+        ));
+    }
+    None
+}
+
+/// Nudge fingerprint of an obligation push: what changed since the previous
+/// push. Progress (`avance`) or a drained background wait re-arms the block.
+fn huella_encargo(avance: &str, esperando: bool) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    avance.hash(&mut h);
+    esperando.hash(&mut h);
+    format!("{:x}", h.finish())
+}
+
+/// Running work for an obligation object, read from `eventos.db` only: a live
+/// request in the `recibos` table whose row status is still work, or a gate
+/// row in progress. Files (`.lanzar`, `.delivery`) never vote: a stale
+/// `.delivery` outlives the discard it shadows (DESCARTE-CIERRA-RECIBO), so a
+/// discarded request with a `lanzado` delivery still pushes. A `delivered` or
+/// `blocked` row waits on the PM, so it never counts as running work.
+fn tiene_trabajo(base: &rusqlite::Connection, gestion: &std::path::Path, objeto: &str) -> bool {
+    match objeto.split_once(':') {
+        Some(("ticket", id)) if !id.is_empty() => trabajo_para_ticket(base, gestion, id),
+        Some(("pr", n)) => n
+            .parse::<u64>()
+            .is_ok_and(|pr| trabajo_para_pr(base, gestion, pr)),
+        _ => false,
+    }
+}
+
+/// A ticket has running work while a live row of one of its requests carries
+/// a work status, or the gate holds a live row for it. Liveness comes from
+/// [`relay_log::consultas::vivos`]; the row status from
+/// [`relay_log::consultas::estado_fila`] (the table vote, never the file
+/// fallback).
+fn trabajo_para_ticket(
+    base: &rusqlite::Connection,
+    gestion: &std::path::Path,
+    ticket: &str,
+) -> bool {
+    if relay_gate::cola_io::leer(gestion).is_ok_and(|filas| {
+        filas.iter().any(|f| {
+            f.ticket.as_deref() == Some(ticket)
+                && matches!(f.estado.as_str(), "encolado" | "corriendo" | "espera")
+        })
+    }) {
+        return true;
+    }
+    let Ok(vivos) = relay_log::consultas::vivos(base) else {
+        return false;
+    };
+    let prefijo = format!("{ticket}--");
+    vivos
+        .iter()
+        .filter(|id| id.starts_with(&prefijo))
+        .any(|id| {
+            relay_log::consultas::estado_fila(base, id).is_some_and(|s| recibo_corre(&s))
+        })
+}
+
+/// A row status counts as running work unless it is final or it waits on the
+/// PM (`delivered`, `blocked`): the normalized legacy spellings
+/// (`descartado`, `bloqueado`, `cerrado`, `dropped`) count the same.
+fn recibo_corre(estado: &str) -> bool {
+    !matches!(
+        relay_log::consultas::normalizar(estado),
+        "closed" | "discarded" | "superseded" | "delivered" | "blocked" | "sin_entrega"
+    )
+}
+
+/// A PR has running work while the gate holds a live row for it or one of
+/// its DB rows still carries a work status. `delivered` rows never count:
+/// they wait on the PM.
+fn trabajo_para_pr(base: &rusqlite::Connection, gestion: &std::path::Path, pr: u64) -> bool {
+    if relay_gate::cola_io::leer(gestion).is_ok_and(|filas| {
+        filas.iter().any(|f| {
+            f.pr == Some(pr) && matches!(f.estado.as_str(), "encolado" | "corriendo" | "espera")
+        })
+    }) {
+        return true;
+    }
+    let Ok(numero) = i64::try_from(pr) else {
+        return false;
+    };
+    relay_log::consultas::pedidos_de_pr(base, numero).is_ok_and(|ids| {
+        ids.iter().any(|id| {
+            relay_log::consultas::estado_fila(base, id).is_some_and(|s| recibo_corre(&s))
+        })
+    })
 }
 
 /// Owner-facing notice when the cap closes a turn with the mandate still live.
@@ -435,6 +576,190 @@ mod tests {
     fn hago_el_merge_pushes_the_turn() {
         let r = veredicto("Ahora hago el merge.", "", false);
         assert!(r.unwrap().contains("Ahora hago el merge."));
+    }
+
+    const ENCARGO_TS: &str = "2026-12-10 12:00 +0000";
+
+    fn encargo_inbox(ticket: &str, objeto: Option<&str>) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = relay_log::conectar(&relay_log::ruta_db(dir.path())).expect("db");
+        relay_log::encargos::abrir(&base, "PM-x", "M-1", "claude", ENCARGO_TS, objeto)
+            .expect("open");
+        assert_eq!(
+            relay_log::encargos::abiertos(&base).expect("rows").len(),
+            1,
+            "fixture for {ticket}"
+        );
+        let _ = ticket;
+        dir
+    }
+
+    /// One `recibos` table row straight into `eventos.db`, the only vote
+    /// `por_encargo` reads.
+    fn fila_recibo(dir: &tempfile::TempDir, id: &str, datos: serde_json::Value, sufijo: &str) {
+        let base = relay_log::conectar(&relay_log::ruta_db(dir.path())).expect("db");
+        base.execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![id, datos.to_string(), "h", sufijo, ENCARGO_TS],
+        )
+        .expect("recibo");
+    }
+
+    #[test]
+    fn an_open_encargo_without_work_blocks_the_close() {
+        let dir = encargo_inbox("T-1", Some("ticket:T-1"));
+        let r = por_encargo(dir.path(), "PM-x", "av1", false, false);
+        assert_eq!(
+            r.as_deref(),
+            Some("[encargo abierto] M-1: hazlo o responde --re M-1 qué te traba")
+        );
+    }
+
+    #[test]
+    fn a_launched_pedido_in_the_db_is_running_work_for_its_ticket() {
+        let dir = encargo_inbox("T-1", Some("ticket:T-1"));
+        fila_recibo(
+            &dir,
+            "T-1--PM-x--1",
+            serde_json::json!({"id": "T-1--PM-x--1", "ticket": "T-1", "status": "lanzado"}),
+            ".delivery",
+        );
+        assert_eq!(por_encargo(dir.path(), "PM-x", "av1", false, false), None);
+    }
+
+    #[test]
+    fn a_discarded_pedido_with_a_stale_launch_delivery_pushes() {
+        // DESCARTE-CIERRA-RECIBO: the discard left a stale `.delivery` naming
+        // `lanzado`; the table vote is `descartado`, and only it counts.
+        let dir = encargo_inbox("T-1", Some("ticket:T-1"));
+        fila_recibo(
+            &dir,
+            "T-1--PM-x--1",
+            serde_json::json!({"id": "T-1--PM-x--1", "ticket": "T-1", "status": "descartado"}),
+            ".delivery",
+        );
+        std::fs::create_dir_all(dir.path().join(".lanzar")).expect("cola");
+        std::fs::write(
+            dir.path().join(".lanzar").join("T-1--PM-x--1.delivery"),
+            r#"{"id":"T-1--PM-x--1","ticket":"T-1","status":"lanzado"}"#,
+        )
+        .expect("stale delivery");
+        assert_eq!(
+            por_encargo(dir.path(), "PM-x", "av1", false, false).as_deref(),
+            Some("[encargo abierto] M-1: hazlo o responde --re M-1 qué te traba")
+        );
+    }
+
+    #[test]
+    fn a_delivered_receipt_pushes() {
+        // Delivered waits on the PM, so it never counts as running work.
+        let dir = encargo_inbox("T-1", Some("ticket:T-1"));
+        fila_recibo(
+            &dir,
+            "T-1--PM-x--1",
+            serde_json::json!({"id": "T-1--PM-x--1", "ticket": "T-1", "status": "delivered"}),
+            ".delivery",
+        );
+        assert_eq!(
+            por_encargo(dir.path(), "PM-x", "av1", false, false).as_deref(),
+            Some("[encargo abierto] M-1: hazlo o responde --re M-1 qué te traba")
+        );
+    }
+
+    #[test]
+    fn a_blocked_receipt_pushes() {
+        let dir = encargo_inbox("T-1", Some("ticket:T-1"));
+        fila_recibo(
+            &dir,
+            "T-1--PM-x--1",
+            serde_json::json!({"id": "T-1--PM-x--1", "ticket": "T-1", "status": "bloqueado"}),
+            ".delivery",
+        );
+        assert_eq!(
+            por_encargo(dir.path(), "PM-x", "av1", false, false).as_deref(),
+            Some("[encargo abierto] M-1: hazlo o responde --re M-1 qué te traba")
+        );
+    }
+
+    #[test]
+    fn a_delivered_receipt_for_its_pr_pushes() {
+        let dir = encargo_inbox("T-9", Some("pr:1288"));
+        fila_recibo(
+            &dir,
+            "T-9--PM-x--1",
+            serde_json::json!({"id": "T-9--PM-x--1", "ticket": "T-9", "pr": 1288, "status": "delivered"}),
+            ".delivery",
+        );
+        assert_eq!(
+            por_encargo(dir.path(), "PM-x", "av1", false, false).as_deref(),
+            Some("[encargo abierto] M-1: hazlo o responde --re M-1 qué te traba")
+        );
+    }
+
+    #[test]
+    fn a_live_gate_row_is_running_work_for_its_pr() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let gestion = dir.path().join("gestion");
+        std::fs::create_dir_all(gestion.join(".sesiones")).expect("sesiones");
+        std::fs::write(
+            gestion.join(".sesiones").join("gate-cola.jsonl"),
+            r#"{"id":"G-1","seq":1,"proyecto":"p","tipo":"entrega","estado":"corriendo","encolado_ts":0,"pr":1288}"#,
+        )
+        .expect("gate queue");
+        // The inbox lives under the gestion; `por_encargo` reads the gate
+        // from the inbox parent.
+        let inbox = gestion.join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox");
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
+        relay_log::encargos::abrir(&base, "PM-x", "M-7", "claude", ENCARGO_TS, Some("pr:1288"))
+            .expect("open");
+        drop(base);
+        assert_eq!(por_encargo(&inbox, "PM-x", "av1", false, false), None);
+    }
+
+    #[test]
+    fn a_pushed_encargo_without_a_new_fact_lets_the_close_through() {
+        let dir = encargo_inbox("T-1", Some("ticket:T-1"));
+        assert!(por_encargo(dir.path(), "PM-x", "av1", false, false).is_some());
+        assert_eq!(
+            por_encargo(dir.path(), "PM-x", "av1", false, false),
+            None,
+            "same obligation, no new fact"
+        );
+        assert!(
+            por_encargo(dir.path(), "PM-x", "av2", false, false).is_some(),
+            "progress re-arms the block"
+        );
+    }
+
+    #[test]
+    fn the_second_stop_of_the_same_turn_never_injects() {
+        let dir = encargo_inbox("T-1", Some("ticket:T-1"));
+        assert_eq!(por_encargo(dir.path(), "PM-x", "av1", false, true), None);
+    }
+
+    #[test]
+    fn no_obligations_closes_like_today() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(por_encargo(dir.path(), "PM-x", "av1", false, false), None);
+    }
+
+    #[test]
+    fn an_encargo_without_object_and_another_mailbox_close_like_today() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = relay_log::conectar(&relay_log::ruta_db(dir.path())).expect("db");
+        relay_log::encargos::abrir(&base, "PM-x", "M-1", "claude", ENCARGO_TS, None).expect("open");
+        relay_log::encargos::abrir(
+            &base,
+            "PM-y",
+            "M-2",
+            "claude",
+            ENCARGO_TS,
+            Some("ticket:T-9"),
+        )
+        .expect("open");
+        drop(base);
+        assert_eq!(por_encargo(dir.path(), "PM-x", "av1", false, false), None);
     }
 
     #[test]
