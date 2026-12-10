@@ -238,7 +238,9 @@ pub(crate) fn estados_cola(
             Some(r) => estado_de_recibo(r),
             // Sin recibo rige el estado del registro (`estado_recibo`, lado
             // file-visible): terminal escrito gana, procesado por el reap es
-            // `sin_entrega`, lo demás queda encolado (fail-closed, sin puerto).
+            // `sin_entrega`, y un registro sin sesión nunca arrancó
+            // (M-2933, pedido nonato). Lo demás queda encolado
+            // (fail-closed, sin puerto).
             None => {
                 let sit = e.get("status").and_then(|v| v.as_str()).unwrap_or("");
                 if sit == "closed" {
@@ -250,14 +252,13 @@ pub(crate) fn estados_cola(
                         "descartado"
                     })
                     .to_string()
-                } else if e
-                    .get("session")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|s| procesados.contains(s))
-                {
-                    "sin_entrega".to_string()
                 } else {
-                    "encolado".to_string()
+                    let sesion = e.get("session").and_then(|v| v.as_str()).unwrap_or("");
+                    if sesion.is_empty() || procesados.contains(sesion) {
+                        "sin_entrega".to_string()
+                    } else {
+                        "encolado".to_string()
+                    }
                 }
             }
         };
