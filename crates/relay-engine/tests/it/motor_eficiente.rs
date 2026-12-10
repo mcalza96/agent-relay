@@ -10,8 +10,8 @@
 use relay_engine::daemon::{tick, Avisar, ReporteTick, Tick};
 use relay_engine::legacy_pass::{ChildOutcome, ChildRunner};
 use relay_engine::reconciliar::{
-    decidir, pasar_con_memoria, Efecto, Ejecutor, EjecutorReal, MemoriaFallos, Paso, SalidaPaso,
-    Vista,
+    decidir, pasar_con_memoria, Efecto, Ejecutor, EjecutorReal, MemoriaFallos, Paso, PasoReal,
+    SalidaPaso, Vista,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -233,6 +233,89 @@ fn failed_effect_runs_once_until_receipt_changes() {
     escribir(&inbox, "P1", &"e".repeat(40));
     let _ = pasar_con_memoria(&inbox, &vista, &mut ejecutor, AHORA, GRACIA_S, &mut memoria);
     assert_eq!(ejecutor.llamadas, 2, "a changed receipt runs again");
+}
+
+/// Child runner that fails every effect with a non-zero exit.
+struct RunnerFalla {
+    llamadas: usize,
+}
+
+impl ChildRunner for RunnerFalla {
+    fn run_pass(&mut self, _argv: &[String], _timeout_secs: u64) -> Result<ChildOutcome, String> {
+        self.llamadas += 1;
+        Ok(ChildOutcome {
+            code: 1,
+            output: "boom".to_string(),
+            timed_out: false,
+        })
+    }
+}
+
+fn git(args: &[&str], dir: &Path) -> String {
+    let salida = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|err| panic!("git {args:?}: {err}"));
+    assert!(salida.status.success(), "git {args:?} failed");
+    String::from_utf8_lossy(&salida.stdout).trim().to_string()
+}
+
+/// Two production steps over the same memory: the second skips the effect
+/// that failed on the first pass instead of running it again.
+#[test]
+fn shared_step_memory_skips_the_failed_effect() {
+    let dir = tempfile::tempdir().unwrap();
+    let proyecto = dir.path().join("app");
+    std::fs::create_dir_all(&proyecto).unwrap();
+    git(&["init", "-q", "-b", "main"], &proyecto);
+    git(&["config", "user.email", "t@t"], &proyecto);
+    git(&["config", "user.name", "t"], &proyecto);
+    std::fs::write(proyecto.join("a.txt"), "uno\n").unwrap();
+    git(&["add", "."], &proyecto);
+    git(&["commit", "-qm", "base"], &proyecto);
+    let sha = git(&["rev-parse", "HEAD"], &proyecto);
+    git(&["update-ref", "refs/remotes/origin/main", &sha], &proyecto);
+    let inbox = dir.path().join("inbox");
+    std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+    let datos = json!({"id": "P1", "project": proyecto.display().to_string(),
+                       "status": "delivered", "commit": sha,
+                       "ticket": "T-1", "pm": "PM-x"});
+    std::fs::write(inbox.join(".lanzar/P1.delivery"), datos.to_string()).unwrap();
+    let repo = proyecto.display().to_string();
+    let mut memoria = MemoriaFallos::nuevo();
+    let primera = {
+        let mut runner = RunnerFalla { llamadas: 0 };
+        let salida = {
+            let mut paso = PasoReal {
+                runner: &mut runner,
+                relay: PathBuf::from("relay"),
+                memoria: &mut memoria,
+                omitidos: 0,
+            };
+            paso.pasar(&inbox, &repo, AHORA, "2026-12-10T00:00:00Z")
+        };
+        (runner.llamadas, salida.fallidos, salida.omitidos)
+    };
+    assert_eq!(primera.0, 1, "the first pass runs the effect");
+    assert_eq!(primera.1, 1);
+    assert_eq!(primera.2, 0);
+    let segunda = {
+        let mut runner = RunnerFalla { llamadas: 0 };
+        let salida = {
+            let mut paso = PasoReal {
+                runner: &mut runner,
+                relay: PathBuf::from("relay"),
+                memoria: &mut memoria,
+                omitidos: 0,
+            };
+            paso.pasar(&inbox, &repo, AHORA, "2026-12-10T00:00:00Z")
+        };
+        (runner.llamadas, salida.fallidos, salida.omitidos)
+    };
+    assert_eq!(segunda.0, 0, "the second pass runs nothing");
+    assert_eq!(segunda.1, 0);
+    assert_eq!(segunda.2, 1, "the failed effect is skipped");
 }
 
 /// Step double with fixed counters.

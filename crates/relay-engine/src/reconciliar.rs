@@ -635,7 +635,7 @@ pub struct PasoReal<'a> {
     /// The `relay` executable.
     pub relay: PathBuf,
     /// Failure memory across the passes of this motor process.
-    pub memoria: MemoriaFallos,
+    pub memoria: &'a mut MemoriaFallos,
     /// Effects skipped by [`MemoriaFallos`] on the last pass.
     pub omitidos: u32,
 }
@@ -658,7 +658,7 @@ impl Paso for PasoReal<'_> {
             &mut ejecutor,
             ahora,
             gracia_min * 60.0,
-            &mut self.memoria,
+            &mut *self.memoria,
         );
         self.omitidos = salida.omitidos;
         salida

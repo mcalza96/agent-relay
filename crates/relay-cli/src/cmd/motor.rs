@@ -83,10 +83,11 @@ pub fn run(args: &[String]) -> i32 {
             let (relay_procesos, relay_umbral) = recursos_paso(&casa);
             let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
             let mut runner_rec = relay_engine::legacy_pass::LiveRunner;
+            let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
             let mut paso = relay_engine::reconciliar::PasoReal {
                 runner: &mut runner_rec,
                 relay: exe.clone(),
-                memoria: relay_engine::reconciliar::MemoriaFallos::nuevo(),
+                memoria: &mut memoria,
                 omitidos: 0,
             };
             let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
@@ -326,6 +327,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
     rt.block_on(async move {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
         let huella = casa.join(instalacion::DIR_ESTADO).join("huella.json");
+        let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
         loop {
             if relay_engine::autoexec::debe_autoexec(&exe, &huella) {
                 #[cfg(unix)]
@@ -353,7 +355,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             let mut paso = relay_engine::reconciliar::PasoReal {
                 runner: &mut runner_rec,
                 relay: exe.clone(),
-                memoria: relay_engine::reconciliar::MemoriaFallos::nuevo(),
+                memoria: &mut memoria,
                 omitidos: 0,
             };
             let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
