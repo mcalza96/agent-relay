@@ -149,3 +149,32 @@ pub fn registrar(
     }
     Ok(())
 }
+
+/// OBLIGACION-DEV-TERMINADO: `--re M-N` to a terminated dev never delivers
+/// (nobody reads it) but closes the obligation it answers. `Ok(Some(line))`
+/// when an open obligation owed by `sender` closed; `Ok(None)` when `re`
+/// names none, so the caller keeps the current rejection.
+pub fn cerrar_para_terminado(
+    inbox: &Path,
+    to: &str,
+    sender: &str,
+    re: &str,
+    cuando: &str,
+) -> Result<Option<String>, String> {
+    if !to.starts_with("dev-") || !relay_avisos::encargos::solicitante_terminado(inbox, to) {
+        return Ok(None);
+    }
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
+    let fila = relay_log::encargos::obtener(&base, sender, re).map_err(|e| e.to_string())?;
+    let Some(fila) = fila else {
+        return Ok(None);
+    };
+    if fila.de != to {
+        return Ok(None);
+    }
+    let cierre = format!("solicitante terminado: --re {re} sin entrega a {to}");
+    relay_log::encargos::cerrar(&base, sender, re, &cierre, cuando).map_err(|e| e.to_string())?;
+    Ok(Some(format!(
+        "{re}: obligación cerrada (solicitante terminado, sin entrega a {to})"
+    )))
+}

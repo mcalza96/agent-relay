@@ -375,6 +375,17 @@ fn pasar_encargos(
                 .push(format!("encargo {} de {}: {cierre}", e.id, e.para));
             continue;
         }
+        // OBLIGACION-DEV-TERMINADO: the requester ended with a terminal
+        // receipt (discarded, delivered, closed): close instead of reminding
+        // forever; a dead dev never answers, so nothing escalates.
+        if crate::encargos::solicitante_terminado(raiz, &e.de) {
+            relay_log::encargos::cerrar(base, &e.para, &e.id, "solicitante terminado", cuando)?;
+            reporte.lineas.push(format!(
+                "encargo {} de {}: solicitante terminado",
+                e.id, e.para
+            ));
+            continue;
+        }
         // A system sender takes no reply (`inbox send --to <sistema>` is
         // refused), so its rows stay silent unless they are PR obligations
         // the system opened for the PM (PR-AVISO-OBLIGACION, object

@@ -148,3 +148,109 @@ pub fn escalamiento(e: &Encargo) -> String {
         min = PLAZO_SECS / 60,
     )
 }
+
+/// OBLIGACION-DEV-TERMINADO: the requester `dev-<TICKET>` already ended with
+/// a terminal receipt (`descartado`, `entregado`, `cerrado`, either spelling),
+/// so answering is pointless: the motor closes instead of reminding forever,
+/// and a `--re` reply closes without delivering.
+#[must_use]
+pub fn solicitante_terminado(inbox: &std::path::Path, de: &str) -> bool {
+    let resto = match de.strip_prefix("dev-") {
+        Some(r) if !r.is_empty() => r,
+        _ => return false,
+    };
+    let base = resto.split("--").next().unwrap_or(resto);
+    if base.is_empty() {
+        return false;
+    }
+    let mut candidatos = vec![base.to_string()];
+    // A rework run appends `-R<n>` to the ticket; the receipt may carry the
+    // ticket with or without it (`PY-CUT-GATE` vs `PY-CUT-GATE-R1`).
+    if let Some((sin, n)) = base.rsplit_once("-R") {
+        if !sin.is_empty()
+            && !n.is_empty()
+            && n.bytes().all(|b| b.is_ascii_digit())
+            && !candidatos.contains(&sin.to_string())
+        {
+            candidatos.push(sin.to_string());
+        }
+    }
+    candidatos
+        .iter()
+        .any(|ticket| recibo_terminal(inbox, ticket))
+}
+
+/// Receipt states that end the requester's run: the ticket's trio, either
+/// spelling (new writers emit the canonical one, old ones the Spanish one).
+fn estado_terminal(estado: &str) -> bool {
+    matches!(
+        relay_log::consultas::normalizar(estado),
+        "discarded" | "closed"
+    ) || matches!(estado, "delivered" | "entregado")
+}
+
+/// Ticket of a receipt: its `ticket`, or the id prefix before the first
+/// `--` when it carries none (same fallback as the receipt readers).
+fn ticket_de_recibo(datos: &serde_json::Value, id: &str) -> Option<String> {
+    if let Some(ticket) = datos.get("ticket").and_then(|v| v.as_str()) {
+        return Some(ticket.to_string());
+    }
+    let prefijo = id.split("--").next().unwrap_or("");
+    let mut letras = prefijo.chars();
+    let valido = letras.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && letras.all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
+    valido.then(|| prefijo.to_string())
+}
+
+/// Whether any `.delivery` (live or archived) of `ticket` is terminal.
+fn recibo_terminal(inbox: &std::path::Path, ticket: &str) -> bool {
+    let lanzar = inbox.join(".lanzar");
+    let mut rutas = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&lanzar) {
+        for entrada in rd.flatten() {
+            let camino = entrada.path();
+            if camino.is_file() && camino.extension().is_some_and(|x| x == "delivery") {
+                rutas.push(camino);
+            }
+        }
+    }
+    let mut pila = vec![lanzar.join("archivo")];
+    while let Some(dir) = pila.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entrada in rd.flatten() {
+            let camino = entrada.path();
+            if camino.is_dir() {
+                pila.push(camino);
+            } else if camino.extension().is_some_and(|x| x == "delivery") {
+                rutas.push(camino);
+            }
+        }
+    }
+    rutas.into_iter().any(|ruta| {
+        let texto = match std::fs::read_to_string(&ruta) {
+            Ok(t) => t,
+            Err(_) => return false,
+        };
+        let datos: serde_json::Value = match serde_json::from_str(&texto) {
+            Ok(v) => v,
+            Err(_) => return false,
+        };
+        let estado = match datos.get("status").and_then(|v| v.as_str()) {
+            Some(e) => e,
+            None => return false,
+        };
+        if !estado_terminal(estado) {
+            return false;
+        }
+        let id = datos.get("id").and_then(|v| v.as_str()).map_or_else(
+            || {
+                ruta.file_stem()
+                    .map_or(String::new(), |n| n.to_string_lossy().into_owned())
+            },
+            str::to_string,
+        );
+        ticket_de_recibo(&datos, &id).is_some_and(|t| t == ticket)
+    })
+}
