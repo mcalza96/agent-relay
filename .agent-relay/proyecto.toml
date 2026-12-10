@@ -15,14 +15,6 @@ gate = [
   "cargo fmt --check",
   'if [ -n "$GATE_BASE" ]; then git diff --quiet "$GATE_BASE" "$GATE_HEAD" -- Cargo.toml Cargo.lock deny.toml "crates/*/Cargo.toml" || cargo deny check; else cargo deny check; fi',
 ]
-# DEV-SIN-SUITE-COMPLETA (dueño 2026-12-09): la suite completa es solo del
-# gate (regla 6). En sesión de dev el guard común (`adapters/lib`) rechaza
-# cualquier comando que contenga uno de estos fragmentos, salvo que
-# seleccione (`-p`/`--test`), y nombra `seleccion` como alternativa.
-# La lista vive aquí, no en el código: la regla es agnóstica al lenguaje.
-[suite-dev]
-completa = ["cargo test --workspace", "cargo nextest run --workspace"]
-seleccion = "cargo nextest run --profile ci -p <crate>"
 # RUST-02: la entrega corre lo afectado de cada lenguaje. La fase Rust elige
 # `-p <crate>` según los archivos tocados bajo `crates/` (GATE_BASE..GATE_HEAD);
 # si toca `relay-core` corre todo el workspace; si no toca `crates/`, sale 0
@@ -293,3 +285,12 @@ ruta = "scripts/core/paths.py"
 [firma]
 zonas = ["crates/relay-gate/**", "crates/relay-engine/**",
          "crates/relay-core/**", ".agent-relay/proyecto.toml"]
+
+# DEV-SIN-SUITE-COMPLETA (dueño 2026-12-09): la suite completa es solo del
+# gate (regla 6). En sesión de dev el guard común (`adapters/lib`) rechaza
+# cualquier comando que contenga uno de estos fragmentos, salvo que
+# seleccione (`-p`/`--test`), y nombra `seleccion` como alternativa.
+# La lista vive aquí, no en el código: la regla es agnóstica al lenguaje.
+[suite-dev]
+completa = ["cargo test --workspace", "cargo nextest run --workspace"]
+seleccion = "cargo nextest run --profile ci -p <crate>"
