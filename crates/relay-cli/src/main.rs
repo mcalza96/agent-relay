@@ -369,7 +369,7 @@ fn cli() -> Command {
             ),
     );
     // RUST-84C: `observar` deriva indicadores y devs sobre el drenado
-    // (nativo; la reunión sigue en los puentes `observe.py`/`token_samples.py`).
+    // (nativo; el muestreo de tokens también es nativo).
     toplevel = toplevel.subcommand(
         Command::new("observar")
             .about("observability derivation (native, RUST-84C): indicadores|fila|gates-resumen|dev-filas|dev-tabla|tokens-dif --payload-json")

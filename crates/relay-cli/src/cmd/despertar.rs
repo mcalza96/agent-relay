@@ -16,7 +16,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use relay_core::entorno::Sistema;
+use relay_core::entorno::{Entorno, Sistema};
 use relay_engine::despertar::{bucle, NoLeido, Puerta};
 use relay_engine::despertar_ancla::{
     anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, filas_ancla, huella,
@@ -25,9 +25,11 @@ use relay_engine::despertar_ancla::{
 use relay_engine::despertar_log::{cola_log, ids_anunciados, registrar, ruta_log};
 use relay_harness::harness_opencode::{CliApi, OpencodeHarness};
 use relay_harness::sesion::Opencode;
+use relay_harness::sesiones_decision::should_rotate;
 use relay_harness::Harness;
 use relay_notify::format::{message_line, Message};
 use relay_notify::mailbox::Mailbox;
+use relay_observe::observar::tokens;
 use serde_json::{json, Map, Value};
 
 /// The only harness this port wakes.
@@ -312,6 +314,231 @@ fn texto_ancla(gestion: &Path, buzon: &str, linea: Option<&str>) -> Option<Strin
         .map(|t| t.trim_end().to_string())
 }
 
+/// Native token sampler for PO/PM sessions (TOKENS-MUESTREO-NATIVO).
+///
+/// Ports `wakeup/token_samples.py` (deleted): one pass over every PO/PM
+/// session of the registry reads totals through the harness port
+/// ([`relay_harness::detalle`]), diffs with [`tokens::diferencia`] and
+/// appends rows to `.sesiones/tokens.jsonl`, same shape as the Python.
+/// Rotation over the cache cap goes through the same port in this step.
+/// Best-effort: any failure reads as no sample, never as a wake failure.
+fn muestrear_tokens(inbox: &Path) {
+    let gestion = inbox
+        .parent()
+        .map_or_else(|| inbox.to_path_buf(), Path::to_path_buf);
+    let registros = match relay_harness::sesiones::load(inbox) {
+        Ok(r) => r,
+        Err(_) => return,
+    };
+    let cfg = match relay_engine::wakeup_config::leer_para(Some(&gestion)) {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    let po = relay_engine::wakeup_config::po_de(&cfg);
+    let mut sesiones: Vec<tokens::Sesion> = Vec::new();
+    let mut fichas: BTreeMap<String, tokens::Ficha> = BTreeMap::new();
+    for (buzon, entrada) in &registros {
+        let tarjeta = match entrada.as_object() {
+            Some(t) => t,
+            None => continue,
+        };
+        let sid = match tarjeta
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            Some(s) => s,
+            None => continue,
+        };
+        let harness = match tarjeta
+            .get("harness")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            Some(h) => h,
+            None => continue,
+        };
+        if relay_harness::sesiones::truthy(tarjeta.get("creating")) {
+            continue;
+        }
+        sesiones.push(tokens::Sesion {
+            buzon: buzon.clone(),
+            sid: sid.to_string(),
+            harness: harness.to_string(),
+            modelo: tarjeta
+                .get("modelo")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        });
+        fichas.insert(
+            buzon.clone(),
+            tokens::Ficha {
+                gestionada: relay_engine::wakeup_config::gestionada(buzon, &cfg),
+                es_pm: relay_engine::wakeup_config::es_pm(buzon, &cfg),
+            },
+        );
+    }
+    if sesiones.is_empty() {
+        return;
+    }
+    let ruta_estado = gestion.join(".sesiones").join("tokens-muestras.json");
+    let mut estado: Map<String, Value> = std::fs::read_to_string(&ruta_estado)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let ts = ahora();
+    let ctx = tokens::Contexto {
+        ts,
+        ahora_iso: tokens::ahora_iso_utc(ts),
+        intervalo: tokens::MUESTRA_CADA_S,
+        tope: cfg.topes.pm_rotar_tokens,
+        po: po.clone(),
+    };
+    let tienda = sesiones
+        .iter()
+        .any(|s| s.harness == HARNESS)
+        .then(|| Opencode::del_entorno(&Sistema))
+        .flatten();
+    let mut puerto = Puerto {
+        tienda,
+        inbox: inbox.to_path_buf(),
+        fichas: fichas.clone(),
+        po,
+        tope: ctx.tope,
+        repo: repo_principal(&gestion),
+    };
+    let (filas, toco_estado) = tokens::pasada(&sesiones, &fichas, &mut estado, &ctx, &mut puerto);
+    if toco_estado {
+        let dir = gestion.join(".sesiones");
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let tmp = dir.join(format!("tokens-muestras.json.{}.tmp", std::process::id()));
+            if std::fs::write(&tmp, serde_json::to_string(&estado).unwrap_or_default()).is_ok() {
+                let _ = std::fs::rename(&tmp, &ruta_estado);
+            }
+        }
+    }
+    if !filas.is_empty() {
+        let dir = gestion.join(".sesiones");
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let mut texto = String::new();
+            for fila in &filas {
+                texto.push_str(&serde_json::to_string(fila).unwrap_or_default());
+                texto.push('\n');
+            }
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("tokens.jsonl"))
+                .and_then(|mut f| {
+                    use std::io::Write as _;
+                    f.write_all(texto.as_bytes())
+                });
+        }
+    }
+}
+
+/// Main repo of this inbox: first registered project with a git tree whose
+/// gestion is this one (what the Python sampler resolved via `home`).
+fn repo_principal(gestion: &Path) -> Option<String> {
+    let casa = Sistema
+        .var("AGENT_RELAY_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(&Sistema.var("HOME").unwrap_or_default()).join(".agent-relay")
+        });
+    let registro = relay_config::leer_registro(&casa.join("proyectos.toml")).ok()?;
+    let aqui = std::fs::canonicalize(gestion).unwrap_or_else(|_| gestion.to_path_buf());
+    registro
+        .lista()
+        .into_iter()
+        .find(|e| {
+            Path::new(&e.repo).join(".git").exists()
+                && std::fs::canonicalize(&e.gestion).is_ok_and(|g| g == aqui)
+        })
+        .map(|e| e.repo.clone())
+}
+
+/// The sampler port: totals and rotation through the harness port, without
+/// naming harnesses in [`tokens`]. Non-opencode sessions read as no data
+/// (blind row, like the Python sampler's failed `crear`).
+struct Puerto {
+    tienda: Option<Opencode>,
+    inbox: PathBuf,
+    fichas: BTreeMap<String, tokens::Ficha>,
+    po: String,
+    tope: f64,
+    repo: Option<String>,
+}
+
+impl tokens::Puerto for Puerto {
+    fn totales(&self, sid: &str) -> Option<tokens::Totales> {
+        let t = self.tienda.as_ref()?.totales_sesion(sid)?;
+        Some(tokens::Totales {
+            entrada: t.get("entrada").and_then(Value::as_i64)?,
+            cache: t.get("cache").and_then(Value::as_i64)?,
+            salida: t.get("salida").and_then(Value::as_i64)?,
+        })
+    }
+
+    fn relevar(&mut self, buzon: &str, sid: &str, cache: i64) -> bool {
+        let Some(tienda) = self.tienda.as_ref() else {
+            return false;
+        };
+        let (gestionada, es_pm) = self
+            .fichas
+            .get(buzon)
+            .map_or((false, false), |f| (f.gestionada, f.es_pm));
+        let candado = self.inbox.join(format!(".wake-{buzon}.lock"));
+        let Ok(guardia) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&candado)
+        else {
+            return false;
+        };
+        let Ok(_libre) = guardia.try_lock() else {
+            return false;
+        };
+        let rota = should_rotate(
+            gestionada,
+            es_pm,
+            buzon == self.po,
+            Some(cache),
+            self.tope,
+            tienda.estado_cadena(sid),
+            tienda.presente(sid),
+            true,
+        );
+        if !rota {
+            return false;
+        }
+        let Some(repo) = self.repo.as_deref() else {
+            return false;
+        };
+        let Some(nueva) = tienda.renovar_pm(&self.inbox, buzon, sid, repo) else {
+            return false;
+        };
+        if nueva.is_empty() || nueva == sid {
+            return false;
+        }
+        let _ = registrar(
+            &self.inbox,
+            buzon,
+            &format!("pm-rotado {sid} -> {nueva} cache={cache}"),
+            ahora(),
+            0,
+        );
+        let hay = Mailbox::new(&self.inbox, buzon)
+            .and_then(|b| b.messages())
+            .map(|ms| ms.iter().any(|m| m.unread()))
+            .unwrap_or(false);
+        if hay {
+            let _ = despertar(&self.inbox, buzon);
+        }
+        true
+    }
+}
+
 /// Records one `aviso.despertado` fact per woken id (fail-open).
 fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
     let Ok(base) = relay_log::conectar(&relay_log::ruta_db(inbox)) else {
@@ -333,6 +560,9 @@ fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
 
 /// One wake attempt; returns the decision line.
 fn despertar(inbox: &Path, buzon: &str) -> String {
+    // PULSO-TOKENS nativo: la muestra va en cada pasada, antes del wake
+    // (donde estaba la llamada que #1424 borró de `wakeup/wake.py`).
+    muestrear_tokens(inbox);
     let Some((_, sid_reg, creando, linea)) = entrada(inbox, buzon) else {
         return format!("skipped: no hay sesion {HARNESS} para {buzon} (hook+check)");
     };
@@ -615,5 +845,60 @@ mod tests {
         assert!(primero.is_some());
         assert!(en_curso(dir.path(), "PM-a").is_none());
         assert!(en_curso(dir.path(), "PM-b").is_some());
+    }
+
+    #[test]
+    fn una_pasada_deja_filas_nuevas_en_tokens_jsonl() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let gestion = dir.path();
+        let inbox = gestion.join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox");
+        std::fs::write(
+            inbox.join(".pm-sessions.json"),
+            r#"{"PM-a":{"harness":"opencode","id":"ses_1"}}"#,
+        )
+        .expect("registro");
+        let db_path = dir.path().join("opencode.db");
+        let db = rusqlite::Connection::open(&db_path).expect("db");
+        db.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, time_archived INTEGER, \
+             tokens_input INTEGER, tokens_cache_read INTEGER, tokens_output INTEGER, \
+             tokens_reasoning INTEGER); \
+             INSERT INTO session_v2 VALUES ('ses_1', NULL, NULL, 10, 20, 30, 40);",
+        )
+        .expect("semilla");
+        drop(db);
+        std::fs::create_dir_all(gestion.join(".sesiones")).expect("sesiones");
+        let viejo = ahora() - 3600.0;
+        std::fs::write(
+            gestion.join(".sesiones").join("tokens-muestras.json"),
+            format!(
+                "{{\"ses_1\":{{\"ts\":{viejo},\"totales\":{{\"entrada\":1,\"cache\":2,\"salida\":3}}}}}}"
+            ),
+        )
+        .expect("estado");
+        let antes = std::env::var_os("OPENCODE_DB");
+        std::env::set_var("OPENCODE_DB", &db_path);
+        let linea = despertar(&inbox, "PM-a");
+        match antes {
+            Some(v) => std::env::set_var("OPENCODE_DB", v),
+            None => std::env::remove_var("OPENCODE_DB"),
+        }
+        assert_eq!(linea, "nothing new unread");
+        let texto = std::fs::read_to_string(gestion.join(".sesiones").join("tokens.jsonl"))
+            .expect("tokens.jsonl");
+        let filas: Vec<Value> = texto
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("fila"))
+            .collect();
+        assert_eq!(filas.len(), 1);
+        assert_eq!(filas[0]["sesion"], json!("ses_1"));
+        assert_eq!(filas[0]["buzon"], json!("PM-a"));
+        assert_eq!(filas[0]["rol"], json!("pm"));
+        assert_eq!(
+            filas[0]["tokens"],
+            json!({"entrada": 9, "cache": 18, "salida": 27})
+        );
     }
 }
