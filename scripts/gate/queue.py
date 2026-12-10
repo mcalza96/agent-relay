@@ -12,10 +12,8 @@ import core.config as _g
 from worktree import evidence as evidencia
 from gate import gate_status as gate_estado
 from worktree import state as nucleo
-from messaging.store import proyectar_recibo
 from core import rust_puente
 import json
-import messaging.routing as ruteo  # R3 (M-2281): acción directa; arista en capas.txt
 from gate.queue_exec import (  # M-6513: ejecución y avisos viven en queue_exec
     _avisar,
     _ejecutar,
@@ -106,8 +104,11 @@ def encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
     despertar(gest)
     if (tipo == "entrega" and carga.get("root") and carga.get("request_id")
             and nucleo.receipt(carga["root"], carga["request_id"]).exists()):
-        # RUST-25: `proyectar_recibo` re-verifies `_commit` for `sin_entrega → en_gate`.
-        proyectar_recibo(carga["root"], carga["request_id"], "en_gate", _commit=sha)
+        # RUST-25 + RUST-93B2-HUBS-OPS B2: the guarded door re-verifies
+        # `_commit` for `sin_entrega → en_gate` (native, no hub import).
+        from core.receipt_contract import transicionar as _transicionar
+        _transicionar({"id": carga["request_id"], "inbox": carga["root"],
+                       "a": "en_gate", "commit": sha, "datos": {}})
     return pedido
 
 
