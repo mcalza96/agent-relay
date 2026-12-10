@@ -52,6 +52,7 @@ mod motor_origen;
 mod motor_pr_unica;
 mod motor_reglas;
 mod plazos;
+mod pr_quieta;
 mod predecesor_derivado;
 mod prefirma;
 mod prefirma_aplicar;

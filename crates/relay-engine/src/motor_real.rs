@@ -21,7 +21,9 @@ use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
 use crate::lanzador::tick_real::TickReal;
 use crate::legacy_pass::ChildRunner;
 use crate::reconciliar::{Aviso, Paso, TOPE_HIJO_S};
-use crate::reglas::{EntregaAutorizada, Integrar, Mundo, Reanudar, Registrar, Reglas, Stuck};
+use crate::reglas::{
+    EntregaAutorizada, Integrar, Mundo, PrQuieta, Reanudar, Registrar, Reglas, Stuck,
+};
 
 /// The only main ref that is read (the background fetch keeps it fresh).
 const MAIN: &str = "origin/main";
@@ -78,6 +80,20 @@ impl MundoReal<'_> {
         relay_config::leer(Path::new(proyecto))
             .map(|c| c.topes)
             .unwrap_or_default()
+    }
+
+    /// A `gates.jsonl` row judges `head` with `resultado`.
+    fn gate_resultado(filas: &Option<Vec<Value>>, head: &str, resultado: &str) -> bool {
+        filas.as_ref().is_some_and(|f| {
+            f.iter().any(|fila| {
+                let sha = fila
+                    .get("sha")
+                    .or_else(|| fila.get("head"))
+                    .and_then(Value::as_str);
+                sha == Some(head)
+                    && fila.get("resultado").and_then(Value::as_str) == Some(resultado)
+            })
+        })
     }
 
     fn git(repo: &str, args: &[&str]) -> Result<String, Falla> {
@@ -498,6 +514,40 @@ impl Mundo for MundoReal<'_> {
         relay_git::GhCli.cerrar_pr(proyecto, pr, comentario)
     }
 
+    fn tope_quieta_s(&self, proyecto: &str) -> f64 {
+        crate::pr_quieta::tope_s(Self::topes(proyecto).pr_quieta_min)
+    }
+
+    fn gate_rojo(&self, proyecto: &str, _pr: u64, head: &str) -> bool {
+        let filas = self.filas_gate(proyecto);
+        Self::gate_resultado(&filas, head, "rojo")
+    }
+
+    fn gate_verde(&self, proyecto: &str, _pr: u64, head: &str) -> bool {
+        let filas = self.filas_gate(proyecto);
+        Self::gate_resultado(&filas, head, "ok")
+            || Self::gate_resultado(&filas, head, "ok-incremental")
+    }
+
+    fn firmado_pr(&self, pr: u64, head: &str) -> bool {
+        self.firmas().iter().any(|f| {
+            f.get("pr").and_then(Value::as_u64) == Some(pr)
+                && f.get("sha").and_then(Value::as_str) == Some(head)
+                && matches!(f.get("por").and_then(Value::as_str), Some("po" | "tecnica"))
+        })
+    }
+
+    fn diff_vacio(&self, proyecto: &str, head: &str) -> Option<bool> {
+        if head.is_empty() {
+            return None;
+        }
+        Some(crate::cierre_main::fusion_vacia(
+            &GitCli,
+            Path::new(proyecto),
+            head,
+        ))
+    }
+
     fn autorizacion_concedida(
         &mut self,
         inbox: &Path,
@@ -836,6 +886,7 @@ impl Paso for PasoMotor<'_> {
             mundo: &mundo,
             inbox: inbox.to_path_buf(),
         };
+        let mut quieta = PrQuieta { mundo: &mundo };
         let avance = avanzar::pasar(
             &mut ctx,
             &recibos,
@@ -848,11 +899,17 @@ impl Paso for PasoMotor<'_> {
                 &mut atascado,
                 &mut integrar,
                 &mut registrar,
+                &mut quieta,
                 &mut reanudar,
                 &mut reglas,
                 &mut autorizada,
             ],
         );
+        // PR-QUIETA: a `closed` receipt with a still-open, empty-diff PR
+        // retires the PR on the forge (2026-12-10: 7 h open with an empty
+        // diff and a `closed` receipt). The rule above never sees final
+        // receipts, so this sweep reads them directly, fail closed.
+        let salidas_quieta = PrQuieta::barrer(&recibos, &mundo, &po, &mut efectos.avisos);
         // LANZAR (corte A): one native launch tick when the `lanzables`
         // projection leaves a row unblocked. Same tick `relay lanzar` runs,
         // once per motor tick: single launcher under the queue lock, quota,
@@ -892,6 +949,7 @@ impl Paso for PasoMotor<'_> {
             ahora,
             &mut efectos,
         ));
+        salidas.extend(salidas_quieta);
         (salidas, efectos.avisos)
     }
 }

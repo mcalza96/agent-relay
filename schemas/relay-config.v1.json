@@ -438,6 +438,7 @@
             "pm_rotar_tokens": 150000000,
             "pm_vivo_min": 10,
             "po_espera_min": 10,
+            "pr_quieta_min": 30,
             "pt_fallos_max": 0,
             "pt_test_max_s": 10,
             "recent_ms": 1800000,
@@ -776,6 +777,10 @@
           "format": "double",
           "type": "number"
         },
+        "pr_quieta_min": {
+          "format": "double",
+          "type": "number"
+        },
         "pt_fallos_max": {
           "format": "double",
           "type": "number"
@@ -875,7 +880,8 @@
         "barrido_intervalo_s",
         "kick_intervalo_s",
         "gate_disco_min_gb",
-        "relay_procesos_alarma"
+        "relay_procesos_alarma",
+        "pr_quieta_min"
       ],
       "type": "object"
     },

@@ -55,6 +55,32 @@ pub trait Mundo {
     fn comentar(&mut self, proyecto: &str, pr: u64, texto: &str) -> Result<(), Falla>;
     /// Closes the PR with a comment.
     fn cerrar_pr(&mut self, proyecto: &str, pr: u64, comentario: &str) -> Result<(), String>;
+    /// Quiet-PR tope of the project, in seconds (PR-QUIETA).
+    fn tope_quieta_s(&self, proyecto: &str) -> f64 {
+        let _ = proyecto;
+        crate::pr_quieta::tope_s(crate::pr_quieta::DEFAULT_QUIETA_MIN)
+    }
+    /// The gate judged `head` of the PR red (a `gates.jsonl` row).
+    fn gate_rojo(&self, proyecto: &str, pr: u64, head: &str) -> bool {
+        let _ = (proyecto, pr, head);
+        false
+    }
+    /// The gate judged `head` of the PR green (a `gates.jsonl` row).
+    fn gate_verde(&self, proyecto: &str, pr: u64, head: &str) -> bool {
+        let _ = (proyecto, pr, head);
+        false
+    }
+    /// A role signature covers `head` of the PR.
+    fn firmado_pr(&self, pr: u64, head: &str) -> bool {
+        let _ = (pr, head);
+        false
+    }
+    /// Merging `head` into `origin/main` changes nothing. `None` when git
+    /// cannot tell: the caller fails closed.
+    fn diff_vacio(&self, proyecto: &str, head: &str) -> Option<bool> {
+        let _ = (proyecto, head);
+        None
+    }
     /// Re-runs the delivery early rules (`delivery.reglas`) over `head`:
     /// the presign on `base...head` plus the project's `gate_reglas` under
     /// `reglas_entrega_s`. `Ok(Pasa)` is green, `Ok(Expiro)` exceeded the
@@ -529,6 +555,214 @@ impl Regla for Stuck<'_> {
             &crate::stuck::notice(&ticket, &id, &estado, &motivo),
         );
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------- pr quieta
+
+/// Rule 6: an open PR of a delivered request with no new fact past the
+/// quiet tope gets one `[encargo]` to its owner naming the step
+/// (PR-QUIETA).
+///
+/// The step comes from facts: a red gate (the PM reworks/relaunches), a
+/// requested signature nobody gave (the PO signs), a green gate plus the
+/// signature with no merge queued (the PM follows the merge up). The watch
+/// mark (`pr_quieta`) records `(pr, head, paso, desde)`: the same head and
+/// step past the tope notifies once, and any new fact (head, gate row,
+/// signature, `--objeto` message) changes the step or the head and drops
+/// the mark silently — a fact closes it, never a timeout. Closed receipts
+/// with an empty diff never reach this rule (the pass skips final
+/// receipts); the motor sweep in `motor_real` retires their PR instead.
+pub struct PrQuieta<'a> {
+    pub mundo: &'a RefCell<dyn Mundo + 'a>,
+}
+
+impl PrQuieta<'_> {
+    fn proyecto<'v>(entry: &'v Value, datos: &'v Value) -> &'v str {
+        texto(entry, "project")
+            .or_else(|| texto(datos, "project"))
+            .unwrap_or("")
+    }
+
+    /// The merge is already queued: the rule watches nothing.
+    fn merge_encolado(datos: &Value) -> bool {
+        verdadero(datos, "merge_queued")
+            || verdadero(datos, "merge_encolado")
+            || datos.get("merge").is_some_and(|m| !m.is_null())
+    }
+
+    fn entrada_decision(&self, entry: &Value, datos: &Value) -> Option<crate::pr_quieta::Entrada> {
+        let pr = entero(datos, "pr")?;
+        let head = texto(datos, "pr_head")?;
+        if self
+            .mundo
+            .borrow()
+            .pr_abierta(Self::proyecto(entry, datos), pr)
+            != Some(true)
+        {
+            return None;
+        }
+        let proyecto = Self::proyecto(entry, datos);
+        Some(crate::pr_quieta::Entrada {
+            pr_abierta: true,
+            gate_rojo: datos.get("rojo").is_some()
+                || self.mundo.borrow().gate_rojo(proyecto, pr, head),
+            gate_verde: self.mundo.borrow().gate_verde(proyecto, pr, head),
+            firma_pedida: true,
+            firmada: self.mundo.borrow().firmado_pr(pr, head),
+            merge_encolado: Self::merge_encolado(datos),
+            diff_vacio: false,
+            recibo_cerrado: false,
+        })
+    }
+}
+
+impl Regla for PrQuieta<'_> {
+    fn nombre(&self) -> &'static str {
+        "pr_quieta"
+    }
+
+    fn aplica(
+        &mut self,
+        _ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<bool, Falla> {
+        if !matches!(texto(datos, "status"), Some("delivered" | "verified")) {
+            return Ok(false);
+        }
+        if texto(datos, "pr_head").is_none() || entero(datos, "pr").is_none() {
+            return Ok(false);
+        }
+        if let Some(e) = self.entrada_decision(entry, datos) {
+            if crate::pr_quieta::decidir(&e).is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(datos.get(crate::pr_quieta::MARCA_QUIETA).is_some())
+    }
+
+    fn avanzar(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<(), Falla> {
+        let id = texto(datos, "id").unwrap_or("").to_string();
+        let pr = entero(datos, "pr").unwrap_or(0);
+        let head = texto(datos, "pr_head").unwrap_or("").to_string();
+        let Some(e) = self.entrada_decision(entry, datos) else {
+            if datos.get(crate::pr_quieta::MARCA_QUIETA).is_some() {
+                *datos = ctx.proyectar(datos, json!({}), &[crate::pr_quieta::MARCA_QUIETA]);
+            }
+            return Ok(());
+        };
+        let Some((paso, dueno)) = crate::pr_quieta::decidir(&e) else {
+            if datos.get(crate::pr_quieta::MARCA_QUIETA).is_some() {
+                *datos = ctx.proyectar(datos, json!({}), &[crate::pr_quieta::MARCA_QUIETA]);
+            }
+            return Ok(());
+        };
+        let marca = datos
+            .get(crate::pr_quieta::MARCA_QUIETA)
+            .cloned()
+            .unwrap_or(Value::Null);
+        if crate::pr_quieta::misma_marca(&marca, pr, &head, paso) {
+            let tope = self
+                .mundo
+                .borrow()
+                .tope_quieta_s(Self::proyecto(entry, datos));
+            if crate::pr_quieta::vencida(&marca, ctx.ahora, tope) {
+                let ticket = ticket_de(entry, datos, &id).to_string();
+                let buzon = match dueno {
+                    crate::pr_quieta::Dueno::Pm => pm_de(entry, datos, ctx.po).to_string(),
+                    crate::pr_quieta::Dueno::Po => ctx.po.to_string(),
+                };
+                ctx.efectos.avisar(
+                    &buzon,
+                    &ticket,
+                    Some("pr-quieta"),
+                    &crate::pr_quieta::texto_obligacion(&ticket, &id, pr, &head, paso),
+                );
+                let mut aviso = marca.clone();
+                if let Some(m) = aviso.as_object_mut() {
+                    m.insert("avisado".into(), json!(true));
+                    m.insert("avisado_ts".into(), json!(ctx.ahora));
+                }
+                *datos = ctx.proyectar(datos, json!({crate::pr_quieta::MARCA_QUIETA: aviso}), &[]);
+            }
+            return Ok(());
+        }
+        *datos = ctx.proyectar(
+            datos,
+            json!({crate::pr_quieta::MARCA_QUIETA: crate::pr_quieta::marca_nueva(pr, &head, paso, ctx.ahora)}),
+            &[],
+        );
+        Ok(())
+    }
+}
+
+impl PrQuieta<'_> {
+    /// Retires the PRs of `closed` receipts whose diff against main is
+    /// empty (the pass skips final receipts, so the rule above never sees
+    /// them): the forge close plus one notice per PR; a failed close is
+    /// reported and retried next tick, a forge-closed PR needs nothing.
+    /// Returns one motor-log line per closed PR.
+    pub fn barrer(
+        recibos: &[(String, Value)],
+        mundo: &RefCell<dyn Mundo + '_>,
+        po: &str,
+        avisos: &mut Vec<(String, String, String)>,
+    ) -> Vec<String> {
+        let mut salidas = Vec::new();
+        for (id, datos) in recibos {
+            if texto(datos, "status") != Some("closed") {
+                continue;
+            }
+            let (Some(pr), Some(head)) = (entero(datos, "pr"), texto(datos, "pr_head")) else {
+                continue;
+            };
+            let proyecto = texto(datos, "project").unwrap_or("");
+            if proyecto.is_empty() {
+                continue;
+            }
+            if mundo.borrow().pr_abierta(proyecto, pr) != Some(true) {
+                continue;
+            }
+            if mundo.borrow().diff_vacio(proyecto, head) != Some(true) {
+                continue;
+            }
+            let ticket = texto(datos, "ticket").unwrap_or(id).to_string();
+            let pm = texto(datos, "pm").unwrap_or(po).to_string();
+            match mundo.borrow_mut().cerrar_pr(
+                proyecto,
+                pr,
+                &crate::pr_quieta::texto_cierre(pr, head),
+            ) {
+                Ok(()) => {
+                    salidas.push(format!(
+                        "pr-quieta: PR #{pr} de {id} vacía contra main; cerrada en GitHub"
+                    ));
+                    avisos.push((
+                        pm,
+                        ticket,
+                        format!(
+                            "PR #{pr} de {id} cerrada en GitHub \
+                             (diff vacío contra main con recibo closed)."
+                        ),
+                    ));
+                }
+                Err(e) => avisos.push((
+                    pm,
+                    ticket.clone(),
+                    format!(
+                        "[encargo] {ticket}: el motor no pudo cerrar la PR #{pr} \
+                         vacía de {id}: {e}."
+                    ),
+                )),
+            }
+        }
+        salidas
     }
 }
 
