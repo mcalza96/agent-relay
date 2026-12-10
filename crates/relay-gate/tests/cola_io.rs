@@ -274,3 +274,40 @@ fn a_merge_whose_pr_is_no_longer_open_leaves_the_queue_and_doubt_keeps_it() {
         .unwrap()
         .is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// M-93380: the finish reads the same signature rows `firmar::exigir` reads.
+// ---------------------------------------------------------------------------
+
+fn firma(ses: &std::path::Path, pr: u64, sha: &str, por: &str) {
+    use std::fmt::Write;
+    let ruta = ses.join("aprobaciones.jsonl");
+    let mut previo = fs::read_to_string(&ruta).unwrap_or_default();
+    writeln!(
+        previo,
+        "{{\"pr\":{pr},\"sha\":\"{sha}\",\"por\":\"{por}\"}}"
+    )
+    .unwrap();
+    fs::write(&ruta, previo).unwrap();
+}
+
+#[test]
+fn a_recorded_signature_covers_its_exact_pr_and_head_only() {
+    let dir = tempfile::tempdir().unwrap();
+    // No file, no signature.
+    assert!(!cola_io::hay_firma(dir.path(), 7, &"h".repeat(40)));
+    let ses = cola_io::sesiones(dir.path()).unwrap();
+    // A broken line never counts, and other roles never sign.
+    fs::write(ses.join("aprobaciones.jsonl"), "no-json\n").unwrap();
+    firma(&ses, 7, &"h".repeat(40), "bot");
+    assert!(!cola_io::hay_firma(dir.path(), 7, &"h".repeat(40)));
+    // Another head or another PR is not this row's signature.
+    firma(&ses, 7, &"o".repeat(40), "tecnica");
+    firma(&ses, 8, &"h".repeat(40), "tecnica");
+    assert!(!cola_io::hay_firma(dir.path(), 7, &"h".repeat(40)));
+    assert!(cola_io::hay_firma(dir.path(), 7, &"o".repeat(40)));
+    // Either signing role over the exact head counts.
+    firma(&ses, 7, &"h".repeat(40), "tecnica");
+    assert!(cola_io::hay_firma(dir.path(), 7, &"h".repeat(40)));
+    assert!(!cola_io::hay_firma(dir.path(), 9, &"h".repeat(40)));
+}

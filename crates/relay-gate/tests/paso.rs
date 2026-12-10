@@ -214,3 +214,123 @@ fn rescue_leaves_a_row_with_a_live_owner_alone() {
     let fila = filas.iter().find(|p| p.id == tomada.id).unwrap();
     assert_eq!(fila.estado, "corriendo");
 }
+
+// ---------------------------------------------------------------------------
+// M-93380: the signature lands mid-run, after `aprobar` saw the row alive.
+// The orphaned run fails for the signature: the rescue requeues at once
+// instead of waiting for a wake-up that never comes.
+// ---------------------------------------------------------------------------
+
+fn nuevo_merge(head: &str, pr: u64, ticket: &str) -> Nuevo {
+    let mut n = nuevo(head, "merge", ticket);
+    n.sha = Some(head.to_string());
+    n.head = Some(head.to_string());
+    n.pr = Some(pr);
+    n
+}
+
+fn firma_registrada(gestion: &Path, pr: u64, head: &str) {
+    let ses = cola_io::sesiones(gestion).unwrap();
+    std::fs::write(
+        ses.join("aprobaciones.jsonl"),
+        format!("{{\"pr\":{pr},\"sha\":\"{head}\",\"por\":\"tecnica\"}}\n"),
+    )
+    .unwrap();
+}
+
+fn falta_firma(pr: u64, head: &str) -> String {
+    format!("faltan aprobaciones tecnica para PR #{pr} sobre HEAD {head}; registra con: aprobar")
+}
+
+#[test]
+fn rescue_requeues_a_signature_red_when_the_signature_landed_mid_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let head = "h".repeat(40);
+    cola_io::enqueue(dir.path(), nuevo_merge(&head, 7, "T-7"), "t").unwrap();
+    let tomada = cola_io::claim(dir.path(), 1, 0, false, MUERTO)
+        .unwrap()
+        .unwrap();
+    cola_io::record_verdict(dir.path(), &tomada.id, "rojo", &falta_firma(7, &head), 5.0).unwrap();
+    firma_registrada(dir.path(), 7, &head);
+    let hechos = paso::rescatar(dir.path(), 6.0, "2030-01-01T00:00:00+00:00").unwrap();
+    let filas = cola_io::leer(dir.path()).unwrap();
+    assert_eq!(filas.len(), 2);
+    let vieja = filas.iter().find(|p| p.id == tomada.id).unwrap();
+    assert_eq!(vieja.estado, "rojo");
+    assert_eq!(
+        vieja.resto.get("detalle").and_then(Value::as_str),
+        Some(falta_firma(7, &head).as_str())
+    );
+    let nueva = filas.iter().find(|p| p.estado == "encolado").unwrap();
+    assert_eq!(nueva.pr, Some(7));
+    assert_eq!(nueva.head.as_deref(), Some(head.as_str()));
+    assert_eq!(
+        nueva.resto.get("reencolado_de"),
+        Some(&Value::from(tomada.id.clone()))
+    );
+    assert!(filas.iter().all(|p| p.estado != "espera"));
+    assert!(hechos.contains(&(tomada.id.clone(), "rojo".to_string())));
+    assert!(hechos.contains(&(nueva.id.clone(), "encolado".to_string())));
+}
+
+#[test]
+fn rescue_waits_for_the_signature_when_none_landed_mid_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let head = "h".repeat(40);
+    cola_io::enqueue(dir.path(), nuevo_merge(&head, 7, "T-7"), "t").unwrap();
+    let tomada = cola_io::claim(dir.path(), 1, 0, false, MUERTO)
+        .unwrap()
+        .unwrap();
+    cola_io::record_verdict(dir.path(), &tomada.id, "rojo", &falta_firma(7, &head), 5.0).unwrap();
+    let hechos = paso::rescatar(dir.path(), 6.0, "2030-01-01T00:00:00+00:00").unwrap();
+    let filas = cola_io::leer(dir.path()).unwrap();
+    assert_eq!(filas.len(), 1);
+    assert_eq!(filas[0].estado, "espera");
+    assert_eq!(
+        filas[0].resto.get("espera").and_then(Value::as_str),
+        Some("firma")
+    );
+    assert_eq!(hechos, vec![(tomada.id.clone(), "espera".to_string())]);
+}
+
+#[test]
+fn rescue_leaves_a_signature_retry_failing_again_in_wait_instead_of_requeueing() {
+    // M-93416: the retry queued by the rescue above runs and fails again
+    // for the signature with the same recorded rows (`hay_firma` true but
+    // `firmar::exigir` still red): it waits, no new row. Only a new
+    // signature (`aprobar` → `reencolar_por_firma`) wakes it.
+    let dir = tempfile::tempdir().unwrap();
+    let head = "h".repeat(40);
+    cola_io::enqueue(dir.path(), nuevo_merge(&head, 7, "T-7"), "t").unwrap();
+    let primera = cola_io::claim(dir.path(), 1, 0, false, MUERTO)
+        .unwrap()
+        .unwrap();
+    cola_io::record_verdict(dir.path(), &primera.id, "rojo", &falta_firma(7, &head), 5.0).unwrap();
+    firma_registrada(dir.path(), 7, &head);
+    let _ = paso::rescatar(dir.path(), 6.0, "2030-01-01T00:00:00+00:00").unwrap();
+    let reintento = cola_io::leer(dir.path())
+        .unwrap()
+        .into_iter()
+        .find(|p| p.estado == "encolado")
+        .expect("rescue requeued the first red");
+    let tomada = cola_io::claim(dir.path(), 1, 0, false, MUERTO)
+        .unwrap()
+        .unwrap();
+    assert_eq!(tomada.id, reintento.id);
+    cola_io::record_verdict(dir.path(), &tomada.id, "rojo", &falta_firma(7, &head), 7.0).unwrap();
+    let hechos = paso::rescatar(dir.path(), 8.0, "2030-01-01T00:01:00+00:00").unwrap();
+    let filas = cola_io::leer(dir.path()).unwrap();
+    assert_eq!(filas.len(), 2);
+    assert!(filas.iter().all(|p| p.estado != "encolado"));
+    let fila = filas.iter().find(|p| p.id == tomada.id).unwrap();
+    assert_eq!(fila.estado, "espera");
+    assert_eq!(
+        fila.resto.get("espera").and_then(Value::as_str),
+        Some("firma")
+    );
+    assert_eq!(
+        fila.resto.get("motivo").and_then(Value::as_str),
+        Some("espera: firma")
+    );
+    assert_eq!(hechos, vec![(tomada.id.clone(), "espera".to_string())]);
+}
