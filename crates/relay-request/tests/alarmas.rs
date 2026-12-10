@@ -208,6 +208,32 @@ fn a_lock_refusal_asks_the_authorization_holder() {
     assert!(!d.path().join(".sesiones/estado-avisos.jsonl").exists());
 }
 
+/// MERGE-MOTIVO-PERDIDO: a precheck refusal names the rejecting rule
+/// verbatim instead of `merge rojo · 0 tests`.
+#[test]
+fn a_precheck_refusal_names_the_rejecting_rule_verbatim() {
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "pr-rojo", "m1");
+    let motivo = "test-types rule 2 (D-334): name with incident id (m1447) at tests/test_m1447.py:2. Rename without the id.";
+    let t = alarma_merge_rojo(&root, &fila, "rechazado", motivo, &m)
+        .unwrap()
+        .unwrap();
+    assert!(t.contains("test-types rule 2 (D-334)"), "{t}");
+    assert!(!t.contains("0 tests"), "{t}");
+    assert!(!t.contains("merge rojo"), "{t}");
+    assert!(!t.contains('\n'), "{t}");
+    assert!(t.len() <= 160, "{t}");
+    assert!(
+        t.contains(&format!("relay gate_cola estado {}", fila.id)),
+        "{t}"
+    );
+    assert_eq!(sin_leer(&root, "PM-x").len(), 1);
+    // Idempotent: the same refusal notices once.
+    assert!(alarma_merge_rojo(&root, &fila, "rechazado", motivo, &m)
+        .unwrap()
+        .is_none());
+}
+
 #[test]
 fn an_infra_interruption_notices_once() {
     let (_d, root, fila) = gestion();

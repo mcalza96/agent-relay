@@ -160,3 +160,99 @@ fn only_the_owner_pm_or_the_po_reviews_a_delivered_receipt() {
     let e = como(&c, PM, "devuelve", "").unwrap_err();
     assert!(!e.is_empty());
 }
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let o = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// MERGE-MOTIVO-PERDIDO: `ok` over a PR whose precheck rejects reports the
+/// literal motive in `merge_auto` instead of a bare `merge-rechazado`.
+#[test]
+fn ok_with_a_rejecting_precheck_reports_the_motive() {
+    let d = tempfile::TempDir::new().unwrap();
+    let base = std::fs::canonicalize(d.path()).unwrap();
+    let project = base.join("app");
+    let gestion = base.join("gestion");
+    let root = gestion.join("inbox");
+    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
+    std::fs::create_dir_all(gestion.join("epic-x")).unwrap();
+    git(&project, &["init", "-q", "-b", "main"]);
+    git(&project, &["config", "user.email", "t@t"]);
+    git(&project, &["config", "user.name", "t"]);
+    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
+    git(&project, &["add", "."]);
+    git(&project, &["commit", "-qm", "base"]);
+    let main = git(&project, &["rev-parse", "HEAD"]);
+    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+    // Production delta plus a test named with an incident id: rule 1 stays
+    // out (the diff touches a module), rule 2 fires.
+    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
+    std::fs::create_dir_all(project.join("tests")).unwrap();
+    std::fs::write(
+        project.join("tests/test_m1447.py"),
+        "def test_m1447_rechazo():\n    assert True\n",
+    )
+    .unwrap();
+    git(&project, &["add", "."]);
+    git(&project, &["commit", "-qam", "pr"]);
+    let head = git(&project, &["rev-parse", "HEAD"]);
+    std::fs::write(
+        project.join(".agent-relay/proyecto.toml"),
+        format!("gestion = \"{}\"\nui = false\n", gestion.display()),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".lanzar/log"),
+        format!(
+            "{}\n",
+            json!({"id": "T-1", "ticket": "T", "pm": PM, "project": project})
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".lanzar/T-1.delivery"),
+        json!({"id": "T-1", "commit": COMMIT, "pr": 7, "pr_head": head,
+               "status": "delivered", "project": project})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(gestion.join("epic-x/STATUS.md"), "| T-1 | reported |\n").unwrap();
+    std::fs::write(
+        gestion.join(".sesiones/aprobaciones.jsonl"),
+        format!("{}\n", json!({"pr": 7, "sha": head, "por": "tecnica"})),
+    )
+    .unwrap();
+    let c = Caso {
+        _d: d,
+        root,
+        gestion,
+    };
+    let hecho = como(&c, PM, "ok", "").unwrap();
+    assert_eq!(
+        hecho.fila["merge_auto"]["estado"], "merge-rechazado",
+        "{}",
+        hecho.fila
+    );
+    assert!(
+        hecho.fila["merge_auto"]["motivo"]
+            .as_str()
+            .is_some_and(|m| m.contains("test-types rule 2 (D-334)")),
+        "{}",
+        hecho.fila
+    );
+}
