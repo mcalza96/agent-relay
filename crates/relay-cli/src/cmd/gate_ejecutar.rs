@@ -348,32 +348,26 @@ fn constancia(valor: Value) -> String {
         .unwrap_or_default()
 }
 
-/// Project the delivered receipt after a green selection.
+/// Mark the receipt delivered after a green selection.
+///
+/// Goes through the receipt writer, which merges into the live receipt: the
+/// launch identity (`project`, `branch`, `base`, `directory`, `session`...)
+/// stays, so `registrar-pr`, `integrar` and `descartar` still match it.
 fn proyectar_entregado(fila: &Entrada, sha: &str) -> Result<(), String> {
     let (Some(root), Some(id)) = (raiz_de(fila), texto(fila, "request_id")) else {
         return Ok(());
     };
-    let pid = relay_core::ids::PedidoId::nuevo(&id).map_err(|e| e.to_string())?;
-    let ruta = relay_log::ruta_db(&root);
-    let mut base = relay_log::conectar(&ruta).map_err(|e| format!("no database ({e})"))?;
     let mut datos = Map::new();
-    datos.insert("status".to_string(), Value::from("delivered"));
     datos.insert("commit".to_string(), Value::from(sha));
     if let Some(ticket) = fila.ticket.clone() {
         datos.insert("ticket".to_string(), Value::from(ticket));
     }
-    let origen = origen_unico(&base, &id);
-    relay_log::proyectar_recibo(
-        &mut base,
-        &root,
-        &pid,
-        &Value::Object(datos),
-        &ahora_iso(),
-        "gate-cola",
-        &origen,
-    )
-    .map(|_| ())
-    .map_err(|e| e.to_string())
+    let cambio = relay_request::recibo_escritor::Cambio {
+        a: Some("delivered".to_string()),
+        datos,
+        ..Default::default()
+    };
+    relay_request::recibo_escritor::actualizar(&root, &id, &cambio, "gate-cola").map(|_| ())
 }
 
 /// `origen` is UNIQUE in `eventos`: number every write, like the other writers.
@@ -1074,7 +1068,15 @@ mod tests {
             .unwrap();
         let head = String::from_utf8_lossy(&out.stdout).trim().to_string();
         let root = inbox.path().join("inbox");
-        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+        let identidad = json!({"id": "EJ-1--PM-x--1", "status": "en_gate", "project": p,
+            "branch": "dev/EJ-1--PM-x--1", "base": head, "gestion": gestion.path(),
+            "directory": p, "session": "ses-1"});
+        std::fs::write(
+            root.join(".lanzar").join("EJ-1--PM-x--1.delivery"),
+            identidad.to_string(),
+        )
+        .unwrap();
         let produccion = Produccion {
             tool: p.to_path_buf(),
         };
@@ -1097,6 +1099,27 @@ mod tests {
                 .is_file(),
             "the green delivery projects its receipt"
         );
+        // A green gate merges into the receipt: the launch identity stays,
+        // or registrar-pr / integrar / descartar reject the delivery.
+        let recibo: Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join(".lanzar").join("EJ-1--PM-x--1.delivery")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(recibo["status"], "delivered");
+        assert_eq!(recibo["commit"], Value::from(head.clone()));
+        for clave in [
+            "project",
+            "branch",
+            "base",
+            "gestion",
+            "directory",
+            "session",
+        ] {
+            assert_eq!(
+                recibo[clave], identidad[clave],
+                "{clave} survives the green gate"
+            );
+        }
         let libro: Vec<Value> = std::fs::read_to_string(delivery::book_path(gestion.path()))
             .unwrap()
             .lines()
