@@ -8,7 +8,7 @@ use relay_engine::merge_encolar::{
 };
 use relay_engine::merge_previo::Previo;
 use relay_git::arbol::GitCli;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -158,4 +158,266 @@ fn a_signed_merge_queues_one_merge_row_with_its_origin() {
     assert_eq!(fila.pr, Some(7));
     assert_eq!(fila.clase.as_deref(), Some("mejora"));
     assert_eq!(fila.resto["origen"], json!({"request_id": "T-1", "pr": 7}));
+}
+
+// ---------------------------------------------------------------------------
+// FIRMA-REENCOLA-MERGE: una firma posterior a un merge rojo por «falta de
+// firma» lo vuelve a encolar; una fila viva no se reporta como encolada y
+// un rojo por otro motivo no cambia.
+// ---------------------------------------------------------------------------
+
+use relay_engine::aprobar::{aprobar, Aprobacion};
+use relay_engine::firmante::{Firmante, Sistema};
+use std::collections::HashMap;
+
+struct Nadie;
+
+impl Sistema for Nadie {
+    fn var(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn yo(&self) -> i64 {
+        1
+    }
+    fn tabla(&self) -> Option<HashMap<String, (i64, String)>> {
+        None
+    }
+    fn inicio(&self, _: i64) -> Option<String> {
+        None
+    }
+}
+
+struct CasoFirma {
+    _d: tempfile::TempDir,
+    gestion: PathBuf,
+    root: PathBuf,
+    project: PathBuf,
+    head: String,
+}
+
+fn caso_firma() -> CasoFirma {
+    let d = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(d.path()).unwrap();
+    let gestion = base.join("gestion");
+    let root = gestion.join("inbox");
+    let project = base.join("app");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
+    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+    git(&project, &["init", "-q", "-b", "main"]);
+    git(&project, &["config", "user.email", "t@t"]);
+    git(&project, &["config", "user.name", "t"]);
+    // Sin UI pero con zona protegida: la firma tecnica es exigible y el
+    // juicio es determinista (no depende de globs ni del ticket).
+    std::fs::write(
+        project.join(".agent-relay/proyecto.toml"),
+        format!(
+            "gestion = \"{}\"\nui = false\n[firma]\nzonas = [\"a.txt\"]\n",
+            gestion.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
+    git(&project, &["add", "."]);
+    git(&project, &["commit", "-qm", "base"]);
+    let main = git(&project, &["rev-parse", "HEAD"]);
+    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
+    git(&project, &["commit", "-qam", "pr"]);
+    let head = git(&project, &["rev-parse", "HEAD"]);
+    std::fs::write(
+        root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".lanzar/log"),
+        format!("{}\n", json!({"id": "T-1", "project": project})),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".lanzar/T-1.delivery"),
+        json!({"id": "T-1", "pr": 7, "status": "delivered",
+               "pr_head": head, "project": project, "commit": "c1"})
+        .to_string(),
+    )
+    .unwrap();
+    CasoFirma {
+        _d: d,
+        gestion,
+        root,
+        project,
+        head,
+    }
+}
+
+fn firmar(c: &CasoFirma, sha: &str) -> Result<Value, String> {
+    let s = Nadie;
+    let f = Firmante {
+        root: &c.root,
+        adapters: &[],
+        propio: "opencode",
+        sistema: &s,
+    };
+    let forja = FalsoGitHub::default();
+    aprobar(&Aprobacion {
+        root: &c.root,
+        pr: 7,
+        sha,
+        nota: None,
+        candados_ok: None,
+        sin_preview: false,
+        buzon: "claude",
+        firmante: &f,
+        git: &GitCli,
+        forja: &forja,
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+}
+
+fn filas_cola(c: &CasoFirma) -> Vec<relay_gate::cola::Entrada> {
+    relay_gate::cola_io::leer(&c.gestion).unwrap()
+}
+
+/// Una fila de merge en el estado dado para el head del caso.
+fn escribir_fila(c: &CasoFirma, id: &str, seq: u64, estado: &str, extra: Value) {
+    let mut fila = json!({
+        "id": id, "seq": seq, "proyecto": "app", "project": c.project,
+        "sha": c.head, "head": c.head, "pr": 7, "tipo": "merge",
+        "etapa": "merge", "clase": "mejora", "ticket": "T-1",
+        "quien": "PM-x", "estado": estado, "encolado_ts": 1_700_000_000.0,
+        "reintentos": 0, "veredicto": null,
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        fila[k] = v.clone();
+    }
+    let fila: relay_gate::cola::Entrada = serde_json::from_value(fila).unwrap();
+    relay_gate::cola_io::escribir(&c.gestion, &[fila]).unwrap();
+}
+
+fn receta_falta_firma(c: &CasoFirma) -> String {
+    format!(
+        "faltan aprobaciones tecnica para PR #7 sobre HEAD {}; registra con: \
+         dev_worktree.py aprobar {} --pr 7 --sha {}",
+        &c.head[..12],
+        c.root.display(),
+        c.head
+    )
+}
+
+#[test]
+fn firmar_con_fila_viva_encola_una_vez_y_no_reporta_encolado_de_nuevo() {
+    let c = caso_firma();
+    let primera = firmar(&c, &c.head).unwrap();
+    assert_eq!(
+        primera["merge_auto"],
+        json!({"estado": "merge-encolado", "gate_pedido": "G-1"}),
+        "{primera}"
+    );
+    // La segunda firma (el mismo head ya firmado) ve la fila viva: no
+    // encola de nuevo y no devuelve `merge-encolado` con solo verla.
+    let segunda = firmar(&c, &c.head).unwrap();
+    assert!(segunda.get("merge_auto").is_none(), "{segunda}");
+    let filas = filas_cola(&c);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].estado, "encolado");
+}
+
+#[test]
+fn un_rojo_por_falta_de_firma_se_reencola_con_la_firma_de_ese_head() {
+    let c = caso_firma();
+    escribir_fila(
+        &c,
+        "G-1",
+        1,
+        "rojo",
+        json!({"detalle": receta_falta_firma(&c)}),
+    );
+    let fila = firmar(&c, &c.head).unwrap();
+    let nueva = fila["merge_auto"]["gate_pedido"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(fila["merge_auto"]["estado"], "merge-encolado", "{fila}");
+    assert_eq!(nueva, "G-2", "{fila}");
+    let filas = filas_cola(&c);
+    assert_eq!(filas.len(), 2, "{filas:?}");
+    let vieja = filas.iter().find(|f| f.id == "G-1").unwrap();
+    assert_eq!(vieja.estado, "rojo");
+    let reencolada = filas.iter().find(|f| f.id == "G-2").unwrap();
+    assert_eq!(reencolada.estado, "encolado");
+    assert_eq!(reencolada.pr, Some(7));
+    assert_eq!(
+        relay_gate::cola::head_de(reencolada).unwrap_or_default(),
+        c.head
+    );
+    assert!(reencolada.resto.get("detalle").is_none(), "{reencolada:?}");
+}
+
+#[test]
+fn una_espera_de_firma_se_reencola_con_la_firma_de_ese_head() {
+    let c = caso_firma();
+    escribir_fila(
+        &c,
+        "G-1",
+        1,
+        "espera",
+        json!({"espera": "firma", "motivo": "espera: firma",
+               "detalle": receta_falta_firma(&c)}),
+    );
+    let fila = firmar(&c, &c.head).unwrap();
+    assert_eq!(fila["merge_auto"]["estado"], "merge-encolado", "{fila}");
+    assert_eq!(
+        fila["merge_auto"]["gate_pedido"]
+            .as_str()
+            .unwrap_or_default(),
+        "G-2",
+        "{fila}"
+    );
+    let filas = filas_cola(&c);
+    assert_eq!(filas.len(), 2, "{filas:?}");
+    assert_eq!(
+        filas.iter().find(|f| f.id == "G-2").unwrap().estado,
+        "encolado"
+    );
+}
+
+#[test]
+fn la_firma_de_otro_head_no_reencola() {
+    let c = caso_firma();
+    escribir_fila(
+        &c,
+        "G-1",
+        1,
+        "espera",
+        json!({"espera": "firma", "motivo": "espera: firma",
+               "detalle": receta_falta_firma(&c)}),
+    );
+    let otro = "c".repeat(40);
+    let fila = firmar(&c, &otro).unwrap();
+    assert!(fila.get("merge_auto").is_none(), "{fila}");
+    let filas = filas_cola(&c);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].estado, "espera");
+    assert!(
+        filas[0].resto.get("reencolado_firma").is_none(),
+        "{filas:?}"
+    );
+}
+
+#[test]
+fn un_rojo_por_tests_no_se_reencola() {
+    let c = caso_firma();
+    escribir_fila(
+        &c,
+        "G-1",
+        1,
+        "rojo",
+        json!({"detalle": "rojo · tests fallidos: test_x"}),
+    );
+    let fila = firmar(&c, &c.head).unwrap();
+    assert!(fila.get("merge_auto").is_none(), "{fila}");
+    let filas = filas_cola(&c);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].estado, "rojo");
 }

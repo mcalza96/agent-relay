@@ -15,6 +15,7 @@ use crate::registro_preview::registrar_sin_preview;
 use relay_avisos::envio::{enviar, Envio};
 use relay_config::proyecto;
 use relay_core::GitHub;
+use relay_gate::cola_reintento::{reencolar_por_firma, FirmaFila};
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, ruta_recibo, Cambio};
 use relay_request::recibos;
@@ -226,11 +227,10 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     if let Some(motivo) = a.candados_ok.map(str::trim).filter(|m| !m.is_empty()) {
         sellar_candados(a, motivo, firma.as_ref())?;
     }
-    let fecha = relay_gate::delivery::iso_utc(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs()),
-    );
+    let ahora_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let fecha = relay_gate::delivery::iso_utc(ahora_ts as u64);
     let mut fila = Map::new();
     fila.insert("pr".into(), json!(a.pr));
     fila.insert("sha".into(), json!(a.sha));
@@ -267,14 +267,30 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         .open(&ruta)
         .map_err(|e| format!("{}: {e}", ruta.display()))?;
     writeln!(f, "{}", Value::Object(fila.clone())).map_err(|e| e.to_string())?;
-    let auto = merge_si_cumple(&Auto {
-        root: a.root,
-        pr: a.pr,
-        sha: Some(a.sha),
-        git: a.git,
-        forja: a.forja,
-        relay: a.relay,
-    })?;
+    // FIRMA-REENCOLA-MERGE: the signature may land after the merge already
+    // failed for lack of it. The queue row of this PR and head decides in
+    // the same step: a wait or red for lack of signature goes back to the
+    // queue (only then is `merge-encolado` reported); a live row picks the
+    // signature up when its run starts; a red for another motive stays.
+    // Either way the signature alone reports no `merge_auto`.
+    let cola_gestion = a.root.parent().unwrap_or(a.root);
+    let auto = match reencolar_por_firma(cola_gestion, a.pr, a.sha, ahora_ts, &fecha)
+        .map_err(|e| e.to_string())?
+    {
+        FirmaFila::Reencolada(id) => {
+            crate::merge_encolar::despertar_drenador(cola_gestion, a.relay);
+            Some(Resultado::Encolado(id))
+        }
+        FirmaFila::Viva(_) | FirmaFila::RojaOtra(_) => None,
+        FirmaFila::Nada => merge_si_cumple(&Auto {
+            root: a.root,
+            pr: a.pr,
+            sha: Some(a.sha),
+            git: a.git,
+            forja: a.forja,
+            relay: a.relay,
+        })?,
+    };
     if let Some(r) = &auto {
         fila.insert("merge_auto".into(), resultado_json(r));
     }

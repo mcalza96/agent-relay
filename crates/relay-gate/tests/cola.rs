@@ -767,3 +767,54 @@ fn a_merge_held_for_a_red_main_stays_on_hold_when_the_worker_reports_red() {
     cola::terminar(&mut pedidos, &id, "ok", Some("verde".into()), 0.0);
     assert_eq!(pedidos[0].estado, "ok");
 }
+
+#[test]
+fn un_rojo_por_falta_de_firma_espera_la_firma_de_ese_head() {
+    // FIRMA-REENCOLA-MERGE: a merge red for lack of signature is not
+    // definitive: the row waits for the signature on its head.
+    let mut pedidos = Vec::new();
+    let mut n = nuevo(&"f".repeat(40), "merge", Some(7), Some("T-7"));
+    n.head = Some("head-7".to_string());
+    cola::encolar(&mut pedidos, n).expect("encolar valido");
+    let id = pedidos[0].id.clone();
+    let ts = pedidos[0].encolado_ts;
+    cola::terminar(
+        &mut pedidos,
+        &id,
+        "rojo",
+        Some(
+            "faltan aprobaciones tecnica para PR #7 sobre HEAD head-7; registra con: aprobar"
+                .into(),
+        ),
+        ts,
+    );
+    assert_eq!(pedidos[0].estado, "espera");
+    assert_eq!(
+        pedidos[0].resto.get("espera").and_then(Value::as_str),
+        Some("firma")
+    );
+    assert_eq!(
+        pedidos[0].resto.get("motivo").and_then(Value::as_str),
+        Some("espera: firma")
+    );
+    assert_eq!(pedidos[0].head.as_deref(), Some("head-7"));
+    assert!(invariante_i4(&pedidos));
+}
+
+#[test]
+fn un_rojo_por_tests_sigue_rojo() {
+    // FIRMA-REENCOLA-MERGE: a red for another motive does not change.
+    let mut pedidos = Vec::new();
+    let e = encolar_fila(&mut pedidos, &"e".repeat(40), "merge");
+    let id = pedidos[e.indice].id.clone();
+    let ts = pedidos[e.indice].encolado_ts;
+    cola::terminar(
+        &mut pedidos,
+        &id,
+        "rojo",
+        Some("rojo · tests fallidos: t_x".into()),
+        ts,
+    );
+    assert_eq!(pedidos[0].estado, "rojo");
+    assert!(invariante_i4(&pedidos));
+}

@@ -48,6 +48,33 @@ pub fn terminar(
         // I4 by construction: a merge never dies silently.
         return esperar(pedidos, id, "", vec!["sin-veredicto".to_string()]);
     }
+    // FIRMA-REENCOLA-MERGE: a merge red for lack of signature is not
+    // definitive: the row waits for the signature on this head, keeping
+    // the recipe as its detail; `aprobar` requeues it when it lands.
+    if pedidos[i].tipo == "merge"
+        && estado == "rojo"
+        && detalle.as_deref().is_some_and(crate::cola::falta_firma)
+    {
+        pedidos[i].estado = "espera".to_string();
+        pedidos[i].espera_main_sha = None;
+        pedidos[i].espera_tests.clear();
+        pedidos[i].resto.insert(
+            "espera".to_string(),
+            Value::String(crate::cola::ESPERA_FIRMA.to_string()),
+        );
+        pedidos[i].resto.insert(
+            "motivo".to_string(),
+            Value::String(crate::cola::MOTIVO_ESPERA_FIRMA.to_string()),
+        );
+        if let Some(d) = detalle {
+            pedidos[i]
+                .resto
+                .insert("detalle".to_string(), Value::String(d));
+        } else {
+            pedidos[i].resto.remove("detalle");
+        }
+        return Some(i);
+    }
     pedidos[i].estado = estado;
     if let Some(d) = detalle {
         pedidos[i]
