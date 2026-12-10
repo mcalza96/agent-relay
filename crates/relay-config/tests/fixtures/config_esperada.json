@@ -255,6 +255,7 @@
     "pm_rotar_tokens": 150000000,
     "pm_vivo_min": 10,
     "po_espera_min": 10,
+    "pr_quieta_min": 30,
     "pt_fallos_max": 0,
     "pt_test_max_s": 10,
     "recent_ms": 1800000,
