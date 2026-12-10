@@ -13,29 +13,79 @@ use crate::vida::Estado;
 /// Queue suffixes in the Python order (`store._SUFIJOS_COLA`).
 const SUFIJOS_COLA: [&str; 4] = [".json", ".json.claim", ".json.blocked", ".json.discarded"];
 
-/// The queue suffix state of `pid` (or of `ticket` without an id).
-#[must_use]
-pub fn en_cola(root: &Path, pid: Option<&str>, ticket: Option<&str>) -> Option<Estado> {
-    let mut nombres: Vec<String> = std::fs::read_dir(qdir(root))
-        .ok()?
+/// The sources of [`crate::vida`] read once, for a caller that judges many
+/// requests in one pass (the machine quota walks the whole launch log).
+/// Before, every entry re-read the queue directory, the gate queue and the
+/// approvals: with ~500 entries a launcher tick parsed `gate-cola.jsonl`
+/// about a thousand times and held a core for a minute (2026-12-09).
+pub struct Lecturas {
+    cola: Vec<(String, Value)>,
+    gate: Vec<relay_gate::cola::Entrada>,
+    firmas: Vec<Value>,
+}
+
+impl Lecturas {
+    /// Reads the queue of `root` and the gate queue and approvals of its gestion.
+    #[must_use]
+    pub fn leer(root: &Path) -> Self {
+        let gestion = root.parent().unwrap_or(root);
+        Self {
+            cola: cola_leida(root),
+            gate: relay_gate::cola_io::leer(gestion).unwrap_or_default(),
+            firmas: firmas(gestion),
+        }
+    }
+
+    /// [`en_cola`] over this read.
+    #[must_use]
+    pub fn en_cola(&self, pid: Option<&str>, ticket: Option<&str>) -> Option<Estado> {
+        en_cola_de(&self.cola, pid, ticket)
+    }
+
+    /// [`en_gate`] over this read.
+    #[must_use]
+    pub fn en_gate(&self, pid: Option<&str>, ticket: Option<&str>) -> bool {
+        en_gate_de(&self.gate, pid, ticket)
+    }
+
+    /// [`firmado`] over this read.
+    #[must_use]
+    pub fn firmado(&self, pr: &Value) -> bool {
+        firmado_de(&self.firmas, pr)
+    }
+}
+
+/// The queue files of `root` with a queue suffix, by name, parsed.
+fn cola_leida(root: &Path) -> Vec<(String, Value)> {
+    let Ok(dir) = std::fs::read_dir(qdir(root)) else {
+        return Vec::new();
+    };
+    let mut nombres: Vec<String> = dir
         .filter_map(Result::ok)
         .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| SUFIJOS_COLA.iter().any(|s| n.ends_with(s)))
         .collect();
     nombres.sort();
+    nombres
+        .into_iter()
+        .filter_map(|n| {
+            let datos = std::fs::read_to_string(qdir(root).join(&n))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .filter(Value::is_object)?;
+            Some((n, datos))
+        })
+        .collect()
+}
+
+fn en_cola_de(cola: &[(String, Value)], pid: Option<&str>, ticket: Option<&str>) -> Option<Estado> {
     for sufijo in SUFIJOS_COLA {
         let estado = match sufijo {
             ".json.discarded" => Estado::Descartado,
             ".json.blocked" => Estado::Bloqueado,
             _ => Estado::Encolado,
         };
-        for nombre in nombres.iter().filter(|n| n.ends_with(sufijo)) {
-            let Some(datos) = std::fs::read_to_string(qdir(root).join(nombre))
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                .filter(Value::is_object)
-            else {
-                continue;
-            };
+        for (nombre, datos) in cola.iter().filter(|(n, _)| n.ends_with(sufijo)) {
             let base = nombre.split(".json").next().unwrap_or("");
             let campo = |k: &str| datos.get(k).and_then(Value::as_str);
             let es = match pid {
@@ -50,15 +100,20 @@ pub fn en_cola(root: &Path, pid: Option<&str>, ticket: Option<&str>) -> Option<E
     None
 }
 
-/// A live `entrega` of `pid` (or `ticket`) waits in the gate queue of `gestion`.
+/// The queue suffix state of `pid` (or of `ticket` without an id).
 #[must_use]
-pub fn en_gate(gestion: &Path, pid: Option<&str>, ticket: Option<&str>) -> bool {
+pub fn en_cola(root: &Path, pid: Option<&str>, ticket: Option<&str>) -> Option<Estado> {
+    en_cola_de(&cola_leida(root), pid, ticket)
+}
+
+fn en_gate_de(
+    filas: &[relay_gate::cola::Entrada],
+    pid: Option<&str>,
+    ticket: Option<&str>,
+) -> bool {
     if pid.is_none() && ticket.is_none() {
         return false;
     }
-    let Ok(filas) = relay_gate::cola_io::leer(gestion) else {
-        return false;
-    };
     filas.iter().any(|f| {
         let pedido = f.resto.get("request_id").and_then(Value::as_str);
         f.tipo == "entrega"
@@ -68,6 +123,15 @@ pub fn en_gate(gestion: &Path, pid: Option<&str>, ticket: Option<&str>) -> bool 
                 None => f.ticket.as_deref() == ticket,
             }
     })
+}
+
+/// A live `entrega` of `pid` (or `ticket`) waits in the gate queue of `gestion`.
+#[must_use]
+pub fn en_gate(gestion: &Path, pid: Option<&str>, ticket: Option<&str>) -> bool {
+    if pid.is_none() && ticket.is_none() {
+        return false;
+    }
+    relay_gate::cola_io::leer(gestion).is_ok_and(|filas| en_gate_de(&filas, pid, ticket))
 }
 
 /// Sessions the reap already processed (`.lanzar/.aviso-dev`).
@@ -82,19 +146,25 @@ pub fn procesados(root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
+fn firmas(gestion: &Path) -> Vec<Value> {
+    std::fs::read_to_string(gestion.join(".sesiones/aprobaciones.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect()
+}
+
+fn firmado_de(firmas: &[Value], pr: &Value) -> bool {
+    firmas.iter().any(|f| {
+        f.get("pr") == Some(pr)
+            && matches!(f.get("por").and_then(Value::as_str), Some("po" | "tecnica"))
+    })
+}
+
 /// The PR carries the role signature in `gestion/.sesiones/aprobaciones.jsonl`.
 #[must_use]
 pub fn firmado(gestion: &Path, pr: &Value) -> bool {
-    let Ok(texto) = std::fs::read_to_string(gestion.join(".sesiones/aprobaciones.jsonl")) else {
-        return false;
-    };
-    texto
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .any(|f| {
-            f.get("pr") == Some(pr)
-                && matches!(f.get("por").and_then(Value::as_str), Some("po" | "tecnica"))
-        })
+    firmado_de(&firmas(gestion), pr)
 }
 
 /// Bridge `vida.estado` (owner 2026-12-08, c2): the state of one request
