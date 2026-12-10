@@ -184,3 +184,19 @@ fn off_main_is_refused_and_live_work_keeps_the_line() {
     assert_eq!(plan["vivos"], json!(["T-2--PM--002"]));
     assert_eq!(plan["sin_retiro"], json!(true));
 }
+
+/// FLUJO-CIERRE-WEB-MERGE criterio 1: un merge web-directo nunca escribe
+/// `linea_integrada`; el commit del recibo ancestro del merge cierra igual y
+/// la rama se retira.
+#[test]
+fn a_web_merge_without_linea_integrada_still_closes() {
+    let l = linea();
+    let tip = l.tip();
+    l.recibo("T-9--PM--009", json!({"commit": tip, "pr_head": tip}));
+    let sha = l.mergear();
+    let plan = decidir_cierre(&l.root, "x", &sha, Some(&tip), Some(&tip), &[]).unwrap();
+    assert_eq!(
+        plan,
+        json!({"cerrar": ["T-9--PM--009"], "quedan": [], "vivos": [], "sin_retiro": false})
+    );
+}
