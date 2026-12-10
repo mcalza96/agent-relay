@@ -1,22 +1,37 @@
 """Identidad persistente de las sesiones principales de Agent Relay.
 
-Registro unico (EJEC-0H): buzon -> {harness, id} en `.pm-sessions.json`.
-El propio escribe aqui con su harness; otros harnesses por `registrar`.
-Plano o sin harness (legado) se lee como el propio.
+PUENTE RUST-55: el registro vive en el binario (`relay sesiones`,
+`relay-harness::sesiones`); aqui queda la misma API y cada decision sale
+del `relay` por `core/rust_puente.py`. Sin logica: la evidencia (buzon,
+tienda, config) se reune aqui y los efectos de proceso (crear sesion,
+renovar, despertar) los ejecutan los llamadores.
 """
 from contextlib import contextmanager
+import datetime
 import fcntl
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
 import uuid
 
 import core.config as gestion
 import wakeup.wake_core as despertar_nucleo
-from core.records import REGISTRO_SESIONES, sesiones  # CORTE-CAPAS-MAILBOX: capa 0
+from core.records import REGISTRO_SESIONES
+from core import rust_puente as _puente
+
+
+def _ahora_iso() -> str:
+    return datetime.datetime.now().astimezone().isoformat()
+
+
+def _operar(operacion: str, carga: dict):
+    """Una decision del registro; el `ValueError` trae el mensaje Python integro."""
+    respuesta = _puente.llamar(f"sesiones {operacion}", carga)
+    if isinstance(respuesta, dict) and "error" in respuesta:
+        raise ValueError(respuesta["error"])
+    return respuesta
 
 
 def _anotar_relevo(root: str, pm: str, old: str, new: str) -> None:
@@ -35,7 +50,9 @@ def _propio():
     import harness
     return harness.propio()
 
+
 _TABLA = None
+
 
 def _tabla_sesiones():
     """Tabla declarada por las MARCAS del puerto del harness propio."""
@@ -48,6 +65,7 @@ def _tabla_sesiones():
         if not _TABLA: raise ValueError("sin tabla de sesiones declarada por el puerto")
     return _TABLA
 
+
 def managed(pm: str) -> bool:
     """¿ Este buzón tiene sesión gestionada? La regla vive en Rust.
 
@@ -58,11 +76,20 @@ def managed(pm: str) -> bool:
     return bool(despertar_nucleo.ficha(pm)["gestionada"])
 
 
-registry = sesiones  # CORTE-CAPAS-MAILBOX: única definición, en core.records
+def _mostrar(root: str) -> dict:
+    return _operar("show", {"op": "show", "root": root})["records"]
+
+
+def registry(root: str) -> dict:
+    """La proyección del registro; la única definición vive en el binario."""
+    return _mostrar(root)
 
 
 @contextmanager
 def locked(root: str):
+    # El candado vive aqui (como `wake_core.candado_buzon`): el flock lo toma
+    # este proceso durante todo el tramo critico, aunque cada operacion corra
+    # en el binario; las escrituras siguen siendo reemplazos atomicos.
     root = gestion.buzon(root)  # nunca abre un lock fuera del buzón
     with open(Path(root, ".pm-sessions.lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -70,15 +97,7 @@ def locked(root: str):
 
 
 def save(root: str, records: dict) -> None:
-    with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False, encoding="utf-8") as file:
-        try:
-            json.dump(records, file, ensure_ascii=False, indent=2, sort_keys=True)
-            file.write("\n")
-            file.flush()
-            os.fsync(file.fileno())
-            os.replace(file.name, Path(root, REGISTRY))
-        finally:
-            Path(file.name).unlink(missing_ok=True)
+    _operar("save", {"op": "save", "root": root, "records": records})
 
 
 def home(directory, root: str) -> bool:
@@ -89,28 +108,35 @@ def home(directory, root: str) -> bool:
     nacido ahí (PM-nucleo en portafolio-gestion, 2026-11-13) no aparece en la lista de
     sesiones del proyecto, y sus subagentes heredan el mismo directorio.
     """
-    if not directory or not os.path.isdir(os.path.join(directory, ".git")):
-        return False
-    if gestion.declarada(directory) is None:
-        return False
-    return os.path.realpath(gestion.inbox_root(directory)) == os.path.realpath(root)
+    declarada = gestion.declarada(directory) if directory else None
+    return bool(_operar("home", {"op": "home",
+                                "has_git": bool(directory) and os.path.isdir(os.path.join(directory, ".git")),
+                                "declared_inbox": gestion.inbox_root(directory) if declarada else None,
+                                "root": root})["home"])
 
 
 def exists(db, sid: str) -> bool:
+    # Evidencia del puerto (RUST-91B la porta con el driver): la decision
+    # (`current`) si sale del binario.
     return db.execute(f"select 1 from {_tabla_sesiones()} where id = ? and parent_id is null "
                       "and time_archived is null", (sid,)).fetchone() is not None
 
 
 def eligible(db, root: str, sid: str) -> bool:
+    # Evidencia del puerto + regla `home` del binario (RUST-91B la porta entera).
     row = db.execute(f"select directory from {_tabla_sesiones()} where id = ? and parent_id is null "
                      "and time_archived is null", (sid,)).fetchone()
     return row is not None and home(row[0], root)
 
 
 def current(db, root: str, pm: str) -> str | None:
-    entry = registry(root).get(pm, {})
-    sid = entry.get("id")
-    return sid if sid and not entry.get("creating") and eligible(db, root, sid) else None
+    entry = _mostrar(root).get(pm, {})
+    if not isinstance(entry, dict) or not entry.get("id"):
+        # El Python histórico levantaba `AttributeError` con una entrada plana;
+        # sin prueba de elegibilidad no hay sesión vigente (fail-closed).
+        return None
+    return _operar("current", {"op": "current", "entry": entry,
+                               "eligible": eligible(db, root, entry.get("id"))}).get("sid")
 
 
 def sesion(root: str, pm: str, harness: str) -> str | None:
@@ -118,82 +144,72 @@ def sesion(root: str, pm: str, harness: str) -> str | None:
 
     Plano o sin harness = el propio.
     """
-    entry = registry(root).get(pm)
-    if isinstance(entry, str):
-        return entry if harness == _propio() and entry else None
-    if (not isinstance(entry, dict) or entry.get("creating")
-            or entry.get("harness", _propio()) != harness):
-        return None
-    return entry.get("id") or None
+    return _operar("session", {"op": "session", "root": root, "buzon": pm,
+                               "harness": harness, "own": _propio()}).get("sid")
 
 
 def api(binary, operation, sid=None, data=None, params=None):
-    args = [binary, "api", operation]
-    if sid is not None:
-        args += ["--param", f"sessionID={sid}"]
-    for clave, valor in (params or {}).items():
-        args += ["--param", f"{clave}={valor}"]
-    if data is not None:
-        args += ["--data", json.dumps(data, ensure_ascii=False)]
-    result = subprocess.run(args, capture_output=True, text=True, timeout=30)
-    if result.returncode:
-        raise RuntimeError(f"{operation}: {result.stderr.strip() or result.returncode}")
-    # M-2445 (HARNESS-MATRIZ-F2): `session.interrupt` responde éxito sin el
-    # campo `data`. Indexarlo levantaba KeyError('data') y convertía un éxito
-    # en fallo; las operaciones sin payload devuelven None.
-    return json.loads(result.stdout).get("data")
+    # Efecto puro (subprocess al CLI del puerto), igual que `CliApi` en Rust:
+    # sin decision, el binario lo ejecuta tal cual.
+    return _operar("api", {"op": "api", "binary": binary, "operation": operation,
+                           "sid": sid, "data": json.dumps(data, ensure_ascii=False) if data is not None else None,
+                           "params": params or {}})["data"]
 
 
 def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=None):
     if not managed(pm):
         raise ValueError("usa el buzón PO o PM-<línea>")
     with locked(root):
-        records = registry(root)
+        records = _mostrar(root)
         entry = records.get(pm, {})
-        previous = entry.get("id")
-        if replace is not None:
-            if replace not in (previous, entry.get("replaces")):
-                raise ValueError(f"el ID actual es {previous or 'ninguno'}, no {replace}")
-            if exists(db, replace) and busy(db, replace):
-                raise ValueError(f"la sesión {replace} todavía está ocupada")
-        elif previous and not entry.get("creating"):
-            if adopt is not None and adopt != previous:
-                raise ValueError(f"{pm} ya tiene {previous}. Para cambiarlo usa --reemplazar {previous}")
-            if not eligible(db, root, previous):
-                raise ValueError(f"{pm} apunta a {previous}, que ya no está disponible o no vive en el "
-                                 f"checkout principal. "
-                                 f"Usa --reemplazar {previous} con el nuevo ID")
-            return previous
-
-        if adopt is not None:
-            if not re.fullmatch(r"ses[\w-]+", adopt) or adopt not in candidates(db, root, pm):
-                raise ValueError(f"{adopt} no acredita una lectura del buzón {pm}")
-            if not eligible(db, root, adopt):
-                raise ValueError(f"{adopt} no vive en el checkout principal de la app (o está "
-                                 f"archivada): crea una nueva con --repo <checkout principal>")
-            if any(box != pm and record["id"] == adopt for box, record in records.items()):
-                raise ValueError(f"{adopt} ya está registrado para otro buzón")
-            if entry.get("creating") and previous != adopt and replace is None:
-                raise ValueError(f"hay un alta pendiente para {previous}. Usa --reemplazar {previous}")
-            sid = adopt
-        else:
-            if not previous and (readers := [s for s in candidates(db, root, pm) if eligible(db, root, s)]):
-                raise ValueError("hay sesiones existentes. Usa --adoptar con el ID verificado: "
-                                 + " ".join(readers))
-            retry = entry.get("creating") and (replace is None or entry.get("replaces") == replace)
-            sid = previous if retry else "ses_" + uuid.uuid4().hex
-            records[pm] = {"id": sid, "harness": _propio(), "creating": True,
-                           "replaces": replace or entry.get("replaces")}
-            save(root, records)
-            if not eligible(db, root, sid):
-                create(sid, pm)
+        previous = entry.get("id") if isinstance(entry, dict) else None
+        creating = bool(isinstance(entry, dict) and entry.get("creating"))
+        propio = _propio()
+        cands = list(candidates(db, root, pm))
+        elegibles = [s for s in cands if eligible(db, root, s)]
+        respuesta = _operar("plan", {"op": "plan", "buzon": pm,
+                                     "managed": True, "previous": previous,
+                                     "creating": creating,
+                                     "replaces": entry.get("replaces") if isinstance(entry, dict) else None,
+                                     "adopt": adopt, "replace": replace,
+                                     "replace_exists": exists(db, replace) if replace is not None else False,
+                                     "replace_busy": busy(db, replace) if replace is not None else False,
+                                     "previous_eligible": eligible(db, root, previous) if previous and not creating else False,
+                                     "eligible_readers": elegibles,
+                                     "taken": any(box != pm and (record.get("id") if isinstance(record, dict) else None) == adopt
+                                                  for box, record in records.items()) if adopt is not None else False,
+                                     "adopt_eligible": adopt in elegibles if adopt is not None else False,
+                                     "candidates": cands,
+                                     "fresh": "ses_" + uuid.uuid4().hex})
+        decision = respuesta.get("decision")
+        if decision == "keep":
+            return respuesta["sid"]
+        if decision == "adopt":
+            # La adopción ya acreditó elegibilidad: verifica en falso y liga,
+            # auditando `Registered` (o `Rotated` con `--reemplazar`).
+            sid = respuesta["sid"]
+            _operar("finish", {"op": "finish", "root": root, "buzon": pm,
+                               "harness": propio, "sid": sid, "replace": replace,
+                               "eligible_now": True, "at": _ahora_iso()})
+            if replace is not None:
+                _anotar_relevo(root, pm, replace, sid)
+            return sid
+        if decision == "stage":
+            sid = respuesta["sid"]
+            _operar("stage", {"op": "stage", "root": root, "buzon": pm, "harness": propio,
+                              "sid": sid, "replace": replace,
+                              "replaces": entry.get("replaces") if isinstance(entry, dict) else None})
             if not eligible(db, root, sid):
                 raise RuntimeError(f"alta pendiente para {sid}. Repite el mismo comando para verificarla")
-        records[pm] = {"id": sid, "harness": _propio()}
-        save(root, records)
-        if replace is not None:
-            _anotar_relevo(root, pm, replace, sid)
-        return sid
+            create(sid, pm)
+            # `finish` verifica de nuevo y liga, auditando `Registered`/`Rotated`.
+            _operar("finish", {"op": "finish", "root": root, "buzon": pm,
+                               "harness": propio, "sid": sid, "replace": replace,
+                               "eligible_now": eligible(db, root, sid), "at": _ahora_iso()})
+            if replace is not None:
+                _anotar_relevo(root, pm, replace, sid)
+            return sid
+        raise ValueError(respuesta["error"])
 
 
 def rotar_sobre_tope(root, buzon, sid, cache, *, puerto, renovar,
@@ -213,30 +229,28 @@ def rotar_sobre_tope(root, buzon, sid, cache, *, puerto, renovar,
     import messaging.mailbox as inbox
 
     ficha = despertar_nucleo.ficha(buzon)
-    if not (ficha["gestionada"] and ficha["es_pm"]
-            and buzon != despertar_nucleo.po(root)):
-        return False
-    if not isinstance(cache, int) or isinstance(cache, bool):
-        return False
-    if not isinstance(tope, int) or isinstance(tope, bool) or cache <= tope:
-        return False
     try:
         estado = puerto.estado(sid)
         presentes = {f.get("id") for f in (puerto.sesiones(root) or [])
                      if isinstance(f, dict)}
     except Exception:
         return False
-    if not isinstance(estado, dict) or estado.get("estado") != "inactiva":
-        return False
-    if sid not in presentes:  # sin dato observable del puerto, no se rota
-        return False
-    try:
-        with despertar_nucleo.candado_buzon(root, buzon) as libre:
-            if not libre:  # el último despertar aún no terminó
-                return False
+    with despertar_nucleo.candado_buzon(root, buzon) as libre:
+        decision = _operar("should-rotate", {"op": "should-rotate",
+                                             "managed": bool(ficha["gestionada"]),
+                                             "is_pm": bool(ficha["es_pm"]),
+                                             "is_po": buzon == despertar_nucleo.po(root),
+                                             "cache": cache if isinstance(cache, int) and not isinstance(cache, bool) else None,
+                                             "top": float(tope) if isinstance(tope, (int, float)) and not isinstance(tope, bool) else None,
+                                             "state": estado.get("estado") if isinstance(estado, dict) else "",
+                                             "present": sid in presentes,
+                                             "free": bool(libre)})
+        if not decision["rotate"]:
+            return False
+        try:
             nueva = renovar(root, buzon, sid)
-    except Exception:
-        return False
+        except Exception:
+            return False
     if not nueva or nueva == sid:
         return False
     despertar_nucleo.registrar(root, buzon, f"pm-rotado {sid} -> {nueva} cache={cache}")
@@ -246,5 +260,3 @@ def rotar_sobre_tope(root, buzon, sid, cache, *, puerto, renovar,
         except Exception:
             pass  # el relevo ya quedó registrado; el watcher reintentará el wake
     return True
-
-

@@ -153,6 +153,8 @@ mod request;
 mod request_register;
 #[path = "cmd/rules.rs"]
 mod rules;
+#[path = "cmd/sesiones.rs"]
+mod sesiones;
 #[path = "cmd/signatures.rs"]
 mod signatures;
 #[path = "cmd/status.rs"]
@@ -167,6 +169,8 @@ mod trinquete;
 mod turn_end;
 #[path = "cmd/verify.rs"]
 mod verify;
+#[path = "cmd/wake.rs"]
+mod wake;
 
 fn cli() -> Command {
     let mut toplevel = Command::new("relay")
@@ -463,6 +467,37 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // RUST-55: `sesiones` is the native session registry (show|migrate,
+    // plus `--payload-json` bridge mode for the Python shims).
+    toplevel = toplevel.subcommand(
+        Command::new("sesiones")
+            .about("session registry (native, RUST-55): show|migrate <inbox> [--json]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-55: `wake` is the native manual wake (two args). Flag shapes
+    // (`--pm`, `--activos`, `--instala-barrido`, `--reap`) still route to
+    // the Python adapter driver (RUST-91B owns it).
+    toplevel = toplevel.subcommand(
+        Command::new("wake")
+            .about("manual wake (native, RUST-55): <inbox> <buzon>; flags route to Python")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // RUST-43: `rules` is native bridge mode only (no Python command).
     toplevel = toplevel.subcommand(
         Command::new("rules")
@@ -492,6 +527,7 @@ fn cli() -> Command {
                 && name != "medir"
                 && name != "ancla"
                 && name != "check_report"
+                && name != "wake"
         })
     {
         toplevel = toplevel.subcommand(
@@ -639,6 +675,19 @@ fn main() {
             // GATE-PASO: the queue moves by one native step, no drainer waits.
             if args.first().is_some_and(|a| a == "paso") {
                 std::process::exit(gate_paso::run(&args[1..]));
+            }
+        }
+        // RUST-55: `sesiones` is native (registry verbs and bridge mode).
+        "sesiones" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(sesiones::run(&args));
+        }
+        // RUST-55: `wake` is native for the bare manual shape; flag shapes
+        // fall through to the Python adapter driver below.
+        "wake" => {
+            let args = remaining(&matches, subcommand);
+            if wake::is_native(&args) {
+                std::process::exit(wake::run(&args));
             }
         }
         // RUST-43: `rules --payload-json` enables bridge mode (same signature).

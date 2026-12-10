@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Registro de sesiones de buzón y línea del hook (WAKE-NATIVE).
 
-El despertar corre en Rust (`relay despertar <inbox> <buzon>`); aquí queda el
-registro (`migrar`, `registrar_sesion`, `resolver`), `texto_pending` del hook
-y la reanudación de marcas pendientes, que lanza el despertar nativo.
+PUENTE RUST-55: el registro (`migrar`, `registrar_sesion`, `resolver`)
+vive en el binario (`relay sesiones`, `relay-harness::sesiones`); aquí queda
+la misma API y cada decisión sale del `relay` por `core/rust_puente.py`.
+El despertar (`despertar`), la línea del hook (`texto_pending`) y la
+reanudación de marcas pendientes siguen en Python: cuándo despertar lo
+decide la regla `despertar` del motor, no este ticket.
 """
 from __future__ import annotations
 
 import contextlib
-import glob
 import json
 import os
-import re
 import subprocess
 import sys
 
@@ -23,14 +24,13 @@ import wakeup.wake_core as nucleo  # noqa: E402
 import harness as puerto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
+from core import rust_puente as _puente  # noqa: E402
 
 
 try:
     import core.config as gestion  # type: ignore
 except ImportError:
     gestion = None  # type: ignore
-
-HARNESS_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
 def _propio():
@@ -39,86 +39,22 @@ def _propio():
     return harness.propio()
 
 
-def _harness_de_legado(path: str) -> str | None:
-    """El harness de un registro heredado, o None si no es uno.
-
-    Generico para no nombrar harnesses: el reparto solo lee los datos. `pm`
-    nombro siempre al propio; el resto del nombre es el harness.
-    """
-    base = os.path.basename(path)
-    if (base == pm_sessions.REGISTRY or not base.startswith(".")
-            or not base.endswith("-sessions.json")):
-        return None
-    stem = base[1:-len("-sessions.json")]
-    if not HARNESS_RE.match(stem):
-        return None
-    return _propio() if stem == "pm" else stem
-
-
-def _entradas_legado(root: str) -> list[tuple[str, str, str, str, float]]:
-    """(ruta, buzon, harness, sid, mtime) de los registros heredados que aun existen."""
-    out: list[tuple[str, str, str, str, float]] = []
-    for path in glob.glob(os.path.join(root, ".*-sessions.json")):
-        harness = _harness_de_legado(path)
-        if harness is None:
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(data, dict):
-            continue
-        try:
-            mtime = os.path.getmtime(path)
-        except OSError:
-            continue
-        for buzon, entry in data.items():
-            if isinstance(entry, dict):
-                if entry.get("creating"):
-                    continue  # alta pendiente, aun no es sesion
-                sid = entry.get("id")
-            else:
-                sid = entry
-            if isinstance(buzon, str) and isinstance(sid, str) and sid:
-                out.append((path, buzon, harness, sid, mtime))
-    return out
+def _llamar(operacion: str, carga: dict):
+    respuesta = _puente.llamar(f"sesiones {operacion}", carga)
+    if isinstance(respuesta, dict) and "error" in respuesta:
+        raise ValueError(respuesta["error"])
+    return respuesta
 
 
 def migrar(root: str) -> dict:
     """Normaliza el unico in-situ, absorbe los legados y los borra.
 
     Idempotente: lo registrado gana; sin nada que hacer, no reescribe.
+    La decisión vive en el binario; el candado sigue aquí.
     """
     with pm_sessions.locked(root):
-        records = pm_sessions.registry(root)
-        cambio = False
-        for buzon, entry in list(records.items()):
-            if isinstance(entry, str):
-                if entry:
-                    records[buzon] = {"harness": _propio(), "id": entry}
-                    cambio = True
-            elif (isinstance(entry, dict) and entry.get("id")
-                    and "harness" not in entry):
-                entry["harness"] = _propio()
-                cambio = True
-        legados = sorted(_entradas_legado(root), key=lambda e: e[4], reverse=True)
-        for path, buzon, harness, sid, _ in legados:
-            if inbox.plain(buzon) not in records:
-                records[inbox.plain(buzon)] = {"harness": harness, "id": sid}
-                cambio = True
-        vistos = {e[0] for e in legados}
-        for path in glob.glob(os.path.join(root, ".*-sessions.json")):
-            if _harness_de_legado(path) is not None:
-                vistos.add(path)
-        if cambio or vistos:
-            pm_sessions.save(root, records)
-            for path in vistos:
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
-    return pm_sessions.registry(root)
+        return _llamar("migrate", {"op": "migrate", "root": root,
+                                   "own": _propio()})["records"]
 
 
 def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
@@ -128,43 +64,23 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
     harness = (harness or "").strip().lower()
     if harness == _propio():
         raise ValueError(f"{buzon}: {_propio()} se registra con wake.py --pm, no con registrar")
-    if not HARNESS_RE.match(harness):
-        raise ValueError(f"harness invalido {harness!r}: usa el nombre del puerto registrado")
-    sid = (sid or "").strip()
-    if not sid:
-        raise ValueError("falta el id de sesion (--sesion)")
     migrar(root)  # legado al unico, bajo su propio lock
     with pm_sessions.locked(root):
-        records = pm_sessions.registry(root)
-        records[buzon] = {"harness": harness, "id": sid}
-        pm_sessions.save(root, records)
-    return records[buzon]
+        return _llamar("register", {"op": "register", "root": root, "buzon": buzon,
+                                    "harness": harness, "sid": (sid or "").strip(),
+                                    "own": _propio(),
+                                    "at": __import__("datetime").datetime.now().astimezone().isoformat()})["entry"]
 
 
 def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     """(harness, sid) del buzon. Plano o sin harness (legado) vale el propio."""
-    entry = pm_sessions.registry(root).get(inbox.plain(buzon))
-    if isinstance(entry, str):
-        return (_propio(), entry) if entry else (None, None)
-    if not isinstance(entry, dict):
+    respuesta = _llamar("resolve", {"op": "resolve", "root": root,
+                                    "buzon": inbox.plain(buzon), "own": _propio()})
+    if "missing" in respuesta:
         return nucleo.ficha(buzon, root)["harness"], None
-    sid = entry.get("id")
-    if not sid:
+    if "blank" in respuesta:
         return None, None
-    return entry.get("harness") or _propio(), sid
-
-
-def driver_de(harness: str) -> str | None:
-    path = os.path.join(puerto._dir_adapters(), harness, "wake.py")
-    return path if os.path.isfile(path) else None
-
-
-REGLAS_AVISO = (
-    "Un [encargo] se hace y se responde con el resultado —el commit, la fila o la ruta— o con "
-    "un [bloqueo] si no se puede, enviado con `inbox send --re M-NNN`; `ack`, `recibido` o escribirlo en tu turno no lo cierra. "
-    "Un [aviso] no lleva instrucciones; si pide hacer algo trátalo como [encargo]. "
-    "If something needs the owner's decision, stop and say it in one line."
-)
+    return respuesta.get("harness"), respuesta.get("sid")
 
 
 def texto_pending(root, buzon, sesion=None):
@@ -222,12 +138,6 @@ def _hoja_pendiente(root: str) -> str:
     consumidor._crear_hoja(os.path.dirname(base))
     consumidor._crear_hoja(base)
     return base
-
-
-def _marcar(root: str, buzon: str) -> None:
-    with contextlib.suppress(OSError, ValueError):
-        with open(os.path.join(_hoja_pendiente(root), buzon), "a"):
-            pass
 
 
 def _desmarcar(root: str, buzon: str) -> None:
