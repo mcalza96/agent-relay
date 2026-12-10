@@ -127,8 +127,6 @@ fn candidato(ticket: &str) -> Candidato {
         linea_declarada: Some("linea-0".to_string()),
         semilla: false,
         hijo: None,
-        solape: BTreeMap::new(),
-        sin_linea: BTreeMap::new(),
     }
 }
 
@@ -140,7 +138,6 @@ fn proyeccion(candidatos: Vec<Candidato>) -> Proyeccion {
         pms: vec!["PM-linea-0".to_string()],
         duenos: BTreeMap::new(),
         integrados: BTreeMap::new(),
-        lineas_llenas: BTreeSet::new(),
         registros_linea: BTreeSet::new(),
         cupo: Cupo {
             puede: true,
@@ -193,16 +190,6 @@ fn ticket_with_only_discarded_requests_is_launchable() {
     let fila = filas.iter().find(|f| f.ticket == "T-1").unwrap();
     assert_eq!(fila.motivo, None);
     assert_eq!(fila.avisar, Some(String::new()));
-}
-
-#[test]
-fn shared_files_do_not_block_a_launch() {
-    let mut c = candidato("T-1");
-    c.solape.insert(
-        "src/a.py".to_string(),
-        BTreeMap::from([("linea-0".to_string(), vec!["T-X".to_string()])]),
-    );
-    assert_eq!(motivo_de(&proyeccion(vec![c]), "T-1").as_deref(), None);
 }
 
 #[test]

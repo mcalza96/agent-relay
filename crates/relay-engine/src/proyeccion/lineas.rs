@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::diffs::Diffs;
-use super::rutas::ruta_relativa;
 
 /// Open line records: (name, pm, project, branch, base, active).
 pub struct LineaAbierta {
@@ -119,41 +118,4 @@ pub(crate) fn leer_sesiones(root: &Path) -> BTreeMap<String, String> {
         }
     }
     out
-}
-
-/// Files the line already changed (`origin/main...branch`), normalized.
-pub(crate) fn diff_linea<D: Diffs>(linea: &LineaAbierta, diffs: &D) -> Vec<String> {
-    if linea.proyecto.is_empty() || linea.rama.is_empty() {
-        return Vec::new();
-    }
-    diffs
-        .nombres(&linea.proyecto, &format!("origin/main...{}", linea.rama))
-        .into_iter()
-        .map(|n| ruta_relativa(&n, Path::new(&linea.proyecto)))
-        .collect()
-}
-
-/// Files a request already changed (`base...rama` + worktree status).
-pub(crate) fn diff_pedido<D: Diffs>(entry: &serde_json::Value, diffs: &D) -> Vec<String> {
-    let mut archivos = Vec::new();
-    let repo = entry.get("project").and_then(|v| v.as_str()).unwrap_or("");
-    if !repo.is_empty() {
-        if let (Some(base), Some(rama)) = (
-            entry.get("base").and_then(|v| v.as_str()),
-            entry.get("branch").and_then(|v| v.as_str()),
-        ) {
-            let punta = diffs
-                .revision(repo, rama)
-                .unwrap_or_else(|| rama.to_string());
-            for n in diffs.nombres(repo, &format!("{base}...{punta}")) {
-                archivos.push(ruta_relativa(&n, Path::new(repo)));
-            }
-        }
-    }
-    if let Some(dir) = entry.get("directory").and_then(|v| v.as_str()) {
-        for n in diffs.trabajo(dir) {
-            archivos.push(ruta_relativa(&n, Path::new(repo)));
-        }
-    }
-    archivos
 }
