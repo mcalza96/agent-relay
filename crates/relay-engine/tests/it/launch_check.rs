@@ -32,6 +32,16 @@ fn check(g: &Path, ticket: &str) -> Option<String> {
     refusal(g, ticket, None, false)
 }
 
+fn gestion_con_tickets(rows: &[(&str, &str, &str)], tickets: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = gestion(rows);
+    let dir_tickets = dir.path().join("epic-x").join("tickets");
+    std::fs::create_dir_all(&dir_tickets).unwrap();
+    for (id, texto) in tickets {
+        std::fs::write(dir_tickets.join(format!("{id}.md")), texto).unwrap();
+    }
+    dir
+}
+
 #[test]
 fn no_row_asks_to_add_it() {
     let g = gestion(&[("OTRO", "—", "pending")]);
@@ -188,4 +198,132 @@ fn sin_fila_senala_alta_con_el_titulo_y_con_fila_no_duplica() {
     let out = op_check_launch(&json!({"gestion": dir.path(), "id": "EJ-NUEVO--PM-x--1"})).unwrap();
     assert_eq!(out["error"], serde_json::Value::Null);
     assert_eq!(out["sin_fila"], serde_json::Value::Null);
+}
+
+#[test]
+fn semilla_se_rechaza_y_sin_ella_pasa() {
+    let g = gestion_con_tickets(
+        &[
+            ("OTRO", "—", "pending 2026-11-23"),
+            ("SEM-A", "depende: OTRO", "pending 2026-11-23"),
+        ],
+        &[(
+            "SEM-A",
+            "# SEM-A · algo\n\nclase: bug\n\n**Épica:** epic-x · **PM:** PM-x\nestado: semilla\n",
+        )],
+    );
+    // The seed motive wins over the open predecessor, and `retry` keeps it.
+    assert_eq!(
+        check(g.path(), "SEM-A").unwrap(),
+        "SEM-A es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar"
+    );
+    assert!(refusal(g.path(), "SEM-A", None, true)
+        .unwrap()
+        .contains("es semilla"));
+    // Without the line the same ticket launches (its predecessor is closed).
+    let cerrada = gestion_con_tickets(
+        &[
+            ("OTRO", "—", "closed 2026-11-23 (merge abc)"),
+            ("SEM-A", "depende: OTRO", "pending 2026-11-23"),
+        ],
+        &[("SEM-A", "# SEM-A · algo\n\nclase: bug\n")],
+    );
+    assert_eq!(check(cerrada.path(), "SEM-A"), None);
+}
+
+#[test]
+fn segundo_hijo_sin_depende_se_rechaza_y_primero_pasa() {
+    let madre = "**Madre:** `epic-x/tickets/MADRE.md`";
+    let g = gestion_con_tickets(
+        &[
+            ("HIJO-A", "—", "pending 2026-11-23"),
+            ("HIJO-B", "—", "pending 2026-11-23"),
+            ("HIJO-C", "—", "pending 2026-11-23"),
+        ],
+        &[
+            (
+                "HIJO-A",
+                &format!("# HIJO-A\n\n**Épica:** epic-x · {madre}\n"),
+            ),
+            (
+                "HIJO-B",
+                &format!("# HIJO-B\n\n**Épica:** epic-x · {madre}\n"),
+            ),
+            (
+                "HIJO-C",
+                &format!("# HIJO-C\n\n**Épica:** epic-x · {madre}\n"),
+            ),
+        ],
+    );
+    assert_eq!(check(g.path(), "HIJO-A"), None);
+    assert_eq!(
+        check(g.path(), "HIJO-B").unwrap(),
+        "HIJO-B es hijo 2 de epic-x/tickets/MADRE.md: declara Depende (al menos el hermano anterior)"
+    );
+    assert_eq!(
+        check(g.path(), "HIJO-C").unwrap(),
+        "HIJO-C es hijo 3 de epic-x/tickets/MADRE.md: declara Depende (al menos el hermano anterior)"
+    );
+    // `retry` never skips the sibling order.
+    assert!(refusal(g.path(), "HIJO-B", None, true)
+        .unwrap()
+        .contains("es hijo 2 de"));
+}
+
+#[test]
+fn hijo_con_depende_pasa_y_sin_madre_como_hoy() {
+    let madre = "**Madre:** `epic-x/tickets/MADRE.md`";
+    let g = gestion_con_tickets(
+        &[
+            ("HIJO-A", "—", "closed 2026-11-23 (merge abc)"),
+            ("HIJO-B", "depende: HIJO-A", "pending 2026-11-23"),
+            ("SUELTO", "—", "pending 2026-11-23"),
+        ],
+        &[
+            (
+                "HIJO-A",
+                &format!("# HIJO-A\n\n**Épica:** epic-x · {madre}\n"),
+            ),
+            (
+                "HIJO-B",
+                &format!("# HIJO-B\n\n**Épica:** epic-x · {madre}\n"),
+            ),
+            ("SUELTO", "# SUELTO\n\nclase: bug\n"),
+        ],
+    );
+    assert_eq!(check(g.path(), "HIJO-B"), None);
+    assert_eq!(check(g.path(), "SUELTO"), None);
+}
+
+#[test]
+fn mother_after_the_header_is_ignored_by_the_single_parser() {
+    let madre = "**Madre:** `epic-x/tickets/MADRE.md`";
+    let g = gestion_con_tickets(
+        &[
+            ("HIJO-A", "—", "pending 2026-11-23"),
+            ("HIJO-B", "—", "pending 2026-11-23"),
+        ],
+        &[
+            (
+                "HIJO-A",
+                &format!("# HIJO-A\n\n**Épica:** epic-x · {madre}\n"),
+            ),
+            (
+                "HIJO-B",
+                &format!("# HIJO-B\n\n**Épica:** epic-x\n\n## Notes\n\n{madre}\n"),
+            ),
+        ],
+    );
+    // A body mention is not a declaration: the single header-only parser
+    // sees no mother, so there is no sibling order to enforce.
+    assert_eq!(
+        relay_engine::launch_check::madre_de(g.path(), "HIJO-B"),
+        None
+    );
+    assert_eq!(
+        relay_engine::launch_check::hijos(g.path(), "MADRE"),
+        vec!["HIJO-A".to_string()]
+    );
+    assert_eq!(check(g.path(), "HIJO-A"), None);
+    assert_eq!(check(g.path(), "HIJO-B"), None);
 }

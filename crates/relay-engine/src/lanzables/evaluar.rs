@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::deps::{deps_fila, pm_de_lane, sin_lanzar};
+use super::deps::{deps_crudos, deps_fila, pm_de_lane, sin_lanzar};
 use super::espera::{espera, Espera};
 use super::motivo::Motivo;
 
@@ -34,6 +34,10 @@ pub struct Candidato {
     pub archivos: Vec<String>,
     /// `**Línea:**` declared in the ticket header, if any.
     pub linea_declarada: Option<String>,
+    /// Whether the ticket file declares `estado: semilla`.
+    pub semilla: bool,
+    /// `(position, mother)` among the ids sharing its `**Madre:**`, if any.
+    pub hijo: Option<(usize, String)>,
     /// The clash table restricted to this ticket's files: file → lines → tickets.
     pub solape: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// Clash with requests without a line: file → tickets.
@@ -136,6 +140,26 @@ pub fn evaluar_sin_cupo(proyeccion: &Proyeccion) -> Vec<Fila> {
         .collect()
 }
 
+/// The seed/out-of-order motive (`None` when the ticket may launch): the
+/// same rule as [`crate::launch_check::rechazo_orden`], over the gathered
+/// candidate (`retry` never applies here: `lanzables` only lists motives).
+fn motivo_orden(c: &Candidato) -> Option<Motivo> {
+    if c.semilla {
+        return Some(Motivo::Semilla {
+            ticket: c.ticket.clone(),
+        });
+    }
+    let (n, madre) = c.hijo.clone()?;
+    if n > 1 && deps_crudos(&c.depende, &c.ticket).is_empty() {
+        return Some(Motivo::HijoSinOrden {
+            ticket: c.ticket.clone(),
+            n,
+            madre,
+        });
+    }
+    None
+}
+
 #[allow(clippy::too_many_lines)]
 fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
     let tocados: BTreeSet<String> = c
@@ -157,7 +181,9 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
     let mut pm = pm_inicial;
     let mut motivo: Option<Motivo> = None;
     let mut cumplidas: Vec<String> = Vec::new();
-    if sin_lanzar(&c.celdas) {
+    if let Some(m) = motivo_orden(c) {
+        motivo = Some(m);
+    } else if sin_lanzar(&c.celdas) {
         motivo = Some(Motivo::NoLanzar);
     } else if let Some(id) = c.pedido_abierto.clone() {
         motivo = Some(Motivo::PedidoAbierto { id });
