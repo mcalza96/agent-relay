@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Driver opencode del despertar: lectura de su base y entrega del aviso.
 
-FRONTERA-CERO-OPENCODE: la política y las rutas públicas viven en el núcleo
-(`scripts/wake_nucleo.py`, `scripts/wake.py`); aquí solo quedan privadas las
-lecturas de la base y el envío. Un turno ocupado recibe el retry en la pasada
+FRONTERA-CERO-OPENCODE: la política vive en el núcleo y `relay wake` es nativo;
+aquí solo quedan privadas las lecturas de la base y el envío. Un turno ocupado recibe el retry en la pasada
 siguiente; una sesión con error se avisa al PO una sola vez. Cada decisión va
 a `.wakes.log`. El barrido y el reap los decide el núcleo por el puerto.
 """
@@ -646,15 +645,3 @@ def _store_sesiones(db_path: str | None = None) -> list[dict]:
         return []
     return [{"id": sid, "directorio": d or "", "titulo": t or ""}
             for sid, d, t in rows if sid]
-
-
-def main(argv: list[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
-    import subprocess
-    base = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                         "../../scripts"))
-    r = subprocess.run([sys.executable, os.path.join(base, "relay.py"), "wake", *args])
-    return r.returncode
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

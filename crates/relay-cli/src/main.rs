@@ -568,12 +568,10 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-55: `wake` is the native manual wake (two args). Flag shapes
-    // (`--pm`, `--activos`, `--instala-barrido`, `--reap`) still route to
-    // the Python adapter driver (RUST-91B owns it).
+    // RUST-55: `wake` is native: the manual wake (two args) and `--pm`.
     toplevel = toplevel.subcommand(
         Command::new("wake")
-            .about("manual wake (native, RUST-55): <inbox> <buzon>; flags route to Python")
+            .about("manual wake (native, RUST-55): <inbox> <buzon> | --pm")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -830,13 +828,10 @@ fn main() {
             let args = remaining(&matches, subcommand);
             std::process::exit(sesiones::run(&args));
         }
-        // RUST-55: `wake` is native for the bare manual shape; flag shapes
-        // fall through to the Python adapter driver below.
+        // RUST-55: `wake` is fully native; no shape routes to Python.
         "wake" => {
             let args = remaining(&matches, subcommand);
-            if wake::is_native(&args) {
-                std::process::exit(wake::run(&args));
-            }
+            std::process::exit(wake::run(&args));
         }
         // RUST-43: `rules --payload-json` enables bridge mode (same signature).
         "rules" => {

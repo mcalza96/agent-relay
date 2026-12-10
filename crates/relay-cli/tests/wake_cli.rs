@@ -1,9 +1,8 @@
 //! RUST-55 R3: snapshot of `relay wake --help` (ticket criterion 1).
 //!
-//! The bare and `--help` shapes are native (`cmd::wake::is_native`); every
-//! flag shape (`--pm`, `--activos`, `--instala-barrido`, `--reap`) still
-//! routes to the Python adapter driver (owned by RUST-91B), so this test
-//! pins only the native help and never touches a live mailbox.
+//! Every shape is native: the help is pinned, and a shape the binary does
+//! not know is refused with the usage instead of reaching Python. No test
+//! touches a live mailbox.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -36,6 +35,21 @@ fn wake_help_is_the_native_snapshot() {
             out.contains("uso: relay wake <inbox> <buzon>"),
             "{flag} {out}"
         );
-        assert!(out.contains("RUST-91B"), "{flag} {out}");
+        assert!(!out.contains("Python"), "{flag} {out}");
+    }
+}
+
+#[test]
+fn unknown_wake_shapes_are_refused_natively() {
+    for args in [
+        &["wake", "--activos", "/no/repo"][..],
+        &["wake", "--reap", "/no/repo"],
+    ] {
+        let (code, out, err) = relay(args);
+        assert_eq!(code, 2, "{args:?} {out}{err}");
+        assert!(
+            err.contains("uso: relay wake <inbox> <buzon>"),
+            "{args:?} {err}"
+        );
     }
 }
