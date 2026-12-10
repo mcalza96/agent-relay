@@ -36,9 +36,6 @@ fn wake_help_is_the_native_snapshot() {
             out.contains("uso: relay wake <inbox> <buzon>"),
             "{flag} {out}"
         );
-        assert!(
-            out.contains("RUST-91B"),
-            "{flag} {out}"
-        );
+        assert!(out.contains("RUST-91B"), "{flag} {out}");
     }
 }
