@@ -87,34 +87,9 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str = "", sy
                    *(["--sincronizar"] if synchronize else []))
 
 
-def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = None,
-                               pr: int | None = None, forzar: bool = False) -> str | None:
-    """Trae la skill instalada al día tras el merge por el punto único (SKILL-SIGUE-MAIN).
-
-    Delega en el binario (`relay skill_al_dia`, PY-CUT-SWEEP-R2): el mismo
-    fast-forward limpio, avisos a sesiones y aviso al PO (una vez por sha) que
-    usaba el barrido. Best-effort: si no se puede sincronizar devuelve None y
-    el merge queda intacto. La salida manda: solo las líneas de éxito
-    (`al día`, `skill al día`, `avanzó …`, `retenida …`) cuentan como
-    sincronizado y devuelven el HEAD; cualquier rechazo o fallo, None.
-    """
-    from core import installation
-    args = [str(rust_puente._binario()), "skill_al_dia", root]
-    if forzar:
-        args.append("--forzar")
-    try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=900)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    salida = (r.stdout or "").strip().splitlines()
-    linea = salida[-1] if salida else ""
-    if not (linea == "al día" or linea == "skill al día"
-            or linea.startswith("avanzó ") or linea.startswith("retenida ")):
-        return None
-    try:
-        return git(str(installation.skill_dir()), "rev-parse", "HEAD")
-    except Exception:
-        return None
+# PY-CUT-SWEEP-R3: sin puerta de skill en Python (el llamador del cierre
+# sigue en Python y los puentes al binario están prohibidos en este corte;
+# `relay skill_al_dia` corre directo cuando se necesita). Sin shim.
 
 
 
@@ -165,9 +140,6 @@ def _ejecutar_merge(project: str, number: int, revisado: str, candados_ok: str |
         _pedido["fusion"] = fusion
     with _etapa(etapas, "merge"):
         fila_merge.confirmar(project, number, pr_mergeada._vista_pr)
-    if post_merge is not None:
-        with _etapa(etapas, "post"):
-            _actualizar_skill_instalada(post_merge["root"], post_merge.get("pm"), ticket=ticket, pr=number)
     return fusion
 
 
@@ -324,9 +296,6 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
                 harness_matrix_gate=data.get("harness_matrix_gate", False),
                 post_merge={"root": root, "pm": entry["pm"]},
                 merge_auto=merge_auto, etapas={} if merge_auto else None, _pedido=_pedido)
-            if ya_mergeada is not None:
-                _actualizar_skill_instalada(root, entry["pm"],
-                                            ticket=entry.get("ticket"), pr=number)
         except (ValueError, OSError, KeyError) as exc:
             _rechazo_merge(exc, locals().get("entry"), locals().get("data"), pr, head, root)
             raise

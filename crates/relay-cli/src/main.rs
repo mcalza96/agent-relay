@@ -170,8 +170,20 @@ mod sesiones;
 mod signatures;
 #[path = "cmd/skill_al_dia.rs"]
 mod skill_al_dia;
+#[path = "cmd/skill_al_dia_avisos.rs"]
+mod skill_al_dia_avisos;
+#[path = "cmd/skill_al_dia_publicar.rs"]
+mod skill_al_dia_publicar;
+#[path = "cmd/skill_al_dia_puerta.rs"]
+mod skill_al_dia_puerta;
 #[path = "cmd/stale_worktrees.rs"]
 mod stale_worktrees;
+#[path = "cmd/stale_worktrees_cierre.rs"]
+mod stale_worktrees_cierre;
+#[path = "cmd/stale_worktrees_orden.rs"]
+mod stale_worktrees_orden;
+#[path = "cmd/stale_worktrees_pg.rs"]
+mod stale_worktrees_pg;
 #[path = "cmd/status.rs"]
 mod status;
 #[path = "cmd/status_escrituras.rs"]
