@@ -482,8 +482,7 @@ def vivos_en(root, *, estado_pedido=None, vivo_para=None,
 
 def _tiene_demanda(gestion: str) -> bool:
     """Real demand: a launchable ticket short of quota, from the single list."""
-    from board.launchable import _iter_sin_cupo
-    return any(f["motivo"] is None for f in _iter_sin_cupo(gestion))
+    return any(f["motivo"] is None for f in inbox._filas_plan(gestion, "plan.sin_cupo"))
 
 
 def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
