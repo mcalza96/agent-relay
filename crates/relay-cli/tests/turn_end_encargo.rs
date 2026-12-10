@@ -1,0 +1,134 @@
+//! TURNO-CON-ENCARGO-ABIERTO: `relay turn-end` also holds the turn while the
+//! PM's own open obligation (with object) has no running work behind it.
+//!
+//! End to end over the built binary: an `[encargo]` with `ticket:` object and
+//! nothing running blocks once with `[encargo abierto]`; a queued request for
+//! that ticket lets the close through.
+#![allow(clippy::expect_used)]
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const CUANDO: &str = "2026-12-01 12:00 +0000";
+
+fn temporal(nombre: &str) -> PathBuf {
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("{nombre}-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(dir.join("inbox")).expect("inbox");
+    std::fs::create_dir_all(dir.join("repo")).expect("repo");
+    dir
+}
+
+fn relay(inbox: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_relay"))
+        .args(args)
+        .env("RELAY_INBOX_CUANDO", CUANDO)
+        .env("SCRUM_TEST_REPO", inbox)
+        .env_remove("RELAY_INBOX")
+        .output()
+        .expect("relay runs")
+}
+
+fn encargar(inbox: &Path, objeto: &str) -> String {
+    let root = inbox.to_string_lossy().into_owned();
+    let out = relay(
+        inbox,
+        &[
+            "inbox",
+            "send",
+            root.as_str(),
+            "--to",
+            "PM-x",
+            "--from",
+            "claude",
+            "--objeto",
+            objeto,
+            "[encargo] registra la T-1",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// One Stop event closing with a plain report; returns the hook's JSON (Null
+/// when it prints nothing).
+fn parar(inbox: &Path, repo: &Path, activo: bool) -> serde_json::Value {
+    let mut hijo = Command::new(env!("CARGO_BIN_EXE_relay"))
+        .args(["turn-end", "--to", "PM-x", "--inbox"])
+        .arg(inbox)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("turn-end runs");
+    let evento = serde_json::json!({
+        "last_assistant_message": "Listo, queda registrar.",
+        "stop_hook_active": activo,
+        "cwd": repo.to_str().expect("cwd"),
+    });
+    hijo.stdin
+        .take()
+        .expect("stdin")
+        .write_all(evento.to_string().as_bytes())
+        .expect("write");
+    let out = hijo.wait_with_output().expect("output");
+    assert!(out.status.success());
+    let texto = String::from_utf8_lossy(&out.stdout);
+    if texto.trim().is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_str(texto.trim()).expect("hook json")
+    }
+}
+
+#[test]
+fn an_open_encargo_without_work_blocks_once_then_lets_through() {
+    let dir = temporal("turn-end-encargo");
+    let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
+    let id = encargar(&inbox, "ticket:T-1");
+
+    let r = parar(&inbox, &repo, false);
+    assert_eq!(r["decision"], "block", "{r}");
+    assert!(
+        r["reason"]
+            .as_str()
+            .is_some_and(|s| s.contains("[encargo abierto]")
+                && s.contains(id.as_str())
+                && s.contains(&format!("--re {id}"))),
+        "{r}"
+    );
+
+    // One injection per turn: the second stop of the same turn never injects.
+    assert_eq!(parar(&inbox, &repo, true), serde_json::Value::Null);
+
+    // Already pushed without a new fact: the next turn also goes through.
+    assert_eq!(parar(&inbox, &repo, false), serde_json::Value::Null);
+}
+
+#[test]
+fn a_queued_request_for_the_object_lets_the_turn_close() {
+    let dir = temporal("turn-end-encargo-vivo");
+    let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
+    encargar(&inbox, "ticket:T-1");
+    std::fs::create_dir_all(inbox.join(".lanzar")).expect("cola");
+    std::fs::write(
+        inbox.join(".lanzar").join("T-1--PM-x--1.json"),
+        r#"{"id":"T-1--PM-x--1","ticket":"T-1"}"#,
+    )
+    .expect("queue file");
+    assert_eq!(parar(&inbox, &repo, false), serde_json::Value::Null);
+}
+
+#[test]
+fn no_obligations_closes_like_today() {
+    let dir = temporal("turn-end-encargo-vacio");
+    let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
+    assert_eq!(parar(&inbox, &repo, false), serde_json::Value::Null);
+}
