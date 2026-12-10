@@ -30,6 +30,8 @@ mod away;
 mod check_report;
 #[path = "cmd/config.rs"]
 mod config;
+#[path = "cmd/control.rs"]
+mod control;
 #[path = "cmd/deploy.rs"]
 mod deploy;
 #[path = "cmd/despertar.rs"]
@@ -240,6 +242,21 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("pr_watch")
             .about("tell the PO about open PRs once per head (native, RUST-66): <repo>")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // PY-CUT-OPENCODE: the auditor's read-only check of the last N minutes
+    // (native port of `adapters/opencode/control.sh`).
+    toplevel = toplevel.subcommand(
+        Command::new("control")
+            .about("auditor's check of the last N minutes, read-only (native, PY-CUT-OPENCODE): <repo> [minutes]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -831,6 +848,8 @@ fn main() {
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
         "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
         "pr_watch" => std::process::exit(pr_watch::run(&remaining(&matches, subcommand))),
+        // PY-CUT-OPENCODE: `control` is native (control.sh deleted).
+        "control" => std::process::exit(control::run(&remaining(&matches, subcommand))),
         // RUST-66 paso 2 (A2): `dev_worktree linea podar-remotas|sincronizar`
         // are native; every other action routes to Python.
         "dev_worktree" => {
