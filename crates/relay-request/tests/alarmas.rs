@@ -130,6 +130,7 @@ fn prueba(d: &Path, veredicto: &'static str, main_hoy: &'static str) -> Prueba {
 }
 
 const DETALLE: &str = "rojo · tests fallidos: a.B > t1";
+const INFRA: &str = "sin-resultados: junit vacío";
 
 #[test]
 fn a_red_main_already_has_waits_without_asking_the_pm() {
@@ -154,10 +155,10 @@ fn a_red_main_already_has_waits_without_asking_the_pm() {
 }
 
 #[test]
-fn a_red_main_that_moved_requeues_the_pr() {
+fn an_infra_red_main_that_moved_requeues_the_pr() {
     let (d, root, fila) = gestion();
     let m = prueba(d.path(), "main-rojo", "m2");
-    let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+    let t = alarma_merge_rojo(&root, &fila, "rojo", INFRA, &m)
         .unwrap()
         .unwrap();
     assert!(t.contains("main rojo, reencolado"), "{t}");
@@ -168,6 +169,26 @@ fn a_red_main_that_moved_requeues_the_pr() {
     let p = cola_io::leer(d.path()).unwrap().remove(0);
     assert_eq!(p.estado, "encolado");
     assert_eq!(p.resto["reencolado_main_sha"], "m2");
+}
+
+#[test]
+fn a_test_red_main_does_not_requeue_on_main_move() {
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "main-rojo", "m2");
+    let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+        .unwrap()
+        .unwrap();
+    assert!(t.contains("main rojo, sin reencola"), "{t}");
+    assert!(
+        t.contains(&format!("relay gate_cola estado {}", fila.id)),
+        "{t}"
+    );
+    let p = cola_io::leer(d.path()).unwrap().remove(0);
+    assert!(p.resto.get("reencolado_main_sha").is_none());
+    assert_eq!(*m.despertadas.borrow(), 0);
+    assert!(alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+        .unwrap()
+        .is_none());
 }
 
 #[test]
