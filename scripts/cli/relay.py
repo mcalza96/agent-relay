@@ -963,7 +963,8 @@ def main(argv=None) -> int:
         # (`SIN_REGISTRO = True`), sin tabla a mano aquí.
         modulo = importlib.import_module(_nombre_despacho(rest[0]))
         try:
-            if getattr(modulo, "SIN_REGISTRO", False) is not True:
+            # Help never needs a session: show usage with exit 0.
+            if getattr(modulo, "SIN_REGISTRO", False) is not True and "--help" not in rest and "-h" not in rest:
                 exigir_registro(os.getcwd())
         except RechazoRegistro as exc:
             aviso_rechazo_registro(exc)

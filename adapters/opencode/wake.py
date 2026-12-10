@@ -661,11 +661,16 @@ def _manage_pm(argv: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Ruta publica (P10): delega en `relay wake`, que usa el puerto."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["--pm"]:
+        try:
+            return _manage_pm(args[1:])
+        except (ValueError, OSError, RuntimeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     import subprocess
     base = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                          "../../scripts"))
-    args = list(sys.argv[1:] if argv is None else argv)
     r = subprocess.run([sys.executable, os.path.join(base, "relay.py"), "wake", *args])
     return r.returncode
 
