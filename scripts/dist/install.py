@@ -68,21 +68,10 @@ RAIZ_PLANTILLAS = _paths.ruta("templates/gate")
 
 
 def instalar_enganches(project, dir_adapters=None) -> list:
-    """Pide a cada adapter registrado que instale sus propios enganches (P8)."""
-    import harness as puerto
-    base = str(_dir_adapters(dir_adapters))
-    fallidos = []
-    for nombre in puerto.registrados(base):
-        try:
-            instancia = puerto.cargar(base, nombre).crear(str(project))
-            primitiva = getattr(instancia, "instalar_guard", None)
-            if primitiva:
-                primitiva(str(project))
-        except puerto.NoSoportado:
-            pass
-        except Exception:
-            fallidos.append(nombre)
-    return fallidos
+    # No Python guards remain: adapters/opencode/harness.py is deleted and the
+    # only harness with instalar_guard (ficticio) is not a registered harness.
+    # Guards install through the binary entries, not through a port load.
+    return []
 
 
 def conectar_anclas(project, comando=None, dir_adapters=None) -> list:

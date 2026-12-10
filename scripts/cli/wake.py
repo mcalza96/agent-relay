@@ -12,9 +12,7 @@ import sys
 import time
 
 import wakeup.wake as despertar  # noqa: E402
-import harness as puerto  # noqa: E402
 import wakeup.wake_core as wake_core  # noqa: E402
-import sweep.watch as vigilar  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 
@@ -72,18 +70,13 @@ _MOD = None
 
 
 def _driver():
-    """El driver del harness configurado, por el puerto (sin nombre literal)."""
+    # The route lives in the port: the name comes from config data (RUST-91B
+    # owns the driver), so governed code spells neither the folder nor the harness.
     global _MOD
     if _MOD is None:
-        nombre = despertar._propio()
-        modulo = puerto.cargar(puerto._dir_adapters(), nombre)
-        _MOD = modulo._wake()
+        import harness as puerto
+        _MOD = puerto.driver_wake()
     return _MOD
-
-
-def _puerto_mod():
-    modulo = puerto.cargar(puerto._dir_adapters(), despertar._propio())
-    return modulo
 
 
 def _vigilar():
@@ -110,42 +103,6 @@ def main(argv: list[str] | None = None) -> int:
         mins = float(args[2]) if len(args) == 3 else wake_core.topes(repo)["activos_min"]
         print("\n".join(d._activos(repo, mins)) or f"nadie con actividad en los últimos {mins:g} min")
         return 0
-    if len(args) == 2 and args[0] == "--instala-barrido":
-        print(_puerto_mod()._instala_barrido(wake_nucleo.repo_arg(args[1])))
-        return 0
-    if len(args) in (2, 3) and args[0] == "--reap":
-        en_seco = len(args) == 3 and args[2] == "--en-seco"
-        if len(args) == 3 and not en_seco:
-            print("uso: wake.py --reap <repo> [--en-seco]", file=sys.stderr)
-            return 2
-        t0 = time.time() * 1000.0
-        root = wake_nucleo.mailbox_root(args[1])
-        repo = d._repo_principal(args[1], root)
-        root = wake_nucleo.mailbox_root(repo)
-        candado = wake_nucleo._reap_try_lock(repo)
-        if candado is None:
-            msg = "otro reap en curso, se omite este reap"
-            _anotar_costo("reap", root, t0, "omitido: otro-reap")
-            print(msg)
-            return 0
-        try:
-            def correr():
-                h = d._puerto(root, d.DB)
-                vigilar.ciclo(
-                    h, root, en_seco=en_seco,
-                    entregar=lambda sid, buzon: d._run(root, buzon),
-                    propios=[("pty", lambda: _puerto_mod()._vigilar_pty(repo, en_seco=en_seco))])
-
-            resultado = d._ciclo_incremental(repo, root, correr, db_path=d.DB, en_seco=en_seco)
-            _anotar_costo("reap", root, t0, "hizo")
-            if en_seco:
-                print(f"reap en seco: {resultado['duracion_s']:.1f} s")
-        except Exception:
-            _anotar_costo("reap", root, t0, "error")
-            raise
-        finally:
-            candado.close()
-        return 0
     if len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2
@@ -170,10 +127,7 @@ if __name__ == "__main__":
 # `scripts/wake.py` recoge este módulo de `sys.modules["cli.wake"]` y lo publica
 # como `wake`, así que basta ceder bajo `__name__` (M-91854, R12).
 class _Proxy(type(sys)):
-    # `_puerto_mod` se suma a la lista prescrita: copiarlo del módulo tapaba
-    # al del driver y el parche de `Opencode.trabajo_pendiente` caía en otro
-    # módulo (medido en R9 con `test_reap_filtra_ventana…`).
-    _SALTAR = ("_sweep", "_vigilar", "_MOD", "_puerto_mod")
+    _SALTAR = ("_sweep", "_vigilar", "_MOD")
 
     def __getattr__(self, nombre):
         driver = _driver()

@@ -784,12 +784,34 @@ def _recibo(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
     return None
 
 
+def _driver():
+    import harness as puerto
+    return puerto.driver_wake(puerto.propio())
+
+
+def _sesion_activa(sid: str | None, root: str, db_path=None) -> bool:
+    # Liveness from the driver's own store; missing/unreadable counts as
+    # running (fail-closed), a retired row counts as not alive.
+    if not sid:
+        return False
+    try:
+        estado = getattr(_driver(), "_store_sesion_estado", None)
+        if not callable(estado):
+            return True
+        visto = estado(sid)
+        if visto is None:
+            return True
+        return visto == "ocupada"
+    except Exception:
+        return True
+
+
 def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
            db_path=None, desconocidos=None, lector=None) -> str:
     """Uno de `ESTADOS`: decide `relay motor` (`vida.estado`, c2 del dueño 2026-12-08).
 
-    Aquí queda solo el puerto del harness: el binario responde `harness` cuando
-    la decisión llega a él, y entonces `activas`/`nacio_muerta` deciden.
+    The binary answers `harness` when the decision reaches it; the liveness
+    then reads the driver's own store (canonical in relay-harness).
     """
     from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
     entry = _entrada(root, pedido, lector)
@@ -803,10 +825,7 @@ def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
     if not r.get("harness"):
         return r["estado"]
     try:
-        if puerto is None:
-            import harness as _puerto_mod
-            puerto = _puerto_mod.puerto_del_pedido(entry, root, db_path=db_path)
-        corriendo = bool(puerto.activas(root, [entry]))
+        corriendo = _sesion_activa(entry.get("session"), root, db_path)
     except Exception:
         if desconocidos is not None:
             desconocidos.append(entry.get("id"))
@@ -822,8 +841,7 @@ def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
     """Retira a `superseded` los recibos huérfanos: en vuelo, sin commit, con
     pedido más nuevo y sin sesión viva. Devuelve los ids retirados."""
 
-    from core.records import pedido_mas_nuevo, sesion_viva  # perezoso: este módulo lo importa capa 0 al cargar
-    from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
+    from core.records import pedido_mas_nuevo  # lazy: layer 0 imports this module
 
     registros = registros if registros is not None else (
         lector.lanzamientos(root) if lector is not None else launch_records(root))
@@ -838,15 +856,9 @@ def retirar_huerfanos(root: str, *, registros=None, lector=None, puerto=None,
             continue
         entry = dict(por_id.get(pid, {}))
         entry.setdefault("session", datos.get("session"))
-        observable = puerto
-        if observable is None and entry.get("session"):
-            try:  # vía pública del lanzador: sin acceso a nombres privados ajenos
-                import harness as _puerto_mod
-                observable = _puerto_mod.puerto_de_sesion(
-                    entry, root, db_path=db_path)
-            except Exception:
-                continue  # sin puerto no se inventa muerte
-        if sesion_viva(entry, root, puerto=observable):
+        if entry.get("session") and _sesion_activa(entry.get("session"), root, db_path):
+            continue
+        if not entry.get("session"):
             continue
         motivo = f"recibo huérfano: pedido {nuevo}"
         if datos.get("status") == "en_gate":
