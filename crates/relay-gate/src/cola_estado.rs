@@ -11,17 +11,50 @@ use crate::cola::{
     veredicto_de, Entrada, VerdictoFila, REEMPLAZADO, SIN_VEREDICTO, TOPE_ESPERA_TESTS, VIVOS,
 };
 
+/// What `terminar_con_firma` did with the row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Termino {
+    /// Index of the finished (or waiting) row.
+    pub indice: usize,
+    /// Index of the row queued again when the signature had already
+    /// landed (`None` when the row waits or dies).
+    pub reencolada: Option<usize>,
+}
+
 /// Mark the terminal state; I4: a reason-less merge waits instead of dying.
 pub fn terminar(
-    pedidos: &mut [Entrada],
+    pedidos: &mut Vec<Entrada>,
     id: &str,
     estado: &str,
     detalle: Option<String>,
     inicio_ts: f64,
 ) -> Option<usize> {
+    terminar_con_firma(pedidos, id, estado, detalle, inicio_ts, None).map(|t| t.indice)
+}
+
+/// Like [`terminar`], but a merge red for lack of signature never waits
+/// when its signature already landed: `firma_ahora` (`(ahora_ts,
+/// ahora_iso)`, the same signature rows `firmar::exigir` reads) requeues
+/// the row at once instead of leaving it in `espera: firma`, where no
+/// later signature would ever wake it (M-93380: the signature arrived
+/// mid-run, `aprobar` saw the row alive and did nothing). The finished
+/// row keeps its red as history (marked, so a later signature never
+/// requeues it twice); the retry is a new queued row, like
+/// `reencolar_por_firma`. `None` keeps the old wait.
+pub fn terminar_con_firma(
+    pedidos: &mut Vec<Entrada>,
+    id: &str,
+    estado: &str,
+    detalle: Option<String>,
+    inicio_ts: f64,
+    firma_ahora: Option<(f64, &str)>,
+) -> Option<Termino> {
     let i = pedidos.iter().position(|p| p.id == id)?;
     if pedidos[i].estado == REEMPLAZADO {
-        return Some(i);
+        return Some(Termino {
+            indice: i,
+            reencolada: None,
+        });
     }
     let (mut estado, mut detalle) = (estado.to_string(), detalle);
     if let Some((v_estado, v_detalle)) = veredicto_de(&pedidos[i], inicio_ts) {
@@ -38,7 +71,10 @@ pub fn terminar(
                 .resto
                 .insert("detalle".to_string(), Value::String(d));
         }
-        return Some(i);
+        return Some(Termino {
+            indice: i,
+            reencolada: None,
+        });
     }
     if pedidos[i].tipo == "merge"
         && es_terminal(&estado)
@@ -46,7 +82,10 @@ pub fn terminar(
         && !tiene_motivo(&pedidos[i])
     {
         // I4 by construction: a merge never dies silently.
-        return esperar(pedidos, id, "", vec!["sin-veredicto".to_string()]);
+        return esperar(pedidos, id, "", vec!["sin-veredicto".to_string()]).map(|indice| Termino {
+            indice,
+            reencolada: None,
+        });
     }
     // FIRMA-REENCOLA-MERGE: a merge red for lack of signature is not
     // definitive: the row waits for the signature on this head, keeping
@@ -55,6 +94,35 @@ pub fn terminar(
         && estado == "rojo"
         && detalle.as_deref().is_some_and(crate::cola::falta_firma)
     {
+        if let Some((ahora_ts, ahora_iso)) = firma_ahora {
+            let fuente = pedidos[i].id.clone();
+            let seq = pedidos.iter().map(|p| p.seq).max().unwrap_or(0) + 1;
+            let nuevo = crate::cola_reintento::clonar_para_firma(
+                &pedidos[i],
+                seq,
+                &fuente,
+                ahora_ts,
+                ahora_iso,
+            );
+            let nuevo_id = nuevo.id.clone();
+            pedidos[i].estado = "rojo".to_string();
+            if let Some(d) = detalle {
+                pedidos[i]
+                    .resto
+                    .insert("detalle".to_string(), Value::String(d));
+            } else {
+                pedidos[i].resto.remove("detalle");
+            }
+            pedidos[i].resto.insert(
+                crate::cola::REENCOLADO_FIRMA.to_string(),
+                Value::String(nuevo_id),
+            );
+            pedidos.push(nuevo);
+            return Some(Termino {
+                indice: i,
+                reencolada: Some(pedidos.len() - 1),
+            });
+        }
         pedidos[i].estado = "espera".to_string();
         pedidos[i].espera_main_sha = None;
         pedidos[i].espera_tests.clear();
@@ -73,7 +141,10 @@ pub fn terminar(
         } else {
             pedidos[i].resto.remove("detalle");
         }
-        return Some(i);
+        return Some(Termino {
+            indice: i,
+            reencolada: None,
+        });
     }
     pedidos[i].estado = estado;
     if let Some(d) = detalle {
@@ -83,7 +154,10 @@ pub fn terminar(
     } else {
         pedidos[i].resto.remove("detalle");
     }
-    Some(i)
+    Some(Termino {
+        indice: i,
+        reencolada: None,
+    })
 }
 
 fn es_terminal(estado: &str) -> bool {

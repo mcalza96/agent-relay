@@ -155,6 +155,38 @@ pub fn reencolar_espera(
     })
 }
 
+/// Clone of a row queued again for its signature (FIRMA-REENCOLA-MERGE):
+/// the failed run's fusion never rides along, the recipe stays behind.
+/// `reencolado_de` is the finished row the retry descends from.
+pub(crate) fn clonar_para_firma(
+    fuente: &Entrada,
+    seq: u64,
+    reencolado_de: &str,
+    ahora_ts: f64,
+    ahora_iso: &str,
+) -> Entrada {
+    let mut nuevo = fuente.clone();
+    for c in NO_HEREDA.iter().chain(NO_HEREDA_FIRMA.iter()) {
+        nuevo.resto.remove(*c);
+    }
+    nuevo.veredicto = None;
+    nuevo.id = format!("G-{seq}");
+    nuevo.seq = seq;
+    nuevo.estado = "encolado".to_string();
+    nuevo.encolado_ts = ahora_ts;
+    nuevo.espera_main_sha = None;
+    nuevo.espera_tests.clear();
+    nuevo.reintentos = fuente.reintentos + 1;
+    for (c, v) in [
+        ("encolado", Value::from(ahora_iso)),
+        ("reencolado_de", Value::from(reencolado_de)),
+        ("reencolado", Value::Bool(true)),
+    ] {
+        nuevo.resto.insert(c.to_string(), v);
+    }
+    nuevo
+}
+
 /// An `interrumpido` row goes back once per `(pr, head, main)` as a new row;
 /// a retry of a retry, or a key already queued, gives `None`.
 pub fn reintentar(
@@ -286,25 +318,7 @@ pub fn reencolar_por_firma(
             return Ok(FirmaFila::Nada);
         }
         let seq = filas.iter().map(|p| p.seq).max().unwrap_or(0) + 1;
-        let mut nuevo = filas[i].clone();
-        for c in NO_HEREDA.iter().chain(NO_HEREDA_FIRMA.iter()) {
-            nuevo.resto.remove(*c);
-        }
-        nuevo.veredicto = None;
-        nuevo.id = format!("G-{seq}");
-        nuevo.seq = seq;
-        nuevo.estado = "encolado".to_string();
-        nuevo.encolado_ts = ahora_ts;
-        nuevo.espera_main_sha = None;
-        nuevo.espera_tests.clear();
-        nuevo.reintentos = filas[i].reintentos + 1;
-        for (c, v) in [
-            ("encolado", Value::from(ahora_iso)),
-            ("reencolado_de", Value::from(id.clone())),
-            ("reencolado", Value::Bool(true)),
-        ] {
-            nuevo.resto.insert(c.to_string(), v);
-        }
+        let nuevo = clonar_para_firma(&filas[i], seq, &id, ahora_ts, ahora_iso);
         filas[i].resto.insert(
             crate::cola::REENCOLADO_FIRMA.to_string(),
             Value::from(nuevo.id.clone()),

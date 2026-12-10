@@ -421,3 +421,59 @@ fn un_rojo_por_tests_no_se_reencola() {
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].estado, "rojo");
 }
+
+// ---------------------------------------------------------------------------
+// M-93380: the signature lands mid-run, after `aprobar` saw the row alive.
+// The orphaned run fails for the signature: the rescue requeues at once
+// instead of waiting for a wake-up that never comes.
+// ---------------------------------------------------------------------------
+
+/// A signature registered mid-run, then the run fails for it: the row goes
+/// back to the queue at once, never to `espera: firma`.
+#[test]
+fn a_signature_landed_mid_run_requeues_at_rescue_instead_of_waiting() {
+    let c = caso_firma();
+    // The signature lands while the first row runs: `aprobar` sees the
+    // live row and reports no `merge-encolado`.
+    let primera = firmar(&c, &c.head).unwrap();
+    assert_eq!(
+        primera["merge_auto"],
+        json!({"estado": "merge-encolado", "gate_pedido": "G-1"}),
+        "{primera}"
+    );
+    let tomada = relay_gate::cola_io::claim(&c.gestion, 1, 0, false, 2_000_000_000)
+        .unwrap()
+        .expect("claimed G-1");
+    assert_eq!(tomada.id, "G-1");
+    // The run fails for the signature it started without.
+    relay_gate::cola_io::record_verdict(
+        &c.gestion,
+        &tomada.id,
+        "rojo",
+        &receta_falta_firma(&c),
+        5.0,
+    )
+    .unwrap();
+    let hechos = relay_gate::paso::rescatar(&c.gestion, 6.0, "2030-01-01T00:00:00+00:00").unwrap();
+    let filas = filas_cola(&c);
+    assert_eq!(filas.len(), 2, "{filas:?}");
+    let vieja = filas.iter().find(|f| f.id == "G-1").unwrap();
+    assert_eq!(vieja.estado, "rojo");
+    assert_eq!(
+        vieja.resto.get("detalle").and_then(Value::as_str),
+        Some(receta_falta_firma(&c).as_str()),
+        "{vieja:?}"
+    );
+    let nueva = filas.iter().find(|f| f.estado == "encolado").unwrap();
+    assert_eq!(nueva.pr, Some(7));
+    assert_eq!(relay_gate::cola::head_de(nueva).unwrap_or_default(), c.head);
+    assert!(filas.iter().all(|f| f.estado != "espera"), "{filas:?}");
+    assert!(
+        hechos.contains(&("G-1".to_string(), "rojo".to_string())),
+        "{hechos:?}"
+    );
+    assert!(
+        hechos.contains(&(nueva.id.clone(), "encolado".to_string())),
+        "{hechos:?}"
+    );
+}

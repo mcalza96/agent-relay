@@ -818,3 +818,113 @@ fn un_rojo_por_tests_sigue_rojo() {
     assert_eq!(pedidos[0].estado, "rojo");
     assert!(invariante_i4(&pedidos));
 }
+
+// ---------------------------------------------------------------------------
+// M-93380: the signature lands mid-run, after `aprobar` saw the row alive.
+// The run fails for the signature: the finish requeues at once instead of
+// waiting for a wake-up that never comes.
+// ---------------------------------------------------------------------------
+
+fn running_merge(pedidos: &mut Vec<Entrada>) -> String {
+    let mut n = nuevo(&"f".repeat(40), "merge", Some(7), Some("T-7"));
+    n.head = Some("head-7".to_string());
+    cola::encolar(pedidos, n).expect("valid enqueue");
+    let orden = orden_por_defecto(pedidos);
+    let i = cola::reclamar(pedidos, &orden, 1, 1).expect("claimed");
+    assert_eq!(pedidos[i].estado, "corriendo");
+    pedidos[i].id.clone()
+}
+
+fn falta_firma() -> String {
+    "faltan aprobaciones tecnica para PR #7 sobre HEAD head-7; registra con: aprobar".to_string()
+}
+
+#[test]
+fn a_signature_landed_mid_run_requeues_at_finish_instead_of_waiting() {
+    // The row ran while unsigned, the signature landed mid-run, the run
+    // fails for the signature: a new queued row, no wait.
+    let mut pedidos = Vec::new();
+    let id = running_merge(&mut pedidos);
+    let ts = pedidos[0].encolado_ts;
+    let termino = cola::terminar_con_firma(
+        &mut pedidos,
+        &id,
+        "rojo",
+        Some(falta_firma()),
+        ts,
+        Some((ts + 20.0, "2024-01-01T00:00:00+00:00")),
+    )
+    .expect("known row");
+    assert_eq!(
+        termino,
+        cola::Termino {
+            indice: 0,
+            reencolada: Some(1),
+        }
+    );
+    assert_eq!(pedidos.len(), 2);
+    assert_eq!(pedidos[0].estado, "rojo");
+    assert_eq!(
+        pedidos[0].resto.get("detalle").and_then(Value::as_str),
+        Some(falta_firma().as_str())
+    );
+    assert_eq!(
+        pedidos[0].resto.get(cola::REENCOLADO_FIRMA),
+        Some(&Value::from("G-2"))
+    );
+    let nueva = &pedidos[1];
+    assert_eq!(
+        (nueva.id.as_str(), nueva.estado.as_str()),
+        ("G-2", "encolado")
+    );
+    assert_eq!(nueva.pr, Some(7));
+    assert_eq!(nueva.head.as_deref(), Some("head-7"));
+    assert_eq!(nueva.reintentos, 1);
+    assert_eq!(nueva.resto.get("reencolado_de"), Some(&Value::from("G-1")));
+    assert!(nueva.resto.get("detalle").is_none());
+    assert!(nueva.resto.get("motivo").is_none());
+    assert!(nueva.resto.get("espera").is_none());
+    assert!(nueva.veredicto.is_none());
+    assert!(pedidos.iter().all(|p| p.estado != "espera"));
+    assert!(invariante_i4(&pedidos));
+}
+
+#[test]
+fn a_still_missing_signature_waits_at_finish() {
+    // No signature on record: the old wait, untouched.
+    let mut pedidos = Vec::new();
+    let id = running_merge(&mut pedidos);
+    let ts = pedidos[0].encolado_ts;
+    let termino =
+        cola::terminar_con_firma(&mut pedidos, &id, "rojo", Some(falta_firma()), ts, None)
+            .expect("known row");
+    assert_eq!(termino.reencolada, None);
+    assert_eq!(pedidos.len(), 1);
+    assert_eq!(pedidos[0].estado, "espera");
+    assert_eq!(
+        pedidos[0].resto.get("espera").and_then(Value::as_str),
+        Some("firma")
+    );
+    assert!(invariante_i4(&pedidos));
+}
+
+#[test]
+fn a_test_red_never_requeues_even_with_a_signature_on_record() {
+    // A red for another motive does not change, signature or not.
+    let mut pedidos = Vec::new();
+    let id = running_merge(&mut pedidos);
+    let ts = pedidos[0].encolado_ts;
+    let termino = cola::terminar_con_firma(
+        &mut pedidos,
+        &id,
+        "rojo",
+        Some("rojo · tests fallidos: t_x".to_string()),
+        ts,
+        Some((ts + 20.0, "2024-01-01T00:00:00+00:00")),
+    )
+    .expect("known row");
+    assert_eq!(termino.reencolada, None);
+    assert_eq!(pedidos.len(), 1);
+    assert_eq!(pedidos[0].estado, "rojo");
+    assert!(invariante_i4(&pedidos));
+}
