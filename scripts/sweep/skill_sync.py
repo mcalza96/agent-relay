@@ -579,6 +579,52 @@ def verificar(git=None, skill: str | None = None, enviar=None, buzones=None,
         return None
 
 
+def _checkout_principal(raiz_buzon: str | None) -> str | None:
+    """Main checkout owning this inbox (registry match on the gestion), or None.
+
+    The inbox lives in `<gestion>/inbox`; the owning checkout is the
+    registered repo whose gestion resolves to the same folder. Best-effort:
+    an unresolvable checkout never blocks the skill sync.
+    """
+    if not raiz_buzon:
+        return None
+    try:
+        import core.projects as proyectos
+        inbox = os.path.abspath(raiz_buzon.rstrip(os.sep))
+        if os.path.basename(inbox) == "inbox":
+            gestion = os.path.realpath(os.path.dirname(inbox))
+        else:
+            gestion = os.path.realpath(inbox)
+        for entry in proyectos.lista():
+            repo, declarada = entry.get("repo"), entry.get("gestion")
+            if repo and declarada and os.path.realpath(declarada) == gestion:
+                return repo
+    except Exception:
+        pass
+    return None
+
+
+def _avanzar_checkout_principal(project: str) -> str:
+    """Bring the main checkout to `origin/main`; returns one line to report.
+
+    Runs the `skill.checkout_avanzar` bridge op (fetch + `merge --ff-only`,
+    never touching local changes). Best-effort: any failure is a notice,
+    never an exception.
+    """
+    try:
+        respuesta = _responder("skill.checkout_avanzar", {"project": project})
+    except Exception as exc:
+        detalle = str(exc).strip().splitlines()[0] if str(exc).strip() else "falló"
+        return "checkout principal sin sincronizar: %s" % detalle
+    aviso = (respuesta.get("notice") or "").strip()
+    if aviso:
+        return aviso
+    avance = (respuesta.get("advance") or "").strip()
+    if avance:
+        return "checkout principal avanzó a %s" % avance[:12]
+    return "checkout principal al día"
+
+
 def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
                 raiz_buzon: str | None = None, en_binario: bool | None = None,
                 *, forzar: bool = False,
@@ -593,10 +639,14 @@ def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
 
     As a clock consumer (`consumidor=True`) it first looks at the `.merge.lock`
     of the registered gestiones: with a merge running it leaves without fetch
-    and notes `omitido: merge en curso`. The clone lock is held during fetch +
-    `verificar()`, blocking and bounded by the `timeout=120` of whoever holds
-    `_corre`; the post-merge of `mergear` never loses its advance. `forzar`
-    (D3) reaches origin/main without reading the gate book.
+    and notes `omitido: merge en curso`. Under `forzar` it also brings the
+    main checkout owning the inbox to `origin/main` (fetch + `merge --ff-only`
+    through `skill.checkout_avanzar`, never touching local changes): after a
+    manual merge the shared checkout no longer stays behind with a broken
+    config. A merge in course still skips everything. The clone lock is held
+    during fetch + `verificar()`, blocking and bounded by the `timeout=120`
+    of whoever holds `_corre`; the post-merge of `mergear` never loses its
+    advance. `forzar` (D3) reaches origin/main without reading the gate book.
 
     The parameters are the seam for tests (git and mailbox doubles, no real
     processes or net).
@@ -631,6 +681,14 @@ def sincronizar(git=None, skill: str | None = None, enviar=None, buzones=None,
         if en_merge:
             _anotar_costo(raiz, t0, "omitido: merge en curso")
             return None
+    if forzar:
+        try:
+            buzon = raiz_buzon if raiz_buzon is not None else _raiz_buzon()
+        except Exception:
+            buzon = None
+        project = _checkout_principal(buzon)
+        if project is not None:
+            salida["principal"] = _avanzar_checkout_principal(project)
     with _candado_clon(_git, skill, bloqueante=True):
         try:
             _git(skill, "fetch", "origin", refmain.NOMBRE)
@@ -659,6 +717,8 @@ def main(argv: list[str]) -> int:
     rechazo = sincronizar(raiz_buzon=raiz, forzar="--forzar" in argv,
                           consumidor=True, salida=salida)
     print(rechazo or salida.get("resultado") or "skill al día")
+    if salida.get("principal"):
+        print(salida["principal"])
     return 0
 
 

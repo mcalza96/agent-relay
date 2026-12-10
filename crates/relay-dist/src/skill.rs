@@ -375,6 +375,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
             Ok(json!({"ajeno": ok && cargados.intersection(&tocados).next().is_none()}))
         }
         "skill.snapshot" | "skill.publicar" => super::snapshot::atender(payload),
+        "skill.checkout_avanzar" => super::checkout::attend(payload),
         "skill.publish_binary" => super::firma::atender(payload),
         "skill.vigentes" => super::entradas::atender(payload),
         _ => Err(format!("skill: op desconocida ({op})")),
