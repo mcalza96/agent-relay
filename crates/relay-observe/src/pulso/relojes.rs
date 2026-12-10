@@ -22,7 +22,7 @@ fn fila_n(ev: &Value) -> i64 {
 /// Clock rows for `[desde, ahora]` with the all-day CPU share.
 pub fn relojes(payload: &Value, ahora: f64, desde: f64, hoy: f64) -> Vec<Value> {
     let costo = pares(payload, "costo");
-    let mut por_tarea: std::collections::HashMap<String, Vec<(f64, Value)>> =
+    let mut por_tarea: std::collections::HashMap<String, Vec<(f64, &Value)>> =
         std::collections::HashMap::new();
     for (t, ev) in &costo {
         por_tarea
@@ -33,12 +33,12 @@ pub fn relojes(payload: &Value, ahora: f64, desde: f64, hoy: f64) -> Vec<Value> 
                     .to_string(),
             )
             .or_default()
-            .push((*t, ev.clone()));
+            .push((*t, *ev));
     }
     let tarea_de = |t: &str| {
         por_tarea
             .get(t)
-            .map(|v| v.iter().map(|(tt, e)| (*tt, e.clone())).collect::<Vec<_>>())
+            .map(|v| v.iter().map(|(tt, e)| (*tt, *e)).collect::<Vec<_>>())
             .unwrap_or_default()
     };
     let cpu_resto: f64 = costo
@@ -79,12 +79,12 @@ pub fn relojes(payload: &Value, ahora: f64, desde: f64, hoy: f64) -> Vec<Value> 
             tarea_para(clave)
         };
         let evs = tarea.as_deref().map(tarea_de).unwrap_or_default();
-        let uno: Vec<(f64, Value)> = evs
+        let uno: Vec<(f64, &Value)> = evs
             .iter()
             .filter(|(t, _)| desde <= *t && *t <= ahora)
             .cloned()
             .collect();
-        let de_hoy: Vec<(f64, Value)> = evs
+        let de_hoy: Vec<(f64, &Value)> = evs
             .iter()
             .filter(|(t, _)| hoy <= *t && *t <= ahora)
             .cloned()

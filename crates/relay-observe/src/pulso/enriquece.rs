@@ -87,7 +87,7 @@ pub fn lineas(payload: &Value) -> Value {
         }
     }
     for (_, ev) in pares(payload, "metricas_dev") {
-        if let Some((_, b)) = sesion_buzon(&ev) {
+        if let Some((_, b)) = sesion_buzon(ev) {
             if ahora - 86400.0 <= 0.0 || true {
                 pms.insert(b);
             }
@@ -109,6 +109,8 @@ pub fn lineas(payload: &Value) -> Value {
     }
     let gates = pares(payload, "gates");
     let metricas = pares(payload, "metricas_dev");
+    // Borrowed once outside the per-PM loop: one scan, no clone per mailbox.
+    let wakes = pares(payload, "wakes");
     let cob = payload
         .get("tokens_ausente")
         .and_then(Value::as_bool)
@@ -166,7 +168,7 @@ pub fn lineas(payload: &Value) -> Value {
                             && ev.get("resultado").and_then(Value::as_str) == Some("ok")
                 })
                 .count();
-            let despi = pares(payload, "wakes")
+            let despi = wakes
                 .iter()
                 .filter(|(t, _)| desde <= *t && *t <= ahora)
                 .filter_map(|(t, ev)| {
@@ -207,7 +209,7 @@ pub fn lineas(payload: &Value) -> Value {
 }
 
 fn ciclo_tramos(
-    gates: &[(f64, Value)],
+    gates: &[(f64, &Value)],
     lanz_min: &std::collections::HashMap<String, f64>,
     verde: &std::collections::HashMap<String, f64>,
     aprob_min: &std::collections::HashMap<String, f64>,
