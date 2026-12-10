@@ -37,7 +37,8 @@ def main(argv: list[str] | None = None) -> int:
             if action == "cerrar":
                 parser.add_argument("--sincronizar", action="store_true")
         elif action == "descartar":
-            parser.add_argument("--motivo", required=True)
+            parser.add_argument("--causa", required=True,
+                                help="closed relaunch cause: rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa")
             parser.add_argument("--detener", action="store_true",
                                 help="interrumpe la sesión del dev por el puerto antes de descartar")
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -52,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "entregar":
             result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd(), regate=args.regate, revisar=args.revisar)
         elif args.action == "descartar":
-            result = _cierre.descartar(args.root, args.pedido, args.motivo, "", detener=args.detener)
+            result = _cierre.descartar(args.root, args.pedido, args.causa, "", detener=args.detener)
         elif not args.integrado:
             raise ValueError("cerrar exige --integrado (o --sin-merge para Lane «solo lectura»)")
         else:

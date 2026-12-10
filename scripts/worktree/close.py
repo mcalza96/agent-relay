@@ -32,7 +32,7 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str = "", sy
                    *(["--sincronizar"] if synchronize else []))
 
 
-def descartar(root: str, request_id: str, motivo: str, db_path: str = "", detener: bool = False) -> dict:
+def descartar(root: str, request_id: str, causa: str, db_path: str = "", detener: bool = False) -> dict:
     """`relay dev_worktree descartar` is native. `--detener` first interrupts
     the dev's turn through the Python harness port."""
     if detener:
@@ -42,4 +42,4 @@ def descartar(root: str, request_id: str, motivo: str, db_path: str = "", detene
             entry = None  # never launched: nothing to interrupt
         if entry is not None:
             _detener(root, entry)
-    return _nativo("descartar", root, "--pedido", request_id, "--motivo", motivo)
+    return _nativo("descartar", root, "--pedido", request_id, "--causa", causa)

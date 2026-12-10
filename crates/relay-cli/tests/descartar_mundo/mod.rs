@@ -100,8 +100,8 @@ impl Mundo {
         self.root.join(".lanzar").join(format!("{ID}.delivery"))
     }
 
-    pub fn descartar(&self, id: &str, motivo: &str) -> (i32, Value, String) {
-        self.cli(&["descartar", "--pedido", id, "--motivo", motivo])
+    pub fn descartar(&self, id: &str, causa: &str) -> (i32, Value, String) {
+        self.cli(&["descartar", "--pedido", id, "--causa", causa])
     }
 
     /// `relay dev_worktree <accion> <root> <resto…> --completo` from the app.

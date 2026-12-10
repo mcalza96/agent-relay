@@ -59,7 +59,7 @@ fn descartar_ends_the_live_gate_owner_tree_not_just_its_pid() {
     };
     assert_ne!(nieto, pid);
     fila_gate(&m, dueno.id());
-    let (code, v, err) = m.descartar(ID, "cierra");
+    let (code, v, err) = m.descartar(ID, "rojo-dev");
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "descartado");
     let _ = dueno.wait();

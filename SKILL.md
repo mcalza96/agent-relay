@@ -270,7 +270,7 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     preview, sincroniza main y ejecuta
     `dev_worktree.py cerrar <gestion/inbox> --pedido <ID> --integrado <SHA> --sincronizar`:
     exige sesión idle, entrega integrada y gate verde del SHA actual antes de eliminar worktree
-    y rama. El gate sale de `gate = "<comando>"` en `.agent-relay/proyecto.toml` (p. ej. `gate = "npx tsc --noEmit && npx vitest run"`); una entrega que no se integra, o que un relanzamiento dejó `superseded`, se retira con `descartar --motivo` en vez de cerrarse. El PO reutiliza ese PR y registra el preview con `registrar-preview` (o `--sin-preview`
+    y rama. El gate sale de `gate = "<comando>"` en `.agent-relay/proyecto.toml` (p. ej. `gate = "npx tsc --noEmit && npx vitest run"`); una entrega que no se integra, o que un relanzamiento dejó `superseded`, se retira con `descartar --causa CAUSA` (CAUSA de la lista cerrada del ticket RELANZAR-MOTIVO) en vez de cerrarse. El PO reutiliza ese PR y registra el preview con `registrar-preview` (o `--sin-preview`
     explícito); el cierre verifica identidad del proceso, apagado y puerto libre. Si falla,
     conserva la entrega. No se sustituye por unlock/remove/branch manuales. El barrido genérico conserva estas entregas. Los stashes son globales: no se mutan
     tampoco desde un worktree.

@@ -24,7 +24,9 @@ use crate::Error;
 /// Version actual del esquema (`PRAGMA user_version`). Subirla es la unica
 /// forma de cambiar vistas en adelante: `conectar` solo migra bases con una
 /// version menor y `migrar` deja la base en esta version al terminar.
-pub const VERSION_ESQUEMA: i64 = 1;
+/// RELANZAR-MOTIVO raised it to 2 for `idx_recibos_causa` (the per-day cause
+/// reader needs the index on already-created bases too).
+pub const VERSION_ESQUEMA: i64 = 2;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -243,6 +245,10 @@ CREATE INDEX IF NOT EXISTS idx_recibos_estado
   ON recibos(sufijo, json_extract(datos, '$.status'));
 CREATE INDEX IF NOT EXISTS idx_recibos_linea
   ON recibos(sufijo, json_extract(datos, '$.linea'), json_extract(datos, '$.status'));
+-- RELANZAR-MOTIVO: `cause_counts_by_day` counts `causa` under any live
+-- suffix, so the expression index keeps the reader from sweeping the table.
+CREATE INDEX IF NOT EXISTS idx_recibos_causa
+  ON recibos(json_extract(datos, '$.causa'));
 ";
 
 /// Vistas estables: columnas explicitas para que un cambio en las tablas no
