@@ -239,11 +239,16 @@ fn enviar(
 
 /// Drain the outbox and expire due obligations (see the module docs), with
 /// the engine's [`Ejecutor`] for registry roles and GitHub statuses.
+/// `terminado` tells whether a `dev-` requester is gone (nobody can answer
+/// it): the caller owns that predicate (`relay-avisos` must not depend on
+/// the engine that owns the launch log), so each due obligation of a
+/// finished dev closes instead of reminding forever.
 pub fn pasar(
     base: &Connection,
     raiz: &Path,
     ahora: i64,
     ejecutor: &dyn Ejecutor,
+    terminado: &dyn Fn(&str) -> bool,
 ) -> Result<Reporte, Error> {
     let mut reporte = Reporte::default();
     let cuando = fmt_cuando(ahora);
@@ -330,7 +335,15 @@ pub fn pasar(
             reporte.escalados += 1;
         }
     }
-    pasar_encargos(base, raiz, ahora, &cuando, ejecutor, &mut reporte)?;
+    pasar_encargos(
+        base,
+        raiz,
+        ahora,
+        &cuando,
+        ejecutor,
+        terminado,
+        &mut reporte,
+    )?;
     for linea in crate::terminados::pasar_si_toca(base, raiz, ahora) {
         if let Some(pm) = crate::terminados::avisado(&linea) {
             reporte.despertar.insert(pm.to_string());
@@ -362,6 +375,7 @@ fn pasar_encargos(
     ahora: i64,
     cuando: &str,
     ejecutor: &dyn Ejecutor,
+    terminado: &dyn Fn(&str) -> bool,
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
     use crate::encargos::{clave, escalamiento, escalamiento_al_dueno, paso, recordatorio, Paso};
@@ -373,6 +387,17 @@ fn pasar_encargos(
             reporte
                 .lineas
                 .push(format!("encargo {} de {}: {cierre}", e.id, e.para));
+            continue;
+        }
+        // OBLIGACION-DEV-TERMINADO: the requester is gone (the caller says
+        // so, from the launch log the motor owns): close instead of
+        // reminding forever; a dead dev never answers, so nothing escalates.
+        if terminado(&e.de) {
+            relay_log::encargos::cerrar(base, &e.para, &e.id, "solicitante terminado", cuando)?;
+            reporte.lineas.push(format!(
+                "encargo {} de {}: solicitante terminado",
+                e.id, e.para
+            ));
             continue;
         }
         // A system sender takes no reply (`inbox send --to <sistema>` is

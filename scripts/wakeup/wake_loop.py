@@ -31,7 +31,6 @@ import core.pid as pid_vivo  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import procesos  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
-from core import main as refmain  # noqa: E402
 from core.lecturas import _tabla_cwd  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
 from core import bridge as _bridge  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
@@ -611,13 +610,15 @@ def contexto(root=None) -> dict:
              "dw_nucleo": dw_nucleo, "archivo": archivo_sesiones,
              "registrar": log, "enviar_con_cuota": enviar_con_cuota,
              "pid_vivo": pid_vivo.pid_vivo}
-    for nombre in ("proyectos", "focus", "stale_worktrees", "vigilar",
+    for nombre in ("proyectos", "focus", "vigilar",
                    "despertar_nucleo", "lanzar", "tick_plazo"):
         try:
             destino = _bridge.destino_de(nombre) if nombre in _bridge.MODULES else nombre
             extra[nombre] = importlib.import_module(destino)
         except (ImportError, ValueError):
             extra[nombre] = None
+    # PY-CUT-SWEEP-R3: sin puente Python→Rust para el barrido; el binario
+    # lo cubre por su lado.
     extra["pr_watch"] = _PrWatch
     extra["nucleo"] = sys.modules[__name__]
     return {"registro": pm_sessions, "plano": inbox.plain,
@@ -737,14 +738,6 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
         u["inactividad_min"] * 60.0 * 1000.0)  # SEG_POR_MIN
     aviso = None
     correr()
-    try:
-        from sweep import stale_worktrees
-        for linea in stale_worktrees.reap(repo, refmain.NOMBRE, stale_worktrees.in_use(),
-                                          stale_worktrees.OLDER_POR_DEFECTO,
-                                          now=ahora_s, dry=en_seco):
-            log(root, "worktrees", linea)
-    except Exception as exc:
-        log(root, "worktrees", f"reap falló: {exc}")
     duracion = time.monotonic() - t0
     if not en_seco:
         todos = _cursor_leer(root)

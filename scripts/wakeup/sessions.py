@@ -12,7 +12,6 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import uuid
 
@@ -51,19 +50,9 @@ def _propio():
     return harness.propio()
 
 
-_TABLA = None
-
-
 def _tabla_sesiones():
-    """Tabla declarada por las MARCAS del puerto del harness propio."""
-    global _TABLA
-    if _TABLA is None:
-        import harness as puerto
-        from worktree.state import ADAPTERS
-        _TABLA = next((str(m) for m in getattr(puerto.cargar(ADAPTERS, _propio()), "MARCAS", ())
-                       if re.fullmatch(r"session_[a-z0-9_]+", str(m))), None)
-        if not _TABLA: raise ValueError("sin tabla de sesiones declarada por el puerto")
-    return _TABLA
+    # Canonical table lives in the binary (relay-harness/src/sesion.rs).
+    return "session_v2"
 
 
 def managed(pm: str) -> bool:

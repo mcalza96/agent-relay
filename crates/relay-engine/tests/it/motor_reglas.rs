@@ -1298,6 +1298,29 @@ fn a_harness_dev_whose_turn_ended_without_delivering_is_resumed() {
     );
 }
 
+/// Real shapes (2026-12-10): the session lives only in the launch record and
+/// its `ts` is a local RFC 3339 stamp; the receipt has none. Before, the
+/// unparsable first stamp stopped the clock and no dev was ever resumed.
+#[test]
+fn a_dev_launched_with_a_local_stamp_is_resumed() {
+    let d = lanzado(json!({"session": null, "created": "1970-01-12 10:00 -0300"}));
+    let (m, e) = correr(
+        que_reanuda(),
+        uno("r1", d),
+        vec![(
+            "r1".into(),
+            entrada(
+                "r1",
+                json!({"de": [], "session": "ses_dev1", "ts": "1970-01-12T10:00:00-03:00"}),
+            ),
+        )],
+        AHORA,
+        Efe::default(),
+    );
+    assert_eq!(m.reanudadas, vec!["ses_dev1".to_string()]);
+    assert_eq!(e.recibos["r1"][MARCA_REANUDAS], 1);
+}
+
 #[test]
 fn a_resumed_dev_gets_the_whole_threshold_again() {
     let d = harness_dev(json!({MARCA_REANUDAS: 1, MARCA_REANUDADO: AHORA - 60.0}));
