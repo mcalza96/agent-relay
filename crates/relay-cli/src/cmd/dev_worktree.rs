@@ -97,8 +97,7 @@ pub fn is_native(args: &[String]) -> bool {
             | "retocar",
         ) => true,
         Some("cerrar") => crate::dev_worktree_cerrar::es_nativo(args),
-        // `--detener` interrupts the dev through the Python harness port (RUST-55).
-        Some("descartar") => !args.iter().any(|a| a == "--detener"),
+        Some("descartar") => true,
         Some("reubicar" | "cerrar_tras_merge" | "fusionar" | "migrar-descartes") => true,
         Some("retirar_ticket" | "retirar_restos") => true,
         Some(a) => ACCIONES.contains(&a),
@@ -338,7 +337,7 @@ mod tests {
         assert!(is_native(&v(&["linea", "abrir", "/g/inbox"])));
         assert!(is_native(&v(&["linea", "descartar", "/g/inbox"])));
         assert!(is_native(&v(&["descartar", "/g/inbox"])));
-        assert!(!is_native(&v(&["descartar", "/g/inbox", "--detener"])));
+        assert!(is_native(&v(&["descartar", "/g/inbox", "--detener"])));
         assert!(is_native(&v(&["reubicar", "/g/inbox", "--pedido", "X"])));
         assert!(is_native(&v(&["registrar-pr", "/g/inbox"])));
         assert!(is_native(&v(&[
