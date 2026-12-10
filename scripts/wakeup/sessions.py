@@ -14,16 +14,11 @@ import os
 import re
 from pathlib import Path
 import subprocess
-import uuid
 
 import core.config as gestion
 import wakeup.wake_core as despertar_nucleo
 from core.records import REGISTRO_SESIONES
 from core import rust_puente as _puente
-
-
-def _ahora_iso() -> str:
-    return datetime.datetime.now().astimezone().isoformat()
 
 
 def _operar(operacion: str, carga: dict):
@@ -32,14 +27,6 @@ def _operar(operacion: str, carga: dict):
     if isinstance(respuesta, dict) and "error" in respuesta:
         raise ValueError(respuesta["error"])
     return respuesta
-
-
-def _anotar_relevo(root: str, pm: str, old: str, new: str) -> None:
-    """El relevo deja en `.wakes.log` el ID anterior y el nuevo (SESION-RELEVADA):
-    es la trazabilidad de qué sesión quedó vigente. Importación tardía: este
-    módulo lo usa el driver propio y `despertar_nucleo` es solo stdlib."""
-    import wakeup.wake_core as despertar_nucleo
-    despertar_nucleo.registrar(root, pm, f"relevo {old} -> {new}")
 
 
 REGISTRY = REGISTRO_SESIONES
@@ -105,13 +92,6 @@ def home(directory, root: str) -> bool:
                                 "root": root})["home"])
 
 
-def exists(db, sid: str) -> bool:
-    # Evidencia del puerto (RUST-91B la porta con el driver): la decision
-    # (`current`) si sale del binario.
-    return db.execute(f"select 1 from {_tabla_sesiones()} where id = ? and parent_id is null "
-                      "and time_archived is null", (sid,)).fetchone() is not None
-
-
 def eligible(db, root: str, sid: str) -> bool:
     # Evidencia del puerto + regla `home` del binario (RUST-91B la porta entera).
     row = db.execute(f"select directory from {_tabla_sesiones()} where id = ? and parent_id is null "
@@ -144,112 +124,6 @@ def api(binary, operation, sid=None, data=None, params=None):
     return _operar("api", {"op": "api", "binary": binary, "operation": operation,
                            "sid": sid, "data": json.dumps(data, ensure_ascii=False) if data is not None else None,
                            "params": params or {}})["data"]
-
-
-def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=None):
-    if not managed(pm):
-        raise ValueError("usa el buzón PO o PM-<línea>")
-    with locked(root):
-        records = _mostrar(root)
-        entry = records.get(pm, {})
-        previous = entry.get("id") if isinstance(entry, dict) else None
-        creating = bool(isinstance(entry, dict) and entry.get("creating"))
-        propio = _propio()
-        cands = list(candidates(db, root, pm))
-        elegibles = [s for s in cands if eligible(db, root, s)]
-        respuesta = _operar("plan", {"op": "plan", "buzon": pm,
-                                     "managed": True, "previous": previous,
-                                     "creating": creating,
-                                     "replaces": entry.get("replaces") if isinstance(entry, dict) else None,
-                                     "adopt": adopt, "replace": replace,
-                                     "replace_exists": exists(db, replace) if replace is not None else False,
-                                     "replace_busy": busy(db, replace) if replace is not None else False,
-                                     "previous_eligible": eligible(db, root, previous) if previous and not creating else False,
-                                     "eligible_readers": elegibles,
-                                     "taken": any(box != pm and (record.get("id") if isinstance(record, dict) else None) == adopt
-                                                  for box, record in records.items()) if adopt is not None else False,
-                                     "adopt_eligible": adopt in elegibles if adopt is not None else False,
-                                     "candidates": cands,
-                                     "fresh": "ses_" + uuid.uuid4().hex})
-        decision = respuesta.get("decision")
-        if decision == "keep":
-            return respuesta["sid"]
-        if decision == "adopt":
-            # La adopción ya acreditó elegibilidad: verifica en falso y liga,
-            # auditando `Registered` (o `Rotated` con `--reemplazar`).
-            sid = respuesta["sid"]
-            _operar("finish", {"op": "finish", "root": root, "buzon": pm,
-                               "harness": propio, "sid": sid, "replace": replace,
-                               "eligible_now": True, "at": _ahora_iso()})
-            if replace is not None:
-                _anotar_relevo(root, pm, replace, sid)
-            return sid
-        if decision == "stage":
-            sid = respuesta["sid"]
-            _operar("stage", {"op": "stage", "root": root, "buzon": pm, "harness": propio,
-                              "sid": sid, "replace": replace,
-                              "replaces": entry.get("replaces") if isinstance(entry, dict) else None})
-            if not eligible(db, root, sid):
-                raise RuntimeError(f"alta pendiente para {sid}. Repite el mismo comando para verificarla")
-            create(sid, pm)
-            # `finish` verifica de nuevo y liga, auditando `Registered`/`Rotated`.
-            _operar("finish", {"op": "finish", "root": root, "buzon": pm,
-                               "harness": propio, "sid": sid, "replace": replace,
-                               "eligible_now": eligible(db, root, sid), "at": _ahora_iso()})
-            if replace is not None:
-                _anotar_relevo(root, pm, replace, sid)
-            return sid
-        raise ValueError(respuesta["error"])
-
-
-def rotar_sobre_tope(root, buzon, sid, cache, *, puerto, renovar,
-                     despertar=None, tope=None) -> bool:
-    """Decide si la sesión de un PM sobre el tope se renueva (M-2311).
-
-    Fail-closed: sin muestra de tokens, sin sesión observable en el puerto, sin
-    estado `inactiva`, con un despertar en curso o con un relevo que no cambia
-    el id no se rota. Solo buzones gestionados que sean PM: nunca el PO ni una
-    sesión interactiva. La sesión vieja queda en la base para trazabilidad.
-
-    `puerto` es el `Harness` público (`estado`, `sesiones`); `renovar` es su
-    método público de relevo y devuelve el id nuevo. `tope` llega de `[topes]`
-    del proyecto (M-2330): sin umbral no se rota. `despertar` entrega el
-    anclaje y los no leídos a la sesión nueva.
-    """
-    from core.receipt_contract import inbox_messages as _mensajes
-
-    ficha = despertar_nucleo.ficha(buzon)
-    try:
-        estado = puerto.estado(sid)
-        presentes = {f.get("id") for f in (puerto.sesiones(root) or [])
-                     if isinstance(f, dict)}
-    except Exception:
-        return False
-    with despertar_nucleo.candado_buzon(root, buzon) as libre:
-        decision = _operar("should-rotate", {"op": "should-rotate",
-                                             "managed": bool(ficha["gestionada"]),
-                                             "is_pm": bool(ficha["es_pm"]),
-                                             "is_po": buzon == despertar_nucleo.po(root),
-                                             "cache": cache if isinstance(cache, int) and not isinstance(cache, bool) else None,
-                                             "top": float(tope) if isinstance(tope, (int, float)) and not isinstance(tope, bool) else None,
-                                             "state": estado.get("estado") if isinstance(estado, dict) else "",
-                                             "present": sid in presentes,
-                                             "free": bool(libre)})
-        if not decision["rotate"]:
-            return False
-        try:
-            nueva = renovar(root, buzon, sid)
-        except Exception:
-            return False
-    if not nueva or nueva == sid:
-        return False
-    despertar_nucleo.registrar(root, buzon, f"pm-rotado {sid} -> {nueva} cache={cache}")
-    if despertar is not None and any(m.unread for m in _mensajes(root, buzon)):
-        try:
-            despertar(root, buzon)
-        except Exception:
-            pass  # el relevo ya quedó registrado; el watcher reintentará el wake
-    return True
 
 
 # --- Identidad por registro (RUST-93B2-HUBS): mudada de `messaging.mailbox` ---

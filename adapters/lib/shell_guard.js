@@ -98,7 +98,7 @@ export function enforcePmSession(root, event, binario = "") {
   if (!isDirectPmLaunch(command, binario)) return;
   logBloqueo(root, event.sessionID || "unknown", command, "pm-sesion-directa");
   throw new Error("bloqueado: pm-sesion-directa. Envía el encargo al buzón existente. " +
-    "Usa wake.py --pm <inbox> <buzón> para comprobar su ID y registrar el alta o relevo.");
+    "Usa relay wake --pm <inbox> <buzón> para comprobar su ID y registrar el alta o relevo.");
 }
 
 
@@ -374,8 +374,8 @@ export function esComandoRelevadaBloqueable(cmd) {
   return false;
 }
 
-// T-SESION (2026-11-21): wake.py --pm con --adoptar/--repo da de alta o
-// reemplaza la sesión en el registro (pm_sessions.configure): una sesión
+// T-SESION (2026-11-21): relay wake --pm con --adoptar/--repo da de alta o
+// reemplaza la sesión en el registro (native wake_pm::configurar): una sesión
 // vieja no puede re-registrarse (E5: gana el último registro). Sin esos
 // flags solo lista estado y pasa, como inbox read. --reemplazar solo no
 // muta: sin --adoptar/--repo el parser lo rechaza antes de tocar nada.

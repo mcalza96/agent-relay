@@ -199,6 +199,8 @@ mod turn_end;
 mod verify;
 #[path = "cmd/wake.rs"]
 mod wake;
+#[path = "cmd/wake_pm.rs"]
+mod wake_pm;
 
 fn cli() -> Command {
     let mut toplevel = Command::new("relay")

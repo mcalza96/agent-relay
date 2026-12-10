@@ -40,7 +40,7 @@ fn error(mensaje: String) -> i32 {
 }
 
 /// Own harness for the inbox: `[roles.dev]` of its gestion, fail-closed.
-fn propio(root: &Path) -> Result<String, String> {
+pub(crate) fn propio(root: &Path) -> Result<String, String> {
     let gestion = root
         .parent()
         .ok_or_else(|| "sin gestión sobre el buzón".to_string())?;

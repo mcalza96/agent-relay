@@ -65,7 +65,7 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
         raise ValueError(f"bad mailbox name {buzon!r}")
     harness = (harness or "").strip().lower()
     if harness == _propio():
-        raise ValueError(f"{buzon}: {_propio()} se registra con wake.py --pm, no con registrar")
+        raise ValueError(f"{buzon}: {_propio()} se registra con relay wake --pm, no con registrar")
     migrar(root)  # legado al unico, bajo su propio lock
     with pm_sessions.locked(root):
         return _llamar("register", {"op": "register", "root": root, "buzon": buzon,

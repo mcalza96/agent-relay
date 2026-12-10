@@ -61,7 +61,7 @@ fn conocidas(root: &Path) -> Vec<String> {
 }
 
 /// Shell commands one stored message ran (`content[].state.input.command`).
-fn comandos(data: &str) -> Vec<String> {
+pub(crate) fn comandos(data: &str) -> Vec<String> {
     let Ok(valor) = serde_json::from_str::<Value>(data) else {
         return Vec::new();
     };
@@ -79,7 +79,7 @@ fn comandos(data: &str) -> Vec<String> {
 }
 
 /// Text the person wrote in one stored user message.
-fn texto_usuario(data: &str) -> String {
+pub(crate) fn texto_usuario(data: &str) -> String {
     let Ok(valor) = serde_json::from_str::<Value>(data) else {
         return data.to_string();
     };
@@ -151,7 +151,7 @@ fn lecturas(cmd: &str) -> Vec<(String, String)> {
 }
 
 /// Names a session signs its sends with (`inbox.py send … --from <name>`).
-fn firmas(cmd: &str) -> Vec<String> {
+pub(crate) fn firmas(cmd: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (i, _) in cmd.match_indices("inbox.py") {
         let resto = cmd[i + "inbox.py".len()..].trim_start();
@@ -176,7 +176,7 @@ fn firmas(cmd: &str) -> Vec<String> {
     out
 }
 
-fn expandir(ruta: &str) -> PathBuf {
+pub(crate) fn expandir(ruta: &str) -> PathBuf {
     match (ruta.strip_prefix("~/"), relay_core::entorno::casa()) {
         (Some(resto), Some(casa)) => Path::new(&casa).join(resto),
         _ => PathBuf::from(ruta),

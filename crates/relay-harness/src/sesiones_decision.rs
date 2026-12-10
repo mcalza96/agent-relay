@@ -224,7 +224,7 @@ pub fn register(
 ) -> Result<Value, Error> {
     if harness == own {
         return Err(Error::Rejected(format!(
-            "{buzon}: {own} se registra con wake.py --pm, no con registrar"
+            "{buzon}: {own} se registra con relay wake --pm, no con registrar"
         )));
     }
     if !valid_harness(harness) {
