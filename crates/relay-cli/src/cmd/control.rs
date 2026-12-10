@@ -47,9 +47,7 @@ fn ruta_db(sistema: &dyn Entorno) -> Option<PathBuf> {
     sistema
         .var("HOME")
         .filter(|v| !v.trim().is_empty())
-        .map(|casa| {
-            Path::new(&casa).join(".local/share/opencode/opencode.db")
-        })
+        .map(|casa| Path::new(&casa).join(".local/share/opencode/opencode.db"))
 }
 
 /// Now, epoch millis (the window math never reads the event log).
@@ -63,11 +61,9 @@ fn ahora_ms() -> i64 {
 /// `HH:MM` for the header: the store's local clock when it opens, else UTC.
 fn hhmm(db: Option<&rusqlite::Connection>) -> String {
     if let Some(base) = db {
-        if let Ok(hora) = base.query_row(
-            "select strftime('%H:%M','now','localtime')",
-            [],
-            |f| f.get::<_, String>(0),
-        ) {
+        if let Ok(hora) = base.query_row("select strftime('%H:%M','now','localtime')", [], |f| {
+            f.get::<_, String>(0)
+        }) {
             return hora;
         }
     }
@@ -128,7 +124,8 @@ fn filas(
 /// Forbidden or suspicious shell of the window: the script's GLOB list,
 /// plus the native send shape, which the script predates.
 fn prohibidos(db: Option<&rusqlite::Connection>, desde_ms: i64) -> Vec<String> {
-    filas(db,
+    filas(
+        db,
         "select datetime(m.time_created/1000,'unixepoch','localtime'), s.title, \
          substr(replace(c,char(10),' '),1,150) from (select m.*, \
          json_extract(p.value,'$.state.input.command') c from session_message m, \
@@ -140,7 +137,9 @@ fn prohibidos(db: Option<&rusqlite::Connection>, desde_ms: i64) -> Vec<String> {
          or c glob '*pkill*' or c glob '*killall*' or c glob '*kill [0-9]*' \
          or c glob '*kill -9*' or c glob '*npm run build *' or c glob '*npm install*' \
          or (c glob '*sleep*' and (c glob '*while*' or c glob '*until*'))",
-        desde_ms, 3)
+        desde_ms,
+        3,
+    )
 }
 
 /// `(total, untyped)` mail sent to the PO mailbox in the window.
@@ -179,12 +178,7 @@ fn cola_po(inbox: &Path) -> Vec<String> {
 }
 
 /// The audit report; `db` is the opencode store (missing reads as empty).
-fn informe(
-    repo: &Path,
-    minutos: f64,
-    db: Option<&rusqlite::Connection>,
-    ahora_ms: i64,
-) -> String {
+fn informe(repo: &Path, minutos: f64, db: Option<&rusqlite::Connection>, ahora_ms: i64) -> String {
     let desde_ms = ahora_ms - (minutos * 60_000.0).round() as i64;
     let gestion = gestion_de(repo);
     let inbox = gestion.join("inbox");
@@ -217,14 +211,13 @@ fn informe(
         out.push_str(&l);
         out.push('\n');
     }
-    out.push_str(&format!("-- pedidos en {}\n", inbox.join(".lanzar").display()));
+    out.push_str(&format!(
+        "-- pedidos en {}\n",
+        inbox.join(".lanzar").display()
+    ));
     if let Ok(entries) = std::fs::read_dir(inbox.join(".lanzar")) {
         let mut nombres: Vec<String> = entries
-            .filter_map(|e| {
-                e.ok().and_then(|e| {
-                    e.file_name().into_string().ok()
-                })
-            })
+            .filter_map(|e| e.ok().and_then(|e| e.file_name().into_string().ok()))
             .collect();
         nombres.sort();
         for n in nombres {
@@ -296,11 +289,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     let sistema = Sistema;
     let db = ruta_db(&sistema).filter(|p| p.is_file()).and_then(|p| {
-        rusqlite::Connection::open_with_flags(
-            p,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .ok()
+        rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
     });
     if db.is_none() {
         eprintln!("relay control: sin base de opencode, esas secciones salen vacías");

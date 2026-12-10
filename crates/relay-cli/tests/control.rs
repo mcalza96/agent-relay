@@ -98,7 +98,8 @@ fn tienda() -> (tempfile::TempDir, PathBuf) {
         rusqlite::params![hace_ms, user],
     )
     .unwrap();
-    let tool = r#"{"content": [{"type": "tool", "state": {"input": {"command": "git stash push"}}}]}"#;
+    let tool =
+        r#"{"content": [{"type": "tool", "state": {"input": {"command": "git stash push"}}}]}"#;
     db.execute(
         "insert into session_message (session_id, type, time_created, time_updated, data) \
          values ('ses_a', 'assistant', ?1, ?1, ?2)",
