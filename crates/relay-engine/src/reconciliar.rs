@@ -238,8 +238,10 @@ pub fn decidir(
                     });
                 }
             }
-            Some(_) => {}
-            None => efectos.push(Efecto::Cerrar {
+            // Un miembro no-punta ya en main no se cae en silencio: su propio
+            // `Cerrar` lo integra aunque el cierre de línea lo deje en
+            // `sin_integrar`. El pedido suelto cierra igual que antes.
+            _ => efectos.push(Efecto::Cerrar {
                 id: id.clone(),
                 sha,
             }),
@@ -356,9 +358,17 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     }
 
     fn pr_mergeada(&self, datos: &Value) -> Option<String> {
-        let tip = texto(datos, "pr_head").or_else(|| texto(datos, "commit"))?;
-        let merge = merge_de_forja(&pr_de_forja(self.gh, datos)?, tip)?;
-        self.en_main(texto(datos, "project")?, &merge)
+        // El head se movió tras entregar y la forja mergeó el commit
+        // entregado: se prueba el `pr_head` y luego el `commit`.
+        let pr = pr_de_forja(self.gh, datos)?;
+        let proyecto = texto(datos, "project")?;
+        ["pr_head", "commit"]
+            .into_iter()
+            .filter_map(|k| texto(datos, k))
+            .find_map(|tip| {
+                let merge = merge_de_forja(&pr, tip)?;
+                self.en_main(proyecto, &merge)
+            })
     }
 
     fn relevo(&self, datos: &Value, pr: u64, head: &str) -> Option<u64> {
