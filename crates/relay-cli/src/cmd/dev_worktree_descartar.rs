@@ -26,6 +26,7 @@ use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::recibos::vivos_por_linea;
+use relay_engine::stuck::{self, DISCARDED_STATUS};
 use relay_git::arbol::{Git, GitCli};
 use relay_request::integrar_reglas::IDENTIDAD;
 use relay_request::lineas::{self, GitCliLinea};
@@ -69,6 +70,10 @@ fn sacar_de_la_cola(root: &Path, id: &str) -> Result<(), String> {
 }
 
 /// A never-launched request leaves the launch queue (`_descartar_pendiente`).
+///
+/// The queue rename is not the whole discard: a stub receipt left behind
+/// (queued receipts exist before any launch record) goes terminal in the
+/// same step through the shared discard function.
 fn descartar_pendiente(root: &Path, id: &str, motivo: &str) -> Result<Value, String> {
     let base = root.join(".lanzar").join(format!("{id}.json"));
     let candidatas = [base.clone(), con_sufijo(&base, ".blocked")];
@@ -93,7 +98,22 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str) -> Result<Value, Str
     std::fs::write(&temporal, data.to_string()).map_err(|e| e.to_string())?;
     std::fs::rename(&temporal, &destino).map_err(|e| e.to_string())?;
     std::fs::remove_file(actual).map_err(|e| e.to_string())?;
+    terminalizar_recibo(root, id, motivo)?;
     Ok(data)
+}
+
+/// The shared discard through the receipt writer: the motive every discard
+/// path carries, plus this path's clock stamp. Already-terminal receipts
+/// stay untouched (idempotent); missing ones are not invented here.
+pub(crate) fn terminalizar_recibo(root: &Path, id: &str, motivo: &str) -> Result<(), String> {
+    let terminal = recibo_escritor::leer_recibo(root, id).is_none_or(|r| {
+        relay_log::consultas::es_final(r.get("status").and_then(Value::as_str).unwrap_or(""))
+    });
+    if terminal {
+        return Ok(());
+    }
+    escribir_descartado(root, id, motivo, Map::new(), None)?;
+    Ok(())
 }
 
 /// Reverts the request's integra in its open line (`revertir_integra`); a
@@ -202,14 +222,22 @@ pub(crate) fn retirar_restos(
     }
 }
 
-fn marcar(
+/// The terminal receipt write every discard path shares: status and motive
+/// from [`stuck::discard_fields`], plus this path's clock stamp and any
+/// extra identity fields the caller carries.
+fn escribir_descartado(
     root: &Path,
     id: &str,
-    datos: Map<String, Value>,
+    motivo: &str,
+    extra: Map<String, Value>,
     esperado: Option<Value>,
 ) -> Result<Value, String> {
+    let mut datos = stuck::discard_fields(motivo);
+    datos.remove("status");
+    datos.insert("fecha".into(), ahora_iso().into());
+    datos.extend(extra);
     let cambio = Cambio {
-        a: Some("descartado".into()),
+        a: Some(DISCARDED_STATUS.into()),
         datos,
         esperado,
         ..Cambio::default()
@@ -286,9 +314,7 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     if !texto(&entry, "linea").is_empty() {
         campos.insert("linea".into(), entry["linea"].clone());
     }
-    campos.insert("motivo".into(), motivo.into());
-    campos.insert("fecha".into(), ahora_iso().into());
-    let hecho = marcar(root, id, campos, None)?;
+    let hecho = escribir_descartado(root, id, motivo, campos, None)?;
     retirar_si_huerfana(root, &entry, hecho)
 }
 /// A green gate leaves en_gate until signed: only a live queue row runs.
@@ -335,10 +361,7 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     }
     let extra = preview_extra(git, &entry, &data)?;
     retirar_restos(root, git, &entry, Some(&tip), extra.as_deref())?;
-    let mut datos = Map::new();
-    datos.insert("motivo".into(), motivo.into());
-    datos.insert("fecha".into(), ahora_iso().into());
-    let hecho = marcar(root, id, datos, Some(data))?;
+    let hecho = escribir_descartado(root, id, motivo, Map::new(), Some(data))?;
     retirar_si_huerfana(root, &entry, hecho)
 }
 
@@ -355,27 +378,7 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
     {
         let base = root.join(".lanzar").join(format!("{id}.json"));
         if con_sufijo(&base, ".discarded").is_file() {
-            let vigente = recibo_escritor::leer_recibo(root, id);
-            let terminal = vigente.as_ref().is_none_or(|r| {
-                relay_log::consultas::es_final(
-                    r.get("status").and_then(Value::as_str).unwrap_or(""),
-                )
-            });
-            if !terminal {
-                let motivo_log = vigente
-                    .as_ref()
-                    .and_then(|r| r.get("motivo").and_then(Value::as_str))
-                    .unwrap_or(motivo);
-                let mut datos = Map::new();
-                datos.insert("motivo".into(), motivo_log.into());
-                datos.insert("fecha".into(), ahora_iso().into());
-                let cambio = Cambio {
-                    a: Some("discarded".into()),
-                    datos,
-                    ..Cambio::default()
-                };
-                recibo_escritor::actualizar(root, id, &cambio, "descartar")?;
-            }
+            terminalizar_recibo(root, id, motivo)?;
         }
     }
     let sin_recibo = {
