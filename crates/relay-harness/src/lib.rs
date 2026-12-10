@@ -9,6 +9,8 @@ pub mod lanzar_claude;
 pub mod lanzar_opencode;
 pub mod reclamo;
 pub mod sesion;
+pub mod sesiones;
+pub mod sesiones_decision;
 pub mod testkit;
 pub mod trait_harness;
 
