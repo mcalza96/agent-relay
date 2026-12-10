@@ -34,6 +34,9 @@ mod config;
 mod deploy;
 #[path = "cmd/despertar.rs"]
 mod despertar;
+#[cfg(test)]
+#[path = "cmd/despertar_fixture.rs"]
+mod despertar_fixture;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
 #[path = "cmd/dev_worktree_abrir.rs"]

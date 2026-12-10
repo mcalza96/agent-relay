@@ -859,15 +859,7 @@ mod tests {
         )
         .expect("registro");
         let db_path = dir.path().join("opencode.db");
-        let db = rusqlite::Connection::open(&db_path).expect("db");
-        db.execute_batch(
-            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, time_archived INTEGER, \
-             tokens_input INTEGER, tokens_cache_read INTEGER, tokens_output INTEGER, \
-             tokens_reasoning INTEGER); \
-             INSERT INTO session_v2 VALUES ('ses_1', NULL, NULL, 10, 20, 30, 40);",
-        )
-        .expect("semilla");
-        drop(db);
+        crate::despertar_fixture::sembrar_opencode(&db_path);
         std::fs::create_dir_all(gestion.join(".sesiones")).expect("sesiones");
         let viejo = ahora() - 3600.0;
         std::fs::write(
