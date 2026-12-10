@@ -838,9 +838,11 @@ impl Ejecutor for EjecutorReal<'_> {
             Efecto::CerrarLinea { linea, sha } => {
                 self.correr(&["cerrar", "--linea", linea, "--integrado", sha])
             }
-            Efecto::Descartar { id, pr } => {
-                let motivo = format!("PR #{pr} cerrada sin merge");
-                self.correr(&["descartar", "--pedido", id, "--motivo", &motivo])
+            Efecto::Descartar { id, .. } => {
+                // A PR closed without merge is a flow collision, not a dev
+                // failure: the single closed cause the sweeps use too
+                // (RELANZAR-MOTIVO).
+                self.correr(&["descartar", "--pedido", id, "--causa", "choque-pr"])
             }
             Efecto::Superseder { id, motivo } => {
                 self.proyectar(id, datos, json!({"status": "superseded", "motivo": motivo}))

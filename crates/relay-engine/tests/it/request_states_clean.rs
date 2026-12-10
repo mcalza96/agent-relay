@@ -89,7 +89,7 @@ fn mundo() -> Mundo {
     }
 }
 
-fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool) -> Pedido<'a> {
+fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool, cause: Option<&'a str>) -> Pedido<'a> {
     Pedido {
         root: &m.root,
         pm: "PM-x",
@@ -97,6 +97,7 @@ fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool) -> Pedido<'a> {
         prompt,
         sender: None,
         retry,
+        cause,
         retry_sha: None,
         project: m.project.to_str(),
         linea: None,
@@ -130,7 +131,11 @@ fn relanzar_supersede_al_anterior_limpio_sin_commit() {
     )
     .unwrap();
     assert_eq!(abierto(&m.root, "T-1", false, &Muerta), None);
-    let nuevo = encolar(&pedido(&m, m.prompt.to_str().unwrap(), false), &Muerta).unwrap();
+    let nuevo = encolar(
+        &pedido(&m, m.prompt.to_str().unwrap(), false, None),
+        &Muerta,
+    )
+    .unwrap();
     assert_ne!(nuevo, viejo);
     let recibo: Value = serde_json::from_str(
         &std::fs::read_to_string(m.root.join(format!(".lanzar/{viejo}.delivery"))).unwrap(),
@@ -162,7 +167,11 @@ fn relanzar_conserva_al_anterior_con_trabajo() {
         json!({"id": viejo, "status": "lanzado"}).to_string(),
     )
     .unwrap();
-    let nuevo = encolar(&pedido(&m, m.prompt.to_str().unwrap(), false), &Muerta).unwrap();
+    let nuevo = encolar(
+        &pedido(&m, m.prompt.to_str().unwrap(), false, None),
+        &Muerta,
+    )
+    .unwrap();
     assert_ne!(nuevo, viejo);
     let recibo: Value = serde_json::from_str(
         &std::fs::read_to_string(m.root.join(format!(".lanzar/{viejo}.delivery"))).unwrap(),
