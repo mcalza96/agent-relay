@@ -5,7 +5,11 @@
 //! `core.records` se capturo en Python sobre la misma fixture (ver
 //! `paridad_*`): el Rust debe reproducirla.
 
-use relay_log::{conectar, esquema::ESQUEMA, pedidos_de_pr, por_linea, ruta_db, vivos};
+use relay_log::{
+    conectar,
+    esquema::{ESQUEMA, VERSION_ESQUEMA},
+    pedidos_de_pr, por_linea, ruta_db, vivos,
+};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
@@ -259,6 +263,8 @@ fn migracion_agrega_generadas_y_es_idempotente() {
         assert_eq!(generada(&base, "pr", "a#1"), "7");
         assert_eq!(generada(&base, "ticket", "b#1"), "T2");
         assert_eq!(generada(&base, "pr", "b#1"), "9");
+        let version: i64 = valor(base.query_row("PRAGMA user_version", [], |f| f.get(0)));
+        assert_eq!(version, VERSION_ESQUEMA);
     }
     let base = valor(conectar(&ruta));
     let total: i64 = valor(base.query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0)));
@@ -269,6 +275,37 @@ fn migracion_agrega_generadas_y_es_idempotente() {
         |f| f.get(0),
     ));
     assert_eq!(cuantos, 4);
+}
+
+/// Definicion (`sql`) de cada vista, en orden: si `migrar` las recreara,
+/// `schema_version` cambiaria aunque el texto fuese identico.
+fn vistas_sql(base: &rusqlite::Connection) -> Vec<(String, String)> {
+    let mut consulta = valor(
+        base.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'view' ORDER BY name"),
+    );
+    valor(
+        consulta
+            .query_map([], |fila| Ok((fila.get(0)?, fila.get(1)?)))
+            .and_then(|filas| filas.collect::<Result<Vec<(String, String)>, _>>()),
+    )
+}
+
+/// Segunda apertura de una base al dia: no escribe (`total_changes() == 0`)
+/// y no recrea las vistas (mismo `sql`, mismo `schema_version`).
+#[test]
+fn segunda_apertura_no_escribe_ni_recrea_vistas() {
+    let temporal = valor(tempdir());
+    let ruta = ruta_db(temporal.path());
+    let primera = valor(conectar(&ruta));
+    let vistas = vistas_sql(&primera);
+    assert_eq!(vistas.len(), 4);
+    let cookie: i64 = valor(primera.query_row("PRAGMA schema_version", [], |f| f.get(0)));
+    drop(primera);
+    let segunda = valor(conectar(&ruta));
+    assert_eq!(segunda.total_changes(), 0);
+    assert_eq!(vistas_sql(&segunda), vistas);
+    let cookie2: i64 = valor(segunda.query_row("PRAGMA schema_version", [], |f| f.get(0)));
+    assert_eq!(cookie2, cookie);
 }
 
 #[test]

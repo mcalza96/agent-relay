@@ -7,12 +7,24 @@
 //! `ticket`/`pr` son generadas e indexadas de `eventos`; `v_pedido`,
 //! `v_ticket`, `v_pr` y `v_pendientes` listan sus columnas. `ESQUEMA` las
 //! describe junto al DDL (el test falla si una columna no esta aqui).
+//!
+//! Versionado: `VERSION_ESQUEMA` (via `PRAGMA user_version`) es la unica
+//! forma de cambiar vistas en adelante. `conectar` solo corre `migrar`
+//! cuando la base trae una version menor; una base al dia se abre sin
+//! escribir (sin transaccion, sin recrear vistas) para no competir por el
+//! lock con el escritor unico. Para cambiar una vista, subir `VERSION_ESQUEMA`
+//! y extender `migrar` con el cambio detras de un `if version < N`.
 
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
 use crate::Error;
+
+/// Version actual del esquema (`PRAGMA user_version`). Subirla es la unica
+/// forma de cambiar vistas en adelante: `conectar` solo migra bases con una
+/// version menor y `migrar` deja la base en esta version al terminar.
+pub const VERSION_ESQUEMA: i64 = 1;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -273,12 +285,19 @@ fn columnas(base: &Connection, tabla: &str) -> Result<Vec<String>, Error> {
 
 /// Lleva una base vieja al esquema actual: reconstruye `eventos` si le
 /// faltan las generadas, asegura indices y recrea las vistas. Idempotente.
+/// Al terminar deja `PRAGMA user_version = VERSION_ESQUEMA`, asi la proxima
+/// `conectar` no escribe.
 pub(crate) fn migrar(base: &mut Connection) -> Result<(), Error> {
     let cols = columnas(base, "eventos")?;
     let completa = ["ticket", "pr"].iter().all(|c| cols.iter().any(|x| x == c));
+    let existe: i64 = base.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'eventos'",
+        [],
+        |fila| fila.get(0),
+    )?;
     let tx = base.transaction()?;
     tx.execute_batch(DROP_VISTAS)?;
-    if !completa {
+    if !completa && existe > 0 {
         tx.execute_batch("DROP TABLE IF EXISTS eventos_nueva;")?;
         tx.execute_batch(DDL_EVENTOS_NUEVA)?;
         tx.execute_batch(
@@ -292,6 +311,7 @@ pub(crate) fn migrar(base: &mut Connection) -> Result<(), Error> {
     tx.execute_batch(DDL_INDICES)?;
     tx.execute_batch(DDL_VISTAS)?;
     tx.commit()?;
+    base.execute_batch(&format!("PRAGMA user_version = {VERSION_ESQUEMA}"))?;
     Ok(())
 }
 
@@ -342,8 +362,10 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
          PRAGMA busy_timeout=5000;
          PRAGMA foreign_keys=ON;",
     )?;
-    base.execute_batch(DDL_TABLAS)?;
-    migrar(&mut base)?;
+    let version: i64 = base.query_row("PRAGMA user_version", [], |fila| fila.get(0))?;
+    if version < VERSION_ESQUEMA {
+        migrar(&mut base)?;
+    }
     crate::encargos::migrar(&base)?;
     Ok(base)
 }
