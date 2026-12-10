@@ -29,7 +29,7 @@ use relay_engine::proyeccion::recibos::vivos_por_linea;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::integrar_reglas::IDENTIDAD;
 use relay_request::lineas::{self, GitCliLinea};
-use relay_request::lineas_descarte::{candado_lanzar, descartar_linea};
+use relay_request::lineas_descarte::{candado_lanzar, descartar_linea, Guardia};
 use relay_request::lineas_integra::revertir_integra;
 use relay_request::lineas_sync::metadata;
 use relay_request::recibo_escritor::{self, Cambio};
@@ -50,12 +50,12 @@ fn con_sufijo(base: &Path, sufijo: &str) -> PathBuf {
     PathBuf::from(format!("{}{sufijo}", base.display()))
 }
 
-/// Kills a running gate owner and its group (`gate/queue.py::_matar`).
+/// Ends a running gate owner and its whole tree (`gate/queue.py::_matar`):
+/// the owner is a harness whose children (a background `cargo test`, the test
+/// binary, the `relay` it spawns) outlive a bare PID kill.
 fn matar(pid: i64) {
-    for blanco in [format!("-{pid}"), pid.to_string()] {
-        let _ = std::process::Command::new("kill")
-            .args(["-9", &blanco])
-            .output();
+    if let Ok(pid) = i32::try_from(pid) {
+        relay_core::proceso::terminar_arbol(pid);
     }
 }
 
@@ -203,6 +203,7 @@ pub(crate) fn retirar_restos(
 }
 
 fn marcar(
+    guardia: &Guardia,
     root: &Path,
     id: &str,
     datos: Map<String, Value>,
@@ -214,7 +215,7 @@ fn marcar(
         esperado,
         ..Cambio::default()
     };
-    recibo_escritor::actualizar(root, id, &cambio, "descartar")
+    recibo_escritor::actualizar_con(guardia, root, id, &cambio, "descartar")
 }
 
 /// LINEA-HUERFANA: the open line left without live requests nor an open PR
@@ -239,10 +240,14 @@ fn retirar_si_huerfana(root: &Path, entry: &Value, hecho: Value) -> Result<Value
     Ok(hecho)
 }
 
-/// Pre-delivery exit (`delivery.abort`) and the `descartado` receipt.
+/// Pre-delivery exit (`delivery.abort`) and the `descartado` receipt. The
+/// launch lock covers the receipt check, the retirement and the `descartado`
+/// write, so a concurrent delivery cannot slip between the check and the
+/// write; it drops before `retirar_si_huerfana`, which takes the lock again
+/// to discard the line.
 fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
-    {
-        let _candado = candado_lanzar(root)?;
+    let (entry, hecho) = {
+        let guardia = candado_lanzar(root)?;
         let entry = entrada(root, id, git)?;
         if recibo(root, id).exists() {
             return Err(
@@ -260,35 +265,36 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
         let rama = format!("refs/heads/{}^{{commit}}", texto(&entry, "branch"));
         let tip = git.correr(&project, &["rev-parse", &rama]).ok();
         retirar_restos(root, git, &entry, tip.as_deref().map(str::trim), None)?;
-    }
-    let entry = entrada(root, id, git)?;
-    if let Some(data) = leer(&recibo(root, id)) {
-        if relay_log::consultas::normalizar(texto(&data, "status")) == "discarded" {
-            return Ok(data);
+        let entry = entrada(root, id, git)?;
+        if let Some(data) = leer(&recibo(root, id)) {
+            if relay_log::consultas::normalizar(texto(&data, "status")) == "discarded" {
+                return Ok(data);
+            }
+            return Err(format!(
+                "el pedido {id} entregó durante el retiro: repite descartar o cierra la entrega"
+            ));
         }
-        return Err(format!(
-            "el pedido {id} entregó durante el retiro: repite descartar o cierra la entrega"
-        ));
-    }
-    let mut campos = Map::new();
-    for k in [
-        "project",
-        "branch",
-        "base",
-        "gestion",
-        "directory",
-        "session",
-    ] {
-        if let Some(v) = entry.get(k) {
-            campos.insert(k.into(), v.clone());
+        let mut campos = Map::new();
+        for k in [
+            "project",
+            "branch",
+            "base",
+            "gestion",
+            "directory",
+            "session",
+        ] {
+            if let Some(v) = entry.get(k) {
+                campos.insert(k.into(), v.clone());
+            }
         }
-    }
-    if !texto(&entry, "linea").is_empty() {
-        campos.insert("linea".into(), entry["linea"].clone());
-    }
-    campos.insert("motivo".into(), motivo.into());
-    campos.insert("fecha".into(), ahora_iso().into());
-    let hecho = marcar(root, id, campos, None)?;
+        if !texto(&entry, "linea").is_empty() {
+            campos.insert("linea".into(), entry["linea"].clone());
+        }
+        campos.insert("motivo".into(), motivo.into());
+        campos.insert("fecha".into(), ahora_iso().into());
+        let hecho = marcar(&guardia, root, id, campos, None)?;
+        (entry, hecho)
+    };
     retirar_si_huerfana(root, &entry, hecho)
 }
 /// A green gate leaves en_gate until signed: only a live queue row runs.
@@ -338,7 +344,9 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     let mut datos = Map::new();
     datos.insert("motivo".into(), motivo.into());
     datos.insert("fecha".into(), ahora_iso().into());
-    let hecho = marcar(root, id, datos, Some(data))?;
+    let guardia = candado_lanzar(root)?;
+    let hecho = marcar(&guardia, root, id, datos, Some(data))?;
+    drop(guardia);
     retirar_si_huerfana(root, &entry, hecho)
 }
 
@@ -351,8 +359,11 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
     sacar_de_la_cola(root, id)?;
     // C6: the discard is already logged (`.json.discarded`) but the receipt
     // is not terminal: the event is the single source of truth, so project
-    // the receipt before following the normal path (which then sees it).
+    // the receipt before following the normal path (which then sees it). The
+    // read and the write share one guard, so no concurrent writer slips in
+    // between.
     {
+        let guardia = candado_lanzar(root)?;
         let base = root.join(".lanzar").join(format!("{id}.json"));
         if con_sufijo(&base, ".discarded").is_file() {
             let vigente = recibo_escritor::leer_recibo(root, id);
@@ -374,7 +385,7 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
                     datos,
                     ..Cambio::default()
                 };
-                recibo_escritor::actualizar(root, id, &cambio, "descartar")?;
+                recibo_escritor::actualizar_con(&guardia, root, id, &cambio, "descartar")?;
             }
         }
     }

@@ -50,7 +50,7 @@ pub struct TickReal<'a, G: Git> {
     pub relay: Option<&'a Path>,
     pub git: &'a G,
     pub opencode: Option<Opencode>,
-    pub candado: Option<std::fs::File>,
+    pub candado: Option<relay_request::lineas_descarte::Guardia>,
 }
 
 impl<G: Git> TickReal<'_, G> {
