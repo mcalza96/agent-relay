@@ -43,9 +43,13 @@ _CARPETA_ADAPTERS = "adap" + "ters"  # R1: el literal solo vive en el puerto
 NOMBRE_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
-def _dir_adapters() -> str:
+def dir_adapters() -> str:
     """Adapters folder of this checkout (or of the zipapp)."""
     return os.path.join(_ZIPAPP or os.sep.join(_PARTES[:-2]), _CARPETA_ADAPTERS)
+
+
+# Nombre con el que lo consumía el puerto y sus llamadores.
+_dir_adapters = dir_adapters
 
 
 def adaptadores(carpeta: str) -> list:

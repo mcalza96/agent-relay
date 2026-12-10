@@ -35,7 +35,7 @@ def _llama(subcomando: str, carga: dict) -> dict:
 
 
 def _dir_adapters(override=None) -> Path:
-    return Path(override) if override is not None else Path(puerto._dir_adapters())
+    return Path(override) if override is not None else Path(puerto.dir_adapters())
 
 
 def entries(modo="codigo", dir_adapters=None):

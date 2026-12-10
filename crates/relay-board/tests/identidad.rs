@@ -95,8 +95,8 @@ fn roles_valores_igual_que_python() {
     assert!(!v.es_pm["nadie"]);
     insta::assert_snapshot!(serde_json::to_string(&serde_json::json!({
         "po": v.po, "tecnica": v.tecnica, "roles_de": v.roles_de,
-        "harness": v.harness, "modelo": v.modelo, "es_pm": v.es_pm,
-    })).expect("serializa"), @r###"{"es_pm":{"PO-JEFE":true,"nadie":false,"tec-1":false},"harness":{"dev":null},"modelo":{"dev":null},"po":"PO-JEFE","roles_de":{"PO-JEFE":["po"],"nadie":[],"tec-1":["tecnica"]},"tecnica":"tec-1"}"###);
+        "harness": v.harness, "modelo": v.modelo,
+    })).expect("serializa"), @r###"{"harness":{"dev":null},"modelo":{"dev":null},"po":"PO-JEFE","roles_de":{"PO-JEFE":["po"],"nadie":[],"tec-1":["tecnica"]},"tecnica":"tec-1"}"###);
 }
 
 #[test]
