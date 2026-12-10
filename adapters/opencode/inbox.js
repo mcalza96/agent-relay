@@ -143,9 +143,13 @@ async function readLastAssistant(api, sessionID) {
 }
 
 // Fail-open: any error (or empty output, or unparsable JSON) lets the turn close.
-function checkTurnEnd(projectDir, relayPy, text, stopActive) {
+// TURN-END-PENDIENTES: the core also reads the PM's own pending list, so the
+// consult carries `--to` (this session's mailbox) and `--inbox`, like the
+// mandate nudge. A pendientes block also reports its count (`pendientes`),
+// and the cap answers `systemMessage` with `tope` instead of a decision.
+function checkTurnEnd(projectDir, relayPy, text, stopActive, to, inbox) {
   try {
-    const [cmd, ...args] = relayCmdPara(projectDir, relayPy, "turn-end");
+    const [cmd, ...args] = relayCmdPara(projectDir, relayPy, "turn-end", "--to", to, "--inbox", inbox);
     const payload = JSON.stringify({ last_assistant_message: text, stop_hook_active: !!stopActive });
     const out = execFileSync(cmd, args, { encoding: "utf8", timeout: 5000, input: payload }).trim();
     if (!out) return { status: "pass" };
@@ -156,7 +160,11 @@ function checkTurnEnd(projectDir, relayPy, text, stopActive) {
       return { status: "error" };
     }
     if (parsed && parsed.decision === "block" && typeof parsed.reason === "string" && parsed.reason) {
-      return { status: "block", reason: parsed.reason };
+      const n = typeof parsed.pendientes === "number" ? parsed.pendientes : 0;
+      return { status: "block", reason: parsed.reason, pendientes: n };
+    }
+    if (parsed && typeof parsed.systemMessage === "string" && parsed.systemMessage) {
+      return { status: "tope", systemMessage: parsed.systemMessage, tope: parsed.tope };
     }
     return { status: "pass" };
   } catch {
@@ -219,12 +227,15 @@ return {
           nudge(session.title, sid);
           return;
         }
-        const consulted = checkTurnEnd(PROJECT, RELAY, lastText, stopActive);
+        const consulted = checkTurnEnd(PROJECT, RELAY, lastText, stopActive, session.title, root());
         if (consulted.status === "block" && !stopActive) {
           const via = await injectTurnEnd(api, sid, consulted.reason);
           if (via) {
             turnEndPushed.add(sid);
-            measure(root(), sid, "push", `injected:${via}`);
+            const que = consulted.pendientes > 0
+              ? `pendientes:${consulted.pendientes} injected:${via}`
+              : `injected:${via}`;
+            measure(root(), sid, "push", que);
             return; // the turn continues; the mandate nudge waits for the next idle
           }
           measure(root(), sid, "push", "injected:failed");
@@ -232,7 +243,9 @@ return {
         }
         // The dedup guard (stopActive) or the core let the turn close this time.
         if (consulted.status === "error") measure(root(), sid, "idle-no-push", "core-error");
-        else if (stopActive || consulted.status === "block") {
+        else if (consulted.status === "tope" && consulted.tope === "pendientes") {
+          measure(root(), sid, "idle-no-push", "tope-pendientes");
+        } else if (stopActive || consulted.status === "block") {
           measure(root(), sid, "idle-no-push", "already-pushed");
         } else measure(root(), sid, "idle-no-push", "no-promise");
         nudge(session.title, sid);
