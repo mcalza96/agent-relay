@@ -69,6 +69,10 @@ fn inbox_de(project: &Path) -> PathBuf {
 }
 
 /// `project` must be the application's main checkout and own this inbox.
+///
+/// A config that cannot be read fails closed naming the broken file: an
+/// unreadable config loses the declared gestion and would otherwise fall
+/// through to the inbox mismatch below.
 pub fn vinculo(root: &Path, project: &Path, git: &dyn Git) -> Result<PathBuf, String> {
     let project = real(project);
     if es_copia_de_skill(&project) {
@@ -77,6 +81,9 @@ pub fn vinculo(root: &Path, project: &Path, git: &dyn Git) -> Result<PathBuf, St
              encola desde el checkout de la aplicación o con --repo <checkout de la aplicación>",
             project.display()
         ));
+    }
+    if let Err(broken) = relay_config::proyecto::leer(&project) {
+        return Err(broken.to_string());
     }
     let top = git
         .correr(&project, &["rev-parse", "--show-toplevel"])
