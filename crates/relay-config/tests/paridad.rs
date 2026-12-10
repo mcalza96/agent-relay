@@ -54,6 +54,35 @@ fn campo_desconocido_falla_al_leer() {
 }
 
 #[test]
+fn la_clave_retirada_autoriza_files_se_ignora() {
+    // Un config viejo con la clave retirada sigue cargando y la clave
+    // desaparece; cualquier otra acción desconocida sigue fallando.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path().join(".agent-relay");
+    std::fs::create_dir_all(&dir).expect("carpeta .agent-relay");
+    std::fs::write(
+        dir.join("proyecto.toml"),
+        "[roles.tecnica]\nacciones = [\"mergear\", \"autoriza:files\"]\n",
+    )
+    .expect("fixture");
+    let config = relay_config::leer(tmp.path()).expect("la clave retirada se ignora");
+    let roles = config.roles_vigentes();
+    let acciones = &roles.get("tecnica").expect("rol tecnica").acciones;
+    assert!(
+        !acciones.iter().any(|a| a == "autoriza:files"),
+        "{acciones:?}"
+    );
+    assert!(!relay_config::puede(&roles, "claude", "autoriza:files"));
+    std::fs::write(
+        dir.join("proyecto.toml"),
+        "[roles.tecnica]\nacciones = [\"mergear\", \"autoriza:otra\"]\n",
+    )
+    .expect("fixture");
+    let error = relay_config::leer(tmp.path()).expect_err("otra clave desconocida falla");
+    assert!(error.to_string().contains("autoriza:otra"), "{error}");
+}
+
+#[test]
 fn tope_invalido_avisa_y_cae_al_default() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let dir = tmp.path().join(".agent-relay");

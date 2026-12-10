@@ -1,8 +1,9 @@
-//! FILES-PURGA: launching no longer reads `## Files`.
+//! La purga del lanzamiento por rutas: el lanzamiento ya no lee listas de
+//! archivos.
 //!
-//! A ticket without the section and with closed dependencies is launchable
-//! (main: `sin archivos declarados`), and two tickets that used to share a
-//! route are launchable together (main: `espera a`).
+//! Un ticket sin la sección y con dependencias cerradas sale lanzable
+//! (main: motivo de falta de lista), y dos tickets que antes compartían una
+//! ruta salen lanzables a la vez (main: `espera a`).
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -77,7 +78,7 @@ fn ticket_sin_files_con_dependencias_cerradas_sale_lanzable() {
     assert_eq!(
         motivos.get("T-1").and_then(|m| m.clone()),
         None,
-        "sin `## Files`, sin deps abiertas: lanzable"
+        "sin lista, sin deps abiertas: lanzable"
     );
 }
 
