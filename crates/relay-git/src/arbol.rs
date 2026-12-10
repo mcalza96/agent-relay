@@ -46,17 +46,19 @@ impl Git for GitCli {
         // No git the core spawns can open an editor: the pinned session
         // editor wins over any caller-provided value, generalizing the old
         // per-call `-c core.editor=true`.
+        let inicio = std::time::Instant::now();
         let salida = Command::new("git")
             .arg("-C")
             .arg(repo)
             .args(args)
             .envs(env.iter().copied())
             .envs(relay_core::entorno::SESSION_NO_EDITOR)
-            .output()
-            .map_err(|e| Error::Git {
-                args: args.join(" "),
-                detalle: e.to_string(),
-            })?;
+            .output();
+        relay_core::medida::externo("git", args, inicio.elapsed());
+        let salida = salida.map_err(|e| Error::Git {
+            args: args.join(" "),
+            detalle: e.to_string(),
+        })?;
         if !salida.status.success() {
             return Err(Error::Git {
                 args: args.join(" "),

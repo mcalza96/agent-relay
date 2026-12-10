@@ -12,6 +12,7 @@ pub mod inbox;
 pub mod invariantes;
 pub mod legacy;
 pub mod maquina;
+pub mod medida;
 pub mod proceso;
 pub mod reloj;
 pub mod transicion;

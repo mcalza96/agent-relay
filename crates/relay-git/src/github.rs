@@ -18,14 +18,13 @@ use crate::Error;
 pub struct GhCli;
 
 fn correr(repo: &str, args: &[&str]) -> Result<String, Error> {
-    let salida = Command::new("gh")
-        .current_dir(repo)
-        .args(args)
-        .output()
-        .map_err(|e| Error::Forja {
-            args: args.join(" "),
-            detalle: e.to_string(),
-        })?;
+    let inicio = std::time::Instant::now();
+    let salida = Command::new("gh").current_dir(repo).args(args).output();
+    relay_core::medida::externo("gh", args, inicio.elapsed());
+    let salida = salida.map_err(|e| Error::Forja {
+        args: args.join(" "),
+        detalle: e.to_string(),
+    })?;
     if !salida.status.success() {
         return Err(Error::Forja {
             args: args.join(" "),
