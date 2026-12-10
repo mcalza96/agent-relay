@@ -23,9 +23,7 @@ const WRITER_CRATES: &[&str] = &["relay-log"];
 const STORE_MARKERS: &[&str] = &["eventos.db", "NOMBRE_DB", "ruta_db"];
 
 fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
 
 fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -50,11 +48,8 @@ fn code_lines(text: &str) -> Vec<&str> {
 }
 
 fn targets_store(code: &[&str]) -> bool {
-    code.iter().any(|l| {
-        STORE_MARKERS
-            .iter()
-            .any(|m| l.contains(m))
-    })
+    code.iter()
+        .any(|l| STORE_MARKERS.iter().any(|m| l.contains(m)))
 }
 
 /// (line number, line) of raw read-write opens. Read-only opens
@@ -274,7 +269,10 @@ fn contract_table_covers_all_states_and_events() {
         assert_eq!(names.len(), 15, "events share no name: {names:?}");
     }
 
-    assert_eq!(maquina::writer_for(EVENT_STORE_FILE), Some(SINGLE_WRITER_CRATE));
+    assert_eq!(
+        maquina::writer_for(EVENT_STORE_FILE),
+        Some(SINGLE_WRITER_CRATE)
+    );
     assert_eq!(maquina::writer_for("other.db"), None);
 
     // Spot checks of the allowed table.
@@ -289,6 +287,12 @@ fn contract_table_covers_all_states_and_events() {
     ));
     assert!(maquina::is_allowed(&Estado::Mergeado, gate_verde));
     assert!(!maquina::is_allowed(&Estado::Mergeado, gate_rojo));
-    assert!(!maquina::is_allowed(&Estado::Cerrado, &all_events(false)[12]));
-    assert!(maquina::is_allowed(&Estado::Devuelto, &all_events(false)[13]));
+    assert!(!maquina::is_allowed(
+        &Estado::Cerrado,
+        &all_events(false)[12]
+    ));
+    assert!(maquina::is_allowed(
+        &Estado::Devuelto,
+        &all_events(false)[13]
+    ));
 }
