@@ -163,6 +163,8 @@ mod sesiones;
 mod signatures;
 #[path = "cmd/skill_al_dia.rs"]
 mod skill_al_dia;
+#[path = "cmd/stale_worktrees.rs"]
+mod stale_worktrees;
 #[path = "cmd/status.rs"]
 mod status;
 #[path = "cmd/status_escrituras.rs"]
@@ -518,6 +520,37 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // PY-CUT-SWEEP-R2: `stale_worktrees` lists or reaps the worktrees a
+    // finished request left behind (native; `scripts/sweep/stale_worktrees.py`
+    // deleted).
+    toplevel = toplevel.subcommand(
+        Command::new("stale_worktrees")
+            .about("stale worktree sweep (native, PY-CUT-SWEEP-R2): [repo] [--reap] [--older-than H] [--pg-root DIR] [--dry-run] [--solo-postgres]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // PY-CUT-SWEEP-R2: `skill_al_dia` brings the installed skill to
+    // `origin/main` (native; `scripts/sweep/skill_sync.py` deleted).
+    toplevel = toplevel.subcommand(
+        Command::new("skill_al_dia")
+            .about("installed skill freshness (native, PY-CUT-SWEEP-R2): <buzon> [--forzar]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // RUST-43: `rules` is native bridge mode only (no Python command).
     toplevel = toplevel.subcommand(
         Command::new("rules")
@@ -535,6 +568,8 @@ fn cli() -> Command {
     // RUST-30: `inbox` ya tiene rama nativa; no se registra dos veces.
     // RUST-50: igual para `motor`. RUST-80: igual para `panel`.
     // RESOURCES-LIFECYCLE: igual para `recursos`. RUST-ANCLA: igual para `ancla`.
+    // PY-CUT-SWEEP-R2: igual para `stale_worktrees` (nativo de punta a punta)
+    // y para `skill_al_dia` (ver abajo).
     for name in enrutador::COMANDOS
         .iter()
         .chain(enrutador::PROPIOS)
@@ -547,6 +582,8 @@ fn cli() -> Command {
                 && name != "medir"
                 && name != "ancla"
                 && name != "check_report"
+                && name != "stale_worktrees"
+                && name != "skill_al_dia"
                 && name != "wake"
         })
     {
@@ -608,6 +645,28 @@ fn main() {
     if enrutador::es_migrado(canonical) {
         eprintln!("relay: {canonical} is marked as migrated but has no native command");
         std::process::exit(1);
+    }
+    // PY-CUT-SWEEP-R2: layer-2 skill gate (SKILL-AL-DIA-2). The installed
+    // skill is verified before delegating, like `cli/relay.py` did in
+    // Python; a rejection stops the action with the same `relay: …` line.
+    // Same exemptions: PROPIOS never pass the gate, and the gate child
+    // (`gate_cola ejecutar`) runs from a snapshot, not the live skill.
+    // No stdin is touched here (`remaining` may drain `--payload-json -`).
+    if !enrutador::PROPIOS.contains(&canonical) {
+        let primero = matches
+            .subcommand_matches(subcommand)
+            .and_then(|m| m.get_many::<String>("resto"))
+            .and_then(|mut v| v.next())
+            .cloned()
+            .unwrap_or_default();
+        let hijo_del_gate = canonical == "gate_cola" && primero == "ejecutar";
+        if !hijo_del_gate {
+            let veredicto = skill_al_dia::verify(None, None, false);
+            if let Some(rechazo) = veredicto.rejection {
+                eprintln!("relay: {rechazo}");
+                std::process::exit(1);
+            }
+        }
     }
 
     match canonical {
@@ -866,13 +925,19 @@ fn main() {
                 std::process::exit(inbox::run(&args));
             }
         }
-        // CHECKOUT-TRAS-MERGE-MANO: `skill_al_dia --forzar` advances the
-        // owning checkout in Rust before the delegation below reaches
-        // `scripts/sweep/skill_sync.py`. Best-effort: it prints at most one
-        // line and never blocks the sync.
+        // PY-CUT-SWEEP-R2: `stale_worktrees` is native end to end (the sweep
+        // ports `scripts/sweep/stale_worktrees.py` whole, no Python left).
+        "stale_worktrees" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(stale_worktrees::run(&args));
+        }
+        // PY-CUT-SWEEP-R2: `skill_al_dia` is native end to end (fetch plus
+        // gate, then one line out). `--forzar` still advances the owning
+        // checkout first (CHECKOUT-TRAS-MERGE-MANO), best-effort.
         "skill_al_dia" => {
             let args = remaining(&matches, subcommand);
             skill_al_dia::avanzar_si_forzar(&args);
+            std::process::exit(skill_al_dia::run(&args));
         }
         _ => {}
     }

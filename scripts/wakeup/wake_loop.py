@@ -602,6 +602,53 @@ class _PrWatch:
         return out.stdout.splitlines()
 
 
+class _StaleNativo:
+    """`sweep.stale_worktrees` surface backed by `relay stale_worktrees` (PY-CUT-SWEEP-R2).
+
+    The adapter only reads `.reap/.in_use/.stop_postgres` through
+    `contexto()`; the policy lives in the binary now. `now` is accepted
+    and ignored: the binary stamps its own clock (second-scale drift
+    against the pass start, invisible next to the 24 h threshold).
+    """
+
+    OLDER_POR_DEFECTO = 24.0
+
+    @staticmethod
+    def in_use() -> set:
+        return set()  # the binary computes the busy set itself per call
+
+    @staticmethod
+    def reap(repo: str, base: str = "main", busy=(), older: float = 24.0,
+             now=None, dry: bool = False) -> list[str]:
+        binario = _puente._binario()
+        if binario is None:
+            raise RuntimeError("sin binario relay para el reap")
+        argv = [str(binario), "stale_worktrees", repo, "--base", base,
+                "--reap", "--older-than", str(older)]
+        if dry:
+            argv.append("--dry-run")
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=600)
+        if r.returncode != 0:
+            raise RuntimeError(((r.stderr or r.stdout) or "").strip()
+                               or "stale_worktrees salida %d" % r.returncode)
+        return [l for l in (r.stdout or "").splitlines() if l.strip()]
+
+    @staticmethod
+    def stop_postgres(pg_root: str, older: float = 24.0, dry: bool = False) -> list[str]:
+        binario = _puente._binario()
+        if binario is None:
+            raise RuntimeError("sin binario relay para el reap")
+        argv = [str(binario), "stale_worktrees", "--solo-postgres",
+                "--pg-root", pg_root, "--older-than", str(older)]
+        if dry:
+            argv.append("--dry-run")
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=600)
+        if r.returncode != 0:
+            raise RuntimeError(((r.stderr or r.stdout) or "").strip()
+                               or "stale_worktrees salida %d" % r.returncode)
+        return [l for l in (r.stdout or "").splitlines() if l.strip()]
+
+
 def contexto(root=None) -> dict:
     """Resolved data the port hands to the adapter in `crear(root)`."""
     from core import session_archive as archivo_sesiones
@@ -612,13 +659,16 @@ def contexto(root=None) -> dict:
              "dw_nucleo": dw_nucleo, "archivo": archivo_sesiones,
              "registrar": log, "enviar_con_cuota": enviar_con_cuota,
              "pid_vivo": pid_vivo.pid_vivo}
-    for nombre in ("proyectos", "focus", "stale_worktrees", "vigilar",
+    for nombre in ("proyectos", "focus", "vigilar",
                    "despertar_nucleo", "lanzar", "tick_plazo"):
         try:
             destino = _bridge.destino_de(nombre) if nombre in _bridge.MODULES else nombre
             extra[nombre] = importlib.import_module(destino)
         except (ImportError, ValueError):
             extra[nombre] = None
+    # PY-CUT-SWEEP-R2: the stale policy is native; the adapter keeps its
+    # surface through this shim (same `.reap/.in_use/.stop_postgres`).
+    extra["stale_worktrees"] = _StaleNativo
     extra["pr_watch"] = _PrWatch
     extra["nucleo"] = sys.modules[__name__]
     return {"registro": pm_sessions, "plano": inbox.plain,
@@ -739,10 +789,13 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
     aviso = None
     correr()
     try:
-        from sweep import stale_worktrees
-        for linea in stale_worktrees.reap(repo, refmain.NOMBRE, stale_worktrees.in_use(),
-                                          stale_worktrees.OLDER_POR_DEFECTO,
-                                          now=ahora_s, dry=en_seco):
+        # PY-CUT-SWEEP-R2: the stale policy is native (`relay
+        # stale_worktrees`); same lines to the log, same failure line.
+        # `now` stays with the binary (second-scale drift, invisible
+        # next to the 24 h threshold).
+        for linea in _StaleNativo.reap(repo, refmain.NOMBRE, (),
+                                       _StaleNativo.OLDER_POR_DEFECTO,
+                                       dry=en_seco):
             log(root, "worktrees", linea)
     except Exception as exc:
         log(root, "worktrees", f"reap falló: {exc}")

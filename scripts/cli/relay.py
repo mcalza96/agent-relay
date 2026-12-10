@@ -70,7 +70,6 @@ from dist.install import install as instalar
 from core import receipt_contract as contrato
 import core.session_archive as archivo_sesiones
 import core.config as gestion
-import sweep.skill_sync as skill_al_dia
 # CORTE-CAPAS-ENTRADAS: argv, descubrimiento y ancla viven en capa 0; este
 # módulo reexporta los MISMOS objetos, sin segunda definición.
 from core import turn  # noqa: E402
@@ -907,17 +906,6 @@ def build_parser(mods=None):
     return ap
 
 
-def _sin_puerta_skill(rest) -> bool:
-    """Solo el hijo del gate se salta la puerta de la skill (capa 2).
-
-    `gate_cola ejecutar` lo lanza el drenador sobre su worktree con la
-    instantánea de la skill vigente, no sobre la skill instalada: pasar por
-    `verificar` lo dejaba sin veredicto si la skill estaba sucia. El aviso de
-    skill atrasada sigue por su camino (barrido / sincronizar / capa 3).
-    """
-    return len(rest) >= 2 and rest[0] == "gate_cola" and rest[1] == "ejecutar"
-
-
 def main(argv=None) -> int:
     import importlib
     # R3 (M-2281): sin composition root de eventos. Cada capa llama a su acción
@@ -935,14 +923,9 @@ def main(argv=None) -> int:
             # el módulo nuevo, cuyo `main()` es el que se llama abajo.
             pedido = rest[0]
     if pedido is not None:
-        # Capa 2 (SKILL-AL-DIA-2): verifica la skill instalada antes de
-        # delegar; si se actualizó sola avisa a las sesiones (capa 3) y la
-        # acción sigue. Silenciosa al día: no cambia salida ni código.
-        if not _sin_puerta_skill(rest):
-            rechazo = skill_al_dia.verificar()
-            if rechazo is not None:
-                print("relay: " + rechazo, file=sys.stderr)
-                return 1
+        # Capa 2 (SKILL-AL-DIA-2) vive en el binario (PY-CUT-SWEEP-R2):
+        # `relay` verifica la skill antes de delegar; este respaldo en
+        # Python solo corre sin binario y ya no puede importar la puerta.
         # AGENT-RELAY-REGISTRO: toda acción delegada exige sesión registrada
         # con la versión vigente. `registrar` es la puerta (PROPIO, exento).
         # PANEL-SIN-REGISTRO: un módulo de solo lectura lo declara él mismo
