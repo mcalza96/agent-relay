@@ -125,6 +125,8 @@ fn candidato(ticket: &str) -> Candidato {
         congelado: None,
         archivos: vec!["src/a.py".to_string()],
         linea_declarada: Some("linea-0".to_string()),
+        semilla: false,
+        hijo: None,
         solape: BTreeMap::new(),
         sin_linea: BTreeMap::new(),
     }
@@ -445,4 +447,65 @@ fn fila_open_se_lee_como_estado_escrito() {
     use relay_engine::proyeccion::estado_escrito;
     assert_eq!(estado_escrito("open 2026-11-19").as_deref(), Some("open"));
     assert_eq!(estado_escrito("opener").as_deref(), None);
+}
+
+/// Seeds and out-of-order children report their own motive through the
+/// same query `relay lanzables --json` serves.
+#[test]
+fn semilla_e_hijo_fuera_de_orden_frenan_con_su_motivo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gestion = tmp.path().join("gestion");
+    let epic = gestion.join("epic-x");
+    std::fs::create_dir_all(epic.join("tickets")).unwrap();
+    std::fs::create_dir_all(gestion.join("inbox")).unwrap();
+    std::fs::write(
+        epic.join("STATUS.md"),
+        "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+         |---|---|---|---|---|---|---|\n\
+         | SEM-1 | pm/a |  | pending |  |  |  |\n\
+         | H-A | pm/a |  | pending |  |  |  |\n\
+         | H-B | pm/a |  | pending |  |  |  |\n",
+    )
+    .unwrap();
+    for (id, texto) in [
+        (
+            "SEM-1",
+            "# SEM-1\n\nclase: bug\n\nestado: semilla\n\n## Files\n\n- `src/s.py`\n",
+        ),
+        (
+            "H-A",
+            "# H-A\n\n**Madre:** `epic-x/tickets/MADRE.md`\n\n## Files\n\n- `src/ha.py`\n",
+        ),
+        (
+            "H-B",
+            "# H-B\n\n**Madre:** `epic-x/tickets/MADRE.md`\n\n## Files\n\n- `src/hb.py`\n",
+        ),
+    ] {
+        std::fs::write(epic.join("tickets").join(format!("{id}.md")), texto).unwrap();
+    }
+    std::fs::write(gestion.join("inbox").join("PM-a.md"), "").unwrap();
+    let memo = tmp.path().join("memo");
+    std::fs::create_dir_all(&memo).unwrap();
+    let entrada = relay_engine::proyeccion::Entrada {
+        gestion: &gestion,
+        casa: None,
+        ahora_min: None,
+        ahora_epoch: None,
+        memo_dir: &memo,
+        registros_linea: None,
+        estados: None,
+    };
+    let filas = evaluar(&relay_engine::proyeccion::leer(&entrada, &DiffsFijos));
+    let por_ticket: BTreeMap<&str, _> = filas.iter().map(|f| (f.ticket.as_str(), f)).collect();
+    assert_eq!(
+        por_ticket["SEM-1"].motivo.as_deref(),
+        Some("SEM-1 es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar")
+    );
+    assert_eq!(por_ticket["H-A"].motivo, None);
+    assert_eq!(
+        por_ticket["H-B"].motivo.as_deref(),
+        Some(
+            "H-B es hijo 2 de epic-x/tickets/MADRE.md: declara Depende (al menos el hermano anterior)"
+        )
+    );
 }

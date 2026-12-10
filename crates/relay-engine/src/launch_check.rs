@@ -62,12 +62,135 @@ fn cell(celdas: &[String], i: usize) -> &str {
     celdas.get(i).map(String::as_str).unwrap_or("")
 }
 
+/// The `**Madre:**` header marker: the single reader lives in
+/// [`madre_en_texto`].
+const MADRE_MARCA: &str = "**Madre:**";
+
+/// Whether the ticket text declares `estado: semilla` in its header (before
+/// the first `##` section): a seed with nothing to implement yet, detailed
+/// when someone closes the gap it waits for.
+fn es_semilla_texto(texto: &str) -> bool {
+    for linea in texto.lines() {
+        let t = linea.trim();
+        if t.starts_with("##") {
+            break;
+        }
+        if let Some((clave, valor)) = t.split_once(':') {
+            if clave.trim().eq_ignore_ascii_case("estado")
+                && valor.trim().eq_ignore_ascii_case("semilla")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `(seeds, child place by ticket)`: one scan of `epic-*/tickets/*.md`.
+///
+/// Seeds declare `estado: semilla` in the header; a child place is the
+/// 1-based position of the ticket among the ids sharing its `**Madre:**`.
+#[must_use]
+pub fn mapa_orden(gestion: &Path) -> (BTreeSet<String>, BTreeMap<String, (usize, String)>) {
+    let mut semillas = BTreeSet::new();
+    let mut madres: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let patron = gestion.join("epic-*");
+    for epica in crate::proyeccion::rutas::glob_simple(&patron).unwrap_or_default() {
+        let dir = epica.join("tickets");
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut nombres: Vec<_> = rd
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "md"))
+            .collect();
+        nombres.sort();
+        for ruta in nombres {
+            let Some(id) = ruta
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let Ok(texto) = std::fs::read_to_string(&ruta) else {
+                continue;
+            };
+            if es_semilla_texto(&texto) {
+                semillas.insert(id.clone());
+            }
+            if let Some((madre_id, madre_ruta)) = madre_en_texto(&texto) {
+                madres.insert(id, (madre_id, madre_ruta));
+            }
+        }
+    }
+    let mut por_madre: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut ruta_por_madre: BTreeMap<String, String> = BTreeMap::new();
+    for (id, (madre_id, madre_ruta)) in &madres {
+        por_madre
+            .entry(madre_id.clone())
+            .or_default()
+            .push(id.clone());
+        ruta_por_madre
+            .entry(madre_id.clone())
+            .or_insert_with(|| madre_ruta.clone());
+    }
+    let mut lugares: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    for (madre_id, ids) in &por_madre {
+        let ruta = ruta_por_madre
+            .get(madre_id)
+            .cloned()
+            .unwrap_or_else(|| madre_id.clone());
+        let mut ids = ids.clone();
+        ids.sort();
+        for (i, id) in ids.iter().enumerate() {
+            lugares.insert(id.clone(), (i + 1, ruta.clone()));
+        }
+    }
+    (semillas, lugares)
+}
+
+/// Whether `ticket` is a seed (`estado: semilla` in its header).
+#[must_use]
+pub fn es_semilla(gestion: &Path, ticket: &str) -> bool {
+    mapa_orden(gestion).0.contains(ticket)
+}
+
+/// `(position, mother route)` of `ticket` among the ids sharing its
+/// `**Madre:**` mother id; `None` when the ticket declares no mother.
+#[must_use]
+pub fn lugar_entre_hermanos(gestion: &Path, ticket: &str) -> Option<(usize, String)> {
+    mapa_orden(gestion).1.remove(ticket)
+}
+
+/// The seed/out-of-order refusal for `ticket` (`None` when it may launch):
+/// a seed header, or a non-first sibling with an empty `Depende` cell.
+/// `retry` never skips either rule.
+#[must_use]
+pub fn rechazo_orden(gestion: &Path, ticket: &str, depende: &str) -> Option<String> {
+    let (semillas, lugares) = mapa_orden(gestion);
+    if semillas.contains(ticket) {
+        return Some(format!(
+            "{ticket} es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar"
+        ));
+    }
+    let (n, madre) = lugares.get(ticket)?;
+    if *n > 1 && deps_crudos(depende, ticket).is_empty() {
+        return Some(format!(
+            "{ticket} es hijo {n} de {madre}: declara Depende (al menos el hermano anterior)"
+        ));
+    }
+    None
+}
+
 /// The launch refusal for `ticket`, or `None` when it may launch.
 ///
-/// Predecessors first (over every own row): a cited owner exception admits
-/// them, references are not predecessors, and a predecessor with no row
-/// anywhere is fail-closed. Then one row in `epic-*/STATUS.md` is required
-/// (none and several refuse); `retry` skips the state, never the single row.
+/// One row in `epic-*/STATUS.md` is required (none and several refuse),
+/// then seeds and out-of-order children refuse, then predecessors (over
+/// every own row): a cited owner exception admits them, references are
+/// not predecessors, and a predecessor with no row anywhere is
+/// fail-closed. `retry` skips the written state, never the rules above.
 #[must_use]
 pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -> Option<String> {
     let filas = filas_status(gestion);
@@ -80,6 +203,27 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
     }
     let own = by_ticket.get(ticket).cloned().unwrap_or_default();
     let written = |c: &[String]| estado_escrito(cell(c, 3));
+    if !has_status(gestion) {
+        return None;
+    }
+    match own.len() {
+        0 => {
+            return Some(format!(
+                "agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar"
+            ))
+        }
+        1 => {}
+        n => {
+            return Some(format!(
+                "{ticket} tiene {n} filas en epic-*/STATUS.md; lanzar exige una sola"
+            ))
+        }
+    }
+    // Seeds and out-of-order children refuse before the row state: the
+    // written state below is the only rule `retry` skips.
+    if let Some(motivo) = rechazo_orden(gestion, ticket, cell(&own[0], 2)) {
+        return Some(motivo);
+    }
     if !own.is_empty() && !own.iter().any(|c| cites_exception(&c.join(" "))) {
         // Closed rows, archived tickets and predecessors integrated in the
         // request's open line (`plan.oportunidades`, the launchables' view).
@@ -142,22 +286,6 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
                  decisiones/<archivo>.md en la fila, o espera a que cierre",
                 open.join(", ")
             ));
-        }
-    }
-    if !has_status(gestion) {
-        return None;
-    }
-    match own.len() {
-        0 => {
-            return Some(format!(
-                "agrega la fila de {ticket} en epic-*/STATUS.md antes de lanzar"
-            ))
-        }
-        1 => {}
-        n => {
-            return Some(format!(
-                "{ticket} tiene {n} filas en epic-*/STATUS.md; lanzar exige una sola"
-            ))
         }
     }
     if retry {
@@ -239,7 +367,7 @@ pub fn madre_de(gestion: &Path, ticket: &str) -> Option<String> {
     let texto = rutas
         .first()
         .and_then(|r| std::fs::read_to_string(r).ok())?;
-    madre_en_texto(&texto)
+    madre_en_texto(&texto).map(|(id, _)| id)
 }
 
 /// Children of a mother ticket: every `epic-*/tickets/*.md` (id by file
@@ -274,7 +402,7 @@ pub fn hijos(gestion: &Path, ticket: &str) -> Vec<String> {
             let Ok(texto) = std::fs::read_to_string(&ruta) else {
                 continue;
             };
-            if madre_en_texto(&texto).as_deref() == Some(ticket) {
+            if madre_en_texto(&texto).map(|(id, _)| id).as_deref() == Some(ticket) {
                 hijos.push(id);
             }
         }
@@ -284,26 +412,43 @@ pub fn hijos(gestion: &Path, ticket: &str) -> Vec<String> {
     hijos
 }
 
-/// The mother id declared in a ticket file's `**Madre:** `<ruta>``, or
-/// `None` without it. The route identifies the mother by file stem
-/// (`epic-rust/tickets/MAQUINA-CONTRATO.md` → `MAQUINA-CONTRATO`).
-fn madre_en_texto(texto: &str) -> Option<String> {
-    let marca = "**Madre:**";
-    let i = texto.find(marca)?;
-    let resto = &texto[i + marca.len()..];
-    let inicio = resto.find('`')?;
-    let fin = resto[inicio + 1..].find('`')?;
-    let ruta = resto[inicio + 1..inicio + 1 + fin].trim();
-    if ruta.is_empty() {
-        return None;
+/// The mother declared in a ticket file's `**Madre:** `<ruta>`` header line
+/// (before the first `##`), if any: `(id, ruta)`. The route identifies the
+/// mother by file stem (`epic-x/tickets/MADRE.md` → `MADRE`); a trailing
+/// `·` field separator and surrounding backticks are stripped. Single
+/// reader of `**Madre:**` for `ENCARGO-OBJETO-CERRABLE` and
+/// `LANZAR-SEMILLA-Y-CADENA`.
+#[must_use]
+pub fn madre_en_texto(texto: &str) -> Option<(String, String)> {
+    for linea in texto.lines() {
+        if linea.trim().starts_with("##") {
+            break;
+        }
+        let Some(i) = linea.find(MADRE_MARCA) else {
+            continue;
+        };
+        let mut resto = linea[i + MADRE_MARCA.len()..].trim();
+        if let Some((antes, _)) = resto.split_once('·') {
+            resto = antes.trim();
+        }
+        let ruta = if resto.contains('`') {
+            let inicio = resto.find('`')?;
+            let fin = resto[inicio + 1..].find('`')?;
+            resto[inicio + 1..inicio + 1 + fin].trim()
+        } else {
+            resto.trim()
+        };
+        if ruta.is_empty() {
+            continue;
+        }
+        let nombre = ruta.rsplit('/').next().unwrap_or(ruta);
+        let id = nombre.strip_suffix(".md").unwrap_or(nombre).trim();
+        if id.is_empty() {
+            continue;
+        }
+        return Some((id.to_string(), ruta.to_string()));
     }
-    let nombre = ruta.rsplit('/').next().unwrap_or(ruta);
-    let id = nombre.strip_suffix(".md").unwrap_or(nombre).trim();
-    if id.is_empty() {
-        None
-    } else {
-        Some(id.to_string())
-    }
+    None
 }
 
 /// The refusal of `ticket:X` as an encargo object, or `None` when it may
