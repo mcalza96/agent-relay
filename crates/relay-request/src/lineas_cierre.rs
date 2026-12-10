@@ -149,7 +149,17 @@ pub fn decidir_cierre(
             .filter(|i| !i.is_empty())
         {
             Some(i) => ancestro(repo, i, p),
-            None => Ok(false),
+            // Un merge web-directo nunca escribe `linea_integrada`: el commit
+            // o `pr_head` del recibo ancestro del merge vale como integrado.
+            None => match d
+                .get("commit")
+                .or_else(|| d.get("pr_head"))
+                .and_then(Value::as_str)
+                .filter(|c| !c.is_empty())
+            {
+                Some(c) => ancestro(repo, c, sha),
+                None => Ok(false),
+            },
         }
     };
     let mut vivos_tras = vec![];

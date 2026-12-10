@@ -169,10 +169,12 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
                 return Err(format!("conflictos sin resolver: {}", lista.join(", ")));
             }
             if let Some(op) = en_curso(git, &dir) {
+                // No editor: `GitCli` pins a non-interactive session editor
+                // on every spawn, so `--continue` never hangs on `vi`.
                 let args: &[&str] = if op == "merge" {
-                    &["-c", "core.editor=true", "commit", "--no-edit"]
+                    &["commit", "--no-edit"]
                 } else {
-                    &["-c", "core.editor=true", "rebase", "--continue"]
+                    &["rebase", "--continue"]
                 };
                 correr(git, &dir, args).map_err(|e| format!("git {op}: {e}"))?;
             }

@@ -43,11 +43,15 @@ impl Git for GitCli {
         args: &[&str],
         env: &[(&str, &str)],
     ) -> Result<String, Error> {
+        // No git the core spawns can open an editor: the pinned session
+        // editor wins over any caller-provided value, generalizing the old
+        // per-call `-c core.editor=true`.
         let salida = Command::new("git")
             .arg("-C")
             .arg(repo)
             .args(args)
             .envs(env.iter().copied())
+            .envs(relay_core::entorno::SESSION_NO_EDITOR)
             .output()
             .map_err(|e| Error::Git {
                 args: args.join(" "),

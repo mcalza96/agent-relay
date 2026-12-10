@@ -91,17 +91,32 @@ fn linea_mergeada_se_cierra_entera_desde_su_punta() {
     ];
     assert_eq!(
         decidir(&recibos, &doble(), AHORA, GRACIA_S),
-        [Efecto::CerrarLinea {
-            linea: "L".into(),
-            sha: SHA.into()
-        }]
+        [
+            Efecto::CerrarLinea {
+                linea: "L".into(),
+                sha: SHA.into()
+            },
+            // FLUJO-CIERRE-WEB-MERGE: el miembro en main cierra por pedido,
+            // nunca se cae en silencio tras el cierre de línea.
+            Efecto::Cerrar {
+                id: "P2".into(),
+                sha: "b".repeat(40)
+            },
+        ]
     );
-    // Without the tip receipt (the one with `pr_head`), nothing closes the line.
+    // Without the tip receipt (the one with `pr_head`), the line does not
+    // close, but the member already in main still closes on its own.
     let solo = [
         recibo("P1", json!({"pr_head": "e".repeat(40), "linea": "L"})),
         recibo("P2", json!({"commit": "b".repeat(40), "linea": "L"})),
     ];
-    assert!(decidir(&solo, &doble(), AHORA, GRACIA_S).is_empty());
+    assert_eq!(
+        decidir(&solo, &doble(), AHORA, GRACIA_S),
+        [Efecto::Cerrar {
+            id: "P2".into(),
+            sha: "b".repeat(40)
+        }]
+    );
 }
 
 #[test]
@@ -269,6 +284,103 @@ fn squash_mergeado_se_cierra_con_el_merge_de_la_forja() {
         decidir(&recibos, &vista, AHORA, GRACIA_S),
         [Efecto::Cerrar {
             id: "P1".into(),
+            sha: merge
+        }]
+    );
+}
+
+/// FLUJO-CIERRE-WEB-MERGE criterio 2: la línea con `sin_integrar` en main no
+/// devuelve `Ok` silencioso; los miembros en main emiten cierre por pedido y
+/// el que sigue fuera se queda quieto.
+#[test]
+fn linea_con_miembros_en_main_emite_cierres_por_pedido() {
+    let recibos = [
+        recibo("P1", json!({"pr_head": SHA, "linea": "L"})),
+        recibo("P2", json!({"commit": "b".repeat(40), "linea": "L"})),
+        recibo("P3", json!({"commit": "c".repeat(40), "linea": "L"})),
+    ];
+    assert_eq!(
+        decidir(&recibos, &doble(), AHORA, GRACIA_S),
+        [
+            Efecto::CerrarLinea {
+                linea: "L".into(),
+                sha: SHA.into()
+            },
+            Efecto::Cerrar {
+                id: "P2".into(),
+                sha: "b".repeat(40)
+            },
+        ]
+    );
+}
+
+/// FLUJO-CIERRE-WEB-MERGE criterio 3: pedido suelto mergeado por squash desde
+/// la web, sin preview. El `pr_head` del recibo se movió tras entregar, pero
+/// el `commit` entregado es el head que la forja mergeó: el paso emite
+/// `Cerrar` con el merge-commit (cierra con `integracion-en-main`), en vez de
+/// quedar en `excepcion: reconciliar`.
+#[test]
+fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
+    use relay_core::testkit::github::FalsoGitHub;
+    use relay_engine::reconciliar::VistaReal;
+    fn sh(dir: &Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let base = tmp.path();
+    sh(base, &["init", "-q", "--bare", "-b", "main", "o.git"]);
+    sh(base, &["clone", "-q", "o.git", "app"]);
+    let app = base.join("app");
+    sh(&app, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    sh(&app, &["push", "-q", "origin", "HEAD:main"]);
+    sh(&app, &["checkout", "-q", "-b", "dev/P9"]);
+    std::fs::write(app.join("f.txt"), "change\n").expect("f.txt");
+    sh(&app, &["add", "f.txt"]);
+    sh(&app, &["commit", "-q", "-m", "entrega"]);
+    let tip = sh(&app, &["rev-parse", "HEAD"]);
+    sh(&app, &["checkout", "-q", "main"]);
+    sh(&app, &["merge", "-q", "--squash", "dev/P9"]);
+    sh(&app, &["commit", "-q", "-m", "squash web"]);
+    let merge = sh(&app, &["rev-parse", "HEAD"]);
+    sh(&app, &["push", "-q", "origin", "HEAD:main"]);
+    sh(&app, &["fetch", "-q", "origin"]);
+    let proyecto = app.to_string_lossy().into_owned();
+    let respuesta = json!({
+        "number": 7, "state": "closed", "merged": true,
+        "merged_at": "2026-12-09T00:00:00Z",
+        "base": {"ref": "main", "repo": {"full_name": "owner/app"}},
+        "head": {"ref": "dev/P9", "sha": tip},
+        "merge_commit_sha": merge,
+    })
+    .to_string();
+    let gh = FalsoGitHub::default().con("api repos/owner/app/pulls/7", Ok(respuesta.as_str()));
+    let datos = json!({
+        "id": "P9", "project": proyecto, "status": "delivered",
+        "pr": 7, "pr_repo": "owner/app", "branch": "dev/P9",
+        "pr_head": "e".repeat(40), "commit": tip,
+    });
+    assert_eq!(
+        decidir(
+            &[("P9".to_string(), datos)],
+            &VistaReal { gh: &gh },
+            AHORA,
+            GRACIA_S
+        ),
+        [Efecto::Cerrar {
+            id: "P9".into(),
             sha: merge
         }]
     );

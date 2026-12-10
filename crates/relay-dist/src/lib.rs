@@ -6,6 +6,8 @@ pub mod build;
 /// Canonical entries and their check (RUST-91A-LANZADOR): the launcher
 /// refuses a worktree while any entry is stale.
 pub mod canonicas;
+/// Fast-forward of the main checkout for `skill_al_dia --forzar`.
+pub mod checkout;
 /// Installed entries stay canonical (RUST-56).
 pub mod entradas;
 /// Stable build, install and signing of the skill binary (RUST-FIRMA-ESTABLE).

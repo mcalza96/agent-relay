@@ -155,6 +155,8 @@ mod request_register;
 mod rules;
 #[path = "cmd/signatures.rs"]
 mod signatures;
+#[path = "cmd/skill_al_dia.rs"]
+mod skill_al_dia;
 #[path = "cmd/status.rs"]
 mod status;
 #[path = "cmd/status_escrituras.rs"]
@@ -791,6 +793,14 @@ fn main() {
             if inbox::is_native(&args) {
                 std::process::exit(inbox::run(&args));
             }
+        }
+        // CHECKOUT-TRAS-MERGE-MANO: `skill_al_dia --forzar` advances the
+        // owning checkout in Rust before the delegation below reaches
+        // `scripts/sweep/skill_sync.py`. Best-effort: it prints at most one
+        // line and never blocks the sync.
+        "skill_al_dia" => {
+            let args = remaining(&matches, subcommand);
+            skill_al_dia::avanzar_si_forzar(&args);
         }
         _ => {}
     }

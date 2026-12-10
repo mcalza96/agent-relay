@@ -433,15 +433,21 @@ pub fn leer(proyecto: &Path) -> Result<ProyectoConfig, Error> {
         .iter()
         .map(|n| proyecto.join(n))
         .find(|c| c.is_file());
+    // The merged table loses provenance: name the first config file on disk
+    // so the error points at the broken one.
+    let origen = ruta
+        .clone()
+        .unwrap_or_else(|| proyecto.join(RUTA_CONFIG))
+        .display()
+        .to_string();
     let mut config: ProyectoConfig =
         toml::Value::Table(fusionado)
             .try_into()
             .map_err(|e: toml::de::Error| Error::TomlRoto {
-                ruta: RUTA_CONFIG.to_string(),
+                ruta: origen.clone(),
                 motivo: e.to_string(),
             })?;
     config.ruta = ruta;
-    let origen = RUTA_CONFIG.to_string();
     for (rol, entrada) in config.roles.iter().chain(config.por_defecto.iter()) {
         entrada.validar(rol, &origen)?;
     }
