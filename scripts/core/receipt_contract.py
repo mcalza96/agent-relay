@@ -534,9 +534,19 @@ def comando_driver() -> str:
 # try/except, as they did around the hub.
 
 def _llamar(*argumentos: str) -> str:
-    """Stdout of a native call; ValueError with the last stderr line."""
-    proc = subprocess.run(argv_relay_puente(*argumentos), capture_output=True,
-                          text=True, timeout=120)
+    """Stdout of a native call; ValueError with the last stderr line.
+
+    Straight to the binary, never through the Python bridge: under
+    `RELAY_DESDE_RUST=1` (a Python command the binary fell back to) the bridge
+    cannot route to native and `cli/relay.py` has no such subcommand.
+    """
+    from core import rust_puente
+    binario = rust_puente._binario()
+    if binario is None:
+        raise ValueError("%s: sin binario relay" % argumentos[1])
+    entorno = {k: v for k, v in os.environ.items() if k != "RELAY_DESDE_RUST"}
+    proc = subprocess.run([str(binario), *argumentos], capture_output=True,
+                          text=True, timeout=120, env=entorno)
     if proc.returncode:
         detalle = (proc.stderr or proc.stdout).strip().splitlines()
         raise ValueError("%s: %s" % (argumentos[1], detalle[-1] if detalle else "rc=%d" % proc.returncode))

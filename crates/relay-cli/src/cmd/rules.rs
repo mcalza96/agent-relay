@@ -185,6 +185,16 @@ pub fn ejecutar(args: &[String]) -> i32 {
             let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
             responder(json!({"pm": trailer::pm_de_pedido(id)}))
         }
+        "trailer.tickets_de_pedidos" => {
+            let tickets: BTreeMap<String, Option<String>> = cadena_lista(payload.get("ids"))
+                .into_iter()
+                .map(|id| {
+                    let ticket = trailer::ticket_de_pedido(&id);
+                    (id, ticket)
+                })
+                .collect();
+            responder(json!({"tickets": tickets}))
+        }
         "trailer.declara_parte" => {
             let titulo = payload.get("titulo").and_then(Value::as_str).unwrap_or("");
             let ticket = payload.get("ticket").and_then(Value::as_str).unwrap_or("");
@@ -229,5 +239,37 @@ pub fn ejecutar(args: &[String]) -> i32 {
             responder(json!({"motivo": trailer::motivo_cierre(numero)}))
         }
         _ => fallar(format!("op desconocida: {op}")),
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn tickets_de_pedidos_resuelve_el_lote() {
+        let ids = vec![
+            "T-1--PM-x--001".to_string(),
+            "T-1".to_string(),
+            "--PM-x".to_string(),
+            String::new(),
+        ];
+        let tickets: BTreeMap<String, Option<String>> = ids
+            .into_iter()
+            .map(|id| {
+                let ticket = trailer::ticket_de_pedido(&id);
+                (id, ticket)
+            })
+            .collect();
+        assert_eq!(
+            tickets.get("T-1--PM-x--001").cloned().flatten().as_deref(),
+            Some("T-1")
+        );
+        assert_eq!(
+            tickets.get("T-1").cloned().flatten().as_deref(),
+            Some("T-1")
+        );
+        assert!(tickets.get("--PM-x").cloned().flatten().is_none());
+        assert!(tickets.get("").cloned().flatten().is_none());
     }
 }

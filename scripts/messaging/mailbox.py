@@ -349,11 +349,71 @@ def pedir(root: str, tipo: str, ticket: str | None, motivo: str,
                         ticket=ticket, pm=dest)
 from messaging.store import (  # noqa: E402
     abrir_estado, crear_dir_estado, mover_estado, borrar_estado)
-from board.launchable import (_archivos_ticket, _deps_fila, _entregas_abiertas,
-                       _lanzables_y_oportunidades_datos, _linea_ticket,
-                       exigir_sesion_pm, lanzables)  # noqa: E402
 from worktree.freeze import exigir_descongelado  # noqa: E402
 from messaging.store import launch_lock_unico as launch_lock  # noqa: E402,E501
+
+
+def _reloj_plan() -> tuple[int | None, float]:
+    """(minutos locales del día, epoch): el `ahora` que el gather necesita."""
+    ahora = datetime.datetime.now().astimezone()
+    return ahora.hour * 60 + ahora.minute, ahora.timestamp()
+
+
+def _base_plan(gestion: str) -> dict:
+    """Entradas del gather resueltas en el borde (PY-CUT-LAUNCHER-BOARD: el
+    puente `board.launchable` murió; los llamadores arman la carga aquí y el
+    `relay` nativo decide en `plan.*`)."""
+    import tempfile
+    minutos, epoch = _reloj_plan()
+    carga: dict = {"gestion": str(gestion),
+                   "memo_dir": os.path.join(tempfile.gettempdir(), "agent-relay-demanda-memo"),
+                   "registros_linea": sorted(_registros_por_linea(gestion)),
+                   "estados": _estados_pedido(gestion)}
+    casa = os.environ.get("AGENT_RELAY_DIR") or None
+    if casa is not None:
+        carga["casa"] = casa
+    if minutos is not None:
+        carga["ahora_min"] = minutos
+    carga["ahora_epoch"] = epoch
+    return carga
+
+
+def _registros_por_linea(gestion: str) -> set[str]:
+    """REGISTROS-POR-LINEA: Files que no bloquean choque ni congelamiento."""
+    from core import receipt_contract
+    g = os.path.realpath(gestion)
+    repo = next((e["repo"] for e in proyectos.leer().values()
+                 if os.path.realpath(e.get("gestion", "")) == g), "")
+    return receipt_contract.registros_por_linea(repo) if repo else set()
+
+
+def _estados_pedido(gestion: str) -> dict[str, str]:
+    """Vida de cada pedido del log, resuelta aquí (`motor.estado_recibo`)."""
+    from messaging import store as motor
+    root = os.path.join(str(gestion), "inbox")
+    try:
+        registros = launch_records(root)
+    except (OSError, ValueError):
+        return {}
+    estados = {}
+    for entry in registros:
+        if not isinstance(entry, dict):
+            continue
+        pid = entry.get("id")
+        if not pid:
+            continue
+        try:
+            estados[pid] = motor.estado_recibo(root, entry)
+        except Exception:  # noqa: BLE001 -- sin vida legible no se inventa bloqueo
+            continue
+    return estados
+
+
+def _filas_plan(gestion: str, op: str) -> list[dict]:
+    """Filas nativas de `op` (`plan.lanzables` o `plan.sin_cupo`)."""
+    carga = _base_plan(gestion)
+    carga["op"] = op
+    return rust_puente.llamar("lanzables", carga)["filas"]
 
 # M-2381/M-2354: `inbox` es la fachada; los lectores ajenos usan estos puertos.
 # RUST-32: lecturas mudadas desde `messaging.opportunities` y `messaging.watch`
@@ -768,10 +828,9 @@ def diagnostico(root: str, today: datetime.datetime | None = None,
         lineas.extend(la)
         flags.extend(fa)
         try:
-            import board.launchable as _lanzables_mod
             gestion = _gestion_de(root)
             if gestion:
-                for _item in _lanzables_mod.lanzables(gestion):
+                for _item in _filas_plan(gestion, "plan.lanzables"):
                     if _item.get("motivo") is None:
                         lineas.append(f"lanzable: {_item['ticket']} ({', '.join(_item.get('files', []))})")
         except Exception:

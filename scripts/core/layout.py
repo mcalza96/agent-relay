@@ -52,14 +52,10 @@ MODULES: dict[str, tuple[str, str]] = {
     "dw.contrato": ("core", "receipt_contract"),
     # board (1)
     "status": ("board", "status"),
-    "cierra_trailer": ("board", "closes_trailer"),
-    "cierre_auto": ("board", "auto_close"),
-    "lanzables": ("board", "launchable"),
     "pendientes": ("board", "pending"),
     "focus": ("board", "focus"),
     "archivar": ("board", "archive"),
     "archivar_foco": ("board", "focus_mantener"),  # FOCO-COHERENTE R2: mantenimiento del ancla
-    "cierre_pr": ("board", "pr_close"),
     # messaging (1) — enmienda PAQUETE-MESSAGING: mailbox/ tapaba a la stdlib.
     "inbox": ("messaging", "mailbox"),
     "al_dueno": ("messaging", "to_owner"),
@@ -93,7 +89,6 @@ MODULES: dict[str, tuple[str, str]] = {
     "despertar_nucleo": ("wakeup", "wake_core"),
     "wake_nucleo": ("wakeup", "wake_loop"),
     "pm_sessions": ("wakeup", "sessions"),
-    "servicio_fresco": ("wakeup", "fresh_service"),
     # launcher (2)
     "carga": ("launcher", "load"),
     "costo_fondo": ("launcher", "background_cost"),
