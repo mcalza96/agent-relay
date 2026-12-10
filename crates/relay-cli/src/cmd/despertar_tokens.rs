@@ -396,7 +396,7 @@ impl tokens::Puerto for Puerto {
         let Some(repo) = self.repo.as_deref() else {
             return false;
         };
-        let Some(nueva) = tienda.renovar_pm(&self.inbox, buzon, sid, repo) else {
+        let Some(nueva) = crate::wake_pm::relevar(&self.inbox, buzon, sid, repo) else {
             return false;
         };
         if nueva.is_empty() || nueva == sid {

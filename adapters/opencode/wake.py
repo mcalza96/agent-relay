@@ -9,7 +9,6 @@ a `.wakes.log`. El barrido y el reap los decide el núcleo por el puerto.
 """
 from __future__ import annotations
 
-import argparse
 import datetime
 from contextlib import closing
 import json
@@ -226,7 +225,7 @@ def _alert_failed(db: sqlite3.Connection, root: str, pm: str, sid: str) -> str |
     _buzon().send(root, _roles().po(root), "barrido",
                   f"[bloqueo] {pm} no responde: su sesión {sid} terminó su último turno con error ({failed[1]}). "
                   f"Tiene {len(unread)} sin leer. Despertarla de nuevo falla igual: relánzalo en una "
-                  f"sesión registrada con wake.py --pm y --reemplazar {sid}.", clase="decision")
+                  f"sesión registrada con relay wake --pm y --reemplazar {sid}.", clase="decision")
     return mark
 
 def _opencode() -> str:
@@ -603,63 +602,6 @@ def _activos(repo: str, minutes: float | None = None, db_path: str = DB, at: flo
     finally:
         db.close()
 
-def _manage_pm(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wake.py --pm")
-    parser.add_argument("inbox")
-    parser.add_argument("buzon", nargs="?")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--adoptar", metavar="ID")
-    mode.add_argument("--repo", help="checkout principal para crear una sesión")
-    parser.add_argument("--reemplazar", metavar="ID_ACTUAL")
-    args = parser.parse_args(argv)
-    root = _nucleo().mailbox_root(args.inbox)
-    with closing(_db()) as db:
-        if not args.buzon:
-            if args.adoptar or args.repo or args.reemplazar:
-                parser.error("indica el buzón")
-            for pm, entry in sorted(_registro().registry(root).items()):
-                print(pm, entry["id"], "vigente" if _find_session(db, root, pm) else "bloqueado")
-            return 0
-        pm = _buzon().plain(args.buzon)
-        _buzon().path_of(root, pm)
-        if not args.adoptar and not args.repo:
-            if args.reemplazar:
-                parser.error("--reemplazar requiere --adoptar o --repo")
-            entry = _registro().registry(root).get(pm, {})
-            print(pm, entry.get("id", "sin registro"),
-                  "vigente" if _find_session(db, root, pm) else "bloqueado")
-            for sid in _find_all_sessions(db, root, pm):
-                print("candidata", sid)
-            return 0
-
-        def _create(sid, title):
-            session = _registro().api(_opencode(), "session.create", data={
-                "id": sid, "title": title, "location": {"directory": repo},
-            })
-            if session["id"] != sid:
-                raise RuntimeError(f"OpenCode devolvió un ID inesperado: {session['id']}")
-
-        if args.repo:
-            repo = os.path.realpath(_nucleo().repo_arg(args.repo))
-            if not _registro().home(repo, root):
-                parser.error("--repo debe ser el checkout principal de la app, que declara su "
-                             "gestión en .agent-relay/local.toml y usa el inbox indicado")
-        def _active(_db, sid):
-            return sid in _registro().api(_opencode(), "session.active")
-
-        sid = _registro().configure(db, root, pm, adopt=args.adoptar, replace=args.reemplazar,
-                                    create=_create, busy=_active,
-                                    candidates=lambda d, r, p: _find_all_sessions(
-                                        d, r, p, solo=args.adoptar))
-        # El alta o el relevo entregan el correo pendiente en el acto (el mismo run del
-        # watcher): el correo que llegó antes no genera ningún cambio después y sin este
-        # wake la sesión nueva dormiría hasta el próximo mensaje (RELEVO-SIN-WAKE).
-        if any(m.unread for m in _buzon().messages(root, pm)):
-            _run(root, pm)
-        print(pm, sid)
-        return 0
-
-
 def _store_db_path() -> str:
     """Store path owned by this adapter; the core never spells it."""
     return DB
@@ -708,12 +650,6 @@ def _store_sesiones(db_path: str | None = None) -> list[dict]:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if args[:1] == ["--pm"]:
-        try:
-            return _manage_pm(args[1:])
-        except (ValueError, OSError, RuntimeError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
     import subprocess
     base = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                          "../../scripts"))

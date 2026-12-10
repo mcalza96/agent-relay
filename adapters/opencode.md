@@ -6,7 +6,7 @@ El registro en `inbox/.pm-sessions.json` vincula cada buzón con su sesión prin
 y el contexto de OpenCode usan el mismo ID. Un buzón sin registro o con una sesión desaparecida
 conserva el correo pendiente.
 
-Desde el checkout principal, usa `python3 <skill>/adapters/opencode/wake.py --pm <inbox>`
+Desde el checkout principal, usa `relay wake --pm <inbox>`
 para listar el registro y agrega `<buzón>` para consultar sus candidatas. Para migrar, verifica
 el rol y los encargos activos de cada candidata y adopta el ID con `<buzón> --adoptar <ID>`.
 El registro rige en todo inbox, sin interruptor por proyecto: la skill compartida se actualiza
@@ -22,8 +22,10 @@ Sus subagentes heredan el directorio del padre, así que tampoco aparecerían en
   el mismo ID. Envía el encargo por `inbox.py send` y el primer wake inicializa el rol.
 - Para relevar al PM, agrega `--reemplazar <ID-actual>` al alta o a la adopción. Comprueba antes
   sus encargos abiertos. Si la sesión sigue ocupada, el comando rechaza el relevo.
+  Si la sesión nueva no llega a crearse, el registro vuelve a la anterior: el buzón nunca
+  queda en `creating` sin despertar.
 - El guard bloquea la creación de PM por título desde el shell de OpenCode; las altas pasan
-  por `wake.py --pm`.
+  por `relay wake --pm`.
 - Para relevar una sesión que vive fuera del checkout principal: `<buzón> --repo <checkout-principal>
   --reemplazar <ID-actual>`. La nueva retoma el trabajo desde su buzón y su línea.
 

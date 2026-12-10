@@ -7,7 +7,6 @@ stub que delega aquí.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import time
 
@@ -92,12 +91,6 @@ def _sweep():
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     d = _driver()
-    if args[:1] == ["--pm"]:
-        try:
-            return d._manage_pm(args[1:])
-        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
     if len(args) in (2, 3) and args[0] == "--activos":
         repo = os.path.abspath(args[1])
         mins = float(args[2]) if len(args) == 3 else wake_core.topes(repo)["activos_min"]
