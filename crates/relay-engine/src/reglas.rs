@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -363,6 +363,130 @@ impl Regla for Reanudar<'_> {
             }
             None => {}
         }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------- stuck
+
+/// Rule 0: a transitory receipt past its owner-wide deadline leaves limbo
+/// alone (RECIBO-ATASCADO).
+///
+/// `encolado` with no queue file behind it, `lanzado` with no live dev and
+/// `en_gate` with no live gate row and no green verdict become `descartado`
+/// with reason `atascado: <state> <timeout>` and one notice to the PM. The
+/// row keeps deriving from receipts, so dependents unblock with no human.
+/// Legitimate waits keep their receipt: a queued request (quota or
+/// dependency), a live dev, a live gate row, or a green gate awaiting
+/// register/signature.
+pub struct Stuck<'a> {
+    pub mundo: &'a RefCell<dyn Mundo + 'a>,
+    /// Mailbox root, to read the gate queue and the receipt mtime.
+    pub inbox: PathBuf,
+}
+
+impl Stuck<'_> {
+    fn gestion(&self) -> PathBuf {
+        self.inbox
+            .parent()
+            .map_or_else(|| self.inbox.clone(), Path::to_path_buf)
+    }
+
+    fn inicio(&self, entry: &Value, datos: &Value, id: &str) -> Option<f64> {
+        if let Some(inicio) = crate::stuck::started_of(entry, datos) {
+            return Some(inicio);
+        }
+        std::fs::metadata(self.inbox.join(".lanzar").join(format!("{id}.delivery")))
+            .ok()?
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|duracion| duracion.as_secs_f64())
+    }
+
+    fn entrada_decision(
+        &self,
+        entry: &Value,
+        datos: &Value,
+        id: &str,
+        ahora: f64,
+    ) -> Option<(String, String)> {
+        let estado = texto(datos, "status").unwrap_or("");
+        let nombre = crate::stuck::canonical(estado)?;
+        let inicio = self.inicio(entry, datos, id)?;
+        let mut held = false;
+        let mut live = false;
+        let mut verdict = None;
+        match nombre {
+            "encolado" => held = crate::stuck::queue_held(&self.inbox, id),
+            "en_gate" => {
+                let gestion = self.gestion();
+                live = crate::vida_lecturas::en_gate(&gestion, Some(id), None);
+                if !live {
+                    verdict = relay_gate::cola_io::leer(&gestion)
+                        .ok()
+                        .and_then(|rows| crate::stuck::gate_verdict(&rows, id));
+                }
+            }
+            _ => {}
+        }
+        let decision = crate::stuck::decide(
+            &crate::stuck::Input {
+                state: estado,
+                session_alive: self.mundo.borrow().sesion_viva(datos),
+                queue_held: held,
+                gate_live: live,
+                gate_verdict: verdict,
+                started: Some(inicio),
+                now: ahora,
+            },
+            datos,
+        )?;
+        Some((nombre.to_string(), decision))
+    }
+}
+
+impl Regla for Stuck<'_> {
+    fn nombre(&self) -> &'static str {
+        "stuck"
+    }
+
+    fn aplica(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<bool, Falla> {
+        let id = texto(datos, "id").unwrap_or("").to_string();
+        Ok(self
+            .entrada_decision(entry, datos, &id, ctx.ahora)
+            .is_some())
+    }
+
+    fn avanzar(
+        &mut self,
+        ctx: &mut Contexto,
+        entry: &Value,
+        datos: &mut Value,
+    ) -> Result<(), Falla> {
+        let id = texto(datos, "id").unwrap_or("").to_string();
+        let Some((estado, motivo)) = self.entrada_decision(entry, datos, &id, ctx.ahora) else {
+            return Ok(());
+        };
+        let ticket = ticket_de(entry, datos, &id).to_string();
+        let pm = pm_de(entry, datos, ctx.po).to_string();
+        *datos = ctx.proyectar(
+            datos,
+            json!({"status": "descartado", "motivo": motivo, "avisado_ts": ctx.ahora}),
+            &["espera"],
+        );
+        ctx.efectos.avisar(
+            &pm,
+            &ticket,
+            Some("stuck"),
+            &crate::stuck::notice(&ticket, &id, &estado, &motivo),
+        );
         Ok(())
     }
 }
