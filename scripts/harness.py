@@ -567,6 +567,35 @@ def puertos() -> list:
     return cargados
 
 
+def modulo_adapter(nombre: str, archivo: str = "wake.py"):
+    """Load `adapters/<nombre>/<archivo>` by path without importing `adapters`.
+
+    `nombre` comes from data (registry, CLI, config), never from a literal
+    in governed code. The route lives here in the port, so callers stay
+    free of adapter paths (FRONTERA R1).
+    """
+    if not NOMBRE_RE.match(nombre or ""):
+        raise ValueError(f"harness invalido {nombre!r}")
+    if not NOMBRE_RE.match((archivo or "").replace(".py", "").replace("_", "-")):
+        raise ValueError(f"archivo invalido {archivo!r}")
+    ruta = os.path.join(_dir_adapters(), nombre, archivo)
+    if not os.path.isfile(ruta):
+        raise LookupError(f"sin modulo {nombre}/{archivo} ({ruta})")
+    spec = importlib.util.spec_from_file_location("adapter_driver", ruta)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def driver_wake(nombre: str | None = None):
+    """Wake driver of `nombre`; default is the configured dev harness.
+
+    The name is resolved from data (config/registry), so governed callers
+    never spell a harness (FRONTERA R2).
+    """
+    return modulo_adapter(nombre or propio())
+
+
 def conectar_ancla_archivo(repo: str, relativo: str, comando: str, escribir=None) -> bool:
     """Fusiona SessionStart conservando TODOS los hooks ajenos y el JSON existente.
 

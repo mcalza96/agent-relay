@@ -135,11 +135,20 @@ pub fn epoch_of(texto: &str) -> Option<i64> {
     let mut desfase = 0i64;
     let resto = texto.get(16..).unwrap_or("");
     if *sep == b'T' {
-        // `HH:MM:SSZ` (what `relay-core::Sistema` prints).
+        // `HH:MM:SSZ` (what `relay-core::Sistema` prints) or `HH:MM:SS±HH:MM`
+        // (the launch log's local RFC 3339 stamp).
         let seg_txt = resto.strip_prefix(':')?.get(0..2)?;
         seg = seg_txt.parse::<i64>().ok()?;
-        if !resto.get(3..4)?.starts_with('Z') {
-            return None;
+        let zona = resto.get(3..)?;
+        if zona != "Z" {
+            let b = zona.as_bytes();
+            if b.len() != 6 || !matches!(b[0], b'+' | b'-') || b[3] != b':' {
+                return None;
+            }
+            let signo = if b[0] == b'-' { -1 } else { 1 };
+            let zh = zona.get(1..3)?.parse::<i64>().ok()?;
+            let zm = zona.get(4..6)?.parse::<i64>().ok()?;
+            desfase = signo * (zh * 3600 + zm * 60);
         }
     } else {
         // Python `FMT`: `HH:MM +ZZZZ`.
@@ -213,6 +222,11 @@ mod pruebas {
 
     #[test]
     fn epoch_rejects_garbage() {
+        assert_eq!(
+            epoch_of("2026-12-09T15:33:03-03:00"),
+            epoch_of("2026-12-09T18:33:03Z")
+        );
+        assert_eq!(epoch_of("2026-12-09T15:33:03-0300"), None);
         assert_eq!(epoch_of("ayer"), None);
         assert_eq!(epoch_of("2026-13-01T00:00:00Z"), None);
         assert_eq!(epoch_of(""), None);

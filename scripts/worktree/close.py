@@ -91,14 +91,25 @@ def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = 
                                pr: int | None = None, forzar: bool = False) -> str | None:
     """Trae la skill instalada al día tras el merge por el punto único (SKILL-SIGUE-MAIN).
 
-    Delega en `skill_al_dia.sincronizar()` (fetch + `verificar()`): el mismo
+    Delega en el binario (`relay skill_al_dia`, PY-CUT-SWEEP-R2): el mismo
     fast-forward limpio, avisos a sesiones y aviso al PO (una vez por sha) que
-    usa el barrido. Best-effort: si no se puede sincronizar devuelve None y el
-    merge queda intacto; el aviso ya lo mandó `verificar()`, sin duplicarlo.
+    usaba el barrido. Best-effort: si no se puede sincronizar devuelve None y
+    el merge queda intacto. La salida manda: solo las líneas de éxito
+    (`al día`, `skill al día`, `avanzó …`, `retenida …`) cuentan como
+    sincronizado y devuelven el HEAD; cualquier rechazo o fallo, None.
     """
     from core import installation
-    import sweep.skill_sync as skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
-    if skill_al_dia.sincronizar(raiz_buzon=root, forzar=forzar) is not None:
+    args = [str(rust_puente._binario()), "skill_al_dia", root]
+    if forzar:
+        args.append("--forzar")
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=900)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    salida = (r.stdout or "").strip().splitlines()
+    linea = salida[-1] if salida else ""
+    if not (linea == "al día" or linea == "skill al día"
+            or linea.startswith("avanzó ") or linea.startswith("retenida ")):
         return None
     try:
         return git(str(installation.skill_dir()), "rev-parse", "HEAD")
