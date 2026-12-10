@@ -23,7 +23,6 @@ import wakeup.wake_core as nucleo  # noqa: E402
 import harness as puerto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
-import core.roles as _roles  # noqa: E402 -- ROLES-CONFIG: harness/modelo por rol
 
 
 try:
@@ -142,23 +141,13 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
     return records[buzon]
 
 
-def config_de_buzon(root: str, buzon: str) -> tuple[str | None, str | None]:
-    """(harness, modelo) del rol que ocupa `buzon` (instalación o proyecto)."""
-    for rol in sorted(_roles.roles_de_buzon(buzon, root)):
-        h, m = _roles.harness_modelo(rol, root)
-        if h:
-            return h, m
-    return None, None
-
-
 def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     """(harness, sid) del buzon. Plano o sin harness (legado) vale el propio."""
     entry = pm_sessions.registry(root).get(inbox.plain(buzon))
     if isinstance(entry, str):
         return (_propio(), entry) if entry else (None, None)
     if not isinstance(entry, dict):
-        h, _ = config_de_buzon(root, buzon)
-        return h, None
+        return nucleo.ficha(buzon, root)["harness"], None
     sid = entry.get("id")
     if not sid:
         return None, None

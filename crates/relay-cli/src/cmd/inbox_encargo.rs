@@ -58,6 +58,34 @@ pub fn validar(
     Ok(())
 }
 
+/// `(mailbox, id, text)` of every live message, skipping unreadable
+/// mailboxes (best-effort: the main close below already ran its own checks).
+fn pares_copia(inbox: &Path) -> Vec<(String, String, String)> {
+    let mut pares = Vec::new();
+    let Ok(buzones) = relay_notify::mailbox::mailboxes(inbox) else {
+        return pares;
+    };
+    for buzon in buzones {
+        let mensajes =
+            relay_notify::mailbox::Mailbox::new(inbox, &buzon).and_then(|m| m.messages());
+        let Ok(mensajes) = mensajes else { continue };
+        for m in mensajes {
+            pares.push((buzon.clone(), m.id, m.text));
+        }
+    }
+    pares
+}
+
+/// Group linked to `(de, id)` through BLOQUEO-AL-DECISOR copies (M-2924).
+fn grupo_copia_de(inbox: &Path, de: &str, id: &str) -> Vec<(String, String)> {
+    let pares = pares_copia(inbox);
+    let vista: Vec<(&str, &str, &str)> = pares
+        .iter()
+        .map(|(b, i, t)| (b.as_str(), i.as_str(), t.as_str()))
+        .collect();
+    relay_avisos::autorizacion::grupo_copia(&vista, de, id)
+}
+
 /// After a delivery, close the answered `[encargo]` and open the obligation
 /// of a new one (`relay_avisos::encargos::abre`).
 pub fn registrar(
@@ -79,6 +107,17 @@ pub fn registrar(
         let cierre = format!("respuesta {} en {to}", result.id);
         relay_log::encargos::cerrar(&base, req.sender, id, &cierre, req.when)
             .map_err(|e| e.to_string())?;
+        // M-2924: la respuesta que cita la copia cierra el original y
+        // viceversa: el grupo enlazado por `(orig <buzon> <M-NNN>)` cierra
+        // junto. El cierre principal sigue siendo por (remitente, id).
+        for (b, i) in grupo_copia_de(inbox, req.sender, id) {
+            if b.as_str() == req.sender && i.as_str() == id {
+                continue;
+            }
+            let cierre_grupo = format!("respuesta {} en {to} (grupo {id})", result.id);
+            relay_log::encargos::cerrar(&base, &b, &i, &cierre_grupo, req.when)
+                .map_err(|e| e.to_string())?;
+        }
     }
     if abre {
         relay_log::encargos::abrir(&base, to, &result.id, req.sender, req.when, objeto)

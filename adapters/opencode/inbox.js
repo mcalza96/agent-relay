@@ -60,6 +60,24 @@ function nudge(title, sessionID) {
   }
 }
 
+// TURN-END-OPENCODE-VIVO (owner 2026-12-09): every idle outcome leaves one
+// line in `<inbox>/.turn-end.log` (date, session, push or idle-no-push,
+// injected yes/no, via synthetic/prompt), so a live `experimental.idle` is
+// provable by counting lines instead of guessing. Same line shape as
+// `.bloqueos.log` (`date sid "cmd" rule [extra]`), but its own file: only
+// guard rules belong in `.bloqueos.log`, anything else pollutes its firmas.
+const TURN_END_LOG = ".turn-end.log";
+
+// One line per idle outcome; never creates the mailbox folder. Fail-silent:
+// measurement must never block a turn.
+function measure(root, sessionID, event, extra = "") {
+  try {
+    if (!existsSync(root)) return;
+    const linea =
+      `${new Date().toISOString()} ${sessionID} "turn-end" ${event}${extra ? " " + extra : ""}\n`;
+    appendFileSync(join(root, TURN_END_LOG), linea, "utf8");
+  } catch {}
+}
 // TURN-END-OPENCODE (owner 2026-12-09): an idle PM whose closing message
 // promises work with nothing running keeps the turn. The core decides
 // (`relay turn-end` reads stdin JSON, no transcript_path); on
@@ -68,6 +86,9 @@ function nudge(title, sessionID) {
 // mandate nudge only runs when turn-end did not keep the turn.
 function textOfMessage(msg) {
   if (typeof msg?.content === "string") return msg.content;
+  // The `session.context` shape (opencode v2 plugin SDK): a user message
+  // carries its text at the top level, an assistant one in content parts.
+  if ((msg?.role ?? msg?.type) === "user" && typeof msg?.text === "string") return msg.text;
   const content = Array.isArray(msg?.content) ? msg.content : msg?.data?.content;
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -94,7 +115,18 @@ function lastAssistantText(messages) {
 async function readLastAssistant(api, sessionID) {
   try {
     let messages = null;
-    if (api?.session && typeof api.session.messages === "function") {
+    // The v2 plugin SDK reads the transcript with `session.context`; there is
+    // no `session.messages` (opencode 2.3.1 exposes hook, list, create, get,
+    // remove, switchAgent, switchModel, prompt, generate, command, compact,
+    // synthetic, interrupt, update, move, wait, context, instructions). `get`
+    // returns the session info without messages, so asking it first always
+    // came back empty and the turn never pushed. The legacy `messages` shape
+    // stays as a fallback for other harnesses.
+    if (typeof api?.session?.context === "function") {
+      const res = await api.session.context({ sessionID });
+      messages = Array.isArray(res) ? res : (res?.messages ?? res?.data ?? null);
+    }
+    if (!messages && typeof api?.session?.messages === "function") {
       const res = await api.session.messages({ sessionID });
       messages = Array.isArray(res) ? res : (res?.messages ?? res?.data ?? null);
     }
@@ -116,19 +148,19 @@ function checkTurnEnd(projectDir, relayPy, text, stopActive) {
     const [cmd, ...args] = relayCmdPara(projectDir, relayPy, "turn-end");
     const payload = JSON.stringify({ last_assistant_message: text, stop_hook_active: !!stopActive });
     const out = execFileSync(cmd, args, { encoding: "utf8", timeout: 5000, input: payload }).trim();
-    if (!out) return null;
+    if (!out) return { status: "pass" };
     let parsed;
     try {
       parsed = JSON.parse(out);
     } catch {
-      return null;
+      return { status: "error" };
     }
     if (parsed && parsed.decision === "block" && typeof parsed.reason === "string" && parsed.reason) {
-      return parsed.reason;
+      return { status: "block", reason: parsed.reason };
     }
-    return null;
+    return { status: "pass" };
   } catch {
-    return null;
+    return { status: "error" };
   }
 }
 
@@ -136,15 +168,15 @@ async function injectTurnEnd(api, sessionID, reason) {
   try {
     if (typeof api?.session?.synthetic === "function") {
       await api.session.synthetic({ sessionID, text: reason });
-      return true;
+      return "synthetic";
     }
     if (typeof api?.session?.prompt === "function") {
       await api.session.prompt({ sessionID, text: reason });
-      return true;
+      return "prompt";
     }
-    return false;
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -170,17 +202,40 @@ return {
     });
     await api.session.hook("experimental.idle", async (req) => {
       try {
-        if (req?.background?.length) return; // its own background work will wake it
-        const session = await api.session.get({ sessionID: req.sessionID });
-        if (session?.parentID || !session?.title) return; // devs are one-shot
-        const stopActive = turnEndPushed.has(req.sessionID);
-        const lastText = await readLastAssistant(api, req.sessionID);
-        const reason = lastText ? checkTurnEnd(PROJECT, RELAY, lastText, stopActive) : null;
-        if (reason && !stopActive) {
-          if (await injectTurnEnd(api, req.sessionID, reason)) turnEndPushed.add(req.sessionID);
-          return; // the turn continues; the mandate nudge waits for the next idle
+        const sid = req.sessionID;
+        if (req?.background?.length) {
+          measure(root(), sid, "idle-no-push", "background");
+          return; // its own background work will wake it
         }
-        nudge(session.title, req.sessionID);
+        const session = await api.session.get({ sessionID: sid });
+        if (session?.parentID || !session?.title) {
+          measure(root(), sid, "idle-no-push", session?.parentID ? "dev" : "no-title");
+          return; // devs are one-shot
+        }
+        const stopActive = turnEndPushed.has(sid);
+        const lastText = await readLastAssistant(api, sid);
+        if (!lastText) {
+          measure(root(), sid, "idle-no-push", "no-message");
+          nudge(session.title, sid);
+          return;
+        }
+        const consulted = checkTurnEnd(PROJECT, RELAY, lastText, stopActive);
+        if (consulted.status === "block" && !stopActive) {
+          const via = await injectTurnEnd(api, sid, consulted.reason);
+          if (via) {
+            turnEndPushed.add(sid);
+            measure(root(), sid, "push", `injected:${via}`);
+            return; // the turn continues; the mandate nudge waits for the next idle
+          }
+          measure(root(), sid, "push", "injected:failed");
+          return;
+        }
+        // The dedup guard (stopActive) or the core let the turn close this time.
+        if (consulted.status === "error") measure(root(), sid, "idle-no-push", "core-error");
+        else if (stopActive || consulted.status === "block") {
+          measure(root(), sid, "idle-no-push", "already-pushed");
+        } else measure(root(), sid, "idle-no-push", "no-promise");
+        nudge(session.title, sid);
       } catch {}
     });
   },

@@ -135,6 +135,24 @@ pub fn detalle_rechazo(
     }
 }
 
+/// Prefix of the motive of a machine-dependent red: every failed test fails
+/// in the gate run and passes alone on the same tree. The row stays green
+/// (`ok` / `ok-incremental`): it is not a regression of the PR, but the
+/// notice names the tests. There is no dedicated `resultado` value on
+/// purpose: every existing reader (`es_verde`, `es_rojo`, `rojo_real`,
+/// the harvest) judges the row by its green result, so the delivery is not
+/// returned and `registrar` / `mergear` accept it.
+pub const ENVIRONMENT_DEPENDENT: &str = "environment-dependent";
+
+/// Row `motivo` of an environment-dependent run: the mark plus the tests.
+#[must_use]
+pub fn environment_motive(tests: &[String]) -> String {
+    if tests.is_empty() {
+        return ENVIRONMENT_DEPENDENT.to_string();
+    }
+    format!("{ENVIRONMENT_DEPENDENT}: {}", tests.join(", "))
+}
+
 /// Does the load message quote an id the PR adds?
 ///
 /// A load error is legitimate only when it names something the diff adds
@@ -374,5 +392,40 @@ mod tests {
                 selection: "one::step".to_string()
             }
         );
+    }
+
+    #[test]
+    fn the_environment_motive_names_the_tests_on_a_green_result() {
+        assert!(es_verde(
+            "ok-incremental",
+            Some("abc"),
+            &[],
+            Some("incremental"),
+            true,
+            false,
+            false
+        ));
+        assert!(es_verde(
+            "ok",
+            Some("abc"),
+            &[],
+            Some("completa"),
+            true,
+            false,
+            false
+        ));
+        assert!(!es_rojo("ok-incremental"));
+        assert!(!es_rojo("ok"));
+        assert!(!is_known_value(ENVIRONMENT_DEPENDENT));
+        assert!(from_result(ENVIRONMENT_DEPENDENT, &Context::default()).is_err());
+    }
+
+    #[test]
+    fn the_environment_motive_names_the_tests() {
+        assert_eq!(
+            environment_motive(&["m > a".to_string(), "m > b".to_string()]),
+            "environment-dependent: m > a, m > b"
+        );
+        assert_eq!(environment_motive(&[]), "environment-dependent");
     }
 }

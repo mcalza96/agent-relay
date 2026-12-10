@@ -254,6 +254,11 @@ pub fn destino<'a>(
 /// Rows are `(mailbox, id, sender, text)` read without the mailbox package;
 /// `autorizados` holds the mailboxes with `autoriza:<tipo>`. A repeated
 /// `M-NNN` across mailboxes counts by mailbox + id, not by bare id.
+///
+/// M-2924: an answer may cite the BLOQUEO-AL-DECISOR copy instead of the
+/// original (and vice versa): the copy declares its origin
+/// (`(orig <mailbox> <M-NNN>)`) and citing any group member answers the
+/// request. The copy itself never counts as an answer.
 #[must_use]
 pub fn cita(
     filas: &[(String, String, String, String)],
@@ -280,10 +285,19 @@ pub fn cita(
                 return ("otro-ticket".to_string(), mid);
             }
         }
-        let respondida = filas.iter().any(|(b, i, remitente, texto2)| {
-            !(b == buzon && i == &mid)
-                && autorizados.iter().any(|a| a == remitente)
-                && citas(texto2).contains(&mid)
+        let pares: Vec<(&str, &str, &str)> = filas
+            .iter()
+            .map(|(b, i, _, t)| (b.as_str(), i.as_str(), t.as_str()))
+            .collect();
+        let respondida = grupo_copia(&pares, buzon, &mid).iter().any(|(pb, pm)| {
+            filas.iter().any(|(b, i, remitente, texto2)| {
+                // The request is still excluded by mailbox + id, not by bare
+                // id; the copy is an echo of the original, never an answer.
+                !(b == pb && i == pm)
+                    && !es_copia(texto2)
+                    && autorizados.iter().any(|a| a == remitente)
+                    && citas(texto2).contains(pm)
+            })
         });
         return (
             if respondida {
@@ -310,6 +324,77 @@ fn citas(texto: &str) -> Vec<String> {
         }
         resto = &resto[desde + 2 + digitos.len().max(1)..];
     }
+    fuera
+}
+
+/// Mark of a BLOQUEO-AL-DECISOR copy, set apart so the copy rule never
+/// copies the copy again.
+pub const COPIA_BLOQUEO: &str = "(copia BLOQUEO-AL-DECISOR)";
+
+/// Whether `texto` is a BLOQUEO-AL-DECISOR copy: an echo of the original,
+/// never an answer to it.
+#[must_use]
+pub fn es_copia(texto: &str) -> bool {
+    texto.contains(COPIA_BLOQUEO)
+}
+
+/// `(mailbox, M-NNN)` of the original a copy was made from, or `None`.
+///
+/// The copy carries it as `(orig <mailbox> <M-NNN>)`, a readable mark both
+/// the Python and the Rust matchers link (M-2924).
+#[must_use]
+pub fn origen_de_copia(texto: &str) -> Option<(String, String)> {
+    let desde = texto.find("(orig ")?;
+    let resto = &texto[desde + "(orig ".len()..];
+    let fin = resto.find(')')?;
+    let mut partes = resto[..fin].split_whitespace();
+    match (partes.next(), partes.next(), partes.next()) {
+        (Some(buzon), Some(mid), None)
+            if mid
+                .strip_prefix("M-")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            Some((buzon.to_string(), mid.to_string()))
+        }
+        _ => None,
+    }
+}
+
+/// `(mailbox, id)` pairs linked to `(buzon, mid)` through BLOQUEO-AL-DECISOR
+/// copies (M-2924).
+///
+/// `pares` holds `(mailbox, id, text)` of every message. Only the copy mark
+/// links to its declared origin; without a mark the group is the pair alone.
+#[must_use]
+pub fn grupo_copia(pares: &[(&str, &str, &str)], buzon: &str, mid: &str) -> Vec<(String, String)> {
+    use std::collections::{HashMap, HashSet};
+    let mut vinculos: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
+    let mut enlazar = |a: (String, String), b: (String, String)| {
+        vinculos.entry(a.clone()).or_default().push(b.clone());
+        vinculos.entry(b).or_default().push(a);
+    };
+    for (b, i, texto) in pares {
+        if !es_copia(texto) {
+            continue;
+        }
+        if let Some((ob, om)) = origen_de_copia(texto) {
+            enlazar((b.to_string(), i.to_string()), (ob, om));
+        }
+    }
+    let inicio = (buzon.to_string(), mid.to_string());
+    let mut vistos = HashSet::from([inicio.clone()]);
+    let mut pila = vec![inicio];
+    while let Some(actual) = pila.pop() {
+        if let Some(vecinos) = vinculos.get(&actual) {
+            for vecino in vecinos {
+                if vistos.insert(vecino.clone()) {
+                    pila.push(vecino.clone());
+                }
+            }
+        }
+    }
+    let mut fuera: Vec<(String, String)> = vistos.into_iter().collect();
+    fuera.sort();
     fuera
 }
 

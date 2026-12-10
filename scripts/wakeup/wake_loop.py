@@ -30,12 +30,9 @@ import messaging.mailbox as inbox  # noqa: E402
 import core.pid as pid_vivo  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import procesos  # noqa: E402
-import core.roles as roles  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
-import core.thresholds as umbrales  # noqa: E402
 from core import main as refmain  # noqa: E402
-from core.lecturas import (_en_worktree, _tabla_cwd,  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
-                           procesos_en_worktree)
+from core.lecturas import _tabla_cwd  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
 from core import bridge as _bridge  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
 from messaging.store import escribir_estado  # noqa: E402  RUST-25: único escritor de la cola
@@ -62,7 +59,7 @@ def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
     The decision (which unread non-wake keys are new) comes from
     `despertar.bloqueo`; the file append and the send stay here.
     """
-    if pm == roles.po(root) or not pm_sessions.managed(pm):
+    if pm == nucleo.po(root) or not pm_sessions.managed(pm):
         return
     candidatos = [m for m in msgs if m.sender != "wake" and m.unread]
     if not candidatos:
@@ -95,9 +92,9 @@ def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
 
 def _stale_bloqueos(root: str, pm: str, msgs: list) -> None:
     now = datetime.datetime.now().astimezone()
-    limite = umbrales.leer(root)["bloqueo_stale_min"]
+    limite = nucleo.topes(root)["bloqueo_stale_min"]
     visibles = [m for m in msgs if m.sender != "wake" and m.unread]
-    stale = [m for m in visibles if (inbox.age_hours(m.sent, now) or 0) * umbrales.MIN_POR_HORA > limite]
+    stale = [m for m in visibles if (inbox.age_hours(m.sent, now) or 0) * 60.0 > limite]
     if stale:
         _notify_po_bloqueo(root, pm, stale, f"sin leer >{limite}min")
 
@@ -454,25 +451,7 @@ def _comparables(hasta, ahora):
     return hasta, ahora
 
 
-def cuota_hasta(root: str, harness: str, ahora=None):
-    """Live resume time of the mark, or None when missing or past."""
-    ahora = ahora or datetime.datetime.now().astimezone()
-    try:
-        with open(ruta_cuota(root, harness), encoding="utf-8") as f:
-            marca = json.load(f)
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    respuesta = _puente.llamar("motor", {"op": "despertar.cuota_hasta",
-                                         "marca": marca,
-                                         "ahora": ahora.timestamp()})
-    ts = respuesta.get("hasta")
-    if ts is None:
-        return None
-    return datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).astimezone()
-
-
-from core.records import (MAX_GLOBAL,  # CORTE-CAPAS-BOARD: capa 0
-                          estado_pedido as _estado_pedido_base,
+from core.records import (estado_pedido as _estado_pedido_base,  # CORTE-CAPAS-BOARD: capa 0
                           vivo_para as _vivo_para_base)
 
 
@@ -484,23 +463,6 @@ def estado_pedido(entry: dict, root: str, db_path=None, puerto=None, pedidos=Non
 def vivo_para(estado: str, cupo: bool) -> bool:
     """Fail-closed policy: delegates to the layer-0 primitive."""
     return _vivo_para_base(estado, cupo)
-
-
-def _rechazo_entrega_en_cola(root: str, candidate: dict, gestion: str | None = None) -> str | None:
-    """ENTREGA-EN-COLA-VIVA: never relaunch a ticket with delivery in the gate queue."""
-    ticket = candidate.get("ticket")
-    if not ticket:
-        return None
-    import gate.queue as gate_cola
-    gestion = gestion or inbox._gestion_de(root) or os.path.dirname(os.path.abspath(root))
-    viva = next((p for p in gate_cola._leer(gestion)
-                 if p.get("tipo") == "entrega" and p.get("ticket") == ticket
-                 and p.get("estado") in gate_cola.VIVOS), None)
-    if viva is None:
-        return None
-    return (f"en cola, no reintentes: {ticket} tiene la entrega {viva['id']} "
-            f"esperando en la cola del gate ({viva.get('estado')}); "
-            "espera a que termine antes de relanzar")
 
 
 from core.records import vivos_en as _vivos_en_base
@@ -583,7 +545,7 @@ def atender_cuota(root: str, harness: str, reanudar, sesiones=None,
         with open(ruta, "w", encoding="utf-8") as f:
             json.dump(respuesta["marca"], f, ensure_ascii=False)
         texto = respuesta["texto"]
-        for dest in (al_dueno.asistente(root), roles.po()):
+        for dest in (al_dueno.asistente(root), nucleo.po()):
             try:
                 enviar(root, dest, "cuota", texto)
             except Exception:
@@ -643,9 +605,10 @@ class _PrWatch:
 def contexto(root=None) -> dict:
     """Resolved data the port hands to the adapter in `crear(root)`."""
     from core import session_archive as archivo_sesiones
-    u = umbrales.leer(root)
+    u = nucleo.topes(root)
     extra = {"gestion": gestion, "inbox": inbox, "pm_sessions": pm_sessions,
-             "roles": roles, "umbrales": umbrales, "nucleo": None,
+             "roles": nucleo.RolesAdapters, "umbrales": nucleo.UmbralesAdapters,
+             "nucleo": None,
              "dw_nucleo": dw_nucleo, "archivo": archivo_sesiones,
              "registrar": log, "enviar_con_cuota": enviar_con_cuota,
              "pid_vivo": pid_vivo.pid_vivo}
@@ -658,15 +621,12 @@ def contexto(root=None) -> dict:
             extra[nombre] = None
     extra["pr_watch"] = _PrWatch
     extra["nucleo"] = sys.modules[__name__]
-    extra["accesos"] = {"gestion": "gestion", "buzon": "inbox",
-                        "registro": "pm_sessions", "proyectos": "proyectos",
-                        "roles": "roles", "umbrales": "umbrales", "nucleo": "nucleo"}
     return {"registro": pm_sessions, "plano": inbox.plain,
             "archivo": archivo_sesiones,
             "numeros": {"ocupada_frescura_s": u["ocupada_frescura_s"],
-                        "cuota_reanudar_min": umbrales.cuota_reanudar,
-                        "ms_por_seg": umbrales.MS_POR_SEG,
-                        "seg_por_min": umbrales.SEG_POR_MIN,
+                        "cuota_reanudar_min": 60.0,  # wakeup_config::CUOTA_REANUDAR_MIN
+                        "ms_por_seg": 1000.0,  # wakeup_config::MS_POR_SEG
+                        "seg_por_min": 60.0,  # wakeup_config::SEG_POR_MIN
                         "_extra": extra},
             "registrar": log, "enviar_con_cuota": enviar_con_cuota}
 
@@ -748,7 +708,7 @@ def _ex_pms_pendientes(root: str | None) -> set:
 def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
     """Warns the PO when the pass took longer than the threshold, else writes nothing.
 
-    `send(root, roles.po(root), "barrido", texto)` is the only effect. Returns the
+    `send(root, nucleo.po(root), "barrido", texto)` is the only effect. Returns the
     notice text, or None when the pass stayed within the threshold.
     """
     if duracion_s <= umbral_s:
@@ -758,7 +718,7 @@ def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
              f"(umbral {umbral_s:g} s): la maquina quedo al 100% de CPU. "
              f"Revisa <gestion>/.sesiones/reap.jsonl antes de bajar el intervalo a 60 s.")
     if send is not None:
-        send(root, roles.po(root), "barrido", texto)
+        send(root, nucleo.po(root), "barrido", texto)
     else:
         ruteo.enviar(root, "decision", "barrido", texto)
     return texto
@@ -770,12 +730,12 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
     """One pass: cursor, adapter-chosen selection, run and notice."""
     t0 = time.monotonic()
     ahora_s = time.time() if ahora is None else ahora
-    u = umbrales.leer(root)
+    u = nucleo.topes(root)
     buzon = os.path.abspath(root)
     cursor = _cursor_leer(root).get(buzon, 0)
     candidatas, max_upd = candidatas_fn(
-        cursor, ahora_s * umbrales.MS_POR_SEG,
-        u["inactividad_min"] * umbrales.SEG_POR_MIN * umbrales.MS_POR_SEG)
+        cursor, ahora_s * 1000.0,  # wakeup_config::MS_POR_SEG
+        u["inactividad_min"] * 60.0 * 1000.0)  # SEG_POR_MIN
     aviso = None
     correr()
     try:
@@ -793,7 +753,7 @@ def ciclo_incremental(repo: str, root: str, correr, candidatas_fn,
         _cursor_guardar(root, todos)
         (registrar or _reap_registrar)(root, repo, duracion, len(candidatas), ahora_s)
         aviso = (avisar or avisar_reap_lento)(
-            root, duracion, umbrales.reap_alarma_s, buzon=os.path.basename(root))
+            root, duracion, 30.0, buzon=os.path.basename(root))  # wakeup_config::REAP_ALARMA_S
         if aviso:
             log(root, "reap", aviso)
     return {"duracion_s": duracion, "sesiones": len(candidatas), "aviso": aviso}

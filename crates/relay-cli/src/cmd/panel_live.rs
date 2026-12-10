@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use relay_harness::sesion::ObservarSesion;
 use relay_observe::panel::summary::{ahora_vivo, foto_maquina};
 use relay_observe::panel::views::render_global;
 use relay_observe::pulso::foto::foto;
@@ -30,6 +31,9 @@ const MIN_EVERY_S: f64 = 1.0;
 const TOP_EVERY_S: u64 = 30;
 const TOP_ROWS: usize = 5;
 const GIT_EVERY_S: u64 = 60;
+/// How often one project re-lists `claude agents --json` (the claude port
+/// read; the sample never blocks on it twice per refresh).
+const CLAUDE_EVERY_S: u64 = 15;
 const INFRA_WINDOW_S: f64 = 30.0 * 60.0;
 const QUIET_LINE_MIN: f64 = 30.0;
 const PULSE_CAP_FRACTION: f64 = 0.10;
@@ -547,20 +551,49 @@ struct Pulse {
     state: State,
     mailboxes: MailboxCache,
     git: Option<(Instant, Vec<String>)>,
+    claude: Option<(Instant, Value)>,
     prices: Value,
     stuck_min: f64,
     gate_cap_s: f64,
 }
 
-impl Pulse {
-    fn new(name: String, gestion: PathBuf, repo: Option<PathBuf>) -> Pulse {
-        let mut config = relay_engine::avisos_real::config_de(&gestion);
-        if config.precios.is_empty() {
-            if let Some(r) = &repo {
-                config.precios = relay_engine::avisos_real::config_de(r).precios;
-            }
+/// Provider tariffs for one project: its gestion config, then its repo,
+/// then the first declared table in registry order. Tariffs are provider
+/// prices with a documented source (see the `[precios]` comments), identical
+/// across projects; a project without its own table reads the shared one
+/// instead of staying blind. A project that declares any tariff keeps only
+/// its own.
+fn precios_para(gestion: &Path, repo: Option<&Path>, home: &Path) -> Value {
+    let mut config = relay_engine::avisos_real::config_de(gestion);
+    if config.precios.is_empty() {
+        if let Some(r) = repo {
+            config.precios = relay_engine::avisos_real::config_de(r).precios;
         }
-        let prices = serde_json::to_value(&config.precios).unwrap_or_else(|_| json!({}));
+    }
+    if !config.precios.is_empty() {
+        return serde_json::to_value(&config.precios).unwrap_or_else(|_| json!({}));
+    }
+    let base = std::env::var_os("AGENT_RELAY_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".agent-relay"));
+    let registro =
+        relay_config::registro::leer_registro(&base.join("proyectos.toml")).unwrap_or_default();
+    let mut repos: Vec<String> = registro.lista().iter().map(|e| e.repo.clone()).collect();
+    repos.sort();
+    repos.dedup();
+    for r in repos {
+        let tabla = relay_engine::avisos_real::config_de(Path::new(&r)).precios;
+        if !tabla.is_empty() {
+            return serde_json::to_value(&tabla).unwrap_or_else(|_| json!({}));
+        }
+    }
+    json!({})
+}
+
+impl Pulse {
+    fn new(name: String, gestion: PathBuf, repo: Option<PathBuf>, home: &Path) -> Pulse {
+        let config = relay_engine::avisos_real::config_de(&gestion);
+        let prices = precios_para(&gestion, repo.as_deref(), home);
         let tails = SOURCES.iter().map(|s| Tail::new(&gestion, *s)).collect();
         Pulse {
             name,
@@ -571,6 +604,7 @@ impl Pulse {
             state: State::default(),
             mailboxes: HashMap::new(),
             git: None,
+            claude: None,
             prices,
             stuck_min: config.topes.dp_atasco_min,
             gate_cap_s: config.topes.gate_tope_s,
@@ -582,6 +616,31 @@ impl Pulse {
             .iter()
             .find(|t| t.spec.name == name)
             .map_or(&[], |t| t.events.as_slice())
+    }
+
+    /// The `claude agents --json` list, cached: the claude port read. A
+    /// missing binary or unparsable output is `Null`, which blinds any
+    /// claude session (fail-closed, like the Python port raising).
+    fn agentes_claude(&mut self) -> Value {
+        let stale = self
+            .claude
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(CLAUDE_EVERY_S));
+        if stale {
+            let lista = Command::new("claude")
+                .args(["agents", "--json"])
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
+                .unwrap_or(Value::Null);
+            self.claude = Some((Instant::now(), lista));
+        }
+        self.claude
+            .as_ref()
+            .map(|(_, v)| v.clone())
+            .unwrap_or(Value::Null)
     }
 
     fn git_log(&mut self) -> Option<Vec<String>> {
@@ -620,6 +679,49 @@ impl Pulse {
             self.sig = sig;
         }
         let (ages, idle) = mailbox_ages(&self.gestion, clock, self.stuck_min, &mut self.mailboxes);
+        // PO/PM session state, sampled in Rust (no Python bridge): the
+        // registry, the harness ports and the mailboxes read above.
+        let mins: HashMap<String, Vec<(f64, bool)>> = self
+            .mailboxes
+            .iter()
+            .map(|(buzon, (_, filas))| (buzon.clone(), filas.clone()))
+            .collect();
+        let tienda = relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema);
+        // The claude list is read once per refresh, not once per session.
+        let agentes = self.agentes_claude();
+        let observar = |harness: &str, sid: &str| -> Option<crate::panel_muestra::Estado> {
+            let h = if harness.is_empty() {
+                "opencode"
+            } else {
+                harness
+            };
+            match h {
+                "opencode" => {
+                    let tienda = tienda.as_ref()?;
+                    match tienda.estado(sid) {
+                        Ok(relay_harness::sesion::Estado::Ocupada) => {
+                            Some(crate::panel_muestra::Estado::Trabajando)
+                        }
+                        Ok(relay_harness::sesion::Estado::Inactiva) => {
+                            Some(crate::panel_muestra::Estado::Ocioso)
+                        }
+                        Ok(relay_harness::sesion::Estado::Muerta) => {
+                            Some(crate::panel_muestra::Estado::Muerto)
+                        }
+                        Err(_) => None,
+                    }
+                }
+                "claude" => crate::panel_muestra::estado_claude(sid, &agentes),
+                _ => None,
+            }
+        };
+        let muestra = crate::panel_muestra::muestra(
+            &self.gestion,
+            clock.now,
+            &self.state.open,
+            &mins,
+            &observar,
+        );
 
         let pairs = |evs: &[(f64, Value)]| -> Vec<Value> {
             evs.iter().map(|(t, e)| json!([t, e])).collect()
@@ -684,6 +786,7 @@ impl Pulse {
             "pedidos": self.state.requests,
             "buzones_edad": ages,
             "lineas_edad": idle,
+            "muestra": muestra,
             "devs_vivos": self.state.live_devs,
             "gates_ciego": self.state.gates_blind,
             "relojes": {
@@ -1131,6 +1234,7 @@ fn projects(home: &Path) -> Vec<Pulse> {
                 name,
                 PathBuf::from(&e.gestion),
                 Some(PathBuf::from(&e.repo)),
+                home,
             )
         })
         .collect()

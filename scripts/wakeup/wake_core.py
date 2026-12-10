@@ -160,3 +160,50 @@ def bucle_despertar(root: str, pm: str, *,
                     "pero anunciados no avanza")
             registrar_decision(what)
             return what
+
+
+def _base_por_defecto() -> str:
+    """Raíz de la gestión del propio checkout (igual que `_raiz_por_defecto`)."""
+    from core import paths as _paths
+    import core.config as gestion
+    return gestion.raiz_gestion(str(_paths.REPO))
+
+
+def ficha(buzon: str, base=None) -> dict:
+    """Ficha del buzón: po, es_pm, gestionada, roles, harness, modelo."""
+    if base is None:
+        base = _base_por_defecto()
+    return _puente.llamar("motor", {"op": "despertar.wakeup_roles",
+                                    "base": os.path.abspath(base),
+                                    "buzon": buzon})
+
+
+def po(base=None) -> str:
+    """Buzón del rol PO vigente (`None` = base por defecto, como antes)."""
+    return ficha("", base)["po"]
+
+
+def topes(base=None) -> dict:
+    """Topes efectivos (`None` = sin base: defaults, como `leer(None)`)."""
+    return _puente.llamar("motor", {"op": "despertar.wakeup_topes", "base": None
+                                    if base is None else os.path.abspath(base)})["topes"]
+
+
+class RolesAdapters:
+    """Superficie de roles que leen los adapters vía contexto() (la retira 93B5)."""
+
+    @staticmethod
+    def po(base=None):
+        return po(base)
+
+
+class UmbralesAdapters:
+    """Superficie de thresholds que leen los adapters vía contexto() (la retira 93B5)."""
+
+    MS_POR_SEG = 1000.0  # wakeup_config::MS_POR_SEG
+    SEG_POR_MIN = 60.0  # wakeup_config::SEG_POR_MIN
+    cuota_reanudar = 60  # wakeup_config::CUOTA_REANUDAR_MIN
+
+    @staticmethod
+    def leer(base=None):
+        return topes(base)

@@ -149,6 +149,20 @@ pub struct RetoqueCfg {
     pub fases: Vec<String>,
 }
 
+/// `[suite-dev]`: full-suite commands the shared guard refuses in a dev
+/// session, and the selection command it names instead (DEV-SIN-SUITE-COMPLETA).
+/// Read by the guard; absent changes nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SuiteDevCfg {
+    /// Command fragments that run the whole suite.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub completa: Vec<String>,
+    /// Selection command suggested instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seleccion: Option<String>,
+}
+
 /// Config del proyecto: cada clave de hoy, estricta (M-56).
 ///
 /// `ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`
@@ -250,6 +264,9 @@ pub struct ProyectoConfig {
     /// (`retocar` refuses naming the section).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retoque: Option<RetoqueCfg>,
+    /// `[suite-dev]`: full suite refused in dev sessions; absent changes nothing.
+    #[serde(default, rename = "suite-dev", skip_serializing_if = "Option::is_none")]
+    pub suite_dev: Option<SuiteDevCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -290,6 +307,7 @@ impl Default for ProyectoConfig {
             fallos_conocidos: None,
             resources: None,
             retoque: None,
+            suite_dev: None,
             entorno_dev: BTreeMap::new(),
         }
     }

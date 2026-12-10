@@ -395,67 +395,6 @@ def harness_modelo(rol: str, base: str | os.PathLike | None = None) -> tuple[str
 
 
 _ID_DECISION = re.compile(r"\b(?:M|D)-\d+\b")
-_MID = re.compile(r"\bM-\d+\b")
-_ROW_BUZON = re.compile(r"^\|\s*(M-\d+)\s*\|([^|]*)\|([^|]*)\|([^|]*)\|")
-_MARCA_AUTORIZACION = re.compile(
-    r"autorizacion tipo=(\S+) ticket=(\S+) head=(\S+) PM=(\S+) motivo=", re.IGNORECASE)
-
-
-def _filas_buzon(root) -> list[tuple[str, str, str, str]]:
-    """(buzón, id, remitente, texto) leídos sin importar el paquete mailbox."""
-    if not root:
-        return []
-    carpeta = os.fspath(root)
-    try:
-        nombres = sorted(os.listdir(carpeta))
-    except OSError:
-        return []
-    filas = []
-    for nombre in nombres:
-        if not nombre.endswith(".md"):
-            continue
-        try:
-            with open(os.path.join(carpeta, nombre), encoding="utf-8") as archivo:
-                for linea in archivo:
-                    fila = _ROW_BUZON.match(linea)
-                    if fila:
-                        filas.append((nombre[:-3], fila.group(1),
-                                      fila.group(2).strip(), fila.group(4).strip()))
-        except OSError:
-            continue
-    return filas
-
-
-def autorizacion_citada(root, tipo: str, ticket: str | None, motivo: str,
-                        base: str | os.PathLike | None = None) -> tuple[str, str]:
-    """(estado, mid): ok | otro-tipo | otro-ticket | sin-respuesta | sin-cita.
-
-    La regla vive aquí (punto único de permisos); `autorizacion` solo envuelve
-    esta función para la CLI. Un `M-NNN` repetido entre buzones se distingue por
-    buzón + id, no por id suelto.
-    """
-    filas = _filas_buzon(root)
-    solicitadas = {}
-    for buzon, mid, _remitente, texto in filas:
-        marca = _MARCA_AUTORIZACION.search(texto)
-        if marca:
-            solicitadas[mid] = (buzon, marca.group(1), marca.group(2))
-    autorizados = set(roles_con_autoriza(f"autoriza:{tipo}", base or root))
-    for mid in _MID.findall(motivo or ""):
-        pedido = solicitadas.get(mid)
-        if pedido is None:
-            continue
-        buzon, tipo_citado, ticket_citado = pedido
-        if tipo_citado != tipo:
-            return "otro-tipo", mid
-        if ticket is not None and ticket_citado != str(ticket):
-            return "otro-ticket", mid
-        respondida = any(
-            not (b == buzon and i == mid) and remitente in autorizados
-            and mid in _MID.findall(texto2)
-            for b, i, remitente, texto2 in filas)
-        return ("ok" if respondida else "sin-respuesta"), mid
-    return "sin-cita", ""
 
 
 def decision_citada(root: str | os.PathLike | None, accion: str, motivo: str = "") -> bool:

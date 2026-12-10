@@ -156,6 +156,10 @@ build_dirs = ["target"]
 [entorno_dev]
 RUSTC_WRAPPER = "sccache"
 CARGO_INCREMENTAL = "0"
+# Each cargo takes every core by default: six devs compiling at once on 10
+# cores pushed the load to 37 (owner 2026-12-09). Three jobs per dev keeps
+# the machine responsive; the gate sets its own CARGO_BUILD_JOBS in `gate`.
+CARGO_BUILD_JOBS = "3"
 
 [resources.heavy]
 commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "cargo check"]
@@ -281,3 +285,12 @@ ruta = "scripts/core/paths.py"
 [firma]
 zonas = ["crates/relay-gate/**", "crates/relay-engine/**",
          "crates/relay-core/**", ".agent-relay/proyecto.toml"]
+
+# DEV-SIN-SUITE-COMPLETA (dueño 2026-12-09): la suite completa es solo del
+# gate (regla 6). En sesión de dev el guard común (`adapters/lib`) rechaza
+# cualquier comando que contenga uno de estos fragmentos, salvo que
+# seleccione (`-p`/`--test`), y nombra `seleccion` como alternativa.
+# La lista vive aquí, no en el código: la regla es agnóstica al lenguaje.
+[suite-dev]
+completa = ["cargo test --workspace", "cargo nextest run --workspace"]
+seleccion = "cargo nextest run --profile ci -p <crate>"

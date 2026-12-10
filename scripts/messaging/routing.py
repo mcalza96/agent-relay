@@ -239,8 +239,16 @@ def _tipos_autorizados_en(texto: str) -> list[str]:
     return list(dict.fromkeys(m.group(0).lower() for m in patron.finditer(texto or "")))
 
 
-def _copiar_bloqueo_al_decisor(root: str, to: str, sender: str, texto: str) -> None:
+def _copiar_bloqueo_al_decisor(root: str, to: str, sender: str, texto: str,
+                               orig_mid: str | None = None,
+                               orig_buzon: str | None = None) -> None:
     """Copia con clave al que decide; un [bloqueo] sin pedido no se copia.
+
+    La copia guarda `(orig <buzón> <M-NNN>)` del original para que una
+    respuesta que cite a cualquiera de los dos cierre ambos (M-2924; el grupo
+    vive solo en Rust). `orig_*` lo pasa `store.send` con el MID ya asignado;
+    sin él no hay marca. La marca `_COPIA` sigue evitando la re-copia y
+    `hecho_enviado` evita duplicarla en un reenvío (el MID cambia cada envío).
 
     El buzón del PO nunca decide: queda fuera del fan-out aunque declare
     `autoriza:<tipo>` (en la gestión real `tecnica` y `po` comparten buzón).
@@ -256,12 +264,15 @@ def _copiar_bloqueo_al_decisor(root: str, to: str, sender: str, texto: str) -> N
     po = roles.po(root)
     plano = " ".join(texto.split())
     head = hashlib.sha256(plano.encode("utf-8")).hexdigest()[:16]
+    marca = f" (orig {orig_buzon} {orig_mid})" if orig_mid and orig_buzon else ""
     for tipo in tipos:
         for decisor in roles.roles_con_autoriza(f"autoriza:{tipo}", root):
             if decisor == to or decisor == po:
                 continue
+            if hecho_enviado(root, f"bloqueo-decisor:{tipo}", sender, head):
+                continue
             enviar(root, "bloqueo", sender,
-                   f"{texto} {_COPIA}: {decisor} · autoriza:{tipo}",
+                   f"{texto} {_COPIA}: {decisor} · autoriza:{tipo}{marca}",
                    pm=decisor, hecho=f"bloqueo-decisor:{tipo}",
                    objeto=sender, head=head)
 
@@ -271,11 +282,10 @@ def reclasificar_entrada(root: str, to: str, sender: str, texto: str) -> str:
 
     El mensaje NO se pierde y NO levanta ValueError: cambia de etiqueta y el
     remitente ve por stderr cómo pedir respuesta. `[bloqueo]` de dev a PM y los
-    de sistema siguen como antes. Si el dev pide una autorización, se copia al
-    buzón que la decide (`autoriza:<tipo>`), salvo el buzón del PO; el original
-    sigue hacia su PM.
+    de sistema siguen como antes. Si el dev pide una autorización, `store.send`
+    la copia al buzón que la decide (`autoriza:<tipo>`) con el MID del original
+    ya asignado; el original sigue hacia su PM.
     """
-    _copiar_bloqueo_al_decisor(root, to, sender, texto)
     import messaging.to_owner as al_dueno
     import messaging.mailbox as inbox
     import core.roles as roles

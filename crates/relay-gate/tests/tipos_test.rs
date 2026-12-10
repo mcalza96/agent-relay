@@ -178,7 +178,7 @@ fn test_types_r2_lookalike_passes() {
  +++ b/tests/test_a.rs\n\
  @@ -1,1 +1,2 @@\n\
   fn vieja() {}\n\
- +fn op_m_332() {}\n\
+ +fn op_m_33() {}\n\
  diff --git a/web/caso.test.ts b/web/caso.test.ts\n\
  index 1111111..2222222 100644\n\
  --- a/web/caso.test.ts\n\
@@ -188,6 +188,55 @@ fn test_types_r2_lookalike_passes() {
  +test('corrige m_7 desborde', () => {\n";
     let out = check(diff, &to_strings(&["tests/test_a.rs", "web/caso.test.ts"]));
     assert!(out.is_empty(), "{out:?}");
+}
+
+#[test]
+fn test_types_r2_identifier_m452_rejects() {
+    let diff = "diff --git a/tests/test_a.rs b/tests/test_a.rs\n\
+  index 1111111..2222222 100644\n\
+  --- a/tests/test_a.rs\n\
+  +++ b/tests/test_a.rs\n\
+  @@ -1,1 +1,2 @@\n\
+   fn vieja() {}\n\
+  +fn corrige_m452() {}\n";
+    let out = check(diff, &to_strings(&["tests/test_a.rs"]));
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].rule, 2);
+    assert_eq!(out[0].path, "tests/test_a.rs");
+    assert_eq!(out[0].line, 2);
+    assert!(out[0].message.contains("m452"), "{}", out[0].message);
+}
+
+#[test]
+fn test_types_r2_identifier_lookalikes_pass() {
+    let diff = "diff --git a/tests/test_a.rs b/tests/test_a.rs\n\
+  index 1111111..2222222 100644\n\
+  --- a/tests/test_a.rs\n\
+  +++ b/tests/test_a.rs\n\
+  @@ -1,1 +1,4 @@\n\
+   fn vieja() {}\n\
+  +fn md5_hash() {}\n\
+  +fn sha256() {}\n\
+  +fn v2_api() {}\n";
+    let out = check(diff, &to_strings(&["tests/test_a.rs"]));
+    assert!(out.is_empty(), "{out:?}");
+}
+
+#[test]
+fn test_types_r2_identifier_cal12_rejects() {
+    let diff = "diff --git a/tests/test_a.rs b/tests/test_a.rs\n\
+  index 1111111..2222222 100644\n\
+  --- a/tests/test_a.rs\n\
+  +++ b/tests/test_a.rs\n\
+  @@ -1,1 +1,2 @@\n\
+   fn vieja() {}\n\
+  +fn corrige_cal_12() {}\n";
+    let out = check(diff, &to_strings(&["tests/test_a.rs"]));
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].rule, 2);
+    assert_eq!(out[0].path, "tests/test_a.rs");
+    assert_eq!(out[0].line, 2);
+    assert!(out[0].message.contains("cal_12"), "{}", out[0].message);
 }
 
 #[test]
