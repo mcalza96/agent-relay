@@ -268,6 +268,26 @@ pub fn anotar_dueno(gestion: &Path, id: &str, pid: u32) -> Result<bool, Error> {
     })
 }
 
+/// Whether a signature row for `pr` over `head` is already recorded
+/// (FIRMA-REENCOLA-MERGE): the same rows `firmar::exigir` reads
+/// (`<gestion>/.sesiones/aprobaciones.jsonl`), a signing role over the
+/// exact head. A missing or broken file reads as no signature.
+#[must_use]
+pub fn hay_firma(gestion: &Path, pr: u64, head: &str) -> bool {
+    let ruta = gestion.join(".sesiones").join("aprobaciones.jsonl");
+    let texto = std::fs::read_to_string(&ruta).unwrap_or_default();
+    texto
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .any(|v| {
+            v.get("pr").and_then(Value::as_u64) == Some(pr)
+                && v.get("sha").and_then(Value::as_str) == Some(head)
+                && v.get("por")
+                    .and_then(Value::as_str)
+                    .is_some_and(|p| p == "po" || p == "tecnica")
+        })
+}
+
 /// Harvest the registered book verdicts over `interrumpido` rows (GATE-COSECHA
 /// over the book): a verdict row for the request's exact tree lifts the stale
 /// `interrumpido`. Only rewrites when something was harvested.

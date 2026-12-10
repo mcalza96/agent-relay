@@ -159,9 +159,10 @@ pub fn rescatar(
     ahora_ts: f64,
     ahora_iso: &str,
 ) -> Result<Vec<(String, String)>, Error> {
-    let muertos: Vec<String> = cola_io::con_bloqueo(gestion, || {
+    let (muertos, reencoladas): (Vec<String>, Vec<String>) = cola_io::con_bloqueo(gestion, || {
         let mut filas = cola_io::leer(gestion)?;
         let mut muertos = Vec::new();
+        let mut reencoladas = Vec::new();
         for i in 0..filas.len() {
             if filas[i].estado != "corriendo" || dueno_vivo(&filas[i]) {
                 continue;
@@ -173,7 +174,29 @@ pub fn rescatar(
                 .unwrap_or(0.0);
             if let Some((estado, detalle)) = crate::cola::veredicto_de(&filas[i], inicio) {
                 let id = filas[i].id.clone();
-                crate::cola_estado::terminar(&mut filas, &id, &estado, Some(detalle), inicio);
+                // M-93380: the signature may have landed mid-run, after the
+                // signer saw the row alive. When this finish is red for lack
+                // of it, a recorded signature for the row's PR and head
+                // requeues the row at once instead of waiting for a wake-up
+                // that never comes.
+                let (pr, head) = (
+                    filas[i].pr,
+                    crate::cola::head_de(&filas[i]).map(str::to_string),
+                );
+                let firma = pr.zip(head).is_some_and(|(pr, head)| {
+                    !head.is_empty() && cola_io::hay_firma(gestion, pr, &head)
+                });
+                let firma_ahora = firma.then_some((ahora_ts, ahora_iso));
+                if let Some(termino) = crate::cola_estado::terminar_con_firma(
+                    &mut filas,
+                    &id,
+                    &estado,
+                    Some(detalle),
+                    inicio,
+                    firma_ahora,
+                ) {
+                    reencoladas.extend(termino.reencolada.map(|j| filas[j].id.clone()));
+                }
             } else {
                 filas[i].estado = "interrumpido".to_string();
                 filas[i]
@@ -193,7 +216,7 @@ pub fn rescatar(
         if !muertos.is_empty() {
             cola_io::escribir(gestion, &filas)?;
         }
-        Ok(muertos)
+        Ok((muertos, reencoladas))
     })?;
     if muertos.is_empty() {
         return Ok(Vec::new());
@@ -215,6 +238,9 @@ pub fn rescatar(
             Some(nuevo) => hechos.push((nuevo.id.clone(), "encolado".to_string())),
             None => hechos.push((id, "interrumpido".to_string())),
         }
+    }
+    for id in reencoladas {
+        hechos.push((id, "encolado".to_string()));
     }
     Ok(hechos)
 }
