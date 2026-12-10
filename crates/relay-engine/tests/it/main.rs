@@ -70,6 +70,7 @@ mod request_states_clean;
 mod resuelto_paridad;
 mod revisar;
 mod revisar_aplicar;
+mod single_binary_layout;
 mod supervisor;
 mod trabados_pase;
 mod utf8_cells;
