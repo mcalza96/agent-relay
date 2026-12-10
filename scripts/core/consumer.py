@@ -349,7 +349,7 @@ def asegurar(nombre, raiz, argv, *, log=None, env=None, popen=None, ruta_candado
     if nombre != "despertar":  # DESPERTAR-PENDIENTE: el evento retoma, best-effort
         for gancho in tuple(_ASEGURAR):
             with contextlib.suppress(Exception, SystemExit):
-                gancho(raiz)  # inscrito por wakeup.wake al cargar
+                gancho(raiz)  # ganchos best-effort inscritos vía al_asegurar
     ahora = time.time() if ahora is None else ahora
     decision, causa, _ = _relevo(raiz, nombre, ahora=ahora, es_vivo=es_vivo,
                                  matar=matar, ruta_candado=ruta_candado)
