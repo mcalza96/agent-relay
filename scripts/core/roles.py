@@ -58,6 +58,21 @@ def harnesses_conocidos(dir_adapters=None) -> frozenset[str]:
     return frozenset(_adapters.adaptadores(dir_adapters or _adapters.dir_adapters()))
 
 
+def harnesses_con_puerto_toml(dir_adapters=None) -> frozenset[str]:
+    """Adapters que declara el puerto nativo: dirs con la marca `adapter.toml`
+    (ADAPTER-MARCA-TOML, RUST-91C). Los cargadores Python siguen en
+    `adaptadores()` (necesitan el harness.py); el candado de roles solo
+    necesita el nombre declarado, viva en Rust o en Python."""
+    carpeta = dir_adapters or _adapters.dir_adapters()
+    try:
+        entradas = sorted(os.listdir(carpeta))
+    except OSError:
+        return frozenset()
+    return frozenset(n for n in entradas
+                     if _adapters.NOMBRE_RE.match(n)
+                     and os.path.isfile(os.path.join(carpeta, n, "adapter.toml")))
+
+
 _ROLES_BASE = {"po": PO_POR_DEFECTO, "tecnica": TECNICA_POR_DEFECTO}
 
 def _es_buzon_valido(nombre: str) -> bool:
@@ -158,7 +173,7 @@ def _validar(datos: dict, ruta: str | None) -> dict:
             if accion not in ACCIONES:
                 raise ValueError(f"{origen}: [roles.{rol}] acción desconocida {accion!r}")
         harness = entrada.get("harness")
-        if harness is not None and harness not in harnesses_conocidos():
+        if harness is not None and harness not in harnesses_conocidos() | harnesses_con_puerto_toml():
             raise ValueError(f"{origen}: [roles.{rol}] harness desconocido {harness!r}")
         modelo = entrada.get("modelo")
         if modelo is not None and (not isinstance(modelo, str) or not modelo.strip()):
