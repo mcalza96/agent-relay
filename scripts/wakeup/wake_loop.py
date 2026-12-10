@@ -9,6 +9,7 @@ mark files, signals, sends). No eligibility logic.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import fcntl
 import glob
@@ -19,24 +20,175 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 import traceback
+import uuid
 
 import wakeup.wake_core as nucleo  # noqa: E402
 import core.config as gestion  # noqa: E402
-import messaging.to_owner as al_dueno  # noqa: E402
 import harness as puerto  # noqa: E402
-import messaging.mailbox as inbox  # noqa: E402
 import core.pid as pid_vivo  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import procesos  # noqa: E402
-import messaging.routing as ruteo  # noqa: E402
 from core import main as refmain  # noqa: E402
 from core.lecturas import _tabla_cwd  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
 from core import bridge as _bridge  # noqa: E402
 from worktree import state as dw_nucleo  # noqa: E402
-from messaging.store import escribir_estado  # noqa: E402  RUST-25: único escritor de la cola
+from core.records import launch_records, LANZAR_DIR as _LANZAR_DIR  # noqa: E402  RUST-93B2-HUBS: lector único vivo
 from core import rust_puente as _puente  # noqa: E402  RUST-54: las decisiones viven en el binario
+
+# RUST-93B2-HUBS: reemplazos locales de lo que vivía en messaging/ (borrado).
+# Solo stdlib + config viva + pares de puente ya
+# existentes. Sin espejos de lógica nativa.
+_FMT = "%Y-%m-%d %H:%M %z"  # mismo literal que el FMT retirado de store
+_SUFIJOS_RECIBO = (".json.discarded", ".json.blocked", ".claim", ".json", ".delivery")
+
+
+def _age_hours(sent: str, today: datetime.datetime) -> float | None:
+    """Horas desde `sent` (FMT); None sin hora (copia de launch_queue.age_hours)."""
+    try:
+        return (today - datetime.datetime.strptime(sent, _FMT)).total_seconds() / 3600
+    except ValueError:
+        return None
+
+
+def _asistente(root: str) -> str:
+    """Buzón del asistente del dueño (traslado de to_owner.asistente: sin par
+    de puente existente —verificado en notice.rs/config.rs—, es relectura de
+    config viva, no espejo de lógica nativa)."""
+    candidatos = []
+    if gestion is not None:
+        d = os.path.abspath(root)
+        while True:
+            candidatos.append(d)
+            padre = os.path.dirname(d)
+            if padre == d:
+                break
+            d = padre
+        cwd = os.path.abspath(os.getcwd())
+        if cwd not in candidatos:
+            candidatos.append(cwd)
+        for cand in candidatos:
+            try:
+                valor = gestion.asistente_dueno(cand)
+            except Exception:
+                continue
+            if valor:
+                return valor
+        for cand in candidatos:
+            try:
+                v = _puente.llamar("config", {"op": "roles.valores",
+                                              "proyecto": cand,
+                                              "buzones": [], "roles": ["po"]})
+                if v.get("error"):
+                    continue
+                buzon = (v.get("po") or "")
+            except Exception:
+                continue
+            if buzon:
+                return buzon
+    try:
+        v = _puente.llamar("config", {"op": "roles.valores", "proyecto": root,
+                                      "buzones": [], "roles": ["po"]})
+        historico = v.get("tecnica") or v.get("po") or ""
+    except Exception:
+        historico = ""
+    if not historico:
+        raise ValueError("sin buzón declarado para el rol po: el asistente del dueño no se inventa")
+    return historico
+
+
+def _plano(nombre: str) -> str:
+    """Normalización del buzón (par existente: notice identidad.plain)."""
+    return str(_puente.llamar("notice", {"op": "identidad.plain",
+                                         "nombre": nombre or ""})["plano"])
+
+
+def _enviar_buzon(root: str, buzon: str, remitente: str, texto: str,
+                  clase: str | None = None) -> str | None:
+    """Un aviso al buzón ya resuelto (par existente: inbox send).
+
+    Replica store.send para este uso: normaliza, marca la clase, no duplica
+    por nonce y despierta solo por modo (notice ruteo.despierta). Diferencias
+    documentadas: sin copia al asistente por [decisión-dueño]/[al-dueño] (los
+    llamadores ya multiparten a ambos) y sin validar_entrada de PM→PO (los
+    remitentes aquí son de sistema).
+    """
+    import core.projects as _proyectos
+    texto = " ".join((texto or "").split()).replace("|", "\\|")
+    if not texto:
+        raise ValueError("empty message")
+    marcado = f"{texto} {{clase:{clase}}}" if clase else texto
+    ahora = datetime.datetime.now().astimezone().strftime(_FMT)
+    mid = _puente.llamar("inbox send", {
+        "accion": "send", "root": root, "pm": buzon, "sender": remitente,
+        "texto": marcado, "when": ahora, "pedido": "", "re": None,
+        "evento": f"{marcado}#{uuid.uuid4().hex}",
+    })["id"]
+    if clase and _puente.llamar("notice", {"op": "ruteo.despierta",
+                                          "clase": clase}).get("despierta"):
+        with contextlib.suppress(Exception):
+            _proyectos.suelto("despertar", root, buzon)
+    return mid
+
+
+def _aviso_estado(root: str, texto: str) -> None:
+    """Clase consultable: solo constancia JSONL (copia de routing.enviar)."""
+    base = os.path.abspath(root)
+    destino = os.path.join(os.path.dirname(base), ".sesiones", "estado-avisos.jsonl")
+    try:
+        os.makedirs(os.path.dirname(destino), exist_ok=True)
+        with open(destino, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"texto": texto, "ticket": None, "pr": None}) + "\n")
+    except OSError:
+        pass
+    return None
+
+
+@contextlib.contextmanager
+def _bloqueo_lanzar(root: str):
+    """Candado de la cola (copia de store.launch_lock_unico, vía core.paths)."""
+    from core.paths import queue_dir, QUEUE_LOCK
+    if getattr(_bloqueo_lanzar, "_activo", None) is None:
+        _bloqueo_lanzar._activo = threading.local()
+    if getattr(_bloqueo_lanzar._activo, "activo", False):
+        raise ValueError("launch_lock already taken in this thread: it does not nest")
+    os.makedirs(queue_dir(root), exist_ok=True)
+    with open(os.path.join(queue_dir(root), QUEUE_LOCK), "a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        _bloqueo_lanzar._activo.activo = True
+        try:
+            yield
+        finally:
+            _bloqueo_lanzar._activo.activo = False
+
+
+def _escribir_estado(path, datos: dict) -> dict:
+    """Escritura de la cola (copia de store.escribir_estado): recibos al
+    puente (request transition), resto a JSON plano."""
+    texto = str(path)
+    if os.sep + _LANZAR_DIR + os.sep in texto:
+        root = texto.split(os.sep + _LANZAR_DIR + os.sep, 1)[0]
+        nombre = os.path.basename(texto)
+        pid = nombre.split(".json")[0].split(".delivery")[0]
+        carga = {k: v for k, v in datos.items() if not k.startswith("_")}
+        carga["id"] = pid
+        carga["_sufijo"] = next((s for s in _SUFIJOS_RECIBO if texto.endswith(s)), "")
+        carga["_ruta"] = texto
+        try:
+            return _puente.llamar("request transition", {
+                "id": pid, "datos": carga, "inbox": root,
+                "actor": datos.get("por") or datos.get("actor") or "relay-py",
+                "origen": "messaging.store"})
+        except RuntimeError as exc:
+            raise ValueError(f"projection of {pid} failed: {exc}") from exc
+    tmp = texto + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({k: v for k, v in datos.items() if not k.startswith("_")}, f,
+                  ensure_ascii=False)
+    os.replace(tmp, texto)
+    return datos
 
 BLOQUEO_LOG = ".wake-bloqueos.log"
 
@@ -85,7 +237,7 @@ def _notify_po_bloqueo(root: str, pm: str, msgs: list, reason: str) -> None:
     texto = (f"[bloqueo] {pm} {len(candidatos)} sin leer: {reason}; "
              f"ids {', '.join(ids[:5])}; más antiguo {antiguo}")
     try:
-        ruteo.enviar(root, "estado", "wake", texto, objeto=f"bloqueo:{pm}")
+        _aviso_estado(root, texto)
     except Exception as e:
         log(root, pm, f"bloqueo PO failed {pm}: {e}\n{traceback.format_exc()}")
 
@@ -94,7 +246,7 @@ def _stale_bloqueos(root: str, pm: str, msgs: list) -> None:
     now = datetime.datetime.now().astimezone()
     limite = nucleo.topes(root)["bloqueo_stale_min"]
     visibles = [m for m in msgs if m.sender != "wake" and m.unread]
-    stale = [m for m in visibles if (inbox.age_hours(m.sent, now) or 0) * 60.0 > limite]
+    stale = [m for m in visibles if (_age_hours(m.sent, now) or 0) * 60.0 > limite]
     if stale:
         _notify_po_bloqueo(root, pm, stale, f"sin leer >{limite}min")
 
@@ -506,7 +658,7 @@ def puede_lanzar(gestion: str, *, tope=None, estado_pedido=None, vivo_para=None,
 def devs_sin_entregar(root: str, harness: str) -> list[dict]:
     """LIVE orders of this harness when the quota runs out (single criterion)."""
     out = []
-    for entry in inbox.launch_records(root):
+    for entry in launch_records(root):
         if entry.get("harness") != harness or not entry.get("session"):
             continue
         if vivo_para(estado_pedido(entry, root), cupo=False):
@@ -521,9 +673,9 @@ def atender_cuota(root: str, harness: str, reanudar, sesiones=None,
     The resume time and the text come from `despertar.cuota_atender`; the
     lock, the mark file and the sends stay here.
     """
-    enviar = enviar or (lambda r, to, src, txt: ruteo.enviar(
-        r, "al-dueno" if to == al_dueno.asistente(r) else "decision", src, txt))
-    with inbox.launch_lock(root):
+    enviar = enviar or (lambda r, to, src, txt: _enviar_buzon(
+        r, to, src, txt, "al-dueno" if to == _asistente(r) else "decision"))
+    with _bloqueo_lanzar(root):
         ruta = ruta_cuota(root, harness)
         try:
             with open(ruta, encoding="utf-8") as f:
@@ -545,7 +697,7 @@ def atender_cuota(root: str, harness: str, reanudar, sesiones=None,
         with open(ruta, "w", encoding="utf-8") as f:
             json.dump(respuesta["marca"], f, ensure_ascii=False)
         texto = respuesta["texto"]
-        for dest in (al_dueno.asistente(root), nucleo.po()):
+        for dest in (_asistente(root), nucleo.po()):
             try:
                 enviar(root, dest, "cuota", texto)
             except Exception:
@@ -606,7 +758,7 @@ def contexto(root=None) -> dict:
     """Resolved data the port hands to the adapter in `crear(root)`."""
     from core import session_archive as archivo_sesiones
     u = nucleo.topes(root)
-    extra = {"gestion": gestion, "inbox": inbox, "pm_sessions": pm_sessions,
+    extra = {"gestion": gestion, "inbox": _BuzonNativo(), "pm_sessions": pm_sessions,
              "roles": nucleo.RolesAdapters, "umbrales": nucleo.UmbralesAdapters,
              "nucleo": None,
              "dw_nucleo": dw_nucleo, "archivo": archivo_sesiones,
@@ -621,7 +773,7 @@ def contexto(root=None) -> dict:
             extra[nombre] = None
     extra["pr_watch"] = _PrWatch
     extra["nucleo"] = sys.modules[__name__]
-    return {"registro": pm_sessions, "plano": inbox.plain,
+    return {"registro": pm_sessions, "plano": _plano,
             "archivo": archivo_sesiones,
             "numeros": {"ocupada_frescura_s": u["ocupada_frescura_s"],
                         "cuota_reanudar_min": 60.0,  # wakeup_config::CUOTA_REANUDAR_MIN
@@ -634,6 +786,52 @@ def contexto(root=None) -> dict:
 REAP_DIR = ".sesiones"
 REAP_JSONL = "reap.jsonl"
 REAP_CURSOR = "reap-cursor.json"
+
+
+class _BuzonNativo:
+    """Fachada mínima del buzón para `contexto()["..."]["_extra"]["inbox"]`.
+
+    BLOQUEADOR parcial: los adapters (fuera de scope) leían mensajes
+    estructurados (`messages`, `texto_usuario`, `commands`, `pause`, ...)
+    y no existe par de puente que los devuelva (solo `leer` en texto).
+    Lo que sí tiene par existente funciona; el resto falla explícito para
+    que el ticket de adapters lo migre sin adivinar.
+    """
+
+    plain = staticmethod(_plano)
+    launch_records = staticmethod(launch_records)
+
+    @staticmethod
+    def mailboxes(root: str) -> list[str]:
+        return list(_puente.llamar("inbox", {"accion": "buzones",
+                                            "root": root})["buzones"])
+
+    @staticmethod
+    def send(root: str, to: str, sender: str, text: str, **kw) -> str | None:
+        return _enviar_buzon(root, to, sender, text, kw.get("clase"))
+
+    @staticmethod
+    def _retirado(nombre: str):
+        raise RuntimeError(f"inbox.{nombre}: retirado con el módulo mailbox; "
+                           f"sin par de puente estructurado (ver RUST-93B2-HUBS)")
+
+    def messages(self, *a, **k):
+        self._retirado("messages")
+
+    def texto_usuario(self, *a, **k):
+        self._retirado("texto_usuario")
+
+    def commands(self, *a, **k):
+        self._retirado("commands")
+
+    def path_of(self, *a, **k):
+        self._retirado("path_of")
+
+    def named_mailbox(self, *a, **k):
+        self._retirado("named_mailbox")
+
+    def pause(self, *a, **k):
+        self._retirado("pause")
 
 
 def _ruta_reap(root: str, nombre: str) -> str:
@@ -720,7 +918,7 @@ def avisar_reap_lento(root, duracion_s, umbral_s, buzon=None, send=None):
     if send is not None:
         send(root, nucleo.po(root), "barrido", texto)
     else:
-        ruteo.enviar(root, "decision", "barrido", texto)
+        _enviar_buzon(root, nucleo.po(), "barrido", texto, "decision")
     return texto
 
 
@@ -766,7 +964,7 @@ def evidencia_entrega(sid: str, ticket: str | None, repo: str, root: str,
         return bool(tiene_inbox_send())
     if tiene_inbox_send() or _is_reported(ticket, repo):
         return True
-    exp = next((e.get("expected") for e in inbox.launch_records(root)
+    exp = next((e.get("expected") for e in launch_records(root)
                 if e.get("session") == sid and e.get("expected")), None)
     if exp and _expected_exists(exp, repo):
         return True
@@ -792,7 +990,7 @@ def dispatch(root: str, pm: str, sid: str, text: str, *, encontrar, ocupada,
 def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
     """Past the hour: clears the mark and requeues ONLY `marca["sesiones"]`."""
     ahora = ahora or datetime.datetime.now().astimezone()
-    with inbox.launch_lock(root):
+    with _bloqueo_lanzar(root):
         ruta = ruta_cuota(root, harness)
         try:
             with open(ruta, encoding="utf-8") as f:
@@ -808,7 +1006,7 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
                                              "marca": marca,
                                              "registros": [
                                                  {"session": e.get("session"), "id": e.get("id")}
-                                                 for e in inbox.launch_records(root)]})
+                                                 for e in launch_records(root)]})
         reencolados = respuesta.get("reencolados", [])
         os.remove(ruta)
         qdir = os.path.join(root, dw_nucleo.LANZAR_DIR)
@@ -819,7 +1017,7 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
             if rid in vistos:
                 continue
             vistos.add(rid)
-            entry = next((e for e in inbox.launch_records(root) if e.get("id") == rid), None)
+            entry = next((e for e in launch_records(root) if e.get("id") == rid), None)
             if entry is None:
                 continue
             pid = f"{entry['ticket']}--{entry.get('pm') or 'PO'}--{stamp}-cuota-{entry['id']}"
@@ -827,7 +1025,7 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
             datos.update(id=pid, status="pending", retry=True,
                          cuota_reencolado=entry["id"])
             datos.pop("session", None)
-            escribir_estado(os.path.join(qdir, pid + ".json"), datos)
+            _escribir_estado(os.path.join(qdir, pid + ".json"), datos)
             salidos.append(entry["id"])
         log(root, "cuota", f"reanudado {harness}; reencolados {len(salidos)}")
         return salidos

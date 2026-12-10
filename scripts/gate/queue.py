@@ -15,7 +15,6 @@ from worktree import state as nucleo
 from messaging.store import proyectar_recibo
 from core import rust_puente
 import json
-import messaging.routing as ruteo  # R3 (M-2281): acción directa; arista en capas.txt
 from gate.queue_exec import (  # M-6513: ejecución y avisos viven en queue_exec
     _avisar,
     _ejecutar,

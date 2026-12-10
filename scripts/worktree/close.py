@@ -26,7 +26,6 @@ from core import receipt_contract as _contrato
 from gate import merge_row as fila_merge
 from worktree import merged_pr as pr_mergeada
 from worktree.register import _exigir_frontera, _pedido_de_pr, _pedidos_de_pr, _preview_pr
-from messaging.store import abrir_estado, crear_dir_estado  # RUST-25: único escritor
 
 
 
@@ -283,8 +282,10 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
     """Merge del head revisado + cierre + aviso al PM (--match-head-commit, bajo el candado `.merge.lock` de la cola).
 
     La completa corre en `_merge_pr` sobre la fusión F; si ya está mergeado, retoma el cierre."""
-    crear_dir_estado(os.path.join(root, LANZAR_DIR))
-    with abrir_estado(os.path.join(root, LANZAR_DIR, ".merge.lock"), "a+") as _candado_merge:
+    # Candado `.merge.lock`: `abrir_estado`/`crear_dir_estado` eran passthrough de
+    # esto (`os.makedirs` + `open`); stdlib directo, sin lógica agregada.
+    os.makedirs(os.path.join(root, LANZAR_DIR), exist_ok=True)
+    with open(os.path.join(root, LANZAR_DIR, ".merge.lock"), "a+") as _candado_merge:
         fcntl.flock(_candado_merge, fcntl.LOCK_EX)
         try:
             if request_id is None:

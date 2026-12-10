@@ -407,10 +407,11 @@ def _reparar(candidatas, proyecto, actual, filas):
     sin segunda vía). Lo no acreditado nunca se toca (fail-closed).
     """
     try:
-        import messaging.mailbox as inbox
         from core import rust_puente as puente
         raiz = gestion.raiz_gestion(os.path.abspath(proyecto))
-        plano = [{**c, "buzon": inbox.plain(c.get("buzon") or "")} for c in candidatas or []]
+        _plano = lambda nombre: puente.llamar(  # RUST-93B2-HUBS: inbox.plain delegaba en este mismo op
+            "notice", {"op": "identidad.plain", "nombre": nombre or ""})["plano"]
+        plano = [{**c, "buzon": _plano(c.get("buzon"))} for c in candidatas or []]
         foto = _puente_config(proyecto, "roles.valores",
             buzones=[c["buzon"] for c in plano], roles=["dev"])
         r = puente.llamar("motor", {"op": "registro.reparar", "hash": actual,

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from core import main as refmain
 from datetime import datetime
+import fcntl
 import fnmatch
 import json
 import os
@@ -15,7 +16,9 @@ from pathlib import Path
 import re
 import sys
 import time
-import messaging.routing as ruteo
+import messaging.routing as ruteo  # BLOQUEADOR RUST-93B2-HUBS: solo lo usa
+# `alarma_infra_interrumpida`; el nativo `relay-request::alarmas` la porta pero
+# no tiene op puente (`merge.alarma` es solo el rojo con atribución).
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 # `preview: si` en la cabecera del ticket (con o sin negrita), única forma de
@@ -315,7 +318,16 @@ def reintentar(gestion: str, pedido: dict) -> dict | None:
 
 
 def alarma_infra_interrumpida(root: str, pedido: dict, causa: str) -> str | None:
-    """Sin resultados por infra: aviso único al PO, sin firma ni devolución al PM."""
+    """Sin resultados por infra: aviso único al PO, sin firma ni devolución al PM.
+
+    BLOQUEADOR RUST-93B2-HUBS (no reubicable): `ruteo.hecho_merge` +
+    `hecho_enviado` + `enviar` no tienen op puente. El nativo
+    `relay-request::alarmas::alarma_infra_interrumpida` existe pero sin op
+    (puente.rs solo expone `merge.alarma`/`gate.veredicto_merge`/
+    `cola.reencolar_espera`); `merge.alarma` → `alarma_merge_rojo` solo cubre
+    el rojo con atribución (texto, clave y obligaciones distintos) y PROHIBIDO
+    crear ops nuevas. Viva: la llama `gate/queue_exec.py::_avisar`.
+    """
     datos = pedido or {}
     pr = datos.get("pr")
     head = datos.get("head") or datos.get("sha") or "head sin fijar"
@@ -397,70 +409,6 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
     return {"estado": "merge-encolado", "gate_pedido": pedido["id"]}
 
 
-def merge_si_cumple(root: str, pr: int, sha: str | None = None, *,
-                    avisar: bool = True) -> dict | None:
-    """Único punto del merge automático: política cumplida sobre el head de la PR.
-    Devuelve un dict si hay head registrado y pedidos de un solo proyecto:
-    `merge-encolado` o `merge-pendiente` con el `aviso` de `exigir`; si no, None.
-
-    Lo llaman `revisar ok` y `registrar-pr`/`completar` sin sha (MERGE-HEAD-DE-LA-PR),
-    y `aprobar` con la firma que completa la política. Los tres mergean sobre el
-    mismo sha: el `pr_head` registrado, resuelto por `registro.head_de_pr`. Si
-    `aprobar` pasa otro sha, se descarta. Así firma→registro y registro→firma
-    terminan igual (MERGE-AL-REGISTRAR). Sin pedidos, sin head o sin política
-    cumplida no hace nada.
-
-    MERGE-EN-COLA (opción 1 del dueño): encola el pedido `tipo="merge"` y vuelve
-    al tiro con `merge-encolado`. El worker lo corre con turno y desde ahí sale
-    el aviso del resultado (mergeado o bloqueo), sin borrar firmas. `avisar` se
-    conserva por compatibilidad con `registrar-pr`: ya no hay aviso en línea,
-    así que tampoco hay segundo mensaje al PO.
-    """
-    import messaging.mailbox as inbox
-    from worktree.state import receipt
-    from worktree.register import _pedidos_de_pr, head_de_pr
-    try:
-        head = head_de_pr(root, pr)
-    except ValueError:
-        return None
-    if head is None:
-        return None
-    if sha is not None and sha != head:
-        print(f"merge_si_cumple: PR #{pr}: el sha {sha[:12]} no es el head "
-              f"registrado {head[:12]}; no se encola", file=sys.stderr)
-        return None
-    pedidos = _pedidos_de_pr(root, pr)
-    if not pedidos:
-        return None
-    # Mismo origen que `aprobar`: el lanzamiento único del buzón. El recibo
-    # puede no existir en pruebas con dobles; el proyecto sí está en el log.
-    lanzamientos = {e.get("id"): e for e in inbox.launch_records(root) if e.get("project")}
-    proyectos = {e["project"] for e in lanzamientos.values()}
-    if len(proyectos) != 1:
-        return None
-    project = proyectos.pop()
-    ui = _ui_de_pr(root, pr) is not False
-    if not _cumple(project, root, pr, head, ui):
-        return {"estado": "merge-pendiente",
-                "aviso": _motivo_pendiente(project, root, pr, head, ui) or "política sin cumplir"}
-    datos = {}
-    try:
-        datos = json.loads(receipt(root, pedidos[0]).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        pass
-    lanzamiento = lanzamientos.get(pedidos[0], {})
-    entry = {**lanzamiento, "project": project,
-             "gestion": lanzamiento.get("gestion") or str(Path(root).parent),
-             "ticket": lanzamiento.get("ticket") or datos.get("ticket"),
-             "pm": lanzamiento.get("pm")}
-    from worktree.state import linea_del_pedido
-    lineas = {linea_del_pedido(root, i) for i in pedidos}
-    linea = lineas.pop() if len(lineas) == 1 else None
-    return encolar_merge(entry, root=root,
-                         candados_ok=None, head=head, pr=pr,
-                         linea=linea, request_id=None if linea else pedidos[0])
-
-
 def _sesion_firma(root: str) -> tuple | None:
     """(buzon, harness, sesion) que firma este proceso, verificados.
 
@@ -474,6 +422,59 @@ def _sesion_firma(root: str) -> tuple | None:
     if verificada is None:
         return None
     return (buzon, verificada[0], verificada[1])
+
+
+_SUFIJOS_RECIBO = (".json.discarded", ".json.blocked", ".claim", ".json", ".delivery")
+_TERMINALES_RECIBO = ("closed", "descartado")
+
+
+def _proyectar_cambios(root: str, request_id: str, cambios: dict) -> dict:
+    """Proyecta `cambios` (sin estado) en el recibo vía `request transition`.
+
+    Reemplazo exacto de `messaging.store.proyectar_recibo(root, pid, **cambios)`
+    para este único sitio: mismo payload que `store._cuerpo_recibo`, mismos
+    resguardos del caso sin estado (terminal/sin-estado, también los aplica el
+    nativo `recibo_escritor::aplicar`, sin op puente) y mismo candado de cola
+    (`core.paths`, como `store.launch_lock_unico`). Sin `status` en cambios:
+    el estado viaja en `a`, no en los datos.
+    """
+    if "status" in cambios:
+        raise ValueError("proyectar_recibo: the state goes in `a`, not in the data")
+    from core import paths as _rutas
+    from core import rust_puente
+    from worktree.state import receipt
+    candado = os.path.join(_rutas.queue_dir(root), _rutas.QUEUE_LOCK)
+    os.makedirs(os.path.dirname(candado), exist_ok=True)
+    with open(candado, "a+") as _bloqueo:
+        fcntl.flock(_bloqueo, fcntl.LOCK_EX)
+        ruta = str(receipt(root, request_id))
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                vigente = json.load(f)
+        except OSError:
+            vigente = {}
+        if not isinstance(vigente, dict):
+            vigente = {}
+        if vigente.get("status") in _TERMINALES_RECIBO:
+            raise ValueError(f"el recibo está en «{vigente.get('status')}»: solo se actualizan recibos abiertos")
+        if not vigente.get("status"):
+            raise ValueError("falta una entrega con commit")
+        vigente = dict(vigente)
+        vigente.setdefault("id", request_id)
+        vigente.update(cambios)
+        nombre = os.path.basename(ruta)
+        pid = nombre.split(".json")[0].split(".delivery")[0]
+        carga = {k: v for k, v in vigente.items() if not k.startswith("_")}
+        carga["id"] = pid
+        carga["_sufijo"] = next((s for s in _SUFIJOS_RECIBO if ruta.endswith(s)), "")
+        carga["_ruta"] = ruta
+        cuerpo = {"id": pid, "datos": carga, "inbox": root,
+                  "actor": vigente.get("por") or vigente.get("actor") or "relay-py",
+                  "origen": "messaging.store"}
+        try:
+            return rust_puente.llamar("request transition", cuerpo)
+        except RuntimeError as exc:
+            raise ValueError(f"projection of {cuerpo['id']} failed: {exc}") from exc
 
 
 def _registrar_candados_ok(root: str, request_id: str, motivo: str | None, *,
@@ -502,8 +503,7 @@ def _registrar_candados_ok(root: str, request_id: str, motivo: str | None, *,
     cambios = respuesta.get("cambios")
     if not isinstance(cambios, dict):
         return None
-    from messaging.store import proyectar_recibo
-    proyectar_recibo(root, request_id, **cambios)
+    _proyectar_cambios(root, request_id, cambios)
     return firma
 
 

@@ -4,15 +4,16 @@
 PUENTE RUST-55: el registro (`migrar`, `registrar_sesion`, `resolver`)
 vive en el binario (`relay sesiones`, `relay-harness::sesiones`); aquí queda
 la misma API y cada decisión sale del `relay` por `core/rust_puente.py`.
-El despertar (`despertar`), la línea del hook (`texto_pending`) y la
-reanudación de marcas pendientes siguen en Python: cuándo despertar lo
-decide la regla `despertar` del motor, no este ticket.
+El despertar (`despertar`) y la reanudación de marcas pendientes siguen en
+Python: cuándo despertar lo decide la regla `despertar` del motor, no este
+ticket. (RUST-93B2-HUBS: `texto_pending` retirado, sin llamadores vivos.)
 """
 from __future__ import annotations
 
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -22,9 +23,46 @@ sys.path.insert(0, str(_paths.SCRIPTS))
 import core.consumer as consumidor  # noqa: E402
 import wakeup.wake_core as nucleo  # noqa: E402
 import harness as puerto  # noqa: E402
-import messaging.mailbox as inbox  # noqa: E402
+from core.records import sesiones as _sesiones_registro  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 from core import rust_puente as _puente  # noqa: E402
+
+# RUST-93B2-HUBS: reemplazos locales del módulo mailbox (borrado). Pares de
+# puente existentes + config viva; sin espejos de lógica nativa.
+_NOMBRE_BUZON = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _plano(nombre: str) -> str:
+    """Normalización del buzón (par existente: notice identidad.plain)."""
+    return str(_puente.llamar("notice", {"op": "identidad.plain",
+                                         "nombre": nombre or ""})["plano"])
+
+
+def _validar_buzon(root: str, buzon: str) -> str:
+    """Valida el nombre (copia de store.path_of sin construir la ruta)."""
+    if not _NOMBRE_BUZON.match(buzon or ""):
+        raise ValueError(f"bad mailbox name {buzon!r}: use the PM's name, e.g. PM-ui")
+    return buzon
+
+
+def _buzones(root: str) -> list[str]:
+    """Buzones vivos (par existente: inbox buzones)."""
+    return list(_puente.llamar("inbox", {"accion": "buzones",
+                                        "root": root})["buzones"])
+
+
+def _sesion_registrada(root: str, pm: str) -> str | None:
+    """Id de sesión del buzón en el registro (copia de mailbox._sesion_registrada
+    sobre core.records, que sigue vivo)."""
+    try:
+        entrada = _sesiones_registro(root).get(pm)
+    except Exception:
+        return None
+    if isinstance(entrada, str):
+        return entrada or None
+    if isinstance(entrada, dict) and not entrada.get("creating"):
+        return entrada.get("id") or None
+    return None
 
 
 try:
@@ -59,8 +97,8 @@ def migrar(root: str) -> dict:
 
 def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
     """Alta por la propia sesion. Relevo: gana el ultimo registro."""
-    buzon = inbox.plain((buzon or "").strip())
-    inbox.path_of(root, buzon)  # valida el nombre
+    buzon = _plano((buzon or "").strip())
+    _validar_buzon(root, buzon)  # valida el nombre
     harness = (harness or "").strip().lower()
     if harness == _propio():
         raise ValueError(f"{buzon}: {_propio()} se registra con wake.py --pm, no con registrar")
@@ -75,7 +113,7 @@ def registrar_sesion(root: str, buzon: str, harness: str, sid: str) -> dict:
 def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     """(harness, sid) del buzon. Plano o sin harness (legado) vale el propio."""
     respuesta = _llamar("resolve", {"op": "resolve", "root": root,
-                                    "buzon": inbox.plain(buzon), "own": _propio()})
+                                    "buzon": _plano(buzon), "own": _propio()})
     if "missing" in respuesta:
         return nucleo.ficha(buzon, root)["harness"], None
     if "blank" in respuesta:
@@ -83,31 +121,12 @@ def resolver(root: str, buzon: str) -> tuple[str | None, str | None]:
     return respuesta.get("harness"), respuesta.get("sid")
 
 
-def texto_pending(root, buzon, sesion=None):
-    """Línea del hook: `read` solo para lo no entregado; lo ya anunciado pide `ack`."""
-    if buzon not in inbox.mailboxes(root): return ""
-    unread = [m for m in inbox.messages(root, buzon) if m.unread]
-    if not unread: return ""
-    sid = sesion or inbox._sesion_registrada(root, buzon)
-    anunciados = nucleo.ids_anunciados(root, buzon, sid) if sid else set()
-    nuevos, ya = [], []
-    for m in unread:
-        (ya if m.id in anunciados else nuevos).append(m)
-    partes = []
-    if nuevos:
-        aviso = next((a for a in (inbox.aviso_no_respuesta(root, m.sender) for m in nuevos) if a), "")
-        partes.append(f"[inbox] {buzon}: {len(nuevos)} sin leer "
-                      f"({', '.join(m.id for m in nuevos)}), el más antiguo {nuevos[0].sent}. "
-                      f"Léelos antes que nada: inbox.py read {root} {buzon}{aviso}")
-    if ya:
-        # PM-RUIDO: el comando `ack` cubre también los ya anunciados; antes solo
-        # se nombraban y el PM acababa con decenas de ids sin cerrar.
-        script_pending = " ".join(_paths.script("inbox"))
-        partes.append(f"[inbox] {buzon}: ya en tu historial: "
-                      f"{', '.join(m.id for m in ya)}; tras actuar: "
-                      f"`python3 {script_pending} ack {root} {buzon} "
-                      f"{' '.join(m.id for m in ya)}`")
-    return "\n".join(partes)
+# RUST-93B2-HUBS: texto_pending RETIRADO (era línea del hook). Quedó sin
+# llamadores vivos: solo lo usaba launch_queue.pending (sin llamadores tras
+# el retiro de mailbox hook/pending) y mailbox.py hook/pending (borrados).
+# No existe par de puente que devuelva mensajes estructurados (solo `leer`
+# en texto); reparsearlo sería un espejo prohibido. Si el hook lo necesita,
+# el dueño de launch_queue lo reimplementa sobre `inbox leer`.
 
 
 def raiz_buzon(arg: str) -> str:

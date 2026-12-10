@@ -212,6 +212,23 @@ def configure(db, root, pm, *, create, candidates, busy, adopt=None, replace=Non
         raise ValueError(respuesta["error"])
 
 
+def _tiene_no_leidos(root: str, buzon: str) -> bool:
+    """¿Hay no leídos? Vía `inbox leer` (lectura pura: el nativo no marca
+    vistos al leer —verificado en relay-notify/src/mailbox.rs `read()`—;
+    el marcaje vive en `inbox ack`/`traza`, que aquí no se tocan).
+
+    Sin par estructurado existente se usa el texto: `leer` sin `--todos`
+    devuelve `"{pm}: no unread messages."` (mismo literal en
+    relay-notify/src/format.rs y el viejo `store.read`) cuando no hay.
+    """
+    try:
+        texto = _puente.llamar("inbox", {"accion": "leer", "root": root,
+                                         "pm": buzon}).get("texto", "")
+    except Exception:
+        return False
+    return not texto.strip().endswith("no unread messages.")
+
+
 def rotar_sobre_tope(root, buzon, sid, cache, *, puerto, renovar,
                      despertar=None, tope=None) -> bool:
     """Decide si la sesión de un PM sobre el tope se renueva (M-2311).
@@ -226,8 +243,6 @@ def rotar_sobre_tope(root, buzon, sid, cache, *, puerto, renovar,
     del proyecto (M-2330): sin umbral no se rota. `despertar` entrega el
     anclaje y los no leídos a la sesión nueva.
     """
-    import messaging.mailbox as inbox
-
     ficha = despertar_nucleo.ficha(buzon)
     try:
         estado = puerto.estado(sid)
@@ -254,7 +269,7 @@ def rotar_sobre_tope(root, buzon, sid, cache, *, puerto, renovar,
     if not nueva or nueva == sid:
         return False
     despertar_nucleo.registrar(root, buzon, f"pm-rotado {sid} -> {nueva} cache={cache}")
-    if despertar is not None and any(m.unread for m in inbox.messages(root, buzon)):
+    if despertar is not None and _tiene_no_leidos(root, buzon):
         try:
             despertar(root, buzon)
         except Exception:

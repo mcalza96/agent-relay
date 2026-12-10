@@ -29,7 +29,7 @@ from core.paths import QUEUE_DIRNAME, eventos_db as _ruta_eventos_db, REPO as _R
 from core.lecturas import (
     DURACIONES, VENTANA_TEST, _ventana_por_id, indices_ventana_duraciones,
     _CONGELA_RE, _CONGELA_PARA_RE, _CONGELA_DUENO_RE, _CONGELA_ESTADO_RE,
-    congelamientos, congelado,
+    congelamientos, congelado, firma_recibos,
 )
 
 # CORTE-CAPAS-MAILBOX: la cola y sus lectores bajan a capa 0. `dw.nucleo` y el
@@ -901,10 +901,172 @@ def _firma_pedido(root: str, pid: str) -> tuple:
     return tuple(firma)
 
 
+# CORTE-HUBS (RUST-93B2): el motor vivía en store, que se borra en este
+# corte. `estado_recibo`, `_recibos_de` y `_mostrar_recibo` se mudan aquí
+# con la misma lógica: mismo payload `vida.estado`, misma llamada
+# `request show` en lote con el mismo fallback por id, misma rama del
+# puerto (`activas` + `nacio_muerta`). Única copia: no duplicar en otro módulo.
+# Conjuntos de store (la clasificación no la expone ningún op del puente:
+# `vida.estado` devuelve el estado crudo): misma pertenencia.
+TERMINALES = frozenset({"cerrado", "sin_entrega", "descartado", "superseded"})
+CON_RECIBO = frozenset({"entregado", "integrado", "registrado", "firmado",
+                        "mergeado", "cerrado", "descartado", "superseded",
+                        "excepcion"})
+
+_recibos_por_firma: dict = {}
+
+
+def _rutas_recibos(root: str) -> list:
+    base = Path(root) / LANZAR_DIR
+    try:
+        rutas = list(base.glob("*.delivery"))
+    except OSError:
+        rutas = []
+    try:
+        rutas += list((base / "archivo").rglob("*.delivery"))
+    except OSError:
+        pass
+    return sorted(set(rutas))
+
+
+def _ruta_delivery(root: str, pid: str) -> str | None:
+    """`.delivery` vivo, si no el archivado; None sin recibo."""
+    base = os.path.join(str(root), LANZAR_DIR)
+    viva = os.path.join(base, f"{pid}.delivery")
+    if os.path.isfile(viva):
+        return viva
+    archivo = os.path.join(base, "archivo")
+    candidatos = []
+    try:
+        for dirpath, _, filenames in os.walk(archivo):
+            if f"{pid}.delivery" in filenames:
+                candidatos.append(os.path.join(dirpath, f"{pid}.delivery"))
+    except OSError:
+        pass
+    return sorted(candidatos)[0] if candidatos else None
+
+
+def _leer_delivery(root: str, pid: str) -> dict | None:
+    ruta = _ruta_delivery(root, pid)
+    if ruta is None:
+        return None
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return datos if isinstance(datos, dict) else None
+
+
+def _mostrar_recibo(root: str, pid: str) -> dict | None:
+    """Un recibo por el puente; sin binario o puente viejo, el archivo."""
+    if not pid:
+        return None
+    try:
+        from core import rust_puente  # perezoso: el puente es cliente, no capa 0
+        datos = rust_puente.llamar("request show", {"id": pid, "inbox": str(root)})
+    except RuntimeError:
+        datos = _leer_delivery(root, pid)
+    return datos if isinstance(datos, dict) else None
+
+
+def _recibos_de(root: str) -> dict:
+    """Foto barata por firma; el contenido sale del puente en lote."""
+    ck, sello = os.path.realpath(root), firma_recibos(root)
+    anterior = _recibos_por_firma.get(ck)
+    if anterior is None or anterior[0] != sello:
+        recibos = {}
+        rutas = _rutas_recibos(root)
+        try:  # PANEL-RECIBOS-LOTE: una llamada; un binario viejo la ignora por id
+            from core import rust_puente  # perezoso: el puente es cliente, no capa 0
+            lote = rust_puente.llamar(
+                "request show",
+                {"ids": [p.stem for p in rutas], "inbox": str(root)})["recibos"]
+        except (RuntimeError, KeyError, TypeError):
+            lote = {}
+        for path in rutas:
+            datos = lote[path.stem] if path.stem in lote else _mostrar_recibo(root, path.stem)
+            if not isinstance(datos, dict):
+                continue
+            recibos[datos.get("id") or path.stem] = (datos, str(path))
+        anterior = _recibos_por_firma[ck] = (sello, recibos)
+    return anterior[1]
+
+
+def _entrada(root: str, pedido, lector=None) -> dict:
+    if isinstance(pedido, dict):
+        return pedido
+    pid = str(pedido)
+    registros = lector.lanzamientos(root) if lector is not None else launch_records(root)
+    return next((e for e in registros if e.get("id") == pid), {"id": pid})
+
+
+def _recibo_de(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
+    if not pid and not ticket:
+        return None
+    objetivo = os.path.basename(str(ruta)) if ruta else None
+    if lector is not None:
+        if pid:
+            found = lector.recibos(root).get(pid)
+            if found:
+                return found[0]
+            if objetivo:
+                return lector.por_ruta(root).get(objetivo)
+            return None
+        return lector.por_ticket(root).get(ticket, (None,))[0] if ticket else None
+    if pid:
+        datos = _mostrar_recibo(root, pid)
+        if datos is None:
+            datos = _recibos_de(root).get(pid, (None,))[0]
+        if datos is not None:
+            return datos
+        if not objetivo:
+            return None
+        return next((d for d, p in _recibos_de(root).values()
+                     if os.path.basename(p) == objetivo), None)
+    if ticket:
+        return next((datos for datos, _ in _recibos_de(root).values()
+                     if datos.get("ticket") == ticket), None)
+    return None
+
+
+def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
+                  db_path=None, desconocidos=None, lector=None) -> str:
+    """Uno de `ESTADOS`: decide `relay motor` (`vida.estado`, c2 del dueño 2026-12-08).
+
+    Aquí queda solo el puerto del harness: el binario responde `harness`
+    cuando la decisión llega a él, y entonces `activas`/`nacio_muerta` deciden.
+    """
+    from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
+    entry = _entrada(root, pedido, lector)
+    from core import rust_puente  # perezoso: el puente es cliente, no capa 0
+    carga = {"op": "vida.estado", "root": root, "entry": entry,
+             "recibo": _recibo_de(root, entry.get("id"), entry.get("ticket"), recibo, lector)}
+    if pedidos is not None:
+        carga["pedidos"] = [p for p in pedidos if isinstance(p, dict)]
+    r = rust_puente.llamar("motor", carga)
+    if r.get("desconocido") and desconocidos is not None:
+        desconocidos.append(entry.get("id") or "")
+    if not r.get("harness"):
+        return r["estado"]
+    try:
+        if puerto is None:
+            import harness as _puerto_mod
+            puerto = _puerto_mod.puerto_del_pedido(entry, root, db_path=db_path)
+        corriendo = bool(puerto.activas(root, [entry]))
+    except Exception:
+        if desconocidos is not None:
+            desconocidos.append(entry.get("id") or "")
+        return "lanzado"  # fail-closed: sin puerto no se inventa vida ni muerte
+    # SESION-NACE-MUERTA: único punto de decisión.
+    if corriendo and nucleo.nacio_muerta(root, entry):
+        return "sin_entrega"
+    return "lanzado" if corriendo else "sin_entrega"
+
+
 def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=None,
                   pedidos=None, lector=None) -> str:
     """Vida del pedido: `vivo`, `terminal` o `desconocido`."""
-    from messaging import store as motor  # perezoso: el motor comparte el lector único
     pid = entry.get("id")
     clave = (os.path.realpath(root), pid, entry.get("ticket"))
     memo = MEMO_TERMINALES if pid and puerto is None and db_path is None else None
@@ -917,11 +1079,11 @@ def estado_pedido(entry: dict, root: str, db_path: str | None = None, puerto=Non
         return lector.estados[clave]
     recibo = os.path.join(root, LANZAR_DIR, pid + ".delivery") if pid else ""
     sin_observacion = []
-    maquina = motor.estado_recibo(root, entry, recibo=recibo, puerto=puerto,
+    maquina = estado_recibo(root, entry, recibo=recibo, puerto=puerto,
                            pedidos=pedidos, db_path=db_path,
                            desconocidos=sin_observacion, lector=lector)
     vida = ("desconocido" if sin_observacion
-            else "vivo" if motor.vivo(maquina) else "terminal")
+            else "vivo" if vivo(maquina) else "terminal")
     if (lector is not None and puerto is None and db_path is None
             and getattr(lector, "estados", None) is not None):
         lector.estados[clave] = vida
@@ -1068,17 +1230,16 @@ def pedidos_vivos_por_linea(root: str, *, predicado=None, lector=None) -> dict[s
     `predicado` es el criterio de vida que inyecta el llamador; por defecto rige
     el mismo `vivo_para(estado_pedido(...), cupo=True)` de siempre.
     """
-    from messaging import store as motor  # perezoso: el motor y el índice comparten lectura
     decide = predicado or (lambda entry: vivo_para(estado_pedido(entry, root, lector=lector), cupo=True))
     por_linea: dict[str, list[dict]] = {}
     for entry in launch_records(root):
         nombre = entry.get("linea")
         if not nombre:
             continue
-        maquina = motor.estado_recibo(root, entry, lector=lector)
-        if maquina in motor.TERMINALES:
+        maquina = estado_recibo(root, entry, lector=lector)
+        if maquina in TERMINALES:
             continue
-        if maquina in motor.CON_RECIBO or decide(entry):
+        if maquina in CON_RECIBO or decide(entry):
             por_linea.setdefault(nombre, []).append(entry)
     return por_linea
 

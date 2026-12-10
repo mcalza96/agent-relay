@@ -35,6 +35,7 @@ de la demanda sale de `plan.sin_cupo`, como antes de `_iter_sin_cupo`.
 from __future__ import annotations
 
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -43,6 +44,7 @@ import tempfile
 import time
 
 from core import rust_puente as _puente
+from core.paths import QUEUE_LOCK, queue_dir  # RUST-93B2-HUBS: el candado de la cola vive en capa 0
 from core import receipt_contract
 from core.records import (MAX_GLOBAL, REGISTRO_SESIONES,  # noqa: F401 -- reexportados
                           launch_records, pedidos_vivos_por_linea,
@@ -119,7 +121,7 @@ def _estados_pedido(gestion: str) -> dict[str, str]:
     resuelve sus estados antes de llamar a `cola.pedido_abierto`. Sin puerto
     observable el lector único es fail-closed, como siempre.
     """
-    from messaging import store as motor  # perezoso: el motor comparte el lector único
+    from core.records import estado_recibo as _estado_recibo  # RUST-93B2-HUBS: lector único vivo
     root = os.path.join(str(gestion), "inbox")
     try:
         registros = launch_records(root)
@@ -133,7 +135,7 @@ def _estados_pedido(gestion: str) -> dict[str, str]:
         if not pid:
             continue
         try:
-            estados[pid] = motor.estado_recibo(root, entry)
+            estados[pid] = _estado_recibo(root, entry)
         except Exception:  # noqa: BLE001 -- sin vida legible no se inventa bloqueo
             continue
     return estados
@@ -277,12 +279,14 @@ def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
     cumplidas, avisar = fila.get("cumplidas") or [], fila.get("avisar")
     if not cumplidas or not avisar:
         return False
-    import messaging.mailbox as inbox  # perezoso: inbox importa lanzables
     import messaging.routing as ruteo
     from worktree.state import LANZAR_DIR  # único literal del directorio de cola
     enviar = enviar or (lambda r, to, src, txt: ruteo.enviar(r, "resultado", src, txt, pm=to))
     ruta = os.path.join(root, LANZAR_DIR, "hitos-avisados.json")
-    with inbox.launch_lock(root):
+    # RUST-93B2-HUBS: primitivas de store.py:360-405 sin logica (lock+tmp+rename); stdlib directo.
+    os.makedirs(queue_dir(root), exist_ok=True)
+    with open(os.path.join(queue_dir(root), QUEUE_LOCK), "a+") as _candado:
+        fcntl.flock(_candado, fcntl.LOCK_EX)
         try:
             with open(ruta, encoding="utf-8") as f:
                 marcas = set(json.load(f))  # dict: la cola glob *.json y espera objetos
@@ -294,10 +298,10 @@ def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
         enviar(root, avisar.removeprefix("avisar:"), "lanzador",
                f"[encargo] {fila['ticket']}: hitos cumplidos ({', '.join(cumplidas)})")
         marcas.update(claves)
-        inbox.crear_dir_estado(os.path.dirname(ruta))
-        with inbox.abrir_estado(ruta + ".tmp", "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        with open(ruta + ".tmp", "w", encoding="utf-8") as f:
             json.dump({c: True for c in sorted(marcas)}, f)
-        inbox.mover_estado(ruta + ".tmp", ruta)
+        os.replace(ruta + ".tmp", ruta)
     return True
 
 

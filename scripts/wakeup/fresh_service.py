@@ -5,12 +5,36 @@ pasada y `check` muestra `alarma_servicio`.
 """
 import datetime
 import hashlib
+import uuid
 
 import harness
 import core.projects as proyectos
 import wakeup.wake_core as despertar_nucleo
-from messaging.mailbox import launch_records, send
+from core.records import launch_records  # RUST-93B2-HUBS: lector único vivo
 from core.lecturas import ESTADO_SERVICIO  # CORTE-CAPAS-MAILBOX: capa 0
+from core import rust_puente as _puente  # RUST-93B2-HUBS: envío por puente
+
+_FMT = "%Y-%m-%d %H:%M %z"  # mismo literal que el FMT retirado de store
+
+
+def _send(root: str, to: str, sender: str, texto: str) -> str | None:
+    """Aviso al PO por el puente (par existente: inbox send).
+
+    Diferencia documentada: el viejo `store.send` con remitente de sistema
+    y sin marca `{clase:}` levantaba ValueError (verificado en paridad:
+    `send barrido RAISE`); el puente escribe y no despierta. El llamador de
+    este servicio nunca inyectaba clase, así que el aviso antes moría y
+    ahora sale.
+    """
+    texto = " ".join((texto or "").split()).replace("|", "\\|")
+    if not texto:
+        raise ValueError("empty message")
+    ahora = datetime.datetime.now().astimezone().strftime(_FMT)
+    return _puente.llamar("inbox send", {
+        "accion": "send", "root": root, "pm": to, "sender": sender,
+        "texto": texto, "when": ahora, "pedido": "", "re": None,
+        "evento": f"{texto}#{uuid.uuid4().hex}",
+    })["id"]
 
 
 # Tabla de procesos y lector inyectados; huella y alarma viven en el estado del fondo.
@@ -70,7 +94,7 @@ def revision_servicio(root, nombre, modulo, h, *, ahora=None, tabla=None, leer=N
         fila = {"pid": pid, "vivos": len(vivos),
                 "desde": (ahora or datetime.datetime.now(datetime.timezone.utc)).timestamp()}
         if _alarma_servicio(casa, nombre, fila):
-            (enviar or send)(root, despertar_nucleo.po(root), "barrido",
+            (enviar or _send)(root, despertar_nucleo.po(root), "barrido",
                              f"[bloqueo] servicio {nombre} obsoleto (pid {pid}) con {len(vivos)} devs vivos: "
                              "sin reinicio, se reintenta en la próxima pasada")
         return [f"{nombre}: servicio {pid} obsoleto con {len(vivos)} devs vivos: sin reinicio"]

@@ -81,8 +81,6 @@ def clasificar(estado: str, pedido: dict) -> str:
 def _avisar_dueno(project: str, fallos: list) -> None:
     """Un solo aviso a urgencias por SHA de main sin evidencia en rojo (best-effort)."""
     import core.config as gestion
-    import messaging.routing as ruteo
-    from core import rust_puente
     sha = nucleo.git(project, "rev-parse", gate.MAIN)
     marca = os.path.join(gestion.raiz_gestion(project), ".sesiones", AVISADO)
     try:
@@ -95,10 +93,14 @@ def _avisar_dueno(project: str, fallos: list) -> None:
         buzones = respuesta.get("buzones") or {}
         if respuesta.get("error"):
             raise ValueError(respuesta["error"])
-        ruteo.enviar(raiz, "resultado", "main-rojo",
-                     f"[encargo] main {sha[:12]} está en rojo y sin evidencia: {'; '.join(fallos[:8])}; "
-                     "las PR esperan el arreglo, sin revertir",
-                     pm=buzones.get("urgencias") or buzones.get("po"))
+        destino = buzones.get("urgencias") or buzones.get("po")
+        raise ValueError(
+            "BLOQUEADOR RUST-93B2-HUBS: `ruteo.enviar` no tiene op de puente "
+            "(`relay-avisos::envio::enviar` existe en Rust pero `relay notice` no lo expone; "
+            "haría falta una op nueva que replique `routing.enviar` —destinos, dedup, "
+            "`inbox send`—; NO reimplementarlo en Python): no se puede avisar "
+            f"[encargo] main-rojo a {destino} (clase=resultado, remitente=main-rojo, "
+            f"head={sha[:12]}, fallos={'; '.join(fallos[:8])})")
         with open(marca, "w", encoding="utf-8") as f:
             f.write(sha + "\n")
     except Exception:

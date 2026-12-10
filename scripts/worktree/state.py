@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from core.paths import QUEUE_DIRNAME
 from core.worktree_marker import MARKER, _gitdir, gitdir, metadata  # CORTE-CAPAS-CORE: capa 0
 from core.records import (FINAL, LANZAR_DIR, SIN_ENTREGA, _id, _line_path,
-                          launch_records, line, recibos)  # CORTE-CAPAS-MAILBOX: capa 0
+                          _recibos_de, launch_records, line, recibos)  # CORTE-CAPAS-MAILBOX: capa 0
 from core import receipt_contract as _contrato  # CIERRE-COMANDO-HERRAMIENTA: única fuente del nombre de la herramienta
 import harness as puerto  # CIERRE: única fuente de la ruta de adapters
 
@@ -265,15 +265,14 @@ class IndiceRecibos:
     """
 
     def __init__(self, root: str):
-        # RUST-70-STATUS: the board is native; receipts come from the store.
+        # RUST-70-STATUS: the board is native; receipts come from core.records.
 
         self.root = root
         self.lanzamientos = launch_records(root)
         por_id = {e.get("id"): e for e in self.lanzamientos}
         self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
-        from messaging import store as puente  # perezoso: el puente lee por relay-log
         import board.auto_close as _parseo  # perezoso: status ya es nativo; el parseo puro sigue en auto_close
-        for pid, (datos, _path) in puente._recibos_de(root).items():
+        for pid, (datos, _path) in _recibos_de(root).items():
             if datos.get("status") in SIN_ENTREGA:
                 continue
             triple = (pid, datos, por_id.get(pid) or {})

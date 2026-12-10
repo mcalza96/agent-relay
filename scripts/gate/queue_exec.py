@@ -47,7 +47,7 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     texto = f"{etiqueta} {linea_estado(root, avisado, integra=integra)}"
     destinos = [pedido.get("quien"), po if pedido.get("tipo") == "merge" else None]
     destinos = list(dict.fromkeys(d for d in destinos if d))
-    resultado = None; clave = ruteo.hecho_merge(pedido["pr"], pedido["head"], "ok") if pedido.get("tipo") == "merge" and estado == "ok" and pedido.get("head") else None
+    resultado = None; clave = {"hecho": "merge", "objeto": f"PR {pedido['pr']}", "head": f"{pedido['head']} · ok"} if pedido.get("tipo") == "merge" and estado == "ok" and pedido.get("head") else None
     for buzon in destinos:
         try:
             # GATE-ROJO-DESPIERTA (dueño 12-09): un rojo de entrega pide rehacer y despierta al PM;

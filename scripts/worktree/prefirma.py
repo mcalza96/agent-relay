@@ -83,39 +83,3 @@ def chequear(project: str, base: str, head: str, *, commits=()) -> dict:
     return rust_puente.llamar("rules", {"op": "presign.chequear", "entrada": entrada})
 
 
-def aplicar(root: str, entry: dict, data: dict) -> tuple[dict | None, object]:
-    """M-92236/M-92237: el hook completo de `registrar-pr`, fuera de `register.py`.
-
-    Corre `prefirma_de_pr`, escribe detalles y avisos en el recibo **solo** a
-    through `proyectar_recibo` (MOTOR-RECIBO-UNICO, M-5935), returns the PR to the PM
-    con el hallazgo literal si hay devoluciones y entrega una función que
-    envuelve el cuerpo con la marca compacta (M-92207), sumando su margen antes
-    de armarlo. Sin devolución, el resultado es el dict de `chequear`; con
-    devolución, `None` y el aviso al PO no se emite.
-    """
-    from worktree import approvals as aprobaciones
-    from worktree.state import receipt
-    from messaging.store import proyectar_recibo
-    import messaging.routing as ruteo
-
-    resultado = aprobaciones.prefirma_de_pr(root, entry, data)
-    registro = {"detalles": list(resultado.get("detalles", [])),
-                "avisos": list(resultado.get("avisos", []))}
-    if (registro["detalles"] or registro["avisos"]) and receipt(root, entry["id"]).is_file():
-        proyectar_recibo(root, entry["id"], None, prefirma=registro)
-    if resultado["devoluciones"]:
-        ruteo.devolucion_prefirma(root, entry, data, resultado)
-        return None, None
-    etiqueta, marca = "[encargo] ", " {clase:firma}"  # la marca la agrega ruteo.enviar
-    marca_prefirma = ruteo.marca_prefirma(resultado)
-    extra = len(" · ") + len(marca_prefirma) if marca_prefirma else 0
-    margen = len(etiqueta) + len(marca) + extra
-
-    def envolver(cuerpo, *args, **kwargs):
-        """Arma el margen y envuelve el cuerpo con la marca; el constructor se pasa aparte."""
-        if callable(cuerpo):
-            kwargs["margen"] = kwargs.get("margen", 0) + margen
-            cuerpo = etiqueta + cuerpo(*args, **kwargs)
-        return ruteo.texto_con_prefirma(cuerpo, resultado)
-
-    return resultado, envolver

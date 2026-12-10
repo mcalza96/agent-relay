@@ -20,7 +20,7 @@ Lo no soportado se declara: cada funcion devuelve una linea que lo dice y
 no finge la capacidad ausente (`NoSoportado`). Sin reloj que medir (ultimo
 turno sin `cuando`) no se prueba nada: ante la duda no se toca.
 
-Solo stdlib mas el nucleo (`inbox`, `pm_sessions`, `wake_core`,
+Solo stdlib mas el nucleo (`launch_records`, `pm_sessions`, `wake_core`,
 `wake_nucleo`). No nombra ningun harness.
 """
 from __future__ import annotations
@@ -32,11 +32,11 @@ import time
 
 from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitivas bajas (capa 0)
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
+from core.records import launch_records  # RUST-93B2-HUBS: el lector unico vivo (inbox lo reexportaba)
 
 sys.path.insert(0, str(_paths.SCRIPTS))
 import messaging.to_owner as al_dueno  # noqa: E402
 import harness as puerto  # noqa: E402
-import messaging.mailbox as inbox  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
 import wakeup.wake_core as wake_core  # noqa: E402
@@ -194,6 +194,20 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
     return lines
 
 
+def _devs_procesados(root: str) -> set[str]:
+    """Devs que reap ya proceso (`.aviso-dev` de la cola): stdlib puro.
+
+    RUST-93B2-HUBS: misma lectura que `launch_queue.devs_procesados`
+    (abrir, lineas no vacias, ausente = vacio); `launch_queue` sigue
+    importando `messaging.store`, asi que no se puede usar como puente.
+    """
+    try:
+        with open(os.path.join(_paths.queue_dir(root), ".aviso-dev"), encoding="utf-8") as f:
+            return {line.strip() for line in f if line.strip()}
+    except FileNotFoundError:
+        return set()
+
+
 def reap_borrados(h, root: str, en_seco: bool = False,
                   ahora_ms: int | None = None, sesiones=None) -> list[str]:
     """Archiva y borra sesiones que ya cumplieron su funcion.
@@ -207,7 +221,7 @@ def reap_borrados(h, root: str, en_seco: bool = False,
     inactividad = wake_core.topes(root)["inactividad_min"]
     gr = _gestion(root)
     destino = os.path.join(gr, ".sesiones")
-    lanzar = {e.get("session"): e.get("pm") for e in inbox.launch_records(root)
+    lanzar = {e.get("session"): e.get("pm") for e in launch_records(root)
               if e.get("session")}
     try:
         if sesiones is None:
@@ -246,13 +260,13 @@ def reap_borrados(h, root: str, en_seco: bool = False,
                 continue
             if _ocupada(s["id"]) or _reciente(s["id"]):
                 return True
-            if (s["id"] not in inbox.devs_procesados(root)
+            if (s["id"] not in _devs_procesados(root)
                     and (s.get("rol") == "dev" or s["id"] in lanzar)):
                 return True
         return False
 
     devs: list[tuple[str, str]] = []
-    for sid in sorted(inbox.devs_procesados(root)):
+    for sid in sorted(_devs_procesados(root)):
         if sid not in info and sid not in lanzar:
             continue  # en .aviso-dev sin lanzamiento ni sesion en este buzon:
             # el puerto lo informa como muerta pero no hay nada que archivar

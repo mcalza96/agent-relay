@@ -42,6 +42,8 @@ import time
 
 from worktree import state as dev_worktree
 
+from core.records import launch_records  # RUST-93B2-HUBS: inbox.launch_records es este mismo objeto
+
 CLIENT = re.compile(r"\(\d+\)|\[local\]")
 OLDER_POR_DEFECTO = 24.0  # el `--older-than` de siempre; lo reusa el barrido del núcleo
 
@@ -168,11 +170,11 @@ def _barrido_cierre(repo: str, meta: dict, path: str, dry: bool,
                     busy: set[str], older: float, now: float) -> str | None:
     """Sweep line for a dev worktree: the engine decides, `worktree.close` acts."""
     from core import rust_puente; from worktree import close as cierre
-    import messaging.mailbox as inbox, wakeup.wake_loop as wake_nucleo
+    import wakeup.wake_loop as wake_nucleo
     root = os.path.join(meta["gestion"], "inbox") if meta.get("gestion") else ""
     ilegibles: list = []
     data = {rid: d for rid, d, _ in dev_worktree.recibos(root, ilegibles)}.get(meta.get("id"), {}) if root else {}
-    entry = next((e for e in inbox.launch_records(root) if e.get("id") == meta.get("id")), None) if root else None
+    entry = next((e for e in launch_records(root) if e.get("id") == meta.get("id")), None) if root else None
     terminal = entry is not None and wake_nucleo.estado_pedido(entry, root) == "terminal"
     if not data and meta.get("id") not in {os.path.basename(p)[:-len(".delivery")] for p in ilegibles}: return None if terminal else f"kept {path}: entrega aislada pendiente de cierre verificado"
     estado, commit = data.get("status", "sin_recibo"), data.get("commit", "")

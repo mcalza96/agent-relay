@@ -1,17 +1,20 @@
 """Entrega de un pedido (prepare/deliver) y validación de su base."""
 from __future__ import annotations
 
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
+import fcntl
 import json
 import os
 import sys
+import threading
 from gate import runner as _gate
 from worktree import evidence as _evidencia
 from worktree import early_rules as _tempranas
 from worktree.pr_boundary import _conciliar_frontera
 from worktree.state import _commit, _entry, clase_del_pedido, git, receipt
-from messaging.store import proyectar_recibo
+from core.records import launch_records
+from core.records import vivo as _vivo
 
 def _blob(project: str, base: str, relative: str) -> str:
     """Contenido de una entrada en el commit base; el lote se lee aquí, dentro de la costura."""
@@ -28,6 +31,111 @@ def _motor(op: str, **payload) -> dict:
     if answer.get("refusal"):
         raise ValueError(answer["refusal"])
     return answer
+
+
+# Cola: el mismo candado de la cola que usaba el store retirado (mismo archivo
+# `core.paths.queue_dir(root)/QUEUE_LOCK`, flock exclusivo, sin anidar en el hilo),
+# para excluirse con los escritores que aún pasan por `store` (p. ej. `gate/queue_exec`).
+_hilo_candado = threading.local()
+
+
+@contextmanager
+def _candado_cola(root: str):
+    if getattr(_hilo_candado, "activo", False):
+        raise ValueError("launch_lock already taken in this thread: it does not nest")
+    from core import paths as _rutas
+    candado = os.path.join(_rutas.queue_dir(str(root)), _rutas.QUEUE_LOCK)
+    os.makedirs(os.path.dirname(candado), exist_ok=True)
+    with open(candado, "a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        _hilo_candado.activo = True
+        try:
+            yield
+        finally:
+            _hilo_candado.activo = False
+
+
+# Sufijos que `store._cuerpo_recibo` mandaba en el puente (mismo orden).
+_SUFIJOS_RECIBO = (".json.discarded", ".json.blocked", ".claim", ".json", ".delivery")
+
+
+def _proyectar_recibo(root: str, pid: str, a: str | None = None, **datos) -> dict:
+    """Compat local del `proyectar_recibo` de la cola para entregar.
+
+    Mismo candado, misma foto CAS (`_esperado`), mismo cuerpo (`id`, `datos` sin
+    claves `_`, `inbox`, `actor`, `origen`) y mismo `request transition`. Los
+    chequeos de tabla (terminales, movibles, `closed`, `en_gate`) ya no se
+    duplican aquí: los posee el puente (`relay-log::proyectar_recibo`).
+    """
+    cambio = datos.pop("_cambio", "el recibo cambió durante la transición; reintenta")
+    esperado = datos.pop("_esperado", None)
+    if "status" in datos:
+        raise ValueError("proyectar_recibo: the state goes in `a`, not in the data")
+    with _candado_cola(root):
+        ruta = str(receipt(root, pid))
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                vigente = json.load(f)
+        except OSError:
+            vigente = {}
+        if not isinstance(vigente, dict):
+            vigente = {}
+        if esperado is not None and vigente != esperado:
+            raise ValueError(cambio)
+        vigente.setdefault("id", pid)
+        if a is not None:
+            vigente["status"] = a
+        vigente.update(datos)
+        nombre = os.path.basename(ruta)
+        carga = {k: v for k, v in vigente.items() if not k.startswith("_")}
+        carga["id"] = nombre.split(".json")[0].split(".delivery")[0]
+        carga["_sufijo"] = next((s for s in _SUFIJOS_RECIBO if ruta.endswith(s)), "")
+        carga["_ruta"] = ruta
+        cuerpo = {"id": pid, "datos": carga, "inbox": str(root),
+                  "actor": vigente.get("por") or vigente.get("actor") or "relay-py",
+                  "origen": "worktree.delivery"}
+        try:
+            from core import rust_puente
+            return rust_puente.llamar("request transition", cuerpo)
+        except RuntimeError as exc:
+            raise ValueError(f"projection of {pid} failed: {exc}") from exc
+
+
+def _estado_pedido(root: str, entry: dict) -> str:
+    """Vida de un pedido (`motor vida.estado`); la decide el puente.
+
+    Si la decisión llega al puerto (`harness: true`), fail-closed a `lanzado`:
+    sin puerto no se inventa vida ni muerte (igual que `store` sin puerto).
+    """
+    respuesta = _motor("vida.estado", root=str(root), entry=entry)
+    if respuesta.get("harness"):
+        return "lanzado"
+    return respuesta["estado"]
+
+
+def _aviso_listo(root: str, entry: dict, request_id: str, sha: str, puerta: str) -> None:
+    """BLOQUEADOR RUST-93B2-HUBS: `ruteo.enviar` no tiene op de puente.
+
+    `relay-avisos::envio::enviar` ya existe en Rust, pero `relay notice`
+    (`crates/relay-cli/src/cmd/notice.rs`: solo ops `ruteo.tabla/validar/modo/
+    despierta/clase_de`, `autorizacion.*`, `identidad.*`, `dueno.*`, `resuelto.*`)
+    y `relay-engine/src/puente.rs` no exponen ningún `enviar`. Haría falta una op
+    nueva (p. ej. `ruteo.enviar`) que reciba `{clase, remitente, texto, ticket, pr,
+    pm, objeto, head, hecho}` y replique `routing.enviar`: modo consultable →
+    JSONL, destinos por clase, repliegue al asistente, dedup `(clase, objeto,
+    head, buzón)`, ventana de hechos, marcado `{clase:…}` e `inbox send` por
+    buzón. NO reimplementarlo en Python (espejo prohibido): entregar sin el
+    `[listo]` al PM sigue siendo error, como antes. Al exponer la op, este helper
+    llama al puente y el flujo de abajo vuelve a correr.
+    """
+    _ = root
+    ticket = entry.get("ticket") or request_id
+    motivo = (f"sin op de puente para ruteo.enviar (clase=tecnico, remitente=dev_worktree, "
+              f"pm={entry.get('pm')}, ticket={ticket}, objeto={ticket}, head={sha}): "
+              f"[listo] {ticket} {sha} {puerta}")
+    print(f"entregar: [listo] notice to the PM failed ({motivo}); delivery not recorded",
+          file=sys.stderr)
+    raise ValueError(f"delivery without [listo] notice to the PM: {motivo}")
 
 
 def pedido_vivo(root: str, request_id: str) -> dict:
@@ -63,15 +171,13 @@ def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
 
 def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> None:
     """Único escritor de `superseded` (SUPERSEDE-AL-ENTREGAR); RUST-60: `delivery.superseded` elige."""
-    import messaging.mailbox as inbox
-    from messaging import store as _estado
     previos = _motor("delivery.superseded", root=str(root), entry=entry, id=request_id,
-                     records=inbox.launch_records(root))["records"]
+                     records=launch_records(root))["records"]
     for prev in previos:  # un dev vivo se detiene como `descartar --detener`
-        if _estado.vivo(_estado.estado_recibo(root, prev)):
+        if _vivo(_estado_pedido(root, prev)):
             from worktree import close as _cierre
             _cierre._detener(root, prev)
-        proyectar_recibo(root, prev["id"], "superseded", superseded_by=request_id)
+        _proyectar_recibo(root, prev["id"], "superseded", superseded_by=request_id)
         with suppress(ValueError):
             _motor("recursos.superseded", root=str(root), id=prev["id"])
 
@@ -81,10 +187,9 @@ def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde") 
 
     La llama `deliver` y el worker tras el gate verde; las validaciones de contenido ya corrieron en fase 1.
     """
-    import messaging.mailbox as inbox
     entry = pedido_vivo(root, request_id)
     sha = _commit(entry["project"], sha)
-    with inbox.launch_lock(root):
+    with _candado_cola(root):
         if git(entry["directory"], "rev-parse", "HEAD") != sha or sha == entry["base"]:
             raise ValueError("el HEAD cambió durante el gate; repite la entrega")
         git(entry["project"], "merge-base", "--is-ancestor", entry["base"], sha)
@@ -96,15 +201,9 @@ def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde") 
     # TRANSICION-UNICA: el único escritor toma el candado, relee y valida.
     campos = {k: v for k, v in data.items() if k != "id"}
     foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar
-    try:  # entregar emits [listo] on accept (SHA + gate state); devs never send it by hand
-        import messaging.routing as ruteo
-        ticket = entry.get("ticket") or request_id
-        ruteo.enviar(root, "tecnico", "dev_worktree", f"[listo] {ticket} {sha} {puerta}",
-                     pm=entry.get("pm"), ticket=request_id, objeto=ticket, head=sha)
-    except Exception as exc:  # a failed notice stays visible, never silent
-        print(f"entregar: [listo] notice to the PM failed ({exc}); delivery not recorded", file=sys.stderr)
-        raise ValueError(f"delivery without [listo] notice to the PM: {exc}") from exc
-    vigente = proyectar_recibo(root, request_id, "delivered", _esperado=foto, **campos)
+    # entregar emite [listo] al aceptar (SHA + estado del gate); ningún dev lo manda a mano
+    _aviso_listo(root, entry, request_id, sha, puerta)
+    vigente = _proyectar_recibo(root, request_id, "delivered", _esperado=foto, **campos)
     with suppress(ValueError):
         _motor("recursos.delivered", root=str(root), id=request_id)
     _superseder_entregas_anteriores(root, entry, request_id)
