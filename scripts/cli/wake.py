@@ -9,13 +9,64 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 
-import launcher.background_cost as costo_fondo  # noqa: E402
 import wakeup.wake as despertar  # noqa: E402
 import harness as puerto  # noqa: E402
 import wakeup.wake_core as wake_core  # noqa: E402
 import sweep.watch as vigilar  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
+
+
+def _recursos() -> dict:
+    """CPU y RSS propios+hijos para la fila de costo (background_cost._recursos).
+
+    Sin `resource` (o si falla) la fila se escribe sin esos campos, como antes.
+    """
+    try:
+        import resource
+    except ImportError:
+        return {}
+    try:
+        cpu_s, rss, ok = 0.0, 0, False
+        for quien in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN):
+            try:
+                uso = resource.getrusage(quien)
+            except Exception:
+                continue
+            ok = True
+            cpu_s += uso.ru_utime + uso.ru_stime
+            rss = max(rss, uso.ru_maxrss)
+        if not ok:
+            return {}
+        divisor = 1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0
+        return {"cpu_ms": round(cpu_s * 1000.0, 3),
+                "rss_max_mb": round(rss / divisor, 3)}
+    except Exception:
+        return {}
+
+
+def _anotar_costo(tarea: str, root: str, t0_ms: float, resultado: str | None = None,
+                  linea: str | None = None) -> None:
+    """La fila la escribe `relay costo_fondo` (nativo, PY-CUT-LAUNCHER-BOARD).
+
+    Sin `resultado`, el nativo clasifica `linea` igual que `clasificar`.
+    Best-effort: nunca tumba la pasada.
+    """
+    try:
+        from core import rust_puente
+        carga = {"op": "costo.anotar", "tarea": tarea, "root": str(root),
+                 "t0_ms": t0_ms, "ppid": os.getppid()}
+        if resultado is not None:
+            carga["resultado"] = resultado
+        elif linea is not None:
+            carga["linea"] = linea
+        else:
+            carga["resultado"] = "omitido: sin linea"
+        carga.update(_recursos())
+        rust_puente.llamar("costo_fondo", carga)
+    except Exception:
+        pass
 
 _MOD = None
 
@@ -67,14 +118,14 @@ def main(argv: list[str] | None = None) -> int:
         if len(args) == 3 and not en_seco:
             print("uso: wake.py --reap <repo> [--en-seco]", file=sys.stderr)
             return 2
-        t0 = costo_fondo.ahora_ms()
+        t0 = time.time() * 1000.0
         root = wake_nucleo.mailbox_root(args[1])
         repo = d._repo_principal(args[1], root)
         root = wake_nucleo.mailbox_root(repo)
         candado = wake_nucleo._reap_try_lock(repo)
         if candado is None:
             msg = "otro reap en curso, se omite este reap"
-            costo_fondo.anotar("reap", root, t0, "omitido: otro-reap")
+            _anotar_costo("reap", root, t0, "omitido: otro-reap")
             print(msg)
             return 0
         try:
@@ -86,11 +137,11 @@ def main(argv: list[str] | None = None) -> int:
                     propios=[("pty", lambda: _puerto_mod()._vigilar_pty(repo, en_seco=en_seco))])
 
             resultado = d._ciclo_incremental(repo, root, correr, db_path=d.DB, en_seco=en_seco)
-            costo_fondo.anotar("reap", root, t0, "hizo")
+            _anotar_costo("reap", root, t0, "hizo")
             if en_seco:
                 print(f"reap en seco: {resultado['duracion_s']:.1f} s")
         except Exception:
-            costo_fondo.anotar("reap", root, t0, "error")
+            _anotar_costo("reap", root, t0, "error")
             raise
         finally:
             candado.close()
@@ -100,9 +151,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     root, pm = wake_nucleo.mailbox_root(args[0]), args[1]
     d._buzon().path_of(root, pm)
-    t0 = costo_fondo.ahora_ms()
+    t0 = time.time() * 1000.0
     linea = d._run(root, pm)
-    costo_fondo.anotar("despertar", root, t0, costo_fondo.clasificar(linea))
+    _anotar_costo("despertar", root, t0, linea=linea)
     print(linea)
     return 0
 

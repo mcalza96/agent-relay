@@ -30,6 +30,8 @@ mod away;
 mod check_report;
 #[path = "cmd/config.rs"]
 mod config;
+#[path = "cmd/costo_fondo.rs"]
+mod costo_fondo;
 #[path = "cmd/deploy.rs"]
 mod deploy;
 #[path = "cmd/despertar.rs"]
@@ -792,6 +794,13 @@ fn main() {
         "lanzables" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(lanzables::run(&args));
+        }
+        // PY-CUT-LAUNCHER-BOARD: the background cost ledger is native
+        // (`resumen` aggregates, `anotar` appends, `--payload-json`
+        // serves the Python callers through `costo.anotar`).
+        "costo_fondo" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(costo_fondo::run(&args));
         }
         // RUST-91A-LANZADOR: the launcher consumer and its dev watcher.
         "lanzar" => std::process::exit(lanzar::run(&remaining(&matches, subcommand))),
