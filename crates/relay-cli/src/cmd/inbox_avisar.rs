@@ -1,7 +1,7 @@
 //! `relay inbox avisar` (RUST-93B2-HUBS-OPS B1): the production door over
 //! [`relay_avisos::envio::enviar`] (routing + dedup + replacement + wake).
 //!
-//! Python callers (`gate/queue_exec`, `sweep/watch`, `sweep/skill_sync`,
+//! Python callers (`sweep/watch`, `sweep/skill_sync`,
 //! `cli/relay`, `board/launchable`, `worktree/delivery`,
 //! `worktree/evidence`) invoke this subcommand instead of importing
 //! `messaging.routing`: no routing logic stays in Python. The notice world

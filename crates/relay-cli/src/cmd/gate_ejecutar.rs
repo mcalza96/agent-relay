@@ -1,0 +1,1107 @@
+//! `relay gate_cola ejecutar <gestion> <id>` (PY-CUT-R1A): one claimed queue
+//! row, natively.
+//!
+//! Dispatch over the native callees: `entrega` runs `delivery::deliver` and
+//! then projects the receipt; `merge` runs the fusion chain
+//! (`merge_cadena::fusionar`, the same chain `dev_worktree fusionar` runs)
+//! with the full suite as its gate, then `cerrar_tras_merge`. Notices go
+//! through `relay-avisos::envio` (`linea_estado` text) and
+//! `relay-request::alarmas`; the row lifecycle (claim, record, terminar,
+//! retry, wake) reuses `relay-gate`. The child closes its own row, like the
+//! Python worker this replaces (`scripts/gate/queue_exec.py`, deleted).
+#![forbid(unsafe_code)]
+
+use relay_gate::cola::Entrada;
+use relay_gate::{
+    cola_estado, cola_io, cola_linea, cola_reintento, delivery,
+    evidencia::{self, FilaJuez},
+};
+use relay_git::arbol::{Git, GitCli};
+use relay_git::fusion::traer_main;
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+
+const USO: &str = "uso: relay gate_cola ejecutar <gestion> <id>";
+
+fn texto(fila: &Entrada, clave: &str) -> Option<String> {
+    fila.resto
+        .get(clave)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn primera(texto: &str) -> String {
+    texto
+        .trim()
+        .lines()
+        .next()
+        .filter(|l| !l.is_empty())
+        .unwrap_or("error")
+        .to_string()
+}
+
+/// The two gates of the queue; production runs the native callees, tests
+/// script the answers after consulting their fake forge and fake git.
+pub(crate) trait Puertas {
+    /// One claimed delivery row: `(estado, detalle)`.
+    fn entrega(&self, gestion: &Path, fila: &Entrada) -> (String, String);
+    /// One claimed merge row: `(estado, detalle)`.
+    fn fusion(&self, gestion: &Path, fila: &Entrada) -> (String, String);
+}
+
+/// Production gates over the real git, forge, mailboxes and book.
+pub(crate) struct Produccion {
+    /// Skill checkout the gate trees run under.
+    pub(crate) tool: PathBuf,
+}
+
+fn proyecto_de(fila: &Entrada) -> PathBuf {
+    PathBuf::from(cola_reintento::proyecto(fila))
+}
+
+fn raiz_de(fila: &Entrada) -> Option<PathBuf> {
+    texto(fila, "root").map(PathBuf::from)
+}
+
+fn ahora_iso() -> String {
+    relay_engine::consumidor::ahora_iso()
+}
+
+fn ahora_ts() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+impl Puertas for Produccion {
+    fn entrega(&self, gestion: &Path, fila: &Entrada) -> (String, String) {
+        let sha = fila
+            .sha
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or_else(|| fila.head.clone())
+            .unwrap_or_default();
+        let req = delivery::Request {
+            project: proyecto_de(fila),
+            gestion: gestion.to_path_buf(),
+            head: sha.clone(),
+            ticket: fila.ticket.clone(),
+            pr: fila.pr,
+            gate_base: texto(fila, "gate_base"),
+            class: fila.clase.clone().unwrap_or_else(|| "mejora".to_string()),
+            wait_s: fila
+                .resto
+                .get("espera_s")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
+            sha_dev: texto(fila, "sha_dev"),
+            ..delivery::Request::default()
+        };
+        let informe = match delivery::deliver(&req, &GitCli, &self.tool) {
+            Ok(informe) => informe,
+            Err(e) => return ("error".to_string(), primera(&e.to_string())),
+        };
+        match informe.outcome {
+            delivery::Outcome::Ok => {
+                if let Err(e) = proyectar_entregado(fila, &sha) {
+                    return ("error".to_string(), primera(&e));
+                }
+                ("ok".to_string(), String::new())
+            }
+            delivery::Outcome::Red { detail, .. } => ("rojo".to_string(), primera(&detail)),
+            delivery::Outcome::Timeout { detail } => ("interrumpido".to_string(), primera(&detail)),
+            delivery::Outcome::NoResults { detail } => (
+                "interrumpido".to_string(),
+                format!("{}: {}", cola_reintento::SIN_RESULTADOS, primera(&detail)),
+            ),
+        }
+    }
+
+    fn fusion(&self, gestion: &Path, fila: &Entrada) -> (String, String) {
+        let (root, pr, head) = match (
+            raiz_de(fila),
+            fila.pr,
+            fila.head.clone().filter(|h| !h.is_empty()),
+        ) {
+            (Some(root), Some(pr), Some(head)) => (root, pr, head),
+            _ => {
+                return (
+                    "error".to_string(),
+                    "merge row without root, pr or head".to_string(),
+                )
+            }
+        };
+        let project = proyecto_de(fila);
+        let base = match texto(fila, "base").filter(|b| !b.is_empty()) {
+            Some(base) => base,
+            None => match traer_main(&GitCli, &project) {
+                Ok(sha) => sha.as_str().to_string(),
+                Err(e) => return ("error".to_string(), primera(&e.to_string())),
+            },
+        };
+        let mundo = MundoFusion {
+            project: project.clone(),
+            gestion: gestion.to_path_buf(),
+            tool: self.tool.clone(),
+            numero: pr,
+            fila: fila.id.clone(),
+        };
+        let vista = relay_git::fusion::VistaPr::default();
+        let paso = relay_engine::merge_cadena::Paso {
+            project: &project,
+            gestion,
+            numero: pr,
+            head: &head,
+            vista: &vista,
+        };
+        let fusion = match relay_engine::merge_cadena::fusionar(&GitCli, &paso, base, &mundo) {
+            Ok(relay_engine::merge_cadena::Fin::Empujado(f)) => f,
+            Ok(relay_engine::merge_cadena::Fin::Rojo(detalle)) => {
+                let _ = veredicto_cohorte(&root, pr, &head, false);
+                return ("rojo".to_string(), primera(&detalle));
+            }
+            Ok(relay_engine::merge_cadena::Fin::Tope(detalle)) => {
+                return ("interrumpido".to_string(), primera(&detalle));
+            }
+            Ok(relay_engine::merge_cadena::Fin::Conflicto(detalle)) => {
+                return ("error".to_string(), primera(&detalle));
+            }
+            Err(e) if e.contains("cambió durante el gate") => {
+                return ("reemplazado".to_string(), primera(&e));
+            }
+            Err(e) => return ("error".to_string(), primera(&e)),
+        };
+        // The cohort takes the verdict as an event; a legacy tree reports
+        // zero takers and the red notice below still goes out once.
+        let _ = veredicto_cohorte(&root, pr, &head, true);
+        match cerrar_merge(fila, &root, pr, &fusion) {
+            // I4: a merge never lands silently; the fusion names the run
+            // when the close leaves no constancy of its own.
+            Ok(detalle) if detalle.is_empty() => ("ok".to_string(), format!("F {fusion}")),
+            Ok(detalle) => ("ok".to_string(), detalle),
+            Err(e) => ("error".to_string(), primera(&e)),
+        }
+    }
+}
+
+/// The gate behind a merge chain: the full suite, like `fusionar` runs it.
+struct MundoFusion {
+    project: PathBuf,
+    gestion: PathBuf,
+    tool: PathBuf,
+    numero: u64,
+    fila: String,
+}
+
+impl relay_engine::merge_cadena::Mundo for MundoFusion {
+    fn puerta(&self, fusion: &str, base: &str) -> relay_engine::merge_cadena::Puerta {
+        use relay_engine::merge_cadena::Puerta;
+        let req = delivery::FullRequest {
+            project: self.project.clone(),
+            gestion: self.gestion.clone(),
+            head: fusion.to_string(),
+            pr: Some(self.numero),
+            gate_base: Some(base.to_string()),
+            class: "mejora".to_string(),
+            stage: Some("mergear".to_string()),
+            ..delivery::FullRequest::default()
+        };
+        match delivery::full(&req, &GitCli, &self.tool).map(|r| r.outcome) {
+            Ok(delivery::Outcome::Ok) => Puerta::Verde,
+            Ok(delivery::Outcome::Timeout { detail }) => Puerta::Tope(primera(&detail)),
+            Ok(delivery::Outcome::Red { failures, detail }) => {
+                let pedido = relay_gate::heredado::pedido(
+                    &self.project,
+                    &self.gestion,
+                    &self.tool,
+                    base,
+                    &failures,
+                );
+                let en_base = pedido
+                    .ok()
+                    .and_then(|p| relay_gate::heredado::fallan_en_base(&p, &GitCli));
+                match relay_gate::heredado::heredados(&failures, en_base.as_ref()) {
+                    Some(heredados) => {
+                        eprintln!(
+                            "aviso: rojo heredado de la base {base:.12}, la F pasa: {heredados:?}"
+                        );
+                        Puerta::Verde
+                    }
+                    None => Puerta::Rojo(primera(&detail)),
+                }
+            }
+            Ok(delivery::Outcome::NoResults { detail }) => Puerta::Rojo(primera(&detail)),
+            Err(e) => Puerta::Rojo(primera(&e.to_string())),
+        }
+    }
+
+    fn head_actual(&self) -> Option<String> {
+        relay_git::github::pulls::identidad(
+            &relay_git::github::GhCli,
+            self.project.to_str()?,
+            self.numero,
+            false,
+        )
+        .ok()
+        .map(|id| id.head.as_str().to_string())
+    }
+
+    fn turno(&self, _base: &str) -> Option<String> {
+        None
+    }
+
+    fn publicar(&self, campos: Value) {
+        let Value::Object(campos) = campos else {
+            return;
+        };
+        let (gestion, id) = (self.gestion.clone(), self.fila.clone());
+        let _ = cola_io::con_bloqueo(&gestion, || {
+            let mut filas = cola_io::leer(&gestion)?;
+            for fila in filas.iter_mut().filter(|f| f.id == id) {
+                fila.resto.extend(campos.clone());
+            }
+            cola_io::escribir(&gestion, &filas)
+        });
+    }
+}
+
+/// Best-effort cohort event for a merge verdict (`gate.veredicto_merge`).
+fn veredicto_cohorte(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
+    match relay_engine::alarma_merge::op_veredicto(&json!({
+        "root": root, "pr": pr, "head": head, "verde": verde,
+    })) {
+        Ok(salida) => salida.get("cohorte").and_then(Value::as_u64).unwrap_or(0) as usize,
+        Err(e) => {
+            eprintln!("aviso: veredicto {pr}/{head}: {e}");
+            0
+        }
+    }
+}
+
+/// Close after the push: the line or the request, natively.
+fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<String, String> {
+    use crate::dev_worktree_tras_merge::Merge;
+    let id = blame_id(fila, root, pr);
+    let candados = texto(fila, "origen_candados").or_else(|| texto(fila, "candados_ok"));
+    let cierre = Merge::nuevo(&id, pr, fusion, candados.as_deref());
+    if let Some(linea) = linea_origen(fila) {
+        let head = fila.head.clone().filter(|h| !h.is_empty());
+        return crate::dev_worktree_tras_merge::cerrar_tras_merge_linea(
+            root,
+            &linea,
+            &cierre,
+            head.as_deref(),
+        )
+        .map(constancia);
+    }
+    crate::dev_worktree_tras_merge::cerrar_tras_merge(root, &cierre).map(constancia)
+}
+
+/// The request the push closes: the origin's request, else the line's first.
+fn blame_id(fila: &Entrada, root: &Path, pr: u64) -> String {
+    if let Some(id) = texto(fila, "request_id") {
+        return id;
+    }
+    if let Some(origen) = fila.resto.get("origen") {
+        if let Some(id) = origen.get("request_id").and_then(Value::as_str) {
+            return id.to_string();
+        }
+        if origen.get("linea").and_then(Value::as_str).is_some() {
+            let pedidos = relay_request::recibos::pedidos_de_pr(root, pr);
+            let todos = relay_request::recibos::leer_recibos(root);
+            let linea = linea_origen(fila).unwrap_or_default();
+            if let Some(id) = pedidos.into_iter().find(|id| {
+                todos
+                    .get(id)
+                    .and_then(|d| d.get("linea"))
+                    .and_then(Value::as_str)
+                    == Some(linea.as_str())
+            }) {
+                return id;
+            }
+        }
+    }
+    fila.ticket.clone().unwrap_or_default()
+}
+
+fn linea_origen(fila: &Entrada) -> Option<String> {
+    fila.resto
+        .get("origen")?
+        .get("linea")?
+        .as_str()
+        .map(str::to_string)
+}
+
+fn constancia(valor: Value) -> String {
+    valor
+        .get("cierre-pendiente")
+        .and_then(|p| p.get("motivo"))
+        .and_then(Value::as_str)
+        .map(|m| format!("cierre pendiente: {m}"))
+        .or_else(|| {
+            valor
+                .get("constancia")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+/// Project the delivered receipt after a green selection.
+fn proyectar_entregado(fila: &Entrada, sha: &str) -> Result<(), String> {
+    let (Some(root), Some(id)) = (raiz_de(fila), texto(fila, "request_id")) else {
+        return Ok(());
+    };
+    let pid = relay_core::ids::PedidoId::nuevo(&id).map_err(|e| e.to_string())?;
+    let ruta = relay_log::ruta_db(&root);
+    let mut base = relay_log::conectar(&ruta).map_err(|e| format!("no database ({e})"))?;
+    let mut datos = Map::new();
+    datos.insert("status".to_string(), Value::from("delivered"));
+    datos.insert("commit".to_string(), Value::from(sha));
+    if let Some(ticket) = fila.ticket.clone() {
+        datos.insert("ticket".to_string(), Value::from(ticket));
+    }
+    let origen = origen_unico(&base, &id);
+    relay_log::proyectar_recibo(
+        &mut base,
+        &root,
+        &pid,
+        &Value::Object(datos),
+        &ahora_iso(),
+        "gate-cola",
+        &origen,
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// `origen` is UNIQUE in `eventos`: number every write, like the other writers.
+fn origen_unico(base: &rusqlite::Connection, id: &str) -> String {
+    let n: i64 = base
+        .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
+            f.get(0)
+        })
+        .unwrap_or(1);
+    format!("gate-cola/{id}#{n}")
+}
+
+/// Whether the project motor integrates the delivery (MOTOR-ENCENDER).
+fn motor_integra(project: &Path) -> bool {
+    relay_config::proyecto::leer(project)
+        .ok()
+        .and_then(|c| c.motor)
+        .unwrap_or(false)
+}
+
+/// `rojo` becomes `rojo-base` when every failure of the row already fails on
+/// main: the PR waits for the fix, like `evidence.clasificar`.
+fn clasificar(gestion: &Path, fila: &Entrada, estado: &str) -> String {
+    if estado != "rojo" {
+        return estado.to_string();
+    }
+    let project = proyecto_de(fila);
+    if project.as_os_str().is_empty() {
+        return estado.to_string();
+    }
+    let shas = [fila.sha.clone(), fila.head.clone()];
+    let libro: Vec<Value> = std::fs::read_to_string(delivery::book_path(gestion))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    let fila_juez = libro
+        .iter()
+        .rev()
+        .filter_map(Value::as_object)
+        .map(|r| {
+            let mut juez = FilaJuez::desde_valor(&Value::Object(r.clone()));
+            juez.verde = delivery::green(r);
+            (r, juez)
+        })
+        .find(|(_, juez)| {
+            evidencia::rojo_real(juez)
+                && shas
+                    .iter()
+                    .flatten()
+                    .any(|s| &juez.sha == s || juez.sha_dev.as_deref() == Some(s.as_str()))
+        });
+    let Some((cruda, juez)) = fila_juez else {
+        return estado.to_string();
+    };
+    let _ = cruda;
+    let arbol = GitCli
+        .correr(&project, &["rev-parse", "refs/remotes/origin/main^{tree}"])
+        .unwrap_or_default();
+    if arbol.is_empty() {
+        return estado.to_string();
+    }
+    let nombre = project
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned());
+    let filas: Vec<FilaJuez> = libro
+        .iter()
+        .filter_map(Value::as_object)
+        .filter(|r| r.get("proyecto").and_then(Value::as_str) == nombre.as_deref())
+        .map(|r| FilaJuez {
+            verde: delivery::green(r),
+            ..FilaJuez::desde_valor(&Value::Object(r.clone()))
+        })
+        .collect();
+    let salida = evidencia::clasificar(estado, Some(&juez), &evidencia::fallos_en(&filas, &arbol));
+    if salida.base_roja {
+        "rojo-base".to_string()
+    } else {
+        estado.to_string()
+    }
+}
+
+/// Claim the row: owner, start and wait under the lock, like `_ejecutar_hijo`.
+fn reclamar(gestion: &Path, id: &str, dueno: u32) -> Result<(Entrada, f64), String> {
+    let ahora = ahora_ts();
+    cola_io::con_bloqueo(gestion, || {
+        let mut filas = cola_io::leer(gestion)?;
+        let Some(fila) = filas.iter_mut().find(|p| p.id == id) else {
+            return Err(relay_gate::Error::Payload("pedido ausente".to_string()));
+        };
+        fila.resto.insert("dueno".into(), json!(dueno));
+        fila.resto.insert("inicio".into(), json!(ahora_iso()));
+        fila.resto.insert("inicio_ts".into(), json!(ahora));
+        fila.resto.insert(
+            "espera_s".into(),
+            json!(((ahora - fila.encolado_ts).max(0.0) * 100.0).round() / 100.0),
+        );
+        let fila = fila.clone();
+        cola_io::escribir(gestion, &filas)?;
+        Ok((fila, ahora))
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Close the row: verdict, terminar, one retry, one notice, like the worker.
+fn cerrar(
+    gestion: &Path,
+    fila: &Entrada,
+    estado: &str,
+    detalle: &str,
+    inicio_ts: f64,
+    relay: Option<&Path>,
+    tool: &Path,
+) -> (String, String) {
+    let _ = cola_io::record_verdict(gestion, &fila.id, estado, detalle, ahora_ts());
+    let final_fila = cola_io::con_bloqueo(gestion, || {
+        let mut filas = cola_io::leer(gestion)?;
+        let clasificado = clasificar(gestion, fila, estado);
+        cola_estado::terminar(
+            &mut filas,
+            &fila.id,
+            &clasificado,
+            Some(detalle.to_string()),
+            inicio_ts,
+        );
+        cola_io::escribir(gestion, &filas)?;
+        Ok(filas.into_iter().find(|p| p.id == fila.id))
+    });
+    let Ok(Some(final_fila)) = final_fila else {
+        return (estado.to_string(), detalle.to_string());
+    };
+    if raiz_de(&final_fila).is_none()
+        || final_fila.resto.get("cierre-pendiente").is_some()
+        || fila.resto.get("_avisado").and_then(Value::as_bool) == Some(true)
+    {
+        return (
+            final_fila.estado.clone(),
+            texto(&final_fila, "detalle").unwrap_or_default(),
+        );
+    }
+    let ahora = ahora_iso();
+    match cola_reintento::reintentar(gestion, &final_fila, ahora_ts(), &ahora) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            avisar_fila(
+                gestion,
+                &final_fila,
+                &final_fila.estado,
+                detalle,
+                tool,
+                relay.map(Path::to_path_buf),
+            );
+        }
+        Err(e) => eprintln!("gate_cola ejecutar: reintento: {e}"),
+    }
+    (
+        final_fila.estado.clone(),
+        texto(&final_fila, "detalle").unwrap_or_default(),
+    )
+}
+
+/// Run one claimed row through the queue: claim, gate, verdict, close.
+pub(crate) fn ejecutar_una(
+    gestion: &Path,
+    id: &str,
+    puertas: &dyn Puertas,
+    relay: Option<&Path>,
+    tool: &Path,
+) -> Result<(String, String), String> {
+    let dueno = std::process::id();
+    let (fila, inicio_ts) = match reclamar(gestion, id, dueno) {
+        Ok(claimed) => claimed,
+        Err(e) => {
+            if let Some(relay) = relay {
+                relay_engine::merge_encolar::despertar_drenador(gestion, relay);
+            }
+            return Ok(("error".to_string(), e));
+        }
+    };
+    let (estado, detalle) = match fila.tipo.as_str() {
+        "entrega" => puertas.entrega(gestion, &fila),
+        "merge" => puertas.fusion(gestion, &fila),
+        otro => (
+            "error".to_string(),
+            format!("tipo de gate desconocido: {otro:?}"),
+        ),
+    };
+    let salida = cerrar(gestion, &fila, &estado, &detalle, inicio_ts, relay, tool);
+    if let Some(relay) = relay {
+        relay_engine::merge_encolar::despertar_drenador(gestion, relay);
+    }
+    Ok(salida)
+}
+
+/// One notice per fact, and the delivery back to its PM on red: the native
+/// `_avisar` (infra alarm, red merge alarm, or the status line by mail).
+pub(crate) fn avisar_fila(
+    gestion: &Path,
+    fila: &Entrada,
+    estado: &str,
+    detalle: &str,
+    tool: &Path,
+    relay: Option<PathBuf>,
+) -> Option<String> {
+    let root = raiz_de(fila)?;
+    let causa = if detalle.is_empty() {
+        texto(fila, "detalle").unwrap_or_default()
+    } else {
+        detalle.to_string()
+    };
+    let mundo =
+        relay_engine::alarma_merge::MundoAlarma::nuevo(&root, relay.clone(), tool.to_path_buf());
+    if estado == "interrumpido" && cola_reintento::sin_resultados(Some(fila), &causa) {
+        let entorno = relay_engine::avisos_real::EntornoReal {
+            root: root.clone(),
+            relay: relay.clone(),
+        };
+        return match relay_request::alarmas::alarma_infra_interrumpida(
+            &root, fila, &causa, &entorno,
+        ) {
+            Ok(texto) => texto,
+            Err(e) => {
+                eprintln!("aviso: infra {id}: {e}", id = fila.id);
+                None
+            }
+        };
+    }
+    if estado != "ok" && fila.tipo == "entrega" {
+        if let Some(id) = texto(fila, "request_id") {
+            best_effort_lanzado(&root, &id);
+        }
+    }
+    if estado == "rojo-base" {
+        return None;
+    }
+    if fila.tipo == "merge" && estado != "ok" {
+        return match relay_request::alarmas::alarma_merge_rojo(&root, fila, estado, &causa, &mundo)
+        {
+            Ok(texto) => texto,
+            Err(e) => {
+                eprintln!("aviso: merge {id}: {e}", id = fila.id);
+                None
+            }
+        };
+    }
+    aviso_linea(gestion, &root, fila, estado, &causa)
+}
+
+/// The delivery goes back to `lanzado` after a non-green gate; a foreign or
+/// already materialized receipt is not this gate's business.
+fn best_effort_lanzado(root: &Path, id: &str) {
+    let Ok(pid) = relay_core::ids::PedidoId::nuevo(id) else {
+        return;
+    };
+    let Ok(mut base) = relay_log::conectar(&relay_log::ruta_db(root)) else {
+        return;
+    };
+    let datos = json!({"status": "lanzado", "id": id});
+    let origen = origen_unico(&base, id);
+    if let Err(e) = relay_log::proyectar_recibo(
+        &mut base,
+        root,
+        &pid,
+        &datos,
+        &ahora_iso(),
+        "gate-cola",
+        &origen,
+    ) {
+        eprintln!("aviso: {id} a lanzado: {e}");
+    }
+}
+
+/// The status line by mail: `[aviso]` for a green merge, `[encargo]` else.
+fn aviso_linea(
+    gestion: &Path,
+    root: &Path,
+    fila: &Entrada,
+    estado: &str,
+    causa: &str,
+) -> Option<String> {
+    let filas = cola_io::leer(gestion).unwrap_or_default();
+    let libro: Vec<Value> = std::fs::read_to_string(delivery::book_path(gestion))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let integra = fila.tipo == "entrega" && estado == "ok" && motor_integra(&proyecto_de(fila));
+    let linea = cola_linea::linea_estado(
+        fila,
+        &cola_linea::Contexto {
+            cola: &filas,
+            libro: &libro,
+            ahora: ahora_ts(),
+            reposo: &relay_core::reloj::SinReposo,
+            motor_integra: integra,
+        },
+    );
+    let etiqueta = if estado == "ok" && fila.tipo == "merge" {
+        "[aviso]"
+    } else {
+        "[encargo]"
+    };
+    let sha = fila
+        .sha
+        .clone()
+        .filter(|s| !s.is_empty())
+        .or_else(|| fila.head.clone())
+        .unwrap_or_default();
+    let texto = format!("{etiqueta} {linea}");
+    let entorno = relay_engine::avisos_real::EntornoReal {
+        root: root.to_path_buf(),
+        relay: std::env::current_exe().ok(),
+    };
+    let po = relay_engine::avisos_real::config_de(root)
+        .roles_vigentes()
+        .get("po")
+        .and_then(|r| r.buzon.clone())
+        .filter(|b| !b.is_empty());
+    let mut destinos = vec![fila.quien.clone().filter(|q| !q.is_empty())];
+    if fila.tipo == "merge" {
+        destinos.push(po.clone());
+    }
+    let mut destinos: Vec<String> = destinos.into_iter().flatten().collect();
+    destinos.dedup();
+    let (hecho, objeto, head) = match (fila.tipo.as_str(), estado, fila.pr, fila.head.clone()) {
+        ("merge", "ok", Some(pr), Some(head)) if !head.is_empty() => (
+            Some("merge".to_string()),
+            Some(format!("PR {pr}")),
+            Some(format!("{head} · ok")),
+        ),
+        _ => (
+            None,
+            Some(
+                fila.ticket
+                    .clone()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| fila.id.clone()),
+            ),
+            Some(sha),
+        ),
+    };
+    let mut resultado = None;
+    for buzon in destinos {
+        let clase = if fila.tipo == "merge" && Some(&buzon) == po.as_ref() {
+            "estado"
+        } else if estado == "ok" && (fila.tipo != "entrega" || integra) {
+            "resultado"
+        } else {
+            "tecnico"
+        };
+        let envio = relay_avisos::envio::Envio {
+            clase,
+            remitente: "gate-cola",
+            texto: &texto,
+            ticket: Some(&fila.id),
+            pr: fila.pr,
+            pm: if clase != "estado" {
+                fila.quien.as_deref()
+            } else {
+                None
+            },
+            objeto: objeto.as_deref(),
+            head: head.as_deref(),
+            hecho: hecho.as_deref(),
+        };
+        let _ = causa;
+        match relay_avisos::envio::enviar(root, &envio, &entorno) {
+            Ok(id) => {
+                if resultado.is_none() {
+                    resultado = id;
+                }
+            }
+            Err(e) => eprintln!(
+                "aviso: no se pudo avisar a {buzon} del gate {id}: {e}",
+                id = fila.id
+            ),
+        }
+        let _ = buzon;
+    }
+    resultado
+}
+
+/// Runs the step; returns the exit code.
+pub fn run(args: &[String]) -> i32 {
+    if args.len() != 3 || args[0] != "ejecutar" {
+        eprintln!("{USO}");
+        return 2;
+    }
+    let gestion = PathBuf::from(&args[1]);
+    let tool = crate::enrutador::raiz_repo().unwrap_or_else(|| gestion.clone());
+    let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
+    let produccion = Produccion { tool: tool.clone() };
+    match ejecutar_una(&gestion, &args[2], &produccion, Some(&relay), &tool) {
+        Ok(_) => 0,
+        Err(e) => {
+            eprintln!("relay gate_cola ejecutar: {e}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! A complete merge and a complete delivery through the queue
+    //! (PO M-2677.3): fake forge and fake git behind the gates, the real
+    //! queue file, verdict, close and notice in between.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::GitHub as _;
+    use relay_gate::cola::Nuevo;
+    use relay_git::arbol::FalsoGit;
+
+    /// Scripted gates: they consult the fake forge and the fake git, then
+    /// answer, so the row lifecycle runs for real.
+    struct Falsas {
+        forja: FalsoGitHub,
+        git: FalsoGit,
+        entrega: (String, String),
+        fusion: (String, String),
+    }
+
+    impl Puertas for Falsas {
+        fn entrega(&self, _gestion: &Path, fila: &Entrada) -> (String, String) {
+            let sha = fila.sha.clone().unwrap_or_default();
+            self.git
+                .correr(
+                    Path::new("/fake"),
+                    &["rev-parse", "--verify", &format!("{sha}^{{commit}}")],
+                )
+                .expect("fake git knows the tree");
+            self.entrega.clone()
+        }
+
+        fn fusion(&self, _gestion: &Path, fila: &Entrada) -> (String, String) {
+            let pr = fila.pr.expect("a merge row carries its PR");
+            let crudo = self
+                .forja
+                .api("/fake", &format!("repos/o/a/pulls/{pr}"))
+                .expect("fake forge answers");
+            let abierta: Value = serde_json::from_str(&crudo).expect("forge json");
+            assert_eq!(abierta.get("state").and_then(Value::as_str), Some("open"));
+            let cabeza = abierta
+                .get("head")
+                .and_then(|h| h.get("sha"))
+                .and_then(Value::as_str)
+                .expect("forge head");
+            assert_eq!(Some(cabeza), fila.head.as_deref());
+            self.fusion.clone()
+        }
+    }
+
+    fn iso_fija() -> String {
+        "2024-01-01T00:00:00+00:00".to_string()
+    }
+
+    fn nuevo_entrega(project: &str, sha: &str, root: &Path) -> Nuevo {
+        Nuevo {
+            proyecto: project.to_string(),
+            nombre: "app".to_string(),
+            sha: Some(sha.to_string()),
+            tipo: "entrega".to_string(),
+            head: None,
+            pr: None,
+            ticket: Some("EJ-1".to_string()),
+            clase: Some("mejora".to_string()),
+            quien: Some("pm-canal".to_string()),
+            etapa: Some("entrega".to_string()),
+            extra: [
+                ("encolado".to_string(), json!(iso_fija())),
+                ("root".to_string(), json!(root.display().to_string())),
+                ("request_id".to_string(), json!("EJ-1--PM-x--1")),
+            ]
+            .into_iter()
+            .collect(),
+            ahora_ts: 1_700_000_000.0,
+            ahora_iso: iso_fija(),
+        }
+    }
+
+    fn nuevo_merge(project: &str, head: &str, root: &Path) -> Nuevo {
+        Nuevo {
+            proyecto: project.to_string(),
+            nombre: "app".to_string(),
+            sha: Some(head.to_string()),
+            tipo: "merge".to_string(),
+            head: Some(head.to_string()),
+            pr: Some(7),
+            ticket: Some("EJ-2".to_string()),
+            clase: Some("mejora".to_string()),
+            quien: Some("pm-canal".to_string()),
+            etapa: Some("merge".to_string()),
+            extra: [
+                ("encolado".to_string(), json!(iso_fija())),
+                ("root".to_string(), json!(root.display().to_string())),
+                (
+                    "origen".to_string(),
+                    json!({"request_id": "EJ-2--PM-x--1", "pr": 7}),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            ahora_ts: 1_700_000_000.0,
+            ahora_iso: iso_fija(),
+        }
+    }
+
+    fn sin_despertar() {
+        std::env::set_var("SCRUM_TEST_REPO", "1");
+    }
+
+    fn fila(gestion: &Path, id: &str) -> Entrada {
+        cola_io::leer(gestion)
+            .expect("queue reads")
+            .into_iter()
+            .find(|p| p.id == id)
+            .expect("row stays in the queue")
+    }
+
+    fn buzon_con_aviso(root: &Path) -> bool {
+        std::fs::read_dir(root)
+            .map(|d| {
+                d.filter_map(|e| e.ok()).any(|e| {
+                    e.path().extension().is_some_and(|x| x == "md")
+                        && !std::fs::read_to_string(e.path())
+                            .unwrap_or_default()
+                            .is_empty()
+                })
+            })
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn entrega_completa_por_cola_con_git_falso() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        let falsas = Falsas {
+            forja: FalsoGitHub::default(),
+            git: FalsoGit::default().con("rev-parse --verify abc123^{commit}", Ok("abc123")),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: ("ok".to_string(), String::new()),
+        };
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_entrega("/fake/proj", "abc123", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let (estado, _) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "ok");
+        let fila = fila(&gestion, &id);
+        assert_eq!(fila.estado, "ok");
+        let veredicto = fila.veredicto.expect("the child leaves its verdict");
+        assert_eq!(veredicto.estado, "ok");
+        assert!(veredicto.ts >= fila.resto["inicio_ts"].as_f64().unwrap_or(0.0));
+        assert!(
+            buzon_con_aviso(&root),
+            "the green delivery notifies a mailbox"
+        );
+    }
+
+    #[test]
+    fn merge_completo_por_cola_con_forja_falsa() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        let falsas = Falsas {
+            forja: FalsoGitHub::default().con(
+                "api repos/o/a/pulls/7",
+                Ok(r#"{"state":"open","head":{"sha":"f00f00"}}"#),
+            ),
+            git: FalsoGit::default(),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: ("ok".to_string(), "F f00f00".to_string()),
+        };
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_merge("/fake/proj", "f00f00", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let (estado, _) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "ok");
+        let fila = fila(&gestion, &id);
+        assert_eq!(fila.estado, "ok");
+        assert_eq!(
+            fila.veredicto.as_ref().map(|v| v.estado.as_str()),
+            Some("ok")
+        );
+        assert!(buzon_con_aviso(&root), "the green merge notifies a mailbox");
+    }
+
+    #[test]
+    fn tipo_desconocido_deja_fila_error() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let root = dir.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        let falsas = Falsas {
+            forja: FalsoGitHub::default(),
+            git: FalsoGit::default(),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: ("ok".to_string(), String::new()),
+        };
+        let id = cola_io::enqueue(
+            &gestion,
+            nuevo_entrega("/fake/proj", "abc123", &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        // The door only takes merge/entrega: a row rewritten behind it hits
+        // the unknown-type arm instead of any gate.
+        cola_io::con_bloqueo(&gestion, || {
+            let mut filas = cola_io::leer(&gestion).expect("queue reads");
+            filas.iter_mut().find(|p| p.id == id).expect("row").tipo = "nube".to_string();
+            cola_io::escribir(&gestion, &filas).expect("queue writes");
+            Ok(())
+        })
+        .expect("rewrite");
+        let (estado, _) = ejecutar_una(&gestion, &id, &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "error");
+        assert_eq!(fila(&gestion, &id).estado, "error");
+    }
+
+    #[test]
+    fn pedido_ausente_no_revienta() {
+        sin_despertar();
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path().join("gestion");
+        let falsas = Falsas {
+            forja: FalsoGitHub::default(),
+            git: FalsoGit::default(),
+            entrega: ("ok".to_string(), String::new()),
+            fusion: ("ok".to_string(), String::new()),
+        };
+        let (estado, _) = ejecutar_una(&gestion, "G-9", &falsas, None, Path::new("/fake/tool"))
+            .expect("worker runs");
+        assert_eq!(estado, "error");
+    }
+
+    /// The production delivery gate through the queue: a real repo, the real
+    /// `delivery::deliver` callee and the projected receipt.
+    #[test]
+    fn entrega_real_por_cola_proyecta_recibo() {
+        sin_despertar();
+        let project = tempfile::tempdir().unwrap();
+        let gestion = tempfile::tempdir().unwrap();
+        let inbox = tempfile::tempdir().unwrap();
+        let p = project.path();
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(p)
+                .args(args)
+                .output()
+                .expect("git runs");
+            assert!(out.status.success(), "{args:?}");
+        };
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "t@t"]);
+        run(&["config", "user.name", "t"]);
+        std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+        std::fs::create_dir_all(p.join("fx")).unwrap();
+        std::fs::write(
+            p.join(".agent-relay/proyecto.toml"),
+            "gate_entrega = [\"mkdir -p r && cp fx/pass.xml r/a.xml\"]\njunit = [\"r/a.xml\"]\n",
+        )
+        .unwrap();
+        relay_gate::arbol_generado::escribir_vigente(p).unwrap();
+        std::fs::write(
+            p.join("fx/pass.xml"),
+            r#"<testsuite tests="1" failures="0" errors="0"><testcase classname="m" name="a"/></testsuite>"#,
+        )
+        .unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "base"]);
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(p)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        let head = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let root = inbox.path().join("inbox");
+        std::fs::create_dir_all(&root).unwrap();
+        let produccion = Produccion {
+            tool: p.to_path_buf(),
+        };
+        let id = cola_io::enqueue(
+            gestion.path(),
+            nuevo_entrega(&p.display().to_string(), &head, &root),
+            &iso_fija(),
+        )
+        .expect("enqueue")
+        .fila
+        .id;
+        let (estado, detalle) =
+            ejecutar_una(gestion.path(), &id, &produccion, None, p).expect("worker runs");
+        assert_eq!((estado.as_str(), detalle.as_str()), ("ok", ""));
+        let fila = fila(gestion.path(), &id);
+        assert_eq!(fila.estado, "ok");
+        assert!(
+            root.join(".lanzar")
+                .join("EJ-1--PM-x--1.delivery")
+                .is_file(),
+            "the green delivery projects its receipt"
+        );
+        let libro: Vec<Value> = std::fs::read_to_string(delivery::book_path(gestion.path()))
+            .unwrap()
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        assert_eq!(libro.len(), 1);
+    }
+}
