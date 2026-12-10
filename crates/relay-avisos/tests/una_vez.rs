@@ -139,7 +139,14 @@ impl Mundo {
     }
 
     fn pasa(&mut self, ahora: i64) -> relay_avisos::Reporte {
-        pasar(&self.base, &self.raiz, ahora, &Publica(RefCell::default())).expect("pasar")
+        pasar(
+            &self.base,
+            &self.raiz,
+            ahora,
+            &Publica(RefCell::default()),
+            &|_: &str| false,
+        )
+        .expect("pasar")
     }
 
     /// Escalation + notice rows per mailbox, counted in the notify outboxes.
@@ -373,7 +380,10 @@ fn red_merge_verdict_publishes_its_status_once() {
     cadena_roja(&mut mundo);
     let motor = Publica(RefCell::new(Vec::new()));
     for paso in 0..3 {
-        pasar(&mundo.base, &mundo.raiz, T0 + paso, &motor).expect("pass");
+        pasar(&mundo.base, &mundo.raiz, T0 + paso, &motor, &|_: &str| {
+            false
+        })
+        .expect("pass");
     }
     assert_eq!(
         *motor.0.borrow(),

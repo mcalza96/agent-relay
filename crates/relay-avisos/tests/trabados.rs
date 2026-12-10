@@ -94,7 +94,7 @@ fn a_stuck_ticket_opens_one_obligation_that_reminds_and_closes_when_unstuck() {
     );
 
     // T1e reminds it after one term.
-    pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica, &|_: &str| false).expect("pass");
     assert_eq!(textos(inbox, "PM-x").len(), 2, "no reminder");
 
     // Files added: the condition is gone and the obligation closes.

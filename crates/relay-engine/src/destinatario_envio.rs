@@ -57,6 +57,33 @@ pub fn procesados_de(inbox: &Path) -> HashSet<String> {
         .collect()
 }
 
+/// Whether the harness sees `sesion` running a turn right now. Without a
+/// reachable store nothing is busy (same fail-closed as the send check).
+fn sesion_ocupada(sesion: &str) -> bool {
+    use relay_core::entorno::Sistema;
+    use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
+    Opencode::del_entorno(&Sistema)
+        .as_ref()
+        .and_then(|puerto| puerto.estado(sesion).ok())
+        .is_some_and(|estado| estado == Estado::Ocupada)
+}
+
+/// A `dev-` mailbox nobody can answer: the same predicate that refuses the
+/// send below (OBLIGACION-DEV-TERMINADO). The motor and the `--re` shortcut
+/// close the obligation on it instead of reminding or delivering.
+#[must_use]
+pub fn dev_terminado(inbox: &Path, destino: &str) -> bool {
+    if !destino.starts_with("dev-") {
+        return false;
+    }
+    !dev_vivo(
+        destino,
+        &lanzamientos_de(inbox),
+        &procesados_de(inbox),
+        &sesion_ocupada,
+        &|pid| recibo_terminal(inbox, pid),
+    )
+}
 /// Terminal receipt of `pid`: any `.delivery` (live or archived) in state.
 pub fn recibo_terminal(inbox: &Path, pid: &str) -> bool {
     let nombre = format!("{pid}.delivery");
@@ -98,8 +125,6 @@ pub fn recibo_terminal(inbox: &Path, pid: &str) -> bool {
 pub fn validar_para_envio(inbox: &Path, destino: &str) -> Result<(), String> {
     use crate::avisos_real;
     use relay_config::roles::{BUZON_TECNICO_HISTORICO, PO_POR_DEFECTO};
-    use relay_core::entorno::Sistema;
-    use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
     if SISTEMA.contains(&destino) {
         let po =
             avisos_real::buzon_de_rol(inbox, "po").unwrap_or_else(|| PO_POR_DEFECTO.to_string());
@@ -109,24 +134,10 @@ pub fn validar_para_envio(inbox: &Path, destino: &str) -> Result<(), String> {
         ));
     }
     if destino.starts_with("dev-") {
-        let sistema = Sistema;
-        let puerto = Opencode::del_entorno(&sistema);
-        let viva = dev_vivo(
-            destino,
-            &lanzamientos_de(inbox),
-            &procesados_de(inbox),
-            &|sid| {
-                puerto
-                    .as_ref()
-                    .and_then(|p| p.estado(sid).ok())
-                    .is_some_and(|e| e == Estado::Ocupada)
-            },
-            &|pid| recibo_terminal(inbox, pid),
-        );
-        return if viva {
-            Ok(())
-        } else {
+        return if dev_terminado(inbox, destino) {
             Err("dev terminado: usa inbox.py lanzar".to_string())
+        } else {
+            Ok(())
         };
     }
     let registros = registro(inbox)?;
