@@ -326,8 +326,8 @@ def _escribir_hechos(root: str, change) -> None:
 def reemplazar(root: str, anterior: dict, mid: str) -> None:
     """La fila sin leer del hecho anterior queda leída por el sistema y anotada.
 
-    Público (WAKE-AGRUPADO R2): lo llaman otros módulos (skill_sync), no solo
-    este. El nombre privado queda como alias de compatibilidad.
+    La usa `enviar` (reemplazo por head nuevo) y `relay inbox reemplazar`
+    (B4) para el mismo efecto sin importar este módulo.
     """
     import messaging.mailbox as inbox
     sello = inbox.now()
@@ -432,11 +432,6 @@ def _juntar(root: str, buzon: str, mid: str, texto: str, clase: str,
     if not desperto and despierta_por_modo(clase):
         import core.projects as proyectos
         proyectos.suelto("despertar", root, buzon)
-
-
-def hecho_merge(pr: int, head: str, desenlace: str) -> dict:
-    """La única forma de armar la clave de un merge para `enviar`."""
-    return {"hecho": "merge", "objeto": f"PR {pr}", "head": f"{head} · {desenlace}"}
 
 
 def warn_broken_planner(root: str, cause: Exception | str) -> str | None:

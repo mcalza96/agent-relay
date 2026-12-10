@@ -10,6 +10,7 @@ Los estados siguen el vocabulario de harness.py: `declarada` (la clave está),
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import re
 import shlex
@@ -524,6 +525,73 @@ def comando_driver() -> str:
     (no una copia dentro del proyecto). Ver `argv_relay_puente`, la fuente única.
     """
     return shlex.join(argv_relay_puente(SUBCOMANDO, "%O", "%A", "%B", "%P"))
+
+
+# RUST-93B2-HUBS-OPS: production doors over the native subcommands. Every live
+# `messaging.routing` / `messaging.store` write-use calls these instead of
+# importing the hub: no routing, mailbox or receipt logic stays in Python.
+# ValueError carries the last stderr line; best-effort callers keep their own
+# try/except, as they did around the hub.
+
+def _llamar(*argumentos: str) -> str:
+    """Stdout of a native call; ValueError with the last stderr line."""
+    proc = subprocess.run(argv_relay_puente(*argumentos), capture_output=True,
+                          text=True, timeout=120)
+    if proc.returncode:
+        detalle = (proc.stderr or proc.stdout).strip().splitlines()
+        raise ValueError("%s: %s" % (argumentos[1], detalle[-1] if detalle else "rc=%d" % proc.returncode))
+    return proc.stdout.strip()
+
+
+def _puerta(fijos: list, pares: tuple) -> str | None:
+    """A notice door: fixed argv plus `--flag value` pairs, skipping Nones."""
+    argv = list(fijos)
+    for flag, valor in pares:
+        if valor is not None:
+            argv += [flag, str(valor)]
+    return _llamar(*argv) or None
+
+
+def avisar(root: str, clase: str, remitente: str, texto: str, *,
+           pm: str | None = None, ticket: str | None = None,
+           pr: int | None = None, objeto: str | None = None,
+           head: str | None = None, hecho: str | None = None) -> str | None:
+    """`relay inbox avisar` (B1): routing, dedup, replacement and wake, native."""
+    return _puerta(["inbox", "avisar", root, "--clase", clase, "--remitente", remitente,
+                    "--texto", texto],
+                   (("--pm", pm), ("--ticket", ticket), ("--pr", pr),
+                    ("--objeto", objeto), ("--head", head), ("--hecho", hecho)))
+
+
+def alarma_infra(root: str, id: str, *, pr: int | None = None,
+                 head: str | None = None, sha: str | None = None,
+                 tipo: str | None = None, detalle: str = "") -> str | None:
+    """`relay alarma infra-interrumpida` (B3): one notice per fact, native."""
+    return _puerta(["alarma", "infra-interrumpida", root, "--id", id],
+                   (("--pr", pr), ("--head", head), ("--sha", sha),
+                    ("--tipo", tipo), ("--detalle", detalle)))
+
+
+def transicionar(carga: dict) -> dict:
+    """`relay request transition --payload-json` (B2): the guarded receipt door."""
+    return json.loads(_llamar("request", "transition", "--payload-json", json.dumps(carga)))
+
+
+def inbox_messages(root: str, buzon: str) -> list:
+    """`relay inbox messages` (B4): rows with `epoch`; attribute access, no hub import."""
+    import types
+    filas = json.loads(_llamar("inbox", "messages", root, buzon))["messages"]
+    return [types.SimpleNamespace(**f) for f in filas]
+
+
+def inbox_mailboxes(root: str) -> list:
+    """`relay inbox mailboxes` (B4): every mailbox of an inbox."""
+    return json.loads(_llamar("inbox", "mailboxes", root))["mailboxes"]
+
+
+def inbox_reemplazar(root: str, buzon: str, mid: str, por: str) -> None:
+    """`relay inbox reemplazar` (B4): mark the previous row read, note the new one."""
+    _llamar("inbox", "reemplazar", root, "--buzon", buzon, "--mid", mid, "--por", por)
 
 
 def _sin_bloque(texto: str) -> str:

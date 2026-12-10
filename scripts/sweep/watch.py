@@ -38,7 +38,7 @@ import messaging.to_owner as al_dueno  # noqa: E402
 import harness as puerto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
-import messaging.routing as ruteo  # noqa: E402
+from core.receipt_contract import avisar as _avisar  # noqa: E402
 import wakeup.wake_core as wake_core  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
@@ -140,8 +140,8 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
                 lines.append(f"avisaría {sid} ({buzon}): form hace {mins:.0f} min sin rol, sin cancelar")
                 continue
             try:
-                ruteo.enviar(root, "decision", "barrido", texto)
-                ruteo.enviar(root, "al-dueno", "barrido", texto)
+                _avisar(root, "decision", "barrido", texto)
+                _avisar(root, "al-dueno", "barrido", texto)
             except Exception as e:
                 lines.append(f"aviso falló {sid}: {e}")
                 continue
@@ -175,8 +175,8 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
         texto = (f"[bloqueo] {sid} ({buzon}): form {fid} hace"
                  f" {mins:.0f} min cancelado sin interrumpir el turno{entregado}.")
         try:
-            ruteo.enviar(root, "decision", "barrido", texto)
-            ruteo.enviar(root, "al-dueno", "barrido", texto)
+            _avisar(root, "decision", "barrido", texto)
+            _avisar(root, "al-dueno", "barrido", texto)
         except Exception as e:
             lines.append(f"aviso falló {sid} (PO/{asis}): {e}")
             continue

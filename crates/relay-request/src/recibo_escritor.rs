@@ -76,6 +76,51 @@ fn movibles(a: &str) -> Option<&'static [&'static str]> {
     }
 }
 
+/// Working states a delivered receipt never moves back to (B2): `delivered`
+/// does not regress. Only states the `movibles` table does not police
+/// (`sin_entrega` and `lanzado` keep their classic message there); forward
+/// states (`superseded`, `registrado`, ...) stay open, and an idempotent
+/// rewrite to `delivered` itself stays open too.
+const SIN_REGRESO: &[&str] = &["encolado", "bloqueado", "en_gate", "pending"];
+
+/// Refuse a receipt move the old `store.proyectar_recibo` refused, plus the
+/// native bug (B2): a terminal receipt never reopens, `delivered` never
+/// regresses to a working state, and a missing receipt never moves toward
+/// `sin_entrega` or `lanzado` (a foreign id creates no ghost claim).
+///
+/// Pure over the live `status` and the target state, so both the typed
+/// change (`aplicar`) and the legacy merged door share the one rule. The
+/// terminal message echoes the stored spelling, as the old writer did.
+#[must_use]
+pub fn rechazar(origen: Option<&str>, destino: Option<&str>) -> Option<String> {
+    if let Some(e) = origen {
+        if TERMINALES.contains(&relay_log::consultas::normalizar(e)) {
+            return Some(format!(
+                "el recibo está en «{e}»: solo se actualizan recibos abiertos"
+            ));
+        }
+        if e == "delivered" && destino.is_some_and(|d| SIN_REGRESO.contains(&d)) {
+            return Some(format!(
+                "el recibo está en «delivered»: no regresa a «{}»",
+                destino.unwrap_or("")
+            ));
+        }
+    }
+    if origen.is_none() && destino.is_none() {
+        return Some("falta una entrega con commit".to_string());
+    }
+    if let Some(origenes) = destino.and_then(movibles) {
+        if !origen.is_some_and(|e| origenes.contains(&e)) {
+            let de = origen.unwrap_or("lanzado");
+            return Some(format!(
+                "transición {de} → {} no permitida",
+                destino.unwrap_or("")
+            ));
+        }
+    }
+    None
+}
+
 fn head_de(directorio: &str) -> Option<String> {
     let salida = std::process::Command::new("git")
         .args(["-C", directorio, "rev-parse", "HEAD"])
@@ -108,25 +153,8 @@ pub fn aplicar(id: &str, vigente: Value, cambio: &Cambio) -> Result<Map<String, 
         .and_then(Value::as_str)
         .map(str::to_string);
     let a = cambio.a.as_deref();
-    if let Some(e) = estado
-        .as_deref()
-        .filter(|e| TERMINALES.contains(&relay_log::consultas::normalizar(e)))
-    {
-        return Err(format!(
-            "el recibo está en «{e}»: solo se actualizan recibos abiertos"
-        ));
-    }
-    if estado.is_none() && a.is_none() {
-        return Err("falta una entrega con commit".to_string());
-    }
-    if let Some(origenes) = a.and_then(movibles) {
-        if !estado.as_deref().is_some_and(|e| origenes.contains(&e)) {
-            let de = estado.as_deref().unwrap_or("lanzado");
-            return Err(format!(
-                "transición {de} → {} no permitida",
-                a.unwrap_or("")
-            ));
-        }
+    if let Some(motivo) = rechazar(estado.as_deref(), a) {
+        return Err(motivo);
     }
     if a == Some("closed")
         // Python truthiness: `verified` is the integrated SHA (or `true`).

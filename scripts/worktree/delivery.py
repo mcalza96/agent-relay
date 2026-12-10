@@ -10,7 +10,7 @@ from gate import runner as _gate
 from worktree import evidence as _evidencia
 from worktree.pr_boundary import _conciliar_frontera
 from worktree.state import _commit, _entry, clase_del_pedido, git, receipt
-from messaging.store import proyectar_recibo
+from core.receipt_contract import avisar as _avisar, transicionar as _transicionar
 
 def _blob(project: str, base: str, relative: str) -> str:
     """Contenido de una entrada en el commit base; el lote se lee aquí, dentro de la costura."""
@@ -77,7 +77,8 @@ def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> 
         if _estado.vivo(_estado.estado_recibo(root, prev)):
             from worktree import close as _cierre
             _cierre._detener(root, prev)
-        proyectar_recibo(root, prev["id"], "superseded", superseded_by=request_id)
+        _transicionar({"id": prev["id"], "inbox": root, "a": "superseded",
+                       "datos": {"superseded_by": request_id}})
         with suppress(ValueError):
             _motor("recursos.superseded", root=str(root), id=prev["id"])
 
@@ -109,14 +110,14 @@ def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde", 
     campos = {k: v for k, v in data.items() if k != "id"}
     foto = json.loads(r.read_text()) if (r := receipt(root, request_id)).exists() else None  # se completa el de lanzar
     try:  # entregar emits [listo] on accept (SHA + gate state); devs never send it by hand
-        import messaging.routing as ruteo
         ticket = entry.get("ticket") or request_id
-        ruteo.enviar(root, "tecnico", "dev_worktree", f"[listo] {ticket} {sha} {puerta}",
-                     pm=entry.get("pm"), ticket=request_id, objeto=ticket, head=sha)
+        _avisar(root, "tecnico", "dev_worktree", f"[listo] {ticket} {sha} {puerta}",
+                pm=entry.get("pm"), ticket=request_id, objeto=ticket, head=sha)
     except Exception as exc:  # a failed notice stays visible, never silent
         print(f"entregar: [listo] notice to the PM failed ({exc}); delivery not recorded", file=sys.stderr)
         raise ValueError(f"delivery without [listo] notice to the PM: {exc}") from exc
-    vigente = proyectar_recibo(root, request_id, "delivered", _esperado=foto, **campos)
+    vigente = _transicionar({"id": request_id, "inbox": root, "a": "delivered",
+                               "esperado": foto, "datos": campos})
     with suppress(ValueError):
         _motor("recursos.delivered", root=str(root), id=request_id)
     _superseder_entregas_anteriores(root, entry, request_id)

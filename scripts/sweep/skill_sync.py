@@ -25,7 +25,7 @@ import sys
 import tarfile
 import tempfile
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: low-level huerfano()
@@ -98,16 +98,18 @@ def _con_actividad(raiz: str, buzon: str, ahora=None) -> bool:
     whoever holds a live order (`records.vivo_para`) or wrote something in the
     last day. Best-effort: unmanageable data or unreadable data is no activity.
     """
-    import messaging.mailbox as inbox
+    from core.receipt_contract import inbox_messages as _messages
     ahora = ahora if ahora is not None else datetime.now().astimezone()
-    corte = ahora - timedelta(days=1)
-    for m in inbox.messages(raiz, buzon):
-        try:
-            enviado = datetime.strptime(m.sent, inbox.FMT)
-        except (ValueError, TypeError):
-            continue
-        if enviado >= corte:
-            return True
+    try:
+        corte = ahora.timestamp() - 86400
+    except Exception:
+        return False
+    try:
+        for m in _messages(raiz, buzon):  # B4: rows as JSON, epoch in seconds
+            if (m.epoch or 0) >= corte:
+                return True
+    except Exception:
+        pass
     try:
         from core.records import estado_pedido, launch_records, vivo_para
         for entrada in launch_records(raiz):
@@ -128,39 +130,41 @@ def _buzones(raiz: str) -> list:
     (WAKE-AGRUPADO): dev mailboxes, system ones, inactive ones and any other
     harness without a role session stay out.
     """
-    import messaging.mailbox as inbox
     import wakeup.sessions as pm_sessions
+    from core.receipt_contract import inbox_mailboxes as _buzones_todos
     registro = pm_sessions.registry(raiz)
-    return [b for b in inbox.mailboxes(raiz)
+    return [b for b in _buzones_todos(raiz)
             if pm_sessions.managed(b) and b in registro and _con_actividad(raiz, b)]
 
 
 def _reemplazar_avisos_anteriores(raiz: str, buzon: str, mid: str | None) -> None:
     """WAKE-AGRUPADO: previous unread skill notices stand replaced.
 
-    Uses `ruteo.reemplazar` (the only one that marks the previous row as read
-    and notes the replacement) so one mailbox never piles unread notices.
+    Uses `relay inbox reemplazar` (B4: marks the previous row as read and
+    notes the replacement) so one mailbox never piles unread notices.
     """
     if not mid:
         return
-    import messaging.mailbox as inbox
-    import messaging.routing as ruteo
-    anteriores = [m for m in inbox.messages(raiz, buzon)
-                  if m.unread and m.id != mid
-                  and (m.text or "").startswith("[aviso] skill actualizada")]
+    from core.receipt_contract import inbox_messages as _messages, inbox_reemplazar as _reemplazar
+    try:
+        anteriores = [m for m in _messages(raiz, buzon)
+                      if m.unread and m.id != mid
+                      and (m.text or "").startswith("[aviso] skill actualizada")]
+    except Exception:
+        return
     for anterior in anteriores:
         try:
-            ruteo.reemplazar(raiz, {"buzon": buzon, "mid": anterior.id}, mid)
+            _reemplazar(raiz, buzon, anterior.id, mid)
         except Exception:
             pass
 
 
 def _enviar(raiz: str, to: str, texto: str) -> str | None:
-    import messaging.routing as ruteo
+    from core.receipt_contract import avisar as _avisar
     pm = to if wake_core.ficha(to, raiz)["es_pm"] else None
     # `_reemplazar_avisos_anteriores` needs the mid (WAKE-AGRUPADO).
-    return ruteo.enviar(raiz, "resultado" if pm else "decision", REMITENTE,
-                        texto, pm=pm)
+    return _avisar(raiz, "resultado" if pm else "decision", REMITENTE,
+                   texto, pm=pm)
 
 
 def estado(git, skill: str) -> dict:

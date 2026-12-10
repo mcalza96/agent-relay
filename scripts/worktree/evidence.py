@@ -81,8 +81,8 @@ def clasificar(estado: str, pedido: dict) -> str:
 def _avisar_dueno(project: str, fallos: list) -> None:
     """Un solo aviso a urgencias por SHA de main sin evidencia en rojo (best-effort)."""
     import core.config as gestion
-    import messaging.routing as ruteo
     from core import rust_puente
+    from core.receipt_contract import avisar as _avisar
     sha = nucleo.git(project, "rev-parse", gate.MAIN)
     marca = os.path.join(gestion.raiz_gestion(project), ".sesiones", AVISADO)
     try:
@@ -95,10 +95,10 @@ def _avisar_dueno(project: str, fallos: list) -> None:
         buzones = respuesta.get("buzones") or {}
         if respuesta.get("error"):
             raise ValueError(respuesta["error"])
-        ruteo.enviar(raiz, "resultado", "main-rojo",
-                     f"[encargo] main {sha[:12]} está en rojo y sin evidencia: {'; '.join(fallos[:8])}; "
-                     "las PR esperan el arreglo, sin revertir",
-                     pm=buzones.get("urgencias") or buzones.get("po"))
+        _avisar(raiz, "resultado", "main-rojo",
+                f"[encargo] main {sha[:12]} está en rojo y sin evidencia: {'; '.join(fallos[:8])}; "
+                "las PR esperan el arreglo, sin revertir",
+                pm=buzones.get("urgencias") or buzones.get("po"))
         with open(marca, "w", encoding="utf-8") as f:
             f.write(sha + "\n")
     except Exception:

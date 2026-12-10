@@ -70,7 +70,6 @@ from dist.install import install as instalar
 from core import receipt_contract as contrato
 import core.session_archive as archivo_sesiones
 import core.config as gestion
-import messaging.routing as ruteo
 import sweep.skill_sync as skill_al_dia
 # CORTE-CAPAS-ENTRADAS: argv, descubrimiento y ancla viven en capa 0; este
 # módulo reexporta los MISMOS objetos, sin segunda definición.
@@ -542,9 +541,9 @@ def aviso_rechazo_registro(rechazo) -> bool:
         texto = (f"[bloqueo] registro rechazado: sesión {sesion} {'del buzón ' + buzon if buzon else 'sin buzón registrado'} "
                  f"con hash {actual}; regístrala con `{comando}`")
     try:
-        ruteo.enviar(raiz, "bloqueo", "relay", texto,
-                     pm=_puente_config(proyecto, "board_gate.valores")["po"],
-                     objeto=sesion, head=actual)
+        contrato.avisar(raiz, "bloqueo", "relay", texto,
+                        pm=_puente_config(proyecto, "board_gate.valores")["po"],
+                        objeto=sesion, head=actual)
         return True
     except Exception:
         return False  # un aviso roto nunca cambia el veredicto del guard

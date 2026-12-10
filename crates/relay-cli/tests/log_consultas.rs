@@ -21,6 +21,10 @@ fn transicionar(inbox: &Path, id: &str, status: &str, pr: i64, linea: Option<&st
     if let Some(linea) = linea {
         datos["linea"] = serde_json::Value::String(linea.to_string());
     }
+    if status == "closed" {
+        // B2: closing without a verified withdrawal needs the explicit mark.
+        datos["sin_merge"] = serde_json::Value::Bool(true);
+    }
     let carga = serde_json::json!({
         "id": id, "datos": datos,
         "inbox": inbox.to_string_lossy(), "origen": "test-log-consultas",

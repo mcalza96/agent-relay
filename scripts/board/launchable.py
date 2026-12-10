@@ -278,9 +278,9 @@ def _avisar_cumplidas(root: str, fila: dict, enviar=None) -> bool:
     if not cumplidas or not avisar:
         return False
     import messaging.mailbox as inbox  # perezoso: inbox importa lanzables
-    import messaging.routing as ruteo
+    from core.receipt_contract import avisar as _avisar
     from worktree.state import LANZAR_DIR  # único literal del directorio de cola
-    enviar = enviar or (lambda r, to, src, txt: ruteo.enviar(r, "resultado", src, txt, pm=to))
+    enviar = enviar or (lambda r, to, src, txt: _avisar(r, "resultado", src, txt, pm=to))
     ruta = os.path.join(root, LANZAR_DIR, "hitos-avisados.json")
     with inbox.launch_lock(root):
         try:

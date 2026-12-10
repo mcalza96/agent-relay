@@ -10,6 +10,8 @@
 use anyhow::Context;
 use clap::{Arg, ArgAction, Command};
 
+#[path = "cmd/alarma.rs"]
+mod alarma;
 #[path = "cmd/ancla.rs"]
 mod ancla;
 #[path = "cmd/archivar.rs"]
@@ -97,6 +99,8 @@ mod gate_deliver;
 mod gate_paso;
 #[path = "cmd/inbox.rs"]
 mod inbox;
+#[path = "cmd/inbox_avisar.rs"]
+mod inbox_avisar;
 #[path = "cmd/inbox_encargo.rs"]
 mod inbox_encargo;
 #[path = "cmd/inbox_lanzar.rs"]
@@ -294,6 +298,20 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("avisos")
             .about("notices from transitions (native, RUST-32): pasar")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-93B2-HUBS-OPS B3: `alarma` is native (production alarms).
+    toplevel = toplevel.subcommand(
+        Command::new("alarma")
+            .about("production alarms (native, RUST-93B2-HUBS-OPS): infra-interrumpida")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -763,6 +781,11 @@ fn main() {
         "avisos" => {
             let args = remaining(&matches, subcommand);
             std::process::exit(avisos::run(&args));
+        }
+        // RUST-93B2-HUBS-OPS B3: `alarma` is native (no Python logic).
+        "alarma" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(alarma::run(&args));
         }
         // RUST-52: `lanzables --json` is native; `--payload-json` serves
         // the Python bridges.

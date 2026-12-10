@@ -6,7 +6,7 @@
 use crate::inbox_encargo::{self as encargo, Encargo};
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_notify::mailbox::{check, mailboxes, token_delivered, Mailbox, SendRequest};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -24,6 +24,9 @@ const VALUE_FLAGS: &[&str] = &[
     "--payload-json",
     "--re",
     "--objeto",
+    "--buzon",
+    "--mid",
+    "--por",
 ];
 const BOOL_FLAGS: &[&str] = &["--todos", "--closers"];
 
@@ -74,7 +77,9 @@ fn root_of(args: &Args) -> Option<&str> {
 }
 
 fn usage() -> i32 {
-    eprintln!("usage: relay inbox <send|leer|ack|check|retract> [root ...]");
+    eprintln!(
+        "usage: relay inbox <send|leer|ack|check|retract|avisar|messages|mailboxes|reemplazar> [root ...]"
+    );
     2
 }
 
@@ -255,7 +260,83 @@ fn closers(inbox: &Path, pm: &str) -> i32 {
     0
 }
 
-/// `ack`: mark IDs read; print `not found:` if any ID did not exist.
+/// `messages`: every row of a mailbox as JSON (RUST-93B2-HUBS-OPS B4).
+///
+/// `relay inbox messages <root> <mailbox>` prints
+/// `{"messages":[{id,sender,sent,text,unread,epoch}]}`: the live case of
+/// `sweep/skill_sync`, which stops importing `messaging.mailbox` for it.
+/// `epoch` is the `FMT` timestamp in seconds (null when the cell has no
+/// parsable date), so no caller parses dates in Python anymore.
+fn messages(args: &Args) -> i32 {
+    let (Some(root), Some(pm)) = (root_of(args), args.pos.get(1)) else {
+        return usage();
+    };
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    match Mailbox::new(&resolved, pm).and_then(|b| b.messages()) {
+        Ok(rows) => {
+            let out: Vec<Value> = rows
+                .iter()
+                .map(|m| {
+                    json!({
+                        "id": m.id,
+                        "sender": m.sender,
+                        "sent": m.sent,
+                        "text": m.text,
+                        "unread": m.unread(),
+                        "epoch": relay_notify::mailbox::seconds(&m.sent),
+                    })
+                })
+                .collect();
+            println!("{}", json!({ "messages": out }));
+            0
+        }
+        Err(e) => fail(&e.to_string()),
+    }
+}
+
+/// `mailboxes`: every mailbox of an inbox as JSON (RUST-93B2-HUBS-OPS B4).
+///
+/// `relay inbox mailboxes <root>` prints `{"mailboxes":[...]}`: the live
+/// case of `sweep/skill_sync`, without `messaging.mailbox` in Python.
+fn mailboxes_cli(args: &Args) -> i32 {
+    let Some(root) = root_of(args) else {
+        return usage();
+    };
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    match mailboxes(&resolved) {
+        Ok(names) => {
+            println!("{}", json!({ "mailboxes": names }));
+            0
+        }
+        Err(e) => fail(&e.to_string()),
+    }
+}
+
+/// `reemplazar`: mark the previous skill row read and note the new one.
+///
+/// `relay inbox reemplazar <root> --buzon B --mid M --por N`: the live case
+/// of `sweep/skill_sync` (`ruteo.reemplazar`), served by
+/// [`relay_avisos::envio::reemplazar`] without `messaging.routing` in Python.
+fn reemplazar(args: &Args) -> i32 {
+    let (Some(root), Some(buzon), Some(mid), Some(por)) = (
+        root_of(args),
+        args.flags.get("--buzon"),
+        args.flags.get("--mid"),
+        args.flags.get("--por"),
+    ) else {
+        return usage();
+    };
+    if buzon.is_empty() || mid.is_empty() || por.is_empty() {
+        return usage();
+    }
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    let mut anterior = Map::new();
+    anterior.insert("buzon".into(), Value::String(buzon.clone()));
+    anterior.insert("mid".into(), Value::String(mid.clone()));
+    relay_avisos::envio::reemplazar(&resolved, &anterior, por, &bridge_now());
+    println!("ok");
+    0
+}
 fn ack(args: &Args) -> i32 {
     let (Some(root), Some(pm)) = (root_of(args), args.pos.get(1)) else {
         return usage();
@@ -438,6 +519,10 @@ One mailbox per PM so they can tell each other what they need to know
 
   send <inbox> --from X --to Y [--re M-N] [--objeto ticket:ID] \"[label] text\"
   read <inbox> <mailbox>            unread messages of a mailbox
+  messages <inbox> <mailbox>        every row of a mailbox, as JSON
+  mailboxes <inbox>                 every mailbox, as JSON
+  reemplazar <inbox> --buzon B --mid M --por N
+                                    mark M read, noting its replacement N
   ack <inbox> <mailbox> M-N...      mark as read, after acting
   check <inbox>                     messages left unread
   retract <inbox> M-N               withdraw an open [encargo]
@@ -470,6 +555,10 @@ pub fn is_native(args: &[String]) -> bool {
                     | "relevada"
                     | "lanzar"
                     | "traza"
+                    | "avisar"
+                    | "messages"
+                    | "mailboxes"
+                    | "reemplazar"
             )
         )
 }
@@ -482,6 +571,9 @@ pub fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("lanzar") {
         return crate::inbox_lanzar::run(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("avisar") {
+        return crate::inbox_avisar::run(&args[1..]);
+    }
     let mut args = parse_args(args);
     if args.flags.contains_key("--payload-json") {
         return bridge_mode(&args);
@@ -493,6 +585,9 @@ pub fn run(args: &[String]) -> i32 {
     match action.as_deref() {
         Some("send") => send(&args),
         Some("leer") | Some("read") => read(&args),
+        Some("messages") => messages(&args),
+        Some("mailboxes") => mailboxes_cli(&args),
+        Some("reemplazar") => reemplazar(&args),
         Some("ack") => ack(&args),
         Some("check") => check_cli(&args),
         Some("retract") => retract(&args),

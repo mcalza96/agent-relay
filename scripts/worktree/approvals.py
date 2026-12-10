@@ -15,7 +15,6 @@ from pathlib import Path
 import re
 import sys
 import time
-import messaging.routing as ruteo
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 # `preview: si` en la cabecera del ticket (con o sin negrita), única forma de
@@ -312,22 +311,6 @@ def reintentar(gestion: str, pedido: dict) -> dict | None:
         return [nuevo["id"]]
     gate_cola.actualizar(gestion, cambio)
     return creado[0] if creado else None
-
-
-def alarma_infra_interrumpida(root: str, pedido: dict, causa: str) -> str | None:
-    """Sin resultados por infra: aviso único al PO, sin firma ni devolución al PM."""
-    datos = pedido or {}
-    pr = datos.get("pr")
-    head = datos.get("head") or datos.get("sha") or "head sin fijar"
-    primera = (str(causa or "").strip().splitlines() or ["sin causa"])[0]
-    clave = ruteo.hecho_merge(pr, head, "interrumpido")
-    if ruteo.hecho_enviado(root, clave["hecho"], clave["objeto"], clave["head"]):
-        return None
-    texto = (f"[aviso] interrumpido por infraestructura, reintentado: {primera}; "
-             "sin firma ni devolución al PM")
-    ruteo.enviar(root, "bloqueo", "gate-cola", texto, pr=pr,
-                 ticket=datos.get("id"), **clave)
-    return texto
 
 
 def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None) -> str | None:

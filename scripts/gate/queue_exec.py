@@ -10,11 +10,11 @@ import os
 import sys
 
 from core.records import GATE_VIVOS as VIVOS  # CORTE-CAPAS-BOARD: capa 0
+from core.receipt_contract import (alarma_infra as _alarma, avisar as _avisar_nat,
+                                   transicionar as _transicionar)
 from gate import gate_status as gate_estado
-from messaging.store import proyectar_recibo
 from worktree import state as nucleo
 from worktree import approvals as _aprobaciones
-from messaging import routing as ruteo
 
 linea_estado = gate_estado.linea_estado  # GATE-ESTADO-UNA-LINEA: el formateador vive en dw.gate_estado
 
@@ -23,9 +23,10 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
             causa: str = "") -> str | None:
     """Un aviso por hecho y la vuelta al dev si el gate de entrega salió rojo."""
     if estado == "interrumpido" and _aprobaciones.sin_resultados(pedido, causa):
-        return _aprobaciones.alarma_infra_interrumpida(root, pedido, causa)
+        return _alarma(root, pedido["id"], pr=pedido.get("pr"), head=pedido.get("head"),
+                       sha=pedido.get("sha"), tipo=pedido.get("tipo"), detalle=causa)
     if estado != "ok" and pedido.get("tipo") == "entrega" and pedido.get("request_id"):
-        try: proyectar_recibo(root, pedido["request_id"], "lanzado")
+        try: _transicionar({"id": pedido["request_id"], "inbox": root, "a": "lanzado", "datos": {}})
         except ValueError: pass  # recibo ajeno o ya materializado: no es este gate
     if estado == "rojo-base": return None  # MAIN-ROJO-UNA-REGLA: espera el arreglo; el dueño ya recibió su aviso único
     if pedido.get("tipo") == "merge" and estado != "ok":
@@ -47,13 +48,17 @@ def _avisar(root: str, pedido: dict, estado: str, sha: str,
     texto = f"{etiqueta} {linea_estado(root, avisado, integra=integra)}"
     destinos = [pedido.get("quien"), po if pedido.get("tipo") == "merge" else None]
     destinos = list(dict.fromkeys(d for d in destinos if d))
-    resultado = None; clave = ruteo.hecho_merge(pedido["pr"], pedido["head"], "ok") if pedido.get("tipo") == "merge" and estado == "ok" and pedido.get("head") else None
+    resultado = None; clave = {"hecho": "merge", "objeto": "PR %s" % pedido["pr"], "head": "%s · ok" % pedido["head"]} if pedido.get("tipo") == "merge" and estado == "ok" and pedido.get("head") else None
     for buzon in destinos:
         try:
             # GATE-ROJO-DESPIERTA (dueño 12-09): un rojo de entrega pide rehacer y despierta al PM;
             # solo lo verde que ya integra el motor (o un merge ok) va silencioso.
             clase = "estado" if pedido.get("tipo") == "merge" and buzon == po else "resultado" if estado == "ok" and (pedido.get("tipo") != "entrega" or integra) else "tecnico"
-            resultado = ruteo.enviar(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase != "estado" else None, ticket=pedido.get("id"), pr=pedido.get("pr"), **(clave if clase != "estado" and clave else dict(objeto=pedido.get("ticket") or pedido.get("id"), head=pedido.get("sha")))) or resultado
+            if clase != "estado" and clave:
+                hecho, objeto, head = clave["hecho"], clave["objeto"], clave["head"]
+            else:
+                hecho, objeto, head = None, pedido.get("ticket") or pedido.get("id"), pedido.get("sha")
+            resultado = _avisar_nat(root, clase, "gate-cola", texto, pm=pedido.get("quien") if clase != "estado" else None, ticket=pedido.get("id"), pr=pedido.get("pr"), objeto=objeto, head=head, hecho=hecho) or resultado
         except Exception as exc:
             print(f"aviso: no se pudo avisar a {buzon} del gate {pedido['id']}: {exc}", file=sys.stderr)
     return resultado
