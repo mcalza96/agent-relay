@@ -34,9 +34,10 @@ from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitivas 
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import messaging.to_owner as al_dueno  # noqa: E402
+from core.receipt_contract import asistente as _asistente  # noqa: E402
 import harness as puerto  # noqa: E402
-import messaging.mailbox as inbox  # noqa: E402
+from core.records import launch_records as _lanzamientos  # noqa: E402
+from messaging.launch_queue import devs_procesados as _procesados  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
 from core.receipt_contract import avisar as _avisar  # noqa: E402
 import wakeup.wake_core as wake_core  # noqa: E402
@@ -122,7 +123,7 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
         vistas = set()
     lines: list[str] = []
     nuevas: list[str] = []
-    asis = al_dueno.asistente(root)
+    asis = _asistente(root)
     for sid, s, hallazgo, error in candidatas:
         if error is not None:
             lines.append(f"{sid}: {error}")
@@ -207,7 +208,7 @@ def reap_borrados(h, root: str, en_seco: bool = False,
     inactividad = wake_core.topes(root)["inactividad_min"]
     gr = _gestion(root)
     destino = os.path.join(gr, ".sesiones")
-    lanzar = {e.get("session"): e.get("pm") for e in inbox.launch_records(root)
+    lanzar = {e.get("session"): e.get("pm") for e in _lanzamientos(root)
               if e.get("session")}
     try:
         if sesiones is None:
@@ -246,13 +247,13 @@ def reap_borrados(h, root: str, en_seco: bool = False,
                 continue
             if _ocupada(s["id"]) or _reciente(s["id"]):
                 return True
-            if (s["id"] not in inbox.devs_procesados(root)
+            if (s["id"] not in _procesados(root)
                     and (s.get("rol") == "dev" or s["id"] in lanzar)):
                 return True
         return False
 
     devs: list[tuple[str, str]] = []
-    for sid in sorted(inbox.devs_procesados(root)):
+    for sid in sorted(_procesados(root)):
         if sid not in info and sid not in lanzar:
             continue  # en .aviso-dev sin lanzamiento ni sesion en este buzon:
             # el puerto lo informa como muerta pero no hay nada que archivar

@@ -40,8 +40,6 @@ ENTRADAS: tuple[str, ...] = ("inbox", "focus", "archivar", "gestion")
 MODULES: dict[str, tuple[str, str]] = {
     # core (0)
     "gestion": ("core", "config"),
-    "umbrales": ("core", "thresholds"),
-    "roles": ("core", "roles"),
     "build_cache": ("core", "build_cache"),  # BUILD-COMPARTIDO (#1034): nace con nombre en inglés
     "proyectos": ("core", "projects"),
     "registros": ("core", "records"),
@@ -56,9 +54,7 @@ MODULES: dict[str, tuple[str, str]] = {
     "archivar": ("board", "archive"),
     "archivar_foco": ("board", "focus_mantener"),  # FOCO-COHERENTE R2: mantenimiento del ancla
     # messaging (1) — enmienda PAQUETE-MESSAGING: mailbox/ tapaba a la stdlib.
-    "inbox": ("messaging", "mailbox"),
-    "al_dueno": ("messaging", "to_owner"),
-    "ruteo": ("messaging", "routing"),
+    # RUST-93B2-HUBS: inbox/al_dueno/ruteo van al nativo; sin filas.
     # harness (1) — el puerto vive en harness/__init__.py (DUDA 2a)
     "harness": ("harness", "__init__"),
     "harness_evidencia": ("harness", "evidence"),

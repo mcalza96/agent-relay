@@ -69,12 +69,12 @@ def _recibo_previo(root: str, request_id: str, sha: str) -> dict | None:
 
 def _superseder_entregas_anteriores(root: str, entry: dict, request_id: str) -> None:
     """Único escritor de `superseded` (SUPERSEDE-AL-ENTREGAR); RUST-60: `delivery.superseded` elige."""
-    import messaging.mailbox as inbox
-    from messaging import store as _estado
+    from core.records import launch_records as _lanzamientos, vivo as _vivo
+    from core.lecturas import estado_recibo as _vida
     previos = _motor("delivery.superseded", root=str(root), entry=entry, id=request_id,
-                     records=inbox.launch_records(root))["records"]
+                     records=_lanzamientos(root))["records"]
     for prev in previos:  # un dev vivo se detiene como `descartar --detener`
-        if _estado.vivo(_estado.estado_recibo(root, prev)):
+        if _vivo(_vida(root, prev)):
             from worktree import close as _cierre
             _cierre._detener(root, prev)
         _transicionar({"id": prev["id"], "inbox": root, "a": "superseded",
@@ -90,10 +90,10 @@ def completar(root: str, request_id: str, sha: str, puerta: str = "gate verde", 
     `inherited` son las violaciones de frontera heredadas de main (van al recibo); sin ellas se
     reconcilian aquí, punto de decisión para las vías que no pasaron por `deliver`.
     """
-    import messaging.mailbox as inbox
+    from core.records import launch_lock as _candado
     entry = pedido_vivo(root, request_id)
     sha = _commit(entry["project"], sha)
-    with inbox.launch_lock(root):
+    with _candado(root):
         if git(entry["directory"], "rev-parse", "HEAD") != sha or sha == entry["base"]:
             raise ValueError("el HEAD cambió durante el gate; repite la entrega")
         git(entry["project"], "merge-base", "--is-ancestor", entry["base"], sha)
@@ -155,8 +155,9 @@ def _exigir_tempranas(root: str, request_id: str, entry: dict, sha: str, revisar
         if revisar:
             raise ValueError(f"entrega no verificada: reglas excedieron el tope de "
                              f"{respuesta.get('tope_s', '?')} s; repite la revisión. {SUFIJO}")
-        return proyectar_recibo(root, request_id, "queued", commit=sha, reglas="revisar",
-                                motivo=f"reglas excedieron el tope de {respuesta.get('tope_s', '?')} s bajo carga")
+        return _transicionar({"id": request_id, "inbox": root, "a": "queued",
+                                "datos": {"commit": sha, "reglas": "revisar",
+                                          "motivo": f"reglas excedieron el tope de {respuesta.get('tope_s', '?')} s bajo carga"}})
     error = ValueError(respuesta.get("refusal") or "entrega rechazada: reglas en rojo")
     error.fallos = respuesta.get("fallos")
     raise error

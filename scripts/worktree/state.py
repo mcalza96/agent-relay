@@ -271,7 +271,7 @@ class IndiceRecibos:
         self.lanzamientos = launch_records(root)
         por_id = {e.get("id"): e for e in self.lanzamientos}
         self.por_ticket: dict[str, list[tuple[str, dict, dict]]] = {}
-        from messaging import store as puente  # perezoso: el puente lee por relay-log
+        from core import lecturas as puente  # perezoso: el puente lee por relay-log
         from core import rust_puente  # perezoso: el parseo vive en relay rules (RUST-70-STATUS)
         recibos = [(pid, datos) for pid, (datos, _path) in puente._recibos_de(root).items()
                    if datos.get("status") not in SIN_ENTREGA]
