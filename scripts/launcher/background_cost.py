@@ -42,13 +42,11 @@ try:
 except ImportError:  # pragma: no cover - sin resource no hay CPU/RSS
     resource = None  # type: ignore[assignment]
 
-from core.thresholds import SEG_POR_MIN
-
 NOMBRE = "costo-fondo.jsonl"
 DIR = ".sesiones"
 TAREAS = ("sweep", "despertar")
 N_POR_TAREA = 20
-TOPE_S = 15 * SEG_POR_MIN
+TOPE_S = 15 * 60  # thresholds.SEG_POR_MIN (wakeup_config::SEG_POR_MIN)
 
 # COSTO-FONDO: el esquema mínimo del fixture vivía en el driver del harness;
 # el medidor lo crea aquí para que el adapter no exponga una función pública.

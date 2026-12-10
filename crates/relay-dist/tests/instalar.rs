@@ -415,6 +415,27 @@ fn atender_sirve_las_cuatro_ops() {
 }
 
 #[test]
+fn atender_lee_claves_nuevas_y_viejas() {
+    let adapters = adapters_vacios();
+    let nueva = serde_json::json!({
+        "op": "dist.entries",
+        "modo": "codigo",
+        "dir_adapters": adapters.path().to_string_lossy(),
+        "modulos": ["inbox"],
+    });
+    let vieja = serde_json::json!({
+        "op": "dist.entries",
+        "modo": "codigo",
+        "adapters_dir": adapters.path().to_string_lossy(),
+        "modulos": ["inbox"],
+    });
+    assert_eq!(
+        instalar::atender(&nueva).expect("claves nuevas"),
+        instalar::atender(&vieja).expect("claves viejas")
+    );
+}
+
+#[test]
 fn entradas_codigo_y_binario_fijan_la_paridad() {
     // Nombre fijo: el prefijo del módulo sale de la carpeta de adapters y el
     // snapshot debe ser determinista.

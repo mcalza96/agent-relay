@@ -70,3 +70,42 @@ fn archivo_como_partida_sube_igual() {
     assert_eq!(valores.po, "PO-JEFE");
     assert_eq!(valores.po_espera_min, 25.0);
 }
+
+#[test]
+fn roles_valores_igual_que_python() {
+    let sub: PathBuf = [fixture().to_str().expect("utf8"), "sub", "carpeta"]
+        .iter()
+        .collect();
+    std::fs::create_dir_all(&sub).expect("subdirectorio de la fixture");
+    let buzones = ["PO-JEFE", "tec-1", "nadie"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>();
+    let v = relay_board::identidad::valores_roles_en(&sub, &buzones, &["dev".to_string()])
+        .expect("la fixture se lee");
+    assert_eq!(v.po, "PO-JEFE");
+    assert_eq!(v.tecnica, "tec-1");
+    assert_eq!(v.roles_de["PO-JEFE"], vec!["po"]);
+    assert_eq!(v.roles_de["tec-1"], vec!["tecnica"]);
+    assert!(v.roles_de["nadie"].is_empty());
+    assert_eq!(v.harness["dev"], None);
+    assert_eq!(v.modelo["dev"], None);
+    insta::assert_snapshot!(serde_json::to_string(&serde_json::json!({
+        "po": v.po, "tecnica": v.tecnica, "roles_de": v.roles_de,
+        "harness": v.harness, "modelo": v.modelo,
+    })).expect("serializa"), @r###"{"harness":{"dev":null},"modelo":{"dev":null},"po":"PO-JEFE","roles_de":{"PO-JEFE":["po"],"nadie":[],"tec-1":["tecnica"]},"tecnica":"tec-1"}"###);
+}
+
+#[test]
+fn roles_valores_sin_config_rigen_historicos() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let v = relay_board::identidad::valores_roles_en(
+        tmp.path(),
+        &["PO".to_string()],
+        &["dev".to_string()],
+    )
+    .expect("sin config no falla");
+    assert_eq!((v.po.as_str(), v.tecnica.as_str()), ("PO", "claude"));
+    assert_eq!(v.roles_de["PO"], vec!["po"]);
+    assert_eq!(v.harness["dev"], None);
+}

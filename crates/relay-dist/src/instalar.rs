@@ -291,6 +291,16 @@ pub fn atender(payload: &serde_json::Value) -> Result<serde_json::Value, String>
             .and_then(serde_json::Value::as_str)
             .unwrap_or("")
     };
+    // Bridge key, new name first (`dir_adapters` / `dir_base`), old name
+    // while old checkouts still call (RUST-93B5-RESTO renames the Python side).
+    let texto_o = |nueva: &str, vieja: &str| {
+        let t = texto(nueva);
+        if t.is_empty() {
+            texto(vieja)
+        } else {
+            t
+        }
+    };
     let modo_txt = texto("modo");
     let modo = || {
         super::entradas::modo_de(if modo_txt.is_empty() {
@@ -301,8 +311,8 @@ pub fn atender(payload: &serde_json::Value) -> Result<serde_json::Value, String>
     };
     match op {
         "dist.entries" => {
-            let dir = Path::new(texto("adapters_dir"));
-            let base_txt = texto("adapters_base");
+            let dir = Path::new(texto_o("dir_adapters", "adapters_dir"));
+            let base_txt = texto_o("dir_base", "adapters_base");
             let base = if base_txt.is_empty() {
                 dir
             } else {
@@ -319,8 +329,8 @@ pub fn atender(payload: &serde_json::Value) -> Result<serde_json::Value, String>
                 .get("check")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
-            let dir = Path::new(texto("adapters_dir"));
-            let base_txt = texto("adapters_base");
+            let dir = Path::new(texto_o("dir_adapters", "adapters_dir"));
+            let base_txt = texto_o("dir_base", "adapters_base");
             let p = Parametros {
                 project: Path::new(texto("project")),
                 gestion: Path::new(texto("gestion")),

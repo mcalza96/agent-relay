@@ -3,8 +3,8 @@
 Toda la politica de vigilancia vive aqui y corre contra un harness del
 puerto (`scripts/harness.py`): el nucleo decide que es un turno trabado,
 cuando cancelar una pregunta, cuando borrar y a quien avisar; el adapter
-solo ejecuta primitivas. Los numeros salen de `umbrales.json`
-(`umbrales.leer`); el adapter nunca recibe un umbral ni decide uno.
+solo ejecuta primitivas. Los numeros salen del binario (`relay`, topes
+efectivos); el adapter nunca recibe un umbral ni decide uno.
 
 Cobertura (misma politica que el driver anterior, adaptada al puerto):
 
@@ -20,7 +20,7 @@ Lo no soportado se declara: cada funcion devuelve una linea que lo dice y
 no finge la capacidad ausente (`NoSoportado`). Sin reloj que medir (ultimo
 turno sin `cuando`) no se prueba nada: ante la duda no se toca.
 
-Solo stdlib mas el nucleo (`inbox`, `pm_sessions`, `umbrales`,
+Solo stdlib mas el nucleo (`inbox`, `pm_sessions`, `wake_core`,
 `wake_nucleo`). No nombra ningun harness.
 """
 from __future__ import annotations
@@ -28,6 +28,7 @@ from __future__ import annotations
 import fcntl
 import os
 import sys
+import time
 
 from core import sweep_primitives as _fondo  # CORTE-CAPAS-FONDO R3: primitivas bajas (capa 0)
 from core import paths as _paths  # rutas del repo: sin __file__ propio tras el movimiento
@@ -37,9 +38,8 @@ import messaging.to_owner as al_dueno  # noqa: E402
 import harness as puerto  # noqa: E402
 import messaging.mailbox as inbox  # noqa: E402
 import wakeup.sessions as pm_sessions  # noqa: E402
-import core.roles as roles  # noqa: E402
 import messaging.routing as ruteo  # noqa: E402
-import core.thresholds as umbrales  # noqa: E402
+import wakeup.wake_core as wake_core  # noqa: E402
 import wakeup.wake_loop as wake_nucleo  # noqa: E402
 
 FORM_TOPE_MIN = 5
@@ -50,7 +50,7 @@ BORRADOS_LOCK = ".borrados.lock"
 
 
 def _ahora(ahora_ms: int | None) -> int:
-    return ahora_ms if ahora_ms is not None else umbrales.ahora_ms()
+    return ahora_ms if ahora_ms is not None else int(time.time() * 1000.0)  # thresholds.ahora_ms
 
 
 def _gestion(root: str) -> str:
@@ -109,7 +109,7 @@ def barrer_forms_colgados(h, root: str, en_seco: bool = False,
             mins_desde = _iso_a_ms(form.get("desde"))
             if not fid or mins_desde is None:
                 continue  # sin reloj no se prueba el tope
-            mins = (ahora - mins_desde) / umbrales.MS_POR_MIN
+            mins = (ahora - mins_desde) / 60_000  # thresholds.MS_POR_MIN
             if mins < FORM_TOPE_MIN:
                 continue
             candidatas.append((sid, s, (fid, mins), None))
@@ -204,7 +204,7 @@ def reap_borrados(h, root: str, en_seco: bool = False,
     vivos y sin ser vigentes de otro buzon. Nada con actividad reciente se
     toca. Cada borrado deja su linea en `.wakes.log`."""
     ahora = _ahora(ahora_ms)
-    inactividad = umbrales.leer(root)["inactividad_min"]
+    inactividad = wake_core.topes(root)["inactividad_min"]
     gr = _gestion(root)
     destino = os.path.join(gr, ".sesiones")
     lanzar = {e.get("session"): e.get("pm") for e in inbox.launch_records(root)
@@ -222,7 +222,7 @@ def reap_borrados(h, root: str, en_seco: bool = False,
             continue
     vigentes: dict = {}
     for buzon in sorted({s.get("buzon") for s in sesiones if s.get("buzon")}):
-        if not roles.es_pm(buzon, root):
+        if not wake_core.ficha(buzon, root)["es_pm"]:
             continue
         try:
             vigentes[buzon] = h.encontrar(root, buzon)
@@ -235,7 +235,7 @@ def reap_borrados(h, root: str, en_seco: bool = False,
 
     def _reciente(sid: str) -> bool:
         cuando = _iso_a_ms((estados.get(sid) or {}).get("desde"))
-        return cuando is not None and ahora - cuando < inactividad * umbrales.MS_POR_MIN
+        return cuando is not None and ahora - cuando < inactividad * 60_000  # thresholds.MS_POR_MIN
 
     def _ocupada(sid: str) -> bool:
         return isinstance(estados.get(sid), dict) and estados[sid].get("estado") == "ocupada"
@@ -265,7 +265,7 @@ def reap_borrados(h, root: str, en_seco: bool = False,
             continue  # alguien trabaja en ella
         if _reciente(sid):
             continue  # termino y se proceso, pero lleva trabajo actualmente
-        devs.append((sid, (info.get(sid) or {}).get("buzon") or lanzar.get(sid) or roles.po(root)))
+        devs.append((sid, (info.get(sid) or {}).get("buzon") or lanzar.get(sid) or wake_core.po(root)))
     pms: list[tuple[str, str, str]] = []
     for buzon in sorted(vigentes):
         nueva = vigentes[buzon]

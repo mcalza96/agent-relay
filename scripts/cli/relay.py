@@ -70,7 +70,6 @@ from dist.install import install as instalar
 from core import receipt_contract as contrato
 import core.session_archive as archivo_sesiones
 import core.config as gestion
-import core.roles as roles
 import messaging.routing as ruteo
 import sweep.skill_sync as skill_al_dia
 # CORTE-CAPAS-ENTRADAS: argv, descubrimiento y ancla viven en capa 0; este
@@ -124,6 +123,41 @@ def limpiar(texto) -> str:
     return " ".join(resultado.split())
 
 
+def _roles_valores(proyecto, buzones=(), harness_de=("dev",)):
+    """Role values from the binary (`config` op `roles.valores`).
+
+    `buzones` are resolved to their roles, `harness_de` to (harness, modelo).
+    ValueError on broken config (like `roles.*`); the callers decide.
+    """
+    from core import rust_puente as puente
+    respuesta = puente.llamar("config", {"op": "roles.valores",
+        "proyecto": os.path.abspath(os.fspath(proyecto)),
+        "buzones": list(buzones), "roles": list(harness_de)})
+    if respuesta.get("error"):
+        raise ValueError(respuesta.get("mensaje") or respuesta["error"])
+    return respuesta
+
+
+def _po_tecnica(proyecto) -> tuple[str, str]:
+    """PO y técnica desde el binario (`config` op `board_gate.valores`).
+
+    Es la op que el binario instalado ya conoce (RUST-93B4): `buzones` trae
+    `[po, tecnica]` sin duplicados, así que la técnica es la última. La ruta
+    caliente (`fuente`, `bloquear`, `registrar`) la usa para no exigir el
+    binario nuevo en cada invocación; `roles.valores` queda para harness,
+    modelo y roles por buzón fuera de esta ruta.
+    ValueError con config rota (como `roles.*`).
+    """
+    from core import rust_puente as puente
+    respuesta = puente.llamar("config", {"op": "board_gate.valores",
+        "proyecto": os.path.abspath(os.fspath(proyecto))})
+    if respuesta.get("error"):
+        raise ValueError(respuesta.get("mensaje") or respuesta["error"])
+    po = respuesta["po"]
+    buzones = respuesta.get("buzones") or [po]
+    return po, buzones[-1]
+
+
 def fuente(project) -> dict:
     """Foto sanitizada de la fuente real: solo config y roles versionados.
 
@@ -145,8 +179,9 @@ def fuente(project) -> dict:
         if entrada.get("acciones"):
             partes.append(", ".join(str(a) for a in entrada["acciones"]))
         papeles.append("- " + limpiar(" · ".join(partes)))
+    foto_po, foto_tec = _po_tecnica(proyecto)
     return {"datos": datos, "papeles": papeles,
-            "po": roles.po(proyecto), "portavoz": roles.tecnica(proyecto),
+            "po": foto_po, "portavoz": foto_tec,
             "skill_min": str(datos.get("skill_min") or SKILL_MIN)}
 
 
@@ -396,12 +431,13 @@ def _reparar(candidatas, proyecto, actual, filas):
         from core import rust_puente as puente
         raiz = gestion.raiz_gestion(os.path.abspath(proyecto))
         plano = [{**c, "buzon": inbox.plain(c.get("buzon") or "")} for c in candidatas or []]
+        foto = _roles_valores(proyecto, [c["buzon"] for c in plano])
         r = puente.llamar("motor", {"op": "registro.reparar", "hash": actual,
-            "propio": roles.harness("dev", proyecto) or "",
+            "propio": (foto.get("harness") or {}).get("dev") or "",
             "registro": lanzamientos.sesiones(os.path.join(raiz, lanzamientos.INBOX)),
             "recibos": [s.get("session") for s in lanzamientos.launch_records(raiz)],
             "filas": filas, "declarados":
-            {c["buzon"]: sorted(roles.roles_de_buzon(c["buzon"], proyecto)) for c in plano},
+            {c["buzon"]: sorted((foto.get("roles_de") or {}).get(c["buzon"]) or []) for c in plano},
             "candidatas": plano})
         for rep in r.get("reparar") or []:
             archivo_sesiones.registrar(raiz, rol=rep.get("rol"), hash=actual,
@@ -525,7 +561,7 @@ def aviso_rechazo_registro(rechazo) -> bool:
         texto = (f"[bloqueo] registro rechazado: sesión {sesion} {'del buzón ' + buzon if buzon else 'sin buzón registrado'} "
                  f"con hash {actual}; regístrala con `{comando}`")
     try:
-        ruteo.enviar(raiz, "bloqueo", "relay", texto, pm=roles.po(proyecto),
+        ruteo.enviar(raiz, "bloqueo", "relay", texto, pm=_po_tecnica(proyecto)[0],
                      objeto=sesion, head=actual)
         return True
     except Exception:
@@ -547,7 +583,12 @@ def cmd_registrar(args) -> int:
         print("relay registrar: " + str(exc), file=sys.stderr)
         return 1
     buzon = (os.environ.get("AGENT_RELAY_BUZON") or "").strip() or None
-    permitidos = {roles.tecnica(proyecto), roles.po(proyecto)}
+    try:
+        foto_po, foto_tec = _po_tecnica(proyecto)
+    except Exception as exc:
+        print("relay registrar: sin valores de roles (%s)" % exc, file=sys.stderr)
+        return 1
+    permitidos = {foto_tec, foto_po}
     if buzon is not None and buzon not in permitidos:
         print("relay registrar: solo el portavoz y el PO pueden registrar roles "
               "(buzón %r)" % buzon, file=sys.stderr)

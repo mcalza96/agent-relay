@@ -18,7 +18,6 @@ import json
 import math
 import os
 import re
-import core.thresholds as umbrales
 from pathlib import Path
 from typing import NamedTuple
 
@@ -880,7 +879,7 @@ def gate_orden(pedido: dict) -> tuple:
 
 # Vida y cupo del pedido (antes `wakeup/wake_loop.py`). `tiene_demanda` se
 # inyecta: es la única pieza que mira la lista de elegibilidad del tablero.
-MAX_GLOBAL = umbrales.cupo_maquina
+MAX_GLOBAL = 12  # thresholds.cupo_maquina (cupo::CUPO_MAQUINA_DEFECTO)
 
 
 # PANEL-CPU (dueño 2026-12-02): el panel refresca cada 2 s y recalculaba la vida
@@ -1034,7 +1033,7 @@ def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,
     """Counts here, decides in Rust; `recursos` overrides the probe."""
     contar = vivos_en or globals()["vivos_en"]
     demanda = tiene_demanda if tiene_demanda is not None else (lambda g: True)
-    tope = umbrales.cupo_maquina if tope is None else tope
+    tope = 12 if tope is None else tope  # thresholds.cupo_maquina (cupo::CUPO_MAQUINA_DEFECTO)
     if gestiones is None:
         try:
             import core.projects as proyectos  # perezoso: el registro lo instaló FONDO-UNICO fase 1
@@ -1053,7 +1052,7 @@ def puede_lanzar(gestion: str, *, tope=None, vivos_en=None, tiene_demanda=None,
         conteo[yo] = vivos_local
     carga = {"op": "cupo.puede_lanzar", "tope": tope, "conteo": conteo, "yo": yo,
              "demanda": [g for g in gestiones if g != yo and demanda(g)],
-             "disco_min_gb": umbrales.POR_DEFECTO["gate_disco_min_gb"]}
+             "disco_min_gb": 20}  # thresholds.POR_DEFECTO (relay_avisos::disco::DISCO_MIN_GB)
     if recursos is not None:
         carga["disco_libre_gb"], carga["memoria_baja"] = recursos
     from core import rust_puente as _puente  # lazy: bridge client, not layer 0

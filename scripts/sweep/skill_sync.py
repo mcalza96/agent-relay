@@ -33,7 +33,7 @@ from core import paths as _paths  # repo paths: no __file__ of its own after the
 from core import rust_puente as _puente
 
 sys.path.insert(0, str(_paths.SCRIPTS))
-import core.roles as roles  # noqa: E402 -- single editing point of the role mailbox
+import wakeup.wake_core as wake_core  # noqa: E402 -- role values come from the binary
 
 REMOTO = refmain.REF
 RAMA_ESPERADA = refmain.NOMBRE
@@ -109,10 +109,9 @@ def _con_actividad(raiz: str, buzon: str, ahora=None) -> bool:
         if enviado >= corte:
             return True
     try:
-        import core.roles as roles
         from core.records import estado_pedido, launch_records, vivo_para
         for entrada in launch_records(raiz):
-            if roles.es_pm(buzon, raiz) and entrada.get("pm") != buzon:
+            if wake_core.ficha(buzon, raiz)["es_pm"] and entrada.get("pm") != buzon:
                 continue
             if vivo_para(estado_pedido(entrada, raiz), cupo=False):
                 return True
@@ -157,8 +156,8 @@ def _reemplazar_avisos_anteriores(raiz: str, buzon: str, mid: str | None) -> Non
 
 
 def _enviar(raiz: str, to: str, texto: str) -> str | None:
-    import messaging.routing as ruteo, core.roles as roles
-    pm = to if roles.es_pm(to, raiz) else None
+    import messaging.routing as ruteo
+    pm = to if wake_core.ficha(to, raiz)["es_pm"] else None
     # `_reemplazar_avisos_anteriores` needs the mid (WAKE-AGRUPADO).
     return ruteo.enviar(raiz, "resultado" if pm else "decision", REMITENTE,
                         texto, pm=pm)
@@ -302,7 +301,7 @@ def _avisar_bloqueo(enviar, raiz_buzon: str | None, mensaje: str,
     if enviar is None:
         enviar = _enviar
     try:
-        enviar(raiz_buzon, roles.po(), mensaje)
+        enviar(raiz_buzon, wake_core.po(), mensaje)
     except Exception:
         return
     if sha is not None:

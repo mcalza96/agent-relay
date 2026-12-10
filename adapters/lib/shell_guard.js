@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { devWorktree, raizGestion, sesionTokens } from "./gestion.js";
 import { relayCmdPara } from "./relay.js";
@@ -480,22 +480,20 @@ export function enforceSesionRelevada(root, event, projectDir) {
     `dev_worktree que muta, git push, escrituras en gestión) está bloqueado.`);
 }
 
-// PO-TECNICO: punto único de edición del buzón del rol (core/roles.py).
+// PO-TECNICO: punto único de edición del buzón del rol (el binario `relay`).
 // Se resuelve una vez por proceso y se cachea; si no se puede resolver se
 // devuelve null y esPO es falso (el guard nunca bloquea por una duda).
-// ESTRUCTURA-ENTRADA-UNICA: la raíz ya no tiene `roles.py`; se importa la
-// fuente real por su nombre canónico, sin depender de un archivo retirado.
 let _poBuzon;
 function poBuzon(root) {
   if (_poBuzon !== undefined) return _poBuzon;
   _poBuzon = null;
   try {
-    const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts");
-    const codigo = "import sys; sys.path.insert(0, " + JSON.stringify(scripts) +
-      "); from core import roles; print(roles.po(sys.argv[1]))";
-    const salida = execFileSync("python3", ["-c", codigo, root || ""],
-      { encoding: "utf8", timeout: 20000 }).trim();
-    if (salida) _poBuzon = salida;
+    const relay = fileURLToPath(new URL("../../bin/relay", import.meta.url));
+    const carga = JSON.stringify({ op: "board_gate.valores", proyecto: root || "" });
+    const salida = execFileSync(relay, ["config", "--payload-json", carga],
+      { encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const po = JSON.parse(salida).po;
+    if (typeof po === "string" && po) _poBuzon = po;
   } catch {}
   return _poBuzon;
 }
