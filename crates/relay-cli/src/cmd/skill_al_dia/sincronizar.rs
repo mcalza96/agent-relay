@@ -1,0 +1,376 @@
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::origen::merge_locked;
+use super::puerta::{git, unset, verify_inner, Verdict, EXPECTED_BRANCH};
+use super::rutas::{gestion_of, mailbox_root_str, skill_dir};
+
+/// Clone lock, taken inside `.merge.lock` (innermost of the two).
+const CLONE_LOCK: &str = "skill_al_dia.lock";
+
+/// HEAD the binary was published from (lives in the git dir, never in status).
+const BINARY_MARK: &str = "relay-bin-head";
+
+/// Lock wait bound for the blocking consumer (`_corre` timeout in Python).
+const LOCK_WAIT_SECS: u64 = 120;
+
+/// Suite marker: no real processes under the suite.
+const SUITE_ENV: &str = "SCRUM_TEST_REPO";
+
+/// `<git-dir>/skill_al_dia.lock`; `None` when the git dir won't resolve.
+fn lock_path(skill: &str) -> Option<PathBuf> {
+    let gitdir = git(skill, &["rev-parse", "--git-dir"]).ok()?;
+    if gitdir.is_empty() {
+        return None;
+    }
+    let dir = Path::new(&gitdir);
+    let abs = if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        Path::new(skill).join(dir)
+    };
+    Some(abs.join(CLONE_LOCK))
+}
+
+/// Non-blocking clone lock; `Some` means the caller holds it.
+pub(crate) fn try_lock(skill: &str) -> Option<std::fs::File> {
+    let path = lock_path(skill)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
+
+/// Blocking clone lock, bounded like the Python fetch timeout.
+fn take_lock(skill: &str) -> Option<std::fs::File> {
+    let deadline = SystemTime::now() + std::time::Duration::from_secs(LOCK_WAIT_SECS);
+    loop {
+        if let Some(held) = try_lock(skill) {
+            return Some(held);
+        }
+        lock_path(skill)?;
+        if SystemTime::now() > deadline {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+/// Note the HEAD the binary was published from (best-effort, like the lock).
+pub(crate) fn binary_mark(skill: &str) -> Option<PathBuf> {
+    let dot = Path::new(skill).join(".git");
+    if dot.is_dir() {
+        return Some(dot.join(BINARY_MARK));
+    }
+    let text = std::fs::read_to_string(&dot).ok()?;
+    let gitdir = text.strip_prefix("gitdir: ")?.trim();
+    let dir = Path::new(gitdir);
+    let abs = if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        Path::new(skill).join(dir)
+    };
+    Some(abs.join(BINARY_MARK))
+}
+
+fn note_binary(skill: &str, sha: &str) {
+    if let Some(path) = binary_mark(skill) {
+        let _ = std::fs::write(path, sha);
+    }
+}
+
+/// Publish the compiled, signed binary; roll back to `viejo` on failure.
+///
+/// In-process, so no bridge timeout can roll a slow compile back: the mark
+/// only moves after a successful publish, like the Python rollback.
+fn publish(skill: &str, viejo: &str) -> Result<String, String> {
+    if std::env::var(SUITE_ENV).is_ok_and(|v| !v.trim().is_empty()) {
+        // SUITE-SIN-HIJOS: no real processes under the suite; the mark still
+        // moves so the freshness check sees this head as published.
+        let head = git(skill, &["rev-parse", "HEAD"])?;
+        note_binary(skill, &head);
+        return Ok(head);
+    }
+    match relay_dist::firma::atender(&serde_json::json!({
+        "op": "skill.publish_binary", "skill": skill,
+    })) {
+        Ok(answer) => {
+            let notice = answer
+                .get("notice")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .trim();
+            if !notice.is_empty() {
+                eprintln!("skill publish: {notice}");
+            }
+        }
+        Err(e) => {
+            let _ = git(skill, &["reset", "--hard", viejo]);
+            return Err(e);
+        }
+    }
+    let head = git(skill, &["rev-parse", "HEAD"])?;
+    note_binary(skill, &head);
+    Ok(head)
+}
+
+/// Advance to the already-fetched ref (or green sha); roll back on failure.
+pub(crate) fn advance_skill(
+    skill: &str,
+    remoto: &str,
+    destino: Option<&str>,
+) -> Result<String, String> {
+    let viejo = git(skill, &["rev-parse", "HEAD"])?;
+    git(skill, &["merge", "--ff-only", destino.unwrap_or(remoto)])?;
+    publish(skill, &viejo).inspect_err(|_| {
+        let _ = git(skill, &["reset", "--hard", &viejo]);
+    })
+}
+
+/// Recompile the binary of the current HEAD (manual-pull way out).
+pub(crate) fn recompile(skill: &str) -> Result<String, String> {
+    let viejo = git(skill, &["rev-parse", "HEAD"])?;
+    publish(skill, &viejo)
+}
+
+/// One background cost row (`costo_fondo anotar "skill"`); best-effort.
+fn note_cost(raiz: Option<&str>, started_ms: Option<f64>, resultado: &str) {
+    let (Some(root), Some(t0)) = (raiz, started_ms) else {
+        return;
+    };
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(t0);
+    let mut row = serde_json::json!({
+        "tarea": "skill",
+        "inicio_s": t0 / 1000.0,
+        "duracion_ms": ((now_ms - t0) * 1000.0).round() / 1000.0,
+        "resultado": resultado,
+        "ppid": std::os::unix::process::parent_id(),
+    });
+    if let Some((cpu, rss)) = self_usage() {
+        row["cpu_ms"] = cpu.into();
+        row["rss_max_mb"] = rss.into();
+        if let Some(d) = row.get("duracion_ms").and_then(|v| v.as_f64()) {
+            row["espera_ms"] = (((d - cpu).max(0.0) * 1000.0).round() / 1000.0).into();
+        }
+    }
+    let path = gestion_of(Path::new(root)).join(".sesiones/costo-fondo.jsonl");
+    if std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).is_err() {
+        return;
+    }
+    if resultado.starts_with("omitido") && merge_omitted(&path, &row) {
+        return;
+    }
+    use std::io::Write as _;
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{row}");
+    }
+    trim_cost(&path);
+}
+
+fn self_usage() -> Option<(f64, f64)> {
+    use nix::sys::resource::{getrusage, UsageWho};
+    let ms =
+        |tv: nix::sys::time::TimeVal| tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0;
+    let mut cpu = 0.0;
+    let mut rss: i64 = 0;
+    let mut ok = false;
+    for who in [UsageWho::RUSAGE_SELF, UsageWho::RUSAGE_CHILDREN] {
+        if let Ok(u) = getrusage(who) {
+            ok = true;
+            cpu += ms(u.user_time()) + ms(u.system_time());
+            rss = rss.max(u.max_rss());
+        }
+    }
+    if !ok {
+        return None;
+    }
+    let mb = if cfg!(target_os = "macos") {
+        (rss as f64 / (1024.0 * 1024.0) * 1000.0).round() / 1000.0
+    } else {
+        (rss as f64 / 1024.0 * 1000.0).round() / 1000.0
+    };
+    let cpu_ms: f64 = ((cpu * 1000.0).round()) / 1000.0;
+    Some((cpu_ms, mb))
+}
+
+/// Fold a repeated omission into the last row of the same minute.
+fn merge_omitted(path: &Path, row: &serde_json::Value) -> bool {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let Some(last) = lines.last().cloned() else {
+        return false;
+    };
+    let Ok(mut prev) = serde_json::from_str::<serde_json::Value>(&last) else {
+        return false;
+    };
+    let same_minute = |v: &serde_json::Value| {
+        v.get("inicio_s").and_then(|x| x.as_f64()).unwrap_or(-1.0) as i64 / 60
+    };
+    let same = prev.get("tarea") == row.get("tarea")
+        && prev.get("resultado") == row.get("resultado")
+        && prev.get("ppid") == row.get("ppid")
+        && prev.get("buzon") == row.get("buzon")
+        && same_minute(&prev) == same_minute(row);
+    if !same {
+        return false;
+    }
+    let n = prev.get("n").and_then(|v| v.as_u64()).unwrap_or(1) + 1;
+    prev["n"] = n.into();
+    let sum = prev
+        .get("duracion_ms")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0)
+        + row
+            .get("duracion_ms")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+    prev["duracion_ms"] = (((sum * 1000.0).round()) / 1000.0).into();
+    if let (Some(a), Some(b)) = (
+        prev.get("cpu_ms").and_then(|v| v.as_f64()),
+        row.get("cpu_ms").and_then(|v| v.as_f64()),
+    ) {
+        prev["cpu_ms"] = ((((a + b) * 1000.0).round()) / 1000.0).into();
+    }
+    if let (Some(a), Some(b)) = (
+        prev.get("rss_max_mb").and_then(|v| v.as_f64()),
+        row.get("rss_max_mb").and_then(|v| v.as_f64()),
+    ) {
+        prev["rss_max_mb"] = a.max(b).into();
+    }
+    lines.pop();
+    lines.push(prev.to_string());
+    if std::fs::write(path, lines.join("\n") + "\n").is_err() {
+        return false;
+    }
+    trim_cost(path);
+    true
+}
+
+/// Keep the cost log bounded (same tope as the Python writer).
+fn trim_cost(path: &Path) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() > 2000 {
+        let keep = lines[lines.len() - 2000..].join("\n") + "\n";
+        let _ = std::fs::write(path, keep);
+    }
+}
+
+/// Single advance point of the installed skill: fetch + gate.
+pub fn synchronize(
+    skill: Option<&str>,
+    mailbox: Option<&str>,
+    force: bool,
+    consumer: bool,
+    started_ms: Option<f64>,
+) -> Verdict {
+    let skill = match skill.map(str::to_string).or_else(|| skill_dir().ok()) {
+        Some(s) => s,
+        None => {
+            return unset();
+        }
+    };
+    let root = if consumer {
+        mailbox.map(str::to_string)
+    } else {
+        None
+    };
+    if consumer && merge_locked() {
+        let verdict = unset();
+        note_cost(root.as_deref(), started_ms, "omitido: merge en curso");
+        return verdict;
+    }
+    // The lock is already held: the gate below must not take it again.
+    let _held = take_lock(&skill);
+    if let Err(detail) = git(&skill, &["fetch", "origin", EXPECTED_BRANCH]) {
+        let message = format!("skill sin sincronizar: fetch de origin/main falló ({detail})");
+        note_cost(root.as_deref(), started_ms, &message);
+        return Verdict {
+            rejection: Some(message),
+            cost: "al día".to_string(),
+            row_set: false,
+        };
+    }
+    let verdict = verify_inner(&skill, mailbox, force);
+    if consumer {
+        note_cost(
+            root.as_deref(),
+            started_ms,
+            verdict.rejection.as_deref().unwrap_or(&verdict.cost),
+        );
+    }
+    verdict
+}
+
+/// `skill_al_dia` outcome for the command: fetch plus gate, one line out.
+pub fn run(args: &[String]) -> i32 {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "Bring the installed skill to origin/main, then print one line.\n\
+             \n\
+             usage: relay skill_al_dia [buzon] [--forzar]"
+        );
+        return 0;
+    }
+    let force = args.iter().any(|a| a == "--forzar");
+    let raiz = args
+        .iter()
+        .find(|a| *a != "--forzar")
+        .cloned()
+        .or_else(mailbox_root_str)
+        .filter(|r| !r.is_empty());
+    let Some(root) = raiz else {
+        eprintln!("skill_al_dia: falta la ruta del buzón");
+        return 2;
+    };
+    let started = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .ok();
+    let verdict = synchronize(None, Some(&root), force, true, started);
+    if let Some(message) = verdict.rejection {
+        println!("{message}");
+    } else if verdict.row_set {
+        println!("{}", verdict.cost);
+    } else {
+        println!("skill al día");
+    }
+    0
+}
+
+#[cfg(test)]
+mod pruebas {
+    #![allow(clippy::expect_used)]
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn merge_omitted_folds_same_minute() {
+        let dir = std::env::temp_dir().join(format!("skill-cost-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("costo-fondo.jsonl");
+        let row = serde_json::json!({
+            "tarea": "skill", "inicio_s": 1700000000.0, "duracion_ms": 10.0,
+            "resultado": "omitido: merge en curso", "ppid": 1,
+        });
+        assert!(!merge_omitted(&path, &row));
+        std::fs::write(&path, row.to_string() + "\n").unwrap();
+        assert!(merge_omitted(&path, &row));
+        let folded: serde_json::Value =
+            serde_json::from_str(std::fs::read_to_string(&path).unwrap().trim()).unwrap();
+        assert_eq!(folded.get("n").and_then(|v| v.as_u64()), Some(2));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

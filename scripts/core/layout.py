@@ -93,9 +93,8 @@ MODULES: dict[str, tuple[str, str]] = {
     "carga": ("launcher", "load"),
     "costo_fondo": ("launcher", "background_cost"),
     # sweep (3): the periodic sweep is gone (SWEEP-OFF); the stale and skill
-    # policies are native (PY-CUT-SWEEP-R2), only watch stays in Python
-    # (its module keeps its tests running there; the reap cycle and the
-    # skill gate shell out to `relay` from wake_loop/close).
+    # policies live in the binary (PY-CUT-SWEEP-R2/R3) and no Python bridge
+    # calls them: only watch stays in Python.
     "vigilar": ("sweep", "watch"),
     "archivo_sesiones": ("core", "session_archive"),  # CORTE-CAPAS-FONDO R3: primitiva baja (solo archivos de sesión)
     # cli (4)
