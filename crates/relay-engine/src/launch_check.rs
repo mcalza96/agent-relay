@@ -219,6 +219,65 @@ pub fn op_check_duplicado(payload: &Value) -> Result<Value, String> {
     Ok(json!({"error": live_refusal(ticket, pedido, sesion)}))
 }
 
+/// Children of a mother ticket: STATUS ids starting with `X-`, sorted.
+/// Empty without any STATUS table (fixtures skip the check, like `refusal`)
+/// or without children.
+#[must_use]
+pub fn hijos(gestion: &Path, ticket: &str) -> Vec<String> {
+    if ticket.is_empty() || !has_status(gestion) {
+        return Vec::new();
+    }
+    let prefijo = format!("{ticket}-");
+    let mut hijos: Vec<String> = filas_status(gestion)
+        .into_iter()
+        .map(|(_, id, _)| id)
+        .filter(|id| id.starts_with(&prefijo))
+        .collect();
+    hijos.sort();
+    hijos.dedup();
+    hijos
+}
+
+/// The refusal of `ticket:X` as an encargo object, or `None` when it may
+/// still close.
+///
+/// A mother never closes (requests launch with a child's id, so the motor
+/// would remember and escalate forever); a ticket without a row cannot be
+/// launched either (reuses [`falta_fila`]); a row in `dropped` or `closed`
+/// will see no new request. `None` without any STATUS table: fixtures
+/// without a gestion accept as before.
+#[must_use]
+pub fn rechazo_objeto(gestion: &Path, ticket: &str) -> Option<String> {
+    if ticket.is_empty() || !has_status(gestion) {
+        return None;
+    }
+    let hijos = hijos(gestion, ticket);
+    if !hijos.is_empty() {
+        return Some(format!(
+            "--objeto ticket:{ticket}: {ticket} es madre de {}: usa --objeto ticket:<hijo>",
+            hijos.join(", ")
+        ));
+    }
+    if falta_fila(gestion, ticket).is_some() {
+        return Some(format!(
+            "--objeto ticket:{ticket}: sin fila en epic-*/STATUS.md; \
+             agrega la fila antes de encargar"
+        ));
+    }
+    let estados: Vec<String> = filas_status(gestion)
+        .into_iter()
+        .filter(|(_, id, _)| id == ticket)
+        .filter_map(|(_, _, celdas)| estado_escrito(cell(&celdas, 3)))
+        .collect();
+    if !estados.is_empty() && estados.iter().all(|e| e == "dropped" || e == "closed") {
+        return Some(format!(
+            "--objeto ticket:{ticket}: la fila de {ticket} está en «{}»; ya no habrá pedido nuevo",
+            estados[0]
+        ));
+    }
+    None
+}
+
 /// Row-creation data when the ticket has no STATUS row: the `status.py alta`
 /// inputs, so the caller creates it instead of refusing. `None` with a row
 /// (never duplicates) or without any STATUS table (fixtures skip the check,

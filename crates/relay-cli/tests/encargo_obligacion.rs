@@ -5,7 +5,7 @@
 //! bridge payload end in `cmd/inbox.rs`, the single writer).
 #![allow(clippy::expect_used)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const CUANDO: &str = "2026-12-08 15:04 +0000";
@@ -487,4 +487,163 @@ fn only_an_unread_answer_that_closed_an_obligation_is_a_closer() {
     );
     assert!(ack.status.success());
     assert_eq!(closers(inbox), "");
+}
+
+/// ENCARGO-OBJETO-CERRABLE: a gestion whose `epic-*/STATUS.md` holds the
+/// given `(ticket, state)` rows, with an empty `inbox/` the send resolves to.
+fn preparar_gestion(base: &Path, filas: &[(&str, &str)]) -> PathBuf {
+    let gestion = base.join("gestion");
+    let epica = gestion.join("epic-test");
+    std::fs::create_dir_all(&epica).expect("epica");
+    std::fs::create_dir_all(gestion.join("inbox")).expect("inbox");
+    let mut texto = String::from(
+        "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+         |---|---|---|---|---|---|---|\n",
+    );
+    for (id, estado) in filas {
+        texto.push_str(&format!(
+            "| {id} titulo | PM-x | — | {estado} | — | — | 2026-12-10 |\n"
+        ));
+    }
+    std::fs::write(epica.join("STATUS.md"), texto).expect("status");
+    gestion
+}
+
+fn send_objeto(gestion: &Path, objeto: &str) -> Output {
+    let root = gestion.to_string_lossy().into_owned();
+    relay(
+        gestion,
+        &[
+            "inbox",
+            "send",
+            root.as_str(),
+            "--to",
+            "PM-x",
+            "--from",
+            "claude",
+            "--objeto",
+            objeto,
+            "[encargo] haz X",
+        ],
+    )
+}
+
+#[test]
+fn objeto_madre_se_rechaza_y_nombra_a_los_hijos() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let gestion = preparar_gestion(
+        tmp.path(),
+        &[
+            ("MADRE", "pending"),
+            ("MADRE-A", "pending"),
+            ("MADRE-B", "pending"),
+        ],
+    );
+    let buzon = gestion.join("inbox");
+
+    let out = send_objeto(&gestion, "ticket:MADRE");
+    assert!(!out.status.success(), "madre aceptada");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("madre"), "no dice madre: {err}");
+    assert!(err.contains("MADRE-A"), "no nombra MADRE-A: {err}");
+    assert!(err.contains("MADRE-B"), "no nombra MADRE-B: {err}");
+    assert_eq!(
+        mensajes(&buzon, "PM-x"),
+        0,
+        "el rechazo escribió un mensaje"
+    );
+    assert!(abiertos(&buzon).is_empty(), "el rechazo abrió obligación");
+}
+
+#[test]
+fn objeto_sin_fila_se_rechaza() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let gestion = preparar_gestion(tmp.path(), &[("OTRO", "pending")]);
+    let buzon = gestion.join("inbox");
+
+    let out = send_objeto(&gestion, "ticket:INEXISTENTE");
+    assert!(!out.status.success(), "sin fila aceptado");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("sin fila"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        mensajes(&buzon, "PM-x"),
+        0,
+        "el rechazo escribió un mensaje"
+    );
+    assert!(abiertos(&buzon).is_empty(), "el rechazo abrió obligación");
+}
+
+#[test]
+fn objeto_dropped_o_closed_se_rechaza() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let gestion = preparar_gestion(
+        tmp.path(),
+        &[
+            ("VIEJO", "dropped"),
+            ("HECHO", "closed (auto: abc en main)"),
+        ],
+    );
+    let buzon = gestion.join("inbox");
+
+    for ticket in ["VIEJO", "HECHO"] {
+        let out = send_objeto(&gestion, &format!("ticket:{ticket}"));
+        assert!(!out.status.success(), "{ticket} aceptado");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("--objeto"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_eq!(
+        mensajes(&buzon, "PM-x"),
+        0,
+        "el rechazo escribió un mensaje"
+    );
+    assert!(abiertos(&buzon).is_empty(), "el rechazo abrió obligación");
+}
+
+#[test]
+fn objeto_hijo_pending_pasa() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let gestion = preparar_gestion(tmp.path(), &[("MADRE", "pending"), ("MADRE-A", "pending")]);
+    let buzon = gestion.join("inbox");
+
+    let out = send_objeto(&gestion, "ticket:MADRE-A");
+    let id = id_of(&out);
+    let base = relay_log::conectar(&relay_log::ruta_db(&buzon)).expect("db");
+    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    assert_eq!(filas.len(), 1);
+    assert_eq!(filas[0].id, id);
+    assert_eq!(filas[0].objeto.as_deref(), Some("ticket:MADRE-A"));
+}
+
+#[test]
+fn objeto_pr_pasa_sin_cambios() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let root = inbox.to_string_lossy().into_owned();
+    let out = relay(
+        inbox,
+        &[
+            "inbox",
+            "send",
+            root.as_str(),
+            "--to",
+            "PM-x",
+            "--from",
+            "claude",
+            "--objeto",
+            "pr:42@abc123",
+            "[encargo] registra la R42",
+        ],
+    );
+    let id = id_of(&out);
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    assert_eq!(filas.len(), 1);
+    assert_eq!(filas[0].id, id);
+    assert_eq!(filas[0].objeto.as_deref(), Some("pr:42@abc123"));
 }
