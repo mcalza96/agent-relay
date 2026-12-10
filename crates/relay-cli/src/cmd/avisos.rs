@@ -54,7 +54,10 @@ pub fn run(args: &[String]) -> i32 {
     };
     // Same effects as the daemon: role mailboxes by registry, statuses to the forge.
     let efectos = relay_engine::efectos_motor::EfectosMotor { raiz: &root };
-    match drenar::pasar(&base, &root, ahora, &efectos) {
+    // OBLIGACION-DEV-TERMINADO: the finished-dev predicate lives in the
+    // engine (launch log, sessions, receipts); the drain just applies it.
+    let terminado = |de: &str| relay_engine::destinatario_envio::dev_terminado(&root, de);
+    match drenar::pasar(&base, &root, ahora, &efectos, &terminado) {
         Ok(reporte) => {
             for linea in &reporte.lineas {
                 println!("{linea}");

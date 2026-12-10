@@ -30,12 +30,21 @@ mod away;
 mod check_report;
 #[path = "cmd/config.rs"]
 mod config;
+#[path = "cmd/control.rs"]
+mod control;
 #[path = "cmd/costo_fondo.rs"]
 mod costo_fondo;
+#[path = "cmd/db.rs"]
+mod db;
 #[path = "cmd/deploy.rs"]
 mod deploy;
 #[path = "cmd/despertar.rs"]
 mod despertar;
+#[cfg(test)]
+#[path = "cmd/despertar_fixture.rs"]
+mod despertar_fixture;
+#[path = "cmd/despertar_tokens.rs"]
+mod despertar_tokens;
 #[path = "cmd/dev_worktree.rs"]
 mod dev_worktree;
 #[path = "cmd/dev_worktree_abrir.rs"]
@@ -62,6 +71,8 @@ mod dev_worktree_integrar;
 mod dev_worktree_integrar_pr;
 #[path = "cmd/dev_worktree_mergear.rs"]
 mod dev_worktree_mergear;
+#[path = "cmd/dev_worktree_migrar_descartes.rs"]
+mod dev_worktree_migrar_descartes;
 #[path = "cmd/dev_worktree_preview.rs"]
 mod dev_worktree_preview;
 #[path = "cmd/dev_worktree_registrar.rs"]
@@ -121,6 +132,8 @@ mod lanzar;
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/maquina.rs"]
+mod maquina;
 #[path = "cmd/medir.rs"]
 mod medir;
 #[path = "cmd/metricas.rs"]
@@ -167,6 +180,8 @@ mod sesiones;
 mod signatures;
 #[path = "cmd/skill_al_dia.rs"]
 mod skill_al_dia;
+#[path = "cmd/stale_worktrees.rs"]
+mod stale_worktrees;
 #[path = "cmd/status.rs"]
 mod status;
 #[path = "cmd/status_escrituras.rs"]
@@ -175,6 +190,9 @@ mod status_escrituras;
 mod status_puente;
 #[path = "cmd/trinquete.rs"]
 mod trinquete;
+#[path = "cmd/turn_end_pendientes.rs"]
+mod turn_end_pendientes;
+
 #[path = "cmd/turn_end.rs"]
 mod turn_end;
 #[path = "cmd/verify.rs"]
@@ -244,6 +262,21 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("pr_watch")
             .about("tell the PO about open PRs once per head (native, RUST-66): <repo>")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // PY-CUT-OPENCODE: the auditor's read-only check of the last N minutes
+    // (native port of `adapters/opencode/control.sh`).
+    toplevel = toplevel.subcommand(
+        Command::new("control")
+            .about("auditor's check of the last N minutes, read-only (native, PY-CUT-OPENCODE): <repo> [minutes]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -373,7 +406,7 @@ fn cli() -> Command {
             ),
     );
     // RUST-84C: `observar` deriva indicadores y devs sobre el drenado
-    // (nativo; la reunión sigue en los puentes `observe.py`/`token_samples.py`).
+    // (nativo; el muestreo de tokens también es nativo).
     toplevel = toplevel.subcommand(
         Command::new("observar")
             .about("observability derivation (native, RUST-84C): indicadores|fila|gates-resumen|dev-filas|dev-tabla|tokens-dif --payload-json")
@@ -392,6 +425,20 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("ancla")
             .about("session anchor (native, RUST-ANCLA): [<proyecto>]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-97: `medir` es nativo (buzon y rojos-post-merge, solo lectura).
+    toplevel = toplevel.subcommand(
+        Command::new("maquina")
+            .about("machine contract (native, MAQUINA-CONTRATO-B): render docs/MAQUINA.md from the table")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -477,6 +524,19 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    toplevel = toplevel.subcommand(
+        Command::new("db")
+            .about("read-only event database (native, DB-CONSULTAS): pedido|ticket|pr|pendientes|esquema")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // `lanzar` is native (RUST-91A-LANZADOR owns the tick loop).
     toplevel = toplevel.subcommand(
         Command::new("lanzables")
@@ -522,6 +582,37 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // PY-CUT-SWEEP-R2: `stale_worktrees` lists or reaps the worktrees a
+    // finished request left behind (native; `scripts/sweep/stale_worktrees.py`
+    // deleted).
+    toplevel = toplevel.subcommand(
+        Command::new("stale_worktrees")
+            .about("stale worktree sweep (native, PY-CUT-SWEEP-R2): [repo] [--reap] [--older-than H] [--pg-root DIR] [--dry-run] [--solo-postgres]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // PY-CUT-SWEEP-R2: `skill_al_dia` brings the installed skill to
+    // `origin/main` (native; `scripts/sweep/skill_sync.py` deleted).
+    toplevel = toplevel.subcommand(
+        Command::new("skill_al_dia")
+            .about("installed skill freshness (native, PY-CUT-SWEEP-R2): <buzon> [--forzar]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // RUST-43: `rules` is native bridge mode only (no Python command).
     toplevel = toplevel.subcommand(
         Command::new("rules")
@@ -539,6 +630,8 @@ fn cli() -> Command {
     // RUST-30: `inbox` ya tiene rama nativa; no se registra dos veces.
     // RUST-50: igual para `motor`. RUST-80: igual para `panel`.
     // RESOURCES-LIFECYCLE: igual para `recursos`. RUST-ANCLA: igual para `ancla`.
+    // PY-CUT-SWEEP-R2: igual para `stale_worktrees` (nativo de punta a punta)
+    // y para `skill_al_dia` (ver abajo).
     for name in enrutador::COMANDOS
         .iter()
         .chain(enrutador::PROPIOS)
@@ -551,6 +644,8 @@ fn cli() -> Command {
                 && name != "medir"
                 && name != "ancla"
                 && name != "check_report"
+                && name != "stale_worktrees"
+                && name != "skill_al_dia"
                 && name != "wake"
         })
     {
@@ -612,6 +707,28 @@ fn main() {
     if enrutador::es_migrado(canonical) {
         eprintln!("relay: {canonical} is marked as migrated but has no native command");
         std::process::exit(1);
+    }
+    // PY-CUT-SWEEP-R2: layer-2 skill gate (SKILL-AL-DIA-2). The installed
+    // skill is verified before delegating, like `cli/relay.py` did in
+    // Python; a rejection stops the action with the same `relay: …` line.
+    // Same exemptions: PROPIOS never pass the gate, and the gate child
+    // (`gate_cola ejecutar`) runs from a snapshot, not the live skill.
+    // No stdin is touched here (`remaining` may drain `--payload-json -`).
+    if !enrutador::PROPIOS.contains(&canonical) {
+        let primero = matches
+            .subcommand_matches(subcommand)
+            .and_then(|m| m.get_many::<String>("resto"))
+            .and_then(|mut v| v.next())
+            .cloned()
+            .unwrap_or_default();
+        let hijo_del_gate = canonical == "gate_cola" && primero == "ejecutar";
+        if !hijo_del_gate {
+            let veredicto = skill_al_dia::verify(None, None, false);
+            if let Some(rechazo) = veredicto.rejection {
+                eprintln!("relay: {rechazo}");
+                std::process::exit(1);
+            }
+        }
     }
 
     match canonical {
@@ -753,6 +870,8 @@ fn main() {
             let args = remaining(&matches, subcommand);
             std::process::exit(medir::run(&args));
         }
+        // MAQUINA-CONTRATO-B: `maquina` renders the contract doc natively.
+        "maquina" => std::process::exit(maquina::run(&remaining(&matches, subcommand))),
         // RUST-82: `metricas` is native end to end.
         "metricas" => {
             let args = remaining(&matches, subcommand);
@@ -844,9 +963,13 @@ fn main() {
         // RUST-70-STATUS (RUST-72-ARCHIVO): the archive is native.
         "archivar" => std::process::exit(archivar::run(&remaining(&matches, subcommand))),
         "despliegue" => std::process::exit(deploy::cli(&remaining(&matches, subcommand))),
+        // DB-CONSULTAS-B: `db` is native end to end (read-only queries).
+        "db" => std::process::exit(db::run(&remaining(&matches, subcommand))),
         "turn-end" => std::process::exit(turn_end::run(&remaining(&matches, subcommand))),
         "mandate" => std::process::exit(mandate::run(&remaining(&matches, subcommand))),
         "pr_watch" => std::process::exit(pr_watch::run(&remaining(&matches, subcommand))),
+        // PY-CUT-OPENCODE: `control` is native (control.sh deleted).
+        "control" => std::process::exit(control::run(&remaining(&matches, subcommand))),
         // RUST-66 paso 2 (A2): `dev_worktree linea podar-remotas|sincronizar`
         // are native; every other action routes to Python.
         "dev_worktree" => {
@@ -882,13 +1005,19 @@ fn main() {
                 std::process::exit(inbox::run(&args));
             }
         }
-        // CHECKOUT-TRAS-MERGE-MANO: `skill_al_dia --forzar` advances the
-        // owning checkout in Rust before the delegation below reaches
-        // `scripts/sweep/skill_sync.py`. Best-effort: it prints at most one
-        // line and never blocks the sync.
+        // PY-CUT-SWEEP-R2: `stale_worktrees` is native end to end (the sweep
+        // ports `scripts/sweep/stale_worktrees.py` whole, no Python left).
+        "stale_worktrees" => {
+            let args = remaining(&matches, subcommand);
+            std::process::exit(stale_worktrees::run(&args));
+        }
+        // PY-CUT-SWEEP-R2: `skill_al_dia` is native end to end (fetch plus
+        // gate, then one line out). `--forzar` still advances the owning
+        // checkout first (CHECKOUT-TRAS-MERGE-MANO), best-effort.
         "skill_al_dia" => {
             let args = remaining(&matches, subcommand);
             skill_al_dia::avanzar_si_forzar(&args);
+            std::process::exit(skill_al_dia::run(&args));
         }
         _ => {}
     }

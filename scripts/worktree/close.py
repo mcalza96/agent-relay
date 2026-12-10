@@ -4,7 +4,7 @@ Puente fino (RUST-64): el git, la porcelana y los recibos se recogen aquí
 (los seams `git`, `_ancestor` y `nucleo` siguen inyectables para los
 dobles); las decisiones puras viven en `relay request close`
 (`close.verificar_cierre`, `close.sello`) y en `relay rules`
-(`trailer.*`). `mergear`, `rebase`, `descartar`, la skill y el preview
+(`trailer.*`). `mergear`, `rebase`, `descartar` y el preview
 siguen aquí hasta RUST-61/62/65/66/68.
 """
 from __future__ import annotations
@@ -87,27 +87,6 @@ def close(root: str, request_id: str, integrated_sha: str, db_path: str = "", sy
                    *(["--sincronizar"] if synchronize else []))
 
 
-def _actualizar_skill_instalada(root: str, pm: str | None, ticket: str | None = None,
-                               pr: int | None = None, forzar: bool = False) -> str | None:
-    """Trae la skill instalada al día tras el merge por el punto único (SKILL-SIGUE-MAIN).
-
-    Delega en `skill_al_dia.sincronizar()` (fetch + `verificar()`): el mismo
-    fast-forward limpio, avisos a sesiones y aviso al PO (una vez por sha) que
-    usa el barrido. Best-effort: si no se puede sincronizar devuelve None y el
-    merge queda intacto; el aviso ya lo mandó `verificar()`, sin duplicarlo.
-    """
-    from core import installation
-    import sweep.skill_sync as skill_al_dia  # R3 (M-2281): acción directa; arista en capas.txt
-    if skill_al_dia.sincronizar(raiz_buzon=root, forzar=forzar) is not None:
-        return None
-    try:
-        return git(str(installation.skill_dir()), "rev-parse", "HEAD")
-    except Exception:
-        return None
-
-
-
-
 @contextlib.contextmanager
 def _etapa(etapas: dict | None, nombre: str):
     """Suma el tiempo real de esta etapa a `etapas`; con None no mide nada."""
@@ -135,7 +114,7 @@ def _fusionar(project: str, number: int, revisado: str, vista: dict, ticket, ped
 
 
 def _ejecutar_merge(project: str, number: int, revisado: str, candados_ok: str | None = None, *,
-                    ticket: str | None = None, post_merge: dict | None = None,
+                    ticket: str | None = None,
                     etapas: dict | None = None, vista: dict | None = None,
                     _pedido: dict | None = None) -> str:
     """FILA-MERGE-COLA-ANTICIPADA: arma F fuera del candado, corre la completa
@@ -154,9 +133,6 @@ def _ejecutar_merge(project: str, number: int, revisado: str, candados_ok: str |
         _pedido["fusion"] = fusion
     with _etapa(etapas, "merge"):
         fila_merge.confirmar(project, number, pr_mergeada._vista_pr)
-    if post_merge is not None:
-        with _etapa(etapas, "post"):
-            _actualizar_skill_instalada(post_merge["root"], post_merge.get("pm"), ticket=ticket, pr=number)
     return fusion
 
 
@@ -189,7 +165,7 @@ def _merge_pr(project: str, number: int, head, candados_ok: str | None = None, *
                 if harness_matrix_gate:
                     _exigir_capacidades_harness(project, git(project, "rev-parse", refmain.REF), revisado)
                 sha = _ejecutar_merge(project, number, revisado, candados_ok, ticket=ticket,
-                                      post_merge=post_merge, etapas=etapas, vista=estado,
+                                      etapas=etapas, vista=estado,
                                       _pedido=_pedido)
             resultado, motivo = "ok", "arbol-exacto"
         except fila_merge.Conflicto:
@@ -313,9 +289,6 @@ def mergear(root: str, request_id: str | None, pr: int | None, db_path: str,
                 harness_matrix_gate=data.get("harness_matrix_gate", False),
                 post_merge={"root": root, "pm": entry["pm"]},
                 merge_auto=merge_auto, etapas={} if merge_auto else None, _pedido=_pedido)
-            if ya_mergeada is not None:
-                _actualizar_skill_instalada(root, entry["pm"],
-                                            ticket=entry.get("ticket"), pr=number)
         except (ValueError, OSError, KeyError) as exc:
             _rechazo_merge(exc, locals().get("entry"), locals().get("data"), pr, head, root)
             raise

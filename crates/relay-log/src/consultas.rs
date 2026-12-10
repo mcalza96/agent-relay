@@ -25,6 +25,7 @@
 use std::collections::BTreeMap;
 
 use rusqlite::Connection;
+use serde_json::{json, Map, Value};
 
 use crate::Error;
 
@@ -165,4 +166,157 @@ pub fn estado_fila(base: &Connection, id: &str) -> Option<String> {
 #[must_use]
 pub fn finales() -> &'static [&'static str] {
     FINALES
+}
+
+// DB-CONSULTAS-B: consultas con nombre para `relay db` (una sentencia
+// indexada con `LIMIT ?`; `pendientes_de` la usará turn-end: vive aquí).
+fn a_json(celda: rusqlite::types::Value) -> Value {
+    match celda {
+        rusqlite::types::Value::Null => Value::Null,
+        rusqlite::types::Value::Integer(n) => Value::from(n),
+        rusqlite::types::Value::Real(f) => Value::from(f),
+        rusqlite::types::Value::Text(s) => Value::String(s),
+        rusqlite::types::Value::Blob(b) => Value::String(String::from_utf8_lossy(&b).into_owned()),
+    }
+}
+
+fn todas(base: &Connection, sql: &str, p: &[&dyn rusqlite::ToSql]) -> Result<Vec<Value>, Error> {
+    let mut consulta = base.prepare(sql)?;
+    let nombres: Vec<String> = (0..consulta.column_count())
+        .map(|i| consulta.column_name(i).map(str::to_string))
+        .collect::<Result<_, _>>()?;
+    let mut filas = consulta.query(p)?;
+    let mut salida = Vec::new();
+    while let Some(fila) = filas.next()? {
+        let mut objeto = Map::new();
+        for (i, nombre) in nombres.iter().enumerate() {
+            objeto.insert(nombre.clone(), a_json(fila.get(i)?));
+        }
+        salida.push(Value::Object(objeto));
+    }
+    Ok(salida)
+}
+
+fn json_por_id(base: &Connection, tabla: &str, id: &str) -> Result<Option<Value>, Error> {
+    use rusqlite::OptionalExtension as _;
+    let sql = format!("SELECT datos FROM {tabla} WHERE id = ?1");
+    let texto: Option<String> = base
+        .prepare(&sql)?
+        .query_row([id], |fila| fila.get(0))
+        .optional()?;
+    texto
+        .map(|t| {
+            serde_json::from_str(&t).map_err(|e| Error::Json {
+                motivo: e.to_string(),
+            })
+        })
+        .transpose()
+}
+
+/// Línea del pedido: eventos por `ts`, estado de la proyección y recibo.
+pub fn linea_pedido(base: &Connection, pedido: &str, limite: i64) -> Result<Value, Error> {
+    let eventos = todas(
+        base,
+        "SELECT id, pedido, ticket, intento, tipo, pr, actor, ts, origen
+         FROM v_pedido WHERE pedido = ?1 ORDER BY ts LIMIT ?2",
+        rusqlite::params![pedido, limite],
+    )?;
+    let proyeccion = json_por_id(base, "pedidos", pedido)?;
+    let recibo = json_por_id(base, "recibos", pedido)?.unwrap_or(Value::Null);
+    let estado = proyeccion
+        .as_ref()
+        .and_then(|p| p.get("estado"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    Ok(json!({"pedido": pedido, "estado": estado, "recibo": recibo, "eventos": eventos}))
+}
+
+/// Intentos del ticket con sus PRs y el estado derivado de cada uno.
+pub fn resumen_ticket(base: &Connection, ticket: &str, limite: i64) -> Result<Value, Error> {
+    let filas = todas(
+        base,
+        "SELECT pedido, pr, estado FROM v_ticket WHERE ticket = ?1 ORDER BY ts LIMIT ?2",
+        rusqlite::params![ticket, limite],
+    )?;
+    let mut intentos: Vec<(String, Value, Vec<i64>)> = Vec::new();
+    for fila in &filas {
+        let pedido = fila
+            .get("pedido")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if intentos.iter().all(|(p, _, _)| p != &pedido) {
+            let estado = fila.get("estado").cloned().unwrap_or(Value::Null);
+            intentos.push((pedido.clone(), estado, Vec::new()));
+        }
+        if let Some(pr) = fila.get("pr").and_then(Value::as_i64) {
+            if let Some((_, _, prs)) = intentos.iter_mut().find(|(p, _, _)| p == &pedido) {
+                if !prs.contains(&pr) {
+                    prs.push(pr);
+                }
+            }
+        }
+    }
+    let intentos: Vec<Value> = intentos
+        .into_iter()
+        .map(|(pedido, estado, mut prs)| {
+            prs.sort_unstable();
+            json!({"pedido": pedido, "estado": estado, "prs": prs})
+        })
+        .collect();
+    Ok(json!({"ticket": ticket, "intentos": intentos}))
+}
+
+/// La PR: pedidos, firmas (`Firmada`) y obligaciones abiertas.
+pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Error> {
+    let filas = todas(
+        base,
+        "SELECT pedido, tipo, actor, ts, origen, dueno, nominal, abierta_ts
+         FROM v_pr WHERE pr = ?1 ORDER BY ts LIMIT ?2",
+        rusqlite::params![pr, limite],
+    )?;
+    let mut pedidos: Vec<String> = Vec::new();
+    let mut firmas: Vec<Value> = Vec::new();
+    let mut obligaciones: Vec<Value> = Vec::new();
+    for fila in &filas {
+        let pedido = fila
+            .get("pedido")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if !pedidos.contains(&pedido) {
+            pedidos.push(pedido.clone());
+        }
+        if fila.get("tipo").and_then(Value::as_str) == Some("Firmada") {
+            firmas.push(json!({
+                "pedido": pedido,
+                "actor": fila.get("actor").cloned().unwrap_or(Value::Null),
+                "ts": fila.get("ts").cloned().unwrap_or(Value::Null),
+                "origen": fila.get("origen").cloned().unwrap_or(Value::Null),
+            }));
+        }
+        if fila.get("dueno").is_some_and(|v| !v.is_null()) {
+            let obligacion = json!({
+                "pedido": pedido,
+                "dueno": fila.get("dueno").cloned().unwrap_or(Value::Null),
+                "nominal": fila.get("nominal").cloned().unwrap_or(Value::Null),
+                "abierta_ts": fila.get("abierta_ts").cloned().unwrap_or(Value::Null),
+            });
+            if !obligaciones.contains(&obligacion) {
+                obligaciones.push(obligacion);
+            }
+        }
+    }
+    Ok(json!({"pr": pr, "pedidos": pedidos, "firmas": firmas, "obligaciones": obligaciones}))
+}
+
+/// Encargos abiertos del buzón con su objeto (misma que usará turn-end).
+pub fn pendientes_de(base: &Connection, para: &str, limite: i64) -> Result<Value, Error> {
+    let filas = todas(
+        base,
+        "SELECT para, id, de, abierta_ts, objeto, desde, head
+         FROM v_pendientes WHERE para = ?1 ORDER BY abierta_ts LIMIT ?2",
+        rusqlite::params![para, limite],
+    )?;
+    Ok(json!({"para": para, "pendientes": filas}))
 }

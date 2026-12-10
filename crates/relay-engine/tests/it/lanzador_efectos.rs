@@ -194,8 +194,12 @@ fn recording_a_session_logs_it_once_takes_the_receipt_and_refuses_a_second_sessi
     let r: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(q.join("P1.delivery")).unwrap()).unwrap();
     assert_eq!(
-        (r["status"].as_str(), r["branch"].as_str()),
-        (Some("lanzado"), Some("dev/P1"))
+        (
+            r["status"].as_str(),
+            r["branch"].as_str(),
+            r["session"].as_str()
+        ),
+        (Some("lanzado"), Some("dev/P1"), Some("ses_1"))
     );
     let otra = registrar(&root, &e, "ses_2", "opencode", "x").unwrap_err();
     assert!(otra.contains("dos sesiones"), "{otra}");

@@ -133,6 +133,11 @@ impl Mundo for Real {
         }
     }
 
+    fn frenos(&self) -> Vec<String> {
+        let root = self.gestion.join("inbox");
+        relay_engine::firma_nativa::frenos(&root, self.numero).unwrap_or_else(|e| vec![e])
+    }
+
     fn publicar(&self, campos: Value) {
         let (Some(id), Value::Object(campos)) = (self.fila.as_deref(), campos) else {
             return;

@@ -603,32 +603,6 @@ def _activos(repo: str, minutes: float | None = None, db_path: str = DB, at: flo
     finally:
         db.close()
 
-def _puerto_mod():
-    """El modulo puerto opencode (harness.py hermano): pty y plist viven ahi."""
-    global _MOD_PUERTO
-    try:
-        return _MOD_PUERTO
-    except NameError:
-        pass
-    import importlib.util
-    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py")
-    spec = importlib.util.spec_from_file_location("puerto_opencode_mod", ruta)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["puerto_opencode_mod"] = mod
-    spec.loader.exec_module(mod)
-    _MOD_PUERTO = mod
-    return mod
-
-
-def _puerto(root: str, db_path: str | None = None):
-    """El puerto opencode (harness.py hermano) por ruta, con la base dada.
-
-    La vigilancia de `--reap` corre contra el puerto (`scripts/vigilar.py`);
-    las funciones de abajo quedan como implementacion local de referencia.
-    """
-    return _puerto_mod().crear(root, db_path=db_path or DB)
-
-
 def _manage_pm(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="wake.py --pm")
     parser.add_argument("inbox")
@@ -686,12 +660,63 @@ def _manage_pm(argv: list[str]) -> int:
         return 0
 
 
+def _store_db_path() -> str:
+    """Store path owned by this adapter; the core never spells it."""
+    return DB
+
+
+def _store_sesion_estado(sid: str, db_path: str | None = None) -> str | None:
+    """`ocupada`/`inactiva`/`muerta` from session_v2; None when unreadable.
+
+    Missing row counts as `muerta` (archived or never stored). Fail policy
+    stays with the caller: liveness treats None as running, reaping treats
+    missing as dead.
+    """
+    try:
+        with closing(_db(db_path)) as db:
+            row = db.execute(
+                "select time_archived, time_busy, time_idle from session_v2 where id = ?",
+                (sid,)).fetchone()
+    except Exception:
+        return None
+    if row is None or row[0] is not None:
+        return "muerta"
+    return "ocupada" if (row[1] or 0) > (row[2] or 0) else "inactiva"
+
+
+def _store_sesion_muerta(sid: str, db_path: str | None = None) -> bool:
+    """True when the session reads as archived or missing; False when alive or unreadable."""
+    return _store_sesion_estado(sid, db_path) == "muerta"
+
+
+def _store_sesion_activa(sid: str, db_path: str | None = None) -> bool:
+    """True only when the session reads as busy; missing/unreadable is not active."""
+    return _store_sesion_estado(sid, db_path) == "ocupada"
+
+
+def _store_sesiones(db_path: str | None = None) -> list[dict]:
+    """Live sessions (`time_archived is null`) as `{id, directorio, titulo}`."""
+    try:
+        with closing(_db(db_path)) as db:
+            rows = db.execute(
+                "select id, directory, title from session_v2 where time_archived is null").fetchall()
+    except Exception:
+        return []
+    return [{"id": sid, "directorio": d or "", "titulo": t or ""}
+            for sid, d, t in rows if sid]
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Ruta publica (P10): delega en `relay wake`, que usa el puerto."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["--pm"]:
+        try:
+            return _manage_pm(args[1:])
+        except (ValueError, OSError, RuntimeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     import subprocess
     base = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                          "../../scripts"))
-    args = list(sys.argv[1:] if argv is None else argv)
     r = subprocess.run([sys.executable, os.path.join(base, "relay.py"), "wake", *args])
     return r.returncode
 

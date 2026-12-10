@@ -20,7 +20,6 @@ LAYERS: dict[str, int] = {
     "worktree": 2,
     "gate": 2,
     "wakeup": 2,
-    "launcher": 2,
     "sweep": 3,
     "observe": 3,
     "cli": 4,
@@ -89,12 +88,11 @@ MODULES: dict[str, tuple[str, str]] = {
     "despertar_nucleo": ("wakeup", "wake_core"),
     "wake_nucleo": ("wakeup", "wake_loop"),
     "pm_sessions": ("wakeup", "sessions"),
-    # sweep (3): the periodic sweep is gone (SWEEP-OFF); watch, stale and
-    # skill_sync stay in Python.
+    # sweep (3): the periodic sweep is gone (SWEEP-OFF); the stale and skill
+    # policies live in the binary (PY-CUT-SWEEP-R2/R3) and no Python bridge
+    # calls them: only watch stays in Python.
     "vigilar": ("sweep", "watch"),
-    "stale_worktrees": ("sweep", "stale_worktrees"),
     "archivo_sesiones": ("core", "session_archive"),  # CORTE-CAPAS-FONDO R3: primitiva baja (solo archivos de sesión)
-    "skill_al_dia": ("sweep", "skill_sync"),
     # cli (4)
     "relay": ("cli", "relay"),
     "dev_worktree": ("cli", "dev_worktree"),

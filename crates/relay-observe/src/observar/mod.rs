@@ -1,14 +1,14 @@
-//! Indicadores, devs y muestras de tokens nativos (RUST-84C).
+//! Indicadores, devs y muestreo nativo de tokens (TOKENS-MUESTREO-NATIVO).
 //!
-//! El puente Python (`scripts/observe/observe.py`, `wakeup/token_samples.py`)
-//! reúne cada fuente una vez y llama a [`ejecutar_op`] con el drenado; toda
-//! decisión vive acá. La tabla `INDICADORES` es la única declaración por
-//! indicador: número, clave, nombre, registro y fuente.
+//! La tabla `INDICADORES` es la única declaración por indicador: número,
+//! clave, nombre, registro y fuente. El muestreo vive en [`tokens`]: una
+//! pasada por sesión del registro, totales por el puerto del harness y
+//! relevo sobre el tope por el mismo puerto.
 
 pub(crate) mod devs;
 pub(crate) mod formato;
 pub(crate) mod indicadores;
-pub(crate) mod tokens;
+pub mod tokens;
 
 use serde_json::{json, Map, Value};
 

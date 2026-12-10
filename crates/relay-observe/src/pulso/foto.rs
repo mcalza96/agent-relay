@@ -11,7 +11,12 @@ use super::{
 };
 use serde_json::{json, Value};
 
-pub fn pares(payload: &Value, clave: &str) -> Vec<(f64, Value)> {
+/// Borrowed `(time, event)` pairs over one drained array in the payload.
+///
+/// Returns references into `payload`, never clones: one panel refresh used
+/// to duplicate ~25 MB of `Value`s per project through this helper.
+pub fn pares<'a>(payload: &'a Value, clave: &str) -> Vec<(f64, &'a Value)> {
+    static NULO: Value = Value::Null;
     payload
         .get(clave)
         .and_then(Value::as_array)
@@ -19,17 +24,17 @@ pub fn pares(payload: &Value, clave: &str) -> Vec<(f64, Value)> {
             a.iter()
                 .filter_map(|par| {
                     let t = num(par.get(0)?)?;
-                    Some((t, par.get(1).cloned().unwrap_or(Value::Null)))
+                    Some((t, par.get(1).unwrap_or(&NULO)))
                 })
                 .collect()
         })
         .unwrap_or_default()
 }
 
-pub fn en_ventana(evs: &[(f64, Value)], desde: f64, hasta: f64) -> Vec<(f64, &Value)> {
+pub fn en_ventana<'a>(evs: &[(f64, &'a Value)], desde: f64, hasta: f64) -> Vec<(f64, &'a Value)> {
     evs.iter()
         .filter(|(t, _)| desde <= *t && *t <= hasta)
-        .map(|(t, e)| (*t, e))
+        .map(|(t, e)| (*t, *e))
         .collect()
 }
 
@@ -38,7 +43,12 @@ struct Deriva {
     primera: Vec<(f64, bool)>,
 }
 
-fn derivar(gates: &[(f64, Value)], abiertas: &[Vec<Value>], tz_off: f64, ventana_s: f64) -> Deriva {
+fn derivar(
+    gates: &[(f64, &Value)],
+    abiertas: &[Vec<Value>],
+    tz_off: f64,
+    ventana_s: f64,
+) -> Deriva {
     let mut superseded: Vec<String> = Vec::new();
     for fila in abiertas {
         let recibo = fila.get(2).unwrap_or(&Value::Null);
@@ -90,7 +100,7 @@ fn derivar(gates: &[(f64, Value)], abiertas: &[Vec<Value>], tz_off: f64, ventana
     let mut entregas: Vec<(f64, &Value)> = gates
         .iter()
         .filter(|(_, ev)| es_entrega(ev))
-        .map(|(t, ev)| (*t, ev))
+        .map(|(t, ev)| (*t, *ev))
         .collect();
     entregas.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let mut primera: Vec<(f64, bool)> = Vec::new();
@@ -120,7 +130,7 @@ fn derivar(gates: &[(f64, Value)], abiertas: &[Vec<Value>], tz_off: f64, ventana
     Deriva { devol, primera }
 }
 
-fn merges_ventana(payload: &Value, gates: &[(f64, Value)], desde: f64, hasta: f64) -> usize {
+fn merges_ventana(payload: &Value, gates: &[(f64, &Value)], desde: f64, hasta: f64) -> usize {
     match payload.get("git_log").and_then(Value::as_array) {
         Some(lineas) => {
             let textos: Vec<&str> = lineas.iter().filter_map(Value::as_str).collect();
@@ -152,13 +162,15 @@ fn merges_ventana(payload: &Value, gates: &[(f64, Value)], desde: f64, hasta: f6
 
 fn ventana(
     payload: &Value,
-    gates: &[(f64, Value)],
+    gates: &[(f64, &Value)],
     deriva: &Deriva,
     desde: f64,
     hasta: f64,
     tz_off: f64,
 ) -> Value {
     let _ = tz_off;
+    // Borrowed once: this key fed four separate clones per window before.
+    let metricas = pares(payload, "metricas_dev");
     let en: Vec<(f64, &Value)> = en_ventana(gates, desde, hasta);
     let corridas: Vec<(f64, &Value)> = en
         .iter()
@@ -208,7 +220,7 @@ fn ventana(
     let por_modelo = {
         let mut modelos: std::collections::HashMap<String, usize> =
             std::collections::HashMap::new();
-        for (_, ev) in en_ventana(&pares(payload, "metricas_dev"), desde, hasta) {
+        for (_, ev) in en_ventana(&metricas, desde, hasta) {
             if let Some(m) = ev.get("modelo").and_then(Value::as_str) {
                 if !m.is_empty() {
                     *modelos.entry(m.to_string()).or_default() += 1;
@@ -326,10 +338,10 @@ fn ventana(
             },
         },
         "devs": {
-            "sesiones": en_ventana(&pares(payload, "metricas_dev"), desde, hasta).len(),
+            "sesiones": en_ventana(&metricas, desde, hasta).len(),
             "duracion": {
-                "p50": mediana_val(&en_ventana(&pares(payload, "metricas_dev"), desde, hasta).iter().filter_map(|(_, ev)| ev.get("duracion_s")).filter(|v| num(v).is_some()).collect::<Vec<_>>()),
-                "p90": p90_val(&en_ventana(&pares(payload, "metricas_dev"), desde, hasta).iter().filter_map(|(_, ev)| ev.get("duracion_s")).filter(|v| num(v).is_some()).collect::<Vec<_>>()),
+                "p50": mediana_val(&en_ventana(&metricas, desde, hasta).iter().filter_map(|(_, ev)| ev.get("duracion_s")).filter(|v| num(v).is_some()).collect::<Vec<_>>()),
+                "p90": p90_val(&en_ventana(&metricas, desde, hasta).iter().filter_map(|(_, ev)| ev.get("duracion_s")).filter(|v| num(v).is_some()).collect::<Vec<_>>()),
             },
             "modelos": por_modelo,
         },
