@@ -1,11 +1,12 @@
 //! Contract table of the order state machine.
 //!
 //! This module describes the machine; it never moves it. Transitions happen
-//! only in `transicion::aplicar` (re-exported here); the table below mirrors
-//! which `(state, event)` pairs are legal so readers share one source. Every
-//! match over `Estado` or `Evento` is exhaustive on purpose: adding a state
-//! or an event fails to compile here until the new case is covered, the same
-//! pattern `transicion.rs` uses.
+//! only in `transicion::aplicar` (re-exported here). `is_allowed` is derived
+//! from `aplicar`, never a second table: it runs the event against a minimal
+//! probe order built in the queried state and reports whether `aplicar`
+//! accepts it. A new state or event keeps compiling here by construction;
+//! `state_name`/`event_name` stay exhaustive so they still break the build
+//! until the new case is covered, the same pattern `transicion.rs` uses.
 //!
 //! Single writer: `relay-log` is the only crate that opens `eventos.db`
 //! read-write (SQLite WAL). The motor writes through it (`registrar`,
@@ -13,8 +14,9 @@
 //! projections. The `single_writer` architecture test pins this: any raw
 //! read-write open of the event store outside `relay-log` fails the build.
 
-use crate::estado::Estado;
+use crate::estado::{Estado, Intento, Pedido};
 use crate::evento::Evento;
+use crate::ids::{NumeroPr, Sha, Ticket};
 
 pub use crate::transicion::{aplicar, Rechazo, Transicion};
 
@@ -80,134 +82,59 @@ pub fn event_name(event: &Evento) -> &'static str {
     }
 }
 
-/// Whether `(state, event)` may happen, mirroring `aplicar`'s valid arms.
-/// Descriptive only: it returns a bool and never builds a `Transicion`.
-/// Exhaustive on both axes: a new state or event breaks the build here too.
+/// Whether `(state, event)` may happen, derived from `aplicar`: it holds
+/// exactly when `aplicar` accepts the event on a probe order built in
+/// `state` (see `probe_for`). Descriptive only: it returns a bool and never
+/// builds a `Transicion` for the caller.
 #[must_use]
 pub fn is_allowed(state: &Estado, event: &Evento) -> bool {
-    match event {
-        Evento::Lanzado { .. } => match state {
-            Estado::Alta => true,
-            Estado::Encolado | Estado::Trabajando | Estado::Entregado => false,
-            Estado::EnRevision | Estado::PrAbierta { .. } => false,
-            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => false,
-            Estado::Cerrado | Estado::Detenido | Estado::Caido => false,
-            Estado::Devuelto | Estado::Descartado => false,
-        },
-        Evento::Arrancado { .. } => match state {
-            Estado::Encolado => true,
-            Estado::Alta | Estado::Trabajando | Estado::Entregado => false,
-            Estado::EnRevision | Estado::PrAbierta { .. } => false,
-            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => false,
-            Estado::Cerrado | Estado::Detenido | Estado::Caido => false,
-            Estado::Devuelto | Estado::Descartado => false,
-        },
-        Evento::Entregado { .. } => match state {
-            Estado::Trabajando | Estado::Entregado => true,
-            Estado::Alta | Estado::Encolado | Estado::EnRevision => false,
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => false,
-            Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => false,
-            Estado::Detenido | Estado::Caido | Estado::Devuelto => false,
-            Estado::Descartado => false,
-        },
-        Evento::ARevision { .. } => match state {
-            Estado::Entregado => true,
-            Estado::Alta | Estado::Encolado | Estado::Trabajando => false,
-            Estado::EnRevision | Estado::PrAbierta { .. } => false,
-            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => false,
-            Estado::Cerrado | Estado::Detenido | Estado::Caido => false,
-            Estado::Devuelto | Estado::Descartado => false,
-        },
-        Evento::PrAbierta { .. } => match state {
-            Estado::EnRevision | Estado::PrAbierta { .. } => true,
-            Estado::Firmada { .. } => true,
-            Estado::Alta | Estado::Encolado | Estado::Trabajando => false,
-            Estado::Entregado | Estado::EnColaMerge | Estado::Mergeado => false,
-            Estado::Cerrado | Estado::Detenido | Estado::Caido => false,
-            Estado::Devuelto | Estado::Descartado => false,
-        },
-        Evento::Firmada { .. } => match state {
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => true,
-            Estado::Alta | Estado::Encolado | Estado::Trabajando => false,
-            Estado::Entregado | Estado::EnRevision => false,
-            Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => false,
-            Estado::Detenido | Estado::Caido | Estado::Devuelto => false,
-            Estado::Descartado => false,
-        },
-        Evento::EncoladaMerge { .. } => match state {
-            Estado::Firmada { .. } | Estado::EnColaMerge => true,
-            Estado::Alta | Estado::Encolado | Estado::Trabajando => false,
-            Estado::Entregado | Estado::EnRevision => false,
-            Estado::PrAbierta { .. } | Estado::Mergeado | Estado::Cerrado => false,
-            Estado::Detenido | Estado::Caido | Estado::Devuelto => false,
-            Estado::Descartado => false,
-        },
-        Evento::Mergeada { .. } => match state {
-            Estado::EnColaMerge | Estado::Mergeado => true,
-            Estado::Alta | Estado::Encolado | Estado::Trabajando => false,
-            Estado::Entregado | Estado::EnRevision => false,
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => false,
-            Estado::Cerrado | Estado::Detenido | Estado::Caido => false,
-            Estado::Devuelto | Estado::Descartado => false,
-        },
-        Evento::Cerrado { .. } => match state {
-            Estado::Mergeado | Estado::Cerrado => true,
-            Estado::Alta | Estado::Encolado | Estado::Trabajando => false,
-            Estado::Entregado | Estado::EnRevision => false,
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => false,
-            Estado::EnColaMerge | Estado::Detenido | Estado::Caido => false,
-            Estado::Devuelto | Estado::Descartado => false,
-        },
-        Evento::Detenido { .. } => match state {
-            Estado::Encolado | Estado::Trabajando => true,
-            Estado::Entregado | Estado::EnRevision => true,
-            Estado::Alta | Estado::PrAbierta { .. } => false,
-            Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => false,
-            Estado::Cerrado | Estado::Detenido | Estado::Caido => false,
-            Estado::Devuelto | Estado::Descartado => false,
-        },
-        Evento::Caido { .. } => match state {
-            Estado::Encolado | Estado::Trabajando => true,
-            Estado::Entregado => true,
-            Estado::Alta | Estado::EnRevision => false,
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => false,
-            Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => false,
-            Estado::Detenido | Estado::Caido | Estado::Devuelto => false,
-            Estado::Descartado => false,
-        },
-        Evento::Devuelto { .. } => match state {
-            Estado::Entregado | Estado::EnRevision => true,
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => true,
-            Estado::EnColaMerge => true,
-            Estado::Alta | Estado::Encolado | Estado::Trabajando => false,
-            Estado::Mergeado | Estado::Cerrado | Estado::Detenido => false,
-            Estado::Caido | Estado::Devuelto | Estado::Descartado => false,
-        },
-        Evento::Descartado { .. } => match state {
-            Estado::Cerrado | Estado::Descartado => false,
-            Estado::Alta | Estado::Encolado | Estado::Trabajando => true,
-            Estado::Entregado | Estado::EnRevision => true,
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => true,
-            Estado::EnColaMerge | Estado::Mergeado => true,
-            Estado::Detenido | Estado::Caido | Estado::Devuelto => true,
-        },
-        Evento::Reintentado { .. } => match state {
-            Estado::Detenido | Estado::Caido => true,
-            Estado::Devuelto => true,
-            Estado::Alta | Estado::Encolado | Estado::Trabajando => false,
-            Estado::Entregado | Estado::EnRevision => false,
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => false,
-            Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => false,
-            Estado::Descartado => false,
-        },
-        Evento::GateTerminado { verde, .. } => match state {
-            Estado::EnColaMerge => true,
-            Estado::Mergeado => *verde,
-            Estado::Alta | Estado::Encolado | Estado::Trabajando => false,
-            Estado::Entregado | Estado::EnRevision => false,
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => false,
-            Estado::Cerrado | Estado::Detenido | Estado::Caido => false,
-            Estado::Devuelto | Estado::Descartado => false,
-        },
+    probe_for(state, event).is_some_and(|probe| aplicar(&probe, event).is_ok())
+}
+
+/// Minimal probe order in `state` for the queried event: same order id as
+/// the event (anything else fails with `PedidoDistinto` before the table is
+/// even consulted), the queried state verbatim, and filler for everything
+/// the table does not judge. The filler is permissive on purpose so that
+/// state validity decides the outcome:
+/// - `rama` comes from a `Lanzado` event, so launching is judged by state;
+/// - the state's own PR number is kept when it carries one, a `Firmada`
+///   event over a PR-less state gets a stand-in (a signature needs a
+///   registered PR), and a `PrAbierta` event over a PR-less probe registers
+///   freely;
+/// - events that need a known attempt (`Arrancado`, `Entregado`, `Caido`)
+///   find it announced without a session; events that need a fresh attempt
+///   (`Lanzado`, `Reintentado`) find an empty log.
+///
+/// Head mismatches still reject: a `Firmada` for another `head` fails on a
+/// real order too, so the probe reports it.
+fn probe_for(state: &Estado, event: &Evento) -> Option<Pedido> {
+    let ticket = Ticket::nuevo("pedido-sonda").ok()?;
+    let base = Sha::nuevo("ab12cd34").ok()?;
+    let pr_fallback = NumeroPr::nuevo(7).ok()?;
+    let rama = match event {
+        Evento::Lanzado { rama, .. } => rama.clone(),
+        _ => "dev/sonda".to_string(),
+    };
+    let mut probe = Pedido::nuevo(event.pedido().clone(), ticket, rama);
+    let pr = match state {
+        Estado::PrAbierta { pr: Some(n), .. } => Some(*n),
+        _ => None,
+    };
+    let pr = match event {
+        Evento::Firmada { .. } if pr.is_none() => Some(pr_fallback),
+        _ => pr,
+    };
+    if let Some(n) = pr {
+        probe.registrar_pr(n);
     }
+    match event {
+        Evento::Arrancado { intento, .. }
+        | Evento::Entregado { intento, .. }
+        | Evento::Caido { intento, .. } => {
+            probe.agregar_intento(Intento::nuevo(intento.clone(), base, None));
+        }
+        _ => {}
+    }
+    probe.fijar_estado(state.clone());
+    Some(probe)
 }

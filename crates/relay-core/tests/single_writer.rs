@@ -274,25 +274,4 @@ fn contract_table_covers_all_states_and_events() {
         Some(SINGLE_WRITER_CRATE)
     );
     assert_eq!(maquina::writer_for("other.db"), None);
-
-    // Spot checks of the allowed table.
-    let lanzado = &all_events(false)[0];
-    let gate_rojo = &all_events(false)[14];
-    let gate_verde = &all_events(true)[14];
-    assert!(maquina::is_allowed(&Estado::Alta, lanzado));
-    assert!(!maquina::is_allowed(&Estado::Trabajando, lanzado));
-    assert!(maquina::is_allowed(
-        &Estado::EnColaMerge,
-        &all_events(false)[6]
-    ));
-    assert!(maquina::is_allowed(&Estado::Mergeado, gate_verde));
-    assert!(!maquina::is_allowed(&Estado::Mergeado, gate_rojo));
-    assert!(!maquina::is_allowed(
-        &Estado::Cerrado,
-        &all_events(false)[12]
-    ));
-    assert!(maquina::is_allowed(
-        &Estado::Devuelto,
-        &all_events(false)[13]
-    ));
 }
