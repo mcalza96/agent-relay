@@ -18,7 +18,7 @@ use relay_git::arbol::Git;
 use relay_harness::lanzar_claude::LanzarClaude;
 use relay_harness::lanzar_opencode::{Lanzar, LanzarOpencode};
 use relay_harness::sesion::Opencode;
-use relay_request::recibo_escritor::{actualizar, Cambio};
+use relay_request::recibo_escritor::{actualizar, actualizar_con, Cambio};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -50,7 +50,7 @@ pub struct TickReal<'a, G: Git> {
     pub relay: Option<&'a Path>,
     pub git: &'a G,
     pub opencode: Option<Opencode>,
-    pub candado: Option<std::fs::File>,
+    pub candado: Option<relay_request::lineas_descarte::GuardiaLanzar>,
 }
 
 impl<G: Git> TickReal<'_, G> {
@@ -245,30 +245,30 @@ impl<G: Git> Tick for TickReal<'_, G> {
         super::reserva::reclamar(self.root, c, std::process::id(), &ahora_iso()).map(|_| ())
     }
     fn proyectar(&mut self, id: &str, cambio: &str) {
-        let _ = actualizar(
-            self.root,
-            id,
-            &Cambio {
-                a: Some(cambio.into()),
-                ..Cambio::default()
-            },
-            "lanzador",
-        );
+        let cambio = Cambio {
+            a: Some(cambio.into()),
+            ..Cambio::default()
+        };
+        // Under the tick lock the guard is already held: project through it
+        // instead of taking the non-reentrant lock again.
+        let _ = match &self.candado {
+            Some(guardia) => actualizar_con(guardia, self.root, id, &cambio, "lanzador"),
+            None => actualizar(self.root, id, &cambio, "lanzador"),
+        };
     }
     fn reap(&mut self) {
         let Some(o) = self.opencode.as_ref() else {
             return;
         };
         for m in super::reap::muertos(self.root, &|sid| o.ultimo_fallo(sid)) {
-            let _ = actualizar(
-                self.root,
-                &m.id,
-                &Cambio {
-                    a: Some("sin_entrega".into()),
-                    ..Cambio::default()
-                },
-                "lanzador",
-            );
+            let cambio = Cambio {
+                a: Some("sin_entrega".into()),
+                ..Cambio::default()
+            };
+            let _ = match &self.candado {
+                Some(guardia) => actualizar_con(guardia, self.root, &m.id, &cambio, "lanzador"),
+                None => actualizar(self.root, &m.id, &cambio, "lanzador"),
+            };
             self.enviar(
                 "resultado",
                 &json!({"ticket": m.ticket, "pm": m.pm}),

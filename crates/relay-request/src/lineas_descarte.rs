@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
@@ -124,15 +125,51 @@ pub fn gh_cli(repo: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&salida.stdout).to_string())
 }
 
+/// How many times this process holds the launch lock. On macOS two flocks
+/// of one process on different descriptors block each other, so the counter
+/// fails a nested take fast instead of deadlocking forever.
+static EN_MANO: AtomicUsize = AtomicUsize::new(0);
+
+/// The launch-queue lock: dropping the guard closes the file (which frees
+/// the flock) and releases this process's hold.
+#[derive(Debug)]
+pub struct GuardiaLanzar {
+    archivo: std::fs::File,
+}
+
+impl Drop for GuardiaLanzar {
+    fn drop(&mut self) {
+        EN_MANO.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// The launch queue lock (`inbox.launch_lock`): the same flock Python takes.
-pub fn candado_lanzar(root: &Path) -> Result<std::fs::File, String> {
-    let dir = root.join(".lanzar");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let archivo = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join(".lanzar.lock"))
-        .map_err(|e| e.to_string())?;
-    archivo.lock().map_err(|e| e.to_string())?;
-    Ok(archivo)
+///
+/// Reentrancy-safe: a second take in this process returns `Err` at once
+/// instead of blocking forever. A caller that already holds the guard
+/// projects through `recibo_escritor::actualizar_con` instead of taking it
+/// again.
+pub fn candado_lanzar(root: &Path) -> Result<GuardiaLanzar, String> {
+    if EN_MANO.fetch_add(1, Ordering::SeqCst) > 0 {
+        EN_MANO.fetch_sub(1, Ordering::SeqCst);
+        return Err("candado_lanzar: ya tomado por este proceso; pasa el guardia".to_string());
+    }
+    let tomado: Result<std::fs::File, String> = (|| {
+        let dir = root.join(".lanzar");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let archivo = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(".lanzar.lock"))
+            .map_err(|e| e.to_string())?;
+        archivo.lock().map_err(|e| e.to_string())?;
+        Ok(archivo)
+    })();
+    match tomado {
+        Ok(archivo) => Ok(GuardiaLanzar { archivo }),
+        Err(e) => {
+            EN_MANO.fetch_sub(1, Ordering::SeqCst);
+            Err(e)
+        }
+    }
 }
