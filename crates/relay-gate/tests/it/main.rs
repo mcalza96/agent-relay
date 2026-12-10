@@ -20,7 +20,6 @@ mod evidencia_nulos;
 mod firma_combina;
 mod full_repo;
 mod hash_paridad;
-mod humo_entradas;
 mod junit;
 mod paso;
 mod ratchet;

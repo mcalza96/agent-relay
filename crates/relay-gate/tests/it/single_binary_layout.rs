@@ -50,11 +50,16 @@ fn single_binary_layout_stays_closed() {
     let tests_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
     let it_dir = tests_dir.join("it");
 
-    // (a) No stray test file may sit at the tests/ root: with
-    // `autotests = false` cargo would never build it.
+    // (a) No stray test file may sit at the tests/ root, except the
+    // delivery-smoke binary (see below): with `autotests = false` cargo
+    // would never build any other stray.
+    // Exception (owner 2026-12-10, M-1650): `humo_entradas.rs` stays a
+    // standalone binary because the delivery gate reads its command from
+    // main, not from the tree under test — a PR cannot change its own
+    // gate. relay-gate = `it` + `humo_entradas`.
     let mut strays = Vec::new();
     for name in read_dir_sorted(&tests_dir) {
-        if name.ends_with(".rs") {
+        if name.ends_with(".rs") && name != "humo_entradas.rs" {
             strays.push(name);
         }
     }

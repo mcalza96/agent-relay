@@ -2,6 +2,8 @@
 # Consolidate crates/relay-gate/tests/*.rs into a single test binary
 # (tests/it/main.rs, one `mod` per file). Idempotent: re-running absorbs
 # newly added tests/*.rs files instead of leaving them as stray binaries.
+# Exception (owner 2026-12-10, M-1650): humo_entradas.rs stays a standalone
+# binary (delivery-gate smoke reads its command from main).
 #
 # Usage (from the repo root):
 #   sh crates/relay-gate/tests/consolidate.sh
@@ -29,9 +31,11 @@ TESTS_DIR="$(dirname "$0")"
 cd "$TESTS_DIR"
 mkdir -p it
 
-# 1. Absorb any test file left at the tests/ root.
+# 1. Absorb any test file left at the tests/ root, except the
+# delivery-smoke standalone binary (M-1650).
 for f in *.rs; do
     [ -e "$f" ] || break
+    [ "$f" = "humo_entradas.rs" ] && continue
     git mv "$f" "it/$f" 2>/dev/null || mv "$f" "it/$f"
 done
 
@@ -44,13 +48,6 @@ if [ -d paridad ]; then
         git mv "$d" "it/paridad/$base" 2>/dev/null || mv "$d" "it/paridad/$base"
     done
     rmdir paridad 2>/dev/null || true
-fi
-
-# 3. humo_entradas.rs sits one level deeper now; its include of the
-# relay-dist source must climb one more level. No-op once applied.
-if [ -f it/humo_entradas.rs ] && grep -q 'include_str!("../../relay-dist' it/humo_entradas.rs; then
-    sed -i.bak 's|include_str!("../../relay-dist|include_str!("../../../relay-dist|' it/humo_entradas.rs
-    rm -f it/humo_entradas.rs.bak
 fi
 
 # 4. Regenerate the single-binary root.
