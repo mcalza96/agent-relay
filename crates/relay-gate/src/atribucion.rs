@@ -121,15 +121,22 @@ pub fn atribuir_rojo(p: &Pedido, git: &dyn Git) -> (String, String) {
     }
 }
 
-pub(crate) fn rojos_en(
+/// Run the named tests alone on `tree`: the subset still red there.
+///
+/// The same bounded run attribution uses over the base; the caller picks
+/// the tree (the base for attribution, the tested tree for the
+/// environment check). Exit codes outside 0..=1 (like a timeout kill) and
+/// runs without results stay inconclusive: only a clean pass clears a test.
+pub fn repeat_on(
     p: &Pedido,
-    seleccion: &[String],
+    selection: &[String],
+    tree: &str,
     git: &dyn Git,
 ) -> Result<BTreeSet<String>, String> {
-    let Some(plantilla) = p.rojo.as_deref().filter(|c| c.contains("{tests}")) else {
+    let Some(template) = p.rojo.as_deref().filter(|c| c.contains("{tests}")) else {
         return Err("sin comando rojo declarado".into());
     };
-    let rutas: Vec<String> = selectores(&p.tests_glob, seleccion)
+    let rutas: Vec<String> = selectores(&p.tests_glob, selection)
         .iter()
         .map(|s| citar(s))
         .collect();
@@ -137,8 +144,8 @@ pub(crate) fn rojos_en(
         project: p.project.clone(),
         gestion: p.gestion.clone(),
         tool: p.tool.clone(),
-        tip: p.base.clone(),
-        phases: vec![plantilla.replace("{tests}", &rutas.join(" "))],
+        tip: tree.to_string(),
+        phases: vec![template.replace("{tests}", &rutas.join(" "))],
         junit: p.junit.clone(),
         known_failures: None,
         extra: BTreeMap::new(),
@@ -161,7 +168,7 @@ pub(crate) fn rojos_en(
         return Err("la corrida no dejó resultados".into());
     };
     let nombres: BTreeSet<String> = resumen.nombres.iter().map(|n| clave(n)).collect();
-    let pedidos: BTreeSet<String> = seleccion.iter().map(|t| clave(t)).collect();
+    let pedidos: BTreeSet<String> = selection.iter().map(|t| clave(t)).collect();
     if (resumen.errores > 0 && pedidos.is_disjoint(&nombres)) || !(0..=1).contains(&codigo) {
         return Err(format!("el runner de atribución falló (código {codigo})"));
     }
@@ -173,4 +180,14 @@ pub(crate) fn rojos_en(
     } else {
         Err(format!("código {codigo} sin fallos declarados"))
     }
+}
+
+/// Reds that also fail on the base, over the base (attribution entry).
+pub(crate) fn rojos_en(
+    p: &Pedido,
+    seleccion: &[String],
+    git: &dyn Git,
+) -> Result<BTreeSet<String>, String> {
+    let base = p.base.clone();
+    repeat_on(p, seleccion, &base, git)
 }
