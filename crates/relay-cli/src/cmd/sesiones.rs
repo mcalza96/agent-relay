@@ -20,11 +20,18 @@ fn tomar(args: &[String], flag: &str) -> Option<String> {
 }
 
 fn texto(payload: &Value, clave: &str) -> String {
-    payload.get(clave).and_then(Value::as_str).unwrap_or("").to_string()
+    payload
+        .get(clave)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 fn opt_texto(payload: &Value, clave: &str) -> Option<String> {
-    payload.get(clave).and_then(Value::as_str).map(str::to_string)
+    payload
+        .get(clave)
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 fn error(mensaje: String) -> i32 {
@@ -34,9 +41,11 @@ fn error(mensaje: String) -> i32 {
 
 /// Own harness for the inbox: `[roles.dev]` of its gestion, fail-closed.
 fn propio(root: &Path) -> Result<String, String> {
-    let gestion = root.parent().ok_or_else(|| "sin gestión sobre el buzón".to_string())?;
-    let config = relay_config::leer(gestion)
-        .map_err(|e| format!("sin harness propio declarado ({e})"))?;
+    let gestion = root
+        .parent()
+        .ok_or_else(|| "sin gestión sobre el buzón".to_string())?;
+    let config =
+        relay_config::leer(gestion).map_err(|e| format!("sin harness propio declarado ({e})"))?;
     relay_config::roles::harness(&config.roles_vigentes(), "dev")
         .map(str::to_string)
         .ok_or_else(|| "default dev harness not declared in the project config".to_string())
@@ -74,11 +83,10 @@ fn legacy_rows(root: &Path, own: &str) -> (Vec<LegacyRow>, Vec<String>) {
         let Ok(Value::Object(mapa)) = serde_json::from_str::<Value>(&texto) else {
             continue;
         };
-        let Ok(mtime) = entrada
-            .metadata()
-            .and_then(|m| m.modified())
-            .map(|t| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64))
-        else {
+        let Ok(mtime) = entrada.metadata().and_then(|m| m.modified()).map(|t| {
+            t.duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+        }) else {
             continue;
         };
         let Ok(mtime_ms) = mtime else { continue };
@@ -96,7 +104,10 @@ fn legacy_rows(root: &Path, own: &str) -> (Vec<LegacyRow>, Vec<String>) {
                 }),
                 Value::Object(ficha)
                     if !sesiones::truthy(ficha.get("creating"))
-                        && ficha.get("id").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) =>
+                        && ficha
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.is_empty()) =>
                 {
                     rows.push(LegacyRow {
                         plain: plano,
@@ -196,14 +207,14 @@ fn bridge(payload: &Value) -> i32 {
             &texto(payload, "at"),
         )
         .map(|entry| json!({"entry": entry})),
-        "resolve" => sesiones::load(&root).map(|records| match sesiones::resolve(
-            &records,
-            &texto(payload, "buzon"),
-            &texto(payload, "own"),
-        ) {
-            sesiones::Resolved::Pair { harness, sid } => json!({"harness": harness, "sid": sid}),
-            sesiones::Resolved::Missing => json!({"missing": true}),
-            sesiones::Resolved::Blank => json!({"blank": true}),
+        "resolve" => sesiones::load(&root).map(|records| {
+            match sesiones::resolve(&records, &texto(payload, "buzon"), &texto(payload, "own")) {
+                sesiones::Resolved::Pair { harness, sid } => {
+                    json!({"harness": harness, "sid": sid})
+                }
+                sesiones::Resolved::Missing => json!({"missing": true}),
+                sesiones::Resolved::Blank => json!({"blank": true}),
+            }
         }),
         "session" => sesiones::load(&root).map(|records| {
             match sesiones::session(
@@ -223,12 +234,15 @@ fn bridge(payload: &Value) -> i32 {
                 &root,
             )
         })),
-        "current" => Ok(match payload.get("entry").and_then(|e| {
-            sesiones::current_id(Some(e), payload_bool(payload, "eligible"))
-        }) {
-            Some(sid) => json!({"sid": sid}),
-            None => json!({"missing": true}),
-        }),
+        "current" => Ok(
+            match payload
+                .get("entry")
+                .and_then(|e| sesiones::current_id(Some(e), payload_bool(payload, "eligible")))
+            {
+                Some(sid) => json!({"sid": sid}),
+                None => json!({"missing": true}),
+            },
+        ),
         "should-rotate" => Ok(json!({
             "rotate": decision::should_rotate(
                 payload_bool(payload, "managed"),
@@ -331,9 +345,7 @@ fn api_op(payload: &Value) -> Result<Value, sesiones::Error> {
         opt_texto(payload, "data").as_deref(),
         &refs,
     )
-    .map(|datos| {
-        json!({"data": datos.and_then(|d| serde_json::from_str::<Value>(&d).ok())})
-    })
+    .map(|datos| json!({"data": datos.and_then(|d| serde_json::from_str::<Value>(&d).ok())}))
     .map_err(sesiones::Error::Rejected)
 }
 

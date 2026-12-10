@@ -11,7 +11,12 @@
 /// Whether the binary answers here; anything else routes to Python.
 #[must_use]
 pub fn is_native(args: &[String]) -> bool {
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
         ["--help"] | ["-h"] | [] => true,
         [root, buzon] => !root.starts_with('-') && !buzon.starts_with('-'),
         _ => false,

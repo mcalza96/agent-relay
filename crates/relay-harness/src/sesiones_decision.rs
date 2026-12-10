@@ -7,7 +7,7 @@
 use serde_json::Value;
 use std::path::Path;
 
-use super::sesiones::{Error, SessionEvent, emit, valid_harness};
+use super::sesiones::{emit, valid_harness, Error, SessionEvent};
 
 /// Rotation gate (PM-SESION-ROTA): over `[topes].pm_rotar_tokens` with the
 /// session observably idle, present and unlocked. Fail-closed throughout.
@@ -160,7 +160,12 @@ pub fn plan(buzon: &str, ev: &PlanEvidence, fresh: &str) -> Plan {
 
 /// Pending card for a staged creation, same shape as Python.
 #[must_use]
-pub fn stage_card(harness: &str, sid: &str, replace: Option<&str>, replaces: Option<&str>) -> Value {
+pub fn stage_card(
+    harness: &str,
+    sid: &str,
+    replace: Option<&str>,
+    replaces: Option<&str>,
+) -> Value {
     serde_json::json!({
         "creating": true,
         "harness": harness,
@@ -228,7 +233,9 @@ pub fn register(
         )));
     }
     if sid.is_empty() {
-        return Err(Error::Rejected("falta el id de sesion (--sesion)".to_string()));
+        return Err(Error::Rejected(
+            "falta el id de sesion (--sesion)".to_string(),
+        ));
     }
     let event = SessionEvent::Registered {
         buzon: buzon.to_string(),
@@ -239,4 +246,3 @@ pub fn register(
     emit(root, &event)?;
     Ok(serde_json::json!({"harness": harness, "id": sid}))
 }
-

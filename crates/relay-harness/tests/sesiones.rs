@@ -5,10 +5,10 @@
 //! resolver, validation messages, configure plan, rotation gate).
 
 use relay_harness::sesiones::{
-    current_id, entry_id, is_home, merge_legacy, resolve, session,
-    truthy, valid_harness, LegacyRow, Resolved, SessionEvent,
+    current_id, entry_id, is_home, merge_legacy, resolve, session, truthy, valid_harness,
+    LegacyRow, Resolved, SessionEvent,
 };
-use relay_harness::sesiones_decision::{Plan, PlanEvidence, plan, should_rotate, valid_id};
+use relay_harness::sesiones_decision::{plan, should_rotate, valid_id, Plan, PlanEvidence};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -42,7 +42,8 @@ fn show_reproduces_the_python_registry_bytes() {
     assert_eq!(loaded, records(fixture_registry()));
     let out = tempfile::tempdir().unwrap();
     relay_harness::sesiones::save(out.path(), &loaded).unwrap();
-    let bytes = std::fs::read_to_string(out.path().join(relay_harness::sesiones::REGISTRY)).unwrap();
+    let bytes =
+        std::fs::read_to_string(out.path().join(relay_harness::sesiones::REGISTRY)).unwrap();
     assert_eq!(bytes, REGISTRY_BYTES);
 }
 
@@ -115,17 +116,33 @@ fn resolve_and_chokepoint_match_python() {
         }
     );
     assert_eq!(resolve(&map, "PM-zz", "opencode"), Resolved::Missing);
-    assert_eq!(resolve(&records(json!({"PM-x": ""})), "PM-x", "opencode"), Resolved::Blank);
     assert_eq!(
-        resolve(&records(json!({"PM-y": {"harness": "codex"}})), "PM-y", "opencode"),
+        resolve(&records(json!({"PM-x": ""})), "PM-x", "opencode"),
         Resolved::Blank
     );
-    assert_eq!(session(&map, "PM-a", "opencode", "opencode"), Some("ses_111".to_string()));
-    assert_eq!(session(&map, "PM-b", "opencode", "opencode"), Some("ses_222".to_string()));
+    assert_eq!(
+        resolve(
+            &records(json!({"PM-y": {"harness": "codex"}})),
+            "PM-y",
+            "opencode"
+        ),
+        Resolved::Blank
+    );
+    assert_eq!(
+        session(&map, "PM-a", "opencode", "opencode"),
+        Some("ses_111".to_string())
+    );
+    assert_eq!(
+        session(&map, "PM-b", "opencode", "opencode"),
+        Some("ses_222".to_string())
+    );
     assert_eq!(session(&map, "PM-b", "claude", "opencode"), None);
     assert_eq!(session(&map, "PM-zz", "opencode", "opencode"), None);
     // `creating` cards never count; eligible gates `current`.
-    assert_eq!(current_id(map.get("PM-a"), true), Some("ses_111".to_string()));
+    assert_eq!(
+        current_id(map.get("PM-a"), true),
+        Some("ses_111".to_string())
+    );
     assert_eq!(current_id(map.get("PM-viejo"), true), None);
     assert_eq!(current_id(map.get("PM-a"), false), None);
     assert_eq!(current_id(None, true), None);
@@ -157,18 +174,30 @@ fn plan_matches_the_configure_branches() {
     // Keeps the live previous session.
     assert_eq!(
         plan("PM-a", &evidence(), "ses_fresh"),
-        Plan::Keep { sid: "ses_111".to_string() }
+        Plan::Keep {
+            sid: "ses_111".to_string()
+        }
     );
     // Refuses outside managed mailboxes.
     assert_eq!(
-        plan("PO", &PlanEvidence { managed: false, ..evidence() }, "ses_fresh"),
+        plan(
+            "PO",
+            &PlanEvidence {
+                managed: false,
+                ..evidence()
+            },
+            "ses_fresh"
+        ),
         Plan::Refuse("usa el buzón PO o PM-<línea>".to_string())
     );
     // Adopt over a different previous needs `--reemplazar`.
     assert_eq!(
         plan(
             "PM-a",
-            &PlanEvidence { adopt: Some("ses_900".to_string()), ..evidence() },
+            &PlanEvidence {
+                adopt: Some("ses_900".to_string()),
+                ..evidence()
+            },
             "ses_fresh"
         ),
         Plan::Refuse("PM-a ya tiene ses_111. Para cambiarlo usa --reemplazar ses_111".to_string())
@@ -177,7 +206,10 @@ fn plan_matches_the_configure_branches() {
     assert_eq!(
         plan(
             "PM-a",
-            &PlanEvidence { previous_eligible: false, ..evidence() },
+            &PlanEvidence {
+                previous_eligible: false,
+                ..evidence()
+            },
             "ses_fresh"
         ),
         Plan::Refuse(
@@ -219,7 +251,10 @@ fn plan_matches_the_configure_branches() {
     assert_eq!(
         plan(
             "PM-a",
-            &PlanEvidence { replace: Some("ses_otro".to_string()), ..evidence() },
+            &PlanEvidence {
+                replace: Some("ses_otro".to_string()),
+                ..evidence()
+            },
             "ses_fresh"
         ),
         Plan::Refuse("el ID actual es ses_111, no ses_otro".to_string())
@@ -255,24 +290,74 @@ fn plan_matches_the_configure_branches() {
     );
     // Otherwise a fresh id is staged.
     assert_eq!(
-        plan("PM-n", &PlanEvidence { previous: None, ..evidence() }, "ses_fresh"),
-        Plan::Stage { sid: "ses_fresh".to_string() }
+        plan(
+            "PM-n",
+            &PlanEvidence {
+                previous: None,
+                ..evidence()
+            },
+            "ses_fresh"
+        ),
+        Plan::Stage {
+            sid: "ses_fresh".to_string()
+        }
     );
 }
 
 #[test]
 fn rotation_gate_matches_python() {
     // Over the cap, idle, present and free: rotate.
-    assert!(should_rotate(true, true, false, Some(160_000_000), 150_000_000.0, "inactiva", true, true));
+    assert!(should_rotate(
+        true,
+        true,
+        false,
+        Some(160_000_000),
+        150_000_000.0,
+        "inactiva",
+        true,
+        true
+    ));
     // Under the cap, the PO, another state, missing, locked or unmanaged: hold.
     for (cache, po, state, present, free, managed, pm) in [
         (Some(10), false, "inactiva", true, true, true, true),
         (Some(160_000_000), true, "inactiva", true, true, true, true),
         (Some(160_000_000), false, "ocupada", true, true, true, true),
-        (Some(160_000_000), false, "inactiva", false, true, true, true),
-        (Some(160_000_000), false, "inactiva", true, false, true, true),
-        (Some(160_000_000), false, "inactiva", true, true, false, true),
-        (Some(160_000_000), false, "inactiva", true, true, true, false),
+        (
+            Some(160_000_000),
+            false,
+            "inactiva",
+            false,
+            true,
+            true,
+            true,
+        ),
+        (
+            Some(160_000_000),
+            false,
+            "inactiva",
+            true,
+            false,
+            true,
+            true,
+        ),
+        (
+            Some(160_000_000),
+            false,
+            "inactiva",
+            true,
+            true,
+            false,
+            true,
+        ),
+        (
+            Some(160_000_000),
+            false,
+            "inactiva",
+            true,
+            true,
+            true,
+            false,
+        ),
         (None, false, "inactiva", true, true, true, true),
     ] {
         assert!(
@@ -338,21 +423,42 @@ fn register_validates_like_python() {
     let log = std::fs::read_to_string(dir.path().join(relay_harness::sesiones::EVENT_LOG)).unwrap();
     assert!(log.contains("\"event\":\"Registered\""));
     assert_eq!(
-        relay_harness::sesiones_decision::register(dir.path(), "PM-x", "opencode", "ses_1", "opencode", "t")
-            .unwrap_err()
-            .to_string(),
+        relay_harness::sesiones_decision::register(
+            dir.path(),
+            "PM-x",
+            "opencode",
+            "ses_1",
+            "opencode",
+            "t"
+        )
+        .unwrap_err()
+        .to_string(),
         "PM-x: opencode se registra con wake.py --pm, no con registrar"
     );
     assert_eq!(
-        relay_harness::sesiones_decision::register(dir.path(), "PM-x", "Malo!", "ses_1", "opencode", "t")
-            .unwrap_err()
-            .to_string(),
+        relay_harness::sesiones_decision::register(
+            dir.path(),
+            "PM-x",
+            "Malo!",
+            "ses_1",
+            "opencode",
+            "t"
+        )
+        .unwrap_err()
+        .to_string(),
         "harness invalido 'Malo!': usa el nombre del puerto registrado"
     );
     assert_eq!(
-        relay_harness::sesiones_decision::register(dir.path(), "PM-x", "codex", "", "opencode", "t")
-            .unwrap_err()
-            .to_string(),
+        relay_harness::sesiones_decision::register(
+            dir.path(),
+            "PM-x",
+            "codex",
+            "",
+            "opencode",
+            "t"
+        )
+        .unwrap_err()
+        .to_string(),
         "falta el id de sesion (--sesion)"
     );
 }
@@ -363,10 +469,22 @@ fn home_and_ids_follow_python() {
     std::fs::create_dir_all(dir.path().join("repo").join(".git")).unwrap();
     std::fs::create_dir_all(dir.path().join("inbox")).unwrap();
     let inbox = dir.path().join("inbox").to_string_lossy().into_owned();
-    assert!(is_home(true, Some(&inbox), dir.path().join("inbox").as_path()));
-    assert!(!is_home(false, Some(&inbox), dir.path().join("inbox").as_path()));
+    assert!(is_home(
+        true,
+        Some(&inbox),
+        dir.path().join("inbox").as_path()
+    ));
+    assert!(!is_home(
+        false,
+        Some(&inbox),
+        dir.path().join("inbox").as_path()
+    ));
     assert!(!is_home(true, None, dir.path().join("inbox").as_path()));
-    assert!(!is_home(true, Some("/otro"), dir.path().join("inbox").as_path()));
+    assert!(!is_home(
+        true,
+        Some("/otro"),
+        dir.path().join("inbox").as_path()
+    ));
     assert!(valid_id("ses_abc123"));
     assert!(valid_id("ses_a-b_c"));
     assert!(!valid_id("ses"));

@@ -192,7 +192,10 @@ pub fn truthy(value: Option<&Value>) -> bool {
 pub fn entry_id(entry: &Value) -> Option<&str> {
     match entry {
         Value::String(s) if !s.is_empty() => Some(s),
-        Value::Object(m) => m.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()),
+        Value::Object(m) => m
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty()),
         _ => None,
     }
 }
@@ -205,7 +208,9 @@ pub fn normalize_entry(entry: &mut Value, own: &str) {
             *entry = serde_json::json!({"harness": own, "id": s});
         }
         Value::Object(m)
-            if m.get("id").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
+            if m.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
                 && !m.contains_key("harness") =>
         {
             m.insert("harness".to_string(), Value::String(own.to_string()));
@@ -333,10 +338,7 @@ pub fn is_home(has_git: bool, declared_inbox: Option<&str>, root: &Path) -> bool
     let Some(inbox) = declared_inbox else {
         return false;
     };
-    let (Ok(a), Ok(b)) = (
-        std::fs::canonicalize(inbox),
-        std::fs::canonicalize(root),
-    ) else {
+    let (Ok(a), Ok(b)) = (std::fs::canonicalize(inbox), std::fs::canonicalize(root)) else {
         return false;
     };
     a == b
