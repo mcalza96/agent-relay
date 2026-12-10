@@ -161,5 +161,9 @@ pub fn registrar(
     nuevo.entry("id").or_insert(json!(id));
     nuevo.insert("status".into(), json!("lanzado"));
     nuevo.extend(campos(entry, true));
+    // The receipt carries the session too: deliver/register compare the
+    // receipt against the launch record, and the log alone left it out
+    // (2026-12-10: every native delivery failed identity).
+    nuevo.insert("session".into(), json!(sid));
     escribir(root, &recibo, &Value::Object(nuevo), cuando).map(|_| ())
 }
