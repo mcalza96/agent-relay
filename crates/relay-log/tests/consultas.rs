@@ -5,7 +5,11 @@
 //! `core.records` se capturo en Python sobre la misma fixture (ver
 //! `paridad_*`): el Rust debe reproducirla.
 
-use relay_log::{conectar, pedidos_de_pr, por_linea, ruta_db, vivos};
+use relay_log::{
+    conectar,
+    esquema::{ESQUEMA, VERSION_ESQUEMA},
+    pedidos_de_pr, por_linea, ruta_db, vivos,
+};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
@@ -159,4 +163,194 @@ fn paridad_con_python_sobre_la_fixture() {
         "por_linea": grupos,
     })));
     insta::assert_snapshot!(texto, @r###"{"pedidos_de_pr_7":["A","B","G"],"pedidos_de_pr_8":["C"],"pedidos_de_pr_9":[],"por_linea":{"x":["A","C"],"y":["D","G"]},"vivos":["A","B","C","D","G"]}"###);
+}
+
+// DB-CONSULTAS-A: esquema que se descubre solo, vistas estables y migracion.
+
+/// Nombres de columnas de `objeto` (tablas y vistas) en orden.
+fn columnas_de(base: &rusqlite::Connection, objeto: &str) -> Vec<String> {
+    let sql = format!("SELECT name FROM pragma_table_xinfo('{objeto}')");
+    let mut consulta = valor(base.prepare(&sql));
+    valor(
+        consulta
+            .query_map([], |fila| fila.get(0))
+            .and_then(|filas| filas.collect::<Result<Vec<String>, _>>()),
+    )
+}
+
+/// Columnas clavadas de cada vista: si una tabla suma columnas, la vista no se mueve.
+const COLUMNAS_VISTAS: &[(&str, &str)] = &[
+    (
+        "v_pedido",
+        "id pedido ticket intento tipo pr actor ts origen",
+    ),
+    (
+        "v_ticket",
+        "evento_id pedido ticket intento tipo pr actor ts origen estado",
+    ),
+    (
+        "v_pr",
+        "evento_id pedido pr tipo actor ts origen dueno nominal abierta_ts",
+    ),
+    ("v_pendientes", "para id de abierta_ts objeto desde head"),
+];
+
+#[test]
+fn esquema_cubre_todas_las_columnas() {
+    let (_tmp, base) = base();
+    let mut stmt = valor(base.prepare(
+        "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%'",
+    ));
+    let reales: Vec<String> = valor(
+        stmt.query_map([], |fila| fila.get(0))
+            .and_then(|filas| filas.collect::<Result<Vec<String>, _>>()),
+    );
+    for nombre in &reales {
+        let Some(objeto) = ESQUEMA.iter().find(|o| o.0 == nombre.as_str()) else {
+            panic!("objeto sin describir: {nombre}");
+        };
+        let descritas: Vec<String> = objeto.2.iter().map(|c| c.0.to_string()).collect();
+        assert_eq!(columnas_de(&base, nombre), descritas);
+    }
+    for objeto in ESQUEMA {
+        assert!(reales.iter().any(|n| n == objeto.0), "falta {}", objeto.0);
+    }
+}
+
+/// Valor de `cual` (`ticket` o `pr`) en la fila de `origen`.
+fn generada(base: &rusqlite::Connection, cual: &str, origen: &str) -> String {
+    let sql = format!("SELECT CAST({cual} AS TEXT) FROM eventos WHERE origen = ?1");
+    valor(base.query_row(&sql, [origen], |f| f.get(0)))
+}
+
+#[test]
+fn migracion_agrega_generadas_y_es_idempotente() {
+    let temporal = valor(tempdir());
+    let ruta = ruta_db(temporal.path());
+    let padre = valor(ruta.parent().ok_or("la ruta no trae padre"));
+    valor(std::fs::create_dir_all(padre));
+    {
+        let vieja = valor(rusqlite::Connection::open(&ruta));
+        valor(vieja.execute_batch(
+            "CREATE TABLE eventos(id INTEGER PRIMARY KEY AUTOINCREMENT, pedido TEXT NOT NULL,
+             intento TEXT, tipo TEXT NOT NULL, datos TEXT NOT NULL, actor TEXT NOT NULL,
+             ts TEXT NOT NULL, origen TEXT NOT NULL UNIQUE)",
+        ));
+        for (pedido, tipo, datos, origen) in [
+            (
+                "T1--PM-x--1",
+                "recibo.escrito",
+                r#"{"ticket":"T1","pr":7}"#,
+                "a#1",
+            ),
+            (
+                "T2--PM-x--1",
+                "PrAbierta",
+                r#"{"PrAbierta":{"pedido":"T2--PM-x--1","pr":9}}"#,
+                "b#1",
+            ),
+        ] {
+            valor(vieja.execute(
+                "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
+                 VALUES(?1, ?2, ?3, 'pm', '2026-12-01T00:00:00Z', ?4)",
+                rusqlite::params![pedido, tipo, datos, origen],
+            ));
+        }
+    }
+    for _ in 0..2 {
+        let base = valor(conectar(&ruta));
+        assert_eq!(generada(&base, "ticket", "a#1"), "T1");
+        assert_eq!(generada(&base, "pr", "a#1"), "7");
+        assert_eq!(generada(&base, "ticket", "b#1"), "T2");
+        assert_eq!(generada(&base, "pr", "b#1"), "9");
+        let version: i64 = valor(base.query_row("PRAGMA user_version", [], |f| f.get(0)));
+        assert_eq!(version, VERSION_ESQUEMA);
+    }
+    let base = valor(conectar(&ruta));
+    let total: i64 = valor(base.query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0)));
+    assert_eq!(total, 2);
+    let cuantos: i64 = valor(base.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_eventos_%'",
+        [],
+        |f| f.get(0),
+    ));
+    assert_eq!(cuantos, 4);
+}
+
+/// Definicion (`sql`) de cada vista, en orden: si `migrar` las recreara,
+/// `schema_version` cambiaria aunque el texto fuese identico.
+fn vistas_sql(base: &rusqlite::Connection) -> Vec<(String, String)> {
+    let mut consulta = valor(
+        base.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'view' ORDER BY name"),
+    );
+    valor(
+        consulta
+            .query_map([], |fila| Ok((fila.get(0)?, fila.get(1)?)))
+            .and_then(|filas| filas.collect::<Result<Vec<(String, String)>, _>>()),
+    )
+}
+
+/// Segunda apertura de una base al dia: no escribe (`total_changes() == 0`)
+/// y no recrea las vistas (mismo `sql`, mismo `schema_version`).
+#[test]
+fn segunda_apertura_no_escribe_ni_recrea_vistas() {
+    let temporal = valor(tempdir());
+    let ruta = ruta_db(temporal.path());
+    let primera = valor(conectar(&ruta));
+    let vistas = vistas_sql(&primera);
+    assert_eq!(vistas.len(), 4);
+    let cookie: i64 = valor(primera.query_row("PRAGMA schema_version", [], |f| f.get(0)));
+    drop(primera);
+    let segunda = valor(conectar(&ruta));
+    assert_eq!(segunda.total_changes(), 0);
+    assert_eq!(vistas_sql(&segunda), vistas);
+    let cookie2: i64 = valor(segunda.query_row("PRAGMA schema_version", [], |f| f.get(0)));
+    assert_eq!(cookie2, cookie);
+}
+
+#[test]
+fn vistas_conservan_sus_columnas_si_la_tabla_cambia() {
+    let (_tmp, base) = base();
+    for (vista, cols) in COLUMNAS_VISTAS {
+        assert_eq!(columnas_de(&base, vista).join(" "), cols.to_string());
+    }
+    valor(base.execute_batch(
+        "ALTER TABLE eventos ADD COLUMN extra TEXT; ALTER TABLE pedidos ADD COLUMN extra TEXT;
+         ALTER TABLE encargos ADD COLUMN extra TEXT; ALTER TABLE obligaciones ADD COLUMN extra TEXT;",
+    ));
+    for (vista, cols) in COLUMNAS_VISTAS {
+        assert_eq!(columnas_de(&base, vista).join(" "), cols.to_string());
+    }
+}
+
+/// El plan de `nombre` usa un indice y no barre.
+fn sin_barrido(nombre: &str, detalle: &str) {
+    assert!(!detalle.contains("SCAN"), "{nombre} barre: {detalle}");
+    assert!(detalle.contains("SEARCH"), "{nombre} sin indice: {detalle}");
+}
+
+#[test]
+fn planes_de_vistas_sin_barrido() {
+    let (_tmp, base) = base();
+    let casos = [
+        (
+            "pedido",
+            "SELECT * FROM v_pedido WHERE pedido = ?1 ORDER BY ts",
+            "P1",
+        ),
+        ("ticket", "SELECT * FROM v_ticket WHERE ticket = ?1", "T1"),
+        (
+            "pr",
+            "SELECT * FROM v_pr WHERE pr = CAST(?1 AS INTEGER)",
+            "7",
+        ),
+        (
+            "pendientes",
+            "SELECT * FROM v_pendientes WHERE para = ?1",
+            "PM-x",
+        ),
+    ];
+    for (nombre, sql, p) in casos {
+        sin_barrido(nombre, &plan(&base, sql, rusqlite::params![p]));
+    }
 }
