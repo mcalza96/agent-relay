@@ -132,11 +132,9 @@ fn aviso_falta_preview(a: &Aprobacion, pedidos: &[String]) -> Option<String> {
     }
     let root = a.root.display();
     let comando = match &linea {
-        Some(l) => format!(
-            "python3 scripts/relay.py dev_worktree registrar-preview {root} --linea {l} --sin-preview"
-        ),
+        Some(l) => format!("relay dev_worktree registrar-preview {root} --linea {l} --sin-preview"),
         None => format!(
-            "python3 scripts/relay.py dev_worktree registrar-preview {root} --pedido {} --sin-preview",
+            "relay dev_worktree registrar-preview {root} --pedido {} --sin-preview",
             pedidos.first()?
         ),
     };

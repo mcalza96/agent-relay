@@ -12,7 +12,7 @@ fn s<'a>(e: &'a Value, k: &str) -> &'a str {
 }
 
 fn cita(args: &[&str]) -> String {
-    let mut t = "python3 scripts/relay.py".to_string();
+    let mut t = "relay".to_string();
     for a in args {
         t.push(' ');
         t.push_str(&citar(a));
@@ -71,4 +71,26 @@ pub fn avisar(root: &Path, relay: Option<&Path>, entry: &Value, msg: &str) {
         relay: relay.map(Path::to_path_buf),
     };
     let _ = relay_avisos::envio::enviar(root, &envio, &entorno);
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// The launcher is native: its notices name `relay`, never the retired
+    /// Python entry point (a PM read «python3 scripts/relay.py inbox lanzar»
+    /// and went looking for a Python launcher, 2026-12-11).
+    #[test]
+    fn blocked_notice_names_the_native_binary() {
+        let entry = serde_json::json!({"ticket": "T", "pm": "PM-a", "status": "blocked",
+                                       "id": "T--PM-a--1", "error": "boom"});
+        let (clase, texto) = texto(Path::new("/g/inbox"), &entry, "boom");
+        assert_eq!(clase, "tecnico");
+        assert!(texto.contains("relanza con relay inbox lanzar"), "{texto}");
+        assert!(
+            texto.contains("descarta con relay dev_worktree descartar"),
+            "{texto}"
+        );
+        assert!(!texto.contains("python"), "{texto}");
+    }
 }
