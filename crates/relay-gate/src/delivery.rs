@@ -23,6 +23,10 @@ pub const NO_JUNIT: &str =
 pub const NO_RESULTS: &str =
     "gate incremental sin resultados: JUnit declarado ausente, inválido o vacío";
 
+/// Motive of a green delivery whose selection ran no test: the full suite
+/// decides at merge.
+pub const EMPTY_SELECTION: &str = "seleccion-vacia";
+
 /// Outcome of the delivery gate, as the queue worker reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -742,6 +746,13 @@ fn classify(
         let detail = format!("gate sobre el tope de {timeout_s} s");
         return ("tope", Outcome::Timeout { detail }, Value::Null);
     }
+    if incremental && run.code == 0 && summary.is_some_and(|s| s.tests == 0) {
+        // The selection found no test for the diff and wrote an empty JUnit:
+        // deterministic, so retrying is useless. The full suite still runs
+        // at merge, like a project without `gate_entrega` (MEC_OP, 12-11:
+        // 33 retries of one empty selection).
+        return ("ok", Outcome::Ok, json!([]));
+    }
     if summary.is_none_or(|s| s.tests == 0) {
         if run.code != 0 && !run.signaled {
             // A phase that exits red on its own before any result (a build
@@ -1208,6 +1219,8 @@ pub fn deliver(
     }
     if matches!(settled.outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
+    } else if result == "ok-incremental" && summary.as_ref().is_some_and(|s| s.tests == 0) {
+        row.insert("motivo".to_string(), Value::from(EMPTY_SELECTION));
     }
     fill(
         &mut row,
