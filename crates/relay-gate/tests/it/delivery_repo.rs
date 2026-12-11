@@ -120,18 +120,38 @@ fn a_red_first_phase_skips_the_second_and_names_it() {
 }
 
 #[test]
-fn no_junit_written_or_an_empty_one_is_no_results_not_red() {
-    for command in ["true", "mkdir -p r && cp fx/empty.xml r/a.xml"] {
-        let (p, g, head) = repo(&format!(
-            "gate_entrega = \"{command}\"\njunit = \"r/a.xml\"\n"
-        ));
-        let report = run(p.path(), g.path(), &head);
-        assert!(
-            matches!(report.outcome, Outcome::NoResults { .. }),
-            "{command}"
-        );
-        assert_eq!(book(g.path())[0]["motivo"], "sin-resultados");
-    }
+fn no_junit_written_is_no_results_not_red() {
+    let (p, g, head) = repo("gate_entrega = \"true\"\njunit = \"r/a.xml\"\n");
+    let report = run(p.path(), g.path(), &head);
+    assert!(matches!(report.outcome, Outcome::NoResults { .. }));
+    assert_eq!(book(g.path())[0]["motivo"], "sin-resultados");
+}
+
+#[test]
+fn an_empty_selection_that_exits_zero_is_green_not_retried() {
+    // `vitest related` with no test for the diff writes an empty JUnit and
+    // exits 0: the same tree always gives the same answer, so it is no
+    // infrastructure retry; the full suite decides at merge.
+    let (p, g, head) =
+        repo("gate_entrega = \"mkdir -p r && cp fx/empty.xml r/a.xml\"\njunit = \"r/a.xml\"\n");
+    let report = run(p.path(), g.path(), &head);
+    assert_eq!(report.outcome, Outcome::Ok);
+    let row = &book(g.path())[0];
+    assert_eq!(row["resultado"], "ok-incremental");
+    assert_eq!(row["motivo"], "seleccion-vacia");
+}
+
+#[test]
+fn an_empty_junit_with_a_red_exit_is_still_red() {
+    let (p, g, head) = repo(
+        "gate_entrega = \"mkdir -p r && cp fx/empty.xml r/a.xml && exit 1\"\njunit = \"r/a.xml\"\n",
+    );
+    let report = run(p.path(), g.path(), &head);
+    assert!(
+        matches!(report.outcome, Outcome::Red { .. }),
+        "{:?}",
+        report.outcome
+    );
 }
 
 #[test]
