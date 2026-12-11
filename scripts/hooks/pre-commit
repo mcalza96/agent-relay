@@ -6,10 +6,10 @@
 #   git config core.hooksPath <skill>/scripts/hooks
 # El dueño humano puede saltarlo con --no-verify; los guards de los harnesses
 # bloquean ese salto a los agentes. Sin `.agent-relay/` no hay versión que exigir.
+# RUST-94: el hook llama al binario directo (ya no hay `scripts/relay.py`).
 set -euo pipefail
 raiz="$(git rev-parse --show-toplevel)"
-relay="$(cd "$(dirname "$0")/.." && pwd)/relay.py"
-if ! python3 "$relay" verificar "$raiz"; then
+if ! relay verificar "$raiz"; then
   echo "pre-commit: sesión no registrada; commit rechazado." >&2
   exit 1
 fi

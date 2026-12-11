@@ -23,6 +23,7 @@ rusqlite.workspace = true
 regex.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 relay-notify = { path = "../relay-notify" }
 relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
@@ -40,5 +41,5 @@ relay-avisos = { path = "../relay-avisos" }
 nix = { workspace = true, features = ["resource"] }
 
 [dev-dependencies]
-tempfile.workspace = true
 insta.workspace = true
+tempfile.workspace = true

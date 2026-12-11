@@ -24,13 +24,13 @@ lines of work; `references/focus-log.md`).
 
 - One row per ticket, with these columns: ticket, lane, depends on, state, agent, report, updated.
 - To create a ticket, write `epic-*/tickets/<ID>.md` and add its row with
-  `scripts/relay.py status alta <raíz> <ID> --titulo "..." --pm PM-x [--depende "..."]`: it writes
+  `relay status alta <raíz> <ID> --titulo "..." --pm PM-x [--depende "..."]`: it writes
   `pending` with today's date, rejects an ID that already has a row in any STATUS (or has no
   ticket file), and commits through `gestion.commitear` like `marcar`.
 - Each agent edits **only its own row**.
 - States are `pending → in progress → reported → (returned → in progress →) closed`.
   `pending`/`in progress`/`reported`/`closed` se derivan de los recibos y de `origin/main`; a mano
-  `scripts/relay.py status marcar <raíz> TICKET` solo para `deferred`, `dropped` y `returned`.
+  `relay status marcar <raíz> TICKET` solo para `deferred`, `dropped` y `returned`.
 - `dropped` abandons a ticket without delivery: it is final like `closed`, is reached from `pending`,
   `in progress`, `deferred` or `reported`, and requires `--nota` with the reason. Rows that say
   `superseded` or `descartado` are corrected by hand to `dropped`.
@@ -201,7 +201,7 @@ Un commit nuevo invalida la verificación anterior: el PM revisa el nuevo SHA y 
 ### PO: vista previa, merge y cierre operativo
 
 El PO es también el técnico: un solo rol (lo ocupa la sesión de claude) con un solo buzón,
-que resuelve `scripts/relay.py roles`. Una sola firma del rol mergea: sin UI basta la firma técnica
+que resuelve `relay roles`. Una sola firma del rol mergea: sin UI basta la firma técnica
 más el gate sobre el head exacto; con UI el rol firma tras presentar el preview al dueño.
 Nunca hay dos firmas del mismo actor, y no hay retoque propio: un PR sin pedido no mergea.
 El PO presenta al dueño una vista previa localhost del SHA actual del PR, explica qué cambió

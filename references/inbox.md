@@ -1,7 +1,7 @@
 # Inbox: PMs tell each other, and the reading is proven
 
 El PO y el técnico son un solo rol (lo ocupa la sesión de claude) con un solo buzón,
-que resuelve `scripts/relay.py roles`: lo que antes iba al PO y lo que va a claude llega
+que resuelve `relay roles`: lo que antes iba al PO y lo que va a claude llega
 al mismo lugar. Los PMs escriben directo a claude para todo lo técnico y de prioridad.
 `relay estado <gestión> --rol <rol>` consulta firmas, decisiones y salud sin despertar a nadie (ESTADO-POR-ROL).
 
@@ -16,7 +16,7 @@ nothing shows whether the other PM read it.
 - **`inbox/` is live state, not history: put it in `.gitignore`.** Versioned, the mailboxes were
   always dirty, so devs saw «someone else's changes» and stashed them, and a `reset` or `checkout`
   wiped them (2026-11-04). The archive below is the history.
-- `scripts/relay.py inbox send inbox/ --to PM-ui --from PM-ui-2 "<message>"` appends a row with an id
+- `relay inbox send inbox/ --to PM-ui --from PM-ui-2 "<message>"` appends a row with an id
   (`M-<n>`), the sender, the time, and `unread`. Writes are locked: PMs send at the same time.
 - A message is a pointer plus one or two sentences: the hash, the ticket, the file. Anything longer
   goes in a file the message names.
@@ -59,7 +59,7 @@ nothing shows whether the other PM read it.
 
 ## Clases de mensaje de sistema (RUTEO-POR-CLASE)
 
-Ningún emisor elige buzón: declara una clase y `scripts/relay.py ruteo` decide el destino
+Ningún emisor elige buzón: declara una clase y `relay ruteo` decide el destino
 con `roles.buzon_de_rol` (o el recibo del pedido para el PM de la línea). Esa tabla
 es la única fuente; aquí solo se documenta. Todo mensaje así lleva al final la
 marca `{clase:<clase>}` para poder medir el buzón por clase.
@@ -82,7 +82,7 @@ clase cuando el remitente está en `inbox.SISTEMA`; la CLI de un agente no cambi
 
 ## The mailbox stays short
 
-The sweep runs `scripts/relay.py archivar` (D-283). Read rows older than 48 hours move to
+The sweep runs `relay archivar` (D-283). Read rows older than 48 hours move to
 `inbox/archivo/<mailbox>-AAAA-MM.md`; unread rows never move. `send` numbers past the highest id
 of the live file and of the mailbox's archive files, so an id is never handed out twice, even after
 a restore. Lines of `.wakes.log` older than 7 days move to `inbox/archivo/wakes-AAAA-MM.log`.
@@ -190,7 +190,7 @@ and nearly all of them were status echoes (D-282).
    caso: sin identidad conocida, con el buzón al día o con un buzón que no existe, no imprime
    nada. Los buzones ajenos atrasados ya los vigilan `wake.py` y el barrido con avisos
    dirigidos al PO; el aviso general sobra.
-   - **opencode:** run `python3 <skill>/scripts/relay.py install <project>`. This writes minimal plugin and Python entrypoints, never copies implementations. They load `~/.agents/skills/scrum-kanban-agents` (or `SCRUM_SKILL`). Keep one skill installation; other agent directories link to it. Use `--replace` only after comparing old copies; use `--check` as the regression gate. Management repositories hold tickets and evidence, not adapter copies.
+   - **opencode:** run `relay install <project>`. This writes minimal plugin and Python entrypoints, never copies implementations. They load `~/.agents/skills/scrum-kanban-agents` (or `SCRUM_SKILL`). Keep one skill installation; other agent directories link to it. Use `--replace` only after comparing old copies; use `--check` as the regression gate. Management repositories hold tickets and evidence, not adapter copies.
      It appends the line to the message right before the model call, passing the
      session title as `--titulo` and the session id as `--sesion`. En proyectos migrados,
      PO y PM reciben la línea solo en el ID registrado para ese buzón. Para migrar, consultar
@@ -225,12 +225,12 @@ human writes to it, so a message that unblocks it would wait for the human anywa
 - **Claude Code (sesión interactiva):** el plugin `buzon-relay` de
   `adapters/claude/buzon-relay/` declara `watchPaths` en `classic.SessionStart` y despierta por
   `classic.FileChanged`, sin reloj y sin lanzar procesos mientras el buzón no cambia. Antes de
-  correr `relay.py inbox read` hace `$.fs.stat` del archivo y compara el `mtimeMs`: un evento
+  correr `relay inbox read` hace `$.fs.stat` del archivo y compara el `mtimeMs`: un evento
   repetido sobre el mismo archivo no lanza ningún proceso. El argv de relay llega en
   `AGENT_RELAY_RELAY`, que el adapter escribe en el `.claude/settings.json` del proyecto; el plugin
   no arma rutas relativas. En `claude -p --resume` el plugin no abre turno (el driver ya lo hace):
   solo actúa cuando `isInteractive`.
-  - Instalación (decisión P1(a)): `python3 scripts/relay.py install <proyecto>` fusiona en su
+  - Instalación (decisión P1(a)): `relay install <proyecto>` fusiona en su
     `.claude/settings.json` el marketplace `directory` (`agent-relay`), `enabledPlugins` y
     `env.AGENT_RELAY_RELAY`, sin tocar `~/.claude/settings.json`.
   - Respaldo (opción (b), solo si la aceptación única del marketplace bloquea):
@@ -299,4 +299,4 @@ la primera página de PRs. No requiere webhook ni otro servicio.
 
 Con PR en revisión se congela la línea, no el trabajo: el barrido de oportunidades sigue
 listando como lanzables los tickets siguientes sin choque con los archivos del PR, y el PM los
-integra después del merge (`scripts/relay.py inbox`: `_oportunidades`, `_archivos_pr_por_pm`).
+integra después del merge (`relay inbox`: `_oportunidades`, `_archivos_pr_por_pm`).

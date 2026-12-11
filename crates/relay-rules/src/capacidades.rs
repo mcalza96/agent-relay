@@ -308,3 +308,43 @@ pub fn exigir_capacidades_nuevas(
         faltantes.join("; ")
     ))
 }
+
+/// Frozen port source (RUST-94-CORTE-FINAL): every `NAME = "value"` line of
+/// the deleted `scripts/harness.py`. The launcher fed `constantes_de` with
+/// that file; now it feeds it with this text, so the map is identical and no
+/// installed skill ships the Python port anymore.
+pub const FUENTE_NATIVA: &str = "\
+BASICA = \"basica\"\n\
+HISTORIAL = \"historial\"\n\
+INTERRUMPIR = \"interrumpir\"\n\
+PREGUNTAS = \"preguntas\"\n\
+BORRAR = \"borrar\"\n\
+LANZAR = \"lanzar\"\n\
+LIBERAR = \"liberar\"\n\
+GUARD = \"guard\"\n\
+ENTORNO = \"entorno\"\n\
+PERMISOS_RESUME = \"permisos-resume\"\n\
+MODELO_POR_ROL = \"modelo-por-rol\"\n\
+CUOTA = \"cuota\"\n\
+ANCLA_COMPACTACION = \"ancla-compactacion\"\n\
+COMPACTAR = \"compactar\"\n\
+SOLO_LECTURA = \"solo_lectura\"\n\
+TICKET_F2 = \"HARNESS-MATRIZ-F2\"\n\
+FECHA_EVIDENCIA = \"2026-11-22\"\n\
+RUTA_EVIDENCIA = \"harness-verificacion.jsonl\"\n\
+FRASE_HUMO = \"responde ok\"\n\
+RESULTADO_OK = \"ok\"\n\
+RESULTADO_FALLO = \"fallo\"\n";
+
+#[cfg(test)]
+mod pruebas_fuente_nativa {
+    use super::{constantes_de, FUENTE_NATIVA};
+
+    #[test]
+    fn el_puerto_congelado_trae_lanzar_y_guard() {
+        let mapa = constantes_de(FUENTE_NATIVA);
+        assert_eq!(mapa.get("LANZAR").map(String::as_str), Some("lanzar"));
+        assert_eq!(mapa.get("GUARD").map(String::as_str), Some("guard"));
+        assert_eq!(mapa.len(), 21, "{mapa:?}");
+    }
+}

@@ -1,10 +1,10 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-// Doble del buzón: ni relay.py ni procesos reales. Todo se mockea en el kit.
+// Doble del buzón: ni binario ni procesos reales. Todo se mockea en el kit.
 const RAIZ = '/fixture/proyecto'
 const INBOX = '/fixture/proyecto-gestion/inbox'  // la gestión no cuelga del cwd
 const BUZON = `${INBOX}/PM-prueba.md`
-const ARGV = JSON.stringify(['python3', '/fixture/skill/scripts/relay.py'])
+const ARGV = JSON.stringify(['/fixture/skill/bin/relay'])
 const origen = { cwd: RAIZ, surface: null, isInteractive: true }
 
 type Opciones = {
@@ -184,7 +184,7 @@ test('Candado 2: cwd en el checkout, watchPaths es solo el buzón de la gestión
   })
   expect(vigilado.watchPaths).toEqual([`${INBOX}/PM-prueba.md`])
   expect(quienArgv.at(-1)).toEqual([
-    'python3', '/fixture/skill/scripts/relay.py', 'quien', RAIZ, '--sesion', 'ses_1',
+    '/fixture/skill/bin/relay', 'quien', RAIZ, '--sesion', 'ses_1',
   ])
 })
 
@@ -230,7 +230,7 @@ test('Candado 3: si quien falla tampoco vigila nada', async ($, on) => {
 })
 
 const quienEsperado = (ses: string) => [
-  'python3', '/fixture/skill/scripts/relay.py', 'quien', RAIZ, '--sesion', ses,
+  '/fixture/skill/bin/relay', 'quien', RAIZ, '--sesion', ses,
 ]
 
 test('Candado env (a): session.start sin id usa CLAUDE_CODE_SESSION_ID y vigila el buzón', async ($, on) => {

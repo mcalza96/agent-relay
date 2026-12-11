@@ -15,9 +15,9 @@ fn usage() -> i32 {
 }
 
 /// Checkout root: `--repo`, else `git rev-parse --show-toplevel` of the cwd.
-/// It must not use `crate::enrutador::raiz_repo`: that helper locates
-/// `scripts/cli/relay.py`, which is gone under RUST-94. Without a checkout
-/// there is no root (`None`, and the caller errors exactly as before).
+/// It must not use `crate::raiz::raiz_repo`: that helper locates the tool
+/// checkout, not the project in view. Without a checkout there is no root
+/// (`None`, and the caller errors exactly as before).
 fn repo_of(args: &[String]) -> Option<PathBuf> {
     let mut repo: Option<PathBuf> = None;
     let mut args = args.iter().peekable();

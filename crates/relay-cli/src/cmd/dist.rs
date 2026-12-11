@@ -37,7 +37,7 @@ fn repo_de(args: &[String]) -> Option<PathBuf> {
     if let Some(repo) = valor(args, "--repo") {
         return Some(PathBuf::from(repo));
     }
-    crate::enrutador::raiz_repo()
+    crate::raiz::raiz_repo()
 }
 
 /// A dev-worktree checkout carries the identity marker (like
@@ -268,7 +268,7 @@ fn adapters_de(args: &[String], repo: &Path) -> PathBuf {
     if let Some(dir) = valor(args, "--adapters-dir") {
         return PathBuf::from(dir);
     }
-    if let Some(raiz) = crate::enrutador::raiz_repo() {
+    if let Some(raiz) = crate::raiz::raiz_repo() {
         let dir = raiz.join("adapters");
         if dir.is_dir() {
             return dir;
@@ -303,7 +303,7 @@ fn install_cli(args: &[String]) -> i32 {
     let gestion = gestion_de(args, &repo);
     let adapters_dir = adapters_de(args, &repo);
     // El prefijo sale del checkout en vista, como el puerto Python.
-    let base = match (valor(args, "--adapters-dir"), crate::enrutador::raiz_repo()) {
+    let base = match (valor(args, "--adapters-dir"), crate::raiz::raiz_repo()) {
         (Some(_), Some(raiz)) => raiz.join("adapters"),
         _ => adapters_dir.clone(),
     };

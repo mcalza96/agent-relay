@@ -763,7 +763,7 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     }
     let gestion = PathBuf::from(&args[1]);
-    let tool = crate::enrutador::raiz_repo().unwrap_or_else(|| gestion.clone());
+    let tool = crate::raiz::raiz_repo().unwrap_or_else(|| gestion.clone());
     let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
     let produccion = Produccion { tool: tool.clone() };
     match ejecutar_una(&gestion, &args[2], &produccion, Some(&relay), &tool) {

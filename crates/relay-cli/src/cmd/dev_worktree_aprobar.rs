@@ -60,7 +60,7 @@ pub fn run(args: &[String]) -> i32 {
             return falla(&e);
         }
     }
-    let Some(repo) = crate::enrutador::raiz_repo() else {
+    let Some(repo) = crate::raiz::raiz_repo() else {
         return falla("no se encontró la raíz de agent-relay (scripts/cli/relay.py)");
     };
     let lista = adapters(&dir_adapters(&repo));

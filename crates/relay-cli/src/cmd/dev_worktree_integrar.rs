@@ -102,7 +102,7 @@ pub(crate) fn exigir_idle(
 pub(crate) fn harness_propio(repo: &Path) -> String {
     let de = |p: &Path| roles::harness(&config_de(p).roles_vigentes(), "dev").map(str::to_string);
     de(repo)
-        .or_else(|| crate::enrutador::raiz_repo().and_then(|r| de(&r)))
+        .or_else(|| crate::raiz::raiz_repo().and_then(|r| de(&r)))
         .unwrap_or_default()
 }
 
@@ -270,7 +270,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
     let resultado = (|| {
-        let repo = crate::enrutador::raiz_repo()
+        let repo = crate::raiz::raiz_repo()
             .ok_or("no se encontró la raíz de agent-relay (scripts/cli/relay.py)")?;
         anotar_candados_ok(&root, id, flag(args, "--candados-ok"))?;
         integrar(&root, id, &repo)

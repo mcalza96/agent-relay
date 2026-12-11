@@ -126,8 +126,8 @@ Pide al agente que lea su `SKILL.md` y asuma el rol que le corresponde.
 Desde la instalación canónica:
 
 ```sh
-python3 scripts/relay.py install /ruta/al/proyecto
-python3 scripts/relay.py install /ruta/al/proyecto --check
+relay install /ruta/al/proyecto
+relay install /ruta/al/proyecto --check
 ```
 
 El instalador crea las entradas mínimas. Por defecto cargan
@@ -167,15 +167,15 @@ los muevas (el guard lo bloquea, regla `skill-instalada`); avisa al dueño.
 
 | Herramienta | Para qué sirve |
 |---|---|
-| `scripts/relay.py inbox` | Enviar, leer y acusar mensajes; encolar encargos. |
+| `relay inbox` | Enviar, leer y acusar mensajes; encolar encargos. |
 | `adapters/opencode/lanzar.py` | Admitir y lanzar encargos en worktrees propios, con registro recuperable del arranque. |
 | `adapters/opencode/wake.py` | Despertar responsables idle y ejecutar el barrido existente. |
 | `scripts/dev_worktree.py` | Registrar entrega y preview; cerrar el worktree administrado tras las verificaciones. |
 | `scripts/despliegue.py` | Ver si el SHA integrado llegó a desplegarse y cuánto cupo diario de despliegues queda. |
 | `scripts/check_report.py` | Extraer comandos de un reporte y contrastar sus salidas. |
 | `scripts/candados.py` / `scripts/trinquete.py` | Detectar aserciones retiradas y ampliaciones de fallos conocidos. |
-| `scripts/relay.py focus` | Cargar objetivos y decisiones vigentes y detectar problemas en sus registros. |
-| `scripts/relay.py archivar` | Archivar estado operativo; STATUS y focus requieren la acción manual explícita `--tableros`, sin editores concurrentes. |
+| `relay focus` | Cargar objetivos y decisiones vigentes y detectar problemas en sus registros. |
+| `relay archivar` | Archivar estado operativo; STATUS y focus requieren la acción manual explícita `--tableros`, sin editores concurrentes. |
 
 Para revisar un reporte, primero lista sus comandos:
 
