@@ -20,6 +20,8 @@ mod dev_worktree_cli;
 mod dist_cli;
 mod encargo_obligacion;
 mod enrutador;
+mod entregar_cli;
+mod estado_cli;
 mod fusionar_cli;
 mod inbox_avisar;
 mod inbox_ayuda;
