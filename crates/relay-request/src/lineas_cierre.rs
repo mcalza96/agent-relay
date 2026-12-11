@@ -42,8 +42,21 @@ fn commit(repo: &Path, valor: &str) -> Result<String, String> {
     correr(repo, &["rev-parse", &format!("{valor}^{{commit}}")])
 }
 
-/// The line's non-final receipts (`records.line_requests`).
+/// The line's non-final receipts (`records.line_requests`): the table
+/// answers when it exists, the files otherwise. No traversal here.
 pub(crate) fn pendientes(root: &Path, nombre: &str) -> Vec<Value> {
+    if let Some(base) = crate::recibos::base_si_hay(root) {
+        return relay_log::recibos_de_linea(&base, nombre)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| f.datos)
+            .filter(|d| {
+                !d.get("status").and_then(Value::as_str).is_some_and(|s| {
+                    crate::register_pr::FINAL.contains(&relay_log::consultas::normalizar(s))
+                })
+            })
+            .collect();
+    }
     crate::recibos::recibos_con_ruta(root)
         .into_iter()
         .map(|(_, _, d)| d)

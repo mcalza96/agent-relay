@@ -48,17 +48,7 @@ pub fn descartar_linea_con(
         return Err(format!("la línea {nombre} no existe"));
     }
     let ln = leer(&ruta)?;
-    let devueltos: Vec<String> = crate::recibos::recibos_con_ruta(root)
-        .into_iter()
-        .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
-        .filter(|(_, _, d)| {
-            !d.get("status").and_then(Value::as_str).is_some_and(|s| {
-                crate::register_pr::FINAL.contains(&relay_log::consultas::normalizar(s))
-            })
-        })
-        .filter(|(_, _, d)| d.get("linea_integrada").is_some_and(verdadero))
-        .map(|(id, _, _)| id)
-        .collect();
+    let devueltos: Vec<String> = devueltos_de(root, nombre);
     let campo = |k: &str| ln.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let (project, branch) = (campo("project"), campo("branch"));
     let repo = Path::new(&project);
@@ -81,6 +71,38 @@ pub fn descartar_linea_con(
     let estado = json!({"motivo": motivo, "fecha": fecha, "devueltos": devueltos});
     let linea = retirar_linea(root, &actual, &estado, true, head.as_deref())?;
     Ok(json!({"linea": linea, "devueltos": devueltos}))
+}
+
+/// Non-final receipts of the line carrying a truthy `linea_integrada`.
+/// The table answers when it exists, the files otherwise.
+fn devueltos_de(root: &Path, nombre: &str) -> Vec<String> {
+    if let Some(base) = crate::recibos::base_si_hay(root) {
+        return relay_log::recibos_de_linea(&base, nombre)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|f| {
+                !f.datos
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| {
+                        crate::register_pr::FINAL.contains(&relay_log::consultas::normalizar(s))
+                    })
+            })
+            .filter(|f| f.datos.get("linea_integrada").is_some_and(verdadero))
+            .map(|f| f.id)
+            .collect();
+    }
+    crate::recibos::recibos_con_ruta(root)
+        .into_iter()
+        .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
+        .filter(|(_, _, d)| {
+            !d.get("status").and_then(Value::as_str).is_some_and(|s| {
+                crate::register_pr::FINAL.contains(&relay_log::consultas::normalizar(s))
+            })
+        })
+        .filter(|(_, _, d)| d.get("linea_integrada").is_some_and(verdadero))
+        .map(|(id, _, _)| id)
+        .collect()
 }
 
 fn verdadero(v: &Value) -> bool {

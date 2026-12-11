@@ -21,6 +21,12 @@ fn flag(args: &[String], name: &str) -> bool {
 }
 
 /// Inbox roots already known here: launches, receipts, queue and lines.
+///
+/// The launch log stays file-side (step 6 owns it); receipts come from the
+/// table when it exists ([`relay_log::consultas::vivos`] plus one batch
+/// read), from the files otherwise through `relay_log` (no traversal and no
+/// SQL here, FUENTE-UNICA-R1). Queue-only (`.json`) projects without a base
+/// come from [`relay_log::proyectos_cola`], the queue-side walk.
 fn projects(root: &Path) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
     let mut add = |v: &Value| {
@@ -32,18 +38,33 @@ fn projects(root: &Path) -> Vec<String> {
     for e in relay_engine::proyeccion::recibos::leer_registro(root) {
         add(&e);
     }
-    if let Ok(rd) = std::fs::read_dir(root.join(".lanzar")) {
-        let mut paths: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-        paths.sort();
-        for p in paths {
-            let n = p.to_string_lossy().into_owned();
-            if n.ends_with(".delivery") || n.ends_with(".json") {
-                if let Ok(t) = std::fs::read_to_string(&p) {
-                    if let Ok(v) = serde_json::from_str::<Value>(&t) {
-                        add(&v);
+    let db = root.join(".relay").join("eventos.db");
+    if db.is_file() {
+        if let Ok(base) = relay_log::conectar(&db) {
+            if let Ok(vivos) = relay_log::consultas::vivos(&base) {
+                let ids: Vec<relay_core::ids::PedidoId> = vivos
+                    .iter()
+                    .filter_map(|id| relay_core::ids::PedidoId::nuevo(id).ok())
+                    .collect();
+                if let Ok(lote) = relay_log::mostrar_recibos(Some(&base), root, &ids) {
+                    for datos in lote.into_values().flatten() {
+                        add(&datos);
                     }
+                    return seen;
                 }
             }
+        }
+    }
+    for (_, ruta, v) in relay_request::recibos::recibos_con_ruta(root) {
+        // Live files only, like the old walk: archived receipts never
+        // counted projects here.
+        if ruta.parent().is_some_and(|p| p == root.join(".lanzar")) {
+            add(&v);
+        }
+    }
+    for proyecto in relay_log::proyectos_cola(root) {
+        if !proyecto.is_empty() && !seen.iter().any(|x| x == &proyecto) {
+            seen.push(proyecto);
         }
     }
     seen

@@ -48,26 +48,27 @@ pub fn ruta_recibo(root: &Path, id: &PedidoId) -> PathBuf {
         .join(format!("{}.delivery", id.as_str()))
 }
 
-/// The live receipt of `id`: the `.delivery` projection first, the native
-/// table when a `--retry` launch never materialized the file
-/// (`entregar` completes the native receipt without projecting it).
-/// Read-only: it never writes the base nor the files, and it never creates
-/// a missing event base. `None` without a legible receipt in either place.
+/// The live receipt of `id`: the `recibos` table first (through the single
+/// fallback `mostrar_recibo`, which fills gaps from the files), the live
+/// `.delivery` file only without an event base. Read-only: it never writes
+/// the base nor the files, and it never creates a missing event base. `None`
+/// without a legible receipt in either place.
 pub fn leer_recibo(root: &Path, id: &str) -> Option<Value> {
     let pid = PedidoId::nuevo(id).ok()?;
-    if let Some(valor) = std::fs::read_to_string(ruta_recibo(root, &pid))
+    let db = relay_log::ruta_db(root);
+    if db.is_file() {
+        if let Ok(base) = relay_log::conectar(&db) {
+            if let Ok(valor) = relay_log::mostrar_recibo(&base, root, &pid) {
+                if valor.is_some() {
+                    return valor;
+                }
+            }
+        }
+    }
+    std::fs::read_to_string(ruta_recibo(root, &pid))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .filter(Value::is_object)
-    {
-        return Some(valor);
-    }
-    let db = relay_log::ruta_db(root);
-    if !db.is_file() {
-        return None;
-    }
-    let base = relay_log::conectar(&db).ok()?;
-    relay_log::mostrar_recibo(&base, root, &pid).ok()?
 }
 
 fn movibles(a: &str) -> Option<&'static [&'static str]> {

@@ -154,8 +154,25 @@ fn pr_de(datos: &Value) -> Option<u64> {
 }
 
 /// `worktree.lines._pr_de_linea`: the PR that freezes the line, the lowest
-/// one among its non-final receipts (T-CONGELA).
+/// one among its non-final receipts (T-CONGELA). The table answers when it
+/// exists ([`relay_log::consultas::recibos_de_linea`]); without one, the
+/// same filter over the files.
 pub fn pr_de_linea(root: &Path, nombre: &str) -> Option<u64> {
+    if let Some(base) = crate::recibos::base_si_hay(root) {
+        return relay_log::recibos_de_linea(&base, nombre)
+            .unwrap_or_default()
+            .iter()
+            .filter(|f| {
+                !f.datos
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| {
+                        crate::register_pr::FINAL.contains(&relay_log::consultas::normalizar(s))
+                    })
+            })
+            .filter_map(|f| pr_de(&f.datos))
+            .min();
+    }
     crate::recibos::recibos_con_ruta(root)
         .iter()
         .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
@@ -169,8 +186,17 @@ pub fn pr_de_linea(root: &Path, nombre: &str) -> Option<u64> {
 }
 
 /// `worktree.lines._pr_abierta_de_linea`: the PR of the line's most recently
-/// written receipt that registered one (ties: the higher PR).
+/// written receipt that registered one (ties: the higher PR). Recency is the
+/// row timestamp with a table, the file mtime without one.
 pub fn pr_abierta_de_linea(root: &Path, nombre: &str) -> Option<u64> {
+    if let Some(base) = crate::recibos::base_si_hay(root) {
+        return relay_log::recibos_de_linea(&base, nombre)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|f| Some((f.ts.clone(), pr_de(&f.datos)?)))
+            .max()
+            .map(|(_, pr)| pr);
+    }
     crate::recibos::recibos_con_ruta(root)
         .iter()
         .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
