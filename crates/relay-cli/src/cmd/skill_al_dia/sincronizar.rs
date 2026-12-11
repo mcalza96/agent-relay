@@ -120,6 +120,26 @@ fn publish(skill: &str, viejo: &str) -> Result<String, String> {
     Ok(head)
 }
 
+/// Inputs of the `relay` binary: nothing outside these paths is compiled in
+/// (no `build.rs`, no `include_str!` reaching out of `crates/`).
+const ENTRADAS_BINARIO: &[&str] = &["crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"];
+
+/// SKILL-AL-DIA-LIVIANO: the new `HEAD` when the installed binary was built
+/// from `viejo` and `viejo..HEAD` touches none of its inputs, so the binary
+/// is already the one this head would build. `None` means compile.
+fn sin_cambio_de_binario(skill: &str, viejo: &str) -> Option<String> {
+    let marca = std::fs::read_to_string(binary_mark(skill)?).ok()?;
+    if marca.trim() != viejo {
+        return None;
+    }
+    let head = git(skill, &["rev-parse", "HEAD"]).ok()?;
+    let rango = format!("{viejo}..{head}");
+    let mut args = vec!["diff", "--name-only", rango.as_str(), "--"];
+    args.extend_from_slice(ENTRADAS_BINARIO);
+    let tocados = git(skill, &args).ok()?;
+    tocados.trim().is_empty().then_some(head)
+}
+
 /// Advance to the already-fetched ref (or green sha); roll back on failure.
 pub(crate) fn advance_skill(
     skill: &str,
@@ -128,6 +148,10 @@ pub(crate) fn advance_skill(
 ) -> Result<String, String> {
     let viejo = git(skill, &["rev-parse", "HEAD"])?;
     git(skill, &["merge", "--ff-only", destino.unwrap_or(remoto)])?;
+    if let Some(head) = sin_cambio_de_binario(skill, &viejo) {
+        note_binary(skill, &head);
+        return Ok(head);
+    }
     publish(skill, &viejo).inspect_err(|_| {
         let _ = git(skill, &["reset", "--hard", &viejo]);
     })
@@ -324,6 +348,10 @@ pub fn run(args: &[String]) -> i32 {
         return 0;
     }
     let force = args.iter().any(|a| a == "--forzar");
+    if force {
+        // Someone is waiting on this run: build at normal priority.
+        relay_dist::firma::sin_nice();
+    }
     let raiz = args
         .iter()
         .find(|a| *a != "--forzar")
@@ -355,6 +383,51 @@ mod pruebas {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    fn commit(repo: &str, ruta: &str) -> String {
+        let archivo = Path::new(repo).join(ruta);
+        std::fs::create_dir_all(archivo.parent().unwrap()).unwrap();
+        std::fs::write(&archivo, ruta).unwrap();
+        git(repo, &["add", "-A"]).unwrap();
+        git(
+            repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                ruta,
+            ],
+        )
+        .unwrap();
+        git(repo, &["rev-parse", "HEAD"]).unwrap()
+    }
+
+    #[test]
+    fn a_merge_without_rust_inputs_reuses_the_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().to_str().unwrap();
+        git(repo, &["init", "-q"]).unwrap();
+        let base = commit(repo, "crates/a/src/lib.rs");
+        note_binary(repo, &base);
+        let docs = commit(repo, "references/x.md");
+        assert_eq!(sin_cambio_de_binario(repo, &base), Some(docs.clone()));
+        note_binary(repo, &docs);
+        commit(repo, "crates/a/src/b.rs");
+        assert_eq!(
+            sin_cambio_de_binario(repo, &docs),
+            None,
+            "Rust changed: compile"
+        );
+        commit(repo, "Cargo.lock");
+        assert_eq!(
+            sin_cambio_de_binario(repo, &base),
+            None,
+            "mark is not viejo: compile"
+        );
+    }
 
     #[test]
     fn merge_omitted_folds_same_minute() {
