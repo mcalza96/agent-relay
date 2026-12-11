@@ -5,7 +5,9 @@
 //! no results, missing `junit`, missing `gate_entrega`, GATE_BASE/GATE_HEAD.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_gate::delivery::{book_path, deliver, Outcome, Request, NO_JUNIT};
+use relay_gate::delivery::{
+    bare_gate_var, book_path, deliver, Outcome, Request, BARE_GATE_VAR, NO_JUNIT,
+};
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::Path;
@@ -265,4 +267,53 @@ fn tip_up_to_date_with_main_runs_alone() {
         report.outcome
     );
     assert!(report.row.get("fusion").is_none());
+}
+
+#[test]
+fn a_bare_gate_var_is_a_named_configuration_error() {
+    let (p, g, head) =
+        repo("gate_entrega = \"git diff --name-only GATE_BASE..GATE_HEAD\"\njunit = \"r/a.xml\"\n");
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head,
+        ..Request::default()
+    };
+    let err = deliver(&req, &GitCli, p.path()).unwrap_err().to_string();
+    assert!(err.contains(BARE_GATE_VAR), "{err}");
+    assert!(
+        !book_path(g.path()).exists(),
+        "nothing ran, nothing recorded"
+    );
+}
+
+#[test]
+fn gate_vars_read_as_variables_pass() {
+    assert_eq!(bare_gate_var("git diff $GATE_BASE..$GATE_HEAD"), None);
+    assert_eq!(
+        bare_gate_var(r#"git diff "${GATE_BASE}" "$GATE_HEAD""#),
+        None
+    );
+    assert_eq!(bare_gate_var("echo MY_GATE_BASE_X"), None);
+    assert_eq!(
+        bare_gate_var("git diff GATE_BASE..$GATE_HEAD"),
+        Some("GATE_BASE")
+    );
+    assert_eq!(
+        bare_gate_var("git diff $GATE_BASE..GATE_HEAD"),
+        Some("GATE_HEAD")
+    );
+}
+
+#[test]
+fn the_gate_presets_read_the_vars() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/gate");
+    for entry in std::fs::read_dir(&root).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let table: toml::Table = text.parse().unwrap();
+        if let Some(cmd) = table.get("gate_entrega").and_then(|v| v.as_str()) {
+            assert_eq!(bare_gate_var(cmd), None, "{}", path.display());
+        }
+    }
 }

@@ -11,10 +11,10 @@ gate = ["npx typegen", "npx tsc --noEmit --incremental", "npm run build", "npx v
 # gate cuenta `corridos/fallidos/errores` leyendo esta MISMA ruta.
 junit = "reports/junit.xml"
 
-# `afectados`: `vitest related` sobre el diff GATE_BASE..GATE_HEAD más la lista
+# `afectados`: `vitest related` sobre el diff $GATE_BASE..$GATE_HEAD más la lista
 # «corre siempre» (aquí `tests/siempre/*.test.ts`; costos declara la suya). Si
 # no cabe en una línea, el comando se mueve a scripts/gate-entrega.sh.
-gate_entrega = "npx vitest related $(git diff --name-only --diff-filter=ACMR GATE_BASE..GATE_HEAD -- '*.ts' '*.tsx') --reporter=junit --outputFile=reports/junit.xml tests/siempre/*.test.ts"
+gate_entrega = "npx vitest related $(git diff --name-only --diff-filter=ACMR $GATE_BASE..$GATE_HEAD -- '*.ts' '*.tsx') --reporter=junit --outputFile=reports/junit.xml tests/siempre/*.test.ts"
 
 # `compartidos`: si el diff toca uno de estos, corre la suite completa y regatea.
 compartidos = [
