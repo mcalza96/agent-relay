@@ -4,6 +4,7 @@
 //! the discard, not just the owner.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "descartar_mundo/mod.rs"]
 mod descartar_mundo;
 
 use descartar_mundo::{Mundo, ID};

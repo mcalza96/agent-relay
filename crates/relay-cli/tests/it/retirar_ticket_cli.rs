@@ -1,6 +1,7 @@
 //! RUST-66 step 2: `retirar_ticket` and `retirar_restos` (was `RetirarNoFinalesTest`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "descartar_mundo/mod.rs"]
 mod descartar_mundo;
 
 use descartar_mundo::{Mundo, ID};

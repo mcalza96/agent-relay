@@ -3,6 +3,20 @@ name = "relay-gate"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# TESTS-UN-BINARIO-CLI-GATE: integration tests ship as one binary
+# (tests/it/main.rs) plus the delivery-smoke standalone binary
+# humo_entradas.rs (owner 2026-12-10, M-1650: the delivery gate reads its
+# command from main). autotests = false keeps any other stray tests/*.rs
+# from silently becoming a binary; add new files under tests/it/.
+autotests = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "humo_entradas"
+path = "tests/humo_entradas.rs"
 
 # RUST-12 (M-79): no `unwrap` or `expect` outside tests.
 [lints]

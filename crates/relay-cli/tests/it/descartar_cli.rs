@@ -4,6 +4,7 @@
 //! (`test_retirar_sin_entrega`, `test_lanzar_base_al_dia::AbortarPreEntregaTest`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "descartar_mundo/mod.rs"]
 mod descartar_mundo;
 
 use descartar_mundo::{correr, en_cola, Mundo, ID};

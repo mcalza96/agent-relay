@@ -248,7 +248,13 @@ pub fn pasar_terminados(
                 tope.div_euclid(60_000)
             );
         }
-        if escribio_a_pm(&turno.shell, &r.pm) {
+        // TERMINADO-SIN-ENTREGAR: a message to the PM only replaces this
+        // notice when nothing is left unhanded. Commits, a reported row or an
+        // artifact without a receipt still notify: the dev's own `[reporte]`
+        // is informational and wakes nobody (2026-12-11, PY-CUT-R1B and
+        // RUST-94 sat committed but undelivered for an hour).
+        let trabajo = !shas.is_empty() || reportada || hay_artefacto;
+        if escribio_a_pm(&turno.shell, &r.pm) && (con_recibo || !trabajo) {
             limpiar(raiz, &r.pm, &r.sesion, r.directorio.as_deref(), &cuando);
             anotar(&cola.join(AVISO_DEV), &r.sesion);
             hechos.insert(r.sesion.clone());
@@ -259,7 +265,6 @@ pub fn pasar_terminados(
             .clone()
             .unwrap_or_else(|| format!("pedido {}", r.pedido.as_deref().unwrap_or(&r.sesion)));
         let muerta = estado == relay_harness::sesion::Estado::Muerta;
-        let trabajo = !shas.is_empty() || reportada || hay_artefacto;
         let que = if con_recibo {
             "terminó y entregó sin avisarte"
         } else if trabajo {

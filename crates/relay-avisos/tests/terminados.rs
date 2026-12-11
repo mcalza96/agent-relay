@@ -327,6 +327,37 @@ fn dev_who_wrote_its_pm_is_only_marked() {
 }
 
 #[test]
+fn dev_who_wrote_its_pm_with_commits_and_no_receipt_still_notifies() {
+    let mut mundo = Mundo::nuevo();
+    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta(
+        "ses-1",
+        Turno {
+            vivo: true,
+            prompt: "listo".to_string(),
+            shell: vec!["relay inbox send --to PM-x '[reporte] listo para entregar'".to_string()],
+        },
+    );
+    mundo
+        .sesiones
+        .commits
+        .insert("ses-1".to_string(), vec!["abc1234".to_string()]);
+
+    assert_eq!(mundo.pasa().len(), 1);
+    let textos = mundo.textos("PM-x");
+    assert_eq!(textos.len(), 1, "{textos:?}");
+    assert!(
+        textos[0].contains("terminó con trabajo sin `entregar`") && textos[0].contains("abc1234"),
+        "{textos:?}"
+    );
+    assert_eq!(
+        mundo.encargos_abiertos().len(),
+        1,
+        "the notice opens an obligation"
+    );
+}
+
+#[test]
 fn fresh_job_waits_and_stale_job_is_noted() {
     let mut mundo = Mundo::nuevo();
     mundo.lanzar("ses-fresco", "PM-x", "X", "X--PM-x--1");

@@ -5,6 +5,7 @@
 //! `test_gate_cola_reemplazo::DescartarTest`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "descartar_mundo/mod.rs"]
 mod descartar_mundo;
 
 use descartar_mundo::{con_linea, correr, linea, Mundo, ID};

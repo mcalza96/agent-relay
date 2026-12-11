@@ -25,18 +25,37 @@ impl Avisar for Buzon {
         texto: &str,
         cuando: &str,
     ) {
+        let texto = texto_marcado(texto);
         let request = SendRequest {
-            sender: "motor",
-            text: texto,
+            sender: REMITENTE,
+            text: &texto,
             when: cuando,
             ticket,
             event: evento,
         };
         match Mailbox::new(raiz_inbox, po).and_then(|b| b.send(&request)) {
-            Ok(_) => {}
+            Ok(_) => {
+                if relay_avisos::ruteo::despierta(&texto, REMITENTE) {
+                    if let Ok(exe) = std::env::current_exe() {
+                        relay_engine::avisos_real::despertar_buzon(&exe, raiz_inbox, po);
+                    }
+                }
+            }
             Err(e) => eprintln!("relay motor: no avisa a {po} ({e})"),
         }
     }
+}
+
+/// Sender of every engine notice (a system sender: it wakes by class).
+const REMITENTE: &str = "motor";
+
+/// MOTOR-ENCARGO-DESPIERTA: a system sender wakes only through the class
+/// mark (`ruteo::despierta` is fail-closed without it). The sink used to
+/// write the bare text and never wake, so an engine `[encargo]` («el motor
+/// no pudo aplicar registrar…») sat unread until the PM woke for something
+/// else (2026-12-11, #1555). `[aviso]` stays `resultado`: silent.
+fn texto_marcado(texto: &str) -> String {
+    relay_avisos::ruteo::marcado(texto)
 }
 
 fn casa_de(args: &[String]) -> PathBuf {
@@ -399,4 +418,24 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             tokio::time::sleep(std::time::Duration::from_secs(cada)).await;
         }
     })
+}
+
+#[cfg(test)]
+mod pruebas_marca {
+    use super::*;
+
+    #[test]
+    fn an_engine_encargo_wakes_and_an_aviso_stays_silent() {
+        let encargo =
+            texto_marcado("[encargo] X: el motor no pudo aplicar registrar a X--PM-a--1: rojo");
+        assert!(encargo.ends_with("{clase:tecnico}"), "{encargo}");
+        assert!(relay_avisos::ruteo::despierta(&encargo, REMITENTE));
+        let aviso = texto_marcado("[aviso] revisa el motor: el plazo L-1 vencio");
+        assert!(
+            !relay_avisos::ruteo::despierta(&aviso, REMITENTE),
+            "{aviso}"
+        );
+        let ya = "[bloqueo] X {clase:bloqueo}";
+        assert_eq!(texto_marcado(ya), ya, "a marked text is kept");
+    }
 }
