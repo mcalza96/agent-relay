@@ -495,14 +495,11 @@ fn python_del_muestreo_fuera_sin_puente() {
         !raiz.join("scripts/wakeup/token_samples.py").exists(),
         "el muestreador Python sigue vivo"
     );
-    let layout =
-        std::fs::read_to_string(raiz.join("scripts/core/layout.py")).expect("layout legible");
+    // RUST-94-CORTE-FINAL deletes scripts/core/layout.py, so there is no
+    // table left to read: the missing file already pins that no sampling
+    // entry or module is still declared.
     assert!(
-        !layout.contains("muestreo_tokens"),
-        "la entrada sigue en el layout"
-    );
-    assert!(
-        !layout.contains("token_samples"),
-        "el módulo sigue en el layout"
+        !raiz.join("scripts/core/layout.py").exists(),
+        "el layout Python sigue vivo"
     );
 }
