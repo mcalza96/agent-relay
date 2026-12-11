@@ -1,6 +1,7 @@
 //! RUST-66 step 2: `relay dev_worktree cerrar_tras_merge` (was `close.cerrar_merge_pedido`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "descartar_mundo/mod.rs"]
 mod descartar_mundo;
 
 use descartar_mundo::{correr, Mundo, ID};
