@@ -19,6 +19,8 @@ struct Doble {
     cerradas: BTreeMap<u64, String>,
     relevos: BTreeMap<String, u64>,
     mergeadas: BTreeMap<u64, String>,
+    verdes: BTreeSet<String>,
+    merges_en_cola: BTreeSet<String>,
 }
 
 impl Vista for Doble {
@@ -34,6 +36,18 @@ impl Vista for Doble {
     }
     fn pr_mergeada(&self, datos: &Value) -> Option<String> {
         self.mergeadas.get(&datos.get("pr")?.as_u64()?).cloned()
+    }
+    fn entrega_verde(&self, datos: &Value) -> bool {
+        datos
+            .get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| self.verdes.contains(id))
+    }
+    fn merge_en_cola(&self, datos: &Value) -> bool {
+        datos
+            .get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| self.merges_en_cola.contains(id))
     }
 }
 
@@ -403,6 +417,237 @@ fn merge_de_forja_exige_el_head_entregado_y_el_merge() {
     assert_eq!(merge_de_forja(&pr(&tip, None), &tip), None, "not merged");
 }
 
+// RELEVO-REWORK: a delivered rework with a green delivery gate retires its
+// predecessor by itself, so the next `Registrar` pass registers it.
+
+fn rework() -> (Vec<(String, Value)>, Doble) {
+    let r1 = recibo("R1", json!({"ticket": "T", "pr": 10, "created": 100.0}));
+    let r2 = recibo(
+        "R2",
+        json!({"ticket": "T", "retry": true, "commit": "c".repeat(40), "created": 200.0}),
+    );
+    let vista = Doble {
+        verdes: ["R2".to_string()].into_iter().collect(),
+        ..Doble::default()
+    };
+    (vec![r1, r2], vista)
+}
+
+#[test]
+fn rework_verde_reemplaza_a_su_predecesor() {
+    let (recibos, vista) = rework();
+    assert_eq!(
+        decidir(&recibos, &vista, AHORA, GRACIA_S),
+        [Efecto::Reemplazar {
+            viejo: "R1".into(),
+            nuevo: "R2".into()
+        }]
+    );
+}
+
+#[test]
+fn sin_gate_verde_del_rework_no_hay_reemplazo() {
+    let (recibos, _) = rework();
+    assert!(decidir(&recibos, &Doble::default(), AHORA, GRACIA_S).is_empty());
+}
+
+#[test]
+fn sin_retry_no_hay_reemplazo() {
+    let r1 = recibo("R1", json!({"ticket": "T", "pr": 10, "created": 100.0}));
+    let r2 = recibo("R2", json!({"ticket": "T", "created": 200.0}));
+    let vista = Doble {
+        verdes: ["R2".to_string()].into_iter().collect(),
+        ..Doble::default()
+    };
+    assert!(decidir(&[r1, r2], &vista, AHORA, GRACIA_S).is_empty());
+}
+
+#[test]
+fn tickets_distintos_no_hay_reemplazo() {
+    let r1 = recibo("R1", json!({"ticket": "T-1", "pr": 10, "created": 100.0}));
+    let r2 = recibo(
+        "R2",
+        json!({"ticket": "T-2", "retry": true, "created": 200.0}),
+    );
+    let vista = Doble {
+        verdes: ["R2".to_string()].into_iter().collect(),
+        ..Doble::default()
+    };
+    assert!(decidir(&[r1, r2], &vista, AHORA, GRACIA_S).is_empty());
+}
+
+#[test]
+fn merge_del_viejo_en_cola_no_hay_reemplazo() {
+    let (recibos, _) = rework();
+    let vista = Doble {
+        verdes: ["R2".to_string()].into_iter().collect(),
+        merges_en_cola: ["R1".to_string()].into_iter().collect(),
+        ..Doble::default()
+    };
+    assert!(decidir(&recibos, &vista, AHORA, GRACIA_S).is_empty());
+}
+
+#[test]
+fn pedido_de_linea_no_se_reemplaza() {
+    let r1 = recibo(
+        "R1",
+        json!({"ticket": "T", "pr": 10, "linea": "L", "created": 100.0}),
+    );
+    let r2 = recibo(
+        "R2",
+        json!({"ticket": "T", "retry": true, "created": 200.0}),
+    );
+    let vista = Doble {
+        verdes: ["R2".to_string()].into_iter().collect(),
+        ..Doble::default()
+    };
+    assert!(decidir(&[r1, r2], &vista, AHORA, GRACIA_S).is_empty());
+}
+
+#[test]
+fn viejo_con_otro_efecto_no_se_reemplaza() {
+    let r1 = recibo(
+        "R1",
+        json!({"ticket": "T", "pr": 10, "pr_head": SHA, "created": 100.0}),
+    );
+    let r2 = recibo(
+        "R2",
+        json!({"ticket": "T", "retry": true, "created": 200.0}),
+    );
+    let vista = Doble {
+        en_main: [SHA.to_string()].into_iter().collect(),
+        verdes: ["R2".to_string()].into_iter().collect(),
+        ..Doble::default()
+    };
+    assert_eq!(
+        decidir(&[r1, r2], &vista, AHORA, GRACIA_S),
+        [Efecto::Cerrar {
+            id: "R1".into(),
+            sha: SHA.into()
+        }]
+    );
+}
+
+struct RunnerFalso {
+    argv: Vec<Vec<String>>,
+}
+
+impl relay_engine::legacy_pass::ChildRunner for RunnerFalso {
+    fn run_pass(
+        &mut self,
+        argv: &[String],
+        _tope: u64,
+    ) -> Result<relay_engine::legacy_pass::ChildOutcome, String> {
+        self.argv.push(argv.to_vec());
+        Ok(relay_engine::legacy_pass::ChildOutcome {
+            code: 0,
+            output: String::new(),
+            timed_out: false,
+        })
+    }
+}
+
+#[test]
+fn aplicar_reemplazo_descarta_al_viejo_con_el_motivo_esperado() {
+    use relay_engine::reconciliar::EjecutorReal;
+    use std::path::PathBuf;
+    let mut runner = RunnerFalso { argv: Vec::new() };
+    let mut ejecutor = EjecutorReal {
+        runner: &mut runner,
+        relay: PathBuf::from("relay"),
+        inbox: PathBuf::from("/tmp/inbox"),
+        cuando: "ahora".into(),
+    };
+    // No `pr` on the receipt: the forge close is skipped, this asserts the
+    // `descartar` child alone.
+    let (_, viejo) = recibo("R1", json!({"ticket": "T"}));
+    ejecutor
+        .aplicar(
+            &Efecto::Reemplazar {
+                viejo: "R1".into(),
+                nuevo: "R2".into(),
+            },
+            &viejo,
+        )
+        .unwrap();
+    assert_eq!(runner.argv.len(), 1);
+    let argv = &runner.argv[0];
+    assert_eq!(argv[0], "relay");
+    assert_eq!(argv[1], "dev_worktree");
+    assert_eq!(argv[2], "descartar");
+    assert_eq!(argv[4], "--pedido");
+    assert_eq!(argv[5], "R1");
+    assert_eq!(argv[6], "--motivo");
+    assert_eq!(argv[7], "replaced by its rework R2");
+}
+
+#[test]
+fn cerrar_pr_del_viejo_cierra_la_abierta_nombrando_al_nuevo() {
+    use relay_core::testkit::github::FalsoGitHub;
+    use relay_engine::reconciliar::cerrar_pr_del_viejo;
+    let datos = json!({"id": "R1", "project": "/p", "pr": 10,
+                       "pr_repo": "owner/app", "branch": "dev/R1"});
+    let respuesta = pull(10, "owner/app", "dev/R1", "open", None);
+    let mut gh = FalsoGitHub::default().con("api repos/owner/app/pulls/10", Ok(respuesta.as_str()));
+    cerrar_pr_del_viejo(&mut gh, &datos, "R2").unwrap();
+    assert_eq!(gh.cerradas, [10]);
+    assert_eq!(gh.comentarios.len(), 1);
+    assert!(
+        gh.comentarios[0].1.contains("R2"),
+        "the comment names the rework: {}",
+        gh.comentarios[0].1
+    );
+}
+
+#[test]
+fn cerrar_pr_del_viejo_no_toca_la_ya_cerrada() {
+    use relay_core::testkit::github::FalsoGitHub;
+    use relay_engine::reconciliar::cerrar_pr_del_viejo;
+    let datos = json!({"id": "R1", "project": "/p", "pr": 10,
+                       "pr_repo": "owner/app", "branch": "dev/R1"});
+    let respuesta = pull(10, "owner/app", "dev/R1", "closed", None);
+    let mut gh = FalsoGitHub::default().con("api repos/owner/app/pulls/10", Ok(respuesta.as_str()));
+    cerrar_pr_del_viejo(&mut gh, &datos, "R2").unwrap();
+    assert!(gh.cerradas.is_empty() && gh.comentarios.is_empty());
+}
+
+#[test]
+fn reemplazo_aplicado_avisa_una_vez_al_pm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let inbox = tmp.path();
+    let (r1, d1) = recibo(
+        "R1",
+        json!({"ticket": "T", "pr": 10, "pm": "PM-x", "created": 100.0}),
+    );
+    let (r2, d2) = recibo(
+        "R2",
+        json!({"ticket": "T", "retry": true, "created": 200.0}),
+    );
+    escribir(inbox, &r1, &d1);
+    escribir(inbox, &r2, &d2);
+    let mut ejecutor = Registro::default();
+    let vista = Doble {
+        verdes: ["R2".to_string()].into_iter().collect(),
+        ..Doble::default()
+    };
+    let (salidas, avisos) = pasar(inbox, &vista, &mut ejecutor, AHORA, GRACIA_S);
+    assert_eq!(salidas.len(), 1);
+    assert_eq!(
+        ejecutor.aplicados,
+        [Efecto::Reemplazar {
+            viejo: "R1".into(),
+            nuevo: "R2".into()
+        }]
+    );
+    assert_eq!(
+        avisos,
+        [(
+            "PM-x".to_string(),
+            "T".to_string(),
+            "R1 reemplazado por R2; #10 cerrada; registro en curso".to_string()
+        )]
+    );
+}
 /// 2026-12-10: a manual `motor tick` took ~3 min because every open PR was
 /// fetched twice per pass (`pr_cerrada`, then `pr_mergeada`). One pass asks
 /// the forge once per PR.
