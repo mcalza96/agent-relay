@@ -250,3 +250,83 @@ fn registrar_importa_si_la_base_esta_vacia() {
     registrar(&mut base, &evento, "origen-nuevo", None).expect("registra");
     assert!(conteo(&base, "eventos") > 1, "importó antes del evento");
 }
+
+/// FUENTE-UNICA-R1: archived `.delivery` files enter the `recibos` table
+/// (documents only, never events); a rerun adds nothing; the live file wins
+/// over the archived one and a native projection wins over any import.
+#[test]
+fn archivo_delivery_enters_recibos_and_rerun_adds_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let gestion = tmp.path().join("gestion");
+    let inbox = gestion.join("inbox");
+    let lanzar = inbox.join(".lanzar");
+    let archivo = lanzar.join("archivo").join("2026-11");
+    fs::create_dir_all(&archivo).expect("archivo");
+    fs::create_dir_all(gestion.join(".sesiones")).expect("sesiones");
+    let live = r#"{"id": "T-BOTH--PM-x--1", "status": "delivered", "pr": 7, "pr_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ticket": "T-BOTH"}"#;
+    let old = r#"{"id": "T-BOTH--PM-x--1", "status": "closed", "pr": 7, "pr_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ticket": "T-BOTH"}"#;
+    let only = r#"{"id": "T-OLD--PM-x--1", "status": "delivered", "pr": 7, "pr_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "linea": "n", "ticket": "T-OLD"}"#;
+    fs::write(lanzar.join("T-BOTH--PM-x--1.delivery"), live).expect("live");
+    fs::write(archivo.join("T-BOTH--PM-x--1.delivery"), old).expect("old");
+    fs::write(archivo.join("T-OLD--PM-x--1.delivery"), only).expect("only");
+    let mut base = conectar(&ruta_db(&inbox)).expect("base");
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![
+            "T-NAT--PM-x--1",
+            r#"{"id": "T-NAT--PM-x--1", "status": "delivered"}"#,
+            "h",
+            ".delivery",
+            "2026-12-10T00:00:00Z",
+        ],
+    )
+    .expect("nativa");
+    fs::write(
+        lanzar.join("T-NAT--PM-x--1.delivery"),
+        r#"{"id": "T-NAT--PM-x--1", "status": "closed", "pr": 7, "pr_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+    )
+    .expect("nat");
+    let filas = |base: &Connection| {
+        let mut consulta = base
+            .prepare("SELECT id, datos FROM recibos ORDER BY id")
+            .expect("consulta");
+        consulta
+            .query_map([], |fila| {
+                let id: String = fila.get(0)?;
+                let datos: String = fila.get(1)?;
+                Ok((id, datos))
+            })
+            .expect("filas")
+            .collect::<Result<BTreeMap<String, String>, _>>()
+            .expect("mapa")
+    };
+    let primero = importar(&mut base, &inbox).expect("primera");
+    assert!(primero.sin_mapear.is_empty(), "{:?}", primero.sin_mapear);
+    let antes = filas(&base);
+    assert_eq!(antes.len(), 3, "{antes:?}");
+    let estado = |id: &str| {
+        let datos: serde_json::Value =
+            serde_json::from_str(antes.get(id).expect("fila")).expect("json");
+        datos
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(estado("T-BOTH--PM-x--1"), "delivered", "live wins");
+    assert_eq!(estado("T-OLD--PM-x--1"), "delivered", "archived-only lands");
+    assert_eq!(estado("T-NAT--PM-x--1"), "delivered", "native wins");
+    let segundo = importar(&mut base, &inbox).expect("segunda");
+    assert_eq!(segundo.eventos, 0, "rerun adds no events");
+    assert_eq!(filas(&base), antes, "rerun adds no rows");
+    assert_eq!(
+        relay_log::pedidos_de_pr(&base, 7).expect("pr"),
+        vec!["T-BOTH--PM-x--1".to_string(), "T-OLD--PM-x--1".to_string()],
+    );
+    assert!(relay_log::vivos(&base)
+        .expect("vivos")
+        .contains(&"T-OLD--PM-x--1".to_string()));
+    let linea = relay_log::recibos_de_linea(&base, "n").expect("linea");
+    assert_eq!(linea.len(), 1, "{linea:?}");
+    assert_eq!(linea[0].id, "T-OLD--PM-x--1");
+}

@@ -68,7 +68,7 @@ pub fn sufijo(estado: &Estado) -> &'static str {
 }
 
 /// Huella estable del contenido exacto que se escribe (FNV-1a de 64 bits).
-fn huella(bytes: &[u8]) -> String {
+pub(crate) fn huella(bytes: &[u8]) -> String {
     let mut valor: u64 = 0xcbf29ce484222325;
     for byte in bytes {
         valor ^= u64::from(*byte);
@@ -203,20 +203,28 @@ pub fn proyectar_recibo(
     Ok(Value::Object(recibo))
 }
 
-/// Lee un recibo por el camino real (`recibos`), con repliegue al archivo.
+/// Reads one receipt through the table first, then the files.
 ///
-/// The `.delivery` file wins (live, then archived): queue stages and direct
-/// updates write it without a projection, so the DB row can lag. Without a
-/// file, the projected `datos`. Without either, `None`.
-/// Solo lectura: no escribe ni la base ni los archivos.
+/// The table wins when it has the row (the importer backfills live and
+/// archived `.delivery` files, and the native writer updates both together):
+/// a single source for every reader. Without a row, the live `.delivery`
+/// file, then the archived one (queue stages and direct updates write files
+/// without a projection, so the row can lag). Without a base (no event DB
+/// yet) only the files answer: a reader never creates the DB.
+/// Read-only: it never writes the base nor the files.
 pub fn mostrar_recibo(
     base: &Connection,
     raiz: &Path,
     id: &PedidoId,
 ) -> Result<Option<Value>, Error> {
-    if let Some(valor) = leer_archivo(raiz, id) {
+    if let Some(valor) = fila_recibo(base, id)? {
         return Ok(Some(valor));
     }
+    Ok(leer_archivo(raiz, id))
+}
+
+/// The table document of `id`, if any.
+fn fila_recibo(base: &Connection, id: &PedidoId) -> Result<Option<Value>, Error> {
     let fila: Option<String> = base
         .query_row(
             "SELECT datos FROM recibos WHERE id = ?1",
@@ -232,42 +240,224 @@ pub fn mostrar_recibo(
 }
 
 /// [`mostrar_recibo`] for many ids in one pass (PANEL-RECIBOS-LOTE): the
-/// archive is walked once, in the same order, so each id gets the same
-/// answer it would get alone. Unknown ids map to `None`. Without `base`
-/// (no event DB yet) only the files answer: a reader never creates the DB.
+/// table answers first for every id; files only fill the gaps (ids without
+/// a row), so one call returns the same answer each id would get alone.
+/// Unknown ids map to `None`. Without `base` (no event DB yet) only the
+/// files answer: a reader never creates the DB.
 pub fn mostrar_recibos(
     base: Option<&Connection>,
     raiz: &Path,
     ids: &[PedidoId],
 ) -> Result<BTreeMap<String, Option<Value>>, Error> {
-    let archivados = indice_archivo(raiz);
     let mut consulta = match base {
         Some(b) => Some(b.prepare("SELECT datos FROM recibos WHERE id = ?1")?),
         None => None,
     };
+    // The archive is walked at most once, and only when a row is missing.
+    let mut archivados: Option<BTreeMap<String, Vec<PathBuf>>> = None;
     let mut out = BTreeMap::new();
     for id in ids {
-        let nombre = format!("{}.delivery", id.as_str());
-        let mut valor = leer_json(&raiz.join(".lanzar").join(&nombre));
+        let mut valor = match consulta.as_mut() {
+            Some(consulta) => {
+                let fila: Option<String> = consulta
+                    .query_row([id.as_str()], |fila| fila.get(0))
+                    .optional()?;
+                fila.map(|texto| serde_json::from_str(&texto))
+                    .transpose()
+                    .map_err(|e| Error::Json {
+                        motivo: e.to_string(),
+                    })?
+            }
+            None => None,
+        };
         if valor.is_none() {
-            valor = archivados
-                .get(&nombre)
-                .and_then(|rutas| rutas.iter().find_map(|r| leer_json(r)));
-        }
-        if let (None, Some(consulta)) = (&valor, consulta.as_mut()) {
-            let fila: Option<String> = consulta
-                .query_row([id.as_str()], |fila| fila.get(0))
-                .optional()?;
-            valor = fila
-                .map(|texto| serde_json::from_str(&texto))
-                .transpose()
-                .map_err(|e| Error::Json {
-                    motivo: e.to_string(),
-                })?;
+            valor = archivo_de(raiz, id, &mut archivados);
         }
         out.insert(id.as_str().to_string(), valor);
     }
     Ok(out)
+}
+
+/// Live file first, then the archived one (the archive index is built at
+/// most once per batch and shared across ids).
+fn archivo_de(
+    raiz: &Path,
+    id: &PedidoId,
+    archivados: &mut Option<BTreeMap<String, Vec<PathBuf>>>,
+) -> Option<Value> {
+    let nombre = format!("{}.delivery", id.as_str());
+    if let Some(valor) = leer_json(&raiz.join(".lanzar").join(&nombre)) {
+        return Some(valor);
+    }
+    if archivados.is_none() {
+        *archivados = Some(indice_archivo(raiz));
+    }
+    let indice = archivados.as_ref()?;
+    indice
+        .get(&nombre)
+        .and_then(|rutas| rutas.iter().find_map(|r| leer_json(r)))
+}
+
+/// Every receipt document by id: the single enumeration behind the readers
+/// (FUENTE-UNICA-R1). With a base, the id set is the table plus the walked
+/// files (so a receipt written after the last import still answers, exactly
+/// like the old file walk) and each document is the table row first, then
+/// the live file, then the archived one; without a base, the live
+/// `.delivery` files plus the archived ones, last write wins, exactly like
+/// the old reader-side walk (archived files sort after live ones, so an id
+/// present in both answers the archived document). No traversal ever leaves
+/// relay-log: readers call this instead of walking `.lanzar`.
+pub fn mostrar_todos(
+    base: Option<&Connection>,
+    raiz: &Path,
+) -> Result<BTreeMap<String, Value>, Error> {
+    let archivos = rutas_recibos(raiz);
+    let mut por_archivo: BTreeMap<String, Value> = BTreeMap::new();
+    for ruta in &archivos {
+        if let Some(datos) = leer_json(ruta) {
+            por_archivo.insert(id_de(ruta, &datos), datos);
+        }
+    }
+    let Some(base) = base else {
+        return Ok(por_archivo);
+    };
+    let mut consulta = base.prepare("SELECT id, datos FROM recibos ORDER BY id")?;
+    let filas = consulta.query_map([], |fila| {
+        let id: String = fila.get(0)?;
+        let texto: String = fila.get(1)?;
+        Ok((id, texto))
+    })?;
+    let mut out = BTreeMap::new();
+    for fila in filas {
+        let (id, texto) = fila?;
+        let datos: Value = serde_json::from_str(&texto).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })?;
+        out.insert(id, datos);
+    }
+    // Files without a row fill the gaps; rows always win.
+    for (id, datos) in por_archivo {
+        out.entry(id).or_insert(datos);
+    }
+    Ok(out)
+}
+
+/// `(id, path, data)` over the same enumeration as [`mostrar_todos`]: the
+/// single path-aware reader (FUENTE-UNICA-R1). The path is the live file
+/// when it exists, else the archived one, else the canonical live path.
+/// Sorted by path, like the old walk.
+pub fn recibos_con_ruta(
+    base: Option<&Connection>,
+    raiz: &Path,
+) -> Result<Vec<(String, PathBuf, Value)>, Error> {
+    let archivos = rutas_recibos(raiz);
+    let mut por_archivo: BTreeMap<String, (PathBuf, Value)> = BTreeMap::new();
+    for ruta in &archivos {
+        if let Some(datos) = leer_json(ruta) {
+            por_archivo.insert(id_de(ruta, &datos), (ruta.clone(), datos));
+        }
+    }
+    let mut filas: BTreeMap<String, Value> = BTreeMap::new();
+    if let Some(base) = base {
+        let mut consulta = base.prepare("SELECT id, datos FROM recibos ORDER BY id")?;
+        let leidas = consulta.query_map([], |fila| {
+            let id: String = fila.get(0)?;
+            let texto: String = fila.get(1)?;
+            Ok((id, texto))
+        })?;
+        for fila in leidas {
+            let (id, texto) = fila?;
+            let datos: Value = serde_json::from_str(&texto).map_err(|e| Error::Json {
+                motivo: e.to_string(),
+            })?;
+            filas.insert(id, datos);
+        }
+    }
+    let mut out = Vec::new();
+    for (id, datos) in &filas {
+        let ruta = por_archivo
+            .get(id)
+            .map(|(ruta, _)| ruta.clone())
+            .unwrap_or_else(|| raiz.join(".lanzar").join(format!("{id}.delivery")));
+        out.push((id.clone(), ruta, datos.clone()));
+    }
+    for (id, (ruta, datos)) in &por_archivo {
+        if !filas.contains_key(id) {
+            out.push((id.clone(), ruta.clone(), datos.clone()));
+        }
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(out)
+}
+
+/// Live files' project names from the launch queue (`<inbox>/.lanzar/*.json`,
+/// top level only): the single queue-side walk behind `recursos projects`
+/// (FUENTE-UNICA-R1 moved it here from the reader). Sorted and deduplicated.
+/// Queue entries are not receipts, so the receipt importer does not cover
+/// them; without an event base this is how the file answer is built.
+pub fn proyectos_cola(raiz: &Path) -> Vec<String> {
+    let mut proyectos = Vec::new();
+    let Ok(rd) = fs::read_dir(raiz.join(".lanzar")) else {
+        return proyectos;
+    };
+    let mut rutas: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.to_string_lossy().ends_with(".json"))
+        .collect();
+    rutas.sort();
+    for ruta in rutas {
+        let proyecto = fs::read_to_string(&ruta)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v.get("project").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        if !proyecto.is_empty() && !proyectos.contains(&proyecto) {
+            proyectos.push(proyecto);
+        }
+    }
+    proyectos
+}
+
+/// Live `*.delivery` plus `archivo/**`, sorted and deduplicated: the only
+/// file walk left (FUENTE-UNICA-R1 moved it here from the readers).
+fn rutas_recibos(raiz: &Path) -> Vec<PathBuf> {
+    let dir = raiz.join(".lanzar");
+    let mut rutas = Vec::new();
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for e in rd.filter_map(|e| e.ok()) {
+            if e.file_name().to_string_lossy().ends_with(".delivery") {
+                rutas.push(e.path());
+            }
+        }
+    }
+    let mut pila = vec![dir.join("archivo")];
+    while let Some(d) = pila.pop() {
+        if let Ok(rd) = fs::read_dir(&d) {
+            for e in rd.filter_map(|e| e.ok()) {
+                let p = e.path();
+                if p.is_dir() {
+                    pila.push(p);
+                } else if p.extension().is_some_and(|x| x == "delivery") {
+                    rutas.push(p);
+                }
+            }
+        }
+    }
+    rutas.sort();
+    rutas.dedup();
+    rutas
+}
+
+/// Receipt id: `datos.id`, else the file stem (like the old readers).
+fn id_de(ruta: &Path, datos: &Value) -> String {
+    datos.get("id").and_then(|v| v.as_str()).map_or_else(
+        || {
+            ruta.file_stem()
+                .map_or(String::new(), |n| n.to_string_lossy().into_owned())
+        },
+        str::to_string,
+    )
 }
 
 /// Archived receipt files by name, each list in [`leer_archivo`]'s walk order.
@@ -292,8 +482,7 @@ fn indice_archivo(raiz: &Path) -> BTreeMap<String, Vec<PathBuf>> {
 
 fn leer_json(ruta: &Path) -> Option<Value> {
     let texto = fs::read_to_string(ruta).ok()?;
-    let valor: Value = serde_json::from_str(&texto).ok()?;
-    valor.is_object().then_some(valor)
+    serde_json::from_str(&texto).ok()
 }
 
 /// El `.delivery` vivo y, si no, el archivado; `None` sin recibo legible.

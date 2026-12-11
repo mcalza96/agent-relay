@@ -8,7 +8,7 @@
 use relay_log::{
     conectar,
     esquema::{ESQUEMA, VERSION_ESQUEMA},
-    pedidos_de_pr, por_linea, ruta_db, vivos,
+    ids_eventos, ids_recibos, pedidos_de_pr, por_linea, recibos_de_linea, ruta_db, vivos,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -353,4 +353,64 @@ fn planes_de_vistas_sin_barrido() {
     for (nombre, sql, p) in casos {
         sin_barrido(nombre, &plan(&base, sql, rusqlite::params![p]));
     }
+}
+
+/// FUENTE-UNICA-R1: the full id set (every suffix, live or archived) backs
+/// readers that enumerate without walking, and the distinct event pedidos
+/// back the `comparar` oracle without SQL outside relay-log.
+#[test]
+fn ids_recibos_and_ids_eventos_cover_the_table() {
+    let (_tmp, base) = base();
+    assert_eq!(
+        valor(ids_recibos(&base)),
+        vec!["A", "B", "C", "D", "E", "F", "G", "H"],
+    );
+    valor(base.execute(
+        "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
+             VALUES('A', NULL, 'recibo.escrito', '{}', 't', '2026-12-05T00:00:00Z', 'o#1')",
+        [],
+    ));
+    assert_eq!(valor(ids_eventos(&base)), vec!["A"]);
+}
+
+/// FUENTE-UNICA-R1: `recibos_de_linea` returns every `.delivery` row of the
+/// line (final states included, the caller filters), oldest first by `ts`.
+/// The queue-suffix `H` never lands here.
+#[test]
+fn recibos_de_linea_returns_every_row_oldest_first() {
+    let (_tmp, base) = base();
+    let filas = valor(recibos_de_linea(&base, "x"));
+    let ids: Vec<&str> = filas.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, vec!["A", "C", "E"], "incluye la final E");
+    assert!(
+        filas
+            .iter()
+            .all(|f| { f.datos.get("linea").and_then(|v| v.as_str()) == Some("x") }),
+        "{filas:?}"
+    );
+    assert!(valor(recibos_de_linea(&base, "y"))
+        .iter()
+        .any(|f| f.id == "D"));
+    assert!(valor(recibos_de_linea(&base, "y"))
+        .iter()
+        .any(|f| f.id == "G"));
+    assert!(valor(recibos_de_linea(&base, "nada")).is_empty());
+}
+
+/// FUENTE-UNICA-R1: the line query touches at most O(result) rows, like the
+/// other consultas (same expression index over `sufijo` + `linea`).
+#[test]
+fn linea_plan_uses_the_index() {
+    let (_tmp, base) = base();
+    let detalle = plan(
+        &base,
+        "SELECT id, datos, ts FROM recibos WHERE sufijo = '.delivery'
+         AND json_extract(datos, '$.linea') = ?1 ORDER BY ts, id",
+        rusqlite::params!["x"],
+    );
+    assert!(detalle.contains("USING INDEX"), "sin indice: {detalle}");
+    assert!(
+        !detalle.contains("SCAN recibos"),
+        "barre la tabla: {detalle}"
+    );
 }
