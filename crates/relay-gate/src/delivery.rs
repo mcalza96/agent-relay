@@ -23,6 +23,26 @@ pub const NO_JUNIT: &str =
 pub const NO_RESULTS: &str =
     "gate incremental sin resultados: JUnit declarado ausente, inválido o vacío";
 
+/// Configuration error: a phase names `GATE_BASE`/`GATE_HEAD` without `$`.
+pub const BARE_GATE_VAR: &str =
+    "gate_entrega nombra la variable sin $: usa $GATE_BASE..$GATE_HEAD (el gate las exporta como entorno)";
+
+/// The first `GATE_BASE`/`GATE_HEAD` in `command` not read as a variable
+/// (`$GATE_BASE` or `${GATE_BASE}`): git gets the literal word and the
+/// selection runs on nothing (MEC_OP 12-11, from the presets).
+#[must_use]
+pub fn bare_gate_var(command: &str) -> Option<&'static str> {
+    ["GATE_BASE", "GATE_HEAD"].into_iter().find(|name| {
+        command.match_indices(name).any(|(i, _)| {
+            let before = command[..i].chars().next_back();
+            let after = command[i + name.len()..].chars().next();
+            !matches!(before, Some('$' | '{'))
+                && !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
+    })
+}
+
 /// Motive of a green delivery whose selection ran no test: the full suite
 /// decides at merge.
 pub const EMPTY_SELECTION: &str = "seleccion-vacia";
@@ -1127,6 +1147,9 @@ pub fn deliver(
             row,
             output: "[gate-seleccion] sin gate_entrega: la completa corre al mergear\n".to_string(),
         });
+    }
+    if let Some(bare) = steps.iter().find_map(|c| bare_gate_var(c)) {
+        return Err(Error::Payload(format!("{BARE_GATE_VAR}: {bare}")));
     }
     if config.junit.is_empty() {
         return Err(Error::Payload(NO_JUNIT.to_string()));

@@ -3,7 +3,7 @@
 # STOP: gotestsum hay que instalarlo en el proyecto; este preset no lo instala.
 gate = "gotestsum --junitfile reports/junit.xml -- ./..."
 junit = "reports/junit.xml"
-gate_entrega = 'gotestsum --junitfile reports/junit.xml -- $(git diff --name-only --diff-filter=ACMR GATE_BASE..GATE_HEAD -- "*.go" | xargs -n1 dirname | sort -u | sed "s|^|./|")'
+gate_entrega = 'gotestsum --junitfile reports/junit.xml -- $(git diff --name-only --diff-filter=ACMR $GATE_BASE..$GATE_HEAD -- "*.go" | xargs -n1 dirname | sort -u | sed "s|^|./|")'
 compartidos = ["go.mod", "go.sum"]
 rojo = "gotestsum --junitfile reports/junit.xml -- {tests}"
 tests_glob = "*_test.go"
