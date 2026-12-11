@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
 use crate::lanzador::tick_real::TickReal;
 use crate::legacy_pass::ChildRunner;
-use crate::reconciliar::{Aviso, Paso, TOPE_HIJO_S};
+use crate::reconciliar::{Aviso, Paso, SalidaPaso, TOPE_HIJO_S};
 use crate::reglas::{
     EntregaAutorizada, Integrar, Mundo, PrQuieta, Reanudar, Registrar, Reglas, Stuck,
 };
@@ -860,16 +860,10 @@ impl Paso for PasoMotor<'_> {
         "motor-avanzar"
     }
 
-    fn pasar(
-        &mut self,
-        inbox: &Path,
-        repo: &str,
-        ahora: f64,
-        cuando: &str,
-    ) -> (Vec<String>, Vec<Aviso>) {
+    fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso {
         let cfg = relay_config::leer(Path::new(repo)).ok();
         if !cfg.as_ref().is_some_and(|c| c.motor == Some(true)) {
-            return (Vec::new(), Vec::new());
+            return SalidaPaso::default();
         }
         let po = crate::daemon::po_de(repo);
         let recibos: Vec<(String, Value)> = crate::proyeccion::recibos::recibos_con_ruta(inbox)
@@ -997,6 +991,15 @@ impl Paso for PasoMotor<'_> {
             &mut efectos,
         ));
         salidas.extend(salidas_quieta);
-        (salidas, efectos.avisos)
+        // Rule failures surface as notices (counted as alarms by the tick),
+        // so every line here is applied work.
+        let ok = salidas.len();
+        SalidaPaso {
+            lineas: salidas,
+            avisos: efectos.avisos,
+            ok: ok as u32,
+            fallidos: 0,
+            omitidos: 0,
+        }
     }
 }

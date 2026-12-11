@@ -131,12 +131,7 @@ impl Ojos for OjosReales {
         if raw <= 0 || !relay_engine::lanzador::reconciliar::pid_vivo(self.pid) {
             return;
         }
-        let pid = nix::unistd::Pid::from_raw(raw);
-        let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM);
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        if relay_engine::lanzador::reconciliar::pid_vivo(self.pid) {
-            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
-        }
+        relay_core::proceso::terminar_arbol(raw);
     }
     fn avisar(&mut self, clase: &str, texto: &str) {
         let e = Envio {

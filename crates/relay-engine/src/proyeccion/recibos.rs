@@ -317,14 +317,6 @@ pub fn vivos_por_linea(
     pedidos_vivos(&registros, &estados)
 }
 
-pub(crate) fn es_terminal(estado: &str) -> bool {
-    crate::cola_lanzar::TERMINALES.contains(&relay_log::consultas::normalizar(estado))
-}
-
-pub(crate) fn estados_registro(estados: &(Vec<EntradaCola>, Vec<EntradaCola>), i: usize) -> &str {
-    estados.1.get(i).map_or("encolado", |e| e.estado.as_str())
-}
-
 /// First open request for a ticket over queue files then the log.
 pub(crate) fn pedido_para_ticket(
     cola: &[(String, PathBuf, serde_json::Value)],

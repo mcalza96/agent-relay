@@ -38,10 +38,6 @@ pub struct Candidato {
     pub semilla: bool,
     /// `(position, mother)` among the ids sharing its `**Madre:**`, if any.
     pub hijo: Option<(usize, String)>,
-    /// The clash table restricted to this ticket's files: file → lines → tickets.
-    pub solape: BTreeMap<String, BTreeMap<String, Vec<String>>>,
-    /// Clash with requests without a line: file → tickets.
-    pub sin_linea: BTreeMap<String, Vec<String>>,
 }
 
 /// Everything the query reads: candidates plus the shared tables.
@@ -60,8 +56,6 @@ pub struct Proyeccion {
     pub duenos: BTreeMap<String, String>,
     /// Open line → integrated tickets.
     pub integrados: BTreeMap<String, BTreeSet<String>>,
-    /// Open lines already holding five integrated requests.
-    pub lineas_llenas: BTreeSet<String>,
     /// `registros por línea`: files that never clash nor freeze.
     pub registros_linea: BTreeSet<String>,
     /// Machine quota (`records.puede_lanzar`) resolved by the feeder.

@@ -248,11 +248,7 @@ fn pr_cerrada_valida_identidad_y_estado() {
     let ruta = "api repos/owner/app/pulls/7";
     let caso = |respuesta: String| {
         let gh = FalsoGitHub::default().con(ruta, Ok(&respuesta));
-        VistaReal {
-            gh: &gh,
-            inbox: std::path::PathBuf::from("/tmp/inbox"),
-        }
-        .pr_cerrada(&datos)
+        VistaReal::new(&gh).pr_cerrada(&datos)
     };
     assert_eq!(
         caso(pull(7, "owner/app", "dev/P1", "closed", None)),
@@ -278,22 +274,10 @@ fn pr_cerrada_valida_identidad_y_estado() {
                              "branch": "dev/P1", "pr_branch": "sim185-pr"});
     let gh =
         FalsoGitHub::default().con(ruta, Ok(&pull(7, "owner/app", "sim185-pr", "closed", None)));
-    assert!(VistaReal {
-        gh: &gh,
-        inbox: std::path::PathBuf::from("/tmp/inbox")
-    }
-    .pr_cerrada(&transplante)
-    .is_some());
+    assert!(VistaReal::new(&gh).pr_cerrada(&transplante).is_some());
     // A forge failure invents nothing.
     let gh = FalsoGitHub::default().con(ruta, Err("GH 503"));
-    assert_eq!(
-        VistaReal {
-            gh: &gh,
-            inbox: std::path::PathBuf::from("/tmp/inbox")
-        }
-        .pr_cerrada(&datos),
-        None
-    );
+    assert_eq!(VistaReal::new(&gh).pr_cerrada(&datos), None);
 }
 
 /// 2026-12-09: six PRs merged by squash kept their receipts `delivered`
@@ -405,10 +389,7 @@ fn suelto_squash_web_con_head_movido_se_cierra_con_el_merge() {
     assert_eq!(
         decidir(
             &[("P9".to_string(), datos)],
-            &VistaReal {
-                gh: &gh,
-                inbox: std::path::PathBuf::from("/tmp/inbox")
-            },
+            &VistaReal::new(&gh),
             AHORA,
             GRACIA_S
         ),
@@ -666,4 +647,62 @@ fn reemplazo_aplicado_avisa_una_vez_al_pm() {
             "R1 reemplazado por R2; #10 cerrada; registro en curso".to_string()
         )]
     );
+}
+/// 2026-12-10: a manual `motor tick` took ~3 min because every open PR was
+/// fetched twice per pass (`pr_cerrada`, then `pr_mergeada`). One pass asks
+/// the forge once per PR.
+#[test]
+fn one_pass_fetches_each_pr_once() {
+    use relay_core::testkit::github::FalsoGitHub;
+    use relay_core::GitHub;
+    use relay_engine::reconciliar::{Vista, VistaReal};
+    use std::cell::Cell;
+
+    struct Contador {
+        falso: FalsoGitHub,
+        llamadas: Cell<u32>,
+    }
+    impl GitHub for Contador {
+        fn repo_visto(&self, repo: &str) -> Result<String, String> {
+            self.falso.repo_visto(repo)
+        }
+        fn nombre_forja(&self, repo: &str) -> Result<String, String> {
+            self.falso.nombre_forja(repo)
+        }
+        fn api(&self, repo: &str, ruta: &str) -> Result<String, String> {
+            self.llamadas.set(self.llamadas.get() + 1);
+            self.falso.api(repo, ruta)
+        }
+        fn crear_pr(
+            &mut self,
+            repo: &str,
+            base: &str,
+            head: &str,
+            titulo: &str,
+            cuerpo: &str,
+        ) -> Result<u64, String> {
+            self.falso.crear_pr(repo, base, head, titulo, cuerpo)
+        }
+        fn cerrar_pr(&mut self, repo: &str, numero: u64, comentario: &str) -> Result<(), String> {
+            self.falso.cerrar_pr(repo, numero, comentario)
+        }
+        fn comentar(&self, repo: &str, numero: u64, texto: &str) -> Result<(), String> {
+            self.falso.comentar(repo, numero, texto)
+        }
+    }
+
+    let datos = json!({"pr": 7, "pr_repo": "owner/app", "project": "/p",
+                       "branch": "dev/P1", "pr_head": SHA});
+    let gh = Contador {
+        falso: FalsoGitHub::default().con(
+            "api repos/owner/app/pulls/7",
+            Ok(&pull(7, "owner/app", "dev/P1", "open", None)),
+        ),
+        llamadas: Cell::new(0),
+    };
+    let vista = VistaReal::new(&gh);
+    assert_eq!(vista.pr_cerrada(&datos), None);
+    assert_eq!(vista.pr_mergeada(&datos), None);
+    assert_eq!(vista.pr_cerrada(&datos), None);
+    assert_eq!(gh.llamadas.get(), 1);
 }
