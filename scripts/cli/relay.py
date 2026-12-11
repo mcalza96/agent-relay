@@ -374,20 +374,18 @@ class RechazoRegistro(ValueError):
 
 
 def _muerta(inbox, fila) -> bool:
-    # Liveness comes from the row's own driver (store owned by the adapter,
-    # canonical in relay-harness/src/sesion.rs): missing row or archived
-    # time means dead. Unknown harness or unreadable store counts as alive.
+    # Liveness comes from the binary (`relay store`, RUST-91B; canonical in
+    # relay-harness/src/sesion.rs): missing row or archived time means dead.
+    # Unknown harness or unreadable store counts as alive.
     nombre = fila.get(_CLAVE_HARNESS)
     sid = fila.get("sesion")
     if not nombre or not sid:
         return False
     try:
-        import harness as puerto
-        driver = puerto.driver_wake(nombre)
-        muerta = getattr(driver, "_store_sesion_muerta", None)
-        if not callable(muerta):
-            return False
-        return bool(muerta(sid))
+        from core import rust_puente
+        respuesta = rust_puente.llamar(
+            "store", {"op": "muerta", "sid": sid, "harness": nombre})
+        return bool(respuesta.get("muerta", False))
     except Exception:
         return False
 
