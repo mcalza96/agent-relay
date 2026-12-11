@@ -4,6 +4,7 @@
 //! `test_dw_lineas`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "descartar_mundo/mod.rs"]
 mod descartar_mundo;
 
 use descartar_mundo::{con_linea, correr, Mundo, ID};
