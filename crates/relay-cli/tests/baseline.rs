@@ -150,7 +150,6 @@ fn desconocidos_nunca_delegan_a_python() {
     for comando in [
         "barrido",
         "barrido_maquina",
-        "estado",
         "frontera",
         "gate_cola",
         "harness",

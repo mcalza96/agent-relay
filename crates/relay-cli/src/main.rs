@@ -59,6 +59,10 @@ mod dev_worktree_cerrar_pasos;
 mod dev_worktree_descartar;
 #[path = "cmd/dev_worktree_descartar_linea.rs"]
 mod dev_worktree_descartar_linea;
+#[path = "cmd/dev_worktree_entregar.rs"]
+mod dev_worktree_entregar;
+#[path = "cmd/dev_worktree_entregar_pasos.rs"]
+mod dev_worktree_entregar_pasos;
 #[path = "cmd/dev_worktree_fusionar.rs"]
 mod dev_worktree_fusionar;
 #[path = "cmd/dev_worktree_help.rs"]
@@ -676,6 +680,7 @@ fn cli() -> Command {
         "despertar",
         "despliegue",
         "dev_worktree",
+        "estado",
         "focus",
         "gate",
         "gate_cola",
@@ -699,6 +704,7 @@ fn cli() -> Command {
             "despertar" => "wake core (native, RUST-54)",
             "despliegue" => "deploy (native, RUST-66)",
             "dev_worktree" => "native actions plus the native help (RUST-66, RUST-68)",
+            "estado" => "board readout (native, ESTADO-NATIVO): [INBOX|GESTION|PROYECTO] [--rol R]",
             "focus" => "focus (native, RUST-71)",
             "gate" => "native gate (RUST-40, RUST-41): deliver|tree-run|full|inherited",
             "gate_cola" => "merge queue (native, RUST-42): paso|ejecutar",
@@ -1030,6 +1036,8 @@ fn main() {
         "status" => tiempos::salir(status::run(&remaining(&matches, subcommand))),
         // RUST-70-STATUS: the pending projection is native (read-only).
         "pendientes" => tiempos::salir(pendientes::run(&remaining(&matches, subcommand))),
+        // ESTADO-NATIVO: the Python `estado` is gone; it maps onto `pendientes`.
+        "estado" => tiempos::salir(pendientes::estado(&remaining(&matches, subcommand))),
         // RUST-70-STATUS (RUST-71-FOCO): focus files are native.
         "focus" => tiempos::salir(focus::run(&remaining(&matches, subcommand))),
         // RUST-70-STATUS (RUST-72-ARCHIVO): the archive is native.

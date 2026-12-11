@@ -34,7 +34,7 @@ live actions, one per line:
   cerrar <root> (--pedido ID | --linea X) --integrado SHA: close a delivery or a line
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
   descartar <root> --pedido ID --motivo M: discard a delivery
-  entregar <root> --pedido ID --commit SHA [python]: deliver a commit for a request
+  entregar <root> --pedido ID --commit SHA: deliver a commit for a request
   fusionar <root> --project P --pr N --head H: run the merge chain of one PR
   integrar <root> --pedido ID: integrate a delivery
   linea abrir <root> --linea L --pm P --repo R: open a line worktree
@@ -130,52 +130,35 @@ fn native_usage_errors_come_from_the_binary() {
 }
 
 #[test]
-fn malformed_cerrar_answers_native_error() {
-    // RUST-94: no Python router left; a known-but-not-native action answers
-    // the native tail error, never delegates.
+fn malformed_cerrar_answers_the_native_usage() {
     let dir = inbox();
     let root = dir.path().to_string_lossy().to_string();
     let (code, _, err) = relay(&["dev_worktree", "cerrar", &root]);
     assert_eq!(code, 2, "{err}");
-    assert!(
-        err.contains("unrecognized subcommand 'dev_worktree cerrar'"),
-        "{err}"
-    );
-    assert!(
-        !err.contains("Traceback") && !err.contains("relay.py"),
-        "{err}"
-    );
+    assert!(err.contains("--pedido") && err.contains("--linea"), "{err}");
 }
 
 #[test]
-fn entregar_help_answers_native_error() {
-    // RUST-94: `entregar` is not native yet (future ticket); `--help` answers
-    // the native tail error, not the Python argparse text.
+fn entregar_help_is_native_usage() {
     let (code, _, err) = relay(&["dev_worktree", "entregar", "--help"]);
     assert_eq!(code, 2, "{err}");
-    assert!(
-        err.contains("unrecognized subcommand 'dev_worktree entregar'"),
-        "{err}"
-    );
-    assert!(
-        !err.contains("Traceback") && !err.contains("relay.py"),
-        "{err}"
-    );
+    for flag in [
+        "uso: relay dev_worktree entregar",
+        "--pedido",
+        "--commit",
+        "--regate",
+        "--revisar",
+        "--completo",
+    ] {
+        assert!(err.contains(flag), "{err}");
+    }
 }
 
 #[test]
-fn entregar_without_commit_answers_native_error() {
-    // RUST-94: same native tail error without `--commit`, no Python argparse.
+fn entregar_without_commit_is_a_native_usage_error() {
     let dir = inbox();
     let root = dir.path().to_string_lossy().to_string();
     let (code, _, err) = relay(&["dev_worktree", "entregar", &root, "--pedido", "P"]);
     assert_eq!(code, 2, "{err}");
-    assert!(
-        err.contains("unrecognized subcommand 'dev_worktree entregar'"),
-        "{err}"
-    );
-    assert!(
-        !err.contains("Traceback") && !err.contains("relay.py"),
-        "{err}"
-    );
+    assert!(err.contains("--commit"), "{err}");
 }

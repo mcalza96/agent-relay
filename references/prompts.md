@@ -28,7 +28,7 @@ prompt points to, the dev does not know it.
    decision stops the dev.
 6. **Say where to stop.** Give the ticket part and the STOP point. Say what to do if a gate change
    seems necessary: stop and report.
-7. **Say how to report.** Give the report path and the `dev_worktree.py entregar` command: it prints
+7. **Say how to report.** Give the report path and the `relay dev_worktree entregar` command: it prints
    the off-estimate paths (outside Files and unnamed in `## Decisiones fuera del ticket`) for the
    owning PM and never blocks on them. Before it, the dev runs `entregar --revisar` until it answers `listo-para-entregar` (every
    delivery rule at once: clean tree, report cites the SHA, boundary, prefirma), and once,
@@ -42,7 +42,7 @@ prompt points to, the dev does not know it.
    reported. Put them in the next task's prompt.
 
 9. **End with the close block of the template, always.** Deliverable at an exact path, the epic's
-   commit rule, report, `dev_worktree.py entregar`, and a mailbox notice to the PM. The board row is
+   commit rule, report, `relay dev_worktree entregar`, and a mailbox notice to the PM. The board row is
    derived; the dev does not edit it. It is the same when the
    deliverable is a plan or a ticket and not code. Why: on 2026-11-03 the prompts for R-37 and
    R-38 asked only for a ticket file. Both devs wrote it (19:10 and 19:59), but none set a row or
@@ -64,12 +64,12 @@ En su lugar:
    y arranca al dev en el harness del proyecto (`[roles.dev] harness` en `.agent-relay/proyecto.toml`),
    en un worktree temporal propio desde main que ya compila con la caché del proyecto. El PM no
    queda esperando ni corre el lanzador a mano.
-4. El dev entrega un commit mediante `dev_worktree.py entregar`; el PM verifica, sube la rama
+4. El dev entrega un commit mediante `relay dev_worktree entregar`; el PM verifica, sube la rama
    y abre el PR. El PO presenta localhost y los cambios al dueño; tras su merge apaga el preview
    y ejecuta el gate integrado y el cierre con
    `dev_worktree.py cerrar --integrado <SHA>` (flujo completo en `file-mode.md`).
    El dev sigue siendo one-shot con `TO:` y una sola tarea; al terminar escribe su reporte, lo
-   registra con `dev_worktree.py entregar` y avisa al PM por buzón: `inbox.py send --to PM-x` citando
+   registra con `relay dev_worktree entregar` y avisa al PM por buzón: `inbox.py send --to PM-x` citando
    ticket y ruta del reporte.
    `wake.py` despierta al PM.
 

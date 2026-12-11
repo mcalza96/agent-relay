@@ -74,7 +74,7 @@ actuar sobre el pedido.
 su código (regla, adaptador o gate), el PO arregla la causa y, para cada pedido con commit sin
 entregar, corre `git -C <worktree> merge --no-edit origin/main` —nunca cherry-pick—, anota el SHA
 nuevo en el reporte (que `entregar` exige citar) y ejecuta
-`dev_worktree.py entregar <inbox> --pedido <id> --commit <sha>` desde el worktree. Los rechazos
+`relay dev_worktree entregar <inbox> --pedido <id> --commit <sha>` desde el worktree. Los rechazos
 por el código del dev (prefirma, candados, tests) siguen volviendo al PM.
 
 **Reintento y retoque mecánico.** `lanzar --retry` sin PR parte de la cabeza del intento
@@ -241,7 +241,7 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
     y avisa al PO por PR/HEAD aunque el PM haya omitido el aviso. Read `references/inbox.md`.
 12. **Un worktree temporal por encargo.** El lanzador crea cada dev desde `main` (o desde
     `pm/<línea>` si el ticket declara `**Línea:** <nombre>`) y registra repositorio, base, rama y
-    directorio. El dev entrega un commit con `dev_worktree.py entregar`. El PM verifica; sin línea
+    directorio. El dev entrega un commit con `relay dev_worktree entregar`. El PM verifica; sin línea
     declarada, sube la rama del pedido y abre su PR con `registrar-pr --pedido`: una PR por pedido,
     sin integrar, congelar ni cerrar línea; si la rama quedó atrasada con fusión limpia, `mergear`
     la integra y no se reubica: `reubicar` rechaza esa puesta al día limpia de una PR registrada.

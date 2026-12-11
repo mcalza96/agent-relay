@@ -37,7 +37,7 @@ fn recorded_args(script: &Path) -> String {
 
 /// Fake `cargo`: records its environment in `<script>.env`, counts its
 /// calls in `<script>.count`, waits `espera` seconds (burst overlap), then
-/// leaves `target/release/relay` as a successful build would.
+/// leaves `target/skill/relay` as a successful build would.
 #[cfg(unix)]
 fn fake_cargo_env(dir: &Path, espera: u64) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -51,8 +51,8 @@ fn fake_cargo_env(dir: &Path, espera: u64) -> PathBuf {
              n=$(cat \"$conteo\" 2>/dev/null || echo 0)\n\
              echo $((n + 1)) > \"$conteo\"\n\
              sleep {espera}\n\
-             mkdir -p target/release\n\
-             printf 'falso-binario' > target/release/relay\n\
+             mkdir -p target/skill\n\
+             printf 'falso-binario' > target/skill/relay\n\
              exit 0\n"
         ),
     )

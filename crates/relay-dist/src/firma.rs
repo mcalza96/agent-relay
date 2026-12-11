@@ -54,6 +54,18 @@ const NICE_BUILD: &str = "10";
 /// other's stderr capture.
 static BUILD_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Cargo profile of the skill build (`[profile.skill]` in the workspace).
+pub const PERFIL: &str = "skill";
+
+/// Set by an interactive caller (`skill_al_dia --forzar`): someone is
+/// waiting on this build, so it runs at normal priority.
+static SIN_NICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The next builds of this process run without `nice` (interactive caller).
+pub fn sin_nice() {
+    SIN_NICE.store(true, Ordering::Relaxed);
+}
+
 /// Project resources for the build: `[resources.cache]` (shared cache env,
 /// e.g. `RUSTC_WRAPPER`) plus `[resources.heavy]` (slot shims first on
 /// `PATH`, so a `cargo` found through `PATH` takes a machine slot instead
@@ -79,7 +91,7 @@ fn hay_nice() -> bool {
     })
 }
 
-/// Spawns `cargo build --release` in `skill` with `env`: at niceness
+/// Spawns `cargo build --profile skill --bin relay` in `skill` with `env`: at niceness
 /// [`NICE_BUILD`] through `nice -n`, or directly when `nice` is missing
 /// (fail-open, same command line as today).
 fn desovar(
@@ -89,7 +101,7 @@ fn desovar(
     salida: File,
     error: File,
 ) -> Result<std::process::Child, Error> {
-    let mut comando = if hay_nice() {
+    let mut comando = if !SIN_NICE.load(Ordering::Relaxed) && hay_nice() {
         let mut bajo = Command::new("nice");
         bajo.arg("-n").arg(NICE_BUILD).arg(cargo);
         bajo
@@ -97,8 +109,7 @@ fn desovar(
         Command::new(cargo)
     };
     comando
-        .arg("build")
-        .arg("--release")
+        .args(["build", "--profile", PERFIL, "--bin", "relay"])
         .current_dir(skill)
         .envs(env)
         .stdout(Stdio::from(salida))
@@ -162,7 +173,7 @@ pub struct Published {
     pub signature: Signature,
 }
 
-/// Builds the skill (`cargo build --release` in `skill`) with [`BUILD_TIMEOUT`].
+/// Builds the skill (`cargo build --profile skill --bin relay` in `skill`) with [`BUILD_TIMEOUT`].
 pub fn compile(skill: &Path) -> Result<PathBuf, Error> {
     compile_in(skill, Path::new("cargo"), BUILD_TIMEOUT)
 }
@@ -212,7 +223,10 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
                     let _ = std::fs::remove_file(&log);
                     return Err(Error::Build {
                         step: "timeout",
-                        detail: format!("cargo build --release past {}s", timeout.as_secs()),
+                        detail: format!(
+                            "cargo build --profile {PERFIL} past {}s",
+                            timeout.as_secs()
+                        ),
                     });
                 }
                 std::thread::sleep(Duration::from_millis(200));
@@ -227,7 +241,7 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
             detail: primera_linea(&texto),
         });
     }
-    let binario = skill.join("target").join("release").join("relay");
+    let binario = skill.join("target").join(PERFIL).join("relay");
     if !binario.is_file() {
         return Err(Error::Build {
             step: "build",

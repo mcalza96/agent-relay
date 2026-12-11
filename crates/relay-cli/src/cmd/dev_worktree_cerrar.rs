@@ -328,12 +328,6 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
         .map(|w| w[1].as_str())
 }
 
-/// True when `cerrar <args>` is the per-request close served here.
-pub fn es_nativo(args: &[String]) -> bool {
-    (flag(args, "--pedido").is_some() ^ flag(args, "--linea").is_some())
-        && (flag(args, "--integrado").is_some() || args.iter().any(|a| a == "--sin-merge"))
-}
-
 /// `args` start at `cerrar`.
 pub fn run(args: &[String]) -> i32 {
     let con_valor = [

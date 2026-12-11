@@ -8,7 +8,6 @@ import os
 import sys  # guarda __main__: sys.exit
 import core.config as _gestion
 from worktree import close as _cierre
-from worktree import delivery as _entrega
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -17,8 +16,8 @@ def main(argv: list[str] | None = None) -> int:
     from core import main as refmain
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    # RUST-66 A2: `retener`/`soltar`, RUST-90-ESTADO: `integrar`, RUST-66 B: `registrar-pr` and `aprobar`, and paso 2a: `registrar-preview` are served by `relay dev_worktree` (Rust). `reubicar` is native too.
-    for action in ("entregar", "cerrar", "descartar"):
+    # RUST-66 A2: `retener`/`soltar`, RUST-90-ESTADO: `integrar`, RUST-66 B: `registrar-pr` and `aprobar`, and paso 2a: `registrar-preview` are served by `relay dev_worktree` (Rust). `entregar` went native in RUST-ENTREGAR-NATIVO. `reubicar` is native too.
+    for action in ("cerrar", "descartar"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
         parser.add_argument("--completo", action="store_true",
@@ -29,13 +28,9 @@ def main(argv: list[str] | None = None) -> int:
             who.add_argument("--linea", help="todos los pedidos integrados a la línea")
         else:
             parser.add_argument("--pedido", required=True)
-        if action in ("entregar", "cerrar"):
-            parser.add_argument("--commit" if action == "entregar" else "--integrado", required=action == "entregar")
-            if action == "entregar":
-                parser.add_argument("--regate", metavar="MOTIVO", default=None,
-                                    help="fuerza correr la suite aunque haya rojo cacheado; el motivo queda en la fila"); parser.add_argument("--revisar", action="store_true", help="every delivery rule at once; no gate, no receipt")
-            if action == "cerrar":
-                parser.add_argument("--sincronizar", action="store_true")
+        if action == "cerrar":
+            parser.add_argument("--integrado", required=True)
+            parser.add_argument("--sincronizar", action="store_true")
         elif action == "descartar":
             parser.add_argument("--motivo", required=True)
             parser.add_argument("--detener", action="store_true",
@@ -49,9 +44,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {e}", file=sys.stderr)
             return 2
     try:
-        if args.action == "entregar":
-            result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd(), regate=args.regate, revisar=args.revisar)
-        elif args.action == "descartar":
+        if args.action == "descartar":
             result = _cierre.descartar(args.root, args.pedido, args.motivo, "", detener=args.detener)
         elif not args.integrado:
             raise ValueError("cerrar exige --integrado (o --sin-merge para Lane «solo lectura»)")

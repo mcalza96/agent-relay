@@ -1,0 +1,423 @@
+//! RUST-ENTREGAR-NATIVO: `relay dev_worktree entregar` is native; the Python
+//! `worktree/delivery.py` (+ its `base_red` lane, + the `entregar` CLI branch)
+//! is gone. Parity with `deliver` was captured on these tempdir fixtures
+//! (full receipt, short summary under 2 KB, `ValueError` forms → exit 2 with
+//! the «No retires manualmente» trailer); the snapshots below pin the Rust
+//! side. No `unwrap`/`expect`: failures are asserted.
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const ID: &str = "RT-1--PM-x--001";
+const TRAILER: &str = "No retires manualmente";
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap_or(Path::new("."))
+        .parent()
+        .unwrap_or(Path::new("."))
+        .to_path_buf()
+}
+
+fn correr(dir: &Path, prog: &str, args: &[&str]) -> Result<String, String> {
+    let o = Command::new(prog)
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !o.status.success() {
+        return Err(format!(
+            "{prog} {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+struct Mundo {
+    _tmp: tempfile::TempDir,
+    base: PathBuf,
+    app: PathBuf,
+    root: PathBuf,
+    dir: PathBuf,
+    tip: String,
+}
+
+impl Mundo {
+    /// Application checkout with the request's worktree on `dev/<ID>`, its
+    /// launch record and marker; the delivered commit is the worktree HEAD.
+    /// The fixture project declares a red `gate_entrega`, so the async queue
+    /// worker the delivery wakes goes red without touching the receipt: the
+    /// enqueue assertions stay deterministic.
+    fn nuevo() -> Result<Self, String> {
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let base = std::fs::canonicalize(tmp.path()).map_err(|e| e.to_string())?;
+        let (app, root) = (base.join("app"), base.join("gestion").join("inbox"));
+        std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(app.join(".agent-relay")).map_err(|e| e.to_string())?;
+        std::fs::write(
+            app.join(".agent-relay").join("proyecto.toml"),
+            "gate_entrega = [\"exit 1\"]\n",
+        )
+        .map_err(|e| format!("proyecto.toml: {e}"))?;
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "t@example.test"],
+            &["config", "user.name", "T"],
+            &["config", "commit.gpgsign", "false"],
+            &["config", "core.hooksPath", "/dev/null"],
+            &["commit", "-q", "--allow-empty", "-m", "base"],
+        ] {
+            correr(&app, "git", args)?;
+        }
+        let base_sha = correr(&app, "git", &["rev-parse", "HEAD"])?;
+        let dir = base.join(".scrum-worktrees").join("app").join(ID);
+        let rama = format!("dev/{ID}");
+        correr(
+            &app,
+            "git",
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                &rama,
+                &dir.to_string_lossy(),
+                "main",
+            ],
+        )?;
+        std::fs::write(dir.join("hecho.txt"), "x\n").map_err(|e| e.to_string())?;
+        correr(&dir, "git", &["add", "hecho.txt"])?;
+        correr(&dir, "git", &["commit", "-q", "-m", "entrega"])?;
+        let tip = correr(&dir, "git", &["rev-parse", "HEAD"])?;
+        let app_s = app.to_string_lossy().to_string();
+        let entry = json!({"id": ID, "project": app_s, "branch": rama, "base": base_sha,
+            "gestion": base.join("gestion"), "directory": dir.to_string_lossy(),
+            "session": "ses-1", "harness": "sin-lector", "pm": "PM-x"});
+        std::fs::write(
+            app.join(".git")
+                .join("worktrees")
+                .join(ID)
+                .join("scrum-dev.json"),
+            entry.to_string(),
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n"))
+            .map_err(|e| e.to_string())?;
+        Ok(Mundo {
+            _tmp: tmp,
+            base,
+            app,
+            root,
+            dir,
+            tip,
+        })
+    }
+
+    /// A `python3` that fails loudly, first on `PATH`: the native delivery
+    /// must never reach it.
+    fn sin_python(&self) -> Result<(String, tempfile::TempDir), String> {
+        let shims = tempfile::tempdir().map_err(|e| e.to_string())?;
+        std::fs::write(
+            shims.path().join("python3"),
+            "#!/bin/sh\necho PY-CALLED >&2\nexit 99\n",
+        )
+        .map_err(|e| e.to_string())?;
+        correr(shims.path(), "chmod", &["755", "python3"])?;
+        let ruta = format!(
+            "{}:{}",
+            shims.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        Ok((ruta, shims))
+    }
+
+    fn entregar(&self, pedido: &str, resto: &[&str]) -> (i32, String, String) {
+        // A `python3` that fails loudly stays first on PATH while the child
+        // runs: the native delivery must never reach it.
+        let _shims;
+        let ruta = match self.sin_python() {
+            Ok((r, guarda)) => {
+                _shims = Some(guarda);
+                r
+            }
+            Err(_) => {
+                _shims = None;
+                std::env::var("PATH").unwrap_or_default()
+            }
+        };
+        let mut args = vec![
+            "dev_worktree".to_string(),
+            "entregar".to_string(),
+            self.root.to_string_lossy().to_string(),
+            "--pedido".to_string(),
+            pedido.to_string(),
+        ];
+        args.extend(resto.iter().map(|s| s.to_string()));
+        let o = Command::new(env!("CARGO_BIN_EXE_relay"))
+            .current_dir(&self.dir)
+            .env("PATH", ruta)
+            .env("SCRUM_GESTION", self.root.parent().unwrap_or(&self.root))
+            .env_remove("AGENT_RELAY_BUZON")
+            .args(&args)
+            .output();
+        drop(_shims);
+        match o {
+            Ok(o) => (
+                o.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&o.stdout).to_string(),
+                String::from_utf8_lossy(&o.stderr).to_string(),
+            ),
+            Err(e) => (-1, String::new(), e.to_string()),
+        }
+    }
+
+    fn arbol(&self, sha: &str) -> String {
+        correr(&self.app, "git", &["rev-parse", &format!("{sha}^{{tree}}")])
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    }
+
+    /// A green `completa` book row for `tree`, like a merged gate would leave.
+    fn evidencia_verde(&self, tree: &str) -> Result<(), String> {
+        let nombre = self
+            .app
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let fila = json!({"proyecto": nombre, "tree": tree, "resultado": "ok",
+            "modo": "completa", "sha": self.tip, "inicio": "2026-01-01T00:00:00+00:00",
+            "duracion_s": 1.0, "salida_por_hilo": true});
+        let ses = self.root.parent().unwrap_or(&self.root).join(".sesiones");
+        std::fs::create_dir_all(&ses).map_err(|e| e.to_string())?;
+        std::fs::write(ses.join("gates.jsonl"), format!("{fila}\n")).map_err(|e| e.to_string())
+    }
+
+    fn recibo(&self) -> Value {
+        std::fs::read_to_string(self.root.join(".lanzar").join(format!("{ID}.delivery")))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    fn normaliza(&self, texto: &str) -> String {
+        texto
+            .replace(&self.tip, "<sha>")
+            .replace(&self.base.to_string_lossy().to_string(), "<tmp>")
+    }
+}
+
+/// Criterion 1: `delivery.py` is deleted, `dev_worktree.py` lost the
+/// `entregar` branch, and no live Python importer of the delivery remains.
+#[test]
+fn python_delivery_is_gone_without_live_importers() -> Result<(), String> {
+    let raiz = repo_root();
+    for muerto in [
+        "scripts/worktree/delivery.py",
+        "scripts/worktree/base_red.py",
+    ] {
+        if raiz.join(muerto).is_file() {
+            return Err(format!("{muerto} sigue en el árbol"));
+        }
+    }
+    let cli = std::fs::read_to_string(raiz.join("scripts/cli/dev_worktree.py"))
+        .map_err(|e| e.to_string())?;
+    let codigo: Vec<&str> = cli
+        .lines()
+        .map(|l| l.split('#').next().unwrap_or(""))
+        .collect();
+    for resto in [
+        "entregar",
+        "worktree.delivery",
+        "delivery.deliver",
+        "delivery.completar",
+    ] {
+        if codigo.iter().any(|l| l.contains(resto)) {
+            return Err(format!(
+                "dev_worktree.py aún nombra {resto} fuera de comentarios"
+            ));
+        }
+    }
+    let patrones = [
+        "worktree.delivery",
+        "delivery.deliver",
+        "delivery.completar",
+    ];
+    let mut vivos = Vec::new();
+    let mut pila = vec![raiz.join("scripts")];
+    while let Some(dir) = pila.pop() {
+        let entradas = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
+        for entrada in entradas.flatten() {
+            let ruta = entrada.path();
+            if ruta.is_dir() {
+                pila.push(ruta);
+            } else if ruta.extension().is_some_and(|e| e == "py") {
+                let texto = std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?;
+                for linea in texto.lines() {
+                    let codigo = linea.split('#').next().unwrap_or("");
+                    if patrones.iter().any(|p| codigo.contains(p)) {
+                        vivos.push(format!("{}: {linea}", ruta.display()));
+                    }
+                }
+            }
+        }
+    }
+    if !vivos.is_empty() {
+        return Err(format!("importadores vivos: {}", vivos.join(" | ")));
+    }
+    Ok(())
+}
+
+/// Criterion 2: the delivery runs natively (no Python on the way) and queues
+/// the gate; the short summary stays under 2 KB.
+#[test]
+fn native_entregar_enqueues_the_gate() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &m.tip.clone()]);
+    assert_eq!(rc, 0, "{out}{err}");
+    assert!(
+        !out.contains("PY-CALLED") && !err.contains("PY-CALLED"),
+        "{out}{err}"
+    );
+    assert!(!err.contains("Traceback"), "{err}");
+    let corto: Value = serde_json::from_str(out.trim()).map_err(|e| format!("resumen: {e}"))?;
+    assert_eq!(corto["status"], json!("gate-encolado"), "{corto}");
+    assert_eq!(corto["sha"], json!(m.tip), "{corto}");
+    assert_eq!(corto["estado"], json!("gate-encolado"), "{corto}");
+    assert!(corto.get("gate_pedido").is_some(), "{corto}");
+    assert!(
+        corto.get("recibo").is_some_and(|r| {
+            r.as_str()
+                .is_some_and(|s| s.ends_with(&format!("{ID}.delivery")))
+        }),
+        "{corto}"
+    );
+    assert!(out.trim().len() <= 2048, "{out}");
+    let normalizado = m.normaliza(
+        &serde_json::to_string(&json!({
+            "status": corto["status"], "sha": "<sha>", "estado": corto["estado"],
+            "gate_pedido": corto["gate_pedido"].is_string(),
+            "recibo": true,
+        }))
+        .map_err(|e| e.to_string())?,
+    );
+    insta::assert_snapshot!(normalizado, @r#"{"estado":"gate-encolado","gate_pedido":true,"recibo":true,"sha":"<sha>","status":"gate-encolado"}"#);
+    let recibo = m.recibo();
+    assert!(
+        recibo.is_null(),
+        "encolado no escribe recibo (paridad Python): {recibo}"
+    );
+    Ok(())
+}
+
+/// `--revisar` reports every rule at once without gate or receipt.
+#[test]
+fn native_entregar_revisar_reports_without_receipt() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let sha = m.tip.clone();
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let corto: Value = serde_json::from_str(out.trim()).map_err(|e| format!("revisar: {e}"))?;
+    assert_eq!(corto["status"], json!("listo-para-entregar"), "{corto}");
+    assert_eq!(corto["sha"], json!(m.tip), "{corto}");
+    let normalizado = m.normaliza(
+        &serde_json::to_string(&json!({
+            "estado": corto["estado"], "id": corto["id"],
+            "sha": "<sha>", "status": corto["status"],
+            "recibo": corto.get("recibo").is_some(),
+        }))
+        .map_err(|e| e.to_string())?,
+    );
+    insta::assert_snapshot!(normalizado, @r#"{"estado":"listo-para-entregar","id":"RT-1--PM-x--001","recibo":true,"sha":"<sha>","status":"listo-para-entregar"}"#);
+    assert!(m.recibo().is_null(), "revisar no escribe recibo");
+    Ok(())
+}
+
+/// Error forms (`ValueError` in Python) exit 2 with the trailer, no traceback.
+#[test]
+fn native_entregar_rejects_with_the_trailer() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let sha = m.tip.clone();
+    let (rc, _, err) = m.entregar("NO-EXISTE", &["--commit", &sha]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains(TRAILER), "{err}");
+    assert!(err.contains("pedido sin lanzamiento"), "{err}");
+    assert!(!err.contains("Traceback"), "{err}");
+    // A commit that is not this delivery's new HEAD.
+    let otro = correr(&m.app, "git", &["rev-parse", "HEAD"])?;
+    let (rc, _, err) = m.entregar(ID, &["--commit", &otro]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains(TRAILER), "{err}");
+    assert!(
+        err.contains("el commit entregado debe ser el HEAD nuevo"),
+        "{err}"
+    );
+    let normalizado = m.normaliza(&err);
+    insta::assert_snapshot!(normalizado, @"error: el commit entregado debe ser el HEAD nuevo del worktree
+No retires manualmente la entrega. Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).
+");
+    Ok(())
+}
+
+/// A green book row completes the delivery with the `[listo]` notice; the
+/// same SHA delivered again is idempotent.
+#[test]
+fn native_entregar_completes_on_green_evidence() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    m.evidencia_verde(&m.arbol(&m.tip))?;
+    let sha = m.tip.clone();
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--completo"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let mut recibo: Value = serde_json::from_str(out.trim()).map_err(|e| format!("recibo: {e}"))?;
+    assert_eq!(recibo["status"], json!("delivered"), "{recibo}");
+    assert_eq!(recibo["commit"], json!(m.tip), "{recibo}");
+    for clave in ["_sufijo", "_ruta"] {
+        recibo.as_object_mut().map(|o| o.remove(clave));
+    }
+    let normalizado = m.normaliza(
+        &serde_json::to_string(&json!({
+            "status": recibo["status"], "commit": "<sha>",
+            "project": recibo["project"] == json!(m.app.to_string_lossy()),
+            "branch": recibo["branch"], "base": recibo["base"].is_string(),
+            "session": recibo["session"], "linea": recibo.get("linea"),
+        }))
+        .map_err(|e| e.to_string())?,
+    );
+    insta::assert_snapshot!(normalizado, @r#"{"base":true,"branch":"dev/RT-1--PM-x--001","commit":"<sha>","linea":null,"project":true,"session":"ses-1","status":"delivered"}"#);
+    let buzon = std::fs::read_to_string(m.root.join("PM-x.md")).unwrap_or_default();
+    assert!(
+        buzon.contains(&format!("[listo] {ID} {}", m.tip)),
+        "{buzon}"
+    );
+    let (rc, out2, err) = m.entregar(ID, &["--commit", &sha, "--completo"]);
+    assert_eq!(rc, 0, "{out2}{err}");
+    let reentrega: Value =
+        serde_json::from_str(out2.trim()).map_err(|e| format!("reentrega: {e}"))?;
+    assert_eq!(reentrega["status"], json!("delivered"), "{reentrega}");
+    assert_eq!(reentrega["commit"], json!(m.tip), "{reentrega}");
+    Ok(())
+}
+
+/// Criterion 4: the ticket deletes Python code (single net criterion).
+#[test]
+fn neto_python_is_negative() -> Result<(), String> {
+    let raiz = repo_root();
+    for muerto in [
+        "scripts/worktree/delivery.py",
+        "scripts/worktree/base_red.py",
+    ] {
+        if raiz.join(muerto).exists() {
+            return Err(format!("{muerto} sigue en el árbol"));
+        }
+    }
+    let cli = std::fs::read_to_string(raiz.join("scripts/cli/dev_worktree.py"))
+        .map_err(|e| e.to_string())?;
+    if cli.lines().count() >= 121 {
+        return Err("dev_worktree.py no se achicó tras perder la rama entregar".to_string());
+    }
+    Ok(())
+}
