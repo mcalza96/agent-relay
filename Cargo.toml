@@ -64,3 +64,12 @@ split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]
 debug = false
+
+# SKILL-AL-DIA-LIVIANO: the installed skill's own build (`skill_al_dia`).
+# Incremental, lightly optimized: a CLI that waits on git/gh does not need
+# opt-level 3, and the per-merge rebuild drops from ~15 s to a few.
+[profile.skill]
+inherits = "release"
+opt-level = 1
+incremental = true
+codegen-units = 256

@@ -50,6 +50,10 @@ pub enum Efecto {
     Superseder { id: String, motivo: String },
     /// Its PR was closed without merge; an open PR carries the same head.
     Relevar { id: String, pr: u64, nuevo: u64 },
+    /// A delivered rework retires its predecessor: the old request is
+    /// discarded through the PMs' own path so the next `Registrar` pass
+    /// registers the rework without waiting on a PM.
+    Reemplazar { viejo: String, nuevo: String },
 }
 
 /// Evidence the decision reads; the test double answers from tables.
@@ -75,6 +79,21 @@ pub trait Vista {
     /// delivered commit out of main's ancestry, so [`Vista::en_main`] misses it.
     fn pr_mergeada(&self, _datos: &Value) -> Option<String> {
         None
+    }
+    /// A green delivery-gate row over the receipt's commit. Default: none
+    /// (fail closed, the rework waits).
+    fn entrega_verde(&self, _datos: &Value) -> bool {
+        false
+    }
+    /// A merge of the request running or queued in the gate queue.
+    /// Default: assumed (fail closed, the predecessor stays).
+    fn merge_en_cola(&self, _datos: &Value) -> bool {
+        true
+    }
+    /// The request is a retry of its ticket (`--retry`). Default: the
+    /// receipt itself says so; production also reads the launch log.
+    fn es_rework(&self, datos: &Value) -> bool {
+        es_verdad(datos.get("retry"))
     }
 }
 
@@ -238,6 +257,25 @@ fn abierto(datos: &Value) -> bool {
     matches!(texto(datos, "status"), Some("delivered" | "verified"))
 }
 
+/// A truthy receipt value: anything but null, false or blank.
+fn es_verdad(valor: Option<&Value>) -> bool {
+    match valor {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// Age order of a receipt: the `created` stamp when it parses, else 0, with
+/// the id breaking ties (ids embed the launch timestamp, so the oldest
+/// request of a ticket sorts first either way).
+fn antiguedad<'a>(datos: &'a Value, id: &'a str) -> (f64, &'a str) {
+    (
+        crate::reglas::epoch(datos.get("created")).unwrap_or(0.0),
+        id,
+    )
+}
+
 /// A merge younger than the grace is being closed by `mergear`.
 fn en_gracia(datos: &Value, ahora: f64, gracia_s: f64) -> bool {
     let mergeado = texto(datos, "merged_at")
@@ -322,7 +360,86 @@ pub fn decidir(
             }),
         }
     }
+    let tocados: BTreeSet<String> = efectos
+        .iter()
+        .filter_map(|e| match e {
+            Efecto::Cerrar { id, .. }
+            | Efecto::Descartar { id, .. }
+            | Efecto::Relevar { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    efectos.extend(decidir_reemplazos(recibos, vista, &tocados));
     efectos
+}
+
+/// A delivered rework (`--retry`) with a green delivery gate over its commit
+/// retires its predecessor by itself: one [`Efecto::Reemplazar`] per rework,
+/// naming the oldest delivered receipt of the same ticket that still holds a
+/// registered PR and has no merge running or queued. Line requests are out
+/// of scope and never pair. Receipts that already carry another effect stay
+/// out, so a request is never closed and replaced on the same pass.
+fn decidir_reemplazos(
+    recibos: &[(String, Value)],
+    vista: &dyn Vista,
+    tocados: &BTreeSet<String>,
+) -> Vec<Efecto> {
+    let mut por_ticket: BTreeMap<String, Vec<(&String, &Value)>> = BTreeMap::new();
+    for (id, datos) in recibos {
+        if tocados.contains(id) || texto(datos, "status") != Some("delivered") {
+            continue;
+        }
+        if texto(datos, "linea").is_some() {
+            continue;
+        }
+        let ticket = texto(datos, "ticket").unwrap_or(id);
+        por_ticket
+            .entry(ticket.to_string())
+            .or_default()
+            .push((id, datos));
+    }
+    let mut efectos = Vec::new();
+    for grupo in por_ticket.values() {
+        let mut ordenado = grupo.clone();
+        ordenado.sort_by(|a, b| {
+            antiguedad(a.1, a.0)
+                .0
+                .total_cmp(&antiguedad(b.1, b.0).0)
+                .then_with(|| a.0.cmp(b.0))
+        });
+        for (nuevo_id, nuevo) in &ordenado {
+            if tocados.contains(*nuevo_id) || !vista.es_rework(nuevo) {
+                continue;
+            }
+            if !vista.entrega_verde(nuevo) {
+                continue;
+            }
+            let viejo = ordenado.iter().find(|(vid, v)| {
+                *vid != *nuevo_id
+                    && texto(v, "status") == Some("delivered")
+                    && v.get("pr").and_then(Value::as_u64).is_some_and(|n| n > 0)
+                    && anciano(v, vid, nuevo, nuevo_id)
+                    && !vista.merge_en_cola(v)
+            });
+            if let Some((vid, _)) = viejo {
+                efectos.push(Efecto::Reemplazar {
+                    viejo: (*vid).clone(),
+                    nuevo: (*nuevo_id).clone(),
+                });
+            }
+        }
+    }
+    efectos
+}
+
+/// `candidato` is strictly older than `nuevo`: by `created` when both parse,
+/// else by id (which embeds the launch timestamp).
+fn anciano(candidato: &Value, candidato_id: &str, nuevo: &Value, nuevo_id: &str) -> bool {
+    let (vc, vn) = (
+        antiguedad(candidato, candidato_id),
+        antiguedad(nuevo, nuevo_id),
+    );
+    vc.0.total_cmp(&vn.0).then_with(|| vc.1.cmp(vn.1)) == std::cmp::Ordering::Less
 }
 
 /// C5: receipts that will never deliver (no commit, no gate, no wait) whose
@@ -346,6 +463,19 @@ pub fn decidir_huerfanos(
         .map(|(id, _)| Efecto::Superseder {
             id: id.clone(),
             motivo: "ticket cerrado sin commits".to_string(),
+        })
+        .collect()
+}
+
+/// Owner PM per request id from the launch log (receipts carry no `pm`).
+fn duenos_del_registro(inbox: &Path) -> BTreeMap<String, String> {
+    crate::proyeccion::recibos::leer_registro(inbox)
+        .into_iter()
+        .filter_map(|e| {
+            Some((
+                e.get("id")?.as_str()?.to_string(),
+                e.get("pm")?.as_str()?.to_string(),
+            ))
         })
         .collect()
 }
@@ -392,6 +522,7 @@ pub fn pasar_con_memoria(
         })
         .collect();
     let mut salida = SalidaPaso::default();
+    let pms = duenos_del_registro(inbox);
     let huerfanos = decidir_huerfanos(&recibos, vista, inbox.parent().unwrap_or(inbox));
     for efecto in decidir(&recibos, vista, ahora, gracia_s)
         .into_iter()
@@ -401,7 +532,8 @@ pub fn pasar_con_memoria(
             Efecto::Cerrar { id, .. }
             | Efecto::Descartar { id, .. }
             | Efecto::Superseder { id, .. }
-            | Efecto::Relevar { id, .. } => id.as_str(),
+            | Efecto::Relevar { id, .. }
+            | Efecto::Reemplazar { viejo: id, .. } => id.as_str(),
             Efecto::CerrarLinea { .. } => "",
         };
         let datos = recibos
@@ -416,6 +548,22 @@ pub fn pasar_con_memoria(
             Ok(()) => {
                 salida.lineas.push(format!("reconciliar: {efecto:?}"));
                 salida.ok += 1;
+                if let Efecto::Reemplazar { viejo, nuevo } = &efecto {
+                    let pr = datos.get("pr").and_then(Value::as_u64).unwrap_or(0);
+                    let ticket = texto(&datos, "ticket").unwrap_or(viejo).to_string();
+                    let pm = pms
+                        .get(viejo)
+                        .cloned()
+                        .or_else(|| texto(&datos, "pm").map(str::to_string))
+                        .unwrap_or_else(|| "PO".to_string());
+                    salida.avisos.push((
+                        pm,
+                        ticket,
+                        format!(
+                            "{viejo} reemplazado por {nuevo}; #{pr} cerrada; registro en curso"
+                        ),
+                    ));
+                }
             }
             Err(e) => {
                 memoria.recordar(&efecto, &datos);
@@ -434,6 +582,32 @@ pub fn pasar_con_memoria(
     salida
 }
 
+/// `descartar` retires the branch and worktree but leaves the PR open: close
+/// it here with a comment naming the rework, so the next `Registrar` pass
+/// registers the rework instead of hitting the foreign-registration reject.
+/// Already closed, unregistered or unreadable PRs need nothing.
+pub fn cerrar_pr_del_viejo(gh: &mut dyn GitHub, datos: &Value, nuevo: &str) -> Result<(), String> {
+    let pr = datos.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
+    let Some(pr) = pr else { return Ok(()) };
+    let Some(abierta) = pr_de_forja(gh, datos) else {
+        return Ok(());
+    };
+    if abierta.get("state").and_then(Value::as_str) != Some("open") {
+        return Ok(());
+    }
+    let proyecto = texto(datos, "project").unwrap_or("");
+    let nombre = texto(datos, "pr_repo")
+        .map(str::to_string)
+        .or_else(|| gh.nombre_forja(proyecto).ok());
+    let Some(nombre) = nombre else { return Ok(()) };
+    gh.cerrar_pr(
+        &nombre,
+        pr,
+        &format!("Replaced by its rework {nuevo}; closing so the rework registers."),
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// Real evidence: `git` over the project and the forge through `gh`.
 /// One pass asks the forge once per PR: `pr_cerrada` and `pr_mergeada`
 /// share the answer.
@@ -441,6 +615,9 @@ pub struct VistaReal<'a, G: GitHub> {
     /// Forge client.
     pub gh: &'a G,
     prs: RefCell<BTreeMap<(String, u64), Option<Value>>>,
+    /// Gestion dir: the rework checks read its launch log, gate book and
+    /// gate queue. Empty in tests (fail closed); production sets it.
+    gestion: Option<PathBuf>,
 }
 
 impl<'a, G: GitHub> VistaReal<'a, G> {
@@ -449,7 +626,14 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
         Self {
             gh,
             prs: RefCell::new(BTreeMap::new()),
+            gestion: None,
         }
+    }
+
+    /// Point the rework checks at the gestion of this pass.
+    pub fn con_gestion(mut self, gestion: &Path) -> Self {
+        self.gestion = Some(gestion.to_path_buf());
+        self
     }
 
     fn pr(&self, datos: &Value) -> Option<Value> {
@@ -544,6 +728,77 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
             _ => true,
         }
     }
+
+    fn es_rework(&self, datos: &Value) -> bool {
+        if es_verdad(datos.get("retry")) {
+            return true;
+        }
+        let id = texto(datos, "id").unwrap_or("");
+        if id.is_empty() {
+            return false;
+        }
+        let Some(gestion) = self.gestion.as_deref() else {
+            return false;
+        };
+        crate::proyeccion::recibos::leer_registro(&gestion.join("inbox"))
+            .into_iter()
+            .any(|e| e.get("id").and_then(Value::as_str) == Some(id) && es_verdad(e.get("retry")))
+    }
+
+    fn entrega_verde(&self, datos: &Value) -> bool {
+        let (Some(commit), Some(proyecto)) = (texto(datos, "commit"), texto(datos, "project"))
+        else {
+            return false;
+        };
+        if commit.is_empty() || proyecto.is_empty() {
+            return false;
+        }
+        let base = Path::new(proyecto)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let Some(gestion) = self.gestion.as_deref() else {
+            return false;
+        };
+        let libro = gestion.join(".sesiones").join("gates.jsonl");
+        std::fs::read_to_string(&libro)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|fila| fila.get("etapa").and_then(Value::as_str) == Some("entrega"))
+            .filter(|fila| fila.get("sha").and_then(Value::as_str) == Some(commit))
+            .filter(|fila| fila.get("proyecto").and_then(Value::as_str) == Some(base.as_str()))
+            .filter_map(|fila| fila.as_object().cloned())
+            .any(|fila| relay_gate::delivery::green(&fila))
+    }
+
+    fn merge_en_cola(&self, datos: &Value) -> bool {
+        let id = texto(datos, "id").unwrap_or("");
+        if es_verdad(datos.get("merge_queued"))
+            || es_verdad(datos.get("merge_encolado"))
+            || datos.get("merge").is_some_and(|m| !m.is_null())
+        {
+            return true;
+        }
+        let Some(gestion) = self.gestion.as_deref() else {
+            return true;
+        };
+        let Ok(filas) = relay_gate::cola_io::leer(gestion) else {
+            return true;
+        };
+        let pr = datos.get("pr").and_then(Value::as_u64).unwrap_or(0);
+        filas.iter().any(|f| {
+            f.tipo == "merge"
+                && relay_gate::cola::VIVOS.contains(&f.estado.as_str())
+                && (f.resto.get("request_id").and_then(Value::as_str) == Some(id)
+                    || f.resto
+                        .get("origen")
+                        .and_then(|o| o.get("request_id"))
+                        .and_then(Value::as_str)
+                        == Some(id)
+                    || (pr > 0 && f.pr == Some(pr)))
+        })
+    }
 }
 
 /// Real effects: the PO's own CLI for close and discard; the relay is a
@@ -592,6 +847,12 @@ impl Ejecutor for EjecutorReal<'_> {
             }
             Efecto::Relevar { id, pr, nuevo } => {
                 self.proyectar(id, datos, json!({"pr": nuevo, "pr_reemplazado": pr}))
+            }
+            Efecto::Reemplazar { viejo, nuevo } => {
+                let motivo = format!("replaced by its rework {nuevo}");
+                self.correr(&["descartar", "--pedido", viejo, "--motivo", &motivo])?;
+                let mut gh = relay_git::GhCli;
+                cerrar_pr_del_viejo(&mut gh, datos, nuevo)
             }
         }
     }
@@ -669,7 +930,7 @@ impl Paso for PasoReal<'_> {
         let gracia_min =
             relay_config::leer(Path::new(repo)).map_or(30.0, |cfg| cfg.topes.gracia_cierre_min);
         let gh = relay_git::GhCli;
-        let vista = VistaReal::new(&gh);
+        let vista = VistaReal::new(&gh).con_gestion(inbox.parent().unwrap_or(inbox));
         let mut ejecutor = EjecutorReal {
             runner: &mut *self.runner,
             relay: self.relay.clone(),

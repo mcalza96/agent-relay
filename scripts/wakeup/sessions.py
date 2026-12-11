@@ -188,8 +188,31 @@ def _named_mailbox(path: str) -> str | None:
     return os.path.abspath(gestion.inbox_root(repo))
 
 
+def _sesiones_store(db_path=None) -> list[dict]:
+    """Live sessions from the binary (`relay store`, RUST-91B).
+
+    The own harness scopes the read (another harness never owned this
+    store; the deleted driver raised for it). Without config there is no
+    own harness, so nothing lists — like the old `LookupError` path.
+    """
+    try:
+        propio = _propio()
+    except Exception:
+        return []
+    try:
+        from core import rust_puente
+        carga: dict = {"op": "sesiones", "harness": propio}
+        if db_path:
+            carga["db"] = str(db_path)
+        respuesta = rust_puente.llamar("store", carga)
+        filas = respuesta.get("sesiones", [])
+        return [f for f in filas if isinstance(f, dict) and f.get("id")]
+    except Exception:
+        return []
+
+
 def _buzon_por_sesion(root: str, sesion: str, db_path=None) -> tuple[str | None, bool]:
-    from messaging.launch_queue import (contexto_reclamo_puerto, sesiones_puerto,
+    from messaging.launch_queue import (contexto_reclamo_puerto,
                                         turno_puerto)
     from core.receipt_contract import plano as _plano, inbox_mailboxes as _cajas
     sesion = (sesion or "").strip()
@@ -213,7 +236,7 @@ def _buzon_por_sesion(root: str, sesion: str, db_path=None) -> tuple[str | None,
     real = os.path.realpath(root)
     cajas = set(_cajas(root))
     cwd = turno.get("directorio") or ""
-    for s in sesiones_puerto(root):
+    for s in _sesiones_store(db_path):
         if s.get("id") == sesion and s.get("directorio"):
             cwd = s["directorio"]
             break

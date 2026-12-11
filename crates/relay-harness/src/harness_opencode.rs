@@ -220,14 +220,8 @@ impl<A: ApiOpencode> Harness for OpencodeHarness<A> {
 
     fn entregar(&mut self, sesion: &str, aviso: &str) -> bool {
         // Busy never waits: the round ends at once and the sweep retries.
-        if self.ocupada(sesion) {
-            return false;
-        }
-        let datos = serde_json::json!({"text": aviso, "delivery": "queue"}).to_string();
         // Quota or service error: the notice went nowhere, read as unsent.
-        self.api
-            .api("session.prompt", Some(sesion), Some(&datos), &[])
-            .is_ok()
+        crate::despertar_opencode::entregar(&self.tienda, &mut self.api, sesion, aviso)
     }
 
     fn compacto_desde(&self, sesion: &str, ts: f64) -> Option<bool> {

@@ -61,6 +61,10 @@ mod dev_worktree_cerrar_pasos;
 mod dev_worktree_descartar;
 #[path = "cmd/dev_worktree_descartar_linea.rs"]
 mod dev_worktree_descartar_linea;
+#[path = "cmd/dev_worktree_entregar.rs"]
+mod dev_worktree_entregar;
+#[path = "cmd/dev_worktree_entregar_pasos.rs"]
+mod dev_worktree_entregar_pasos;
 #[path = "cmd/dev_worktree_fusionar.rs"]
 mod dev_worktree_fusionar;
 #[path = "cmd/dev_worktree_help.rs"]
@@ -188,6 +192,8 @@ mod status;
 mod status_escrituras;
 #[path = "cmd/status_puente.rs"]
 mod status_puente;
+#[path = "cmd/store.rs"]
+mod store;
 #[path = "cmd/trinquete.rs"]
 mod trinquete;
 #[path = "cmd/turn_end_pendientes.rs"]
@@ -503,6 +509,21 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("signatures")
             .about("friction signatures (native, RUST-84B): <op> --payload-json '{...}'")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // RUST-91B: `store` is the native opencode store reads (bridge only;
+    // the last Python readers of `adapters/opencode/wake.py` call here).
+    toplevel = toplevel.subcommand(
+        Command::new("store")
+            .about("opencode store reads (native, RUST-91B): <op> --payload-json '{...}'")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -838,6 +859,11 @@ fn main() {
             let args = remaining(&matches, subcommand);
             tiempos::salir(sesiones::run(&args));
         }
+        // RUST-91B: `store` is the native opencode store reads (bridge only).
+        "store" => {
+            let args = remaining(&matches, subcommand);
+            tiempos::salir(store::run(&args));
+        }
         // RUST-55: `wake` is fully native; no shape routes to Python.
         "wake" => {
             let args = remaining(&matches, subcommand);
@@ -965,6 +991,8 @@ fn main() {
         "status" => tiempos::salir(status::run(&remaining(&matches, subcommand))),
         // RUST-70-STATUS: the pending projection is native (read-only).
         "pendientes" => tiempos::salir(pendientes::run(&remaining(&matches, subcommand))),
+        // ESTADO-NATIVO: the Python `estado` is gone; it maps onto `pendientes`.
+        "estado" => tiempos::salir(pendientes::estado(&remaining(&matches, subcommand))),
         // RUST-70-STATUS (RUST-71-FOCO): focus files are native.
         "focus" => tiempos::salir(focus::run(&remaining(&matches, subcommand))),
         // RUST-70-STATUS (RUST-72-ARCHIVO): the archive is native.

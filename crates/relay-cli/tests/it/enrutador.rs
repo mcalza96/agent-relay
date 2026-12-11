@@ -161,7 +161,7 @@ fn no_migrado_llega_a_python_con_argv_intacto() {
 #[test]
 fn con_marca_no_hay_bucle() {
     let falso = Falso::nuevo();
-    let (codigo, log) = falso.corre(&["estado", "--help"], Some("1"), "0");
+    let (codigo, log) = falso.corre(&["barrido_maquina", "--help"], Some("1"), "0");
     assert_eq!(codigo, 0, "el código de salida es el de Python");
     assert_eq!(
         log.matches("--- invocacion").count(),
@@ -170,7 +170,7 @@ fn con_marca_no_hay_bucle() {
     );
     assert!(log.contains("marca:1"), "la marca sobrevive:\n{log}");
     assert!(
-        log.contains("argv[1]=estado"),
+        log.contains("argv[1]=barrido_maquina"),
         "el subcomando llega:\n{log}"
     );
 }

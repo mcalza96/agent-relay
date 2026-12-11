@@ -1,0 +1,354 @@
+//! Phase 2 and the red-base lane of native `entregar` (RUST-ENTREGAR-NATIVO):
+//! `completar` (receipt write, `[listo]` notice, supersede) and
+//! `base_red.entregar_heredando` (receipt with `rojo_base` when the whole red
+//! already fails on main). Same split as `dev_worktree_cerrar_pasos`.
+
+#![forbid(unsafe_code)]
+
+use relay_engine::delivery::{self};
+use relay_engine::lanzamiento::{entrada, gestion_de};
+use relay_engine::recursos::{on_delivered, on_superseded};
+use relay_git::arbol::{Git, GitCli};
+use relay_request::lineas_descarte::candado_lanzar;
+use relay_request::recibo_escritor::{self, Cambio};
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+
+/// Suffix of every worktree delivery refusal (same literal as Python).
+pub(crate) const SUFIJO: &str =
+    "corrige en este worktree, haz commit y vuelve a entregar; no es una ronda nueva";
+/// Destination of a delivery without a line (same ref as the gate runner).
+pub(crate) const MAIN: &str = "refs/remotes/origin/main";
+/// Receipt states whose dev may still be running (`records.VIVOS`, strict).
+const VIVOS: &[&str] = &["lanzado", "en_gate"];
+
+fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Reads the project's book rows for `tree` with the single green judge.
+/// (Lives here so `dev_worktree_entregar.rs` stays under the 400-line cap.)
+pub(crate) fn filas_verdes(
+    gestion: &Path,
+    nombre: &str,
+    tree: &str,
+) -> Vec<relay_gate::evidencia::FilaJuez> {
+    let filas: Vec<Value> = std::fs::read_to_string(gestion.join(".sesiones").join("gates.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|f| f.get("proyecto").and_then(Value::as_str) == Some(nombre))
+        .filter(|f| f.get("tree").and_then(Value::as_str) == Some(tree))
+        .collect();
+    filas
+        .into_iter()
+        .map(|f| {
+            let mut fila = relay_gate::evidencia::FilaJuez::desde_valor(&f);
+            fila.verde = relay_gate::delivery::green(&f.as_object().cloned().unwrap_or_default());
+            fila
+        })
+        .collect()
+}
+
+/// Class of the request (`focus.clase_ticket`): `bug` only with a validated
+/// header, else `mejora` (same reader the merge queue uses).
+pub(crate) fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>) -> String {
+    let firmantes: Vec<String> = ["po", "tecnica"]
+        .iter()
+        .filter_map(|r| relay_engine::avisos_real::buzon_de_rol(root, r))
+        .collect();
+    let texto = ticket
+        .and_then(|t| {
+            std::fs::read_dir(gestion)
+                .ok()?
+                .flatten()
+                .map(|e| e.path().join("tickets").join(format!("{t}.md")))
+                .filter(|p| p.is_file())
+                .min()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+        })
+        .unwrap_or_default();
+    relay_board::focus::clase_ticket(&texto, &firmantes)
+}
+
+/// Ref the delivery lands on: the request's line branch, else main.
+pub(crate) fn destino(root: &Path, entry: &Value) -> Result<String, String> {
+    match texto(entry, "linea") {
+        "" => Ok(MAIN.to_string()),
+        linea => {
+            let abs = if root.is_absolute() {
+                root.to_path_buf()
+            } else {
+                std::env::current_dir()
+                    .map(|c| c.join(root))
+                    .map_err(|e| e.to_string())?
+            };
+            relay_request::lineas::leer(&abs, linea)
+                .map(|fila| format!("refs/heads/{}", texto(&fila, "branch")))
+        }
+    }
+}
+
+/// The notice `[listo]` to the owning PM; a failed send stays loud.
+fn avisar_listo(
+    root: &Path,
+    entry: &Value,
+    id: &str,
+    sha: &str,
+    puerta: &str,
+) -> Result<(), String> {
+    let ticket = texto(entry, "ticket");
+    let ticket = if ticket.is_empty() { id } else { ticket };
+    let envio = relay_avisos::envio::Envio {
+        clase: "tecnico",
+        remitente: "dev_worktree",
+        texto: &format!("[listo] {ticket} {sha} {puerta}"),
+        ticket: Some(id),
+        pr: None,
+        pm: Some(texto(entry, "pm")).filter(|s| !s.is_empty()),
+        objeto: Some(ticket),
+        head: Some(sha),
+        hecho: None,
+    };
+    let entorno = relay_engine::avisos_real::EntornoReal {
+        root: root.to_path_buf(),
+        relay: std::env::current_exe().ok(),
+    };
+    relay_avisos::envio::enviar(root, &envio, &entorno)
+        .map(|_| ())
+        .map_err(|e| format!("delivery without [listo] notice to the PM: {e}"))
+}
+
+/// Interrupts the superseded dev's turn through its harness, like the
+/// Python close did; nothing to stop when no run of `id` is alive.
+fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
+    let entry = entrada(root, id, git)?;
+    if relay_harness::sesion::pids_corrida(id).is_empty() {
+        return Ok(());
+    }
+    let project = PathBuf::from(texto(&entry, "project"));
+    let harness = texto(&entry, "harness");
+    let harness = if harness.is_empty() {
+        crate::dev_worktree_integrar::harness_propio(&project)
+    } else {
+        harness.to_string()
+    };
+    if !(harness.is_empty() || harness == "opencode") {
+        return Err(format!(
+            "no se pudo detener el pedido {id}: el harness {harness} no soporta interrumpir"
+        ));
+    }
+    let sesion = texto(&entry, "session");
+    if !sesion.is_empty() {
+        let binario = relay_harness::lanzar_opencode::binario();
+        let _ = relay_harness::sesion::interrumpir_opencode(&binario, sesion);
+    }
+    relay_harness::sesion::pids_corrida(id)
+        .into_iter()
+        .for_each(relay_core::proceso::terminar_arbol);
+    if relay_harness::sesion::pids_corrida(id).is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "no se pudo detener el pedido {id}: sigue vivo; repite"
+        ))
+    }
+}
+
+/// The base the red attributes to: what main had, not the previous attempt.
+fn base_de_main(git: &dyn Git, project: &Path, sha: &str, base: Option<&str>) -> Option<String> {
+    let hallada = git
+        .correr(
+            project,
+            &["merge-tree", "--write-tree", "--no-messages", MAIN, sha],
+        )
+        .ok()
+        .and_then(|_| {
+            git.correr(project, &["rev-parse", MAIN])
+                .ok()
+                .map(|s| s.trim().to_string())
+        })
+        .or_else(|| {
+            git.correr(project, &["merge-base", MAIN, sha])
+                .ok()
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit()));
+    hallada.or_else(|| base.map(str::to_string))
+}
+
+/// Tests of a red detail (`runner.tests_del_detalle`): at most three.
+fn tests_del_detalle(detalle: &str) -> Vec<String> {
+    detalle
+        .split("tests fallidos:")
+        .nth(1)
+        .unwrap_or("")
+        .split(',')
+        .filter_map(|n| {
+            let n = n.trim().replace(" > ", ".");
+            (!n.is_empty()).then_some(n)
+        })
+        .take(3)
+        .collect()
+}
+
+/// Receipt with `rojo_base` when the whole red already fails on main, else
+/// `None` (`base_red.entregar_heredando`, native through `heredado`).
+pub(crate) fn rojo_de_base(
+    root: &Path,
+    id: &str,
+    entry: &Value,
+    sha: &str,
+    detalle: &str,
+    fallos: &[String],
+) -> Result<Option<Value>, String> {
+    let project = PathBuf::from(texto(entry, "project"));
+    let gestion = gestion_de(&project);
+    let base = {
+        let b = texto(entry, "base");
+        (!b.is_empty()).then_some(b)
+    };
+    let mut pruebas: Vec<String> = fallos.to_vec();
+    if pruebas.is_empty() {
+        pruebas = tests_del_detalle(detalle);
+    }
+    if pruebas.is_empty() || base.is_none() {
+        return Ok(None);
+    }
+    let tool = crate::enrutador::raiz_repo().unwrap_or_else(|| project.clone());
+    let pedido = match relay_gate::heredado::pedido(
+        &project,
+        &gestion,
+        &tool,
+        &base_de_main(&GitCli, &project, sha, base).unwrap_or_default(),
+        &pruebas,
+    ) {
+        Ok(p) => p,
+        Err(_) => return Ok(None),
+    };
+    if pedido.base.is_empty() {
+        return Ok(None);
+    }
+    let en_base = relay_gate::heredado::fallan_en_base(&pedido, &GitCli);
+    let heredados = relay_gate::heredado::heredados(&pruebas, en_base.as_ref());
+    let Some(heredados) = heredados else {
+        return Ok(None);
+    };
+    let puerta_txt = format!("gate rojo heredado de la base: {}", heredados.join(", "));
+    completar(root, id, sha, &puerta_txt)?;
+    let mut datos = Map::new();
+    datos.insert(
+        "rojo_base".into(),
+        json!({"tests": heredados, "base": pedido.base}),
+    );
+    datos.insert(
+        "preexistente".into(),
+        Value::String(format!(
+            "rojo heredado de la base: {}",
+            heredados.join(", ")
+        )),
+    );
+    Ok(Some(recibo_escritor::actualizar(
+        root,
+        id,
+        &Cambio {
+            a: None,
+            datos,
+            ..Cambio::default()
+        },
+        "relay-cli",
+    )?))
+}
+
+/// Phase 2: revalidates the HEAD under the launch lock and writes the
+/// receipt; idempotent per SHA. The inherited frontera violations always
+/// travel empty (see the module docs): no AST runs in-process.
+pub(crate) fn completar(
+    root: &Path,
+    id: &str,
+    sha: &str,
+    nombre_puerta: &str,
+) -> Result<Value, String> {
+    let git = GitCli;
+    let entry = delivery::live_entry(entrada(root, id, &git)?)?;
+    let project = PathBuf::from(texto(&entry, "project"));
+    let dir = PathBuf::from(texto(&entry, "directory"));
+    let base = texto(&entry, "base").to_string();
+    let sha = delivery::resolve(&git, &project, sha)?;
+    {
+        let _guardia = candado_lanzar(root)?;
+        let cabeza = git
+            .correr(&dir, &["rev-parse", "HEAD"])
+            .map_err(|e| e.to_string())?;
+        if cabeza.trim() != sha || sha == base {
+            return Err("el HEAD cambió durante el gate; repite la entrega".to_string());
+        }
+        git.correr(&project, &["merge-base", "--is-ancestor", &base, &sha])
+            .map_err(|e| e.to_string())?;
+        if let Some(previo) = delivery::prior(root, id, &sha)? {
+            return Ok(previo);
+        }
+    }
+    let mut campos = Map::new();
+    for k in [
+        "project",
+        "branch",
+        "base",
+        "gestion",
+        "directory",
+        "session",
+    ] {
+        if let Some(v) = entry.get(k) {
+            campos.insert(k.into(), v.clone());
+        }
+    }
+    if let Some(linea) = entry.get("linea") {
+        campos.insert("linea".into(), linea.clone());
+    }
+    campos.insert("commit".into(), Value::String(sha.clone()));
+    let foto = recibo_escritor::leer_recibo(root, id);
+    if let Err(e) = avisar_listo(root, &entry, id, &sha, nombre_puerta) {
+        eprintln!("entregar: [listo] notice to the PM failed ({e}); delivery not recorded");
+        return Err(e);
+    }
+    let vigente = recibo_escritor::actualizar(
+        root,
+        id,
+        &Cambio {
+            a: Some("delivered".into()),
+            datos: campos,
+            esperado: foto,
+            ..Cambio::default()
+        },
+        "relay-cli",
+    )?;
+    let _ = on_delivered(root, id, &git);
+    for prev in delivery::superseded(
+        root,
+        &entry,
+        id,
+        &relay_engine::proyeccion::recibos::leer_registro(root),
+    ) {
+        let pid = texto(&prev, "id").to_string();
+        let viva = recibo_escritor::leer_recibo(root, &pid)
+            .and_then(|r| r.get("status").and_then(Value::as_str).map(str::to_string))
+            .is_some_and(|s| VIVOS.contains(&s.as_str()));
+        if viva {
+            let _ = detener(root, &pid, &git);
+        }
+        let mut datos = Map::new();
+        datos.insert("superseded_by".into(), Value::String(id.to_string()));
+        let _ = recibo_escritor::actualizar(
+            root,
+            &pid,
+            &Cambio {
+                a: Some("superseded".into()),
+                datos,
+                ..Cambio::default()
+            },
+            "relay-cli",
+        );
+        let _ = on_superseded(root, &pid, &git);
+    }
+    Ok(vigente)
+}

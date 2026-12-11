@@ -18,25 +18,8 @@ except ImportError:
     gestion = None  # type: ignore
 
 
-# Store reads live in the row's own driver (canonical in
-# relay-harness/src/sesion.rs). The route and the harness name come from
-# the port as data, so governed code spells neither paths nor harnesses.
-
-
-def _driver():
-    import harness as puerto
-    return puerto.driver_wake(puerto.propio())
-
-
-def sesiones_puerto(root: str) -> list[dict]:
-    try:
-        sesiones = getattr(_driver(), "_store_sesiones", None)
-        if not callable(sesiones):
-            return []
-        filas = sesiones()
-        return [f for f in filas if isinstance(f, dict) and f.get("id")]
-    except Exception:
-        return []
+# Store reads live in the binary (`relay store`, RUST-91B): the opencode
+# adapter owned its base, and the adapter is gone. No driver import here.
 
 
 def turno_puerto(root: str, sid: str) -> dict:
@@ -45,16 +28,6 @@ def turno_puerto(root: str, sid: str) -> dict:
 
 def contexto_reclamo_puerto(root: str, sid: str) -> dict | None:
     return None
-
-
-def estado_puerto(root: str, sid: str) -> str | None:
-    try:
-        estado = getattr(_driver(), "_store_sesion_estado", None)
-        if not callable(estado):
-            return None
-        return estado(sid)
-    except Exception:
-        return None
 
 
 def ms_de(valor) -> float | None:
