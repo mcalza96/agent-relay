@@ -38,10 +38,6 @@ pub struct Candidato {
     pub semilla: bool,
     /// `(position, mother)` among the ids sharing its `**Madre:**`, if any.
     pub hijo: Option<(usize, String)>,
-    /// The clash table restricted to this ticket's files: file → lines → tickets.
-    pub solape: BTreeMap<String, BTreeMap<String, Vec<String>>>,
-    /// Clash with requests without a line: file → tickets.
-    pub sin_linea: BTreeMap<String, Vec<String>>,
 }
 
 /// Everything the query reads: candidates plus the shared tables.
@@ -60,8 +56,6 @@ pub struct Proyeccion {
     pub duenos: BTreeMap<String, String>,
     /// Open line → integrated tickets.
     pub integrados: BTreeMap<String, BTreeSet<String>>,
-    /// Open lines already holding five integrated requests.
-    pub lineas_llenas: BTreeSet<String>,
     /// `registros por línea`: files that never clash nor freeze.
     pub registros_linea: BTreeSet<String>,
     /// Machine quota (`records.puede_lanzar`) resolved by the feeder.
@@ -162,12 +156,6 @@ fn motivo_orden(c: &Candidato) -> Option<Motivo> {
 
 #[allow(clippy::too_many_lines)]
 fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
-    let tocados: BTreeSet<String> = c
-        .archivos
-        .iter()
-        .filter(|a| !proyeccion.registros_linea.contains(a.as_str()))
-        .cloned()
-        .collect();
     let pm_inicial = pm_de_lane(&c.lane, &proyeccion.pms);
     let linea_pm = pm_inicial.as_ref().and_then(|pm| {
         proyeccion
@@ -178,7 +166,7 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
             .min()
             .cloned()
     });
-    let mut pm = pm_inicial;
+    let pm = pm_inicial;
     let mut motivo: Option<Motivo> = None;
     let mut cumplidas: Vec<String> = Vec::new();
     if let Some(m) = motivo_orden(c) {
@@ -202,62 +190,6 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
             motivo = Some(Motivo::Espera { detalle: primera });
         } else if let Some(texto) = c.congelado.clone() {
             motivo = Some(Motivo::Congelado { texto });
-        } else {
-            let choque: Vec<String> = tocados
-                .iter()
-                .filter(|a| {
-                    c.solape.contains_key(a.as_str()) || c.sin_linea.contains_key(a.as_str())
-                })
-                .cloned()
-                .collect();
-            if !choque.is_empty() {
-                let mut por_linea: BTreeMap<Option<String>, BTreeSet<String>> = BTreeMap::new();
-                for a in &choque {
-                    if let Some(lineas) = c.solape.get(a) {
-                        for (nombre, tickets) in lineas {
-                            por_linea
-                                .entry(Some(nombre.clone()))
-                                .or_default()
-                                .extend(tickets.iter().cloned());
-                        }
-                    }
-                    if let Some(otros) = c.sin_linea.get(a) {
-                        por_linea
-                            .entry(None)
-                            .or_default()
-                            .extend(otros.iter().cloned());
-                    }
-                }
-                if por_linea.len() > 1 {
-                    let mut nombres: Vec<String> = por_linea
-                        .keys()
-                        .map(|n| n.clone().unwrap_or_else(|| "sin línea".to_string()))
-                        .collect();
-                    nombres.sort_by(|a, b| {
-                        (a == "sin línea", a.clone()).cmp(&(b == "sin línea", b.clone()))
-                    });
-                    motivo = Some(Motivo::SolapeLineas { lineas: nombres });
-                } else if let Some((nombre, tickets)) = por_linea.into_iter().next() {
-                    let integrados = nombre.as_deref().map_or_else(BTreeSet::new, |n| {
-                        proyeccion.integrados.get(n).cloned().unwrap_or_default()
-                    });
-                    let espera: Vec<String> = tickets.difference(&integrados).cloned().collect();
-                    if let Some(primero) = espera.iter().min().cloned() {
-                        motivo = Some(Motivo::EsperaEnLinea {
-                            ticket: primero,
-                            linea: nombre,
-                        });
-                    } else if let Some(n) = nombre {
-                        if proyeccion.lineas_llenas.contains(&n) {
-                            motivo = Some(Motivo::LineaLlena { linea: n });
-                        } else {
-                            pm = proyeccion.duenos.get(&n).cloned().or(pm);
-                        }
-                    }
-                }
-            } else if c.archivos.is_empty() {
-                motivo = Some(Motivo::SinArchivos);
-            }
         }
     }
     let lanzable = motivo.is_none();

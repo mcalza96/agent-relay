@@ -193,11 +193,22 @@ mod tests {
             Err("rechazo".into())
         );
         // A second descriptor takes the flock at once: released both times.
+        // A short retry absorbs the macOS transient where a concurrent spawn
+        // in this process briefly holds the just-released lock (WouldBlock
+        // with nobody else on the file); a stuck lock still fails below.
         let otro = std::fs::OpenOptions::new()
             .append(true)
             .open(root.join(".lanzar").join(".lanzar.lock"))
             .map_err(|e| e.to_string())?;
-        assert!(otro.try_lock().is_ok());
+        let inicio = std::time::Instant::now();
+        let r = loop {
+            let r = otro.try_lock();
+            if r.is_ok() || inicio.elapsed() > std::time::Duration::from_secs(5) {
+                break r;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert!(r.is_ok());
         Ok(())
     }
 

@@ -127,8 +127,6 @@ fn candidato(ticket: &str) -> Candidato {
         linea_declarada: Some("linea-0".to_string()),
         semilla: false,
         hijo: None,
-        solape: BTreeMap::new(),
-        sin_linea: BTreeMap::new(),
     }
 }
 
@@ -140,7 +138,6 @@ fn proyeccion(candidatos: Vec<Candidato>) -> Proyeccion {
         pms: vec!["PM-linea-0".to_string()],
         duenos: BTreeMap::new(),
         integrados: BTreeMap::new(),
-        lineas_llenas: BTreeSet::new(),
         registros_linea: BTreeSet::new(),
         cupo: Cupo {
             puede: true,
@@ -196,19 +193,6 @@ fn ticket_with_only_discarded_requests_is_launchable() {
 }
 
 #[test]
-fn motivo_choque_en_una_linea() {
-    let mut c = candidato("T-1");
-    c.solape.insert(
-        "src/a.py".to_string(),
-        BTreeMap::from([("linea-0".to_string(), vec!["T-X".to_string()])]),
-    );
-    assert_eq!(
-        motivo_de(&proyeccion(vec![c]), "T-1").as_deref(),
-        Some("espera a T-X en la línea linea-0")
-    );
-}
-
-#[test]
 fn motivo_congelado_copia_el_texto() {
     let texto = "la decisión M-1 congela `src/*.py` y T-1 toca `src/a.py`";
     let mut c = candidato("T-1");
@@ -253,10 +237,7 @@ fn motivo_sin_cupo_cierra_las_lanzables() {
     assert_eq!(por_ticket["T-1"].motivo.as_deref(), Some("sin cupo"));
     assert_eq!(por_ticket["T-1"].avisar, None);
     assert!(por_ticket["T-1"].cumplidas.is_empty());
-    assert_eq!(
-        por_ticket["T-0"].motivo.as_deref(),
-        Some("sin archivos declarados")
-    );
+    assert_eq!(por_ticket["T-0"].motivo.as_deref(), Some("sin cupo"));
     let filas = evaluar(&Proyeccion {
         candidatos: vec![candidato("T-1")],
         cupo: Cupo {
@@ -435,22 +416,6 @@ fn al_cumplirse_avisar_conserva_un_solo_separador() {
         None,
     );
     assert_eq!(aviso.as_deref(), Some("avisar:claude"));
-}
-
-#[test]
-fn diff_de_dos_lineas_abiertas_bloquea_por_solape() {
-    let mut c = candidato("T-1");
-    c.solape.insert(
-        "src/a.py".to_string(),
-        BTreeMap::from([
-            ("a".to_string(), vec!["T-X".to_string()]),
-            ("b".to_string(), vec!["T-Y".to_string()]),
-        ]),
-    );
-    assert_eq!(
-        motivo_de(&proyeccion(vec![c]), "T-1").as_deref(),
-        Some("solapa en líneas abiertas a, b")
-    );
 }
 
 #[cfg(unix)]

@@ -9,12 +9,6 @@ import sys  # guarda __main__: sys.exit
 import core.config as _gestion
 from worktree import close as _cierre
 from worktree import delivery as _entrega
-# Puente para lectores en tiempo de ejecución que no se tocan en este corte:
-# scripts/relay.py inbox (line), scripts/relay.py gestion y el binario
-# `relay stale_worktrees` (metadata, PY-CUT-SWEEP-R2).
-# `prepare` se fue con el lanzador nativo (RUST-68).
-# No son superficie para tests: test_corte_dw.py prohíbe parchear dev_worktree.
-from worktree.state import SOLO_LECTURA, close_sin_merge_command, lane, line, metadata  # noqa: F401
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,8 +17,8 @@ def main(argv: list[str] | None = None) -> int:
     from core import main as refmain
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="action", required=True)
-    # RUST-66 A2: `retener`/`soltar`, RUST-90-ESTADO: `integrar`, RUST-66 B: `registrar-pr` and `aprobar`, and paso 2a: `registrar-preview` are served by `relay dev_worktree` (Rust).
-    for action in ("entregar", "reubicar", "cerrar", "descartar"):
+    # RUST-66 A2: `retener`/`soltar`, RUST-90-ESTADO: `integrar`, RUST-66 B: `registrar-pr` and `aprobar`, and paso 2a: `registrar-preview` are served by `relay dev_worktree` (Rust). `reubicar` is native too.
+    for action in ("entregar", "cerrar", "descartar"):
         parser = sub.add_parser(action)
         parser.add_argument("root", help="directorio inbox, no su carpeta padre")
         parser.add_argument("--completo", action="store_true",
@@ -35,20 +29,13 @@ def main(argv: list[str] | None = None) -> int:
             who.add_argument("--linea", help="todos los pedidos integrados a la línea")
         else:
             parser.add_argument("--pedido", required=True)
-        if action == "reubicar":
-            mode = parser.add_mutually_exclusive_group()
-            mode.add_argument("--continuar", action="store_true", help="tras resolver conflictos y git add")
-            mode.add_argument("--abortar", action="store_true", help="vuelve a la entrega original")
-        elif action in ("entregar", "cerrar"):
+        if action in ("entregar", "cerrar"):
             parser.add_argument("--commit" if action == "entregar" else "--integrado", required=action == "entregar")
             if action == "entregar":
                 parser.add_argument("--regate", metavar="MOTIVO", default=None,
                                     help="fuerza correr la suite aunque haya rojo cacheado; el motivo queda en la fila"); parser.add_argument("--revisar", action="store_true", help="every delivery rule at once; no gate, no receipt")
             if action == "cerrar":
                 parser.add_argument("--sincronizar", action="store_true")
-                parser.add_argument("--sin-merge", action="store_true",
-                                    help="ticket con Lane «solo lectura»: retira worktree y rama sin merge")
-                parser.add_argument("--reporte", help="con --sin-merge: el reporte en gestión")
         elif action == "descartar":
             parser.add_argument("--motivo", required=True)
             parser.add_argument("--detener", action="store_true",
@@ -64,15 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.action == "entregar":
             result = _entrega.deliver(args.root, args.pedido, args.commit, os.getcwd(), regate=args.regate, revisar=args.revisar)
-        elif args.action == "reubicar":
-            result = _cierre.rebase(args.root, args.pedido, "",
-                "continuar" if args.continuar else "abortar" if args.abortar else None)
         elif args.action == "descartar":
             result = _cierre.descartar(args.root, args.pedido, args.motivo, "", detener=args.detener)
-        elif args.sin_merge:
-            if not args.pedido or not args.reporte or args.integrado:
-                raise ValueError("--sin-merge exige --pedido y --reporte, y no lleva --integrado")
-            result = _cierre.close_sin_merge(args.root, args.pedido, args.reporte, "")
         elif not args.integrado:
             raise ValueError("cerrar exige --integrado (o --sin-merge para Lane «solo lectura»)")
         else:

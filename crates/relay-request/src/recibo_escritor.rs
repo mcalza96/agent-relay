@@ -9,6 +9,8 @@ use relay_core::ids::PedidoId;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
+use crate::lineas_descarte::Guardia;
+
 /// Receipts in these states are final: nothing updates them.
 const TERMINALES: &[&str] = &["closed", "discarded"];
 
@@ -192,10 +194,18 @@ pub fn aplicar(id: &str, vigente: Value, cambio: &Cambio) -> Result<Map<String, 
     Ok(vigente)
 }
 
-/// Apply `cambio` to the receipt of `id` under the launch lock and project it.
-pub fn actualizar(root: &Path, id: &str, cambio: &Cambio, actor: &str) -> Result<Value, String> {
+/// Apply `cambio` to the receipt of `id` while the caller holds the launch
+/// lock: same read, compare-and-swap photo and projection as [`actualizar`]
+/// without locking again (locking again in the same process deadlocks on
+/// macOS). Callers without the lock use [`actualizar`].
+pub fn actualizar_con(
+    _guardia: &Guardia,
+    root: &Path,
+    id: &str,
+    cambio: &Cambio,
+    actor: &str,
+) -> Result<Value, String> {
     let pid = PedidoId::nuevo(id).map_err(|e| format!("id inválido ({e})"))?;
-    let _candado = crate::lineas_descarte::candado_lanzar(root)?;
     let ruta = cambio
         .ruta
         .clone()
@@ -248,4 +258,12 @@ pub fn actualizar(root: &Path, id: &str, cambio: &Cambio, actor: &str) -> Result
         &format!("relay-request.recibo#{siguiente}"),
     )
     .map_err(|e| format!("projection of {id} failed: {e}"))
+}
+
+/// Apply `cambio` to the receipt of `id` under the launch lock and project
+/// it. Callers that already hold the lock use [`actualizar_con`] with their
+/// guard instead: locking again in the same process deadlocks on macOS.
+pub fn actualizar(root: &Path, id: &str, cambio: &Cambio, actor: &str) -> Result<Value, String> {
+    let guardia = crate::lineas_descarte::candado_lanzar(root)?;
+    actualizar_con(&guardia, root, id, cambio, actor)
 }

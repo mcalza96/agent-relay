@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from contextlib import suppress
-from pathlib import Path
 import json
 import os
 import sys
@@ -11,15 +10,6 @@ from worktree import evidence as _evidencia
 from worktree.pr_boundary import _conciliar_frontera
 from worktree.state import _commit, _entry, clase_del_pedido, git, receipt
 from core.receipt_contract import avisar as _avisar, transicionar as _transicionar
-
-def _blob(project: str, base: str, relative: str) -> str:
-    """Contenido de una entrada en el commit base; el lote se lee aquí, dentro de la costura."""
-    from worktree.state import _lote_de
-    contenido = _lote_de(project, base).get(relative)
-    if contenido is None:
-        raise ValueError(f"la entrada canónica debe estar commiteada en main: {relative}")
-    return contenido
-
 
 def _motor(op: str, **payload) -> dict:
     from core import rust_puente

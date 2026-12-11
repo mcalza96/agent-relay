@@ -12,8 +12,8 @@
 //!   with the preview worktree too.
 //!
 //! Then an open line left without live requests nor an open PR is discarded.
-//! `--detener` (interrupting the dev's turn) goes through the Python harness
-//! port until the harness chain (RUST-55) and then calls this command.
+//! `--detener` first stops the dev: its turn is interrupted through the
+//! harness and its `opencode run` tree is terminated, then the discard runs.
 
 use crate::dev_worktree_cerrar_pasos::{
     borrar_rama_si_libre, leer, preview_extra, retirar_worktree, texto,
@@ -51,12 +51,12 @@ fn con_sufijo(base: &Path, sufijo: &str) -> PathBuf {
     PathBuf::from(format!("{}{sufijo}", base.display()))
 }
 
-/// Kills a running gate owner and its group (`gate/queue.py::_matar`).
+/// Ends a running gate owner and its whole tree (`gate/queue.py::_matar`):
+/// the owner is a harness whose children (a background `cargo test`, the test
+/// binary, the `relay` it spawns) outlive a bare PID kill.
 fn matar(pid: i64) {
-    for blanco in [format!("-{pid}"), pid.to_string()] {
-        let _ = std::process::Command::new("kill")
-            .args(["-9", &blanco])
-            .output();
+    if let Ok(pid) = i32::try_from(pid) {
+        relay_core::proceso::terminar_arbol(pid);
     }
 }
 
@@ -267,7 +267,11 @@ fn retirar_si_huerfana(root: &Path, entry: &Value, hecho: Value) -> Result<Value
     Ok(hecho)
 }
 
-/// Pre-delivery exit (`delivery.abort`) and the `descartado` receipt.
+/// Pre-delivery exit (`delivery.abort`) and the `descartado` receipt. The
+/// launch lock covers the receipt check, the retirement and the `descartado`
+/// write, so a concurrent delivery cannot slip between the check and the
+/// write; it drops before `retirar_si_huerfana`, which takes the lock again
+/// to discard the line.
 fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
     {
         let _candado = candado_lanzar(root)?;
@@ -366,6 +370,48 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
 }
 
 /// Retires request `id` with `motivo`; idempotent.
+/// `--detener` (`state._detener`): interrupts the dev's turn through its
+/// harness and terminates its `opencode run` tree. A request never launched
+/// has nothing to stop. Only opencode is supported; another harness fails
+/// with a message instead of signalling a guessed PID.
+fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
+    let entry = match entrada(root, id, git) {
+        Err(e) if e == SIN_LANZAMIENTO => return Ok(()),
+        r => r?,
+    };
+    let vivos = relay_harness::sesion::pids_corrida(id);
+    if vivos.is_empty() {
+        return Ok(());
+    }
+    let project = PathBuf::from(texto(&entry, "project"));
+    let harness = match texto(&entry, "harness") {
+        "" => harness_propio(&project),
+        h => h.to_string(),
+    };
+    if !(harness.is_empty() || harness == "opencode") {
+        return Err(format!(
+            "no se pudo detener el pedido {id}: el harness {harness} no soporta interrumpir"
+        ));
+    }
+    let sesion = texto(&entry, "session");
+    if !sesion.is_empty() {
+        let binario = relay_harness::lanzar_opencode::binario();
+        // A failed interrupt is not fatal: the tree is terminated below.
+        let _ = relay_harness::sesion::interrumpir_opencode(&binario, sesion);
+    }
+    vivos
+        .into_iter()
+        .for_each(relay_core::proceso::terminar_arbol);
+    let quedan = relay_harness::sesion::pids_corrida(id);
+    if quedan.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "no se pudo detener el pedido {id}: siguen vivos {quedan:?}; repite"
+        ))
+    }
+}
+
 pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
     let motivo = motivo.trim();
     if motivo.is_empty() {
@@ -436,6 +482,12 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     let root = std::path::absolute(root).unwrap_or_else(|_| PathBuf::from(root));
+    if args.iter().any(|a| a == "--detener") {
+        if let Err(e) = detener(&root, id, &GitCli) {
+            eprintln!("error: {e}");
+            return 2;
+        }
+    }
     match descartar(&root, id, motivo, &GitCli) {
         Ok(v) => {
             if args.iter().any(|a| a == "--completo") {

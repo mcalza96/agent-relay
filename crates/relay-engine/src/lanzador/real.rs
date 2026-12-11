@@ -85,10 +85,12 @@ impl<G: Git> Real<'_, G> {
         PathBuf::from(s(entry, "_path"))
     }
 
-    /// Spawns `relay lanzar vigia` for the dev, detached from the launcher.
+    /// Spawns `relay lanzar vigia` detached from the launcher; a reaper
+    /// thread waits for it so it never lingers as a zombie.
     fn vigilar(&self, entry: &Value, sid: &str, pid: u32, salida: &Path) {
         let Some(relay) = self.relay else { return };
-        let _ = Command::new(relay)
+        let mut mando = Command::new(relay);
+        mando
             .args(["lanzar", "vigia"])
             .arg(self.root)
             .args([
@@ -105,8 +107,8 @@ impl<G: Git> Real<'_, G> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(0)
-            .spawn();
+            .process_group(0);
+        let _ = relay_core::proceso::soltar(&mut mando);
     }
 }
 

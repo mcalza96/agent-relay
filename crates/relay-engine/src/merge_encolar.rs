@@ -159,7 +159,7 @@ pub fn despertar_drenador(gestion: &Path, relay: &Path) {
         }
         cmd.stderr(log);
     }
-    let _ = cmd.spawn();
+    let _ = relay_core::proceso::soltar(&mut cmd);
 }
 
 /// Prechecks, then queues the merge row and wakes the drainer.

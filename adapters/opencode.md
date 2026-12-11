@@ -134,4 +134,4 @@ of a call from `$.state.content`. Tested on opencode 2.2.5 (2026-11-04): on SIM-
 - **Lo que sigue en el plugin.** Solo el reap. El despertar del PM al llegar un mensaje lo lanza
   `inbox.send` en su propio proceso, que espera si la sesión está ocupada y sale
   (DESPERTAR-POR-EVENTO); el plugin ya no observa el buzón. El reap sigue disparándose desde
-  el `setInterval` de 60 s hasta REAP-EN-FONDO; `wake.py --reap` revalida el liderazgo en Python.
+  el `setInterval` de 60 s hasta REAP-EN-FONDO; el reap lo hace el motor nativo.

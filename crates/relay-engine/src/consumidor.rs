@@ -169,7 +169,8 @@ impl Maquina for MaquinaReal {
         let Some((prog, args)) = argv.split_first() else {
             return false;
         };
-        Command::new(prog)
+        let mut mando = Command::new(prog);
+        mando
             .args(args)
             .env_clear()
             .envs(env.iter().cloned())
@@ -177,9 +178,9 @@ impl Maquina for MaquinaReal {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .is_ok()
+            .process_group(0);
+        // A reaper thread waits for the child: no zombie stays behind.
+        relay_core::proceso::soltar(&mut mando).is_ok()
     }
     fn yo(&self) -> u32 {
         std::process::id()

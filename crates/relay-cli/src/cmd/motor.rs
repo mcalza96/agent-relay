@@ -83,9 +83,12 @@ pub fn run(args: &[String]) -> i32 {
             let (relay_procesos, relay_umbral) = recursos_paso(&casa);
             let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
             let mut runner_rec = relay_engine::legacy_pass::LiveRunner;
+            let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
             let mut paso = relay_engine::reconciliar::PasoReal {
                 runner: &mut runner_rec,
                 relay: exe.clone(),
+                memoria: &mut memoria,
+                omitidos: 0,
             };
             let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
             let mut reglas = relay_engine::motor_real::PasoMotor {
@@ -324,6 +327,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
     rt.block_on(async move {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
         let huella = casa.join(instalacion::DIR_ESTADO).join("huella.json");
+        let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
         loop {
             if relay_engine::autoexec::debe_autoexec(&exe, &huella) {
                 #[cfg(unix)]
@@ -351,12 +355,15 @@ fn correr(casa: &Path, cada: u64) -> i32 {
             let mut paso = relay_engine::reconciliar::PasoReal {
                 runner: &mut runner_rec,
                 relay: exe.clone(),
+                memoria: &mut memoria,
+                omitidos: 0,
             };
             let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
             let mut reglas = relay_engine::motor_real::PasoMotor {
                 runner: &mut runner_motor,
                 relay: exe.clone(),
             };
+            let inicio = std::time::Instant::now();
             let reporte = daemon::tick(Tick {
                 casa,
                 ahora,
@@ -370,11 +377,24 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
             });
-            println!(
-                "motor: {} proyectos, {} alarmas",
-                reporte.proyectos.len(),
-                reporte.alarmas
-            );
+            let linea = serde_json::json!({
+                "ts": relay_engine::instalacion::instante_de(ahora),
+                "dur_ms": inicio.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                "ms": reporte.ms,
+                "efectos_ok": reporte.efectos_ok,
+                "efectos_fallidos": reporte.efectos_fallidos,
+                "efectos_omitidos": reporte.efectos_omitidos,
+                "proyectos": reporte.proyectos,
+                "alarmas": reporte.alarmas,
+            });
+            if let Ok(mut log) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(casa.join("motor.log"))
+            {
+                use std::io::Write as _;
+                let _ = writeln!(log, "{linea}");
+            }
             instalacion::recortar_log(&casa.join("motor.log"), instalacion::TOPE_LOG);
             tokio::time::sleep(std::time::Duration::from_secs(cada)).await;
         }
