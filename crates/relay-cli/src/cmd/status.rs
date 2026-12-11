@@ -33,19 +33,14 @@ pub(crate) fn uso() -> i32 {
 }
 
 /// Gestion of `raiz`: the dir itself when it carries the board, else the
-/// project config behind it, else the dir itself.
+/// declared one (`SCRUM_GESTION`, `GESTION` or the project config's
+/// `gestion`, as `lanzamiento::gestion_de` resolves it), else the dir itself.
 pub(crate) fn gestion_de(raiz: &str) -> PathBuf {
     let base = PathBuf::from(raiz);
     if base.join("inbox").is_dir() || !filas::tableros(&base, "STATUS.md").is_empty() {
         return base;
     }
-    for var in ["SCRUM_GESTION", "GESTION"] {
-        let crudo = Sistema.var(var).unwrap_or_default();
-        if !crudo.trim().is_empty() {
-            return PathBuf::from(crudo.trim());
-        }
-    }
-    base
+    relay_engine::lanzamiento::gestion_de(&base)
 }
 
 /// `ahora` stamps: `RELAY_AHORA` (tests) or the system clock, `store.FMT` shape.
