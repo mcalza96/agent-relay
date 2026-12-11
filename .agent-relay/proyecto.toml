@@ -52,13 +52,16 @@ gate_entrega = [
 # FRONTERA-Y-FRENO-CHECKS (dueño 2026-12-07: «ok a frontera y freno como checks»):
 # registrar-pr corre estas reglas sobre un árbol limpio del head, como el gate
 # corre sus fases; un rojo no registra y su salida es el motivo.
+# RUST-94: la frontera vive en relay-rules (la impone cargo); el chequeo
+# Python (`worktree.pr_boundary`, con sus reglas `gate/boundary.py` y
+# `scripts/frontera.txt`) se retira con el corte.
 checks_registro = [
-  'PYTHONPATH=scripts python3 -m worktree.pr_boundary "$GATE_BASE" "$GATE_HEAD" "$RELAY_CANDADOS_OK"',
   'relay status sin-retroceso . "$GATE_HEAD" "$RELAY_INBOX" --main "$GATE_BASE" --estado-ok "$RELAY_ESTADO_OK"',
 ]
 # REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
 # línea; no bloquean lanzamientos por choque de Files ni por congelamiento.
-registros_por_linea = ["scripts/frontera.txt", "scripts/capas.txt"]
+# RUST-94: vacía (los dos registros de deuda se borran con el corte).
+registros_por_linea = []
 # Versión mínima de la skill que sabe leer esta carpeta (SKILL.md metadata).
 skill_min = "0.10.0"
 junit = ["reports/junit-rust.xml"]

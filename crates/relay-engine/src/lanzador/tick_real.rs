@@ -188,12 +188,14 @@ impl<G: Git> Tick for TickReal<'_, G> {
         println!("{}", super::tick::omitido(self.root, motivo));
     }
     fn rechazo(&mut self, c: &mut Candidato, harness: &str) -> Option<String> {
-        let puerto =
-            std::fs::read_to_string(skill().join("scripts/harness.py")).unwrap_or_default();
+        // RUST-94: the port constants are frozen in the core
+        // (`relay_rules::capacidades::FUENTE_NATIVA`); no installed skill
+        // ships `scripts/harness.py` anymore.
+        let puerto = relay_rules::capacidades::FUENTE_NATIVA;
         let project = self.project_path(c);
         if let Some(e) = rechazo_harness(
             &skill().join("adapters"),
-            &puerto,
+            puerto,
             c.campo("harness"),
             harness,
             &project,

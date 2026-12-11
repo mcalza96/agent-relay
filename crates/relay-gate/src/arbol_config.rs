@@ -10,8 +10,9 @@ use std::path::Path;
 use crate::arbol_fuente::{contenidos, fuente_de, hash_de, Fuente};
 
 /// Nombres de la config en el árbol (misma precedencia que `config.leer`).
-pub(crate) const RUTA_CONFIG: &str = ".agent-relay/proyecto.toml";
-pub(crate) const RUTA_LEGACY: &str = ".scrum.toml";
+/// `RUST-94` los publica: el `generar` nativo lee la misma fuente.
+pub const RUTA_CONFIG: &str = ".agent-relay/proyecto.toml";
+pub const RUTA_LEGACY: &str = ".scrum.toml";
 const TABLA_PROYECTO: &str = "project";
 
 /// Lee un archivo del árbol en disco; `None` si falta o no se lee.
@@ -41,7 +42,9 @@ fn aplanar(mut mapa: toml::map::Map<String, toml::Value>) -> toml::map::Map<Stri
 
 /// La config fusionada (versionado manda, local sigue, legacy rellena) desde
 /// textos ya leídos; el TOML roto se propaga (fail-closed, como en Python).
-pub(crate) fn fusionar_config(
+/// `RUST-94` la publica: el `generar` nativo completa las claves raíz desde
+/// la misma fusión que escribe el árbol.
+pub fn fusionar_config(
     propio: Option<&str>,
     local: Option<&str>,
     legacy: Option<&str>,

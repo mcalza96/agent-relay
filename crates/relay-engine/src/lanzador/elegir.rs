@@ -119,8 +119,9 @@ pub fn default_dev_harness(project: &Path) -> String {
 /// `pedido` is the harness the request names; `nombre` the one in force
 /// (request or project default); `project` the application checkout, whose
 /// `[roles.dev].harness` is the default an explicit harness must equal to
-/// skip the guard check; `puerto` the source of `scripts/harness.py`
-/// (capability constants).
+/// skip the guard check; `puerto` the frozen port source
+/// (`relay_rules::capacidades::FUENTE_NATIVA`, the capability constants of
+/// the deleted `scripts/harness.py`).
 pub fn rechazo_harness(
     adapters: &Path,
     puerto: &str,

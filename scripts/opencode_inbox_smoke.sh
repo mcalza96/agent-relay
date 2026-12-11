@@ -7,14 +7,14 @@ SKILL=$(cd "$(dirname "$0")/.." && pwd)
 DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT
 mkdir -p "$DIR/.opencode/plugin"
-python3 "$SKILL/scripts/relay.py" install "$DIR"
+relay dist install --repo "$DIR"
 export SCRUM_SKILL="$SKILL"
 (cd "$DIR" && git init -q)
 # the injected line names the mailbox, not the text: the mailbox name is the keyword.
 # El aviso solo cubre el buzón propio: la identidad viaja en AGENT_RELAY_BUZON.
 KEY="PM-smoke-$$"
 export AGENT_RELAY_BUZON="$KEY"
-python3 "$SKILL/scripts/relay.py" inbox send "$DIR/inbox" --to "$KEY" --from PO "smoke test" >/dev/null
+relay inbox send "$DIR/inbox" --to "$KEY" --from PO "smoke test" >/dev/null
 OUT=$(cd "$DIR" && perl -e 'alarm 180; exec @ARGV' opencode run --standalone \
   "Without using any tool: if this message names an inbox with unread messages, reply with that inbox name exactly; otherwise reply NO." 2>&1)
 if printf '%s' "$OUT" | grep -q "$KEY"; then

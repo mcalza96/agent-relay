@@ -130,34 +130,52 @@ fn native_usage_errors_come_from_the_binary() {
 }
 
 #[test]
-fn malformed_cerrar_falls_through_to_python() {
+fn malformed_cerrar_answers_native_error() {
+    // RUST-94: no Python router left; a known-but-not-native action answers
+    // the native tail error, never delegates.
     let dir = inbox();
     let root = dir.path().to_string_lossy().to_string();
     let (code, _, err) = relay(&["dev_worktree", "cerrar", &root]);
     assert_eq!(code, 2, "{err}");
-    assert!(err.contains("--pedido") && err.contains("--linea"), "{err}");
+    assert!(
+        err.contains("unrecognized subcommand 'dev_worktree cerrar'"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("Traceback") && !err.contains("relay.py"),
+        "{err}"
+    );
 }
 
 #[test]
-fn entregar_help_is_python_argparse() {
-    let (code, out, err) = relay(&["dev_worktree", "entregar", "--help"]);
-    assert_eq!(code, 0, "{out}{err}");
-    for flag in [
-        "--pedido",
-        "--commit",
-        "--regate",
-        "--revisar",
-        "--completo",
-    ] {
-        assert!(out.contains(flag), "{out}");
-    }
+fn entregar_help_answers_native_error() {
+    // RUST-94: `entregar` is not native yet (future ticket); `--help` answers
+    // the native tail error, not the Python argparse text.
+    let (code, _, err) = relay(&["dev_worktree", "entregar", "--help"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        err.contains("unrecognized subcommand 'dev_worktree entregar'"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("Traceback") && !err.contains("relay.py"),
+        "{err}"
+    );
 }
 
 #[test]
-fn entregar_without_commit_is_a_python_argparse_error() {
+fn entregar_without_commit_answers_native_error() {
+    // RUST-94: same native tail error without `--commit`, no Python argparse.
     let dir = inbox();
     let root = dir.path().to_string_lossy().to_string();
     let (code, _, err) = relay(&["dev_worktree", "entregar", &root, "--pedido", "P"]);
     assert_eq!(code, 2, "{err}");
-    assert!(err.contains("--commit"), "{err}");
+    assert!(
+        err.contains("unrecognized subcommand 'dev_worktree entregar'"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("Traceback") && !err.contains("relay.py"),
+        "{err}"
+    );
 }

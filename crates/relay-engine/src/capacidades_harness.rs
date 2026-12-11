@@ -3,7 +3,11 @@
 //! `receipt_contract.fuente_puerto`. The pure comparison is
 //! `relay_rules::capacidades`. The adapter mark is
 //! `adapters/<name>/adapter.toml` ([`relay_dist::entradas::adapter_mark`]);
-//! the port stays `scripts/harness.py`.
+//! the port is the frozen native source
+//! (`relay_rules::capacidades::FUENTE_NATIVA`): RUST-94 deleted
+//! `scripts/harness.py`, so a base before the cut still reads it from git
+//! while the head falls back to the frozen text (D-41 over old ranges keeps
+//! working; past the cut there is no port diff to check).
 
 use relay_dist::entradas::ADAPTER_MARK;
 use relay_git::arbol::Git;
@@ -40,12 +44,17 @@ pub fn cambia_matriz(
     Ok(diff.lines().any(es_de_adapter))
 }
 
-/// The port body at `ref`: the package wins, then the flat file.
+/// The port body at `ref`: the package wins, then the flat file, then the
+/// frozen native source (RUST-94 deleted `scripts/harness.py`: a head past
+/// the cut reads the same constants the file carried).
 fn fuente_puerto(git: &dyn Git, project: &Path, r: &str) -> Option<String> {
-    ["harness/__init__.py", PUERTO].iter().find_map(|ruta| {
-        git.correr(project, &["show", &format!("{r}:scripts/{ruta}")])
-            .ok()
-    })
+    ["harness/__init__.py", PUERTO]
+        .iter()
+        .find_map(|ruta| {
+            git.correr(project, &["show", &format!("{r}:scripts/{ruta}")])
+                .ok()
+        })
+        .or_else(|| Some(relay_rules::capacidades::FUENTE_NATIVA.to_string()))
 }
 
 fn fuentes(git: &dyn Git, project: &Path, r: &str) -> Result<BTreeMap<String, String>, String> {

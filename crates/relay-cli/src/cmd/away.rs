@@ -480,7 +480,7 @@ impl Mundo for MundoReal {
             wait_s: 0.0,
             sha_dev: None,
         };
-        let tool = crate::enrutador::raiz_repo().unwrap_or_else(|| proyecto.to_path_buf());
+        let tool = crate::raiz::raiz_repo().unwrap_or_else(|| proyecto.to_path_buf());
         match relay_gate::delivery::deliver(&req, &relay_git::arbol::GitCli, &tool) {
             Err(e) => Err(e.to_string()),
             Ok(reporte) => match reporte.outcome {

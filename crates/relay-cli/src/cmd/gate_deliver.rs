@@ -40,7 +40,7 @@ pub fn ejecutar(args: &[String], full: bool) -> i32 {
         .unwrap_or(0.0);
     let pr = option(args, "--pr").and_then(|v| v.parse().ok());
     let project = PathBuf::from(project);
-    let tool = crate::enrutador::raiz_repo().unwrap_or_else(|| project.clone());
+    let tool = crate::raiz::raiz_repo().unwrap_or_else(|| project.clone());
     let result = if full {
         let req = FullRequest {
             project,
@@ -147,7 +147,7 @@ pub fn tree_run(args: &[String]) -> i32 {
         .collect();
     let overlay = option(args, "--overlay-from").map(|c| (c, options(args, "--overlay")));
     let setup = relay_gate::tree::Setup {
-        tool: crate::enrutador::raiz_repo().unwrap_or_else(|| project.clone()),
+        tool: crate::raiz::raiz_repo().unwrap_or_else(|| project.clone()),
         project,
         gestion: PathBuf::from(gestion),
         tip: head,
@@ -197,7 +197,7 @@ pub fn inherited(args: &[String]) -> i32 {
     let project = PathBuf::from(project);
     let tests = options(args, "--test");
     let gestion = relay_engine::lanzamiento::gestion_de(&project);
-    let tool = crate::enrutador::raiz_repo().unwrap_or_else(|| project.clone());
+    let tool = crate::raiz::raiz_repo().unwrap_or_else(|| project.clone());
     let p = pedido(&project, &gestion, &tool, &base, &tests);
     let en_base = p.ok().and_then(|p| fallan_en_base(&p, &GitCli));
     println!("{}", serde_json::json!(heredados(&tests, en_base.as_ref())));

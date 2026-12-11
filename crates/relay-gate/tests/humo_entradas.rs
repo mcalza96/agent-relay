@@ -10,11 +10,9 @@
 //! 2. every path in `relay_dist::canonicas::FUENTES` exists in the repo
 //!    (would have caught #1404, a stale canonical source);
 //! 3. every harness named in `[roles.*]` of `.agent-relay/proyecto.toml`
-//!    loads (would have caught #1391, a deleted adapter harness): through
-//!    Python `harness.cargar` while the family still ships its `harness.py`
-//!    port, through the native `adapter.toml` mark where the family is
-//!    native-only (would have caught G-3116, native families failing the
-//!    Python-only load).
+//!    loads through the native `adapter.toml` mark (RUST-94 deleted
+//!    `scripts/harness.py`, so the Python `harness.cargar` branch is gone:
+//!    the launcher only reads the mark, and the smoke only checks the mark).
 //!
 //! The checks only read the tree and import modules in throwaway
 //! interpreters; they never write to it.
@@ -200,24 +198,14 @@ fn matriz_nativa(adapters: &Path, puerto: &str, nombre: &str) -> Result<(), Stri
 #[test]
 fn role_harnesses_load() -> Result<(), String> {
     let root = repo_root();
-    let scripts = root.join("scripts");
     let adapters = root.join("adapters");
-    // Capability constants for the native matrix: the same source the
-    // engine launcher feeds `matriz` (`scripts/harness.py`).
-    let puerto = std::fs::read_to_string(scripts.join("harness.py"))
-        .map_err(|e| format!("scripts/harness.py unreadable ({e})"))?;
+    // RUST-94: the port constants are frozen in the core
+    // (`relay_rules::capacidades::FUENTE_NATIVA`); the launcher never reads
+    // `scripts/harness.py` anymore, so neither does this smoke.
+    let puerto = relay_rules::capacidades::FUENTE_NATIVA;
     for name in role_harnesses(&root)? {
-        if adapters.join(&name).join("harness.py").is_file() {
-            run_python(
-                "import sys; sys.path.insert(0, sys.argv[1]); import harness; harness.cargar(sys.argv[2], sys.argv[3])",
-                &[scripts.as_path(), adapters.as_path(), Path::new(&name)],
-                &root,
-            )
-            .map_err(|e| format!("harness.cargar(adapters, {name:?}) failed: {e}"))?;
-        } else {
-            matriz_nativa(&adapters, &puerto, &name)
-                .map_err(|e| format!("native harness(adapters, {name:?}) failed: {e}"))?;
-        }
+        matriz_nativa(&adapters, puerto, &name)
+            .map_err(|e| format!("native harness(adapters, {name:?}) failed: {e}"))?;
     }
     Ok(())
 }

@@ -1,13 +1,11 @@
-//! `relay` binary (RUST-00): router to Python for what is not migrated.
+//! `relay` binary (RUST-94): all Python is gone, no router remains.
 //!
-//! `relay --help` lists the commands of today; `relay <cmd> [...]` routes to
-//! `scripts/cli/relay.py` with the argv intact. See [`enrutador`].
+//! `relay --help` lists the native commands; an unknown subcommand answers
+//! the native help error (clap) and never delegates to Python.
 //!
 //! RUST-IDIOMA (RUST-44): the native surface is English only. The legacy
 //! Spanish aliases were removed; every caller uses the English names.
 #![forbid(unsafe_code)]
-
-use anyhow::Context;
 use clap::{Arg, ArgAction, Command};
 
 #[path = "cmd/alarma.rs"]
@@ -93,13 +91,14 @@ mod dev_worktree_sin_merge;
 mod dev_worktree_tras_merge;
 #[path = "cmd/dist.rs"]
 mod dist;
-mod enrutador;
 #[path = "cmd/focus.rs"]
 mod focus;
 #[path = "cmd/focus_escrituras.rs"]
 mod focus_escrituras;
 #[path = "cmd/focus_revision.rs"]
 mod focus_revision;
+#[path = "cmd/fusionar_registro.rs"]
+mod fusionar_registro;
 #[path = "cmd/gate.rs"]
 mod gate;
 #[path = "cmd/gate_cola.rs"]
@@ -112,6 +111,8 @@ mod gate_deliver;
 mod gate_ejecutar;
 #[path = "cmd/gate_paso.rs"]
 mod gate_paso;
+#[path = "cmd/generar.rs"]
+mod generar;
 #[path = "cmd/inbox.rs"]
 mod inbox;
 #[path = "cmd/inbox_avisar.rs"]
@@ -166,6 +167,9 @@ mod pr_watch;
 mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
 mod pulso_vistas;
+#[path = "cmd/quien.rs"]
+mod quien;
+mod raiz;
 #[path = "cmd/recursos.rs"]
 mod recursos;
 #[path = "cmd/request.rs"]
@@ -198,6 +202,8 @@ mod turn_end_pendientes;
 mod tiempos;
 #[path = "cmd/turn_end.rs"]
 mod turn_end;
+#[path = "cmd/verificar.rs"]
+mod verificar;
 #[path = "cmd/verify.rs"]
 mod verify;
 #[path = "cmd/wake.rs"]
@@ -205,10 +211,22 @@ mod wake;
 #[path = "cmd/wake_pm.rs"]
 mod wake_pm;
 
+/// Local plumbing exempt from the skill freshness gate (RUST-94): the old
+/// PROPIOS never passed it, and these commands stay local and offline-safe
+/// (the commit hook, the merge driver, editor plugins).
+const EXENTOS_PUERTA: &[&str] = &[
+    "config",
+    "gate",
+    "generar",
+    "fusionar-registro",
+    "verificar",
+    "quien",
+];
+
 fn cli() -> Command {
     let mut toplevel = Command::new("relay")
         .version(env!("CARGO_PKG_VERSION"))
-        .about("Single entry point: native where migrated, routed to Python otherwise")
+        .about("Single entry point: every command runs natively (RUST-94)")
         .arg_required_else_help(true);
     toplevel = toplevel.subcommand(
         Command::new("log")
@@ -645,33 +663,60 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-30: `inbox` ya tiene rama nativa; no se registra dos veces.
-    // RUST-50: igual para `motor`. RUST-80: igual para `panel`.
-    // RESOURCES-LIFECYCLE: igual para `recursos`. RUST-ANCLA: igual para `ancla`.
-    // PY-CUT-SWEEP-R2: igual para `stale_worktrees` (nativo de punta a punta)
-    // y para `skill_al_dia` (ver abajo).
-    for name in enrutador::COMANDOS
-        .iter()
-        .chain(enrutador::PROPIOS)
-        .filter(|&&name| {
-            name != "inbox"
-                && name != "motor"
-                && name != "panel"
-                && name != "recursos"
-                && name != "metricas"
-                && name != "medir"
-                && name != "ancla"
-                && name != "check_report"
-                && name != "stale_worktrees"
-                && name != "skill_al_dia"
-                && name != "wake"
-        })
-    {
+    // RUST-94: Python is gone, so the routed stubs are gone too. The
+    // partially-native commands without an explicit registration keep a
+    // catch-all stub; every other name answers the native clap error.
+    // (Fully explicit commands register above; `inbox` has its own.)
+    for name in [
+        "archivar",
+        "away",
+        "build",
+        "config",
+        "costo_fondo",
+        "despertar",
+        "despliegue",
+        "dev_worktree",
+        "focus",
+        "gate",
+        "gate_cola",
+        "lanzar",
+        "pendientes",
+        "publicar",
+        "status",
+        "trinquete",
+        "update",
+        "generar",
+        "fusionar-registro",
+        "quien",
+        "verificar",
+    ] {
+        let texto = match name {
+            "archivar" => "archive (native, RUST-70)",
+            "away" => "away mode (native)",
+            "build" => "dist alias (native, RUST-92)",
+            "config" => "project config (native, RUST-12): show|env-cache|cache-arbol",
+            "costo_fondo" => "background cost ledger (native)",
+            "despertar" => "wake core (native, RUST-54)",
+            "despliegue" => "deploy (native, RUST-66)",
+            "dev_worktree" => "native actions plus the native help (RUST-66, RUST-68)",
+            "focus" => "focus (native, RUST-71)",
+            "gate" => "native gate (RUST-40, RUST-41): deliver|tree-run|full|inherited",
+            "gate_cola" => "merge queue (native, RUST-42): paso|ejecutar",
+            "lanzar" => "launcher (native, RUST-91A)",
+            "pendientes" => "pending projection (native, RUST-70)",
+            "publicar" => "dist alias (native, RUST-92)",
+            "status" => "board (native, RUST-70)",
+            "trinquete" => "ratchet (native)",
+            "update" => "dist alias (native, RUST-92)",
+            "generar" => "generated tree (native, RUST-94): [proyecto]",
+            "fusionar-registro" => "git merge driver (native, RUST-94): BASE OURS THEIRS [PATH]",
+            "quien" => "session mailbox (native, RUST-94): [cwd] [--sesion SID]",
+            "verificar" => "session gate (native, RUST-94): [proyecto]",
+            _ => "native",
+        };
         toplevel = toplevel.subcommand(
-            Command::new(*name)
-                .about(format!(
-                    "routes to Python (not migrated): scripts/{name}.py"
-                ))
+            Command::new(name)
+                .about(texto)
                 .disable_help_flag(true)
                 .disable_version_flag(true)
                 .arg(
@@ -731,17 +776,15 @@ fn main() {
             .map_or(String::new(), |p| format!(" {p}"));
         format!("{canonical}{primero}")
     });
-    if enrutador::es_migrado(canonical) {
-        eprintln!("relay: {canonical} is marked as migrated but has no native command");
-        tiempos::salir(1);
-    }
     // PY-CUT-SWEEP-R2: layer-2 skill gate (SKILL-AL-DIA-2). The installed
-    // skill is verified before delegating, like `cli/relay.py` did in
-    // Python; a rejection stops the action with the same `relay: …` line.
-    // Same exemptions: PROPIOS never pass the gate, and the gate child
-    // (`gate_cola ejecutar`) runs from a snapshot, not the live skill.
-    // No stdin is touched here (`remaining` may drain `--payload-json -`).
-    if !enrutador::PROPIOS.contains(&canonical) {
+    // skill is verified before acting; a rejection stops the action with
+    // the same `relay: …` line. RUST-94 keeps the old PROPIOS exemptions
+    // for the local plumbing (`config`, `gate`, `generar`,
+    // `fusionar-registro`, `verificar`, `quien` never delegated), and the
+    // gate child (`gate_cola ejecutar`) runs from a snapshot, not the
+    // live skill. No stdin is touched here (`remaining` may drain
+    // `--payload-json -`).
+    if !EXENTOS_PUERTA.contains(&canonical) {
         let primero = matches
             .subcommand_matches(subcommand)
             .and_then(|m| m.get_many::<String>("resto"))
@@ -1048,33 +1091,31 @@ fn main() {
             skill_al_dia::avanzar_si_forzar(&args);
             tiempos::salir(skill_al_dia::run(&args));
         }
+        // RUST-94: the last Python commands go native with the cut.
+        "generar" => {
+            tiempos::salir(generar::run(&remaining(&matches, subcommand)));
+        }
+        "fusionar-registro" => {
+            tiempos::salir(fusionar_registro::run(&remaining(&matches, subcommand)));
+        }
+        "quien" => {
+            tiempos::salir(quien::run(&remaining(&matches, subcommand)));
+        }
+        "verificar" => {
+            tiempos::salir(verificar::run(&remaining(&matches, subcommand)));
+        }
         _ => {}
     }
 
     let args = remaining(&matches, subcommand);
-    let mut cmd = enrutador::comando(subcommand, &args)
-        .with_context(|| format!("could not find scripts/cli/relay.py from {subcommand}"))
-        .unwrap_or_else(|e| {
-            eprintln!("relay: {e:?}");
-            tiempos::salir(1);
-        });
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let e = cmd.exec();
-        eprintln!("relay: could not route to Python: {e}");
-        tiempos::salir(1);
-    }
-    #[cfg(not(unix))]
-    {
-        match cmd.status() {
-            Ok(status) => tiempos::salir(status.code().unwrap_or(1)),
-            Err(e) => {
-                eprintln!("relay: could not route to Python: {e}");
-                tiempos::salir(1);
-            }
-        }
-    }
+    let primero = args.first().cloned().unwrap_or_default();
+    let detalle = if primero.is_empty() || primero.starts_with('-') {
+        canonical.to_string()
+    } else {
+        format!("{canonical} {primero}")
+    };
+    eprintln!("error: unrecognized subcommand '{detalle}'\n\nUsage: relay [COMMAND]\n\nFor more information, try '--help'.");
+    tiempos::salir(2);
 }
 
 #[cfg(test)]

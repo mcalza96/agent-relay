@@ -1,0 +1,312 @@
+//! `relay verificar [proyecto]`: session gate, natively (RUST-94).
+//!
+//! Ports `exigir_registro` from the deleted `scripts/cli/relay.py`: the
+//! commit hook (`scripts/hooks/pre-commit`) calls the binary straight, so
+//! the gate survives the cut. `Ok` prints the same line as Python and
+//! exits 0; a rejection names the fix and exits 1; misuse exits 2.
+//!
+//! Intentional deviations from Python (listed in the R1 report):
+//! - No auto-repair (`_reparar`/`registro.reparar` needed the motor bridge
+//!   and harness writers): a stale row is rejected, the session re-registers
+//!   with `relay wake --pm`.
+//! - Identity comes from `AGENT_RELAY_SESION` only: the harness-ancestor
+//!   detection lived in the deleted `scripts/harness.py`.
+//! - The liveness probe is the archived mark plus the opencode store
+//!   (`relay-harness::tienda::muerta`), like the Python bridge call.
+
+use relay_core::entorno::{Entorno, Sistema};
+use std::path::{Path, PathBuf};
+
+/// Management root of `proyecto`: the dev-marker route first (a worktree
+/// answers with its owning gestion, like `raiz_gestion`), else the native
+/// `gestion_de` (env, config or itself). An inconsistent marker rejects,
+// like the Python `metadata` validation.
+pub(crate) fn raiz_gestion(sistema: &impl Entorno, proyecto: &Path) -> Result<PathBuf, String> {
+    let sin_env = sistema
+        .var("SCRUM_GESTION")
+        .is_none_or(|v| v.trim().is_empty())
+        && sistema.var("GESTION").is_none_or(|v| v.trim().is_empty());
+    if sin_env {
+        match relay_engine::delivery::marker(proyecto) {
+            Ok(Some(datos)) => {
+                let ruta = datos
+                    .get("gestion")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| "marcador de worktree sin gestion".to_string())?;
+                let ruta = Path::new(ruta);
+                let ruta = if ruta.is_absolute() {
+                    ruta.to_path_buf()
+                } else {
+                    proyecto.join(ruta)
+                };
+                return Ok(ruta);
+            }
+            Ok(None) => {}
+            Err(motivo) => return Err(motivo),
+        }
+    }
+    Ok(relay_engine::lanzamiento::gestion_de(proyecto))
+}
+
+/// The three generated files, like `arbol_generado::ARCHIVOS_GENERADOS`.
+const GENERADOS: [&str; 3] = ["README.md", "ORG.md", "FLUJO.md"];
+
+fn pasos(sistema: &impl Entorno) -> String {
+    let min = sistema
+        .var("RELAY_SKILL_MIN")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| relay_gate::arbol_fuente::SKILL_MIN.to_string());
+    format!(
+        "1) carga la skill (versión mínima {min}), \
+         2) regístrate (`relay wake --pm`), \
+         3) lee `.agent-relay/ORG.md` y `.agent-relay/FLUJO.md`"
+    )
+}
+
+/// `.agent-relay/` of `partida` or the closest parent that has the three
+/// generated files, like the Python climb while the hash is missing.
+fn arbol_vigente(partida: &Path) -> Option<PathBuf> {
+    let mut nivel = if partida.is_file() {
+        partida
+            .parent()
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+    } else {
+        partida.to_path_buf()
+    };
+    loop {
+        let base = nivel.join(".agent-relay");
+        if GENERADOS.iter().all(|n| base.join(n).is_file()) {
+            return Some(nivel);
+        }
+        match nivel.parent() {
+            Some(padre) if padre != nivel => nivel = padre.to_path_buf(),
+            _ => return None,
+        }
+    }
+}
+
+/// Another repo's management dir (M-4329, M-6495): the generated tree there
+/// belongs to someone else, so there is nothing to demand here.
+fn es_gestion_ajena(sistema: &impl Entorno, proyecto: &Path) -> bool {
+    let real = std::fs::canonicalize(proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
+    let casa = sistema
+        .var("AGENT_RELAY_DIR")
+        .filter(|c| !c.trim().is_empty())
+        .or_else(|| sistema.var("HOME"));
+    let Some(casa) = casa else { return false };
+    let filas = relay_engine::contexto::proyectos_registrados(Some(Path::new(&casa)));
+    filas.iter().any(|(repo, gestion)| {
+        let (Ok(r_repo), Ok(r_gestion)) =
+            (std::fs::canonicalize(repo), std::fs::canonicalize(gestion))
+        else {
+            return false;
+        };
+        r_gestion == real && r_repo != real
+    })
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Fila {
+    pub(crate) sesion: Option<String>,
+    pub(crate) hash: Option<String>,
+    pub(crate) buzon: Option<String>,
+    pub(crate) harness: Option<String>,
+}
+
+/// Private registry rows (`registro.jsonl`); a broken line is skipped,
+// like `session_archive.registrados`.
+pub(crate) fn registrados(raiz_gestion: &Path) -> Vec<Fila> {
+    let ruta = raiz_gestion.join(".sesiones").join("registro.jsonl");
+    let texto = std::fs::read_to_string(ruta).unwrap_or_default();
+    texto
+        .lines()
+        .filter_map(|linea| serde_json::from_str::<serde_json::Value>(linea).ok())
+        .filter(|v| v.is_object())
+        .map(|v| Fila {
+            sesion: v
+                .get("sesion")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            buzon: v
+                .get("buzon")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            hash: v
+                .get("hash")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            harness: v
+                .get("harness")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+        })
+        .collect()
+}
+
+/// Archived session ids (`.sesiones/YYYY-MM/*.jsonl.gz` on disk).
+fn archivadas(raiz_gestion: &Path) -> Vec<String> {
+    let base = raiz_gestion.join(".sesiones");
+    let meses = std::fs::read_dir(&base);
+    let mut ids = Vec::new();
+    let Ok(meses) = meses else { return ids };
+    for mes in meses.flatten() {
+        let nombre = mes.file_name().to_string_lossy().into_owned();
+        let es_mes = nombre.len() == 7
+            && nombre.as_bytes()[4] == b'-'
+            && nombre[..4].chars().all(|c| c.is_ascii_digit())
+            && nombre[5..].chars().all(|c| c.is_ascii_digit());
+        if !es_mes || !mes.path().is_dir() {
+            continue;
+        }
+        for archivo in std::fs::read_dir(mes.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let n = archivo.file_name().to_string_lossy().into_owned();
+            if let Some(id) = n.strip_suffix(".jsonl.gz") {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    ids
+}
+
+/// Dead by the archived mark or the store; unreadable counts as alive,
+// like the Python `_muerta` (unknown harness or store reads as alive).
+fn muerta(sistema: &impl Entorno, fila: &Fila, archivadas: &[String]) -> bool {
+    let sesion_viva = fila.sesion.as_deref().unwrap_or("");
+    if sesion_viva.is_empty() || archivadas.iter().any(|a| a == sesion_viva) {
+        return !sesion_viva.is_empty();
+    }
+    if fila.harness.as_deref().is_none_or(str::is_empty) {
+        return false;
+    }
+    let Some(tienda) = relay_harness::sesion::Opencode::del_entorno(sistema) else {
+        return false;
+    };
+    relay_harness::tienda::muerta(&tienda, sesion_viva)
+}
+
+/// Rejection with the context the hook needs, like `RechazoRegistro`.
+fn rechazo(mensaje: &str) -> i32 {
+    eprintln!("relay verificar: {mensaje}");
+    1
+}
+
+/// Gate over `args`; `sistema` is injected for tests.
+pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        eprintln!("uso: relay verificar [proyecto]");
+        return 2;
+    }
+    let partida = args
+        .first()
+        .filter(|a| !a.starts_with('-'))
+        .map_or_else(|| PathBuf::from("."), PathBuf::from);
+    let Some(arbol) = arbol_vigente(&partida) else {
+        println!("OK: sesión registrada con `.agent-relay/` vigente");
+        return 0;
+    };
+    if es_gestion_ajena(sistema, &arbol) {
+        println!("OK: sesión registrada con `.agent-relay/` vigente");
+        return 0;
+    }
+    let pasos = pasos(sistema);
+    let actual = match relay_gate::arbol_generado::verificar(&arbol) {
+        Ok(hash) => hash,
+        Err(_) => return rechazo(&format!("sin `.agent-relay/` vigente: {pasos}")),
+    };
+    let raiz = match raiz_gestion(sistema, &arbol) {
+        Ok(raiz) => raiz,
+        Err(motivo) => return rechazo(&motivo),
+    };
+    let muertas = archivadas(&raiz);
+    let filas: Vec<Fila> = registrados(&raiz)
+        .into_iter()
+        .filter(|f| {
+            f.sesion
+                .as_deref()
+                .is_some_and(|s| !muertas.iter().any(|a| a == s))
+        })
+        .collect();
+    if filas.is_empty() {
+        println!("OK: sesión registrada con `.agent-relay/` vigente");
+        return 0;
+    }
+    let sesion = sistema
+        .var("AGENT_RELAY_SESION")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let Some(sesion) = sesion else {
+        return rechazo(&format!(
+            "no session detected (declare AGENT_RELAY_SESION): {pasos}"
+        ));
+    };
+    let mias: Vec<&Fila> = filas
+        .iter()
+        .filter(|f| f.sesion.as_deref() == Some(sesion.as_str()) && !muerta(sistema, f, &muertas))
+        .collect();
+    if mias.is_empty() {
+        return rechazo(&format!(
+            "sesión no registrada con esta versión de `.agent-relay/`: {pasos}"
+        ));
+    }
+    if mias
+        .iter()
+        .any(|f| f.hash.as_deref() != Some(actual.as_str()))
+    {
+        return rechazo(&format!(
+            "hash viejo de `.agent-relay/` (regenerado): {pasos}; \
+             vuelve a registrarte con `relay wake --pm` para seguir actuando"
+        ));
+    }
+    let _ = actual;
+    println!("OK: sesión registrada con `.agent-relay/` vigente");
+    0
+}
+
+/// CLI entry: the real environment.
+pub fn run(args: &[String]) -> i32 {
+    ejecutar(args, &Sistema)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use std::collections::HashMap;
+
+    struct Falso {
+        vars: HashMap<String, String>,
+    }
+
+    impl Entorno for Falso {
+        fn var(&self, nombre: &str) -> Option<String> {
+            self.vars.get(nombre).cloned()
+        }
+    }
+
+    fn falso(vars: &[(&str, &str)]) -> Falso {
+        Falso {
+            vars: vars
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn sin_arbol_pasa() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let env = falso(&[("HOME", tmp.path().to_str().expect("utf8"))]);
+        let arg = tmp.path().to_string_lossy().into_owned();
+        assert_eq!(ejecutar(&[arg], &env), 0);
+    }
+
+    #[test]
+    fn ayuda_es_mal_uso() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let env = falso(&[("HOME", tmp.path().to_str().expect("utf8"))]);
+        assert_eq!(ejecutar(&["--help".to_string()], &env), 2);
+    }
+}
