@@ -357,3 +357,45 @@ pub fn run(args: &[String]) -> i32 {
     );
     0
 }
+
+/// `relay estado [INBOX|GESTION|PROYECTO] [--rol R]` (ESTADO-NATIVO): the
+/// pending work of one role's mailbox, as `pendientes` projects it. The
+/// Python `estado` died with `scripts/observe` (PY-CUT-OBSERVE) and nothing
+/// replaced it; this maps its arguments onto `pendientes`. `--rol` resolves
+/// through the project's `[roles]` (`po` by default).
+pub fn estado(args: &[String]) -> i32 {
+    let mut ruta: Option<&str> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--rol" => i += 2,
+            a if a.starts_with('-') => return uso_estado(),
+            a if ruta.is_none() => {
+                ruta = Some(a);
+                i += 1;
+            }
+            _ => return uso_estado(),
+        }
+    }
+    let rol = tomar(args, "--rol").unwrap_or_else(|| "po".to_string());
+    let ruta = Path::new(ruta.unwrap_or("."));
+    let gestion = if ruta.file_name().is_some_and(|n| n == "inbox") {
+        ruta.parent().unwrap_or(ruta).to_path_buf()
+    } else {
+        crate::status::gestion_de(&ruta.to_string_lossy())
+    };
+    let roles = relay_engine::avisos_real::config_de(Path::new(".")).roles_vigentes();
+    let buzon =
+        relay_config::roles::buzon_de_rol(&roles, &rol).map_or_else(|| rol.clone(), str::to_string);
+    run(&[
+        "--gestion".to_string(),
+        gestion.to_string_lossy().into_owned(),
+        "--buzon".to_string(),
+        buzon,
+    ])
+}
+
+fn uso_estado() -> i32 {
+    eprintln!("uso: relay estado [INBOX|GESTION|PROYECTO] [--rol R]");
+    2
+}

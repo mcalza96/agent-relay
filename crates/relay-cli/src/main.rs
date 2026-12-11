@@ -987,6 +987,8 @@ fn main() {
         "status" => tiempos::salir(status::run(&remaining(&matches, subcommand))),
         // RUST-70-STATUS: the pending projection is native (read-only).
         "pendientes" => tiempos::salir(pendientes::run(&remaining(&matches, subcommand))),
+        // ESTADO-NATIVO: the Python `estado` is gone; it maps onto `pendientes`.
+        "estado" => tiempos::salir(pendientes::estado(&remaining(&matches, subcommand))),
         // RUST-70-STATUS (RUST-71-FOCO): focus files are native.
         "focus" => tiempos::salir(focus::run(&remaining(&matches, subcommand))),
         // RUST-70-STATUS (RUST-72-ARCHIVO): the archive is native.
