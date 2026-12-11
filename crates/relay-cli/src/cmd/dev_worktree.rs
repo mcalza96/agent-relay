@@ -94,9 +94,8 @@ pub fn is_native(args: &[String]) -> bool {
         Some("linea") => args.get(1).is_some_and(|op| NATIVAS.contains(&op.as_str())),
         Some(
             "aprobar" | "registrar-pr" | "registrar-preview" | "integrar" | "revisar" | "mergear"
-            | "retocar",
+            | "retocar" | "entregar" | "cerrar",
         ) => true,
-        Some("cerrar") => crate::dev_worktree_cerrar::es_nativo(args),
         Some("descartar") => true,
         Some("reubicar" | "cerrar_tras_merge" | "fusionar" | "migrar-descartes") => true,
         Some("retirar_ticket" | "retirar_restos") => true,
@@ -221,6 +220,9 @@ pub fn run(args: &[String]) -> i32 {
     if accion == "retocar" {
         return crate::dev_worktree_retocar::run(args);
     }
+    if accion == "entregar" {
+        return crate::dev_worktree_entregar::run(args);
+    }
     if accion == "descartar" {
         return crate::dev_worktree_descartar::run(args);
     }
@@ -246,6 +248,9 @@ pub fn run(args: &[String]) -> i32 {
         return crate::dev_worktree_integrar::run(args);
     }
     if accion == "cerrar" {
+        // RUST-ENTREGAR-NATIVO: malformed `cerrar` answers the native `uso:`
+        // too, so `cargo test -p relay-cli` stays hermetic (no Python bridge,
+        // no session needed for a usage error).
         return crate::dev_worktree_cerrar::run(args);
     }
     let (op, desde) = if accion == "linea" {
@@ -326,6 +331,8 @@ mod tests {
 
     #[test]
     fn the_native_actions_are_known() {
+        assert!(is_native(&v(&["entregar", "/g/inbox"])));
+        assert!(is_native(&v(&["entregar", "/g/inbox", "--pedido", "p"])));
         assert!(is_native(&v(&["linea", "podar-remotas", "/g/inbox"])));
         assert!(is_native(&v(&[
             "linea",

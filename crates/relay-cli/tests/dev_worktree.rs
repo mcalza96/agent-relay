@@ -34,7 +34,7 @@ live actions, one per line:
   cerrar <root> (--pedido ID | --linea X) --integrado SHA: close a delivery or a line
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
   descartar <root> --pedido ID --motivo M: discard a delivery
-  entregar <root> --pedido ID --commit SHA [python]: deliver a commit for a request
+  entregar <root> --pedido ID --commit SHA: deliver a commit for a request
   fusionar <root> --project P --pr N --head H: run the merge chain of one PR
   integrar <root> --pedido ID: integrate a delivery
   linea abrir <root> --linea L --pm P --repo R: open a line worktree
@@ -130,7 +130,7 @@ fn native_usage_errors_come_from_the_binary() {
 }
 
 #[test]
-fn malformed_cerrar_falls_through_to_python() {
+fn malformed_cerrar_answers_the_native_usage() {
     let dir = inbox();
     let root = dir.path().to_string_lossy().to_string();
     let (code, _, err) = relay(&["dev_worktree", "cerrar", &root]);
@@ -139,22 +139,23 @@ fn malformed_cerrar_falls_through_to_python() {
 }
 
 #[test]
-fn entregar_help_is_python_argparse() {
-    let (code, out, err) = relay(&["dev_worktree", "entregar", "--help"]);
-    assert_eq!(code, 0, "{out}{err}");
+fn entregar_help_is_native_usage() {
+    let (code, _, err) = relay(&["dev_worktree", "entregar", "--help"]);
+    assert_eq!(code, 2, "{err}");
     for flag in [
+        "uso: relay dev_worktree entregar",
         "--pedido",
         "--commit",
         "--regate",
         "--revisar",
         "--completo",
     ] {
-        assert!(out.contains(flag), "{out}");
+        assert!(err.contains(flag), "{err}");
     }
 }
 
 #[test]
-fn entregar_without_commit_is_a_python_argparse_error() {
+fn entregar_without_commit_is_a_native_usage_error() {
     let dir = inbox();
     let root = dir.path().to_string_lossy().to_string();
     let (code, _, err) = relay(&["dev_worktree", "entregar", &root, "--pedido", "P"]);

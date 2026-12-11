@@ -7,6 +7,5 @@
 # Reparto real (árbol portado): R0=1, R1=5, R2=27, R3=41, R4=79, R5=5 (158 entradas R); T1=210, T2=10, T3=713 (933 entradas T).
 R5 adapters/opencode/guard.js:111  # GUARD-COMUN-HARNESS
 R5 scripts/worktree/close.py:861  # REFACTOR-NO-CRECE
-R5 scripts/worktree/delivery.py:346  # REFACTOR-NO-CRECE
 R5 scripts/worktree/register.py:449  # REFACTOR-NO-CRECE
 R5 scripts/gate/queue.py:564  # REFACTOR-NO-CRECE
