@@ -140,6 +140,49 @@ fn sin_cambio_de_binario(skill: &str, viejo: &str) -> Option<String> {
     tocados.trim().is_empty().then_some(head)
 }
 
+/// `~/.local/bin/relay` when `HOME` is set.
+fn entry_link() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin/relay"))
+}
+
+/// Canonical form of `path`, or of its deepest ancestor that exists (a
+/// dangling link target still says which tree it pointed into).
+fn real_or_ancestor(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find_map(|a| std::fs::canonicalize(a).ok())
+}
+
+/// Repoints `entry` to `<skill>/bin/relay` when it is a link into the skill
+/// that names anything else (an update deleted `scripts/relay.py` and left
+/// the entry dangling, 12-11). Atomic: a sibling link renamed over it. A
+/// missing entry, a link outside the skill or a regular file is left alone.
+pub(crate) fn repoint_entry(skill: &Path, entry: &Path) -> Option<PathBuf> {
+    let target = std::fs::read_link(entry).ok()?;
+    let binary = skill.join("bin/relay");
+    let skill_real = std::fs::canonicalize(skill).ok()?;
+    if !binary.is_file() || std::fs::canonicalize(entry).ok() == std::fs::canonicalize(&binary).ok()
+    {
+        return None;
+    }
+    let absolute = entry.parent()?.join(&target);
+    if !real_or_ancestor(&absolute)?.starts_with(&skill_real) {
+        return None;
+    }
+    let tmp = entry.with_extension("relay-tmp");
+    let _ = std::fs::remove_file(&tmp);
+    std::os::unix::fs::symlink(&binary, &tmp).ok()?;
+    std::fs::rename(&tmp, entry).ok()?;
+    Some(binary)
+}
+
+/// After an install: keeps the PATH entry on the installed binary.
+fn keep_entry(skill: &str) {
+    if let Some(entry) = entry_link() {
+        if let Some(binary) = repoint_entry(Path::new(skill), &entry) {
+            eprintln!("skill_al_dia: {} -> {}", entry.display(), binary.display());
+        }
+    }
+}
+
 /// Advance to the already-fetched ref (or green sha); roll back on failure.
 pub(crate) fn advance_skill(
     skill: &str,
@@ -150,11 +193,14 @@ pub(crate) fn advance_skill(
     git(skill, &["merge", "--ff-only", destino.unwrap_or(remoto)])?;
     if let Some(head) = sin_cambio_de_binario(skill, &viejo) {
         note_binary(skill, &head);
+        keep_entry(skill);
         return Ok(head);
     }
-    publish(skill, &viejo).inspect_err(|_| {
+    let head = publish(skill, &viejo).inspect_err(|_| {
         let _ = git(skill, &["reset", "--hard", &viejo]);
-    })
+    })?;
+    keep_entry(skill);
+    Ok(head)
 }
 
 /// Recompile the binary of the current HEAD (manual-pull way out).
@@ -347,6 +393,11 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 0;
     }
+    if let Some(bad) = args.iter().find(|a| a.starts_with('-') && *a != "--forzar") {
+        // `--forzar.` once passed as a mailbox path and held the skill.
+        eprintln!("skill_al_dia: opción desconocida {bad:?} (solo --forzar)");
+        return 2;
+    }
     let force = args.iter().any(|a| a == "--forzar");
     if force {
         // Someone is waiting on this run: build at normal priority.
@@ -427,6 +478,40 @@ mod pruebas {
             None,
             "mark is not viejo: compile"
         );
+    }
+
+    #[test]
+    fn a_dangling_entry_into_the_skill_is_repointed_to_the_binary() {
+        let home = tempfile::tempdir().unwrap();
+        let skill = home.path().join("skill");
+        std::fs::create_dir_all(skill.join("bin")).unwrap();
+        std::fs::write(skill.join("bin/relay"), "").unwrap();
+        std::fs::create_dir_all(home.path().join("bin")).unwrap();
+        let entry = home.path().join("bin/relay");
+        std::os::unix::fs::symlink(skill.join("scripts/relay.py"), &entry).unwrap();
+        assert_eq!(repoint_entry(&skill, &entry), Some(skill.join("bin/relay")));
+        assert_eq!(std::fs::read_link(&entry).unwrap(), skill.join("bin/relay"));
+        assert_eq!(repoint_entry(&skill, &entry), None, "already on the binary");
+    }
+
+    #[test]
+    fn an_entry_outside_the_skill_is_left_alone() {
+        let home = tempfile::tempdir().unwrap();
+        let skill = home.path().join("skill");
+        std::fs::create_dir_all(skill.join("bin")).unwrap();
+        std::fs::write(skill.join("bin/relay"), "").unwrap();
+        let other = home.path().join("other-relay");
+        std::fs::write(&other, "").unwrap();
+        let entry = home.path().join("relay");
+        std::os::unix::fs::symlink(&other, &entry).unwrap();
+        assert_eq!(repoint_entry(&skill, &entry), None);
+        assert_eq!(std::fs::read_link(&entry).unwrap(), other);
+        assert_eq!(repoint_entry(&skill, &home.path().join("missing")), None);
+    }
+
+    #[test]
+    fn an_unknown_flag_is_rejected_not_taken_as_the_mailbox() {
+        assert_eq!(run(&["/g/inbox".to_string(), "--forzar.".to_string()]), 2);
     }
 
     #[test]

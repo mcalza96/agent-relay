@@ -62,6 +62,36 @@ impl<G: Git> Reales<'_, G> {
     fn g(&self, dir: &Path, args: &[&str]) -> Result<String, String> {
         self.git.correr(dir, args).map_err(|e| e.to_string())
     }
+
+    /// Hint when local `main` has commits `origin/main` lacks: the launcher
+    /// validates `origin/main`, so entries committed but not pushed do not
+    /// count yet (MEC_OP 12-11: every dev blocked after init).
+    fn sin_push(&self, project: &Path) -> String {
+        sin_push_hint(
+            self.g(
+                project,
+                &[
+                    "rev-list",
+                    "--count",
+                    "refs/remotes/origin/main..refs/heads/main",
+                ],
+            )
+            .ok()
+            .as_deref(),
+        )
+    }
+}
+
+/// The hint for `count` local commits not on `origin/main` (empty for none).
+#[must_use]
+pub fn sin_push_hint(count: Option<&str>) -> String {
+    match count.and_then(|c| c.trim().parse::<u64>().ok()) {
+        Some(n) if n > 0 => format!(
+            " — main local lleva {n} commit(s) sin push y el lanzador valida origin/main: \
+             git push origin main"
+        ),
+        _ => String::new(),
+    }
 }
 
 impl<G: Git> Comprobaciones for Reales<'_, G> {
@@ -127,9 +157,23 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
         } else {
             validar_consumidor(project, main, pyz.is_some(), &adapters)
         }
+        .map_err(|e| format!("{e}{}", self.sin_push(project)))
     }
 
     fn sembrar(&self, project: &Path, dir: &Path) {
         let _ = sembrar(project, dir);
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::sin_push_hint;
+
+    #[test]
+    fn unpushed_main_names_the_push() {
+        assert!(sin_push_hint(Some("3\n")).contains("3 commit(s) sin push"));
+        assert!(sin_push_hint(Some("3")).contains("git push origin main"));
+        assert_eq!(sin_push_hint(Some("0")), "");
+        assert_eq!(sin_push_hint(None), "");
     }
 }
