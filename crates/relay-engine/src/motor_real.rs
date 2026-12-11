@@ -763,6 +763,14 @@ fn proyectar(
     for (clave, valor) in campos.as_object().into_iter().flatten() {
         mapa.insert(clave.clone(), valor.clone());
     }
+    // The reader prefers the live `.delivery`: write back where it reads, not
+    // to the state's suffix. A `lanzado` receipt in `.delivery` got its
+    // resume count in `.json.claim`, read 1 every tick, and resumed one
+    // delivered dev 18 times in 30 minutes (MEC_OP, 12-11).
+    let viva = inbox.join(".lanzar").join(format!("{id}.delivery"));
+    if viva.is_file() && !mapa.contains_key("_ruta") {
+        mapa.insert("_ruta".to_string(), Value::from(viva.display().to_string()));
+    }
     // `origen` is UNIQUE in `eventos`: a fixed key made every projection
     // after the first fail (`UNIQUE constraint failed: eventos.origen`).
     let siguiente: i64 = base

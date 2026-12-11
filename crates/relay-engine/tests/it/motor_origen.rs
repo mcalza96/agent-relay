@@ -38,3 +38,39 @@ fn two_projections_in_a_row_never_collide() {
         assert_eq!(fila["pr"], pr, "{fila}");
     }
 }
+
+#[test]
+fn a_launched_receipt_in_delivery_keeps_what_the_motor_projects() {
+    // The launcher writes `lanzado` straight into `.delivery`; the motor's
+    // projection must land where the reader reads, or a resume count never
+    // grows and the dev is resumed forever (MEC_OP, 12-11).
+    let d = tempfile::tempdir().unwrap();
+    let inbox = std::fs::canonicalize(d.path()).unwrap();
+    std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+    let id = "T--PM-x--1";
+    let r = json!({"id": id, "status": "lanzado", "project": "/x", "commit": null});
+    std::fs::write(inbox.join(format!(".lanzar/{id}.delivery")), r.to_string()).unwrap();
+    let mut e = EfectosReal {
+        inbox: inbox.clone(),
+        cuando: "2026-12-11T18:30:00Z".into(),
+        avisos: Vec::new(),
+    };
+    e.proyectar(&json!({"id": id}), json!({"reanudas": 1}), &[])
+        .unwrap();
+    let leido: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(inbox.join(format!(".lanzar/{id}.delivery"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(leido["reanudas"], 1, "{leido}");
+    let segunda = e
+        .proyectar(&json!({"id": id}), json!({"marca": true}), &[])
+        .unwrap();
+    assert_eq!(
+        segunda["reanudas"], 1,
+        "the second read sees the first write"
+    );
+    assert!(
+        segunda.get("_ruta").is_none(),
+        "the hint never reaches the receipt"
+    );
+}
