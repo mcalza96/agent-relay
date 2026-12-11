@@ -4,11 +4,13 @@
 //!
 //! Live set verified with `git grep` on `is_native`/`run` in
 //! `crates/relay-cli/src/cmd/dev_worktree*.rs` plus the actions
-//! `scripts/cli/dev_worktree.py` still serves (`entregar`).
+//! `scripts/cli/dev_worktree.py` still serves (`cerrar`, `descartar`);
+//! `entregar` went native in RUST-ENTREGAR-NATIVO.
 
 use crate::dev_worktree::NATIVAS;
 
-/// Live top-level actions: the native ones plus `entregar`, still in Python.
+/// Live top-level actions: the native ones plus none still in Python
+/// (`entregar` went native in RUST-ENTREGAR-NATIVO).
 const KNOWN: &[&str] = &[
     "aprobar",
     "cerrar",
@@ -38,7 +40,7 @@ live actions, one per line:
   cerrar <root> (--pedido ID | --linea X) --integrado SHA: close a delivery or a line
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
   descartar <root> --pedido ID --motivo M: discard a delivery
-  entregar <root> --pedido ID --commit SHA [python]: deliver a commit for a request
+  entregar <root> --pedido ID --commit SHA: deliver a commit for a request
   fusionar <root> --project P --pr N --head H: run the merge chain of one PR
   integrar <root> --pedido ID: integrate a delivery
   linea abrir <root> --linea L --pm P --repo R: open a line worktree

@@ -33,3 +33,4 @@ nix = { workspace = true, features = ["resource"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+insta.workspace = true
