@@ -112,9 +112,9 @@ fn pr_reencontrada_no_crea_otra_y_el_pedido_la_hereda() {
     assert!(!pr_heredada(Some(PR_VIEJA), PR_NUEVA));
 }
 
-// RETRY-PR-UNICA C6: cierra una vez la PR del intento superseded; la misma no.
+// RETRY-PR-UNICA C6: marks once the PR of the superseded attempt; the same one never.
 #[test]
-fn cierra_una_vez_la_pr_superseded_y_la_misma_no() {
+fn marca_una_vez_la_pr_superseded_y_la_misma_no() {
     let r1 = format!("{TICKET}--{PM}--1");
     let r2 = format!("{TICKET}--{PM}--2");
     let mut d1 = recibo(&r1, Some(TICKET), "superseded");
