@@ -518,6 +518,37 @@ fn recien_lanzado_sin_session_y_sin_commit_propio_se_conserva() -> Result<(), St
     Ok(())
 }
 
+// Rework R3 (M-4112): the final-launch-entry proof reads no mailbox
+// queue file. A discard already lands as a terminal receipt, and a
+// terminal launch-log record is the same proof through `leer_registro`:
+// an orphan still at its base (no own commit), dev gone and no receipt
+// is swept on that record alone — the counterpart that keeps
+// `recien_lanzado_..._se_conserva` honest (open record, kept).
+#[test]
+fn huerfano_sin_commit_propio_con_entrada_final_en_el_registro_es_barrido() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    // Back to the base: no own commit, tip == base (still in origin/main).
+    correr(&m.dir, "git", &["reset", "--hard", "-q", "HEAD~1"])?;
+    sin_recibo(&m)?;
+    // No discarded queue file stands in the mailbox: the only final
+    // proof is the launch-log record's terminal status.
+    let cola_descartada = m.root.join(".lanzar").join(format!("{ID}.json.discarded"));
+    assert!(
+        !cola_descartada.exists(),
+        "no queue file stages the discard"
+    );
+    let ruta_log = m.root.join(".lanzar").join("log");
+    let mut entrada: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ruta_log).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    entrada["status"] = json!("discarded");
+    std::fs::write(&ruta_log, format!("{entrada}\n")).map_err(|e| e.to_string())?;
+    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    assert!(!m.dir.exists(), "swept on the final log record: {lineas:?}");
+    assert!(!m.rama_existe(), "branch swept too: {lineas:?}");
+    Ok(())
+}
+
 // Rework M-4100, point 2: the shared `[resources.cache]` store is
 // protected while a resource-slot holder lives; over the cap with a live
 // holder it is not trimmed and the keep is reported.

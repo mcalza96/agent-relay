@@ -820,35 +820,20 @@ pub fn reconcile_terminal(root: &Path, git: &dyn Git) -> Vec<String> {
     lines
 }
 
-/// Ids with a final launch entry: a discarded queue entry
-/// (`<id>.json.discarded`, live or archived) or a launch-log record whose
+/// Ids judged final without walking the mailbox queue: a terminal
+/// receipt in the legible map the sweep already holds (a discard lands
+/// there as a terminal receipt row), or a launch-log record whose
 /// status is final. A merely launched request — the fresh dev that has
-/// not committed yet — is in neither set: its entry is still open. One
-/// pass over the queue and the log for the whole sweep.
-fn ids_con_entrada_final(root: &Path) -> std::collections::BTreeSet<String> {
+/// not committed yet — is in neither set: its record is still open. One
+/// pass over the map and the log for the whole sweep.
+fn ids_con_entrada_final(
+    root: &Path,
+    receipts: &BTreeMap<String, Value>,
+) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
-    let mut nota = |ruta: &Path| {
-        if let Some(id) = ruta
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_suffix(".json.discarded"))
-        {
-            out.insert(id.to_string());
-        }
-    };
-    let lanzar = root.join(".lanzar");
-    if let Ok(rd) = std::fs::read_dir(&lanzar) {
-        for entry in rd.flatten() {
-            nota(&entry.path());
-        }
-    }
-    if let Ok(rd) = std::fs::read_dir(lanzar.join("archivo")) {
-        for mes in rd.flatten() {
-            if let Ok(rd) = std::fs::read_dir(mes.path()) {
-                for entry in rd.flatten() {
-                    nota(&entry.path());
-                }
-            }
+    for (id, receipt) in receipts {
+        if is_terminal(text(receipt, "status")) {
+            out.insert(id.clone());
         }
     }
     for registro in crate::proyeccion::recibos::leer_registro(root) {
@@ -995,7 +980,7 @@ pub fn sweep_orphans(root: &Path, project: &Path, git: &dyn Git) -> Vec<String> 
     dirs.sort();
     let mut lines = Vec::new();
     let mut memoria = KeptMemory::cargar(root);
-    let finales_lanzamiento = ids_con_entrada_final(root);
+    let finales_lanzamiento = ids_con_entrada_final(root, &receipts);
     for dir in dirs {
         let nombre_dir = dir
             .file_name()
