@@ -607,3 +607,39 @@ fn an_answer_hands_the_ticket_back_to_a_sender_that_still_owes_it() {
         .collect();
     assert_eq!(ids, ["M-1", "M-3"]);
 }
+
+/// A superseded request owes its PR while the relaunch is in flight, and
+/// stops owing it once the relaunch chain ends (12-12: #1618 replaced by
+/// #1642, merged, kept escalating to the owner).
+#[test]
+fn a_superseded_pr_request_ends_when_its_relaunch_chain_ends() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let db = base(dir.path());
+    fila(
+        &db,
+        "T--PM-r--1",
+        r#"{"status":"superseded","pr":3,"pr_head":"a328bb5","superseded_by":"T--PM-r--2"}"#,
+    );
+    fila(
+        &db,
+        "T--PM-r--2",
+        r#"{"status":"superseded","superseded_by":"T--PM-r--3"}"#,
+    );
+    fila(&db, "T--PM-r--3", r#"{"status":"delivered","pr":4}"#);
+    abrir(&db, "PM-r", "M-1", "motor", TS, Some("pr:3@a328bb5")).expect("open");
+    let m = movimiento(&db, &uno(&db, "M-1")).expect("move");
+    assert!(
+        !matches!(m, Movimiento::Hecho(_)),
+        "relaunch in flight still owes: {m:?}"
+    );
+    db.execute(
+        "UPDATE recibos SET datos = '{\"status\":\"closed\",\"pr\":4}' WHERE id = 'T--PM-r--3'",
+        [],
+    )
+    .expect("close");
+    let m = movimiento(&db, &uno(&db, "M-1")).expect("move");
+    assert!(
+        matches!(m, Movimiento::Hecho(ref n) if n.contains("sin pedido vivo")),
+        "{m:?}"
+    );
+}
