@@ -68,6 +68,86 @@ pub fn ajenos(
     Ok(out)
 }
 
+/// Emits the typed PR-opening steps this registration owes from the stored
+/// projection: `ARevision` when still `Entregado`, then `PrAbierta`.
+/// Idempotent when the PR is already open; a foreign stored state is left
+/// for the receipt write to refuse fail-closed.
+fn abrir_pr_tipado(root: &Path, id: &str, pr: u64, head: &str) -> Result<(), String> {
+    use relay_core::entorno::{Reloj, Sistema};
+    use relay_core::estado::Estado;
+    use relay_core::evento::{Actor, Evento, Instante};
+    use relay_core::ids::{ArbolId, NumeroPr, PedidoId, Sha};
+    let pid = PedidoId::nuevo(id).map_err(|e| e.to_string())?;
+    let ruta = relay_log::ruta_db(root);
+    let mut base = relay_log::conectar(&ruta).map_err(|e| e.to_string())?;
+    let vigente = relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())?;
+    let vigente = match vigente {
+        Some(p) => p,
+        None => {
+            // Legacy receipt without a projection: seed its history first
+            // (importer only), then emit the opening steps from there.
+            let ahora_semilla = Sistema.ahora();
+            let doc = crate::receipt_base::show(root, id)
+                .ok_or_else(|| format!("sin recibo legible para {id}"))?;
+            let n_semilla = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+            crate::receipt_base::sembrar_si_sin_proyeccion(
+                &mut base,
+                root,
+                &pid,
+                &doc,
+                ahora_semilla.as_str(),
+                "registrar-pr",
+                &format!("registrar-pr-semilla/{id}#{n_semilla}"),
+            )?;
+            match relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())? {
+                Some(p) => p,
+                None => return Ok(()),
+            }
+        }
+    };
+    let actor = Actor::nuevo("registrar-pr").map_err(|e| e.to_string())?;
+    let ahora = Sistema.ahora();
+    let en = Instante::nuevo(ahora.as_str()).map_err(|e| e.to_string())?;
+    let mut registrar_tipado = |evento: &Evento| -> Result<(), String> {
+        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+        relay_log::registrar(&mut base, evento, &format!("registrar-pr/{id}#{n}"), None)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    match vigente.estado() {
+        Estado::Entregado => {
+            let arbol = ArbolId::nuevo(head).map_err(|e| e.to_string())?;
+            registrar_tipado(&Evento::ARevision {
+                pedido: pid.clone(),
+                arbol,
+                actor: actor.clone(),
+                en: en.clone(),
+            })?;
+            let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
+            let pr_num = NumeroPr::nuevo(pr).map_err(|e| e.to_string())?;
+            registrar_tipado(&Evento::PrAbierta {
+                pedido: pid,
+                pr: pr_num,
+                head: head_sha,
+                actor,
+                en,
+            })
+        }
+        Estado::EnRevision => {
+            let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
+            let pr_num = NumeroPr::nuevo(pr).map_err(|e| e.to_string())?;
+            registrar_tipado(&Evento::PrAbierta {
+                pedido: pid,
+                pr: pr_num,
+                head: head_sha,
+                actor,
+                en,
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Validates and writes; answers the receipt as written.
 pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
     let actual = entrada(c.root, c.request_id, c.git)?;
@@ -144,6 +224,11 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
     {
         datos.insert("preview_wait".into(), espera);
     }
+    // CONS-MAQUINA R2: opening the PR from `Entregado` is two typed steps;
+    // this site emits them (`ARevision`, then `PrAbierta`) so the receipt
+    // write below lands zero steps. From `EnRevision` only `PrAbierta` is
+    // owed; any other stored state is left to the receipt write to refuse.
+    abrir_pr_tipado(c.root, c.request_id, c.pr, head)?;
     let cambio = Cambio {
         datos,
         esperado: Some(vigente),

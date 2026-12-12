@@ -7,8 +7,7 @@ use relay_avisos::envio::{self, Envio};
 use relay_gate::cola::{Entrada, Nuevo};
 use relay_gate::cola_io;
 use relay_notify::mailbox::Mailbox;
-use relay_request::alarmas::{alarma_infra_interrumpida, alarma_merge_rojo, Mundo};
-use rusqlite::params;
+use relay_request::alarmas::{alarma_infra_interrumpida, alarma_merge_rojo, repo_de_pr, Mundo};
 use serde_json::Map;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -98,19 +97,115 @@ fn sin_leer(root: &Path, buzon: &str) -> Vec<String> {
         .collect()
 }
 
-/// A `recibo.escrito` event in the inbox database, reusing the recorded
-/// receipts (no forge involved).
-fn recibo(root: &Path, pedido: &str, datos: &str) {
+const H1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const H2: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// Receipt document with full launch identity, written through the single
+/// writer: the object feed the alarm obligations read is exactly what the
+/// live path records (never a raw `recibo.escrito` row).
+fn doc(ticket: &str, pedido: &str, status: &str) -> serde_json::Value {
+    serde_json::json!({
+        "ticket": ticket, "branch": format!("dev/{pedido}"),
+        "base": "cccccccccccccccccccccccccccccccccccccccc",
+        "intento": "I-1", "session": "ses-1",
+        "status": status, "commit": H1, "por": "test",
+    })
+}
+
+/// One live receipt write under the inbox `root`.
+fn escribir(root: &Path, pedido: &str, datos: &serde_json::Value) {
+    let mut datos = datos.clone();
+    if let Some(mapa) = datos.as_object_mut() {
+        mapa.insert(
+            "_ruta".to_string(),
+            serde_json::json!(root
+                .join(".lanzar")
+                .join(format!("{pedido}.delivery"))
+                .to_string_lossy()),
+        );
+    }
     let base = relay_log::conectar(&relay_log::ruta_db(root)).expect("db");
+    let mut base = base;
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
     let n: i64 = base
         .query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0))
         .expect("count");
-    base.execute(
-        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
-         VALUES (?1, 'recibo.escrito', ?2, 'test', '2026-12-08T18:30:00Z', ?3)",
-        params![pedido, datos, format!("o-{n}")],
+    relay_log::registrar_recibo(
+        &mut base,
+        root,
+        &id,
+        &datos,
+        "2026-12-12T00:00:00Z",
+        "test",
+        &format!("t-{n}"),
     )
-    .expect("event");
+    .expect("receipt write");
+}
+
+/// The merge-queue steps receipts never carry, through the typed writer.
+fn merge_queue(root: &Path, pedido: &str) {
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).expect("db");
+    let mut base = base;
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let actor = relay_core::evento::Actor::nuevo("test").expect("actor");
+    let en = relay_core::evento::Instante::nuevo("2026-12-12T00:00:00Z").expect("instant");
+    for (k, evento) in [
+        relay_core::evento::Evento::EncoladaMerge {
+            pedido: id.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        relay_core::evento::Evento::Mergeada {
+            pedido: id,
+            actor: actor.clone(),
+            en,
+        },
+    ]
+    .iter()
+    .enumerate()
+    {
+        relay_log::registrar(&mut base, evento, &format!("m-{k}"), None).expect("typed event");
+    }
+}
+
+/// Walk `pedido` to a delivery at `head` (PR fields stay out: a delivery
+/// document never names the PR).
+fn entregar(root: &Path, pedido: &str, head: &str) {
+    for status in ["pending", "lanzado"] {
+        escribir(root, pedido, &doc("T-7", pedido, status));
+    }
+    let mut d = doc("T-7", pedido, "en_gate");
+    d["commit"] = serde_json::json!(head);
+    escribir(root, pedido, &d);
+}
+
+/// Walk `pedido` from a delivery to an open PR.
+fn abrir_pr(root: &Path, pedido: &str, pr: u64, head: &str, repo: &str) {
+    let mut d = doc("T-7", pedido, "verified");
+    d["commit"] = serde_json::json!(head);
+    escribir(root, pedido, &d);
+    let mut d = doc("T-7", pedido, "registrado");
+    d["commit"] = serde_json::json!(head);
+    d["pr"] = serde_json::json!(pr);
+    d["pr_head"] = serde_json::json!(head);
+    d["pr_repo"] = serde_json::json!(repo);
+    escribir(root, pedido, &d);
+}
+
+/// Walk `pedido` from an open PR to a close.
+fn cerrar(root: &Path, pedido: &str, pr: u64, head: &str, repo: &str) {
+    let mut d = doc("T-7", pedido, "firmado");
+    d["commit"] = serde_json::json!(head);
+    d["pr"] = serde_json::json!(pr);
+    d["pr_head"] = serde_json::json!(head);
+    d["pr_repo"] = serde_json::json!(repo);
+    escribir(root, pedido, &d);
+    merge_queue(root, pedido);
+    let mut d = doc("T-7", pedido, "closed");
+    d["pr"] = serde_json::json!(pr);
+    d["pr_head"] = serde_json::json!(head);
+    d["pr_repo"] = serde_json::json!(repo);
+    escribir(root, pedido, &d);
 }
 
 fn compromisos_abiertos(root: &Path) -> Vec<relay_log::compromiso::Encargo> {
@@ -278,7 +373,12 @@ fn a_precheck_refusal_names_the_rejecting_rule_verbatim() {
 
 #[test]
 fn a_closed_pr_fulfils_the_obligation_its_red_opened() {
-    let (d, root, fila) = gestion();
+    let (d, root, mut fila) = gestion();
+    // The queue already points at the delivered head: the obligation opens
+    // on it, so the later close (not the delivery) fulfils it.
+    fila.head = Some(H1.to_string());
+    entregar(&root, "T-7--PM-x--1", H1);
+    abrir_pr(&root, "T-7--PM-x--1", 7, H1, "owner/app");
     let m = prueba(d.path(), "pr-rojo", "m1");
     alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
         .unwrap()
@@ -288,14 +388,15 @@ fn a_closed_pr_fulfils_the_obligation_its_red_opened() {
     assert_eq!(filas.len(), 1, "{filas:?}");
     let e = filas.into_iter().next().unwrap();
     assert_eq!(
+        e.objeto.as_deref(),
+        Some(format!("pr:owner/app#7@{H1}").as_str()),
+        "the repo comes from the typed object feed"
+    );
+    assert_eq!(
         relay_log::compromiso::movimiento(&base, &e).expect("q"),
         relay_log::compromiso::Movimiento::Quieto
     );
-    recibo(
-        &root,
-        "T-7--PM-x--1",
-        r#"{"status":"closed","pr":7,"pr_head":"abc"}"#,
-    );
+    cerrar(&root, "T-7--PM-x--1", 7, H1, "owner/app");
     assert_eq!(
         relay_log::compromiso::movimiento(&base, &e).expect("q"),
         relay_log::compromiso::Movimiento::Hecho("pr 7 closed (T-7--PM-x--1)".to_string())
@@ -304,12 +405,12 @@ fn a_closed_pr_fulfils_the_obligation_its_red_opened() {
 
 #[test]
 fn a_red_pr_opens_a_pr_obligation_that_ack_does_not_close() {
-    let (d, root, fila) = gestion();
-    recibo(
-        &root,
-        "T-7--PM-x--1",
-        r#"{"status":"delivered","pr":7,"pr_repo":"owner/app","pr_head":"abc"}"#,
-    );
+    let (d, root, mut fila) = gestion();
+    // The queue already points at the delivered head: the obligation opens
+    // on it, so only a newer head (not this delivery) fulfils it.
+    fila.head = Some(H1.to_string());
+    entregar(&root, "T-7--PM-x--1", H1);
+    abrir_pr(&root, "T-7--PM-x--1", 7, H1, "owner/app");
     let m = prueba(d.path(), "pr-rojo", "m1");
     let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
         .unwrap()
@@ -321,7 +422,10 @@ fn a_red_pr_opens_a_pr_obligation_that_ack_does_not_close() {
     assert_eq!(filas.len(), 1, "{filas:?}");
     let e = filas.into_iter().next().unwrap();
     assert_eq!(e.para, "PM-x");
-    assert_eq!(e.objeto.as_deref(), Some("pr:owner/app#7@abc"));
+    assert_eq!(
+        e.objeto.as_deref(),
+        Some(format!("pr:owner/app#7@{H1}").as_str())
+    );
     assert_eq!(e.de, "mergear");
     // COMPROMISO C4: the alarm text is the merged fact `siguiente` replays.
     assert!(
@@ -354,15 +458,26 @@ fn a_red_pr_opens_a_pr_obligation_that_ack_does_not_close() {
     );
 
     // A newly registered head of the same PR fulfils it.
-    recibo(
-        &root,
-        "T-7--PM-x--2",
-        r#"{"status":"delivered","pr":7,"pr_repo":"owner/app","pr_head":"def"}"#,
-    );
+    entregar(&root, "T-7--PM-x--2", H2);
+    abrir_pr(&root, "T-7--PM-x--2", 7, H2, "owner/app");
     assert_eq!(
         relay_log::compromiso::movimiento(&base, &e).expect("q"),
-        relay_log::compromiso::Movimiento::Hecho("pr 7 registrada en def".to_string())
+        relay_log::compromiso::Movimiento::Hecho(format!("pr 7 registrada en {}", &H2[..12]))
     );
+}
+
+#[test]
+fn repo_de_pr_reads_the_repo_from_the_typed_object_feed() {
+    let (_d, root, _) = gestion();
+    assert_eq!(repo_de_pr(&root, 7), None, "no pedido names the PR yet");
+    // A delivery alone names no PR: the repo stays unknown.
+    entregar(&root, "T-7--PM-x--1", H1);
+    assert_eq!(repo_de_pr(&root, 7), None);
+    assert_eq!(repo_de_pr(&root, 8), None, "another PR stays unknown");
+    // Opening the PR records its repo; a later head keeps it.
+    abrir_pr(&root, "T-7--PM-x--1", 7, H1, "owner/app");
+    assert_eq!(repo_de_pr(&root, 7).as_deref(), Some("owner/app"));
+    assert_eq!(repo_de_pr(&root, 8), None);
 }
 
 #[test]

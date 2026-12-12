@@ -552,6 +552,24 @@ pub fn importar_seco(raiz_inbox: &Path) -> Result<Informe, Error> {
     Ok(informe)
 }
 
+/// History-only single-receipt import (CONS-MAQUINA R2): seeds one legacy
+/// order from its receipt document through the shortest-path derivation in
+/// `importar_derivar` (the importer's fill-in values live there). The live
+/// write path is `registrar_recibo` (exactly one transition); this entry
+/// point exists for history reconstruction — a legacy order with a receipt
+/// but no stored projection — and must never serve a live command.
+pub fn importar_recibo(
+    base: &mut Connection,
+    raiz: &Path,
+    id: &PedidoId,
+    datos: &Value,
+    ts: &str,
+    actor: &str,
+    origen: &str,
+) -> Result<Value, Error> {
+    crate::registrar::registrar_recibo_historial(base, raiz, id, datos, ts, actor, origen)
+}
+
 /// Importa de forma idempotente. `origen` es UNIQUE: repetir no duplica.
 pub fn importar(base: &mut Connection, raiz_inbox: &Path) -> Result<Informe, Error> {
     let plan = planificar(raiz_inbox)?;

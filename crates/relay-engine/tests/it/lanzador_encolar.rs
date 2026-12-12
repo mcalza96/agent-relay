@@ -273,7 +273,7 @@ fn a_retry_with_a_free_text_cause_refuses_with_the_exact_usage() {
 }
 
 #[test]
-fn a_retry_stores_its_cause_in_the_superseded_receipt_and_event() {
+fn a_retry_stores_its_cause_in_the_superseded_receipt() {
     let m = mundo();
     let viejo = "T-1--PM-x--20261201000000-1";
     std::fs::write(
@@ -288,15 +288,34 @@ fn a_retry_stores_its_cause_in_the_superseded_receipt_and_event() {
     assert_eq!(recibo["superseded_by"], json!(nuevo));
     assert_eq!(recibo["causa"], "rojo-dev");
     let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    // CONS-MAQUINA R2: the blocked entry was never launched (no pedido
+    // exists in the machine), so superseding it records no `Devuelto`
+    // event and invents no intermediate walk; the cause lands in the
+    // receipt row above, which the per-day reader accounts.
     let filas: Vec<String> = base
-        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'recibo.escrito'")
+        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'Devuelto'")
         .unwrap()
         .query_map([viejo], |fila| fila.get(0))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
     assert!(
-        filas.iter().any(|d| d.contains("\"causa\":\"rojo-dev\"")),
-        "the cause lands in the transition event: {filas:?}"
+        filas.is_empty(),
+        "a never-launched entry records no Devuelto event: {filas:?}"
     );
+}
+
+/// The gestion is a git checkout too: as `--repo` (or the cwd) it is
+/// refused, never queued with no `[roles.dev]` behind it (12-12:
+/// NR-ENGINE-DESPERTAR/TEXTO blocked on harness '').
+#[test]
+fn refuses_the_gestion_as_the_application_repo() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    let gestion = m.root.parent().unwrap().to_str().unwrap().to_string();
+    let mut q = pedido(&m, p, false, None);
+    q.project = Some(&gestion);
+    let err = encolar(&q, &Caido).unwrap_err();
+    assert!(err.contains("es la gestión, no la aplicación"), "{err}");
+    assert!(cola(&m.root, ".json").is_empty());
 }

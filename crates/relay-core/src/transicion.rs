@@ -123,8 +123,11 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
         Evento::Arrancado {
             intento, sesion, ..
         } => match p.estado() {
-            Estado::Encolado => arrancar(p, intento, sesion),
-            Estado::Alta | Estado::Trabajando | Estado::Entregado => Err(invalida(p, e)),
+            // `Entregado` too: a red delivery gate sends the same attempt
+            // back to work (the session resumes; `arrancar` still pins the
+            // announced session, so a foreign session is rejected).
+            Estado::Encolado | Estado::Entregado => arrancar(p, intento, sesion),
+            Estado::Alta | Estado::Trabajando => Err(invalida(p, e)),
             Estado::EnRevision | Estado::PrAbierta { .. } => Err(invalida(p, e)),
             Estado::Firmada { .. } | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
@@ -179,11 +182,14 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::Cerrado { .. } => match p.estado() {
-            Estado::Mergeado | Estado::Cerrado => cerrar(p),
+            // Delivered onward too: the integrated-elsewhere and manual
+            // closes retire an order whose content already reached main
+            // without a forge merge event (`close::decidir_legado`).
+            Estado::Entregado | Estado::EnRevision => cerrar(p),
+            Estado::PrAbierta { .. } | Estado::Firmada { .. } => cerrar(p),
+            Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => cerrar(p),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
-            Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
-            Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
-            Estado::EnColaMerge | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
+            Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::Detenido { .. } => match p.estado() {

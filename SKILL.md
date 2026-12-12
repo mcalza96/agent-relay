@@ -152,8 +152,8 @@ Por defecto cada pedido va a su propia PR (`pm/<línea>` solo si el ticket decla
 1. **Evidence is literal.** Every claim in a report comes with the exact `$ command` and its
    output, pasted as is: no `...`, no hand-written diffs, no hand-written `ls -l`, no estimated
    times. Read `references/evidence.md`.
-2. **The PM verifies tests without re-running the suite.** Para el estado de un gate en una línea, ver `references/gates.md` «Estado de un gate» y usar `relay gate_cola estado`. For tests, the PM checks the gate
-   row in `.sesiones/gates.jsonl` over the exact commit tree and does not run the suite
+2. **The PM verifies tests without re-running the suite.** Para el estado de un gate en una línea, ver `references/gates.md` «Estado de un gate» y usar `relay panel`. For tests, the PM checks the gate
+   row in the `gate.finished` events over the exact commit tree and does not run the suite
    again: `entregar` runs only the affected selection over the dev's commit, `registrar-pr`
    runs no suite, and the full suite runs once in `mergear`, over the merge commit F that
    is then pushed to main (one gate at a time). The PM still re-runs every

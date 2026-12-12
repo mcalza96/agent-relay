@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::dev_worktree_integrar::{harness_propio, lector};
+use relay_core::json::texto;
 use relay_engine::cierre_main::sincronizar;
 use relay_engine::proyeccion::recibos::{devs_procesados, leer_registro, vivos_por_linea};
 use relay_git::arbol::GitCli;
@@ -18,10 +19,6 @@ use relay_request::lineas_descarte::candado_lanzar;
 use relay_request::lineas_retiro::retirar_linea;
 use relay_request::recibos::leer_recibos;
 use serde_json::{json, Value};
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 /// Requests of the line launched with a session the files cannot settle
 /// (no receipt, or a `lanzado` one) whose session the harness sees gone:

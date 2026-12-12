@@ -37,6 +37,87 @@ fn textos(inbox: &std::path::Path, buzon: &str) -> Vec<String> {
         .collect()
 }
 
+/// A delivery at `head` that opens PR 7 there, through the live path: the
+/// typed events the object feed reads, never a raw `recibo.escrito` row. A
+/// bare delivery names no PR, so the walk opens it for the feed to see.
+fn entregar(inbox: &std::path::Path, pedido: &str, head: &str) {
+    const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let cuerpo = |status: &str, commit: &str| {
+        serde_json::json!({
+            "ticket": "T", "branch": format!("dev/{pedido}"),
+            "base": BASE, "intento": "I-1", "session": "ses-1",
+            "status": status, "commit": commit, "por": "test",
+            "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
+        })
+    };
+    let mut n = 0;
+    let mut escribe = |datos: &serde_json::Value| {
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            datos,
+            "2026-12-12T00:00:00Z",
+            "test",
+            &format!("a-{n}"),
+        )
+        .expect("receipt write");
+        n += 1;
+    };
+    escribe(&cuerpo("pending", BASE));
+    escribe(&cuerpo("lanzado", BASE));
+    escribe(&cuerpo("en_gate", head));
+    escribe(&cuerpo("verified", head));
+    let mut d = cuerpo("registrado", head);
+    d["pr"] = serde_json::json!(7);
+    d["pr_head"] = serde_json::json!(head);
+    d["pr_repo"] = serde_json::json!("owner/app");
+    escribe(&d);
+}
+
+const DEF: &str = "dddddddddddddddddddddddddddddddddddddddd";
+
+/// Walk `pedido` to an open PR at `head` through the live path: a bare
+/// delivery names no PR, so the walk opens it for the feed to see.
+fn abrir_pr_feed(inbox: &std::path::Path, pedido: &str, ticket: &str, pr: u64, head: &str) {
+    const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let cuerpo = |status: &str, commit: &str| {
+        serde_json::json!({
+            "ticket": ticket, "branch": format!("dev/{pedido}"),
+            "base": BASE, "intento": "I-1", "session": "ses-1",
+            "status": status, "commit": commit, "por": "test",
+            "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
+        })
+    };
+    let mut n = 0;
+    let mut escribe = |datos: &serde_json::Value| {
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            datos,
+            "2026-12-12T00:00:00Z",
+            "test",
+            &format!("b-{n}"),
+        )
+        .expect("receipt write");
+        n += 1;
+    };
+    escribe(&cuerpo("pending", BASE));
+    escribe(&cuerpo("lanzado", BASE));
+    escribe(&cuerpo("en_gate", head));
+    escribe(&cuerpo("verified", head));
+    let mut d = cuerpo("registrado", head);
+    d["pr"] = serde_json::json!(pr);
+    d["pr_head"] = serde_json::json!(head);
+    d["pr_repo"] = serde_json::json!("owner/app");
+    escribe(&d);
+}
+
 #[test]
 fn the_term_decides_reminder_then_escalation() {
     let t0 = epoch_of(ABIERTA).expect("epoch");
@@ -121,19 +202,16 @@ fn an_unanswered_encargo_reminds_then_escalates_once() {
 
 #[test]
 fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
+    const HEAD5: &str = "abcdef0123456789abcdef0123456789abcdef01";
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let tecnica = Tecnica::default();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, Some("pr:5"))
         .expect("open");
-    base.execute(
-        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
-         ('T--1', 'recibo.escrito', '{\"status\":\"delivered\",\"pr\":5,\"pr_head\":\"abc\"}',
-          'test', '2026-12-08T15:10:00Z', 'o-1')",
-        [],
-    )
-    .expect("event");
+    // The PR opens at a new head through the live path (typed events only):
+    // the delivery names the PR by opening it, so the feed sees PR 5.
+    abrir_pr_feed(inbox, "T--1", "T", 5, HEAD5);
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
     let reporte = pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica, &|_: &str| {
@@ -144,8 +222,12 @@ fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
         textos(inbox, "PM-x").is_empty(),
         "reminded a fulfilled encargo"
     );
+    // The live walk leaves its own result notice for the PO role; what must
+    // never arrive is an escalation for an encargo that just closed.
     assert!(
-        textos(inbox, "claude").is_empty(),
+        textos(inbox, "claude")
+            .iter()
+            .all(|t| !t.contains("[bloqueo]")),
         "escalated a fulfilled encargo: {:?}",
         textos(inbox, "claude")
     );
@@ -153,10 +235,11 @@ fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
         .expect("rows")
         .is_empty());
     assert!(
-        reporte
-            .lineas
-            .iter()
-            .any(|l| l == "compromiso M-7 de PM-x: pr 5 registrada en abc"),
+        reporte.lineas.iter().any(|l| l
+            == &format!(
+                "compromiso M-7 de PM-x: pr 5 registrada en {}",
+                &HEAD5[..12]
+            )),
         "{:?}",
         reporte.lineas
     );
@@ -220,17 +303,56 @@ impl Ejecutor for Ticket {
     }
 }
 
-fn recibo(base: &rusqlite::Connection, pedido: &str, status: &str, n: u32) {
-    base.execute(
-        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
-         VALUES (?1, 'recibo.escrito', ?2, 'test', '2026-12-08T15:00:00Z', ?3)",
-        rusqlite::params![
-            pedido,
-            format!(r#"{{"status":"{status}"}}"#),
-            format!("o-{n}")
-        ],
+/// Walk `pedido` to working state through the live path (typed events
+/// only): the launch and the session start the ticket's progress.
+fn trabajar(inbox: &std::path::Path, pedido: &str, ticket: &str) {
+    const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let cuerpo = |status: &str| {
+        serde_json::json!({
+            "ticket": ticket, "branch": format!("dev/{pedido}"),
+            "base": BASE, "intento": "I-1", "session": "ses-1",
+            "status": status, "commit": BASE, "por": "test",
+            "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
+        })
+    };
+    for (k, status) in ["pending", "lanzado"].iter().enumerate() {
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            &cuerpo(status),
+            "2026-12-12T00:00:00Z",
+            "test",
+            &format!("c-{k}"),
+        )
+        .expect("receipt write");
+    }
+}
+
+/// End the working attempt without delivering, through the live path: the
+/// fall is progress on the ticket.
+fn caer(inbox: &std::path::Path, pedido: &str, ticket: &str) {
+    const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let datos = serde_json::json!({
+        "ticket": ticket, "branch": format!("dev/{pedido}"),
+        "base": BASE, "intento": "I-1", "session": "ses-1",
+        "status": "sin_entrega", "commit": BASE, "motivo": "infra", "por": "test",
+        "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
+    });
+    relay_log::registrar_recibo(
+        &mut base,
+        inbox,
+        &id,
+        &datos,
+        "2026-12-12T00:00:00Z",
+        "test",
+        "c-2",
     )
-    .expect("event");
+    .expect("receipt write");
 }
 
 #[test]
@@ -247,7 +369,7 @@ fn a_ticket_commitment_climbs_the_ladder_until_its_outcome() {
     let pasa = |t: i64| pasar(&base, inbox, t, &ticket, &|_: &str| true).expect("pass");
 
     // A dev works on it: the holder's clock waits, whatever the time.
-    recibo(&base, "T--PM-x--1", "lanzado", 1);
+    trabajar(inbox, "T--PM-x--1", "T");
     pasa(t0 + 60);
     pasa(t0 + 5 * PLAZO_SECS);
     assert!(
@@ -256,7 +378,7 @@ fn a_ticket_commitment_climbs_the_ladder_until_its_outcome() {
     );
 
     // The dev ends without delivering: progress, then nobody works on it.
-    recibo(&base, "T--PM-x--1", "sin_entrega", 2);
+    caer(inbox, "T--PM-x--1", "T");
     *ticket.0.borrow_mut() = Situacion::Espera;
     let fin = t0 + 6 * PLAZO_SECS;
     pasa(fin);
@@ -354,13 +476,9 @@ fn a_system_pr_obligation_reminds_and_still_closes_on_its_fact() {
         1
     );
 
-    base.execute(
-        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
-         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"delivered\",\"pr\":7,\"pr_repo\":\"owner/app\",\"pr_head\":\"def\"}',
-          'test', '2026-12-08T15:40:00Z', 'o-2')",
-        [],
-    )
-    .expect("delivery");
+    // A delivery at a new head closes it on the next pass: the fact still
+    // comes first. The delivery walks the live path (typed events only).
+    entregar(inbox, "T--PM-x--1", DEF);
     pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica, &|_: &str| {
         false
     })
@@ -368,9 +486,14 @@ fn a_system_pr_obligation_reminds_and_still_closes_on_its_fact() {
     assert!(relay_log::compromiso::abiertos(&base)
         .expect("rows")
         .is_empty());
+    // The live walk leaves its own result notice for the PO role; what must
+    // never arrive is an escalation for an obligation that just closed.
     assert!(
-        textos(inbox, "claude").is_empty(),
-        "escalated a fulfilled obligation"
+        textos(inbox, "claude")
+            .iter()
+            .all(|t| !t.contains("[bloqueo]")),
+        "escalated a fulfilled obligation: {:?}",
+        textos(inbox, "claude")
     );
 }
 
@@ -520,6 +643,7 @@ fn board_row(ticket: &str, holder: Option<&str>, state: &str) -> BoardRow {
         ticket: ticket.to_string(),
         holder: holder.map(str::to_string),
         state: state.to_string(),
+        waiting: false,
     }
 }
 
@@ -687,4 +811,89 @@ fn a_system_notice_carries_the_class_that_wakes_its_reader() {
     assert!(!despierta(&marcado("[aviso] pedido P: x"), "motor"));
     assert!(!despierta("[encargo] M-1 sigue abierto", "motor"));
     assert_eq!(marcado("[x] y {clase:estado}"), "[x] y {clase:estado}");
+}
+
+/// A row waiting on something its PM cannot move (an open dependency)
+/// owes no board commitment: an open one closes «en espera» and none
+/// opens until the wait ends (12-12: FUENTE-UNICA-S7 behind S6).
+#[test]
+fn a_waiting_board_row_closes_and_opens_no_commitment() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let board = Tablero(std::cell::RefCell::new(vec![board_row(
+        "T-1",
+        Some("PM-x"),
+        "pending",
+    )]));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| pasar(&base, inbox, t, &board, &|_: &str| false).expect("pass");
+
+    pasa(t0);
+    assert_eq!(
+        relay_log::compromiso::abiertas_de(&base, "PM-x")
+            .expect("rows")
+            .len(),
+        1
+    );
+    board.0.borrow_mut()[0].waiting = true;
+    pasa(t0 + 60);
+    assert!(relay_log::compromiso::abiertas_de(&base, "PM-x")
+        .expect("rows")
+        .is_empty());
+    assert_eq!(
+        cierre_de(&base, "PM-x", "ticket:T-1").as_deref(),
+        Some("en espera")
+    );
+    pasa(t0 + 120);
+    assert!(relay_log::compromiso::abiertas_de(&base, "PM-x")
+        .expect("rows")
+        .is_empty());
+    // The wait ends: the board owes the ticket again.
+    board.0.borrow_mut()[0].waiting = false;
+    pasa(t0 + 180);
+    assert_eq!(
+        relay_log::compromiso::abiertas_de(&base, "PM-x")
+            .expect("rows")
+            .len(),
+        1
+    );
+}
+
+/// A ticket whose request is already integrated (a `closed` receipt in the
+/// projection) owes nothing, even while its written STATUS cell still
+/// reads `in progress` (12-12: NR-ENGINE-MUERTOS asked again after merge).
+#[test]
+fn an_integrated_ticket_with_a_stale_cell_owes_no_board_commitment() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let board = Tablero(std::cell::RefCell::new(vec![board_row(
+        "T-1",
+        Some("PM-x"),
+        "in progress",
+    )]));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| pasar(&base, inbox, t, &board, &|_: &str| false).expect("pass");
+
+    pasa(t0);
+    assert_eq!(
+        relay_log::compromiso::abiertas_de(&base, "PM-x")
+            .expect("rows")
+            .len(),
+        1
+    );
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES ('T-1--PM-x--1', '{\"status\":\"closed\"}', 'h', '.delivery', 't')",
+        [],
+    )
+    .expect("receipt");
+    pasa(t0 + 60);
+    assert!(relay_log::compromiso::abiertas_de(&base, "PM-x")
+        .expect("rows")
+        .is_empty());
+    assert_eq!(
+        cierre_de(&base, "PM-x", "ticket:T-1").as_deref(),
+        Some("closed")
+    );
 }

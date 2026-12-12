@@ -8,15 +8,12 @@
 //! skipped; a receipt carrying a delivery commit is skipped for a human (a
 //! commit is delivery evidence, not a stub).
 
+use relay_core::json::texto;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 /// Motive when the queue record carries none.
 const MOTIVO_POR_DEFECTO: &str = "migración: pedido descartado con recibo activo";
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 /// Verified backup of `origen` under `respaldo_dir` (the `archivar_cola`
 /// pattern): the copy is reread byte for byte and a mismatch stops the

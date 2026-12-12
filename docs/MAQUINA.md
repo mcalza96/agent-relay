@@ -4,7 +4,7 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 
 ## Single writer
 
-`relay-log` is the only crate that opens `eventos.db` read-write (SQLite WAL). The motor writes through it (`registrar`, `proyectar_recibo`); every other crate reads through `consultas` or the projections.
+`relay-log` is the only crate that opens `eventos.db` read-write (SQLite WAL). The motor writes through it (`registrar`, `registrar_recibo`); every other crate reads through `consultas` or the projections.
 
 ## States (14)
 
@@ -50,11 +50,11 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 | Alta | x | - | - | - | - | - | - | - | - | - | - | - | x | - | - |
 | Encolado | - | x | - | - | - | - | - | - | - | x | x | - | x | - | - |
 | Trabajando | - | - | x | - | - | - | - | - | - | x | x | - | x | - | - |
-| Entregado | - | - | x | x | - | - | - | - | - | x | x | x | x | - | - |
-| EnRevision | - | - | - | - | x | - | - | - | - | x | - | x | x | - | - |
-| PrAbierta | - | - | - | - | x | x | - | - | - | - | - | x | x | - | - |
-| Firmada | - | - | - | - | x | x | x | - | - | - | - | x | x | - | - |
-| EnColaMerge | - | - | - | - | - | - | x | x | - | - | - | x | x | - | x |
+| Entregado | - | x | x | x | - | - | - | - | x | x | x | x | x | - | - |
+| EnRevision | - | - | - | - | x | - | - | - | x | x | - | x | x | - | - |
+| PrAbierta | - | - | - | - | x | x | - | - | x | - | - | x | x | - | - |
+| Firmada | - | - | - | - | x | x | x | - | x | - | - | x | x | - | - |
+| EnColaMerge | - | - | - | - | - | - | x | x | x | - | - | x | x | - | x |
 | Mergeado | - | - | - | - | - | - | - | x | x | - | - | - | x | - | x |
 | Cerrado | - | - | - | - | - | - | - | - | x | - | - | - | - | - | - |
 | Detenido | - | - | - | - | - | - | - | - | - | - | - | - | x | x | - |

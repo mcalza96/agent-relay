@@ -523,15 +523,20 @@ fn the_cause_lands_in_the_transition_event_and_counts_per_day() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(m.recibo()["causa"], "choque-pr");
     let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    // CONS-MAQUINA: the cause rides as the typed `Descartado` event's
+    // motivo (no `recibo.escrito` mirror any more); the per-day counter
+    // still reads the projected row's `causa`.
     let events: Vec<String> = base
-        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'recibo.escrito'")
+        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'Descartado'")
         .unwrap()
         .query_map([ID], |row| row.get(0))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
     assert!(
-        events.iter().any(|d| d.contains("\"causa\":\"choque-pr\"")),
+        events
+            .iter()
+            .any(|d| d.contains("\"motivo\":\"choque-pr\"")),
         "the cause lands in the transition event: {events:?}"
     );
     let counts = relay_log::cause_counts_by_day(&base).unwrap();
@@ -587,4 +592,21 @@ fn an_orphan_receipt_without_launch_or_queue_is_terminalized() {
     );
     let (code, v, err) = m.descartar(id, "rojo-dev");
     assert_eq!((code, v["causa"].as_str()), (0, Some("bug-flujo")), "{err}");
+}
+
+/// A queued request whose stopped state is spelled «bloqueado» (the
+/// Spanish writer) discards like «blocked» (12-12: NR-ENGINE-DESPERTAR
+/// stuck: descartar said only pending/blocked, relanzar said queued).
+#[test]
+fn a_bloqueado_request_is_discarded_like_blocked() {
+    let m = Mundo::nuevo();
+    let id = "T-9--PM-a--001";
+    let bloqueado = en_cola(&m, &format!("{id}.json.blocked"), "bloqueado");
+    let (code, v, err) = m.descartar(id, "bug-flujo");
+    assert_eq!(
+        (code, v["status"].as_str()),
+        (0, Some("discarded")),
+        "{err}"
+    );
+    assert!(!bloqueado.exists());
 }

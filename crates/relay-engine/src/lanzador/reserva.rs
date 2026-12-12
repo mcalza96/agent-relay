@@ -57,7 +57,7 @@ pub(crate) fn escribir(
     // `origen` is UNIQUE in `eventos`: number every write (the query lives
     // in relay-log, the single SQL home).
     let n: i64 = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-    relay_log::proyectar_recibo(
+    relay_log::registrar_recibo(
         &mut base,
         inbox,
         &pid,

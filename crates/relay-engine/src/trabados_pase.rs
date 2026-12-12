@@ -12,7 +12,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use relay_avisos::drenar::Ejecutor;
-use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, Fila};
+use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, soltar, Fila};
 
 /// Launch rows of the gestion holding `raiz`, or `None` when the query fails
 /// (then nothing is opened or closed this pass).
@@ -61,6 +61,9 @@ pub fn pasar(
         Err(e) => return vec![format!("trabados: {e}")],
     }
     let mut lineas = Vec::new();
+    if let Err(e) = soltar(base, &vigentes) {
+        lineas.push(format!("trabados: {e}"));
+    }
     match abrir(base, raiz, &vigentes, &tecnica, cuando) {
         Ok(l) => {
             // A new [encargo] that nobody wakes waits for the next message.

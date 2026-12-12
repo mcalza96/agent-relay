@@ -547,14 +547,17 @@ pub fn reconcile(args: &[String]) -> i32 {
             serde_json::Value::String(relay_log::DELIVERY_SUFFIX.to_string()),
         );
         let cuando = sistema.ahora();
-        match relay_log::proyectar_recibo(
+        // `origen` is UNIQUE in `eventos`: number every write (the query
+        // lives in relay-log, the single SQL home).
+        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+        match relay_log::registrar_recibo(
             &mut base,
             &inbox,
             &pid,
             &serde_json::Value::Object(datos),
             cuando.as_str(),
             "reconcile",
-            "request-reconcile",
+            &format!("request-reconcile/{}#{n}", d.id),
         ) {
             Ok(_) => {
                 aplicados += 1;

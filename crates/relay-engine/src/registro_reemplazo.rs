@@ -130,7 +130,7 @@ pub fn exigir_reemplazos(
             ));
         }
     }
-    // Owner 2026-12-10: no cap on production Python either; the
-    // migration only answers for deleted tests (their Replacement).
+    // No cap on production Python either; the migration only answers for
+    // deleted tests (their Replacement).
     Ok(())
 }

@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+use relay_core::json::texto;
 use relay_engine::delivery::{self};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::recursos::{on_delivered, on_superseded};
@@ -21,10 +22,6 @@ pub(crate) const SUFIJO: &str =
 pub(crate) const MAIN: &str = "refs/remotes/origin/main";
 /// Receipt states whose dev may still be running (`records.VIVOS`, strict).
 const VIVOS: &[&str] = &["lanzado", "en_gate"];
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 /// Reads the project's book rows for `tree` with the single green judge.
 /// (Lives here so `dev_worktree_entregar.rs` stays under the 400-line cap.)

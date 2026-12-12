@@ -2,7 +2,7 @@
 //! `messaging.store.proyectar_recibo`. Under the launch-queue lock it reads
 //! the live receipt, checks the compare-and-swap photo and the allowed
 //! transition, merges the change and hands the result to the single
-//! projection writer (`relay_log::proyectar_recibo`).
+//! projection writer (`relay_log::registrar_recibo`).
 
 use relay_core::entorno::{Reloj, Sistema};
 use relay_core::ids::PedidoId;
@@ -23,7 +23,7 @@ const SUFIJOS: &[&str] = &[
     ".delivery",
 ];
 
-/// One change to a receipt; the fields mirror `proyectar_recibo`'s kwargs.
+/// One change to a receipt; the fields mirror the projector's kwargs.
 #[derive(Debug, Default, Clone)]
 pub struct Cambio {
     /// Target state; `None` keeps the current one.
@@ -208,7 +208,20 @@ pub fn actualizar_con(
         // so the compare-and-swap photo matches instead of refusing.
         None => relay_log::receipt_at(root, id).unwrap_or(Value::Null),
     };
-    let recibo = aplicar(id, vigente, cambio)?;
+    // CONS-MAQUINA R2: a write over an existing advanced receipt that
+    // still has no stored projection (a legacy file/row the importer
+    // never seeded) seeds that history first through the importer — the
+    // only place the shortest-path derivation with its fill-ins still
+    // lives — so the requested change then lands as exactly one typed
+    // transition (or zero for a payload-only stamp) on the seeded state.
+    // Queue-stage destinations never seed (a bare placeholder stays
+    // payload-only), and with no pre-existing document there is nothing
+    // to seed: the live write itself lands or fails closed genesis.
+    let estado_previo = vigente
+        .get("status")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let recibo = aplicar(id, vigente.clone(), cambio)?;
     let texto_ruta = ruta.display().to_string();
     let mut carga: Map<String, Value> = recibo
         .iter()
@@ -230,17 +243,74 @@ pub fn actualizar_con(
         .unwrap_or(actor)
         .to_string();
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+    let ahora = Sistema.ahora();
+    let ahora_txt = ahora.as_str().to_string();
+    let estado_destino = recibo
+        .get("status")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    const ETAPAS_COLA: &[&str] = &["pending", "encolado", "bloqueado", "blocked", "launching"];
+    const DESTINOS_SIN_SEMBRAR: &[&str] = &[
+        "pending",
+        "encolado",
+        "bloqueado",
+        "blocked",
+        "launching",
+        "superseded",
+    ];
+    // Seed when the pre-change receipt already stands at a launched stage,
+    // or when there was no receipt document but the merged one carries the
+    // full launch identity (branch/session/base-or-commit): both
+    // are a launch the table never recorded, i.e. history. A bare queue
+    // placeholder (no document, partial identity) never seeds.
+    let previo_avanzado = estado_previo
+        .as_deref()
+        .is_some_and(|e| !ETAPAS_COLA.contains(&e));
+    let identidad_completa = ["branch", "session"].iter().all(|clave| {
+        recibo
+            .get(*clave)
+            .and_then(Value::as_str)
+            .is_some_and(|t| !t.is_empty())
+    }) && (recibo
+        .get("base")
+        .and_then(Value::as_str)
+        .is_some_and(|t| !t.is_empty())
+        || recibo
+            .get("commit")
+            .and_then(Value::as_str)
+            .is_some_and(|t| !t.is_empty()));
+    if (previo_avanzado || identidad_completa)
+        && !DESTINOS_SIN_SEMBRAR.contains(&estado_destino.as_deref().unwrap_or(""))
+        && matches!(relay_log::proyeccion::leer(&base, &pid), Ok(None))
+    {
+        let siembra = if previo_avanzado {
+            vigente.clone()
+        } else {
+            Value::Object(recibo.clone())
+        };
+        let n_semilla = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+        relay_log::importar_recibo(
+            &mut base,
+            root,
+            &pid,
+            &siembra,
+            &ahora_txt,
+            &actor,
+            &format!("relay-request.semilla/{id}#{n_semilla}"),
+        )
+        .map_err(|e| format!("projection of {id} failed: {e}"))?;
+    }
     let siguiente: i64 = base
         .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
             f.get(0)
         })
         .unwrap_or(1);
-    relay_log::proyectar_recibo(
+    relay_log::registrar_recibo(
         &mut base,
         root,
         &pid,
         &Value::Object(carga),
-        Sistema.ahora().as_str(),
+        &ahora_txt,
         &actor,
         &format!("relay-request.recibo#{siguiente}"),
     )

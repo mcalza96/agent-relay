@@ -95,6 +95,16 @@ pub(crate) fn con_ruta(root: &Path) -> Vec<(String, PathBuf, Value)> {
         .collect()
 }
 
+/// Every `.delivery` document by id, verbatim (no ticket graft): the table
+/// `.delivery` rows plus the legacy files that fill the gaps, deduplicated
+/// by id with the row winning, sorted by id. Readers that need the delivery
+/// enumeration (not the whole receipt map) come through here instead of
+/// calling `relay_log::show_deliveries` themselves.
+pub(crate) fn deliveries(root: &Path) -> Vec<(String, Value)> {
+    let base = base(root);
+    relay_log::show_deliveries(base.as_ref(), root)
+}
+
 /// Ids of the `delivered` receipts of PR `pr`, sorted: the table query
 /// (`consultas::pedidos_de_pr`) when the inbox has a base, the same filter
 /// over the relay-log file enumeration (`mostrar_todos`) without one.
@@ -146,4 +156,25 @@ pub(crate) fn head_registrado(root: &Path, pr: u64) -> Result<Option<String>, St
 /// vote the presign gate reads instead of the live file).
 pub(crate) fn estado_fila(root: &Path, id: &str) -> Option<String> {
     relay_log::consultas::estado_fila(&base(root)?, id)
+}
+
+/// CONS-MAQUINA R2: a legacy receipt (file or row) with no stored
+/// projection is seeded as history through the importer before a live
+/// write stamps or moves it — the live write itself lands at most one
+/// typed transition and never walks a legacy order to its state. No-op
+/// when a projection already exists.
+pub(crate) fn sembrar_si_sin_proyeccion(
+    base: &mut rusqlite::Connection,
+    root: &Path,
+    id: &relay_core::ids::PedidoId,
+    doc: &Value,
+    cuando: &str,
+    actor: &str,
+    origen: &str,
+) -> Result<(), String> {
+    if matches!(relay_log::proyeccion::leer(base, id), Ok(None)) {
+        relay_log::importar_recibo(base, root, id, doc, cuando, actor, origen)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }

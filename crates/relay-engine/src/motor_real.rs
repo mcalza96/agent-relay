@@ -746,6 +746,19 @@ fn proyectar(
     if viva.is_file() && !mapa.contains_key("_ruta") {
         mapa.insert("_ruta".to_string(), Value::from(viva.display().to_string()));
     }
+    // CONS-MAQUINA R2: a legacy receipt with no stored projection is
+    // seeded as history first (importer only); the projection below then
+    // lands at most one typed transition.
+    let n_semilla = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+    crate::receipt_base::sembrar_si_sin_proyeccion(
+        &mut base,
+        inbox,
+        &pid,
+        &actual,
+        cuando,
+        "motor",
+        &format!("motor-semilla/{id}#{n_semilla}"),
+    )?;
     // `origen` is UNIQUE in `eventos`: a fixed key made every projection
     // after the first fail (`UNIQUE constraint failed: eventos.origen`).
     let siguiente: i64 = base
@@ -753,7 +766,7 @@ fn proyectar(
             f.get(0)
         })
         .unwrap_or(1);
-    relay_log::proyectar_recibo(
+    relay_log::registrar_recibo(
         &mut base,
         inbox,
         &pid,

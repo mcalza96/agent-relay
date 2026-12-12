@@ -264,7 +264,7 @@ fn a_retry_supersedes_the_open_attempts_of_its_ticket_only() {
 }
 
 // FLUJO-RECIBO-RETRY: a `--retry` launch never projects the `.delivery`
-// file; the native receipt still answers. `proyectar_recibo` writes both,
+// file; the native receipt still answers. `registrar_recibo` writes both,
 // so the retry is staged by projecting and then dropping the file.
 
 /// The native receipt of `id` with no projected file on disk.
@@ -275,7 +275,7 @@ fn recibo_nativo_sin_archivo(root: &Path, id: &str, datos: serde_json::Value) {
     let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
     let mut datos = datos;
     datos["_ruta"] = json!(ruta.to_string_lossy().to_string());
-    relay_log::proyectar_recibo(
+    relay_log::importar_recibo(
         &mut base,
         root,
         &pid,

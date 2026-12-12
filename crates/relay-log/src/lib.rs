@@ -13,7 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aviso;
-pub mod cohorte;
+pub mod buzon;
 pub mod compromiso;
 pub mod consultas;
 pub mod decision;
@@ -21,7 +21,9 @@ pub mod esquema;
 pub mod gate;
 pub mod importar;
 pub mod importar_chain;
+mod importar_derivar;
 pub mod mandato;
+pub mod objeto;
 pub mod proyeccion;
 pub mod proyectar_recibo;
 pub mod registrar;
@@ -34,16 +36,15 @@ pub use consultas::{
 };
 pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};
 pub use esquema::{conectar, connect_if_present, ruta_db};
-pub use importar::{importar, importar_seco, Informe, SinMapear};
+pub use importar::{importar, importar_recibo, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};
 pub use proyectar_recibo::{
     discarded_queue_at, live_receipt_path, mostrar_recibo, mostrar_recibos, mostrar_todos,
-    proyectar_recibo, proyectos_cola, queue_at, queue_entry_at, queue_sustains, receipt_at,
-    receipts_with_path_at, receipts_with_paths, recibos_con_ruta, show_deliveries, show_queue,
-    terminal_ids_at, verificar, Informe as InformeVerificacion, QueueEntry, DELIVERY_SUFFIX,
-    TIPO_ESCRITURA,
+    proyectos_cola, queue_at, queue_entry_at, queue_sustains, receipt_at, receipts_with_path_at,
+    receipts_with_paths, recibos_con_ruta, show_deliveries, show_queue, terminal_ids_at, verificar,
+    Informe as InformeVerificacion, QueueEntry, DELIVERY_SUFFIX,
 };
-pub use registrar::{registrar, registrar_latido};
+pub use registrar::{registrar, registrar_latido, registrar_recibo};
 pub use relaunch_cause::{
     choice_syntax, discard_usage, launch_usage, parse_relaunch_cause, RELAUNCH_CAUSES,
 };
@@ -90,4 +91,15 @@ pub enum Error {
     /// The owning root is not an inbox root: nothing was created.
     #[error("not an inbox root: {ruta}: {motivo}")]
     NoInbox { ruta: String, motivo: String },
+    /// A live receipt write that needs more than one transition from the
+    /// stored state, or whose single transition lacks a required field in
+    /// the document: nothing was written. Carries the order, the stored
+    /// state and the requested state (CONS-MAQUINA R2, fail-closed).
+    #[error("el recibo de {pedido} no puede pasar de {vigente} a {destino}: {motivo}")]
+    ReceiptJump {
+        pedido: String,
+        vigente: String,
+        destino: String,
+        motivo: String,
+    },
 }

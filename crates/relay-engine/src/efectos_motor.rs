@@ -129,6 +129,20 @@ pub fn situacion_ticket(raiz: &Path, ticket: &str) -> Situacion {
 #[must_use]
 pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
     let gestion = raiz.parent().unwrap_or(raiz);
+    let en_espera: std::collections::BTreeSet<String> =
+        crate::proyeccion::lanzables(&crate::proyeccion::Entrada {
+            gestion,
+            casa: None,
+            ahora_min: None,
+            ahora_epoch: None,
+            memo_dir: Path::new(""),
+            registros_linea: None,
+            estados: None,
+        })
+        .into_iter()
+        .filter(|f| f.espera_ajena)
+        .map(|f| f.ticket)
+        .collect();
     let mut seen = std::collections::BTreeSet::new();
     let mut rows = Vec::new();
     for (_, ticket, celdas) in crate::proyeccion::filas_status(gestion) {
@@ -148,6 +162,7 @@ pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
             .and_then(|c| crate::proyeccion::estado_escrito(c))
             .unwrap_or_default();
         rows.push(relay_avisos::drenar::BoardRow {
+            waiting: en_espera.contains(&ticket),
             ticket,
             holder,
             state,

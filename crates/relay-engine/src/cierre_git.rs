@@ -1,6 +1,4 @@
-//! Git checks of the per-request close (RUST-66 step 2, MD-4): ports of
-//! `worktree.state._integrated`, `marker_coincide` and
-//! `worktree.merged_pr._esperados_cierre`. `_commit` and `_clean` are
+//! Git checks of the per-request close: `_commit` and `_clean` are
 //! `delivery::resolve` and `delivery::dirty`.
 
 use crate::delivery::resolve;

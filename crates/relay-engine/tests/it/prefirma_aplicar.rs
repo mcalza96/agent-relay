@@ -108,7 +108,7 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
         let datos = json!({"id": "T-1--PM-x--1", "status": "delivered",
                            "_sufijo": ".delivery",
                            "_ruta": recibo.to_string_lossy().to_string()});
-        relay_log::proyectar_recibo(
+        relay_log::importar_recibo(
             &mut base,
             root,
             &pid,

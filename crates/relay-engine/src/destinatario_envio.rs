@@ -14,7 +14,7 @@ use super::destinatario::dev_vivo;
 use super::destinatario::{
     alias_de_rol, error, es_terminal, nombres_validos, registro, Lanzamiento,
 };
-/// Launch records of `inbox/.lanzar/log`; broken lines are skipped, like Python.
+/// Launch records of `inbox/.lanzar/log`; broken lines are skipped.
 pub fn lanzamientos_de(inbox: &Path) -> Vec<Lanzamiento> {
     let mut salida = Vec::new();
     let texto = std::fs::read_to_string(inbox.join(".lanzar/log")).unwrap_or_default();
@@ -83,10 +83,6 @@ pub fn sesion_inactiva(sesion: &str) -> bool {
 /// Raw `status` of the receipt of `pid` (table row first, then the live,
 /// then the archived legacy file for gap ids — through the single reader
 /// in relay-log). `None` when no readable receipt carries one.
-///
-/// FUENTE-UNICA-R4: this was the last engine reader still walking
-/// `.lanzar/archivo` itself; it now goes through
-/// `crate::receipt_base::show` like `recibo_terminal` below.
 #[must_use]
 pub fn estado_recibo(inbox: &Path, pid: &str) -> Option<String> {
     crate::receipt_base::show(inbox, pid)
@@ -111,13 +107,10 @@ pub fn dev_terminado(inbox: &Path, destino: &str) -> bool {
 }
 /// Terminal receipt of `pid`: the single-reader document (`mostrar_recibos`,
 /// table first, live then archived file for gap ids) in a terminal state.
-///
-/// FUENTE-UNICA-R3 item 6: no `archivo/` walk here anymore. The state
-/// predicate is the union of the canonical finals (`es_final`: `closed`/
-/// `discarded` in both spellings) with the legacy queue predicate
-/// (`es_terminal`: `cerrado`, `verified`, `finished`, …), so the only
-/// change vs the file walk is that the new `closed`/`discarded` spellings
-/// now count as terminal too.
+/// The state predicate is the union of the canonical finals (`es_final`:
+/// `closed`/`discarded` in both spellings) with the legacy queue predicate
+/// (`es_terminal`: `cerrado`, `verified`, `finished`, …); the new
+/// `closed`/`discarded` spellings count as terminal too.
 pub fn recibo_terminal(inbox: &Path, pid: &str) -> bool {
     crate::receipt_base::show(inbox, pid).is_some_and(|doc| {
         doc.get("status")
@@ -127,8 +120,8 @@ pub fn recibo_terminal(inbox: &Path, pid: &str) -> bool {
 }
 
 /// The CLI chokepoint: roles, sessions and live devs; the rest never writes.
-/// `inbox` is the resolved mailbox folder. A corrupt registry refuses, like
-/// Python; a missing one frees the historic mailboxes.
+/// `inbox` is the resolved mailbox folder. A corrupt registry refuses;
+/// a missing one frees the historic mailboxes.
 pub fn validar_para_envio(inbox: &Path, destino: &str) -> Result<(), String> {
     use crate::avisos_real;
     use relay_config::roles::{BUZON_TECNICO_HISTORICO, PO_POR_DEFECTO};

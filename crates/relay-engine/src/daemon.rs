@@ -1,4 +1,4 @@
-//! Motor tick (RUST-50): one pass over every registered project.
+//! Motor tick: one pass over every registered project.
 //!
 //! Each tick writes a heartbeat per project, warns the PO of a project
 //! silent for more than N minutes (once, plus once on recovery), drains
@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use relay_config::leer_registro;
+use relay_config::{leer_registro, raiz_inbox};
 use relay_core::reloj::FuenteReposo;
 
 use crate::instalacion::{instante_de, DIR_ESTADO};
@@ -83,17 +83,12 @@ pub struct Tick<'a> {
     pub relay_procesos: usize,
     /// Storm alarm threshold (config `relay_procesos_alarma`).
     pub relay_umbral: usize,
-    /// Legacy Python pass (`relay barrido --pass`); `None` skips the step.
+    /// Legacy pass (`relay barrido --pass`); `None` skips the step.
     pub legacy: Option<crate::legacy_pass::LegacyPass<'a>>,
-    /// Receipts already in main (RUST-65 B); `None` skips the step.
+    /// Receipts already in main; `None` skips the step.
     pub reconciliar: Option<&'a mut dyn crate::reconciliar::Paso>,
-    /// Motor rules: integrate, register, resume (RUST-65 C); `None` skips.
+    /// Motor rules: integrate, register, resume; `None` skips.
     pub motor: Option<&'a mut dyn crate::reconciliar::Paso>,
-}
-
-/// Mailbox root of a gestion (`<gestion>/inbox`).
-fn raiz_inbox(gestion: &str) -> PathBuf {
-    Path::new(gestion).join("inbox")
 }
 
 /// Motor state dir of a gestion (`<gestion>/.sesiones/motor`).
@@ -129,7 +124,7 @@ fn anotar_log(casa: &Path, lineas: &[String]) {
     }
 }
 
-/// The prune of final receipts (PODA-PAREJA): terminal receipts whose
+/// The prune of final receipts: terminal receipts whose
 /// worktree outlived their transition, plus the orphan sweep over the
 /// project's managed worktrees. Same guards both ways; every keep is
 /// reported with its reason.
@@ -217,7 +212,7 @@ fn arriendos_de(gestion: &str) -> Vec<Plazo> {
     let mut vistos = Vec::new();
     let dirs = [
         Path::new(gestion).join(".sesiones").join(".consumidores"),
-        raiz_inbox(gestion).join(".lanzar"),
+        raiz_inbox(Path::new(gestion)).join(".lanzar"),
     ];
     for dir in dirs {
         let Ok(entradas) = std::fs::read_dir(&dir) else {
@@ -308,7 +303,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         if !tormenta_abierta(casa) {
             if let Some(primera) = validas.first() {
                 let po = relay_config::po_de_upper(&primera.repo);
-                let raiz = raiz_inbox(&primera.gestion);
+                let raiz = raiz_inbox(Path::new(&primera.gestion));
                 let ticket = format!("motor-{}", nombre_proyecto(&primera.repo));
                 avisos.avisar(
                     &raiz,
@@ -342,7 +337,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         reporte.proyectos.push(nombre.clone());
         let estado = dir_estado(&entrada.gestion);
         let po = relay_config::po_de_upper(&entrada.repo);
-        let raiz = raiz_inbox(&entrada.gestion);
+        let raiz = raiz_inbox(Path::new(&entrada.gestion));
         let ticket = format!("motor-{nombre}");
         // 1-2. Silent-machine alarm first (over the *previous* heartbeat),
         // then the heartbeat of this pass.
@@ -434,8 +429,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             }
         }
         ms_drenar += marca_drenar.elapsed();
-        // 3b. Receipts merged outside `mergear` close or discard (RUST-65 B);
-        // 3c. then the motor rules advance the open ones (RUST-65 C).
+        // 3b. Receipts merged outside `mergear` close or discard;
+        // 3c. then the motor rules advance the open ones.
         for paso in [reconciliar.as_deref_mut(), motor.as_deref_mut()]
             .into_iter()
             .flatten()
@@ -510,7 +505,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     // launch, but the prune of final receipts still runs — freeing disk is
     // exactly what a paused project needs from the motor.
     for entrada in &pausadas {
-        let raiz = raiz_inbox(&entrada.gestion);
+        let raiz = raiz_inbox(Path::new(&entrada.gestion));
         let lineas = poda_finales(&raiz, &entrada.repo);
         anotar_log(casa, &lineas);
     }
@@ -518,7 +513,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     guardar_json(&ultimo_path, &serde_json::json!({"ts": ahora}).to_string());
     if let (Some(primera), Some(paso)) = (validas.first(), legacy) {
         let po = relay_config::po_de_upper(&primera.repo);
-        let raiz = raiz_inbox(&primera.gestion);
+        let raiz = raiz_inbox(Path::new(&primera.gestion));
         let ticket = format!("motor-{}", nombre_proyecto(&primera.repo));
         let mut avisa = |evento: &str, texto: &str| {
             avisos.avisar(&raiz, &po, &ticket, Some(evento), texto, &cuando);

@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
+use relay_core::json::texto;
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::lanzamiento::entrada;
 use relay_git::arbol::GitCli;
@@ -19,10 +20,6 @@ use serde_json::Value;
 
 /// Fields a request loses when its line is discarded.
 const SIN_LINEA: [&str; 4] = ["linea_integrada", "pr", "pr_head", "preview"];
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 /// Same truth as `lineas_descarte`: not null, false, "" or 0.
 fn integrado(v: &Value) -> bool {

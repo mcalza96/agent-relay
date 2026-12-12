@@ -4,11 +4,10 @@
 //! integra is reverted, the worktree and the anchor branch are retired and
 //! the receipt is written `closed` with `sin_merge` and the report.
 
-use crate::dev_worktree_cerrar_pasos::{
-    borrar_rama_si_libre, leer_recibo, retirar_worktree, texto,
-};
+use crate::dev_worktree_cerrar_pasos::{borrar_rama_si_libre, leer_recibo, retirar_worktree};
 use crate::dev_worktree_descartar::revertir;
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
+use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::status::{lane, SOLO_LECTURA};
@@ -18,6 +17,108 @@ use relay_request::lineas_sync::metadata;
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{Map, Value};
 use std::path::Path;
+
+/// Emits the launch walk (when unprojected) and the `Entregado` step a
+/// no-merge close stands on, from the launch record's own facts
+/// (ticket/branch/base/session). A required fact missing from the record
+/// fails closed and writes nothing beyond the already-retired worktree.
+fn emitir_entrega_sin_merge(root: &Path, id: &str, entry: &Value) -> Result<(), String> {
+    use relay_core::entorno::{Reloj, Sistema};
+    use relay_core::ids::{PedidoId, Sha, Ticket};
+    use rusqlite::TransactionBehavior;
+    let campo = |clave: &str| {
+        entry
+            .get(clave)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let pid = PedidoId::nuevo(id).map_err(|e| format!("id inválido ({e})"))?;
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+    let actor = relay_core::evento::Actor::nuevo("cerrar").map_err(|e| e.to_string())?;
+    let ahora = Sistema.ahora();
+    let en = relay_core::evento::Instante::nuevo(ahora.as_str()).map_err(|e| e.to_string())?;
+    fn registrar_tipado(
+        base: &mut rusqlite::Connection,
+        id: &str,
+        evento: &relay_core::evento::Evento,
+    ) -> Result<(), String> {
+        let n = relay_log::consultas::next_event_id(base).unwrap_or(1);
+        relay_log::registrar(base, evento, &format!("cerrar-sin-merge/{id}#{n}"), None)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    let vigente = relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())?;
+    let base_txt = campo("base").ok_or_else(|| format!("{id}: sin base en el lanzamiento"))?;
+    let head = Sha::nuevo(base_txt).map_err(|e| e.to_string())?;
+    let intento = relay_core::ids::IntentoId::nuevo(campo("intento").unwrap_or("I-1"))
+        .map_err(|e| e.to_string())?;
+    let pedido = match vigente {
+        Some(p) => p,
+        None => {
+            let ticket_txt =
+                campo("ticket").ok_or_else(|| format!("{id}: sin ticket en el lanzamiento"))?;
+            let rama =
+                campo("branch").ok_or_else(|| format!("{id}: sin branch en el lanzamiento"))?;
+            let ticket = Ticket::nuevo(ticket_txt).map_err(|e| e.to_string())?;
+            let semilla = relay_core::estado::Pedido::nuevo(pid.clone(), ticket, rama.to_string());
+            let tx = base
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| e.to_string())?;
+            relay_log::sembrar(&tx, &semilla, ahora.as_str()).map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+            let base_sha = Sha::nuevo(base_txt).map_err(|e| e.to_string())?;
+            registrar_tipado(
+                &mut base,
+                id,
+                &relay_core::evento::Evento::Lanzado {
+                    pedido: pid.clone(),
+                    intento: intento.clone(),
+                    base: base_sha,
+                    rama: rama.to_string(),
+                    actor: actor.clone(),
+                    en: en.clone(),
+                },
+            )?;
+            let sesion_txt =
+                campo("session").ok_or_else(|| format!("{id}: sin session en el lanzamiento"))?;
+            let sesion = relay_core::ids::SesionId::nuevo(sesion_txt).map_err(|e| e.to_string())?;
+            registrar_tipado(
+                &mut base,
+                id,
+                &relay_core::evento::Evento::Arrancado {
+                    pedido: pid.clone(),
+                    intento: intento.clone(),
+                    sesion,
+                    actor: actor.clone(),
+                    en: en.clone(),
+                },
+            )?;
+            match relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())? {
+                Some(p) => p,
+                None => return Err(format!("{id}: sin proyección tras lanzar")),
+            }
+        }
+    };
+    if *pedido.estado() == relay_core::estado::Estado::Trabajando {
+        let vivo = pedido
+            .intentos()
+            .last()
+            .map(|i| i.id().clone())
+            .ok_or_else(|| format!("{id}: sin intento vivo"))?;
+        registrar_tipado(
+            &mut base,
+            id,
+            &relay_core::evento::Evento::Entregado {
+                pedido: pid,
+                intento: vivo,
+                head,
+                actor,
+                en,
+            },
+        )?;
+    }
+    Ok(())
+}
 
 pub(crate) fn exigir_limpio(git: &dyn Git, dir: &Path) -> Result<(), String> {
     let sucios = git
@@ -119,6 +220,13 @@ pub fn cerrar_sin_merge(
     if let Some(t) = &tip {
         borrar_rama_si_libre(git, project, &rama, t, dir)?;
     }
+    // CONS-MAQUINA R2: a read-only attempt closes from `Trabajando`, and
+    // `Cerrado` needs `Entregado` first — this site emits that typed step
+    // (the branch stayed at the base: the clean diff above is the
+    // delivery), seeding the launch walk from the launch record when no
+    // projection exists yet. A projected `Entregado`-onward order owes
+    // nothing here; the `closed` write below is then one `Cerrado` step.
+    emitir_entrega_sin_merge(root, id, &entry)?;
     let mut datos: Map<String, Value> = data
         .as_object()
         .into_iter()

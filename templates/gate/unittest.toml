@@ -1,5 +1,5 @@
 # GATE-PRESETS · gate contract for Python with unittest (standard library).
-# Verified smoke (2026-11-26) — see install.HUMO and the real row in gates.jsonl.
+# Verified smoke (2026-11-26) — see install.HUMO.
 # Native runner: `relay gate python-unittest` (relay-gate) discovers and runs
 # unittest suites (serial or parallel) and writes the JUnit the gate reads.
 gate = "relay gate python-unittest correr --junit reports/junit.xml --workers auto -- discover -s tests"

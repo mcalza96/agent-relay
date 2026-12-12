@@ -1,9 +1,11 @@
-//! Single definitions behind `armar` (NR-ENGINE-PROYECCION): one owner file
-//! per shared reader or predicate of the projection. This test scans every
-//! `crates/*/src` tree and fails when a table `fn <name>` at a word boundary
-//! (the same shape as the acceptance `rg`) is defined outside its owner file.
+//! Single definitions (epic net-reduce): one owner list per shared `fn`.
+//! This test scans every `crates/*/src` tree and fails when a table
+//! `fn <name>` at a word boundary (the same shape as the acceptance `rg`)
+//! is defined outside its owner files. An empty owner list means the name
+//! must not be defined at all.
 //! `linea_activa` lives in `relay-request` (D9 del mapa); the engine only
 //! adapts its own `Diffs` to that owner's trait.
+//! Later tickets only add rows, never loosen one.
 
 #![allow(clippy::expect_used)]
 
@@ -24,6 +26,90 @@ const TABLE: &[(&str, &[&str])] = &[
         "es_sin_entrega",
         &["relay-engine/src/proyeccion/tickets.rs"],
     ),
+    // NR-ENGINE-MOTOR: receipt readers live in `receipt_base`; a wrapper
+    // with one of these names may only remain where named here (excluded
+    // files migrating later and same-named helpers of another kind).
+    (
+        "recibo",
+        &[
+            "relay-cli/src/cmd/dev_worktree_descartar.rs",
+            "relay-cli/src/cmd/dev_worktree_tras_merge.rs",
+            "relay-engine/src/aprobar.rs",
+            "relay-engine/src/revisar_aplicar.rs",
+        ],
+    ),
+    (
+        "leer_recibo",
+        &[
+            "relay-cli/src/cmd/dev_worktree_cerrar_pasos.rs",
+            "relay-engine/src/registro_pr.rs",
+        ],
+    ),
+    ("recibos", &["relay-log/src/compromiso.rs"]),
+    ("recibos_de", &["relay-engine/src/resuelto_io.rs"]),
+    ("temp_dirs_for", &[]),
+    ("ruta_dia", &[]),
+    ("fin_efectivo", &[]),
+    ("ok_dueno", &[]),
+    ("ruta_ticket", &["relay-config/src/rutas.rs"]),
+    ("raiz_inbox", &["relay-config/src/rutas.rs"]),
+    ("inbox_de", &["relay-config/src/rutas.rs"]),
+    ("dir_gestion", &["relay-config/src/rutas.rs"]),
+    ("resolver_base", &["relay-config/src/rutas.rs"]),
+    ("rutas_de_gestion", &["relay-config/src/rutas.rs"]),
+    // NR-ENGINE-TEXTO: JSON `texto` readers live in `relay-core/src/json.rs`
+    // (the dominant `&str` + `""` shape). Every other `fn texto` keeps a
+    // different shape or meaning, or migrates in a later ticket; `text`
+    // keeps its own homes, and `texto_string` has no definition yet.
+    (
+        "texto",
+        &[
+            "relay-core/src/json.rs",
+            "relay-avisos/src/siguiente.rs",
+            "relay-avisos/src/terminados.rs",
+            "relay-cli/src/cmd/gate_ejecutar.rs",
+            "relay-cli/src/cmd/panel_muestra.rs",
+            "relay-engine/src/avanzar.rs",
+            "relay-engine/src/empujon.rs",
+            "relay-engine/src/firma_ops.rs",
+            "relay-engine/src/lanzables/motivo.rs",
+            "relay-engine/src/lanzador/aviso.rs",
+            "relay-engine/src/lanzador/reap.rs",
+            "relay-engine/src/lanzamiento.rs",
+            "relay-engine/src/merge_auto.rs",
+            "relay-engine/src/merge_cli.rs",
+            "relay-engine/src/plazos.rs",
+            "relay-engine/src/prefirma.rs",
+            "relay-engine/src/reconciliar.rs",
+            "relay-engine/src/registro_preview.rs",
+            "relay-engine/src/reparo_registro.rs",
+            "relay-engine/src/revisar_aplicar.rs",
+            "relay-engine/src/vida.rs",
+            "relay-gate/src/cola_reintento.rs",
+            "relay-gate/src/nulo.rs",
+            "relay-git/src/github.rs",
+            "relay-log/src/importar.rs",
+            "relay-observe/src/metricas.rs",
+            "relay-observe/src/metricas/fuentes.rs",
+            "relay-observe/src/metricas/medir.rs",
+            "relay-request/src/integrar_reglas.rs",
+            "relay-request/src/lineas_abrir.rs",
+            "relay-request/src/lineas_cierre.rs",
+            "relay-request/src/lineas_integra.rs",
+        ],
+    ),
+    (
+        "text",
+        &[
+            "relay-core/src/json.rs",
+            "relay-cli/src/cmd/recursos.rs",
+            "relay-cli/src/cmd/stale_worktrees/ordenes.rs",
+            "relay-engine/src/delivery.rs",
+            "relay-engine/src/recursos.rs",
+            "relay-notify/src/outbox.rs",
+        ],
+    ),
+    ("texto_string", &["relay-core/src/json.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {
@@ -63,14 +149,13 @@ fn defines(line: &str, name: &str) -> bool {
 }
 
 #[test]
-fn each_projection_reader_is_defined_only_by_its_owner() {
+fn each_shared_definition_lives_only_in_its_owner() {
     let root = workspace_root();
     let mut files = vec![];
     collect_rs(&root.join("crates"), &mut files);
     assert!(!files.is_empty(), "no source files scanned");
 
     let mut violations: Vec<String> = vec![];
-    let mut owner_hits: Vec<&str> = vec![];
     for file in &files {
         let rel = file
             .strip_prefix(root.join("crates"))
@@ -86,27 +171,20 @@ fn each_projection_reader_is_defined_only_by_its_owner() {
                 continue;
             }
             for (name, owners) in TABLE {
-                if defines(line, name) {
-                    if owners.iter().any(|o| rel.starts_with(o)) {
-                        if !owner_hits.contains(name) {
-                            owner_hits.push(name);
-                        }
+                if defines(line, name) && !owners.iter().any(|o| rel.starts_with(o)) {
+                    let esperado = if owners.is_empty() {
+                        "must not exist"
                     } else {
-                        violations.push(format!("{rel}:{}: fn {name} outside its owner", i + 1));
-                    }
+                        "outside its owner"
+                    };
+                    violations.push(format!("{rel}:{}: fn {name} {esperado}", i + 1));
                 }
             }
         }
     }
-    for (name, _) in TABLE {
-        assert!(
-            owner_hits.contains(name),
-            "owner of {name} defines no `fn {name}` (stale table?)"
-        );
-    }
     assert!(
         violations.is_empty(),
-        "duplicate projection definitions:\n{}",
+        "duplicate definitions:\n{}",
         violations.join("\n")
     );
 }

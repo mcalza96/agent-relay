@@ -1,9 +1,8 @@
-//! JSON plumbing of the `motor` bridge ops (RUST-51).
+//! JSON plumbing of the `motor` bridge ops.
 //!
-//! Split out of [`crate::supervisor`] by the 400-line cap: every decision
-//! here is a pure function over the payload, mirrored op by op in the unit
-//! double (`scripts/tests/puente_doble.py`). The effects (kill, `ps`, pid
-//! files, the mtime) stay in the Python bridges.
+//! Split out of [`crate::supervisor`]: every decision here is a pure
+//! function over the payload. The effects (kill, `ps`, pid files, the
+//! mtime) stay out of this module.
 #![forbid(unsafe_code)]
 
 use std::collections::{HashMap, HashSet};
@@ -11,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) fn parsear_tabla(texto: &str) -> HashMap<String, (i64, String)> {
     let mut tabla = HashMap::new();
     for linea in texto.lines() {
-        // `split(None, 2)` like the double: the command keeps its arguments.
+        // Split into two: the command keeps its arguments.
         let Some((pid, resto)) = linea.trim_start().split_once(char::is_whitespace) else {
             continue;
         };
@@ -86,8 +85,8 @@ pub fn titulo(ticket: &str, id: &str, intentos: i64) -> String {
 }
 
 /// `reserva.vencida`: past the CLI margin (or the mtime, for phaseless
-/// claims)? Mirrors `launcher/reservas.py::_vencio`; the caller passes the
-/// file mtime, a null mtime (unreadable file) never expires.
+/// claims)? The caller passes the file mtime, a null mtime (unreadable
+/// file) never expires.
 pub fn vencida(
     limite: f64,
     ahora: f64,

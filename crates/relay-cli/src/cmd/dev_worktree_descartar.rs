@@ -23,10 +23,11 @@
 
 use crate::args::flag;
 use crate::dev_worktree_cerrar_pasos::{
-    borrar_rama_si_libre, leer_recibo, preview_extra, retirar_worktree, texto,
+    borrar_rama_si_libre, leer_recibo, preview_extra, retirar_worktree,
 };
 use crate::dev_worktree_integrar::{bloqueo_revert, exigir_idle, harness_propio};
 use crate::dev_worktree_integrar_pr::sigue_abierta;
+use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
@@ -116,7 +117,9 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
     if texto(&data, "id") != id {
         return Err("el pedido en cola no corresponde".into());
     }
-    let estado = texto(&data, "status");
+    // Writers spell the stopped state «bloqueado» or «blocked»: compare
+    // the normalized state (12-12: NR-ENGINE-DESPERTAR stuck in queue).
+    let estado = relay_log::consultas::normalizar(texto(&data, "status"));
     if !matches!(estado, "pending" | "blocked") {
         return Err(format!(
             "el pedido en cola está en «{estado}»; solo pending o blocked se descarta sin lanzar"
