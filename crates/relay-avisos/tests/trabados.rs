@@ -5,7 +5,7 @@
 
 use relay_avisos::compromiso::PLAZO_SECS;
 use relay_avisos::drenar::{pasar, Ejecutor};
-use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, Fila};
+use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, soltar, Fila};
 use relay_core::epoch_of;
 use relay_notify::mailbox::Mailbox;
 
@@ -207,4 +207,29 @@ fn only_the_last_blocked_launch_of_a_ticket_is_stuck() {
     );
     assert!(matches!(&trabados[0].stuck,
             relay_avisos::siguiente::Stuck::BlockedLaunch(detalle) if detalle.contains("R--PM-x--1")));
+}
+
+/// A ticket that leaves `lanzables` (its request got delivered) keeps its
+/// commitment but drops the stale «lanzable» fact (12-12:
+/// NR-ENGINE-DESPERTAR alarmed «está lanzable» after R2 delivered).
+#[test]
+fn a_ticket_no_longer_stuck_drops_its_stale_fact() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let vigentes = de_lanzables(&[fila("A", Some("PM-x"), None)], "claude");
+    abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("open");
+    assert_eq!(soltar(&base, &vigentes).expect("still stuck"), 0);
+
+    assert_eq!(soltar(&base, &[]).expect("unstuck"), 1);
+    let filas = relay_log::compromiso::abiertos(&base).expect("rows");
+    assert_eq!(filas.len(), 1, "the commitment must outlive the condition");
+    let hechos = relay_avisos::siguiente::hechos_de(&filas[0]);
+    assert_eq!(hechos.stuck, None);
+    assert_eq!(
+        relay_avisos::siguiente::siguiente(filas[0].objeto.as_deref(), &hechos),
+        relay_avisos::siguiente::Accion::TicketOwed {
+            ticket: "A".to_string()
+        }
+    );
 }
