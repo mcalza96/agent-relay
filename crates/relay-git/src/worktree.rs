@@ -112,7 +112,7 @@ pub fn list(git: &impl Git, repo: &Path) -> Result<Vec<PathBuf>, Error> {
 }
 
 /// Whether git holds a lock on this worktree.
-pub fn locked(git: &impl Git, repo: &Path, path: &Path) -> Result<bool, Error> {
+pub fn locked(git: &(impl Git + ?Sized), repo: &Path, path: &Path) -> Result<bool, Error> {
     let out = git.correr(repo, &["worktree", "list", "--porcelain"])?;
     let target = real(path);
     let mut found = false;
@@ -276,7 +276,9 @@ pub fn conserve(
 }
 
 /// Unlock (best-effort, only when locked) and force-remove the worktree.
-pub fn remove(git: &impl Git, repo: &Path, path: &Path) -> Result<(), Error> {
+/// Takes the trait object so injected-seam callers (`&dyn Git`) reuse this
+/// one retirement instead of re-implementing unlock+remove.
+pub fn remove(git: &dyn Git, repo: &Path, path: &Path) -> Result<(), Error> {
     if locked(git, repo, path).unwrap_or(false) {
         git.correr(repo, &["worktree", "unlock", &path.to_string_lossy()])?;
     }

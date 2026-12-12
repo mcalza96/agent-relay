@@ -384,7 +384,13 @@ fn reconcile_terminal_skips_open_receipts_and_missing_worktrees() {
         std::fs::write(lanzar.join(format!("{id}.delivery")), cuerpo.to_string()).unwrap();
     }
     let lines = relay_engine::recursos::reconcile_terminal(root.path(), &relay_git::arbol::GitCli);
-    assert!(lines.is_empty(), "{lines:?}");
+    // PODA-PAREJA: a kept worktree is reported with its reason, never
+    // silent; open and missing-directory receipts still say nothing.
+    assert_eq!(
+        lines,
+        vec!["recursos C--PM--3: kept no launch entry".to_string()],
+        "{lines:?}"
+    );
     assert!(vivo.path().is_dir(), "no launch entry keeps the worktree");
 }
 
