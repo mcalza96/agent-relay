@@ -18,8 +18,7 @@ use super::recibos::{
 use super::rutas::repo_registrado;
 use super::status::{celda, estado_escrito, filas_status, tickets_de_status};
 use super::tickets::{
-    derivacion, es_sin_entrega, linea_de, linea_integrada, siguiente_parte, ticket_de_pedido,
-    Derivacion,
+    derivacion, es_sin_entrega, linea_de, linea_integrada, siguiente_parte, Derivacion,
 };
 
 /// What the gather needs: the gestion, the optional machine registry, the
@@ -37,14 +36,26 @@ pub struct Entrada<'a> {
     pub ahora_epoch: Option<f64>,
     /// `agent-relay-demanda-memo` dir for other gestiones' demand.
     pub memo_dir: &'a Path,
-    /// `registros por línea` already resolved by the caller (the bridge reads
-    /// them through the single reader); `None` reads `proyecto.toml` here.
+    /// `registros por línea` already resolved by the caller; `None` reads
+    /// `proyecto.toml` here.
     pub registros_linea: Option<BTreeSet<String>>,
-    /// Request liveness (pid → `store.estado_recibo`) resolved by the caller
-    /// through the single reader; `None` keeps the file-visible subset.
+    /// Request liveness (pid → `store.estado_recibo`) resolved by the caller;
+    /// `None` keeps the file-visible subset.
     /// The binary never recomputes liveness from sessions on its own: the
-    /// caller owns the port and its doubles, like `cola.pedido_abierto`.
+    /// caller owns the port and its doubles.
     pub estados: Option<BTreeMap<String, String>>,
+}
+
+/// Board rows grouped by ticket.
+fn por_ticket(filas: &[(String, String, Vec<String>)]) -> BTreeMap<String, Vec<Vec<String>>> {
+    let mut por_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
+    for (_, ticket, celdas) in filas {
+        por_ticket
+            .entry(ticket.clone())
+            .or_default()
+            .push(celdas.clone());
+    }
+    por_ticket
 }
 
 /// Reads the whole projection for [`crate::lanzables::evaluar`].
@@ -52,13 +63,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     let gestion = entrada.gestion;
     let root = gestion.join("inbox");
     let filas = filas_status(gestion);
-    let mut por_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
-    for (_, ticket, celdas) in &filas {
-        por_ticket
-            .entry(ticket.clone())
-            .or_default()
-            .push(celdas.clone());
-    }
+    let por_ticket = por_ticket(&filas);
     let mut cerrados = BTreeSet::new();
     let mut dropped = BTreeSet::new();
     for (ticket, filas_t) in &por_ticket {
@@ -132,11 +137,8 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     let mut candidatos = Vec::new();
     for ticket in por_ticket.keys() {
         let filas_t = &por_ticket[ticket];
-        // Written `open`/`pending`, plus `in progress` without receipts: the
-        // board derives it to `pending` (`_filas_status` grafts
-        // `estado_derivado` over DERIVADOS), and with no receipts or live
-        // queue our `derivacion` stays `Abierta`. Receipts in main or open
-        // PRs still exclude below via `deriv`.
+        // Written `open`/`pending`, plus `in progress` without receipts:
+        // with no receipts or live queue `derivacion` stays `Abierta`.
         let Some(celdas) = filas_t.iter().find(|c| {
             matches!(
                 estado_escrito(celda(c, 3)).as_deref(),
@@ -148,9 +150,8 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         if deriv.get(ticket).copied().unwrap_or(Derivacion::Abierta) != Derivacion::Abierta {
             continue;
         }
-        // A live request without a delivery grafts the row to `in progress`
-        // (`estado_derivado`'s `vivos` loop over `_filas_status`): the ticket
-        // stays out of the list even when its row still reads `pending`.
+        // A live request without a delivery keeps the ticket out even when
+        // its row still reads `pending`.
         if en_vuelo(&estados.1, &recibos, ticket) {
             continue;
         }
@@ -206,10 +207,8 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     }
 }
 
-/// A live request without a delivery for `ticket` (`estado_derivado`'s
-/// `vivos` loop): the row grafts to `in progress` and the ticket leaves the
-/// list, like in main. Only caller-resolved states exclude here; the
-/// file-visible subset never invents liveness on its own.
+/// A live request without a delivery for `ticket`: only caller-resolved
+/// states exclude here; the file-visible subset never invents liveness.
 fn en_vuelo(
     registros: &[crate::cola_lanzar::EntradaCola],
     recibos: &BTreeMap<String, serde_json::Value>,
@@ -224,7 +223,7 @@ fn en_vuelo(
 }
 
 /// Ids with a delivery for `ticket` (receipt ticket or id-prefix match),
-/// except the no-delivery ones (`records.SIN_ENTREGA`, like `entregas_de`).
+/// except the no-delivery ones.
 fn entregas_ids<'a>(
     recibos: &'a BTreeMap<String, serde_json::Value>,
     ticket: &str,
@@ -234,21 +233,19 @@ fn entregas_ids<'a>(
         .filter(|(pid, d)| {
             !es_sin_entrega(d.get("status").and_then(|v| v.as_str()).unwrap_or(""))
                 && (d.get("ticket").and_then(|v| v.as_str()) == Some(ticket)
-                    || ticket_de_pedido(pid).as_deref() == Some(ticket))
+                    || relay_request::recibos::ticket_de_pedido(pid).as_deref() == Some(ticket))
         })
         .map(|(pid, _)| pid.as_str())
         .collect()
 }
 
-/// Launchable rows of one gestion, gathered and evaluated in one call
-/// (the direct replacement of the old `plan.lanzables` bridge op).
+/// Launchable rows of one gestion, gathered and evaluated in one call.
 #[must_use]
 pub fn lanzables(entrada: &Entrada) -> Vec<crate::lanzables::Fila> {
     crate::lanzables::evaluar(&leer(entrada, &super::diffs::CacheDiffs::default()))
 }
 
-/// One non-final receipt with its owner and ticket (the direct
-/// replacement of the old `plan.entregas_abiertas` bridge op).
+/// One non-final receipt with its owner and ticket.
 pub struct EntregaAbierta {
     pub pid: String,
     pub ruta: std::path::PathBuf,
@@ -316,10 +313,8 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
     abiertas
 }
 
-/// Closed tickets for the launch view (`plan.oportunidades` cerrados as a
-/// direct call): every ticket whose rows all read `closed`, plus tickets
-/// integrated in `lineas` (active lines at `root`) and archived ones at
-/// `gestion` (or at `root`'s parent when `root` is an inbox).
+/// Closed tickets for the launch view: every ticket whose rows all read
+/// `closed`, plus tickets integrated in `lineas` and archived ones.
 #[must_use]
 pub fn cerrados_oportunidades(
     filas: &[(String, String, Vec<String>)],
@@ -327,10 +322,7 @@ pub fn cerrados_oportunidades(
     root: Option<&Path>,
     gestion: Option<&Path>,
 ) -> BTreeSet<String> {
-    let mut por_ticket: BTreeMap<String, Vec<&Vec<String>>> = BTreeMap::new();
-    for (_, ticket, celdas) in filas {
-        por_ticket.entry(ticket.clone()).or_default().push(celdas);
-    }
+    let por_ticket = por_ticket(filas);
     let es_cerrada = |c: &[String]| estado_escrito(celda(c, 3)).as_deref() == Some("closed");
     let mut cerrados: BTreeSet<String> = por_ticket
         .iter()
@@ -375,15 +367,12 @@ pub fn cerrados_oportunidades(
     cerrados
 }
 
-/// Still-open deps of a ticket (`plan.dependencias` as a direct call):
-/// closed means `closed` rows plus archived tickets; without an open or
-/// pending row there is nothing to wait for.
+/// Still-open deps of a ticket: `closed` means `closed` rows plus archived
+/// tickets; without an open or pending row there is nothing to wait for.
 #[must_use]
 pub fn dependencias_abiertas(gestion: &Path, ticket: &str) -> Vec<String> {
-    let mut por_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
-    for (_, id, celdas) in filas_status(gestion) {
-        por_ticket.entry(id).or_default().push(celdas);
-    }
+    let filas = filas_status(gestion);
+    let por_ticket = por_ticket(&filas);
     let es = |c: &[String], prefs: &[&str]| {
         estado_escrito(celda(c, 3)).is_some_and(|e| prefs.iter().any(|p| e == *p))
     };
@@ -435,7 +424,7 @@ mod tests {
             None
         }
     }
-    /// Port of the Python part-order checks: parts run in declaration order.
+    /// Parts run in declaration order.
     #[test]
     fn parts_follow_declaration_order() {
         let g = tempfile::tempdir().unwrap();

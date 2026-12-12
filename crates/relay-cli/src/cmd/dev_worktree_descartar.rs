@@ -105,7 +105,7 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
         .filter(|e| e.suffix == pendiente || e.suffix == bloqueado);
     let Some(entrada_cola) = en_cola else {
         if let Some(actual) = leer_recibo(root, id) {
-            return Ok(actual);
+            return descartar_huerfano(root, id, cause, actual);
         }
         return entrada
             .filter(|e| e.suffix == descartado)
@@ -142,6 +142,25 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
         std::fs::remove_file(&entrada_cola.path).map_err(|e| e.to_string())?;
     }
     Ok(hecho)
+}
+
+/// A receipt with neither a launch entry nor a queue stage (its launch log
+/// aged out, its worktree is gone): nothing to revert or retire, so a live
+/// one is terminalized as is. Before this it was returned unchanged and the
+/// discard reported success without discarding (12-12: RUST-70-STATUS
+/// …14919 stuck `en_gate` since 12-06 kept its ticket `in progress`).
+fn descartar_huerfano(root: &Path, id: &str, cause: &str, actual: Value) -> Result<Value, String> {
+    let estado = relay_log::consultas::normalizar(texto(&actual, "status"));
+    if relay_log::consultas::es_final(estado) {
+        return Ok(actual);
+    }
+    match estado {
+        "verified" => Err("entrega verificada sin lanzamiento: ciérrala con cerrar".into()),
+        "en_gate" if gate_vivo(root, id) => {
+            Err("su gate corre o está en cola; espera el veredicto".into())
+        }
+        _ => escribir_descartado(root, id, cause, Map::new(), Some(actual)),
+    }
 }
 
 /// The shared discard through the receipt writer: the closed cause every
