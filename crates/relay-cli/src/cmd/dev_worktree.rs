@@ -1,7 +1,7 @@
 //! `relay dev_worktree linea abrir|podar-remotas|sincronizar` (RUST-66 paso 2, A2):
 //! `retener|soltar` and `aprobar` (`dev_worktree_aprobar.rs`) are native. Same argv as
-//! `scripts/cli/dev_worktree.py`: `linea <op> <root> [--linea N] [--completo]`.
-//! Every other action still routes to Python with argv intact.
+//! the retired `scripts/cli/dev_worktree.py`: `linea <op> <root> [--linea N] [--completo]`.
+//! Every action is native since PY-RESIDUO-WORKTREE deleted the Python CLI.
 
 use relay_core::ids::PedidoId;
 use relay_request::recibo_escritor::{self, Cambio};
