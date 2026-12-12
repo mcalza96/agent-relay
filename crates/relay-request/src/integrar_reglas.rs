@@ -64,7 +64,7 @@ pub fn congelada(nombre: &str, pr: Option<u64>, devuelto: bool, root: &str) -> R
     match pr {
         Some(pr) if !devuelto => Err(format!(
             "la línea {nombre} está congelada por el PR #{pr} registrado: no se integra hasta \
-             el merge o la cancelación del PR (ver `dev_worktree.py cerrar {root} --linea \
+             el merge o la cancelación del PR (ver `relay dev_worktree cerrar {root} --linea \
              {nombre} --integrado <SHA>` tras el merge)"
         )),
         _ => Ok(()),

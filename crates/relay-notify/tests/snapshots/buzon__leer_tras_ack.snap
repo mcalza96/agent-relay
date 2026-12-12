@@ -4,4 +4,4 @@ expression: "redactado(buz.leer(false).expect(\"leer\"))"
 ---
 M-2 · from dev-B · 2026-12-04 10:00 +0000
   [aviso] listo el informe
-After acting on them: inbox.py ack <ROOT> PM-rust M-2
+After acting on them: relay inbox ack <ROOT> PM-rust M-2

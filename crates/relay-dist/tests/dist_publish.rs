@@ -27,6 +27,9 @@ fn armar(dir: &Path) -> String {
     .expect("init");
     relay_core::testkit::git::cometer(dir, "scripts/cli/relay.py", "MAIN = 1\n", "suma")
         .expect("cometer");
+    // Bug 1 (PY-REFS-RESIDUO): checkout marker (untracked: invisible to the
+    // dirt check and to `ls-files`).
+    std::fs::write(dir.join("Cargo.toml"), "[workspace]\n").expect("manifiesto");
     corre(dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     head
 }

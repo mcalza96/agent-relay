@@ -17,7 +17,7 @@ fn campo<'a>(v: &'a Value, k: &str) -> &'a str {
 pub fn linea(root: &Path, name: &str) -> Result<Value, String> {
     let ruta = root.join(".lineas").join(format!("{name}.json"));
     let texto = std::fs::read_to_string(&ruta).map_err(|_| {
-        format!("la línea {name} no existe; ábrela con dev_worktree.py linea abrir")
+        format!("la línea {name} no existe; ábrela con relay dev_worktree linea abrir")
     })?;
     serde_json::from_str(&texto).map_err(|e| format!("{}: {e}", ruta.display()))
 }

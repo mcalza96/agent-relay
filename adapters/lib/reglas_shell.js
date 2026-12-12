@@ -145,8 +145,8 @@ function managedCloseBlocked(words, target) {
       (!path.includes("/") && path === basename(data.directory))) ||
     branches.some(branch => branch === data.branch || branch === "refs/heads/" + data.branch));
   if (!data) return null;
-  const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-  const citar = (...args) => relayCmdPara(data.project, relayPy, ...args).map((w, i) =>
+  const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
+  const citar = (...args) => relayCmdPara(data.project, ancla, ...args).map((w, i) =>
     (i === 1 || (i > 3 && !w.startsWith("-") && !/^(<SHA-[^>]*>|[0-9a-f]{5,64})$/.test(w)))
       ? shellQuote(w) : w).join(" ");
   let sha = "<SHA-main>";
@@ -288,8 +288,8 @@ function commandsOf(cmd, dir = null) {
 
 const SKILL = canonicalPath(fileURLToPath(new URL("../../", import.meta.url)));
 
-// ESTRUCTURA-ENTRADA-UNICA: `relay <modulo>` ya no se decide por la existencia
-// de `scripts/<modulo>.py` (la raíz solo tiene relay.py). La tabla única de
+// ESTRUCTURA-ENTRADA-UNICA: `relay <modulo>` nombra directo el subcomando
+// nativo (la raíz solo tiene el binario `relay`). La tabla única de
 // comandos sigue siendo core/layout.py: se lee una vez por proceso, sin copiar
 // la lista al JS y sin subprocesos en el camino del guard.
 let _tablaModulos;
@@ -326,23 +326,9 @@ function esAyudante(segment, base = null, familia = "") {
   const [prog, first = "", second = ""] = segment.split(" ");
   let modulo = null;
   if (prog.split("/").pop() === "relay" && first && !first.startsWith("-")) modulo = first;
-  else if (/^python3?$/.test(prog.split("/").pop()) && first.split("/").pop() === "relay.py" &&
-    second && !second.startsWith("-")) modulo = second;
   if (modulo) {
     if (!modulosRelay().has(modulo)) return false;
-    const progBase = prog.split("/").pop();
-    if (!/^python3?$/.test(progBase)) return true;  // binario `relay`
-    // Igual que con los `.py` sueltos: una copia ajena del relay cuenta como
-    // ayudante SOLO si es byte-idéntica a la fuente versionada.
-    let ruta = first.replace(/^(~|\$HOME)(?=\/)/, process.env.HOME || "~");
-    if (!ruta.startsWith("/")) {
-      if (!base) return false;
-      ruta = join(base, ruta);
-    }
-    if (canonicalPath(dirname(ruta)) === join(SKILL, "scripts")) return true;
-    try {
-      return readFileSync(ruta, "utf8") === readFileSync(join(SKILL, "scripts", "relay.py"), "utf8");
-    } catch { return false; }
+    return true; // binario `relay`: el puente Python ya no existe
   }
   const [python, script = ""] = [prog, first];
   if (!/^python3?$/.test(python.split("/").pop()) || !script.endsWith(".py")) return false;
@@ -435,8 +421,8 @@ export function enforceGit(root, event, projectDir) {
   if (!gitRes.blocked) return;
   logBloqueo(root, sessionID, command, gitRes.regla, gitRes.detalle);
   if (gitRes.regla === "integrar-a-main") {
-    const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-    const [rcmd, ...rargs] = relayCmdPara(projectDir, relayPy, "dev_worktree", "mergear", root, "--pr", "<N>");
+    const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
+    const [rcmd, ...rargs] = relayCmdPara(projectDir, ancla, "dev_worktree", "mergear", root, "--pr", "<N>");
     throw new Error(`bloqueado: ${gitRes.regla} (${gitRes.detalle}). A main de la aplicación se entra solo con ` +
       `\`${[rcmd, ...rargs].join(" ")}\`: ` +
       `un pedido o una línea con su PR registrado. Todo cambio pasa por un PM: pídele el pedido, ` +

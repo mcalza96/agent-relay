@@ -71,7 +71,7 @@ pub fn contar_relay(comandos: &[&str]) -> usize {
 fn es_relay(comando: &str) -> bool {
     comando
         .split_whitespace()
-        .any(|token| token.ends_with("relay.py") || base_de(token) == "relay")
+        .any(|token| base_de(token) == "relay")
 }
 
 /// `reserva.titulo`: one title per attempt, so a late session never clashes.
@@ -143,16 +143,15 @@ mod tests_tabla {
     }
 
     #[test]
-    fn counts_relay_binary_and_script() {
+    fn counts_relay_binary() {
         let comandos = [
             "/sbin/launchd",
-            "python3 /opt/relay/relay.py inbox send",
             "/opt/relay/bin/relay motor tick",
             "relay --version",
-            "python3 relay.py",
+            "relay inbox send",
             "claude --resume",
         ];
-        assert_eq!(contar_relay(&comandos), 4);
+        assert_eq!(contar_relay(&comandos), 3);
         assert_eq!(contar_relay(&["launchd", "claude"]), 0);
     }
 

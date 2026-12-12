@@ -11,12 +11,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use crate::sesion::Opencode;
 
 /// LIKE prefilter for mailbox reads; the caller applies its exact pattern.
-const LECTURA_LIKES: [&str; 4] = [
-    "%inbox.py read %",
-    "%relay.py inbox read %",
-    "%relay.pyz inbox read %",
-    "%relay inbox read %",
-];
+const LECTURA_LIKES: [&str; 1] = ["%relay inbox read %"];
 
 /// Raw rows the claim is rebuilt from (message `data` JSON, oldest first).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -83,8 +78,7 @@ impl Opencode {
         );
         let lecturas = varias(
             "select data from session_message where session_id = ?1 \
-             and type = 'assistant' and (data like ?2 or data like ?3 or data like ?4 \
-             or data like ?5) order by time_created",
+             and type = 'assistant' and data like ?2 order by time_created",
             &LECTURA_LIKES,
         );
         Some(Contexto {

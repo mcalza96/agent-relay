@@ -38,7 +38,7 @@ lines of work; `references/focus-log.md`).
 - Only the PM writes `closed`, `closed (with notes)`, `returned`, `deferred`, or `dropped`. Excepción
   (dueño 2026-11-11): el barrido escribe `closed (auto: <sha8> en origin/main <fecha>)` en la fila
   `reported` cuyo commit entregado ya es ancestro de `origin/main`; el retiro de worktree/rama
-  sigue siendo `dev_worktree.py cerrar`, esto solo mueve la fila.
+  sigue siendo `relay dev_worktree cerrar`, esto solo mueve la fila.
 - The `updated` time comes from `date`, never from memory.
 - One row change to `in progress` corresponds to one dev session. A session never moves two rows.
 - Deferred tickets stay visible in the table, marked `deferred (<why>)`, so nobody picks them up.
@@ -63,9 +63,9 @@ overwrite each other, and the board never notices.
 
 ## Cierre de rama
 
-- Para worktrees administrados: el PO usa `dev_worktree.py cerrar` después de su merge, de apagar la vista previa y del gate integrado. El helper retira worktree y rama local; no se borran a mano al hacer commit ni al abrir el PR.
+- Para worktrees administrados: el PO usa `relay dev_worktree cerrar` después de su merge, de apagar la vista previa y del gate integrado. El helper retira worktree y rama local; no se borran a mano al hacer commit ni al abrir el PR.
 - El gate sale de `gate = "<comando>"` en `.agent-relay/proyecto.toml` (p. ej. `gate = "npx tsc --noEmit && npx vitest run"` en un proyecto Node): corre con `sh -c` en un worktree temporal limpio del SHA, bajo un candado global de máquina. Sin `gate` se usa `scripts/verificar-commit.sh <sha>` en el checkout principal.
-- Una entrega que no se va a integrar, o que un relanzamiento marcó `superseded`, no se cierra: se retira con `dev_worktree.py descartar <buzón> --pedido <ID> --causa <rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa>` (apaga el preview, borra worktree y rama, marca el recibo `descartado`).
+- Una entrega que no se va a integrar, o que un relanzamiento marcó `superseded`, no se cierra: se retira con `relay dev_worktree descartar <buzón> --pedido <ID> --causa <rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa>` (apaga el preview, borra worktree y rama, marca el recibo `descartado`).
 - Para ramas no administradas, solo tras integración y DoD verde: `git branch -d <rama>`, local y sin borrar la rama remota.
 - `conserva/*` creado después de `v1` queda como deuda con expiración (fecha en la fila o en el nombre).
 
@@ -108,8 +108,8 @@ queda en disco hasta que se retire; si su PR ya se mergeó, se cierra con `cerra
 El PM encola devs con `relay inbox lanzar inbox/ --pm PM-x --ticket CAL-n --prompt <ruta> --repo <aplicación>` en
 `inbox/.lanzar/`; el plugin del servicio los lanza con `opencode run --title "dev <ticket>"`.
 `inbox/.lanzar/log` guarda la trazabilidad (pm, ticket, session, prompt); el título `dev <ticket>`
-permite a `medir-agentes.py` distinguir devs de PMs. Tope: 10 devs en la máquina, sin tope por PM
-(`adapters/opencode/lanzar.py: MAX_GLOBAL`), en cola FIFO. Un ticket no se encola dos veces mientras haya uno en cola, tomado o con dev vivo: `lanzar` dice `en cola, no reintentes, mira inbox/.lanzar/log` (D-285). No toques `inbox/.lanzar/` a mano.
+permite a `relay medir` distinguir devs de PMs. Tope: 10 devs en la máquina, sin tope por PM
+(`[topes] devs_maquina`), en cola FIFO. Un ticket no se encola dos veces mientras haya uno en cola, tomado o con dev vivo: `lanzar` dice `en cola, no reintentes, mira inbox/.lanzar/log` (D-285). No toques `inbox/.lanzar/` a mano.
 
 ## Worktree temporal y cierre verificado
 
@@ -134,10 +134,10 @@ línea) cambió los mismos archivos desde la base, avisa por stderr para que el 
 
 El dev entrega el SHA y reporte en su worktree; no hace push, abre PR ni integra a main.
 El recibo `.delivery` no cambia el estado a closed *escrito*: `status.estado_derivado` lo lee y
-el tablero sale `closed` cuando la entrega está en `origin/main`, sin `status.py marcar`.
+el tablero sale `closed` cuando la entrega está en `origin/main`, sin `relay status marcar`.
 Solo `deferred`, `dropped` (con nota) y `returned` se escriben a mano en la celda; los tickets
 con partes las declaran en `## Partes`; una enmienda que parte el trabajo declara `## Partes` antes de registrar la PR, porque con n ≥ 2 el título cierra solo con `(parte n/n)`.
-`deferred` sale con `status.py reactivar … --nota "<porqué>"`; `dropped` no sale.
+`deferred` sale con `relay status reactivar … --nota "<porqué>"`; `dropped` no sale.
 REGISTRO-EXIGE-PARTES: si el título declara una parte (empieza con el ID seguido de `(…)`, o trae `(parte k/n)`) y el ticket no tiene `## Partes` con n ≥ 2, `registrar-pr` rechaza antes del gate: `registrar-pr no registra el PR #N: el título declara una parte («<calificativo>») y el ticket <T> no tiene ## Partes; agrega ## Partes al ticket con una viñeta por parte (references/file-mode.md) o quita el calificativo del título; no se corre el gate`.
 La parte siguiente se vuelve lanzable cuando la anterior está en main y sus dependencias están cerradas.
 
@@ -207,7 +207,7 @@ Nunca hay dos firmas del mismo actor, y no hay retoque propio: un PR sin pedido 
 El PO presenta al dueño una vista previa localhost del SHA actual del PR, explica qué cambió
 y qué revisar, y obtiene su visto bueno en los cambios visibles antes del merge.
 Después del merge apaga y verifica el servidor, sincroniza main sin tocar cambios ajenos y
-retira el worktree/rama con `dev_worktree.py cerrar --integrado <SHA-actual-main>`.
+retira el worktree/rama con `relay dev_worktree cerrar --integrado <SHA-actual-main>`.
 El helper exige sesión idle, árbol limpio, entrega integrada y gate del SHA exacto desde el
 principal. Si falla, conserva el trabajo; el PM mantiene reported hasta tener evidencia de cierre.
 El protocolo completo y el registro de preview/cierre están en [pr-preview.md](pr-preview.md).
@@ -242,13 +242,13 @@ Antes (2026-11-10): Por qué (2026-11-10): repost fueron 5 PR de PM-nucleo en un
 `TarjetaTransaccion.tsx` aparecen en 4 de ellos, y cada PR costó una revisión del dueño y un deploy.
 
 ```bash
-dev_worktree.py linea abrir inbox/ --linea repost --pm PM-x --repo <aplicación>   # rama pm/repost desde main
+relay dev_worktree linea abrir inbox/ --linea repost --pm PM-x --repo <aplicación>   # rama pm/repost desde main
 relay inbox lanzar inbox/ --pm PM-x --ticket SIM-n --prompt <ruta> --repo <aplicación> --linea repost
-dev_worktree.py integrar inbox/ --pedido <id>          # tras verificar la entrega: merge --no-ff a pm/repost
-dev_worktree.py linea sincronizar inbox/ --linea repost # trae origin/main con merge, nunca rebase
-dev_worktree.py registrar-pr inbox/ --linea repost --pr <n> --sha <head de pm/repost>
-dev_worktree.py registrar-preview inbox/ --linea repost --sin-preview
-dev_worktree.py cerrar inbox/ --linea repost --integrado <SHA-main> --sincronizar
+relay dev_worktree integrar inbox/ --pedido <id>          # tras verificar la entrega: merge --no-ff a pm/repost
+relay dev_worktree linea sincronizar inbox/ --linea repost # trae origin/main con merge, nunca rebase
+relay dev_worktree registrar-pr inbox/ --linea repost --pr <n> --sha <head de pm/repost>
+relay dev_worktree registrar-preview inbox/ --linea repost --sin-preview
+relay dev_worktree cerrar inbox/ --linea repost --integrado <SHA-main> --sincronizar
 ```
 
 - El dev parte del head de `pm/<línea>`, no de main, y trabaja igual que siempre en su worktree.

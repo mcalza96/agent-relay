@@ -218,13 +218,13 @@ impl Mailbox {
             .collect())
     }
 
-    /// `inbox.py read`: print only unread rows unless `all` is requested.
+    /// `relay inbox read`: print only unread rows unless `all` is requested.
     pub fn read(&self, todos: bool) -> Result<String, Error> {
         let root = self.root.to_string_lossy();
         Ok(format_read(&self.messages()?, &root, &self.pm, todos))
     }
 
-    /// `inbox.py ack`: mark IDs read; return the ones that did not exist.
+    /// `relay inbox ack`: mark IDs read; return the ones that did not exist.
     /// Archived IDs count as known (like the old file scan: only live rows
     /// changed, and only the view regenerates).
     pub fn ack(&self, ids: &[String], when: &str, actor: &str) -> Result<Vec<String>, Error> {
@@ -493,7 +493,7 @@ pub fn mailboxes(root: &Path) -> Result<Vec<String>, Error> {
     Ok(out)
 }
 
-/// `inbox.py check`: duplicates, unreadable dates, messages older than
+/// `relay inbox check`: duplicates, unreadable dates, messages older than
 /// the threshold, and unregistered gestiones with old unread mail.
 ///
 /// `now` is injected (`relay-core::entorno::Sistema` in the CLI, a fixed double

@@ -40,7 +40,7 @@ pub(crate) fn c_segundo_plano(c: &Value) -> (Value, Value, String) {
         json!(sp),
         json!(sp),
         format!(
-            "bloqueos={sp} ({}); solo-lectura={solo} inbox.py={inbox} (candidatos a falso positivo)",
+            "bloqueos={sp} ({}); solo-lectura={solo} inbox={inbox} (candidatos a falso positivo)",
             dias.join(", ")
         ),
     )

@@ -137,7 +137,7 @@ pub fn exigir_limpia(root: &Path, nombre: &str) -> Result<Value, String> {
     let texto = |k: &str| ln.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let (project, branch) = (texto("project"), texto("branch"));
     let descartar = format!(
-        "`dev_worktree.py linea descartar {} --linea {nombre} --motivo \"<motivo>\"`",
+        "`relay dev_worktree linea descartar {} --linea {nombre} --motivo \"<motivo>\"`",
         root.display()
     );
     if git(

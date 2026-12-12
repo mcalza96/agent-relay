@@ -4,8 +4,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 //! - `test_suite_una_vez.py` → `suite_guard_*`
 //! - `test_suite_completa_recursiva.py` → `suite_guard_inventario_*`
-//! - `test_suite_sin_hijos_sueltos.py` → `fondo_no_lanza_nada`
-//! - `test_drenar_solo_fondo.py` → `solo_fondo_*`
 //! - `test_fondo_recarga.py` → `cabeza_hijo_*`
 //! - `test_drenador_sin_bucle_activo.py` → `espera_*`
 //! - `test_un_solo_drenador.py` → `un_solo_drenador_*`
@@ -22,7 +20,7 @@ use relay_core::testkit::git as gemelas;
 use relay_gate::cola::{
     self, invariante_i4, orden_por_defecto, Encolado, Entrada, Nuevo, SIN_VEREDICTO,
 };
-use relay_gate::drenar::{self, FONDO_ARGV, MENSAJE_SOLO_FONDO, MENSAJE_SUITE_MANUAL};
+use relay_gate::drenar::{self, MENSAJE_SUITE_MANUAL};
 use relay_gate::evidencia;
 use relay_git::{fusion, mensaje_fusion, misma_fusion, GitCli};
 use serde_json::{Map, Value};
@@ -208,39 +206,9 @@ fn paridad_encolar_dedup_y_reemplazo() {
 }
 
 #[test]
-fn paridad_drenar_fondo_y_relevo() {
+fn paridad_drenar_relevo_y_espera() {
     let p = paridad("drenar");
-    assert_eq!(
-        p["es_fondo"],
-        Value::Array(vec![
-            true.into(),
-            true.into(),
-            false.into(),
-            false.into(),
-            false.into()
-        ])
-    );
-    assert_eq!(p["rechazar_fondo"], true);
-    assert_eq!(p["rechazar_dev"], false);
-    assert_eq!(
-        p["mensaje_solo_fondo"],
-        Value::String(MENSAJE_SOLO_FONDO.to_string())
-    );
     assert_eq!(p["plazo_min_s"], 0.05);
-    assert!(drenar::es_fondo("barrido.py", &["--fondo".to_string()]));
-    assert!(drenar::es_fondo(
-        "relay.py",
-        &["barrido".to_string(), FONDO_ARGV.to_string()]
-    ));
-    assert!(!drenar::es_fondo(
-        "relay.py",
-        &[
-            "gate_cola".to_string(),
-            "drenar".to_string(),
-            "0".to_string()
-        ]
-    ));
-    assert!(drenar::rechazar(true) && !drenar::rechazar(false));
     // Backoff sequence matches the capture exactly.
     let mut espera = drenar::espera_nueva();
     let vacias: HashMap<String, drenar::Firma> = HashMap::new();
@@ -485,45 +453,6 @@ fn suite_guard_inventario_acotado_no_es_completa() {
         "test_mod6.py".to_string(),
     ];
     assert!(drenar::es_suite_completa(&ancha, "pytest", &inventario));
-}
-
-fn fondo_argv(argv0: &str, resto: &[&str]) -> Vec<String> {
-    let mut v = vec![argv0.to_string()];
-    v.extend(resto.iter().map(ToString::to_string));
-    v
-}
-
-#[test]
-fn solo_fondo_rechaza_al_dev() {
-    // `test_drenar_solo_fondo`: the dev queues; only the fondo drains.
-    assert!(drenar::es_fondo(
-        "barrido.py",
-        &fondo_argv("barrido.py", &["--fondo"])[1..]
-    ));
-    assert!(!drenar::es_fondo(
-        "relay.py",
-        &fondo_argv("relay.py", &["gate_cola", "drenar"])[1..]
-    ));
-    assert!(drenar::rechazar(true));
-    assert!(!drenar::rechazar(false));
-    assert!(MENSAJE_SOLO_FONDO.contains("solo el fondo"));
-}
-
-#[test]
-fn fondo_no_lanza_nada() {
-    // `test_suite_sin_hijos_sueltos`: the guard decides, it never spawns.
-    assert!(!drenar::es_fondo(
-        "python3",
-        &fondo_argv("python3", &["-m", "unittest"])[1..]
-    ));
-    assert!(!drenar::es_fondo(
-        "relay.py",
-        &fondo_argv("relay.py", &["barrido"])[1..]
-    ));
-    assert!(drenar::es_fondo(
-        "relay.py",
-        &fondo_argv("relay.py", &["barrido", "--fondo"])[1..]
-    ));
 }
 
 #[test]

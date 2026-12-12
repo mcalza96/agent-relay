@@ -52,6 +52,9 @@ fn armar_solo_scripts(dir: &Path) {
     ] {
         relay_core::testkit::git::cometer(dir, archivo, contenido, "suma").expect("cometer");
     }
+    // Bug 1 (PY-REFS-RESIDUO): checkout marker (untracked: invisible to the
+    // dirt check and to `ls-files`).
+    std::fs::write(dir.join("Cargo.toml"), "[workspace]\n").expect("manifiesto");
 }
 
 /// Building checkout carrying `adapters/`: committed content is the
@@ -68,6 +71,8 @@ fn armar_respaldo(dir: &Path) {
     .expect("init");
     relay_core::testkit::git::cometer(dir, "adapters/a/b.py", "B = 1\n", "adapters")
         .expect("cometer");
+    // Bug 1 (PY-REFS-RESIDUO): checkout marker (untracked).
+    std::fs::write(dir.join("Cargo.toml"), "[workspace]\n").expect("manifiesto");
 }
 
 #[test]

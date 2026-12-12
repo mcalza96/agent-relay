@@ -25,8 +25,7 @@ pub struct Contexto<'a> {
 }
 
 fn tiene_cierre(texto: &str, pm: &str) -> bool {
-    (texto.contains("inbox send") || texto.contains("inbox.py send"))
-        && texto.contains(&format!("--to {pm}"))
+    texto.contains("inbox send") && texto.contains(&format!("--to {pm}"))
 }
 
 /// Absolute paths of the shared checkout point to the worktree; the inbox

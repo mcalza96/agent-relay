@@ -6,7 +6,7 @@
 #   git config core.hooksPath <skill>/scripts/hooks
 # El dueño humano puede saltarlo con --no-verify; los guards de los harnesses
 # bloquean ese salto a los agentes. Sin `.agent-relay/` no hay versión que exigir.
-# RUST-94: el hook llama al binario directo (ya no hay `scripts/relay.py`).
+# RUST-94: el hook llama al binario directo.
 set -euo pipefail
 raiz="$(git rev-parse --show-toplevel)"
 if ! relay verificar "$raiz"; then

@@ -274,6 +274,22 @@ fn thousand_sends_four_processes() {
     );
 }
 
+/// Bug 2 (PY-REFS-RESIDUO): the mailbox notice names the retired
+/// `inbox.py ack`. It must print `relay inbox ack`, in the header and in
+/// the read output, with no `.py` remnant.
+#[test]
+fn mailbox_notice_names_relay_inbox_ack() {
+    let dir = tempdir("avisos-aviso-");
+    let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
+    send_message(&mailbox, "dev-A", "[aviso] listo", "T1");
+    let archivo = std::fs::read_to_string(mailbox.path()).expect("archivo");
+    assert!(archivo.contains("`relay inbox ack`"), "{archivo}");
+    assert!(!archivo.contains(".py"), "{archivo}");
+    let texto = mailbox.read(false).expect("leer");
+    assert!(texto.contains("relay inbox ack"), "{texto}");
+    assert!(!texto.contains(".py"), "{texto}");
+}
+
 /// A text that already held `\|` is stored as `\\|`: the pipe is still
 /// escaped (`store.py::CELL` splits only on a pipe without a backslash
 /// before it), so the row parses and can be acked.
@@ -307,7 +323,7 @@ fn archive_moves_read_rows_to_the_monthly_view() {
         live,
         "# Inbox of PM-x\n\
          \n\
-         Messages to PM-x. Read the unread ones, act, then `inbox.py ack`. Never edit other rows.\n\
+         Messages to PM-x. Read the unread ones, act, then `relay inbox ack`. Never edit other rows.\n\
          \n\
          | Id | From | Sent | Message | Read |\n\
          |---|---|---|---|---|\n\
@@ -368,7 +384,7 @@ fn rewrite_unread_applies_the_reemplazar_note() {
         std::fs::read_to_string(root.join("PM-x.md")).expect("live view"),
         "# Inbox of PM-x\n\
          \n\
-         Messages to PM-x. Read the unread ones, act, then `inbox.py ack`. Never edit other rows.\n\
+         Messages to PM-x. Read the unread ones, act, then `relay inbox ack`. Never edit other rows.\n\
          \n\
          | Id | From | Sent | Message | Read |\n\
          |---|---|---|---|---|\n\

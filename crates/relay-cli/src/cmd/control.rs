@@ -137,8 +137,7 @@ fn correo_po(db: Option<&rusqlite::Connection>, desde_ms: i64) -> (i64, i64) {
          or c like '%[aviso]%') from (select json_extract(p.value,'$.state.input.command') c \
          from session_message m, json_each(json_extract(m.data,'$.content')) p \
          where m.time_created > ?1 and json_extract(p.value,'$.type')='tool') \
-         where c like '%inbox.py send%--to PO %' or c like '%relay.py inbox send%--to PO %' \
-         or c like '%relay.pyz inbox send%--to PO %' or c like '%relay inbox send%--to PO %'",
+         where c like '%relay inbox send%--to PO %'",
         [desde_ms],
         |f| Ok((f.get(0).unwrap_or(0), f.get(1).unwrap_or(0))),
     )

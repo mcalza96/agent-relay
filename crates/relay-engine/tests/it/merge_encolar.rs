@@ -299,7 +299,7 @@ fn escribir_fila(c: &CasoFirma, id: &str, seq: u64, estado: &str, extra: Value) 
 fn receta_falta_firma(c: &CasoFirma) -> String {
     format!(
         "faltan aprobaciones tecnica para PR #7 sobre HEAD {}; registra con: \
-         dev_worktree.py aprobar {} --pr 7 --sha {}",
+         relay dev_worktree aprobar {} --pr 7 --sha {}",
         &c.head[..12],
         c.root.display(),
         c.head

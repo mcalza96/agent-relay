@@ -274,7 +274,7 @@ mod pruebas {
         let base = tempfile::tempdir().unwrap();
         let skill = skill_with_binary(base.path());
         let project = base.path().join("proyecto");
-        let missing = base.path().join("agent-relay/scripts/relay.py");
+        let missing = base.path().join("agent-relay/scripts/falta.py");
         let before = serde_json::json!({
             "env": {
                 "AGENT_RELAY_RELAY": format!("[\"python3.14\", \"{}\"]", missing.display()),

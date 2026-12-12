@@ -5,7 +5,7 @@
 //! data, not scattered logic.
 
 /// Header template; a new mailbox starts with it.
-pub const HEADER: &str = "# Inbox of {pm}\n\nMessages to {pm}. Read the unread ones, act, then `inbox.py ack`. Never edit other rows.\n\n| Id | From | Sent | Message | Read |\n|---|---|---|---|---|\n";
+pub const HEADER: &str = "# Inbox of {pm}\n\nMessages to {pm}. Read the unread ones, act, then `relay inbox ack`. Never edit other rows.\n\n| Id | From | Sent | Message | Read |\n|---|---|---|---|---|\n";
 
 /// Date format of `store.py::FMT`.
 pub const FMT: &str = "%Y-%m-%d %H:%M %z";
@@ -279,7 +279,7 @@ pub fn render(buzon: &str, mensajes: &[Message]) -> String {
     out
 }
 
-/// Output of `inbox.py read`: one block per message and the `ack` line.
+/// Output of `relay inbox read`: one block per message and the `ack` line.
 #[must_use]
 pub fn format_read(messages: &[Message], root: &str, pm: &str, all: bool) -> String {
     let visible: Vec<&Message> = messages.iter().filter(|m| all || m.unread()).collect();
@@ -293,7 +293,7 @@ pub fn format_read(messages: &[Message], root: &str, pm: &str, all: bool) -> Str
     let lineas: Vec<String> = visible.iter().map(|m| message_line(m, root)).collect();
     let ids: Vec<&str> = visible.iter().map(|m| m.id.as_str()).collect();
     format!(
-        "{}\nAfter acting on them: inbox.py ack {root} {pm} {}",
+        "{}\nAfter acting on them: relay inbox ack {root} {pm} {}",
         lineas.join("\n"),
         ids.join(" ")
     )

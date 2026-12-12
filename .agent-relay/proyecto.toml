@@ -1,5 +1,6 @@
-# Config única del PROYECTO (versionada). La abre SOLO `core.config.leer`;
-# `roles.py` lee `[roles]` del dict que devuelve `receipt_contract.leer`.
+# Config única del PROYECTO (versionada). La abre SOLO el lector de config del
+# núcleo; `[roles]` lo lee el lector de roles del dict que devuelve el lector
+# de contratos.
 # Ni IDs de sesión ni buzones ni rutas absolutas: la ruta de la gestión y el
 # resto de datos de instalación viven en `local.toml` (ignorado por git).
 
@@ -52,9 +53,7 @@ gate_entrega = [
 # FRONTERA-Y-FRENO-CHECKS (dueño 2026-12-07: «ok a frontera y freno como checks»):
 # registrar-pr corre estas reglas sobre un árbol limpio del head, como el gate
 # corre sus fases; un rojo no registra y su salida es el motivo.
-# RUST-94: la frontera vive en relay-rules (la impone cargo); el chequeo
-# Python (`worktree.pr_boundary`, con sus reglas `gate/boundary.py` y
-# `scripts/frontera.txt`) se retira con el corte.
+# RUST-94: la frontera vive en relay-rules (la impone cargo).
 checks_registro = [
   'relay status sin-retroceso . "$GATE_HEAD" "$RELAY_INBOX" --main "$GATE_BASE" --estado-ok "$RELAY_ESTADO_OK"',
 ]
@@ -93,7 +92,7 @@ main_rojo_min = 10  # VIGIA-MECANICO: rojo de main sin arreglo antes de avisar a
 caza_max_dia = 1  # CAZA-BUGS-MUSE: sesiones de caza por día calendario
 delta_max_filas = 200  # CAZA-BUGS-MUSE: tope de filas del delta en el prompt
 frontera_lineas = 926  # tope del registro; antes literal en test_merge_candados_reintento
-pm_rotar_tokens = 150000000  # PM-SESION-ROTA (M-2330): antes literal en sessions.py
+pm_rotar_tokens = 150000000  # PM-SESION-ROTA (M-2330): tope de la rotación
 reglas_entrega_s = 120  # REGLAS-EN-ENTREGAR: tope para prefirma y gate_reglas en sincronia
 
 # TOPES-POR-COHESION fase 2: R5 cuenta código, no saltos. El núcleo no nombra
@@ -234,31 +233,31 @@ entrada = 0.10
 cache = 0.002
 salida = 0.20
 
-# El lector de Claude suma la escritura de caché al bucket de entrada
-# (adapters/claude/harness.py); por eso no hay cuarta clave: la escritura de
-# $5 / 1M se contabiliza a la tarifa de entrada.
+# El lector de Claude suma la escritura de caché al bucket de entrada;
+# por eso no hay cuarta clave: la escritura de $5 / 1M se contabiliza
+# a la tarifa de entrada.
 [precios.claude-opus-5-5]
 entrada = 4.0
 cache = 0.20
 salida = 20.0
 
 # REGLAS-COMO-TESTS fase 1 + TOPES-POR-COHESION: registro único. El lector es
-# `receipt_contract.reglas()`; `boundary.ensenanza()` y el rechazo salen de aquí.
+# el lector de reglas del contrato; la enseñanza de la frontera y el rechazo salen de aquí.
 [[regla]]
 id = "R0"
 porque = "un archivo fuera de su capa rompe la frontera y vuelve impredecible quién lo llama"
 arreglo = "mueve el archivo a su capa (núcleo, puerto o directorio de adapter) y actualiza la tabla única"
 dueno = "dueño"
 ticket = "FRONTERA-UNICA"
-ruta = "scripts/gate/boundary.py"
+ruta = "crates/relay-rules/src/lib.rs"
 
 [[regla]]
 id = "R1"
 porque = "solo el puerto puede armar rutas o imports de adapters; hacerlo en el núcleo acopla los harness"
-arreglo = "deja la ruta en scripts/harness.py o scripts/frontera.py y pasa el dato al núcleo"
+arreglo = "deja la ruta en crates/relay-rules/src/capacidades.rs y pasa el dato al núcleo"
 dueno = "dueño"
 ticket = "FRONTERA-UNICA"
-ruta = "scripts/harness.py"
+ruta = "crates/relay-rules/src/capacidades.rs"
 
 [[regla]]
 id = "R2"
@@ -266,15 +265,15 @@ porque = "el núcleo y adapters/lib nombrar un harness los hace dependientes de 
 arreglo = "saca el nombre del harness del código gobernado y resuélvelo en el adapter"
 dueno = "dueño"
 ticket = "REGLAS-A-CODIGO"
-ruta = "scripts/gate/boundary.py"
+ruta = "crates/relay-rules/src/lib.rs"
 
 [[regla]]
 id = "R3"
 porque = "un import directo de módulo ajeno salta la tabla única de módulos y rompe la frontera"
-arreglo = "declara el módulo en core/layout.py o importa por el puerto, nunca por cadena"
+arreglo = "declara el módulo en crates/relay-rules/src/layout_py.rs o importa por el puerto, nunca por cadena"
 dueno = "dueño"
 ticket = "ESTRUCTURA-BASE"
-ruta = "scripts/core/layout.py"
+ruta = "crates/relay-rules/src/layout_py.rs"
 
 [[regla]]
 id = "R4"
@@ -282,7 +281,7 @@ porque = "una función pública nueva sin ticket es superficie sin dueño ni can
 arreglo = "declara la función en frontera.txt con su ticket o hazla privada"
 dueno = "dueño"
 ticket = "FRONTERA-UNICA"
-ruta = "scripts/gate/boundary.py"
+ruta = "crates/relay-rules/src/lib.rs"
 
 [[regla]]
 id = "R5"
@@ -290,7 +289,7 @@ porque = "el tope mide saltos de línea, no complejidad; comprimir comentarios p
 arreglo = "separa un componente medido; no comprimas comentarios"
 dueno = "dueño"
 ticket = "TOPES-POR-COHESION"
-ruta = "scripts/gate/boundary.py"
+ruta = "crates/relay-rules/src/lib.rs"
 
 [[regla]]
 id = "R6"
@@ -298,15 +297,15 @@ porque = "un adapter que importa de otro harness crea una dependencia cruzada en
 arreglo = "mueve el código a adapters/lib o invierte la dependencia por el puerto"
 dueno = "dueño"
 ticket = "FRONTERA-UNICA"
-ruta = "scripts/gate/boundary.py"
+ruta = "crates/relay-rules/src/lib.rs"
 
 [[regla]]
 id = "R7"
 porque = "el literal del directorio de cola duplicado permite que dos lectores apunten a colas distintas"
-arreglo = "declara la ruta en core/paths.py y léela desde ahí"
+arreglo = "declara la ruta en crates/relay-engine/src/proyeccion/rutas.rs y léela desde ahí"
 dueno = "dueño"
 ticket = "LANZAR-LECTOR-CANDADO"
-ruta = "scripts/core/paths.py"
+ruta = "crates/relay-engine/src/proyeccion/rutas.rs"
 
 
 
