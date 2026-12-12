@@ -918,3 +918,28 @@ fn lanzador_registrar_reads_the_base_receipt() {
     assert_eq!(doc["status"], json!("lanzado"), "{doc}");
     assert_eq!(doc["session"], json!("ses-1"), "{doc}");
 }
+
+/// The launch in course: the table row is the claim (`launching`), and the
+/// receipt still takes the session (2026-12-12: every launch lost it).
+#[test]
+fn lanzador_registrar_takes_the_session_over_the_launching_claim_row() {
+    use relay_engine::lanzador::registrar::registrar;
+    let (_tmp, root) = inbox();
+    let id = "T-1--PM-x--2";
+    stage_row(
+        &root,
+        id,
+        "launching",
+        ".json.claim",
+        json!({"ticket": "T-1"}),
+    );
+    let entry = json!({"id": id, "ticket": "T-1", "pm": "PM-x", "project": "/p",
+                       "directory": "/d", "branch": "dev/T-1", "base": "main"});
+    registrar(&root, &entry, "ses-2", "opencode", "2026-12-12T15:00:00Z").unwrap();
+    let doc: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join(".lanzar").join(format!("{id}.delivery"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(doc["status"], json!("lanzado"), "{doc}");
+    assert_eq!(doc["session"], json!("ses-2"), "{doc}");
+}
