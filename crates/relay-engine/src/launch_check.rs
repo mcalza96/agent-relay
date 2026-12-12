@@ -251,7 +251,7 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
         // The written cell lags since nothing syncs STATUS anymore
         // (SWEEP-OFF): a predecessor whose delivery is integrated in main
         // is closed by derivation, like the launchables see it.
-        let recibos = crate::proyeccion::leer_recibos(&gestion.join("inbox"));
+        let recibos = crate::receipt_base::todos(&gestion.join("inbox"));
         // A dropped predecessor no longer exists as work: it never closes
         // by delivery (2026-12-09: RUST-90-HARNESS dropped premise-false
         // held RUST-91C).
@@ -663,10 +663,7 @@ pub fn rechazo_mecanico(
 /// unknown: an empty head refuses nothing.
 fn cabeza_y_entrega(root: &str, intento: &str, proyecto: &str) -> (String, bool) {
     let raiz = Path::new(root);
-    let recibo = relay_request::recibos::recibos_con_ruta(raiz)
-        .into_iter()
-        .find(|(id, _, _)| id == intento)
-        .map(|(_, _, datos)| datos);
+    let recibo = crate::receipt_base::show(raiz, intento);
     let Some(datos) = recibo else {
         return (String::new(), false);
     };

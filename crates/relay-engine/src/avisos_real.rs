@@ -9,7 +9,6 @@ use relay_avisos::envio::Entorno;
 use relay_avisos::ruteo;
 use relay_config::{proyecto, roles, ProyectoConfig};
 use relay_core::Reloj;
-use relay_request::recibos;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -64,7 +63,7 @@ pub fn asistente(root: &Path) -> String {
 
 /// The receipt of the request the notice is about: by ticket, else by PR.
 fn pedido(root: &Path, ticket: Option<&str>, pr: Option<u64>) -> Value {
-    let todos = recibos::leer_recibos(root);
+    let todos = crate::receipt_base::todos(root);
     if let Some(t) = ticket {
         if let Some(d) = todos.iter().find_map(|(id, d)| {
             (id == t || d.get("ticket").and_then(Value::as_str) == Some(t)).then_some(d)
@@ -73,7 +72,7 @@ fn pedido(root: &Path, ticket: Option<&str>, pr: Option<u64>) -> Value {
         }
     }
     if let Some(pr) = pr {
-        let ids = recibos::pedidos_de_pr(root, pr);
+        let ids = crate::receipt_base::pedidos_de_pr(root, pr);
         if let Some(d) = todos
             .iter()
             .find_map(|(id, d)| ids.contains(id).then_some(d))

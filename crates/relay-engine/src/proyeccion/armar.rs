@@ -282,7 +282,8 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
         }
     }
     let mut abiertas = Vec::new();
-    for (pid, ruta, datos) in super::recibos::recibos_con_ruta(root) {
+    let base = crate::receipt_base::base(root);
+    for (pid, ruta, datos) in relay_log::recibos_con_ruta(base.as_ref(), root).unwrap_or_default() {
         if crate::proyeccion::tickets::es_final(
             datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
         ) {

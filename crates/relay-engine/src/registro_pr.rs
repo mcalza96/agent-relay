@@ -52,12 +52,8 @@ fn no_vacio(s: Option<&str>) -> Option<&str> {
 }
 
 fn leer_recibo(root: &Path, id: &str) -> Result<Value, String> {
-    let pid = relay_core::ids::PedidoId::nuevo(id).map_err(|e| format!("id inválido ({e})"))?;
-    let ruta = recibo_escritor::ruta_recibo(root, &pid);
-    std::fs::read_to_string(&ruta)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .ok_or_else(|| format!("sin recibo legible en {}", ruta.display()))
+    relay_core::ids::PedidoId::nuevo(id).map_err(|e| format!("id inválido ({e})"))?;
+    crate::receipt_base::show(root, id).ok_or_else(|| format!("sin recibo legible para {id}"))
 }
 
 fn escribir(root: &Path, id: &str, datos: Map<String, Value>) -> Result<Value, String> {
@@ -76,7 +72,7 @@ fn firma_json(f: (&str, &str, &str)) -> Value {
 fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
     let project = campo(entry, "project");
     let (_, pulls) = relay_git::abiertas(&*r.forja, project).map_err(|e| e.to_string())?;
-    let recibos: Vec<(String, Value)> = relay_request::recibos::recibos_con_ruta(r.root)
+    let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(r.root)
         .into_iter()
         .map(|(id, _, d)| (id, d))
         .collect();

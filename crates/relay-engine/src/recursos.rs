@@ -327,11 +327,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 fn receipt_of(root: &Path, id: &str) -> Option<Value> {
-    let pid = relay_core::ids::PedidoId::nuevo(id).ok()?;
-    let ruta = relay_request::recibo_escritor::ruta_recibo(root, &pid);
-    std::fs::read_to_string(&ruta)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+    crate::receipt_base::show(root, id)
 }
 
 /// The launch entry and receipt of one request, if both still match.
@@ -591,7 +587,7 @@ pub fn reconcile_terminal(root: &Path, git: &dyn Git) -> Vec<String> {
 /// Receipts by request id for the sweep.
 #[must_use]
 pub fn receipts_by_id(root: &Path) -> BTreeMap<String, Value> {
-    relay_request::recibos::leer_recibos(root)
+    crate::receipt_base::todos(root)
 }
 
 /// Status of one request receipt, if it has one.

@@ -44,7 +44,6 @@ pub fn leer_registro(root: &Path) -> Vec<serde_json::Value> {
 // RUST-66 (3a/2): the receipt walk lives in relay-request::recibos so the
 // request layer (lines, close) reads receipts without the engine.
 pub use relay_request::recibos::leer_recibos;
-pub(crate) use relay_request::recibos::recibos_con_ruta;
 
 pub(crate) fn recibos_por_ticket(
     recibos: &BTreeMap<String, serde_json::Value>,

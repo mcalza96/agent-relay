@@ -34,8 +34,8 @@ pub struct Hecho {
 
 fn recibo(root: &Path, id: &str) -> Option<Value> {
     // A `--retry` launch never projects the file: the native receipt stands
-    // in through the single fallback.
-    relay_request::recibo_escritor::leer_recibo(root, id)
+    // in through the single table-first reader.
+    crate::receipt_base::show(root, id)
 }
 
 fn texto<'a>(v: &'a Value, clave: &str) -> Option<&'a str> {

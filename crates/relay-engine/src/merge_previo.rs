@@ -7,7 +7,6 @@
 use crate::firma_nativa::{self, Juicio};
 use relay_core::GitHub;
 use relay_git::arbol::Git;
-use relay_request::recibos;
 use serde_json::Value;
 use std::path::Path;
 
@@ -40,9 +39,10 @@ fn primera(t: &str, vacio: &str) -> String {
 /// nor `--sin-preview`); unreadable receipts do not decide.
 #[must_use]
 pub fn falta_preview(root: &Path, pr: u64) -> bool {
-    let todos = recibos::leer_recibos(root);
-    recibos::pedidos_de_pr(root, pr).iter().any(|id| {
-        todos.get(id).is_some_and(|d| {
+    let ids = crate::receipt_base::pedidos_de_pr(root, pr);
+    let docs = crate::receipt_base::docs_de(root, &ids);
+    ids.iter().any(|id| {
+        docs.get(id).cloned().flatten().is_some_and(|d| {
             d.get("pr").and_then(Value::as_u64) == Some(pr) && d.get("preview").is_none()
         })
     })
@@ -94,7 +94,7 @@ pub fn prechequear(p: &Previo) -> Option<String> {
         Ok(c) => c,
         Err(e) => return Some(primera(&e.to_string(), "rechazado sin detalle")),
     };
-    if recibos::pedidos_de_pr(p.root, p.pr).is_empty() {
+    if crate::receipt_base::pedidos_de_pr(p.root, p.pr).is_empty() {
         return Some(format!(
             "PR #{} sin pedido: la línea o el pedido ya no tiene entregas para mergear",
             p.pr

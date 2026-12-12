@@ -73,7 +73,7 @@ fn filas_gates(project: &Path) -> Vec<Value> {
 fn alcance(root: &Path, entry: &Value) -> String {
     let linea = campo(entry, "linea");
     if !linea.is_empty() {
-        let mut ids: Vec<String> = relay_request::recibos::recibos_con_ruta(root)
+        let mut ids: Vec<String> = crate::receipt_base::con_ruta(root)
             .into_iter()
             .filter(|(_, _, d)| {
                 campo(d, "linea") == linea
