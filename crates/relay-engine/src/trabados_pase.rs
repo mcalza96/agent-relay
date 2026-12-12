@@ -10,7 +10,6 @@
 use std::path::Path;
 
 use rusqlite::Connection;
-use serde_json::{json, Value};
 
 use relay_avisos::drenar::Ejecutor;
 use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, Fila};
@@ -19,27 +18,23 @@ use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, Fila};
 /// (then nothing is opened or closed this pass).
 fn filas(raiz: &Path, casa: Option<&Path>, ahora: i64) -> Option<Vec<Fila>> {
     let gestion = raiz.parent()?;
-    let mut carga = json!({
-        "op": "plan.lanzables",
-        "gestion": gestion.to_string_lossy(),
-        "memo_dir": std::env::temp_dir().join("agent-relay-demanda-memo").to_string_lossy(),
-        "ahora_epoch": ahora as f64,
-    });
-    if let Some(casa) = casa {
-        carga["casa"] = casa.to_string_lossy().into();
-    }
-    let respuesta = crate::puente_plan::plan_lanzables(&carga).ok()?;
-    let filas = respuesta.get("filas")?.as_array()?;
+    let memo = std::env::temp_dir().join("agent-relay-demanda-memo");
+    let entrada = crate::proyeccion::Entrada {
+        gestion,
+        casa,
+        ahora_min: None,
+        ahora_epoch: Some(ahora as f64),
+        memo_dir: &memo,
+        registros_linea: None,
+        estados: None,
+    };
     Some(
-        filas
-            .iter()
-            .filter_map(|f| {
-                let texto = |k: &str| f.get(k).and_then(Value::as_str).map(str::to_string);
-                Some(Fila {
-                    ticket: texto("ticket")?,
-                    pm: texto("pm"),
-                    motivo: texto("motivo"),
-                })
+        crate::proyeccion::lanzables(&entrada)
+            .into_iter()
+            .map(|f| Fila {
+                ticket: f.ticket,
+                pm: f.pm,
+                motivo: f.motivo,
             })
             .collect(),
     )

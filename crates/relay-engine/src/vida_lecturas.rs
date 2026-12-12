@@ -159,23 +159,30 @@ pub fn firmado(gestion: &Path, pr: &Value) -> bool {
     firmado_de(&firmas(gestion), pr)
 }
 
-/// Bridge `vida.estado` (owner 2026-12-08, c2): the state of one request
-/// read from the inbox. Only the harness stays with the caller: when the
-/// decision reaches it the answer is `{"estado":"lanzado","harness":true}`
-/// and the caller asks its port (`activas`, `nacio_muerta`).
+/// The state of one request read from the inbox (`vida.estado` as a
+/// direct call): `estado` names the state, `harness` asks the caller to
+/// resolve the harness branch, `desconocido` means unobserved everywhere.
+pub struct EstadoPedido {
+    pub estado: String,
+    pub harness: bool,
+    pub desconocido: bool,
+}
+
+/// The state of one request (`entry`) under `root`, with the receipt the
+/// caller already read when it has one. Only the harness stays with the
+/// caller: when the decision reaches it, `harness` is true and the
+/// caller asks its port (`activas`, `nacio_muerta`).
 ///
 /// # Errors
-/// Without `root` or `entry`.
-pub fn atender_estado(payload: &Value) -> Result<Value, String> {
-    let root = payload
-        .get("root")
-        .and_then(Value::as_str)
-        .ok_or("vida.estado: payload needs root")?;
-    let entry = payload
-        .get("entry")
-        .filter(|e| e.is_object())
-        .ok_or("vida.estado: payload needs entry")?;
-    let root = Path::new(root);
+/// Without an object `entry`.
+pub fn estado_pedido(
+    root: &Path,
+    entry: &Value,
+    recibo_dado: Option<&Value>,
+) -> Result<EstadoPedido, String> {
+    if !entry.is_object() {
+        return Err("vida.estado: entry needs an object".to_string());
+    }
     let gestion = root.parent().unwrap_or(root).to_path_buf();
     let campo = |k: &str| {
         entry
@@ -185,29 +192,15 @@ pub fn atender_estado(payload: &Value) -> Result<Value, String> {
     };
     let (pid, ticket) = (campo("id"), campo("ticket"));
     // The caller may hand the receipt it already read (legacy ids, ticket-only).
-    let dado = payload
-        .get("recibo")
-        .map(|r| Some(r.clone()).filter(Value::is_object));
-    let recibo = dado.unwrap_or_else(|| {
-        pid.and_then(|p| {
+    let recibo = match recibo_dado {
+        Some(r) => Some(r.clone()).filter(Value::is_object),
+        None => pid.and_then(|p| {
             let id = relay_core::ids::PedidoId::nuevo(p).ok()?;
             let base = relay_log::conectar(&relay_log::ruta_db(root)).ok()?;
             relay_log::mostrar_recibo(&base, root, &id).ok().flatten()
-        })
-    });
-    let pedidos = payload.get("pedidos").and_then(Value::as_array);
-    let gate_vivo = || match pedidos {
-        Some(filas) => filas.iter().any(|f| {
-            let s = |k: &str| f.get(k).and_then(Value::as_str);
-            s("tipo") == Some("entrega")
-                && s("estado").is_some_and(|e| relay_gate::cola::VIVOS.contains(&e))
-                && match pid {
-                    Some(p) => s("request_id") == Some(p),
-                    None => ticket.is_some() && s("ticket") == ticket,
-                }
         }),
-        None => en_gate(&gestion, pid, ticket),
     };
+    let gate_vivo = || en_gate(&gestion, pid, ticket);
     let lanzado = || {
         super::lanzador::cuota::registros(root)
             .iter()
@@ -229,11 +222,11 @@ pub fn atender_estado(payload: &Value) -> Result<Value, String> {
         nacio_muerta: &|| false,
     };
     let (estado, visto) = crate::vida::estado(entry, &o);
-    Ok(serde_json::json!({
-        "estado": estado.nombre(),
-        "harness": preguntado.get(),
-        "desconocido": !visto && !preguntado.get(),
-    }))
+    Ok(EstadoPedido {
+        estado: estado.nombre().to_string(),
+        harness: preguntado.get(),
+        desconocido: !visto && !preguntado.get(),
+    })
 }
 
 /// Python truthiness of a JSON value (`None`/false/0/""/[]/{} are false),
@@ -379,24 +372,26 @@ pub fn born_dead(visto: &Value, turno: Option<&Value>, umbral_s: f64, ahora_iso:
 }
 
 /// Bridge `vida.born_dead`: the busy-freshness threshold comes from
-/// `worktree.topes` over `root` (900 s default; `0` also falls back, like
-/// the Python `or`), the decision is [`born_dead`]. Total: a malformed
-/// payload answers `{"born_dead":false}`, never an error.
+/// [`born_dead`] with the busy-freshness threshold read over `root`
+/// (900 s default; `0` also falls back, like the Python `or`).
 #[must_use]
-pub fn atender_born_dead(payload: &Value) -> Value {
-    let root = payload.get("root").and_then(Value::as_str).unwrap_or("");
-    let topes = crate::ops_worktree::topes_op(&serde_json::json!({"base": root}));
-    let umbral = topes
-        .pointer("/topes/ocupada_frescura_s")
-        .and_then(Value::as_f64)
-        .filter(|x| *x != 0.0)
-        .unwrap_or(900.0);
-    let visto = payload.get("visto").cloned().unwrap_or(Value::Null);
-    let turno = payload.get("turno").cloned().unwrap_or(Value::Null);
-    let ahora = payload
-        .get("ahora_iso")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let muerto = born_dead(&visto, Some(&turno), umbral, ahora);
-    serde_json::json!({"born_dead": muerto})
+pub fn born_dead_en(root: &Path, visto: &Value, turno: Option<&Value>, ahora_iso: &str) -> bool {
+    let umbral = crate::ops_worktree::frescura_ocupada_s(root);
+    born_dead(visto, turno, umbral, ahora_iso)
+}
+
+/// Whether this PM still needs its session registered (`plan.sesion_pm`
+/// as a direct call): the registry exists with at least one session and
+/// this mailbox is not in it. A missing registry never demands; a broken
+/// one is `Err`.
+pub fn sesion_pm_exigida(root: &Path, pm: &str) -> Result<bool, String> {
+    let texto = match std::fs::read_to_string(root.join(".pm-sessions.json")) {
+        Ok(t) => t,
+        Err(_) => return Ok(false),
+    };
+    let sesiones: Value =
+        serde_json::from_str(&texto).map_err(|e| format!("sesion_pm: sesiones ({e})"))?;
+    let registradas = sesiones.as_object().map(|m| m.len()).unwrap_or(0);
+    let tiene = sesiones.as_object().is_some_and(|m| m.contains_key(pm));
+    Ok(registradas > 0 && !tiene)
 }

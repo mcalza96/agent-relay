@@ -9,7 +9,6 @@
 
 use std::collections::HashMap;
 
-use serde_json::{json, Value};
 use thiserror::Error;
 
 /// Why a launch was refused.
@@ -306,61 +305,4 @@ fn recorta_num(n: f64) -> String {
     } else {
         format!("{n}")
     }
-}
-
-/// Bridge op `cupo.puede_lanzar`: same decision over a JSON payload.
-///
-/// Expects `{tope, conteo: {proyecto: n}, yo, demanda: [proyectos...]}` and
-/// answers `{puede, razon|null}`. Explicit `{disco_libre_gb, memoria_baja}`
-/// win (tests pass doubles); without them the bridge probes `yo` itself.
-/// The floor rides along as `{disco_min_gb}`, defaulting to
-/// [`DISCO_MIN_GB_DEFAULT`].
-pub fn op_puede_lanzar(payload: &Value) -> Result<Value, String> {
-    let tope = payload.get("tope").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let mut conteo = HashMap::new();
-    if let Some(mapa) = payload.get("conteo").and_then(Value::as_object) {
-        for (proyecto, n) in mapa {
-            conteo.insert(proyecto.clone(), n.as_u64().unwrap_or(0) as usize);
-        }
-    }
-    let yo = payload.get("yo").and_then(Value::as_str).unwrap_or("");
-    let espera: Vec<String> = payload
-        .get("demanda")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let recursos = match (
-        payload.get("disco_libre_gb").and_then(Value::as_f64),
-        payload.get("memoria_baja").and_then(Value::as_bool),
-    ) {
-        (Some(disco), Some(baja)) => Recursos {
-            disco_libre_gb: disco,
-            memoria_baja: baja,
-        },
-        (disco, baja) => {
-            let sonda = sondear(std::path::Path::new(yo));
-            Recursos {
-                disco_libre_gb: disco.unwrap_or(sonda.disco_libre_gb),
-                memoria_baja: baja.unwrap_or(sonda.memoria_baja),
-            }
-        }
-    };
-    let disco_min_gb = payload
-        .get("disco_min_gb")
-        .and_then(Value::as_f64)
-        .unwrap_or(DISCO_MIN_GB_DEFAULT);
-    let (puede, razon) = puede_lanzar(
-        tope,
-        &conteo,
-        yo,
-        &|otra| espera.iter().any(|e| e == otra),
-        &recursos,
-        disco_min_gb,
-    );
-    Ok(json!({"puede": puede, "razon": razon}))
 }

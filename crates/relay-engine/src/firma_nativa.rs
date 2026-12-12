@@ -160,8 +160,7 @@ pub fn ui_de_pr(root: &Path, pr: u64, git: &dyn Git) -> Result<Option<bool>, Str
             "pide_preview": ticket_pide_preview(root, &d), "globs": globs,
         }));
     }
-    let r = crate::firma_ops::op_ui(&json!({"pr": pr, "declarado": declarado, "recibos": filas}))?;
-    Ok(r.get("ui").and_then(Value::as_bool))
+    Ok(crate::firma_ops::ui(pr, declarado, &filas))
 }
 
 /// PM brakes: a live `devuelve` on the delivered commit.
@@ -173,15 +172,7 @@ pub fn frenos(root: &Path, pr: u64) -> Result<Vec<String>, String> {
                    "revision": d.get("revision").filter(|r| r.is_object())})
         })
         .collect();
-    let r = crate::revisar::op_review_brakes(&json!({"recibos": lista}))?;
-    Ok(r["frenos"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|f| f.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default())
+    Ok(crate::revisar::frenos_sobre(&lista))
 }
 
 /// `(harness, session)` registered for the mailbox, if verified.

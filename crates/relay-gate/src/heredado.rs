@@ -86,6 +86,7 @@ pub fn fallan_en_base(p: &Pedido, git: &dyn Git) -> Option<BTreeSet<String>> {
         sha_dev: None,
         // The base run judges main's own tree; no merge seal applies.
         candados_ok: None,
+        seleccion_desde: None,
     };
     let _ = full(&req, git, &p.tool);
     fallos_del_libro(&p.gestion, arbol.trim())

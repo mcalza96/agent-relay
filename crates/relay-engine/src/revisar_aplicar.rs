@@ -52,15 +52,19 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
     let ticket = texto(&entry, "ticket").or_else(|| texto(&actual, "ticket"));
     let po = buzon_de_rol(r.root, "po").unwrap_or_default();
     let es_pm = !r.por.is_empty() && (r.por == po || r.por.starts_with("PM-"));
-    let respuesta = crate::revisar::op_review(&json!({
-        "id": r.id, "veredicto": r.veredicto, "motivo": r.motivo, "por": r.por,
-        "dueno": entry.get("pm"), "po_buzon": po, "es_pm": es_pm,
-        "tiene_recibo": datos.is_some(), "commit": actual.get("commit"), "ticket": ticket,
-    }))?;
-    if let Some(e) = texto(&respuesta, "error") {
-        return Err(e.to_string());
-    }
-    let mut revision = respuesta["revision"].clone();
+    let respuesta = crate::revisar::review(
+        r.id,
+        r.veredicto,
+        r.motivo,
+        r.por,
+        texto(&entry, "pm"),
+        &po,
+        es_pm,
+        datos.is_some(),
+        texto(&actual, "commit"),
+        ticket,
+    )?;
+    let mut revision = respuesta.revision;
     revision["fecha"] = json!(relay_gate::delivery::iso_utc(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -87,7 +91,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         let marcar = format!(
             "status.py marcar {} {} returned --nota \"{}\"",
             relay_config::gestion_de(r.root).display(),
-            texto(&respuesta, "ticket").unwrap_or_default(),
+            respuesta.ticket.clone().unwrap_or_default(),
             texto(&revision, "motivo").unwrap_or_default()
         );
         return Ok(Hecho {

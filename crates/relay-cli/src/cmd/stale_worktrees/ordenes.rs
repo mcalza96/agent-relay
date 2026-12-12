@@ -102,28 +102,18 @@ pub(crate) fn order_terminal(
     entry: &serde_json::Value,
     receipt: Option<&serde_json::Value>,
 ) -> bool {
-    let payload = serde_json::json!({
-        "root": root.to_string_lossy(),
-        "entry": entry,
-        "recibo": receipt.cloned().unwrap_or(serde_json::Value::Null),
-    });
-    let Ok(answer) = relay_engine::vida_lecturas::atender_estado(&payload) else {
+    let nulo = serde_json::Value::Null;
+    let Ok(answer) =
+        relay_engine::vida_lecturas::estado_pedido(root, entry, receipt.or(Some(&nulo)))
+    else {
         return false;
     };
-    if answer
-        .get("desconocido")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
-    {
+    if answer.desconocido {
         return false;
     }
-    if !answer
-        .get("harness")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
-    {
+    if !answer.harness {
         // Same split as `records.vivo`: only a live order keeps the worktree.
-        return !matches!(text(answer.get("estado")), "lanzado" | "en_gate");
+        return !matches!(answer.estado.as_str(), "lanzado" | "en_gate");
     }
     let session = text(entry.get("session"));
     if session.is_empty() {
@@ -147,27 +137,17 @@ pub(crate) fn order_alive(
     entry: &serde_json::Value,
     receipt: Option<&serde_json::Value>,
 ) -> bool {
-    let payload = serde_json::json!({
-        "root": root.to_string_lossy(),
-        "entry": entry,
-        "recibo": receipt.cloned().unwrap_or(serde_json::Value::Null),
-    });
-    let Ok(answer) = relay_engine::vida_lecturas::atender_estado(&payload) else {
+    let nulo = serde_json::Value::Null;
+    let Ok(answer) =
+        relay_engine::vida_lecturas::estado_pedido(root, entry, receipt.or(Some(&nulo)))
+    else {
         return false;
     };
-    if answer
-        .get("desconocido")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
-    {
+    if answer.desconocido {
         return false;
     }
-    if !answer
-        .get("harness")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
-    {
-        return matches!(text(answer.get("estado")), "lanzado" | "en_gate");
+    if !answer.harness {
+        return matches!(answer.estado.as_str(), "lanzado" | "en_gate");
     }
     let session = text(entry.get("session"));
     if session.is_empty() {

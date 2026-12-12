@@ -2,9 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
-
-use super::focus::{ancla, ancla_pm, dir_foco, leer, mapa_lineas, uso};
+use super::focus::{dir_foco, leer};
 
 pub(crate) fn cmd_claim(args: &[String]) -> i32 {
     let mut prefijo: Option<String> = None;
@@ -105,101 +103,4 @@ pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
         println!("{c}");
     }
     0
-}
-
-/// Bridge ops for the live Python readers (`clase`, `errores`, ...).
-pub(crate) fn puente(args: &[String]) -> i32 {
-    let Some(i) = args.iter().position(|a| a == "--payload-json") else {
-        return uso();
-    };
-    let crudo = args.get(i + 1).cloned().unwrap_or_default();
-    let payload: Value = match serde_json::from_str(&crudo) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("relay focus: --payload-json no es JSON ({e})");
-            return 1;
-        }
-    };
-    let op = payload.get("op").and_then(|v| v.as_str()).unwrap_or("");
-    let respuesta = match op {
-        "clase" => {
-            // `clase_ticket`: only a header-valid ticket with PO validation
-            // is `bug`; `buzones` carries the role mailboxes (Python side).
-            let texto = payload.get("texto").and_then(|v| v.as_str()).unwrap_or("");
-            let buzon: Vec<String> = payload
-                .get("buzones")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let clase = relay_board::focus::clase_ticket(texto, &buzon);
-            json!({"clase": clase})
-        }
-        "errores_cabecera" => {
-            let texto = payload.get("texto").and_then(|v| v.as_str()).unwrap_or("");
-            json!({"errores": relay_board::focus::errores_cabecera(texto)})
-        }
-        "tickets" => {
-            let texto = payload.get("texto").and_then(|v| v.as_str()).unwrap_or("");
-            json!({"tickets": relay_board::focus::tickets_header(texto)})
-        }
-        "ancla_texto" => {
-            let ruta = payload.get("ruta").and_then(|v| v.as_str()).unwrap_or("");
-            let texto = payload.get("texto").and_then(|v| v.as_str()).unwrap_or("");
-            json!({"ancla": relay_board::focus::anchor_text(ruta, texto)})
-        }
-        "anchor" => {
-            // Static anchor for a root: line, else buzon lines, else project
-            // (like `turn.ancla_texto`, for the wakers and the static half).
-            let root = payload.get("root").and_then(|v| v.as_str()).unwrap_or(".");
-            let linea = payload
-                .get("linea")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_string);
-            let buzon = payload
-                .get("buzon")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let raiz = PathBuf::from(root);
-            let ancla = if let Some(l) = linea {
-                ancla(&raiz, Some(l.trim()))
-            } else if !buzon.trim().is_empty() {
-                let es_po =
-                    buzon.trim() == "PO" || buzon.trim().ends_with("/PO") || buzon.trim() == "po";
-                if es_po {
-                    let mut salida = ancla(&raiz, None);
-                    let mapa = mapa_lineas(&raiz);
-                    if !mapa.is_empty() {
-                        salida.push_str("\n\n");
-                        salida.push_str(&mapa);
-                    }
-                    salida
-                } else {
-                    ancla_pm(&raiz, buzon.trim())
-                }
-            } else {
-                ancla(&raiz, None)
-            };
-            json!({"ancla": ancla})
-        }
-        _ => {
-            eprintln!("relay focus: op desconocida {op}");
-            return 1;
-        }
-    };
-    match serde_json::to_string(&respuesta) {
-        Ok(s) => {
-            println!("{s}");
-            0
-        }
-        Err(e) => {
-            eprintln!("relay focus: no se pudo serializar ({e})");
-            1
-        }
-    }
 }

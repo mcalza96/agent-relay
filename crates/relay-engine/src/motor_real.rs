@@ -608,24 +608,14 @@ impl Mundo for MundoReal<'_> {
         head: &str,
         dir: &str,
     ) -> Result<crate::reglas::RevisionReglas, String> {
-        let salida = crate::delivery_check::op_reglas(&json!({
-            "project": proyecto, "base": base, "sha": head, "directory": dir,
-        }))?;
-        if salida
-            .get("timeout")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+        match crate::delivery_check::reglas(Path::new(proyecto), base, head, Some(Path::new(dir)))?
         {
-            return Ok(crate::reglas::RevisionReglas::Expiro);
+            crate::delivery_check::Reglas::Expiro { .. } => {
+                Ok(crate::reglas::RevisionReglas::Expiro)
+            }
+            crate::delivery_check::Reglas::Pasa { .. } => Ok(crate::reglas::RevisionReglas::Pasa),
+            crate::delivery_check::Reglas::Rechazo { motivo, .. } => Err(motivo),
         }
-        if salida.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-            return Ok(crate::reglas::RevisionReglas::Pasa);
-        }
-        Err(salida
-            .get("refusal")
-            .and_then(Value::as_str)
-            .unwrap_or("reglas en rojo")
-            .to_string())
     }
 
     fn encolar_gate(
@@ -888,12 +878,7 @@ impl Paso for PasoMotor<'_> {
             }
             if let Some(e) = entradas.get_mut(id) {
                 let ticket = avanzar::ticket_de(e, d, id).to_string();
-                let de = crate::puente_plan::plan_dependencias(
-                    &json!({"gestion": gestion, "ticket": ticket}),
-                )
-                .ok()
-                .and_then(|r| r.get("abiertas").cloned())
-                .unwrap_or_else(|| json!([]));
+                let de = json!(crate::proyeccion::dependencias_abiertas(&gestion, &ticket,));
                 if let Some(m) = e.as_object_mut() {
                     m.insert("de".into(), de);
                 }

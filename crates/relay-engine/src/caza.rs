@@ -6,7 +6,7 @@
 //! Decisions live here over gathered rows; the driver (sweep, later the
 //! tick) gathers file tails and launches the session.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -248,76 +248,4 @@ pub fn suprimido(texto_hallazgo: &str, tickets: &[String]) -> bool {
 #[must_use]
 pub fn texto_bloqueo(clave: &str, sintoma: &str, causa: &str) -> String {
     format!("[bloqueo] caza {clave}: {sintoma} ({causa})")
-}
-
-/// Reads a string field from a bridge payload.
-fn texto_de(carga: &Value, clave: &str) -> String {
-    carga
-        .get(clave)
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
-}
-
-/// Serves one `caza.*` bridge call; `Err` is a usage error for the log.
-pub fn atender(payload: &Value) -> Result<Value, String> {
-    let op = payload
-        .get("op")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "caza: la carga trae {\"op\": …}".to_string())?;
-    match op {
-        "caza.rojo" => {
-            let campos: Vec<String> = payload
-                .get("campos")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let refs: Vec<&str> = campos.iter().map(String::as_str).collect();
-            Ok(json!({"rojo": es_rojo(&refs)}))
-        }
-        "caza.hash" => Ok(json!({"head": hash_evidencia(&texto_de(payload, "literal"))})),
-        "caza.veredicto" => {
-            let (valido, hallazgos, detalle) = leer_veredicto(&texto_de(payload, "texto"));
-            Ok(json!({"valido": valido, "hallazgos": hallazgos, "detalle": detalle}))
-        }
-        "caza.suprimido" => {
-            let tickets: Vec<String> = payload
-                .get("tickets")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            Ok(json!({"suprimido": suprimido(&texto_de(payload, "texto"), &tickets)}))
-        }
-        "caza.texto" => Ok(json!({"texto": texto_bloqueo(
-            &texto_de(payload, "clave"),
-            &texto_de(payload, "sintoma"),
-            &texto_de(payload, "causa"),
-        )})),
-        "caza.recortar" => {
-            let ev: Vec<String> = payload
-                .get("evidencias")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let tope = payload.get("tope").and_then(Value::as_u64).unwrap_or(0) as usize;
-            let (ev, recorte) = recortar(ev, tope);
-            Ok(json!({"evidencias": ev, "recorte": recorte}))
-        }
-        _ => Err(format!("caza: op desconocida ({op})")),
-    }
 }

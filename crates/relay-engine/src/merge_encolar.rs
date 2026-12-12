@@ -49,10 +49,7 @@ pub fn candados_ok_vigente(
         .iter()
         .filter_map(|id| docs.get(id).cloned().flatten())
         .collect();
-    let r = crate::firma_ops::op_candados(
-        &json!({"pr": pr, "explicito": explicito, "head": head, "recibos": lista}),
-    )?;
-    Ok(r.get("motivo").and_then(Value::as_str).map(str::to_string))
+    Ok(crate::firma_ops::candados(pr, explicito, head, &lista))
 }
 
 /// `clase: bug` counts only in a valid header validated by a signer mailbox.

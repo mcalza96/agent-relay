@@ -392,3 +392,73 @@ fn ids_dep(texto: &str) -> Vec<String> {
     out.sort();
     out
 }
+
+/// `## Prompt dev` body with its `TO:`; `None` when unusable.
+///
+/// Same single read as [`datos_ticket`]: the section runs to the next `##`
+/// header, blank edges trim, the first line names the recipient and at least
+/// one more non-blank line makes it self-contained (prompts.md, regla 5).
+#[must_use]
+pub fn prompt_dev(gestion: &Path, ticket: &str) -> Option<String> {
+    let ruta = ruta_ticket(gestion, ticket)?;
+    let texto = std::fs::read_to_string(&ruta).ok()?;
+    let mut dentro = false;
+    let mut cuerpo: Vec<String> = Vec::new();
+    for linea in texto.lines() {
+        let recortada = linea.trim();
+        if es_prompt_dev(recortada) {
+            dentro = true;
+            continue;
+        }
+        if dentro && es_seccion(recortada) {
+            break;
+        }
+        if dentro {
+            cuerpo.push(linea.to_string());
+        }
+    }
+    while cuerpo.first().is_some_and(|l| l.trim().is_empty()) {
+        cuerpo.remove(0);
+    }
+    while cuerpo.last().is_some_and(|l| l.trim().is_empty()) {
+        cuerpo.pop();
+    }
+    if cuerpo.is_empty() || !es_para(cuerpo[0].trim()) {
+        return None;
+    }
+    if !cuerpo[1..].iter().any(|l| !l.trim().is_empty()) {
+        return None;
+    }
+    let mut salida = cuerpo.join("\n");
+    salida.push('\n');
+    Some(salida)
+}
+
+/// `## Prompt dev` header (`^##\s+Prompt\s+dev\s*$`, case-insensitive).
+fn es_prompt_dev(recortada: &str) -> bool {
+    let t = match recortada.strip_prefix("##") {
+        Some(r) if r.starts_with(char::is_whitespace) => r,
+        _ => return false,
+    };
+    let mut partes = t.split_whitespace();
+    partes
+        .next()
+        .is_some_and(|a| a.eq_ignore_ascii_case("prompt"))
+        && partes.next().is_some_and(|b| b.eq_ignore_ascii_case("dev"))
+        && partes.next().is_none()
+}
+
+/// Any `##` section header (`^##\s+`), which ends the prompt section.
+fn es_seccion(recortada: &str) -> bool {
+    matches!(recortada.strip_prefix("##"), Some(r) if r.starts_with(char::is_whitespace))
+}
+
+/// `TO:` with a recipient (`^TO:\s+\S`, case-insensitive).
+fn es_para(primera: &str) -> bool {
+    if primera.len() < 3 || !primera[..3].eq_ignore_ascii_case("to:") {
+        return false;
+    }
+    let resto = &primera[3..];
+    let recortado = resto.trim_start();
+    recortado.len() < resto.len() && !recortado.is_empty()
+}

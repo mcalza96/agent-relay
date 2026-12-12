@@ -6,7 +6,6 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use relay_engine::puente;
 use relay_engine::vida_lecturas::born_dead;
 use serde_json::json;
 
@@ -139,22 +138,24 @@ fn zone_suffixes_and_the_space_separator_read_like_fromisoformat() {
 }
 
 #[test]
-fn the_op_reads_the_default_900_second_threshold_from_the_root() {
+fn the_typed_read_uses_the_default_900_second_threshold_from_the_root() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().to_string_lossy().into_owned();
+    let root = tmp.path();
     let at = |actividad: &str| {
-        puente::atender(&json!({
-            "op": "vida.born_dead", "root": root,
-            "visto": {"wait": 500, "mensajes": 0, "actividad": actividad},
-            "ahora_iso": NOW,
-        }))
-        .expect("total op")["born_dead"]
-            .as_bool()
-            .expect("bool")
+        relay_engine::vida_lecturas::born_dead_en(
+            root,
+            &json!({"wait": 500, "mensajes": 0, "actividad": actividad}),
+            None,
+            NOW,
+        )
     };
     assert!(at(STALE));
     assert!(!at("2026-01-01T11:45:01+00:00"));
-    // A malformed payload answers false, never an error.
-    let roto = puente::atender(&json!({"op": "vida.born_dead"})).expect("total op");
-    assert_eq!(roto["born_dead"], json!(false));
+    // A malformed observation answers false, never an error.
+    assert!(!relay_engine::vida_lecturas::born_dead_en(
+        root,
+        &json!(null),
+        None,
+        NOW
+    ));
 }

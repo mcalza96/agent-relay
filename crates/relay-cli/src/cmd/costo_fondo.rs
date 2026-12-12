@@ -4,9 +4,6 @@
 //! trim rules): every background task appends one row per pass to
 //! `<gestion>/.sesiones/costo-fondo.jsonl`; `resumen` aggregates per task
 //! (calls/min, p50/p95 ms, total CPU s, done/skipped/error counts).
-//! `--payload-json` serves the Python callers through the `costo.anotar`
-//! op (wake `reap`/`despertar`, skill sync), the same bridge shape as
-//! `relay lanzables --payload-json`.
 //!
 //! The caller measures its own CPU/RSS and passes the numbers: a fresh
 //! `relay` process cannot see the caller's `getrusage`. Absent numbers
@@ -527,44 +524,6 @@ fn anotacion_de(payload: &Map<String, Value>) -> Result<Anotacion, String> {
     })
 }
 
-/// Serves one bridge call; the answer goes to stdout.
-fn puente(args: &[String]) -> i32 {
-    let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
-        return uso();
-    };
-    let Some(crudo) = args.get(indice + 1) else {
-        return uso();
-    };
-    let payload: Value = match serde_json::from_str(crudo) {
-        Ok(valor) => valor,
-        Err(e) => {
-            eprintln!("relay costo_fondo: --payload-json no es JSON ({e})");
-            return 1;
-        }
-    };
-    let Value::Object(objeto) = &payload else {
-        eprintln!("relay costo_fondo: la carga es un objeto JSON");
-        return 1;
-    };
-    match objeto.get("op").and_then(Value::as_str).unwrap_or("") {
-        "costo.anotar" => match anotacion_de(objeto) {
-            Ok(a) => {
-                anotar(&a);
-                println!("{{\"ok\":true}}");
-                0
-            }
-            Err(e) => {
-                eprintln!("relay costo_fondo: {e}");
-                1
-            }
-        },
-        op => {
-            eprintln!("relay costo_fondo: op desconocida: {op}");
-            1
-        }
-    }
-}
-
 /// CLI flags (`--t0-ms`) to payload keys (`t0_ms`); numbers stay numbers.
 fn carga_de_cli(args: &[String]) -> Map<String, Value> {
     let mut carga = Map::new();
@@ -593,9 +552,6 @@ fn carga_de_cli(args: &[String]) -> Map<String, Value> {
 }
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--payload-json") {
-        return puente(args);
-    }
     let Some(verbo) = args.first().map(String::as_str) else {
         return uso();
     };

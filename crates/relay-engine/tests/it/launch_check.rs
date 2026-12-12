@@ -4,10 +4,8 @@
 #![allow(clippy::unwrap_used)]
 
 use relay_engine::launch_check::{
-    cites_exception, falta_fila, live_refusal, op_check_duplicado, op_check_launch, refusal,
-    ticket_of,
+    check_launch, cites_exception, falta_fila, live_refusal, refusal, ticket_of,
 };
-use serde_json::json;
 use std::path::Path;
 
 const HEAD: &str =
@@ -140,8 +138,8 @@ fn an_archived_predecessor_counts_as_closed() {
 #[test]
 fn the_op_reads_the_ticket_from_the_id() {
     let g = gestion(&[("EJ-E", "—", "dropped 2026-11-23")]);
-    let out = op_check_launch(&json!({"gestion": g.path(), "id": "EJ-E--PM-x--1"})).unwrap();
-    assert!(out["error"].as_str().unwrap().contains("«dropped»"));
+    let error = check_launch(g.path(), "EJ-E--PM-x--1", None, None, false).unwrap();
+    assert!(error.contains("«dropped»"), "{error}");
     assert_eq!(ticket_of("EJ-E--PM-x--1", Some("")), "EJ-E");
 }
 
@@ -158,11 +156,6 @@ fn un_dev_vivo_o_pedido_abierto_frena_nombrando_su_id() {
         "{error}"
     );
     assert_eq!(live_refusal("EJ-VIVO", None, None), None);
-    let out = op_check_duplicado(
-        &json!({"ticket": "EJ-VIVO", "pedido_abierto": None::<String>, "sesion_viva": "ses-viva-1"}),
-    )
-    .unwrap();
-    assert!(out["error"].as_str().unwrap().contains("ses-viva-1"));
 }
 
 #[test]
@@ -183,9 +176,8 @@ fn sin_fila_senala_alta_con_el_titulo_y_con_fila_no_duplica() {
     let falta = falta_fila(dir.path(), "EJ-NUEVO").unwrap();
     assert_eq!(falta["ticket"], "EJ-NUEVO");
     assert_eq!(falta["titulo"], "haz algo");
-    let out = op_check_launch(&json!({"gestion": dir.path(), "id": "EJ-NUEVO--PM-x--1"})).unwrap();
-    assert!(out["error"].as_str().unwrap().contains("antes de lanzar"));
-    assert_eq!(out["sin_fila"]["titulo"], "haz algo");
+    let error = check_launch(dir.path(), "EJ-NUEVO--PM-x--1", None, None, false).unwrap();
+    assert!(error.contains("antes de lanzar"), "{error}");
     std::fs::write(
         epic.join("STATUS.md"),
         format!(
@@ -195,9 +187,10 @@ fn sin_fila_senala_alta_con_el_titulo_y_con_fila_no_duplica() {
     )
     .unwrap();
     assert_eq!(falta_fila(dir.path(), "EJ-NUEVO"), None);
-    let out = op_check_launch(&json!({"gestion": dir.path(), "id": "EJ-NUEVO--PM-x--1"})).unwrap();
-    assert_eq!(out["error"], serde_json::Value::Null);
-    assert_eq!(out["sin_fila"], serde_json::Value::Null);
+    assert_eq!(
+        check_launch(dir.path(), "EJ-NUEVO--PM-x--1", None, None, false),
+        None
+    );
 }
 
 #[test]

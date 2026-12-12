@@ -497,3 +497,49 @@ fn after_an_inherited_phase_the_next_phases_still_judge() {
         other => panic!("expected red, got {other:?}"),
     }
 }
+
+// COLA-UNA-PUERTA: main moved outside the queue under an F that passed the
+// suite; the rebuilt F runs the declared selection over `desde..F`, and a
+// base the head does not contain falls back to the full suite.
+#[test]
+fn after_an_outside_advance_only_the_selection_since_the_green_base_runs() {
+    let out = tempfile::tempdir().unwrap();
+    let rango = out.path().join("rango.txt");
+    let (r, g, base) = repo(
+        &format!(
+            "gate = \"exit 7\"\ngate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml && echo $GATE_BASE..$GATE_HEAD > {}\"\njunit = \"r/a.xml\"\n",
+            rango.display()
+        ),
+        &[],
+    );
+    let p = r.path().join("app");
+    std::fs::write(p.join("otro"), "x").unwrap();
+    git(&p, &["add", "otro"]);
+    git(&p, &["commit", "-q", "-m", "outside advance"]);
+    let head = git(&p, &["rev-parse", "HEAD"]);
+    let req = FullRequest {
+        seleccion_desde: Some(base.clone()),
+        ..request(r.path(), g.path(), &head)
+    };
+    let report = full(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "the suite (exit 7) never ran");
+    let row = &book(g.path())[0];
+    assert_eq!(row["resultado"], "ok-incremental");
+    assert_eq!(row["modo"], "incremental");
+    assert_eq!(row["desde_verde"], base.as_str());
+    assert_eq!(
+        std::fs::read_to_string(&rango).unwrap().trim(),
+        format!("{base}..{head}")
+    );
+    let ajena = FullRequest {
+        seleccion_desde: Some(head.clone()),
+        ..request(r.path(), g.path(), &base)
+    };
+    let report = full(&ajena, &GitCli, r.path()).unwrap();
+    assert_ne!(
+        report.outcome,
+        Outcome::Ok,
+        "a base the head lacks runs the suite"
+    );
+    assert_eq!(book(g.path())[1]["modo"], "completa");
+}

@@ -2,14 +2,13 @@
 //!
 //! `motor` runs the loop under launchd; `motor tick` runs one pass;
 //! `motor instalar --seco` prints the single per-machine plist without
-//! writing. `--payload-json` serves the Python bridges (same decoder).
+//! writing.
 
 use relay_core::entorno::{Entorno, Sistema};
 use relay_core::reloj::FuenteReposo;
 use relay_engine::daemon::{self, Avisar, Tick};
 use relay_engine::instalacion;
 use relay_notify::mailbox::{Mailbox, SendRequest};
-use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// Live alarm sink: through the same mailbox path as `relay inbox send`.
@@ -90,9 +89,6 @@ fn cada_s(args: &[String]) -> u64 {
 
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--payload-json") {
-        return puente(args);
-    }
     match args.first().map(String::as_str) {
         Some("tick") => {
             let casa = casa_de(&args[1..]);
@@ -164,63 +160,6 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("uso: relay motor [run] [tick] [instalar --seco] [--casa DIR]");
             eprintln!("relay motor: subcomando desconocido ({otro})");
             2
-        }
-    }
-}
-
-/// Serves one Python bridge call; prints the JSON answer.
-fn puente(args: &[String]) -> i32 {
-    let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
-        eprintln!("uso: relay motor --payload-json {{\"op\":OP, ...}}");
-        return 2;
-    };
-    let Some(crudo) = args.get(indice + 1) else {
-        eprintln!("uso: relay motor --payload-json {{\"op\":OP, ...}}");
-        return 2;
-    };
-    let payload: Value = match serde_json::from_str(crudo) {
-        Ok(valor) => valor,
-        Err(e) => {
-            eprintln!("relay motor: --payload-json no es JSON ({e})");
-            return 1;
-        }
-    };
-    if payload
-        .get("op")
-        .and_then(Value::as_str)
-        .is_some_and(|op| op.starts_with("skill."))
-    {
-        return match relay_dist::skill::atender(&payload) {
-            Ok(respuesta) => match serde_json::to_string(&respuesta) {
-                Ok(texto) => {
-                    println!("{texto}");
-                    0
-                }
-                Err(e) => {
-                    eprintln!("relay motor: no serializa ({e})");
-                    1
-                }
-            },
-            Err(e) => {
-                eprintln!("relay motor: {e}");
-                1
-            }
-        };
-    }
-    match relay_engine::puente::atender(&payload) {
-        Ok(respuesta) => match serde_json::to_string(&respuesta) {
-            Ok(texto) => {
-                println!("{texto}");
-                0
-            }
-            Err(e) => {
-                eprintln!("relay motor: no serializa ({e})");
-                1
-            }
-        },
-        Err(e) => {
-            eprintln!("relay motor: {e}");
-            1
         }
     }
 }

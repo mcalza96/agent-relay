@@ -73,44 +73,6 @@ fn mismo_repo(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
 
-/// `empujon.decidir`: la decisión del tick como op del puente.
-pub fn op_empujon(payload: &Value) -> Result<Value, String> {
-    let buzon = payload
-        .get("buzon")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let estado = Estado {
-        sin_leer: payload
-            .get("sin_leer")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        inactivo_s: payload
-            .get("inactivo_s")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0),
-        lanzables: payload
-            .get("lanzables")
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize,
-        en_curso: payload.get("en_curso").and_then(Value::as_u64).unwrap_or(0) as usize,
-        intentos: payload.get("intentos").and_then(Value::as_u64).unwrap_or(0) as usize,
-        buzon: buzon.clone(),
-    };
-    let umbral_s = payload
-        .get("umbral_s")
-        .and_then(Value::as_f64)
-        .unwrap_or(UMBRAL_S);
-    let tope = payload
-        .get("tope")
-        .and_then(Value::as_u64)
-        .unwrap_or(TOPE as u64) as usize;
-    match decidir(&estado, umbral_s, tope) {
-        Some(e) => Ok(json!({"empujar": true, "buzon": e.buzon, "motivo": e.motivo})),
-        None => Ok(json!({"empujar": false, "buzon": buzon})),
-    }
-}
-
 /// Lee el registro de sesiones del buzón (`inbox/.pm-sessions.json`).
 fn registro(inbox: &Path) -> Value {
     std::fs::read_to_string(inbox.join(".pm-sessions.json"))

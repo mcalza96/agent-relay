@@ -10,10 +10,10 @@
 
 use relay_core::reloj::{despertar_entre, minutos_despiertos, recortar, Vigilia};
 use relay_engine::autoexec;
+use relay_engine::aviso_pr::{linea_aviso, LineaAviso};
 use relay_engine::plazos::{
     adquirir, decidir, renovar, Accion, Arriendo, Causa, Decision, Plazo, Plazos,
 };
-use relay_engine::puente;
 use relay_engine::reposo_macos;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -94,21 +94,17 @@ fn paridad_reloj() {
 }
 
 #[test]
-fn paridad_puente_reloj() {
+fn paridad_reloj_directo() {
     let f = fixture("paridad.json");
-    let esperados = f["reposo.intervalos"].clone();
-    let r = puente::atender(
-        &json!({"op": "reloj.minutos", "desde": 0.0, "hasta": 1000.0, "pares": esperados.clone()}),
-    )
-    .expect("op");
+    let esperados = pares(&f["reposo.intervalos"]);
+    let minutos = minutos_despiertos(0.0, 1000.0, &esperados);
     assert!(cerca(
-        r["minutos"].as_f64().expect("minutos"),
+        minutos,
         f["reposo.minutos"].as_f64().expect("minutos")
     ));
-    let r = puente::atender(&json!({"op": "reloj.intervalos", "desde": 120.0, "hasta": 320.0, "pares": esperados.clone()}))
-        .expect("op");
+    let recortados = recortar(&esperados, 120.0, 320.0);
     assert!(pares_cerca(
-        &pares(&r["pares"]),
+        &recortados,
         &pares(&f["reposo.intervalos_recorte"])
     ));
 }
@@ -148,30 +144,6 @@ fn paridad_arriendo() {
         renovar(arriendo(111, 1060.0).as_ref(), 222, 1060.0, 1010.0, 60.0),
         None
     );
-    // Bridge decisions match the same table.
-    let r = puente::atender(&json!({"op": "plazo.decidir", "ahora": 1000.0, "vivo": true}))
-        .expect("op");
-    assert_eq!(r["decision"], "sin");
-    let r = puente::atender(&json!({
-        "op": "plazo.decidir",
-        "arriendo": {"pid": 111, "fin": 200.0},
-        "ahora": 1000.0, "vivo": true
-    }))
-    .expect("op");
-    assert_eq!(r["decision"], "relevo");
-    assert_eq!(r["causa"], "plazo vencido");
-    let r = puente::atender(&json!({
-        "op": "plazo.adquirir", "ahora": 1000.0, "vivo": true, "plazo_s": 60.0
-    }))
-    .expect("op");
-    assert_eq!(r["fin"], f["plazo.adquirir_fin"]);
-    let r = puente::atender(&json!({
-        "op": "plazo.renovar",
-        "arriendo": {"pid": 222, "fin": 1060.0},
-        "yo": 222, "fin": 1060.0, "ahora": 1010.0, "plazo_s": 60.0
-    }))
-    .expect("op");
-    assert_eq!(r["nuevo"], f["plazo.renovar"]);
 }
 
 #[test]
@@ -197,8 +169,6 @@ fn paridad_reposo_macos() {
         assert!(cerca(*medida, esperada.as_f64().expect("duracion")));
     }
     assert!(reposo_macos::parse_log("basura sin lineas\n").is_empty());
-    let r = puente::atender(&json!({"op": "reposo.parse", "texto": texto})).expect("op");
-    assert!(pares_cerca(&pares(&r["pares"]), &medidos));
     // `sysctl` fast path: same waketime reuses the cache, no `pmset`.
     let guardado = ("w1".to_string(), vec![(1.0, 2.0)]);
     let (salida, refrescar) =
@@ -227,43 +197,96 @@ fn paridad_aviso() {
         };
         (entrada, datos)
     };
-    let mut comun = HashMap::new();
-    comun.insert(
-        "corto",
-        json!({"firmas": ["PM-uno"], "reporte": "/r/rep.txt", "token": "tok", "alcance": "alc"}),
-    );
-    comun.insert(
-        "largo",
-        json!({"firmas": ["PM-uno", "PM-dos"], "reporte": "/r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt",
-               "decisiones": "cambia el alcance del pedido sin pasar por el ticket",
-               "atrasada": "atrasada 3 dias", "token": "tok", "alcance": "alcance-largo",
-               "candados": "candados-ok firma ya"}),
-    );
-    comun.insert(
-        "mirar",
-        json!({"firmas": ["PM-uno"], "reporte": "/r/rep.txt",
-               "decisiones": "fuera de ticket", "token": "tok", "alcance": "alc",
-               "mirar": "la decision X"}),
-    );
-    comun.insert(
-        "recorte",
-        json!({"firmas": ["PM-uno", "PM-dos", "PM-tres"],
-               "reporte": "/r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt",
-               "decisiones": "cambia el alcance del pedido sin pasar por el ticket y mueve la fecha",
-               "atrasada": "atrasada 12 dias", "token": "tok",
-               "alcance": "alcance-muy-largo-que-se-recorta-primero",
-               "candados": "candados-ok firma ya"}),
-    );
+    struct Caso<'a> {
+        firmas: Vec<String>,
+        reporte: &'a str,
+        decisiones: Option<&'a str>,
+        atrasada: Option<&'a str>,
+        token: &'a str,
+        alcance: &'a str,
+        candados: Option<&'a str>,
+        mirar: Option<&'a str>,
+    }
+    let comun: HashMap<&str, Caso> = HashMap::from([
+        (
+            "corto",
+            Caso {
+                firmas: vec!["PM-uno".to_string()],
+                reporte: "/r/rep.txt",
+                decisiones: None,
+                atrasada: None,
+                token: "tok",
+                alcance: "alc",
+                candados: None,
+                mirar: None,
+            },
+        ),
+        (
+            "largo",
+            Caso {
+                firmas: vec!["PM-uno".to_string(), "PM-dos".to_string()],
+                reporte: "/r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt",
+                decisiones: Some("cambia el alcance del pedido sin pasar por el ticket"),
+                atrasada: Some("atrasada 3 dias"),
+                token: "tok",
+                alcance: "alcance-largo",
+                candados: Some("candados-ok firma ya"),
+                mirar: None,
+            },
+        ),
+        (
+            "mirar",
+            Caso {
+                firmas: vec!["PM-uno".to_string()],
+                reporte: "/r/rep.txt",
+                decisiones: Some("fuera de ticket"),
+                atrasada: None,
+                token: "tok",
+                alcance: "alc",
+                candados: None,
+                mirar: Some("la decision X"),
+            },
+        ),
+        (
+            "recorte",
+            Caso {
+                firmas: vec![
+                    "PM-uno".to_string(),
+                    "PM-dos".to_string(),
+                    "PM-tres".to_string(),
+                ],
+                reporte: "/r/reporte-con-nombre-muy-largo-para-forzar-recorte.txt",
+                decisiones: Some(
+                    "cambia el alcance del pedido sin pasar por el ticket y mueve la fecha",
+                ),
+                atrasada: Some("atrasada 12 dias"),
+                token: "tok",
+                alcance: "alcance-muy-largo-que-se-recorta-primero",
+                candados: Some("candados-ok firma ya"),
+                mirar: None,
+            },
+        ),
+    ]);
+    let filas: Vec<Value> = f["filas"].as_array().expect("filas").clone();
     for caso in ["corto", "largo", "mirar", "sin_fila", "recorte"] {
         let (entrada, datos) = base(caso);
         let clave = if caso == "sin_fila" { "corto" } else { caso };
-        let mut carga = comun[clave].clone();
-        carga["op"] = Value::String("aviso.linea".to_string());
-        carga["entrada"] = entrada;
-        carga["datos"] = datos;
-        carga["filas"] = f["filas"].clone();
-        let r = puente::atender(&carga).expect("op");
-        assert_eq!(r["texto"], f[caso], "caso {caso}");
+        let c = &comun[clave];
+        let texto = linea_aviso(&LineaAviso {
+            entry: &entrada,
+            data: &datos,
+            firmas: &c.firmas,
+            candados: c.candados,
+            alcance: c.alcance,
+            reporte: Some(c.reporte),
+            decisiones: c.decisiones,
+            atrasada: c.atrasada,
+            mirar: c.mirar,
+            filas: &filas,
+            margen: 0,
+            token: c.token,
+        });
+        assert_eq!(texto, f[caso].as_str().expect("esperado"), "caso {caso}");
     }
 }
 
@@ -329,33 +352,25 @@ fn autoexec_solo_ante_binario_nuevo() {
 #[test]
 fn aviso_mirar_sin_preview() {
     // Shape contract (no fixture: the sweep path is machine-local).
-    let r = puente::atender(&json!({
-        "op": "aviso.linea",
-        "entrada": {"ticket": "T", "id": "T--d", "pm": "P", "project": "proj"},
-        "datos": {"pr_repo": "o/r", "pr": 1, "pr_head": "h"},
-        "firmas": ["P"], "reporte": "/r", "token": "t", "alcance": "a",
-        "mirar": "m", "root": "/tmp/x", "barrido": "/s/sweep.py",
-        "filas": []
-    }))
-    .expect("op");
-    let texto = r["texto"].as_str().expect("texto");
+    let entrada = json!({"ticket": "T", "id": "T--d", "pm": "P", "project": "proj"});
+    let datos = json!({"pr_repo": "o/r", "pr": 1, "pr_head": "h"});
+    let firmas = vec!["P".to_string()];
+    let texto = linea_aviso(&LineaAviso {
+        entry: &entrada,
+        data: &datos,
+        firmas: &firmas,
+        candados: None,
+        alcance: "a",
+        reporte: Some("/r"),
+        decisiones: None,
+        atrasada: None,
+        mirar: Some("m"),
+        filas: &[],
+        margen: 0,
+        token: "t",
+    });
     // PREVIEW-FUERA: the notice names what to look at, never a preview command.
     assert!(texto.contains("Qué mirar con sesión: m"), "{texto}");
     assert!(!texto.contains("Preview:"), "{texto}");
     assert!(texto.ends_with(" t"), "{texto}");
-}
-
-#[test]
-fn argv_relay_forma() {
-    let r = puente::atender(&json!({
-        "op": "argv.relay", "ruta": "/s/relay.py",
-        "modulo": "barrido", "args": ["--fondo"]
-    }))
-    .expect("op");
-    assert_eq!(
-        r["argv"],
-        json!(["python3", "/s/relay.py", "barrido", "--fondo"])
-    );
-    let r = puente::atender(&json!({"op": "argv.relay", "negado": true})).expect("op");
-    assert!(r["argv"].is_null());
 }

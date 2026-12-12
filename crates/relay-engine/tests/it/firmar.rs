@@ -3,11 +3,9 @@
 //! `test_flujo_pr_canonico.py`, `test_firma_delta.py` and
 //! `test_cola_reubica_arbol.py`).
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::firma_ops::{
-    op_approve, op_candados, op_candados_stamp, op_policy, op_sign, op_ui,
-};
+use relay_engine::firma_ops::{approve, candados, candados_stamp, ui};
 use relay_engine::firmar::{
     cabeza_ok, doble_firma, politica, politica_zonas, rol_firmante, toca_zona, Exigir,
 };
@@ -394,77 +392,38 @@ fn misma_sesion_del_rol_cubre_sin_segunda_firma() {
 }
 
 #[test]
-fn op_sign_responde_firmas_o_receta() {
-    let filas = vec![json!({"pr": 7, "sha": HEAD_A, "por": "po"})];
-    let salida = op_sign(&json!({
-        "pr": 7, "sha": HEAD_B, "root": "inbox", "registrado": HEAD_A,
-        "ui": true, "firmas_config": ["po", "tecnica"],
-        "frenos": [], "filas": filas,
-        "misma": {}, "buzon_por_rol": {"po": "PO", "tecnica": "claude"},
-        "roles_por_buzon": {"PO": ["po"], "claude": ["tecnica"]},
-        "sesion_por_buzon": {},
-    }))
+fn approve_valida_rol_y_sesion() {
+    let por = approve(
+        7,
+        HEAD_A,
+        false,
+        Some(&["po".to_string(), "tecnica".to_string()]),
+        &["po".to_string(), "tecnica".to_string()],
+        &[],
+        None,
+    )
     .unwrap();
-    let error = salida.get("error").and_then(Value::as_str).unwrap_or("");
-    assert!(error.contains("no es el head registrado"), "{error}");
-    let salida = op_sign(&json!({
-        "pr": 7, "sha": HEAD_A, "root": "inbox", "registrado": HEAD_A,
-        "ui": true, "firmas_config": ["po"],
-        "frenos": [], "filas": filas,
-        "misma": {}, "buzon_por_rol": {"po": "PO"},
-        "roles_por_buzon": {"PO": ["po"]}, "sesion_por_buzon": {},
-    }))
-    .unwrap();
-    assert_eq!(
-        salida.get("firmas").and_then(Value::as_array).map(Vec::len),
-        Some(1)
-    );
-    assert!(salida.get("error").is_none());
-}
-
-#[test]
-fn op_approve_valida_rol_y_sesion() {
-    // Replacement: scripts/tests/unit/worktree/test_aprobaciones.py::
-    // AprobacionesTest::test_aprobar_deriva_firma_de_buzon_y_rechaza_identidad_ausente (role half).
-    let salida = op_approve(&json!({
-        "pr": 7, "sha": HEAD_A, "ui": false, "firmas_config": ["po", "tecnica"],
-        "ocupados": ["po", "tecnica"], "filas": [],
-    }))
-    .unwrap();
-    assert!(salida.get("error").is_none());
-    assert_eq!(salida.get("por").and_then(Value::as_str), Some("po"));
-    let mala = op_approve(&json!({
-        "pr": 7, "sha": "corto", "ui": false,
-        "ocupados": ["x"], "filas": [],
-    }))
-    .unwrap();
-    assert!(mala
-        .get("error")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .contains("--sha debe ser"));
+    assert_eq!(por, "po");
+    let mala = approve(7, "corto", false, None, &[], &[], None).unwrap_err();
+    assert!(mala.contains("--sha debe ser"), "{mala}");
     let filas = vec![fila_sesion("po", HEAD_A, "opencode", "ses-1")];
-    let doble = op_approve(&json!({
-        "pr": 7, "sha": HEAD_A, "ui": false, "firmas_config": ["po", "tecnica"],
-        "ocupados": ["tecnica"], "filas": filas,
-        "firma": {"harness": "opencode", "sesion": "ses-1"},
-    }))
-    .unwrap();
-    assert!(doble
-        .get("error")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .contains("nunca dos firmas"));
+    let doble = approve(
+        7,
+        HEAD_A,
+        false,
+        Some(&["po".to_string(), "tecnica".to_string()]),
+        &["tecnica".to_string()],
+        &filas,
+        Some(("opencode", "ses-1")),
+    )
+    .unwrap_err();
+    assert!(doble.contains("nunca dos firmas"), "{doble}");
 }
 
 #[test]
-fn op_policy_y_op_ui() {
-    // Replacement: scripts/tests/unit/worktree/test_aprobaciones.py::
-    // UiDeclaradaTest (policy + UI rule halves; file reads stay caller-side).
-    let salida = op_policy(&json!({"ui": false})).unwrap();
-    assert_eq!(salida.get("roles").unwrap(), &json!(["tecnica"]));
-    let salida = op_policy(&json!({"ui": true})).unwrap();
-    assert_eq!(salida.get("roles").unwrap(), &json!(["po"]));
+fn politica_y_ui() {
+    assert_eq!(politica(false, None).unwrap(), vec!["tecnica".to_string()]);
+    assert_eq!(politica(true, None).unwrap(), vec!["po".to_string()]);
     let r = |pr: u64, preview: Option<bool>, pide: bool| {
         let mut m = serde_json::Map::new();
         m.insert("pr".to_string(), json!(pr));
@@ -474,53 +433,39 @@ fn op_policy_y_op_ui() {
         Value::Object(m)
     };
     // ui = false, no preview asked in the ticket: no UI.
-    let salida = op_ui(&json!({"pr": 7, "declarado": "falso",
-        "recibos": [r(7, None, false)]}))
-    .unwrap();
-    assert_eq!(salida.get("ui").unwrap(), &json!(false));
+    let recibos = vec![r(7, None, false)];
+    assert_eq!(ui(7, "falso", &recibos), Some(false));
     // ui = false but the ticket asks `preview: si`: UI.
-    let salida = op_ui(&json!({"pr": 7, "declarado": "falso",
-        "recibos": [r(7, None, true)]}))
-    .unwrap();
-    assert_eq!(salida.get("ui").unwrap(), &json!(true));
+    let recibos = vec![r(7, None, true)];
+    assert_eq!(ui(7, "falso", &recibos), Some(true));
     // Declared or missing `ui`: fail closed.
-    let salida = op_ui(&json!({"pr": 7, "declarado": "otro",
-        "recibos": [r(7, None, false)]}))
-    .unwrap();
-    assert_eq!(salida.get("ui").unwrap(), &json!(true));
-    let invalida = op_policy(&json!({"ui": true, "firmas_config": ["inventado"]})).unwrap();
-    assert!(invalida
-        .get("error")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .contains("roles de firma"));
+    let recibos = vec![r(7, None, false)];
+    assert_eq!(ui(7, "otro", &recibos), Some(true));
+    let invalida = politica(true, Some(&["inventado".to_string()])).unwrap_err();
+    assert!(invalida.contains("roles de firma"), "{invalida}");
 }
 
 #[test]
-fn op_candados_lee_y_sella_sobre_el_head() {
-    // Replacement: scripts/tests/test_frontera_rename_no_crece.py::
-    // CandadosOkHeadTest (decision half; receipt I/O stays caller-side).
+fn candados_lee_y_sella_sobre_el_head() {
     let recibos = vec![json!({"pr": 7, "pr_head": HEAD_A,
         "candados_ok": "OK del dueño M-1", "candados_ok_head": HEAD_B})];
-    let salida = op_candados(&json!({"pr": 7, "head": HEAD_B, "recibos": recibos})).unwrap();
     assert_eq!(
-        salida.get("motivo").and_then(Value::as_str),
+        candados(7, None, Some(HEAD_B), &recibos).as_deref(),
         Some("OK del dueño M-1")
     );
-    let salida = op_candados(&json!({"pr": 7, "head": "c", "recibos": recibos})).unwrap();
-    assert!(salida.get("motivo").and_then(Value::as_str).is_none());
-    let salida = op_candados(&json!({"pr": 7, "explicito": "  OK  "})).unwrap();
-    assert_eq!(salida.get("motivo").and_then(Value::as_str), Some("  OK  "));
-    let sello = op_candados_stamp(&json!({"motivo": "OK", "pr_head": HEAD_A,
-        "firma": {"buzon": "PO", "harness": "opencode", "sesion": "s"}}))
-    .unwrap();
+    assert_eq!(candados(7, None, Some("c"), &recibos), None);
     assert_eq!(
-        sello
-            .get("cambios")
-            .and_then(|c| c.get("candados_ok_head"))
-            .and_then(Value::as_str),
+        candados(7, Some("  OK  "), None, &[]).as_deref(),
+        Some("  OK  ")
+    );
+    let mut firma = Map::new();
+    firma.insert("buzon".to_string(), json!("PO"));
+    firma.insert("harness".to_string(), json!("opencode"));
+    firma.insert("sesion".to_string(), json!("s"));
+    let sello = candados_stamp("OK", Some(HEAD_A), Some(&firma)).expect("sello");
+    assert_eq!(
+        sello.get("candados_ok_head").and_then(Value::as_str),
         Some(HEAD_A)
     );
-    let vacio = op_candados_stamp(&json!({"motivo": "  "})).unwrap();
-    assert!(vacio.get("candados_ok").is_none());
+    assert_eq!(candados_stamp("  ", None, None), None);
 }

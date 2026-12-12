@@ -7,7 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::launch_check::{op_check_mecanico, rechazo_mecanico, FilaMecanica};
+use relay_engine::launch_check::{check_mecanico, rechazo_mecanico, FilaMecanica};
 use relay_engine::retoque;
 use relay_git::arbol::GitCli;
 use relay_request::register_pr::{previa_sin_pr, Lanzamiento, Recibo};
@@ -181,25 +181,28 @@ fn relanzamiento_mecanico_se_rehusa_con_el_comando() {
         ),
     )
     .unwrap();
-    let salida = op_check_mecanico(&json!({
-        "root": buzon, "ticket": TICKET, "intento": intento,
-        "proyecto": proyecto,
-    }))
-    .expect("el op responde");
+    let rechazo = check_mecanico(
+        buzon.to_str().unwrap(),
+        TICKET,
+        intento,
+        proyecto.to_str().unwrap(),
+    );
     assert!(
-        salida
-            .get("rechazo")
-            .and_then(|r| r.as_str())
+        rechazo
+            .as_deref()
             .is_some_and(|r| r.contains("relay dev_worktree entregar")),
-        "{salida}"
+        "{rechazo:?}"
     );
     // Unknown attempt or empty head: fail open, the relaunch proceeds.
-    let salida = op_check_mecanico(&json!({
-        "root": buzon, "ticket": TICKET, "intento": "nadie--PM-x--0",
-        "proyecto": proyecto,
-    }))
-    .expect("el op responde");
-    assert_eq!(salida.get("rechazo"), Some(&serde_json::Value::Null));
+    assert_eq!(
+        check_mecanico(
+            buzon.to_str().unwrap(),
+            TICKET,
+            "nadie--PM-x--0",
+            proyecto.to_str().unwrap()
+        ),
+        None
+    );
 }
 
 // The red phase comes from the row's own log (`[fase-roja]`), not the caller.
@@ -236,17 +239,17 @@ fn rojo_mecanico_sale_del_log_de_la_fila() {
         ),
     )
     .unwrap();
-    let salida = op_check_mecanico(&json!({
-        "root": buzon, "ticket": TICKET, "intento": intento,
-        "proyecto": proyecto,
-    }))
-    .expect("el op responde");
+    let rechazo = check_mecanico(
+        buzon.to_str().unwrap(),
+        TICKET,
+        intento,
+        proyecto.to_str().unwrap(),
+    );
     assert!(
-        salida
-            .get("rechazo")
-            .and_then(|r| r.as_str())
+        rechazo
+            .as_deref()
             .is_some_and(|r| r.contains("relay dev_worktree retocar")),
-        "{salida}"
+        "{rechazo:?}"
     );
 }
 

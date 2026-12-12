@@ -382,7 +382,7 @@ pub fn indicadores(contexto: &Value) -> Value {
     json!({"lineas": lineas, "snapshot": snap})
 }
 
-/// Una fila calculada sin el encabezado numerado (el puente la nombra).
+/// Una fila calculada sin el encabezado numerado.
 pub fn fila_indicador(contexto: &Value, clave: &str) -> Value {
     let c = con_gates(contexto);
     let ind = match INDICADORES.iter().find(|i| i.clave == clave) {
@@ -396,7 +396,7 @@ pub fn fila_indicador(contexto: &Value, clave: &str) -> Value {
     json!({"valor": valor, "n": n, "ciego": valor.is_null()})
 }
 
-/// Despacho del binario `relay observar` (modo puente, como `pulso`).
+/// Dispatch of the `relay observar` derivation (its CLI bridge entry died in PY-RESIDUO-PUENTE; the panel uses this library directly).
 pub fn ejecutar_op(payload: &Value) -> Result<Value, String> {
     let op = payload
         .get("op")

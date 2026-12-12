@@ -383,6 +383,40 @@ pub fn synchronize(
     verdict
 }
 
+/// Milliseconds since the epoch, for the cost row clock.
+fn now_ms() -> Option<f64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .ok()
+}
+
+/// The one line a verdict prints or returns: the rejection when there is
+/// one, else the cost label when a row was recorded, else `skill al día`.
+fn verdict_line(verdict: Verdict) -> String {
+    if let Some(message) = verdict.rejection {
+        message
+    } else if verdict.row_set {
+        verdict.cost
+    } else {
+        "skill al día".to_string()
+    }
+}
+
+/// Post-merge advance of the installed skill, in-process (SKILL-TRAS-MERGE):
+/// fetch plus gate against `root` (the gestion inbox), exactly like the
+/// `skill_al_dia` command without a subprocess. Consumer mode writes the
+/// `tarea=skill` cost row because `root` is present. Best-effort: a held,
+/// dirty or diverged skill comes back as its one line and leaves HEAD
+/// untouched, so the caller (the queue worker, after a confirmed merge)
+/// never fails the merge over it.
+pub fn avanzar_tras_merge(root: &Path) -> String {
+    let root = root.to_string_lossy().into_owned();
+    let verdict = synchronize(None, Some(&root), false, true, now_ms());
+    super::plugin_claude::install_for_mailbox(&root);
+    verdict_line(verdict)
+}
+
 /// `skill_al_dia` outcome for the command: fetch plus gate, one line out.
 pub fn run(args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -413,22 +447,12 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("skill_al_dia: falta la ruta del buzón");
         return 2;
     };
-    let started = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64() * 1000.0)
-        .ok();
-    let verdict = synchronize(None, Some(&root), force, true, started);
+    let verdict = synchronize(None, Some(&root), force, true, now_ms());
     // BUZON-RELAY-NATIVO step 1 (installer side): fuse the buzon-relay
     // plugin settings into the owning project, adding the relay argv when
     // missing. The startup check (puerta) already repaired a broken argv.
     super::plugin_claude::install_for_mailbox(&root);
-    if let Some(message) = verdict.rejection {
-        println!("{message}");
-    } else if verdict.row_set {
-        println!("{}", verdict.cost);
-    } else {
-        println!("skill al día");
-    }
+    println!("{}", verdict_line(verdict));
     0
 }
 
