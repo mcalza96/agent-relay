@@ -448,6 +448,66 @@ fn fusionar(
     salida
 }
 
+/// TOML text with `[project]` flattened; the root must be a table.
+fn tabla_desde_texto(
+    texto: &str,
+    ruta: &Path,
+) -> Result<toml::map::Map<String, toml::Value>, Error> {
+    let valor: toml::Value = toml::from_str(texto).map_err(|e| Error::TomlRoto {
+        ruta: ruta.display().to_string(),
+        motivo: e.to_string(),
+    })?;
+    let mut mapa = match valor {
+        toml::Value::Table(mapa) => mapa,
+        _ => {
+            return Err(Error::TomlRoto {
+                ruta: ruta.display().to_string(),
+                motivo: "la raíz debe ser una tabla".to_string(),
+            });
+        }
+    };
+    if let Some(toml::Value::Table(tabla)) = mapa.remove(TABLA_PROYECTO) {
+        mapa = fusionar(tabla, mapa);
+    }
+    Ok(mapa)
+}
+
+/// A merged table as a config: empty is the empty config, roles are
+/// validated against `origen` and `ruta` names the file it came from.
+fn config_desde_tabla(
+    mapa: toml::map::Map<String, toml::Value>,
+    ruta: Option<PathBuf>,
+    origen: &str,
+) -> Result<ProyectoConfig, Error> {
+    if mapa.is_empty() {
+        return Ok(ProyectoConfig::vacia());
+    }
+    let mut config: ProyectoConfig =
+        toml::Value::Table(mapa)
+            .try_into()
+            .map_err(|e: toml::de::Error| Error::TomlRoto {
+                ruta: origen.to_string(),
+                motivo: e.to_string(),
+            })?;
+    config.ruta = ruta;
+    for (rol, entrada) in config.roles.iter().chain(config.por_defecto.iter()) {
+        entrada.validar(rol, origen)?;
+    }
+    Ok(config)
+}
+
+/// Parse one versioned config text — the `proyecto.toml` of a judged tree
+/// read out of a commit (`<rev>:.agent-relay/proyecto.toml`): same strict
+/// rules as [`leer`], but only what the text declares (no local overlay).
+pub fn desde_texto(texto: &str, origen: &Path) -> Result<ProyectoConfig, Error> {
+    let mapa = tabla_desde_texto(texto, origen)?;
+    config_desde_tabla(
+        mapa,
+        Some(origen.to_path_buf()),
+        &origen.display().to_string(),
+    )
+}
+
 /// TOML de un archivo con `[project]` aplanado; `None` si no existe.
 fn leer_archivo(camino: &Path) -> Result<Option<toml::map::Map<String, toml::Value>>, Error> {
     let texto = match std::fs::read_to_string(camino) {
@@ -460,23 +520,7 @@ fn leer_archivo(camino: &Path) -> Result<Option<toml::map::Map<String, toml::Val
             });
         }
     };
-    let valor: toml::Value = toml::from_str(&texto).map_err(|e| Error::TomlRoto {
-        ruta: camino.display().to_string(),
-        motivo: e.to_string(),
-    })?;
-    let mut mapa = match valor {
-        toml::Value::Table(mapa) => mapa,
-        _ => {
-            return Err(Error::TomlRoto {
-                ruta: camino.display().to_string(),
-                motivo: "la raíz debe ser una tabla".to_string(),
-            });
-        }
-    };
-    if let Some(toml::Value::Table(tabla)) = mapa.remove(TABLA_PROYECTO) {
-        mapa = fusionar(tabla, mapa);
-    }
-    Ok(Some(mapa))
+    Ok(Some(tabla_desde_texto(&texto, camino)?))
 }
 
 /// Lector único: el versionado manda, el local sigue, el legacy rellena.
@@ -526,18 +570,7 @@ pub fn leer(proyecto: &Path) -> Result<ProyectoConfig, Error> {
         .unwrap_or_else(|| proyecto.join(RUTA_CONFIG))
         .display()
         .to_string();
-    let mut config: ProyectoConfig =
-        toml::Value::Table(fusionado)
-            .try_into()
-            .map_err(|e: toml::de::Error| Error::TomlRoto {
-                ruta: origen.clone(),
-                motivo: e.to_string(),
-            })?;
-    config.ruta = ruta;
-    for (rol, entrada) in config.roles.iter().chain(config.por_defecto.iter()) {
-        entrada.validar(rol, &origen)?;
-    }
-    Ok(config)
+    config_desde_tabla(fusionado, ruta, &origen)
 }
 
 /// A leading `~` expands to the home directory; anything else is literal.

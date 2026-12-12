@@ -13,6 +13,7 @@ mod cola;
 mod cola_io;
 mod cola_linea;
 mod cola_reintento;
+mod config_del_arbol;
 mod delivery;
 mod delivery_repo;
 mod environment;

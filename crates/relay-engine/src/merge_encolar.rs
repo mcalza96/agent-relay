@@ -171,7 +171,25 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         candados_ok: candados.as_deref(),
         ..*p
     };
-    if let Some(motivo) = prechequear(&previo) {
+    // Lock rule (rule 4): a head that changes gate-defining keys against
+    // origin/main needs the same `candados-ok` seal over this head, or the
+    // merge refuses here naming the keys — a PR never loosens its own gate
+    // unsigned. Without a known main the worker decides, as in precheck.
+    let candado_gate = match p.git.correr(
+        p.project,
+        &["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
+    ) {
+        Ok(main) => relay_gate::delivery::rechazo_candado_gate(
+            p.git,
+            p.project,
+            main.trim(),
+            head,
+            candados.as_deref(),
+        )
+        .map_err(|e| e.to_string())?,
+        Err(_) => None,
+    };
+    if let Some(motivo) = candado_gate.or_else(|| prechequear(&previo)) {
         let fila: Entrada = serde_json::from_value(json!({
             "id": e.ticket.unwrap_or_default(), "pr": p.pr, "head": head,
             "quien": e.pm, "merge_auto": p.merge_auto,

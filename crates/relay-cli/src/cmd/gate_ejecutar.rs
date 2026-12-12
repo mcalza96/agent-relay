@@ -147,6 +147,7 @@ impl Puertas for Produccion {
             tool: self.tool.clone(),
             numero: pr,
             fila: fila.id.clone(),
+            candados_ok: texto(fila, "candados_ok"),
         };
         let vista = relay_git::fusion::VistaPr::default();
         let paso = relay_engine::merge_cadena::Paso {
@@ -194,6 +195,8 @@ struct MundoFusion {
     tool: PathBuf,
     numero: u64,
     fila: String,
+    /// The queue row's `candados_ok` seal, when enqueued with one.
+    candados_ok: Option<String>,
 }
 
 impl relay_engine::merge_cadena::Mundo for MundoFusion {
@@ -207,6 +210,7 @@ impl relay_engine::merge_cadena::Mundo for MundoFusion {
             gate_base: Some(base.to_string()),
             class: "mejora".to_string(),
             stage: Some("mergear".to_string()),
+            candados_ok: self.candados_ok.clone(),
             ..delivery::FullRequest::default()
         };
         match delivery::full(&req, &GitCli, &self.tool).map(|r| r.outcome) {

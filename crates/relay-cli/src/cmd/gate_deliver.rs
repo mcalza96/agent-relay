@@ -14,7 +14,8 @@ use std::path::PathBuf;
 const USAGE: &str = "usage: relay gate deliver --project DIR --gestion DIR --head SHA \
 [--base REF] [--ticket ID] [--pr N] [--gate-base SHA] [--class C] [--wait S] [--sha-dev SHA] [--out FILE]
        relay gate full --project DIR --gestion DIR --head SHA [--stage S] [--reason R] [--regate R] \
-[--ticket ID] [--pr N] [--gate-base REF] [--class C] [--wait S] [--sha-dev SHA] [--out FILE]";
+[--ticket ID] [--pr N] [--gate-base REF] [--class C] [--wait S] [--sha-dev SHA] [--out FILE] \
+[--candados-ok MOTIVO]";
 
 fn option(args: &[String], name: &str) -> Option<String> {
     args.iter()
@@ -55,6 +56,7 @@ pub fn ejecutar(args: &[String], full: bool) -> i32 {
             reason: option(args, "--reason"),
             regate: option(args, "--regate"),
             sha_dev: option(args, "--sha-dev"),
+            candados_ok: option(args, "--candados-ok"),
         };
         delivery::full(&req, &GitCli, &tool)
     } else {
