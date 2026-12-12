@@ -1,8 +1,12 @@
-//! EVENTOS-T1f: an `[encargo]` with a declared object closes on a recorded
-//! event of that object after its watermark; nothing else fulfils it.
+//! EVENTOS-T1f + COMPROMISO C1: an `[encargo]` with a declared object moves
+//! on a recorded event of that object after its watermark: a PR is done on a
+//! new head or its end; a ticket only when integrated, every other change of
+//! its requests is progress.
 #![allow(clippy::expect_used)]
 
-use relay_log::encargos::{abiertos, abrir, cumplido, objeto_valido, pr_de_objeto, Encargo};
+use relay_log::encargos::{
+    abiertos, abrir, movimiento, objeto_valido, pr_de_objeto, Encargo, Movimiento,
+};
 use rusqlite::{params, Connection};
 
 const TS: &str = "2026-12-08 18:22 +0000";
@@ -110,8 +114,8 @@ fn a_full_pr_object_opens_with_its_head_and_ignores_other_repos() {
     let e = uno(&db, "M-1");
     assert_eq!(e.head.as_deref(), Some("aaa"), "head comes from the object");
     assert_eq!(
-        cumplido(&db, &e).expect("q"),
-        None,
+        movimiento(&db, &e).expect("q"),
+        Movimiento::Quieto,
         "events before the watermark"
     );
 
@@ -121,7 +125,11 @@ fn a_full_pr_object_opens_with_its_head_and_ignores_other_repos() {
         "T--2",
         r#"{"status":"delivered","pr":7,"pr_repo":"other/repo","pr_head":"bbb"}"#,
     );
-    assert_eq!(cumplido(&db, &e).expect("q"), None, "another repo");
+    assert_eq!(
+        movimiento(&db, &e).expect("q"),
+        Movimiento::Quieto,
+        "another repo"
+    );
 
     // Same repo, same head rewritten: nothing new.
     recibo(
@@ -129,7 +137,11 @@ fn a_full_pr_object_opens_with_its_head_and_ignores_other_repos() {
         "T--2",
         r#"{"status":"delivered","pr":7,"pr_repo":"owner/app","pr_head":"aaa"}"#,
     );
-    assert_eq!(cumplido(&db, &e).expect("q"), None, "same head");
+    assert_eq!(
+        movimiento(&db, &e).expect("q"),
+        Movimiento::Quieto,
+        "same head"
+    );
 
     // A legacy recibo without a repo still matches by number.
     recibo(
@@ -138,8 +150,8 @@ fn a_full_pr_object_opens_with_its_head_and_ignores_other_repos() {
         r#"{"status":"delivered","pr":7,"pr_head":"ccc"}"#,
     );
     assert_eq!(
-        cumplido(&db, &e).expect("q").as_deref(),
-        Some("pr 7 registrada en ccc")
+        movimiento(&db, &e).expect("q"),
+        Movimiento::Hecho("pr 7 registrada en ccc".to_string())
     );
 
     // The close ends it: open past the delivery so the close is first.
@@ -160,8 +172,8 @@ fn a_full_pr_object_opens_with_its_head_and_ignores_other_repos() {
         r#"{"status":"closed","pr":7,"pr_repo":"owner/app","pr_head":"ccc"}"#,
     );
     assert_eq!(
-        cumplido(&db, &e).expect("q").as_deref(),
-        Some("pr 7 closed (T--3)")
+        movimiento(&db, &e).expect("q"),
+        Movimiento::Hecho("pr 7 closed (T--3)".to_string())
     );
 }
 
@@ -180,8 +192,8 @@ fn a_pr_encargo_closes_only_when_a_new_head_registers_or_the_pr_ends() {
     let e = uno(&db, "M-1");
     assert_eq!(e.head.as_deref(), Some("aaa"), "head at opening");
     assert_eq!(
-        cumplido(&db, &e).expect("q"),
-        None,
+        movimiento(&db, &e).expect("q"),
+        Movimiento::Quieto,
         "events before the watermark"
     );
 
@@ -201,7 +213,11 @@ fn a_pr_encargo_closes_only_when_a_new_head_registers_or_the_pr_ends() {
         "U--1",
         r#"{"status":"delivered","pr":12880,"pr_head":"bbb"}"#,
     );
-    assert_eq!(cumplido(&db, &e).expect("q"), None, "same head rewritten");
+    assert_eq!(
+        movimiento(&db, &e).expect("q"),
+        Movimiento::Quieto,
+        "same head rewritten"
+    );
 
     recibo(
         &db,
@@ -209,12 +225,12 @@ fn a_pr_encargo_closes_only_when_a_new_head_registers_or_the_pr_ends() {
         r#"{"status":"delivered","pr":1288,"pr_head":"bbbbbbbbbbbbbbbb"}"#,
     );
     assert_eq!(
-        cumplido(&db, &e).expect("q").as_deref(),
-        Some("pr 1288 registrada en bbbbbbbbbbbb")
+        movimiento(&db, &e).expect("q"),
+        Movimiento::Hecho("pr 1288 registrada en bbbbbbbbbbbb".to_string())
     );
     assert_eq!(
-        cumplido(&db, &uno(&db, "M-2")).expect("q"),
-        None,
+        movimiento(&db, &uno(&db, "M-2")).expect("q"),
+        Movimiento::Quieto,
         "no object"
     );
 
@@ -226,38 +242,8 @@ fn a_pr_encargo_closes_only_when_a_new_head_registers_or_the_pr_ends() {
         r#"{"status":"discarded","pr":7,"pr_head":"x"}"#,
     );
     assert_eq!(
-        cumplido(&db, &e).expect("q").as_deref(),
-        Some("pr 7 discarded (V--1)")
-    );
-}
-
-#[test]
-fn a_ticket_encargo_closes_when_a_request_is_launched_or_ends() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let db = base(tmp.path());
-    recibo(&db, "RUST-9--PM-r--1", r#"{"status":"launching"}"#);
-    abrir(&db, "PM-r", "M-4", "claude", TS, Some("ticket:RUST-9")).expect("open");
-    let e = uno(&db, "M-4");
-
-    recibo(&db, "RUST-9--PM-r--1", r#"{"status":"launching"}"#);
-    recibo(&db, "RUST-9B--PM-r--2", r#"{"status":"launching"}"#);
-    assert_eq!(
-        cumplido(&db, &e).expect("q"),
-        None,
-        "same status rewritten or other ticket"
-    );
-
-    recibo(&db, "RUST-9--PM-r--3", r#"{"status":"launching"}"#);
-    assert_eq!(
-        cumplido(&db, &e).expect("q").as_deref(),
-        Some("ticket RUST-9 lanzado (RUST-9--PM-r--3)")
-    );
-
-    abrir(&db, "PM-r", "M-5", "claude", TS, Some("ticket:RUST-8")).expect("open");
-    recibo(&db, "RUST-8--PM-r--1", r#"{"status":"descartado"}"#);
-    assert_eq!(
-        cumplido(&db, &uno(&db, "M-5")).expect("q").as_deref(),
-        Some("ticket RUST-8 descartado (RUST-8--PM-r--1)")
+        movimiento(&db, &e).expect("q"),
+        Movimiento::Hecho("pr 7 discarded (V--1)".to_string())
     );
 }
 
@@ -288,22 +274,79 @@ fn a_t1e_table_gains_the_object_columns_on_connect() {
 }
 
 #[test]
-fn a_ticket_encargo_closes_when_its_running_request_is_delivered() {
+fn a_ticket_commitment_is_done_only_when_integrated_every_other_step_is_progress() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let db = base(tmp.path());
-    recibo(&db, "RUST-7--PM-r--1", r#"{"status":"launching"}"#);
-    recibo(&db, "RUST-6--PM-r--1", r#"{"status":"delivered"}"#);
-    abrir(&db, "PM-r", "M-1", "lanzador", TS, Some("ticket:RUST-7")).expect("open");
-    abrir(&db, "PM-r", "M-2", "lanzador", TS, Some("ticket:RUST-6")).expect("open");
-    recibo(&db, "RUST-6--PM-r--1", r#"{"status":"delivered","pr":3}"#);
+    recibo(&db, "RUST-9--PM-r--1", r#"{"status":"launching"}"#);
+    abrir(&db, "PM-r", "M-4", "claude", TS, Some("ticket:RUST-9")).expect("open");
+    let e = uno(&db, "M-4");
+
+    recibo(&db, "RUST-9--PM-r--1", r#"{"status":"launching"}"#);
+    recibo(&db, "RUST-9B--PM-r--2", r#"{"status":"launching"}"#);
     assert_eq!(
-        cumplido(&db, &uno(&db, "M-2")).expect("q"),
-        None,
-        "an already delivered request rewritten"
+        movimiento(&db, &e).expect("q"),
+        Movimiento::Quieto,
+        "same status rewritten or other ticket"
     );
-    recibo(&db, "RUST-7--PM-r--1", r#"{"status":"delivered"}"#);
+
+    // A launch, a discard, a dev that ended without delivering: progress.
+    for (pedido, status) in [
+        ("RUST-9--PM-r--3", "launching"),
+        ("RUST-9--PM-r--3", "descartado"),
+        ("RUST-9--PM-r--4", "sin_entrega"),
+    ] {
+        recibo(&db, pedido, &format!(r#"{{"status":"{status}"}}"#));
+        let Movimiento::Avance(evento, nota) = movimiento(&db, &uno(&db, "M-4")).expect("q") else {
+            panic!("{status} is not progress");
+        };
+        assert_eq!(nota, format!("ticket RUST-9 {status} ({pedido})"));
+        relay_log::encargos::avanzar(&db, &uno(&db, "M-4"), evento, "2026-12-08 19:00 +0000")
+            .expect("advance");
+        assert_eq!(
+            movimiento(&db, &uno(&db, "M-4")).expect("q"),
+            Movimiento::Quieto
+        );
+    }
     assert_eq!(
-        cumplido(&db, &uno(&db, "M-1")).expect("q").as_deref(),
-        Some("ticket RUST-7 entregado (RUST-7--PM-r--1)")
+        uno(&db, "M-4").progreso_ts.as_deref(),
+        Some("2026-12-08 19:00 +0000"),
+        "the quiet clock restarts at the progress"
+    );
+
+    recibo(&db, "RUST-9--PM-r--5", r#"{"status":"closed"}"#);
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-4")).expect("q"),
+        Movimiento::Hecho("ticket RUST-9 integrado (RUST-9--PM-r--5)".to_string())
+    );
+}
+
+#[test]
+fn one_ticket_commitment_per_holder_and_an_answer_never_closes_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db = base(tmp.path());
+    abrir(&db, "PM-r", "M-1", "lanzador", TS, Some("ticket:RUST-7")).expect("open");
+    abrir(&db, "PM-r", "M-2", "claude", TS, Some("ticket:RUST-7")).expect("dedup");
+    abrir(&db, "PM-s", "M-3", "claude", TS, Some("ticket:RUST-7")).expect("other holder");
+    let ids: Vec<String> = abiertos(&db)
+        .expect("rows")
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(ids, ["M-1", "M-3"]);
+
+    assert!(
+        relay_log::encargos::responder(&db, "PM-r", "M-1", "respuesta M-9 en x", TS)
+            .expect("answer")
+    );
+    assert_eq!(uno(&db, "M-1").progreso_ts.as_deref(), Some(TS));
+
+    abrir(&db, "PM-r", "M-4", "claude", TS, None).expect("question");
+    assert!(
+        relay_log::encargos::responder(&db, "PM-r", "M-4", "respuesta M-10 en x", TS)
+            .expect("answer")
+    );
+    assert!(
+        abiertos(&db).expect("rows").iter().all(|e| e.id != "M-4"),
+        "an answer still closes a question"
     );
 }

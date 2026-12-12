@@ -1,10 +1,10 @@
-//! EVENTOS-T1e: an unanswered `[encargo]` reminds the PM after one term and
-//! escalates to the technical role after two, each once; an answered one
-//! does nothing.
+//! EVENTOS-T1e + COMPROMISO C1: a quiet `[encargo]` reminds its holder after
+//! one term, escalates to the technical role after two and to the owner
+//! after four, each once per quiet stretch; its outcome closes it.
 #![allow(clippy::expect_used)]
 
 use relay_avisos::drenar::{pasar, Ejecutor};
-use relay_avisos::encargos::{abre, paso, recordatorio, Paso, PLAZO_SECS};
+use relay_avisos::encargos::{abre, paso, recordatorio, Paso, Situacion, PLAZO_SECS};
 use relay_avisos::obligaciones::epoch_of;
 use relay_notify::mailbox::Mailbox;
 
@@ -198,55 +198,112 @@ fn a_system_bloqueo_opens_nothing_and_reminds_nobody() {
     );
 }
 
+/// A ticket reader whose answer the test sets.
+struct Ticket(std::cell::RefCell<Situacion>);
+
+impl Ejecutor for Ticket {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        matches!(rol, "tecnica" | "po").then(|| "claude".to_string())
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, _: &str) {}
+    fn situacion_ticket(&self, _: &str) -> Situacion {
+        self.0.borrow().clone()
+    }
+}
+
+fn recibo(base: &rusqlite::Connection, pedido: &str, status: &str, n: u32) {
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
+         VALUES (?1, 'recibo.escrito', ?2, 'test', '2026-12-08T15:00:00Z', ?3)",
+        rusqlite::params![
+            pedido,
+            format!(r#"{{"status":"{status}"}}"#),
+            format!("o-{n}")
+        ],
+    )
+    .expect("event");
+}
+
 #[test]
-fn a_system_encargo_with_an_object_closes_on_its_fact_without_reminding() {
-    // S1 still holds: a system `[encargo]` with a declared object opens one,
-    // but it closes when the fact resolves instead of reminding (the reminder
-    // would tell the PM to answer `--to lanzador`, which is refused).
+fn a_ticket_commitment_climbs_the_ladder_until_its_outcome() {
+    // PY-CUT-GATE (12-10): the system's commitment closed when the ticket
+    // launched; the dev ended without delivering and nobody owed it again.
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
-    let tecnica = Tecnica::default();
+    let ticket = Ticket(std::cell::RefCell::new(Situacion::Fuera));
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    assert!(abre("[encargo] x", "lanzador", "PM-rust", true));
-    base.execute(
-        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
-         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"in progress\"}',
-          'test', '2026-12-08T15:00:00Z', 'o-1')",
-        [],
-    )
-    .expect("launch");
     relay_log::encargos::abrir(&base, "PM-x", "M-9", "lanzador", ABIERTA, Some("ticket:T"))
         .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| pasar(&base, inbox, t, &ticket, &|_: &str| true).expect("pass");
 
-    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica, &|_: &str| false).expect("pass");
+    // A dev works on it: the holder's clock waits, whatever the time.
+    recibo(&base, "T--PM-x--1", "lanzado", 1);
+    pasa(t0 + 60);
+    pasa(t0 + 5 * PLAZO_SECS);
     assert!(
         textos(inbox, "PM-x").is_empty(),
-        "reminded a system encargo before its fact"
+        "pushed while a dev worked"
     );
-    assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
 
-    base.execute(
-        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
-         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"delivered\"}',
-          'test', '2026-12-08T15:40:00Z', 'o-2')",
-        [],
-    )
-    .expect("delivery");
-    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica, &|_: &str| {
-        false
-    })
-    .expect("pass");
+    // The dev ends without delivering: progress, then nobody works on it.
+    recibo(&base, "T--PM-x--1", "sin_entrega", 2);
+    *ticket.0.borrow_mut() = Situacion::Espera;
+    let fin = t0 + 6 * PLAZO_SECS;
+    pasa(fin);
+    let e = &relay_log::encargos::abiertos(&base).expect("rows")[0];
+    assert!(
+        e.progreso_ts.is_some(),
+        "the end of the attempt is progress"
+    );
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    pasa(quieto + PLAZO_SECS);
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(pm.len(), 1, "{pm:?}");
+    assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
+    assert!(textos(inbox, "claude").is_empty());
+
+    pasa(quieto + 2 * PLAZO_SECS);
+    let tecnica = textos(inbox, "claude");
+    assert_eq!(tecnica.len(), 1, "{tecnica:?}");
+    assert!(
+        tecnica[0].contains("PM-x no mueve el ticket T"),
+        "{tecnica:?}"
+    );
+
+    pasa(quieto + 4 * PLAZO_SECS);
+    pasa(quieto + 9 * PLAZO_SECS);
+    let tecnica = textos(inbox, "claude");
+    assert_eq!(tecnica.len(), 2, "one owner escalation, once: {tecnica:?}");
+    assert!(tecnica[1].starts_with("[al-dueño]"), "{tecnica:?}");
+    assert_eq!(
+        textos(inbox, "PM-x").len(),
+        1,
+        "the holder got one push per stretch"
+    );
+
+    // A requester that is gone does not close a ticket commitment; the
+    // outcome does.
+    assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
+    *ticket.0.borrow_mut() = Situacion::Hecho("dropped".to_string());
+    let reporte = pasa(quieto + 10 * PLAZO_SECS);
     assert!(relay_log::encargos::abiertos(&base)
         .expect("rows")
         .is_empty());
     assert!(
-        textos(inbox, "PM-x").is_empty(),
-        "reminded a fulfilled encargo"
-    );
-    assert!(
-        textos(inbox, "claude").is_empty(),
-        "escalated a fulfilled encargo"
+        reporte
+            .lineas
+            .iter()
+            .any(|l| l == "encargo M-9 de PM-x: ticket T dropped"),
+        "{:?}",
+        reporte.lineas
     );
 }
 
@@ -317,6 +374,7 @@ fn encargo(de: &str) -> relay_log::encargos::Encargo {
         objeto: Some("pr:owner/app#7@abc".to_string()),
         desde: 0,
         head: Some("abc".to_string()),
+        progreso_ts: None,
     }
 }
 

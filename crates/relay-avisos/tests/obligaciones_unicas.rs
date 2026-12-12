@@ -113,7 +113,7 @@ fn a_dev_bloqueo_closes_when_its_ticket_is_delivered() {
         reporte
             .lineas
             .iter()
-            .any(|l| l == "encargo M-7 de PM-x: ticket T entregado (T--PM-x--1)"),
+            .any(|l| l == "encargo M-7 de PM-x: ticket T delivered (T--PM-x--1)"),
         "{:?}",
         reporte.lineas
     );
