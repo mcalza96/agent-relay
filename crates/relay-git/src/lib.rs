@@ -11,8 +11,8 @@ pub mod worktree;
 
 pub use arbol::{arbol_de, arbol_fusion, base, Git, GitCli};
 pub use fusion::{
-    confirmar_estado, empujar, fusion, fusion_temporal, mensaje_fusion, misma_fusion, traer_main,
-    VistaPr,
+    confirmar_estado, empujar, fusion, fusion_temporal, mensaje_fusion, misma_fusion, sha_main,
+    traer_main, VistaPr,
 };
 pub use github::pulls::{abiertas, crear, identidad, PullIdentity, PullResumida};
 pub use github::{es_repositorio, es_sha40, nombre_origen, GhCli};

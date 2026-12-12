@@ -398,3 +398,30 @@ pub fn indices_ventana(lineas: &[String], ventana: usize) -> std::collections::H
         .flat_map(|v| v.iter().rev().take(ventana).copied())
         .collect()
 }
+
+#[cfg(test)]
+mod pruebas_ventana {
+    use super::indices_ventana;
+    use std::collections::HashSet;
+
+    fn lineas(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| format!(r#"{{"id":"{id}"}}"#)).collect()
+    }
+
+    #[test]
+    fn keeps_the_newest_window_per_id_and_skips_unreadable_lines() {
+        // `core/lecturas.py::indices_ventana_duraciones`: last `ventana`
+        // entries per id; lines without a string `id` never count.
+        let mut todas = lineas(&["a", "b", "a", "a", "b", "a"]);
+        todas.push("basura".to_string());
+        todas.push(r#"{"id":7}"#.to_string());
+        todas.push(r#"{"otro":1}"#.to_string());
+        let esperado: HashSet<usize> = HashSet::from([1, 3, 4, 5]);
+        assert_eq!(indices_ventana(&todas, 2), esperado);
+        assert_eq!(
+            indices_ventana(&todas, 5),
+            HashSet::from([0usize, 1, 2, 3, 4, 5])
+        );
+        assert!(indices_ventana(&[], 5).is_empty());
+    }
+}
