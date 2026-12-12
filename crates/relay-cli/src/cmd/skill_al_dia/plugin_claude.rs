@@ -73,8 +73,8 @@ fn token_points_at_missing_file(token: &str, project: &Path) -> bool {
     }
     let expanded = match token.strip_prefix("~/") {
         Some(rest) => {
-            let home = std::env::var("HOME").unwrap_or_default();
-            Path::new(&home).join(rest)
+            let home = relay_core::entorno::casa().unwrap_or_default();
+            home.join(rest)
         }
         None => PathBuf::from(token),
     };

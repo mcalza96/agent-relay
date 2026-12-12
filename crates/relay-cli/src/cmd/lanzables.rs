@@ -60,14 +60,6 @@ fn ahora_min() -> Option<u32> {
     minutos_de_instante(Sistema.ahora().as_str())
 }
 
-/// Epoch seconds for the demand-memo freshness (edge clock, like motor).
-fn ahora_epoch() -> Option<f64> {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .ok()
-}
-
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     if !args.iter().any(|a| a == "--json") {
@@ -108,7 +100,7 @@ pub fn filas(gestion: &Path, casa: &Path, memo: &Path) -> Result<Value, String> 
         gestion,
         casa: Some(casa),
         ahora_min: ahora_min(),
-        ahora_epoch: ahora_epoch(),
+        ahora_epoch: relay_core::entorno::epoch_now_opcional(),
         memo_dir: memo,
         registros_linea: None,
         estados: None,

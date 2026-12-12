@@ -139,9 +139,8 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
 }
 
 /// Whether `base` contains `verde` (main moved forward, never rewritten).
-fn contiene(git: &impl Git, project: &Path, base: &str, verde: &str) -> bool {
-    git.correr(project, &["merge-base", "--is-ancestor", verde, base])
-        .is_ok()
+fn contiene(git: &dyn Git, project: &Path, base: &str, verde: &str) -> bool {
+    relay_git::ancestro(git, project, verde, base).unwrap_or(false)
 }
 
 /// The gate of a merge F, shared by the queue and `dev_worktree fusionar`:

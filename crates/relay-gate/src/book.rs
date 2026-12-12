@@ -66,7 +66,7 @@ impl Book {
     /// survive, so a freshly recorded event never archives right away.
     pub fn finish(&mut self, mut event: GateFinished) -> usize {
         if event.recorded_at == 0 {
-            event.recorded_at = relay_core::entorno::epoch_now() as u64;
+            event.recorded_at = relay_core::entorno::epoch_now_secs();
         }
         self.events.push(event);
         self.events.len() - 1

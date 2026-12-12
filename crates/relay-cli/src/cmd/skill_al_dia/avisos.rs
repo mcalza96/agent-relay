@@ -147,7 +147,7 @@ fn has_activity(raiz: &str, buzon: &str) -> bool {
     let is_pm = relay_engine::wakeup_config::leer_para(Some(base))
         .map(|cfg| relay_engine::wakeup_config::es_pm(buzon, &cfg))
         .unwrap_or(false);
-    let gestion = crate::stale_worktrees::gestion_of(base);
+    let gestion = relay_config::gestion_de(&crate::stale_worktrees::ordenes::real(base));
     let receipts = crate::stale_worktrees::receipts(base);
     for entry in crate::stale_worktrees::launch_records(base) {
         if is_pm && entry.get("pm").and_then(|p| p.as_str()) != Some(buzon) {

@@ -49,14 +49,6 @@ impl Gh for GhCli {
     }
 }
 
-pub(crate) fn valor(args: &[String], flag: &str) -> Option<String> {
-    args.iter().enumerate().find_map(|(i, a)| {
-        a.strip_prefix(&format!("{flag}="))
-            .map(str::to_string)
-            .or_else(|| (a == flag).then(|| args.get(i + 1).cloned()).flatten())
-    })
-}
-
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     let Some(gestion) = crate::args::posicional(args, &["--dias", "--ahora"]) else {
@@ -71,7 +63,7 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("metricas: no existe la gestión {gestion}");
         return 2;
     };
-    let dias = match valor(args, "--dias") {
+    let dias = match crate::args::tomar_o_igual(args, "--dias") {
         None => 7,
         Some(t) => match t.parse::<i64>() {
             Ok(d) if d > 0 => d,
@@ -81,7 +73,7 @@ pub fn run(args: &[String]) -> i32 {
             }
         },
     };
-    let ahora = match valor(args, "--ahora") {
+    let ahora = match crate::args::tomar_o_igual(args, "--ahora") {
         Some(t) => Ts::parse(&t),
         None => Ts::parse(Sistema.ahora().as_str()),
     };
@@ -140,11 +132,11 @@ mod tests {
             None
         );
         assert_eq!(
-            valor(&a(&["/g", "--dias=3"]), "--dias").as_deref(),
+            crate::args::tomar_o_igual(&a(&["/g", "--dias=3"]), "--dias").as_deref(),
             Some("3")
         );
         assert_eq!(
-            valor(&a(&["/g", "--dias", "5"]), "--dias").as_deref(),
+            crate::args::tomar_o_igual(&a(&["/g", "--dias", "5"]), "--dias").as_deref(),
             Some("5")
         );
     }

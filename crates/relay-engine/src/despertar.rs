@@ -289,22 +289,17 @@ pub fn registrar(
 /// `2026-12-06 14:11 -0300` from epoch seconds and a zone offset in seconds.
 #[must_use]
 pub fn estampa(ahora: f64, desplazamiento_s: i64) -> String {
-    let (fecha, hora, minuto) = civil(ahora + desplazamiento_s as f64);
+    let instante = ahora + desplazamiento_s as f64;
+    let (anyo, mes, dia) =
+        relay_core::tiempo::civil_desde_dias(instante.div_euclid(86_400.0) as i64);
+    let resto_dia = instante.rem_euclid(86_400.0) as u32;
     let signo = if desplazamiento_s < 0 { '-' } else { '+' };
     let resto = desplazamiento_s.abs();
     let (zh, zm) = (resto / 3_600, resto % 3_600 / 60);
-    format!("{fecha} {hora:02}:{minuto:02} {signo}{zh:02}{zm:02}")
-}
-
-/// `(date, hour, minute)` for epoch seconds (civil date via
-/// `relay_core::tiempo`, UTC).
-fn civil(ahora: f64) -> (String, u32, u32) {
-    let (anyo, mes, dia) = relay_core::tiempo::civil_desde_dias(ahora.div_euclid(86_400.0) as i64);
-    let resto = ahora.rem_euclid(86_400.0) as u32;
-    (
-        format!("{anyo:04}-{mes:02}-{dia:02}"),
-        resto / 3_600,
-        resto % 3_600 / 60,
+    format!(
+        "{anyo:04}-{mes:02}-{dia:02} {:02}:{:02} {signo}{zh:02}{zm:02}",
+        resto_dia / 3_600,
+        resto_dia % 3_600 / 60
     )
 }
 

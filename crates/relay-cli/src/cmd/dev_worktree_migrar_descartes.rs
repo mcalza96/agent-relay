@@ -15,13 +15,6 @@ use std::path::{Path, PathBuf};
 /// Motive when the queue record carries none.
 const MOTIVO_POR_DEFECTO: &str = "migración: pedido descartado con recibo activo";
 
-fn ahora_epoch() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
 /// Verified backup of `origen` under `respaldo_dir` (the `archivar_cola`
 /// pattern): the copy is reread byte for byte and a mismatch stops the
 /// receipt before any write.
@@ -80,7 +73,7 @@ fn migrar_uno(root: &Path, id: &str, queue_motivo: &str, seco: bool) -> Value {
     }
     let respaldo_dir = root.join(".lanzar").join("archivo").join(format!(
         "respaldo-descartes-{}",
-        relay_board::archivar::sello_respaldo(ahora_epoch())
+        relay_board::archivar::sello_respaldo(relay_core::entorno::epoch_now())
     ));
     if let Err(e) = respaldar(&ruta, &respaldo_dir) {
         return serde_json::json!({"id": id, "estado": format!("omitido: {e}")});

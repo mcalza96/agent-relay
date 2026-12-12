@@ -100,7 +100,8 @@ fn prune_never_takes_the_snapshot_a_reader_holds() {
         .set_modified(vieja)
         .expect("age");
     let _uso = snapshot::adquirir(&snap).expect("shared lock");
-    let fuera = snapshot::podar(&base, &snap, snapshot::ahora_epoch()).expect("podar");
+    let fuera =
+        snapshot::podar(&base, &snap, relay_core::entorno::epoch_now_secs()).expect("podar");
     assert_eq!(fuera, 0);
     assert!(snap.is_dir());
 }

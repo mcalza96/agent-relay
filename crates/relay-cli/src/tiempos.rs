@@ -39,9 +39,9 @@ fn linea(comando: &str, ms: u64, code: i32, t: &relay_core::medida::Tally) -> St
 
 /// Appends this run's line, then exits with `code`.
 pub fn salir(code: i32) -> ! {
-    if let (Some((inicio, comando)), Some(home)) = (INICIO.get(), std::env::var_os("HOME")) {
+    if let (Some((inicio, comando)), Some(home)) = (INICIO.get(), relay_core::entorno::casa()) {
         let ms = u64::try_from(inicio.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let dir = std::path::Path::new(&home).join(".agent-relay");
+        let dir = home.join(".agent-relay");
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)

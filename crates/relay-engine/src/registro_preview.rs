@@ -38,10 +38,7 @@ pub fn integrado(
     sha: &str,
     tip: &str,
 ) -> Result<bool, String> {
-    if git
-        .correr(project, &["merge-base", "--is-ancestor", tip, sha])
-        .is_ok()
-    {
+    if matches!(relay_git::ancestro(git, project, tip, sha), Ok(true)) {
         return Ok(true);
     }
     // `--is-ancestor` exits 1 for "no"; anything else is a git failure.

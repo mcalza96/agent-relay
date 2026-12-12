@@ -5,20 +5,10 @@ pub(crate) fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// `<gestion>/inbox` maps to `<gestion>`; any other root maps to itself.
-pub(crate) fn gestion_of(root: &Path) -> PathBuf {
-    let abs = real(root);
-    if abs.file_name().is_some_and(|n| n == "inbox") {
-        abs.parent().map(Path::to_path_buf).unwrap_or(abs)
-    } else {
-        abs
-    }
-}
-
 /// Launch-log entries (`<gestion>/inbox/.lanzar/log`, one JSON object per
 /// line; a broken line is skipped, like the Python reader).
 pub(crate) fn launch_records(root: &Path) -> Vec<serde_json::Value> {
-    let path = gestion_of(root).join("inbox/.lanzar/log");
+    let path = relay_config::gestion_de(&real(root)).join("inbox/.lanzar/log");
     std::fs::read_to_string(&path)
         .unwrap_or_default()
         .lines()
@@ -72,8 +62,8 @@ pub(crate) fn text(value: Option<&serde_json::Value>) -> &str {
 /// `None` on an unreadable store: unknown, never a removal reason.
 pub(crate) fn session_busy(session: &str) -> Option<bool> {
     let db = std::env::var("OPENCODE_DB").unwrap_or_else(|_| {
-        let home = std::env::var("HOME").unwrap_or_default();
-        format!("{home}/.local/share/opencode/opencode.db")
+        let home = relay_core::entorno::casa().unwrap_or_default();
+        format!("{}/.local/share/opencode/opencode.db", home.display())
     });
     let conn = rusqlite::Connection::open_with_flags(
         Path::new(&db),

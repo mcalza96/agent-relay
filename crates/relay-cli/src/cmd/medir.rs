@@ -7,7 +7,7 @@
 
 #![forbid(unsafe_code)]
 
-use super::metricas::valor;
+use crate::args::tomar_o_igual as valor;
 use relay_config::roles;
 use relay_core::entorno::{Reloj, Sistema};
 use relay_observe::metricas::{fecha::Ts, medir};

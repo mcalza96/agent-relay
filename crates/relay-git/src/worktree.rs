@@ -158,10 +158,7 @@ pub fn classify(
         return Ok(Class::Dirty);
     }
     let head = git.correr(path, &["rev-parse", "HEAD"])?;
-    if git
-        .correr(repo, &["merge-base", "--is-ancestor", &head, base])
-        .is_err()
-    {
+    if !crate::ancestro::ancestro(git, repo, &head, base).unwrap_or(false) {
         let n: u64 = git
             .correr(repo, &["rev-list", "--count", &format!("{base}..{head}")])?
             .trim()

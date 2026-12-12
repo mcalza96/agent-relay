@@ -37,10 +37,7 @@ pub fn ancestro_verified(
     older: &str,
     newer: &str,
 ) -> Result<bool, String> {
-    if git
-        .correr(repo, &["merge-base", "--is-ancestor", older, newer])
-        .is_ok()
-    {
+    if matches!(ancestro(git, repo, older, newer), Ok(true)) {
         return Ok(true);
     }
     for c in [older, newer] {

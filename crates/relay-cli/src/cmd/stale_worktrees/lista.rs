@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use relay_git::worktree::{self, Class};
 use relay_git::{Git, GitCli};
@@ -111,14 +110,6 @@ pub(crate) fn describe(class: &Class, base: &str) -> String {
     }
 }
 
-/// Seconds since the epoch, for the reap age math.
-pub(crate) fn now_secs() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
 /// List mode: one line per worktree; exit 1 when something is removable.
 fn list_mode(repo: &str, base: &str, busy: &BTreeSet<PathBuf>) -> i32 {
     let git = GitCli;
@@ -145,7 +136,7 @@ pub fn run(args: &[String]) -> i32 {
         return usage();
     };
     if opts.solo_postgres {
-        let now = now_secs();
+        let now = relay_core::entorno::epoch_now();
         let lines = stop_postgres(opts.pg_root.as_deref(), opts.older, opts.dry, now);
         if lines.iter().all(|l| l.trim().is_empty()) {
             println!("nothing to reap");
@@ -169,7 +160,7 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     }
     if opts.reap {
-        let now = now_secs();
+        let now = relay_core::entorno::epoch_now();
         let mut lines = reap(&opts.repo, &opts.base, &in_use(), opts.older, now, opts.dry);
         lines.extend(stop_postgres(
             opts.pg_root.as_deref(),

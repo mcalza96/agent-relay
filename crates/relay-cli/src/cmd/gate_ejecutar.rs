@@ -66,12 +66,6 @@ fn raiz_de(fila: &Entrada) -> Option<PathBuf> {
     texto(fila, "root").map(PathBuf::from)
 }
 
-fn ahora_ts() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
-}
-
 impl Puertas for Produccion {
     fn entrega(&self, gestion: &Path, fila: &Entrada) -> (String, String) {
         let sha = fila
@@ -449,7 +443,7 @@ fn clasificar(gestion: &Path, fila: &Entrada, estado: &str) -> String {
 
 /// Claim the row: owner, start and wait under the lock, like `_ejecutar_hijo`.
 fn reclamar(gestion: &Path, id: &str, dueno: u32) -> Result<(Entrada, f64), String> {
-    let ahora = ahora_ts();
+    let ahora = relay_core::entorno::epoch_now();
     cola_io::con_bloqueo(gestion, || {
         let mut filas = cola_io::leer(gestion)?;
         let Some(fila) = filas.iter_mut().find(|p| p.id == id) else {
@@ -480,7 +474,13 @@ fn cerrar(
     relay: Option<&Path>,
     tool: &Path,
 ) -> (String, String) {
-    let _ = cola_io::record_verdict(gestion, &fila.id, estado, detalle, ahora_ts());
+    let _ = cola_io::record_verdict(
+        gestion,
+        &fila.id,
+        estado,
+        detalle,
+        relay_core::entorno::epoch_now(),
+    );
     let final_fila = cola_io::con_bloqueo(gestion, || {
         let mut filas = cola_io::leer(gestion)?;
         let clasificado = clasificar(gestion, fila, estado);
@@ -507,7 +507,12 @@ fn cerrar(
         );
     }
     let ahora = relay_core::tiempo::ahora_iso();
-    match cola_reintento::reintentar(gestion, &final_fila, ahora_ts(), &ahora) {
+    match cola_reintento::reintentar(
+        gestion,
+        &final_fila,
+        relay_core::entorno::epoch_now(),
+        &ahora,
+    ) {
         Ok(Some(_)) => {}
         Ok(None) => {
             avisar_fila(
@@ -648,7 +653,7 @@ fn aviso_linea(
         &cola_linea::Contexto {
             cola: &filas,
             libro: &libro,
-            ahora: ahora_ts(),
+            ahora: relay_core::entorno::epoch_now(),
             reposo: &relay_core::reloj::SinReposo,
             motor_integra: integra,
         },
