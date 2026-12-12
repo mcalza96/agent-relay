@@ -4,7 +4,7 @@
 //! The clock is injected via `RELAY_INBOX_CUANDO` (tests) or `relay-core::Sistema`.
 
 use crate::inbox_encargo::{self as encargo, Encargo};
-use relay_core::entorno::{Entorno, Reloj, Sistema};
+use relay_core::entorno::{exe_real, Entorno, Reloj, Sistema};
 use relay_notify::mailbox::{check, mailboxes, token_delivered, Mailbox, SendRequest};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -174,7 +174,7 @@ fn despertar(root: &str, to: &str) {
     if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
         return;
     }
-    let Ok(exe) = std::env::current_exe() else {
+    let Some(exe) = exe_real() else {
         return;
     };
     let mut cmd = std::process::Command::new(exe);

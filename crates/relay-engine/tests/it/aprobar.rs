@@ -125,10 +125,7 @@ fn filas(c: &Caso) -> Vec<Value> {
 fn a_mailbox_without_a_role_cannot_sign() {
     let c = caso();
     let e = firmar(&c, "PM-x", None, false).unwrap_err();
-    assert_eq!(
-        e,
-        "sin identidad válida en AGENT_RELAY_BUZON (claude o claude)"
-    );
+    assert_eq!(e, "sin identidad válida en AGENT_RELAY_BUZON (claude)");
     assert!(filas(&c).is_empty());
 }
 

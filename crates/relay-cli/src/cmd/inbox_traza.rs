@@ -7,7 +7,7 @@
 //! `aviso.visto` fact with the reading session as actor, so the trace proves
 //! the message reached the addressee instead of trusting the sender.
 
-use relay_core::entorno::{Entorno, Sistema};
+use relay_core::entorno::{exe_real, Entorno, Sistema};
 use relay_notify::mailbox::Mailbox;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -16,9 +16,8 @@ use std::path::{Path, PathBuf};
 /// declared mailbox (`AGENT_RELAY_BUZON`), else `unknown`.
 fn lector() -> String {
     let s = Sistema;
-    let skill: Option<PathBuf> = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent()?.parent().map(Path::to_path_buf));
+    let skill: Option<PathBuf> =
+        exe_real().and_then(|e| e.parent()?.parent().map(Path::to_path_buf));
     let desde_adapter = skill.and_then(|k| {
         relay_engine::firmante::adapters(&relay_engine::firmante::dir_adapters(&k))
             .iter()
