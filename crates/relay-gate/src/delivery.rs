@@ -137,7 +137,9 @@ pub fn run_phases(
     let mut code = 0;
     let mut signaled = false;
     let mut timings = Vec::new();
-    for phase in phases {
+    for (i, phase) in phases.iter().enumerate() {
+        let cut: String = phase.chars().take(120).collect();
+        runner::anotar_en_vivo(&format!("[gate] fase {}/{}: {cut}", i + 1, phases.len()));
         let started = std::time::Instant::now();
         let argv = vec!["sh".to_string(), "-c".to_string(), phase.clone()];
         let Corrida {
@@ -167,7 +169,6 @@ pub fn run_phases(
         code = codigo.unwrap_or(1);
         signaled = codigo.is_none();
         if code != 0 {
-            let cut: String = phase.chars().take(120).collect();
             output.push_str(&format!("\n[fase-roja] {cut}\n"));
             // The failing phase's own stdout+stderr stays after the marker:
             // the log tail names the red itself (a bare `fmt` diff), not
@@ -1115,9 +1116,11 @@ pub fn deliver(
         wait_s: req.wait_s,
         load_1m: load_1m(),
     };
-    if let Err(motivo) =
-        crate::arbol_generado::verificar_commit(&req.project, probado.as_deref().unwrap_or(&tip))
-    {
+    if let Err(motivo) = crate::arbol_generado::verificar_commit_frente_a(
+        &req.project,
+        probado.as_deref().unwrap_or(&tip),
+        req.base.as_deref().or(req.gate_base.as_deref()),
+    ) {
         return rechazo_arbol(&head, &req.gestion, &motivo);
     }
     let steps = phases(&command);
@@ -1295,6 +1298,41 @@ pub struct FullRequest {
     /// A forced re-run skips the green cache and names its cause.
     pub regate: Option<String>,
     pub sha_dev: Option<String>,
+    /// COLA-UNA-PUERTA: a base whose F of this same head passed the full
+    /// suite; when the head contains it and the project declares
+    /// `gate_entrega`, only that selection over `desde..head` runs.
+    pub seleccion_desde: Option<String>,
+}
+
+/// Motive of a merge gate that ran the selection after main moved outside
+/// the queue under an F already green.
+pub const OUTSIDE_ADVANCE: &str = "main avanzó fuera de la cola: selección";
+
+/// The resolved base and the declared selection phases when the request may
+/// skip the full suite (`FullRequest::seleccion_desde`); `None` runs it whole.
+/// Fail-closed: no `gate_entrega`, a bare `GATE_*` name, an unknown base or a
+/// head that does not contain it all mean the full suite.
+fn selection_since(
+    req: &FullRequest,
+    config: &relay_config::proyecto::ProyectoConfig,
+    git: &dyn relay_git::arbol::Git,
+    tip: &str,
+) -> Option<(String, Vec<String>)> {
+    let desde = req.seleccion_desde.as_deref()?;
+    let command = serde_json::to_value(config.gate_entrega.as_ref()?).ok()?;
+    let steps = phases(&command);
+    if steps.is_empty() || steps.iter().any(|c| bare_gate_var(c).is_some()) {
+        return None;
+    }
+    let desde = git
+        .correr(
+            &req.project,
+            &["rev-parse", "--verify", &format!("{desde}^{{commit}}")],
+        )
+        .ok()?;
+    git.correr(&req.project, &["merge-base", "--is-ancestor", &desde, tip])
+        .ok()?;
+    Some((desde, steps))
 }
 
 /// Single green predicate of a book row (`runner.verde`).
@@ -1503,7 +1541,11 @@ pub fn full(
         .correr(&req.project, &["rev-parse", &format!("{tip}^{{tree}}")])
         .map_err(fail)?;
     // REGISTRO-TRAS-MERGE A: la completa también verifica el árbol generado.
-    if let Err(motivo) = crate::arbol_generado::verificar_commit(&req.project, &tip) {
+    if let Err(motivo) = crate::arbol_generado::verificar_commit_frente_a(
+        &req.project,
+        &tip,
+        req.gate_base.as_deref(),
+    ) {
         let project_name = req
             .project
             .canonicalize()
@@ -1598,8 +1640,25 @@ pub fn full(
         }
         steps = vec![format!("bash {} {tip}", verifier.display())];
     }
-    let load = load_1m();
     let (cache_env, cache_warnings) = relay_config::proyecto::cache_env(&config);
+    let mut extra = cache_env;
+    // COLA-UNA-PUERTA: main moved outside the queue under an F that already
+    // passed the full suite; the declared selection over `desde..F` covers
+    // the PR and every outside commit, so the suite does not start over.
+    let desde = (!in_place)
+        .then(|| selection_since(req, &config, git, &tip))
+        .flatten();
+    if let Some((desde, selection)) = &desde {
+        steps = selection.clone();
+        extra.insert("GATE_BASE".to_string(), desde.clone());
+        extra.insert("GATE_HEAD".to_string(), tip.clone());
+        row.insert(
+            "motivo".to_string(),
+            Value::from(format!("{OUTSIDE_ADVANCE} {desde:.12}..F")),
+        );
+        row.insert("desde_verde".to_string(), Value::from(desde.clone()));
+    }
+    let load = load_1m();
     let setup = crate::tree::Setup {
         project: req.project.clone(),
         gestion: req.gestion.clone(),
@@ -1608,7 +1667,7 @@ pub fn full(
         phases: steps,
         junit: config.junit.clone(),
         known_failures: config.fallos_conocidos.clone(),
-        extra: cache_env,
+        extra,
         overlay: None,
         state: crate::tree::State::from_config(config.estado.as_ref())?,
         timeout_s: config.topes.gate_tope_s,
@@ -1646,8 +1705,12 @@ pub fn full(
         summary.as_ref(),
         names.as_ref(),
         config.topes.gate_tope_s,
-        NO_RESULTS_FULL,
-        false,
+        if desde.is_some() {
+            NO_RESULTS
+        } else {
+            NO_RESULTS_FULL
+        },
+        desde.is_some(),
     );
     // A red with named failures is re-run alone on the tested tree: what
     // passes alone is machine-dependent, not a regression of the PR.
@@ -1663,7 +1726,7 @@ pub fn full(
     let settled = settle_red(
         run.code,
         names,
-        false,
+        desde.is_some(),
         crate::verdict::fase_roja(&run.output),
         result,
         outcome,
@@ -1674,7 +1737,10 @@ pub fn full(
     }
     let mut warnings = warnings;
     warnings.extend(settled.notices);
-    let result = settled.result;
+    let result = match settled.result {
+        "ok" if desde.is_some() => "ok-incremental",
+        other => other,
+    };
     if let Some(phase) = inherited {
         row.insert("fase_heredada".to_string(), Value::from(phase));
     }
@@ -1687,7 +1753,14 @@ pub fn full(
         ("salida_por_hilo", json!(true)),
         ("resultado", json!(result)),
         ("carga_1m", json!(load)),
-        ("modo", json!("completa")),
+        (
+            "modo",
+            json!(if desde.is_some() {
+                "incremental"
+            } else {
+                "completa"
+            }),
+        ),
     ] {
         row.insert(k.to_string(), v);
     }
@@ -1718,7 +1791,8 @@ pub fn full(
     }
     save_log(&req.gestion, &mut row, &run.output);
     record(&req.gestion, &row)?;
-    if green(&row) {
+    // A selection proves the delta, not the whole tree: never cached green.
+    if desde.is_none() && green(&row) {
         mark_green(git, &req.project, &req.gestion, &tree);
     }
     Ok(Report {

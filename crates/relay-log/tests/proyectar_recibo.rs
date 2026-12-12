@@ -72,10 +72,13 @@ fn proyecto_datos(
     (temporal, raiz, base)
 }
 
-/// Recibo escrito, ordenado como en la fixture de Python (`json.dumps(..., sort_keys=True)`).
-fn escrito_ordenado(raiz: &std::path::Path, id: &str) -> String {
-    let ruta = raiz.join(".lanzar").join(format!("{id}.delivery"));
-    let escrito: Value = valor(serde_json::from_str(&valor(std::fs::read_to_string(&ruta))));
+/// Projected receipt read back from the table, sorted like the Python
+/// fixture (`json.dumps(..., sort_keys=True)`). Since the FUENTE-UNICA-R4
+/// write cut the projector writes no file, so the `recibos` row is the
+/// projection the snapshots pin (same content, new source).
+fn proyectado_ordenado(base: &rusqlite::Connection, raiz: &std::path::Path, id: &str) -> String {
+    let pid = valor(PedidoId::nuevo(id));
+    let escrito = opcion(valor(mostrar_recibo(base, raiz, &pid)));
     let mut ordenado = BTreeMap::new();
     for (clave, valor) in opcion(escrito.as_object()) {
         ordenado.insert(clave.clone(), valor.clone());
@@ -87,8 +90,8 @@ fn escrito_ordenado(raiz: &std::path::Path, id: &str) -> String {
 /// salida real de la fixture con `status=delivered` y `commit=aaaa...`.
 #[test]
 fn proyeccion_igual_a_la_fixture_de_python() {
-    let (_temporal, raiz, _base) = proyecto("delivered", COMMIT, "paridad-py-1");
-    let texto = escrito_ordenado(&raiz, ID);
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "paridad-py-1");
+    let texto = proyectado_ordenado(&base, &raiz, ID);
     insta::assert_snapshot!(texto, @r###"
     {
       "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -113,8 +116,8 @@ fn cierre_desde_delivered_con_pr_igual_a_python() {
         "cerrado-por": format!("integracion-en-main {}", "b".repeat(40)),
         "despliegue": {"estado": "sin_estado"},
     });
-    let (_temporal, raiz, _base) = proyecto_datos(datos, ID_CIERRE, "paridad-cierre-py");
-    let texto = escrito_ordenado(&raiz, ID_CIERRE);
+    let (_temporal, raiz, base) = proyecto_datos(datos, ID_CIERRE, "paridad-cierre-py");
+    let texto = proyectado_ordenado(&base, &raiz, ID_CIERRE);
     insta::assert_snapshot!(texto, @r###"
     {
       "base": "dddddddddddddddddddddddddddddddddddddddd",
@@ -154,8 +157,8 @@ fn descarte_con_motivo_igual_a_python() {
         "motivo": "PR #1 cerrada sin merge",
         "fecha": "2026-12-03T00:00:00+00:00",
     });
-    let (_temporal, raiz, _base) = proyecto_datos(datos, ID_CIERRE, "paridad-descarte-py");
-    let texto = escrito_ordenado(&raiz, ID_CIERRE);
+    let (_temporal, raiz, base) = proyecto_datos(datos, ID_CIERRE, "paridad-descarte-py");
+    let texto = proyectado_ordenado(&base, &raiz, ID_CIERRE);
     insta::assert_snapshot!(texto, @r###"
     {
       "base": "dddddddddddddddddddddddddddddddddddddddd",
@@ -184,6 +187,7 @@ fn descarte_con_motivo_igual_a_python() {
 fn verificar_informa_escritura_ajena() {
     let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "paridad-py-2");
     let ruta = raiz.join(".lanzar").join(format!("{ID}.delivery"));
+    valor(std::fs::create_dir_all(ruta.parent().unwrap_or(&raiz)));
     let ajeno = json!({"id": ID, "status": "delivered", "commit": "b".repeat(40), "por": "otro"});
     valor(std::fs::write(&ruta, valor(serde_json::to_string(&ajeno))));
     let informe = valor(verificar(&base, &raiz));
@@ -194,7 +198,9 @@ fn verificar_informa_escritura_ajena() {
     );
 }
 
-/// El puente elige la ruta del recibo: el sufijo de la vista no cambia.
+/// The bridge `_ruta` still decides the stored suffix, but no file lands
+/// there any more (FUENTE-UNICA-R4): the row keeps `.delivery`, `verificar`
+/// finds nothing on disk to review, and the table answers the receipt.
 #[test]
 fn respeta_la_ruta_del_puente() {
     let temporal = valor(tempdir());
@@ -216,20 +222,41 @@ fn respeta_la_ruta_del_puente() {
         "dev-test",
         "puente-ruta",
     ));
-    assert!(ruta.is_file(), "el puente escribió otra ruta");
+    assert!(!ruta.exists(), "the write cut writes no compat file");
+    let sufijo: String = valor(base.query_row(
+        "SELECT sufijo FROM recibos WHERE id = ?1",
+        [ID],
+        |fila| fila.get(0),
+    ));
+    assert_eq!(sufijo, ".delivery");
+    let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
+    assert_eq!(
+        recibo.get("status").and_then(Value::as_str),
+        Some("encolado"),
+        "{recibo:?}"
+    );
     let informe = valor(verificar(&base, &raiz));
-    assert_eq!(informe.revisados, 1, "{informe:?}");
+    assert_eq!(informe.revisados, 0, "{informe:?}");
     assert!(informe.ajenas.is_empty(), "{informe:?}");
+    assert!(informe.sin_proyeccion.is_empty(), "{informe:?}");
 }
 
-/// Un cierre manual sin PR sigue escribiendo: la tabla tipada no bloquea la vista.
+/// A manual close without PR still projects: the typed table does not block
+/// the receipt row (and, since R4, no file is written for it either).
 #[test]
 fn cierra_sin_pr_no_bloquea_la_vista() {
     let (_temporal, raiz, base) = proyecto("closed", COMMIT, "cierre-manual");
     let ruta = raiz.join(".lanzar").join(format!("{ID}.delivery"));
-    assert!(ruta.is_file(), "el cierre manual no proyectó el recibo");
+    assert!(!ruta.exists(), "no compat file since the write cut");
+    let id = valor(PedidoId::nuevo(ID));
+    let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
+    assert_eq!(
+        recibo.get("status").and_then(Value::as_str),
+        Some("closed"),
+        "{recibo:?}"
+    );
     let informe = valor(verificar(&base, &raiz));
-    assert_eq!(informe.revisados, 1, "{informe:?}");
+    assert_eq!(informe.revisados, 0, "{informe:?}");
 }
 
 /// El check consume su evento propio: dos latidos dejan una marca de agua.
@@ -252,7 +279,8 @@ fn check_tick_marca_el_verificado() {
     ));
     let informe = valor(verificar(&base, &raiz));
     assert!(informe.eventos_desde_tick >= 1, "{informe:?}");
-    assert!(informe.revisados == 1, "{informe:?}");
+    // No compat file since the write cut: nothing on disk to review.
+    assert!(informe.revisados == 0, "{informe:?}");
 }
 
 /// RUST-25B: `request show` lee lo proyectado por el camino real (`recibos`).
@@ -273,9 +301,11 @@ fn mostrar_devuelve_lo_proyectado() {
     );
 }
 
-/// RUST-25B: sin fila, el archivo vivo cubre lo nunca proyectado.
+/// FUENTE-UNICA-R4: without a row there is no receipt, even when a legacy
+/// live file sits there (the per-id file fallback died with the write cut;
+/// the importer backfills legacy files into the table instead).
 #[test]
-fn mostrar_repliega_al_archivo_vivo() {
+fn mostrar_without_row_answers_none_even_with_a_live_file() {
     let temporal = valor(tempdir());
     let raiz = temporal.path().to_path_buf();
     let base = valor(conectar(&ruta_db(&raiz)));
@@ -289,11 +319,9 @@ fn mostrar_repliega_al_archivo_vivo() {
         raiz.join(".lanzar").join(format!("{ID}.delivery")),
         serde_json::to_string(&datos("encolado", "")).unwrap_or_default(),
     ));
-    let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
-    assert_eq!(
-        recibo.get("status").and_then(Value::as_str),
-        Some("encolado"),
-        "{recibo:?}"
+    assert!(
+        valor(mostrar_recibo(&base, &raiz, &id)).is_none(),
+        "a live file without a row no longer answers"
     );
 }
 
@@ -307,9 +335,11 @@ fn mostrar_desconocido_da_none() {
     assert!(valor(mostrar_recibo(&base, &raiz, &id)).is_none());
 }
 
-/// RUST-25B: el repliegue también cubre el archivado.
+/// FUENTE-UNICA-R4: the archived fallback died too: an archived legacy
+/// file without a row answers `None` per-id (the enumerations inside
+/// relay-log still surface it until the importer backfills it).
 #[test]
-fn mostrar_repliega_al_archivado() {
+fn mostrar_without_row_answers_none_even_with_an_archived_file() {
     let temporal = valor(tempdir());
     let raiz = temporal.path().to_path_buf();
     let base = valor(conectar(&ruta_db(&raiz)));
@@ -320,20 +350,19 @@ fn mostrar_repliega_al_archivado() {
         dir.join(format!("{ID}.delivery")),
         serde_json::to_string(&datos("closed", "")).unwrap_or_default(),
     ));
-    let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
-    assert_eq!(
-        recibo.get("status").and_then(Value::as_str),
-        Some("closed"),
-        "{recibo:?}"
+    assert!(
+        valor(mostrar_recibo(&base, &raiz, &id)).is_none(),
+        "an archived file without a row no longer answers per-id"
     );
 }
 
 /// FUENTE-UNICA-R1 (M-2537, supersedes the old file-wins rule): the table
-/// row wins over the file. Queue stages and direct updates that bypass the
-/// projection leave no row, so the file fallback still covers them.
+/// row wins over the file. FUENTE-UNICA-R4: the file is not consulted at
+/// all any more, so drift on disk cannot shadow the row either.
 #[test]
 fn mostrar_prefiere_la_tabla() {
     let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-show-2");
+    valor(std::fs::create_dir_all(raiz.join(".lanzar")));
     valor(std::fs::write(
         raiz.join(".lanzar").join(format!("{ID}.delivery")),
         serde_json::to_string(&datos("encolado", "")).unwrap_or_default(),
@@ -347,10 +376,12 @@ fn mostrar_prefiere_la_tabla() {
     );
 }
 
-/// PANEL-RECIBOS-LOTE: the batch answers each id exactly as `mostrar_recibo`
-/// does alone: DB row, live file, archived file, or nothing.
+/// PANEL-RECIBOS-LOTE: the batch answers the row first and fills file gaps
+/// (live, then archived). FUENTE-UNICA-R4: the singular `mostrar_recibo`
+/// is table-only, so for gap ids the batch answers where the singular
+/// read returns `None` (pinned below); for row-backed ids both agree.
 #[test]
-fn mostrar_recibos_en_lote_igual_que_uno_a_uno() {
+fn mostrar_recibos_en_lote_responde_fila_y_huecos() {
     let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-lote");
     let lanzar = raiz.join(".lanzar");
     let archivo = lanzar.join("archivo").join("2026-12");
@@ -385,15 +416,31 @@ fn mostrar_recibos_en_lote_igual_que_uno_a_uno() {
     let ids: Vec<PedidoId> = nombres.iter().map(|n| valor(PedidoId::nuevo(*n))).collect();
     let lote = valor(mostrar_recibos(Some(&base), &raiz, &ids));
     assert_eq!(lote.len(), nombres.len());
-    for id in &ids {
-        let solo = valor(mostrar_recibo(&base, &raiz, id));
-        assert_eq!(lote.get(id.as_str()), Some(&solo), "{}", id.as_str());
-    }
+    // Row-backed id: batch and singular agree.
+    let solo_id = valor(mostrar_recibo(&base, &raiz, &ids[0]));
+    assert_eq!(lote.get(ID), Some(&solo_id));
+    let proyectado = opcion(lote.get(ID).cloned().flatten());
+    assert_eq!(
+        proyectado.get("status").and_then(Value::as_str),
+        Some("delivered")
+    );
+    // Gap ids: the batch fills from files (live wins archived); the
+    // singular table-only read answers `None` (R4 divergence, by design).
     let ambos = opcion(lote.get("T-AMBOS--PM-x--1").cloned().flatten());
     assert_eq!(
         ambos.get("status").and_then(Value::as_str),
         Some("delivered")
     );
+    let arch = opcion(lote.get("T-ARCH--PM-x--1").cloned().flatten());
+    assert_eq!(arch.get("status").and_then(Value::as_str), Some("closed"));
+    for nombre in ["T-AMBOS--PM-x--1", "T-ARCH--PM-x--1"] {
+        let pid = valor(PedidoId::nuevo(nombre));
+        assert!(
+            valor(mostrar_recibo(&base, &raiz, &pid)).is_none(),
+            "{nombre}: singular stays table-only"
+        );
+    }
+    assert_eq!(lote.get("T-ROTO--PM-x--1"), Some(&None));
     assert_eq!(lote.get("T-NADA--PM-x--1"), Some(&None));
 }
 
@@ -708,4 +755,26 @@ fn queue_sustains_reads_suffix_and_existence() {
     assert!(!queue_sustains(Some(&base), &raiz, "none"));
     assert!(!queue_sustains(None, &raiz, "R1"), "no base, no file");
     assert!(queue_sustains(None, &raiz, "F1"), "no base, live file");
+}
+
+/// FUENTE-UNICA-R4 write cut, pinned directly: projecting creates no file
+/// under `.lanzar` at all, while the event and the `recibos` row land and
+/// answer the read. Reintroducing the compat write breaks this test.
+#[test]
+fn projected_receipt_writes_no_file() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "r4-corte");
+    assert!(!raiz.join(".lanzar").exists(), "no .lanzar tree created");
+    let id = valor(PedidoId::nuevo(ID));
+    let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
+    assert_eq!(
+        recibo.get("status").and_then(Value::as_str),
+        Some("delivered"),
+        "{recibo:?}"
+    );
+    let eventos: i64 = valor(base.query_row(
+        "SELECT COUNT(*) FROM eventos WHERE pedido = ?1 AND tipo = ?2",
+        rusqlite::params![ID, relay_log::proyectar_recibo::TIPO_ESCRITURA],
+        |fila| fila.get(0),
+    ));
+    assert_eq!(eventos, 1, "the projection event still lands");
 }

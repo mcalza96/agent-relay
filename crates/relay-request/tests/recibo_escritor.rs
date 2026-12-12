@@ -130,10 +130,18 @@ fn removed_keys_go_before_the_merge_and_the_id_is_kept() {
     );
 }
 
+/// The projected receipt read back from the table (FUENTE-UNICA-R4: the
+/// projector writes no compat file any more).
 fn leer(root: &Path) -> Value {
-    std::fs::read_to_string(root.join(".lanzar/P-1.delivery"))
+    let Ok(base) = relay_log::conectar(&relay_log::ruta_db(root)) else {
+        return Value::Null;
+    };
+    let Ok(pid) = relay_core::ids::PedidoId::nuevo("P-1") else {
+        return Value::Null;
+    };
+    relay_log::mostrar_recibo(&base, root, &pid)
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .flatten()
         .unwrap_or(Value::Null)
 }
 

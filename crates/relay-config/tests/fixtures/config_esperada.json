@@ -208,7 +208,6 @@
         "cerrar",
         "autoriza:sin-rojo",
         "autoriza:candados-ok",
-        "autoriza:files",
         "autoriza:tope"
       ],
       "harness": "claude"

@@ -22,7 +22,6 @@ pub(crate) fn seccion_pm(
             pm: f.pm.clone(),
             motivo: f.motivo.clone(),
             linea: f.linea.clone(),
-            files: f.files.clone(),
             epic: f.epic.clone(),
         })
         .collect();
@@ -72,40 +71,29 @@ pub(crate) fn seccion_po(
         })
         .map(|(t, _)| *t)
         .collect();
-    // Items: launchable rows and missing-files rows (single motive source).
+    // Items: launchable rows (single motive source).
     let mut items: Vec<(String, String)> = Vec::new();
     for f in lanz {
-        if !matches!(f.motivo.as_deref(), None | Some("sin archivos declarados")) {
+        if f.motivo.is_some() {
             continue;
         }
         let epic = por_ticket
             .get(f.ticket.as_str())
             .and_then(|rows| rows.first().map(|(e, _)| e.as_str()))
             .unwrap_or("?");
-        if f.motivo.is_none() {
+        {
             let destino = f
                 .linea
                 .as_ref()
                 .map_or(String::new(), |l| format!(" --linea {l}"));
             items.push((
                 format!(
-                    "lanzable: {} ({epic}, {}). Comando: relay inbox lanzar {} --pm {}{} --ticket {} --prompt <ruta-al-prompt> --repo <repo>",
+                    "lanzable: {} ({epic}). Comando: relay inbox lanzar {} --pm {}{} --ticket {} --prompt <ruta-al-prompt> --repo <repo>",
                     f.ticket,
-                    f.files.join(", "),
                     root.display(),
                     f.pm,
                     destino,
                     f.ticket,
-                ),
-                f.ticket.clone(),
-            ));
-        } else {
-            items.push((
-                format!(
-                    "sin archivos declarados: {} ({epic}) no trae `## Files`, no es lanzable. Accion: declara sus archivos en epic-*/tickets/{}.md o muevelo a dropped: {}",
-                    f.ticket,
-                    f.ticket,
-                    orden_drop(gestion, &f.ticket),
                 ),
                 f.ticket.clone(),
             ));

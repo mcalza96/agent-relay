@@ -2,7 +2,8 @@
 //!
 //! Fixtures are copies from the gestion (read-only inputs); the snapshots
 //! lock `Ticket::parsear`. Both `clase:` spellings and `Depende de:` lists
-//! are covered by the corpus.
+//! are covered by the corpus. The old file-list section is dead text:
+//! the parser ignores it.
 
 use relay_rules::ticket::Ticket;
 
@@ -13,8 +14,8 @@ fn resumen(nombre: &str) -> String {
     );
     let texto = std::fs::read_to_string(&ruta).unwrap_or_else(|_| panic!("lee {ruta}"));
     let t = Ticket::parsear(&texto).unwrap_or_else(|_| panic!("parsea {ruta}"));
-    let mut out = format!(
-        "id={} clase={} depende={}\narchivos({}):\n",
+    format!(
+        "id={} clase={} depende={}\nes_bug={}\n",
         t.id.as_deref().unwrap_or("-"),
         t.clase.as_deref().unwrap_or("-"),
         if t.depende_de.is_empty() {
@@ -22,13 +23,8 @@ fn resumen(nombre: &str) -> String {
         } else {
             t.depende_de.join(", ")
         },
-        t.archivos.len(),
-    );
-    for a in &t.archivos {
-        out.push_str(&format!("- {a}\n"));
-    }
-    out.push_str(&format!("es_bug={}\n", t.es_bug()));
-    out
+        t.es_bug(),
+    )
 }
 
 macro_rules! ficha {

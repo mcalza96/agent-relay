@@ -42,20 +42,3 @@ escrituras por grep): `launcher/launch.py` 18, `wakeup/wake_loop.py` 14, `board/
 | Python borrado (código) | Python borrado (tests) | Rust añadido (código, estimado) | Rust (tests, estimado) | Puentes que quedan | Neto |
 |---|---|---|---|---|---|
 | 0 | 0 | 0 | 60 | 0 (~0 líneas) | +60 |
-
-## Files
-
-- `scripts/tests/unit/worktree/test_un_escritor_lanzar.py` (crear)
-- `scripts/launcher/launch.py` (modificar)
-- `scripts/wakeup/wake_loop.py` (modificar)
-- `scripts/board/launchable.py` (modificar)
-- `scripts/wakeup/wake.py` (modificar)
-- `scripts/messaging/launch_queue.py` (modificar)
-- `scripts/sweep/bug_hunt.py` (modificar)
-- `scripts/board/archive.py` (modificar)
-- `scripts/worktree/close.py` (modificar)
-- `scripts/harness_evidencia.py` (modificar)
-- `scripts/worktree/state.py` (modificar)
-- `scripts/messaging/mailbox.py` (modificar)
-- `scripts/core/lecturas.py` (modificar)
-- `scripts/worktree/transition.py` (modificar)

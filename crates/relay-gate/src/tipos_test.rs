@@ -228,7 +228,7 @@ fn hunk_new_line(header: &str) -> Option<u32> {
         .ok()
 }
 
-/// Files of the diff plus added lines with their new line number.
+/// Paths of the diff plus added lines with their new line number.
 fn parse(diff: &str) -> (Vec<DiffFile>, Vec<AddedLine>) {
     let mut files = Vec::new();
     let mut added = Vec::new();

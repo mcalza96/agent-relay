@@ -1,16 +1,18 @@
-//! Proyección de la vista de compatibilidad (RUST-22).
+//! Receipt projection into the event log (RUST-22; write cut FUENTE-UNICA-R4).
 //!
-//! `relay-log` es el único escritor de `inbox/.lanzar/<id>.json` y de sus
-//! sufijos (`.claim/.blocked/.discarded/.delivery`). La proyección sale de la
-//! tabla `pedidos`; el recibo se guarda también en `recibos` con su huella,
-//! para que `verificar` distinga una escritura ajena.
+//! `relay-log` is the single writer of the `recibos` table and of the
+//! `recibo.escrito` event. Since the R4 write cut the projector no longer
+//! writes the legacy compat files under `inbox/.lanzar/` (no new `.delivery`
+//! or queue-stage files land there in normal operation); the stored row,
+//! with its `huella`, is the projection. The importer still backfills legacy
+//! files into the table, and `verificar` still compares any legacy file a
+//! foreign writer may have left against the row fingerprint.
 //!
-//! Ningún reloj ni entorno global: `ts`, `actor` y `origen` los pasa quien
-//! llama desde el límite (`relay-cli`).
+//! No clock or global environment here: `ts`, `actor` and `origin` are
+//! passed by the caller at the edge (`relay-cli`).
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use relay_core::estado::Estado;
@@ -98,39 +100,11 @@ fn ruta_recibo(raiz: &Path, id: &str, sufijo: &str) -> PathBuf {
     raiz.join(".lanzar").join(format!("{id}{sufijo}"))
 }
 
-/// Escritura atómica: tmp en el mismo directorio y `rename`.
-fn escribir_atomico(ruta: &Path, contenido: &[u8]) -> Result<(), Error> {
-    let padre = ruta.parent().ok_or_else(|| Error::Io {
-        ruta: ruta.display().to_string(),
-        motivo: "sin directorio padre".to_string(),
-    })?;
-    fs::create_dir_all(padre).map_err(|e| Error::Io {
-        ruta: padre.display().to_string(),
-        motivo: e.to_string(),
-    })?;
-    let temporal = PathBuf::from(format!("{}.tmp", ruta.display()));
-    let mut archivo = fs::File::create(&temporal).map_err(|e| Error::Io {
-        ruta: temporal.display().to_string(),
-        motivo: e.to_string(),
-    })?;
-    archivo.write_all(contenido).map_err(|e| Error::Io {
-        ruta: temporal.display().to_string(),
-        motivo: e.to_string(),
-    })?;
-    archivo.sync_all().map_err(|e| Error::Io {
-        ruta: temporal.display().to_string(),
-        motivo: e.to_string(),
-    })?;
-    drop(archivo);
-    fs::rename(&temporal, ruta).map_err(|e| Error::Io {
-        ruta: ruta.display().to_string(),
-        motivo: e.to_string(),
-    })
-}
-
-/// Proyecta un pedido en su recibo legado y lo escribe como único escritor.
+/// Projects one request receipt into the event log and the `recibos` table.
 ///
-/// Devuelve el dict que los puentes Python reciben como proyección vigente.
+/// Returns the receipt document as projected. No file is written
+/// (FUENTE-UNICA-R4 write cut): the event insert and the `recibos` upsert
+/// below are the whole projection.
 pub fn proyectar_recibo(
     base: &mut Connection,
     raiz: &Path,
@@ -162,13 +136,11 @@ pub fn proyectar_recibo(
             for (clave, valor) in campos {
                 fusion.insert(clave.clone(), valor.clone());
             }
-            // Write back where readers look: a live `.delivery` wins, else
-            // the suffix the row was projected with, else the state's.
+            // Keep the suffix the row was projected with (the row is the
+            // truth since the R4 write cut; no file is consulted), else the
+            // state's suffix.
             let fusion = Value::Object(fusion);
-            let viva = ruta_recibo(raiz, id.as_str(), ".delivery");
-            let ruta = if viva.is_file() {
-                viva
-            } else if SUFIJOS.contains(&sufijo_previo.as_str()) {
+            let ruta = if SUFIJOS.contains(&sufijo_previo.as_str()) {
                 ruta_recibo(raiz, id.as_str(), sufijo_previo)
             } else {
                 ruta_recibo(raiz, id.as_str(), sufijo(&destino(&fusion)?))
@@ -239,28 +211,27 @@ pub fn proyectar_recibo(
     )?;
     tx.commit()?;
 
-    escribir_atomico(&ruta, texto.as_bytes())?;
+    // FUENTE-UNICA-R4 write cut: no compat file is written here any more.
+    // `ruta` only carries the suffix the row keeps (derived above from the
+    // caller's `_ruta` or the state's suffix); the committed row is the
+    // projection readers answer from.
+    let _ = &ruta;
     Ok(Value::Object(recibo))
 }
 
-/// Reads one receipt through the table first, then the files.
+/// Reads one receipt from the `recibos` table only (FUENTE-UNICA-R4).
 ///
-/// The table wins when it has the row (the importer backfills live and
-/// archived `.delivery` files, and the native writer updates both together):
-/// a single source for every reader. Without a row, the live `.delivery`
-/// file, then the archived one (queue stages and direct updates write files
-/// without a projection, so the row can lag). Without a base (no event DB
-/// yet) only the files answer: a reader never creates the DB.
-/// Read-only: it never writes the base nor the files.
+/// The file fallback died with the write cut: the projector no longer
+/// writes compat files, and the importer backfills every legacy file into
+/// the table, so a missing row means a missing receipt, never a file to
+/// consult. `raiz` is kept for call-site compatibility and is not read.
+/// Read-only: it never writes the base nor any file.
 pub fn mostrar_recibo(
     base: &Connection,
-    raiz: &Path,
+    _raiz: &Path,
     id: &PedidoId,
 ) -> Result<Option<Value>, Error> {
-    if let Some(valor) = fila_recibo(base, id)? {
-        return Ok(Some(valor));
-    }
-    Ok(leer_archivo(raiz, id))
+    fila_recibo(base, id)
 }
 
 /// Raw stored `(datos, sufijo)` of `id`, if the table already has its row.
@@ -290,11 +261,17 @@ fn fila_recibo(base: &Connection, id: &PedidoId) -> Result<Option<Value>, Error>
         })
 }
 
-/// [`mostrar_recibo`] for many ids in one pass (PANEL-RECIBOS-LOTE): the
-/// table answers first for every id; files only fill the gaps (ids without
-/// a row), so one call returns the same answer each id would get alone.
-/// Unknown ids map to `None`. Without `base` (no event DB yet) only the
-/// files answer: a reader never creates the DB.
+/// Many receipts in one pass (PANEL-RECIBOS-LOTE): the table row first for
+/// every id; files only fill the gaps (ids without a row — legacy receipts
+/// the importer has not backfilled yet, and file-only fixtures without a
+/// base). Unknown ids map to `None`. Without `base` (no event DB yet) only
+/// the files answer: a reader never creates the DB.
+///
+/// FUENTE-UNICA-R4 note: the per-id [`mostrar_recibo`] is table-only since
+/// the write cut, so for a gap id this batch can answer where the singular
+/// read returns `None`. New readers should prefer the batch/enumerations
+/// inside relay-log for legacy gaps; the singular read is the strict
+/// table read.
 pub fn mostrar_recibos(
     base: Option<&Connection>,
     raiz: &Path,
@@ -386,7 +363,7 @@ pub fn mostrar_todos(
         })?;
         out.insert(id, datos);
     }
-    // Files without a row fill the gaps; rows always win.
+    // Receipts without a row fill the gaps; rows always win.
     for (id, datos) in por_archivo {
         out.entry(id).or_insert(datos);
     }
@@ -552,11 +529,13 @@ pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
 }
 
 /// Every `.delivery` document by id (FUENTE-UNICA-R3): the table
-/// `.delivery` rows plus the files that fill the gaps (live first, then
-/// archived — the per-id answer of [`mostrar_recibo`]), deduplicated by id
-/// with the row winning. Without a base the files alone answer. Sorted by
-/// id. This is the enumeration behind `resuelto_io::recibos_de` and the
-/// finished-dev pass; no reader walks `.lanzar/archivo` itself any more.
+/// `.delivery` rows plus the legacy files that fill the gaps (live first,
+/// then archived), deduplicated by id with the row winning. Without a base
+/// the files alone answer. Sorted by id. This is the enumeration behind
+/// `resuelto_io::recibos_de` and the finished-dev pass; no reader walks
+/// `.lanzar/archivo` itself any more. (Per-id [`mostrar_recibo`] reads the
+/// table only since FUENTE-UNICA-R4; this enumeration keeps its gap-fill
+/// for legacy files the importer has not backfilled yet.)
 pub fn show_deliveries(base: Option<&Connection>, raiz: &Path) -> Vec<(String, Value)> {
     let mut out: BTreeMap<String, Value> = BTreeMap::new();
     for ruta in rutas_recibos(raiz) {
@@ -661,7 +640,7 @@ fn id_de(ruta: &Path, datos: &Value) -> String {
     )
 }
 
-/// Archived receipt files by name, each list in [`leer_archivo`]'s walk order.
+/// Archived receipt files by name, each list in walk order.
 fn indice_archivo(raiz: &Path) -> BTreeMap<String, Vec<PathBuf>> {
     let mut indice: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     let mut pila = vec![raiz.join(".lanzar").join("archivo")];
@@ -686,32 +665,6 @@ fn leer_json(ruta: &Path) -> Option<Value> {
     serde_json::from_str(&texto).ok()
 }
 
-/// El `.delivery` vivo y, si no, el archivado; `None` sin recibo legible.
-fn leer_archivo(raiz: &Path, id: &PedidoId) -> Option<Value> {
-    let nombre = format!("{}.delivery", id.as_str());
-    let viva = raiz.join(".lanzar").join(&nombre);
-    if let Some(valor) = leer_json(&viva) {
-        return Some(valor);
-    }
-    let mut pila = vec![raiz.join(".lanzar").join("archivo")];
-    while let Some(dir) = pila.pop() {
-        let entradas = match fs::read_dir(&dir) {
-            Ok(entradas) => entradas,
-            Err(_) => continue,
-        };
-        for entrada in entradas.flatten() {
-            let ruta = entrada.path();
-            if ruta.is_dir() {
-                pila.push(ruta);
-            } else if ruta.file_name().is_some_and(|n| n == nombre.as_str()) {
-                if let Some(valor) = leer_json(&ruta) {
-                    return Some(valor);
-                }
-            }
-        }
-    }
-    None
-}
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Informe {
     pub revisados: usize,

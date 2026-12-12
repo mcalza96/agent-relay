@@ -22,7 +22,7 @@ const README: &str = "# .agent-relay\n\nEste proyecto usa **agent-relay** (skill
 
 const ORG: &str = "# ORG.md (generado)\n\n> Generado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.\n\n## Dueño\n\nEl dueño del proyecto. Decide diseño, releases y prioridades; su palabra (vía portavoz o directa) rige sobre este archivo.\n\n## Portavoz del dueño: claude (cuenta maestra)\n\nDecide en nombre del dueño SOLO lo delegado: técnica de PRs (veredicto merge/no-merge) y candados con reemplazo verificado. Escala al dueño todo lo demás (diseño, releases, prioridades, conflictos entre líneas).\n\n## PO (product owner): PO\n\nCoordina las líneas y presenta localhost + cambios al dueño. Es el cuello secuencial: cada PR se anuncia al PO; solo si aprueba pasa a técnica. Lleva el backlog y fija el orden de lanzamiento.\n\n## Roles declarados\n\n\nPMs, líneas y decisiones vivas: `relay panel` / gestión.\n\n## Cómo escalar\n\n1. Dev trabado o decisión fuera de su ticket → su PM por buzón (`[bloqueo]`).\n2. Choque entre líneas o duda de diseño → PO; el PO escala al dueño vía portavoz.\n3. `[decisión-dueño]` o veredicto → solo del dueño (vía portavoz); nadie la inventa.\n4. Urgencia (bug validado) → fila de urgencias, el PM avisa al PO.\n\n";
 
-const FLUJO: &str = "# FLUJO.md (generado)\n\n> Generado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.\n\nTicket → worktree → gate → PR → aceptación del PO → técnica de claude → merge.\n\n1. **Ticket:** una tarea por sesión; el dev trabaja en su propio worktree.\n2. **Worktree:** el dev entrega un commit; no hace push, PR ni merge.\n3. **Gate:** la suite completa corre una vez por árbol en `entregar`, `registrar-pr` y `mergear`; el dev corre solo los tests de sus Files.\n4. **PR:** el PM verifica con evidencia y abre una PR por línea; la técnica firma sobre el head exacto.\n5. **Aceptación:** el PO presenta los cambios al dueño; claude decide la técnica delegada y escala el resto.\n\n## Qué impone el código\n\n- `relay registrar --rol …` exige el hash vigente de esta carpeta; sin `.agent-relay/` o con hash viejo rechaza con los 3 pasos del README.\n- Regeneración idempotente: misma fuente, mismo hash. Solo `relay generar` escribe, en una PR y cuando cambia la config; el barrido no toca el checkout.\n- Sin datos privados en esta carpeta; la ruta de la gestión sigue en `.agent-relay/local.toml`.\n\n";
+const FLUJO: &str = "# FLUJO.md (generado)\n\n> Generado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.\n\nTicket → worktree → gate → PR → aceptación del PO → técnica de claude → merge.\n\n1. **Ticket:** una tarea por sesión; el dev trabaja en su propio worktree.\n2. **Worktree:** el dev entrega un commit; no hace push, PR ni merge.\n3. **Gate:** la suite completa corre una vez por árbol en `entregar`, `registrar-pr` y `mergear`; el dev corre solo los tests de lo que tocó.\n4. **PR:** el PM verifica con evidencia y abre una PR por línea; la técnica firma sobre el head exacto.\n5. **Aceptación:** el PO presenta los cambios al dueño; claude decide la técnica delegada y escala el resto.\n\n## Qué impone el código\n\n- `relay registrar --rol …` exige el hash vigente de esta carpeta; sin `.agent-relay/` o con hash viejo rechaza con los 3 pasos del README.\n- Regeneración idempotente: misma fuente, mismo hash. Solo `relay generar` escribe, en una PR y cuando cambia la config; el barrido no toca el checkout.\n- Sin datos privados en esta carpeta; la ruta de la gestión sigue en `.agent-relay/local.toml`.\n\n";
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -243,4 +243,79 @@ fn local_role_does_not_invalidate_tree() {
     let report = deliver(&req, &GitCli, p.path()).unwrap();
     assert_eq!(report.outcome, Outcome::Ok);
     assert_eq!(book(g.path())[0]["resultado"], "ok-incremental");
+}
+
+/// A commit that only touches code on top of `base`.
+fn commit_de_codigo(p: &Path) {
+    std::fs::write(p.join("codigo.txt"), "x\n").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "solo codigo"]);
+}
+
+/// Drift the base already carries (a new generator template, main not yet
+/// regenerated) does not reject a delivery that leaves `.agent-relay/` as
+/// it found it (2026-12-12: six mcview deliveries red on FLUJO.md).
+#[test]
+fn desfase_heredado_de_la_base_no_rechaza_la_seleccion() {
+    let (p, g) = repo_vigente(
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+    );
+    envilecer(p.path());
+    let base = head(p.path());
+    commit_de_codigo(p.path());
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        base: Some(base),
+        class: "mejora".to_string(),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, p.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+}
+
+#[test]
+fn desfase_heredado_de_la_base_no_rechaza_la_completa() {
+    let (p, g) =
+        repo_vigente("gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n");
+    envilecer(p.path());
+    let base = head(p.path());
+    commit_de_codigo(p.path());
+    let req = FullRequest {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        gate_base: Some(base),
+        class: "mejora".to_string(),
+        stage: Some("mergear".to_string()),
+        ..FullRequest::default()
+    };
+    let report = full(&req, &GitCli, p.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+}
+
+/// A delivery that touched `.agent-relay/` and left it stale is still the
+/// delivery's own drift, even over a stale base.
+#[test]
+fn desfase_propio_sobre_base_vigente_sigue_rechazado() {
+    let (p, g) = repo_vigente(
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+    );
+    let base = head(p.path());
+    envilecer(p.path());
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        base: Some(base),
+        class: "mejora".to_string(),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, p.path()).unwrap();
+    assert!(
+        matches!(report.outcome, Outcome::Red { .. }),
+        "{:?}",
+        report.outcome
+    );
 }

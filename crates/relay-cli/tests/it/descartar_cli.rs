@@ -29,11 +29,16 @@ fn a_pending_or_blocked_request_is_discarded_from_the_queue() {
         (Some("discarded"), Some("bug-flujo"), Some("bug-flujo"))
     );
     assert!(!pendiente.exists());
-    assert!(m
-        .root
-        .join(".lanzar")
-        .join(format!("{id}.json.discarded"))
-        .is_file());
+    // FUENTE-UNICA-R4: the marker lands as the row suffix, not a file.
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let sufijo: String = base
+        .query_row(
+            "SELECT sufijo FROM recibos WHERE id = ?1",
+            rusqlite::params![id],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(sufijo, ".json.discarded");
     let (code, v, err) = m.descartar(id, "rojo-dev");
     assert_eq!((code, v["causa"].as_str()), (0, Some("bug-flujo")), "{err}");
 
@@ -74,11 +79,14 @@ fn a_pending_request_with_a_stub_receipt_leaves_it_terminal() {
     let (code, _, err) = m.descartar(id, "bug-flujo");
     assert_eq!(code, 0, "{err}");
     assert!(!pendiente.exists());
-    let recibo: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(m.root.join(".lanzar").join(format!("{id}.delivery"))).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(recibo["status"], "descartado");
+    // FUENTE-UNICA-R4: the terminal receipt lives in the table now.
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+    let recibo: serde_json::Value = relay_log::mostrar_recibo(&base, &m.root, &pid)
+        .unwrap()
+        .expect("terminal receipt row");
+    // The projected row carries the canonical spelling (R4: table, not file).
+    assert_eq!(recibo["status"], "discarded");
     assert_eq!(recibo["causa"], "bug-flujo");
     // Idempotent: a second discard keeps the first cause.
     let (code, v, err) = m.descartar(id, "rojo-dev");
@@ -178,6 +186,68 @@ fn a_delivery_is_retired_over_its_commit() {
     );
     assert_eq!(verde.recibo()["status"], "descartado");
     assert_eq!(verde.recibo()["causa"], "bug-flujo");
+}
+
+/// DESCARTAR-SIN-PROJECT: a legacy minimal `delivered` receipt (no identity
+/// beyond `{commit,id,status,ticket,sin_project}`) discards without a
+/// worktree: no git resolve, no idle demand and no in-main block; a repeat
+/// is idempotent. A receipt naming no directory terminalizes without
+/// retiring the launch worktree that still exists.
+#[test]
+fn a_legacy_minimal_receipt_without_a_worktree_is_discarded() {
+    let minimo = |m: &Mundo| {
+        std::fs::write(
+            m.ruta(),
+            json!({"commit": m.tip, "id": ID, "status": "delivered", "ticket": "TK-1",
+                   "sin_project": {"avisado_ts": 1_700_000_000.0}})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let m = Mundo::nuevo();
+    std::fs::remove_file(m.root.join(".lanzar").join(".aviso-dev")).unwrap();
+    let d = m.dir.to_string_lossy().to_string();
+    correr(&m.app, "git", &["worktree", "remove", "--force", &d]);
+    let main = format!("{}:refs/heads/main", m.tip);
+    correr(&m.app, "git", &["push", "-q", "origin", &main]);
+    correr(&m.app, "git", &["fetch", "-q", "origin"]);
+    minimo(&m);
+    let (code, v, err) = m.descartar(ID, "premisa-falsa");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        (v["status"].as_str(), v["causa"].as_str()),
+        (Some("descartado"), Some("premisa-falsa"))
+    );
+    let recibo = m.recibo();
+    assert_eq!(
+        (
+            recibo["status"].as_str(),
+            recibo["causa"].as_str(),
+            recibo["commit"].as_str()
+        ),
+        (
+            Some("descartado"),
+            Some("premisa-falsa"),
+            Some(m.tip.as_str())
+        )
+    );
+    let (code, v, err) = m.descartar(ID, "rojo-dev");
+    assert_eq!(
+        (code, v["causa"].as_str()),
+        (0, Some("premisa-falsa")),
+        "{err}"
+    );
+
+    let kept = Mundo::nuevo();
+    std::fs::remove_file(kept.root.join(".lanzar").join(".aviso-dev")).unwrap();
+    minimo(&kept);
+    let (code, _, err) = kept.descartar(ID, "premisa-falsa");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(kept.recibo()["causa"], "premisa-falsa");
+    assert!(
+        kept.dir.exists(),
+        "no remains are retired on the legacy route"
+    );
 }
 
 /// Final, foreign and integrated deliveries are not discarded (was
@@ -336,15 +406,27 @@ fn a_pending_discard_projects_the_marker_to_the_table() {
         fila.as_deref().is_some_and(relay_log::consultas::es_final),
         "{fila:?}"
     );
-    let archivo: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(m.root.join(".lanzar").join(format!("{id}.json.discarded")))
-            .unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: no `.json.discarded` file any more; the marker row
+    // keeps the discarded suffix, status and cause in the table.
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+    let fila_recibo = relay_log::mostrar_recibo(&base, &m.root, &pid)
+        .unwrap()
+        .expect("marker receipt row");
     assert_eq!(
-        (archivo["status"].as_str(), archivo["motivo"].as_str()),
+        (
+            fila_recibo["status"].as_str(),
+            fila_recibo["motivo"].as_str()
+        ),
         (Some("discarded"), Some("premisa-falsa"))
     );
+    let sufijo: String = base
+        .query_row(
+            "SELECT sufijo FROM recibos WHERE id = ?1",
+            rusqlite::params![id],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(sufijo, ".json.discarded");
 }
 
 /// M-93319 (TURNO): discarding a launched request writes the terminal state

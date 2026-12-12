@@ -1,11 +1,12 @@
-//! Remaining archive legs (RUST-70-STATUS): records, receipts, log, durations.
+//! Remaining archive legs (RUST-70-STATUS): records, log, durations.
 //!
 //! Moves what `archive.archive` moves after the board legs: old `append`
-//! records and `.wakes.log` to monthly files (`podar_registros`), terminal
-//! receipts of archived tickets out of the queue (`_poda_recibos`), old
+//! records and `.wakes.log` to monthly files (`podar_registros`), old
 //! terminal lines of the launch log with a verified backup (`lanzar_log`)
 //! and the durations window beyond `VENTANA_TEST` (discarded, owner
-//! decision). Nothing is committed; `--dry-run` lists without writing.
+//! decision). The receipt prune (`_poda_recibos`) was cut in
+//! FUENTE-UNICA-R4 with the projector write cut. Nothing is committed;
+//! `--dry-run` lists without writing.
 
 use std::path::Path;
 

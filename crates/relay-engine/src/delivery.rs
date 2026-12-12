@@ -5,9 +5,8 @@
 
 #![forbid(unsafe_code)]
 
-use crate::delivery_check::{estimate_notice, rules, Delivery};
+use crate::delivery_check::{rules, Delivery};
 use crate::launch_check::ticket_of;
-use crate::proyeccion::tickets::archivos_ticket;
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -67,7 +66,7 @@ pub fn resolve(git: &dyn Git, project: &Path, commit: &str) -> Result<String, St
         .map_err(|e| e.to_string())
 }
 
-/// Files with changes or untracked, outside `target/` (`_clean`).
+/// Paths with changes or untracked, outside `target/` (`_clean`).
 pub fn dirty(git: &dyn Git, dir: &Path) -> Result<(), String> {
     let salida = git
         .correr(
@@ -98,7 +97,7 @@ pub fn dirty(git: &dyn Git, dir: &Path) -> Result<(), String> {
 ///
 /// `Err` is a refusal that stops at once (the request or the commit is not
 /// this delivery's); `Ok((entry, sha, errors, avisos))` lists every failed
-/// rule plus the off-estimate Files notice for the owning PM (never blocking).
+/// rule (`avisos` stays empty for the owning PM).
 ///
 /// Before the gate the dev worktree heals itself with the project's
 /// `[retoque] comandos` (the same commands `retocar` runs). Without the
@@ -110,7 +109,7 @@ pub fn validate(
     entry: Value,
     commit: &str,
     cwd: &Path,
-    casa: Option<&Path>,
+    _casa: Option<&Path>,
 ) -> Result<(Value, String, Vec<String>, Vec<String>), String> {
     let entry = live_entry(entry)?;
     let dir = PathBuf::from(text(&entry, "directory"));
@@ -151,16 +150,9 @@ pub fn validate(
         base: &base,
         sha: &sha,
         ticket,
-        declared: ticket
-            .map(|t| archivos_ticket(&gestion, casa, t))
-            .unwrap_or_default(),
     };
     errors.extend(rules(git, &delivery));
-    let changed_paths = crate::delivery_check::changed(git, &delivery);
-    let avisos: Vec<String> = estimate_notice(&delivery, &changed_paths)
-        .into_iter()
-        .collect();
-    Ok((entry, sha, errors, avisos))
+    Ok((entry, sha, errors, Vec::new()))
 }
 
 /// The receipt already delivered for `sha`, `None` when there is none yet

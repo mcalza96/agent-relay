@@ -45,20 +45,16 @@ pub fn con_vida(
     corriendo: &dyn Fn(&Value) -> Option<bool>,
     cupo: bool,
 ) -> Vec<Value> {
-    let base = relay_log::conectar(&relay_log::ruta_db(root)).ok();
     let hechos = procesados(root);
     let leido = Lecturas::leer(root);
     log.iter()
         .filter(|e| {
             let campo = |k: &str| e.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
             let (pid, ticket) = (campo("id"), campo("ticket"));
-            let recibo = match (
-                &base,
-                pid.and_then(|p| relay_core::ids::PedidoId::nuevo(p).ok()),
-            ) {
-                (Some(b), Some(id)) => relay_log::mostrar_recibo(b, root, &id).ok().flatten(),
-                _ => None,
-            };
+            // FUENTE-UNICA-R4: through the shared reader (never creates the
+            // base): no DB file yet answers from the legacy files, a base
+            // answers from the table only.
+            let recibo = pid.and_then(|p| crate::receipt_base::show(root, p));
             let o = Observado {
                 recibo: recibo.as_ref(),
                 en_cola: &|| leido.en_cola(pid, ticket),

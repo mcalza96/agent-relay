@@ -92,12 +92,15 @@ fn stub_sin_ruta_fusiona_sobre_la_fila() {
             .exists(),
         "no orphan claim file"
     );
-    let en_archivo: Value = valor(serde_json::from_str(&valor(std::fs::read_to_string(
-        raiz.join(".lanzar").join(format!("{ID}.delivery")),
-    ))));
-    assert_eq!(en_archivo["status"], "lanzado");
-    assert_eq!(en_archivo["project"], "/tmp/app");
-    assert_eq!(en_archivo["branch"], format!("dev/{ID}"));
+    // FUENTE-UNICA-R4: no compat file is written any more; the merged
+    // identity lives in the row `leido` above already asserts.
+    assert!(
+        !raiz.join(".lanzar").join(format!("{ID}.delivery")).exists(),
+        "no compat file since the write cut"
+    );
+    assert_eq!(leido["status"], "lanzado");
+    assert_eq!(leido["project"], "/tmp/app");
+    assert_eq!(leido["branch"], format!("dev/{ID}"));
 }
 
 /// A partial payload without `status` keeps the stored status (the merge
@@ -123,9 +126,10 @@ fn parcial_sin_status_conserva_el_estado_guardado() {
 }
 
 /// Without a stored row there is nothing to merge over: the first
-/// projection without `_ruta` still writes the state's suffix file.
+/// projection without `_ruta` projects the row at the state's suffix
+/// (SUFIJOS `.delivery` for `delivered`) and writes no file (R4 cut).
 #[test]
-fn primera_proyeccion_sin_ruta_escribe_su_archivo() {
+fn primera_proyeccion_sin_ruta_proyecta_la_fila() {
     let temporal = valor(tempdir());
     let raiz = temporal.path();
     let mut base = valor(conectar(&ruta_db(raiz)));
@@ -141,10 +145,16 @@ fn primera_proyeccion_sin_ruta_escribe_su_archivo() {
         "dev-test",
         "stub-first-1",
     ));
-    assert!(raiz
-        .join(".lanzar")
-        .join(format!("{ID}.delivery"))
-        .is_file());
+    assert!(
+        !raiz.join(".lanzar").join(format!("{ID}.delivery")).exists(),
+        "no compat file since the write cut"
+    );
+    let sufijo: String = valor(base.query_row(
+        "SELECT sufijo FROM recibos WHERE id = ?1",
+        [ID],
+        |fila| fila.get(0),
+    ));
+    assert_eq!(sufijo, ".delivery");
     let leido = opcion(valor(mostrar_recibo(&base, raiz, &id)));
     assert_eq!(leido["project"], "/tmp/app");
 }

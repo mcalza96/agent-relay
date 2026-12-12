@@ -57,10 +57,11 @@ fn a_launched_receipt_in_delivery_keeps_what_the_motor_projects() {
     };
     e.proyectar(&json!({"id": id}), json!({"proyeccion": 1}), &[])
         .unwrap();
-    let leido: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(inbox.join(format!(".lanzar/{id}.delivery"))).unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: the motor projects the row only; read it back there.
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(&inbox)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+    let docs = relay_log::mostrar_recibos(Some(&base), &inbox, &[pid]).unwrap();
+    let leido: serde_json::Value = docs.get(id).cloned().flatten().expect("projected row");
     assert_eq!(leido["proyeccion"], 1, "{leido}");
     let segunda = e
         .proyectar(&json!({"id": id}), json!({"marca": true}), &[])

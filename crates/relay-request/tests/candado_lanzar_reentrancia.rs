@@ -25,10 +25,14 @@ fn recibo(root: &Path, id: &str, status: &str) {
     .unwrap();
 }
 
+/// The projected receipt read back from the table (FUENTE-UNICA-R4: the
+/// projector writes no compat file any more).
 fn leer(root: &Path, id: &str) -> serde_json::Value {
-    let texto =
-        std::fs::read_to_string(root.join(".lanzar").join(format!("{id}.delivery"))).unwrap();
-    serde_json::from_str(&texto).unwrap()
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+    relay_log::mostrar_recibo(&base, root, &pid)
+        .unwrap()
+        .expect("projected receipt row")
 }
 
 /// The second take in the same process is an instant `Err`, not a hang: it

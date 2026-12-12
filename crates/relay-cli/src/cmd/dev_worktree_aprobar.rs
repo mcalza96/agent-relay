@@ -3,7 +3,7 @@
 //! signature is native. `--candados-ok` is the owner's: it needs a decision
 //! or typed authorization that cites it, as in the Python CLI.
 
-use crate::args::flag;
+use crate::args::flag_validado;
 use relay_config::roles;
 use relay_engine::aprobar::{aprobar, Aprobacion};
 use relay_engine::avisos_real::config_de;
@@ -32,15 +32,32 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
-    let Some(pr) = flag(args, "--pr").and_then(|p| p.parse::<u64>().ok()) else {
+    // FLAG-SIN-VALOR: every flag with a value goes through the validated
+    // primitive, so a present-but-valueless flag (`--candados-ok` last, or
+    // followed by another flag) is an error here — exit 2 before anything
+    // is stamped, signed or registered — instead of looking like absent.
+    let pr_txt = match flag_validado(args, "--pr") {
+        Ok(v) => v,
+        Err(e) => return falla(&e),
+    };
+    let Some(pr) = pr_txt.and_then(|p| p.parse::<u64>().ok()) else {
         return falla("--pr debe ser entero positivo");
     };
-    let Some(sha) = flag(args, "--sha") else {
-        return falla("--sha es obligatorio");
+    let sha = match flag_validado(args, "--sha") {
+        Ok(Some(s)) => s,
+        Ok(None) => return falla("--sha es obligatorio"),
+        Err(e) => return falla(&e),
+    };
+    let candados = match flag_validado(args, "--candados-ok") {
+        Ok(v) => v,
+        Err(e) => return falla(&e),
+    };
+    let nota = match flag_validado(args, "--nota") {
+        Ok(v) => v,
+        Err(e) => return falla(&e),
     };
     let buzon = std::env::var("AGENT_RELAY_BUZON").unwrap_or_default();
     let buzon = buzon.trim();
-    let candados = flag(args, "--candados-ok");
     if let Some(motivo) = candados.filter(|m| !m.trim().is_empty()) {
         let e = Exigencia {
             buzon,
@@ -74,7 +91,7 @@ pub fn run(args: &[String]) -> i32 {
         root: &root,
         pr,
         sha,
-        nota: flag(args, "--nota"),
+        nota,
         candados_ok: candados,
         sin_preview: args.iter().any(|a| a == "--sin-preview"),
         buzon,

@@ -43,21 +43,3 @@ está en ninguna de las 5 381 filas: cada lector recalcula si el rojo es del hea
 | Python borrado (código) | Python borrado (tests) | Rust añadido (código, estimado) | Rust (tests, estimado) | Puentes que quedan | Neto |
 |---|---|---|---|---|---|
 | 1095 | 216 | 420 | 320 | 4 (~100 líneas) | -471 |
-
-## Files
-
-- `crates/relay-gate/src/lib.rs` (crear)
-- `crates/relay-gate/src/veredicto.rs` (crear)
-- `crates/relay-gate/src/libro.rs` (crear)
-- `crates/relay-gate/src/fallos.rs` (crear)
-- `crates/relay-gate/src/ratchet.rs` (crear)
-- `crates/relay-gate/tests/veredicto.rs` (crear)
-- `crates/relay-gate/tests/semillas_c.rs` (crear)
-- `scripts/gate/failures.py` (queda como puente: lo importa Python vivo)
-- `scripts/gate/gate_status.py` (queda como puente: lo importa Python vivo)
-- `scripts/gate/red.py` (queda como puente: lo importa Python vivo)
-- `scripts/gate/rerun.py` (queda como puente: lo importa Python vivo)
-- `scripts/gate/comando_rojo.py` (borrar)
-- `scripts/gate/ratchet.py` (borrar)
-- `scripts/tests/integration/gate/test_trinquete.py` (borrar: test huérfano, 117 líneas)
-- `scripts/tests/unit/gate/test_junit_subtest.py` (borrar: test huérfano, 99 líneas)

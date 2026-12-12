@@ -47,7 +47,7 @@ gate_siempre = [
     "scripts/tests/unit/worktree/test_reglas_entrega_completas.py",
 ]
 # REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
-# línea; no bloquean lanzamientos por choque de Files ni por congelamiento.
+# línea; los registros por línea se editan por línea.
 registros_por_linea = ["scripts/frontera.txt", "scripts/capas.txt"]
 # Versión mínima de la skill que sabe leer esta carpeta (SKILL.md metadata).
 skill_min = "0.10.0"
@@ -90,7 +90,7 @@ acciones = ["aprobar:po", "asignar"]
 harness = "claude"
 acciones = ["aprobar:tecnica", "mergear", "cerrar",
             "autoriza:sin-rojo", "autoriza:candados-ok",
-            "autoriza:files", "autoriza:tope"]
+            "autoriza:tope"]
 
 [roles.pm]
 harness = "codex"
