@@ -544,7 +544,7 @@ pub fn reconcile(args: &[String]) -> i32 {
         );
         datos.insert(
             "_sufijo".into(),
-            serde_json::Value::String(".delivery".to_string()),
+            serde_json::Value::String(relay_log::DELIVERY_SUFFIX.to_string()),
         );
         let cuando = sistema.ahora();
         // `origen` is UNIQUE in `eventos`: number every write (the query

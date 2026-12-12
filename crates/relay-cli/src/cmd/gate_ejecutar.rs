@@ -400,11 +400,7 @@ fn clasificar(gestion: &Path, fila: &Entrada, estado: &str) -> String {
         return estado.to_string();
     }
     let shas = [fila.sha.clone(), fila.head.clone()];
-    let libro: Vec<Value> = std::fs::read_to_string(delivery::book_path(gestion))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .collect();
+    let libro: Vec<Value> = relay_log::gate::rows_for(gestion);
     let fila_juez = libro
         .iter()
         .rev()
@@ -644,11 +640,7 @@ fn aviso_linea(
     causa: &str,
 ) -> Option<String> {
     let filas = cola_io::leer(gestion).unwrap_or_default();
-    let libro: Vec<Value> = std::fs::read_to_string(delivery::book_path(gestion))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect();
+    let libro: Vec<Value> = relay_log::gate::rows_for(gestion);
     let integra = fila.tipo == "entrega" && estado == "ok" && motor_integra(&proyecto_de(fila));
     let linea = cola_linea::linea_estado(
         fila,
@@ -1115,11 +1107,7 @@ mod tests {
                 "{clave} survives the green gate"
             );
         }
-        let libro: Vec<Value> = std::fs::read_to_string(delivery::book_path(gestion.path()))
-            .unwrap()
-            .lines()
-            .filter_map(|l| serde_json::from_str(l).ok())
-            .collect();
+        let libro: Vec<Value> = relay_log::gate::rows_for(gestion.path());
         assert_eq!(libro.len(), 1);
     }
 

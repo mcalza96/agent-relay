@@ -441,11 +441,12 @@ fn mostrar_prefiere_la_tabla() {
 }
 
 /// PANEL-RECIBOS-LOTE: the batch answers the row first and fills file gaps
-/// (live, then archived). FUENTE-UNICA-R4: the singular `mostrar_recibo`
-/// is table-only, so for gap ids the batch answers where the singular
-/// read returns `None` (pinned below); for row-backed ids both agree.
+/// (live, then archived). FUENTE-UNICA-S2 item 4b (one semantic): the
+/// batch is table-only like the singular read, so batch and singular
+/// agree for every id; legacy files answer only after the importer has
+/// backfilled them into the table (run once below).
 #[test]
-fn mostrar_recibos_en_lote_responde_fila_y_huecos() {
+fn mostrar_recibos_batch_matches_singular_table_only() {
     let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-lote");
     let lanzar = raiz.join(".lanzar");
     let archivo = lanzar.join("archivo").join("2026-12");
@@ -488,16 +489,14 @@ fn mostrar_recibos_en_lote_responde_fila_y_huecos() {
         proyectado.get("status").and_then(Value::as_str),
         Some("delivered")
     );
-    // Gap ids: the batch fills from files (live wins archived); the
-    // singular table-only read answers `None` (R4 divergence, by design).
-    let ambos = opcion(lote.get("T-AMBOS--PM-x--1").cloned().flatten());
-    assert_eq!(
-        ambos.get("status").and_then(Value::as_str),
-        Some("delivered")
-    );
-    let arch = opcion(lote.get("T-ARCH--PM-x--1").cloned().flatten());
-    assert_eq!(arch.get("status").and_then(Value::as_str), Some("closed"));
+    // Gap ids: both reads answer `None` from the table alone (the file
+    // fallback died with S2 item 4b); batch and singular agree.
     for nombre in ["T-AMBOS--PM-x--1", "T-ARCH--PM-x--1"] {
+        assert_eq!(
+            lote.get(nombre),
+            Some(&None),
+            "{nombre}: batch stays table-only"
+        );
         let pid = valor(PedidoId::nuevo(nombre));
         assert!(
             valor(mostrar_recibo(&base, &raiz, &pid)).is_none(),
@@ -506,6 +505,27 @@ fn mostrar_recibos_en_lote_responde_fila_y_huecos() {
     }
     assert_eq!(lote.get("T-ROTO--PM-x--1"), Some(&None));
     assert_eq!(lote.get("T-NADA--PM-x--1"), Some(&None));
+    // The importer run once backfills the legacy files into the table;
+    // from then on the same batch answers them, still batch == singular.
+    let mut base = base;
+    valor(relay_log::importar(&mut base, &raiz));
+    let lote = valor(mostrar_recibos(Some(&base), &raiz, &ids));
+    let ambos = opcion(lote.get("T-AMBOS--PM-x--1").cloned().flatten());
+    assert_eq!(
+        ambos.get("status").and_then(Value::as_str),
+        Some("delivered"),
+        "live file wins after import"
+    );
+    let arch = opcion(lote.get("T-ARCH--PM-x--1").cloned().flatten());
+    assert_eq!(arch.get("status").and_then(Value::as_str), Some("closed"));
+    for nombre in nombres {
+        let pid = valor(PedidoId::nuevo(nombre));
+        assert_eq!(
+            lote.get(nombre).cloned().flatten(),
+            valor(mostrar_recibo(&base, &raiz, &pid)),
+            "{nombre}: batch == singular after import"
+        );
+    }
 }
 
 /// FUENTE-UNICA-R1: `mostrar_todos` answers every id from the table first

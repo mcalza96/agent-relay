@@ -71,7 +71,7 @@ pub struct MundoReal<'a> {
     /// One open-PR listing per project per tick: every `pr_abierta`
     /// answer comes from this set, never from a GET per PR.
     abiertas: RefCell<BTreeMap<String, Option<BTreeSet<u64>>>>,
-    /// `gates.jsonl` rows per project, read once per tick.
+    /// Gate event rows per project, read once per tick.
     gates: RefCell<BTreeMap<String, Option<Vec<Value>>>>,
     /// `aprobaciones.jsonl` rows, read once per tick.
     firmas_cache: RefCell<Option<Vec<Value>>>,
@@ -92,7 +92,7 @@ impl MundoReal<'_> {
             .unwrap_or_default()
     }
 
-    /// A `gates.jsonl` row judges `head` with `resultado`.
+    /// A gate event row judges `head` with `resultado`.
     fn gate_resultado(filas: &Option<Vec<Value>>, head: &str, resultado: &str) -> bool {
         filas.as_ref().is_some_and(|f| {
             f.iter().any(|fila| {
@@ -131,18 +131,14 @@ impl MundoReal<'_> {
         lista
     }
 
-    /// `gates.jsonl` rows of the project, read once per tick.
+    /// Gate event rows of the project, read once per tick.
     fn filas_gate_lectura(&self, proyecto: &str) -> Option<Vec<Value>> {
         let nombre = Path::new(proyecto)
             .file_name()?
             .to_string_lossy()
             .into_owned();
-        let ruta = self.gestion().join(".sesiones").join("gates.jsonl");
-        if ruta.exists() && std::fs::metadata(&ruta).is_err() {
-            return None;
-        }
         Some(
-            leer_jsonl(&ruta)
+            relay_log::gate::rows_for(&self.gestion())
                 .into_iter()
                 .filter(|f| texto(f, "proyecto") == Some(nombre.as_str()))
                 .collect(),

@@ -141,7 +141,6 @@ fn base_row_without_file_counts_as_terminal_receipt() {
 /// claim row sustains the stuck wait while a delivery row does not.
 #[test]
 fn queue_stages_answer_from_base_rows() {
-    use relay_engine::proyeccion::leer_cola;
     use relay_engine::vida_lecturas::en_cola;
     let (_tmp, root) = inbox();
     stage_row(
@@ -166,15 +165,15 @@ fn queue_stages_answer_from_base_rows() {
     )
     .unwrap();
 
-    let cola = leer_cola(&root);
-    let nombres: Vec<&str> = cola.iter().map(|(n, _, _)| n.as_str()).collect();
+    let cola = relay_log::queue_at(&root);
+    let nombres: Vec<&str> = cola.iter().map(|e| e.name.as_str()).collect();
     assert!(
         nombres.contains(&"Q-1.json.claim") && nombres.contains(&"Q-3.json"),
         "{nombres:?}"
     );
     assert!(!nombres.iter().any(|n| n.contains("Q-2")), "{nombres:?}");
-    let q1 = cola.iter().find(|(n, _, _)| n == "Q-1.json.claim").unwrap();
-    assert_eq!(q1.2["session"], json!("ses_base"));
+    let q1 = cola.iter().find(|e| e.name == "Q-1.json.claim").unwrap();
+    assert_eq!(q1.data["session"], json!("ses_base"));
 
     assert_eq!(
         en_cola(&root, Some("Q-1"), None),
@@ -194,7 +193,6 @@ fn queue_stages_answer_from_base_rows() {
 /// queue file (table-first, like every other reader since R1).
 #[test]
 fn queue_row_wins_over_drifted_file_on_the_same_suffix() {
-    use relay_engine::proyeccion::leer_cola;
     let (_tmp, root) = inbox();
     stage_row(
         &root,
@@ -209,9 +207,9 @@ fn queue_row_wins_over_drifted_file_on_the_same_suffix() {
         json!({"id": "Q-1", "status": "launching", "session": "ses_file"}).to_string(),
     )
     .unwrap();
-    let cola = leer_cola(&root);
+    let cola = relay_log::queue_at(&root);
     assert_eq!(cola.len(), 1, "{cola:?}");
-    assert_eq!(cola[0].2["session"], json!("ses_base"));
+    assert_eq!(cola[0].data["session"], json!("ses_base"));
 }
 
 /// Item 4: a fileless claim row past its deadline expires through the

@@ -49,9 +49,16 @@ fn raiz_en_base(base: &Connection) -> Option<PathBuf> {
     archivo.parent()?.parent().map(Path::to_path_buf)
 }
 
-/// Con `eventos` vacia, trae primero el estado legacy (RUST-21).
+/// Con `eventos` sin hechos de pedidos, trae primero el estado legacy
+/// (RUST-21). Gate facts (`gate.finished`, FUENTE-UNICA-S5) do not count:
+/// a database born from a gate run must still import the legacy receipts
+/// before the first real event, exactly like an empty database did.
 fn auto_importar(base: &mut Connection) -> Result<(), Error> {
-    let total: i64 = base.query_row("SELECT COUNT(*) FROM eventos", [], |fila| fila.get(0))?;
+    let total: i64 = base.query_row(
+        "SELECT COUNT(*) FROM eventos WHERE tipo <> ?1",
+        [crate::gate::TIPO],
+        |fila| fila.get(0),
+    )?;
     if total == 0 {
         if let Some(raiz) = raiz_en_base(base) {
             crate::importar::importar(base, &raiz)?;

@@ -1,0 +1,640 @@
+//! PODA-PAREJA: a receipt reaching a final state retires its worktree and
+//! local branch (motor effect, `cerrar` guards), orphan worktrees are swept
+//! once per tick, and build caches have a machine cap with LRU trim that
+//! never touches a live dev's `target`.
+//!
+//! Fixture: a real repository (bare `origin`, app checkout pushed to
+//! `main`, the managed dev worktree on `dev/<ID>` with one commit, its
+//! launch record and `delivered` receipt), like the `cerrar` CLI tests.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const ID: &str = "TK-1--PM-a--001";
+
+fn correr(dir: &Path, prog: &str, args: &[&str]) -> Result<String, String> {
+    let o = Command::new(prog)
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !o.status.success() {
+        return Err(format!(
+            "{prog} {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+struct Mundo {
+    _tmp: tempfile::TempDir,
+    base: PathBuf,
+    app: PathBuf,
+    gestion: PathBuf,
+    root: PathBuf,
+    dir: PathBuf,
+    rama: String,
+}
+
+impl Mundo {
+    /// One delivered request. With `integrado`, its commit also reaches
+    /// `origin/main` (the merge landed); without it, only the branch is
+    /// pushed. `session` is the launch entry's session (`""` = the dev is
+    /// gone; a named `ses_…` session counts as alive, fail closed).
+    fn nuevo(session: &str, integrado: bool) -> Result<Self, String> {
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let base = std::fs::canonicalize(tmp.path()).map_err(|e| e.to_string())?;
+        let app = base.join("app");
+        let gestion = base.join("gestion");
+        let root = gestion.join("inbox");
+        std::fs::create_dir_all(root.join(".lanzar")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(app.join(".agent-relay")).map_err(|e| e.to_string())?;
+        std::fs::write(
+            app.join(".agent-relay").join("proyecto.toml"),
+            format!(
+                "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"target\"]\n",
+                gestion.display()
+            ),
+        )
+        .map_err(|e| e.to_string())?;
+        let remoto = base.join("origin.git");
+        let remoto_s = remoto.to_string_lossy().to_string();
+        std::fs::create_dir_all(&app).map_err(|e| e.to_string())?;
+        correr(&base, "git", &["init", "-q", "--bare", "origin.git"])?;
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "t@example.test"],
+            &["config", "user.name", "T"],
+            &["config", "core.hooksPath", "/dev/null"],
+            &["remote", "add", "origin", &remoto_s],
+            &["commit", "-q", "--allow-empty", "-m", "base"],
+            &["push", "-q", "origin", "main"],
+            &["fetch", "-q", "origin"],
+        ] {
+            correr(&app, "git", args)?;
+        }
+        let base_sha = correr(&app, "git", &["rev-parse", "HEAD"])?;
+        let dir = base.join(".scrum-worktrees").join("app").join(ID);
+        let rama = format!("dev/{ID}");
+        let dir_s = dir.to_string_lossy().to_string();
+        correr(
+            &app,
+            "git",
+            &["worktree", "add", "-q", "-b", &rama, &dir_s, "main"],
+        )?;
+        std::fs::write(dir.join("hecho.txt"), "x").map_err(|e| e.to_string())?;
+        correr(&dir, "git", &["add", "hecho.txt"])?;
+        correr(&dir, "git", &["commit", "-q", "-m", "entrega"])?;
+        correr(&dir, "git", &["push", "-q", "origin", &rama])?;
+        let tip = correr(&dir, "git", &["rev-parse", "HEAD"])?;
+        if integrado {
+            correr(
+                &app,
+                "git",
+                &["push", "-q", "origin", &format!("{tip}:refs/heads/main")],
+            )?;
+            correr(&app, "git", &["fetch", "-q", "origin"])?;
+        }
+        std::fs::create_dir_all(dir.join("target")).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("target").join("blob.o"), b"output").map_err(|e| e.to_string())?;
+        let app_s = app.to_string_lossy().to_string();
+        let entry = json!({"id": ID, "project": app_s, "branch": rama, "base": base_sha,
+            "gestion": gestion.to_string_lossy(), "directory": dir_s, "session": session,
+            "ticket": "TK-1", "pm": "PM-a"});
+        let gitdir = app.join(".git").join("worktrees").join(ID);
+        std::fs::write(gitdir.join("scrum-dev.json"), entry.to_string())
+            .map_err(|e| e.to_string())?;
+        std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n"))
+            .map_err(|e| e.to_string())?;
+        let mut recibo = entry.clone();
+        recibo["status"] = json!("delivered");
+        recibo["commit"] = json!(tip);
+        std::fs::write(
+            root.join(".lanzar").join(format!("{ID}.delivery")),
+            recibo.to_string(),
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Mundo {
+            _tmp: tmp,
+            base,
+            app,
+            gestion,
+            root,
+            dir,
+            rama,
+        })
+    }
+
+    /// The receipt reaches `discarded` through the single writer
+    /// (`recibo_escritor`), the way a repair or `descartar` writes it.
+    fn descartar_por_escritor(&self) -> Result<Value, String> {
+        let cambio = relay_request::recibo_escritor::Cambio {
+            a: Some("discarded".to_string()),
+            ..Default::default()
+        };
+        relay_request::recibo_escritor::actualizar(&self.root, ID, &cambio, "poda-test")
+    }
+
+    fn rama_existe(&self) -> bool {
+        correr(
+            &self.app,
+            "git",
+            &[
+                "rev-parse",
+                "--verify",
+                &format!("refs/heads/{}", self.rama),
+            ],
+        )
+        .is_ok()
+    }
+}
+
+// Criterion: a receipt moving to `discarded` through the single writer
+// retires its worktree and local branch on the motor effect.
+#[test]
+fn discarded_por_el_escritor_unico_retira_worktree_y_rama() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    let hecho = m.descartar_por_escritor()?;
+    assert_eq!(hecho["status"], json!("discarded"), "{hecho}");
+    let lineas = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    assert!(!m.dir.exists(), "the worktree goes: {lineas:?}");
+    assert!(!m.rama_existe(), "the local branch goes: {lineas:?}");
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("worktree")),
+        "the removal is reported: {lineas:?}"
+    );
+    Ok(())
+}
+
+// Criterion: with a live session the final receipt's worktree is kept and
+// the reason is reported.
+#[test]
+fn discarded_con_sesion_viva_conserva_y_informa() -> Result<(), String> {
+    let m = Mundo::nuevo("ses_viva123", true)?;
+    m.descartar_por_escritor()?;
+    let lineas = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    assert!(m.dir.is_dir(), "a live session keeps the worktree");
+    assert!(m.rama_existe(), "and its branch");
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("live session")),
+        "the keep is reported with its reason: {lineas:?}"
+    );
+    Ok(())
+}
+
+// Criterion (sweep plan): `discarded` is a final state for the sweep, in
+// either spelling.
+#[test]
+fn plan_sweep_treats_discarded_as_final() {
+    use relay_engine::recursos::{plan_sweep, Candidate};
+    for estado in ["discarded", "descartado"] {
+        let rows = plan_sweep(
+            vec![Candidate {
+                directory: PathBuf::from("/wt-x"),
+                request: Some(ID.into()),
+                status: Some(estado.into()),
+            }],
+            &|_| false,
+            &|_| false,
+        );
+        assert_eq!(rows[0].action, "free-all", "{estado}: {}", rows[0].action);
+    }
+}
+
+// Guard (`cerrar`'s): uncommitted changes keep the worktree, reported.
+#[test]
+fn discarded_con_cambios_sin_commit_conserva_y_informa() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
+    m.descartar_por_escritor()?;
+    let lineas = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    assert!(m.dir.is_dir(), "dirty worktree stays: {lineas:?}");
+    assert!(
+        m.dir.join("suelto.txt").is_file(),
+        "the uncommitted file stays"
+    );
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("uncommitted")),
+        "the keep is reported: {lineas:?}"
+    );
+    Ok(())
+}
+
+// Guard: an unpushed, unintegrated commit keeps the branch (it holds the
+// commits); the worktree still goes.
+#[test]
+fn discarded_con_commit_fuera_de_main_conserva_solo_la_rama() -> Result<(), String> {
+    let m = Mundo::nuevo("", false)?;
+    m.descartar_por_escritor()?;
+    let lineas = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    assert!(!m.dir.exists(), "the worktree goes: {lineas:?}");
+    assert!(m.rama_existe(), "the branch holds the commit: {lineas:?}");
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("branch kept")),
+        "{lineas:?}"
+    );
+    Ok(())
+}
+
+fn sin_recibo(m: &Mundo) -> Result<(), String> {
+    std::fs::remove_file(m.root.join(".lanzar").join(format!("{ID}.delivery")))
+        .map_err(|e| e.to_string())
+}
+
+// Criterion: an orphan worktree whose branch is already in main is swept.
+#[test]
+fn huerfano_sin_recibo_con_rama_en_main_es_barrido() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    sin_recibo(&m)?;
+    assert!(m.dir.is_dir());
+    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    assert!(!m.dir.exists(), "swept: {lineas:?}");
+    assert!(!m.rama_existe(), "branch swept too: {lineas:?}");
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("worktree")),
+        "{lineas:?}"
+    );
+    Ok(())
+}
+
+// Guard: an orphan whose branch never reached main is kept and reported.
+#[test]
+fn huerfano_sin_recibo_con_rama_fuera_de_main_se_conserva() -> Result<(), String> {
+    let m = Mundo::nuevo("", false)?;
+    sin_recibo(&m)?;
+    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    assert!(m.dir.is_dir(), "kept: {lineas:?}");
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("not in origin/main")),
+        "{lineas:?}"
+    );
+    Ok(())
+}
+
+// Criterion: an orphan with a final receipt but no launch entry (a repair
+// discarded it) is swept through its marker.
+#[test]
+fn huerfano_con_recibo_final_sin_entrada_es_barrido() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    m.descartar_por_escritor()?;
+    std::fs::remove_file(m.root.join(".lanzar").join("log")).map_err(|e| e.to_string())?;
+    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    assert!(!m.dir.exists(), "swept through the marker: {lineas:?}");
+    assert!(!m.rama_existe(), "{lineas:?}");
+    Ok(())
+}
+
+// Criterion: caches over the cap trim LRU down to the cap, never touching
+// a protected (live dev) target.
+#[test]
+fn cache_trim_recorta_lru_y_respeta_protegidos() {
+    use relay_engine::recursos::{trim_build_caches, CacheCandidate};
+    let raiz = tempfile::tempdir().unwrap();
+    let crea = |nombre: &str, bytes: usize| {
+        let d = raiz.path().join(nombre);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("blob.o"), vec![7u8; bytes]).unwrap();
+        d
+    };
+    // Oldest is the protected live target; then two cache dirs, oldest first.
+    let protegido = crea("target-vivo", 6000);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let viejo = crea("cache-vieja", 2000);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let nuevo = crea("cache-nueva", 2000);
+    let lineas = trim_build_caches(
+        4500,
+        vec![
+            CacheCandidate {
+                dir: protegido.clone(),
+                protected: true,
+            },
+            CacheCandidate {
+                dir: viejo.clone(),
+                protected: false,
+            },
+            CacheCandidate {
+                dir: nuevo.clone(),
+                protected: false,
+            },
+        ],
+    );
+    assert!(protegido.join("blob.o").is_file(), "the live target stays");
+    assert!(!viejo.exists(), "LRU goes first: {lineas:?}");
+    assert!(!nuevo.exists(), "then the next until under cap: {lineas:?}");
+    assert!(
+        lineas.iter().any(|l| l.contains("over cap")),
+        "still over (only the protected dir is left) and reported: {lineas:?}"
+    );
+    // Under the cap nothing moves.
+    let chico = crea("cache-chica", 100);
+    let lineas = trim_build_caches(
+        4500,
+        vec![CacheCandidate {
+            dir: chico.clone(),
+            protected: false,
+        }],
+    );
+    assert!(lineas.is_empty(), "{lineas:?}");
+    assert!(chico.is_dir());
+}
+
+// The one machine key: `[topes] cache_build_max_gb` of the relay config dir.
+#[test]
+fn cache_build_max_gb_se_lee_de_la_config_de_maquina() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        relay_engine::cupo::cache_build_max_gb(Some(dir.path())),
+        None
+    );
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "[topes]\ncache_build_max_gb = 2.5\n",
+    )
+    .unwrap();
+    assert_eq!(
+        relay_engine::cupo::cache_build_max_gb(Some(dir.path())),
+        Some(2.5)
+    );
+    assert_eq!(
+        relay_engine::cupo::cache_build_max_bytes(Some(dir.path())),
+        Some(2_500_000_000)
+    );
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "[topes]\ncache_build_max_gb = 3\n",
+    )
+    .unwrap();
+    assert_eq!(
+        relay_engine::cupo::cache_build_max_bytes(Some(dir.path())),
+        Some(3_000_000_000)
+    );
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "[topes]\ncache_build_max_gb = 0\n",
+    )
+    .unwrap();
+    assert_eq!(
+        relay_engine::cupo::cache_build_max_gb(Some(dir.path())),
+        None,
+        "zero declares no cap"
+    );
+}
+
+struct Graba;
+
+impl relay_engine::daemon::Avisar for Graba {
+    fn avisar(&mut self, _r: &Path, _p: &str, _t: &str, _e: Option<&str>, _x: &str, _c: &str) {}
+}
+
+// Scope 4: a paused project's final prune still runs on the tick; the
+// launch side does not (no heartbeat, no rules for it).
+#[test]
+fn proyecto_pausado_poda_finales_en_el_tick() -> Result<(), String> {
+    use relay_engine::daemon::{tick, Tick, RELAY_PROCESOS_ALARMA, SIN_LATIDO_MIN};
+    let m = Mundo::nuevo("", true)?;
+    m.descartar_por_escritor()?;
+    let casa = m.base.join("casa");
+    std::fs::create_dir_all(&casa).map_err(|e| e.to_string())?;
+    std::fs::write(
+        casa.join("proyectos.toml"),
+        format!(
+            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n\
+             [[pausado]]\ngestion = \"{}\"\n",
+            m.app.display(),
+            m.gestion.display(),
+            m.gestion.display()
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    let fuente: Vec<(f64, f64)> = Vec::new();
+    let mut graba = Graba;
+    let reporte = tick(Tick {
+        casa: &casa,
+        ahora: 1_700_000_000.0,
+        sin_latido_min: SIN_LATIDO_MIN,
+        drenar: false,
+        fuente: &fuente,
+        avisos: &mut graba,
+        relay_procesos: 0,
+        relay_umbral: RELAY_PROCESOS_ALARMA,
+        legacy: None,
+        reconciliar: None,
+        motor: None,
+    });
+    assert!(
+        !m.dir.exists(),
+        "the paused project's final worktree is pruned on the tick"
+    );
+    assert!(!m.rama_existe(), "and its branch");
+    assert!(
+        reporte.proyectos.is_empty(),
+        "paused projects are not attended: {:?}",
+        reporte.proyectos
+    );
+    assert!(
+        !m.gestion
+            .join(".sesiones")
+            .join("motor")
+            .join("latido.json")
+            .exists(),
+        "no heartbeat: the tick does not run the paused project"
+    );
+    Ok(())
+}
+
+// Rework M-4100, point 1: an unreadable event base must not sweep
+// anything. Before the fix the receipt map came back empty on error,
+// every worktree looked receipt-less, and this orphan (tip already in
+// main, no live session) was retired.
+#[test]
+fn recibos_ilegibles_no_barren_nada() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    sin_recibo(&m)?;
+    // The event base exists but cannot be read: its receipts table is
+    // gone, so the enumeration query fails (the occupied/unreadable
+    // base of M-4100), while the file receipt was removed above.
+    let ruta = relay_log::ruta_db(&m.root);
+    {
+        let base = relay_log::conectar(&ruta).map_err(|e| e.to_string())?;
+        base.execute_batch("DROP TABLE recibos")
+            .map_err(|e| e.to_string())?;
+    }
+    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    assert!(
+        m.dir.is_dir(),
+        "unreadable receipts sweep nothing: {lineas:?}"
+    );
+    assert!(m.rama_existe(), "nor its branch: {lineas:?}");
+    assert!(lineas.is_empty(), "not even a line: {lineas:?}");
+    Ok(())
+}
+
+// Rework M-4100, point 1 (second guard): a freshly launched dev — no
+// `session` in its marker yet, tip still equal to its base and therefore
+// also in main — is kept, never swept.
+#[test]
+fn recien_lanzado_sin_session_y_sin_commit_propio_se_conserva() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    // Back to the base: no own commit, tip == base (still in origin/main).
+    correr(&m.dir, "git", &["reset", "--hard", "-q", "HEAD~1"])?;
+    sin_recibo(&m)?;
+    // The marker loses the `session` key entirely (unknown, not empty).
+    let gitdir = m.app.join(".git").join("worktrees").join(ID);
+    let ruta = gitdir.join("scrum-dev.json");
+    let mut marcador: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    marcador
+        .as_object_mut()
+        .expect("the marker is an object")
+        .remove("session");
+    std::fs::write(&ruta, marcador.to_string()).map_err(|e| e.to_string())?;
+    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    assert!(m.dir.is_dir(), "kept: {lineas:?}");
+    assert!(m.rama_existe(), "and its branch: {lineas:?}");
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("session unknown")),
+        "the keep is reported with its reason: {lineas:?}"
+    );
+    Ok(())
+}
+
+// Rework R3 (M-4112): the final-launch-entry proof reads no mailbox
+// queue file. A discard already lands as a terminal receipt, and a
+// terminal launch-log record is the same proof through `leer_registro`:
+// an orphan still at its base (no own commit), dev gone and no receipt
+// is swept on that record alone — the counterpart that keeps
+// `recien_lanzado_..._se_conserva` honest (open record, kept).
+#[test]
+fn huerfano_sin_commit_propio_con_entrada_final_en_el_registro_es_barrido() -> Result<(), String> {
+    let m = Mundo::nuevo("", true)?;
+    // Back to the base: no own commit, tip == base (still in origin/main).
+    correr(&m.dir, "git", &["reset", "--hard", "-q", "HEAD~1"])?;
+    sin_recibo(&m)?;
+    // No discarded queue file stands in the mailbox: the only final
+    // proof is the launch-log record's terminal status.
+    let cola_descartada = m.root.join(".lanzar").join(format!("{ID}.json.discarded"));
+    assert!(
+        !cola_descartada.exists(),
+        "no queue file stages the discard"
+    );
+    let ruta_log = m.root.join(".lanzar").join("log");
+    let mut entrada: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ruta_log).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    entrada["status"] = json!("discarded");
+    std::fs::write(&ruta_log, format!("{entrada}\n")).map_err(|e| e.to_string())?;
+    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    assert!(!m.dir.exists(), "swept on the final log record: {lineas:?}");
+    assert!(!m.rama_existe(), "branch swept too: {lineas:?}");
+    Ok(())
+}
+
+// Rework M-4100, point 2: the shared `[resources.cache]` store is
+// protected while a resource-slot holder lives; over the cap with a live
+// holder it is not trimmed and the keep is reported.
+#[test]
+fn cache_compartida_con_titular_de_slot_vivo_no_se_toca() -> Result<(), String> {
+    use relay_engine::lanzador::cupo_maquina::cache_candidates;
+    use relay_engine::ranuras::{dir_ranuras, take_slot};
+    let casa_slot = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let previo = std::env::var_os("HOME");
+    std::env::set_var("HOME", casa_slot.path());
+    let titular = take_slot(
+        &dir_ranuras(casa_slot.path()),
+        1,
+        std::time::Duration::from_millis(10),
+        &mut |_| {},
+    )
+    .map_err(|e| e.to_string())?;
+    let raiz = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let app = raiz.path().join("app");
+    let compartida = raiz.path().join("compartida");
+    std::fs::create_dir_all(app.join(".agent-relay")).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&compartida).map_err(|e| e.to_string())?;
+    std::fs::write(compartida.join("blob.o"), vec![7u8; 6000]).map_err(|e| e.to_string())?;
+    std::fs::write(
+        app.join(".agent-relay").join("proyecto.toml"),
+        format!(
+            "[resources]\nbuild_dirs = [\"target\"]\n\
+             [resources.cache]\ndir = \"{}\"\n",
+            compartida.display()
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    let gestion = raiz.path().join("gestion");
+    let candidatos = cache_candidates(&[(app.clone(), gestion)]);
+    let lineas = relay_engine::recursos::trim_build_caches(1000, candidatos);
+    drop(titular);
+    match previo {
+        Some(v) => std::env::set_var("HOME", v),
+        None => std::env::remove_var("HOME"),
+    }
+    assert!(
+        compartida.join("blob.o").is_file(),
+        "the shared cache in use is untouched: {lineas:?}"
+    );
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains("kept") && l.contains("over cap")),
+        "the keep over the cap is reported: {lineas:?}"
+    );
+    Ok(())
+}
+
+// Rework M-4100, point 3: a kept worktree is reported once per reason,
+// not on every tick; when the reason changes it is reported again.
+#[test]
+fn kept_no_se_repite_con_el_mismo_motivo() -> Result<(), String> {
+    let m = Mundo::nuevo("ses_viva123", true)?;
+    m.descartar_por_escritor()?;
+    let primera = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    assert!(
+        primera
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("live session")),
+        "first tick reports: {primera:?}"
+    );
+    let segunda = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    assert!(
+        !segunda.iter().any(|l| l.contains(ID)),
+        "same reason, next tick: silent: {segunda:?}"
+    );
+    assert!(m.dir.is_dir(), "still kept");
+    // The reason changes (session gone, worktree dirty): reported again.
+    let ruta_log = m.root.join(".lanzar").join("log");
+    let mut entrada: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ruta_log).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    entrada["session"] = json!("");
+    std::fs::write(&ruta_log, format!("{entrada}\n")).map_err(|e| e.to_string())?;
+    std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
+    let tercera = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    assert!(
+        tercera
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("uncommitted")),
+        "a new reason reports again: {tercera:?}"
+    );
+    Ok(())
+}

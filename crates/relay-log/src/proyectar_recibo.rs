@@ -22,6 +22,9 @@ use serde_json::Value;
 
 use crate::{Error, TIPO_LATIDO_CHECK};
 
+/// File suffix of a delivered receipt (the live stage of the queue).
+pub const DELIVERY_SUFFIX: &str = ".delivery";
+
 /// Sufijos que hoy leen los módulos Python de la cola.
 pub const SUFIJOS: [&str; 5] = [
     ".json",
@@ -141,31 +144,26 @@ fn fila_recibo(base: &Connection, id: &PedidoId) -> Result<Option<Value>, Error>
         })
 }
 
-/// Many receipts in one pass (PANEL-RECIBOS-LOTE): the table row first for
-/// every id; files only fill the gaps (ids without a row — legacy receipts
-/// the importer has not backfilled yet, and file-only fixtures without a
-/// base). Unknown ids map to `None`. Without `base` (no event DB yet) only
-/// the files answer: a reader never creates the DB.
-///
-/// FUENTE-UNICA-R4 note: the per-id [`mostrar_recibo`] is table-only since
-/// the write cut, so for a gap id this batch can answer where the singular
-/// read returns `None`. New readers should prefer the batch/enumerations
-/// inside relay-log for legacy gaps; the singular read is the strict
-/// table read.
+/// Many receipts in one pass (PANEL-RECIBOS-LOTE): the table row for
+/// every id, exactly what the per-id [`mostrar_recibo`] answers (one
+/// semantic since FUENTE-UNICA-S2 item 4b: the `recibos` table, with the
+/// importer run once backfilling any legacy file). Unknown ids map to
+/// `None`. Without `base` (no event DB yet) every id maps to `None`: a
+/// reader never creates the DB and the files no longer answer here — the
+/// fleet enumerations ([`mostrar_todos`], [`recibos_con_ruta`]) keep
+/// their legacy gap-fill for not-yet-imported files.
 pub fn mostrar_recibos(
     base: Option<&Connection>,
-    raiz: &Path,
+    _raiz: &Path,
     ids: &[PedidoId],
 ) -> Result<BTreeMap<String, Option<Value>>, Error> {
     let mut consulta = match base {
         Some(b) => Some(b.prepare("SELECT datos FROM recibos WHERE id = ?1")?),
         None => None,
     };
-    // The archive is walked at most once, and only when a row is missing.
-    let mut archivados: Option<BTreeMap<String, Vec<PathBuf>>> = None;
     let mut out = BTreeMap::new();
     for id in ids {
-        let mut valor = match consulta.as_mut() {
+        let valor = match consulta.as_mut() {
             Some(consulta) => {
                 let fila: Option<String> = consulta
                     .query_row([id.as_str()], |fila| fila.get(0))
@@ -178,32 +176,177 @@ pub fn mostrar_recibos(
             }
             None => None,
         };
-        if valor.is_none() {
-            valor = archivo_de(raiz, id, &mut archivados);
-        }
         out.insert(id.as_str().to_string(), valor);
     }
     Ok(out)
 }
 
-/// Live file first, then the archived one (the archive index is built at
-/// most once per batch and shared across ids).
-fn archivo_de(
+/// Grafts the ticket of the id prefix when the document carries none
+/// (`relay-request` applied this over its wrapper: every reader matches
+/// by `ticket`, and many receipts carry none).
+fn graft_ticket(id: &str, datos: &mut Value) {
+    if datos.get("ticket").and_then(Value::as_str).is_some() {
+        return;
+    }
+    let prefijo = id.split("--").next().unwrap_or("");
+    let mut bytes = prefijo.bytes();
+    let valido = matches!(bytes.next(), Some(b) if b.is_ascii_alphanumeric())
+        && prefijo
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-');
+    if valido {
+        if let Some(mapa) = datos.as_object_mut() {
+            mapa.insert("ticket".to_string(), Value::String(prefijo.to_string()));
+        }
+    }
+}
+
+/// The receipt of `id` under the inbox root `root`: the `recibos` table
+/// row first, the live `.delivery` file only for gap ids (no row yet —
+/// a legacy file the importer has not backfilled, or a fresh inbox
+/// without a base). This is the root-based reader that absorbed the old
+/// `recibo_escritor::leer_recibo` wrapper, gap-fill included, so its
+/// callers keep their exact answer; the strict pair [`mostrar_recibo`]/
+/// [`mostrar_recibos`] is table-only since FUENTE-UNICA-S2 item 4b and
+/// agrees for every id. Read-only: never creates the base.
+#[must_use]
+pub fn receipt_at(root: &Path, id: &str) -> Option<Value> {
+    let pid = PedidoId::nuevo(id).ok()?;
+    if let Some(base) = crate::connect_if_present(&crate::ruta_db(root)) {
+        if let Ok(Some(valor)) = mostrar_recibo(&base, root, &pid) {
+            return Some(valor);
+        }
+    }
+    leer_json(&ruta_recibo(root, pid.as_str(), DELIVERY_SUFFIX)).filter(Value::is_object)
+}
+
+/// The canonical live path of the receipt of `id` under `root`
+/// (`<root>/.lanzar/<id>` + [`DELIVERY_SUFFIX`]), whether or not the
+/// file exists.
+#[must_use]
+pub fn live_receipt_path(root: &Path, id: &str) -> PathBuf {
+    ruta_recibo(root, id, DELIVERY_SUFFIX)
+}
+
+/// Every receipt with its path, sorted by path, documents verbatim (no
+/// ticket graft): the enumeration the preview/reconcile readers consume
+/// exactly as stored. Root-based twin of [`receipts_with_path_at`].
+pub fn receipts_with_paths(
+    base: Option<&Connection>,
     raiz: &Path,
-    id: &PedidoId,
-    archivados: &mut Option<BTreeMap<String, Vec<PathBuf>>>,
-) -> Option<Value> {
-    let nombre = format!("{}.delivery", id.as_str());
-    if let Some(valor) = leer_json(&raiz.join(".lanzar").join(&nombre)) {
-        return Some(valor);
+) -> Result<Vec<(String, PathBuf, Value)>, Error> {
+    recibos_con_ruta(base, raiz)
+}
+
+/// Every receipt with its path under the inbox root `root`, sorted by
+/// path, ticket graft included: the root-based form of
+/// [`recibos_con_ruta`] for callers that hold only the root (the answer
+/// the deleted `relay-request` wrapper gave).
+#[must_use]
+pub fn receipts_with_path_at(root: &Path) -> Vec<(String, PathBuf, Value)> {
+    let base = crate::connect_if_present(&crate::ruta_db(root));
+    recibos_con_ruta(base.as_ref(), root)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, ruta, mut datos)| {
+            graft_ticket(&id, &mut datos);
+            (id, ruta, datos)
+        })
+        .collect()
+}
+
+/// The launch queue of the inbox root `root`: the root-based form of
+/// [`show_queue`] for callers that hold only the root.
+#[must_use]
+pub fn queue_at(root: &Path) -> Vec<QueueEntry> {
+    let base = crate::connect_if_present(&crate::ruta_db(root));
+    show_queue(base.as_ref(), root)
+}
+
+/// The queue entry of `id` under `root`, if the queue (table rows plus
+/// live files, inside `relay-log`) holds it at any stage.
+#[must_use]
+pub fn queue_entry_at(root: &Path, id: &str) -> Option<QueueEntry> {
+    queue_at(root)
+        .into_iter()
+        .find(|e| e.name.strip_suffix(&e.suffix).unwrap_or(&e.name) == id)
+}
+
+/// Ids with a terminal certificate under the inbox root `root`: a FINAL
+/// `.delivery` (live or archived) or a discarded queue record (live or
+/// archived). The walk lives here (FUENTE-UNICA-S2 item 4c) so the
+/// launch-log archiver never scans the queue directory itself.
+#[must_use]
+pub fn terminal_ids_at(root: &Path) -> std::collections::HashSet<String> {
+    let qdir = root.join(".lanzar");
+    let mut finales = std::collections::HashSet::new();
+    for base in [qdir.clone(), qdir.join("archivo")] {
+        let Ok(rd) = fs::read_dir(&base) else {
+            continue;
+        };
+        for e in rd.filter_map(|e| e.ok()) {
+            let p = e.path();
+            if p.is_dir() {
+                if let Ok(rd2) = fs::read_dir(&p) {
+                    for f in rd2.filter_map(|f| f.ok()) {
+                        nota_final(f.path(), &mut finales);
+                    }
+                }
+                continue;
+            }
+            nota_final(p, &mut finales);
+        }
     }
-    if archivados.is_none() {
-        *archivados = Some(indice_archivo(raiz));
+    finales
+}
+
+fn nota_final(p: PathBuf, finales: &mut std::collections::HashSet<String>) {
+    let nombre = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if let Some(pid) = nombre.strip_suffix(".json.discarded") {
+        finales.insert(pid.to_string());
+    } else if nombre.ends_with(DELIVERY_SUFFIX) {
+        if let Some(m) = leer_json(&p).and_then(|v| v.as_object().cloned()) {
+            let estado = m.get("status").and_then(Value::as_str).unwrap_or("");
+            let pid = m
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| nombre.trim_end_matches(DELIVERY_SUFFIX).to_string());
+            if crate::consultas::es_final(estado) {
+                finales.insert(pid);
+            }
+        }
     }
-    let indice = archivados.as_ref()?;
-    indice
-        .get(&nombre)
-        .and_then(|rutas| rutas.iter().find_map(|r| leer_json(r)))
+}
+
+/// The discarded queue records of the inbox root `root`, as
+/// `(request id, queue note)` sorted by file name. The legacy migration
+/// (`dev_worktree migrar-descartes`) reads these files by definition;
+/// the enumeration lives here so no caller walks `.lanzar` itself
+/// (FUENTE-UNICA-S2 item 4c).
+#[must_use]
+pub fn discarded_queue_at(root: &Path) -> Vec<(String, String)> {
+    let qdir = root.join(".lanzar");
+    let mut out = Vec::new();
+    if let Ok(rd) = fs::read_dir(&qdir) {
+        let mut nombres: Vec<String> = rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".json.discarded"))
+            .collect();
+        nombres.sort();
+        for nombre in nombres {
+            let id = nombre.trim_end_matches(".json.discarded").to_string();
+            let motivo = leer_json(&qdir.join(&nombre))
+                .and_then(|d| d.get("motivo").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_default();
+            out.push((id, motivo));
+        }
+    }
+    out
 }
 
 /// Every receipt document by id: the single enumeration behind the readers
@@ -518,26 +661,6 @@ fn id_de(ruta: &Path, datos: &Value) -> String {
         },
         str::to_string,
     )
-}
-
-/// Archived receipt files by name, each list in walk order.
-fn indice_archivo(raiz: &Path) -> BTreeMap<String, Vec<PathBuf>> {
-    let mut indice: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
-    let mut pila = vec![raiz.join(".lanzar").join("archivo")];
-    while let Some(dir) = pila.pop() {
-        let Ok(entradas) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entrada in entradas.flatten() {
-            let ruta = entrada.path();
-            if ruta.is_dir() {
-                pila.push(ruta);
-            } else if let Some(n) = ruta.file_name().and_then(|n| n.to_str()) {
-                indice.entry(n.to_string()).or_default().push(ruta.clone());
-            }
-        }
-    }
-    indice
 }
 
 fn leer_json(ruta: &Path) -> Option<Value> {

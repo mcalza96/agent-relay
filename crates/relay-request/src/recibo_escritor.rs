@@ -48,29 +48,6 @@ pub fn ruta_recibo(root: &Path, id: &PedidoId) -> PathBuf {
         .join(format!("{}.delivery", id.as_str()))
 }
 
-/// The live receipt of `id`: the `recibos` table first (through the single
-/// fallback `mostrar_recibo`, which fills gaps from the files), the live
-/// `.delivery` file only without an event base. Read-only: it never writes
-/// the base nor the files, and it never creates a missing event base. `None`
-/// without a legible receipt in either place.
-pub fn leer_recibo(root: &Path, id: &str) -> Option<Value> {
-    let pid = PedidoId::nuevo(id).ok()?;
-    let db = relay_log::ruta_db(root);
-    if db.is_file() {
-        if let Ok(base) = relay_log::conectar(&db) {
-            if let Ok(valor) = relay_log::mostrar_recibo(&base, root, &pid) {
-                if valor.is_some() {
-                    return valor;
-                }
-            }
-        }
-    }
-    std::fs::read_to_string(ruta_recibo(root, &pid))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .filter(Value::is_object)
-}
-
 fn movibles(a: &str) -> Option<&'static [&'static str]> {
     match a {
         "sin_entrega" => Some(&["encolado", "bloqueado", "lanzado", "en_gate"]),
@@ -226,10 +203,10 @@ pub fn actualizar_con(
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .unwrap_or(Value::Null),
-        // The receipt path reads through the single fallback (`leer_recibo`):
-        // a retry without a projected file still sees its native receipt,
+        // The receipt path reads through the single relay-log reader: a
+        // retry without a projected file still sees its native receipt,
         // so the compare-and-swap photo matches instead of refusing.
-        None => leer_recibo(root, id).unwrap_or(Value::Null),
+        None => relay_log::receipt_at(root, id).unwrap_or(Value::Null),
     };
     // CONS-MAQUINA R2: a write over an existing advanced receipt that
     // still has no stored projection (a legacy file/row the importer

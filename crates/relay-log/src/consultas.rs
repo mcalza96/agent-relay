@@ -361,6 +361,50 @@ pub fn recibos_de_linea(base: &Connection, linea: &str) -> Result<Vec<ReciboLine
     filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
+/// Every gate result row (FUENTE-UNICA-S5), oldest first: the `datos` of
+/// each `gate.finished` event, in arrival order. This is the single read
+/// door that replaced the `gates.jsonl` walk; the retention criterion is
+/// [`gate_rows_since`], applied by the readers that need a window.
+pub fn gate_rows(base: &Connection) -> Result<Vec<Value>, Error> {
+    gate_rows_filtered(base, None)
+}
+
+/// Gate rows whose run start (`inicio`, the event `ts`) is at or after
+/// `desde` (ISO text, lexicographic): the retention window over events
+/// that replaces pruning the live book into a second archive file.
+pub fn gate_rows_since(base: &Connection, desde: &str) -> Result<Vec<Value>, Error> {
+    gate_rows_filtered(base, Some(desde))
+}
+
+fn gate_row(fila: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let texto: String = fila.get(0)?;
+    serde_json::from_str::<Value>(&texto).map_err(|_| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            "gate event datos is not JSON".into(),
+        )
+    })
+}
+
+fn gate_rows_filtered(base: &Connection, desde: Option<&str>) -> Result<Vec<Value>, Error> {
+    match desde {
+        Some(desde) => {
+            let mut consulta =
+                base.prepare("SELECT datos FROM eventos WHERE tipo = ?1 AND ts >= ?2 ORDER BY id")?;
+            let filas =
+                consulta.query_map(rusqlite::params![crate::gate::TIPO, desde], gate_row)?;
+            filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
+        }
+        None => {
+            let mut consulta =
+                base.prepare("SELECT datos FROM eventos WHERE tipo = ?1 ORDER BY id")?;
+            let filas = consulta.query_map([crate::gate::TIPO], gate_row)?;
+            filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
+        }
+    }
+}
+
 /// ¿Cuantos estados finales cubre la consulta? (los tests clavan la lista).
 #[must_use]
 pub fn finales() -> &'static [&'static str] {
@@ -477,6 +521,11 @@ pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Erro
     let mut pedidos: Vec<String> = Vec::new();
     let mut firmas: Vec<Value> = Vec::new();
     for fila in &filas {
+        // Gate facts carry `pr` in their row but are not requests of the PR
+        // (FUENTE-UNICA-S5): the PR summary lists orders, not gate keys.
+        if fila.get("tipo").and_then(Value::as_str) == Some(crate::gate::TIPO) {
+            continue;
+        }
         let pedido = fila
             .get("pedido")
             .and_then(Value::as_str)

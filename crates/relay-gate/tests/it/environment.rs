@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_gate::book::veredicto_cosechable;
-use relay_gate::delivery::{book_path, deliver, full, green, FullRequest, Outcome, Request};
+use relay_gate::delivery::{deliver, full, green, FullRequest, Outcome, Request};
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::Path;
@@ -103,11 +103,7 @@ fn run_full(root: &Path, gestion: &Path, head: &str) -> relay_gate::delivery::Re
 }
 
 fn book(gestion: &Path) -> Vec<Value> {
-    std::fs::read_to_string(book_path(gestion))
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
+    relay_log::gate::rows_for(gestion)
 }
 
 /// A full-gate project dir inside its own temp root (the warm tree lives

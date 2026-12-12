@@ -123,7 +123,8 @@ pub fn pasar(
     // the same photo `guardar` compares against, with no derived `ticket`
     // injected and no per-id re-read.
     let base = crate::receipt_base::base(raiz);
-    for (id, ruta, datos) in relay_log::recibos_con_ruta(base.as_ref(), raiz).unwrap_or_default() {
+    for (id, ruta, datos) in relay_log::receipts_with_paths(base.as_ref(), raiz).unwrap_or_default()
+    {
         if ruta.parent() != Some(vivo.as_path()) {
             continue;
         }
