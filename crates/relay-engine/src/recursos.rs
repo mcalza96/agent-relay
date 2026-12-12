@@ -427,14 +427,10 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn receipt_of(root: &Path, id: &str) -> Option<Value> {
-    crate::receipt_base::show(root, id)
-}
-
 /// The launch entry and receipt of one request, if both still match.
 fn entry_and_receipt(root: &Path, id: &str, git: &dyn Git) -> Option<(Value, Value)> {
     let entry = crate::lanzamiento::entrada(root, id, git).ok()?;
-    let receipt = receipt_of(root, id)?;
+    let receipt = crate::receipt_base::show(root, id)?;
     Some((entry, receipt))
 }
 
