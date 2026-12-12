@@ -1,0 +1,356 @@
+//! Mailbox messages as events (FUENTE-UNICA-S3, plan step 3).
+//!
+//! Sends, acks, text annotations and archive moves are facts in the `eventos`
+//! table, keyed by mailbox in the `pedido` column. Like the `aviso`,
+//! `mandato` and `gate` facts, they never pass through the request state
+//! machine and never touch a projection: `registrar` never sees them. This
+//! module is the only writer; readers go through the fold doors below, and
+//! `relay-notify` renders the `<mailbox>.md` view from them (nobody reads the
+//! file by hand anymore).
+//!
+//! Event types (all under `pedido = "buzon:<mailbox>"`):
+//! - `mensaje.enviado`: one row, with sender, cell text and stamp. `vez`
+//!   disambiguates legacy duplicate ids (a pre-cut file may hold two `M-1`
+//!   rows, which `check` flags); live sends always use `vez = 0`.
+//! - `mensaje.ack`: the read stamp and actor; the first one wins, like the
+//!   old cell rewrite (re-acking a read row was a no-op).
+//! - `mensaje.anotado`: a full replacement cell text (the `reemplazar` note
+//!   and the grouped-fact suffix); the last one wins.
+//! - `mensaje.archivado`: the archive month; the row leaves the live view.
+//!
+//! The `datos` JSON never carries `ticket`/`pr` keys, so the generated
+//! `ticket`/`pr` columns stay out of the way (`v_pr` needs a non-null `pr`,
+//! and a `ticket` of `buzon:<name>` never matches a real ticket query).
+
+use rusqlite::{params, Connection};
+use serde_json::Value;
+
+use crate::Error;
+
+/// Event type of a sent message.
+pub const SENT: &str = "mensaje.enviado";
+/// Event type of a read acknowledgement.
+pub const ACK: &str = "mensaje.ack";
+/// Event type of a cell-text replacement.
+pub const NOTED: &str = "mensaje.anotado";
+/// Event type of an archive move.
+pub const ARCHIVED: &str = "mensaje.archivado";
+
+/// `pedido` key scoping every fact of a mailbox.
+#[must_use]
+pub fn key(mailbox: &str) -> String {
+    format!("buzon:{mailbox}")
+}
+
+/// A read stamp: when the row was acked and by whom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadMark {
+    /// Read cell (`bridge_now` stamp).
+    pub when: String,
+    /// Ack actor (empty for legacy rows without a stamp).
+    pub by: String,
+}
+
+/// One mailbox row folded from its events.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// `M-NNN` id.
+    pub id: String,
+    /// Mailbox holding it.
+    pub mailbox: String,
+    /// Sender of the `enviado` fact.
+    pub sender: String,
+    /// Cell text: last `anotado`, else the `enviado` text.
+    pub text: String,
+    /// Sent stamp of the `enviado` fact.
+    pub sent: String,
+    /// First `ack`, if any.
+    pub read: Option<ReadMark>,
+    /// Archive month (`YYYY-MM`), if archived.
+    pub archived_month: Option<String>,
+}
+
+fn field(data: &Value, name: &str) -> Result<String, Error> {
+    data.get(name)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| Error::Json {
+            motivo: format!("message fact without {name}"),
+        })
+}
+
+/// Numeric part of an `M-NNN` id, for ordering.
+fn number(id: &str) -> Option<i64> {
+    id.strip_prefix("M-")?.parse::<i64>().ok()
+}
+
+fn insert(
+    base: &Connection,
+    mailbox: &str,
+    kind: &str,
+    data: &Value,
+    actor: &str,
+    ts: &str,
+    origin: &str,
+) -> Result<bool, Error> {
+    let n = base.execute(
+        "INSERT OR IGNORE INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
+         VALUES(?1, NULL, ?2, ?3, ?4, ?5, ?6)",
+        params![key(mailbox), kind, data.to_string(), actor, ts, origin],
+    )?;
+    Ok(n > 0)
+}
+
+/// Records a sent message; false when this `(mailbox, id, vez)` was recorded.
+/// Live sends use `vez = 0`; the legacy importer counts one `vez` per
+/// same-id row so pre-cut duplicates survive as two rows.
+pub fn record_sent(
+    base: &Connection,
+    mailbox: &str,
+    id: &str,
+    sender: &str,
+    text: &str,
+    sent: &str,
+    vez: u32,
+) -> Result<bool, Error> {
+    let data = serde_json::json!({
+        "buzon": mailbox,
+        "id": id,
+        "sender": sender,
+        "text": text,
+        "sent": sent,
+    });
+    insert(
+        base,
+        mailbox,
+        SENT,
+        &data,
+        sender,
+        sent,
+        &format!("{SENT}:{mailbox}:{id}:{vez}"),
+    )
+}
+
+/// Records an ack; false when the message already had one (first ack wins).
+pub fn record_ack(
+    base: &Connection,
+    mailbox: &str,
+    id: &str,
+    when: &str,
+    by: &str,
+) -> Result<bool, Error> {
+    let data = serde_json::json!({
+        "buzon": mailbox,
+        "id": id,
+        "when": when,
+        "actor": by,
+    });
+    insert(
+        base,
+        mailbox,
+        ACK,
+        &data,
+        by,
+        when,
+        &format!("{ACK}:{mailbox}:{id}"),
+    )
+}
+
+/// Records a replacement cell text; false when this exact text was recorded.
+/// Callers only annotate unread rows (like the old file rewrite); the fold
+/// applies every annotation in arrival order, so the last one wins.
+pub fn record_noted(
+    base: &Connection,
+    mailbox: &str,
+    id: &str,
+    text: &str,
+    by: &str,
+    ts: &str,
+) -> Result<bool, Error> {
+    let data = serde_json::json!({
+        "buzon": mailbox,
+        "id": id,
+        "text": text,
+    });
+    insert(
+        base,
+        mailbox,
+        NOTED,
+        &data,
+        by,
+        ts,
+        &format!("{NOTED}:{mailbox}:{id}:{:x}", text_hash(text)),
+    )
+}
+
+/// 64-bit FNV-1a over the text: only disambiguates `origen`, never a secret.
+fn text_hash(text: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in text.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// Records an archive move to `month`; false when already archived.
+pub fn record_archived(
+    base: &Connection,
+    mailbox: &str,
+    id: &str,
+    month: &str,
+    by: &str,
+    ts: &str,
+) -> Result<bool, Error> {
+    let data = serde_json::json!({
+        "buzon": mailbox,
+        "id": id,
+        "mes": month,
+    });
+    insert(
+        base,
+        mailbox,
+        ARCHIVED,
+        &data,
+        by,
+        ts,
+        &format!("{ARCHIVED}:{mailbox}:{id}"),
+    )
+}
+
+/// Whether `mailbox` already holds any `mensaje.*` fact (the legacy-import
+/// guard: once seeded, the files are never parsed again).
+pub fn seeded(base: &Connection, mailbox: &str) -> Result<bool, Error> {
+    let found: Option<i64> = base
+        .query_row(
+            "SELECT 1 FROM eventos WHERE pedido = ?1 AND tipo LIKE 'mensaje.%' LIMIT 1",
+            [key(mailbox)],
+            |row| row.get(0),
+        )
+        .ok();
+    Ok(found.is_some())
+}
+
+struct Fact {
+    kind: String,
+    data: Value,
+}
+
+fn facts(base: &Connection, mailbox: &str) -> Result<Vec<Fact>, Error> {
+    let mut query =
+        base.prepare("SELECT tipo, datos FROM eventos WHERE pedido = ?1 ORDER BY id")?;
+    let rows = query.query_map([key(mailbox)], |row| {
+        let kind: String = row.get(0)?;
+        let text: String = row.get(1)?;
+        Ok((kind, text))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (kind, text) = row.map_err(Error::Sql)?;
+        let data: Value = serde_json::from_str(&text).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })?;
+        out.push(Fact { kind, data });
+    }
+    Ok(out)
+}
+
+/// Folds every fact of `mailbox` into rows, in numeric id order (arrival
+/// order within an id, so a legacy duplicate keeps both rows like the file).
+fn fold(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
+    let mut rows: Vec<Row> = Vec::new();
+    for fact in facts(base, mailbox)? {
+        match fact.kind.as_str() {
+            SENT => {
+                rows.push(Row {
+                    id: field(&fact.data, "id")?,
+                    mailbox: mailbox.to_string(),
+                    sender: field(&fact.data, "sender")?,
+                    text: field(&fact.data, "text")?,
+                    sent: field(&fact.data, "sent")?,
+                    read: None,
+                    archived_month: None,
+                });
+            }
+            ACK => {
+                let id = field(&fact.data, "id")?;
+                let when = field(&fact.data, "when")?;
+                let by = field(&fact.data, "actor")?;
+                for r in rows.iter_mut().filter(|r| r.id == id && r.read.is_none()) {
+                    r.read = Some(ReadMark {
+                        when: when.clone(),
+                        by: by.clone(),
+                    });
+                }
+            }
+            NOTED => {
+                let id = field(&fact.data, "id")?;
+                let text = field(&fact.data, "text")?;
+                for r in rows.iter_mut().filter(|r| r.id == id) {
+                    r.text = text.clone();
+                }
+            }
+            ARCHIVED => {
+                let id = field(&fact.data, "id")?;
+                let month = field(&fact.data, "mes")?;
+                for r in rows
+                    .iter_mut()
+                    .filter(|r| r.id == id && r.archived_month.is_none())
+                {
+                    r.archived_month = Some(month.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    rows.sort_by_key(|r| number(&r.id));
+    Ok(rows)
+}
+
+/// Live rows of `mailbox` (never archived), in numeric id order.
+pub fn live(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
+    Ok(fold(base, mailbox)?
+        .into_iter()
+        .filter(|r| r.archived_month.is_none())
+        .collect())
+}
+
+/// Every row of `mailbox`, live and archived, in numeric id order.
+pub fn all(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
+    fold(base, mailbox)
+}
+
+/// Archived rows of `mailbox`, in numeric id order.
+pub fn archived(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
+    Ok(fold(base, mailbox)?
+        .into_iter()
+        .filter(|r| r.archived_month.is_some())
+        .collect())
+}
+
+/// Mailboxes with at least one `mensaje.*` fact, ordered.
+pub fn mailboxes(base: &Connection) -> Result<Vec<String>, Error> {
+    let mut query = base.prepare(
+        "SELECT DISTINCT pedido FROM eventos WHERE pedido LIKE 'buzon:%' ORDER BY pedido",
+    )?;
+    let rows = query.query_map([], |row| row.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let pedido = row.map_err(Error::Sql)?;
+        if let Some(name) = pedido.strip_prefix("buzon:") {
+            out.push(name.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Highest numeric message id of `mailbox`, live or archived (0 when none).
+pub fn max_id(base: &Connection, mailbox: &str) -> Result<i64, Error> {
+    let mut max = 0_i64;
+    for r in fold(base, mailbox)? {
+        if let Some(n) = number(&r.id) {
+            max = max.max(n);
+        }
+    }
+    Ok(max)
+}

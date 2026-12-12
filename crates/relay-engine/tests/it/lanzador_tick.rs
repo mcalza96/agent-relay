@@ -111,6 +111,7 @@ fn fila(ticket: &str, motivo: Option<&str>) -> Fila {
         avisar: None,
         cumplidas: Vec::new(),
         alertas: Vec::new(),
+        espera_ajena: false,
     }
 }
 

@@ -285,3 +285,112 @@ fn escaped_backslash_before_pipe_stays_in_the_cell() {
     assert_eq!(msgs[0].text, "a \\\\| b \\| c");
     assert!(msgs[0].unread());
 }
+
+/// Characterization (FUENTE-UNICA-S3): archiving moves read rows out of the
+/// live view into the monthly archive view, byte-identical to the old file
+/// move (same headers, same rows, dedup by id on re-archive).
+#[test]
+fn archive_moves_read_rows_to_the_monthly_view() {
+    let dir = tempdir("avisos-archivo-");
+    let root = dir.path();
+    let mailbox = Mailbox::new(root, "PM-x").expect("mailbox");
+    let m1 = send_message(&mailbox, "dev-A", "[aviso] a", "T1");
+    send_message(&mailbox, "dev-B", "[aviso] b", "T2");
+    mailbox
+        .ack(std::slice::from_ref(&m1), "2026-11-04 11:00 +0000", "PM-x")
+        .expect("ack");
+    mailbox
+        .archive(&[(m1.clone(), "2026-11".to_string())])
+        .expect("archive");
+    let live = std::fs::read_to_string(root.join("PM-x.md")).expect("live view");
+    assert_eq!(
+        live,
+        "# Inbox of PM-x\n\
+         \n\
+         Messages to PM-x. Read the unread ones, act, then `inbox.py ack`. Never edit other rows.\n\
+         \n\
+         | Id | From | Sent | Message | Read |\n\
+         |---|---|---|---|---|\n\
+         | M-2 | dev-B | 2026-12-04 10:00 +0000 | [aviso] b | unread |\n"
+    );
+    let archivo = std::fs::read_to_string(root.join("archivo").join("PM-x-2026-11.md"))
+        .expect("archive view");
+    assert_eq!(
+        archivo,
+        "# Buzon PM-x (archivo 2026-11)\n\
+         \n\
+         | Id | De | Fecha | Texto | Leido |\n\
+         |---|---|---|---|---|\n\
+         | M-1 | dev-A | 2026-12-04 10:00 +0000 | [aviso] a | 2026-11-04 11:00 +0000 | PM-x |\n"
+    );
+    // Re-archiving is a no-op: the id never appends twice.
+    mailbox
+        .archive(&[(m1, "2026-11".to_string())])
+        .expect("re-archive");
+    let archivo2 = std::fs::read_to_string(root.join("archivo").join("PM-x-2026-11.md"))
+        .expect("archive view");
+    assert_eq!(archivo2, archivo);
+    // Unknown ids change nothing.
+    mailbox
+        .archive(&[("M-99".to_string(), "2026-11".to_string())])
+        .expect("unknown");
+    assert_eq!(
+        std::fs::read_to_string(root.join("PM-x.md")).expect("live view"),
+        live
+    );
+}
+
+/// Characterization (FUENTE-UNICA-S3): the `reemplazar` note rewrites the
+/// unread row and stamps it read, byte-identical to the old file rewrite
+/// (no actor stamp: the old rewrite left `ack_by` empty).
+#[test]
+fn rewrite_unread_applies_the_reemplazar_note() {
+    let dir = tempdir("avisos-nota-");
+    let root = dir.path();
+    let mailbox = Mailbox::new(root, "PM-x").expect("mailbox");
+    send_message(&mailbox, "dev-A", "[aviso] a", "T1");
+    assert!(mailbox
+        .rewrite_unread("M-1", Some(("2026-12-08 10:01 +0000", "")), |texto| {
+            format!("{texto} (sistema: reemplazado por M-2)")
+        })
+        .expect("rewrite"));
+    // A second rewrite of the now-read row changes nothing.
+    assert!(!mailbox
+        .rewrite_unread("M-1", Some(("2026-12-08 10:02 +0000", "")), |texto| {
+            format!("{texto} x")
+        })
+        .expect("rewrite"));
+    // Unknown ids change nothing.
+    assert!(!mailbox
+        .rewrite_unread("M-99", None, |texto| texto.to_string())
+        .expect("rewrite"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("PM-x.md")).expect("live view"),
+        "# Inbox of PM-x\n\
+         \n\
+         Messages to PM-x. Read the unread ones, act, then `inbox.py ack`. Never edit other rows.\n\
+         \n\
+         | Id | From | Sent | Message | Read |\n\
+         |---|---|---|---|---|\n\
+         | M-1 | dev-A | 2026-12-04 10:00 +0000 | [aviso] a (sistema: reemplazado por M-2) | 2026-12-08 10:01 +0000 |\n"
+    );
+}
+
+/// Characterization (FUENTE-UNICA-S3): the grouped-fact suffix appends to
+/// the unread row and leaves it unread.
+#[test]
+fn rewrite_unread_suffix_keeps_the_row_unread() {
+    let dir = tempdir("avisos-sufijo-");
+    let root = dir.path();
+    let mailbox = Mailbox::new(root, "PM-x").expect("mailbox");
+    send_message(&mailbox, "dev-A", "[aviso] a", "T1");
+    assert!(mailbox
+        .rewrite_unread("M-1", None, |texto| {
+            format!("{texto} · [aviso] b {{clase:x}}")
+        })
+        .expect("rewrite"));
+    let rows = mailbox.messages().expect("messages");
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].unread());
+    assert_eq!(rows[0].text, "[aviso] a · [aviso] b {clase:x}");
+}

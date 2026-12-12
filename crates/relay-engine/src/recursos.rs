@@ -199,14 +199,6 @@ pub fn temp_dirs_in(tmp: &Path, id: &str) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Temp dirs of one request: entries under `$TMPDIR` carrying the request
-/// id in the name.
-#[must_use]
-pub fn temp_dirs_for(id: &str) -> Vec<PathBuf> {
-    let tmp = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".to_string());
-    temp_dirs_in(Path::new(&tmp), id)
-}
-
 /// Removes the temp dirs of one request under `tmp`, returning the removed.
 pub fn remove_temp_dirs_in(tmp: &Path, id: &str) -> Vec<PathBuf> {
     let mut removed = Vec::new();
@@ -224,8 +216,7 @@ pub fn remove_temp_dirs(id: &str) -> Vec<PathBuf> {
     remove_temp_dirs_in(Path::new(&tmp), id)
 }
 
-/// Shortest rendering of a GB figure (`18.5`, not `18.500000`), like the
-/// Python `f"{n:g}"`.
+/// Shortest rendering of a GB figure (`18.5`, not `18.500000`).
 fn short(n: f64) -> String {
     if n == n.trunc() {
         format!("{}", n as u64)
@@ -436,14 +427,10 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn receipt_of(root: &Path, id: &str) -> Option<Value> {
-    crate::receipt_base::show(root, id)
-}
-
 /// The launch entry and receipt of one request, if both still match.
 fn entry_and_receipt(root: &Path, id: &str, git: &dyn Git) -> Option<(Value, Value)> {
     let entry = crate::lanzamiento::entrada(root, id, git).ok()?;
-    let receipt = receipt_of(root, id)?;
+    let receipt = crate::receipt_base::show(root, id)?;
     Some((entry, receipt))
 }
 

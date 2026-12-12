@@ -2,9 +2,9 @@
 //!
 //! All decisions are pure over an injected `ahora`; effects (killing the
 //! owner, writing the lease file) stay with the caller, so tests inject
-//! fakes. Fired and escalated deadlines persist in a state file: each
-//! deadline fires once and escalates once even when the process restarts
-//! between ticks.
+//! fakes. Fired and escalated deadlines persist
+//! in a state file: each deadline fires once and escalates once even when
+//! the process restarts between ticks.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BinaryHeap, HashMap};
@@ -12,7 +12,7 @@ use std::path::Path;
 
 use relay_core::reloj::{recortar, FuenteReposo};
 
-/// A lease file, as written by `consumer._escribir_plazo`.
+/// A lease file: owner pid plus lease end.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Arriendo {
     /// Owner pid.
@@ -24,8 +24,8 @@ pub struct Arriendo {
 impl Arriendo {
     /// Parses a lease file; `None` on missing, corrupt or shapeless content.
     ///
-    /// Shape rule: a dict with an integer `pid` and a numeric `fin`;
-    /// anything else is no lease.
+    /// A dict with an integer `pid` and a numeric `fin`; anything else is
+    /// no lease.
     #[must_use]
     pub fn leer(camino: &Path) -> Option<Self> {
         let texto = std::fs::read_to_string(camino).ok()?;
@@ -59,7 +59,7 @@ pub enum Causa {
 }
 
 impl Causa {
-    /// Log words of a takeover (`relevo g=N (causa)`).
+    /// Words of the `relevo` log line (`relevo g=N (causa)`).
     #[must_use]
     pub fn texto(self) -> &'static str {
         match self {
@@ -123,14 +123,6 @@ pub struct Plazo {
     pub fin_base: f64,
     /// Owner pid read from the file, when any.
     pub dueno: Option<i32>,
-}
-
-impl Plazo {
-    /// Effective end: the wall end pushed by every slept second.
-    #[must_use]
-    pub fn fin_efectivo(&self, dormido_s: f64) -> f64 {
-        self.fin_base + dormido_s
-    }
 }
 
 /// What a tick does with an expired deadline.

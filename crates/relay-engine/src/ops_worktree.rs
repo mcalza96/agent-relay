@@ -1,59 +1,18 @@
-//! `worktree.clasificar` and `worktree.retiro` ops (RUST-53B), plus the
-//! worktree family's config reads (RUST-93B1): mailboxes, effective topes
-//! and config validation, all resolved from disk so the nine
-//! `scripts/worktree/*.py` files stop importing `core.roles`/`core.thresholds`.
+//! `worktree.clasificar` and `worktree.retiro` ops, plus the worktree
+//! family's config reads: mailboxes, effective topes and config validation,
+//! all resolved from disk.
 //!
 //! Split from [`crate::ops`] by the 400-line cap: the bridge runs the `git`
 //! reads, the decision lives here so unit tests answer without processes.
 #![forbid(unsafe_code)]
 
-use relay_config::{proyecto, roles, ProyectoConfig};
+use relay_config::{dir_gestion, proyecto, resolver_base, roles, ProyectoConfig, ARCHIVO_UMBRALES};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Seconds per minute: the unit conversion `thresholds.SEG_POR_MIN` existed for.
 pub const SEG_POR_MIN: f64 = 60.0;
-// Quiet-line floor for the discard offer: single home is
-// `relay_config::topes::LINEA_QUIETA_MIN` (same machine constant the
-// unregistered-mail flag uses).
-
-/// Config file names the single reader looks for (`NOMBRES` in `core/config.py`).
-const NOMBRES: [&str; 3] = [
-    ".agent-relay/proyecto.toml",
-    ".agent-relay/local.toml",
-    ".scrum.toml",
-];
-/// Legacy thresholds file `thresholds.leer` still merges as a partial.
-const ARCHIVO_UMBRALES: &str = "umbrales.json";
-
-/// Directory whose config governs `desde` (mirrors `roles._raiz`: from a
-/// file its dirname, then up while no config file names it; the git checkout
-/// holding it is still checked, nothing above it is).
-pub(crate) fn resolver_base(desde: &Path) -> PathBuf {
-    let mut nivel = if desde.is_file() {
-        desde
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| desde.to_path_buf())
-    } else {
-        desde.to_path_buf()
-    };
-    loop {
-        if NOMBRES.iter().any(|nombre| nivel.join(nombre).is_file()) {
-            return nivel;
-        }
-        if nivel.join(".git").exists() {
-            return nivel;
-        }
-        match nivel.parent() {
-            Some(padre) => nivel = padre.to_path_buf(),
-            None => return nivel,
-        }
-    }
-}
-
-/// First line of a config recipe (what `merge_precheck._motivo` prints).
 fn primera_linea(texto: &str) -> String {
     texto.lines().next().unwrap_or("").trim().to_string()
 }
@@ -66,7 +25,7 @@ pub(crate) fn config_vigente(base: &Path) -> Result<ProyectoConfig, String> {
 
 /// `worktree.buzones` as a direct call: the mailboxes ({rol → buzon})
 /// under the config governing `base`. Fail-closed: a broken config is
-/// `Err(recipe)`, like the Python `ValueError` did.
+/// `Err(recipe)`.
 pub fn buzones(base: &Path) -> Result<BTreeMap<String, String>, String> {
     let config = config_vigente(base)?;
     let mapa = config.roles_vigentes();
@@ -83,28 +42,7 @@ pub fn buzones(base: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(buzones)
 }
 
-/// Management dir of `desde` for the legacy thresholds file (mirrors
-/// `thresholds._gestion_de`: an inbox belongs to its parent, a dir holding
-/// `umbrales.json` is its own, otherwise the config dir governs).
-fn dir_gestion(desde: &Path) -> PathBuf {
-    let abs = if desde.is_file() {
-        desde
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| desde.to_path_buf())
-    } else {
-        desde.to_path_buf()
-    };
-    if abs.file_name().is_some_and(|n| n == "inbox") {
-        abs.parent().map(Path::to_path_buf).unwrap_or(abs.clone())
-    } else if abs.join(ARCHIVO_UMBRALES).is_file() {
-        abs
-    } else {
-        resolver_base(desde)
-    }
-}
-
-/// A thresholds source is valid only as a whole (mirrors `_validar`): an
+/// A thresholds source is valid only as a whole: an
 /// unknown key, a non-number or a negative voids the entire file, which the
 /// caller then ignores in favour of the standing values.
 fn fuente_valida(fuente: &Map<String, Value>) -> bool {
@@ -116,10 +54,10 @@ fn fuente_valida(fuente: &Map<String, Value>) -> bool {
     })
 }
 
-/// Effective thresholds over `base` (mirrors `thresholds.leer`): defaults,
+/// Effective thresholds over `base`: defaults,
 /// then the legacy `umbrales.json` partial, then the merged `[topes]` of the
 /// TOML files (`legacy < local < propio`, `[project]` flattened first).
-/// A broken TOML file errors like the Python did; an unknown key or an
+/// A broken TOML file errors; an unknown key or an
 /// invalid value only voids its own table, with a stderr notice.
 fn topes_efectivos(base: &Path) -> Result<Map<String, Value>, String> {
     let dir = resolver_base(base);
@@ -149,7 +87,11 @@ fn topes_efectivos(base: &Path) -> Result<Map<String, Value>, String> {
         }
     }
     let mut tomes: Map<String, Value> = Map::new();
-    for nombre in NOMBRES {
+    for nombre in [
+        relay_config::proyecto::RUTA_CONFIG,
+        relay_config::proyecto::RUTA_LOCAL,
+        relay_config::proyecto::RUTA_RESERVA,
+    ] {
         let camino = dir.join(nombre);
         let texto = match std::fs::read_to_string(&camino) {
             Ok(texto) => texto,
@@ -215,8 +157,7 @@ pub fn topes(base: &Path) -> Result<Topes, String> {
     })
 }
 
-/// Busy-freshness threshold over `base` (`0` falls back to 900, like the
-/// Python `or`).
+/// Busy-freshness threshold over `base` (`0` falls back to 900).
 #[must_use]
 pub fn frescura_ocupada_s(base: &Path) -> f64 {
     topes(base)
@@ -227,8 +168,7 @@ pub fn frescura_ocupada_s(base: &Path) -> f64 {
 }
 
 /// `worktree.config_valida` as a direct call: `None` when the config
-/// governing `base` reads, else the first line of the recipe (what
-/// `merge_precheck` refused the merge with).
+/// governing `base` reads, else the first line of its recipe.
 pub fn config_valida(base: &Path) -> Option<String> {
     config_vigente(base).err()
 }

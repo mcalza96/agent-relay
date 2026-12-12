@@ -368,40 +368,29 @@ pub fn nombre_valido(buzon: &str) -> bool {
 ///
 /// Como `path_of` de `store.py`, el alias `PO` solo cambia el archivo vivo
 /// (al buzón que declara la config, `po_buzon`); el archivo y los filtros
-/// usan el nombre crudo.
+/// usan el nombre crudo. Desde FUENTE-UNICA-S3 las filas vienen de los
+/// hechos `mensaje.*` por las puertas del buzón; ningún archivo se abre.
 pub fn lee_buzon(gestion: &Path, buzon: &str, po_buzon: &str) -> Vec<Mensaje> {
     if !nombre_valido(buzon) {
         return Vec::new();
     }
     let vivo = if buzon == "PO" { po_buzon } else { buzon };
     let raiz = gestion.join("inbox");
-    let mut textos = Vec::new();
-    if let Ok(t) = fs::read_to_string(raiz.join(format!("{vivo}.md"))) {
-        textos.push(t);
+    let en_fila = |m: &relay_notify::format::Message| Mensaje {
+        id: m.id.clone(),
+        sender: m.sender.clone(),
+        sent: m.sent.clone(),
+        text: m.text.clone(),
+        read: m.read.clone(),
+    };
+    let mut salida = Vec::new();
+    if let Ok(mb) = relay_notify::mailbox::Mailbox::new(&raiz, vivo) {
+        salida.extend(mb.messages().unwrap_or_default().iter().map(en_fila));
     }
-    let archivos: Vec<_> = fs::read_dir(raiz.join("archivo"))
-        .map(|it| {
-            let mut v: Vec<_> = it
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_file())
-                .collect();
-            v.sort();
-            v
-        })
-        .unwrap_or_default();
-    for ruta in archivos {
-        let base = ruta.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if pm_archivado(base).is_some_and(|pm| pm == buzon) {
-            if let Ok(t) = fs::read_to_string(&ruta) {
-                textos.push(t);
-            }
-        }
+    if let Ok(mb) = relay_notify::mailbox::Mailbox::new(&raiz, buzon) {
+        salida.extend(mb.archived().unwrap_or_default().iter().map(en_fila));
     }
-    textos
-        .iter()
-        .flat_map(|t| t.lines().filter_map(parse_fila))
-        .collect()
+    salida
 }
 
 /// `pm` de `ARCHIVED`: el más largo entre `-AAAA-MM` y `-rescate-AAAA-MM-DD`.
@@ -430,29 +419,15 @@ pub fn pm_archivado(base: &str) -> Option<String> {
 }
 
 /// Buzones con filas vivas o archivadas, salvo `excluir`.
+///
+/// Desde FUENTE-UNICA-S3 los nombres vienen del listado del buzón (vistas
+/// más buzones con hechos); ningún archivo se abre aquí.
 pub fn buzones(gestion: &Path, excluir: Option<&str>) -> Vec<String> {
     let raiz = gestion.join("inbox");
-    let mut nombres = BTreeSet::new();
-    if let Ok(it) = fs::read_dir(&raiz) {
-        for e in it.flatten() {
-            let p = e.path();
-            if !p.is_file() || p.extension().is_none_or(|x| x != "md") {
-                continue;
-            }
-            if let Some(n) = p.file_stem().and_then(|n| n.to_str()) {
-                nombres.insert(n.to_string());
-            }
-        }
-    }
-    if let Ok(it) = fs::read_dir(raiz.join("archivo")) {
-        for e in it.flatten() {
-            if let Some(n) = e.path().file_name().and_then(|n| n.to_str()) {
-                if let Some(pm) = pm_archivado(n) {
-                    nombres.insert(pm);
-                }
-            }
-        }
-    }
+    let mut nombres: BTreeSet<String> = relay_notify::mailbox::mailboxes(&raiz)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     if let Some(x) = excluir {
         nombres.remove(x);
     }

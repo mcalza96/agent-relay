@@ -1,5 +1,5 @@
-//! The «Decisiones fuera del ticket» of the registered round (RUST-66 B):
-//! ports `register._decisiones_entrega` and `state._reporte`.
+//! The «Decisiones fuera del ticket» of the registered round: the section
+//! the dev writes in the report, and the report path of the ticket.
 
 use std::path::{Path, PathBuf};
 
@@ -112,6 +112,6 @@ pub fn ruta_reporte(entry: &serde_json::Value) -> Option<PathBuf> {
     let ticket = texto("ticket")
         .map(str::to_string)
         .or_else(|| texto("id").map(|i| i.split("--").next().unwrap_or(i).to_string()))?;
-    let tk = crate::merge_encolar::ruta_ticket(gestion, &ticket)?;
+    let tk = relay_config::ruta_ticket(gestion, &ticket)?;
     Some(tk.parent()?.parent()?.join("reports").join(tk.file_name()?))
 }

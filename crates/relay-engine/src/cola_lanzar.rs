@@ -1,16 +1,16 @@
-//! Launch queue (RUST-52): the open-request chokepoint and the machine quota.
+//! Launch queue: the open-request chokepoint and the machine quota.
 //!
 //! `pedido_abierto` decides whether a ticket is already queued (one ticket is
 //! never enqueued twice). The fair-share quota is `cupo::reparto`, the one
 //! rule. Pure over caller-resolved inputs: the
-//! motor state of each entry comes from `messaging.store` in Python and from
-//! the file-visible subset in the native gather.
+//! motor state of each entry comes from the file-visible subset in the
+//! native gather.
 
 #![forbid(unsafe_code)]
 
 use serde::{Deserialize, Serialize};
 
-/// Motor states, as `messaging.store.ESTADOS` plus the legacy readers.
+/// Motor states, plus the legacy readers.
 pub const ABIERTOS: &[&str] = &["lanzado", "en_gate", "encolado", "blocked"];
 /// Receipt states: only open without `--retry`.
 pub const CON_RECIBO: &[&str] = &[
@@ -24,7 +24,7 @@ pub const CON_RECIBO: &[&str] = &[
     "superseded",
     "excepcion",
 ];
-/// States with a PR (`messaging.store.CON_PR`): a request without a line
+/// States with a PR: a request without a line
 /// stops blocking its ticket once its PR exists (PR-SIN-LINEA-ABIERTA-YA-NO-FRENA).
 pub const CON_PR: &[&str] = &["registrado", "firmado", "mergeado"];
 /// Terminal motor states.
@@ -32,8 +32,8 @@ pub const TERMINALES: &[&str] = &["closed", "sin_entrega", "discarded", "superse
 /// Legacy reader states, still open.
 pub const LEGADO: &[&str] = &["vivo", "desconocido"];
 
-/// Motor states that keep a request alive for derivation (`records.VIVOS`
-/// plus the legacy readers, like `core.records.vivo`).
+/// Motor states that keep a request alive for derivation (plus the
+/// legacy readers).
 pub const VIVOS: &[&str] = &["lanzado", "en_gate", "vivo", "desconocido"];
 /// One queue entry with its resolved motor state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,7 +42,7 @@ pub struct EntradaCola {
     pub id: String,
     /// Ticket it was enqueued for, if any.
     pub ticket: Option<String>,
-    /// Resolved motor state (`store.estado_recibo` or the file-visible subset).
+    /// Resolved motor state (the file-visible subset).
     pub estado: String,
 }
 
@@ -58,7 +58,7 @@ pub fn abierto(estado: &str, retry: bool) -> bool {
         || (!retry && CON_RECIBO.contains(&estado))
 }
 
-/// Id of the first open request for `ticket`, like `launch_queue.pedido_abierto`.
+/// Id of the first open request for `ticket`.
 ///
 /// Queue files come first (sorted, as the glob), then the launch log; the
 /// first open entry wins. Callers pre-filter `.blocked` files when retrying.

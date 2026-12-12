@@ -5,8 +5,6 @@
 //! outputs (PR state, ancestor check, ticket state), so this module stays
 //! pure: the `notice` handler reads the network and the disk.
 
-use std::collections::HashMap;
-
 /// Evidence that the fact already resolved, or `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Evidencia(pub String);
@@ -174,102 +172,6 @@ pub fn evidencia_ticket(ticket: &str, estado: &str) -> Option<Evidencia> {
     }
 }
 
-/// Structured in-progress key: only a structured reference counts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClaveCurso {
-    pub repo: String,
-    pub num: u64,
-    pub sha: Option<String>,
-}
-
-/// Extracts the in-progress key; a bare number or prose ticket never counts.
-#[must_use]
-pub fn clave_en_curso(referencia: Option<&Referencia>) -> Option<ClaveCurso> {
-    match referencia {
-        Some(Referencia::Pr { repo, num, sha }) => Some(ClaveCurso {
-            repo: repo.clone(),
-            num: *num,
-            sha: sha.clone(),
-        }),
-        _ => None,
-    }
-}
-
-/// In-progress evidence over caller-provided facts.
-///
-/// `posteriores` are `(mailbox, id, text)` of `[encargo]` rows after `desde`;
-/// `mids_en_curso` are index keys `(mid, mailbox)` pointing at one;
-/// `devoluciones` are `(pid, pm, viva)` of returned receipts on this sha.
-#[must_use]
-pub fn hecho_en_curso(
-    referencia: Option<&Referencia>,
-    posteriores: &[(String, String, String)],
-    mids_en_curso: &[(String, String)],
-    devoluciones: &[(String, String, bool)],
-) -> Option<Evidencia> {
-    let clave = clave_en_curso(referencia)?;
-    let objeto = format!("{}#{}", clave.repo, clave.num);
-    let head = clave.sha.clone().unwrap_or_default();
-    for (buzon, id, _) in posteriores {
-        if mids_en_curso.iter().any(|(mid, b)| mid == id && b == buzon) {
-            return Some(Evidencia(format!(
-                "compromiso en curso {buzon} {id} para {objeto}@{head}"
-            )));
-        }
-    }
-    if !head.is_empty() {
-        let marca = format!("[pr:{objeto}@{head}]");
-        for (buzon, id, texto) in posteriores {
-            if texto.contains(&marca) {
-                return Some(Evidencia(format!(
-                    "compromiso en curso {buzon} {id} con {marca}"
-                )));
-            }
-        }
-    }
-    for (pid, pm, viva) in devoluciones {
-        if *viva {
-            return Some(Evidencia(format!(
-                "devolución vigente {pid} de {pm} en {objeto}@{head}"
-            )));
-        }
-    }
-    None
-}
-
-/// One reminder input row.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct Par {
-    pub buzon: String,
-    pub id: String,
-    pub texto: String,
-}
-
-/// `(vigentes, resueltos)` over reminder rows.
-///
-/// `consultar` maps a reference to its resolution evidence; `en_curso`
-/// maps it to in-progress evidence. Both fail-open to `None` on doubt.
-pub fn revisar<F, G>(pares: &[Par], consultar: F, en_curso: G) -> (Vec<Par>, Vec<(Par, Evidencia)>)
-where
-    F: Fn(Option<&Referencia>) -> Option<Evidencia>,
-    G: Fn(Option<&Referencia>) -> Option<Evidencia>,
-{
-    let mut vigentes = Vec::new();
-    let mut resueltos = Vec::new();
-    for par in pares {
-        let referencia = referencia_de(Some(&par.texto));
-        let evidencia = consultar(referencia.as_ref()).or_else(|| en_curso(referencia.as_ref()));
-        match evidencia {
-            Some(evidencia) => resueltos.push((par.clone(), evidencia)),
-            None => vigentes.push(par.clone()),
-        }
-    }
-    (vigentes, resueltos)
-}
-
-/// Memo of PR states within one pass: a single query per PR.
-pub type MemoPr = HashMap<(String, u64), String>;
-
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod pruebas {
@@ -295,34 +197,5 @@ mod pruebas {
         );
         assert_eq!(referencia_de(Some("sin referencia")), None);
         assert_eq!(referencia_de(None), None);
-    }
-
-    #[test]
-    fn revisar_separa_vigentes() {
-        let pares = vec![
-            Par {
-                buzon: "PM-x".to_string(),
-                id: "M-1".to_string(),
-                texto: "mira repo#7".to_string(),
-            },
-            Par {
-                buzon: "PM-x".to_string(),
-                id: "M-2".to_string(),
-                texto: "hola".to_string(),
-            },
-        ];
-        let (vigentes, resueltos) = revisar(
-            &pares,
-            |referencia| referencia.map(|_| Evidencia("PR repo#7 merged".to_string())),
-            |_| None,
-        );
-        assert_eq!(vigentes.len(), 1);
-        assert_eq!(resueltos.len(), 1);
-    }
-
-    #[test]
-    fn curso_solo_clave_estructurada() {
-        assert_eq!(clave_en_curso(None), None);
-        assert_eq!(clave_en_curso(referencia_de(Some("hola")).as_ref()), None);
     }
 }

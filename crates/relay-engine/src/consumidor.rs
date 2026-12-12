@@ -1,9 +1,9 @@
-//! The consumer event for the native wake of a consumer (the gate
-//! drainer). The lease decision is [`crate::plazos::decidir`]; this module
-//! resolves the owner's life, kills an expired live owner, bumps the
-//! generation and launches unless an owner is in force.
+//! The consumer event: the native wake of a consumer (the gate drainer).
+//! The lease decision is [`crate::plazos::decidir`]; this module resolves
+//! the owner's life, kills an expired live owner, bumps the generation and
+//! launches unless an owner is in force.
 //!
-//! The flock file holds only the owner's pid (one line).
+//! The flock file holds only the owner's pid: one line per take.
 
 use crate::plazos::{decidir, Arriendo, Decision};
 use std::io::{Read, Seek, Write};

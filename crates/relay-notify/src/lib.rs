@@ -9,6 +9,7 @@
 pub mod format;
 pub mod mailbox;
 pub mod outbox;
+pub(crate) mod semilla;
 pub mod sin_registro;
 
 pub use format::Message;
@@ -24,6 +25,9 @@ pub enum Error {
     /// SQLite (opening, ID reservation).
     #[error("outbox: {0}")]
     Sql(#[from] rusqlite::Error),
+    /// Event-log failure (mailbox facts live in `eventos.db` since FUENTE-UNICA-S3).
+    #[error("log: {0}")]
+    Log(#[from] relay_log::Error),
     /// Could not take the mailbox exclusive lock.
     #[error("lock: {0}")]
     Lock(String),

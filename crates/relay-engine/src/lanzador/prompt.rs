@@ -1,9 +1,6 @@
-//! The dev prompt the launcher hands to the harness (RUST-91A-LANZADOR L3):
-//! ports the text half of `launch._launch_entry` (close block, path
-//! rewrites, isolated-delivery or read-only instructions). Pure: every path
+//! The dev prompt the launcher hands to the harness: the close block, path
+//! rewrites, and read-only instructions. Pure: every path
 //! and command comes from the caller.
-
-use std::path::Path;
 
 /// What the prompt needs from the request and its worktree.
 pub struct Contexto<'a> {
@@ -30,48 +27,6 @@ pub struct Contexto<'a> {
 fn tiene_cierre(texto: &str, pm: &str) -> bool {
     (texto.contains("inbox send") || texto.contains("inbox.py send"))
         && texto.contains(&format!("--to {pm}"))
-}
-
-/// `_rutas_de_gestion`: a relative `head/rest` whose head is a gestion
-/// folder absent from the worktree becomes absolute under gestion.
-fn rutas_de_gestion(texto: &str, gestion: &str, worktree: &str) -> String {
-    let cs: Vec<char> = texto.chars().collect();
-    let mut out = String::with_capacity(texto.len());
-    let mut i = 0;
-    while i < cs.len() {
-        let previo_libre = i == 0 || {
-            let p = cs[i - 1];
-            !(relay_core::texto::es_palabra(p) || matches!(p, '/' | '.' | '~' | ':' | '-'))
-        };
-        if previo_libre && (cs[i].is_ascii_alphanumeric() || cs[i] == '_') {
-            let mut j = i + 1;
-            while j < cs.len()
-                && (relay_core::texto::es_palabra(cs[j]) || matches!(cs[j], '.' | '-'))
-            {
-                j += 1;
-            }
-            if j < cs.len() && cs[j] == '/' {
-                let cabeza: String = cs[i..j].iter().collect();
-                let mut k = j + 1;
-                while k < cs.len() && !(cs[k].is_whitespace() || "`'\")]".contains(cs[k])) {
-                    k += 1;
-                }
-                let ruta: String = cs[i..k].iter().collect();
-                if Path::new(gestion).join(&cabeza).is_dir()
-                    && !Path::new(worktree).join(&cabeza).exists()
-                {
-                    out.push_str(&format!("{}/{ruta}", gestion.trim_end_matches('/')));
-                } else {
-                    out.push_str(&ruta);
-                }
-                i = k;
-                continue;
-            }
-        }
-        out.push(cs[i]);
-        i += 1;
-    }
-    out
 }
 
 /// Absolute paths of the shared checkout point to the worktree; the inbox
@@ -118,7 +73,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
         )
     };
     texto = al_worktree(&texto, c.root, c.project, c.directorio);
-    texto = rutas_de_gestion(&texto, c.gestion, c.directorio);
+    texto = relay_config::rutas_de_gestion(&texto, c.gestion, c.directorio);
     let (id, dir, base) = (c.id, c.directorio, c.base);
     match c.solo_lectura {
         Some(cerrar) => texto.push_str(&format!(
@@ -153,8 +108,7 @@ mod pruebas {
     use super::*;
 
     /// The delivery line is the helper as given, typed once: the helper
-    /// already carries its interpreter, so a `python3` prefix doubled it
-    /// («python3 python3 …/scripts/relay.py dev_worktree entregar», 12-12).
+    /// already carries its interpreter, so a `python3` prefix doubled it.
     #[test]
     fn the_delivery_command_is_the_native_helper_without_a_python_prefix() {
         let c = Contexto {

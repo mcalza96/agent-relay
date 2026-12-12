@@ -6,11 +6,9 @@ gate that is adjusted until one known case passes stops measuring anything else.
 
 ## Estado de un gate
 
-No leas `gates.jsonl`/`gate-cola.jsonl` a mano: espera el aviso del gate; si dudas,
-`relay gate_cola estado <inbox|gestion> [G-NNN | PR-N | TICKET]…`. Imprime una línea por
-gate (o por clave; con PR/ticket, la del pedido más reciente) con estado, tests, fallos,
-duración, espera, sha y log. Salida 0 si encontró la clave, 2 si no. Es solo lectura: no
-corre nada ni drena la cola.
+No leas los hechos del gate a mano: espera el aviso del gate; si dudas,
+`relay panel` muestra la vista global en vivo (filas `gate.finished` de los
+eventos). Es solo lectura: no corre nada ni drena la cola.
 
 ## La fila de gates (GATE-SIMPLE)
 

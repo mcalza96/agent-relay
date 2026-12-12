@@ -1,9 +1,11 @@
-//! Single definitions behind `armar` (NR-ENGINE-PROYECCION): one owner file
-//! per shared reader or predicate of the projection. This test scans every
-//! `crates/*/src` tree and fails when a table `fn <name>` at a word boundary
-//! (the same shape as the acceptance `rg`) is defined outside its owner file.
+//! Single definitions (epic net-reduce): one owner list per shared `fn`.
+//! This test scans every `crates/*/src` tree and fails when a table
+//! `fn <name>` at a word boundary (the same shape as the acceptance `rg`)
+//! is defined outside its owner files. An empty owner list means the name
+//! must not be defined at all.
 //! `linea_activa` lives in `relay-request` (D9 del mapa); the engine only
 //! adapts its own `Diffs` to that owner's trait.
+//! Later tickets only add rows, never loosen one.
 
 #![allow(clippy::expect_used)]
 
@@ -24,6 +26,57 @@ const TABLE: &[(&str, &[&str])] = &[
         "es_sin_entrega",
         &["relay-engine/src/proyeccion/tickets.rs"],
     ),
+    // NR-ENGINE-MOTOR: receipt readers live in `receipt_base`; a wrapper
+    // with one of these names may only remain where named here (excluded
+    // files migrating later and same-named helpers of another kind).
+    (
+        "recibo",
+        &[
+            "relay-cli/src/cmd/dev_worktree_descartar.rs",
+            "relay-cli/src/cmd/dev_worktree_tras_merge.rs",
+            "relay-engine/src/aprobar.rs",
+            "relay-engine/src/revisar_aplicar.rs",
+        ],
+    ),
+    (
+        "leer_recibo",
+        &[
+            "relay-cli/src/cmd/dev_worktree_cerrar_pasos.rs",
+            "relay-engine/src/registro_pr.rs",
+        ],
+    ),
+    ("recibos", &["relay-log/src/compromiso.rs"]),
+    ("recibos_de", &["relay-engine/src/resuelto_io.rs"]),
+    ("temp_dirs_for", &[]),
+    ("ruta_dia", &[]),
+    ("fin_efectivo", &[]),
+    ("ok_dueno", &[]),
+    ("ruta_ticket", &["relay-config/src/rutas.rs"]),
+    ("raiz_inbox", &["relay-config/src/rutas.rs"]),
+    ("inbox_de", &["relay-config/src/rutas.rs"]),
+    ("dir_gestion", &["relay-config/src/rutas.rs"]),
+    ("resolver_base", &["relay-config/src/rutas.rs"]),
+    ("rutas_de_gestion", &["relay-config/src/rutas.rs"]),
+    // NR-ENGINE-DESPERTAR: time primitives live in `relay_core::tiempo`.
+    // `instante_de` and `civil_desde_dias` keep their same-named helpers
+    // of another domain (log receipts, observe metrics) where named here.
+    ("parsear_iso", &["relay-core/src/tiempo.rs"]),
+    ("iso_segundos", &["relay-core/src/tiempo.rs"]),
+    ("parsear_estampa", &["relay-core/src/tiempo.rs"]),
+    ("waketime_de", &["relay-core/src/tiempo.rs"]),
+    (
+        "instante_de",
+        &["relay-core/src/tiempo.rs", "relay-log/src/importar.rs"],
+    ),
+    (
+        "civil_desde_dias",
+        &[
+            "relay-core/src/tiempo.rs",
+            "relay-observe/src/metricas/fecha.rs",
+            "relay-observe/src/observar/formato.rs",
+        ],
+    ),
+    ("ahora_iso", &["relay-core/src/tiempo.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {
@@ -63,7 +116,7 @@ fn defines(line: &str, name: &str) -> bool {
 }
 
 #[test]
-fn each_projection_reader_is_defined_only_by_its_owner() {
+fn each_shared_definition_lives_only_in_its_owner() {
     let root = workspace_root();
     let mut files = vec![];
     collect_rs(&root.join("crates"), &mut files);
@@ -92,87 +145,28 @@ fn each_projection_reader_is_defined_only_by_its_owner() {
                             owner_hits.push(name);
                         }
                     } else {
-                        violations.push(format!("{rel}:{}: fn {name} outside its owner", i + 1));
+                        let esperado = if owners.is_empty() {
+                            "must not exist"
+                        } else {
+                            "outside its owner"
+                        };
+                        violations.push(format!("{rel}:{}: fn {name} {esperado}", i + 1));
                     }
                 }
             }
         }
     }
-    for (name, _) in TABLE {
-        assert!(
-            owner_hits.contains(name),
-            "owner of {name} defines no `fn {name}` (stale table?)"
-        );
-    }
-    assert!(
-        violations.is_empty(),
-        "duplicate projection definitions:\n{}",
-        violations.join("\n")
-    );
-}
-
-/// Single time primitives (NR-ENGINE-DESPERTAR): one definition each in
-/// `relay-core/src/tiempo.rs`, the same shape as the acceptance `rg` over
-/// `crates/relay-engine/src crates/relay-cli/src crates/relay-core/src`.
-/// Only the three measured trees are scanned: same-name helpers in other
-/// crates (`relay-log`'s `instante_de`, `relay-observe`'s civil dates) are
-/// different functions in another domain and stay out of this table.
-const TIEMPO: &[&str] = &[
-    "parsear_iso",
-    "iso_segundos",
-    "parsear_estampa",
-    "waketime_de",
-    "instante_de",
-    "civil_desde_dias",
-    "ahora_iso",
-];
-
-#[test]
-fn each_tiempo_primitive_is_defined_only_in_tiempo() {
-    let root = workspace_root();
-    let mut files = vec![];
-    for arbol in ["relay-engine/src", "relay-cli/src", "relay-core/src"] {
-        collect_rs(&root.join("crates").join(arbol), &mut files);
-    }
-    assert!(!files.is_empty(), "no source files scanned");
-
-    let mut violations: Vec<String> = vec![];
-    let mut owner_hits: Vec<&str> = vec![];
-    for file in &files {
-        let rel = file
-            .strip_prefix(root.join("crates"))
-            .unwrap_or(file)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let Ok(text) = std::fs::read_to_string(file) else {
-            continue;
-        };
-        for (i, line) in text.lines().enumerate() {
-            if line.trim_start().starts_with("//") {
-                continue;
-            }
-            for name in TIEMPO {
-                if defines(line, name) {
-                    if rel == "relay-core/src/tiempo.rs" {
-                        if !owner_hits.contains(name) {
-                            owner_hits.push(name);
-                        }
-                    } else {
-                        violations.push(format!("{rel}:{}: fn {name} outside its owner", i + 1));
-                    }
-                }
-            }
+    for (name, owners) in TABLE {
+        if !owners.is_empty() {
+            assert!(
+                owner_hits.contains(name),
+                "owner of {name} defines no `fn {name}` (stale table?)"
+            );
         }
     }
-    for name in TIEMPO {
-        assert!(
-            owner_hits.contains(name),
-            "owner of {name} defines no `fn {name}` (stale table?)"
-        );
-    }
     assert!(
         violations.is_empty(),
-        "duplicate time definitions:\n{}",
+        "duplicate definitions:\n{}",
         violations.join("\n")
     );
 }
