@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -19,6 +19,31 @@ pub const ENTORNO_SUITE: &[&str] = &["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE
 
 /// Timeout fallback in seconds when the caller passes none.
 pub const TOPE_POR_DEFECTO_S: u64 = 900;
+
+/// COLA-UNA-PUERTA: path of the queue row's log. When set, every byte a gate
+/// phase prints is appended there as it arrives, so a running gate can be
+/// followed instead of showing an empty log until it ends.
+pub const EN_VIVO: &str = "RELAY_GATE_EN_VIVO";
+
+/// The live log named by [`EN_VIVO`], opened for append; `None` when unset.
+fn en_vivo() -> Option<Arc<Mutex<std::fs::File>>> {
+    let ruta = std::env::var_os(EN_VIVO).filter(|v| !v.is_empty())?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(ruta)
+        .ok()
+        .map(|f| Arc::new(Mutex::new(f)))
+}
+
+/// Appends one line to the live log, if any (a phase header).
+pub fn anotar_en_vivo(linea: &str) {
+    if let Some(f) = en_vivo() {
+        if let Ok(mut f) = f.lock() {
+            let _ = writeln!(f, "{linea}");
+        }
+    }
+}
 
 /// Outcome of one bounded run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +204,7 @@ fn matar_arbol(raiz: i32) {
 fn leer_en<R: Read + Send + 'static>(
     tubo: Option<R>,
     buf: Arc<Mutex<Vec<u8>>>,
+    eco: Option<Arc<Mutex<std::fs::File>>>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let Some(mut tubo) = tubo else { return };
@@ -189,6 +215,9 @@ fn leer_en<R: Read + Send + 'static>(
                 Ok(n) => {
                     if let Ok(mut b) = buf.lock() {
                         b.extend_from_slice(&trozo[..n]);
+                    }
+                    if let Some(Ok(mut f)) = eco.as_ref().map(|e| e.lock()) {
+                        let _ = f.write_all(&trozo[..n]);
                     }
                 }
             }
@@ -262,8 +291,9 @@ pub fn correr(
     // so a failing phase's stdout (a `cargo fmt --check` diff) sits next to
     // its stderr at the end of the log, not above the whole run's stderr.
     let buf = Arc::new(Mutex::new(Vec::new()));
-    let lector_fuera = leer_en(salida_fuera, Arc::clone(&buf));
-    let lector_error = leer_en(salida_error, Arc::clone(&buf));
+    let eco = en_vivo();
+    let lector_fuera = leer_en(salida_fuera, Arc::clone(&buf), eco.clone());
+    let lector_error = leer_en(salida_error, Arc::clone(&buf), eco);
     let inicio = Instant::now();
     let mut expiro = false;
     loop {
