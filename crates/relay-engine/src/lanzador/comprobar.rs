@@ -123,10 +123,7 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
             project,
             &["rev-parse", &format!("refs/heads/{rama}^{{commit}}")],
         )?;
-        if self
-            .g(project, &["merge-base", "--is-ancestor", main, &punta])
-            .is_err()
-        {
+        if !relay_git::ancestro(self.git, project, main, &punta).unwrap_or(false) {
             relay_request::lineas_sync::sincronizar_linea(self.root, nombre, true)?;
         }
         Ok(rama)

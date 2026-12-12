@@ -37,10 +37,10 @@ pub fn integrado(
     tip: &str,
     base: &str,
 ) -> Result<(), String> {
-    match git.correr(project, &["merge-base", "--is-ancestor", tip, sha]) {
-        Ok(_) => return Ok(()),
+    match relay_git::ancestro(git, project, tip, sha) {
+        Ok(true) => return Ok(()),
         // rc 1 says nothing on stderr; any other failure explains itself.
-        Err(relay_git::Error::Git { detalle, .. }) if detalle.is_empty() => {}
+        Ok(false) => {}
         Err(_) => return Err("no se pudo comprobar la integración".into()),
     }
     let cherry = git
@@ -65,10 +65,7 @@ pub fn integrado(
 /// and its tree matches `tip`'s over every path delivered in `base..tip`.
 /// Anything git cannot answer (or a commit missing a hunk) is `false`.
 fn squash_integrado(git: &dyn Git, project: &Path, sha: &str, tip: &str, base: &str) -> bool {
-    if git
-        .correr(project, &["merge-base", "--is-ancestor", base, sha])
-        .is_err()
-    {
+    if !relay_git::ancestro(git, project, base, sha).unwrap_or(false) {
         return false;
     }
     let Ok(nombres) = git.correr(project, &["diff", "--name-only", base, tip]) else {

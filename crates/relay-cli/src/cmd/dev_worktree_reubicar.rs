@@ -111,8 +111,7 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
             }
             exigir_limpio(git, &dir)?;
             let sobre = correr(git, &project, &["rev-parse", MAIN])?;
-            let ancestro = ["merge-base", "--is-ancestor", &sobre, &commit];
-            if git.correr(&project, &ancestro).is_ok() {
+            if relay_git::ancestro(git, &project, &sobre, &commit).unwrap_or(false) {
                 return Ok(data);
             }
             let arbol = [
@@ -186,11 +185,18 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
         return Err("el worktree no quedó en la rama del pedido".into());
     }
     for k in ["sobre", "desde"] {
-        correr(
-            git,
-            &project,
-            &["merge-base", "--is-ancestor", texto(&p, k), &head],
-        )?;
+        // Propagating form: rc 1 fails with the same text `correr` produced.
+        match relay_git::ancestro(git, &project, texto(&p, k), &head) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(relay_git::Error::Git {
+                    args: format!("merge-base --is-ancestor {} {head}", texto(&p, k)),
+                    detalle: String::new(),
+                }
+                .to_string())
+            }
+            Err(e) => return Err(e.to_string()),
+        }
     }
     exigir_limpio(git, &dir)?;
     let mut reubicada = data

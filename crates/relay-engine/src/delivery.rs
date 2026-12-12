@@ -135,8 +135,9 @@ pub fn validate(
     } else if head != sha || sha == base {
         return Err("el commit entregado debe ser el HEAD nuevo del worktree".to_string());
     }
-    git.correr(&project, &["merge-base", "--is-ancestor", &base, &sha])
-        .map_err(|_| "el commit entregado no desciende de la base del pedido".to_string())?;
+    if !relay_git::ancestro(git, &project, &base, &sha).unwrap_or(false) {
+        return Err("el commit entregado no desciende de la base del pedido".to_string());
+    }
     crate::retoque::heal_for_delivery(git, &project, &dir)?;
     let mut errors: Vec<String> = dirty(git, &dir).err().into_iter().collect();
     let gestion = PathBuf::from(text(&entry, "gestion"));

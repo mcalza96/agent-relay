@@ -460,12 +460,8 @@ impl Mundo for MundoReal<'_> {
 
     fn arbol_de_main(&self, proyecto: &str, head: &str) -> Option<String> {
         let main = Self::git(proyecto, &["rev-parse", MAIN]).ok()?;
-        let al_dia = GitCli
-            .correr(
-                Path::new(proyecto),
-                &["merge-base", "--is-ancestor", &main, head],
-            )
-            .is_ok();
+        let al_dia =
+            relay_git::ancestro(&GitCli, Path::new(proyecto), &main, head).unwrap_or(false);
         if al_dia {
             return Self::git(proyecto, &["rev-parse", &format!("{head}^{{tree}}")]).ok();
         }

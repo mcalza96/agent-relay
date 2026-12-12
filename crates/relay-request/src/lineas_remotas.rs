@@ -28,11 +28,7 @@ pub fn borrar_rama_remota(project: &str, rama: &str) -> Result<Option<String>, S
         return Ok(None);
     };
     let integrada = git.correr(repo, &["rev-parse", MAIN]).is_ok_and(|main| {
-        git.correr(
-            repo,
-            &["merge-base", "--is-ancestor", remota.trim(), main.trim()],
-        )
-        .is_ok()
+        relay_git::ancestro(&git, repo, remota.trim(), main.trim()).unwrap_or(false)
     });
     if !integrada {
         return Ok(Some(FUERA_DE_MAIN.to_string()));

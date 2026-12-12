@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use relay_git::worktree::{self};
-use relay_git::{Git, GitCli};
+use relay_git::GitCli;
 
 use super::barrido::{dirty, scratch_index};
 use super::ordenes::{illegible, launch_records, order_terminal, real, receipts, text};
@@ -78,12 +78,7 @@ pub(crate) fn sweep_close(
     let integrated = !commit.is_empty()
         && estado == "delivered"
         && terminal
-        && GitCli
-            .correr(
-                Path::new(repo),
-                &["merge-base", "--is-ancestor", commit, REMOTE],
-            )
-            .is_ok();
+        && relay_git::ancestro(&GitCli, Path::new(repo), commit, REMOTE).unwrap_or(false);
     // Same table as the `worktree.barrido` engine op: close an integrated
     // delivery, discard a superseded one, remove a closed throwaway.
     let action = if !terminal {

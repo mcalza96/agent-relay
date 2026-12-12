@@ -319,13 +319,9 @@ impl Watcher {
             let Some(main) = fetched.get(item.repo.as_path()).and_then(Option::as_ref) else {
                 continue;
             };
-            let args = [
-                "merge-base",
-                "--is-ancestor",
-                view.head.as_str(),
-                main.as_str(),
-            ];
-            if git.correr(&item.repo, &args).is_err() {
+            if !relay_git::ancestro(git, &item.repo, view.head.as_str(), main.as_str())
+                .unwrap_or(false)
+            {
                 continue;
             }
             self.reported.insert(number);

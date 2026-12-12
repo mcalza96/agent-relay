@@ -78,13 +78,7 @@ pub fn mensaje_fusion(dueno_alternativo: &str, number: u64, vista: &VistaPr) -> 
 /// One approval over `a` covers `b` when their fusion with `main` yields
 /// the same tree, or when `b` only brought `a` up to date with main
 /// ([`solo_combina`]); on conflict or git failure, `false` (fail-closed).
-pub fn misma_fusion(
-    git: &(impl Git + ?Sized),
-    repo: &Path,
-    a: &str,
-    b: &str,
-    main: Option<&str>,
-) -> bool {
+pub fn misma_fusion(git: &dyn Git, repo: &Path, a: &str, b: &str, main: Option<&str>) -> bool {
     if a == b {
         return true;
     }
@@ -118,7 +112,7 @@ pub fn misma_fusion(
 /// already had. A conflict resolved by combining both sides keeps the
 /// approval; any line written anew asks for it again. Language-agnostic:
 /// it compares lines, never parses them. Any git failure: `false`.
-pub fn solo_combina(git: &(impl Git + ?Sized), repo: &Path, a: &str, b: &str, main: &str) -> bool {
+pub fn solo_combina(git: &dyn Git, repo: &Path, a: &str, b: &str, main: &str) -> bool {
     let Ok(padres) = git.correr(repo, &["rev-list", "--parents", "-n", "1", b]) else {
         return false;
     };
@@ -128,10 +122,7 @@ pub fn solo_combina(git: &(impl Git + ?Sized), repo: &Path, a: &str, b: &str, ma
         [_, p1, p2] if *p2 == a => *p1,
         _ => return false,
     };
-    if git
-        .correr(repo, &["merge-base", "--is-ancestor", otro, main])
-        .is_err()
-    {
+    if !crate::ancestro::ancestro(git, repo, otro, main).unwrap_or(false) {
         return false;
     }
     let nombres = |x: &str| -> Option<std::collections::BTreeSet<String>> {

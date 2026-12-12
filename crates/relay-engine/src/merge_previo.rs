@@ -150,10 +150,7 @@ pub fn prechequear(p: &Previo) -> Option<String> {
             &["cat-file", "-e", &format!("{head}^{{commit}}")],
         )
         .ok()?;
-    let al_dia = p
-        .git
-        .correr(p.project, &["merge-base", "--is-ancestor", main, &head])
-        .is_ok();
+    let al_dia = relay_git::ancestro(p.git, p.project, main, &head).unwrap_or(false);
     if !al_dia {
         match p.git.correr(
             p.project,

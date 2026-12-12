@@ -283,8 +283,18 @@ pub(crate) fn completar(
         if cabeza.trim() != sha || sha == base {
             return Err("el HEAD cambió durante el gate; repite la entrega".to_string());
         }
-        git.correr(&project, &["merge-base", "--is-ancestor", &base, &sha])
-            .map_err(|e| e.to_string())?;
+        // Propagating form: rc 1 fails with the same text `correr` produced.
+        match relay_git::ancestro(&git, &project, &base, &sha) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(relay_git::Error::Git {
+                    args: format!("merge-base --is-ancestor {base} {sha}"),
+                    detalle: String::new(),
+                }
+                .to_string())
+            }
+            Err(e) => return Err(e.to_string()),
+        }
         if let Some(previo) = delivery::prior(root, id, &sha)? {
             return Ok(previo);
         }

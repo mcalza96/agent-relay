@@ -510,10 +510,7 @@ fn sobre_destino(
             &["rev-parse", "--verify", &format!("{destino}^{{commit}}")],
         )
         .ok()?;
-    if git
-        .correr(project, &["merge-base", "--is-ancestor", &main, tip])
-        .is_ok()
-    {
+    if relay_git::ancestro(git, project, &main, tip).unwrap_or(false) {
         return None;
     }
     let arbol = git
