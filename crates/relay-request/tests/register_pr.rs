@@ -9,7 +9,7 @@ use relay_core::testkit::github::FalsoGitHub;
 use relay_git::{es_repositorio, identidad};
 use relay_request::integrar_reglas::identidad_contradice;
 use relay_request::register_pr::validacion::{
-    self, aplica, head_de_pr, motivo_espera, pr_heredada, validar_registro, Observada,
+    aplica, head_de_pr, motivo_espera, pr_heredada, validar_registro, Observada,
 };
 use relay_request::register_pr::{
     debe_reusar, es_reintentable, exigir_unica, otras_ajenas, rama_de_recibos, Ajena,
@@ -328,7 +328,10 @@ fn entrega_distinta_se_rechaza() {
     });
     let mut datos = entrada.clone();
     assert!(!identidad_contradice(&entrada, &datos));
-    datos.as_object_mut().unwrap().remove("session");
+    if let Some(campos) = datos.as_object_mut() {
+        campos.remove("session");
+    }
+    assert!(datos.get("session").is_none());
     assert!(!identidad_contradice(&entrada, &datos));
     datos["branch"] = "dev/otra".into();
     assert!(identidad_contradice(&entrada, &datos));
