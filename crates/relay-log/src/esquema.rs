@@ -93,6 +93,7 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("head", "head al abrir"),
             Columna("origen", "mensaje que abrio"),
             Columna("progreso_ts", "ultimo avance del objeto"),
+            Columna("empujes", "empujes del escalon dev (COMPROMISO C3)"),
         ],
     ),
     Objeto(
@@ -203,6 +204,7 @@ CREATE TABLE IF NOT EXISTS encargos(
   head TEXT,
   origen TEXT,
   progreso_ts TEXT,
+  empujes INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(para, id)
 );
 CREATE TABLE IF NOT EXISTS recibos(

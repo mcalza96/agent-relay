@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use relay_core::entorno::Sistema;
 use relay_core::GitHub;
 use relay_git::{Git, GitCli};
-use relay_harness::harness_opencode::{CliApi, OpencodeHarness};
+// COMPROMISO C3: no direct harness resume here any more (the dev rung of
+// the commitments ladder pushes the dev mailbox instead).
 use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
-use relay_harness::Harness;
 use serde_json::{json, Value};
 
 use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
@@ -364,15 +364,6 @@ impl Mundo for MundoReal<'_> {
                 .is_none_or(|o| matches!(o.estado(sid), Ok(Estado::Ocupada) | Err(_)));
         }
         crate::reacciones::sesion_viva(datos.get("session"), crate::daemon::vivo)
-    }
-
-    fn reanudar(&mut self, sesion: &str, texto: &str) -> bool {
-        let Some(o) = Opencode::del_entorno(&Sistema) else {
-            return false;
-        };
-        OpencodeHarness::en(o.ruta())
-            .con_api(CliApi::del_sistema())
-            .entregar(sesion, texto)
     }
 
     fn tope_detenido_s(&self, proyecto: &str) -> f64 {

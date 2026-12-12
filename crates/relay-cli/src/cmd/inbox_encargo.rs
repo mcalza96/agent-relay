@@ -63,7 +63,7 @@ pub fn validar(
         // A dev's question about its own ticket is answered like any question.
         let solo = fila.objeto.as_deref().filter(|o| {
             relay_log::encargos::pr_de_objeto(o).is_some()
-                || relay_log::encargos::por_resultado(&fila.de, Some(o)).is_some()
+                || relay_log::encargos::por_resultado(&fila.para, &fila.de, Some(o)).is_some()
         });
         if let Some(objeto) = solo {
             return Err(format!(

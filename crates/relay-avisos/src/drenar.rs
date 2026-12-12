@@ -65,6 +65,22 @@ pub trait Ejecutor {
         let _ = ticket;
         crate::encargos::Situacion::Espera
     }
+    /// Ladder terms of the project (`[compromiso]`, COMPROMISO C3).
+    /// Default: today's values (30 min, 2 dev pushes).
+    fn compromiso(&self) -> crate::encargos::Compromiso {
+        crate::encargos::Compromiso::default()
+    }
+    /// Whether the holder `buzon` can still be reached (COMPROMISO C3).
+    /// Default: every holder exists, so legacy doubles keep the ladder.
+    fn titular(&self, _buzon: &str) -> crate::encargos::Titular {
+        crate::encargos::Titular::Existe
+    }
+    /// PM that owns the board row of `ticket`, if any (COMPROMISO C3):
+    /// when a holder is gone, the ticket's debt moves to this PM instead
+    /// of being lost.
+    fn pm_del_ticket(&self, _ticket: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Mailbox for a recipient role. `pm` resolves through the order branch
@@ -318,11 +334,18 @@ fn pasar_encargos(
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
     use crate::encargos::{
-        clave, escalamiento, escalamiento_al_dueno, paso, recordatorio, ticket_de, Paso, Situacion,
+        clave, empuje_dev, escalamiento, escalamiento_al_dueno, paso, recordatorio, ticket_de,
+        Paso, Situacion, Titular,
     };
     use crate::ruteo::es_sistema;
     use relay_log::encargos::Movimiento;
     let inbox = raiz.to_string_lossy();
+    let cfg = ejecutor.compromiso();
+    let plazo = if cfg.plazo_secs > 0 {
+        cfg.plazo_secs
+    } else {
+        crate::encargos::PLAZO_SECS
+    };
     for e in relay_log::encargos::abiertos(base)? {
         match relay_log::encargos::movimiento(base, &e)? {
             Movimiento::Hecho(cierre) => {
@@ -341,7 +364,22 @@ fn pasar_encargos(
             }
             Movimiento::Quieto => {}
         }
+        // COMPROMISO C3: a holder nobody can reach closes instead of
+        // climbing to the owner in vain. The ticket's debt is not lost:
+        // the PM that owns its board row takes a commitment on it.
+        let titular = ejecutor.titular(&e.para);
+        if titular == Titular::Terminado {
+            relay_log::encargos::cerrar(base, &e.para, &e.id, "titular terminado", cuando)?;
+            reporte
+                .lineas
+                .push(format!("encargo {} de {}: titular terminado", e.id, e.para));
+            if let Some(ticket) = ticket_de(&e) {
+                asegurar_pm(base, &e, ticket, cuando, ejecutor, false)?;
+            }
+            continue;
+        }
         if let Some(ticket) = ticket_de(&e) {
+            let es_dev = e.para.starts_with("dev-");
             match ejecutor.situacion_ticket(ticket) {
                 Situacion::Hecho(nota) => {
                     let cierre = format!("ticket {ticket} {nota}");
@@ -351,8 +389,44 @@ fn pasar_encargos(
                         .push(format!("encargo {} de {}: {cierre}", e.id, e.para));
                     continue;
                 }
-                Situacion::Fuera => continue,
-                Situacion::Espera => {}
+                // A live attempt holds the holder's clock — except the dev
+                // rung: a launched-but-idle dev is exactly what it pushes.
+                Situacion::Fuera if !(es_dev && titular == Titular::IdleSinEntrega) => {
+                    continue;
+                }
+                Situacion::Fuera | Situacion::Espera => {}
+            }
+            if es_dev {
+                // The dev rung of the ladder (COMPROMISO C3): push the idle
+                // dev up to `n_dev` times, one term apart; past that the
+                // dev's commitment closes and the PM's takes the progress
+                // and the push. A busy or merely queued dev waits here.
+                if titular != Titular::IdleSinEntrega {
+                    continue;
+                }
+                let Some(quieto) = relay_core::epoch_of(e.quieto_desde()) else {
+                    reporte.omitidas += 1;
+                    continue;
+                };
+                if ahora.saturating_sub(quieto) < plazo {
+                    continue;
+                }
+                if e.empujes >= i64::try_from(cfg.n_dev).unwrap_or(i64::MAX) {
+                    relay_log::encargos::cerrar(base, &e.para, &e.id, "titular terminado", cuando)?;
+                    reporte.lineas.push(format!(
+                        "encargo {} de {}: titular terminado tras {} empujes",
+                        e.id, e.para, e.empujes
+                    ));
+                    asegurar_pm(base, &e, ticket, cuando, ejecutor, true)?;
+                    continue;
+                }
+                let antes = reporte.lineas.len();
+                let texto = empuje_dev(ticket, e.empujes + 1, cfg.n_dev);
+                let clave_dev = format!("{}:dev{}", clave(&e, ""), e.empujes + 1);
+                enviar(raiz, &e.para, &texto, cuando, ticket, &clave_dev, reporte)?;
+                relay_log::encargos::empujar(base, &e, cuando)?;
+                reporte.escalados += reporte.lineas.len() - antes;
+                continue;
             }
         } else if terminado(&e.de) {
             // OBLIGACION-DEV-TERMINADO: a question from a dev that is gone
@@ -375,7 +449,7 @@ fn pasar_encargos(
             reporte.omitidas += 1;
             continue;
         };
-        let paso = paso(quieto, ahora);
+        let paso = paso(quieto, ahora, plazo);
         if paso == Paso::Nada {
             continue;
         }
@@ -400,7 +474,7 @@ fn pasar_encargos(
                     reporte,
                 )?;
             } else {
-                let texto = escalamiento(&e);
+                let texto = escalamiento(&e, plazo);
                 enviar(
                     raiz,
                     &tecnica,
@@ -425,6 +499,46 @@ fn pasar_encargos(
             }
         }
         reporte.escalados += reporte.lineas.len() - antes;
+    }
+    Ok(())
+}
+
+/// COMPROMISO C3: keep the ticket owed when its holder is gone. The PM
+/// that owns the board row (else the PM that asked, `e.de`) takes an open
+/// `ticket:` commitment if it has none; with `progreso` the row also
+/// records progress now (the dev rung ran out), restarting its quiet
+/// clock so its own push comes a term later, once.
+fn asegurar_pm(
+    base: &Connection,
+    e: &relay_log::encargos::Encargo,
+    ticket: &str,
+    cuando: &str,
+    ejecutor: &dyn Ejecutor,
+    progreso: bool,
+) -> Result<(), Error> {
+    let pm = ejecutor
+        .pm_del_ticket(ticket)
+        .or_else(|| e.de.starts_with("PM-").then(|| e.de.clone()));
+    let Some(pm) = pm else {
+        return Ok(());
+    };
+    if pm == e.para {
+        return Ok(());
+    }
+    let objeto = format!("ticket:{ticket}");
+    let de = if e.de.starts_with("PM-") {
+        e.de.clone()
+    } else {
+        REMITENTE.to_string()
+    };
+    let id = format!("{}:{}", e.id, e.para);
+    relay_log::encargos::abrir(base, &pm, &id, &de, cuando, Some(&objeto))?;
+    if progreso {
+        if let Some(fila) = relay_log::encargos::abierta_en(base, &pm, &objeto)? {
+            let maximo: i64 =
+                base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
+            relay_log::encargos::avanzar(base, &fila, maximo, cuando)?;
+        }
     }
     Ok(())
 }

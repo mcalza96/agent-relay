@@ -12,6 +12,7 @@ mod born_dead;
 mod caza_unidad;
 mod checks_registro;
 mod cierre_git;
+mod compromiso_dev;
 mod consumidor;
 mod consumidor_entorno;
 mod contexto;
