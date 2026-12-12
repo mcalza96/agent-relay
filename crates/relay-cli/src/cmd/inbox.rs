@@ -26,6 +26,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--buzon",
     "--mid",
     "--por",
+    "--pide",
+    "--head",
 ];
 const BOOL_FLAGS: &[&str] = &["--todos", "--closers"];
 
@@ -33,6 +35,8 @@ struct Args {
     pos: Vec<String>,
     flags: HashMap<String, String>,
     booleans: HashSet<String>,
+    /// Every `--reemplazo` value, in order (`send --pide` only).
+    reemplazos: Vec<String>,
 }
 
 fn parse_args(args: &[String]) -> Args {
@@ -40,11 +44,15 @@ fn parse_args(args: &[String]) -> Args {
         pos: Vec::new(),
         flags: HashMap::new(),
         booleans: HashSet::new(),
+        reemplazos: Vec::new(),
     };
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
-        if VALUE_FLAGS.contains(&a.as_str()) && i + 1 < args.len() {
+        if a == "--reemplazo" && i + 1 < args.len() {
+            out.reemplazos.push(args[i + 1].clone());
+            i += 2;
+        } else if VALUE_FLAGS.contains(&a.as_str()) && i + 1 < args.len() {
             out.flags.insert(a.clone(), args[i + 1].clone());
             i += 2;
         } else if BOOL_FLAGS.contains(&a.as_str()) {
@@ -98,11 +106,113 @@ fn po_alias(root: &Path, to: &str) -> String {
     relay_engine::avisos_real::buzon_de_rol(root, "po").unwrap_or_else(|| to.to_string())
 }
 
+/// `send --pide <tipo> --ticket <ID> [--head <SHA>] [--reemplazo <test::nombre>]… "<motivo>"`:
+/// the sender names only the type, with no `--to`. Validation and the
+/// destination come from `relay_avisos::autorizacion` (`validar` refuses an
+/// unknown type — `--pide files` included — a missing ticket or motive;
+/// `destino` resolves the mailbox holding `autoriza:<tipo>`, and
+/// `candados-ok` without replacements). With no destination the request
+/// goes to the owner's assistant (`al-dueno`, fail-closed), never assumed
+/// authorized. The fixed mark carries type, ticket, head, sender and
+/// motive, plus the replacements when declared.
+fn send_pide(args: &Args, root: &str) -> i32 {
+    let Some(pide) = args.flags.get("--pide") else {
+        return usage();
+    };
+    let Some(sender) = args.flags.get("--from") else {
+        return usage();
+    };
+    // The motive is the positional text (every remaining word, so the form
+    // `registrar-pr` prints runs as-is) or `--msg`, never both.
+    let motivo: Option<String> = match (args.flags.get("--msg"), args.pos.get(1)) {
+        (Some(msg), None) => Some(msg.clone()),
+        (None, Some(_)) => Some(args.pos[1..].join(" ")),
+        (None, None) => None,
+        (Some(_), Some(_)) => return usage(),
+    };
+    let ticket = args
+        .flags
+        .get("--ticket")
+        .or_else(|| args.flags.get("--pedido"))
+        .map(String::as_str);
+    let (tipo, ticket, motivo) =
+        match relay_avisos::autorizacion::validar(pide, ticket, motivo.as_deref()) {
+            Ok(validado) => validado,
+            Err(denegado) => {
+                eprintln!("relay inbox: {denegado}");
+                return 2;
+            }
+        };
+    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    let con_autoriza = relay_engine::decision_dueno::roles_con_autoriza(
+        &format!("autoriza:{}", tipo.nombre()),
+        &resolved,
+    );
+    let reemplazos: Vec<&str> = args.reemplazos.iter().map(String::as_str).collect();
+    let destino =
+        relay_avisos::autorizacion::destino(tipo, &reemplazos, &con_autoriza).map(str::to_string);
+    let head = args.flags.get("--head").map_or("-", String::as_str);
+    let motivo_plano: String = motivo.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut fija = format!(
+        "autorizacion tipo={} ticket={} head={} PM={} motivo={}",
+        tipo.nombre(),
+        ticket,
+        head,
+        sender,
+        motivo_plano
+    );
+    if !args.reemplazos.is_empty() {
+        fija.push_str(&format!(" · reemplazos: {}", args.reemplazos.join("; ")));
+    }
+    let (clase, texto, pm) = match destino {
+        Some(destino) => ("autorizacion", format!("[encargo] {fija}"), Some(destino)),
+        None => {
+            let mut texto = format!("[al-dueño] {fija}");
+            if tipo == relay_avisos::autorizacion::Tipo::CandadosOk && args.reemplazos.is_empty() {
+                texto.push_str(" (sin reemplazo por assert borrado)");
+            }
+            if tipo == relay_avisos::autorizacion::Tipo::Tope {
+                texto.push_str(
+                    " (pide mover la lógica a un módulo nuevo o agregar el archivo \
+                     nuevo a Files; no se sube el tope de frontera.txt)",
+                );
+            }
+            ("al-dueno", texto, None)
+        }
+    };
+    let entorno = relay_engine::avisos_real::EntornoReal {
+        root: resolved.clone(),
+        relay: crate::alarma::relay_para_despertar(),
+    };
+    let envio = relay_avisos::envio::Envio {
+        clase,
+        remitente: sender,
+        texto: &texto,
+        ticket: Some(&ticket),
+        pr: None,
+        pm: pm.as_deref(),
+        objeto: None,
+        head: None,
+        hecho: None,
+    };
+    match relay_avisos::envio::enviar(&resolved, &envio, &entorno) {
+        Ok(Some(mid)) => {
+            println!("{mid}");
+            0
+        }
+        Ok(None) => 0,
+        Err(e) => fail(&e),
+    }
+}
+
 /// `send`: positional text or `--msg` (not both), plus `--to` and `--from`.
 fn send(args: &Args) -> i32 {
     let Some(root) = root_of(args) else {
         return usage();
     };
+    if args.flags.contains_key("--pide") {
+        return send_pide(args, root);
+    }
     let Some(to) = args.flags.get("--to") else {
         return usage();
     };
@@ -419,6 +529,8 @@ One mailbox per PM so they can tell each other what they need to know
 (references/inbox.md).
 
   send <inbox> --from X --to Y [--re M-N] [--objeto ticket:ID] \"[label] text\"
+  send <inbox> --from X --pide TIPO --ticket ID [--head SHA] [--reemplazo test::nombre]… \"motivo\"
+                                      typed authorization; the type picks the mailbox
   read <inbox> <mailbox>            unread messages of a mailbox
   messages <inbox> <mailbox>        every row of a mailbox, as JSON
   mailboxes <inbox>                 every mailbox, as JSON
