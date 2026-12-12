@@ -41,6 +41,7 @@ mod migrar_descartes_cli;
 mod nextest_tope;
 mod nudge_seco;
 mod pr_watch_scan_cli;
+mod raiz_symlink;
 mod recordatorio_po;
 mod recursos_ranuras;
 mod registrar_preview_cli;

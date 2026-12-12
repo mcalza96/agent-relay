@@ -22,7 +22,7 @@ pub const SHIMS: &str = ".agent-relay/shims";
 /// `[resources.heavy]`. Uses the running binary as `relay`.
 #[must_use]
 pub fn heavy_env(config: &ProyectoConfig) -> (BTreeMap<String, String>, Vec<String>) {
-    let (Ok(relay), Some(home)) = (std::env::current_exe(), home()) else {
+    let (Some(relay), Some(home)) = (relay_core::entorno::exe_real(), home()) else {
         return (BTreeMap::new(), Vec::new());
     };
     let path = std::env::var_os("PATH").unwrap_or_default();
