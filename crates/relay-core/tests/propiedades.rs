@@ -47,6 +47,7 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
     match (fase, paso) {
         (Fase::Alta, Paso::Lanzar) => va(Fase::Encolado),
         (Fase::Encolado, Paso::Arrancar) => va(Fase::Trabajando),
+        (Fase::Entregado, Paso::Arrancar) => va(Fase::Trabajando),
         (Fase::Trabajando, Paso::Entregar) => va(Fase::Entregado),
         (Fase::Entregado, Paso::Entregar) => va(Fase::Entregado),
         (Fase::Entregado, Paso::Revisar) => va(Fase::EnRevision),
@@ -59,7 +60,15 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
         (Fase::EnColaMerge, Paso::Encolar) => va(Fase::EnColaMerge),
         (Fase::EnColaMerge, Paso::Mergar) => va(Fase::Mergeado),
         (Fase::Mergeado, Paso::Mergar) => va(Fase::Mergeado),
-        (Fase::Mergeado, Paso::Cerrar) => va(Fase::Cerrado),
+        (
+            Fase::Entregado
+            | Fase::EnRevision
+            | Fase::PrAbierta
+            | Fase::Firmada
+            | Fase::EnColaMerge
+            | Fase::Mergeado,
+            Paso::Cerrar,
+        ) => va(Fase::Cerrado),
         (Fase::Cerrado, Paso::Cerrar) => va(Fase::Cerrado),
         (Fase::Encolado | Fase::Trabajando | Fase::Entregado | Fase::EnRevision, Paso::Detener) => {
             va(Fase::Detenido)

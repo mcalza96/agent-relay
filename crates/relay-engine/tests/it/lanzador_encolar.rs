@@ -288,15 +288,17 @@ fn a_retry_stores_its_cause_in_the_superseded_receipt_and_event() {
     assert_eq!(recibo["superseded_by"], json!(nuevo));
     assert_eq!(recibo["causa"], "rojo-dev");
     let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    // CONS-MAQUINA: the cause rides as the typed `Devuelto` event's motivo
+    // (no `recibo.escrito` mirror any more).
     let filas: Vec<String> = base
-        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'recibo.escrito'")
+        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'Devuelto'")
         .unwrap()
         .query_map([viejo], |fila| fila.get(0))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
     assert!(
-        filas.iter().any(|d| d.contains("\"causa\":\"rojo-dev\"")),
+        filas.iter().any(|d| d.contains("\"motivo\":\"rojo-dev\"")),
         "the cause lands in the transition event: {filas:?}"
     );
 }

@@ -761,7 +761,7 @@ fn proyectar(
             f.get(0)
         })
         .unwrap_or(1);
-    relay_log::proyectar_recibo(
+    relay_log::registrar_recibo(
         &mut base,
         inbox,
         &pid,

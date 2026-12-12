@@ -1,7 +1,9 @@
-//! EVENTOS-T1a: cohort receipts advance the projection as typed events.
+//! CONS-MAQUINA (ex EVENTOS-T1 cohort): every receipt write advances the
+//! projection as typed domain events; a step the table refuses fails the
+//! whole write and leaves nothing.
 
 use relay_core::ids::PedidoId;
-use relay_log::{cohorte, conectar, proyeccion, proyectar_recibo, ruta_db};
+use relay_log::{conectar, proyeccion, registrar, registrar_recibo, ruta_db};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::fmt::Debug;
@@ -18,23 +20,18 @@ fn valor<T, E: Debug>(resultado: Result<T, E>) -> T {
     }
 }
 
-fn recibo(status: &str, cohorte: bool) -> Value {
-    let mut datos = json!({
+fn recibo(status: &str) -> Value {
+    json!({
         "id": ID, "ticket": "T1A", "branch": "dev/T1A", "base": COMMIT,
         "session": "ses-T1A", "status": status, "commit": COMMIT, "por": "dev-test",
-    });
-    if cohorte {
-        datos[cohorte::MARCA] = json!(true);
-    }
-    datos
+    })
 }
 
 fn escribir(base: &mut Connection, raiz: &Path, datos: &Value) -> Result<Value, relay_log::Error> {
-    // Callers pass a unique `origen` per write (it keys the `recibo.escrito` row).
     let id = valor(PedidoId::nuevo(ID));
     let n: i64 = valor(base.query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0)));
     let origen = format!("test#{n}");
-    proyectar_recibo(
+    registrar_recibo(
         base,
         raiz,
         &id,
@@ -46,14 +43,9 @@ fn escribir(base: &mut Connection, raiz: &Path, datos: &Value) -> Result<Value, 
 }
 
 fn tipos(base: &Connection) -> Vec<String> {
-    let mut consulta = valor(
-        base.prepare("SELECT tipo FROM eventos WHERE pedido = ?1 AND origen LIKE ?2 ORDER BY id"),
-    );
-    let filas = valor(
-        consulta.query_map([ID, &format!("{}:%", cohorte::ORIGEN)], |f| {
-            f.get::<_, String>(0)
-        }),
-    );
+    let mut consulta =
+        valor(base.prepare("SELECT tipo FROM eventos WHERE pedido = ?1 ORDER BY id"));
+    let filas = valor(consulta.query_map([ID], |f| f.get::<_, String>(0)));
     filas.map(valor).collect()
 }
 
@@ -65,71 +57,67 @@ fn estado(base: &Connection) -> String {
     }
 }
 
-/// Criterion 1: launch, claim and delivery of a cohort order write one typed
-/// event per step, and rewriting the same status adds none.
+/// Criterion 1: launch, claim and delivery write one typed event per step,
+/// and rewriting the same status adds none.
 #[test]
-fn cohort_receipts_write_one_typed_event_per_step() {
+fn receipts_write_one_typed_event_per_step() {
     let temporal = valor(tempdir());
     let raiz = temporal.path();
     let mut base = valor(conectar(&ruta_db(raiz)));
-    valor(escribir(&mut base, raiz, &recibo("pending", true)));
-    // Later writes no longer carry the mark: membership comes from the log.
-    valor(escribir(&mut base, raiz, &recibo("lanzado", false)));
-    valor(escribir(&mut base, raiz, &recibo("delivered", false)));
-    valor(escribir(&mut base, raiz, &recibo("delivered", false)));
+    valor(escribir(&mut base, raiz, &recibo("pending")));
+    valor(escribir(&mut base, raiz, &recibo("lanzado")));
+    valor(escribir(&mut base, raiz, &recibo("delivered")));
+    valor(escribir(&mut base, raiz, &recibo("delivered")));
     assert_eq!(tipos(&base), ["Lanzado", "Arrancado", "Entregado"]);
     assert_eq!(estado(&base), "Entregado");
 }
 
-/// Criterion 2: a cohort write the table refuses fails and leaves nothing.
+/// Criterion 2: a write the table refuses fails and leaves nothing.
 #[test]
-fn cohort_write_refused_by_the_table_writes_nothing() {
+fn refused_write_writes_nothing() {
     let temporal = valor(tempdir());
     let raiz = temporal.path();
     let mut base = valor(conectar(&ruta_db(raiz)));
-    valor(escribir(&mut base, raiz, &recibo("pending", true)));
-    let mut descarte = recibo("descartado", false);
+    valor(escribir(&mut base, raiz, &recibo("pending")));
+    let mut descarte = recibo("descartado");
     descarte["motivo"] = json!("test");
     valor(escribir(&mut base, raiz, &descarte));
     let antes = tipos(&base);
-    assert!(escribir(&mut base, raiz, &recibo("delivered", false)).is_err());
+    assert!(escribir(&mut base, raiz, &recibo("delivered")).is_err());
     assert_eq!(tipos(&base), antes);
     assert_eq!(estado(&base), "Descartado");
-}
-
-/// Criterion 3: an order outside the cohort keeps the snapshot path.
-#[test]
-fn order_outside_the_cohort_keeps_the_snapshot() {
-    let temporal = valor(tempdir());
-    let raiz = temporal.path();
-    let mut base = valor(conectar(&ruta_db(raiz)));
-    valor(escribir(&mut base, raiz, &recibo("delivered", false)));
-    assert!(tipos(&base).is_empty());
-    assert_eq!(estado(&base), "Entregado");
+    // The receipt row keeps the discarded document, not the refused one.
+    let id = valor(PedidoId::nuevo(ID));
+    let fila = match valor(relay_log::mostrar_recibo(&base, raiz, &id)) {
+        Some(v) => v,
+        None => panic!("missing receipt row"),
+    };
+    assert_eq!(fila["status"], "descartado");
 }
 
 const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const OTRO: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
 fn con_pr(head: &str) -> Value {
-    let mut datos = recibo("delivered", false);
+    let mut datos = recibo("delivered");
     datos["pr"] = json!(7);
     datos["pr_head"] = json!(head);
     datos
 }
 
-/// A cohort order already delivered: launch, claim, delivery.
+/// An order already delivered: launch, claim, delivery.
 fn entregado() -> (tempfile::TempDir, Connection) {
     let temporal = valor(tempdir());
     let mut base = valor(conectar(&ruta_db(temporal.path())));
-    for (status, marca) in [("pending", true), ("lanzado", false), ("delivered", false)] {
-        valor(escribir(&mut base, temporal.path(), &recibo(status, marca)));
+    for status in ["pending", "lanzado", "delivered"] {
+        valor(escribir(&mut base, temporal.path(), &recibo(status)));
     }
     (temporal, base)
 }
 
-fn hecho(base: &mut Connection, evento: &relay_core::evento::Evento) -> bool {
-    valor(cohorte::registrar_si_cohorte(base, evento)).is_some()
+fn hecho(base: &mut Connection, evento: &relay_core::evento::Evento) {
+    let n: i64 = valor(base.query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0)));
+    valor(registrar(base, evento, &format!("cmd#{n}"), None));
 }
 
 fn firmada(head: &str) -> relay_core::evento::Evento {
@@ -141,8 +129,7 @@ fn firmada(head: &str) -> relay_core::evento::Evento {
     }
 }
 
-/// T1b criterion 1: the PR fields `registrar-pr` adds open the PR as typed
-/// events.
+/// Criterion: the PR fields `registrar-pr` adds open the PR as typed events.
 #[test]
 fn registered_pr_opens_the_pr() {
     let (temporal, mut base) = entregado();
@@ -160,63 +147,62 @@ fn registered_pr_opens_the_pr() {
     assert_eq!(estado(&base), "PrAbierta");
 }
 
-/// T1b criterion 2: a signature survives a rewrite of the same head and
-/// falls when the receipt brings a new head.
+/// Criterion: a signature survives a rewrite of the same head and falls
+/// when the receipt brings a new head.
 #[test]
 fn signature_survives_same_head_and_falls_on_new_head() {
     let (temporal, mut base) = entregado();
     valor(escribir(&mut base, temporal.path(), &con_pr(HEAD)));
-    assert!(hecho(&mut base, &firmada(HEAD)));
+    hecho(&mut base, &firmada(HEAD));
     valor(escribir(&mut base, temporal.path(), &con_pr(HEAD)));
     assert_eq!(estado(&base), "Firmada");
     valor(escribir(&mut base, temporal.path(), &con_pr(OTRO)));
     assert_eq!(estado(&base), "PrAbierta");
 }
 
-/// T1b criterion 3: queued then closed walks `Mergeada` and `Cerrado`.
+/// Criterion: queued then closed reaches `Cerrado` (the close step itself
+/// records no fabricated merge: the shortest typed walk is taken).
 #[test]
-fn queued_order_closes_through_merged() {
+fn queued_order_closes() {
     let (temporal, mut base) = entregado();
     valor(escribir(&mut base, temporal.path(), &con_pr(HEAD)));
-    assert!(hecho(&mut base, &firmada(HEAD)));
+    hecho(&mut base, &firmada(HEAD));
     let cola = relay_core::evento::Evento::EncoladaMerge {
         pedido: valor(PedidoId::nuevo(ID)),
         actor: valor(relay_core::evento::Actor::nuevo("PM-test")),
         en: valor(relay_core::evento::Instante::nuevo("2026-12-08T00:00:02Z")),
     };
-    assert!(hecho(&mut base, &cola));
+    hecho(&mut base, &cola);
     let mut cierre = con_pr(HEAD);
     cierre["status"] = json!("closed");
     valor(escribir(&mut base, temporal.path(), &cierre));
     let todos = tipos(&base);
-    assert_eq!(
-        &todos[todos.len() - 4..],
-        ["Firmada", "EncoladaMerge", "Mergeada", "Cerrado"]
-    );
+    assert_eq!(&todos[todos.len() - 2..], ["EncoladaMerge", "Cerrado"]);
+    assert_eq!(estado(&base), "Cerrado");
 }
 
-/// T1b criterion 4: a command's event for an order outside the cohort is
-/// left to the legacy path and writes nothing.
+/// Criterion: a command's own event is recorded for every order (there is
+/// no cohort gate any more).
 #[test]
-fn command_event_outside_the_cohort_writes_nothing() {
+fn command_event_is_recorded() {
     let temporal = valor(tempdir());
     let mut base = valor(conectar(&ruta_db(temporal.path())));
     valor(escribir(&mut base, temporal.path(), &con_pr(HEAD)));
-    assert!(!hecho(&mut base, &firmada(HEAD)));
-    assert!(tipos(&base).is_empty());
+    hecho(&mut base, &firmada(HEAD));
+    assert!(tipos(&base).contains(&"Firmada".to_string()));
 }
 
-/// A cohort order with its PR signed and queued for merge.
+/// An order with its PR signed and queued for merge.
 fn en_cola() -> (tempfile::TempDir, Connection) {
     let (temporal, mut base) = entregado();
     valor(escribir(&mut base, temporal.path(), &con_pr(HEAD)));
-    assert!(hecho(&mut base, &firmada(HEAD)));
+    hecho(&mut base, &firmada(HEAD));
     let cola = relay_core::evento::Evento::EncoladaMerge {
         pedido: valor(PedidoId::nuevo(ID)),
         actor: valor(relay_core::evento::Actor::nuevo("PM-test")),
         en: valor(relay_core::evento::Instante::nuevo("2026-12-08T00:00:02Z")),
     };
-    assert!(hecho(&mut base, &cola));
+    hecho(&mut base, &cola);
     (temporal, base)
 }
 
@@ -241,13 +227,12 @@ fn outbox(base: &Connection) -> Vec<(String, Value)> {
         .collect()
 }
 
-/// T1c criterion 1 (MD-7): a red merge gate returns the order, notices the
-/// PM and the technical role, and asks for the red `agent-relay/gate`
-/// status on the head.
+/// MD-7: a red merge gate returns the order, notices the PM and the
+/// technical role, and asks for the red `agent-relay/gate` status.
 #[test]
 fn red_merge_gate_returns_the_order() {
     let (_temporal, mut base) = en_cola();
-    assert!(hecho(&mut base, &veredicto(false)));
+    hecho(&mut base, &veredicto(false));
     assert_eq!(estado(&base), "Devuelto");
     let filas = outbox(&base);
     let a = |quien: &str| {
@@ -263,13 +248,13 @@ fn red_merge_gate_returns_the_order() {
     );
 }
 
-/// T1c criterion 2: a green merge gate only asks for the green status; the
-/// order stays queued and nobody is noticed.
+/// MD-7: a green merge gate only asks for the green status; the order
+/// stays queued and nobody is noticed.
 #[test]
 fn green_merge_gate_publishes_without_moving_the_order() {
     let (_temporal, mut base) = en_cola();
     let antes = outbox(&base).len();
-    assert!(hecho(&mut base, &veredicto(true)));
+    hecho(&mut base, &veredicto(true));
     assert_eq!(estado(&base), "EnColaMerge");
     let nuevas = outbox(&base).split_off(antes);
     assert_eq!(nuevas.len(), 1, "{nuevas:?}");
@@ -277,13 +262,14 @@ fn green_merge_gate_publishes_without_moving_the_order() {
     assert_eq!(nuevas[0].1["verde"], true);
 }
 
-/// T1c criterion 3: a verdict for an order not queued for merge is refused by
-/// the table and writes nothing.
+/// A verdict for an order not queued for merge is refused by the table and
+/// writes nothing.
 #[test]
 fn verdict_outside_the_merge_queue_is_refused() {
     let (temporal, mut base) = entregado();
     valor(escribir(&mut base, temporal.path(), &con_pr(HEAD)));
     let antes = tipos(&base);
-    assert!(cohorte::registrar_si_cohorte(&mut base, &veredicto(false)).is_err());
+    let n: i64 = valor(base.query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0)));
+    assert!(registrar(&mut base, &veredicto(false), &format!("cmd#{n}"), None).is_err());
     assert_eq!((tipos(&base), estado(&base)), (antes, "PrAbierta".into()));
 }

@@ -34,7 +34,7 @@ fn stage_row(
     datos["status"] = json!(status);
     datos["_sufijo"] = json!(suffix);
     datos["_ruta"] = json!(ruta.to_string_lossy().to_string());
-    relay_log::proyectar_recibo(
+    relay_log::registrar_recibo(
         &mut base,
         root,
         &pid,

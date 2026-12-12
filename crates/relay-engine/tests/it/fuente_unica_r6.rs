@@ -33,7 +33,7 @@ fn stage_row(root: &Path, id: &str, status: &str, suffix: &str, extra: Value) {
     datos["_ruta"] = json!(ruta.to_string_lossy().to_string());
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    relay_log::proyectar_recibo(
+    relay_log::registrar_recibo(
         &mut base,
         root,
         &pid,

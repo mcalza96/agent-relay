@@ -409,7 +409,7 @@ fn db_only_receipt_resolves_its_preview_wait() {
         .join(format!("{ID}.delivery"))
         .display()
         .to_string());
-    relay_log::proyectar_recibo(
+    relay_log::registrar_recibo(
         &mut base,
         &e.root,
         &relay_core::ids::PedidoId::nuevo(ID).unwrap(),
@@ -457,7 +457,7 @@ fn db_only_final_receipt_never_polls() {
         .join(format!("{ID}.delivery"))
         .display()
         .to_string());
-    relay_log::proyectar_recibo(
+    relay_log::registrar_recibo(
         &mut base,
         &e.root,
         &relay_core::ids::PedidoId::nuevo(ID).unwrap(),

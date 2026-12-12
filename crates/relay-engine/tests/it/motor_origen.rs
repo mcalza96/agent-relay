@@ -27,10 +27,12 @@ fn two_projections_in_a_row_never_collide() {
         cuando: "2026-12-07T23:50:08Z".into(),
         avisos: Vec::new(),
     };
+    // The third projection restates A's own PR: one PR per order (I1), so
+    // a different number would now fail closed instead of overwriting.
     for (id, pr) in [
         ("A--PM-x--1", 1252),
         ("B--PM-x--2", 1253),
-        ("A--PM-x--1", 1254),
+        ("A--PM-x--1", 1252),
     ] {
         let fila = e
             .proyectar(&json!({"id": id}), json!({"pr": pr}), &[])

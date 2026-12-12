@@ -888,7 +888,7 @@ impl Ejecutor for EjecutorReal<'_> {
         // transition, so re-applying the same transition collides on this
         // origin instead of piling rows or failing forever.
         let origen = format!("motor-reconciliar/{id}#{}", huella_valor(&campos));
-        match relay_log::proyectar_recibo(
+        match relay_log::registrar_recibo(
             &mut base,
             &self.inbox,
             &pid,

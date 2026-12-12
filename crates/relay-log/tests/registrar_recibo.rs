@@ -2,8 +2,8 @@
 
 use relay_core::ids::PedidoId;
 use relay_log::{
-    conectar, mostrar_recibo, mostrar_recibos, mostrar_todos, proyectar_recibo, proyectos_cola,
-    queue_sustains, registrar_latido, ruta_db, show_deliveries, show_queue, verificar,
+    conectar, mostrar_recibo, mostrar_recibos, mostrar_todos, proyectos_cola, queue_sustains,
+    registrar_latido, registrar_recibo, ruta_db, show_deliveries, show_queue, verificar,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -60,7 +60,7 @@ fn proyecto_datos(
             Value::String(ruta.to_string_lossy().to_string()),
         );
     }
-    valor(proyectar_recibo(
+    valor(registrar_recibo(
         &mut base,
         &raiz,
         &id,
@@ -213,7 +213,7 @@ fn respeta_la_ruta_del_puente() {
     );
     let mut base = valor(conectar(&ruta_db(&raiz)));
     let id = valor(PedidoId::nuevo(ID));
-    valor(proyectar_recibo(
+    valor(registrar_recibo(
         &mut base,
         &raiz,
         &id,
@@ -757,9 +757,11 @@ fn queue_sustains_reads_suffix_and_existence() {
     assert!(queue_sustains(None, &raiz, "F1"), "no base, live file");
 }
 
-/// FUENTE-UNICA-R4 write cut, pinned directly: projecting creates no file
-/// under `.lanzar` at all, while the event and the `recibos` row land and
-/// answer the read. Reintroducing the compat write breaks this test.
+/// FUENTE-UNICA-R4 write cut + CONS-MAQUINA, pinned directly: projecting
+/// creates no file under `.lanzar` at all, while the typed domain events
+/// and the `recibos` row land and answer the read — and no historical
+/// `recibo.escrito` row is emitted any more. Reintroducing either the
+/// compat write or the mirror event breaks this test.
 #[test]
 fn projected_receipt_writes_no_file() {
     let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "r4-corte");
@@ -771,10 +773,17 @@ fn projected_receipt_writes_no_file() {
         Some("delivered"),
         "{recibo:?}"
     );
-    let eventos: i64 = valor(base.query_row(
-        "SELECT COUNT(*) FROM eventos WHERE pedido = ?1 AND tipo = ?2",
-        rusqlite::params![ID, relay_log::proyectar_recibo::TIPO_ESCRITURA],
+    let tipos: Vec<String> = {
+        let mut consulta =
+            valor(base.prepare("SELECT tipo FROM eventos WHERE pedido = ?1 ORDER BY id"));
+        let filas = valor(consulta.query_map([ID], |fila| fila.get::<_, String>(0)));
+        filas.map(valor).collect()
+    };
+    assert_eq!(tipos, ["Lanzado", "Arrancado", "Entregado"]);
+    let espejo: i64 = valor(base.query_row(
+        "SELECT COUNT(*) FROM eventos WHERE pedido = ?1 AND tipo = 'recibo.escrito'",
+        [ID],
         |fila| fila.get(0),
     ));
-    assert_eq!(eventos, 1, "the projection event still lands");
+    assert_eq!(espejo, 0, "recibo.escrito is no longer emitted");
 }

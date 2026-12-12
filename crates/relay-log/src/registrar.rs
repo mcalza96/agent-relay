@@ -5,13 +5,17 @@
 //! commitear: la transaccion cae y no queda ninguna fila nueva.
 
 use relay_core::efecto::Efecto;
-use relay_core::estado::Pedido;
-use relay_core::evento::Evento;
+use relay_core::estado::{Estado, Pedido};
+use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::ids::PedidoId;
 use relay_core::transicion::Transicion;
 use rusqlite::{params, Connection, TransactionBehavior};
+use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
-use crate::{es_reservado, proyeccion, Error, TIPO_LATIDO_CHECK};
+use crate::importar::{pr_de, sha_de};
+use crate::proyectar_recibo::{estado_legacy, fila_cruda, huella, ruta_recibo, sufijo, SUFIJOS};
+use crate::{derivar, es_reservado, proyeccion, Error, TIPO_LATIDO_CHECK};
 
 /// Cuerpo del evento (bajo el tag externo del enum) para leer un campo.
 fn cuerpo(plano: &serde_json::Value) -> Result<&serde_json::Value, Error> {
@@ -57,8 +61,8 @@ fn auto_importar(base: &mut Connection) -> Result<(), Error> {
 }
 
 /// Persists one applied transition inside the caller's transaction: event
-/// row, projection and notices to `outbox`. Shared by `registrar` and the
-/// typed cohort of `proyectar_recibo` (EVENTOS-T1).
+/// row, projection and notices to `outbox`. Shared by `registrar` and
+/// `registrar_recibo`.
 pub(crate) fn escribir(
     tx: &rusqlite::Transaction<'_>,
     evento: &Evento,
@@ -170,6 +174,178 @@ pub fn registrar(
     escribir(&tx, evento, &transicion, origen)?;
     tx.commit()?;
     Ok(transicion)
+}
+
+/// Target state of a receipt document, refined with the PR fields the
+/// receipt carries (an `en_gate`/`verified` receipt with `pr` stands for
+/// `PrAbierta`; `registrado`/`firmado` take `pr`/`head` from the document).
+fn destino_refinado(datos: &Value) -> Result<Estado, Error> {
+    let legado = crate::proyectar_recibo::destino(datos)?;
+    let pr = pr_de(datos);
+    if matches!(legado, Estado::Entregado | Estado::EnRevision) && pr.is_some() {
+        return Ok(Estado::PrAbierta {
+            pr,
+            head: sha_de(datos, &["pr_head", "commit"]),
+        });
+    }
+    Ok(match legado {
+        Estado::PrAbierta { .. } => Estado::PrAbierta {
+            pr,
+            head: sha_de(datos, &["pr_head", "commit"]),
+        },
+        Estado::Firmada { .. } => Estado::Firmada {
+            head: sha_de(datos, &["pr_head", "commit", "base"]),
+        },
+        otro => otro,
+    })
+}
+
+/// Writes a receipt as typed domain events plus its `recibos` projection,
+/// in one transaction (CONS-MAQUINA). The receipt document is merged over
+/// the stored row when it carries no `_ruta` (stub gate: a partial payload
+/// never wipes the launch identity), the target state is derived, and the
+/// shortest typed walk from the stored projection is applied event by
+/// event: any rejection (or no walk) fails the whole write and leaves no
+/// row behind. The non-state fields (sha, report, `gate_pedido`, pr, head)
+/// ride as the events' fields and land in the projected row in the same
+/// transaction. A payload that keeps the current state writes only the row.
+/// Returns the receipt document as projected.
+#[allow(clippy::too_many_lines)]
+pub fn registrar_recibo(
+    base: &mut Connection,
+    raiz: &Path,
+    id: &PedidoId,
+    datos: &Value,
+    ts: &str,
+    actor: &str,
+    origen: &str,
+) -> Result<Value, Error> {
+    let previa = if datos.get("_ruta").is_none() {
+        fila_cruda(base, id)?
+    } else {
+        None
+    };
+    let (efectivo, ruta_previa) = match (&previa, datos.as_object()) {
+        (Some((texto_previo, sufijo_previo)), Some(campos)) => {
+            let guardado: Value = serde_json::from_str(texto_previo).map_err(|e| Error::Json {
+                motivo: e.to_string(),
+            })?;
+            let mut fusion = guardado.as_object().cloned().unwrap_or_default();
+            for (clave, valor) in campos {
+                fusion.insert(clave.clone(), valor.clone());
+            }
+            let fusion = Value::Object(fusion);
+            let ruta = if SUFIJOS.contains(&sufijo_previo.as_str()) {
+                ruta_recibo(raiz, id.as_str(), sufijo_previo)
+            } else {
+                ruta_recibo(raiz, id.as_str(), sufijo(&destino_refinado(&fusion)?))
+            };
+            (fusion, Some(ruta))
+        }
+        _ => (datos.clone(), None),
+    };
+    let datos = &efectivo;
+    let destino = destino_refinado(datos)?;
+    // The caller's route (when resolved) still decides the stored suffix,
+    // although no compat file is written (FUENTE-UNICA-R4).
+    let ruta = ruta_previa.unwrap_or_else(|| {
+        datos
+            .get("_ruta")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| ruta_recibo(raiz, id.as_str(), sufijo(&destino)))
+    });
+    let extension = SUFIJOS
+        .iter()
+        .find(|s| ruta.to_string_lossy().ends_with(**s))
+        .copied()
+        .unwrap_or_else(|| sufijo(&destino));
+    let mut recibo: Map<String, Value> = datos.as_object().cloned().unwrap_or_default();
+    recibo.retain(|clave, _| !clave.starts_with('_'));
+    recibo.insert("id".to_string(), Value::String(id.as_str().to_string()));
+    let status = datos
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| estado_legacy(&destino));
+    recibo.insert("status".to_string(), Value::String(status.to_string()));
+    let texto = serde_json::to_string(&Value::Object(recibo.clone())).map_err(|e| Error::Json {
+        motivo: e.to_string(),
+    })?;
+    let huella_actual = huella(texto.as_bytes());
+    let actor_t = match Actor::nuevo(actor.to_string()) {
+        Ok(a) => a,
+        Err(_) => crate::importar::actor_de(datos)?,
+    };
+    // The instant falls back ts → receipt dates → epoch: legacy callers
+    // pass non-RFC3339 stamps (a word, a local date) that the old mirror
+    // event stored verbatim; the typed event must still be valid.
+    let en_t = match Instante::nuevo(ts.to_string()) {
+        Ok(i) => i,
+        Err(_) => match crate::importar::instante_de(datos) {
+            Ok(i) => i,
+            Err(_) => Instante::nuevo(crate::importar::EPOCA).map_err(|e| Error::Json {
+                motivo: e.to_string(),
+            })?,
+        },
+    };
+    let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut vigente = proyeccion::leer(&tx, id)?;
+    // A receipt rewrite that restates the open PR at the signed head keeps
+    // the signature (and a queued order stays queued): the receipt cannot
+    // say «signed» or «queued», those came as their own events.
+    let destino = match (&vigente, &destino) {
+        (Some(p), Estado::PrAbierta { head: Some(h), .. })
+            if matches!(p.estado(), Estado::Firmada { head: Some(f) } if f == h)
+                || matches!(p.estado(), Estado::EnColaMerge) =>
+        {
+            p.estado().clone()
+        }
+        _ => destino.clone(),
+    };
+    let eventos = derivar::eventos_hasta(
+        vigente.as_ref(),
+        id,
+        datos,
+        &destino,
+        origen,
+        &actor_t,
+        &en_t,
+    )?;
+    for (k, evento) in eventos.iter().enumerate() {
+        let actual = match vigente.take() {
+            Some(p) => p,
+            None => {
+                let ticket = crate::importar::nuevo(
+                    origen,
+                    crate::importar::texto_o(datos, "ticket", id.as_str()),
+                    relay_core::ids::Ticket::nuevo,
+                )?;
+                Pedido::nuevo(
+                    id.clone(),
+                    ticket,
+                    crate::importar::texto_o(datos, "branch", "importada").to_string(),
+                )
+            }
+        };
+        // Pure re-check inside the transaction: a rejection drops `tx`
+        // without committing, so no event or receipt row survives.
+        let paso = relay_core::aplicar(&actual, evento)?;
+        let origen_evento = if k == 0 {
+            origen.to_string()
+        } else {
+            format!("{origen}#{k}")
+        };
+        escribir(&tx, evento, &paso, &origen_evento)?;
+        vigente = Some(paso.nuevo_pedido().clone());
+    }
+    tx.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id) DO UPDATE SET datos = excluded.datos, huella = excluded.huella,
+         sufijo = excluded.sufijo, ts = excluded.ts",
+        params![id.as_str(), texto, huella_actual, extension, ts],
+    )?;
+    tx.commit()?;
+    Ok(Value::Object(recibo))
 }
 
 /// Latido del check (M-26/M-95): entra con el tipo reservado, sin pasar por

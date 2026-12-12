@@ -10,7 +10,7 @@
 //!
 //! Single writer: `relay-log` is the only crate that opens `eventos.db`
 //! read-write (SQLite WAL). The motor writes through it (`registrar`,
-//! `proyectar_recibo`); every other crate reads through `consultas` or the
+//! `registrar_recibo`); every other crate reads through `consultas` or the
 //! projections. The `single_writer` architecture test pins this: any raw
 //! read-write open of the event store outside `relay-log` fails the build.
 
@@ -322,7 +322,7 @@ pub fn render_doc() -> Option<String> {
     );
     doc.push_str(&format!(
         "`{}` is the only crate that opens `{}` read-write (SQLite WAL). \
-         The motor writes through it (`registrar`, `proyectar_recibo`); every \
+         The motor writes through it (`registrar`, `registrar_recibo`); every \
          other crate reads through `consultas` or the projections.\n",
         SINGLE_WRITER_CRATE, EVENT_STORE_FILE,
     ));

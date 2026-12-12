@@ -2,7 +2,7 @@
 //! `messaging.store.proyectar_recibo`. Under the launch-queue lock it reads
 //! the live receipt, checks the compare-and-swap photo and the allowed
 //! transition, merges the change and hands the result to the single
-//! projection writer (`relay_log::proyectar_recibo`).
+//! projection writer (`relay_log::registrar_recibo`).
 
 use relay_core::entorno::{Reloj, Sistema};
 use relay_core::ids::PedidoId;
@@ -23,7 +23,7 @@ const SUFIJOS: &[&str] = &[
     ".delivery",
 ];
 
-/// One change to a receipt; the fields mirror `proyectar_recibo`'s kwargs.
+/// One change to a receipt; the fields mirror the projector's kwargs.
 #[derive(Debug, Default, Clone)]
 pub struct Cambio {
     /// Target state; `None` keeps the current one.
@@ -258,7 +258,7 @@ pub fn actualizar_con(
             f.get(0)
         })
         .unwrap_or(1);
-    relay_log::proyectar_recibo(
+    relay_log::registrar_recibo(
         &mut base,
         root,
         &pid,

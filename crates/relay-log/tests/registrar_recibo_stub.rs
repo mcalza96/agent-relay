@@ -4,7 +4,7 @@
 //! `{"status":"lanzado","id":…}` and wiped the launch identity).
 
 use relay_core::ids::PedidoId;
-use relay_log::{conectar, mostrar_recibo, proyectar_recibo, ruta_db};
+use relay_log::{conectar, mostrar_recibo, registrar_recibo, ruta_db};
 use serde_json::{json, Value};
 use std::fmt::Debug;
 use tempfile::tempdir;
@@ -39,7 +39,7 @@ fn lanzamiento() -> (tempfile::TempDir, rusqlite::Connection) {
         "commit": "a".repeat(40), "por": "dev-test",
         "_ruta": ruta.to_string_lossy(),
     });
-    valor(proyectar_recibo(
+    valor(registrar_recibo(
         &mut base,
         &raiz,
         &valor(PedidoId::nuevo(ID)),
@@ -68,7 +68,7 @@ fn stub_sin_ruta_fusiona_sobre_la_fila() {
     let raiz = temporal.path();
     let id = valor(PedidoId::nuevo(ID));
     let stub = json!({"id": ID, "status": "lanzado"});
-    let proyectado = valor(proyectar_recibo(
+    let proyectado = valor(registrar_recibo(
         &mut base,
         raiz,
         &id,
@@ -111,7 +111,7 @@ fn parcial_sin_status_conserva_el_estado_guardado() {
     let raiz = temporal.path();
     let id = valor(PedidoId::nuevo(ID));
     let parcial = json!({"id": ID, "commit": "b".repeat(40)});
-    let proyectado = valor(proyectar_recibo(
+    let proyectado = valor(registrar_recibo(
         &mut base,
         raiz,
         &id,
@@ -136,7 +136,7 @@ fn primera_proyeccion_sin_ruta_proyecta_la_fila() {
     let id = valor(PedidoId::nuevo(ID));
     let datos = json!({"id": ID, "status": "delivered", "commit": "a".repeat(40),
                        "project": "/tmp/app", "branch": format!("dev/{ID}")});
-    valor(proyectar_recibo(
+    valor(registrar_recibo(
         &mut base,
         raiz,
         &id,

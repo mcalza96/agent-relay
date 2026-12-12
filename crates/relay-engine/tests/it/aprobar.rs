@@ -173,7 +173,9 @@ fn sin_preview_needs_requests_of_the_pr_and_never_overwrites_a_real_preview() {
 #[test]
 fn candados_ok_stamps_the_motive_and_the_signed_head() {
     let c = caso();
-    let rec = json!({"id": "T-1", "pr": 7, "pr_head": HEAD, "status": "delivered"});
+    // The receipt head is the signed SHA: the typed signature event is
+    // bound to the exact head (I3) and a mismatch now fails closed.
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered"});
     std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
     firmar(&c, "claude", Some("assert movido a test_x"), false).unwrap();
     // FUENTE-UNICA-R4: read the projected row (batch gap-fill), not the file.

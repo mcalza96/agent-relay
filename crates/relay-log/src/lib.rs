@@ -13,9 +13,9 @@
 #![forbid(unsafe_code)]
 
 pub mod aviso;
-pub mod cohorte;
 pub mod compromiso;
 pub mod consultas;
+mod derivar;
 pub mod esquema;
 pub mod importar;
 pub mod importar_chain;
@@ -35,11 +35,11 @@ pub use esquema::{conectar, connect_if_present, ruta_db};
 pub use importar::{importar, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};
 pub use proyectar_recibo::{
-    mostrar_recibo, mostrar_recibos, mostrar_todos, proyectar_recibo, proyectos_cola,
-    queue_sustains, recibos_con_ruta, show_deliveries, show_queue, verificar,
-    Informe as InformeVerificacion, QueueEntry, TIPO_ESCRITURA,
+    mostrar_recibo, mostrar_recibos, mostrar_todos, proyectos_cola, queue_sustains,
+    recibos_con_ruta, show_deliveries, show_queue, verificar, Informe as InformeVerificacion,
+    QueueEntry,
 };
-pub use registrar::{registrar, registrar_latido};
+pub use registrar::{registrar, registrar_latido, registrar_recibo};
 pub use relaunch_cause::{
     choice_syntax, discard_usage, launch_usage, parse_relaunch_cause, RELAUNCH_CAUSES,
 };
