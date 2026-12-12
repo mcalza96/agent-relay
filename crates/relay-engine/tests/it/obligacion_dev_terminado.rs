@@ -11,7 +11,7 @@
 
 use relay_avisos::drenar::{pasar, Ejecutor};
 use relay_avisos::encargos::PLAZO_SECS;
-use relay_avisos::obligaciones::epoch_of;
+use relay_core::epoch_of;
 use relay_engine::destinatario_envio::dev_terminado;
 
 const ABIERTA: &str = "2026-12-08 15:04 +0000";

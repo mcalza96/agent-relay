@@ -372,11 +372,8 @@ impl Regla for Reanudar<'_> {
         .into_iter()
         .flatten()
         .find_map(|v| {
-            v.as_f64().or_else(|| {
-                v.as_str()
-                    .and_then(relay_avisos::obligaciones::epoch_of)
-                    .map(|e| e as f64)
-            })
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(relay_core::epoch_of).map(|e| e as f64))
         });
         let sesion = datos
             .get("session")
@@ -857,11 +854,8 @@ pub const PREFIJO_LOTE: &str = "lote-";
 /// Seconds since the epoch of a number or an ISO-8601 text.
 pub fn epoch(valor: Option<&Value>) -> Option<f64> {
     let v = valor?;
-    v.as_f64().or_else(|| {
-        v.as_str()
-            .and_then(relay_avisos::obligaciones::epoch_of)
-            .map(|e| e as f64)
-    })
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(relay_core::epoch_of).map(|e| e as f64))
 }
 
 /// The owner's `/merge` bound to the PR's last commit: its https URL.
@@ -880,7 +874,7 @@ pub fn merge_del_dueno(comentarios: &Value, commits: &Value, dueno: &str) -> Opt
         .last()?
         .pointer("/commit/committer/date")
         .and_then(Value::as_str)
-        .and_then(relay_avisos::obligaciones::epoch_of)?;
+        .and_then(relay_core::epoch_of)?;
     for c in comentarios.as_array()? {
         if !c.is_object() {
             return None; // doubt: fail closed
@@ -899,7 +893,7 @@ pub fn merge_del_dueno(comentarios: &Value, commits: &Value, dueno: &str) -> Opt
         let creado = c
             .get("created_at")
             .and_then(Value::as_str)
-            .and_then(relay_avisos::obligaciones::epoch_of);
+            .and_then(relay_core::epoch_of);
         let url = c.get("html_url").and_then(Value::as_str).unwrap_or("");
         if creado.is_some_and(|t| t > cabeza) && url.starts_with("https://") {
             return Some(url.to_string());

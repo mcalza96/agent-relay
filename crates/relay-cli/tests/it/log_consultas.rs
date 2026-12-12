@@ -118,8 +118,8 @@ fn op_desconocido_es_mal_uso() {
 // DB-CONSULTAS-B (rework TESTS-UN-BINARIO): `relay db` sobre una base de
 // prueba, un JSON por comando. La semilla es SQL directa (no el camino de
 // `request transition`): los comandos `pr`/`pendientes` necesitan filas
-// `Firmada`, `obligaciones` y `encargos` que esa vía no produce. Se comparte
-// el ayudante `binario()` de este archivo para no duplicarlo.
+// `Firmada` y `encargos` que esa vía no produce. Se comparte el ayudante
+// `binario()` de este archivo para no duplicarlo.
 
 /// Inbox temporal: T1 (PR 7 firmada) y un encargo a PM-x.
 fn semilla_db() -> tempfile::TempDir {
@@ -133,7 +133,6 @@ fn semilla_db() -> tempfile::TempDir {
          ('T1--PM-a--1', 'Firmada', '{"ticket":"T1","pr":7}', 'po', '2026-12-03T00:00:00Z', 'o3');
          INSERT INTO pedidos(id, datos, ts) VALUES ('T1--PM-a--1', '{"id":"T1--PM-a--1","estado":"Firmada"}', '2026-12-03T00:00:00Z');
          INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES ('T1--PM-a--1', '{"status":"delivered","pr":7}', 'h', '.delivery', '2026-12-03T00:00:00Z');
-         INSERT INTO obligaciones(pedido, dueno, nominal, abierta_ts) VALUES ('T1--PM-a--1', 'PO', 'revisar', '2026-12-02T00:00:00Z');
          INSERT INTO encargos(para, id, de, abierta_ts, objeto, head, origen) VALUES ('PM-x', 'M-1', 'PO', '2026-12-01T00:00:00Z', 'ticket:T1', 'abc', 'M-1');"#,
     )
     .unwrap_or_else(|e| panic!("sin semilla db: {e}"));
@@ -201,14 +200,13 @@ fn ticket_imprime_intentos() {
 }
 
 #[test]
-fn pr_imprime_firmas_y_obligaciones() {
+fn pr_imprime_firmas() {
     let tmp = semilla_db();
     let (codigo, salida) = db(&tmp, &["pr", "7"]);
     assert_eq!(codigo, 0);
     let v = json(&salida);
     assert_eq!(v["pedidos"], serde_json::json!(["T1--PM-a--1"]));
     assert_eq!(v["firmas"][0]["actor"], "po");
-    assert_eq!(v["obligaciones"][0]["dueno"], "PO");
 }
 
 #[test]

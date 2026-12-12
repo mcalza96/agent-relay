@@ -286,12 +286,9 @@ fn revisar(p: &Pedido, arbol: &ArbolId) -> Result<Transicion, Rechazo> {
     Ok(mover(
         p,
         Estado::EnRevision,
-        vec![
-            Efecto::PedirGate {
-                arbol: arbol.clone(),
-            },
-            Efecto::obligacion("pm", "revision_min"),
-        ],
+        vec![Efecto::PedirGate {
+            arbol: arbol.clone(),
+        }],
     ))
 }
 
