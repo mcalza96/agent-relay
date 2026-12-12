@@ -6,7 +6,6 @@
 //! `firma` class needs the signing policy, which lives above this crate.
 
 use crate::ruteo::{self, Modo};
-use relay_notify::format::{parse, Message};
 use relay_notify::mailbox::{Mailbox, SendRequest};
 use serde_json::{json, Map, Value};
 use std::fs::OpenOptions;
@@ -129,43 +128,16 @@ pub fn hecho_merge(pr: u64, head: &str, desenlace: &str) -> (String, String, Str
     )
 }
 
-/// Rewrite the rows of `buzon` whose id satisfies `cambia`, locked.
-fn reescribir(
-    root: &Path,
-    buzon: &str,
-    mut cambia: impl FnMut(&mut Message) -> bool,
-) -> Result<(), String> {
-    let path = Mailbox::new(root, buzon).map_err(|e| e.to_string())?.path();
-    if !path.is_file() {
-        return Ok(());
-    }
-    bajo_candado(&path, |old| {
-        let mut out: Vec<String> = Vec::new();
-        for linea in old.lines() {
-            let mut fila = linea.to_string();
-            if let Some(mut m) = parse(linea).into_iter().next() {
-                if cambia(&mut m) {
-                    fila = m.row();
-                }
-            }
-            out.push(fila);
-        }
-        format!("{}\n", out.join("\n"))
-    })
-}
-
 /// The unread row of the previous fact is read by the system and annotated.
 pub fn reemplazar(root: &Path, anterior: &Map<String, Value>, mid: &str, cuando: &str) {
     let (Some(viejo), Some(buzon)) = (s(anterior, "mid"), s(anterior, "buzon")) else {
         return;
     };
-    let _ = reescribir(root, buzon, |m| {
-        if m.id != viejo || !m.unread() {
-            return false;
-        }
-        m.read = cuando.to_string();
-        m.text = format!("{} (sistema: reemplazado por {mid})", m.text);
-        true
+    let Ok(mb) = Mailbox::new(root, buzon) else {
+        return;
+    };
+    let _ = mb.rewrite_unread(viejo, Some((cuando, "")), |texto| {
+        format!("{texto} (sistema: reemplazado por {mid})")
     });
 }
 
@@ -337,13 +309,11 @@ pub fn enviar(root: &Path, envio: &Envio<'_>, e: &dyn Entorno) -> Result<Option<
             let despierta = ruteo::despierta_por_modo(Some(envio.clase));
             for (buzon, mid, desperto) in &frescas {
                 let nuevo = llano.replace('|', "\\|");
-                let _ = reescribir(root, buzon, |m| {
-                    if &m.id != mid || !m.unread() {
-                        return false;
-                    }
-                    m.text = format!("{} · {nuevo} {{clase:{}}}", sin_marca(&m.text), envio.clase);
-                    true
-                });
+                if let Ok(mb) = Mailbox::new(root, buzon) {
+                    let _ = mb.rewrite_unread(mid, None, |texto| {
+                        format!("{} · {nuevo} {{clase:{}}}", sin_marca(texto), envio.clase)
+                    });
+                }
                 if !desperto && despierta {
                     e.despertar(buzon);
                 }
