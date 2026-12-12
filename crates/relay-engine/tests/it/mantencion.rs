@@ -12,8 +12,9 @@
 //! `test_worktrees_terminales.py` maps to `worktrees_*` (discarded worktree
 //! retired, uncommitted work conserved as a branch, delivered kept).
 //!
-//! `test_dev_inactivo.py` stays: its module (`sweep/watch.py`) stays, so
-//! its cases keep running in Python instead of moving here.
+//! `test_dev_inactivo.py` (the `avisar_terminados` cases) is native in
+//! `relay_avisos` terminados; the rest of `sweep/watch.py` is characterized
+//! in `watch_sweep` (PY-RESIDUO-SWEEP).
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
