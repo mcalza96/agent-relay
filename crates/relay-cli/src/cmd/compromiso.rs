@@ -11,7 +11,7 @@ use relay_log::compromiso::Encargo;
 use std::path::{Path, PathBuf};
 
 fn uso() -> i32 {
-    eprintln!("usage: relay compromiso mios <inbox> --buzon BUXON");
+    eprintln!("usage: relay compromiso mios <inbox> --buzon BUXON [--empuje]");
     2
 }
 
@@ -65,8 +65,15 @@ pub fn run(args: &[String]) -> i32 {
     let inbox = inbox_of(&args[1..]);
     match mios_lines(&inbox, &buzon) {
         Ok(lines) => {
+            // `--empuje`: the adapter's idle push. EMPUJE-UNICO prints only
+            // the lines not pushed inside the window, so an idle PM is not
+            // re-woken by the same line every idle.
+            let empuje = args.iter().any(|a| a == "--empuje");
+            let ahora = relay_core::entorno::epoch_now();
             for line in lines {
-                println!("{line}");
+                if !empuje || relay_engine::sondeo::empuje(&inbox, &buzon, &line, ahora) {
+                    println!("{line}");
+                }
             }
             0
         }

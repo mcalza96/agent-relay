@@ -132,11 +132,16 @@ fn lanzar(inbox: &Path) {
 }
 
 #[test]
-fn an_open_mandate_commitment_blocks_every_new_turn_until_work_runs() {
+fn an_open_mandate_commitment_blocks_once_per_window_until_work_runs() {
     let (inbox, repo) = preparar("turn-end-compromiso");
-    // No cap: every close with the commitment open and idle blocks, with
-    // the `compromiso mios` line as the reason.
+    // EMPUJE-UNICO (12-12): the same line holds the turn once per window;
+    // a new turn inside it closes, past it (memory gone) it blocks again,
+    // always with the `compromiso mios` line as the reason.
     for i in 0..3 {
+        if i > 0 {
+            assert_eq!(parar(&inbox, &repo), serde_json::Value::Null, "stop {i}");
+            std::fs::remove_dir_all(relay_log::ruta_db(&inbox).with_file_name("sondeo")).unwrap();
+        }
         let r = parar(&inbox, &repo);
         assert_eq!(r["decision"], "block", "stop {i}: {r}");
         let reason = r["reason"].as_str().unwrap();
@@ -147,6 +152,7 @@ fn an_open_mandate_commitment_blocks_every_new_turn_until_work_runs() {
         assert!(reason.contains("quiet-since"), "{reason}");
     }
     // Once work runs for the ticket the turn goes through.
+    std::fs::remove_dir_all(relay_log::ruta_db(&inbox).with_file_name("sondeo")).unwrap();
     lanzar(&inbox);
     assert_eq!(parar(&inbox, &repo), serde_json::Value::Null);
 }

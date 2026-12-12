@@ -8,7 +8,7 @@
 // These tests drive the registered hook with that shape against a scratch
 // inbox, never the real registry.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { strict as assert } from "node:assert";
@@ -171,6 +171,19 @@ test("a mandate-opened commitment pushes on idle and survives the mandate close"
 
   relay(RELAY_BIN, ["mandate", "close", id, "--inbox", inbox, "--reason", "done", "--by", "owner"]);
   assert.deepEqual(JSON.parse(relay(RELAY_BIN, ["mandate", "show", "--inbox", inbox, "--to", "PM-x"])), []);
+
+  // EMPUJE-UNICO: the same line is pushed once per window, so an idle right
+  // after the first push injects nothing.
+  const repetido = [];
+  await withRelayPy(realCore(base), async () => {
+    const plugin = crear(repo);
+    const api = fakeApi({ "ses-pm": { title: "PM-x" } }, repetido);
+    await plugin.setup(api);
+    await api.hooks["experimental.idle"]({ sessionID: "ses-pm", background: [] });
+  });
+  assert.equal(repetido.length, 0, "the same line inside the window is not pushed again");
+  // The window elapses (its memory is gone).
+  rmSync(join(inbox, ".relay", "sondeo"), { recursive: true, force: true });
 
   // The mandate is closed, but the ticket debt it ensured is still owed:
   // only the ticket outcome closes it, so the push repeats.
