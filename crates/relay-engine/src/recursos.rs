@@ -22,8 +22,18 @@ use serde_json::{json, Value};
 /// Why a terminal request's branch outlives its worktree.
 pub const BRANCH_KEPT: &str = "branch kept: unpushed, unintegrated commit";
 
-/// Receipts whose request is over: the worktree may go.
-pub const TERMINAL: [&str; 4] = ["superseded", "descartado", "dropped", "closed"];
+/// Final receipt states (canonical spelling): the request is over, the
+/// worktree may go.
+pub const TERMINAL: [&str; 3] = ["closed", "discarded", "superseded"];
+
+/// Is `status` final, in either spelling? (`descartado` and the legacy
+/// `dropped` normalize to `discarded`; see `relay_log::consultas`.) One
+/// place, so a receipt written `discarded` by the single writer prunes
+/// exactly like one written `descartado` by an older path.
+#[must_use]
+pub fn is_terminal(status: &str) -> bool {
+    relay_log::consultas::es_final(status)
+}
 
 /// What a transition frees for one request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,27 +117,47 @@ pub fn remove_build_dirs(worktree: &Path, dirs: &[String]) -> Vec<String> {
     removed
 }
 
-/// Bytes under `dir`, ignoring errors and never following symlinks (a
-/// linked `target` pointing outside the worktree must never count outside
-/// bytes, nor be removed below).
-fn dir_bytes(dir: &Path) -> u64 {
+/// Bytes under `dir` and the newest mtime in it (epoch seconds), ignoring
+/// errors and never following symlinks (a linked `target` pointing outside
+/// the worktree must never count outside bytes, nor be removed below). The
+/// mtime is the LRU clock of the build-cache trim: the last time anything
+/// in the tree was written.
+fn dir_stats(dir: &Path) -> (u64, f64) {
     let mut total = 0u64;
+    let mut newest = std::fs::metadata(dir)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0.0, |d| d.as_secs_f64());
     let Ok(rd) = std::fs::read_dir(dir) else {
-        return 0;
+        return (0, newest);
     };
     for entry in rd.flatten() {
         let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
             continue;
         };
+        if let Ok(t) = meta.modified().and_then(|t| {
+            t.duration_since(std::time::UNIX_EPOCH)
+                .map_err(std::io::Error::other)
+        }) {
+            newest = newest.max(t.as_secs_f64());
+        }
         if meta.file_type().is_symlink() {
             continue;
         } else if meta.is_dir() {
-            total = total.saturating_add(dir_bytes(&entry.path()));
+            let (bytes, inner) = dir_stats(&entry.path());
+            total = total.saturating_add(bytes);
+            newest = newest.max(inner);
         } else {
             total = total.saturating_add(meta.len());
         }
     }
-    total
+    (total, newest)
+}
+
+/// Bytes under `dir`, ignoring errors and never following symlinks.
+fn dir_bytes(dir: &Path) -> u64 {
+    dir_stats(dir).0
 }
 
 /// Frees `<worktree>/target` (DESCARTE-LIBERA-TARGET) and reports the bytes
@@ -297,6 +327,86 @@ pub fn live_pids_under(dir: &Path) -> Vec<u32> {
     pids
 }
 
+/// Does `valor` name the same directory as `dir`? Canonical comparison
+/// when both resolve, component comparison otherwise (a trailing slash
+/// or a symlinked prefix must not hide the match).
+fn mismo_directorio(dir: &Path, valor: &str) -> bool {
+    let otro = Path::new(valor.trim_matches('"'));
+    if otro.as_os_str().is_empty() {
+        return false;
+    }
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canon(dir) == canon(otro)
+}
+
+/// Whether any live process outside this process's own chain carries
+/// `CARGO_TARGET_DIR` naming `dir` (the shared build cache is being
+/// written right now). Best-effort by platform: `/proc/<pid>/environ` on
+/// Linux, one `ps -axew` dump elsewhere (macOS shows the environment
+/// there only for some processes — a miss never deletes anything by
+/// itself, it only fails to add this protection; the slot-holder check
+/// in `cupo_maquina` is the primary guard). Any probe failure reads as
+/// "not found" for this guard alone.
+#[must_use]
+pub fn proceso_usa_cargo_target_dir(dir: &Path) -> bool {
+    let chain = own_chain();
+    // Linux: the environment is a plain file per process.
+    if Path::new("/proc").is_dir() {
+        if let Ok(rd) = std::fs::read_dir("/proc") {
+            for entry in rd.flatten() {
+                let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                    continue;
+                };
+                if chain.contains(&pid) {
+                    continue;
+                }
+                let Ok(env_bytes) = std::fs::read(entry.path().join("environ")) else {
+                    continue;
+                };
+                for par in env_bytes.split(|b| *b == 0) {
+                    let Ok(par) = std::str::from_utf8(par) else {
+                        continue;
+                    };
+                    if let Some(valor) = par.strip_prefix("CARGO_TARGET_DIR=") {
+                        if mismo_directorio(dir, valor) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+    // Elsewhere: one wide `ps` dump carries `pid`, command and (where the
+    // platform allows it) the environment after the command.
+    let Some(dump) = run("ps", &["-axew", "-o", "pid=,command="]) else {
+        return false;
+    };
+    for linea in dump.lines() {
+        let mut partes = linea.splitn(2, char::is_whitespace);
+        let Some(pid_txt) = partes.next() else {
+            continue;
+        };
+        let Ok(pid) = pid_txt.trim().parse::<u32>() else {
+            continue;
+        };
+        if chain.contains(&pid) {
+            continue;
+        }
+        for token in linea.split_whitespace() {
+            if let Some(valor) = token
+                .strip_prefix("CARGO_TARGET_DIR=")
+                .map(|v| v.trim_end_matches(';'))
+            {
+                if mismo_directorio(dir, valor) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 fn signal(pid: u32, kill: bool) {
     let flag = if kill { "-KILL" } else { "-TERM" };
     let _ = Command::new("kill").args([flag, &pid.to_string()]).output();
@@ -361,11 +471,124 @@ pub fn on_pr_registered(project: &Path, directory: &Path) -> Vec<String> {
     remove_build_dirs(directory, &dirs)
 }
 
-/// `superseded` effect: worktree, branch, temp dirs and processes go
-/// (criterion 3). Fail closed: a live session keeps the worktree with the
-/// reason; an unpushed, unintegrated commit keeps only the branch. Kept
-/// worktrees still lose their declared `build_dirs` first, best-effort.
-pub fn on_superseded(root: &Path, id: &str, git: &dyn Git) -> Value {
+/// Deletes the local branch ref at `tip`; false when there is nothing to
+/// delete or git refuses. The caller already cleared the porcelain guard.
+fn delete_branch_ref(git: &dyn Git, project: &Path, branch: &str, tip: &str) -> bool {
+    !tip.is_empty()
+        && git
+            .correr(
+                project,
+                &["update-ref", "-d", &format!("refs/heads/{branch}"), tip],
+            )
+            .is_ok()
+}
+
+/// Where the kept-reason memory lives: the motor state of the gestion
+/// (`<gestion>/.sesiones/motor/`), or under `root` itself when `root` is
+/// not a gestion's `inbox` (the unit fixtures pass their temp root).
+fn poda_state_path(root: &Path) -> PathBuf {
+    let base = if root.file_name().is_some_and(|n| n == "inbox") {
+        root.parent().unwrap_or(root)
+    } else {
+        root
+    };
+    base.join(".sesiones")
+        .join(crate::instalacion::DIR_ESTADO)
+        .join("poda-kept.json")
+}
+
+/// The last reported kept reason per request, across ticks.
+///
+/// `reconcile_terminal` runs every tick and a kept worktree would repeat
+/// its line in `motor.log` forever. The memory persists under the motor
+/// state dir: a kept reason is reported only when it changes (or first
+/// appears); a freed request forgets its reason, so a later keep reports
+/// again. A corrupt or missing memory reports again (visible beats
+/// silent) and the next save rewrites it.
+struct KeptMemory {
+    ruta: PathBuf,
+    por_id: BTreeMap<String, String>,
+    sucio: bool,
+}
+
+impl KeptMemory {
+    fn cargar(root: &Path) -> Self {
+        let ruta = poda_state_path(root);
+        let por_id = std::fs::read_to_string(&ruta)
+            .ok()
+            .and_then(|t| serde_json::from_str::<BTreeMap<String, String>>(&t).ok())
+            .unwrap_or_default();
+        KeptMemory {
+            ruta,
+            por_id,
+            sucio: false,
+        }
+    }
+
+    /// The outcome line for `id`, unless the same kept reason was already
+    /// reported on an earlier tick.
+    fn informa(&mut self, id: &str, out: &Value) -> Option<String> {
+        if let Some(kept) = out
+            .get("kept")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            if self.por_id.get(id).is_some_and(|previo| previo == kept) {
+                return None;
+            }
+            self.por_id.insert(id.to_string(), kept.to_string());
+            self.sucio = true;
+            return outcome_line(id, out);
+        }
+        if self.por_id.remove(id).is_some() {
+            self.sucio = true;
+        }
+        outcome_line(id, out)
+    }
+
+    fn guardar(&self) {
+        if !self.sucio {
+            return;
+        }
+        if let Some(padre) = self.ruta.parent() {
+            if std::fs::create_dir_all(padre).is_err() {
+                return;
+            }
+        }
+        let tmp = self.ruta.with_extension("tmp");
+        let texto = serde_json::to_string(&self.por_id).unwrap_or_default();
+        if std::fs::write(&tmp, texto).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.ruta);
+        }
+    }
+}
+
+/// One report line for a terminal effect: what was freed, or what was kept
+/// and why. `None` when nothing happened at all.
+fn outcome_line(id: &str, out: &Value) -> Option<String> {
+    if let Some(kept) = out
+        .get("kept")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(format!("recursos {id}: kept {kept}"));
+    }
+    out.get("freed")
+        .and_then(Value::as_array)
+        .filter(|f| !f.is_empty())
+        .map(|_| format!("recursos {id}: freed {}", out["freed"]))
+}
+
+/// Terminal effect (PODA-PAREJA): a receipt that reached `closed`,
+/// `discarded`/`descartado` or `superseded` by ANY path (close, discard,
+/// motor, a repair through the single writer) retires its worktree and
+/// local branch here, once, under the same guards as `cerrar`: a live
+/// session or uncommitted changes keep the worktree with the reason named.
+/// An unpushed, unintegrated commit keeps only the branch (criterion 3).
+/// Kept worktrees still lose their declared `build_dirs` first,
+/// best-effort. Removal goes through `relay_git::worktree::remove`, the
+/// one retirement primitive — no second path.
+pub fn on_terminal(root: &Path, id: &str, git: &dyn Git) -> Value {
     let Some((entry, receipt)) = entry_and_receipt(root, id, git) else {
         return json!({"freed": [], "kept": "no launch entry"});
     };
@@ -393,11 +616,17 @@ pub fn on_superseded(root: &Path, id: &str, git: &dyn Git) -> Value {
     }
     let keep_branch = unpushed_unintegrated(git, &project, &branch, &base);
     let mut freed = vec!["processes"];
-    terminate_under(&dir);
     let build = on_pr_registered(&project, &dir);
     if !build.is_empty() {
         freed.push("build_dirs");
     }
+    // `cerrar` guard: uncommitted changes keep the worktree (and nobody is
+    // terminated under it). A git failure reads as dirty: fail closed.
+    if dir.is_dir() && crate::delivery::dirty(git, &dir).is_err() {
+        freed.retain(|f| *f != "processes");
+        return json!({"freed": freed, "kept": "uncommitted changes in the worktree"});
+    }
+    terminate_under(&dir);
     let temp = remove_temp_dirs(id);
     if !temp.is_empty() {
         freed.push("temp_dirs");
@@ -407,37 +636,36 @@ pub fn on_superseded(root: &Path, id: &str, git: &dyn Git) -> Value {
         .correr(&project, &["rev-parse", &reference])
         .map(|t| t.trim().to_string())
         .unwrap_or_default();
-    let porcelain = git
-        .correr(&project, &["worktree", "list", "--porcelain"])
-        .unwrap_or_default();
-    let held = relay_request::retiro::guardia_porcelana(
-        &porcelain,
-        &reference,
-        Some(&dir.to_string_lossy()),
-    );
-    if let Some(other) = held {
-        return json!({"freed": freed, "kept": format!("branch still checked out at {other}")});
+    if dir.is_dir() {
+        let porcelain = git
+            .correr(&project, &["worktree", "list", "--porcelain"])
+            .unwrap_or_default();
+        let held = relay_request::retiro::guardia_porcelana(
+            &porcelain,
+            &reference,
+            Some(&dir.to_string_lossy()),
+        );
+        if let Some(other) = held {
+            return json!({"freed": freed, "kept": format!("branch still checked out at {other}")});
+        }
+        if relay_git::worktree::remove(git, &project, &dir).is_err() {
+            return json!({"freed": freed, "kept": "worktree remove refused"});
+        }
+        freed.push("worktree");
     }
-    let dir_s = dir.to_string_lossy().to_string();
-    let _ = git.correr(&project, &["worktree", "unlock", &dir_s]);
-    if git
-        .correr(&project, &["worktree", "remove", "--force", &dir_s])
-        .is_err()
-    {
-        return json!({"freed": freed, "kept": "worktree remove refused"});
-    }
-    freed.push("worktree");
     if keep_branch {
         return json!({"freed": freed, "kept": BRANCH_KEPT});
     }
-    if !tip.is_empty()
-        && git
-            .correr(&project, &["update-ref", "-d", &reference, &tip])
-            .is_ok()
-    {
+    if delete_branch_ref(git, &project, &branch, &tip) {
         freed.push("branch");
     }
     json!({"freed": freed, "kept": Value::Null})
+}
+
+/// The `superseded` name callers already use (`entregar`, the launcher
+/// supersede): the same terminal effect, now for every final state.
+pub fn on_superseded(root: &Path, id: &str, git: &dyn Git) -> Value {
+    on_terminal(root, id, git)
 }
 
 /// One worktree the sweep sees.
@@ -480,7 +708,7 @@ pub fn plan_sweep(
             .clone()
             .unwrap_or_else(|| "no-receipt".to_string());
         let is_alive = alive(&cand.directory);
-        let row = if TERMINAL.contains(&state.as_str()) {
+        let row = if is_terminal(&state) {
             if is_alive {
                 Row {
                     directory: cand.directory,
@@ -559,27 +787,347 @@ pub fn plan_sweep(
 /// Terminal receipts whose worktree outlived its transition effect.
 ///
 /// The effect runs on the transition, but fails closed while the dev's
-/// session is still alive (a relaunch supersedes a running dev) or a
-/// `worktree remove` is refused; nothing retried it, so those worktrees
-/// stayed forever. The motor calls this on each drain pass: only receipts
-/// in [`TERMINAL`] whose `directory` still exists get the same terminal
-/// effect again, under the same guards. Returns one line per request that
-/// freed something.
+/// session is still alive (a relaunch supersedes a running dev), the
+/// worktree is dirty, or a `worktree remove` is refused; nothing retried
+/// it, so those worktrees stayed forever. The motor calls this on each
+/// pass: only final receipts (either spelling) whose `directory` still
+/// exists get the same terminal effect again, under the same guards.
+/// Returns one line per request that freed something or was kept, naming
+/// the reason — a kept worktree is reported, never silent; an unchanged
+/// kept reason is not reported again on the next ticks (see
+/// [`KeptMemory`]). Unreadable receipts reconcile nothing: absence must
+/// never read as final (the sweep's fail-closed rule, same reader).
 pub fn reconcile_terminal(root: &Path, git: &dyn Git) -> Vec<String> {
+    let Ok(recibos) = receipts_by_id_legible(root) else {
+        return Vec::new();
+    };
     let mut lines = Vec::new();
-    for (id, receipt) in receipts_by_id(root) {
-        if !TERMINAL.contains(&text(&receipt, "status")) {
+    let mut memoria = KeptMemory::cargar(root);
+    for (id, receipt) in recibos {
+        if !is_terminal(text(&receipt, "status")) {
             continue;
         }
         let dir = text(&receipt, "directory");
         if dir.is_empty() || !Path::new(dir).is_dir() {
             continue;
         }
-        let out = on_superseded(root, &id, git);
-        let freed = out.get("freed").and_then(Value::as_array);
-        if freed.is_some_and(|f| !f.is_empty()) {
-            lines.push(format!("recursos {id}: freed {}", out["freed"]));
+        let out = on_terminal(root, &id, git);
+        if let Some(line) = memoria.informa(&id, &out) {
+            lines.push(line);
         }
+    }
+    memoria.guardar();
+    lines
+}
+
+/// Ids judged final without walking the mailbox queue: a terminal
+/// receipt in the legible map the sweep already holds (a discard lands
+/// there as a terminal receipt row), or a launch-log record whose
+/// status is final. A merely launched request — the fresh dev that has
+/// not committed yet — is in neither set: its record is still open. One
+/// pass over the map and the log for the whole sweep.
+fn ids_con_entrada_final(
+    root: &Path,
+    receipts: &BTreeMap<String, Value>,
+) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for (id, receipt) in receipts {
+        if is_terminal(text(receipt, "status")) {
+            out.insert(id.clone());
+        }
+    }
+    for registro in crate::proyeccion::recibos::leer_registro(root) {
+        if registro
+            .get("status")
+            .and_then(Value::as_str)
+            .is_some_and(is_terminal)
+        {
+            let id = text(&registro, "id");
+            if !id.is_empty() {
+                out.insert(id.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// What an orphan's own evidence proves about its request: a final
+/// receipt already judged it, a final launch entry proves the launch
+/// ended without one. Neither is the fresh dev's open entry.
+#[derive(Clone, Copy)]
+struct OrphanProof {
+    receipt_final: bool,
+    launch_final: bool,
+}
+
+/// Retires one orphan worktree from its marker/receipt fields, under the
+/// terminal guards. Without a receipt the branch tip must already be in
+/// `origin/main` (nothing is lost) *and* prove the request is over: an
+/// own commit above `base` (`tip != base`) or a final launch entry. A
+/// freshly launched dev sits exactly at `base` with an open entry, so
+/// that shape is kept; an absent `session` field is likewise unknown
+/// evidence and keeps the worktree (an explicitly empty session is the
+/// recorded "dev is gone" and proceeds). With a final receipt an
+/// unpushed, unintegrated tip keeps the branch. Returns the outcome as
+/// JSON.
+fn retire_orphan(
+    git: &dyn Git,
+    project: &Path,
+    dir: &Path,
+    branch: &str,
+    base: &str,
+    session: Option<&Value>,
+    proof: OrphanProof,
+) -> Value {
+    if matches!(session, None | Some(Value::Null)) {
+        return json!({"freed": [], "kept": "session unknown in the worktree marker"});
+    }
+    if session_alive(session) {
+        return json!({"freed": [], "kept": "live session in the worktree"});
+    }
+    if crate::delivery::dirty(git, dir).is_err() {
+        return json!({"freed": [], "kept": "uncommitted changes in the worktree"});
+    }
+    let reference = format!("refs/heads/{branch}");
+    let tip = if branch.is_empty() {
+        git.correr(dir, &["rev-parse", "HEAD"])
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default()
+    } else {
+        git.correr(project, &["rev-parse", &reference])
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default()
+    };
+    if !proof.receipt_final {
+        let in_main = !tip.is_empty() && relay_git::en_main(git, project, &tip);
+        if !in_main {
+            return json!({"freed": [], "kept": "branch not in origin/main"});
+        }
+        // In main is not enough: a dev launched moments ago also sits in
+        // main (its tip *is* the base, no own commit yet). Only an own
+        // commit above base, or a final launch entry, proves the request
+        // is over rather than just starting.
+        let own_commit = !base.is_empty() && !tip.is_empty() && tip != base;
+        if !own_commit && !proof.launch_final {
+            return json!({"freed": [], "kept": "no own commit above base and no final launch entry"});
+        }
+    }
+    let keep_branch = proof.receipt_final
+        && !branch.is_empty()
+        && unpushed_unintegrated(git, project, branch, base);
+    if !branch.is_empty() {
+        let porcelain = git
+            .correr(project, &["worktree", "list", "--porcelain"])
+            .unwrap_or_default();
+        if let Some(other) = relay_request::retiro::guardia_porcelana(
+            &porcelain,
+            &reference,
+            Some(&dir.to_string_lossy()),
+        ) {
+            return json!({"freed": [], "kept": format!("branch still checked out at {other}")});
+        }
+    }
+    terminate_under(dir);
+    if relay_git::worktree::remove(git, project, dir).is_err() {
+        return json!({"freed": ["processes"], "kept": "worktree remove refused"});
+    }
+    let mut freed = vec!["processes", "worktree"];
+    if keep_branch {
+        return json!({"freed": freed, "kept": BRANCH_KEPT});
+    }
+    if !branch.is_empty() && delete_branch_ref(git, project, branch, &tip) {
+        freed.push("branch");
+    }
+    json!({"freed": freed, "kept": Value::Null})
+}
+
+/// Orphan sweep (PODA-PAREJA), once per motor tick over the managed
+/// worktrees of `project` (`<parent>/.scrum-worktrees/<project>/<id>`):
+/// a worktree whose receipt is final retires under the terminal guards
+/// (through the launch entry when one stands, through its marker/receipt
+/// fields when it does not); a worktree with no receipt retires only when
+/// its branch tip is already in `origin/main` and the request is proven
+/// over (own commit above base, or a final launch entry — see
+/// `retire_orphan`). Line worktrees and open requests are left alone;
+/// unmanaged directories (no marker, no receipt) are never touched.
+/// Returns one line per retirement or keep, with the reason — what could
+/// not be retired is reported, never silent; an unchanged kept reason is
+/// not reported again on the next ticks (see [`KeptMemory`]).
+///
+/// Fail closed on the receipts themselves: when they cannot be read the
+/// sweep is empty and retires nothing. An unreadable event base used to
+/// answer an empty map, so every worktree looked receipt-less — and a
+/// dev launched moments earlier, still at its base tip (= main), was
+/// swept and had its processes terminated.
+pub fn sweep_orphans(root: &Path, project: &Path, git: &dyn Git) -> Vec<String> {
+    let nombre = project
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let padre = project.parent().unwrap_or(project);
+    let raiz = padre.join(".scrum-worktrees").join(nombre);
+    let Ok(rd) = std::fs::read_dir(&raiz) else {
+        return Vec::new();
+    };
+    let Ok(receipts) = receipts_by_id_legible(root) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    let mut lines = Vec::new();
+    let mut memoria = KeptMemory::cargar(root);
+    let finales_lanzamiento = ids_con_entrada_final(root, &receipts);
+    for dir in dirs {
+        let nombre_dir = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        // Line worktrees (`linea-<name>`) close with their line, not here.
+        if nombre_dir.starts_with("linea-") {
+            continue;
+        }
+        let marker = crate::delivery::marker(&dir).ok().flatten();
+        let id = marker
+            .as_ref()
+            .and_then(|m| m.get("id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| nombre_dir.clone());
+        let receipt = receipts.get(&id);
+        let Some(receipt) = receipt else {
+            // No receipt: only a managed worktree (its marker stands) whose
+            // branch already reached main may go.
+            let Some(marker) = &marker else {
+                continue;
+            };
+            let proyecto = PathBuf::from(text(marker, "project"));
+            let out = retire_orphan(
+                git,
+                &proyecto,
+                &dir,
+                text(marker, "branch"),
+                text(marker, "base"),
+                marker.get("session"),
+                OrphanProof {
+                    receipt_final: false,
+                    launch_final: finales_lanzamiento.contains(&id),
+                },
+            );
+            if let Some(line) = memoria.informa(&id, &out) {
+                lines.push(line);
+            }
+            continue;
+        };
+        if !is_terminal(text(receipt, "status")) {
+            continue;
+        }
+        if crate::lanzamiento::entrada(root, &id, git).is_ok() {
+            let out = on_terminal(root, &id, git);
+            if let Some(line) = memoria.informa(&id, &out) {
+                lines.push(line);
+            }
+            continue;
+        }
+        // Final receipt without a launch entry (a repair discarded the
+        // receipt): the marker — else the receipt itself — names the
+        // project, branch and session.
+        let fuente = marker.as_ref().unwrap_or(receipt);
+        let proyecto = {
+            let p = text(fuente, "project");
+            if p.is_empty() {
+                project.to_path_buf()
+            } else {
+                PathBuf::from(p)
+            }
+        };
+        // The session may stand in the marker or only in the receipt;
+        // either source counts, absence in both is unknown (kept).
+        let sesion = fuente.get("session").or_else(|| receipt.get("session"));
+        let out = retire_orphan(
+            git,
+            &proyecto,
+            &dir,
+            text(fuente, "branch"),
+            text(fuente, "base"),
+            sesion,
+            OrphanProof {
+                receipt_final: true,
+                launch_final: false,
+            },
+        );
+        if let Some(line) = memoria.informa(&id, &out) {
+            lines.push(line);
+        }
+    }
+    memoria.guardar();
+    lines
+}
+
+/// One build-cache directory the machine cap judges: a project's shared
+/// cache or one worktree's declared build output. `protected` dirs (a
+/// live dev's `target`) are counted but never removed.
+pub struct CacheCandidate {
+    /// Directory to measure (and, when unprotected, to trim).
+    pub dir: PathBuf,
+    /// A live dev owns this output: count it, never touch it.
+    pub protected: bool,
+}
+
+/// LRU trim of build caches to `max_bytes` (PODA-PAREJA): oldest-active
+/// unprotected directories go whole until the total fits; the newest
+/// mtime anywhere in a tree is its last-use clock. Protected directories
+/// stay even when the cap cannot be met, and that is reported. Returns
+/// one line per removal, plus a kept line when still over the cap.
+pub fn trim_build_caches(max_bytes: u64, candidates: Vec<CacheCandidate>) -> Vec<String> {
+    let mut rows: Vec<(PathBuf, bool, u64, f64)> = Vec::new();
+    for cand in candidates {
+        let Ok(meta) = std::fs::symlink_metadata(&cand.dir) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let (bytes, newest) = dir_stats(&cand.dir);
+        rows.push((cand.dir, cand.protected, bytes, newest));
+    }
+    let mut remaining: u64 = rows.iter().map(|r| r.2).sum();
+    if remaining <= max_bytes {
+        return Vec::new();
+    }
+    rows.sort_by(|a, b| a.3.total_cmp(&b.3).then_with(|| b.2.cmp(&a.2)));
+    let mut lines = Vec::new();
+    for (dir, protected, bytes, _) in &rows {
+        if remaining <= max_bytes {
+            break;
+        }
+        if *protected {
+            continue;
+        }
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => {
+                remaining = remaining.saturating_sub(*bytes);
+                lines.push(format!(
+                    "cache-trim {}: freed {bytes} bytes (LRU, over cap)",
+                    dir.display()
+                ));
+            }
+            Err(e) => {
+                lines.push(format!(
+                    "cache-trim {}: kept (remove failed: {e})",
+                    dir.display()
+                ));
+            }
+        }
+    }
+    if remaining > max_bytes {
+        lines.push(format!(
+            "cache-trim: kept {remaining} bytes over cap {max_bytes} bytes: \
+             protected dirs untouched, nothing else left to trim"
+        ));
     }
     lines
 }
@@ -588,6 +1136,13 @@ pub fn reconcile_terminal(root: &Path, git: &dyn Git) -> Vec<String> {
 #[must_use]
 pub fn receipts_by_id(root: &Path) -> BTreeMap<String, Value> {
     crate::receipt_base::todos(root)
+}
+
+/// Receipts by request id, failing when they cannot be read: the sweep
+/// and the terminal reconcile act on absence, so an unreadable event
+/// base must stop them instead of answering an empty map.
+pub fn receipts_by_id_legible(root: &Path) -> Result<BTreeMap<String, Value>, String> {
+    crate::receipt_base::todos_legible(root)
 }
 
 /// Status of one request receipt, if it has one.
