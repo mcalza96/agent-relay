@@ -10,6 +10,7 @@ use crate::dev_worktree_sin_merge::exigir_limpio;
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::lanzamiento::entrada;
 use relay_git::arbol::{Git, GitCli};
+use relay_request::integrar_reglas::identidad_contradice;
 use relay_request::lineas_sync::metadata;
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{json, Map, Value};
@@ -17,15 +18,6 @@ use std::path::{Path, PathBuf};
 
 /// REUBICAR-SOBRE-ORIGIN: the base gate and merge use, not the local `main`.
 const MAIN: &str = "refs/remotes/origin/main";
-const LLAVES: [&str; 7] = [
-    "id",
-    "project",
-    "branch",
-    "base",
-    "gestion",
-    "directory",
-    "session",
-];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Modo {
@@ -78,7 +70,7 @@ fn cambiar(
 pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
     let mut data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
-    if LLAVES.iter().any(|k| data.get(*k) != entry.get(*k)) {
+    if identidad_contradice(&entry, &data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
     if texto(&data, "status") != "delivered" {

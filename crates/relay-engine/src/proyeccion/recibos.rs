@@ -3,48 +3,15 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::cola_lanzar::EntradaCola;
 
 use super::tickets::es_sin_entrega;
 
-/// Raw queue entries: `*.json`, `*.json.claim`, `*.json.blocked`, `*.json.discarded`.
-pub fn leer_cola(root: &Path) -> Vec<(String, PathBuf, serde_json::Value)> {
-    let mut out = Vec::new();
-    let dir = root.join(".lanzar");
-    let entradas = match std::fs::read_dir(&dir) {
-        Ok(rd) => rd,
-        Err(_) => return out,
-    };
-    for entrada in entradas.filter_map(|e| e.ok()) {
-        let nombre = entrada.file_name().to_string_lossy().into_owned();
-        if !nombre.ends_with(".json")
-            && !nombre.ends_with(".json.claim")
-            && !nombre.ends_with(".json.blocked")
-            && !nombre.ends_with(".json.discarded")
-        {
-            continue;
-        }
-        let datos: serde_json::Value = match std::fs::read_to_string(entrada.path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-        {
-            Some(serde_json::Value::Object(_)) => {
-                serde_json::from_str(&std::fs::read_to_string(entrada.path()).unwrap_or_default())
-                    .unwrap_or(serde_json::Value::Null)
-            }
-            _ => continue,
-        };
-        if !matches!(datos, serde_json::Value::Object(_)) {
-            continue;
-        }
-        out.push((nombre, entrada.path(), datos));
-    }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
-}
-
+/// Raw queue entries come from `relay_log::queue_at` (FUENTE-UNICA-S2
+/// item 4c deleted the `leer_cola` wrapper here): table queue rows
+/// unioned with the live files by id, inside `relay-log`.
 /// Launch log records (`inbox/.lanzar/log`, one JSON per line).
 pub fn leer_registro(root: &Path) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
@@ -66,7 +33,6 @@ pub fn leer_registro(root: &Path) -> Vec<serde_json::Value> {
 // RUST-66 (3a/2): the receipt walk lives in relay-request::recibos so the
 // request layer (lines, close) reads receipts without the engine.
 pub use relay_request::recibos::leer_recibos;
-pub(crate) use relay_request::recibos::recibos_con_ruta;
 
 pub(crate) fn recibos_por_ticket(
     recibos: &BTreeMap<String, serde_json::Value>,
@@ -84,15 +50,23 @@ pub(crate) fn recibos_por_ticket(
 }
 
 /// File-visible motor state of a queue entry (Python's no-port path, exact).
+/// The stage is the `suffix` `relay-log` resolved for the entry
+/// (FUENTE-UNICA-S2 item 4c), never re-derived from the file name here.
 fn estado_de_entrada(
-    nombre: &str,
-    datos: &serde_json::Value,
+    entrada: &relay_log::QueueEntry,
     recibos: &BTreeMap<String, serde_json::Value>,
     ids_log: &BTreeSet<String>,
     procesados: &BTreeSet<String>,
 ) -> String {
+    let datos = &entrada.data;
     let pid = datos.get("id").and_then(|v| v.as_str()).map_or_else(
-        || nombre.split(".json").next().unwrap_or(nombre).to_string(),
+        || {
+            entrada
+                .name
+                .strip_suffix(&entrada.suffix)
+                .unwrap_or(&entrada.name)
+                .to_string()
+        },
         str::to_string,
     );
     let ticket = datos.get("ticket").and_then(|v| v.as_str()).unwrap_or("");
@@ -103,17 +77,19 @@ fn estado_de_entrada(
             return estado_de_recibo(recibo);
         }
     }
-    let base = format!("{pid}.json");
-    let sufijo = nombre.strip_prefix(&base).unwrap_or("");
-    match sufijo {
-        "" | ".claim" => {
-            if sufijo.is_empty() && ids_log.contains(&pid) {
+    let sufijo = |estado: relay_core::estado::Estado| relay_log::proyectar_recibo::sufijo(&estado);
+    match entrada.suffix.as_str() {
+        s if s == sufijo(relay_core::estado::Estado::Alta)
+            || s == sufijo(relay_core::estado::Estado::Trabajando) =>
+        {
+            if entrada.suffix == sufijo(relay_core::estado::Estado::Alta) && ids_log.contains(&pid)
+            {
                 return "lanzado".to_string();
             }
             "encolado".to_string()
         }
-        ".blocked" => "bloqueado".to_string(),
-        ".discarded" => "descartado".to_string(),
+        s if s == sufijo(relay_core::estado::Estado::Detenido) => "bloqueado".to_string(),
+        s if s == sufijo(relay_core::estado::Estado::Descartado) => "descartado".to_string(),
         _ => {
             let sit = relay_log::consultas::normalizar(
                 datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
@@ -193,7 +169,7 @@ pub fn devs_procesados(root: &Path) -> BTreeSet<String> {
 /// below applies (native CLI, fail-closed: no receipt means queued).
 pub(crate) fn estados_cola(
     root: &Path,
-    cola: &[(String, PathBuf, serde_json::Value)],
+    cola: &[relay_log::QueueEntry],
     registros: &[serde_json::Value],
     recibos: &BTreeMap<String, serde_json::Value>,
     resueltos: Option<&BTreeMap<String, String>>,
@@ -204,12 +180,19 @@ pub(crate) fn estados_cola(
         .collect();
     let procesados = devs_procesados(root);
     let mut entradas = Vec::new();
-    for (nombre, _, datos) in cola {
+    for entrada in cola {
+        let datos = &entrada.data;
         let pid = datos.get("id").and_then(|v| v.as_str()).map_or_else(
-            || nombre.split(".json").next().unwrap_or(nombre).to_string(),
+            || {
+                entrada
+                    .name
+                    .strip_suffix(&entrada.suffix)
+                    .unwrap_or(&entrada.name)
+                    .to_string()
+            },
             str::to_string,
         );
-        let estado = estado_de_entrada(nombre, datos, recibos, &ids_log, &procesados);
+        let estado = estado_de_entrada(entrada, recibos, &ids_log, &procesados);
         entradas.push(EntradaCola {
             id: pid,
             ticket: datos
@@ -311,7 +294,7 @@ pub fn vivos_por_linea(
     resueltos: Option<&BTreeMap<String, String>>,
 ) -> BTreeMap<String, Vec<serde_json::Value>> {
     let recibos = leer_recibos(root);
-    let cola = leer_cola(root);
+    let cola = relay_log::queue_at(root);
     let registros = leer_registro(root);
     let estados = estados_cola(root, &cola, &registros, &recibos, resueltos);
     pedidos_vivos(&registros, &estados)
@@ -319,20 +302,32 @@ pub fn vivos_por_linea(
 
 /// First open request for a ticket over queue files then the log.
 pub(crate) fn pedido_para_ticket(
-    cola: &[(String, PathBuf, serde_json::Value)],
+    cola: &[relay_log::QueueEntry],
     estados: &(Vec<EntradaCola>, Vec<EntradaCola>),
     ticket: &str,
 ) -> Option<String> {
-    let patrones = [".json", ".json.claim", ".json.blocked"];
-    for (nombre, _, datos) in cola {
-        if !patrones.iter().any(|p| nombre.ends_with(p)) {
+    let sufijo = |estado: relay_core::estado::Estado| relay_log::proyectar_recibo::sufijo(&estado);
+    let abiertos = [
+        sufijo(relay_core::estado::Estado::Alta),
+        sufijo(relay_core::estado::Estado::Trabajando),
+        sufijo(relay_core::estado::Estado::Detenido),
+    ];
+    for entrada in cola {
+        if !abiertos.contains(&entrada.suffix.as_str()) {
             continue;
         }
+        let datos = &entrada.data;
         if datos.get("ticket").and_then(|v| v.as_str()) != Some(ticket) {
             continue;
         }
         let pid = datos.get("id").and_then(|v| v.as_str()).map_or_else(
-            || nombre.split(".json").next().unwrap_or(nombre).to_string(),
+            || {
+                entrada
+                    .name
+                    .strip_suffix(&entrada.suffix)
+                    .unwrap_or(&entrada.name)
+                    .to_string()
+            },
             str::to_string,
         );
         let estado = estados

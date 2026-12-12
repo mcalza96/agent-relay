@@ -30,7 +30,7 @@ pub(crate) fn leer(ruta: &Path) -> Option<Value> {
 /// the path construction and the direct read both move here, behind the
 /// single R1 reader.
 pub(crate) fn leer_recibo(root: &Path, id: &str) -> Option<Value> {
-    relay_request::recibo_escritor::leer_recibo(root, id)
+    relay_log::receipt_at(root, id)
 }
 
 /// A `closed` receipt: success untouched when its `verified` is in `sha`.
@@ -196,7 +196,7 @@ fn proyectos(root: &Path) -> Vec<String> {
     for v in leer_registro(root) {
         agrega(&mut vistos, texto(&v, "project"));
     }
-    for (_, _, datos) in relay_request::recibos::recibos_con_ruta(root) {
+    for (_, _, datos) in relay_log::receipts_with_path_at(root) {
         agrega(&mut vistos, texto(&datos, "project"));
     }
     for proyecto in relay_log::proyectos_cola(root) {

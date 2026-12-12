@@ -3,7 +3,7 @@
 clase: bug
 clase-validada: PO
 
-**Épica:** epic-rust · **Fase:** F2 · **PM:** PM-rust · **Depende de:** — ([decisión-dueño] M-165: adelantar sin esperar a RUST-23-LEGACY-VOCABULARIO; Files sin choque)
+**Épica:** epic-rust · **Fase:** F2 · **PM:** PM-rust · **Depende de:** — ([decisión-dueño] M-165: adelantar sin esperar a RUST-23-LEGACY-VOCABULARIO; sin choques)
 
 ## Problema
 
@@ -35,11 +35,3 @@ B) Puesta al día en la misma PR: borrar el Python y los tests de lo ya migrado 
 | Python borrado (código, estimado) | Python borrado (tests, estimado) | Rust añadido (código, estimado) | Rust (tests, estimado) | Puentes que quedan | Neto |
 |---|---|---|---|---|---|
 | ~600 | ~400 | 0 | ~60 (chequeo + rechazo) | tabla dato + puentes declarados | negativo (a medir por el dev) |
-
-## Files
-
-- `scripts/worktree/tabla_legado_destino.json` (crear: dato con la tabla §2.2 + excepciones M-135/M-136 y `quedan`)
-- `scripts/worktree/register.py` (modificar: chequeo en `register_pr` + mensaje con qué borrar)
-- `scripts/tests/unit/worktree/test_registrar_borra_o_puente.py` (crear: PR que toca legado sin borrar → rechazo con rutas; con borrado → pasa; con `queda como puente` → pasa; PR de otra épica que toca legado → pasa sin borrar, M-175)
-- `scripts/tests/test_rust24_borra_python.py` (crear: delgado, ~12 líneas; el chequeo existe y la tabla es dato)
-- Borrados de la puesta al día (los lista el dev contra la tabla; nunca `transition.py`/`state_store.py` ni `rust_puente.py` sin su ticket dueño)

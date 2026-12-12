@@ -15,6 +15,20 @@ pub const IDENTIDAD: [&str; 7] = [
     "session",
 ];
 
+/// The receipt contradicts its launch: an identity field present in both
+/// and different. A field absent or `null` on either side is damage, not a
+/// contradiction (2026-12-12: every launch since FUENTE-UNICA-R6 left its
+/// receipt without `session` until the launcher fix, and `reubicar` writes
+/// it back as `null`), and the record that still holds it stays the
+/// reference.
+#[must_use]
+pub fn identidad_contradice(entry: &Value, data: &Value) -> bool {
+    let dato = |v: &Value, k: &str| v.get(k).filter(|x| !x.is_null()).cloned();
+    IDENTIDAD
+        .iter()
+        .any(|k| dato(data, k).is_some_and(|v| dato(entry, k).is_some_and(|e| v != e)))
+}
+
 fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -25,7 +39,7 @@ fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
 /// # Errors
 /// The rejection text the PM reads.
 pub fn previas<'a>(entry: &'a Value, data: &Value) -> Result<&'a str, String> {
-    if IDENTIDAD.iter().any(|k| data.get(*k) != entry.get(*k)) {
+    if identidad_contradice(entry, data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
     if texto(data, "status") != "delivered" {
@@ -123,6 +137,17 @@ mod tests {
         let mut data = entry.clone();
         data["status"] = json!("delivered");
         (entry, data)
+    }
+
+    #[test]
+    fn an_identity_field_absent_from_the_receipt_is_not_a_contradiction() {
+        let (entry, mut data) = par();
+        if let Some(o) = data.as_object_mut() {
+            o.remove("session");
+        }
+        assert!(!identidad_contradice(&entry, &data));
+        data["branch"] = json!("otra");
+        assert!(identidad_contradice(&entry, &data));
     }
 
     #[test]
@@ -226,16 +251,20 @@ mod tests {
             Ok(false)
         );
         assert_eq!(anotar_candados_ok(root, "T-1--PM--001", None), Ok(false));
-        let leido = |r: &std::path::Path| -> Result<Value, String> {
-            serde_json::from_str(&std::fs::read_to_string(r).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())
+        // FUENTE-UNICA-R4: blank reasons project nothing (no row yet), and a
+        // landed reason is read back from the `recibos` table, not a file
+        // (the projector writes no compat file any more).
+        let pid = relay_core::ids::PedidoId::nuevo("T-1--PM--001").map_err(|e| e.to_string())?;
+        let leido = |root: &std::path::Path| -> Result<Option<Value>, String> {
+            let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+            relay_log::mostrar_recibo(&base, root, &pid).map_err(|e| e.to_string())
         };
-        assert!(leido(&ruta)?.get("candados_ok").is_none());
+        assert!(leido(root)?.is_none());
         assert_eq!(
             anotar_candados_ok(root, "T-1--PM--001", Some("renombre del test")),
             Ok(true)
         );
-        let recibo = leido(&ruta)?;
+        let recibo = leido(root)?.ok_or_else(|| "missing projected receipt".to_string())?;
         assert_eq!(recibo["candados_ok"], "renombre del test");
         assert_eq!(recibo["status"], "delivered");
         Ok(())

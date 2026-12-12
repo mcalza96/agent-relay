@@ -10,7 +10,6 @@ use crate::merge_encolar::{encolar_merge, Encargo, Salida};
 use crate::merge_previo::Previo;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
-use relay_request::recibos;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -43,7 +42,7 @@ fn resolver(m: &Mergear) -> Result<(String, Option<String>), String> {
         return Ok((id.to_string(), None));
     }
     let pr = m.pr.ok_or("indica --pedido o --pr")?;
-    let hallados = recibos::pedidos_de_pr(m.root, pr);
+    let hallados = crate::receipt_base::pedidos_de_pr(m.root, pr);
     if hallados.is_empty() {
         return Err(format!(
             "PR #{pr} sin pedido: no hay retoque propio; crea el pedido con un PM"
@@ -73,15 +72,14 @@ pub fn mergear(m: &Mergear) -> Result<Value, String> {
     let entry = entrada(m.root, &id, m.git)?;
     let pr = match m.pr {
         Some(pr) => pr,
-        None => recibos::leer_recibos(m.root)
-            .get(&id)
-            .and_then(|d| d.get("pr"))
-            .and_then(Value::as_u64)
+        None => crate::receipt_base::show(m.root, &id)
+            .and_then(|d| d.get("pr").cloned())
+            .and_then(|v| v.as_u64())
             .ok_or_else(|| format!("{id}: sin PR registrada; corre registrar-pr"))?,
     };
     let head = match m.head {
         Some(h) => h.to_string(),
-        None => recibos::head_registrado(m.root, pr)?
+        None => crate::receipt_base::head_registrado(m.root, pr)?
             .ok_or_else(|| format!("PR #{pr}: sin head registrado; repite registrar-pr"))?,
     };
     let project = Path::new(texto(&entry, "project").unwrap_or_default());

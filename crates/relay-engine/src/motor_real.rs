@@ -604,24 +604,14 @@ impl Mundo for MundoReal<'_> {
         head: &str,
         dir: &str,
     ) -> Result<crate::reglas::RevisionReglas, String> {
-        let salida = crate::delivery_check::op_reglas(&json!({
-            "project": proyecto, "base": base, "sha": head, "directory": dir,
-        }))?;
-        if salida
-            .get("timeout")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+        match crate::delivery_check::reglas(Path::new(proyecto), base, head, Some(Path::new(dir)))?
         {
-            return Ok(crate::reglas::RevisionReglas::Expiro);
+            crate::delivery_check::Reglas::Expiro { .. } => {
+                Ok(crate::reglas::RevisionReglas::Expiro)
+            }
+            crate::delivery_check::Reglas::Pasa { .. } => Ok(crate::reglas::RevisionReglas::Pasa),
+            crate::delivery_check::Reglas::Rechazo { motivo, .. } => Err(motivo),
         }
-        if salida.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-            return Ok(crate::reglas::RevisionReglas::Pasa);
-        }
-        Err(salida
-            .get("refusal")
-            .and_then(Value::as_str)
-            .unwrap_or("reglas en rojo")
-            .to_string())
     }
 
     fn encolar_gate(
@@ -739,10 +729,12 @@ fn proyectar(
     cuando: &str,
 ) -> Result<Value, String> {
     let pid = relay_core::ids::PedidoId::nuevo(id).map_err(|e| e.to_string())?;
+    // FUENTE-UNICA-R4: read through the shared reader before opening the
+    // base (which would create it): row first, legacy file gaps inside
+    // relay-log answer for never-projected receipts.
+    let mut actual =
+        crate::receipt_base::show(inbox, id).ok_or_else(|| format!("{id}: sin recibo"))?;
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
-    let mut actual = relay_log::mostrar_recibo(&base, inbox, &pid)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("{id}: sin recibo"))?;
     let mapa = actual.as_object_mut().ok_or("recibo sin objeto")?;
     for clave in quitar {
         mapa.remove(*clave);
@@ -861,9 +853,15 @@ impl Paso for PasoMotor<'_> {
             return SalidaPaso::default();
         }
         let po = relay_config::po_de_upper(repo);
-        let recibos: Vec<(String, Value)> = crate::proyeccion::recibos::recibos_con_ruta(inbox)
+        let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(inbox)
             .into_iter()
-            .filter(|(_, _, d)| texto(d, "project").is_some_and(|p| mismo_repo(p, repo)))
+            // RECIBO-STUB-GATE: a delivered receipt without `project` belongs
+            // to no repo, so filtering it out here skipped it mute in every
+            // tick. Keep it: `avanzar::pasar` opens the PO commitment once.
+            .filter(|(_, _, d)| match texto(d, "project") {
+                Some(p) => mismo_repo(p, repo),
+                None => texto(d, "status") == Some("delivered"),
+            })
             .map(|(id, _, d)| (id, d))
             .collect();
         let mut entradas = entradas_unicas(&crate::proyeccion::recibos::leer_registro(inbox));
@@ -878,12 +876,7 @@ impl Paso for PasoMotor<'_> {
             }
             if let Some(e) = entradas.get_mut(id) {
                 let ticket = avanzar::ticket_de(e, d, id).to_string();
-                let de = crate::puente_plan::plan_dependencias(
-                    &json!({"gestion": gestion, "ticket": ticket}),
-                )
-                .ok()
-                .and_then(|r| r.get("abiertas").cloned())
-                .unwrap_or_else(|| json!([]));
+                let de = json!(crate::proyeccion::dependencias_abiertas(&gestion, &ticket,));
                 if let Some(m) = e.as_object_mut() {
                     m.insert("de".into(), de);
                 }
@@ -963,9 +956,7 @@ impl Paso for PasoMotor<'_> {
             opencode: Opencode::del_entorno(&Sistema),
             candado: None,
         };
-        let pendiente =
-            !crate::lanzador::elegir::cola_pendiente(&crate::lanzador::tick::qdir(inbox))
-                .is_empty();
+        let pendiente = !crate::lanzador::elegir::cola_pendiente(inbox).is_empty();
         let lanzo = matches!(
             crate::reglas::lanzar_tick(&mut lanzamiento, &filas, &mut vista, pendiente),
             crate::lanzador::uno::Resultado::Lanzado(_)

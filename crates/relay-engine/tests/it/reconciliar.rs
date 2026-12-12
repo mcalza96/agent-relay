@@ -424,7 +424,7 @@ fn rework() -> (Vec<(String, Value)>, Doble) {
     let r1 = recibo("R1", json!({"ticket": "T", "pr": 10, "created": 100.0}));
     let r2 = recibo(
         "R2",
-        json!({"ticket": "T", "retry": true, "commit": "c".repeat(40), "created": 200.0}),
+        json!({"ticket": "T", "retry": true, "causa": "rojo-dev", "commit": "c".repeat(40), "created": 200.0}),
     );
     let vista = Doble {
         verdes: ["R2".to_string()].into_iter().collect(),
@@ -440,9 +440,19 @@ fn rework_verde_reemplaza_a_su_predecesor() {
         decidir(&recibos, &vista, AHORA, GRACIA_S),
         [Efecto::Reemplazar {
             viejo: "R1".into(),
-            nuevo: "R2".into()
+            nuevo: "R2".into(),
+            causa: "rojo-dev".into()
         }]
     );
+}
+
+#[test]
+fn rework_sin_causa_cerrada_no_reemplaza() {
+    let (mut recibos, vista) = rework();
+    if let Some(campos) = recibos[1].1.as_object_mut() {
+        campos.remove("causa");
+    }
+    assert_eq!(decidir(&recibos, &vista, AHORA, GRACIA_S), []);
 }
 
 #[test]
@@ -566,6 +576,7 @@ fn aplicar_reemplazo_descarta_al_viejo_con_el_motivo_esperado() {
             &Efecto::Reemplazar {
                 viejo: "R1".into(),
                 nuevo: "R2".into(),
+                causa: "rojo-dev".into(),
             },
             &viejo,
         )
@@ -577,8 +588,11 @@ fn aplicar_reemplazo_descarta_al_viejo_con_el_motivo_esperado() {
     assert_eq!(argv[2], "descartar");
     assert_eq!(argv[4], "--pedido");
     assert_eq!(argv[5], "R1");
-    assert_eq!(argv[6], "--motivo");
-    assert_eq!(argv[7], "replaced by its rework R2");
+    // `descartar` takes only a closed `--causa` (RELANZAR-MOTIVO): the
+    // rework's own cause, never free text (2026-12-12: rc 2 usage).
+    assert_eq!(argv[6], "--causa");
+    assert_eq!(argv[7], "rojo-dev");
+    assert_eq!(argv.len(), 8);
 }
 
 #[test]
@@ -621,7 +635,7 @@ fn reemplazo_aplicado_avisa_una_vez_al_pm() {
     );
     let (r2, d2) = recibo(
         "R2",
-        json!({"ticket": "T", "retry": true, "created": 200.0}),
+        json!({"ticket": "T", "retry": true, "causa": "rojo-dev", "created": 200.0}),
     );
     escribir(inbox, &r1, &d1);
     escribir(inbox, &r2, &d2);
@@ -636,7 +650,8 @@ fn reemplazo_aplicado_avisa_una_vez_al_pm() {
         ejecutor.aplicados,
         [Efecto::Reemplazar {
             viejo: "R1".into(),
-            nuevo: "R2".into()
+            nuevo: "R2".into(),
+            causa: "rojo-dev".into()
         }]
     );
     assert_eq!(

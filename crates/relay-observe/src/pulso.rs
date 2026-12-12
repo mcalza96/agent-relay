@@ -1,7 +1,7 @@
 //! Pulse derivation over drained inputs (RUST-81).
 //!
 //! Gathering (log cursors, mailbox, receipts, gate queue, ports, git) stays
-//! in the `pulse.py` bridge; every decision over the drained events lives
+//! in the drained gathering; every decision over the drained events lives
 //! here. The single entry point is [`foto`], which takes one JSON payload
 //! with explicit epochs, thresholds and prices, so this module never reads
 //! the clock, the environment or the filesystem.

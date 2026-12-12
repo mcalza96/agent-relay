@@ -10,23 +10,11 @@ use relay_avisos::envio::Entorno;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
-use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
 /// Fields that change what was checked (`_CAMPOS_GATEADOS`).
 const GATEADOS: [&str; 4] = ["pr", "pr_head", "commit", "sha"];
-/// Launch fields the receipt must still match.
-const LANZAMIENTO: [&str; 7] = [
-    "id",
-    "project",
-    "branch",
-    "base",
-    "gestion",
-    "directory",
-    "session",
-];
-
 /// What phase 2 receives from phase 1.
 pub struct Completar<'a> {
     pub root: &'a Path,
@@ -69,7 +57,7 @@ pub fn ajenos(
     git: &dyn Git,
 ) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    for otro in recibos::pedidos_de_pr(root, pr) {
+    for otro in crate::receipt_base::pedidos_de_pr(root, pr) {
         if otro == id {
             continue;
         }
@@ -83,17 +71,12 @@ pub fn ajenos(
 /// Validates and writes; answers the receipt as written.
 pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
     let actual = entrada(c.root, c.request_id, c.git)?;
-    let pid =
-        relay_core::ids::PedidoId::nuevo(c.request_id).map_err(|e| format!("id inválido ({e})"))?;
-    let ruta = recibo_escritor::ruta_recibo(c.root, &pid);
-    let vigente: Value = std::fs::read_to_string(&ruta)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .ok_or_else(|| format!("sin recibo legible en {}", ruta.display()))?;
-    if LANZAMIENTO
-        .iter()
-        .any(|k| campo(&vigente, k) != campo(&actual, k))
-    {
+    relay_core::ids::PedidoId::nuevo(c.request_id).map_err(|e| format!("id inválido ({e})"))?;
+    let vigente: Value = crate::receipt_base::show(c.root, c.request_id)
+        .ok_or_else(|| format!("sin recibo legible para {}", c.request_id))?;
+    // The single identity primitive: a field the receipt lost (`session`
+    // null after `reubicar` on pre-fix launches) is not a contradiction.
+    if relay_request::integrar_reglas::identidad_contradice(&actual, &vigente) {
         return Err(
             "la entrega ya no corresponde al lanzamiento; revisa y repite \
                     registrar-pr; no se registra"

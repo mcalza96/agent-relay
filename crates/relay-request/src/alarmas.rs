@@ -178,9 +178,9 @@ fn asegurar_obligacion(
         alarm: Some(alarm.to_string()),
         ..Default::default()
     };
-    relay_avisos::encargos::asegurar_compromiso(
+    relay_avisos::compromiso::asegurar_compromiso(
         &base,
-        &relay_avisos::encargos::EnsureRequest {
+        &relay_avisos::compromiso::EnsureRequest {
             holder: para,
             message_id: id,
             sender: "mergear",

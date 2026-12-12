@@ -18,10 +18,13 @@ pub mod rutas;
 pub mod status;
 pub mod tickets;
 
-pub use armar::{leer, Entrada};
+pub use armar::{
+    cerrados_oportunidades, dependencias_abiertas, entregas_abiertas, lanzables, leer, Entrada,
+    EntregaAbierta,
+};
 pub use diffs::{CacheDiffs, CliDiffs, Diffs};
 pub use lineas::{leer_lineas, LineaAbierta};
-pub use recibos::{leer_cola, leer_recibos, leer_registro};
+pub use recibos::{leer_recibos, leer_registro};
 pub use rutas::{ruta_normal, ruta_relativa};
 pub use status::{celdas_de, estado_escrito, filas_status, tickets_de_status};
-pub use tickets::datos_ticket;
+pub use tickets::linea_de;

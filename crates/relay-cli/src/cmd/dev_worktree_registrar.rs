@@ -40,7 +40,7 @@ fn falla(e: &str) -> i32 {
 /// Line requests not final and already integrated (`line_requests` +
 /// `linea_integrada`).
 fn de_linea(root: &Path, linea: &str) -> Vec<String> {
-    relay_request::recibos::recibos_con_ruta(root)
+    relay_log::receipts_with_path_at(root)
         .into_iter()
         .filter(|(_, _, d)| {
             d.get("linea").and_then(Value::as_str) == Some(linea)
@@ -95,7 +95,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     let Some(repo) = crate::raiz::raiz_repo() else {
-        return falla("no se encontró la raíz de agent-relay (ni checkout ni skill instalada)");
+        return falla(crate::raiz::ROOT_NOT_FOUND);
     };
     let lista = adapters(&dir_adapters(&repo));
     let propio = roles::harness(&config_de(&repo).roles_vigentes(), "dev")

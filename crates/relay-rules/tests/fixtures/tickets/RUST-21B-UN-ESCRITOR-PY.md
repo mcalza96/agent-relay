@@ -24,7 +24,7 @@ escrituras por grep): `launcher/launch.py` 18, `wakeup/wake_loop.py` 14, `board/
 - Cada crate empieza con `#![forbid(unsafe_code)]`. Ningún archivo `.rs` pasa de 400 líneas.
 - Errores con `thiserror` dentro de las bibliotecas; `anyhow` solo en `relay-cli`.
 - Nada de `std::env`, `$HOME` ni reloj real fuera de `relay-core::entorno`. Reloj, git, gh, procesos y entorno son traits inyectados, con un solo doble común en `relay-core::testkit`.
-- Python borrado en la **misma PR**. Si un módulo Python lo sigue importando código Python vivo, queda como **puente**: misma API pública, cuerpo que llama al binario (`core/rust_puente.py::llamar(subcomando, payload) -> dict`). No lleva lógica.
+- Python borrado en la **misma PR**. Si un módulo Python lo sigue importando código Python vivo, queda como **puente**: misma API pública, cuerpo que llama al binario (`core/puente.py::llamar(subcomando, payload) -> dict`). No lleva lógica.
 - Paridad de conducta: **antes** de borrar el Python, el dev captura su salida (CLI, archivos derivados, transiciones) sobre fixtures y la guarda como snapshot `insta`. El Rust debe reproducirla. Las diferencias intencionales se listan en la PR.
 - Prohibido en tests y en la sesión: correr la suite completa, `gate_cola drenar/avanzar`, `barrido --fondo/--kick` o `launchctl kickstart`, y tocar datos reales. Las fixtures se copian a `tempdir`.
 
@@ -42,20 +42,3 @@ escrituras por grep): `launcher/launch.py` 18, `wakeup/wake_loop.py` 14, `board/
 | Python borrado (código) | Python borrado (tests) | Rust añadido (código, estimado) | Rust (tests, estimado) | Puentes que quedan | Neto |
 |---|---|---|---|---|---|
 | 0 | 0 | 0 | 60 | 0 (~0 líneas) | +60 |
-
-## Files
-
-- `scripts/tests/unit/worktree/test_un_escritor_lanzar.py` (crear)
-- `scripts/launcher/launch.py` (modificar)
-- `scripts/wakeup/wake_loop.py` (modificar)
-- `scripts/board/launchable.py` (modificar)
-- `scripts/wakeup/wake.py` (modificar)
-- `scripts/messaging/launch_queue.py` (modificar)
-- `scripts/sweep/bug_hunt.py` (modificar)
-- `scripts/board/archive.py` (modificar)
-- `scripts/worktree/close.py` (modificar)
-- `scripts/harness_evidencia.py` (modificar)
-- `scripts/worktree/state.py` (modificar)
-- `scripts/messaging/mailbox.py` (modificar)
-- `scripts/core/lecturas.py` (modificar)
-- `scripts/worktree/transition.py` (modificar)

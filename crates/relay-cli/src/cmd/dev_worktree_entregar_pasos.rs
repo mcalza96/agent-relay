@@ -316,7 +316,7 @@ pub(crate) fn completar(
         campos.insert("linea".into(), linea.clone());
     }
     campos.insert("commit".into(), Value::String(sha.clone()));
-    let foto = recibo_escritor::leer_recibo(root, id);
+    let foto = relay_log::receipt_at(root, id);
     if let Err(e) = avisar_listo(root, &entry, id, &sha, nombre_puerta) {
         eprintln!("entregar: [listo] notice to the PM failed ({e}); delivery not recorded");
         return Err(e);
@@ -340,7 +340,7 @@ pub(crate) fn completar(
         &relay_engine::proyeccion::recibos::leer_registro(root),
     ) {
         let pid = texto(&prev, "id").to_string();
-        let viva = recibo_escritor::leer_recibo(root, &pid)
+        let viva = relay_log::receipt_at(root, &pid)
             .and_then(|r| r.get("status").and_then(Value::as_str).map(str::to_string))
             .is_some_and(|s| VIVOS.contains(&s.as_str()));
         if viva {

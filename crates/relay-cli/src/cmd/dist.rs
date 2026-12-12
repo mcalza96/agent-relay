@@ -5,14 +5,13 @@
 //! criterion 1); `publish` builds and creates the release behind the
 //! owner gate; `update` downloads, verifies and swaps atomically, with
 //! offline `--rollback`; `install` writes the project entries (pointer,
-//! plugins, harness hooks, binary-mode stubs). `--payload-json` serves the
-//! Python bridges (`scripts/dist/*.py` keep the same CLI and delegate here).
+//! plugins, harness hooks, binary-mode stubs).
 //!
 //! `install` resolves what Python resolved: `--repo` (or the checkout in
 //! view), `relay` mode from the flag or the project config, `SCRUM_SELF_HOSTED`
 //! for self-hosted checkouts, and the adapters checkout behind the hooks.
 
-use relay_core::entorno::{Entorno, Sistema};
+use relay_core::entorno::{exe_real, Entorno, Sistema};
 use relay_dist::{build, instalar, publish, respaldo, update};
 use relay_git::GitCli;
 use std::path::{Path, PathBuf};
@@ -25,7 +24,7 @@ fn falla(prog: &str, detalle: &str) -> i32 {
     1
 }
 
-/// Checkout root: `--repo` or the first ancestor with `scripts/cli/relay.py`.
+/// Checkout root: `--repo` or the first ancestor [`crate::raiz::raiz_repo`] finds.
 fn repo_arg(args: &[String]) -> Option<PathBuf> {
     if let Some(repo) = valor(args, "--repo") {
         return Some(PathBuf::from(repo));
@@ -148,10 +147,10 @@ fn publish_cli(args: &[String]) -> i32 {
 
 /// Implicit update target: the running binary, unless it lives in a checkout.
 fn destino_implicito() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let en_checkout = exe
-        .ancestors()
-        .any(|a| a.join("scripts").join("cli").join("relay.py").is_file());
+    let exe = exe_real()?;
+    // Dev checkout only: an installed skill (SKILL.md + bin/relay) is the
+    // update target, a binary built inside the tree never is.
+    let en_checkout = exe.ancestors().any(crate::raiz::es_checkout_dev);
     if en_checkout {
         return None;
     }
@@ -288,55 +287,6 @@ fn install_cli(args: &[String]) -> i32 {
     }
 }
 
-/// `relay dist build|publish|update|install --payload-json {...}` (bridge mode).
-fn puente(args: &[String]) -> i32 {
-    const PROG: &str = "relay dist";
-    let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
-        eprintln!(
-            "uso: relay dist <build|publish|update|install> --payload-json {{\"op\":OP, ...}}"
-        );
-        return 2;
-    };
-    let Some(crudo) = args.get(indice + 1) else {
-        eprintln!(
-            "uso: relay dist <build|publish|update|install> --payload-json {{\"op\":OP, ...}}"
-        );
-        return 2;
-    };
-    let carga: serde_json::Value = match serde_json::from_str(crudo) {
-        Ok(valor) => valor,
-        Err(e) => {
-            eprintln!("{PROG}: --payload-json no es JSON ({e})");
-            return 1;
-        }
-    };
-    let path = path_sistema();
-    let respuesta = match args.first().map(String::as_str) {
-        Some("build") => build::atender(&carga),
-        Some("publish") => publish::atender(&carga, &path),
-        Some("update") => update::atender(&carga, &path),
-        Some("install") => instalar::atender(&carga),
-        Some(otro) => Err(format!("dist: subcomando desconocido ({otro})")),
-        None => Err("dist: falta el subcomando (build|publish|update)".to_string()),
-    };
-    match respuesta {
-        Ok(valor) => match serde_json::to_string(&valor) {
-            Ok(texto) => {
-                println!("{texto}");
-                0
-            }
-            Err(e) => {
-                eprintln!("{PROG}: no serializa ({e})");
-                1
-            }
-        },
-        Err(e) => {
-            eprintln!("{PROG}: {e}");
-            1
-        }
-    }
-}
-
 /// Legacy `relay publicar|update|build` (RUST-DIST-AWAY): direct aliases of
 /// `dist publish|update|build`. No logic is rewritten: the argv is mapped to
 /// the native subcommand and [`run`] does the rest.
@@ -366,9 +316,6 @@ pub fn alias(nombre: &str, args: &[String]) -> i32 {
 
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--payload-json") {
-        return puente(args);
-    }
     match args.first().map(String::as_str) {
         Some("build") => build_cli(&args[1..]),
         Some("publish") => publish_cli(&args[1..]),

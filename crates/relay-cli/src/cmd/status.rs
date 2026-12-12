@@ -1,7 +1,7 @@
 //! `relay status` (RUST-70-STATUS): the board as a native command.
 //!
 //! `marcar|reactivar|alta|depende|reasignar|revisar|migrar|sincronizar|sin-retroceso`
-//! with the Python flags, plus `--payload-json` bridge ops for the Python
+//! with the Python flags.
 //! readers that stay alive (`reportado`, `tiene_fila`, `hay_status`,
 //! `ticket_de_pedido`, `lane`, `filas_derivadas`, `alta`).
 //!
@@ -55,6 +55,36 @@ pub(crate) fn sellos() -> (String, String) {
         .map_or(iso.clone(), |m| format!("{} +0000", m.replace('T', " ")));
     let hoy = iso.get(..10).unwrap_or(&iso).to_string();
     (actualizado, hoy)
+}
+
+/// Current instant in RFC 3339 (`Sistema`), for event timestamps.
+pub(crate) fn ahora_iso() -> String {
+    Sistema.ahora().as_str().to_string()
+}
+
+/// Latest hand decisions of the gestion (`ticket.decidido` events in
+/// `inbox/.relay/eventos.db`); empty while the gestion has no base yet.
+pub(crate) fn cargar_decisiones(
+    gestion: &Path,
+) -> std::collections::BTreeMap<String, reunir::Decision> {
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&gestion.join("inbox")))
+    else {
+        return std::collections::BTreeMap::new();
+    };
+    relay_log::latest_ticket_decisions(&base)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(ticket, d)| {
+            (
+                ticket,
+                reunir::Decision {
+                    estado: d.state,
+                    nota: d.note,
+                    fecha: d.ts,
+                },
+            )
+        })
+        .collect()
 }
 
 /// Ancestors of `origin/main` in one read, with short-sha prefix match.
@@ -205,6 +235,7 @@ pub(crate) fn tablero_de(gestion: &Path) -> reunir::Tablero {
     }
     reunir::Tablero {
         filas,
+        decisiones: cargar_decisiones(gestion),
         recibos,
         lanzamientos,
         vivos,
@@ -250,9 +281,6 @@ pub(crate) fn cmd_migrar(gestion: &Path) -> i32 {
 
 /// `0` on success, `1` on flagged rows, `2` on misuse.
 pub fn run(args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--payload-json") {
-        return crate::status_puente::puente(args);
-    }
     let Some(sub) = args.first().map(String::as_str) else {
         return uso();
     };

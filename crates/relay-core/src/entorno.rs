@@ -86,6 +86,19 @@ pub fn agent_relay_dir() -> Option<std::path::PathBuf> {
         .map(|h| h.join(".agent-relay"))
 }
 
+/// The real executable path: `current_exe()` canonicalized, so a binary
+/// invoked through a symlink resolves to the file it lives in (on macOS
+/// `current_exe()` returns the symlink path itself, which made every
+/// ancestor walk from it miss the checkout root). `None` when the path
+/// cannot be known or canonicalized. The single `current_exe` owner:
+/// callers that deduce routes from the binary start here.
+#[must_use]
+pub fn exe_real() -> Option<std::path::PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| std::fs::canonicalize(exe).ok())
+}
+
 /// Current epoch seconds (the wall clock as `f64`, `0.0` when the system
 /// clock is unavailable). The free-standing epoch clock every crate used to
 /// copy; the typed clock is [`Reloj::ahora`].

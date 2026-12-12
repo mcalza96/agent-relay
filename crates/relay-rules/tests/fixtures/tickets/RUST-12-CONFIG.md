@@ -24,7 +24,7 @@ Los crates siguientes necesitan esa config.
 - Cada crate empieza con `#![forbid(unsafe_code)]`. Ningún archivo `.rs` pasa de 400 líneas.
 - Errores con `thiserror` dentro de las bibliotecas; `anyhow` solo en `relay-cli`.
 - Nada de `std::env`, `$HOME` ni reloj real fuera de `relay-core::entorno`. Reloj, git, gh, procesos y entorno son traits inyectados, con un solo doble común en `relay-core::testkit`.
-- Python borrado en la **misma PR**. Si un módulo Python lo sigue importando código Python vivo, queda como **puente**: misma API pública, cuerpo que llama al binario (`core/rust_puente.py::llamar(subcomando, payload) -> dict`). No lleva lógica.
+- Python borrado en la **misma PR**. Si un módulo Python lo sigue importando código Python vivo, queda como **puente**: misma API pública, cuerpo que llama al binario (`core/puente.py::llamar(subcomando, payload) -> dict`). No lleva lógica.
 - Paridad de conducta: **antes** de borrar el Python, el dev captura su salida (CLI, archivos derivados, transiciones) sobre fixtures y la guarda como snapshot `insta`. El Rust debe reproducirla. Las diferencias intencionales se listan en la PR.
 - Prohibido en tests y en la sesión: correr la suite completa, `gate_cola drenar/avanzar`, `barrido --fondo/--kick` o `launchctl kickstart`, y tocar datos reales. Las fixtures se copian a `tempdir`.
 
@@ -46,21 +46,3 @@ Los crates siguientes necesitan esa config.
 | Python borrado (código) | Python borrado (tests) | Rust añadido (código, estimado) | Rust (tests, estimado) | Puentes que quedan | Neto |
 |---|---|---|---|---|---|
 | 0 | 0 | 510 | 375 | 0 (~0 líneas) | +885 |
-
-## Files
-
-- `Cargo.toml` (modificar: tabla `[workspace.lints.clippy]` con `unwrap_used`/`expect_used` = `"deny"`; M-79)
-- `deny.toml` (crear: licencias, advisories, duplicados; M-79)
-- `.agent-relay/proyecto.toml` (modificar: fases `cargo fmt --check` y `cargo deny check` en `gate` y rama Rust de `gate_entrega`; M-79)
-- `crates/relay-core/Cargo.toml` (modificar: agregar `[lints] workspace = true`; M-79)
-- `crates/relay-config/Cargo.toml` (crear, con `[lints] workspace = true`; M-79)
-- `crates/relay-config/src/lib.rs` (crear)
-- `crates/relay-config/src/proyecto.rs` (crear)
-- `crates/relay-config/src/topes.rs` (crear)
-- `crates/relay-config/src/roles.rs` (crear)
-- `crates/relay-config/src/registro.rs` (crear)
-- `crates/relay-config/tests/paridad.rs` (crear)
-- `schemas/relay-config.v1.json` (crear)
-- `crates/relay-config/tests/esquema.rs` (crear)
-- `crates/relay-cli/src/cmd/config.rs` (crear)
-- `scripts/tests/test_rust12_config_presente.py` (crear: delgado, 12 líneas; presencia de `deny.toml` o `[workspace.lints.clippy]` — el check rojo-sin-fix solo ve tests Python; patrón RUST-10-R3)

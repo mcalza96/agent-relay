@@ -6,9 +6,10 @@
 //! `paridad_*`): el Rust debe reproducirla.
 
 use relay_log::{
-    conectar,
+    conectar, connect_if_present, delivery_rows,
     esquema::{ESQUEMA, VERSION_ESQUEMA},
-    ids_eventos, ids_recibos, pedidos_de_pr, por_linea, recibos_de_linea, ruta_db, vivos,
+    ids_eventos, ids_recibos, next_event_id, pedidos_de_pr, por_linea, queue_rows,
+    recibos_de_linea, row_suffix, row_ts, ruta_db, vivos,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -325,7 +326,7 @@ fn vistas_conservan_sus_columnas_si_la_tabla_cambia() {
     }
     valor(base.execute_batch(
         "ALTER TABLE eventos ADD COLUMN extra TEXT; ALTER TABLE pedidos ADD COLUMN extra TEXT;
-         ALTER TABLE encargos ADD COLUMN extra TEXT;",
+         ALTER TABLE compromiso ADD COLUMN extra TEXT;",
     ));
     for (vista, cols) in COLUMNAS_VISTAS {
         assert_eq!(columnas_de(&base, vista).join(" "), cols.to_string());
@@ -404,6 +405,60 @@ fn recibos_de_linea_returns_every_row_oldest_first() {
         .iter()
         .any(|f| f.id == "G"));
     assert!(valor(recibos_de_linea(&base, "nada")).is_empty());
+}
+
+/// FUENTE-UNICA-R3: queue rows are every non-`.delivery` row (the fixture's
+/// `H` at `.json`), delivery rows are the `.delivery` set by id, and the
+/// per-row suffix/ts readers answer the stem rows queued readers judge by.
+#[test]
+fn queue_and_delivery_rows_cover_the_table_by_suffix() {
+    let (_tmp, base) = base();
+    let queue = valor(queue_rows(&base));
+    assert_eq!(queue.len(), 1, "{queue:?}");
+    assert_eq!(queue[0].id, "H");
+    assert_eq!(queue[0].suffix, ".json");
+    assert_eq!(queue[0].ts, "2026-12-05T00:00:00Z");
+    assert_eq!(queue[0].data["status"], json!("delivered"));
+
+    let deliveries = valor(delivery_rows(&base));
+    let ids: Vec<&str> = deliveries.keys().map(String::as_str).collect();
+    assert_eq!(ids, vec!["A", "B", "C", "D", "E", "F", "G"]);
+    assert_eq!(deliveries["A"]["pr"], json!(7));
+
+    assert_eq!(row_suffix(&base, "H").as_deref(), Some(".json"));
+    assert_eq!(row_suffix(&base, "A").as_deref(), Some(".delivery"));
+    assert_eq!(row_suffix(&base, "missing"), None);
+    assert_eq!(row_ts(&base, "A").as_deref(), Some("2026-12-05T00:00:00Z"));
+    assert_eq!(row_ts(&base, "missing"), None);
+}
+
+/// FUENTE-UNICA-R3: `connect_if_present` opens an existing base and answers
+/// `None` (without creating anything) for a fresh inbox.
+#[test]
+fn connect_if_present_never_creates_the_base() {
+    let temporal = valor(tempdir());
+    let ruta = ruta_db(temporal.path());
+    assert!(connect_if_present(&ruta).is_none());
+    assert!(!ruta.is_file(), "a reader must not create the base");
+    let base = valor(conectar(&ruta));
+    drop(base);
+    assert!(ruta.is_file());
+    assert!(connect_if_present(&ruta).is_some());
+}
+
+/// FUENTE-UNICA-R5: `next_event_id` is one on an empty `eventos` table and
+/// `MAX(id) + 1` afterwards (the numbering the single writers use).
+#[test]
+fn next_event_id_counts_from_one() {
+    let temporal = valor(tempdir());
+    let base = valor(conectar(&ruta_db(temporal.path())));
+    assert_eq!(valor(next_event_id(&base)), 1);
+    valor(base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
+         VALUES('A', 't', '{}', 'a', '2026-12-05T00:00:00Z', 'o#1')",
+        [],
+    ));
+    assert_eq!(valor(next_event_id(&base)), 2);
 }
 
 /// FUENTE-UNICA-R1: the line query touches at most O(result) rows, like the

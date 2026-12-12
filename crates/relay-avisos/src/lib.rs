@@ -8,10 +8,10 @@
 #![forbid(unsafe_code)]
 
 pub mod autorizacion;
+pub mod compromiso;
 pub mod disco;
 pub mod drenar;
 pub mod dueno;
-pub mod encargos;
 pub mod envio;
 pub mod evidencia;
 pub mod identidad;

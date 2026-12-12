@@ -77,15 +77,9 @@ fn esperado(ticket: &str, prompt: &Path) -> Option<String> {
 /// The motor state of one entry (`store.estado_recibo`).
 pub(crate) fn estado_de(root: &Path, e: &Value, log_ids: &[String], p: &dyn Puerto) -> String {
     let gestion = root.parent().unwrap_or(root).to_path_buf();
-    let base = relay_log::conectar(&relay_log::ruta_db(root)).ok();
     let (pid, ticket) = (s(e, "id"), s(e, "ticket"));
-    let recibo = match (
-        &base,
-        pid.and_then(|x| relay_core::ids::PedidoId::nuevo(x).ok()),
-    ) {
-        (Some(b), Some(id)) => relay_log::mostrar_recibo(b, root, &id).ok().flatten(),
-        _ => None,
-    };
+    // FUENTE-UNICA-R4: shared reader (row first, legacy gaps inside relay-log).
+    let recibo = pid.and_then(|x| crate::receipt_base::show(root, x));
     let hechos = procesados(root);
     let o = Observado {
         recibo: recibo.as_ref(),
@@ -100,24 +94,16 @@ pub(crate) fn estado_de(root: &Path, e: &Value, log_ids: &[String], p: &dyn Puer
     estado(e, &o).0.nombre().to_string()
 }
 
+/// Queue entries of `ticket` at the given stages, served from the table
+/// (`relay_log::show_queue`): fileless rows answer, legacy files without a
+/// row still fill the gaps, and the order is the old walk's (by name).
 fn cola_de(root: &Path, ticket: &str, sufijos: &[&str]) -> Vec<(PathBuf, Value)> {
-    let mut rutas: Vec<PathBuf> = std::fs::read_dir(qdir(root))
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    relay_log::show_queue(base.as_ref(), root)
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            let n = p.file_name().unwrap_or_default().to_string_lossy();
-            sufijos.iter().any(|x| n.ends_with(x)) && !n.ends_with(".tmp")
-        })
-        .collect();
-    rutas.sort();
-    rutas
-        .into_iter()
-        .filter_map(|r| {
-            let v: Value = serde_json::from_str(&std::fs::read_to_string(&r).ok()?).ok()?;
-            (s(&v, "ticket") == Some(ticket)).then_some((r, v))
-        })
+        .filter(|e| sufijos.contains(&e.suffix.as_str()))
+        .filter(|e| s(&e.data, "ticket") == Some(ticket))
+        .map(|e| (e.path, e.data))
         .collect()
 }
 
@@ -194,11 +180,8 @@ fn cambio(a: &str, datos: Map<String, Value>) -> Cambio {
 /// `_superseder_bloqueado`: the `.blocked` request goes terminal with the
 /// relaunch cause (RELANZAR-MOTIVO), so the per-day reader can count it.
 fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> Result<(), String> {
-    let actual = relay_log::conectar(&relay_log::ruta_db(root))
-        .ok()
-        .zip(relay_core::ids::PedidoId::nuevo(pid).ok())
-        .and_then(|(b, id)| relay_log::mostrar_recibo(&b, root, &id).ok().flatten())
-        .and_then(|r| s(&r, "status").map(str::to_string));
+    let actual =
+        crate::receipt_base::show(root, pid).and_then(|r| s(&r, "status").map(str::to_string));
     if actual
         .as_deref()
         .is_some_and(|a| FINAL.contains(&relay_log::consultas::normalizar(a)))
@@ -227,6 +210,9 @@ fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> Resul
         d.insert("causa".into(), json!(cause));
     }
     actualizar(root, pid, &cambio("superseded", d), "lanzar")?;
+    // The transition landed in the table: retire the blocked compat file so
+    // the queue enumeration cannot resurrect the superseded stage.
+    let _ = std::fs::remove_file(qdir(root).join(format!("{pid}.json.blocked")));
     // The transition frees what the request owned, as `entregar` does: a
     // superseded worktree has nobody left to work in it (RESOURCES-LIFECYCLE).
     crate::recursos::on_superseded(root, pid, &relay_git::arbol::GitCli);
@@ -242,12 +228,7 @@ fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> Resul
 pub fn trabajo_por_rescatar(root: &Path, entry: &Value) -> bool {
     let pid = s(entry, "id").unwrap_or("");
     if let Some(recibo) = (!pid.is_empty())
-        .then(|| {
-            relay_log::conectar(&relay_log::ruta_db(root))
-                .ok()
-                .zip(relay_core::ids::PedidoId::nuevo(pid).ok())
-                .and_then(|(b, id)| relay_log::mostrar_recibo(&b, root, &id).ok().flatten())
-        })
+        .then(|| crate::receipt_base::show(root, pid))
         .flatten()
     {
         if ["commit", "pr_head", "linea_integrada"].iter().any(|k| {
@@ -371,8 +352,20 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             std::process::id()
         );
         let mut uniq = base.clone();
+        // A fileless table row owns its id too: the candidate id must be
+        // free in the queue as served from the base, not only on disk.
+        let base_ids: std::collections::BTreeSet<String> = {
+            let base = relay_log::connect_if_present(&relay_log::ruta_db(&root));
+            relay_log::show_queue(base.as_ref(), &root)
+                .iter()
+                .filter_map(|e| e.name.strip_suffix(&e.suffix).map(str::to_string))
+                .collect()
+        };
         let mut n = 0;
-        while qd.join(format!("{uniq}.json")).exists() || ids.contains(&uniq) {
+        while qd.join(format!("{uniq}.json")).exists()
+            || ids.contains(&uniq)
+            || base_ids.contains(&uniq)
+        {
             n += 1;
             uniq = format!("{base}-{n}");
         }
@@ -452,7 +445,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
 /// commitment on the ticket keeps the debt).
 fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
     let objeto = format!("ticket:{ticket}");
-    if !relay_log::encargos::objeto_valido(&objeto) {
+    if !relay_log::compromiso::objeto_valido(&objeto) {
         return;
     }
     let para = format!("dev-{ticket}");
@@ -461,9 +454,9 @@ fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
         // COMPROMISO C4: through the single ensure point, never a direct
         // open — a relaunch for the same ticket merges facts instead.
         let facts = relay_avisos::siguiente::Hechos::default();
-        let _ = relay_avisos::encargos::asegurar_compromiso(
+        let _ = relay_avisos::compromiso::asegurar_compromiso(
             &base,
-            &relay_avisos::encargos::EnsureRequest {
+            &relay_avisos::compromiso::EnsureRequest {
                 holder: &para,
                 message_id: uniq,
                 sender: pm,
@@ -478,10 +471,8 @@ fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
 
 /// `status_recibo`: the receipt's raw `status`.
 fn estado_crudo(root: &Path, e: &Value) -> String {
-    relay_log::conectar(&relay_log::ruta_db(root))
-        .ok()
-        .zip(s(e, "id").and_then(|x| relay_core::ids::PedidoId::nuevo(x).ok()))
-        .and_then(|(b, id)| relay_log::mostrar_recibo(&b, root, &id).ok().flatten())
+    s(e, "id")
+        .and_then(|x| crate::receipt_base::show(root, x))
         .and_then(|r| s(&r, "status").map(str::to_string))
         .unwrap_or_default()
 }

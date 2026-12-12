@@ -23,7 +23,7 @@
 
 use crate::args::flag;
 use crate::dev_worktree_cerrar_pasos::{
-    borrar_rama_si_libre, leer, leer_recibo, preview_extra, retirar_worktree, texto,
+    borrar_rama_si_libre, leer_recibo, preview_extra, retirar_worktree, texto,
 };
 use crate::dev_worktree_integrar::{bloqueo_revert, exigir_idle, harness_propio};
 use crate::dev_worktree_integrar_pr::sigue_abierta;
@@ -50,11 +50,13 @@ const TERMINALES: [&str; 3] = ["discarded", "superseded", "dropped"];
 const STUBS: [&str; 4] = ["lanzado", "encolado", "blocked", "sin_entrega"];
 
 fn recibo(root: &Path, id: &str) -> PathBuf {
-    root.join(".lanzar").join(format!("{id}.delivery"))
+    relay_log::live_receipt_path(root, id)
 }
 
-fn con_sufijo(base: &Path, sufijo: &str) -> PathBuf {
-    PathBuf::from(format!("{}{sufijo}", base.display()))
+/// Queue stage suffix of a state, resolved by `relay-log` (callers here
+/// never spell a queue suffix themselves, FUENTE-UNICA-S2 item 4a).
+fn sufijo_de(estado: relay_core::estado::Estado) -> &'static str {
+    relay_log::proyectar_recibo::sufijo(&estado)
 }
 
 /// A queue-stage leftover (never delivered, no commit) never counts as a
@@ -91,14 +93,26 @@ fn sacar_de_la_cola(root: &Path, id: &str) -> Result<(), String> {
 /// so the projection lands the cause in the transition event. The consumed
 /// queue file is retired after.
 fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Result<Value, String> {
-    let base = root.join(".lanzar").join(format!("{id}.json"));
-    let candidatas = [base.clone(), con_sufijo(&base, ".blocked")];
-    let Some(actual) = candidatas.iter().find(|p| p.is_file()) else {
-        return leer_recibo(root, id)
-            .or_else(|| leer(&con_sufijo(&base, ".discarded")))
+    // FUENTE-UNICA-S2 item 4a: the queue stage comes from `relay-log`
+    // (table rows plus live files, resolved there); this command never
+    // reads the queue files itself any more.
+    let entrada = relay_log::queue_entry_at(root, id);
+    let pendiente = sufijo_de(relay_core::estado::Estado::Alta);
+    let bloqueado = sufijo_de(relay_core::estado::Estado::Detenido);
+    let descartado = sufijo_de(relay_core::estado::Estado::Descartado);
+    let en_cola = entrada
+        .as_ref()
+        .filter(|e| e.suffix == pendiente || e.suffix == bloqueado);
+    let Some(entrada_cola) = en_cola else {
+        if let Some(actual) = leer_recibo(root, id) {
+            return Ok(actual);
+        }
+        return entrada
+            .filter(|e| e.suffix == descartado)
+            .map(|e| e.data)
             .ok_or_else(|| SIN_LANZAMIENTO.into());
     };
-    let data = leer(actual).ok_or("el pedido en cola no se puede leer")?;
+    let data = entrada_cola.data.clone();
     if texto(&data, "id") != id {
         return Err("el pedido en cola no corresponde".into());
     }
@@ -116,7 +130,7 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
     let cambio = Cambio {
         a: Some("discarded".into()),
         datos,
-        ruta: Some(con_sufijo(&base, ".discarded")),
+        ruta: Some(root.join(".lanzar").join(format!("{id}{descartado}"))),
         ..Cambio::default()
     };
     // The stub goes terminal before the marker is projected: the writer
@@ -124,7 +138,9 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
     // row is still its own (the old hand-write ran before `terminalizar`).
     terminalizar_recibo(root, id, cause)?;
     let hecho = recibo_escritor::actualizar(root, id, &cambio, "descartar")?;
-    std::fs::remove_file(actual).map_err(|e| e.to_string())?;
+    if entrada_cola.path.is_file() {
+        std::fs::remove_file(&entrada_cola.path).map_err(|e| e.to_string())?;
+    }
     Ok(hecho)
 }
 
@@ -132,7 +148,7 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
 /// discard path carries, plus this path's clock stamp. Already-terminal
 /// receipts stay untouched (idempotent); missing ones are not invented here.
 pub(crate) fn terminalizar_recibo(root: &Path, id: &str, cause: &str) -> Result<(), String> {
-    let terminal = recibo_escritor::leer_recibo(root, id).is_none_or(|r| {
+    let terminal = relay_log::receipt_at(root, id).is_none_or(|r| {
         relay_log::consultas::es_final(r.get("status").and_then(Value::as_str).unwrap_or(""))
     });
     if terminal {
@@ -182,7 +198,7 @@ pub(crate) fn revertir(root: &Path, entry: &Value) -> Result<Option<String>, Str
 /// every receipt but the terminal ones.
 fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
     let campo = |d: &Value, k: &str| d.get(k).and_then(Value::as_str).map(str::to_string);
-    relay_request::recibos::recibos_con_ruta(root)
+    relay_log::receipts_with_path_at(root)
         .into_iter()
         .filter(|(_, _, d)| {
             !TERMINALES.contains(&relay_log::consultas::normalizar(texto(d, "status")))
@@ -307,7 +323,9 @@ fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
     let target_liberado = {
         let _candado = candado_lanzar(root)?;
         let entry = entrada(root, id, git)?;
-        if recibo(root, id).exists() {
+        // FUENTE-UNICA-R4: a delivery is a non-stub receipt (row first),
+        // not the legacy file the projector no longer writes.
+        if leer_recibo(root, id).is_some_and(|d| !es_stub(&d)) {
             return Err(
                 "el pedido ya tiene una entrega con commit; no se aborta: usa descartar o cerrar"
                     .into(),
@@ -359,11 +377,36 @@ fn gate_vivo(root: &Path, id: &str) -> bool {
     relay_engine::vida_lecturas::en_gate(root.parent().unwrap_or(root), Some(id), None)
 }
 
+/// Another live receipt also names `id`, by map key or inner `id`: the
+/// legacy discard accepts only the sole live delivery of the request, so an
+/// absent identity never picks between two deliveries.
+fn otra_entrega_viva(root: &Path, id: &str) -> bool {
+    let vivas: Vec<String> = relay_log::receipts_with_path_at(root)
+        .into_iter()
+        .filter(|(pid, _, d)| {
+            (pid.as_str() == id || texto(d, "id") == id)
+                && !relay_log::consultas::es_final(texto(d, "status"))
+        })
+        .map(|(pid, _, _)| pid)
+        .collect();
+    vivas.len() > 1 || vivas.iter().any(|p| p.as_str() != id)
+}
+
 /// A pending or superseded delivery is retired over its commit.
 fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
     let data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
-    if IDENTIDAD.iter().any(|k| data.get(*k) != entry.get(*k)) {
+    // Legacy damage: an identity field absent from the receipt is not a
+    // mismatch; a field present in both and different still refuses. Any
+    // absent field makes the receipt legacy, and legacy acceptance also
+    // requires the receipt to name no other project (covered by the
+    // present-and-different rule) and to be the sole live delivery.
+    let legacy = IDENTIDAD.iter().any(|k| data.get(*k).is_none());
+    let mismatch = IDENTIDAD.iter().any(|k| {
+        data.get(*k)
+            .is_some_and(|v| entry.get(*k).is_some_and(|e| v != e))
+    });
+    if mismatch {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
     let estado = relay_log::consultas::normalizar(texto(&data, "status"));
@@ -383,6 +426,17 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
         "en_gate" if !gate_vivo(root, id) => {}
         "en_gate" => return Err("su gate corre o está en cola; espera el veredicto".into()),
         _ => return Err("solo una entrega pendiente o superada se descarta".into()),
+    }
+    if legacy && otra_entrega_viva(root, id) {
+        return Err("la entrega no corresponde al lanzamiento".into());
+    }
+    if legacy
+        && (data.get("directory").is_none() || !Path::new(texto(&entry, "directory")).exists())
+    {
+        // Legacy route without a worktree: nothing to resolve, revert or
+        // retire, and a commit already in main does not block. Terminalize
+        // the receipt only; a repeat sees `discarded` above and is a no-op.
+        return escribir_descartado(root, id, cause, Map::new(), Some(data));
     }
     let project = PathBuf::from(texto(&entry, "project"));
     let target_liberado = free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
@@ -457,11 +511,17 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
     // The logged file's own closed cause wins over a new one: the first
     // discard accounts, a retry stays idempotent.
     {
-        let base = root.join(".lanzar").join(format!("{id}.json"));
-        let logged = con_sufijo(&base, ".discarded");
-        if logged.is_file() {
-            let stored = leer(&logged)
-                .and_then(|v| v.get("causa").and_then(Value::as_str).map(str::to_string))
+        // The already-logged discard comes from the queue entry
+        // `relay-log` resolves (FUENTE-UNICA-S2 item 4a), never from a
+        // direct file read here.
+        let descartado = sufijo_de(relay_core::estado::Estado::Descartado);
+        if let Some(entry) = relay_log::queue_entry_at(root, id).filter(|e| e.suffix == descartado)
+        {
+            let stored = entry
+                .data
+                .get("causa")
+                .and_then(Value::as_str)
+                .map(str::to_string)
                 .filter(|c| relay_log::parse_relaunch_cause(c).is_some());
             terminalizar_recibo(root, id, stored.as_deref().unwrap_or(cause))?;
         }
@@ -477,11 +537,16 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
             Err(e) => return Err(e),
             Ok(entry) => {
                 let ruta = recibo(root, id);
-                let stub = leer_recibo(root, id).is_some_and(|d| es_stub(&d));
+                // FUENTE-UNICA-R4: presence is the receipt (row first via
+                // `leer_recibo`), not the legacy file: since the write cut
+                // a terminalized receipt lives only in the table, and a
+                // retry must still see it (idempotent discard).
+                let actual = leer_recibo(root, id);
+                let stub = actual.as_ref().is_some_and(es_stub);
                 if stub && ruta.exists() {
                     std::fs::remove_file(&ruta).map_err(|e| e.to_string())?;
                 }
-                let sin = !ruta.exists();
+                let sin = actual.is_none_or(|d| es_stub(&d));
                 if sin {
                     revertir(root, &entry)?;
                 }

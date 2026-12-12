@@ -7,9 +7,8 @@
 //! reads, the decision lives here so unit tests answer without processes.
 #![forbid(unsafe_code)]
 
-use relay_config::topes::LINEA_QUIETA_MIN;
 use relay_config::{proyecto, roles, ProyectoConfig};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -65,142 +64,23 @@ pub(crate) fn config_vigente(base: &Path) -> Result<ProyectoConfig, String> {
     proyecto::leer(&dir).map_err(|e| primera_linea(&e.to_string()))
 }
 
-/// Mailboxes of the signing roles under the config governing `base`
-/// (mirrors `approvals._buzon_de_rol` over `roles.po`/`roles.tecnica`).
-pub(crate) fn buzones_vigentes(config: &ProyectoConfig) -> BTreeMap<String, String> {
+/// `worktree.buzones` as a direct call: the mailboxes ({rol → buzon})
+/// under the config governing `base`. Fail-closed: a broken config is
+/// `Err(recipe)`, like the Python `ValueError` did.
+pub fn buzones(base: &Path) -> Result<BTreeMap<String, String>, String> {
+    let config = config_vigente(base)?;
     let mapa = config.roles_vigentes();
     let mut buzones = BTreeMap::new();
-    for rol in crate::firmar::ROLES {
-        let buzon = match roles::buzon_de_rol(&mapa, rol) {
-            Some(b) => b.to_string(),
-            None => {
-                if rol == "po" {
-                    roles::PO_POR_DEFECTO.to_string()
-                } else {
-                    roles::BUZON_TECNICO_HISTORICO.to_string()
-                }
-            }
-        };
-        buzones.insert(rol.to_string(), buzon);
-    }
-    buzones
-}
-
-/// Roles each mailbox holds today, over the signing roles only (mirrors
-/// `approvals._roles_de_buzon`: po and tecnica coinciding cover each other).
-pub(crate) fn roles_por_buzon(buzones: &BTreeMap<String, String>) -> BTreeMap<String, Vec<String>> {
-    let mut mapa: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (rol, buzon) in buzones {
-        mapa.entry(buzon.clone()).or_default().push(rol.clone());
-    }
-    for roles in mapa.values_mut() {
-        roles.sort();
-    }
-    mapa
-}
-
-/// `worktree.buzones`: `{"buzones": {rol: buzon}}` under `base`, or
-/// `{"buzon": ...|null}` for a single `rol`. Fail-closed: a broken config
-/// answers `{"error": recipe}`, like the Python `ValueError` did.
-pub fn buzones_op(carga: &Value) -> Value {
-    let base = carga.get("base").and_then(Value::as_str).unwrap_or("");
-    let config = match config_vigente(Path::new(base)) {
-        Ok(config) => config,
-        Err(motivo) => return json!({"error": motivo}),
-    };
-    let mapa = config.roles_vigentes();
-    if let Some(rol) = carga.get("rol").and_then(Value::as_str) {
-        return match roles::buzon_de_rol(&mapa, rol) {
-            Some(buzon) => json!({"buzon": buzon}),
-            None => json!({"buzon": Value::Null}),
-        };
-    }
-    let mut buzones = BTreeMap::new();
-    let mut roles: Vec<&str> = mapa.keys().map(String::as_str).collect();
-    roles.extend(crate::firmar::ROLES);
-    roles.sort();
-    roles.dedup();
-    for rol in roles {
+    let mut roles_vec: Vec<&str> = mapa.keys().map(String::as_str).collect();
+    roles_vec.extend(crate::firmar::ROLES);
+    roles_vec.sort();
+    roles_vec.dedup();
+    for rol in roles_vec {
         if let Some(buzon) = roles::buzon_de_rol(&mapa, rol) {
             buzones.insert(rol.to_string(), buzon.to_string());
         }
     }
-    json!({"buzones": buzones})
-}
-
-/// `worktree.clasificar`: the class of a worktree from gathered evidence.
-///
-/// `adelanto` is only read when `ancestro` is false.
-pub(crate) fn worktree_clasificar_op(payload: &Value) -> Value {
-    let clase = if payload
-        .get("ocupado")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        "en_uso"
-    } else if !payload
-        .get("existe")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        "ausente"
-    } else if !payload
-        .get("porcelain")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .is_empty()
-    {
-        "sucia"
-    } else if !payload
-        .get("ancestro")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        "adelantada"
-    } else {
-        "removible"
-    };
-    json!({
-        "clase": clase,
-        "adelanto": payload.get("adelanto").and_then(Value::as_u64).unwrap_or(0),
-    })
-}
-
-/// `worktree.retiro`: keep or retire a terminal worktree.
-///
-/// Pure over receipt state, class and age; the bridge executes (conserve,
-/// unlock, remove) and prints the line.
-pub(crate) fn worktree_retiro_op(payload: &Value) -> Value {
-    use relay_git::worktree::{Class, Verdict};
-    let clase = match payload.get("clase").and_then(Value::as_str).unwrap_or("") {
-        "sucia" => Class::Dirty,
-        "adelantada" => Class::Ahead(payload.get("adelanto").and_then(Value::as_u64).unwrap_or(0)),
-        "en_uso" => Class::InUse,
-        "ausente" => Class::Missing,
-        _ => Class::Removable,
-    };
-    let veredicto = Verdict::decide(
-        payload.get("estado").and_then(Value::as_str).unwrap_or(""),
-        payload
-            .get("terminal")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        payload
-            .get("integrada")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        &clase,
-        payload.get("horas").and_then(Value::as_f64).unwrap_or(0.0),
-        payload
-            .get("tope_horas")
-            .and_then(Value::as_f64)
-            .unwrap_or(24.0),
-    );
-    match veredicto {
-        Verdict::Keep(motivo) => json!({"decision": "quedarse", "motivo": motivo}),
-        Verdict::Retire { conserve } => json!({"decision": "retirar", "conservar": conserve}),
-    }
+    Ok(buzones)
 }
 
 /// Management dir of `desde` for the legacy thresholds file (mirrors
@@ -313,89 +193,42 @@ fn topes_efectivos(base: &Path) -> Result<Map<String, Value>, String> {
     Ok(efectivos)
 }
 
-/// `worktree.topes`: effective thresholds over `base` plus the machine
-/// constants the worktree family read from `core.thresholds`.
-/// `{"topes": {...}, "constantes": {seg_por_min, linea_quieta_min,
-/// libro_gate_avisos_k}}`; a broken TOML answers `{"error": recipe}`.
-pub fn topes_op(carga: &Value) -> Value {
-    let base = carga.get("base").and_then(Value::as_str).unwrap_or("");
-    match topes_efectivos(Path::new(base)) {
-        Ok(efectivos) => {
-            let topes = |clave: &str| efectivos.get(clave).cloned().unwrap_or(Value::Null);
-            json!({
-                "topes": {
-                    "ocupada_frescura_s": topes("ocupada_frescura_s"),
-                    "reglas_entrega_s": topes("reglas_entrega_s"),
-                },
-                "constantes": {
-                    "seg_por_min": SEG_POR_MIN,
-                    "linea_quieta_min": LINEA_QUIETA_MIN,
-                    "libro_gate_avisos_k": relay_gate::delivery::BOOK_WARNINGS,
-                },
-            })
-        }
-        Err(motivo) => json!({"error": motivo}),
-    }
+/// Effective thresholds over `base` (with defaults and the legacy file).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Topes {
+    pub ocupada_frescura_s: f64,
+    pub reglas_entrega_s: f64,
 }
 
-/// `worktree.config_valida`: `{"motivo": null}` when the config governing
-/// `base` reads, else the first line of the recipe (what
+/// `worktree.topes` as a direct call. A broken TOML is `Err(recipe)`.
+pub fn topes(base: &Path) -> Result<Topes, String> {
+    let efectivos = topes_efectivos(base)?;
+    let num = |clave: &str, defecto: f64| {
+        efectivos
+            .get(clave)
+            .and_then(Value::as_f64)
+            .unwrap_or(defecto)
+    };
+    Ok(Topes {
+        ocupada_frescura_s: num("ocupada_frescura_s", 900.0),
+        reglas_entrega_s: num("reglas_entrega_s", 120.0),
+    })
+}
+
+/// Busy-freshness threshold over `base` (`0` falls back to 900, like the
+/// Python `or`).
+#[must_use]
+pub fn frescura_ocupada_s(base: &Path) -> f64 {
+    topes(base)
+        .map(|t| t.ocupada_frescura_s)
+        .ok()
+        .filter(|x| *x != 0.0)
+        .unwrap_or(900.0)
+}
+
+/// `worktree.config_valida` as a direct call: `None` when the config
+/// governing `base` reads, else the first line of the recipe (what
 /// `merge_precheck` refused the merge with).
-pub fn config_valida_op(carga: &Value) -> Value {
-    let base = carga.get("base").and_then(Value::as_str).unwrap_or("");
-    match config_vigente(Path::new(base)) {
-        Ok(_) => json!({"motivo": Value::Null}),
-        Err(motivo) => json!({"motivo": motivo}),
-    }
-}
-
-#[cfg(test)]
-mod pruebas {
-    use super::{worktree_clasificar_op, worktree_retiro_op};
-    use serde_json::{json, Value};
-
-    fn clase(carga: serde_json::Value) -> String {
-        worktree_clasificar_op(&carga)
-            .get("clase")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    }
-
-    #[test]
-    fn clasificar_lee_la_misma_tabla_que_el_barrido() {
-        assert_eq!(clase(json!({"ocupado": true, "existe": true})), "en_uso");
-        assert_eq!(clase(json!({"ocupado": false, "existe": false})), "ausente");
-        assert_eq!(clase(json!({"existe": true, "porcelain": " M x"})), "sucia");
-        assert_eq!(
-            clase(json!({"existe": true, "porcelain": "", "ancestro": false, "adelanto": 3})),
-            "adelantada"
-        );
-        assert_eq!(
-            clase(json!({"existe": true, "porcelain": "", "ancestro": true})),
-            "removible"
-        );
-    }
-
-    fn retiro(clase: &str, horas: f64) -> (String, bool) {
-        let r = worktree_retiro_op(&json!({
-            "estado": "superseded", "terminal": true, "integrada": false,
-            "clase": clase, "horas": horas, "tope_horas": 24.0,
-        }));
-        (
-            r.get("decision")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            r.get("conservar").and_then(Value::as_bool).unwrap_or(false),
-        )
-    }
-
-    #[test]
-    fn retiro_conserva_sucio_y_respeta_joven() {
-        assert_eq!(retiro("removible", 48.0), ("retirar".to_string(), false));
-        assert_eq!(retiro("sucia", 48.0), ("retirar".to_string(), true));
-        assert_eq!(retiro("removible", 1.0).0, "quedarse".to_string());
-        assert_eq!(retiro("en_uso", 99.0).0, "quedarse".to_string());
-    }
+pub fn config_valida(base: &Path) -> Option<String> {
+    config_vigente(base).err()
 }

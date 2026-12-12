@@ -4,7 +4,7 @@
 use relay_avisos::envio::{enviar, Entorno, Envio};
 use relay_core::ids::PedidoId;
 use relay_git::arbol::Git;
-use relay_request::recibo_escritor::{self, ruta_recibo, Cambio};
+use relay_request::recibo_escritor::{self, Cambio};
 use relay_rules::presign::Salida;
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -87,7 +87,7 @@ pub fn devolucion(
     };
     let mid = enviar(root, &envio, e)?;
     if let (Some(buzon), Some(id)) = (buzon_pm, mid) {
-        if relay_log::encargos::objeto_valido(&objeto) {
+        if relay_log::compromiso::objeto_valido(&objeto) {
             let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
             // COMPROMISO C4: through the single ensure point, with the
             // returned-PR notice as the alarm fact `siguiente` replays.
@@ -96,9 +96,9 @@ pub fn devolucion(
                 ..Default::default()
             };
             let cuando = e.cuando();
-            relay_avisos::encargos::asegurar_compromiso(
+            relay_avisos::compromiso::asegurar_compromiso(
                 &base,
-                &relay_avisos::encargos::EnsureRequest {
+                &relay_avisos::compromiso::EnsureRequest {
                     holder: buzon,
                     message_id: &id,
                     sender: "registrar-pr",
@@ -127,8 +127,8 @@ pub fn aplicar(
     let s = crate::prefirma::prefirma_de_pr(git, entry, data);
     if !(s.detalles.is_empty() && s.avisos.is_empty()) {
         if let Some(id) = campo(entry, "id") {
-            let pid = PedidoId::nuevo(id).map_err(|x| format!("id inválido ({x})"))?;
-            if ruta_recibo(root, &pid).is_file() {
+            PedidoId::nuevo(id).map_err(|x| format!("id inválido ({x})"))?;
+            if crate::receipt_base::estado_fila(root, id).is_some() {
                 let mut datos = Map::new();
                 datos.insert(
                     "prefirma".into(),

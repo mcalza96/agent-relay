@@ -65,12 +65,7 @@ fn harness_de_pm(root: &Path, pm: &str) -> Option<String> {
 }
 
 /// `_prompt_canonico`: the launcher's own prompt in `prompts-auto/`.
-fn canonico(
-    root: &Path,
-    gestion: &Path,
-    ticket: &str,
-    archivos: &[String],
-) -> std::io::Result<PathBuf> {
+fn canonico(root: &Path, gestion: &Path, ticket: &str) -> std::io::Result<PathBuf> {
     let skill = super::comprobar::skill();
     let abs = |p: PathBuf| {
         std::path::absolute(&p)
@@ -82,12 +77,6 @@ fn canonico(
         .unwrap_or_else(|| gestion.join(format!("{ticket}.md"))));
     let reporte = abs(gestion
         .join(esperado(gestion, ticket).unwrap_or_else(|| format!("epic-?/reports/{ticket}.md"))));
-    let citados: Vec<String> = archivos.iter().map(|a| abs(skill.join(a))).collect();
-    let citados = if citados.is_empty() {
-        "(los que declare el ticket)".to_string()
-    } else {
-        citados.join(", ")
-    };
     let (skill_md, prompts_md, relay) = (
         abs(skill.join("SKILL.md")),
         abs(skill.join("references/prompts.md")),
@@ -97,10 +86,9 @@ fn canonico(
         "TO: dev-{ticket}\n\n\
          Sesión nueva, un solo encargo, one-shot. No tienes memoria de trabajo anterior: \
          todo lo que necesitas está en los archivos que cita este prompt.\n\n\
-         1. Lee el ticket: {ruta_ticket}. Es la única fuente de la tarea. \
-         Archivos estimados de la tarea: {citados}; Files no es lista cerrada.\n\
+         1. Lee el ticket: {ruta_ticket}. Es la única fuente de la tarea.\n\
          2. Lee las reglas de la skill en {skill_md} y {prompts_md} antes de empezar (reporte y aviso al PM).\n\
-         3. Entrega (D-26b): corre los tests de lo que tocaste; haz commit de tus archivos; nombra cada ruta fuera de Files en `## Decisiones fuera del ticket` con una línea de porqué; \
+         3. Entrega (D-26b): corre los tests de lo que tocaste; haz commit de tus archivos; nombra cada ruta tocada fuera del ticket en `## Decisiones fuera del ticket` con una línea de porqué; \
          escribe {reporte} citando el SHA (`git rev-parse HEAD`); regístralo con \
          `{relay} dev_worktree entregar`. \
          Sin el SHA la entrega no vale. Un test nuevo debe fallar en main con una aserción sobre el resultado esperado, no con una excepción ni con un error de import. Si el bug es justo una excepción, el test la captura y verifica el resultado que debería haber.\n\
@@ -253,7 +241,7 @@ pub fn lanzar_auto(
         };
         let prompt = match primero(&gestion, "prompts", &format!("{ticket}-dev.md")) {
             Some(propio) => propio,
-            None => match crate::puente_ficha::prompt_dev(&gestion, ticket) {
+            None => match crate::proyeccion::tickets::prompt_dev(&gestion, ticket) {
                 Some(dev) => {
                     let dir = qdir(root).join("prompts-auto");
                     let ruta = dir.join(format!("{ticket}-dev.md"));
@@ -265,19 +253,10 @@ pub fn lanzar_auto(
                     }
                     ruta
                 }
-                None => {
-                    let archivos: Vec<String> = c
-                        .get("files")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|a| a.as_str().map(str::to_string))
-                        .collect();
-                    match canonico(root, &gestion, ticket, &archivos) {
-                        Ok(r) => r,
-                        Err(_) => continue,
-                    }
-                }
+                None => match canonico(root, &gestion, ticket) {
+                    Ok(r) => r,
+                    Err(_) => continue,
+                },
             },
         };
         let harness = harness_de_pm(root, pm);

@@ -288,6 +288,14 @@ pub struct ProyectoConfig {
     pub firma: Option<FirmaCfg>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motor: Option<bool>,
+    /// MAQUINA-CONTRATO-C: the project opts in to `registrar-pr` and the
+    /// gate requiring a valid `## Transiciones` section in delivery
+    /// reports (`maquina_transiciones = true` in `proyecto.toml`).
+    /// Absent or `false` (the default) neither governs the project's
+    /// deliveries with the internal machine contract; only agent-relay
+    /// itself turns it on.
+    #[serde(default, skip_serializing_if = "es_falso")]
+    pub maquina_transiciones: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui: Option<UiValor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -371,6 +379,7 @@ impl Default for ProyectoConfig {
             merge_autoriza: Vec::new(),
             firma: None,
             motor: None,
+            maquina_transiciones: false,
             ui: None,
             rojo: None,
             tests_glob: None,
@@ -418,6 +427,29 @@ impl ProyectoConfig {
             motivo: e.to_string(),
         })
     }
+}
+
+/// Whether the project at `project` opted in to the `## Transiciones`
+/// check (`maquina_transiciones = true` in its
+/// `.agent-relay/proyecto.toml`, off by default). Missing, empty or
+/// unreadable config reads as off: a foreign project must never be
+/// refused by another project's internal contract — its deliveries
+/// register and enqueue unchecked. This is the single opt-in reader
+/// shared by the gate (`relay-gate`) and `registrar-pr` (`relay-engine`).
+#[must_use]
+pub fn project_requires_transitions(project: &Path) -> bool {
+    if project.as_os_str().is_empty() {
+        return false;
+    }
+    leer(project)
+        .map(|config| config.maquina_transiciones)
+        .unwrap_or(false)
+}
+
+/// `false` is the absent default of `maquina_transiciones`: omit it when
+/// serializing, like every other unset key.
+fn es_falso(valor: &bool) -> bool {
+    !*valor
 }
 
 /// `junit` accepts a single path or a list, like Python (`contrato.junit`).
@@ -534,7 +566,10 @@ pub fn leer(proyecto: &Path) -> Result<ProyectoConfig, Error> {
                 motivo: e.to_string(),
             })?;
     config.ruta = ruta;
-    for (rol, entrada) in config.roles.iter().chain(config.por_defecto.iter()) {
+    // La clave retirada se ignora para que los configs viejos sigan cargando;
+    // cualquier otra acción desconocida sigue fallando en `validar`.
+    for (rol, entrada) in config.roles.iter_mut().chain(config.por_defecto.iter_mut()) {
+        entrada.acciones.retain(|a| a != "autoriza:files");
         entrada.validar(rol, &origen)?;
     }
     Ok(config)

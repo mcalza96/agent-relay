@@ -5,7 +5,7 @@
 //! alarms: each producer only ensures the object's commitment and merges
 //! its fact into [`Hechos`]; the commitments pass (and `turn_end`) renders
 //! the action [`siguiente`] derives. Rows carry the merged facts as JSON in
-//! `encargos.hechos`, so the pass needs no producer state.
+//! `compromiso.hechos`, so the pass needs no producer state.
 //!
 //! Priority is fixed: a dev-idle push first (the dev rung sets it), then an
 //! alarm's own text, then the stuck facts a PM can act on, then a finished
@@ -13,13 +13,13 @@
 //! finally the generic debt of the object (a ticket still owed, a PR still
 //! open, or a plain question).
 
-use relay_log::encargos::Encargo;
+use relay_log::compromiso::Encargo;
 
 use crate::ruteo::es_sistema;
 
 /// Facts about one commitment's object, as producers observe them.
 ///
-/// Stored as JSON on the row and merged by [`crate::encargos::asegurar_compromiso`]
+/// Stored as JSON on the row and merged by [`crate::compromiso::asegurar_compromiso`]
 /// whenever another producer ensures the same commitment.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Hechos {
@@ -39,14 +39,16 @@ pub struct Hechos {
 /// How a ticket is stuck, and who can unstick it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Stuck {
-    /// No `## Files` declared: it cannot launch.
-    MissingFiles,
     /// No PM owns the lane: the technical role assigns one.
     NoPmOwner,
     /// Launchable and nobody launched it.
     Launchable,
     /// The last launch was blocked; detail is `"{request} ({error})"`.
     BlockedLaunch(String),
+    /// An open dependency (`Y`, as `lanzables` words it) blocks the
+    /// ticket: the holder cannot act until it enters main
+    /// (COMPROMISO-C2 criterion 5).
+    WaitingDependency(String),
 }
 
 impl Stuck {
@@ -54,10 +56,10 @@ impl Stuck {
     #[must_use]
     pub fn clave(&self) -> &'static str {
         match self {
-            Stuck::MissingFiles => "sin-files",
             Stuck::NoPmOwner => "sin-pm",
             Stuck::Launchable => "lanzable",
             Stuck::BlockedLaunch(_) => "bloqueado",
+            Stuck::WaitingDependency(_) => "espera-dep",
         }
     }
 }
@@ -151,14 +153,14 @@ pub enum Accion {
     Alarm(String),
     /// A blocked launch: fix the cause and relaunch, or discard.
     BlockedLaunch { ticket: String, detail: String },
-    /// Add the missing `## Files`.
-    MissingFiles { ticket: String },
     /// Assign a PM owner to the lane.
     NoPmOwner { ticket: String },
     /// A dev ended without delivering: verify and close or send back.
     DevFinished { finished: FinishedDev },
     /// A quiet PR: register, sign or merge, per its step.
     QuietPr(QuietPr),
+    /// An open dependency blocks the ticket: wait for `waiting_on`.
+    WaitingDependency { ticket: String, waiting_on: String },
     /// Launchable and nobody launched it.
     Launchable { ticket: String },
     /// A ticket nobody is working on: launch, rescope or drop.
@@ -197,14 +199,15 @@ pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
                 detail: detail.clone(),
             };
         }
-        Some(Stuck::MissingFiles) => {
-            return Accion::MissingFiles {
-                ticket: ticket_de(objeto),
-            };
-        }
         Some(Stuck::NoPmOwner) => {
             return Accion::NoPmOwner {
                 ticket: ticket_de(objeto),
+            };
+        }
+        Some(Stuck::WaitingDependency(espera)) => {
+            return Accion::WaitingDependency {
+                ticket: ticket_de(objeto),
+                waiting_on: espera.clone(),
             };
         }
         Some(Stuck::Launchable) | None => {}
@@ -251,6 +254,7 @@ pub fn fila_sintetica(para: &str, de: &str, cuando: &str, objeto: Option<&str>) 
         huella: None,
         huella_n: 0,
         huella_ts: None,
+        raiz: None,
     }
 }
 
@@ -301,10 +305,6 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
             "[encargo] {ticket}: su lanzamiento {detail} quedó bloqueado: \
              corrige la causa y relánzalo, o descártalo con motivo."
         ),
-        Accion::MissingFiles { ticket } => format!(
-            "[encargo] {ticket}: no se puede lanzar: le falta `## Files` con rutas \
-             completas entre backticks (- `crates/...`)."
-        ),
         Accion::NoPmOwner { ticket } => format!(
             "[encargo] {ticket}: no tiene PM dueño de su lane: asígnalo con \
              `relay status reasignar`."
@@ -332,6 +332,10 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
                 step = texto_paso(&q.step),
             )
         }
+        Accion::WaitingDependency { ticket, waiting_on } => format!(
+            "[encargo] {ticket}: espera {waiting_on}: dependencia abierta; \
+             el compromiso queda quieto hasta que entre a main."
+        ),
         Accion::Launchable { ticket } => format!(
             "[encargo] {ticket}: está lanzable y nadie lo lanzó: lánzalo, \
              o responde por qué espera."

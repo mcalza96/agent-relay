@@ -59,7 +59,7 @@ checks_registro = [
   'relay status sin-retroceso . "$GATE_HEAD" "$RELAY_INBOX" --main "$GATE_BASE" --estado-ok "$RELAY_ESTADO_OK"',
 ]
 # REGISTROS-POR-LINEA: rutas relativas al repo cuyas entradas se editan por
-# línea; no bloquean lanzamientos por choque de Files ni por congelamiento.
+# línea.
 # RUST-94: vacía (los dos registros de deuda se borran con el corte).
 registros_por_linea = []
 # Versión mínima de la skill que sabe leer esta carpeta (SKILL.md metadata).
@@ -67,6 +67,11 @@ skill_min = "0.10.0"
 junit = ["reports/junit-rust.xml"]
 merge_autoriza = ["po", "tecnica"]
 motor = true
+# MAQUINA-CONTRATO-C: this project opts in — the gate requires a valid
+# `## Transiciones` section in delivery reports. The key is off by
+# default, so other projects sharing the inbox are never governed by
+# this internal machine contract.
+maquina_transiciones = true
 # ESTRUCTURA-CONFIG-UNICA: claves de proyecto que antes vivían en la raíz.
 ui = false
 tests_glob = "crates/*/tests/*.rs,crates/*/tests/**/*.rs"
@@ -105,7 +110,7 @@ acciones = ["aprobar:po", "asignar"]
 harness = "claude"
 acciones = ["aprobar:tecnica", "mergear", "cerrar",
             "autoriza:sin-rojo", "autoriza:candados-ok",
-            "autoriza:files", "autoriza:tope"]
+            "autoriza:tope"]
 
 # Dueño 2026-12-12: PMs y devs con muse ember 1.1 free (spark 1.3 al
 # acabarse su cuota). El despertar fija este modelo en la sesión del PM.

@@ -156,7 +156,17 @@ impl Mundo {
         }
     }
 
+    /// Current receipt: the `recibos` row first (FUENTE-UNICA-R4: staging
+    /// writes a legacy file, the operation under test projects the row);
+    /// the staged file only when no row exists yet.
     fn recibo(&self) -> Value {
+        if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&self.root)) {
+            if let Ok(pid) = relay_core::ids::PedidoId::nuevo(ID) {
+                if let Ok(Some(v)) = relay_log::mostrar_recibo(&base, &self.root, &pid) {
+                    return v;
+                }
+            }
+        }
         std::fs::read_to_string(self.root.join(".lanzar").join(format!("{ID}.delivery")))
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
@@ -206,6 +216,22 @@ fn a_merged_delivery_without_worktree_still_closes() -> Result<(), String> {
     assert_eq!(rc, 0, "{salida}");
     assert_eq!(m.recibo()["status"], "closed");
     assert!(!m.rama(&format!("refs/heads/dev/{ID}")));
+    Ok(())
+}
+
+/// A receipt that lost `session` (launcher regression, 2026-12-12) still
+/// closes: the launch record keeps it and nothing contradicts it.
+#[test]
+fn a_merged_delivery_whose_receipt_lost_its_session_closes() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let ruta = m.root.join(".lanzar").join(format!("{ID}.delivery"));
+    let mut recibo = m.recibo();
+    recibo.as_object_mut().map(|o| o.remove("session"));
+    std::fs::write(&ruta, recibo.to_string()).map_err(|e| e.to_string())?;
+    let sha = m.integrar()?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "closed");
     Ok(())
 }
 

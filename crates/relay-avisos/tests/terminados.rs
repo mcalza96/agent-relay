@@ -105,10 +105,10 @@ impl Mundo {
             .collect()
     }
 
-    fn encargos_abiertos(&self) -> Vec<(String, String, Option<String>)> {
+    fn compromisos_abiertos(&self) -> Vec<(String, String, Option<String>)> {
         self.base
             .prepare(
-                "SELECT para, id, objeto FROM encargos WHERE cerrada_ts IS NULL ORDER BY para, id",
+                "SELECT para, id, objeto FROM compromiso WHERE cerrada_ts IS NULL ORDER BY para, id",
             )
             .expect("stmt")
             .query_map([], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)))
@@ -141,7 +141,7 @@ fn dead_archived_session_opens_a_ticket_obligation() {
         "{textos:?}"
     );
 
-    let abiertos = mundo.encargos_abiertos();
+    let abiertos = mundo.compromisos_abiertos();
     assert_eq!(abiertos.len(), 1, "{abiertos:?}");
     assert_eq!(abiertos[0].0, "PM-x");
     assert_eq!(abiertos[0].2.as_deref(), Some("ticket:X"), "{abiertos:?}");
@@ -201,6 +201,30 @@ fn commits_or_reports_without_delivery_mean_unhanded_work() {
     assert!(
         de_y.contains("terminó con trabajo sin `entregar`"),
         "{de_y:?}"
+    );
+}
+
+/// FUENTE-UNICA-R3 item 14: a `.delivery` row without its file still
+/// means handed over (the single relay-log delivery enumeration).
+#[test]
+fn db_only_delivery_row_means_handed_over() {
+    let mut mundo = Mundo::nuevo();
+    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta("ses-1", turno_vivo("terminé el ticket"));
+    mundo
+        .base
+        .execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('X--PM-x--1', ?1, 'h', '.delivery', '2026-12-05T00:00:00Z')",
+            [serde_json::json!({"id": "X--PM-x--1", "status": "delivered"}).to_string()],
+        )
+        .expect("delivery row");
+
+    mundo.pasa();
+    let textos = mundo.textos("PM-x");
+    assert_eq!(textos.len(), 1, "{textos:?}");
+    assert!(
+        textos[0].contains("terminó y entregó sin avisarte"),
+        "{textos:?}"
     );
 }
 
@@ -355,7 +379,7 @@ fn dev_who_wrote_its_pm_with_commits_and_no_receipt_still_notifies() {
         "{textos:?}"
     );
     assert_eq!(
-        mundo.encargos_abiertos().len(),
+        mundo.compromisos_abiertos().len(),
         1,
         "the notice opens an obligation"
     );

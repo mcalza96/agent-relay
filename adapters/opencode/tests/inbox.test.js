@@ -1,4 +1,4 @@
-// MANDATO-EMPUJE-OPENCODE: the end-of-turn nudge of an idle PM.
+// COMPROMISO-C2: the end-of-turn compromiso push of an idle PM.
 //
 // The SDK idle hook is `experimental.idle` on `session.hook` with payload
 // `{sessionID, background}` (`background` is the list of running background
@@ -32,7 +32,7 @@ function scratch() {
 }
 
 // A fake core at the process boundary: records the argv it was called with
-// and answers like `relay mandate nudge`. Written to tmp at runtime, never
+// and answers like `relay compromiso mios`. Written to tmp at runtime, never
 // committed (Neto Python <= 0).
 function recordCore(dir) {
   const seen = join(dir, "llamadas.jsonl");
@@ -66,7 +66,7 @@ function realCore(dir) {
   return fake;
 }
 
-function fakeApi(sessions) {
+function fakeApi(sessions, synthetics = []) {
   const hooks = {};
   return {
     hooks,
@@ -76,6 +76,9 @@ function fakeApi(sessions) {
       },
       async get({ sessionID }) {
         return sessions[sessionID];
+      },
+      async synthetic({ sessionID, text }) {
+        synthetics.push({ sessionID, text });
       },
     },
   };
@@ -127,8 +130,8 @@ test("idle hook is experimental.idle with the SDK shape: [] wakes, items wait", 
     await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
     let hechas = calls(seen);
     assert.equal(hechas.length, 1);
-    assert.ok(hechas[0].includes("mandate"));
-    assert.ok(hechas[0].includes("nudge"));
+    assert.ok(hechas[0].includes("compromiso"));
+    assert.ok(hechas[0].includes("mios"));
     assert.ok(hechas[0].includes("PM-x"));
 
     // Real background work still waits: no send attempt.
@@ -140,7 +143,7 @@ test("idle hook is experimental.idle with the SDK shape: [] wakes, items wait", 
   });
 });
 
-test("open mandate wakes the idle PM mailbox; closed mandate sends nothing", async () => {
+test("a mandate-opened commitment pushes on idle and survives the mandate close", async () => {
   assert.ok(existsSync(RELAY_BIN), `build the core first: cargo build -p relay-cli (${RELAY_BIN})`);
   const { base, repo, gestion, inbox } = scratch();
   mkdirSync(join(gestion, "epic-test"), { recursive: true });
@@ -155,23 +158,31 @@ test("open mandate wakes the idle PM mailbox; closed mandate sends nothing", asy
   const id = abiertos[0].id;
   assert.match(String(id), /^MD-/);
 
+  const synthetics = [];
   await withRelayPy(realCore(base), async () => {
-    const hooks = await idleHook(repo, { "ses-pm": { title: "PM-x" } });
-    await hooks["experimental.idle"]({ sessionID: "ses-pm", background: [] });
+    const plugin = crear(repo);
+    const api = fakeApi({ "ses-pm": { title: "PM-x" } }, synthetics);
+    await plugin.setup(api);
+    await api.hooks["experimental.idle"]({ sessionID: "ses-pm", background: [] });
   });
-  const buzon = join(inbox, "PM-x.md");
-  assert.ok(existsSync(buzon), "the idle PM mailbox receives the [encargo]");
-  assert.match(readFileSync(buzon, "utf8"), /\[encargo\]/);
-  const antes = readFileSync(buzon, "utf8");
+  assert.equal(synthetics.length, 1, "the idle PM gets its open commitment injected");
+  assert.match(synthetics[0].text, /ticket:T-1/);
+  assert.match(synthetics[0].text, /quiet-since/);
 
   relay(RELAY_BIN, ["mandate", "close", id, "--inbox", inbox, "--reason", "done", "--by", "owner"]);
   assert.deepEqual(JSON.parse(relay(RELAY_BIN, ["mandate", "show", "--inbox", inbox, "--to", "PM-x"])), []);
 
+  // The mandate is closed, but the ticket debt it ensured is still owed:
+  // only the ticket outcome closes it, so the push repeats.
+  const despues = [];
   await withRelayPy(realCore(base), async () => {
-    const hooks = await idleHook(repo, { "ses-pm": { title: "PM-x" } });
-    await hooks["experimental.idle"]({ sessionID: "ses-pm", background: [] });
+    const plugin = crear(repo);
+    const api = fakeApi({ "ses-pm": { title: "PM-x" } }, despues);
+    await plugin.setup(api);
+    await api.hooks["experimental.idle"]({ sessionID: "ses-pm", background: [] });
   });
-  assert.equal(readFileSync(buzon, "utf8"), antes, "closed mandate: nothing arrives");
+  assert.equal(despues.length, 1, "closed mandate: the ticket commitment still pushes");
+  assert.match(despues[0].text, /ticket:T-1/);
 });
 
 test("failed send leaves one line with the reason; the turn is never blocked", async () => {
@@ -186,7 +197,7 @@ test("failed send leaves one line with the reason; the turn is never blocked", a
   const lineas = readFileSync(log, "utf8").split("\n").filter(Boolean);
   assert.equal(lineas.length, 1);
   assert.match(lineas[0], /boom: core down/);
-  assert.match(lineas[0], /mandate nudge/);
+  assert.match(lineas[0], /compromiso mios/);
 });
 
 test("a one-shot dev session never nudges: no message, no send attempt", async () => {
@@ -196,6 +207,6 @@ test("a one-shot dev session never nudges: no message, no send attempt", async (
     const hooks = await idleHook(repo, { "ses-dev": { parentID: "ses-padre", title: "PM-x" } });
     await hooks["experimental.idle"]({ sessionID: "ses-dev", background: [] });
   });
-  assert.deepEqual(calls(seen), [], "nudge never runs for a session with parentID");
+  assert.deepEqual(calls(seen), [], "the compromiso read never runs for a session with parentID");
   assert.ok(!existsSync(join(inbox, ".nudge.log")), "no send, no failure line either");
 });

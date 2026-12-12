@@ -14,8 +14,9 @@
 
 pub mod aviso;
 pub mod cohorte;
+pub mod compromiso;
 pub mod consultas;
-pub mod encargos;
+pub mod decision;
 pub mod esquema;
 pub mod importar;
 pub mod importar_chain;
@@ -27,15 +28,20 @@ pub mod registrar;
 pub mod relaunch_cause;
 
 pub use consultas::{
-    cause_counts_by_day, ids_eventos, ids_recibos, linea_pedido, pedidos_de_pr, pendientes_de,
-    por_linea, recibos_de_linea, resumen_pr, resumen_ticket, vivos, ReciboLinea,
+    cause_counts_by_day, delivery_rows, ids_eventos, ids_recibos, linea_pedido, next_event_id,
+    pedidos_de_pr, pendientes_de, por_linea, queue_rows, recibos_de_linea, resumen_pr,
+    resumen_ticket, row_suffix, row_ts, vivos, QueueRow, ReciboLinea,
 };
-pub use esquema::{conectar, ruta_db};
+pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};
+pub use esquema::{conectar, connect_if_present, ruta_db};
 pub use importar::{importar, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};
 pub use proyectar_recibo::{
-    mostrar_recibo, mostrar_recibos, mostrar_todos, proyectar_recibo, proyectos_cola,
-    recibos_con_ruta, verificar, Informe as InformeVerificacion, TIPO_ESCRITURA,
+    discarded_queue_at, live_receipt_path, mostrar_recibo, mostrar_recibos, mostrar_todos,
+    proyectar_recibo, proyectos_cola, queue_at, queue_entry_at, queue_sustains, receipt_at,
+    receipts_with_path_at, receipts_with_paths, recibos_con_ruta, show_deliveries, show_queue,
+    terminal_ids_at, verificar, Informe as InformeVerificacion, QueueEntry, DELIVERY_SUFFIX,
+    TIPO_ESCRITURA,
 };
 pub use registrar::{registrar, registrar_latido};
 pub use relaunch_cause::{

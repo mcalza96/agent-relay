@@ -7,7 +7,7 @@
 //! Python rule, which only executes what this module decides.
 #![forbid(unsafe_code)]
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// Name of the rule, also the `regla` of the wait it writes.
 pub const RESUME: &str = "resume";
@@ -113,33 +113,6 @@ pub fn resume(e: &Entrada) -> Option<Resume> {
     }
     detenido(e).then(|| Resume::Esperar {
         de: deps.into_iter().next(),
-    })
-}
-
-/// `reaccion.resume` bridge op: `{efecto: null|"retomar"|"esperar", tipo, de}`.
-pub fn op_resume(payload: &Value) -> Result<Value, String> {
-    let nulo = Value::Null;
-    let numero = |clave: &str| {
-        payload
-            .get(clave)
-            .and_then(Value::as_f64)
-            .ok_or_else(|| format!("reaccion.resume: falta {clave}"))
-    };
-    let e = Entrada {
-        datos: payload.get("datos").unwrap_or(&nulo),
-        de: payload.get("de").unwrap_or(&nulo),
-        vivo: payload.get("vivo").and_then(Value::as_bool).unwrap_or(true),
-        inicio: payload.get("inicio").and_then(Value::as_f64),
-        ahora: numero("ahora")?,
-        tope_s: numero("tope_s")?,
-    };
-    Ok(match resume(&e) {
-        None => json!({"efecto": null}),
-        Some(Resume::Retomar { de }) => json!({"efecto": "retomar", "de": de}),
-        Some(Resume::Esperar { de }) => {
-            let tipo = if de.is_some() { "ticket" } else { "sin-causa" };
-            json!({"efecto": "esperar", "tipo": tipo, "de": de})
-        }
     })
 }
 

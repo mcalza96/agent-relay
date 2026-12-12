@@ -1,0 +1,329 @@
+//! SKILL-TRAS-MERGE: a confirmed queue merge advances the installed skill
+//! in the same gate worker process. The production `gate_cola ejecutar`
+//! runs against a real project repo and a bare origin, with a throwaway
+//! installed skill cloned from that origin: after the merge lands, the
+//! skill sits at the new main head and the `tarea=skill` cost row is
+//! written. A dirty skill refuses the advance (one line, HEAD untouched)
+//! and the merge plus the closed queue row stay intact.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use serde_json::{json, Value};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const REQUEST_ID: &str = "SK-1--PM-x--001";
+const PR: u64 = 7;
+
+const PUERTA: &str = r#"#!/bin/sh
+mkdir -p r
+printf '%s' '<testsuite tests="1" failures="0" errors="0"><testcase classname="m" name="ok"/></testsuite>' > r/a.xml
+"#;
+
+const GH: &str = r#"#!/bin/sh
+if [ "$1" = "api" ]; then
+  n=$(printf '%s' "$2" | sed 's#.*/pulls/##')
+  head=$(cat "$GH_DIR/head_$n")
+  printf '{"number":%s,"state":"open","draft":false,"merged":false,"title":"T-%s","html_url":"https://github.com/o/app/pull/%s","base":{"ref":"main","repo":{"full_name":"o/app"}},"head":{"ref":"rama-%s","sha":"%s","repo":{"full_name":"o/app"}}}' "$n" "$n" "$n" "$n" "$head"
+  exit 0
+fi
+echo "unexpected gh call: $*" >&2
+exit 1
+"#;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} in {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+struct Mundo {
+    _tmp: tempfile::TempDir,
+    app: PathBuf,
+    bare: PathBuf,
+    gestion: PathBuf,
+    skill: PathBuf,
+    casa: PathBuf,
+    home: PathBuf,
+    gh: PathBuf,
+    main: String,
+    skill_head: String,
+}
+
+impl Mundo {
+    fn nuevo(skill_dirty: bool) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let base: PathBuf = std::fs::canonicalize(tmp.path()).unwrap();
+        let app = base.join("app");
+        let bare = base.join("origin.git");
+        let gestion = base.join("gestion");
+        let inbox = gestion.join("inbox");
+        let skill = base.join("skill");
+        let casa = base.join("casa");
+        let home = base.join("home");
+        let gh = base.join("ghbin");
+        for dir in [
+            &inbox.join(".lanzar"),
+            &gestion.join(".sesiones"),
+            &casa,
+            &home,
+            &gh,
+            &app,
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        // The gestion declares itself so the cost row lands in
+        // `<gestion>/.sesiones/costo-fondo.jsonl`.
+        std::fs::write(
+            gestion.join(".scrum.toml"),
+            format!("gestion = \"{}\"\n", gestion.display()),
+        )
+        .unwrap();
+        std::fs::write(gh.join("gh"), GH).unwrap();
+        std::fs::set_permissions(gh.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        git(&base, &["init", "-q", "--bare", "origin.git"]);
+        git(&bare, &["config", "receive.denyNonFastForwards", "true"]);
+        for args in [
+            vec!["init", "-q", "-b", "main"],
+            vec!["config", "user.email", "t@t"],
+            vec!["config", "user.name", "t"],
+            vec!["config", "commit.gpgsign", "false"],
+            vec!["remote", "add", "origin", "https://github.com/o/app.git"],
+        ] {
+            git(&app, &args);
+        }
+        git(
+            &app,
+            &[
+                "config",
+                &format!("url.{}.insteadOf", bare.display()),
+                "https://github.com/o/app.git",
+            ],
+        );
+        std::fs::create_dir_all(app.join(".agent-relay")).unwrap();
+        std::fs::write(
+            app.join(".agent-relay/proyecto.toml"),
+            format!(
+                "gate = [\"bash fx/puerta.sh\"]\njunit = [\"r/a.xml\"]\ngestion = \"{}\"\n[topes]\ngate_tope_s = 60\n",
+                gestion.display()
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir_all(app.join("fx")).unwrap();
+        std::fs::write(app.join("fx/puerta.sh"), PUERTA).unwrap();
+        relay_gate::arbol_generado::escribir_vigente(&app).unwrap();
+        std::fs::write(app.join("a.txt"), "uno\n").unwrap();
+        git(&app, &["add", "-A"]);
+        git(&app, &["commit", "-q", "-m", "base"]);
+        git(&app, &["push", "-q", "origin", "main"]);
+        git(&app, &["fetch", "-q", "origin"]);
+        let main = git(&app, &["rev-parse", "HEAD"]);
+        std::fs::write(app.join("a.txt"), "dos\n").unwrap();
+        git(&app, &["add", "-A"]);
+        git(&app, &["commit", "-q", "-m", "pr"]);
+        let head = git(&app, &["rev-parse", "HEAD"]);
+
+        // The installed skill: a clone of the same origin, still at the
+        // pre-merge main.
+        git(
+            &base,
+            &[
+                "clone",
+                "-q",
+                &bare.to_string_lossy(),
+                &skill.to_string_lossy(),
+            ],
+        );
+        let skill_head = git(&skill, &["rev-parse", "HEAD"]);
+        assert_eq!(skill_head, main, "the skill starts at the old main");
+        if skill_dirty {
+            std::fs::write(skill.join("a.txt"), "sucio\n").unwrap();
+        }
+        std::fs::write(gh.join(format!("head_{PR}")), &head).unwrap();
+
+        // One launch record plus its receipt (already closed: the
+        // post-merge close is then a clean no-op and the merge verdict
+        // stands on the push).
+        let (directory, branch) = relay_engine::lanzamiento::ubicacion(&app, REQUEST_ID);
+        let identidad = json!({
+            "id": REQUEST_ID, "project": app.to_string_lossy(),
+            "branch": branch, "base": main, "gestion": gestion.to_string_lossy(),
+            "directory": directory.to_string_lossy(), "session": "ses-1",
+        });
+        let mut entry = identidad.clone();
+        entry["ticket"] = json!("SK-1");
+        entry["pm"] = json!("PM-x");
+        std::fs::write(inbox.join(".lanzar/log"), entry.to_string() + "\n").unwrap();
+        let mut recibo = identidad;
+        recibo["ticket"] = json!("SK-1");
+        recibo["pm"] = json!("PM-x");
+        recibo["status"] = json!("closed");
+        recibo["verified"] = json!(head);
+        recibo["pr"] = json!(PR);
+        recibo["pr_head"] = json!(head);
+        recibo["commit"] = json!(head);
+        std::fs::write(
+            inbox.join(".lanzar").join(format!("{REQUEST_ID}.delivery")),
+            recibo.to_string(),
+        )
+        .unwrap();
+
+        // One queued merge row, as `mergear` enqueues it.
+        let fila = json!({
+            "id": "G-1", "seq": 1, "proyecto": "app", "nombre": "app",
+            "sha": head, "tipo": "merge", "head": head, "pr": PR,
+            "ticket": "SK-1", "clase": "mejora", "quien": "PM-x",
+            "etapa": "merge", "estado": "encolado",
+            "encolado_ts": 1_700_000_000.0,
+            "encolado": "2024-01-01T00:00:00+00:00",
+            "root": inbox.to_string_lossy(), "project": app.to_string_lossy(),
+            "base": main,
+            "origen": {"request_id": REQUEST_ID, "pr": PR},
+        });
+        std::fs::write(
+            gestion.join(".sesiones/gate-cola.jsonl"),
+            format!("{fila}\n"),
+        )
+        .unwrap();
+
+        Mundo {
+            _tmp: tmp,
+            app,
+            bare,
+            gestion,
+            skill,
+            casa,
+            home,
+            gh,
+            main,
+            skill_head,
+        }
+    }
+
+    fn ejecutar(&self) -> (i32, String, String) {
+        let path = format!("{}:{}", self.gh.display(), std::env::var("PATH").unwrap());
+        let out = Command::new(env!("CARGO_BIN_EXE_relay"))
+            .current_dir(&self.app)
+            .args([
+                "gate_cola",
+                "ejecutar",
+                &self.gestion.to_string_lossy(),
+                "G-1",
+            ])
+            .env("PATH", path)
+            .env("HOME", &self.home)
+            .env("SCRUM_SKILL", &self.skill)
+            .env("SCRUM_TEST_REPO", "1")
+            .env("AGENT_RELAY_DIR", &self.casa)
+            .env("GH_DIR", &self.gh)
+            .env_remove("AGENT_RELAY_BUZON")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("SCRUM_GESTION")
+            .env_remove("GESTION")
+            .env_remove("SCRUM_SELF_HOSTED")
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    fn bare_main(&self) -> String {
+        git(&self.bare, &["rev-parse", "refs/heads/main"])
+    }
+
+    fn skill_head_now(&self) -> String {
+        git(&self.skill, &["rev-parse", "HEAD"])
+    }
+
+    fn fila_estado(&self) -> String {
+        let texto =
+            std::fs::read_to_string(self.gestion.join(".sesiones/gate-cola.jsonl")).unwrap();
+        let fila: Value = texto
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|v| v["id"] == "G-1")
+            .unwrap();
+        fila["estado"].as_str().unwrap().to_string()
+    }
+
+    fn costo_rows(&self) -> Vec<Value> {
+        let ruta = self.gestion.join(".sesiones/costo-fondo.jsonl");
+        let texto = std::fs::read_to_string(ruta).unwrap_or_default();
+        texto
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|v| v["tarea"] == "skill")
+            .collect()
+    }
+}
+
+#[test]
+fn a_confirmed_merge_advances_the_installed_skill_and_notes_the_cost_row() {
+    let m = Mundo::nuevo(false);
+    let (code, out, err) = m.ejecutar();
+    assert_eq!(code, 0, "stdout: {out}\nstderr: {err}");
+
+    let fusion = m.bare_main();
+    assert_ne!(fusion, m.main, "the merge pushed a new main");
+    assert_eq!(
+        m.skill_head_now(),
+        fusion,
+        "the installed skill sits at the new main head"
+    );
+    assert_eq!(m.fila_estado(), "ok", "the queue row closed green");
+    assert!(
+        out.lines()
+            .any(|l| l == format!("avanzó {}", &fusion[..12])),
+        "one advance line on stdout: {out}"
+    );
+    let rows = m.costo_rows();
+    assert_eq!(rows.len(), 1, "one tarea=skill row: {rows:?}");
+    let resultado = rows[0]["resultado"].as_str().unwrap();
+    assert!(
+        resultado.starts_with("avanzó "),
+        "the row reads the advance: {resultado}"
+    );
+}
+
+#[test]
+fn a_dirty_skill_keeps_the_merge_intact_and_is_not_retried() {
+    let m = Mundo::nuevo(true);
+    let (code, out, err) = m.ejecutar();
+    assert_eq!(code, 0, "stdout: {out}\nstderr: {err}");
+
+    assert_ne!(m.bare_main(), m.main, "the merge landed on main");
+    assert_eq!(
+        m.skill_head_now(),
+        m.skill_head,
+        "the dirty skill stays where it was"
+    );
+    assert_eq!(m.fila_estado(), "ok", "the row closed once, no retry loop");
+    assert!(
+        out.contains("[bloqueo] skill atrasada"),
+        "the held line is printed once: {out}"
+    );
+    let rows = m.costo_rows();
+    assert_eq!(rows.len(), 1, "one tarea=skill row, no loop: {rows:?}");
+    let resultado = rows[0]["resultado"].as_str().unwrap();
+    assert!(
+        resultado.starts_with("[bloqueo] skill atrasada"),
+        "the row reads the refusal: {resultado}"
+    );
+}

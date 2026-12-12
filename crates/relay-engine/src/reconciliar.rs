@@ -53,7 +53,13 @@ pub enum Efecto {
     /// A delivered rework retires its predecessor: the old request is
     /// discarded through the PMs' own path so the next `Registrar` pass
     /// registers the rework without waiting on a PM.
-    Reemplazar { viejo: String, nuevo: String },
+    Reemplazar {
+        viejo: String,
+        nuevo: String,
+        /// The closed cause the rework was relaunched with (RELANZAR-MOTIVO):
+        /// `descartar` takes no other.
+        causa: String,
+    },
 }
 
 /// Evidence the decision reads; the test double answers from tables.
@@ -414,6 +420,12 @@ fn decidir_reemplazos(
             if !vista.entrega_verde(nuevo) {
                 continue;
             }
+            // The predecessor is discarded with the rework's own closed
+            // cause; a rework without one is left to its PM (fail closed).
+            let Some(causa) = texto(nuevo, "causa").and_then(relay_log::parse_relaunch_cause)
+            else {
+                continue;
+            };
             let viejo = ordenado.iter().find(|(vid, v)| {
                 *vid != *nuevo_id
                     && texto(v, "status") == Some("delivered")
@@ -425,6 +437,7 @@ fn decidir_reemplazos(
                 efectos.push(Efecto::Reemplazar {
                     viejo: (*vid).clone(),
                     nuevo: (*nuevo_id).clone(),
+                    causa: causa.to_string(),
                 });
             }
         }
@@ -512,7 +525,7 @@ pub fn pasar_con_memoria(
     gracia_s: f64,
     memoria: &mut MemoriaFallos,
 ) -> SalidaPaso {
-    let recibos: Vec<(String, Value)> = crate::proyeccion::recibos::recibos_con_ruta(inbox)
+    let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(inbox)
         .into_iter()
         .map(|(id, ruta, mut datos)| {
             if let Some(mapa) = datos.as_object_mut() {
@@ -548,7 +561,7 @@ pub fn pasar_con_memoria(
             Ok(()) => {
                 salida.lineas.push(format!("reconciliar: {efecto:?}"));
                 salida.ok += 1;
-                if let Efecto::Reemplazar { viejo, nuevo } = &efecto {
+                if let Efecto::Reemplazar { viejo, nuevo, .. } = &efecto {
                     let pr = datos.get("pr").and_then(Value::as_u64).unwrap_or(0);
                     let ticket = texto(&datos, "ticket").unwrap_or(viejo).to_string();
                     let pm = pms
@@ -850,9 +863,12 @@ impl Ejecutor for EjecutorReal<'_> {
             Efecto::Relevar { id, pr, nuevo } => {
                 self.proyectar(id, datos, json!({"pr": nuevo, "pr_reemplazado": pr}))
             }
-            Efecto::Reemplazar { viejo, nuevo } => {
-                let motivo = format!("replaced by its rework {nuevo}");
-                self.correr(&["descartar", "--pedido", viejo, "--motivo", &motivo])?;
+            Efecto::Reemplazar {
+                viejo,
+                nuevo,
+                causa,
+            } => {
+                self.correr(&["descartar", "--pedido", viejo, "--causa", causa])?;
                 let mut gh = relay_git::GhCli;
                 cerrar_pr_del_viejo(&mut gh, datos, nuevo)
             }

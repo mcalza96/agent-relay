@@ -5,11 +5,10 @@
 
 #![forbid(unsafe_code)]
 
-use crate::delivery_check::{estimate_notice, rules, Delivery};
+use crate::delivery_check::{rules, Delivery};
 use crate::launch_check::ticket_of;
-use crate::proyeccion::tickets::archivos_ticket;
-use relay_git::arbol::{Git, GitCli};
-use serde_json::{json, Value};
+use relay_git::arbol::Git;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// The identity card a launch writes in the worktree's gitdir.
@@ -67,7 +66,7 @@ pub fn resolve(git: &dyn Git, project: &Path, commit: &str) -> Result<String, St
         .map_err(|e| e.to_string())
 }
 
-/// Files with changes or untracked, outside `target/` (`_clean`).
+/// Paths with changes or untracked, outside `target/` (`_clean`).
 pub fn dirty(git: &dyn Git, dir: &Path) -> Result<(), String> {
     let salida = git
         .correr(
@@ -98,7 +97,7 @@ pub fn dirty(git: &dyn Git, dir: &Path) -> Result<(), String> {
 ///
 /// `Err` is a refusal that stops at once (the request or the commit is not
 /// this delivery's); `Ok((entry, sha, errors, avisos))` lists every failed
-/// rule plus the off-estimate Files notice for the owning PM (never blocking).
+/// rule (`avisos` stays empty for the owning PM).
 ///
 /// Before the gate the dev worktree heals itself with the project's
 /// `[retoque] comandos` (the same commands `retocar` runs). Without the
@@ -110,7 +109,7 @@ pub fn validate(
     entry: Value,
     commit: &str,
     cwd: &Path,
-    casa: Option<&Path>,
+    _casa: Option<&Path>,
 ) -> Result<(Value, String, Vec<String>, Vec<String>), String> {
     let entry = live_entry(entry)?;
     let dir = PathBuf::from(text(&entry, "directory"));
@@ -152,43 +151,9 @@ pub fn validate(
         base: &base,
         sha: &sha,
         ticket,
-        declared: ticket
-            .map(|t| archivos_ticket(&gestion, casa, t))
-            .unwrap_or_default(),
     };
     errors.extend(rules(git, &delivery));
-    let changed_paths = crate::delivery_check::changed(git, &delivery);
-    let avisos: Vec<String> = estimate_notice(&delivery, &changed_paths)
-        .into_iter()
-        .collect();
-    Ok((entry, sha, errors, avisos))
-}
-
-/// `delivery.validate`: `{entry, commit, cwd, casa?}` →
-/// `{refusal}` or `{entry, sha, errors, avisos}`.
-pub fn op_validate(payload: &Value) -> Result<Value, String> {
-    let need = |k: &str| {
-        payload
-            .get(k)
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("delivery.validate: missing `{k}`"))
-    };
-    let entry = payload.get("entry").cloned().unwrap_or(Value::Null);
-    let casa = payload.get("casa").and_then(Value::as_str).map(Path::new);
-    Ok(
-        match validate(
-            &GitCli,
-            entry,
-            need("commit")?,
-            Path::new(need("cwd")?),
-            casa,
-        ) {
-            Ok((entry, sha, errors, avisos)) => {
-                json!({"entry": entry, "sha": sha, "errors": errors, "avisos": avisos})
-            }
-            Err(refusal) => json!({"refusal": refusal}),
-        },
-    )
+    Ok((entry, sha, errors, Vec::new()))
 }
 
 /// The receipt already delivered for `sha`, `None` when there is none yet
@@ -197,7 +162,7 @@ pub fn op_validate(payload: &Value) -> Result<Value, String> {
 pub fn prior(inbox: &Path, id: &str, sha: &str) -> Result<Option<Value>, String> {
     // A `--retry` launch never projects the file: read through the single
     // fallback so the native receipt answers like the projected one.
-    let old = match relay_request::recibo_escritor::leer_recibo(inbox, id) {
+    let old = match relay_log::receipt_at(inbox, id) {
         Some(old) => old,
         None => return Ok(None),
     };
@@ -207,17 +172,6 @@ pub fn prior(inbox: &Path, id: &str, sha: &str) -> Result<Option<Value>, String>
         Some(Value::String(c)) if c == sha => Ok(Some(old)),
         Some(_) => Err("el pedido ya tiene otro commit entregado".to_string()),
     }
-}
-
-/// `delivery.prior`: `{root, id, sha}` → `{prior}` or `{refusal}`.
-pub fn op_prior(payload: &Value) -> Result<Value, String> {
-    let text = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or("");
-    Ok(
-        match prior(Path::new(text("root")), text("id"), text("sha")) {
-            Ok(old) => json!({"prior": old}),
-            Err(refusal) => json!({"refusal": refusal}),
-        },
-    )
 }
 
 /// The earlier attempts of the ticket a retry delivery supersedes
@@ -240,39 +194,20 @@ pub fn superseded(inbox: &Path, entry: &Value, id: &str, records: &[Value]) -> V
             !pid.is_empty() && pid != id && text(prev, "ticket") == ticket
         })
         .filter(|prev| {
-            let path = inbox
-                .join(".lanzar")
-                .join(format!("{}.delivery", text(prev, "id")));
-            std::fs::read_to_string(path)
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                .is_some_and(|d| {
-                    !relay_log::consultas::FINALES
-                        .contains(&relay_log::consultas::normalizar(text(&d, "status")))
-                })
+            // FUENTE-UNICA-R3 item 5: liveness comes from the single-reader
+            // document (`mostrar_recibos`, table first — its `status` is
+            // the `estado_fila` vote when a row exists) judged with
+            // `es_final`; a document without `status` stays non-final
+            // exactly like the old file read. Never a direct
+            // `{id}.delivery` read here.
+            match crate::receipt_base::show(inbox, text(prev, "id")) {
+                Some(doc) => {
+                    let status = doc.get("status").and_then(Value::as_str).unwrap_or("");
+                    !relay_log::consultas::es_final(status)
+                }
+                None => false,
+            }
         })
         .cloned()
         .collect()
-}
-
-/// `delivery.superseded`: `{root, entry, id, records}` → `{records}`.
-pub fn op_superseded(payload: &Value) -> Result<Value, String> {
-    let root = payload.get("root").and_then(Value::as_str).unwrap_or("");
-    let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
-    let entry = payload.get("entry").cloned().unwrap_or(Value::Null);
-    let records = payload
-        .get("records")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    Ok(json!({"records": superseded(Path::new(root), &entry, id, &records)}))
-}
-
-/// `delivery.live_entry`: `{entry}` → `{entry}` or `{refusal}` (`pedido_vivo`).
-pub fn op_live_entry(payload: &Value) -> Result<Value, String> {
-    let entry = payload.get("entry").cloned().unwrap_or(Value::Null);
-    Ok(match live_entry(entry) {
-        Ok(entry) => json!({"entry": entry}),
-        Err(refusal) => json!({"refusal": refusal}),
-    })
 }

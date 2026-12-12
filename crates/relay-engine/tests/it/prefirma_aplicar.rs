@@ -99,7 +99,26 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
     let root = inbox.path();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     let recibo = root.join(".lanzar/T-1--PM-x--1.delivery");
-    std::fs::write(&recibo, r#"{"id": "T-1--PM-x--1", "status": "delivered"}"#).unwrap();
+    // FUENTE-UNICA-R6 item 4: the presign gate reads the table row
+    // (`estado_fila`), so the fixture projects the receipt (row + file),
+    // like a real launch does.
+    {
+        let pid = relay_core::ids::PedidoId::nuevo("T-1--PM-x--1").unwrap();
+        let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+        let datos = json!({"id": "T-1--PM-x--1", "status": "delivered",
+                           "_sufijo": ".delivery",
+                           "_ruta": recibo.to_string_lossy().to_string()});
+        relay_log::proyectar_recibo(
+            &mut base,
+            root,
+            &pid,
+            &datos,
+            "2026-12-10T00:00:00Z",
+            "dev-test",
+            "prefirma-fixture/T-1--PM-x--1",
+        )
+        .unwrap();
+    }
     let entry =
         json!({"id": "T-1--PM-x--1", "project": p.to_str().unwrap(), "base": main, "pm": "PM-x"});
     let data = json!({"pr": 7, "pr_head": head});
@@ -112,8 +131,15 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
         "{pm}"
     );
     assert!(!root.join("PO.md").exists());
-    let datos: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&recibo).unwrap()).unwrap();
+    // FUENTE-UNICA-R4: the prefirma stamp lands in the row, not a file.
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo("T-1--PM-x--1").unwrap();
+    let docs = relay_log::mostrar_recibos(Some(&base), root, &[pid]).unwrap();
+    let datos: serde_json::Value = docs
+        .get("T-1--PM-x--1")
+        .cloned()
+        .flatten()
+        .expect("projected receipt");
     assert!(
         datos["prefirma"]["detalles"]
             .as_array()
@@ -150,7 +176,7 @@ fn una_devolucion_abre_obligacion_con_objeto_que_solo_cierra_el_hecho() {
     );
 
     let base = relay_log::conectar(&relay_log::ruta_db(root)).expect("db");
-    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    let filas = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(filas.len(), 1, "{filas:?}");
     let e = filas.into_iter().next().unwrap();
     assert_eq!(e.para, "PM-x");
@@ -172,10 +198,13 @@ fn una_devolucion_abre_obligacion_con_objeto_que_solo_cierra_el_hecho() {
     buzon
         .ack(&ids, "2026-12-07T12:01:00-03:00", "PM-x")
         .expect("ack");
-    assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
     assert_eq!(
-        relay_log::encargos::movimiento(&base, &e).expect("q"),
-        relay_log::encargos::Movimiento::Quieto
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
+        1
+    );
+    assert_eq!(
+        relay_log::compromiso::movimiento(&base, &e).expect("q"),
+        relay_log::compromiso::Movimiento::Quieto
     );
 }
 

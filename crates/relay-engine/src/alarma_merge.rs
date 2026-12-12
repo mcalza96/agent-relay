@@ -10,8 +10,8 @@ use relay_gate::cola::Entrada;
 use relay_gate::evidencia::{self, FilaJuez};
 use relay_gate::{atribucion, cola_reintento, heredado};
 use relay_git::arbol::{Git, GitCli};
-use relay_request::alarmas::{self, Mundo};
-use serde_json::{json, Value};
+use relay_request::alarmas::Mundo;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const MAIN: &str = "refs/remotes/origin/main";
@@ -145,62 +145,12 @@ fn fallos_de_main(gestion: &Path, project: &str) -> Vec<String> {
     evidencia::fallos_en(&filas, &arbol)
 }
 
-/// `cola.reencolar_espera`: `{gestion, main_sha?}` → `{ids}`, the waiting
-/// rows whose main moved and no longer fails their tests.
-pub fn op_reencolar_espera(payload: &Value) -> Result<Value, String> {
-    let gestion = PathBuf::from(texto(payload, "gestion")?);
-    let fijo = payload.get("main_sha").and_then(Value::as_str);
-    let main_de = |project: &str| match fijo {
-        Some(s) => Some(s.to_string()),
-        None => MundoAlarma::git(Path::new(project), &["rev-parse", MAIN]),
-    };
-    let fallos = |project: &str| fallos_de_main(&gestion, project);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-    let iso = crate::consumidor::ahora_iso();
-    let ids = cola_reintento::reencolar_espera(&gestion, &main_de, &fallos, ts, &iso)
-        .map_err(|e| e.to_string())?;
-    Ok(json!({ "ids": ids }))
-}
-
-fn texto<'a>(payload: &'a Value, k: &str) -> Result<&'a str, String> {
-    payload
-        .get(k)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| format!("falta {k}"))
-}
-
-/// `merge.alarma`: `{root, tool, fila, estado, detalle?}` → `{texto}` (null
-/// when the fact was already noticed). `tool` is the agent-relay checkout
-/// whose gate runs the attribution.
-pub fn op_alarma(payload: &Value) -> Result<Value, String> {
-    let root = PathBuf::from(texto(payload, "root")?);
-    let estado = texto(payload, "estado")?;
-    let detalle = payload.get("detalle").and_then(Value::as_str).unwrap_or("");
-    let fila: Entrada = serde_json::from_value(payload.get("fila").cloned().unwrap_or_default())
-        .map_err(|e| format!("fila: {e}"))?;
-    let tool = PathBuf::from(texto(payload, "tool")?);
-    let mundo = MundoAlarma::nuevo(&root, std::env::current_exe().ok(), tool);
-    let texto = alarmas::alarma_merge_rojo(&root, &fila, estado, detalle, &mundo)?;
-    Ok(json!({ "texto": texto }))
-}
-
-/// `gate.veredicto_merge`: `{root, pr, head, verde}` → `{cohorte}`, the
-/// cohort orders that took the verdict as a typed event (0 → legacy path).
-pub fn op_veredicto(payload: &Value) -> Result<Value, String> {
+/// `gate.veredicto_merge` as a direct call: records the typed cohort
+/// event for the verdict and returns how many cohort orders took it
+/// (0 → legacy path).
+pub fn veredicto(root: &Path, pr: u64, head: &str, verde: bool) -> Result<usize, String> {
     use relay_core::evento::Evento;
-    let root = PathBuf::from(texto(payload, "root")?);
-    let pr = payload
-        .get("pr")
-        .and_then(Value::as_u64)
-        .ok_or("falta pr")?;
-    let head = relay_core::ids::Sha::nuevo(texto(payload, "head")?).map_err(|e| e.to_string())?;
-    let verde = payload
-        .get("verde")
-        .and_then(Value::as_bool)
-        .ok_or("falta verde")?;
+    let head = relay_core::ids::Sha::nuevo(head).map_err(|e| e.to_string())?;
     let ahora = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -212,6 +162,21 @@ pub fn op_veredicto(payload: &Value) -> Result<Value, String> {
         actor,
         en,
     };
-    let n = crate::cohorte_eventos::registrar(&root, pr, "gate-cola", &en, hecho)?;
-    Ok(json!({ "cohorte": n }))
+    crate::cohorte_eventos::registrar(root, pr, "gate-cola", &en, hecho)
+}
+
+/// `cola.reencolar_espera` as a direct call: the waiting rows whose main
+/// moved and no longer fails their tests.
+pub fn reencolar_espera(gestion: &Path, main_sha: Option<&str>) -> Result<Vec<String>, String> {
+    let main_de = |project: &str| match main_sha {
+        Some(s) => Some(s.to_string()),
+        None => MundoAlarma::git(Path::new(project), &["rev-parse", MAIN]),
+    };
+    let fallos = |project: &str| fallos_de_main(gestion, project);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let iso = crate::consumidor::ahora_iso();
+    cola_reintento::reencolar_espera(gestion, &main_de, &fallos, ts, &iso)
+        .map_err(|e| e.to_string())
 }

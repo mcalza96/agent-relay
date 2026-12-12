@@ -181,12 +181,11 @@ pub fn run(args: &[String]) -> i32 {
         &gestion, ahora, seco,
     ));
     if tableros {
-        // The STATUS rows leave first: a row moved here makes its receipt
-        // eligible for the queue prune in the same pass (like Python).
         hechos.extend(super::archivar_tableros::estados(&repo, &gestion, seco));
         hechos.extend(super::archivar_tableros::directivas(&gestion, seco));
     }
-    hechos.extend(super::archivar_cola::poda_recibos(&gestion, ahora, seco));
+    // FUENTE-UNICA-R4: the receipt prune (`poda_recibos`) is cut with the
+    // projector write cut; the log and durations legs remain.
     hechos.extend(super::archivar_cola::lanzar_log(&gestion, ahora, seco));
     hechos.extend(super::archivar_cola::duraciones(&gestion, seco));
     println!(

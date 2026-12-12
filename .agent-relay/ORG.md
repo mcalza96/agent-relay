@@ -21,7 +21,7 @@ Coordina las líneas y presenta localhost + cambios al dueño. Es el cuello secu
 - patrulla · harness opencode
 - pm · harness opencode · asignar
 - po · harness codex · aprobar:po, asignar
-- tecnica · harness claude · aprobar:tecnica, mergear, cerrar, autoriza:sin-rojo, autoriza:candados-ok, autoriza:files, autoriza:tope
+- tecnica · harness claude · aprobar:tecnica, mergear, cerrar, autoriza:sin-rojo, autoriza:candados-ok, autoriza:tope
 
 PMs, líneas y decisiones vivas: `relay panel` / gestión.
 

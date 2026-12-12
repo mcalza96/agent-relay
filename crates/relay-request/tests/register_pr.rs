@@ -7,8 +7,9 @@
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_git::{es_repositorio, identidad};
+use relay_request::integrar_reglas::identidad_contradice;
 use relay_request::register_pr::validacion::{
-    self, aplica, entrega_corresponde, head_de_pr, motivo_espera, pr_heredada, validar_registro,
+    aplica, head_de_pr, motivo_espera, pr_heredada, require_report_transitions, validar_registro,
     Observada,
 };
 use relay_request::register_pr::{
@@ -318,30 +319,32 @@ fn head_de_pr_unico_doble_o_ausente() {
     assert!(err.contains("registran heads distintos"), "{err}");
 }
 
-// La entrega corresponde al lanzamiento o se rechaza.
+// La entrega corresponde al lanzamiento o se rechaza; un campo ausente del
+// recibo (lanzamientos sin `session`, 2026-12-12) no es contradicción.
 #[test]
 fn entrega_distinta_se_rechaza() {
-    let mut entrada = BTreeMap::new();
-    let mut datos = BTreeMap::new();
-    for (k, v) in [
-        ("id", "r1"),
-        ("project", "/app"),
-        ("branch", "dev/r1"),
-        ("base", "0"),
-        ("gestion", "/g"),
-        ("directory", "/w"),
-        ("session", "s"),
-    ] {
-        entrada.insert(k.to_string(), v.to_string());
-        datos.insert(k.to_string(), v.to_string());
+    let entrada = serde_json::json!({
+        "id": "r1", "project": "/app", "branch": "dev/r1", "base": "0",
+        "gestion": "/g", "directory": "/w", "session": "s",
+    });
+    let mut datos = entrada.clone();
+    assert!(!identidad_contradice(&entrada, &datos));
+    if let Some(campos) = datos.as_object_mut() {
+        campos.remove("session");
     }
-    assert_eq!(entrega_corresponde(&entrada, &datos), Ok(()));
-    assert_eq!(validacion::entrega_corresponde(&entrada, &datos), Ok(()));
-    datos.insert("branch".to_string(), "dev/otra".to_string());
-    assert_eq!(
-        entrega_corresponde(&entrada, &datos),
-        Err("la entrega no corresponde al lanzamiento".to_string())
-    );
+    assert!(datos.get("session").is_none());
+    assert!(!identidad_contradice(&entrada, &datos));
+    datos["branch"] = "dev/otra".into();
+    assert!(identidad_contradice(&entrada, &datos));
+    let mut otra_sesion = entrada.clone();
+    otra_sesion["session"] = "t".into();
+    assert!(identidad_contradice(&entrada, &otra_sesion));
+    // `reubicar` on a pre-fix launch writes `session: null` (mcview
+    // T-RUST-05A, 2026-12-12): null is damage, not a contradiction.
+    let mut nula = entrada.clone();
+    nula["session"] = serde_json::Value::Null;
+    assert!(!identidad_contradice(&entrada, &nula));
+    assert!(!identidad_contradice(&nula, &entrada));
 }
 
 // `motivo_espera`: la línea espera a sus pendientes; sin línea no espera.
@@ -530,6 +533,41 @@ fn identidad_sale_del_doble_sin_red() {
     assert_eq!(id.head.as_str(), HEAD1);
     assert!(es_repositorio("owner/app"));
     assert!(!es_repositorio("sin-barra"));
+}
+
+// MAQUINA-CONTRATO-C: `validacion` renders the machine check in Spanish.
+#[test]
+fn report_transitions_are_required_in_spanish() {
+    let sin = "# T-1\n\n## Decisiones fuera del ticket\n\nNinguna.\n";
+    let Err(err) = require_report_transitions(sin) else {
+        panic!("sin sección se rechaza");
+    };
+    assert!(
+        err.contains("no trae la sección `## Transiciones`"),
+        "{err}"
+    );
+
+    let vacia = "# T-1\n\n## Transiciones\n\n- sin mapeos\n";
+    let Err(err) = require_report_transitions(vacia) else {
+        panic!("sección vacía se rechaza");
+    };
+    assert!(err.contains("no trae ningún mapeo"), "{err}");
+
+    let desconocida = "# T-1\n\n## Transiciones\n\n- cambio -> Nope -> PrAbierta\n";
+    let Err(err) = require_report_transitions(desconocida) else {
+        panic!("transición desconocida se rechaza");
+    };
+    assert!(err.contains("no está en el catálogo"), "{err}");
+    assert!(err.contains("Nope"), "{err}");
+
+    let valida = "# T-1\n\n## Transiciones\n\n- registrar-pr -> EnRevision -> PrAbierta\n";
+    assert_eq!(
+        require_report_transitions(valida),
+        Ok(vec![relay_core::maquina::NamedTransition {
+            state: "EnRevision",
+            event: "PrAbierta",
+        }])
+    );
 }
 
 #[test]

@@ -106,7 +106,7 @@ fn readers_match_the_file_walk_without_a_base() {
         relay_request::lineas::pr_abierta_de_linea(&root, "n"),
         Some(7)
     );
-    let rutas: BTreeMap<String, PathBuf> = relay_request::recibos::recibos_con_ruta(&root)
+    let rutas: BTreeMap<String, PathBuf> = relay_log::receipts_with_path_at(&root)
         .into_iter()
         .map(|(id, ruta, _)| (id, ruta))
         .collect();
@@ -146,7 +146,7 @@ fn readers_match_the_file_walk_from_the_table() {
         Some(7),
         "row timestamps keep the file order"
     );
-    let rutas: BTreeMap<String, PathBuf> = relay_request::recibos::recibos_con_ruta(&root)
+    let rutas: BTreeMap<String, PathBuf> = relay_log::receipts_with_path_at(&root)
         .into_iter()
         .map(|(id, ruta, _)| (id, ruta))
         .collect();
@@ -158,8 +158,8 @@ fn readers_match_the_file_walk_from_the_table() {
 }
 
 #[test]
-fn leer_recibo_reads_the_table_first_and_the_file_without_a_base() {
-    use relay_request::recibo_escritor::leer_recibo;
+fn receipt_at_reads_the_table_first_and_the_file_without_a_base() {
+    let leer_recibo = |root: &std::path::Path, id: &str| relay_log::receipt_at(root, id);
     let estado = |v: Option<serde_json::Value>| {
         v.as_ref()
             .and_then(|d| d.get("status"))

@@ -65,7 +65,7 @@ fn the_printed_system_reminder_is_sendable_as_is() {
     let inbox = dir.path().join("inbox");
     std::fs::create_dir_all(&inbox).expect("inbox");
     let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
-    relay_log::encargos::abrir(
+    relay_log::compromiso::abrir(
         &base,
         "PM-x",
         "M-9",
@@ -77,13 +77,13 @@ fn the_printed_system_reminder_is_sendable_as_is() {
     drop(base);
 
     let fila = relay_log::conectar(&relay_log::ruta_db(&inbox))
-        .and_then(|b| relay_log::encargos::obtener(&b, "PM-x", "M-9"))
+        .and_then(|b| relay_log::compromiso::obtener(&b, "PM-x", "M-9"))
         .expect("row")
         .expect("open row");
     let po =
         relay_engine::avisos_real::buzon_de_rol(&inbox, "po").unwrap_or_else(|| "PO".to_string());
     assert_eq!(po, "claude", "the fixture declares po=claude");
-    let texto = relay_avisos::encargos::recordatorio(&fila, &inbox.to_string_lossy(), &po);
+    let texto = relay_avisos::compromiso::recordatorio(&fila, &inbox.to_string_lossy(), &po);
     assert!(texto.contains("--to claude"), "{texto}");
     assert!(!texto.contains("--to PO "), "{texto}");
 

@@ -1,6 +1,9 @@
 //! The merge chain of one PR (port of `worktree/cadena.py`): build F of the
 //! head over the base, gate F, push F under the project's merge lock. A red F
 //! is never pushed; a moved main or a red row ahead rebuilds F on the new base.
+//! COLA-UNA-PUERTA: when only main moved (outside the queue) under an F that
+//! passed the full suite, the rebuilt F runs the declared selection since that
+//! green base instead of the whole suite again.
 //! The gate, the forge head and the queue turn are injected (`Mundo`).
 
 use relay_git::arbol::Git;
@@ -32,7 +35,9 @@ pub enum Fin {
 /// The world of a chain: gate, forge head, review brakes, queue turn
 /// and F publication.
 pub trait Mundo {
-    fn puerta(&self, fusion: &str, base: &str) -> Puerta;
+    /// Gate F over `base`; `desde` names a base whose F of this same head
+    /// already passed the full suite and that `base` contains.
+    fn puerta(&self, fusion: &str, base: &str, desde: Option<&str>) -> Puerta;
     fn head_actual(&self) -> Option<String>;
     /// The live review brakes over the PR head (`devuelve` written during
     /// the gate); non-empty stops the push. A read failure must surface as
@@ -69,6 +74,8 @@ pub fn candado(gestion: &Path) -> Result<std::fs::File, String> {
 /// Run the chain from `base` until F is pushed or attributed red.
 pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Result<Fin, String> {
     let n = p.numero;
+    // The first base whose F passed the full suite, while main only moved on.
+    let mut verde: Option<String> = None;
     loop {
         let f = match fusion(git, p.project, &base, p.head, n, p.vista) {
             // COLA-SIN-RECHAZO-POR-SOLAPE: a clash with the F ahead retries on main.
@@ -87,8 +94,13 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
             f => f.map_err(|e| e.to_string())?.as_str().to_string(),
         };
         m.publicar(serde_json::json!({"fusion": f}));
-        match m.puerta(&f, &base) {
-            Puerta::Verde => {}
+        let desde = verde
+            .as_deref()
+            .filter(|v| contiene(git, p.project, &base, v));
+        match m.puerta(&f, &base, desde) {
+            Puerta::Verde => {
+                verde.get_or_insert_with(|| base.clone());
+            }
             Puerta::Rojo(detalle) => return Ok(Fin::Rojo(detalle)),
             Puerta::Tope(detalle) => return Ok(Fin::Tope(detalle)),
         }
@@ -124,6 +136,71 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
             Err(e) => return Err(e.to_string()),
         }
     }
+}
+
+/// Whether `base` contains `verde` (main moved forward, never rewritten).
+fn contiene(git: &dyn Git, project: &Path, base: &str, verde: &str) -> bool {
+    relay_git::ancestro(git, project, verde, base).unwrap_or(false)
+}
+
+/// The gate of a merge F, shared by the queue and `dev_worktree fusionar`:
+/// the full suite (or the selection since `desde`), where a red the base
+/// already has is inherited and lets F pass.
+pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<&str>) -> Puerta {
+    use relay_gate::delivery::{full, FullRequest, Outcome};
+    let req = FullRequest {
+        project: g.project.to_path_buf(),
+        gestion: g.gestion.to_path_buf(),
+        head: fusion.to_string(),
+        ticket: g.ticket.clone(),
+        pr: Some(g.numero),
+        gate_base: Some(base.to_string()),
+        class: "mejora".to_string(),
+        stage: Some("mergear".to_string()),
+        seleccion_desde: desde.map(str::to_string),
+        ..FullRequest::default()
+    };
+    let primera = |d: &str| {
+        d.trim()
+            .lines()
+            .next()
+            .filter(|l| !l.is_empty())
+            .unwrap_or("rojo")
+            .to_string()
+    };
+    let cli = relay_git::arbol::GitCli;
+    match full(&req, &cli, g.tool).map(|r| r.outcome) {
+        Ok(Outcome::Ok) => Puerta::Verde,
+        Ok(Outcome::Timeout { detail }) => Puerta::Tope(primera(&detail)),
+        Ok(Outcome::Red { failures, detail }) => {
+            let pedido =
+                relay_gate::heredado::pedido(g.project, g.gestion, g.tool, base, &failures);
+            let en_base = pedido
+                .ok()
+                .and_then(|p| relay_gate::heredado::fallan_en_base(&p, &cli));
+            match relay_gate::heredado::heredados(&failures, en_base.as_ref()) {
+                Some(t) => {
+                    eprintln!(
+                        "aviso: rojo heredado de la base {base:.12}, la F pasa: {}",
+                        t.join(", ")
+                    );
+                    Puerta::Verde
+                }
+                None => Puerta::Rojo(primera(&detail)),
+            }
+        }
+        Ok(Outcome::NoResults { detail }) => Puerta::Rojo(primera(&detail)),
+        Err(e) => Puerta::Rojo(primera(&e.to_string())),
+    }
+}
+
+/// Who a merge gate runs for.
+pub struct PuertaMerge<'a> {
+    pub project: &'a Path,
+    pub gestion: &'a Path,
+    pub tool: &'a Path,
+    pub numero: u64,
+    pub ticket: Option<String>,
 }
 
 /// What the row ahead says to a chain built on `base` (`turno_fila`).

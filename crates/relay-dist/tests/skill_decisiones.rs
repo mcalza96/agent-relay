@@ -4,7 +4,7 @@
 
 use relay_dist::entradas::entrada_vigente;
 use relay_dist::skill::{
-    decidir, destino, md_cambiados, mensaje_binario_viejo, mensaje_retenida, merge_ok,
+    atender, decidir, destino, md_cambiados, mensaje_binario_viejo, mensaje_retenida, merge_ok,
     texto_actualizada, Causa, Decision, Foto,
 };
 use serde_json::json;
@@ -293,6 +293,25 @@ fn total_row_advances_newest_green_tree() {
         &filas,
     );
     assert_eq!((dest, retenida), (nuevo, None));
+}
+
+#[test]
+fn cambio_ajeno_requires_a_clean_diff_avoiding_loaded_modules() {
+    let ajeno = |cargados: &[&str], diff: &str, ok: bool| {
+        atender(&json!({
+            "op": "skill.cambio_ajeno",
+            "cargados": cargados, "diff": diff, "ok": ok,
+        }))
+        .expect("op")
+        .get("ajeno")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    };
+    // The Python bridge (`core/installation.py::cambio_ajeno`) gathered the
+    // loaded modules and the `git diff`; the decision stays fail-closed.
+    assert!(ajeno(&["a.py", "b.py"], "c.py\nd.py", true));
+    assert!(!ajeno(&["a.py", "b.py"], "b.py\nc.py", true));
+    assert!(!ajeno(&["a.py"], "c.py", false));
 }
 
 #[test]

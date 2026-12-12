@@ -1,7 +1,7 @@
-//! TURN-END-PROGRESO: the Stop hook counts nudges only while nothing moves.
-//! A commit between two nudges starts the count over, so a PO that works
-//! through a long ticket is never let go by the cap; a PO that stops working
-//! is let go once, and that close is shown to the owner.
+//! COMPROMISO-C2: the stop hook no longer plans from a mandate. Opening
+//! a mandate ensures commitments for its scope, and `turn-end` holds the
+//! turn while the holder's open commitment has no running work — on
+//! every new turn, with no nudge cap and no systemMessage.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -40,10 +40,22 @@ fn git(repo: &Path, args: &[&str]) {
     );
 }
 
-fn abrir_mandato(inbox: &Path) {
+/// An epic board with one pending PO row plus a mandate over that epic:
+/// opening the mandate ensures the PO's `ticket:T-1` commitment.
+fn preparar(nombre: &str) -> (PathBuf, PathBuf) {
+    let dir = temporal(nombre);
+    let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "0"]);
+    std::fs::create_dir_all(dir.join("epic-x")).unwrap();
+    std::fs::write(
+        dir.join("epic-x").join("STATUS.md"),
+        "| Ticket | Lane | Depends on | Estado |\n| T-1 algo | PO | x | pending |\n",
+    )
+    .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_relay"))
         .args(["mandate", "open", "--inbox"])
-        .arg(inbox)
+        .arg(&inbox)
         .args([
             "--by",
             "owner",
@@ -61,6 +73,7 @@ fn abrir_mandato(inbox: &Path) {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    (inbox, repo)
 }
 
 /// One Stop event closing on a plain report; returns the hook's JSON (or Null).
@@ -104,50 +117,45 @@ fn parar_con(
     }
 }
 
-fn preparar(nombre: &str) -> (PathBuf, PathBuf) {
-    let dir = temporal(nombre);
-    let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
-    git(&repo, &["init", "-q"]);
-    git(&repo, &["commit", "-q", "--allow-empty", "-m", "0"]);
-    abrir_mandato(&inbox);
-    (inbox, repo)
+/// One launched receipt row in `eventos.db`: running work for T-1.
+fn lanzar(inbox: &Path) {
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).unwrap();
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', '.delivery', ?3)",
+        rusqlite::params![
+            "T-1--PO--1",
+            r#"{"id":"T-1--PO--1","ticket":"T-1","status":"lanzado"}"#,
+            "2026-12-01 12:00 +0000"
+        ],
+    )
+    .unwrap();
 }
 
 #[test]
-fn a_commit_between_nudges_keeps_the_turn_every_time() {
-    let (inbox, repo) = preparar("turn-end-avanza");
-    for i in 0..6 {
+fn an_open_mandate_commitment_blocks_every_new_turn_until_work_runs() {
+    let (inbox, repo) = preparar("turn-end-compromiso");
+    // No cap: every close with the commitment open and idle blocks, with
+    // the `compromiso mios` line as the reason.
+    for i in 0..3 {
         let r = parar(&inbox, &repo);
         assert_eq!(r["decision"], "block", "stop {i}: {r}");
-        git(
-            &repo,
-            &["commit", "-q", "--allow-empty", "-m", &format!("{i}")],
+        let reason = r["reason"].as_str().unwrap();
+        assert!(
+            reason.contains("[compromiso abierto] PO ticket:T-1"),
+            "{reason}"
         );
+        assert!(reason.contains("quiet-since"), "{reason}");
     }
-}
-
-#[test]
-fn no_progress_is_cut_at_the_cap_and_shown_to_the_owner_once() {
-    let (inbox, repo) = preparar("turn-end-quieto");
-    // TOPE_EMPUJES = 2 (owner 2026-12-07).
-    for i in 0..2 {
-        assert_eq!(parar(&inbox, &repo)["decision"], "block", "stop {i}");
-    }
-    let tope = parar(&inbox, &repo);
-    assert!(tope.get("decision").is_none(), "{tope}");
-    let aviso = tope["systemMessage"].as_str().unwrap();
-    assert!(aviso.contains("PO stopped with mandate"), "{aviso}");
+    // Once work runs for the ticket the turn goes through.
+    lanzar(&inbox);
     assert_eq!(parar(&inbox, &repo), serde_json::Value::Null);
-    git(&repo, &["commit", "-q", "--allow-empty", "-m", "back"]);
-    assert_eq!(parar(&inbox, &repo)["decision"], "block");
 }
 
-/// TURN-END-HECHOS (owner 2026-12-07): «Sigo con X» while an unrelated merge
-/// runs in the background closed the turn with nothing of X running. With a
-/// live mandate a background task is waiting, not mandate work: the turn stays.
+/// A background wait is not running work for the ticket: the open
+/// commitment still holds the turn.
 #[test]
-fn a_background_wait_does_not_let_a_mandate_turn_close() {
-    let (inbox, repo) = preparar("turn-end-espera");
+fn a_background_wait_does_not_let_an_open_commitment_close() {
+    let (inbox, repo) = preparar("turn-end-compromiso-espera");
     let transcript = inbox.parent().unwrap().join("t.jsonl");
     std::fs::write(
         &transcript,
@@ -158,39 +166,10 @@ fn a_background_wait_does_not_let_a_mandate_turn_close() {
     assert_eq!(r["decision"], "block", "{r}");
 }
 
-/// TURN-END-TOPE-2 (owner 2026-12-07): waiting on an own background task is
-/// not a stall. Past the cap the turn closes quietly (no owner notice), and a
-/// stall once the task has reported starts its own count, with its notice.
+/// A close that asks the owner something is never held, commitment or not.
 #[test]
-fn a_background_wait_past_the_cap_closes_without_a_notice() {
-    let (inbox, repo) = preparar("turn-end-espera-tope");
-    let transcript = inbox.parent().unwrap().join("t.jsonl");
-    std::fs::write(
-        &transcript,
-        "{\"x\":\"Command running in background with ID: b9gate. Output\"}\n",
-    )
-    .unwrap();
-    let parar_t = || parar_con(&inbox, &repo, "El gate sigue.", Some(&transcript));
-    for i in 0..2 {
-        assert_eq!(parar_t()["decision"], "block", "stop {i}");
-    }
-    assert_eq!(parar_t(), serde_json::Value::Null);
-    let mut f = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&transcript)
-        .unwrap();
-    writeln!(f, "{{\"x\":\"<task-id>b9gate</task-id>\"}}").unwrap();
-    for i in 0..2 {
-        assert_eq!(parar_t()["decision"], "block", "after the notice, stop {i}");
-    }
-    let tope = parar_t();
-    assert!(tope["systemMessage"].as_str().is_some(), "{tope}");
-}
-
-/// A close that asks the owner something is never held, mandate or not.
-#[test]
-fn a_closing_question_lets_a_mandate_turn_close() {
-    let (inbox, repo) = preparar("turn-end-pregunta");
+fn a_closing_question_lets_an_open_commitment_turn_close() {
+    let (inbox, repo) = preparar("turn-end-compromiso-pregunta");
     let r = parar_con(&inbox, &repo, "¿Mergeo #1206 o espero?", None);
     assert_eq!(r, serde_json::Value::Null);
 }

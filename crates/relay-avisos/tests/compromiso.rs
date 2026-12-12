@@ -1,0 +1,690 @@
+//! EVENTOS-T1e + COMPROMISO C1: a quiet `[encargo]` reminds its holder after
+//! one term, escalates to the technical role after two and to the owner
+//! after four, each once per quiet stretch; its outcome closes it.
+#![allow(clippy::expect_used)]
+
+use relay_avisos::compromiso::{abre, paso, recordatorio, Paso, Situacion, PLAZO_SECS};
+use relay_avisos::drenar::{pasar, BoardRow, Ejecutor};
+use relay_core::epoch_of;
+use relay_notify::mailbox::Mailbox;
+
+const ABIERTA: &str = "2026-12-08 15:04 +0000";
+
+#[derive(Default)]
+struct Tecnica(std::cell::RefCell<Vec<String>>);
+
+impl Ejecutor for Tecnica {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        matches!(rol, "tecnica" | "po").then(|| "claude".to_string())
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, buzon: &str) {
+        self.0.borrow_mut().push(buzon.to_string());
+    }
+}
+
+fn textos(inbox: &std::path::Path, buzon: &str) -> Vec<String> {
+    Mailbox::new(inbox, buzon)
+        .and_then(|m| m.messages())
+        .expect("mailbox")
+        .into_iter()
+        .map(|m| m.text)
+        .collect()
+}
+
+#[test]
+fn the_term_decides_reminder_then_escalation() {
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    assert_eq!(paso(t0, t0 + PLAZO_SECS - 1, PLAZO_SECS), Paso::Nada);
+    assert_eq!(paso(t0, t0 + PLAZO_SECS, PLAZO_SECS), Paso::Recordar);
+    assert_eq!(paso(t0, t0 + 2 * PLAZO_SECS, PLAZO_SECS), Paso::Escalar);
+    // COMPROMISO C3: the project's term moves the whole ladder.
+    assert_eq!(paso(t0, t0 + 59, 60), Paso::Nada);
+    assert_eq!(paso(t0, t0 + 60, 60), Paso::Recordar);
+    assert!(abre("[encargo] x", "claude", "PM-rust", false));
+    assert!(!abre("[encargo] x", "registrar-pr", "PM-rust", false));
+    assert!(!abre("[encargo] x", "claude", "claude", false));
+    assert!(!abre("[aviso] x", "claude", "PM-rust", false));
+    // S1: a system [encargo] opens one only with a declared object.
+    assert!(abre("[encargo] x", "lanzador", "PM-rust", true));
+    assert!(!abre("[aviso] x", "lanzador", "PM-rust", true));
+    assert!(!abre("[encargo] x", "lanzador", "claude", true));
+}
+
+#[test]
+fn an_unanswered_encargo_reminds_then_escalates_once() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let tecnica = Tecnica::default();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    relay_log::compromiso::abrir(&base, "PM-x", "M-8", "claude", ABIERTA, None).expect("open");
+    relay_log::compromiso::cerrar(&base, "PM-x", "M-8", "respuesta M-9 en claude", ABIERTA)
+        .expect("close");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+
+    pasar(&base, inbox, t0 + PLAZO_SECS - 60, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    assert!(textos(inbox, "PM-x").is_empty(), "reminded inside the term");
+
+    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica, &|_: &str| false).expect("pass");
+    pasar(&base, inbox, t0 + PLAZO_SECS + 60, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(pm.len(), 1, "one reminder, never repeated: {pm:?}");
+    assert_eq!(
+        tecnica.0.borrow().as_slice(),
+        ["PM-x"],
+        "the reminder wakes its PM, once"
+    );
+    assert!(pm[0].starts_with("[encargo] M-7 de claude"), "{}", pm[0]);
+    assert!(pm[0].contains("--re M-7"), "{}", pm[0]);
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated after one term"
+    );
+
+    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    let tecnica = textos(inbox, "claude");
+    assert_eq!(
+        tecnica.len(),
+        1,
+        "one escalation, never repeated: {tecnica:?}"
+    );
+    assert!(
+        tecnica[0].starts_with("[bloqueo] PM-x no respondió M-7"),
+        "{}",
+        tecnica[0]
+    );
+    assert_eq!(textos(inbox, "PM-x").len(), 1);
+    assert!(
+        !textos(inbox, "PM-x").concat().contains("M-8"),
+        "the answered encargo was reminded"
+    );
+}
+
+#[test]
+fn an_encargo_whose_object_moved_closes_instead_of_reminding() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let tecnica = Tecnica::default();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, Some("pr:5"))
+        .expect("open");
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
+         ('T--1', 'recibo.escrito', '{\"status\":\"delivered\",\"pr\":5,\"pr_head\":\"abc\"}',
+          'test', '2026-12-08T15:10:00Z', 'o-1')",
+        [],
+    )
+    .expect("event");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+
+    let reporte = pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "reminded a fulfilled encargo"
+    );
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated a fulfilled encargo: {:?}",
+        textos(inbox, "claude")
+    );
+    assert!(relay_log::compromiso::abiertos(&base)
+        .expect("rows")
+        .is_empty());
+    assert!(
+        reporte
+            .lineas
+            .iter()
+            .any(|l| l == "compromiso M-7 de PM-x: pr 5 registrada en abc"),
+        "{:?}",
+        reporte.lineas
+    );
+}
+
+#[test]
+fn a_system_bloqueo_opens_nothing_and_reminds_nobody() {
+    // M-8237/M-8291: a `[bloqueo]` from `relay` opened an obligation nobody
+    // could answer (`inbox send --to relay` is refused), so the "sigue
+    // abierto" reminder fired forever.
+    for de in ["relay", "lanzables", "motor"] {
+        assert!(!abre("[bloqueo] x", de, "PM-x", false), "{de}");
+        assert!(!abre("[bloqueo] x", de, "PM-x", true), "{de}");
+        assert!(!abre("[encargo] x", de, "PM-x", false), "{de}");
+    }
+    // A real sender still opens one.
+    assert!(abre("[bloqueo] x", "dev-T", "PM-x", false));
+
+    // A legacy row from a system sender goes silent: no reminder, no
+    // escalation, even past both terms.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let tecnica = Tecnica::default();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "relay", ABIERTA, None).expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "reminded a system bloqueo"
+    );
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated a system bloqueo"
+    );
+    assert!(
+        tecnica.0.borrow().is_empty(),
+        "woke anyone over a system bloqueo"
+    );
+}
+
+/// A ticket reader whose answer the test sets.
+struct Ticket(std::cell::RefCell<Situacion>);
+
+impl Ejecutor for Ticket {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        matches!(rol, "tecnica" | "po").then(|| "claude".to_string())
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, _: &str) {}
+    fn situacion_ticket(&self, _: &str) -> Situacion {
+        self.0.borrow().clone()
+    }
+}
+
+fn recibo(base: &rusqlite::Connection, pedido: &str, status: &str, n: u32) {
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
+         VALUES (?1, 'recibo.escrito', ?2, 'test', '2026-12-08T15:00:00Z', ?3)",
+        rusqlite::params![
+            pedido,
+            format!(r#"{{"status":"{status}"}}"#),
+            format!("o-{n}")
+        ],
+    )
+    .expect("event");
+}
+
+#[test]
+fn a_ticket_commitment_climbs_the_ladder_until_its_outcome() {
+    // PY-CUT-GATE (12-10): the system's commitment closed when the ticket
+    // launched; the dev ended without delivering and nobody owed it again.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let ticket = Ticket(std::cell::RefCell::new(Situacion::Fuera));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(&base, "PM-x", "M-9", "lanzador", ABIERTA, Some("ticket:T"))
+        .expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| pasar(&base, inbox, t, &ticket, &|_: &str| true).expect("pass");
+
+    // A dev works on it: the holder's clock waits, whatever the time.
+    recibo(&base, "T--PM-x--1", "lanzado", 1);
+    pasa(t0 + 60);
+    pasa(t0 + 5 * PLAZO_SECS);
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "pushed while a dev worked"
+    );
+
+    // The dev ends without delivering: progress, then nobody works on it.
+    recibo(&base, "T--PM-x--1", "sin_entrega", 2);
+    *ticket.0.borrow_mut() = Situacion::Espera;
+    let fin = t0 + 6 * PLAZO_SECS;
+    pasa(fin);
+    let e = &relay_log::compromiso::abiertos(&base).expect("rows")[0];
+    assert!(
+        e.progreso_ts.is_some(),
+        "the end of the attempt is progress"
+    );
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    pasa(quieto + PLAZO_SECS);
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(pm.len(), 1, "{pm:?}");
+    assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
+    assert!(textos(inbox, "claude").is_empty());
+
+    pasa(quieto + 2 * PLAZO_SECS);
+    let tecnica = textos(inbox, "claude");
+    assert_eq!(tecnica.len(), 1, "{tecnica:?}");
+    assert!(
+        tecnica[0].contains("PM-x no mueve el ticket T"),
+        "{tecnica:?}"
+    );
+
+    pasa(quieto + 4 * PLAZO_SECS);
+    pasa(quieto + 9 * PLAZO_SECS);
+    let tecnica = textos(inbox, "claude");
+    assert_eq!(tecnica.len(), 2, "one owner escalation, once: {tecnica:?}");
+    assert!(tecnica[1].starts_with("[al-dueño]"), "{tecnica:?}");
+    assert_eq!(
+        textos(inbox, "PM-x").len(),
+        1,
+        "the holder got one push per stretch"
+    );
+
+    // A requester that is gone does not close a ticket commitment; the
+    // outcome does.
+    assert_eq!(
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
+        1
+    );
+    *ticket.0.borrow_mut() = Situacion::Hecho("dropped".to_string());
+    let reporte = pasa(quieto + 10 * PLAZO_SECS);
+    assert!(relay_log::compromiso::abiertos(&base)
+        .expect("rows")
+        .is_empty());
+    assert!(
+        reporte
+            .lineas
+            .iter()
+            .any(|l| l == "compromiso M-9 de PM-x: ticket T dropped"),
+        "{:?}",
+        reporte.lineas
+    );
+}
+
+#[test]
+fn a_system_pr_obligation_reminds_and_still_closes_on_its_fact() {
+    // PR-AVISO-OBLIGACION: a system notice that opens an obligation on a
+    // `pr:...` object reminds and escalates through the same machine; the
+    // fact still closes it first. Any other system row (no object, or a
+    // non-PR object such as `ticket:...`, covered above) stays silent.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let tecnica = Tecnica::default();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(
+        &base,
+        "PM-x",
+        "M-9",
+        "mergear",
+        ABIERTA,
+        Some("pr:owner/app#7@abc"),
+    )
+    .expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+
+    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica, &|_: &str| false).expect("pass");
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(
+        pm.len(),
+        1,
+        "the PM is reminded of the system PR obligation: {pm:?}"
+    );
+    assert!(
+        !pm[0].contains("--to mergear"),
+        "the reminder names a refused reply: {}",
+        pm[0]
+    );
+    assert!(pm[0].contains("[bloqueo]"), "{}", pm[0]);
+    assert!(pm[0].contains("--to claude"), "{}", pm[0]);
+    assert!(!pm[0].contains("--to PO "), "{}", pm[0]);
+    assert_eq!(
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
+        1
+    );
+
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
+         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"delivered\",\"pr\":7,\"pr_repo\":\"owner/app\",\"pr_head\":\"def\"}',
+          'test', '2026-12-08T15:40:00Z', 'o-2')",
+        [],
+    )
+    .expect("delivery");
+    pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    assert!(relay_log::compromiso::abiertos(&base)
+        .expect("rows")
+        .is_empty());
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated a fulfilled obligation"
+    );
+}
+
+fn encargo(de: &str) -> relay_log::compromiso::Encargo {
+    relay_log::compromiso::Encargo {
+        para: "PM-x".to_string(),
+        id: "M-9".to_string(),
+        de: de.to_string(),
+        abierta_ts: ABIERTA.to_string(),
+        objeto: Some("pr:owner/app#7@abc".to_string()),
+        desde: 0,
+        head: Some("abc".to_string()),
+        progreso_ts: None,
+        empujes: 0,
+        hechos: None,
+        huella: None,
+        huella_n: 0,
+        huella_ts: None,
+        raiz: None,
+    }
+}
+
+#[test]
+fn a_person_reminder_names_the_reply_that_closes_it() {
+    let texto = recordatorio(&encargo("claude"), "inbox", "claude");
+    assert!(
+        texto.contains("--to claude --from PM-x --re M-9"),
+        "{texto}"
+    );
+}
+
+#[test]
+fn a_system_reminder_names_the_fact_and_the_blocker_path() {
+    // `inbox send --to mergear` is refused, so the reminder must never
+    // name it: the obligation closes on the fact, and blockers go to the
+    // resolved PO mailbox as `[bloqueo]` citing the id (never a literal
+    // `PO.md` nobody reads).
+    for de in ["mergear", "lanzador"] {
+        let texto = recordatorio(&encargo(de), "inbox", "claude");
+        assert!(!texto.contains(&format!("--to {de}")), "{texto}");
+        assert!(!texto.contains("[respuesta]"), "{texto}");
+        assert!(texto.contains("head nuevo"), "{texto}");
+        assert!(texto.contains("merge"), "{texto}");
+        assert!(texto.contains("cierre"), "{texto}");
+        assert!(texto.contains("[bloqueo]"), "{texto}");
+        assert!(texto.contains("--to claude"), "{texto}");
+        assert!(!texto.contains("--to PO "), "{texto}");
+        assert!(texto.contains("--re M-9"), "{texto}");
+    }
+}
+
+#[test]
+fn the_pass_lines_name_the_mailbox_to_wake() {
+    use relay_avisos::{terminados, trabados};
+    assert_eq!(
+        trabados::avisado("trabado T-1 (files) → PM-x: M-9"),
+        Some("PM-x")
+    );
+    assert_eq!(trabados::avisado("compromiso M-9 de PM-x: cerrado"), None);
+    assert_eq!(
+        terminados::avisado("PM-x ses_1 dev T-1: aviso lanzador"),
+        Some("PM-x")
+    );
+    assert_eq!(terminados::avisado("PM-x ses_1 dev T-1: otra cosa"), None);
+}
+
+/// Executor with `n_arriba = 1`: the first counted push already climbs.
+struct ArribaUnaVez;
+
+impl Ejecutor for ArribaUnaVez {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        matches!(rol, "tecnica" | "po").then(|| "claude".to_string())
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, _: &str) {}
+    fn compromiso(&self) -> relay_avisos::compromiso::Compromiso {
+        relay_avisos::compromiso::Compromiso {
+            plazo_secs: PLAZO_SECS,
+            n_dev: 2,
+            n_arriba: 1,
+        }
+    }
+}
+
+/// Criterion 3: the same fingerprint (object + action + state) pushed
+/// `n_arriba` times with no progress climbs one rung — once. With
+/// `n_arriba = 1` the climb fires at the first term, where the time
+/// ladder alone would only remind.
+#[test]
+fn same_fingerprint_n_arriba_times_climbs_once() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| pasar(&base, inbox, t, &ArribaUnaVez, &|_: &str| false).expect("pass");
+
+    pasa(t0 + PLAZO_SECS);
+    assert_eq!(textos(inbox, "PM-x").len(), 1, "the holder was pushed");
+    assert_eq!(
+        textos(inbox, "claude").len(),
+        1,
+        "the fingerprint climbed to the technical role at the first term"
+    );
+    let fila = &relay_log::compromiso::abiertos(&base).expect("rows")[0];
+    assert_eq!(fila.huella_n, 0, "the count restarted after climbing");
+    assert!(fila.huella.is_none(), "the fingerprint restarted");
+
+    // Later terms repeat the same fingerprint: the climb already fired
+    // once per stretch (its rung key dedups), so nothing new arrives.
+    pasa(t0 + 2 * PLAZO_SECS);
+    pasa(t0 + 3 * PLAZO_SECS);
+    assert_eq!(textos(inbox, "PM-x").len(), 1, "the holder was re-pushed");
+    assert_eq!(
+        textos(inbox, "claude").len(),
+        1,
+        "the same fingerprint did not climb twice"
+    );
+}
+
+/// Executor whose board rows the test sets (COMPROMISO-C2).
+struct Tablero(std::cell::RefCell<Vec<BoardRow>>);
+
+impl Ejecutor for Tablero {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        matches!(rol, "tecnica" | "po").then(|| "claude".to_string())
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, _: &str) {}
+    fn board_rows(&self) -> Vec<BoardRow> {
+        self.0.borrow().clone()
+    }
+}
+
+fn board_row(ticket: &str, holder: Option<&str>, state: &str) -> BoardRow {
+    BoardRow {
+        ticket: ticket.to_string(),
+        holder: holder.map(str::to_string),
+        state: state.to_string(),
+    }
+}
+
+fn cierre_de(base: &rusqlite::Connection, para: &str, objeto: &str) -> Option<String> {
+    base.query_row(
+        "SELECT cierre FROM compromiso WHERE para = ?1 AND objeto = ?2 ORDER BY rowid DESC LIMIT 1",
+        rusqlite::params![para, objeto],
+        |f| f.get(0),
+    )
+    .expect("row")
+}
+
+/// COMPROMISO-C2 criterion 1: a STATUS row with a PM and `pending`
+/// ensures a `ticket:` commitment for that PM (asked by the board);
+/// dropped closes it; reassigning the row moves it.
+#[test]
+fn board_rows_ensure_reassign_and_close_ticket_commitments() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let board = Tablero(std::cell::RefCell::new(vec![board_row(
+        "T-1",
+        Some("PM-x"),
+        "pending",
+    )]));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| pasar(&base, inbox, t, &board, &|_: &str| false).expect("pass");
+
+    pasa(t0);
+    let rows = relay_log::compromiso::abiertas_de(&base, "PM-x").expect("rows");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].objeto.as_deref(), Some("ticket:T-1"));
+    assert_eq!(rows[0].de, "tablero");
+
+    // A second pass ensures the same commitment, never a twin.
+    pasa(t0 + 60);
+    assert_eq!(
+        relay_log::compromiso::abiertas_de(&base, "PM-x")
+            .expect("rows")
+            .len(),
+        1
+    );
+
+    // Reassigning the row moves the commitment.
+    *board.0.borrow_mut() = vec![board_row("T-1", Some("PM-y"), "pending")];
+    pasa(t0 + 120);
+    assert!(
+        relay_log::compromiso::abiertas_de(&base, "PM-x")
+            .expect("rows")
+            .is_empty(),
+        "the previous holder still owes the ticket"
+    );
+    assert_eq!(
+        cierre_de(&base, "PM-x", "ticket:T-1").as_deref(),
+        Some("reasignado")
+    );
+    let rows = relay_log::compromiso::abiertas_de(&base, "PM-y").expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].de, "tablero");
+
+    // Dropped closes the board's commitment.
+    *board.0.borrow_mut() = vec![board_row("T-1", Some("PM-y"), "dropped")];
+    pasa(t0 + 180);
+    assert!(relay_log::compromiso::abiertas_de(&base, "PM-y")
+        .expect("rows")
+        .is_empty());
+    assert_eq!(
+        cierre_de(&base, "PM-y", "ticket:T-1").as_deref(),
+        Some("dropped")
+    );
+
+    // Reactivating inside the same pass stamp reopens under a fresh key
+    // instead of colliding with the closed row.
+    *board.0.borrow_mut() = vec![board_row("T-1", Some("PM-y"), "pending")];
+    pasa(t0 + 180);
+    assert_eq!(
+        relay_log::compromiso::abiertas_de(&base, "PM-y")
+            .expect("rows")
+            .len(),
+        1
+    );
+}
+
+/// COMPROMISO-C2 criterion 5 (real case M-16139): a ticket waiting on an
+/// open dependency neither pushes nor escalates; once the dependency
+/// enters and a fresh fact overwrites the wait, the ladder resumes.
+#[test]
+fn a_ticket_waiting_on_an_open_dependency_neither_pushes_nor_escalates() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let tecnica = Tecnica::default();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let esperando = relay_avisos::siguiente::Hechos {
+        stuck: Some(relay_avisos::siguiente::Stuck::WaitingDependency(
+            "FUENTE-UNICA-R4".to_string(),
+        )),
+        ..Default::default()
+    };
+    relay_avisos::compromiso::asegurar_compromiso(
+        &base,
+        &relay_avisos::compromiso::EnsureRequest {
+            holder: "PM-rust",
+            message_id: "M-9",
+            sender: "tablero",
+            when: ABIERTA,
+            object: "ticket:CONS-MAQUINA",
+            origin: "tablero",
+            facts: &esperando,
+        },
+    )
+    .expect("ensure");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    // Four quiet terms would reach the owner escalation without the wait.
+    pasar(&base, inbox, t0 + PLAZO_SECS, &tecnica, &|_: &str| false).expect("pass");
+    pasar(&base, inbox, t0 + 4 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    assert!(
+        textos(inbox, "PM-rust").is_empty(),
+        "pushed a holder whose ticket waits on a dependency"
+    );
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated a ticket waiting on a dependency"
+    );
+    assert_eq!(
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
+        1
+    );
+
+    // The dependency entered main: the launchable fact overwrites the
+    // wait and the holder is pushed again.
+    let lanzable = relay_avisos::siguiente::Hechos {
+        stuck: Some(relay_avisos::siguiente::Stuck::Launchable),
+        ..Default::default()
+    };
+    relay_avisos::compromiso::asegurar_compromiso(
+        &base,
+        &relay_avisos::compromiso::EnsureRequest {
+            holder: "PM-rust",
+            message_id: "",
+            sender: "lanzables",
+            when: ABIERTA,
+            object: "ticket:CONS-MAQUINA",
+            origin: "",
+            facts: &lanzable,
+        },
+    )
+    .expect("merge");
+    pasar(&base, inbox, t0 + 5 * PLAZO_SECS, &tecnica, &|_: &str| {
+        false
+    })
+    .expect("pass");
+    let pm = textos(inbox, "PM-rust");
+    assert_eq!(pm.len(), 1, "the push did not resume: {pm:?}");
+    assert!(pm[0].contains("está lanzable"), "{pm:?}");
+}
+
+#[test]
+fn a_system_notice_carries_the_class_that_wakes_its_reader() {
+    use relay_avisos::ruteo::{despierta, marcado};
+    assert!(despierta(&marcado("[encargo] M-1 sigue abierto"), "motor"));
+    assert!(despierta(&marcado("[bloqueo] vencida"), "motor"));
+    assert!(!despierta(&marcado("[aviso] pedido P: x"), "motor"));
+    assert!(!despierta("[encargo] M-1 sigue abierto", "motor"));
+    assert_eq!(marcado("[x] y {clase:estado}"), "[x] y {clase:estado}");
+}

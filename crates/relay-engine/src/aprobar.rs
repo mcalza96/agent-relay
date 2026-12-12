@@ -6,7 +6,7 @@
 
 use crate::avisos_real::{buzon_de_rol, EntornoReal};
 use crate::firma_nativa::{self, Juicio};
-use crate::firma_ops::{op_approve, op_candados_stamp};
+use crate::firma_ops::{approve, candados_stamp};
 use crate::firmante::{sesion_registrada, Firmante};
 use crate::merge_auto::{merge_si_cumple, Auto, Resultado};
 use crate::proyeccion::recibos::leer_registro;
@@ -16,7 +16,7 @@ use relay_config::proyecto;
 use relay_core::GitHub;
 use relay_gate::cola_reintento::{reencolar_por_firma, FirmaFila};
 use relay_git::arbol::Git;
-use relay_request::recibo_escritor::{self, ruta_recibo, Cambio};
+use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -40,11 +40,7 @@ pub struct Aprobacion<'a> {
 }
 
 fn recibo(root: &Path, id: &str) -> Value {
-    relay_core::ids::PedidoId::nuevo(id)
-        .ok()
-        .and_then(|p| std::fs::read_to_string(ruta_recibo(root, &p)).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_else(|| json!({}))
+    crate::receipt_base::show(root, id).unwrap_or_else(|| json!({}))
 }
 
 fn con_preview(d: &Value) -> bool {
@@ -53,7 +49,7 @@ fn con_preview(d: &Value) -> bool {
 }
 
 fn sin_preview_de_pr(a: &Aprobacion) -> Result<(), String> {
-    let pedidos = recibos::pedidos_de_pr(a.root, a.pr);
+    let pedidos = crate::receipt_base::pedidos_de_pr(a.root, a.pr);
     if pedidos.is_empty() {
         return Err(format!(
             "PR #{}: no hay pedidos para registrar --sin-preview",
@@ -80,10 +76,15 @@ fn identidad(root: &Path, buzon: &str) -> Result<Vec<String>, String> {
         .collect();
     if ocupados.is_empty() {
         let de = |r| buzon_de_rol(root, r).unwrap_or_else(|| r.to_string());
+        // One mailbox may own both roles: name it once, never twice.
+        let mut nombres = vec![de("po")];
+        let tecnica = de("tecnica");
+        if tecnica != nombres[0] {
+            nombres.push(tecnica);
+        }
         return Err(format!(
-            "sin identidad válida en AGENT_RELAY_BUZON ({} o {})",
-            de("po"),
-            de("tecnica")
+            "sin identidad válida en AGENT_RELAY_BUZON ({})",
+            nombres.join(" o ")
         ));
     }
     Ok(ocupados)
@@ -94,16 +95,22 @@ fn sellar_candados(
     motivo: &str,
     firma: Option<&(String, String)>,
 ) -> Result<(), String> {
-    for pedido in recibos::pedidos_de_pr(a.root, a.pr) {
+    for pedido in crate::receipt_base::pedidos_de_pr(a.root, a.pr) {
         let datos = recibo(a.root, &pedido);
-        let respuesta = op_candados_stamp(&json!({
-            "motivo": motivo, "sha": a.sha, "pr_head": datos.get("pr_head"),
-            "firma": firma.map(|(h, s)| json!({"buzon": a.buzon, "harness": h, "sesion": s})),
-        }))?;
-        if let Some(e) = respuesta.get("error").and_then(Value::as_str) {
-            return Err(e.to_string());
+        let mut firma_map = Map::new();
+        if let Some((h, s)) = firma {
+            firma_map.insert("buzon".into(), json!(a.buzon));
+            firma_map.insert("harness".into(), json!(h));
+            firma_map.insert("sesion".into(), json!(s));
         }
-        if let Some(cambios) = respuesta.get("cambios").and_then(Value::as_object) {
+        let fijado = Some(a.sha)
+            .filter(|s| !s.is_empty())
+            .or_else(|| datos.get("pr_head").and_then(Value::as_str));
+        if let Some(cambios) = candados_stamp(
+            motivo,
+            fijado,
+            (!firma_map.is_empty()).then_some(&firma_map),
+        ) {
             let cambio = Cambio {
                 datos: cambios.clone(),
                 ..Cambio::default()
@@ -208,19 +215,17 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     let cfg = proyecto::leer(project).map_err(|e| e.to_string())?;
     let firmas_config = (ui && !cfg.merge_autoriza.is_empty()).then_some(&cfg.merge_autoriza);
     let gestion = relay_config::gestion_declarada(project);
-    let filas: Vec<Value> = recibos::firmas_de_pr(&gestion, a.pr)
-        .into_iter()
-        .map(Value::Object)
-        .collect();
-    let respuesta = op_approve(&json!({
-        "pr": a.pr, "sha": a.sha, "ui": ui, "firmas_config": firmas_config,
-        "ocupados": ocupados, "filas": filas,
-        "firma": firma.as_ref().map(|(h, s)| json!({"harness": h, "sesion": s})),
-    }))?;
-    if let Some(e) = respuesta.get("error").and_then(Value::as_str) {
-        return Err(e.to_string());
-    }
-    let por = respuesta.get("por").cloned().unwrap_or(Value::Null);
+    let filas: Vec<Map<String, Value>> = recibos::firmas_de_pr(&gestion, a.pr);
+    let por_texto = approve(
+        a.pr,
+        a.sha,
+        ui,
+        firmas_config.map(|f| f.as_slice()),
+        &ocupados,
+        &filas,
+        firma.as_ref().map(|(h, s)| (h.as_str(), s.as_str())),
+    )?;
+    let por = json!(por_texto);
     if let Some(motivo) = a.candados_ok.map(str::trim).filter(|m| !m.is_empty()) {
         sellar_candados(a, motivo, firma.as_ref())?;
     }
@@ -268,9 +273,10 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     // failed for lack of it. The queue row of this PR and head decides in
     // the same step: a wait or red for lack of signature goes back to the
     // queue (only then is `merge-encolado` reported); a live row picks the
-    // signature up when its run starts; a red for another motive stays.
-    // Either way the signature alone reports no `merge_auto`.
+    // signature up when its run starts and reports `en-cola`; a red for
+    // another motive stays; no row runs the normal auto-merge.
     let cola_gestion = a.root.parent().unwrap_or(a.root);
+    let mut already_queued: Option<String> = None;
     let auto = match reencolar_por_firma(cola_gestion, a.pr, a.sha, ahora_ts, &fecha)
         .map_err(|e| e.to_string())?
     {
@@ -278,7 +284,11 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
             crate::merge_encolar::despertar_drenador(cola_gestion, a.relay);
             Some(Resultado::Encolado(id))
         }
-        FirmaFila::Viva(_) | FirmaFila::RojaOtra(_) => None,
+        FirmaFila::Viva(id) => {
+            already_queued = Some(id);
+            None
+        }
+        FirmaFila::RojaOtra(_) => None,
         FirmaFila::Nada => merge_si_cumple(&Auto {
             root: a.root,
             pr: a.pr,
@@ -290,6 +300,11 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     };
     if let Some(r) = &auto {
         fila.insert("merge_auto".into(), resultado_json(r));
+    } else if let Some(id) = &already_queued {
+        fila.insert(
+            "merge_auto".into(),
+            json!({"estado": "en-cola", "gate_pedido": id}),
+        );
     }
     let completa_sin_ui = || {
         firma_nativa::juzgar(&Juicio {
@@ -304,7 +319,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         .is_ok()
     };
     if matches!(auto, Some(Resultado::Pendiente(_))) && ui && !a.sin_preview && completa_sin_ui() {
-        let pedidos = recibos::pedidos_de_pr(a.root, a.pr);
+        let pedidos = crate::receipt_base::pedidos_de_pr(a.root, a.pr);
         if !pedidos.is_empty() {
             if let Some(aviso) = aviso_falta_preview(a, &pedidos) {
                 fila.insert("aviso_preview".into(), json!(aviso));

@@ -17,8 +17,8 @@ Exact paths, decisions already made and why, the input format, what already exis
 rebuilt. The dev does not see this conversation: if it is not here, they do not know it.
 
 ## Scope
-- Files to create (exact path).
-- Files to modify (exact path).
+- Paths to create (exact path).
+- Paths to modify (exact path).
 - Out of scope: what must NOT be touched, said explicitly.
 
 ## Acceptance contract

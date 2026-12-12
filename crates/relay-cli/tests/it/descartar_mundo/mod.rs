@@ -136,7 +136,17 @@ impl Mundo {
         )
     }
 
+    /// Current receipt: the `recibos` row first (FUENTE-UNICA-R4: staging
+    /// writes a legacy file, the operation under test projects the row);
+    /// the staged file only when no row exists yet.
     pub fn recibo(&self) -> Value {
+        if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&self.root)) {
+            if let Ok(pid) = relay_core::ids::PedidoId::nuevo(ID) {
+                if let Ok(Some(v)) = relay_log::mostrar_recibo(&base, &self.root, &pid) {
+                    return v;
+                }
+            }
+        }
         std::fs::read_to_string(self.ruta())
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())

@@ -102,18 +102,82 @@ fn lanzables_json_trae_los_tickets_y_motivos() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// LANZADOR-AUTO-IDENTIDAD: a dependency declared only in the ticket
+/// file's `**Depende de:**` (STATUS cell empty) blocks the launch with an
+/// explicit motive; once that ticket is closed the row is launchable.
 #[test]
-fn puente_op_desconocida_falla_1_y_sin_json_uso_2() {
-    let salida = Command::new(binario())
-        .args(["lanzables", "--payload-json", r#"{"op":"no.existe"}"#])
-        .output()
-        .expect("el binario relay corre");
-    assert_eq!(salida.status.code(), Some(1), "op desconocida sale 1");
-    let salida = Command::new(binario())
-        .args(["lanzables", "--payload-json", "no-json"])
-        .output()
-        .expect("el binario relay corre");
-    assert_eq!(salida.status.code(), Some(1), "payload roto sale 1");
+fn a_dependency_declared_only_in_the_ticket_file_blocks_the_launch() {
+    let n = CONTADOR.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("relay-lanzables-dep-{n}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let gestion = dir.join("gestion");
+    let epic = gestion.join("epic-x");
+    std::fs::create_dir_all(epic.join("tickets")).unwrap();
+    std::fs::create_dir_all(gestion.join("inbox")).unwrap();
+    let status = |x_state: &str| {
+        format!(
+            "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+             |---|---|---|---|---|---|---|\n\
+             | T-DEP | pm/a |  | pending |  |  |  |\n\
+             | X-1 | pm/a |  | {x_state} |  |  |  |\n"
+        )
+    };
+    std::fs::write(epic.join("STATUS.md"), status("pending")).unwrap();
+    std::fs::write(
+        epic.join("tickets").join("T-DEP.md"),
+        "# T-DEP\n\n**Depende de:** X-1\n\n## Files\n\n- `src/t.py`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        epic.join("tickets").join("X-1.md"),
+        "# X-1\n\n## Files\n\n- `src/x.py`\n",
+    )
+    .unwrap();
+    std::fs::write(gestion.join("inbox").join("PM-a.md"), "").unwrap();
+    let consultar = |gestion: &Path| -> serde_json::Value {
+        let salida = Command::new(binario())
+            .args(["lanzables", "--json", "--gestion"])
+            .arg(gestion)
+            .output()
+            .expect("el binario relay corre");
+        assert_eq!(
+            salida.status.code(),
+            Some(0),
+            "rc 0: {}",
+            String::from_utf8_lossy(&salida.stderr)
+        );
+        serde_json::from_slice(&salida.stdout).expect("el stdout es JSON")
+    };
+    let motivo_de = |respuesta: &serde_json::Value, ticket: &str| -> serde_json::Value {
+        let filas = respuesta
+            .get("filas")
+            .and_then(|v| v.as_array())
+            .expect("trae filas");
+        filas
+            .iter()
+            .find(|f| f.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
+            .unwrap_or_else(|| panic!("falta {ticket}"))
+            .get("motivo")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null)
+    };
+    let abierto = consultar(&gestion);
+    assert_eq!(
+        motivo_de(&abierto, "T-DEP"),
+        serde_json::json!("dependencia declarada en el ticket: X-1")
+    );
+    std::fs::write(epic.join("STATUS.md"), status("closed")).unwrap();
+    let cerrado = consultar(&gestion);
+    assert!(
+        motivo_de(&cerrado, "T-DEP").is_null(),
+        "con X-1 cerrada, T-DEP es lanzable: {:?}",
+        motivo_de(&cerrado, "T-DEP")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sin_json_sale_2() {
     let salida = Command::new(binario())
         .arg("lanzables")
         .output()
@@ -141,18 +205,9 @@ fn lanzables_json_muestra_semilla_e_hijo_fuera_de_orden() {
     )
     .unwrap();
     for (id, texto) in [
-        (
-            "SEM-1",
-            "# SEM-1\n\nclase: bug\n\nestado: semilla\n\n## Files\n\n- `src/s.py`\n",
-        ),
-        (
-            "H-A",
-            "# H-A\n\n**Madre:** `epic-x/tickets/MADRE.md`\n\n## Files\n\n- `src/ha.py`\n",
-        ),
-        (
-            "H-B",
-            "# H-B\n\n**Madre:** `epic-x/tickets/MADRE.md`\n\n## Files\n\n- `src/hb.py`\n",
-        ),
+        ("SEM-1", "# SEM-1\n\nclase: bug\n\nestado: semilla\n"),
+        ("H-A", "# H-A\n\n**Madre:** `epic-x/tickets/MADRE.md`\n"),
+        ("H-B", "# H-B\n\n**Madre:** `epic-x/tickets/MADRE.md`\n"),
     ] {
         std::fs::write(epic.join("tickets").join(format!("{id}.md")), texto).unwrap();
     }

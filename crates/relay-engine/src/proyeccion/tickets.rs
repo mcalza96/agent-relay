@@ -1,12 +1,12 @@
-//! Ticket headers: files, declared lines, parts and derived verdicts.
+//! Ticket headers: declared lines, parts and derived verdicts.
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::diffs::Diffs;
-use super::rutas::{glob_simple, repo_registrado, ruta_relativa};
+use super::rutas::glob_simple;
 
 /// Ticket file (`epic-*/tickets/<T>.md`), sorted first match, if any.
 pub(crate) fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
@@ -22,81 +22,16 @@ pub(crate) fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
     rutas.into_iter().next()
 }
 
-/// `(files, **Línea:**)` of a ticket header, like `_datos_ticket`.
-pub fn datos_ticket(gestion: &Path, repo: &Path, ticket: &str) -> (Vec<String>, Option<String>) {
-    let Some(ruta) = ruta_ticket(gestion, ticket) else {
-        return (Vec::new(), None);
-    };
-    let texto = match std::fs::read_to_string(&ruta) {
-        Ok(t) => t,
-        Err(_) => return (Vec::new(), None),
-    };
-    let mut declarada = None;
-    let mut dentro = false;
-    let mut archivos = BTreeSet::new();
+/// `**Línea:**` of a ticket header.
+pub fn linea_de(gestion: &Path, ticket: &str) -> Option<String> {
+    let ruta = ruta_ticket(gestion, ticket)?;
+    let texto = std::fs::read_to_string(&ruta).ok()?;
     for linea in texto.lines() {
-        if declarada.is_none() {
-            if let Some(l) = linea_declarada(linea) {
-                declarada = Some(l);
-            }
-        }
-        if linea.trim_start().to_lowercase().starts_with("##") {
-            let titulo = linea.trim().trim_start_matches('#').trim();
-            let es_files = titulo.to_lowercase() == "files";
-            dentro = es_files;
-            continue;
-        }
-        if !dentro {
-            continue;
-        }
-        let primero = primero_item(linea);
-        for m in backticks(linea) {
-            if m.contains('/') || primero.as_deref() == Some(&m) {
-                archivos.insert(ruta_relativa(&m, repo));
-            }
+        if let Some(l) = linea_declarada(linea) {
+            return Some(l);
         }
     }
-    (archivos.into_iter().collect(), declarada)
-}
-
-/// `## Files` with the new-file mark of each line (`(new)` / `New module`,
-/// case-insensitive): `(relativized path, is_new)`, like [`datos_ticket`].
-/// A path marked on any line counts as new.
-pub(crate) fn archivos_marcados(gestion: &Path, repo: &Path, ticket: &str) -> Vec<(String, bool)> {
-    let Some(ruta) = ruta_ticket(gestion, ticket) else {
-        return Vec::new();
-    };
-    let texto = match std::fs::read_to_string(&ruta) {
-        Ok(t) => t,
-        Err(_) => return Vec::new(),
-    };
-    let mut dentro = false;
-    let mut archivos = BTreeMap::new();
-    for linea in texto.lines() {
-        if linea.trim_start().to_lowercase().starts_with("##") {
-            let titulo = linea.trim().trim_start_matches('#').trim();
-            dentro = titulo.to_lowercase() == "files";
-            continue;
-        }
-        if !dentro {
-            continue;
-        }
-        let baja = linea.to_lowercase();
-        let nuevo = baja.contains("(new)") || baja.contains("new module");
-        let primero = primero_item(linea);
-        for m in backticks(linea) {
-            if m.contains('/') || primero.as_deref() == Some(&m) {
-                let rel = ruta_relativa(&m, repo);
-                if !rel.is_empty() {
-                    archivos
-                        .entry(rel)
-                        .and_modify(|n: &mut bool| *n = *n || nuevo)
-                        .or_insert(nuevo);
-                }
-            }
-        }
-    }
-    archivos.into_iter().collect()
+    None
 }
 pub(crate) fn linea_integrada(datos: &serde_json::Value) -> bool {
     let v = match datos.get("linea_integrada") {
@@ -113,12 +48,60 @@ pub(crate) fn linea_integrada(datos: &serde_json::Value) -> bool {
     }
 }
 
-/// Ticket `## Files` (`_archivos_ticket`); relativized against the registered repo.
-pub(crate) fn archivos_ticket(gestion: &Path, casa: Option<&Path>, ticket: &str) -> Vec<String> {
-    let repo = repo_registrado(gestion, casa);
-    datos_ticket(gestion, &repo, ticket).0
+/// Ticket from a request id (the id prefix before the first `--`).
+pub(crate) fn ticket_de_pedido(pid: &str) -> Option<String> {
+    relay_request::recibos::ticket_de_pedido(pid)
 }
 
+/// Ids named by the ticket header's `**Depende de:**`, in declaration
+/// order. Only the leading comma-separated ids count: `—`, `nada` and
+/// `ninguno` name none, and prose after the first id (`en main`, `porque…`)
+/// is not a dependency. The segment ends at the next bold field.
+pub fn depende_declarada(gestion: &Path, ticket: &str) -> Vec<String> {
+    let Some(ruta) = ruta_ticket(gestion, ticket) else {
+        return Vec::new();
+    };
+    let Ok(texto) = std::fs::read_to_string(&ruta) else {
+        return Vec::new();
+    };
+    for linea in texto.lines() {
+        let Some(ini) = linea.find("**Depende de:**") else {
+            continue;
+        };
+        let resto = &linea[ini + "**Depende de:**".len()..];
+        let segmento = resto.split("**").next().unwrap_or("");
+        return ids_declarados(segmento);
+    }
+    Vec::new()
+}
+
+/// Leading uppercase ids of a `**Depende de:**` segment, comma-separated.
+fn ids_declarados(segmento: &str) -> Vec<String> {
+    let mut salida = Vec::new();
+    let mut resto = segmento;
+    loop {
+        resto = resto.trim_start();
+        let Some(id) = crate::lanzables::deps::id_al_inicio(resto) else {
+            break;
+        };
+        let id_len = id.len();
+        if !salida.contains(&id) {
+            salida.push(id);
+        }
+        resto = resto.trim_start();
+        // Advance past the id just read plus the separator.
+        resto = &resto[id_len..];
+        resto = resto.trim_start();
+        if let Some(siguiente) = resto.strip_prefix(',').or_else(|| resto.strip_prefix(';')) {
+            resto = siguiente;
+            continue;
+        }
+        break;
+    }
+    salida
+}
+
+/// Declared `**Línea:**` on a header line, if any.
 fn linea_declarada(linea: &str) -> Option<String> {
     let ini = linea.find("**Línea:**")?;
     let resto = linea[ini + "**Línea:**".len()..].trim_start();
@@ -134,43 +117,6 @@ fn linea_declarada(linea: &str) -> Option<String> {
         return None;
     }
     Some(nombre.to_string())
-}
-
-/// Backtick item opening a list line (`.gitignore` counts: no `/` needed).
-fn primero_item(linea: &str) -> Option<String> {
-    let t = linea.trim_start();
-    let t = t
-        .strip_prefix('-')
-        .or_else(|| t.strip_prefix('*'))?
-        .trim_start();
-    if !t.starts_with('`') {
-        return None;
-    }
-    let fin = t[1..].find('`')?;
-    Some(t[1..1 + fin].to_string())
-}
-
-fn backticks(linea: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut resto = linea;
-    while let Some(ini) = resto.find('`') {
-        let despues = &resto[ini + 1..];
-        if let Some(fin) = despues.find('`') {
-            let m = despues[..fin].trim();
-            if !m.is_empty() {
-                out.push(m.to_string());
-            }
-            resto = &despues[fin + 1..];
-        } else {
-            break;
-        }
-    }
-    out
-}
-
-/// Ticket from a request id (the id prefix before the first `--`).
-pub(crate) fn ticket_de_pedido(pid: &str) -> Option<String> {
-    relay_request::recibos::ticket_de_pedido(pid)
 }
 
 /// Derived verdict for an open-written row.
@@ -391,4 +337,74 @@ fn ids_dep(texto: &str) -> Vec<String> {
     }
     out.sort();
     out
+}
+
+/// `## Prompt dev` body with its `TO:`; `None` when unusable.
+///
+/// The section runs to the next `##`
+/// header, blank edges trim, the first line names the recipient and at least
+/// one more non-blank line makes it self-contained (prompts.md, regla 5).
+#[must_use]
+pub fn prompt_dev(gestion: &Path, ticket: &str) -> Option<String> {
+    let ruta = ruta_ticket(gestion, ticket)?;
+    let texto = std::fs::read_to_string(&ruta).ok()?;
+    let mut dentro = false;
+    let mut cuerpo: Vec<String> = Vec::new();
+    for linea in texto.lines() {
+        let recortada = linea.trim();
+        if es_prompt_dev(recortada) {
+            dentro = true;
+            continue;
+        }
+        if dentro && es_seccion(recortada) {
+            break;
+        }
+        if dentro {
+            cuerpo.push(linea.to_string());
+        }
+    }
+    while cuerpo.first().is_some_and(|l| l.trim().is_empty()) {
+        cuerpo.remove(0);
+    }
+    while cuerpo.last().is_some_and(|l| l.trim().is_empty()) {
+        cuerpo.pop();
+    }
+    if cuerpo.is_empty() || !es_para(cuerpo[0].trim()) {
+        return None;
+    }
+    if !cuerpo[1..].iter().any(|l| !l.trim().is_empty()) {
+        return None;
+    }
+    let mut salida = cuerpo.join("\n");
+    salida.push('\n');
+    Some(salida)
+}
+
+/// `## Prompt dev` header (`^##\s+Prompt\s+dev\s*$`, case-insensitive).
+fn es_prompt_dev(recortada: &str) -> bool {
+    let t = match recortada.strip_prefix("##") {
+        Some(r) if r.starts_with(char::is_whitespace) => r,
+        _ => return false,
+    };
+    let mut partes = t.split_whitespace();
+    partes
+        .next()
+        .is_some_and(|a| a.eq_ignore_ascii_case("prompt"))
+        && partes.next().is_some_and(|b| b.eq_ignore_ascii_case("dev"))
+        && partes.next().is_none()
+}
+
+/// Any `##` section header (`^##\s+`), which ends the prompt section.
+fn es_seccion(recortada: &str) -> bool {
+    matches!(recortada.strip_prefix("##"), Some(r) if r.starts_with(char::is_whitespace))
+}
+
+/// `TO:` with a recipient (`^TO:\s+\S`, case-insensitive).
+fn es_para(primera: &str) -> bool {
+    if primera.len() < 3 || !primera[..3].eq_ignore_ascii_case("to:") {
+        return false;
+    }
+    let resto = &primera[3..];
+    let recortado = resto.trim_start();
+    recortado.len() < resto.len() && !recortado.is_empty()
 }

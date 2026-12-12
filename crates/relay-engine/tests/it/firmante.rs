@@ -160,9 +160,10 @@ fn without_a_session_id_a_registered_mailbox_fails_closed() {
 /// executables. Migrated adapters answer through their Rust side (claude and
 /// codex through [`CliHarness`], whose launch argv carries the manifest
 /// executable; opencode through the store harness, whose service resolves
-/// the manifest executable); Python-backed ones keep `harness.py` as the
-/// live source (ficticio). An adapter with neither source fails here by
-/// name instead of drifting silently.
+/// the manifest executable). The ficticio test double is manifest-only:
+/// its Python port is deleted (PY-RESIDUO-NUCLEO) and the in-memory double
+/// has no process, so no executable by design. An adapter with neither a
+/// source nor a named exception fails here instead of drifting silently.
 #[test]
 fn every_manifest_matches_its_python_adapter() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters");
@@ -176,6 +177,17 @@ fn every_manifest_matches_its_python_adapter() {
             for e in &a.ejecutables {
                 assert!(py.contains(&format!("\"{e}\"")), "{}: {e}", a.nombre);
             }
+        } else if a.nombre == "ficticio" {
+            assert_eq!(
+                a.variables_sesion,
+                vec!["FICTICIO_SESSION_ID".to_string()],
+                "ficticio session variable"
+            );
+            assert!(
+                a.ejecutables.is_empty(),
+                "ficticio: the in-memory double names no executable"
+            );
+            continue;
         } else {
             assert!(
                 !a.ejecutables.is_empty(),

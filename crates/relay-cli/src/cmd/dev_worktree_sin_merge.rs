@@ -13,20 +13,11 @@ use relay_engine::cierre_git::marker_coincide;
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::status::{lane, SOLO_LECTURA};
 use relay_git::arbol::Git;
+use relay_request::integrar_reglas::{identidad_contradice, IDENTIDAD};
 use relay_request::lineas_sync::metadata;
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{Map, Value};
 use std::path::Path;
-
-const LLAVES: [&str; 7] = [
-    "id",
-    "project",
-    "branch",
-    "base",
-    "gestion",
-    "directory",
-    "session",
-];
 
 pub(crate) fn exigir_limpio(git: &dyn Git, dir: &Path) -> Result<(), String> {
     let sucios = git
@@ -75,13 +66,13 @@ pub fn cerrar_sin_merge(
     let entry = entrada(root, id, git)?;
     let previo = leer_recibo(root, id);
     let data = previo.clone().unwrap_or_else(|| {
-        LLAVES
+        IDENTIDAD
             .iter()
             .filter_map(|k| entry.get(*k).map(|v| ((*k).to_string(), v.clone())))
             .collect::<Map<_, _>>()
             .into()
     });
-    if LLAVES.iter().any(|k| data.get(*k) != entry.get(*k)) {
+    if identidad_contradice(&entry, &data) {
         return Err("el recibo no corresponde al lanzamiento".into());
     }
     if texto(&data, "status") == "closed" {

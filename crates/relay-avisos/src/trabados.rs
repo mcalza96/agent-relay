@@ -44,6 +44,22 @@ pub struct Trabado {
     pub stuck: crate::siguiente::Stuck,
 }
 
+/// Both dependency motives `lanzables` words (the STATUS column and the
+/// ticket's own `**Depende de:**`, LANZADOR-AUTO-IDENTIDAD): either one is a
+/// wait the holder cannot act on.
+const ESPERAS: [&str; 2] = [
+    "dependencia abierta: ",
+    "dependencia declarada en el ticket: ",
+];
+
+/// What a dependency motive waits on, or `None` for any other motive.
+fn espera_de(motivo: &str) -> Option<&str> {
+    ESPERAS
+        .iter()
+        .find_map(|p| motivo.strip_prefix(p))
+        .map(str::trim)
+}
+
 /// Rows whose motive needs an action of their PM; `tecnica` takes rows without one.
 #[must_use]
 pub fn de_lanzables(filas: &[Fila], tecnica: &str) -> Vec<Trabado> {
@@ -51,10 +67,17 @@ pub fn de_lanzables(filas: &[Fila], tecnica: &str) -> Vec<Trabado> {
     for f in filas {
         let (clase, stuck) = match f.motivo.as_deref() {
             None => ("lanzable", crate::siguiente::Stuck::Launchable),
-            Some("sin archivos declarados") => ("sin-files", crate::siguiente::Stuck::MissingFiles),
             Some(m) if m.starts_with("sin PM dueño") => {
                 ("sin-pm", crate::siguiente::Stuck::NoPmOwner)
             }
+            // COMPROMISO-C2 criterion 5: an open dependency is a fact to
+            // merge (the pass stays quiet), never a notice to send.
+            Some(m) if espera_de(m).is_some() => (
+                "espera-dep",
+                crate::siguiente::Stuck::WaitingDependency(
+                    espera_de(m).unwrap_or_default().to_string(),
+                ),
+            ),
             _ => continue,
         };
         let para = match (&f.pm, clase) {
@@ -137,10 +160,29 @@ pub fn abrir(
             stuck: Some(t.stuck.clone()),
             ..Default::default()
         };
-        if relay_log::encargos::abierta_en(base, &t.para, &objeto)?.is_some() {
-            crate::encargos::asegurar_compromiso(
+        // COMPROMISO-C2 criterion 5: a ticket waiting on an open
+        // dependency merges its waiting fact silently — no notice now,
+        // and the ladder pass stays quiet while the fact stands.
+        if matches!(t.stuck, crate::siguiente::Stuck::WaitingDependency(_)) {
+            let message_id = format!("espera-dep:{}", t.ticket);
+            crate::compromiso::asegurar_compromiso(
                 base,
-                &crate::encargos::EnsureRequest {
+                &crate::compromiso::EnsureRequest {
+                    holder: &t.para,
+                    message_id: &message_id,
+                    sender: de,
+                    when: cuando,
+                    object: &objeto,
+                    origin: "espera-dep",
+                    facts: &hechos,
+                },
+            )?;
+            continue;
+        }
+        if relay_log::compromiso::abierta_en(base, &t.para, &objeto)?.is_some() {
+            crate::compromiso::asegurar_compromiso(
+                base,
+                &crate::compromiso::EnsureRequest {
                     holder: &t.para,
                     message_id: "",
                     sender: de,
@@ -170,9 +212,9 @@ pub fn abrir(
             event: Some(&clave),
         })?;
         let origen = format!("trabado:{}", t.clase);
-        let asegurado = crate::encargos::asegurar_compromiso(
+        let asegurado = crate::compromiso::asegurar_compromiso(
             base,
-            &crate::encargos::EnsureRequest {
+            &crate::compromiso::EnsureRequest {
                 holder: &t.para,
                 message_id: &resultado.id,
                 sender: de,

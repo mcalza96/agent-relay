@@ -52,12 +52,8 @@ fn no_vacio(s: Option<&str>) -> Option<&str> {
 }
 
 fn leer_recibo(root: &Path, id: &str) -> Result<Value, String> {
-    let pid = relay_core::ids::PedidoId::nuevo(id).map_err(|e| format!("id inválido ({e})"))?;
-    let ruta = recibo_escritor::ruta_recibo(root, &pid);
-    std::fs::read_to_string(&ruta)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .ok_or_else(|| format!("sin recibo legible en {}", ruta.display()))
+    relay_core::ids::PedidoId::nuevo(id).map_err(|e| format!("id inválido ({e})"))?;
+    crate::receipt_base::show(root, id).ok_or_else(|| format!("sin recibo legible para {id}"))
 }
 
 fn escribir(root: &Path, id: &str, datos: Map<String, Value>) -> Result<Value, String> {
@@ -76,7 +72,7 @@ fn firma_json(f: (&str, &str, &str)) -> Value {
 fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
     let project = campo(entry, "project");
     let (_, pulls) = relay_git::abiertas(&*r.forja, project).map_err(|e| e.to_string())?;
-    let recibos: Vec<(String, Value)> = relay_request::recibos::recibos_con_ruta(r.root)
+    let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(r.root)
         .into_iter()
         .map(|(id, _, d)| (id, d))
         .collect();
@@ -163,6 +159,35 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         }
     }
     observado.remove("pr_title");
+    // MAQUINA-CONTRATO-C: the pedido ticket's report must carry a valid
+    // `## Transiciones` section — but only when the launch's project opted
+    // in (`relay_config::project_requires_transitions`, the one opt-in
+    // reader shared with the gate; off by default, so a foreign project
+    // registers unchecked). The pure check lives in
+    // `relay_core::maquina::report_transitions` (same one the gate calls);
+    // `validacion` only renders the Spanish reason. A ticket with no file
+    // in the gestion has no locatable report and keeps the old behavior
+    // (same precedent as `delivery_check::report_of`).
+    if relay_config::project_requires_transitions(project) {
+        if let Some(report) = crate::decisiones_entrega::ruta_reporte(&entry) {
+            let shown = report.display();
+            let text = std::fs::read_to_string(&report).map_err(|e| {
+                format!(
+                    "registrar-pr no registra el PR #{pr}: falta el reporte {shown} \
+                     del pedido {id} (con su sección `## Transiciones`): {e}; \
+                     no se corre el gate"
+                )
+            })?;
+            relay_request::register_pr::validacion::require_report_transitions(&text).map_err(
+                |e| {
+                    format!(
+                        "registrar-pr no registra el PR #{pr}: el reporte {shown} del \
+                         pedido {id}: {e}; no se corre el gate"
+                    )
+                },
+            )?;
+        }
+    }
     r.git
         .correr(project, &["fetch", "origin", "main"])
         .map_err(|e| e.to_string())?;
@@ -212,15 +237,16 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         crate::capacidades_harness::exigir_capacidades_harness(r.git, project, &main, &head)?;
     }
     if let Some(motivo) = no_vacio(r.candados_ok) {
-        let sello = crate::firma_ops::op_candados_stamp(&json!({
-            "motivo": motivo, "sha": head, "pr_head": data.get("pr_head"),
-            "firma": r.firma.map(firma_json),
-        }))?;
-        if let Some(e) = sello.get("error").and_then(Value::as_str) {
-            return Err(e.to_string());
-        }
-        if let Some(c) = sello.get("cambios").and_then(Value::as_object) {
-            data = escribir(root, id, c.clone())?;
+        let firma_val = r.firma.map(firma_json);
+        let fijado = Some(head.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| data.get("pr_head").and_then(Value::as_str));
+        if let Some(c) = crate::firma_ops::candados_stamp(
+            motivo,
+            fijado,
+            firma_val.as_ref().and_then(Value::as_object),
+        ) {
+            data = escribir(root, id, c)?;
         }
     }
     if let Some(motivo) = no_vacio(r.estado_ok) {

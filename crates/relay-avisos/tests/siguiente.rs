@@ -6,14 +6,14 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use relay_avisos::compromiso::PLAZO_SECS;
 use relay_avisos::drenar::{pasar, Ejecutor};
-use relay_avisos::encargos::PLAZO_SECS;
 use relay_avisos::evidencia::{Sesiones, Turno};
 use relay_avisos::siguiente::{
     huella, siguiente, texto, Accion, DevIdlePush, FinishedDev, Hechos, QuietPr, Stuck,
 };
 use relay_avisos::terminados::{pasar_terminados, Buzones};
-use relay_avisos::trabados::{abrir, de_lanzables, Fila};
+use relay_avisos::trabados::{abrir, bloqueados};
 use relay_core::epoch_of;
 use relay_harness::sesion::Estado;
 use relay_notify::mailbox::Mailbox;
@@ -35,18 +35,6 @@ fn finished() -> FinishedDev {
 #[test]
 fn siguiente_maps_each_fact_to_its_action() {
     let ticket = Some("ticket:B");
-    assert_eq!(
-        siguiente(
-            ticket,
-            &Hechos {
-                stuck: Some(Stuck::MissingFiles),
-                ..Hechos::default()
-            }
-        ),
-        Accion::MissingFiles {
-            ticket: "B".to_string()
-        }
-    );
     assert_eq!(
         siguiente(
             ticket,
@@ -133,7 +121,7 @@ fn siguiente_maps_each_fact_to_its_action() {
 #[test]
 fn siguiente_priority_is_alarm_then_stuck_pm_facts_then_finished_dev() {
     let hechos = Hechos {
-        stuck: Some(Stuck::MissingFiles),
+        stuck: Some(Stuck::NoPmOwner),
         finished_dev: Some(finished()),
         quiet_pr: Some(QuietPr {
             pr: 5,
@@ -157,7 +145,7 @@ fn siguiente_priority_is_alarm_then_stuck_pm_facts_then_finished_dev() {
     };
     assert_eq!(
         siguiente(Some("ticket:B"), &sin_alarma),
-        Accion::MissingFiles {
+        Accion::NoPmOwner {
             ticket: "B".to_string()
         },
         "a stuck fact the PM can act on beats the finished dev"
@@ -196,7 +184,7 @@ fn texto_renders_the_action_the_producers_used_to_word() {
         &siguiente(
             Some("ticket:B"),
             &Hechos {
-                stuck: Some(Stuck::MissingFiles),
+                stuck: Some(Stuck::NoPmOwner),
                 ..Hechos::default()
             },
         ),
@@ -205,10 +193,10 @@ fn texto_renders_the_action_the_producers_used_to_word() {
         "claude",
     );
     assert!(
-        faltan.starts_with("[encargo] B: no se puede lanzar"),
+        faltan.starts_with("[encargo] B: no tiene PM dueño"),
         "{faltan}"
     );
-    assert!(faltan.contains("## Files"), "{faltan}");
+    assert!(faltan.contains("relay status reasignar"), "{faltan}");
 
     let quieta = texto(
         &siguiente(
@@ -268,7 +256,7 @@ fn huella_is_object_action_and_state() {
         a,
         huella(
             Some("ticket:B"),
-            &Accion::MissingFiles {
+            &Accion::NoPmOwner {
                 ticket: "B".to_string()
             },
             "7|2026-12-08 15:04 +0000"
@@ -329,7 +317,7 @@ fn textos(inbox: &Path, buzon: &str) -> Vec<String> {
 
 /// Criterion 2: the same ticket stuck and with a finished dev produces ONE
 /// commitment (held by the PM) whose merged facts drive one `siguiente`
-/// action — never two encargos.
+/// action — never two compromiso.
 #[test]
 fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -337,15 +325,17 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let t0 = epoch_of(CUANDO).expect("epoch");
 
-    // Producer 1 (trabados): ticket B has no Files.
-    let vigentes = de_lanzables(
-        &[Fila {
-            ticket: "B".to_string(),
-            pm: Some("PM-x".to_string()),
-            motivo: Some("sin archivos declarados".to_string()),
-        }],
-        "claude",
-    );
+    // Producer 1 (trabados): the last launch of B was blocked.
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES (?1, ?2, 'h', 's', ?3)",
+        rusqlite::params![
+            "B--PM-x--1",
+            "{\"status\":\"blocked\",\"pm\":\"PM-x\",\"error\":\"instala\"}",
+            "2026-12-07T21:54:00Z",
+        ],
+    )
+    .expect("blocked receipt");
+    let vigentes = bloqueados(&base, "claude").expect("blocked");
     let lineas = abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("trabados");
     assert_eq!(lineas.len(), 1, "{lineas:?}");
     assert_eq!(textos(inbox, "PM-x").len(), 1, "the stuck notice went out");
@@ -368,7 +358,7 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     assert_eq!(avisos.len(), 1, "{avisos:?}");
 
     // One commitment, one immediate notice; both facts merged on the row.
-    let rows = relay_log::encargos::abiertos(&base).expect("rows");
+    let rows = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(
         rows.len(),
         1,
@@ -377,7 +367,7 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     assert_eq!(rows[0].para, "PM-x");
     assert_eq!(rows[0].objeto.as_deref(), Some("ticket:B"));
     let hechos = rows[0].hechos.clone().expect("merged facts");
-    assert!(hechos.contains("MissingFiles"), "{hechos}");
+    assert!(hechos.contains("BlockedLaunch"), "{hechos}");
     assert!(hechos.contains("finished_dev"), "{hechos}");
     assert_eq!(
         textos(inbox, "PM-x").len(),
@@ -389,14 +379,14 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica, &|_: &str| false).expect("pass");
     let pm = textos(inbox, "PM-x");
     assert_eq!(pm.len(), 2, "{pm:?}");
-    assert!(pm[1].contains("no se puede lanzar"), "{}", pm[1]);
+    assert!(pm[1].contains("quedó bloqueado"), "{}", pm[1]);
     assert!(
         !pm[1].contains("terminó sin entregar"),
         "one action per push, not one per producer: {}",
         pm[1]
     );
     assert_eq!(
-        relay_log::encargos::abiertos(&base).expect("rows").len(),
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
         1,
         "the push opened another commitment"
     );

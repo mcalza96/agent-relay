@@ -4,7 +4,7 @@
 // the session's last assistant message to `relay turn-end` via stdin
 // `{last_assistant_message, stop_hook_active}` and, on `decision: block`,
 // injects `reason` as a synthetic message so the turn continues. One push
-// per turn; turn-end runs before the mandate nudge. These tests drive the
+// per turn; turn-end runs before the compromiso push. These tests drive the
 // registered hook with a fake `api.session` against a scratch inbox, never
 // the real registry.
 import { execFileSync } from "node:child_process";
@@ -115,8 +115,8 @@ function turnEndCalls(seen) {
   return calls(seen).filter((c) => (c.argv || []).includes("turn-end"));
 }
 
-function mandateCalls(seen) {
-  return calls(seen).filter((c) => (c.argv || []).includes("mandate"));
+function compromisoCalls(seen) {
+  return calls(seen).filter((c) => (c.argv || []).includes("compromiso"));
 }
 
 // TURN-END-OPENCODE-VIVO: one line per push and per idle-no-push in
@@ -131,7 +131,7 @@ function turnEndLog(inbox) {
 
 const PROMISE = [{ role: "assistant", content: [{ type: "text", text: "Listo el commit.\n\nAhora hago la PR." }] }];
 
-test("promise with no background makes one turn-end push before the nudge", async () => {
+test("promise with no background makes one turn-end push before the compromiso push", async () => {
   const { base, repo } = scratch();
   const { fake, seen } = recordTurnEnd(base);
   const synthetics = [];
@@ -146,7 +146,7 @@ test("promise with no background makes one turn-end push before the nudge", asyn
   assert.equal(synthetics.length, 1);
   assert.equal(synthetics[0].sessionID, "ses1");
   assert.match(synthetics[0].text, /turn-end/);
-  assert.deepEqual(mandateCalls(seen), [], "turn-end blocked: the mandate nudge waits");
+  assert.deepEqual(compromisoCalls(seen), [], "turn-end blocked: the compromiso push waits");
 });
 
 test("harness background work means no turn-end call at all", async () => {
@@ -382,10 +382,10 @@ test("without context the legacy messages shape still feeds the core", async () 
   assert.equal(turnEndLog(inbox).length, 1);
 });
 
-test("an unreadable core answer logs core-error and falls back to the nudge", async () => {
+test("an unreadable core answer logs core-error and falls back to the compromiso read", async () => {
   const { base, repo, inbox } = scratch();
   const rota = join(base, "fake-roto.py");
-  writeFileSync(rota, "import sys; sys.stdout.write('esto no es json');\n");
+  writeFileSync(rota, "import sys; sys.stderr.write('core down\n'); sys.exit(1)\n");
   const synthetics = [];
   await withRelayPy(rota, async () => {
     const hooks = await idleHook(repo, { ses1: { title: "PM-x" } }, { ses1: PROMISE }, synthetics);
@@ -397,20 +397,19 @@ test("an unreadable core answer logs core-error and falls back to the nudge", as
   assert.match(lineas[0], /ses1 "turn-end" idle-no-push core-error/);
 });
 
-// TURN-END-PENDIENTES: the idle consult carries the session mailbox and the
-// inbox root (`--to`, `--inbox`), like the mandate nudge; a pendientes block
-// logs its count.
-test("turn-end argv carries --to and --inbox, and a pendientes push logs its count", async () => {
+// COMPROMISO-C2: the idle consult carries the session mailbox and the
+// inbox root (`--to`, `--inbox`); a block reason is injected as-is.
+test("turn-end argv carries --to and --inbox, and a block push injects its reason", async () => {
   const { base, repo, inbox } = scratch();
   const seen = join(base, "llamadas.jsonl");
-  const fake = join(base, "fake-pend.py");
+  const fake = join(base, "fake-block.py");
   writeFileSync(
     fake,
     "import json,sys\n" +
       `SEEN = ${JSON.stringify(seen)}\n` +
       "raw = sys.stdin.read()\n" +
       "open(SEEN, 'a').write(json.dumps({'argv': sys.argv[1:], 'stdin': json.loads(raw)}) + '\\n')\n" +
-      "print(json.dumps({'decision': 'block', 'reason': 'turn-end: PM-x has 2 pending items', 'pendientes': 2}))\n",
+      "print(json.dumps({'decision': 'block', 'reason': 'turn-end: PM-x has an open commitment'}))\n",
   );
   const REPORT = [{ role: "assistant", content: [{ type: "text", text: "Hecho: PR mergeada." }] }];
   const synthetics = [];
@@ -426,29 +425,31 @@ test("turn-end argv carries --to and --inbox, and a pendientes push logs its cou
   const at = argv.indexOf("--inbox");
   assert.notEqual(at, -1, JSON.stringify(argv));
   assert.equal(argv[at + 1], inbox);
-  assert.equal(synthetics.length, 1, "a pendientes push keeps the turn");
+  assert.equal(synthetics.length, 1, "a block push keeps the turn");
+  assert.match(synthetics[0].text, /open commitment/);
   const lineas = turnEndLog(inbox);
   assert.equal(lineas.length, 1);
-  assert.match(lineas[0], /ses1 "turn-end" push pendientes:2 injected:synthetic/);
+  assert.match(lineas[0], /ses1 "turn-end" push injected:synthetic/);
 });
 
-// TURN-END-PENDIENTES: the cap closes the turn (no inject) and logs why.
-test("a pendientes cap closes the turn and logs tope-pendientes", async () => {
+// A systemMessage answer closes the turn (no inject) and logs why.
+test("a systemMessage closes the turn and logs tope", async () => {
   const { base, repo, inbox } = scratch();
   const fake = join(base, "fake-tope.py");
   writeFileSync(
     fake,
     "import json,sys\n" +
       "sys.stdin.read()\n" +
-      "print(json.dumps({'systemMessage': 'turn-end: PM-x stopped with 1 pending items', 'tope': 'pendientes'}))\n",
+      "if 'compromiso' not in sys.argv:\n" +
+      "  print(json.dumps({'systemMessage': 'turn-end: PM-x stopped'}))\n",
   );
   const synthetics = [];
   await withRelayPy(fake, async () => {
     const hooks = await idleHook(repo, { ses1: { title: "PM-x" } }, { ses1: PROMISE }, synthetics);
     await hooks["experimental.idle"]({ sessionID: "ses1", background: [] });
   });
-  assert.deepEqual(synthetics, [], "the cap lets the turn close");
+  assert.deepEqual(synthetics, [], "the systemMessage lets the turn close");
   const lineas = turnEndLog(inbox);
   assert.equal(lineas.length, 1);
-  assert.match(lineas[0], /ses1 "turn-end" idle-no-push tope-pendientes/);
+  assert.match(lineas[0], /ses1 "turn-end" idle-no-push tope/);
 });

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use super::elegir::Candidato;
-use crate::ops::titulo_op;
+use crate::ops::titulo;
 
 const SUFIJOS: [&str; 5] = [
     ".json.claim",
@@ -54,12 +54,9 @@ pub(crate) fn escribir(
     carga.insert("_sufijo".into(), json!(sufijo));
     carga.insert("_ruta".into(), json!(texto));
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
-    // `origen` is UNIQUE in `eventos`: number every write.
-    let n: i64 = base
-        .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
-            f.get(0)
-        })
-        .unwrap_or(1);
+    // `origen` is UNIQUE in `eventos`: number every write (the query lives
+    // in relay-log, the single SQL home).
+    let n: i64 = relay_log::consultas::next_event_id(&base).unwrap_or(1);
     relay_log::proyectar_recibo(
         &mut base,
         inbox,
@@ -91,28 +88,33 @@ pub fn bloquear(
 }
 
 /// Claims `c` for the launcher `pid`: `launching`, one title per attempt,
-/// phase `reservado`, and the file moves to `.json.claim`.
+/// phase `reservado`. The claim is one transition through the single
+/// writer: the row suffix and the file land on `.json.claim` together and
+/// the pending file is retired.
 pub fn reclamar(
     inbox: &Path,
     c: &mut Candidato,
     pid: u32,
     cuando: &str,
 ) -> Result<PathBuf, String> {
-    let titulo = titulo_op(&json!({
-        "ticket": c.campo("ticket").unwrap_or(""),
-        "id": c.campo("id").unwrap_or(""),
-        "intentos": c.datos.get("intentos").and_then(Value::as_i64).unwrap_or(0),
-    }))["titulo"]
-        .clone();
+    let titulo = titulo(
+        c.campo("ticket").unwrap_or(""),
+        c.campo("id").unwrap_or(""),
+        c.datos.get("intentos").and_then(Value::as_i64).unwrap_or(0),
+    );
     if let Some(m) = c.datos.as_object_mut() {
         m.insert("status".into(), json!("launching"));
         m.insert("launcher_pid".into(), json!(pid));
-        m.insert("title".into(), titulo);
+        m.insert("title".into(), json!(titulo));
         m.insert("fase".into(), json!("reservado"));
     }
-    escribir(inbox, &c.ruta, &c.datos, cuando)?;
     let reclamado = PathBuf::from(format!("{}.claim", c.ruta.display()));
-    std::fs::rename(&c.ruta, &reclamado).map_err(|e| e.to_string())?;
+    escribir(inbox, &reclamado, &c.datos, cuando)?;
+    if reclamado != c.ruta {
+        // Retire the pending compat file after the transition landed; a
+        // table-served candidate may have no file at all.
+        let _ = std::fs::remove_file(&c.ruta);
+    }
     c.ruta.clone_from(&reclamado);
     Ok(reclamado)
 }

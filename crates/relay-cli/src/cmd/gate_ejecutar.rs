@@ -4,7 +4,9 @@
 //! Dispatch over the native callees: `entrega` runs `delivery::deliver` and
 //! then projects the receipt; `merge` runs the fusion chain
 //! (`merge_cadena::fusionar`, the same chain `dev_worktree fusionar` runs)
-//! with the full suite as its gate, then `cerrar_tras_merge`. Notices go
+//! with the full suite as its gate, then `cerrar_tras_merge`, then the
+//! installed-skill advance (`skill_al_dia::avanzar_tras_merge`, best-effort:
+//! a failure there never touches the confirmed merge). Notices go
 //! through `relay-avisos::envio` (`linea_estado` text) and
 //! `relay-request::alarmas`; the row lifecycle (claim, record, terminar,
 //! retry, wake) reuses `relay-gate`. The child closes its own row, like the
@@ -123,6 +125,11 @@ impl Puertas for Produccion {
             }
         };
         let project = proyecto_de(fila);
+        // COLA-UNA-PUERTA: a PR merged or closed outside the queue owes no
+        // gate; running it would push an empty merge onto main.
+        if let Some(detalle) = fuera_de_la_cola(&project, pr) {
+            return ("reemplazado".to_string(), detalle);
+        }
         let base = match texto(fila, "base").filter(|b| !b.is_empty()) {
             Some(base) => base,
             None => match traer_main(&GitCli, &project) {
@@ -167,13 +174,38 @@ impl Puertas for Produccion {
         // zero takers and the red notice below still goes out once.
         let _ = veredicto_cohorte(&root, pr, &head, true);
         match cerrar_merge(fila, &root, pr, &fusion) {
-            // I4: a merge never lands silently; the fusion names the run
-            // when the close leaves no constancy of its own.
-            Ok(detalle) if detalle.is_empty() => ("ok".to_string(), format!("F {fusion}")),
-            Ok(detalle) => ("ok".to_string(), detalle),
+            Ok(detalle) => {
+                // SKILL-TRAS-MERGE: the merge is confirmed and closed; bring
+                // the installed skill to main in this same process, directly
+                // (no subprocess). Best-effort: the advance only prints its
+                // one line; a held or dirty skill leaves the merge intact
+                // and the queue row still closes `ok` below.
+                println!("{}", crate::skill_al_dia::avanzar_tras_merge(&root));
+                // I4: a merge never lands silently; the fusion names the run
+                // when the close leaves no constancia of its own.
+                if detalle.is_empty() {
+                    ("ok".to_string(), format!("F {fusion}"))
+                } else {
+                    ("ok".to_string(), detalle)
+                }
+            }
             Err(e) => ("error".to_string(), primera(&e)),
         }
     }
+}
+
+/// The row's detail when the forge sees PR `pr` already merged or closed;
+/// a read failure is not that (the chain runs and checks the head itself).
+fn fuera_de_la_cola(project: &Path, pr: u64) -> Option<String> {
+    let repo = project.to_str()?;
+    let visto = relay_git::github::pulls::identidad(&relay_git::github::GhCli, repo, pr, true);
+    cerrada_fuera(pr, &visto.err()?)
+}
+
+fn cerrada_fuera(pr: u64, e: &relay_git::Error) -> Option<String> {
+    relay_git::github::pulls::ya_no_abierto(e).then(|| {
+        format!("PR #{pr} ya no está abierta (mergeada o cerrada fuera de la cola): sin gate")
+    })
 }
 
 /// The gate behind a merge chain: the full suite, like `fusionar` runs it.
@@ -187,45 +219,20 @@ struct MundoFusion {
 }
 
 impl relay_engine::merge_cadena::Mundo for MundoFusion {
-    fn puerta(&self, fusion: &str, base: &str) -> relay_engine::merge_cadena::Puerta {
-        use relay_engine::merge_cadena::Puerta;
-        let req = delivery::FullRequest {
-            project: self.project.clone(),
-            gestion: self.gestion.clone(),
-            head: fusion.to_string(),
-            pr: Some(self.numero),
-            gate_base: Some(base.to_string()),
-            class: "mejora".to_string(),
-            stage: Some("mergear".to_string()),
-            ..delivery::FullRequest::default()
+    fn puerta(
+        &self,
+        fusion: &str,
+        base: &str,
+        desde: Option<&str>,
+    ) -> relay_engine::merge_cadena::Puerta {
+        let g = relay_engine::merge_cadena::PuertaMerge {
+            project: &self.project,
+            gestion: &self.gestion,
+            tool: &self.tool,
+            numero: self.numero,
+            ticket: None,
         };
-        match delivery::full(&req, &GitCli, &self.tool).map(|r| r.outcome) {
-            Ok(delivery::Outcome::Ok) => Puerta::Verde,
-            Ok(delivery::Outcome::Timeout { detail }) => Puerta::Tope(primera(&detail)),
-            Ok(delivery::Outcome::Red { failures, detail }) => {
-                let pedido = relay_gate::heredado::pedido(
-                    &self.project,
-                    &self.gestion,
-                    &self.tool,
-                    base,
-                    &failures,
-                );
-                let en_base = pedido
-                    .ok()
-                    .and_then(|p| relay_gate::heredado::fallan_en_base(&p, &GitCli));
-                match relay_gate::heredado::heredados(&failures, en_base.as_ref()) {
-                    Some(heredados) => {
-                        eprintln!(
-                            "aviso: rojo heredado de la base {base:.12}, la F pasa: {heredados:?}"
-                        );
-                        Puerta::Verde
-                    }
-                    None => Puerta::Rojo(primera(&detail)),
-                }
-            }
-            Ok(delivery::Outcome::NoResults { detail }) => Puerta::Rojo(primera(&detail)),
-            Err(e) => Puerta::Rojo(primera(&e.to_string())),
-        }
+        relay_engine::merge_cadena::puerta_completa(&g, fusion, base, desde)
     }
 
     fn head_actual(&self) -> Option<String> {
@@ -264,10 +271,8 @@ impl relay_engine::merge_cadena::Mundo for MundoFusion {
 
 /// Best-effort cohort event for a merge verdict (`gate.veredicto_merge`).
 fn veredicto_cohorte(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
-    match relay_engine::alarma_merge::op_veredicto(&json!({
-        "root": root, "pr": pr, "head": head, "verde": verde,
-    })) {
-        Ok(salida) => salida.get("cohorte").and_then(Value::as_u64).unwrap_or(0) as usize,
+    match relay_engine::alarma_merge::veredicto(root, pr, head, verde) {
+        Ok(n) => n,
         Err(e) => {
             eprintln!("aviso: veredicto {pr}/{head}: {e}");
             0
@@ -364,16 +369,6 @@ fn proyectar_entregado(fila: &Entrada, sha: &str) -> Result<(), String> {
         ..Default::default()
     };
     relay_request::recibo_escritor::actualizar(&root, &id, &cambio, "gate-cola").map(|_| ())
-}
-
-/// `origen` is UNIQUE in `eventos`: number every write, like the other writers.
-fn origen_unico(base: &rusqlite::Connection, id: &str) -> String {
-    let n: i64 = base
-        .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
-            f.get(0)
-        })
-        .unwrap_or(1);
-    format!("gate-cola/{id}#{n}")
 }
 
 /// Whether the project motor integrates the delivery (MOTOR-ENCENDER).
@@ -628,24 +623,18 @@ pub(crate) fn avisar_fila(
 
 /// The delivery goes back to `lanzado` after a non-green gate; a foreign or
 /// already materialized receipt is not this gate's business.
+///
+/// RECIBO-STUB-GATE: this went through the receipt writer merge
+/// (`recibo_escritor::actualizar`), never a raw stub to `proyectar_recibo`:
+/// the stub replaced the whole receipt row (launch identity included) and
+/// left an orphan `.json.claim`. The merge keeps branch/directory/base/
+/// project and writes back to the live `.delivery`.
 fn best_effort_lanzado(root: &Path, id: &str) {
-    let Ok(pid) = relay_core::ids::PedidoId::nuevo(id) else {
-        return;
+    let cambio = relay_request::recibo_escritor::Cambio {
+        a: Some("lanzado".to_string()),
+        ..Default::default()
     };
-    let Ok(mut base) = relay_log::conectar(&relay_log::ruta_db(root)) else {
-        return;
-    };
-    let datos = json!({"status": "lanzado", "id": id});
-    let origen = origen_unico(&base, id);
-    if let Err(e) = relay_log::proyectar_recibo(
-        &mut base,
-        root,
-        &pid,
-        &datos,
-        &relay_engine::consumidor::ahora_iso(),
-        "gate-cola",
-        &origen,
-    ) {
+    if let Err(e) = relay_request::recibo_escritor::actualizar(root, id, &cambio, "gate-cola") {
         eprintln!("aviso: {id} a lanzado: {e}");
     }
 }
@@ -1106,18 +1095,15 @@ mod tests {
         assert_eq!((estado.as_str(), detalle.as_str()), ("ok", ""));
         let fila = fila(gestion.path(), &id);
         assert_eq!(fila.estado, "ok");
-        assert!(
-            root.join(".lanzar")
-                .join("EJ-1--PM-x--1.delivery")
-                .is_file(),
-            "the green delivery projects its receipt"
-        );
+        // FUENTE-UNICA-R4: the green delivery projects its receipt into the
+        // table only; the staged legacy file is untouched on disk.
         // A green gate merges into the receipt: the launch identity stays,
         // or registrar-pr / integrar / descartar reject the delivery.
-        let recibo: Value = serde_json::from_str(
-            &std::fs::read_to_string(root.join(".lanzar").join("EJ-1--PM-x--1.delivery")).unwrap(),
-        )
-        .unwrap();
+        let base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+        let pid = relay_core::ids::PedidoId::nuevo("EJ-1--PM-x--1").unwrap();
+        let recibo: Value = relay_log::mostrar_recibo(&base, &root, &pid)
+            .unwrap()
+            .expect("the green delivery projects its receipt row");
         assert_eq!(recibo["status"], "delivered");
         assert_eq!(recibo["commit"], Value::from(head.clone()));
         for clave in [
@@ -1139,5 +1125,23 @@ mod tests {
             .filter_map(|l| serde_json::from_str(l).ok())
             .collect();
         assert_eq!(libro.len(), 1);
+    }
+
+    #[test]
+    fn a_pr_merged_outside_the_queue_closes_its_row_without_a_gate() {
+        use relay_git::github::pulls::validar_identidad;
+        let mergeada = r#"{"state":"closed","merged":true}"#;
+        let e = validar_identidad(1599, "o/r", "o/r", mergeada, true).unwrap_err();
+        let detalle = cerrada_fuera(1599, &e).expect("a merged PR owes no gate");
+        assert!(detalle.contains("PR #1599"), "{detalle}");
+        let caida = relay_git::Error::Forja {
+            args: "api".to_string(),
+            detalle: "HTTP 502".to_string(),
+        };
+        assert_eq!(
+            cerrada_fuera(1599, &caida),
+            None,
+            "a read failure runs the chain"
+        );
     }
 }

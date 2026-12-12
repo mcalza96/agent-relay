@@ -75,7 +75,8 @@ pub(crate) fn estados(repo: &Path, gestion: &Path, seco: bool) -> Vec<String> {
                 .map(|t| (t.cabecera, t.cabecera + 1))
                 .unwrap_or((0, 1));
             format!(
-                "# Archivo de {epica}\n\nFilas closed que salieron de STATUS.md. Nunca se editan.\n\n{}\n{}\n",
+                "# Archivo de {epica}\n{}\n\nFilas closed que salieron de STATUS.md. Nunca se editan.\n\n{}\n{}\n",
+                relay_board::escribir::GENERATED_HEADER,
                 lineas.get(h).unwrap_or(&""),
                 lineas.get(s).unwrap_or(&"")
             )
@@ -113,7 +114,8 @@ pub(crate) fn estados(repo: &Path, gestion: &Path, seco: bool) -> Vec<String> {
                     quedan.push(l);
                 }
             }
-            let mut salida = quedan.join("\n");
+            let quedan_str: Vec<String> = quedan.iter().map(|l| l.to_string()).collect();
+            let mut salida = relay_board::escribir::with_generated_header(&quedan_str).join("\n");
             if texto.ends_with('\n') {
                 salida.push('\n');
             }

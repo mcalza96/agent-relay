@@ -6,7 +6,6 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::cuota::registros;
-use super::tick::qdir;
 use crate::vida::{estado, vida, Estado, Observado};
 use crate::vida_lecturas::{procesados, Lecturas};
 
@@ -20,21 +19,19 @@ pub fn vivos_en(root: &Path, corriendo: &dyn Fn(&Value) -> Option<bool>) -> Vec<
         .iter()
         .filter_map(|e| e.get("id").and_then(Value::as_str))
         .collect();
-    if let Ok(dir) = std::fs::read_dir(qdir(root)) {
-        let mut reclamos: Vec<_> = dir
-            .filter_map(Result::ok)
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter_map(|n| n.strip_suffix(".json.claim").map(str::to_string))
-            .filter(|pid| !ids.contains(&pid.as_str()))
-            .collect();
-        reclamos.sort();
-        for pid in reclamos {
-            if let Some(v) = std::fs::read_to_string(qdir(root).join(format!("{pid}.json.claim")))
-                .ok()
-                .and_then(|t| serde_json::from_str(&t).ok())
-            {
-                vivos.push(v);
-            }
+    // Claims not logged yet, served from the table queue: a fileless claim
+    // row counts like its file did, in the old walk's name order.
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    for entrada in relay_log::show_queue(base.as_ref(), root) {
+        if entrada.suffix != ".json.claim" {
+            continue;
+        }
+        let pid = entrada
+            .name
+            .strip_suffix(&entrada.suffix)
+            .unwrap_or(&entrada.name);
+        if !ids.contains(&pid) {
+            vivos.push(entrada.data);
         }
     }
     vivos
@@ -48,20 +45,16 @@ pub fn con_vida(
     corriendo: &dyn Fn(&Value) -> Option<bool>,
     cupo: bool,
 ) -> Vec<Value> {
-    let base = relay_log::conectar(&relay_log::ruta_db(root)).ok();
     let hechos = procesados(root);
     let leido = Lecturas::leer(root);
     log.iter()
         .filter(|e| {
             let campo = |k: &str| e.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
             let (pid, ticket) = (campo("id"), campo("ticket"));
-            let recibo = match (
-                &base,
-                pid.and_then(|p| relay_core::ids::PedidoId::nuevo(p).ok()),
-            ) {
-                (Some(b), Some(id)) => relay_log::mostrar_recibo(b, root, &id).ok().flatten(),
-                _ => None,
-            };
+            // FUENTE-UNICA-R4: through the shared reader (never creates the
+            // base): no DB file yet answers from the legacy files, a base
+            // answers from the table only.
+            let recibo = pid.and_then(|p| crate::receipt_base::show(root, p));
             let o = Observado {
                 recibo: recibo.as_ref(),
                 en_cola: &|| leido.en_cola(pid, ticket),

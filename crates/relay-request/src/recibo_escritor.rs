@@ -48,29 +48,6 @@ pub fn ruta_recibo(root: &Path, id: &PedidoId) -> PathBuf {
         .join(format!("{}.delivery", id.as_str()))
 }
 
-/// The live receipt of `id`: the `recibos` table first (through the single
-/// fallback `mostrar_recibo`, which fills gaps from the files), the live
-/// `.delivery` file only without an event base. Read-only: it never writes
-/// the base nor the files, and it never creates a missing event base. `None`
-/// without a legible receipt in either place.
-pub fn leer_recibo(root: &Path, id: &str) -> Option<Value> {
-    let pid = PedidoId::nuevo(id).ok()?;
-    let db = relay_log::ruta_db(root);
-    if db.is_file() {
-        if let Ok(base) = relay_log::conectar(&db) {
-            if let Ok(valor) = relay_log::mostrar_recibo(&base, root, &pid) {
-                if valor.is_some() {
-                    return valor;
-                }
-            }
-        }
-    }
-    std::fs::read_to_string(ruta_recibo(root, &pid))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .filter(Value::is_object)
-}
-
 fn movibles(a: &str) -> Option<&'static [&'static str]> {
     match a {
         "sin_entrega" => Some(&["encolado", "bloqueado", "lanzado", "en_gate"]),
@@ -207,20 +184,29 @@ pub fn actualizar_con(
     actor: &str,
 ) -> Result<Value, String> {
     let pid = PedidoId::nuevo(id).map_err(|e| format!("id inválido ({e})"))?;
-    let ruta = cambio
-        .ruta
-        .clone()
-        .unwrap_or_else(|| ruta_recibo(root, &pid));
+    // FUENTE-UNICA-R4: without an explicit route, write back at the row's
+    // current stage suffix (`.json` for a queued request, `.delivery` for
+    // a delivered receipt), not always `.delivery`. Before the write cut
+    // both files coexisted; with a single row, forcing `.delivery` would
+    // hide a queued request from the queue enumeration. No row yet (new
+    // receipt) keeps the `.delivery` default.
+    let ruta = cambio.ruta.clone().unwrap_or_else(|| {
+        relay_log::connect_if_present(&relay_log::ruta_db(root))
+            .and_then(|base| relay_log::consultas::row_suffix(&base, pid.as_str()))
+            .filter(|s| relay_log::proyectar_recibo::SUFIJOS.contains(&s.as_str()))
+            .map(|s| root.join(".lanzar").join(format!("{}{s}", pid.as_str())))
+            .unwrap_or_else(|| ruta_recibo(root, &pid))
+    });
     let vigente = match &cambio.ruta {
         // Queue stages resolve their own path: the file is the receipt.
         Some(ruta) => std::fs::read_to_string(ruta)
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .unwrap_or(Value::Null),
-        // The receipt path reads through the single fallback (`leer_recibo`):
-        // a retry without a projected file still sees its native receipt,
+        // The receipt path reads through the single relay-log reader: a
+        // retry without a projected file still sees its native receipt,
         // so the compare-and-swap photo matches instead of refusing.
-        None => leer_recibo(root, id).unwrap_or(Value::Null),
+        None => relay_log::receipt_at(root, id).unwrap_or(Value::Null),
     };
     let recibo = aplicar(id, vigente, cambio)?;
     let texto_ruta = ruta.display().to_string();

@@ -4,8 +4,7 @@
 //! single notice. The rules are [`crate::ops`]'s `reserva.*`.
 
 use super::cuota::registros;
-use super::tick::qdir;
-use crate::ops::{accion_op, motivo_incierto_op, titulo_op, vencida_op};
+use crate::ops::{accion, motivo_incierto, titulo, vencida};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -36,24 +35,17 @@ fn fase(e: &Value) -> String {
         .to_string()
 }
 
-/// Runs over every `.json.claim` of `root`; `ahora` in epoch seconds.
+/// Runs over every claim of `root`, served from the table queue (fileless
+/// claim rows included); `ahora` in epoch seconds.
 pub fn reconciliar(r: &mut impl Reconcilio, root: &Path, ahora: f64) {
     let log = registros(root);
-    let mut reclamos: Vec<PathBuf> = std::fs::read_dir(qdir(root))
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    let reclamos: Vec<(PathBuf, String, Value)> = relay_log::show_queue(base.as_ref(), root)
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.to_string_lossy().ends_with(".json.claim"))
+        .filter(|e| e.suffix == ".json.claim")
+        .map(|e| (e.path, e.ts, e.data))
         .collect();
-    reclamos.sort();
-    for ruta in reclamos {
-        let Some(mut entry) = std::fs::read_to_string(&ruta)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        else {
-            continue;
-        };
+    for (ruta, ts, mut entry) in reclamos {
         let id = entry
             .get("id")
             .and_then(Value::as_str)
@@ -78,26 +70,28 @@ pub fn reconciliar(r: &mut impl Reconcilio, root: &Path, ahora: f64) {
         if !(matches!(status, "launching" | "uncertain") && pid.is_some_and(|p| !r.pid_vivo(p))) {
             continue;
         }
-        let mtime = std::fs::metadata(&ruta)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs_f64());
-        let vencida = vencida_op(&json!({
-            "cli_desde": entry.get("cli_desde"), "fase": entry.get("fase"),
-            "mtime": mtime, "ahora": ahora, "limite": LIMITE_CLI_S,
-        }))["vencida"]
-            .clone();
+        // The entry timestamp is the row `ts` (or the file mtime for a
+        // file-only claim): the same clock the file walk read, in seconds.
+        let mtime = crate::despertar_cuota::parsear_iso(&ts);
+        let vencida = vencida(
+            LIMITE_CLI_S,
+            ahora,
+            entry.get("cli_desde").and_then(Value::as_f64),
+            entry.get("fase").and_then(Value::as_str).unwrap_or(""),
+            mtime,
+        );
         let intentos = entry.get("intentos").and_then(Value::as_u64).unwrap_or(0);
-        let accion = accion_op(&json!({
-            "seguro": seguro, "intentos": intentos,
-            "maximos": REINTENTOS_INICIO, "vencida": vencida,
-        }));
+        let accion = accion(
+            seguro,
+            intentos as usize,
+            REINTENTOS_INICIO as usize,
+            vencida,
+        );
         let f = fase(&entry);
         let Some(m) = entry.as_object_mut() else {
             continue;
         };
-        if accion["accion"] == "devolver" {
+        if accion == "devolver" {
             for k in ["launcher_pid", "fase", "cli_desde"] {
                 m.remove(k);
             }
@@ -105,18 +99,24 @@ pub fn reconciliar(r: &mut impl Reconcilio, root: &Path, ahora: f64) {
             m.insert("status".into(), json!("pending"));
             m.insert("intentos".into(), json!(n));
             m.insert("error".into(), Value::Null);
-            let t = titulo_op(&json!({"ticket": m.get("ticket"), "id": id, "intentos": n}));
-            m.insert("title".into(), t["titulo"].clone());
-            let _ = r.escribir(&ruta, &entry);
+            let t = titulo(
+                m.get("ticket").and_then(Value::as_str).unwrap_or(""),
+                &id,
+                n as i64,
+            );
+            m.insert("title".into(), json!(t));
+            // Back to the queue as a transition: the single writer lands
+            // the `.json` row + file, then the claim file is retired.
             let destino = PathBuf::from(ruta.to_string_lossy().trim_end_matches(".claim"));
-            let _ = std::fs::rename(&ruta, &destino);
+            let _ = r.escribir(&destino, &entry);
+            let _ = std::fs::remove_file(&ruta);
             let ticket = entry.get("ticket").and_then(Value::as_str).unwrap_or("");
             r.avisar_pm(
                 &entry,
                 &format!("[aviso] {ticket}: el lanzador murió en fase {f} sin sesión; el pedido vuelve a la cola (intento {n})"),
             );
         } else {
-            let motivo = motivo_incierto_op(&json!({"fase": f}))["motivo"].clone();
+            let motivo = json!(motivo_incierto(&f));
             if m.get("error") == Some(&motivo) {
                 continue;
             }

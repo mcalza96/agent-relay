@@ -73,52 +73,15 @@ pub fn prs_mergeadas(root: &Path) -> HashSet<u64> {
 }
 
 /// `(pid, receipt)` of every legible `.delivery`, live or archived.
+///
+/// FUENTE-UNICA-R3 item 10: the enumeration is the single relay-log reader
+/// (`show_deliveries`: `.delivery` table rows unioned with the live and
+/// archived files, deduplicated by id with the row winning). The old walk
+/// listed a live+archived same-id pair twice; `prs_mergeadas` (a set) and
+/// `devoluciones` (a per-id lookup) see the same id set with each id once.
 pub fn recibos_de(root: &Path) -> Vec<(String, Value)> {
-    let lanzar = root.join(".lanzar");
-    let mut rutas = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&lanzar) {
-        rutas.extend(
-            rd.flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("delivery")),
-        );
-    }
-    let mut pila = vec![lanzar.join("archivo")];
-    while let Some(dir) = pila.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entrada in rd.flatten() {
-            let camino = entrada.path();
-            if camino.is_dir() {
-                pila.push(camino);
-            } else if camino.extension().and_then(|e| e.to_str()) == Some("delivery") {
-                rutas.push(camino);
-            }
-        }
-    }
-    rutas.sort();
-    rutas
-        .into_iter()
-        .filter_map(|ruta| {
-            let texto = std::fs::read_to_string(&ruta).ok()?;
-            let datos: Value = serde_json::from_str(&texto).ok()?;
-            if !datos.is_object() {
-                return None;
-            }
-            let pid = datos
-                .get("id")
-                .and_then(|v| v.as_str())
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    ruta.file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("")
-                        .to_string()
-                });
-            Some((pid, datos))
-        })
-        .collect()
+    let base = crate::receipt_base::base(root);
+    relay_log::show_deliveries(base.as_ref(), root)
 }
 
 /// Ticket state from the `STATUS.md` scan (`_estado_ticket`); `None` unreadable.

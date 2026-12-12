@@ -279,6 +279,39 @@ fn old_queued_receipt_with_a_live_queue_file_keeps_its_receipt() {
     assert_eq!(effects.notices.len(), 1);
 }
 
+/// FUENTE-UNICA-R3 item 9: a receipt with no stamp anywhere and no file
+/// still gets its stuck clock from the base row `ts`; without the base it
+/// would never expire (no file mtime to read).
+#[test]
+fn fileless_receipt_takes_its_stuck_clock_from_the_base_row() {
+    let (_dir, inbox) = mailbox();
+    let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('r1', ?1, 'h', '.delivery', '1970-01-01T00:00:00Z')",
+        [json!({"id": "r1", "status": "encolado"}).to_string()],
+    )
+    .unwrap();
+    drop(base);
+    // No created/ts/fecha on either side: only the row clock can expire it.
+    let receipt = json!({"id": "r1", "ticket": "T-9", "pm": "PM-q", "project": "/repo",
+                         "status": "encolado"});
+    let entry = json!({"id": "r1", "ticket": "T-9", "pm": "PM-q", "project": "/repo",
+                       "branch": "dev/r1", "base": "abc"});
+    let (_, effects) = run_in(
+        Fake::default(),
+        one("r1", receipt),
+        vec![("r1".into(), entry)],
+        NOW,
+        Effects::default(),
+        &inbox,
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "descartado");
+    assert!(effects.receipts["r1"]["motivo"]
+        .as_str()
+        .unwrap()
+        .starts_with("atascado: encolado"));
+}
+
 /// Both discard paths share one function: a stuck sweep writes exactly the
 /// shared terminal fields plus its own clock stamp.
 #[test]

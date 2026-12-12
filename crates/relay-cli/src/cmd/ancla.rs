@@ -13,7 +13,7 @@ use relay_board::ancla::{
     buzon_po, focus_dir, leer, lineas_pm, raiz_pendientes, texto_ancla, texto_turno,
 };
 use relay_board::ancla_check::revisar;
-use relay_core::entorno::{Entorno, Sistema};
+use relay_core::entorno::{exe_real, Entorno, Sistema};
 
 /// `[pendientes]` block framing (`board/pending.py`, ANCLA-CON-PENDIENTES).
 pub const TOPE_BLOQUE_BYTES: usize = 2 * 1024;
@@ -119,11 +119,12 @@ pub(crate) fn bloque(ent: &dyn Entorno, proyecto: &std::path::Path, buzon: &str)
 
 /// Pending block through the native `relay pendientes` child.
 ///
-/// Same binary (`current_exe`), same argv shape as the deleted
+/// Same binary ([`exe_real`]: the canonical path, so a symlinked `relay`
+/// still spawns the real one), same argv shape as the deleted
 /// `board/pending.py`: the RUST-70 port absorbed the module, so the Python
 /// fallback has no file to exec. A failed child degrades to `NO_CALCULADO`.
 fn hijo_pendientes(raiz: &std::path::Path, buzon: &str) -> Option<String> {
-    let binario = std::env::current_exe().ok()?;
+    let binario = exe_real()?;
     let mut cmd = std::process::Command::new(binario);
     cmd.arg("pendientes").arg(raiz);
     if !buzon.is_empty() {

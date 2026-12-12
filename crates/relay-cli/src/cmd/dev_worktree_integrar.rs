@@ -11,7 +11,7 @@
 use crate::args::flag;
 use relay_avisos::envio::{enviar, Envio};
 use relay_config::roles;
-use relay_core::entorno::Sistema;
+use relay_core::entorno::{exe_real, Sistema};
 use relay_engine::avisos_real::{config_de, EntornoReal};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::recibos::devs_procesados;
@@ -147,8 +147,7 @@ fn exigir_candados(git: &dyn Git, entry: &Value, data: &Value) -> Result<(), Str
 fn comprobar(root: &Path, id: &str, propio: &str) -> Result<(Value, Value, Value), String> {
     let git = GitCli;
     let entry = entrada(root, id, &git)?;
-    let data: Value =
-        recibo_escritor::leer_recibo(root, id).ok_or("falta una entrega con commit")?;
+    let data: Value = relay_log::receipt_at(root, id).ok_or("falta una entrega con commit")?;
     let nombre = previas(&entry, &data)?;
     exigir_candados(&git, &entry, &data)?;
     let ln = lineas::destino(root, nombre)
@@ -188,7 +187,7 @@ pub(crate) fn bloqueo_revert(
     };
     let entorno = EntornoReal {
         root: root.to_path_buf(),
-        relay: std::env::current_exe().ok(),
+        relay: exe_real(),
     };
     if let Err(e) = enviar(root, &envio, &entorno) {
         eprintln!("integrar: [bloqueo] no enviado ({e})");
@@ -242,7 +241,7 @@ pub fn integrar(root: &Path, id: &str, repo: &Path) -> Result<Value, String> {
         git.correr(project, &["push", "origin", texto(&ln, "branch")])
             .map_err(|e| e.to_string())?;
         crate::dev_worktree_integrar_pr::registrar_linea(root, id, pr, &head, repo)?;
-        proyectado = recibo_escritor::leer_recibo(root, id).unwrap_or(proyectado);
+        proyectado = relay_log::receipt_at(root, id).unwrap_or(proyectado);
     }
     Ok(proyectado)
 }
@@ -259,8 +258,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
     let resultado = (|| {
-        let repo = crate::raiz::raiz_repo()
-            .ok_or("no se encontró la raíz de agent-relay (scripts/cli/relay.py)")?;
+        let repo = crate::raiz::raiz_repo().ok_or(crate::raiz::ROOT_NOT_FOUND)?;
         anotar_candados_ok(&root, id, flag(args, "--candados-ok"))?;
         integrar(&root, id, &repo)
     })();

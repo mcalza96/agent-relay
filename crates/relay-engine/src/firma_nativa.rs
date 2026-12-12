@@ -22,11 +22,15 @@ fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 
 /// The receipts of PR `pr`: `(id, data)`; an unreadable one is `{}`.
 fn recibos_de_pr(root: &Path, pr: u64) -> Vec<(String, Value)> {
-    let todos = recibos::leer_recibos(root);
-    recibos::pedidos_de_pr(root, pr)
-        .into_iter()
+    let ids = crate::receipt_base::pedidos_de_pr(root, pr);
+    let docs = crate::receipt_base::docs_de(root, &ids);
+    ids.into_iter()
         .map(|id| {
-            let d = todos.get(&id).cloned().unwrap_or_else(|| json!({}));
+            let d = docs
+                .get(&id)
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| json!({}));
             (id, d)
         })
         .collect()
@@ -106,7 +110,7 @@ fn ui_en_diff(globs: &[String], datos: &Value, git: &dyn Git) -> bool {
         .any(|ruta| globs.iter().any(|g| relay_rules::red::fnmatch(g, ruta)))
 }
 
-/// Files changed by `sha` against `origin/main` (`None` when git cannot
+/// Paths changed by `sha` against `origin/main` (`None` when git cannot
 /// tell: the caller fails closed and treats the diff as protected).
 fn archivos_de_pr(project: &Path, sha: &str, git: &dyn Git) -> Option<Vec<String>> {
     let rango = format!("refs/remotes/origin/main...{sha}");
@@ -156,8 +160,7 @@ pub fn ui_de_pr(root: &Path, pr: u64, git: &dyn Git) -> Result<Option<bool>, Str
             "pide_preview": ticket_pide_preview(root, &d), "globs": globs,
         }));
     }
-    let r = crate::firma_ops::op_ui(&json!({"pr": pr, "declarado": declarado, "recibos": filas}))?;
-    Ok(r.get("ui").and_then(Value::as_bool))
+    Ok(crate::firma_ops::ui(pr, declarado, &filas))
 }
 
 /// PM brakes: a live `devuelve` on the delivered commit.
@@ -169,15 +172,7 @@ pub fn frenos(root: &Path, pr: u64) -> Result<Vec<String>, String> {
                    "revision": d.get("revision").filter(|r| r.is_object())})
         })
         .collect();
-    let r = crate::revisar::op_review_brakes(&json!({"recibos": lista}))?;
-    Ok(r["frenos"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|f| f.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default())
+    Ok(crate::revisar::frenos_sobre(&lista))
 }
 
 /// `(harness, session)` registered for the mailbox, if verified.
@@ -229,7 +224,7 @@ pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
         })
         .unwrap_or(true);
     let requeridas = firmar::politica_zonas(ui, toca, configuradas)?;
-    let registrado = recibos::head_registrado(j.root, j.pr)?;
+    let registrado = crate::receipt_base::head_registrado(j.root, j.pr)?;
     let frenos = frenos(j.root, j.pr)?;
     let filas: Vec<Map<String, Value>> = recibos::firmas_de_pr(j.gestion, j.pr);
     let buzon = |rol: &str| roles::buzon_de_rol(&mapa, rol).unwrap_or(rol).to_string();

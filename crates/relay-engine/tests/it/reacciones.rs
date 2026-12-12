@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::reacciones::{op_resume, resume, sesion_viva, Entrada, Resume};
+use relay_engine::reacciones::{resume, sesion_viva, Entrada, Resume};
 use serde_json::{json, Value};
 
 const TOPE: f64 = 600.0;
@@ -85,23 +85,16 @@ fn the_wait_resumes_once_its_dependency_closes() {
 }
 
 #[test]
-fn the_bridge_op_names_the_effect_and_requires_the_clock() {
-    let carga = |de: Value| {
-        json!({"datos": lanzado(), "de": de, "vivo": false, "inicio": 0.0,
-               "ahora": 10_000.0, "tope_s": TOPE})
-    };
+fn resume_typed_names_the_wait_effect() {
     assert_eq!(
-        op_resume(&carga(json!([]))).unwrap(),
-        json!({"efecto": "esperar", "tipo": "sin-causa", "de": null})
+        decide(lanzado(), json!([]), false, 0.0),
+        Some(Resume::Esperar { de: None })
     );
     assert_eq!(
-        op_resume(&carga(json!(["D"]))).unwrap(),
-        json!({"efecto": "esperar", "tipo": "ticket", "de": "D"})
-    );
-    let sin_reloj = json!({"datos": lanzado(), "tope_s": TOPE});
-    assert_eq!(
-        op_resume(&sin_reloj).unwrap_err(),
-        "reaccion.resume: falta ahora"
+        decide(lanzado(), json!(["D"]), false, 0.0),
+        Some(Resume::Esperar {
+            de: Some("D".to_string())
+        })
     );
 }
 

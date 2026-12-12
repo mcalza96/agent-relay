@@ -59,13 +59,3 @@ fn the_deadline_and_a_close_end_the_mandate() {
         .unwrap()
         .is_none());
 }
-
-#[test]
-fn nudges_count_the_same_list_in_a_row() {
-    let (_d, mut b) = base();
-    let m = mandato::abrir(&mut b, nuevo("claude", None)).unwrap();
-    assert_eq!(mandato::empujar(&mut b, &m.id, "a", "t1").unwrap(), 1);
-    assert_eq!(mandato::empujar(&mut b, &m.id, "a", "t2").unwrap(), 2);
-    assert_eq!(mandato::empujar(&mut b, &m.id, "b", "t3").unwrap(), 1);
-    assert_eq!(mandato::empujar(&mut b, &m.id, "b", "t4").unwrap(), 2);
-}

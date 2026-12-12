@@ -307,7 +307,7 @@ fn receta_falta_firma(c: &CasoFirma) -> String {
 }
 
 #[test]
-fn firmar_con_fila_viva_encola_una_vez_y_no_reporta_encolado_de_nuevo() {
+fn firmar_con_fila_viva_encola_una_vez_y_reporta_en_cola() {
     let c = caso_firma();
     let primera = firmar(&c, &c.head).unwrap();
     assert_eq!(
@@ -315,10 +315,15 @@ fn firmar_con_fila_viva_encola_una_vez_y_no_reporta_encolado_de_nuevo() {
         json!({"estado": "merge-encolado", "gate_pedido": "G-1"}),
         "{primera}"
     );
-    // La segunda firma (el mismo head ya firmado) ve la fila viva: no
-    // encola de nuevo y no devuelve `merge-encolado` con solo verla.
+    // The second signature (same head already signed) sees the live row:
+    // it does not enqueue again, and reports `en-cola` instead of omitting
+    // merge_auto (FIRMA-CUBRE-SYNC criterion 3).
     let segunda = firmar(&c, &c.head).unwrap();
-    assert!(segunda.get("merge_auto").is_none(), "{segunda}");
+    assert_eq!(
+        segunda["merge_auto"],
+        json!({"estado": "en-cola", "gate_pedido": "G-1"}),
+        "{segunda}"
+    );
     let filas = filas_cola(&c);
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].estado, "encolado");

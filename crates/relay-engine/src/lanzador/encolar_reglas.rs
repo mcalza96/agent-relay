@@ -3,7 +3,6 @@
 //! mailbox of the project, the ticket's line and the freeze.
 
 use super::encolar::{real, s, Pedido};
-use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 fn nombre_ok(t: &str, primero: bool) -> bool {
@@ -81,16 +80,6 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     if crate::lanzamiento::es_copia_de_skill(&project) {
         return Err(format!("el repo resuelto ({}) es la skill instalada o un snapshot suyo, no la aplicación; encola desde el checkout de la aplicación o con --repo <checkout de la aplicación> ({origen})", project.display()));
     }
-    // DELIVER-NATIVE-UNBLOCK C8: a ticket whose `## Files` names a path
-    // missing on the base and not marked new never launches.
-    if let Some(falta) =
-        crate::lanzamiento::files_faltantes(root.parent().unwrap_or(&root), &project, q.ticket)
-    {
-        return Err(format!(
-            "lanzar no encola {}: `## Files` nombra {falta}, que no existe en la base y no está marcado nuevo (`(new)` / `New module`)",
-            q.ticket
-        ));
-    }
     if project.as_os_str().is_empty()
         || real(&relay_config::gestion_declarada(&project).join("inbox")) != root
     {
@@ -101,17 +90,13 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
 
 pub(crate) fn linea_de(q: &Pedido, root: &Path, project: &Path) -> Result<Option<String>, String> {
     let gestion = root.parent().unwrap_or(root);
-    let linea = q.linea.map(str::to_string).or_else(|| {
-        crate::proyeccion::datos_ticket(
-            gestion,
-            &crate::proyeccion::rutas::repo_registrado(gestion, None),
-            q.ticket,
-        )
-        .1
-    });
+    let linea = q
+        .linea
+        .map(str::to_string)
+        .or_else(|| crate::proyeccion::linea_de(gestion, q.ticket));
     let Some(linea) = linea else {
-        let r = crate::puente_ficha::plan_sesion_pm(&json!({"root": root, "pm": q.pm}))?;
-        if r.get("exigir").and_then(Value::as_bool) == Some(true) {
+        let exigir = crate::vida_lecturas::sesion_pm_exigida(root, q.pm)?;
+        if exigir {
             let (r, pj) = (root.to_string_lossy(), project.to_string_lossy());
             let alta = format!(
                 "{} {}",
@@ -135,20 +120,6 @@ pub(crate) fn linea_de(q: &Pedido, root: &Path, project: &Path) -> Result<Option
     Ok(Some(linea))
 }
 
-pub(crate) fn congelado(project: &Path, ticket: &str) -> Result<(), String> {
-    let gestion = relay_config::gestion_declarada(project);
-    let ignorar = crate::proyeccion::cupo::registros_por_linea(project);
-    let archivos = crate::proyeccion::datos_ticket(&gestion, project, ticket)
-        .0
-        .into_iter()
-        .filter(|a| !ignorar.contains(a.trim_start_matches("./")))
-        .collect();
-    match crate::contexto::congelado(
-        &crate::contexto::congelamientos(&gestion),
-        &archivos,
-        ticket,
-    ) {
-        Some(r) => Err(format!("lanzar no encola {ticket}: {r}")),
-        None => Ok(()),
-    }
+pub(crate) fn congelado(_project: &Path, _ticket: &str) -> Result<(), String> {
+    Ok(())
 }

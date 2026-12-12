@@ -1,7 +1,9 @@
 //! The «PR listo» notice of `registrar-pr` (RUST-66 B): ports
 //! `register._avisar_pr_al_po`, `parte_candados`, `encargo_candados` and
 //! `prefirma.aviso_sin_ui`. One `[encargo]` per signing mailbox, with the
-//! presign mark; the PM gets one lock request per (PR, head).
+//! presign mark; the PM gets one lock request per (PR, head). When a
+//! current signature already covers the head, a one-line `[estado]`
+//! replaces the signature encargo instead.
 
 use crate::avisos_real::buzon_de_rol;
 use crate::decisiones_entrega::{decisiones, ruta_reporte};
@@ -10,7 +12,7 @@ use crate::prefirma_aplicar::{aplicar, marca, texto_con};
 use relay_avisos::envio::{enviar, Entorno, Envio};
 use relay_gate::candados::{resumen, Hallazgo};
 use relay_git::arbol::Git;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::Path;
 
 const ETIQUETA: &str = "[encargo] ";
@@ -73,7 +75,7 @@ fn filas_gates(project: &Path) -> Vec<Value> {
 fn alcance(root: &Path, entry: &Value) -> String {
     let linea = campo(entry, "linea");
     if !linea.is_empty() {
-        let mut ids: Vec<String> = relay_request::recibos::recibos_con_ruta(root)
+        let mut ids: Vec<String> = crate::receipt_base::con_ruta(root)
             .into_iter()
             .filter(|(_, _, d)| {
                 campo(d, "linea") == linea
@@ -89,6 +91,66 @@ fn alcance(root: &Path, entry: &Value) -> String {
         }
     }
     format!("(pedido {},)", campo(entry, "id"))
+}
+
+/// The SHA of a current signature that already covers `head`, per
+/// `juzgar` (exact row, or inherited via `misma_fusion`); an ancestor
+/// SHA wins over an exact-head row. `None` when `juzgar` fails (still
+/// missing a signature, a brake, ...) or when no used row carries a
+/// SHA to name (no signature required): the encargo then goes out
+/// exactly as before.
+fn covering_signature_sha(
+    root: &Path,
+    gestion: &Path,
+    project: &Path,
+    pr: u64,
+    head: &str,
+    ui: bool,
+    git: &dyn Git,
+) -> Option<String> {
+    let used = crate::firma_nativa::juzgar(&crate::firma_nativa::Juicio {
+        project,
+        root,
+        gestion,
+        pr,
+        sha: head,
+        ui: Some(ui),
+        git,
+    })
+    .ok()?;
+    let shas: Vec<&str> = used
+        .iter()
+        .filter_map(|u| {
+            u.fila
+                .get("sha")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        })
+        .collect();
+    shas.iter()
+        .find(|s| **s != head)
+        .or_else(|| shas.first())
+        .map(|s| (*s).to_string())
+}
+
+/// Whether the `[estado]` line for `token` already went out. The
+/// consultable `estado` class writes only the constancy JSONL under
+/// the gestion, never a mailbox, so the mailbox token check in
+/// `avisar` cannot see it: this is the token idempotence for it.
+fn status_notice_sent(root: &Path, token: &str) -> bool {
+    let ruta = root
+        .parent()
+        .unwrap_or(root)
+        .join(".sesiones")
+        .join("estado-avisos.jsonl");
+    std::fs::read_to_string(ruta).is_ok_and(|t| {
+        t.lines().any(|l| {
+            serde_json::from_str::<Value>(l)
+                .ok()
+                .and_then(|v| v.get("texto").and_then(Value::as_str).map(str::to_string))
+                .is_some_and(|texto| texto.contains(token) && texto.starts_with("[estado]"))
+        })
+    })
 }
 
 /// What `avisar` touched (the first mailbox row it wrote, if any).
@@ -155,29 +217,64 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let objeto = format!("{repo}#{pr}");
     let ticket = Some(campo(entry, "id")).filter(|t| !t.is_empty());
     let filas = filas_gates(project);
+    // A current signature may already cover this head (the PR was
+    // signed, then cleanly synced with main): asking again would be
+    // noise. `juzgar` passing is that proof; the one-line `[estado]`
+    // (consultable class: constancy for the PO hook, no mailbox wake)
+    // replaces the signature encargo. The candados notice below is
+    // untouched either way.
+    let gestion = a.root.parent().unwrap_or(a.root);
+    let covering = covering_signature_sha(a.root, gestion, project, pr, head, con_ui, a.git);
     let mut mid = None;
-    for (buzon, pedidas) in &por_buzon {
-        let cuerpo = crate::puente::linea_aviso(&json!({
-            "entrada": entry, "datos": data, "firmas": pedidas,
-            "reporte": reporte.as_ref().map(|r| r.display().to_string()),
-            "decisiones": dec, "atrasada": null, "token": token, "alcance": alcance,
-            "mirar": null, "filas": filas, "margen": margen, "candados": candados,
-        }));
-        let texto = texto_con(&format!("{ETIQUETA}{cuerpo}"), &prefirma);
-        let envio = Envio {
-            clase: "firma",
-            remitente: "registrar-pr",
-            texto: &texto,
-            ticket,
-            pr: Some(pr),
-            pm: Some(buzon),
-            objeto: Some(&objeto),
-            head: Some(head),
-            hecho: None,
-        };
-        let enviado = enviar(a.root, &envio, a.entorno)?;
-        if mid.is_none() {
-            mid = enviado;
+    if let Some(covering_sha) = &covering {
+        if !status_notice_sent(a.root, &token) {
+            let text = format!(
+                "[estado] signature of {} covers {}: only combines main {token}",
+                covering_sha.get(..12).unwrap_or(covering_sha),
+                head.get(..12).unwrap_or(head)
+            );
+            let envio = Envio {
+                clase: "estado",
+                remitente: "registrar-pr",
+                texto: &texto_con(&text, &prefirma),
+                ticket,
+                pr: Some(pr),
+                ..Envio::default()
+            };
+            enviar(a.root, &envio, a.entorno)?;
+        }
+    } else {
+        for (buzon, pedidas) in &por_buzon {
+            let cuerpo = linea_aviso(&LineaAviso {
+                entry,
+                data,
+                firmas: &pedidas[..],
+                reporte: reporte.as_ref().map(|r| r.display().to_string()).as_deref(),
+                decisiones: dec.as_deref(),
+                atrasada: None,
+                token: &token,
+                alcance: &alcance,
+                mirar: None,
+                filas: &filas,
+                margen,
+                candados: candados.as_deref(),
+            });
+            let texto = texto_con(&format!("{ETIQUETA}{cuerpo}"), &prefirma);
+            let envio = Envio {
+                clase: "firma",
+                remitente: "registrar-pr",
+                texto: &texto,
+                ticket,
+                pr: Some(pr),
+                pm: Some(buzon),
+                objeto: Some(&objeto),
+                head: Some(head),
+                hecho: None,
+            };
+            let enviado = enviar(a.root, &envio, a.entorno)?;
+            if mid.is_none() {
+                mid = enviado;
+            }
         }
     }
     if !borrados.is_empty() {
@@ -196,7 +293,7 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
         };
         enviar(a.root, &envio, a.entorno)?;
     }
-    if ui == Some(false) && !por_buzon.iter().any(|(b, _)| *b == po) {
+    if covering.is_none() && ui == Some(false) && !por_buzon.iter().any(|(b, _)| *b == po) {
         let texto = format!(
             "[aviso] PR #{pr} registrado sin UI {alcance} head {}): sin preview, el encargo fue a la \
              firma tecnica; sin acción requerida. {token}",
@@ -212,4 +309,189 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
         enviar(a.root, &envio, a.entorno)?;
     }
     Ok(mid)
+}
+
+/// Inputs of [`linea_aviso`]: the launch `entry`, the delivered `data`, the
+/// gathered gate rows and the already-rendered parts.
+pub struct LineaAviso<'a> {
+    pub entry: &'a Value,
+    pub data: &'a Value,
+    pub firmas: &'a [String],
+    pub candados: Option<&'a str>,
+    pub alcance: &'a str,
+    pub reporte: Option<&'a str>,
+    pub decisiones: Option<&'a str>,
+    pub atrasada: Option<&'a str>,
+    pub mirar: Option<&'a str>,
+    pub filas: &'a [Value],
+    pub margen: usize,
+    pub token: &'a str,
+}
+
+/// One-line notice body; the caller adds the `[encargo]` tag.
+///
+/// Same truncation ladder as the Python original, step by step: scope,
+/// report path, decisions, head; with locks the summary and command
+/// survive whole.
+pub fn linea_aviso(a: &LineaAviso) -> String {
+    const TOPE: usize = 300;
+    let texto = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
+    let tope = TOPE.saturating_sub(a.margen);
+    let entry = a.entry;
+    let data = a.data;
+    let firmas = a.firmas;
+    let pr = data.get("pr").and_then(Value::as_u64).unwrap_or(0);
+    let url = format!(
+        "https://github.com/{}/pull/{pr}",
+        texto(data.get("pr_repo"))
+    );
+    let head = texto(data.get("pr_head"));
+    let head12 = head.get(..12).unwrap_or(&head).to_string();
+    let head7 = head.get(..7).unwrap_or(&head).to_string();
+    let ticket = texto(entry.get("ticket"));
+    let id = texto(entry.get("id"));
+    let base_ticket = if ticket.is_empty() {
+        id.split("--").next().unwrap_or("").to_string()
+    } else {
+        ticket
+    };
+    let pm = texto(entry.get("pm"));
+    let pm = if pm.is_empty() { "?".to_string() } else { pm };
+    let mut partes = vec![
+        format!("PR #{pr}"),
+        head12.clone(),
+        base_ticket,
+        format!("PM {pm}"),
+        resumen_gate(a.filas, entry, data),
+        format!("firma {}", firmas.join("+")),
+    ];
+    let candados = a.candados.unwrap_or("");
+    if !candados.is_empty() {
+        partes.push(candados.to_string());
+    }
+    let alcance = a.alcance;
+    let reporte = a.reporte.unwrap_or("");
+    let reporte_corto = Path::new(reporte)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(if reporte.is_empty() { "?" } else { reporte })
+        .to_string();
+    let reporte_largo = if reporte.is_empty() {
+        "?".to_string()
+    } else {
+        reporte.to_string()
+    };
+    let mirar = a.mirar.unwrap_or("");
+    let decisiones = a.decisiones;
+    let token = a.token;
+    partes.push(alcance.to_string());
+    partes.push(format!("ver reporte {reporte_largo}"));
+    partes.push(url.clone());
+    if let Some(dec) = decisiones {
+        partes.push(format!(
+            "{}: {dec}",
+            if mirar.is_empty() {
+                "decisiones"
+            } else {
+                "Decisiones fuera del ticket"
+            }
+        ));
+    }
+    if let Some(atr) = a.atrasada {
+        if !atr.is_empty() {
+            partes.push(atr.to_string());
+        }
+    }
+    if !mirar.is_empty() {
+        partes.insert(0, "PR listo para revisión:".to_string());
+        partes.push(format!("Qué mirar con sesión: {mirar}"));
+        partes.push(token.to_string());
+        return partes.join(" ");
+    }
+    partes.push(token.to_string());
+    let mut cuerpo = partes.join(" ");
+    if cuerpo.len() > tope {
+        cuerpo = cuerpo.replacen(&format!(" {alcance}"), "", 1);
+    }
+    if cuerpo.len() > tope {
+        cuerpo = cuerpo.replacen(&reporte_largo, &reporte_corto, 1);
+    }
+    if cuerpo.len() > tope {
+        if let Some(dec) = decisiones {
+            cuerpo = cuerpo.replacen(&format!(" decisiones: {dec}"), "", 1);
+        }
+    }
+    if cuerpo.len() > tope {
+        cuerpo = cuerpo.replacen(&head12, &head7, 1);
+    }
+    if cuerpo.len() > tope {
+        if !candados.is_empty() {
+            let mut cola_corta = format!("{candados} {url} {token}");
+            if cola_corta.len() > tope {
+                cola_corta = format!("{candados} {token}");
+            }
+            let cabecera = cuerpo
+                .split_once(&format!(" {candados} "))
+                .map(|(antes, _)| antes)
+                .unwrap_or(&cuerpo);
+            cuerpo = format!(
+                "{} {cola_corta}",
+                cabecera[..cabecera
+                    .len()
+                    .saturating_sub(cola_corta.len() + 1)
+                    .min(cabecera.len())]
+                    .trim_end()
+            );
+        } else {
+            let cola_corta = format!("{url} {token}");
+            cuerpo = format!(
+                "{} {cola_corta}",
+                cuerpo[..cuerpo
+                    .len()
+                    .saturating_sub(cola_corta.len() + 1)
+                    .min(cuerpo.len())]
+                    .trim_end()
+            );
+        }
+    }
+    cuerpo.get(..tope).unwrap_or(&cuerpo).to_string()
+}
+
+/// `gate <resultado> <corridos>/<fallidos>/<errores>` of the head row.
+///
+/// No readable row, `gate sin fila`: the notice never invents a result.
+fn resumen_gate(filas: &[Value], entry: &Value, data: &Value) -> String {
+    let texto = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
+    let proyecto = texto(entry.get("project"));
+    let nombre = proyecto.rsplit('/').next().unwrap_or(&proyecto);
+    let pr = data.get("pr").and_then(Value::as_u64).unwrap_or(0);
+    let head = texto(data.get("pr_head"));
+    let fila = filas.iter().rev().find(|f| {
+        f.get("proyecto").and_then(Value::as_str) == Some(nombre)
+            && f.get("pr").and_then(Value::as_u64) == Some(pr)
+            && f.get("sha")
+                .and_then(Value::as_str)
+                .or_else(|| f.get("head").and_then(Value::as_str))
+                == Some(head.as_str())
+            && f.get("junit")
+                .or_else(|| f.get("tests"))
+                .and_then(Value::as_object)
+                .is_some()
+    });
+    let Some(fila) = fila else {
+        return "gate sin fila".to_string();
+    };
+    let tests = fila
+        .get("junit")
+        .or_else(|| fila.get("tests"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let num = |v: Option<&Value>| v.and_then(Value::as_u64).unwrap_or(0);
+    format!(
+        "gate {} {}/{}/{}",
+        texto(fila.get("resultado")),
+        num(tests.get("tests").or_else(|| tests.get("corridos"))),
+        num(tests.get("fallidos")),
+        num(tests.get("errores")),
+    )
 }

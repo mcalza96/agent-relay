@@ -17,7 +17,6 @@
 use std::collections::HashMap;
 
 use relay_core::entorno::Proceso;
-use serde_json::Value;
 use thiserror::Error;
 
 use crate::cupo::{Cupo, Rechazo};
@@ -149,35 +148,5 @@ impl<P: Proceso> Supervisor<P> {
             self.cupo.liberar(sesion);
         }
         libres
-    }
-}
-
-/// Serves the `motor` bridge ops owned by this ticket; `Err` names the
-/// unknown op for the caller log. The JSON plumbing lives in [`crate::ops`];
-/// the decisions live here, in [`crate::cupo`] and in [`crate::adoptar`].
-pub fn ops(op: &str, payload: &Value) -> Result<Value, String> {
-    match op {
-        "pid.clasificar" => Ok(crate::ops::clasificar_op(payload)),
-        "procesos.parsear_tabla" => Ok(crate::ops::parsear_tabla_op(payload)),
-        "procesos.script_en" => Ok(crate::ops::script_en_op(payload)),
-        "procesos.por_ejecutable" => Ok(crate::ops::por_ejecutable_op(payload)),
-        "procesos.base" => Ok(crate::ops::base_op(payload)),
-        "procesos.contar_relay" => Ok(crate::ops::contar_relay_op(payload)),
-        "reserva.titulo" => Ok(crate::ops::titulo_op(payload)),
-        "reserva.vencida" => Ok(crate::ops::vencida_op(payload)),
-        "reserva.accion" => Ok(crate::ops::accion_op(payload)),
-        "reserva.motivo_incierto" => Ok(crate::ops::motivo_incierto_op(payload)),
-        "worktree.gitdir_de" => Ok(crate::ops::gitdir_de_op(payload)),
-        "worktree.validar" => Ok(crate::ops::validar_op(payload)),
-        "worktree.barrido" => Ok(crate::ops::barrido_op(payload)),
-        "worktree.clasificar" => Ok(crate::ops_worktree::worktree_clasificar_op(payload)),
-        "worktree.retiro" => Ok(crate::ops_worktree::worktree_retiro_op(payload)),
-        "worktree.buzones" => Ok(crate::ops_worktree::buzones_op(payload)),
-        "worktree.topes" => Ok(crate::ops_worktree::topes_op(payload)),
-        "worktree.config_valida" => Ok(crate::ops_worktree::config_valida_op(payload)),
-        "cupo.puede_lanzar" => crate::cupo::op_puede_lanzar(payload),
-        "adoptar.filtrar" => crate::adoptar::op_filtrar(payload),
-        "reaccion.resume" => crate::reacciones::op_resume(payload),
-        _ => Err(format!("motor: op desconocida ({op})")),
     }
 }

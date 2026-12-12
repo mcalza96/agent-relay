@@ -327,11 +327,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 fn receipt_of(root: &Path, id: &str) -> Option<Value> {
-    let pid = relay_core::ids::PedidoId::nuevo(id).ok()?;
-    let ruta = relay_request::recibo_escritor::ruta_recibo(root, &pid);
-    std::fs::read_to_string(&ruta)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+    crate::receipt_base::show(root, id)
 }
 
 /// The launch entry and receipt of one request, if both still match.
@@ -560,30 +556,6 @@ pub fn plan_sweep(
     rows
 }
 
-/// Bridge op `recursos.delivered`: `{root, id}` → `{freed, kept[, pids]}`.
-pub fn op_delivered(payload: &Value) -> Result<Value, String> {
-    let root = payload.get("root").and_then(Value::as_str).unwrap_or("");
-    let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
-    if root.is_empty() || id.is_empty() {
-        return Err("recursos.delivered: falta root o id".to_string());
-    }
-    Ok(on_delivered(Path::new(root), id, &relay_git::arbol::GitCli))
-}
-
-/// Bridge op `recursos.superseded`: `{root, id}` → `{freed, kept}`.
-pub fn op_superseded(payload: &Value) -> Result<Value, String> {
-    let root = payload.get("root").and_then(Value::as_str).unwrap_or("");
-    let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
-    if root.is_empty() || id.is_empty() {
-        return Err("recursos.superseded: falta root o id".to_string());
-    }
-    Ok(on_superseded(
-        Path::new(root),
-        id,
-        &relay_git::arbol::GitCli,
-    ))
-}
-
 /// Terminal receipts whose worktree outlived its transition effect.
 ///
 /// The effect runs on the transition, but fails closed while the dev's
@@ -615,7 +587,7 @@ pub fn reconcile_terminal(root: &Path, git: &dyn Git) -> Vec<String> {
 /// Receipts by request id for the sweep.
 #[must_use]
 pub fn receipts_by_id(root: &Path) -> BTreeMap<String, Value> {
-    relay_request::recibos::leer_recibos(root)
+    crate::receipt_base::todos(root)
 }
 
 /// Status of one request receipt, if it has one.
