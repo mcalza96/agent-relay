@@ -244,3 +244,78 @@ fn local_role_does_not_invalidate_tree() {
     assert_eq!(report.outcome, Outcome::Ok);
     assert_eq!(book(g.path())[0]["resultado"], "ok-incremental");
 }
+
+/// A commit that only touches code on top of `base`.
+fn commit_de_codigo(p: &Path) {
+    std::fs::write(p.join("codigo.txt"), "x\n").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "solo codigo"]);
+}
+
+/// Drift the base already carries (a new generator template, main not yet
+/// regenerated) does not reject a delivery that leaves `.agent-relay/` as
+/// it found it (2026-12-12: six mcview deliveries red on FLUJO.md).
+#[test]
+fn desfase_heredado_de_la_base_no_rechaza_la_seleccion() {
+    let (p, g) = repo_vigente(
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+    );
+    envilecer(p.path());
+    let base = head(p.path());
+    commit_de_codigo(p.path());
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        base: Some(base),
+        class: "mejora".to_string(),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, p.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+}
+
+#[test]
+fn desfase_heredado_de_la_base_no_rechaza_la_completa() {
+    let (p, g) =
+        repo_vigente("gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n");
+    envilecer(p.path());
+    let base = head(p.path());
+    commit_de_codigo(p.path());
+    let req = FullRequest {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        gate_base: Some(base),
+        class: "mejora".to_string(),
+        stage: Some("mergear".to_string()),
+        ..FullRequest::default()
+    };
+    let report = full(&req, &GitCli, p.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+}
+
+/// A delivery that touched `.agent-relay/` and left it stale is still the
+/// delivery's own drift, even over a stale base.
+#[test]
+fn desfase_propio_sobre_base_vigente_sigue_rechazado() {
+    let (p, g) = repo_vigente(
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+    );
+    let base = head(p.path());
+    envilecer(p.path());
+    let req = Request {
+        project: p.path().to_path_buf(),
+        gestion: g.path().to_path_buf(),
+        head: head(p.path()),
+        base: Some(base),
+        class: "mejora".to_string(),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, p.path()).unwrap();
+    assert!(
+        matches!(report.outcome, Outcome::Red { .. }),
+        "{:?}",
+        report.outcome
+    );
+}

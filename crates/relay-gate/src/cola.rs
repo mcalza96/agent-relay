@@ -216,6 +216,18 @@ pub fn head_de(p: &Entrada) -> Option<&str> {
     fila_head(p)
 }
 
+/// Validates the `## Transiciones` section of a delivery row's report
+/// (MAQUINA-CONTRATO-C). The single pure check lives in
+/// `relay_core::maquina::report_transitions` and its one Spanish rendering
+/// next to `TransitionsError` (`render_refusal_es`, the same one
+/// `registrar-pr` validation uses); this only forwards the verdict as a
+/// gate rejection reason. `shown` names the report for the reader.
+pub fn require_report_transitions(report: &str, shown: &str) -> Result<(), Error> {
+    relay_core::maquina::report_transitions(report)
+        .map(|_| ())
+        .map_err(|e| Error::Payload(format!("gate: {}", e.render_refusal_es(Some(shown)))))
+}
+
 fn es_verdad(v: &Value) -> bool {
     match v {
         Value::Bool(b) => *b,
