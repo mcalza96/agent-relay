@@ -21,17 +21,6 @@ pub enum Motivo {
     Espera { detalle: String },
     /// A freeze decision covers one of its files.
     Congelado { texto: String },
-    /// Its files clash across several open lines.
-    SolapeLineas { lineas: Vec<String> },
-    /// Its files clash inside one open line (or with no line at all).
-    EsperaEnLinea {
-        ticket: String,
-        linea: Option<String>,
-    },
-    /// The clashing line already holds five integrated requests.
-    LineaLlena { linea: String },
-    /// No files declared.
-    SinArchivos,
     /// The ticket is a seed (`estado: semilla`): detail it first.
     Semilla { ticket: String },
     /// A non-first sibling with an empty `Depende` cell.
@@ -66,15 +55,6 @@ impl Motivo {
             }
             Motivo::Espera { detalle } => detalle.clone(),
             Motivo::Congelado { texto } => texto.clone(),
-            Motivo::SolapeLineas { lineas } => {
-                format!("solapa en líneas abiertas {}", lineas.join(", "))
-            }
-            Motivo::EsperaEnLinea { ticket, linea } => match linea {
-                None => format!("espera a {ticket}"),
-                Some(nombre) => format!("espera a {ticket} en la línea {nombre}"),
-            },
-            Motivo::LineaLlena { linea } => format!("línea {linea} llena"),
-            Motivo::SinArchivos => "sin archivos declarados".to_string(),
             Motivo::Semilla { ticket } => format!(
                 "{ticket} es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar"
             ),

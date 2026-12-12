@@ -49,7 +49,7 @@ fn ticket(gestion: &Path, id: &str, cabecera: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join(format!("{id}.md")),
-        format!("# {id}\n\n{cabecera}\n\n## Files\n"),
+        format!("# {id}\n\n{cabecera}\n"),
     )
     .unwrap();
 }

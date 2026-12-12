@@ -465,7 +465,7 @@ fn only_an_unread_answer_that_closed_an_obligation_is_a_closer() {
         inbox,
         "PM-x",
         "claude",
-        "[bloqueo] B sin Files",
+        "[bloqueo] B sin línea",
         None,
     ));
     id_of(&send(inbox, "PM-x", "claude", "[respuesta] suelta", None));

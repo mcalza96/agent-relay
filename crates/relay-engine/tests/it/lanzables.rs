@@ -93,15 +93,7 @@ fn paridad_con_el_snapshot_python() {
         let got = por_ticket
             .get(ticket)
             .unwrap_or_else(|| panic!("falta {ticket}"));
-        for clave in [
-            "motivo",
-            "pm",
-            "files",
-            "linea",
-            "avisar",
-            "cumplidas",
-            "alertas",
-        ] {
+        for clave in ["motivo", "pm", "linea", "avisar", "cumplidas", "alertas"] {
             assert_eq!(
                 serde_json::to_value(got).unwrap().get(clave),
                 fila.get(clave),
@@ -124,7 +116,6 @@ fn candidato(ticket: &str) -> Candidato {
         espera: Vec::new(),
         avisar: None,
         congelado: None,
-        archivos: vec!["src/a.py".to_string()],
         linea_declarada: Some("linea-0".to_string()),
         semilla: false,
         hijo: None,
@@ -221,11 +212,7 @@ fn motivo_espera_pendiente() {
 fn motivo_sin_cupo_cierra_las_lanzables() {
     // `lanzables()` en Python: todo motivo de cupo que empieza con `sin cupo`
     // se publica exactamente como `sin cupo`; el texto de parte justa sobrevive.
-    let bloqueado = {
-        let mut c = candidato("T-0");
-        c.archivos = Vec::new();
-        c
-    };
+    let bloqueado = candidato("T-0");
     let filas = evaluar(&Proyeccion {
         candidatos: vec![bloqueado, candidato("T-1")],
         cupo: Cupo {
@@ -312,13 +299,12 @@ fn partes_pendientes_siguen_candidatas_con_entrega_en_main() {
     .unwrap();
     std::fs::write(
         epic.join("tickets").join("T-2.md"),
-        "# T-2\n\n## Partes\n\n- p1 — depende: —\n- p2 — depende: OTRO-CERRADO\n\n\
-         ## Files\n\n- `scripts/t2.py`\n",
+        "# T-2\n\n## Partes\n\n- p1 — depende: —\n- p2 — depende: OTRO-CERRADO\n",
     )
     .unwrap();
     std::fs::write(
         epic.join("tickets").join("OTRO-CERRADO.md"),
-        "# OTRO-CERRADO\n\n## Files\n\n- `scripts/x.py`\n",
+        "# OTRO-CERRADO\n",
     )
     .unwrap();
     std::fs::write(gestion.join("inbox").join("PM-a.md"), "").unwrap();
@@ -462,18 +448,9 @@ fn semilla_e_hijo_fuera_de_orden_frenan_con_su_motivo() {
     )
     .unwrap();
     for (id, texto) in [
-        (
-            "SEM-1",
-            "# SEM-1\n\nclase: bug\n\nestado: semilla\n\n## Files\n\n- `src/s.py`\n",
-        ),
-        (
-            "H-A",
-            "# H-A\n\n**Madre:** `epic-x/tickets/MADRE.md`\n\n## Files\n\n- `src/ha.py`\n",
-        ),
-        (
-            "H-B",
-            "# H-B\n\n**Madre:** `epic-x/tickets/MADRE.md`\n\n## Files\n\n- `src/hb.py`\n",
-        ),
+        ("SEM-1", "# SEM-1\n\nclase: bug\n\nestado: semilla\n"),
+        ("H-A", "# H-A\n\n**Madre:** `epic-x/tickets/MADRE.md`\n"),
+        ("H-B", "# H-B\n\n**Madre:** `epic-x/tickets/MADRE.md`\n"),
     ] {
         std::fs::write(epic.join("tickets").join(format!("{id}.md")), texto).unwrap();
     }

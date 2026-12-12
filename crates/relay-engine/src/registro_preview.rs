@@ -9,10 +9,10 @@ use crate::lanzamiento;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_git::github::pulls;
+use relay_request::integrar_reglas::identidad_contradice;
 use relay_request::recibo_escritor::{self, Cambio};
-use relay_request::register_pr::validacion::{entrega_corresponde, validar_registro, Observada};
+use relay_request::register_pr::validacion::{validar_registro, Observada};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
 use std::path::Path;
 
 fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
@@ -54,27 +54,6 @@ pub fn integrado(
     Ok(!lineas.is_empty() && lineas.iter().all(|l| l.starts_with("- ")))
 }
 
-fn plano(v: &Value) -> BTreeMap<String, String> {
-    [
-        "id",
-        "project",
-        "branch",
-        "base",
-        "gestion",
-        "directory",
-        "session",
-    ]
-    .iter()
-    .filter_map(|k| {
-        let x = v.get(*k)?;
-        Some((
-            (*k).to_string(),
-            x.as_str().map_or_else(|| x.to_string(), str::to_string),
-        ))
-    })
-    .collect()
-}
-
 /// The PR fields observed for `data` (`pr`, `pr_repo`, `pr_branch`,
 /// `pr_head`, `pr_title`, maybe `pr_reemplazado`).
 pub fn observar(
@@ -84,7 +63,9 @@ pub fn observar(
     git: &dyn Git,
     forja: &dyn GitHub,
 ) -> Result<Map<String, Value>, String> {
-    entrega_corresponde(&plano(entry), &plano(data))?;
+    if identidad_contradice(entry, data) {
+        return Err("la entrega no corresponde al lanzamiento".into());
+    }
     let project = Path::new(texto(entry, "project").unwrap_or_default());
     let repo = project.to_string_lossy();
     let ver = |n: u64| pulls::identidad(forja, &repo, n, false).map_err(|e| e.to_string());

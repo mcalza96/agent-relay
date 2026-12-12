@@ -101,7 +101,7 @@ command, and an output. «It was slow» is not a lesson.
 - **A launcher must make one request one launch.** A plugin that retried every 60 seconds with a
   claim that was not atomic started 6 devs on the same ticket, and they undid each other's files.
   Claim by an atomic rename, and test it with a double of the binary.
-- **Files every agent reads each turn must be bounded.** Mailboxes, the wake log, `STATUS.md` and
+- **The files every agent reads each turn must be bounded.** Mailboxes, the wake log, `STATUS.md` and
   the focus tables grow forever, and their cost is paid on every read (`STATUS.md`: 555 reads in a
   day). `relay archivar` archiva buzones y logs en el barrido; STATUS y focus requieren
   `--tableros` manual, sin editores concurrentes (decisión del dueño, 2026-11-06). When ids are

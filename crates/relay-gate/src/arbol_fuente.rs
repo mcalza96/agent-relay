@@ -143,7 +143,7 @@ pub fn contenidos(f: &Fuente) -> BTreeMap<String, String> {
          **Worktree:** el dev entrega un commit; no hace push, PR ni \
          merge.\n3. **Gate:** la suite completa corre una vez por árbol en \
          `entregar`, `registrar-pr` y `mergear`; el dev corre solo los tests \
-         de sus Files.\n4. **PR:** el PM verifica con evidencia y abre una \
+         de lo que tocó.\n4. **PR:** el PM verifica con evidencia y abre una \
          PR por línea; la técnica firma sobre el head exacto.\n5. \
          **Aceptación:** el PO presenta los cambios al dueño; {portavoz} \
          decide la técnica delegada y escala el resto.\n\n## Qué impone el \

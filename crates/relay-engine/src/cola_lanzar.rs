@@ -25,7 +25,7 @@ pub const CON_RECIBO: &[&str] = &[
     "excepcion",
 ];
 /// States with a PR (`messaging.store.CON_PR`): a request without a line
-/// stops blocking its Files once its PR exists (PR-SIN-LINEA-ABIERTA-YA-NO-FRENA).
+/// stops blocking its ticket once its PR exists (PR-SIN-LINEA-ABIERTA-YA-NO-FRENA).
 pub const CON_PR: &[&str] = &["registrado", "firmado", "mergeado"];
 /// Terminal motor states.
 pub const TERMINALES: &[&str] = &["closed", "sin_entrega", "discarded", "superseded"];
