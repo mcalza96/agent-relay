@@ -255,8 +255,7 @@ impl Mailbox {
         let live_rows = relay_log::buzon::live(&base, &self.pm)?;
         let archived_rows = relay_log::buzon::archived(&base, &self.pm)?;
         let live: HashSet<&str> = live_rows.iter().map(|r| r.id.as_str()).collect();
-        let archived: HashSet<&str> =
-            archived_rows.iter().map(|r| r.id.as_str()).collect();
+        let archived: HashSet<&str> = archived_rows.iter().map(|r| r.id.as_str()).collect();
         for id in ids {
             if live.contains(id.as_str()) {
                 relay_log::buzon::record_ack(&base, &self.pm, id, when, actor)?;
@@ -462,11 +461,7 @@ pub fn token_delivered(
     };
     for pm in live {
         let mailbox = Mailbox::new(root, &pm)?;
-        if mailbox
-            .every_row()?
-            .iter()
-            .any(|m| m.text.contains(token))
-        {
+        if mailbox.every_row()?.iter().any(|m| m.text.contains(token)) {
             return Ok(true);
         }
     }

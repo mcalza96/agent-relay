@@ -20,8 +20,16 @@ fn mundo() -> (tempfile::TempDir, rusqlite::Connection) {
 #[test]
 fn a_sent_message_folds_back_verbatim() {
     let (_dir, base) = mundo();
-    assert!(buzon::record_sent(&base, "PM-x", "M-1", "dev-A", "[encargo] haz", "2026-12-08 10:00 +0000", 0)
-        .expect("record"));
+    assert!(buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-A",
+        "[encargo] haz",
+        "2026-12-08 10:00 +0000",
+        0
+    )
+    .expect("record"));
     let rows = buzon::live(&base, "PM-x").expect("fold");
     assert_eq!(rows.len(), 1);
     let r = &rows[0];
@@ -46,20 +54,52 @@ fn a_sent_message_folds_back_verbatim() {
 #[test]
 fn resend_with_same_key_records_nothing() {
     let (_dir, base) = mundo();
-    assert!(buzon::record_sent(&base, "PM-x", "M-1", "dev-A", "[aviso] a", "2026-12-08 10:00 +0000", 0)
-        .expect("first"));
-    assert!(!buzon::record_sent(&base, "PM-x", "M-1", "dev-A", "[aviso] a", "2026-12-08 10:00 +0000", 0)
-        .expect("resend"));
+    assert!(buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-A",
+        "[aviso] a",
+        "2026-12-08 10:00 +0000",
+        0
+    )
+    .expect("first"));
+    assert!(!buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-A",
+        "[aviso] a",
+        "2026-12-08 10:00 +0000",
+        0
+    )
+    .expect("resend"));
     assert_eq!(buzon::live(&base, "PM-x").expect("fold").len(), 1);
 }
 
 #[test]
 fn legacy_duplicate_ids_keep_both_rows() {
     let (_dir, base) = mundo();
-    assert!(buzon::record_sent(&base, "PM-x", "M-1", "dev-A", "[encargo] a", "2026-12-08 10:00 +0000", 0)
-        .expect("first"));
-    assert!(buzon::record_sent(&base, "PM-x", "M-1", "dev-B", "[aviso] b", "2026-12-08 10:00 +0000", 1)
-        .expect("duplicate"));
+    assert!(buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-A",
+        "[encargo] a",
+        "2026-12-08 10:00 +0000",
+        0
+    )
+    .expect("first"));
+    assert!(buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-B",
+        "[aviso] b",
+        "2026-12-08 10:00 +0000",
+        1
+    )
+    .expect("duplicate"));
     let rows = buzon::live(&base, "PM-x").expect("fold");
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|r| r.id == "M-1"));
@@ -68,13 +108,33 @@ fn legacy_duplicate_ids_keep_both_rows() {
 #[test]
 fn first_ack_wins_and_marks_every_same_id_row() {
     let (_dir, base) = mundo();
-    buzon::record_sent(&base, "PM-x", "M-1", "dev-A", "[encargo] a", "2026-12-08 10:00 +0000", 0)
-        .expect("sent");
-    buzon::record_sent(&base, "PM-x", "M-1", "dev-B", "[aviso] b", "2026-12-08 10:00 +0000", 1)
-        .expect("duplicate");
-    assert!(buzon::record_ack(&base, "PM-x", "M-1", "2026-12-08 11:00 +0000", "PM-x").expect("ack"));
+    buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-A",
+        "[encargo] a",
+        "2026-12-08 10:00 +0000",
+        0,
+    )
+    .expect("sent");
+    buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-B",
+        "[aviso] b",
+        "2026-12-08 10:00 +0000",
+        1,
+    )
+    .expect("duplicate");
+    assert!(
+        buzon::record_ack(&base, "PM-x", "M-1", "2026-12-08 11:00 +0000", "PM-x").expect("ack")
+    );
     // A second ack from another actor changes nothing.
-    assert!(!buzon::record_ack(&base, "PM-x", "M-1", "2026-12-08 12:00 +0000", "otro").expect("re-ack"));
+    assert!(
+        !buzon::record_ack(&base, "PM-x", "M-1", "2026-12-08 12:00 +0000", "otro").expect("re-ack")
+    );
     let rows = buzon::live(&base, "PM-x").expect("fold");
     assert_eq!(rows.len(), 2);
     for r in &rows {
@@ -87,15 +147,42 @@ fn first_ack_wins_and_marks_every_same_id_row() {
 #[test]
 fn last_note_wins_for_the_text() {
     let (_dir, base) = mundo();
-    buzon::record_sent(&base, "PM-x", "M-1", "dev-A", "[aviso] a", "2026-12-08 10:00 +0000", 0)
-        .expect("sent");
-    buzon::record_noted(&base, "PM-x", "M-1", "[aviso] a · b {clase:x}", "s", "2026-12-08 10:01 +0000")
-        .expect("first note");
-    buzon::record_noted(&base, "PM-x", "M-1", "[aviso] a · b {clase:x} · c {clase:y}", "s", "2026-12-08 10:02 +0000")
-        .expect("second note");
+    buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-A",
+        "[aviso] a",
+        "2026-12-08 10:00 +0000",
+        0,
+    )
+    .expect("sent");
+    buzon::record_noted(
+        &base,
+        "PM-x",
+        "M-1",
+        "[aviso] a · b {clase:x}",
+        "s",
+        "2026-12-08 10:01 +0000",
+    )
+    .expect("first note");
+    buzon::record_noted(
+        &base,
+        "PM-x",
+        "M-1",
+        "[aviso] a · b {clase:x} · c {clase:y}",
+        "s",
+        "2026-12-08 10:02 +0000",
+    )
+    .expect("second note");
     // The same text twice is a no-op.
     assert!(!buzon::record_noted(
-        &base, "PM-x", "M-1", "[aviso] a · b {clase:x} · c {clase:y}", "s", "2026-12-08 10:03 +0000"
+        &base,
+        "PM-x",
+        "M-1",
+        "[aviso] a · b {clase:x} · c {clase:y}",
+        "s",
+        "2026-12-08 10:03 +0000"
     )
     .expect("repeat"));
     let rows = buzon::live(&base, "PM-x").expect("fold");
@@ -105,18 +192,51 @@ fn last_note_wins_for_the_text() {
 #[test]
 fn archived_rows_leave_the_live_fold() {
     let (_dir, base) = mundo();
-    buzon::record_sent(&base, "PM-x", "M-1", "dev-A", "[aviso] a", "2026-11-04 10:00 +0000", 0)
-        .expect("sent 1");
+    buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-A",
+        "[aviso] a",
+        "2026-11-04 10:00 +0000",
+        0,
+    )
+    .expect("sent 1");
     buzon::record_ack(&base, "PM-x", "M-1", "2026-11-04 11:00 +0000", "PM-x").expect("ack 1");
-    buzon::record_sent(&base, "PM-x", "M-2", "dev-B", "[aviso] b", "2026-12-08 10:00 +0000", 0)
-        .expect("sent 2");
-    assert!(buzon::record_archived(&base, "PM-x", "M-1", "2026-11", "s", "2026-12-09 10:00 +0000")
-        .expect("archive"));
+    buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-2",
+        "dev-B",
+        "[aviso] b",
+        "2026-12-08 10:00 +0000",
+        0,
+    )
+    .expect("sent 2");
+    assert!(buzon::record_archived(
+        &base,
+        "PM-x",
+        "M-1",
+        "2026-11",
+        "s",
+        "2026-12-09 10:00 +0000"
+    )
+    .expect("archive"));
     // Archiving twice is a no-op.
-    assert!(!buzon::record_archived(&base, "PM-x", "M-1", "2026-11", "s", "2026-12-09 10:00 +0000")
-        .expect("re-archive"));
+    assert!(!buzon::record_archived(
+        &base,
+        "PM-x",
+        "M-1",
+        "2026-11",
+        "s",
+        "2026-12-09 10:00 +0000"
+    )
+    .expect("re-archive"));
     let live = buzon::live(&base, "PM-x").expect("live");
-    assert_eq!(live.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["M-2"]);
+    assert_eq!(
+        live.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        vec!["M-2"]
+    );
     let old = buzon::archived(&base, "PM-x").expect("archived");
     assert_eq!(old.len(), 1);
     assert_eq!(old[0].id, "M-1");
@@ -129,8 +249,16 @@ fn archived_rows_leave_the_live_fold() {
 fn rows_come_back_in_numeric_id_order() {
     let (_dir, base) = mundo();
     for (id, text) in [("M-2", "b"), ("M-10", "j"), ("M-1", "a")] {
-        buzon::record_sent(&base, "PM-x", id, "dev-A", text, "2026-12-08 10:00 +0000", 0)
-            .expect("sent");
+        buzon::record_sent(
+            &base,
+            "PM-x",
+            id,
+            "dev-A",
+            text,
+            "2026-12-08 10:00 +0000",
+            0,
+        )
+        .expect("sent");
     }
     let ids: Vec<String> = buzon::live(&base, "PM-x")
         .expect("fold")
@@ -144,17 +272,40 @@ fn rows_come_back_in_numeric_id_order() {
 fn mailboxes_lists_fact_holders_and_max_id_covers_archived() {
     let (_dir, base) = mundo();
     assert!(buzon::mailboxes(&base).expect("empty").is_empty());
-    buzon::record_sent(&base, "PM-b", "M-1", "dev-A", "[aviso] a", "2026-12-08 10:00 +0000", 0)
-        .expect("sent b");
-    buzon::record_sent(&base, "PM-a", "M-7", "dev-A", "[aviso] a", "2026-12-08 10:00 +0000", 0)
-        .expect("sent a");
+    buzon::record_sent(
+        &base,
+        "PM-b",
+        "M-1",
+        "dev-A",
+        "[aviso] a",
+        "2026-12-08 10:00 +0000",
+        0,
+    )
+    .expect("sent b");
+    buzon::record_sent(
+        &base,
+        "PM-a",
+        "M-7",
+        "dev-A",
+        "[aviso] a",
+        "2026-12-08 10:00 +0000",
+        0,
+    )
+    .expect("sent a");
     assert_eq!(
         buzon::mailboxes(&base).expect("mailboxes"),
         vec!["PM-a".to_string(), "PM-b".to_string()]
     );
     assert_eq!(buzon::max_id(&base, "PM-a").expect("max"), 7);
-    buzon::record_archived(&base, "PM-a", "M-7", "2026-12", "s", "2026-12-09 10:00 +0000")
-        .expect("archive");
+    buzon::record_archived(
+        &base,
+        "PM-a",
+        "M-7",
+        "2026-12",
+        "s",
+        "2026-12-09 10:00 +0000",
+    )
+    .expect("archive");
     assert_eq!(buzon::max_id(&base, "PM-a").expect("max archived"), 7);
     assert_eq!(buzon::max_id(&base, "PM-nobody").expect("max empty"), 0);
 }
@@ -165,8 +316,16 @@ fn an_absent_mailbox_folds_empty() {
     assert!(buzon::live(&base, "PM-nobody").expect("live").is_empty());
     assert!(buzon::all(&base, "PM-nobody").expect("all").is_empty());
     assert!(!buzon::seeded(&base, "PM-nobody").expect("seeded"));
-    buzon::record_sent(&base, "PM-x", "M-1", "dev-A", "[aviso] a", "2026-12-08 10:00 +0000", 0)
-        .expect("sent");
+    buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-A",
+        "[aviso] a",
+        "2026-12-08 10:00 +0000",
+        0,
+    )
+    .expect("sent");
     assert!(buzon::seeded(&base, "PM-x").expect("seeded now"));
 }
 
@@ -190,8 +349,16 @@ fn a_buzon_first_database_still_auto_imports_legacy_receipts() {
     // The mailbox writes first: the database is born holding only messages.
     let ruta = relay_log::ruta_db(&inbox);
     let base = relay_log::conectar(&ruta).expect("db connects");
-    buzon::record_sent(&base, "PM-x", "M-1", "dev-A", "[aviso] a", "2026-12-08 10:00 +0000", 0)
-        .expect("sent");
+    buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-A",
+        "[aviso] a",
+        "2026-12-08 10:00 +0000",
+        0,
+    )
+    .expect("sent");
     drop(base);
     let mut base = relay_log::conectar(&ruta).expect("db reconnects");
     let evento = Evento::Arrancado {

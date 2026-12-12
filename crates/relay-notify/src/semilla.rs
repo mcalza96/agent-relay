@@ -83,8 +83,7 @@ pub(crate) fn ensure(root: &Path, buzon: &str) -> Result<(), Error> {
     if !is_valid_name(buzon) {
         return Err(Error::InvalidMailbox(buzon.to_string()));
     }
-    let legacy_live =
-        std::fs::read_to_string(root.join(format!("{buzon}.md"))).unwrap_or_default();
+    let legacy_live = std::fs::read_to_string(root.join(format!("{buzon}.md"))).unwrap_or_default();
     let legacy_archived = archive_files(root, buzon);
     let rows: usize = crate::format::parse(&legacy_live).len()
         + legacy_archived
@@ -110,9 +109,7 @@ pub(crate) fn ensure(root: &Path, buzon: &str) -> Result<(), Error> {
         for m in crate::format::parse(text) {
             let vez = seen.get(&m.id).copied().unwrap_or(0);
             seen.insert(m.id.clone(), vez + 1);
-            relay_log::buzon::record_sent(
-                &base, buzon, &m.id, &m.sender, &m.text, &m.sent, vez,
-            )?;
+            relay_log::buzon::record_sent(&base, buzon, &m.id, &m.sender, &m.text, &m.sent, vez)?;
             if m.read != "unread" {
                 relay_log::buzon::record_ack(&base, buzon, &m.id, &m.read, &m.ack_by)?;
             }

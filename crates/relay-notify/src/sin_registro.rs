@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use relay_config::registro::Registro;
 use relay_config::topes::LINEA_QUIETA_MIN;
 
-use crate::mailbox::{Mailbox, mailboxes, seconds};
+use crate::mailbox::{mailboxes, seconds, Mailbox};
 
 // Nota: el piso de línea quieta vive en `relay_config::topes::LINEA_QUIETA_MIN`
 // (regla movida, era `core.thresholds.LINEA_QUIETA_MIN`); el Python se borró.

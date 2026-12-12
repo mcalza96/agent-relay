@@ -74,11 +74,10 @@ fn buzones(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
             if m.unread() {
                 continue;
             }
-            let n: u64 = m
-                .id
-                .strip_prefix("M-")
-                .and_then(|x| x.parse().ok())
-                .unwrap_or(0);
+            let n: u64 =
+                m.id.strip_prefix("M-")
+                    .and_then(|x| x.parse().ok())
+                    .unwrap_or(0);
             if n == tope {
                 continue;
             }
@@ -93,7 +92,10 @@ fn buzones(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
             if (ahora - t) / 3600.0 <= 48.0 {
                 continue;
             }
-            retiradas.push((m.id.clone(), m.sent.get(..7).unwrap_or("1970-01").to_string()));
+            retiradas.push((
+                m.id.clone(),
+                m.sent.get(..7).unwrap_or("1970-01").to_string(),
+            ));
         }
         if retiradas.is_empty() {
             continue;

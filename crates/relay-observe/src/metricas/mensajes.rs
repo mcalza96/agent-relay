@@ -148,7 +148,10 @@ pub fn leer_mensajes(gestion: &Path) -> Vec<Mensaje> {
         let Some(stem) = base.strip_suffix(".md") else {
             return false;
         };
-        if ruta.parent().is_some_and(|p| p.file_name().is_some_and(|n| n == "archivo")) {
+        if ruta
+            .parent()
+            .is_some_and(|p| p.file_name().is_some_and(|n| n == "archivo"))
+        {
             super::medir::pm_archivado(base).is_some_and(|pm| buzones.iter().any(|b| b == &pm))
         } else {
             buzones.iter().any(|b| b == stem)
