@@ -14,11 +14,104 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::junit::Summary;
 use crate::runner::{self, Corrida};
 use crate::Error;
+use relay_config::proyecto::ProyectoConfig;
 
 /// Error when the project declares no JUnit: the gate gives no verdict.
 pub const NO_JUNIT: &str =
     "gate sin junit: declara junit = \"reports/junit.xml\" en .agent-relay/proyecto.toml \
      y emite un JUnit con la suite; sin resultados el gate no da veredicto";
+
+/// [`NO_JUNIT`] naming the tree the config was read from (`origen`).
+#[must_use]
+pub fn no_junit(origen: &str) -> String {
+    format!("{NO_JUNIT} (config read from tree {origen})")
+}
+
+/// The config of the judged tree: the versioned `proyecto.toml` of `rev`
+/// (the worktree of the commit at delivery, the merge F at merge), never
+/// the checkout of main. The legacy `.scrum.toml` of the tree rules when
+/// the versioned file is absent there; a tree with neither falls back to
+/// the checkout config (local-only projects keep today's behaviour).
+/// Returns the config and where it was read from.
+pub fn config_del_arbol(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    rev: &str,
+) -> Result<(ProyectoConfig, String), Error> {
+    for ruta in [
+        relay_config::proyecto::RUTA_CONFIG,
+        relay_config::proyecto::RUTA_RESERVA,
+    ] {
+        if let Ok(texto) = git.correr(project, &["show", &format!("{rev}:{ruta}")]) {
+            let origen = format!("{rev}:{ruta}");
+            let config =
+                relay_config::proyecto::desde_texto(&texto, Path::new(&origen)).map_err(fail)?;
+            return Ok((config, origen));
+        }
+    }
+    let config = relay_config::proyecto::leer(project).map_err(fail)?;
+    Ok((config, format!("checkout {}", project.display())))
+}
+
+/// Gate-defining keys whose values differ between `main` and the judged
+/// tree: the gate commands, the JUnit and the gate thresholds.
+#[must_use]
+pub fn claves_gate_cambiadas(main: &ProyectoConfig, arbol: &ProyectoConfig) -> Vec<String> {
+    let mut claves = Vec::new();
+    let mut cambia = |clave: &str, difiere: bool| {
+        if difiere {
+            claves.push(clave.to_string());
+        }
+    };
+    cambia("gate", main.gate != arbol.gate);
+    cambia("gate_entrega", main.gate_entrega != arbol.gate_entrega);
+    cambia("junit", main.junit != arbol.junit);
+    cambia(
+        "topes.gate_tope_s",
+        main.topes.gate_tope_s.to_bits() != arbol.topes.gate_tope_s.to_bits(),
+    );
+    cambia(
+        "topes.pt_fallos_max",
+        main.topes.pt_fallos_max.to_bits() != arbol.topes.pt_fallos_max.to_bits(),
+    );
+    cambia(
+        "topes.pt_test_max_s",
+        main.topes.pt_test_max_s.to_bits() != arbol.topes.pt_test_max_s.to_bits(),
+    );
+    claves
+}
+
+/// The lock-rule refusal (rule 4): a changed gate key needs the
+/// `candados-ok` authorization over this head — the same seal that covers
+/// deleted assertions — and the refusal names every changed key.
+#[must_use]
+pub fn rechazo_candado(claves: &[String], candados_ok: Option<&str>) -> Option<String> {
+    if claves.is_empty() || candados_ok.is_some_and(|m| !m.trim().is_empty()) {
+        return None;
+    }
+    Some(format!(
+        "gate config changed vs main ({}): the merge requires the candados-ok \
+         authorization on this head",
+        claves.join(", ")
+    ))
+}
+
+/// [`rechazo_candado`] over two judged revisions: `main` against `arbol`.
+pub fn rechazo_candado_gate(
+    git: &dyn relay_git::arbol::Git,
+    project: &Path,
+    main: &str,
+    arbol: &str,
+    candados_ok: Option<&str>,
+) -> Result<Option<String>, Error> {
+    let (cfg_main, _) = config_del_arbol(git, project, main)?;
+    let (cfg_arbol, _) = config_del_arbol(git, project, arbol)?;
+    Ok(rechazo_candado(
+        &claves_gate_cambiadas(&cfg_main, &cfg_arbol),
+        candados_ok,
+    ))
+}
+
 /// Motive of a run without results (JUnit missing, invalid or empty).
 pub const NO_RESULTS: &str =
     "gate incremental sin resultados: JUnit declarado ausente, inválido o vacío";
@@ -1074,7 +1167,6 @@ pub fn deliver(
     git: &dyn relay_git::arbol::Git,
     tool: &Path,
 ) -> Result<Report, Error> {
-    let config = relay_config::proyecto::leer(&req.project).map_err(fail)?;
     let tip = git
         .correr(
             &req.project,
@@ -1088,6 +1180,9 @@ pub fn deliver(
     // destination, the same F `mergear` tests; a stale dev tip alone hid the
     // reds the newer main brings, found only by the full suite at merge.
     let probado = sobre_destino(git, &req.project, &tip, req.base.as_deref());
+    // The config comes from the judged tree (the fusion, else the tip),
+    // never from the main checkout.
+    let (config, origen) = config_del_arbol(git, &req.project, probado.as_deref().unwrap_or(&tip))?;
     let command = config
         .gate_entrega
         .as_ref()
@@ -1152,7 +1247,7 @@ pub fn deliver(
         return Err(Error::Payload(format!("{BARE_GATE_VAR}: {bare}")));
     }
     if config.junit.is_empty() {
-        return Err(Error::Payload(NO_JUNIT.to_string()));
+        return Err(Error::Payload(no_junit(&origen)));
     }
     for relative in &config.junit {
         if relative.is_empty()
@@ -1295,6 +1390,10 @@ pub struct FullRequest {
     /// A forced re-run skips the green cache and names its cause.
     pub regate: Option<String>,
     pub sha_dev: Option<String>,
+    /// The `candados-ok` motive over this head, when a signer mailbox
+    /// authorized it: a merge that changes gate-defining keys against
+    /// main needs it, or [`full`] refuses naming the keys.
+    pub candados_ok: Option<String>,
 }
 
 /// Single green predicate of a book row (`runner.verde`).
@@ -1484,15 +1583,6 @@ pub fn full(
     git: &dyn relay_git::arbol::Git,
     tool: &Path,
 ) -> Result<Report, Error> {
-    let config = relay_config::proyecto::leer(&req.project).map_err(fail)?;
-    if config.junit.is_empty() {
-        return Err(Error::Payload(NO_JUNIT.to_string()));
-    }
-    if let Some(bad) = config.junit.iter().find(|j| !crate::tree::relative(j)) {
-        return Err(Error::Payload(format!(
-            "junit debe ser relativo dentro del árbol del gate: {bad:?}"
-        )));
-    }
     let tip = git
         .correr(
             &req.project,
@@ -1502,6 +1592,27 @@ pub fn full(
     let tree = git
         .correr(&req.project, &["rev-parse", &format!("{tip}^{{tree}}")])
         .map_err(fail)?;
+    // The config comes from the judged tree (F), never from the main
+    // checkout: a PR that declares its gate and JUnit is judged by them.
+    let (config, origen) = config_del_arbol(git, &req.project, &tip)?;
+    // Lock rule (rule 4): F against the main it was built over (its first
+    // parent). A changed gate key needs the `candados-ok` seal on this
+    // head; without it this refusal names the keys and nothing runs.
+    if let Some(main) = first_parent_of_merge(git, &req.project, &tip) {
+        if let Some(motivo) =
+            rechazo_candado_gate(git, &req.project, &main, &tip, req.candados_ok.as_deref())?
+        {
+            return Err(Error::Payload(motivo));
+        }
+    }
+    if config.junit.is_empty() {
+        return Err(Error::Payload(no_junit(&origen)));
+    }
+    if let Some(bad) = config.junit.iter().find(|j| !crate::tree::relative(j)) {
+        return Err(Error::Payload(format!(
+            "junit debe ser relativo dentro del árbol del gate: {bad:?}"
+        )));
+    }
     // REGISTRO-TRAS-MERGE A: la completa también verifica el árbol generado.
     if let Err(motivo) = crate::arbol_generado::verificar_commit(&req.project, &tip) {
         let project_name = req

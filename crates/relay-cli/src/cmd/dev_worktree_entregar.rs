@@ -268,6 +268,7 @@ fn entregar(
                     reason: None,
                     regate: None,
                     sha_dev: None,
+                    candados_ok: None,
                 },
                 &git,
                 &crate::raiz::raiz_repo().unwrap_or_else(|| project.clone()),

@@ -1,0 +1,218 @@
+//! The gate reads its config from the tree it judges, and a changed gate
+//! key needs the `candados-ok` seal (GATE-CONFIG-DE-F).
+//!
+//! A PR that adds `junit` and its gate command is judged by them at merge
+//! (F), not by main's checkout — but without the seal the merge refuses
+//! naming the changed keys. A PR that touches no gate key merges as before.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use relay_gate::delivery::{
+    book_path, claves_gate_cambiadas, deliver, full, rechazo_candado, FullRequest, Outcome,
+    Request, NO_JUNIT,
+};
+use relay_git::arbol::GitCli;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const PASS: &str = r#"<testsuite tests="2" failures="0" errors="0"><testcase classname="m" name="a"/><testcase classname="m" name="b"/></testsuite>"#;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Main `main_config` committed; returns (root, gestion, project, main).
+fn repo(main_config: &str) -> (tempfile::TempDir, tempfile::TempDir, PathBuf, String) {
+    let root = tempfile::tempdir().unwrap();
+    let gestion = tempfile::tempdir().unwrap();
+    let p = root.path().join("app");
+    std::fs::create_dir_all(p.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(p.join("fx")).unwrap();
+    git(&p, &["init", "-q", "-b", "main"]);
+    git(&p, &["config", "user.email", "t@t"]);
+    git(&p, &["config", "user.name", "t"]);
+    std::fs::write(p.join(".agent-relay/proyecto.toml"), main_config).unwrap();
+    relay_gate::arbol_generado::escribir_vigente(&p).unwrap();
+    std::fs::write(p.join("fx/pass.xml"), PASS).unwrap();
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "base"]);
+    let main = git(&p, &["rev-parse", "HEAD"]);
+    (root, gestion, p, main)
+}
+
+/// A `dev` branch that rewrites the config and regenerates the tree, then
+/// F merges it over main; the checkout goes back to plain main (its config
+/// has no trace of the PR). Returns (pr_head, F).
+fn pr_con_config(p: &Path, pr_config: &str) -> (String, String) {
+    git(p, &["checkout", "-q", "-b", "dev"]);
+    std::fs::write(p.join(".agent-relay/proyecto.toml"), pr_config).unwrap();
+    relay_gate::arbol_generado::escribir_vigente(p).unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-q", "-m", "pr"]);
+    let head = git(p, &["rev-parse", "HEAD"]);
+    git(p, &["checkout", "-q", "main"]);
+    let main_sha = git(p, &["rev-parse", "HEAD"]);
+    git(p, &["merge", "-q", "--no-ff", "-m", "F", "dev"]);
+    let f = git(p, &["rev-parse", "HEAD"]);
+    // Detached at the pre-merge main: the checkout on disk is main's config.
+    git(p, &["checkout", "-q", &main_sha]);
+    (head, f)
+}
+
+fn full_req(p: &Path, gestion: &Path, head: &str, candados_ok: Option<&str>) -> FullRequest {
+    FullRequest {
+        project: p.to_path_buf(),
+        gestion: gestion.to_path_buf(),
+        head: head.to_string(),
+        stage: Some("mergear".to_string()),
+        class: "mejora".to_string(),
+        candados_ok: candados_ok.map(str::to_string),
+        ..FullRequest::default()
+    }
+}
+
+fn book(gestion: &Path) -> Vec<Value> {
+    std::fs::read_to_string(book_path(gestion))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// Criterion: a PR that adds `junit` and its command — without the seal
+/// the merge refuses naming `junit`; with `candados-ok` over the head the
+/// full gate passes reading the junit of F (main's checkout declares none).
+#[test]
+fn a_gate_adding_pr_needs_the_seal_and_then_reads_its_junit_from_f() {
+    let (r, g, p, _main) = repo("gate = \"true\"\n");
+    let (_head, f) = pr_con_config(
+        &p,
+        "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+    );
+    // The checkout is plain main again: no junit anywhere on disk.
+    let checkout = std::fs::read_to_string(p.join(".agent-relay/proyecto.toml")).unwrap();
+    assert!(!checkout.contains("junit"), "the checkout stayed behind");
+
+    let err = full(&full_req(&p, g.path(), &f, None), &GitCli, r.path())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("junit"), "the refusal names the key: {err}");
+    assert!(err.contains("candados-ok"), "{err}");
+    assert!(book(g.path()).is_empty(), "a refused merge runs nothing");
+
+    let report = full(
+        &full_req(&p, g.path(), &f, Some("owner OK M-1: gate declared")),
+        &GitCli,
+        r.path(),
+    )
+    .unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+    let rows = book(g.path());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["tests"]["corridos"], 2, "the junit of F was read");
+}
+
+/// Criterion: a PR that touches no gate key keeps today's behaviour —
+/// no seal needed, the full gate runs as before.
+#[test]
+fn a_pr_without_gate_keys_needs_no_seal() {
+    let config = "gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n";
+    let (r, g, p, _main) = repo(config);
+    git(&p, &["checkout", "-q", "-b", "dev"]);
+    std::fs::write(p.join("dev.txt"), "d\n").unwrap();
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "pr"]);
+    git(&p, &["checkout", "-q", "main"]);
+    let main_sha = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["merge", "-q", "--no-ff", "-m", "F", "dev"]);
+    let f = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["checkout", "-q", &main_sha]);
+    let report = full(&full_req(&p, g.path(), &f, None), &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+    assert_eq!(book(g.path())[0]["tests"]["corridos"], 2);
+}
+
+/// Delivery reads the config of the judged tree too: main declares no
+/// junit, the PR tip declares it with its selection command.
+#[test]
+fn delivery_reads_the_junit_of_the_judged_tip() {
+    let (r, g, p, main) = repo("gate_entrega = \"true\"\n");
+    git(&p, &["update-ref", "refs/remotes/origin/main", &main]);
+    git(&p, &["checkout", "-q", "-b", "dev"]);
+    std::fs::write(
+        p.join(".agent-relay/proyecto.toml"),
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
+    )
+    .unwrap();
+    relay_gate::arbol_generado::escribir_vigente(&p).unwrap();
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "pr"]);
+    let tip = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["checkout", "-q", "main"]);
+    let req = Request {
+        project: p.clone(),
+        gestion: g.path().to_path_buf(),
+        head: tip,
+        class: "mejora".to_string(),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+    assert_eq!(book(g.path())[0]["resultado"], "ok-incremental");
+}
+
+/// The «gate sin junit» error names the tree the config was read from.
+#[test]
+fn no_junit_names_the_judged_tree() {
+    let (r, g, p, head) = {
+        let (r, g, p, main) = repo("gate_entrega = \"true\"\n");
+        (r, g, p, main)
+    };
+    let req = Request {
+        project: p.clone(),
+        gestion: g.path().to_path_buf(),
+        head: head.clone(),
+        ..Request::default()
+    };
+    let err = deliver(&req, &GitCli, r.path()).unwrap_err().to_string();
+    assert!(err.contains(NO_JUNIT), "{err}");
+    assert!(err.contains(&head), "the error names the tree: {err}");
+    assert!(err.contains(".agent-relay/proyecto.toml"), "{err}");
+}
+
+/// The pure lock rule: changed keys are named, a seal covers them, and
+/// equal gate config refuses nothing.
+#[test]
+fn the_lock_rule_names_keys_and_honours_the_seal() {
+    let main =
+        relay_config::proyecto::desde_texto("gate = \"true\"\n", Path::new("main.toml")).unwrap();
+    let pr = relay_config::proyecto::desde_texto(
+        "gate = \"make check\"\njunit = \"r/a.xml\"\n",
+        Path::new("pr.toml"),
+    )
+    .unwrap();
+    let claves = claves_gate_cambiadas(&main, &pr);
+    assert_eq!(claves, ["gate", "junit"]);
+    let rechazo = rechazo_candado(&claves, None).unwrap();
+    assert!(rechazo.contains("gate"), "{rechazo}");
+    assert!(rechazo.contains("junit"), "{rechazo}");
+    assert_eq!(rechazo_candado(&claves, Some("owner OK M-2")), None);
+    assert_eq!(rechazo_candado(&claves, Some("  ")), Some(rechazo.clone()));
+    assert_eq!(
+        claves_gate_cambiadas(&main, &main),
+        Vec::<String>::new(),
+        "unchanged gate config refuses nothing"
+    );
+    assert_eq!(rechazo_candado(&[], None), None);
+}
