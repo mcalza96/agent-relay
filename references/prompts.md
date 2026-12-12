@@ -22,15 +22,14 @@ prompt points to, the dev does not know it.
    - hidden sets it must not read;
    - commits, overrides, and model or settings changes;
    - publishing.
-   `## Files` is an estimate, not a STOP list: the dev touches what the task needs, names every
-   path outside Files under `## Decisiones fuera del ticket` with one line saying why, and runs
-   the tests of what it touched. Scope is judged by the ticket's criteria; only a design or scope
-   decision stops the dev.
+   The dev touches what the task needs, names every path the ticket did not
+   ask for under `## Decisiones fuera del ticket` with one line saying why,
+   and runs the tests of what it touched. Scope is judged by the ticket's
+   criteria; only a design or scope decision stops the dev.
 6. **Say where to stop.** Give the ticket part and the STOP point. Say what to do if a gate change
    seems necessary: stop and report.
-7. **Say how to report.** Give the report path and the `relay dev_worktree entregar` command: it prints
-   the off-estimate paths (outside Files and unnamed in `## Decisiones fuera del ticket`) for the
-   owning PM and never blocks on them. Before it, the dev runs `entregar --revisar` until it answers `listo-para-entregar` (every
+7. **Say how to report.** Give the report path and the `relay dev_worktree entregar` command.
+   Before it, the dev runs `entregar --revisar` until it answers `listo-para-entregar` (every
    delivery rule at once: clean tree, report cites the SHA, boundary, prefirma), and once,
    as closing verification, the gate's own selection over its commit
    (`relay gate python-unittest afectados --base origin/main --head HEAD --junit <scratch>/junit.xml`): it runs the

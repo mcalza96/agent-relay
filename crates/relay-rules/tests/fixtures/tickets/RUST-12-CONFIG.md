@@ -46,21 +46,3 @@ Los crates siguientes necesitan esa config.
 | Python borrado (código) | Python borrado (tests) | Rust añadido (código, estimado) | Rust (tests, estimado) | Puentes que quedan | Neto |
 |---|---|---|---|---|---|
 | 0 | 0 | 510 | 375 | 0 (~0 líneas) | +885 |
-
-## Files
-
-- `Cargo.toml` (modificar: tabla `[workspace.lints.clippy]` con `unwrap_used`/`expect_used` = `"deny"`; M-79)
-- `deny.toml` (crear: licencias, advisories, duplicados; M-79)
-- `.agent-relay/proyecto.toml` (modificar: fases `cargo fmt --check` y `cargo deny check` en `gate` y rama Rust de `gate_entrega`; M-79)
-- `crates/relay-core/Cargo.toml` (modificar: agregar `[lints] workspace = true`; M-79)
-- `crates/relay-config/Cargo.toml` (crear, con `[lints] workspace = true`; M-79)
-- `crates/relay-config/src/lib.rs` (crear)
-- `crates/relay-config/src/proyecto.rs` (crear)
-- `crates/relay-config/src/topes.rs` (crear)
-- `crates/relay-config/src/roles.rs` (crear)
-- `crates/relay-config/src/registro.rs` (crear)
-- `crates/relay-config/tests/paridad.rs` (crear)
-- `schemas/relay-config.v1.json` (crear)
-- `crates/relay-config/tests/esquema.rs` (crear)
-- `crates/relay-cli/src/cmd/config.rs` (crear)
-- `scripts/tests/test_rust12_config_presente.py` (crear: delgado, 12 líneas; presencia de `deny.toml` o `[workspace.lints.clippy]` — el check rojo-sin-fix solo ve tests Python; patrón RUST-10-R3)

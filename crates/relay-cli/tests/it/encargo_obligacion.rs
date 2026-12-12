@@ -465,7 +465,7 @@ fn only_an_unread_answer_that_closed_an_obligation_is_a_closer() {
         inbox,
         "PM-x",
         "claude",
-        "[bloqueo] B sin Files",
+        "[bloqueo] B sin línea",
         None,
     ));
     id_of(&send(inbox, "PM-x", "claude", "[respuesta] suelta", None));
@@ -774,6 +774,28 @@ fn bloqueo_naming_an_existing_ticket_without_objeto_is_refused_with_the_fix() {
         None,
     ));
     assert_eq!(mensajes(&buzon, "PM-x"), 1);
+}
+
+/// A `[bloqueo]` that opens no commitment (to its own sender) owes no
+/// object: requiring --objeto there contradicted the refusal of --objeto on
+/// a message that opens nothing, so neither form could be sent.
+#[test]
+fn bloqueo_to_its_own_sender_naming_a_ticket_needs_no_objeto() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let gestion = prepare_gestion(tmp.path(), &[("COMPROMISO-C4", "pending")], &[]);
+    let buzon = gestion.join("inbox");
+    id_of(&send(
+        &buzon,
+        "claude",
+        "claude",
+        "[bloqueo] COMPROMISO-C4 encargado a su PM",
+        None,
+    ));
+    assert_eq!(mensajes(&buzon, "claude"), 1);
+    assert!(
+        abiertos(&buzon).is_empty(),
+        "a self bloqueo opened an obligation"
+    );
 }
 
 // OBLIGACION-DEV-TERMINADO (R4): `--re` to a terminated dev closes the

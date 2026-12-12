@@ -175,7 +175,7 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
 
 /// Running work for an obligation object, read from `eventos.db` only: a live
 /// request in the `recibos` table whose row status is still work, or a gate
-/// row in progress. Files (`.lanzar`, `.delivery`) never vote: a stale
+/// row in progress. The queue records (`.lanzar`, `.delivery`) never vote: a stale
 /// `.delivery` outlives the discard it shadows (DESCARTE-CIERRA-RECIBO), so a
 /// discarded request with a `lanzado` delivery still pushes. A `delivered` or
 /// `blocked` row waits on the PM, so it never counts as running work.

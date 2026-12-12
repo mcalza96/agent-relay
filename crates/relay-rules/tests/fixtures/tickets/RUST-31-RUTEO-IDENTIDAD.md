@@ -42,25 +42,6 @@ La identidad se infiere del entorno: variables heredadas y hash de la skill. Eso
 |---|---|---|---|---|---|
 | 1524 | 499 | 520 | 380 | 5 (~125 líneas) | -998 |
 
-## Files
-
-- `crates/relay-avisos/src/ruteo.rs` (crear)
-- `crates/relay-avisos/src/autorizacion.rs` (crear)
-- `crates/relay-avisos/src/identidad.rs` (crear)
-- `crates/relay-avisos/src/dueno.rs` (crear)
-- `crates/relay-avisos/tests/autorizacion.rs` (crear)
-- `scripts/messaging/authorization.py` (queda como puente: lo importa Python vivo)
-- `scripts/messaging/identity.py` (queda como puente: lo importa Python vivo)
-- `scripts/messaging/resuelto.py` (queda como puente: lo importa Python vivo)
-- `scripts/messaging/routing.py` (queda como puente: lo importa Python vivo)
-- `scripts/messaging/to_owner.py` (queda como puente: lo importa Python vivo)
-- `scripts/messaging/in_progress.py` (borrar)
-- `scripts/tests/integration/messaging/test_descartado_no_bloquea.py` (borrar: test huérfano, 66 líneas)
-- `scripts/tests/test_decision_asistente_cierra.py` (borrar: test huérfano, 54 líneas)
-- `scripts/tests/test_ruteo.py` (borrar: test huérfano, 88 líneas)
-- `scripts/tests/unit/messaging/test_aviso_obsoleto.py` (borrar: test huérfano, 214 líneas)
-- `scripts/tests/unit/messaging/test_avisos_sistema_sin_despertar.py` (borrar: test huérfano, 77 líneas)
-
 ## D-228 (2026-12-04, dueño)
 
 Criterio de firma: Neto Python (código) < 0 en la misma PR (`git diff --numstat origin/main...HEAD` sobre `.py` fuera de tests). Borran en la misma PR: `scripts/messaging/authorization.py`, `scripts/messaging/identity.py` (pasan de puente a borrado).

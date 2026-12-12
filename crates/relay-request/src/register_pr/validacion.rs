@@ -145,27 +145,6 @@ pub struct Vieja {
     pub head: String,
 }
 
-/// The delivery matches the launch the receipt was born from.
-pub fn entrega_corresponde(
-    entrada: &std::collections::BTreeMap<String, String>,
-    datos: &std::collections::BTreeMap<String, String>,
-) -> Result<(), String> {
-    let mismas = [
-        "id",
-        "project",
-        "branch",
-        "base",
-        "gestion",
-        "directory",
-        "session",
-    ]
-    .iter()
-    .all(|clave| entrada.get(*clave) == datos.get(*clave));
-    mismas
-        .then_some(())
-        .ok_or_else(|| "la entrega no corresponde al lanzamiento".to_string())
-}
-
 /// Validates the registration inputs (port of `_pr_registration`).
 ///
 /// `git` (`pull_identity`, `check-ref-format`, `_commit`) and the old-PR

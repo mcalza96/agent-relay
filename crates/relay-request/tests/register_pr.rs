@@ -7,9 +7,10 @@
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_git::{es_repositorio, identidad};
+use relay_request::integrar_reglas::identidad_contradice;
 use relay_request::register_pr::validacion::{
-    self, aplica, entrega_corresponde, head_de_pr, motivo_espera, pr_heredada,
-    require_report_transitions, validar_registro, Observada,
+    aplica, head_de_pr, motivo_espera, pr_heredada, require_report_transitions, validar_registro,
+    Observada,
 };
 use relay_request::register_pr::{
     debe_reusar, es_reintentable, exigir_unica, otras_ajenas, rama_de_recibos, Ajena,
@@ -318,30 +319,26 @@ fn head_de_pr_unico_doble_o_ausente() {
     assert!(err.contains("registran heads distintos"), "{err}");
 }
 
-// La entrega corresponde al lanzamiento o se rechaza.
+// La entrega corresponde al lanzamiento o se rechaza; un campo ausente del
+// recibo (lanzamientos sin `session`, 2026-12-12) no es contradicción.
 #[test]
 fn entrega_distinta_se_rechaza() {
-    let mut entrada = BTreeMap::new();
-    let mut datos = BTreeMap::new();
-    for (k, v) in [
-        ("id", "r1"),
-        ("project", "/app"),
-        ("branch", "dev/r1"),
-        ("base", "0"),
-        ("gestion", "/g"),
-        ("directory", "/w"),
-        ("session", "s"),
-    ] {
-        entrada.insert(k.to_string(), v.to_string());
-        datos.insert(k.to_string(), v.to_string());
+    let entrada = serde_json::json!({
+        "id": "r1", "project": "/app", "branch": "dev/r1", "base": "0",
+        "gestion": "/g", "directory": "/w", "session": "s",
+    });
+    let mut datos = entrada.clone();
+    assert!(!identidad_contradice(&entrada, &datos));
+    if let Some(campos) = datos.as_object_mut() {
+        campos.remove("session");
     }
-    assert_eq!(entrega_corresponde(&entrada, &datos), Ok(()));
-    assert_eq!(validacion::entrega_corresponde(&entrada, &datos), Ok(()));
-    datos.insert("branch".to_string(), "dev/otra".to_string());
-    assert_eq!(
-        entrega_corresponde(&entrada, &datos),
-        Err("la entrega no corresponde al lanzamiento".to_string())
-    );
+    assert!(datos.get("session").is_none());
+    assert!(!identidad_contradice(&entrada, &datos));
+    datos["branch"] = "dev/otra".into();
+    assert!(identidad_contradice(&entrada, &datos));
+    let mut otra_sesion = entrada.clone();
+    otra_sesion["session"] = "t".into();
+    assert!(identidad_contradice(&entrada, &otra_sesion));
 }
 
 // `motivo_espera`: la línea espera a sus pendientes; sin línea no espera.

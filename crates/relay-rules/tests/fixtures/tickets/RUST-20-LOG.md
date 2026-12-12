@@ -46,13 +46,3 @@ El estado se escribe hoy en 282 sitios de 75 módulos. `transicionar` toma `laun
 | Python borrado (código) | Python borrado (tests) | Rust añadido (código, estimado) | Rust (tests, estimado) | Puentes que quedan | Neto |
 |---|---|---|---|---|---|
 | 0 | 0 | 460 | 375 | 0 (~0 líneas) | +835 |
-
-## Files
-
-- `crates/relay-log/src/lib.rs` (crear)
-- `crates/relay-log/src/esquema.rs` (crear)
-- `crates/relay-log/src/registrar.rs` (crear)
-- `crates/relay-log/src/proyeccion.rs` (crear)
-- `crates/relay-log/tests/concurrencia.rs` (crear)
-- `crates/relay-cli/src/cmd/pedido.rs` (crear)
-- `scripts/tests/test_rust20_log_presente.py` (crear: delgado, 12 líneas; presencia de `fn registrar` en `registrar.rs` — el check rojo-sin-fix solo ve tests Python; patrón RUST-10-R3)

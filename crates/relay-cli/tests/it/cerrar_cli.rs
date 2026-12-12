@@ -209,6 +209,22 @@ fn a_merged_delivery_without_worktree_still_closes() -> Result<(), String> {
     Ok(())
 }
 
+/// A receipt that lost `session` (launcher regression, 2026-12-12) still
+/// closes: the launch record keeps it and nothing contradicts it.
+#[test]
+fn a_merged_delivery_whose_receipt_lost_its_session_closes() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let ruta = m.root.join(".lanzar").join(format!("{ID}.delivery"));
+    let mut recibo = m.recibo();
+    recibo.as_object_mut().map(|o| o.remove("session"));
+    std::fs::write(&ruta, recibo.to_string()).map_err(|e| e.to_string())?;
+    let sha = m.integrar()?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 0, "{salida}");
+    assert_eq!(m.recibo()["status"], "closed");
+    Ok(())
+}
+
 #[test]
 fn a_vanished_worktree_outside_main_is_refused_and_nothing_is_deleted() -> Result<(), String> {
     let m = Mundo::nuevo()?;

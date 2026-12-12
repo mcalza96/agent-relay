@@ -404,7 +404,9 @@ fn aviso_sin_project(ctx: &mut Contexto, id: &str, datos: &mut Value) -> bool {
     let texto_aviso = format!(
         "[encargo] {ticket}: el recibo delivered {id} no nombra su proyecto \
          (sin `project`): el motor no puede integrarlo. Repáralo o \
-         descártalo con motivo; mientras tanto nadie lo registra."
+         descártalo con motivo con `relay dev_worktree descartar {} \
+         --pedido {id} --causa <causa>`; mientras tanto nadie lo registra.",
+        ctx.inbox.display()
     );
     // COMPROMISO C4: `siguiente` words the notice from the alarm fact, and
     // the PO commitment is ensured through the single point, once.
@@ -658,6 +660,15 @@ mod tests {
         assert!(
             efe.avisos[0].1.contains(id),
             "the notice names the receipt: {}",
+            efe.avisos[0].1
+        );
+        let comando = format!(
+            "relay dev_worktree descartar {} --pedido {id} --causa <causa>",
+            inbox.display()
+        );
+        assert!(
+            efe.avisos[0].1.contains(&comando),
+            "the notice names the exact discard command: {}",
             efe.avisos[0].1
         );
         assert!(

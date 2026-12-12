@@ -44,41 +44,6 @@ motivo.
 |---|---|---|---|---|---|
 | 1370 | 2312 | 480 | 360 | 4 (~25 líneas) | -2817 |
 
-## Files
-
-- `crates/relay-gate/src/cola.rs` (crear)
-- `crates/relay-gate/src/drenar.rs` (crear)
-- `crates/relay-gate/src/evidencia.rs` (crear)
-- `crates/relay-git/src/lib.rs` (crear)
-- `crates/relay-git/src/arbol.rs` (crear)
-- `crates/relay-git/src/fusion.rs` (crear)
-- `crates/relay-core/src/testkit/git.rs` (crear)
-- `crates/relay-gate/tests/cola.rs` (crear)
-- `crates/relay-cli/src/cmd/gate_cola.rs` (crear)
-- `scripts/worktree/evidence.py` (queda como puente: lo importa Python vivo; M-6513)
-- `scripts/gate/merge_row.py` (queda como puente: lo importa Python vivo; M-6513)
-- `scripts/gate/queue.py` (queda como puente: estado al binario; `ejecutar`/`_avisar` se mueven a queue_exec.py)
-- `scripts/gate/queue_exec.py` (crear: recibe `ejecutar` y `_avisar` de queue.py, movidos sin cambios; neto 0)
-- `scripts/launcher/dev_drainer.py` (queda como puente: lo importa Python vivo)
-- `scripts/gate/drain.py` (borrar)
-- `scripts/worktree/origin.py` (borrar)
-- `scripts/tests/integration/gate/test_rojo_sin_fix_aislado.py` (borrar: test huérfano, 247 líneas)
-- `scripts/tests/integration/gate/test_suite_una_vez.py` (borrar: test huérfano, 149 líneas)
-- `scripts/tests/integration/worktree/test_gate_origen.py` (borrar: test huérfano, 205 líneas)
-- `scripts/tests/test_check_despierta_encolados.py` (borrar: test huérfano, 40 líneas)
-- `scripts/tests/test_drenador_sin_bucle_activo.py` (borrar: test huérfano, 211 líneas)
-- `scripts/tests/test_libro_gate_indexado.py` (borrar: test huérfano, 203 líneas)
-- `scripts/tests/test_libro_sin_avisos_globales.py` (borrar: test huérfano, 88 líneas)
-- `scripts/tests/test_main_rojo_una_regla.py` (borrar: test huérfano, 91 líneas)
-- `scripts/tests/test_suite_completa_recursiva.py` (borrar: test huérfano, 76 líneas)
-- `scripts/tests/unit/gate/test_drenar_solo_fondo.py` (borrar: test huérfano, 189 líneas)
-- `scripts/tests/unit/gate/test_fondo_recarga.py` (borrar: test huérfano, 101 líneas)
-- `scripts/tests/unit/gate/test_gate_carril_entrega.py` (borrar: test huérfano, 167 líneas)
-- `scripts/tests/unit/gate/test_gate_concurrencia_config.py` (borrar: test huérfano, 106 líneas)
-- `scripts/tests/unit/gate/test_gate_sin_resultados.py` (borrar: test huérfano, 171 líneas)
-- `scripts/tests/unit/gate/test_suite_sin_hijos_sueltos.py` (borrar: test huérfano, 102 líneas)
-- `scripts/tests/unit/gate/test_un_solo_drenador.py` (borrar: test huérfano, 166 líneas)
-
 ## D-228 (2026-12-04, dueño)
 
 Criterio de firma: Neto Python (código) < 0 en la misma PR. Borran en la misma PR: `scripts/gate/queue.py`, `scripts/gate/drain.py`, `scripts/worktree/origin.py`, `scripts/dw/fila_merge.py`, `scripts/dw/evidencia.py`, `scripts/launcher/dev_drainer.py` (pasan de puente a borrado).

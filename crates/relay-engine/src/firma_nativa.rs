@@ -110,7 +110,7 @@ fn ui_en_diff(globs: &[String], datos: &Value, git: &dyn Git) -> bool {
         .any(|ruta| globs.iter().any(|g| relay_rules::red::fnmatch(g, ruta)))
 }
 
-/// Files changed by `sha` against `origin/main` (`None` when git cannot
+/// Paths changed by `sha` against `origin/main` (`None` when git cannot
 /// tell: the caller fails closed and treats the diff as protected).
 fn archivos_de_pr(project: &Path, sha: &str, git: &dyn Git) -> Option<Vec<String>> {
     let rango = format!("refs/remotes/origin/main...{sha}");
