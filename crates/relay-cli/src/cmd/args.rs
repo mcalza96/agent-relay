@@ -33,7 +33,7 @@ pub fn flag_present(args: &[String], name: &str) -> bool {
 pub fn posicional(args: &[String], valor_flags: &[&str]) -> Option<String> {
     args.iter().enumerate().find_map(|(i, a)| {
         let es_valor = i > 0 && valor_flags.contains(&args[i - 1].as_str());
-        (!a.starts_with("--") && !es_valor).then(|| a.clone())
+        (!a.starts_with('-') && !es_valor).then(|| a.clone())
     })
 }
 

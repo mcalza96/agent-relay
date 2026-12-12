@@ -22,6 +22,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("ancestro", &["relay-git/src/ancestro.rs"]),
     ("en_main", &["relay-git/src/ancestro.rs"]),
     ("gestion_de", &["relay-config/src/rutas.rs"]),
+    ("sesiones_de", &["relay-config/src/rutas.rs"]),
     ("po_de", &["relay-config/src/rutas.rs"]),
     ("repo_de", &["relay-config/src/rutas.rs"]),
     ("tomar", &["relay-cli/src/cmd/args.rs"]),
@@ -110,6 +111,54 @@ fn each_primitive_is_defined_only_by_its_owner() {
     assert!(
         violations.is_empty(),
         "duplicate primitive definitions:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// GESTION-SIN-FLAG: no production `create_dir_all` over `.sesiones` outside
+/// the primitive (`relay-config/src/rutas.rs`), which is the single place
+/// allowed to create that directory — and only inside an existing gestion.
+/// Production lines only: test modules (`#[cfg(test)]` to end of file) and
+/// `*_pruebas.rs` files are out of scope.
+#[test]
+fn no_create_dir_all_sobre_sesiones_fuera_de_la_primitiva() {
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") {
+            continue;
+        }
+        if rel == "relay-config/src/rutas.rs" || rel.contains("_pruebas.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.contains("#[cfg(test)]") {
+                break;
+            }
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            if line.contains("create_dir_all") && line.contains(".sesiones") {
+                violations.push(format!(
+                    "{rel}:{}: create_dir_all sobre .sesiones fuera de sesiones_de",
+                    i + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "create `.sesiones` only through sesiones_de:\n{}",
         violations.join("\n")
     );
 }

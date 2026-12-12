@@ -2,7 +2,7 @@
 //! definitions of `gestion_de`, `po_de` and `repo_de` every crate used to
 //! copy, plus the named variants whose semantics actually differed.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use relay_core::entorno::{Entorno, Sistema};
 
@@ -160,6 +160,27 @@ pub fn repo_de(gestion: &Path, raiz: &Path) -> PathBuf {
         }
     }
     gestion.to_path_buf()
+}
+
+/// `<gestion>/.sesiones`, creating only that directory inside an existing
+/// gestion (GESTION-SIN-FLAG): a flag-shaped or missing gestion is refused,
+/// so a stray `--help` where `<gestion>` was expected never creates a folder.
+pub fn sesiones_de(gestion: &Path) -> Result<PathBuf, String> {
+    let tiene_flag = gestion
+        .components()
+        .any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('-')));
+    if tiene_flag || !gestion.is_dir() {
+        return Err(format!(
+            "{} no es una carpeta de gestión",
+            gestion.display()
+        ));
+    }
+    let dir = gestion.join(".sesiones");
+    match std::fs::create_dir(&dir) {
+        Ok(()) => Ok(dir),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => Ok(dir),
+        Err(e) => Err(format!("{}: {e}", dir.display())),
+    }
 }
 
 /// App repo of a gestion through the projects registry (`casa` holds
