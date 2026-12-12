@@ -378,9 +378,13 @@ fn asegurar_tablero(
         let board_open = relay_log::compromiso::abiertas_objeto(base, &object)?
             .into_iter()
             .filter(|e| e.de == BOARD_SENDER);
-        if row.ended() || row.waiting {
+        let integrado =
+            !row.ended() && relay_log::compromiso::ticket_integrado(base, &row.ticket)?.is_some();
+        if row.ended() || row.waiting || integrado {
             let cierre = if row.ended() {
                 row.state.as_str()
+            } else if integrado {
+                "closed"
             } else {
                 "en espera"
             };

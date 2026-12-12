@@ -736,3 +736,41 @@ fn a_waiting_board_row_closes_and_opens_no_commitment() {
         1
     );
 }
+
+/// A ticket whose request is already integrated (a `closed` receipt in the
+/// projection) owes nothing, even while its written STATUS cell still
+/// reads `in progress` (12-12: NR-ENGINE-MUERTOS asked again after merge).
+#[test]
+fn an_integrated_ticket_with_a_stale_cell_owes_no_board_commitment() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let board = Tablero(std::cell::RefCell::new(vec![board_row(
+        "T-1",
+        Some("PM-x"),
+        "in progress",
+    )]));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| pasar(&base, inbox, t, &board, &|_: &str| false).expect("pass");
+
+    pasa(t0);
+    assert_eq!(
+        relay_log::compromiso::abiertas_de(&base, "PM-x")
+            .expect("rows")
+            .len(),
+        1
+    );
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES ('T-1--PM-x--1', '{\"status\":\"closed\"}', 'h', '.delivery', 't')",
+        [],
+    )
+    .expect("receipt");
+    pasa(t0 + 60);
+    assert!(relay_log::compromiso::abiertas_de(&base, "PM-x")
+        .expect("rows")
+        .is_empty());
+    assert_eq!(
+        cierre_de(&base, "PM-x", "ticket:T-1").as_deref(),
+        Some("closed")
+    );
+}
