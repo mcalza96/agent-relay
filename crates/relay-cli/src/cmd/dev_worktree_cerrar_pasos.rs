@@ -4,6 +4,7 @@
 //! and `branch_guard.delete_branch_if_free` (porcelain guard only, as `close`
 //! called it).
 
+use relay_core::json::texto;
 use relay_engine::delivery::dirty;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::proyeccion::recibos::leer_registro;
@@ -14,10 +15,6 @@ use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::retiro::guardia_porcelana;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
-
-pub(crate) fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 pub(crate) fn leer(ruta: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(ruta).ok()?).ok()

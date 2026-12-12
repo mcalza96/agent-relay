@@ -57,6 +57,59 @@ const TABLE: &[(&str, &[&str])] = &[
     ("dir_gestion", &["relay-config/src/rutas.rs"]),
     ("resolver_base", &["relay-config/src/rutas.rs"]),
     ("rutas_de_gestion", &["relay-config/src/rutas.rs"]),
+    // NR-ENGINE-TEXTO: JSON `texto` readers live in `relay-core/src/json.rs`
+    // (the dominant `&str` + `""` shape). Every other `fn texto` keeps a
+    // different shape or meaning, or migrates in a later ticket; `text`
+    // keeps its own homes, and `texto_string` has no definition yet.
+    (
+        "texto",
+        &[
+            "relay-core/src/json.rs",
+            "relay-avisos/src/siguiente.rs",
+            "relay-avisos/src/terminados.rs",
+            "relay-cli/src/cmd/gate_ejecutar.rs",
+            "relay-cli/src/cmd/panel_muestra.rs",
+            "relay-engine/src/avanzar.rs",
+            "relay-engine/src/empujon.rs",
+            "relay-engine/src/firma_ops.rs",
+            "relay-engine/src/lanzables/motivo.rs",
+            "relay-engine/src/lanzador/aviso.rs",
+            "relay-engine/src/lanzador/reap.rs",
+            "relay-engine/src/lanzamiento.rs",
+            "relay-engine/src/merge_auto.rs",
+            "relay-engine/src/merge_cli.rs",
+            "relay-engine/src/plazos.rs",
+            "relay-engine/src/prefirma.rs",
+            "relay-engine/src/reconciliar.rs",
+            "relay-engine/src/registro_preview.rs",
+            "relay-engine/src/reparo_registro.rs",
+            "relay-engine/src/revisar_aplicar.rs",
+            "relay-engine/src/vida.rs",
+            "relay-gate/src/cola_reintento.rs",
+            "relay-gate/src/nulo.rs",
+            "relay-git/src/github.rs",
+            "relay-log/src/importar.rs",
+            "relay-observe/src/metricas.rs",
+            "relay-observe/src/metricas/fuentes.rs",
+            "relay-observe/src/metricas/medir.rs",
+            "relay-request/src/integrar_reglas.rs",
+            "relay-request/src/lineas_abrir.rs",
+            "relay-request/src/lineas_cierre.rs",
+            "relay-request/src/lineas_integra.rs",
+        ],
+    ),
+    (
+        "text",
+        &[
+            "relay-core/src/json.rs",
+            "relay-cli/src/cmd/recursos.rs",
+            "relay-cli/src/cmd/stale_worktrees/ordenes.rs",
+            "relay-engine/src/delivery.rs",
+            "relay-engine/src/recursos.rs",
+            "relay-notify/src/outbox.rs",
+        ],
+    ),
+    ("texto_string", &["relay-core/src/json.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {
