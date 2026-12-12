@@ -513,7 +513,8 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
                 return Ok(Movimiento::Hecho(format!("pr {num} registrada en {corto}")));
             }
         }
-        return Ok(Movimiento::Quieto);
+        return Ok(vigente_pr(base, num, repo.as_deref(), apertura.as_deref())?
+            .map_or(Movimiento::Quieto, Movimiento::Hecho));
     }
     let Some(ticket) = e.objeto.as_deref().and_then(|o| o.strip_prefix("ticket:")) else {
         return Ok(Movimiento::Quieto);
@@ -521,6 +522,11 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
     let filtro = "substr(pedido, 1, length(?2) + 2) = ?2 || '--'";
     let mut ultimo = std::collections::HashMap::new();
     let mut avance = Movimiento::Quieto;
+    if let Some(pedido) = ticket_integrado(base, ticket)? {
+        return Ok(Movimiento::Hecho(format!(
+            "ticket {ticket} integrado ({pedido})"
+        )));
+    }
     for r in recibos(base, filtro, e.desde, ticket)? {
         if crate::consultas::normalizar(r.status.as_str()) == "closed" {
             return Ok(Movimiento::Hecho(format!(
@@ -588,4 +594,75 @@ fn recibos(base: &Connection, filtro: &str, desde: i64, valor: &str) -> Result<V
         })
     })?;
     Ok(filas.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// The PR's outcome read from the current `recibos` projection, not from
+/// events after the watermark: a PR whose requests all ended before the
+/// commitment opened (merged, then a stale red row reopened it), or whose
+/// live request already carries another head, owes nothing. `None` when
+/// the projection holds no request of the PR or one is still live at the
+/// opening head.
+fn vigente_pr(
+    base: &Connection,
+    num: u64,
+    repo: Option<&str>,
+    apertura: Option<&str>,
+) -> Result<Option<String>, Error> {
+    let mut stmt = base.prepare(
+        "SELECT id, COALESCE(json_extract(datos, '$.status'), ''),
+                json_extract(datos, '$.pr_head'), json_extract(datos, '$.pr_repo')
+         FROM recibos WHERE CAST(json_extract(datos, '$.pr') AS TEXT) = ?1",
+    )?;
+    let filas = stmt
+        .query_map(params![num.to_string()], |f| {
+            Ok((
+                f.get::<_, String>(0)?,
+                f.get::<_, String>(1)?,
+                f.get::<_, Option<String>>(2)?,
+                f.get::<_, Option<String>>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let propias: Vec<_> = filas
+        .into_iter()
+        .filter(|(_, _, _, r)| match (repo, r.as_deref()) {
+            (Some(repo), Some(v)) if !v.is_empty() => v == repo,
+            _ => true,
+        })
+        .collect();
+    if propias.is_empty() {
+        return Ok(None);
+    }
+    // Same ends as the event path: a superseded request (relaunch in flight)
+    // still owes its PR.
+    let fin = |s: &str| FINALES.contains(&crate::consultas::normalizar(s));
+    let vivas: Vec<_> = propias.iter().filter(|(_, s, _, _)| !fin(s)).collect();
+    if vivas.is_empty() {
+        let (pedido, status, _, _) = &propias[0];
+        return Ok(Some(format!(
+            "pr {num} sin pedido vivo ({status}: {pedido})"
+        )));
+    }
+    let Some(apertura) = apertura else {
+        return Ok(None);
+    };
+    Ok(vivas
+        .iter()
+        .find_map(|(_, _, h, _)| h.as_deref().filter(|h| !h.is_empty() && *h != apertura))
+        .map(|h| {
+            let corto: String = h.chars().take(12).collect();
+            format!("pr {num} registrada en {corto}")
+        }))
+}
+
+/// A request of `ticket` closed (integrated) in the current projection.
+fn ticket_integrado(base: &Connection, ticket: &str) -> Result<Option<String>, Error> {
+    let mut stmt = base.prepare(
+        "SELECT id FROM recibos
+         WHERE substr(id, 1, length(?1) + 2) = ?1 || '--'
+           AND json_extract(datos, '$.status') IN ('closed', 'cerrado')
+         LIMIT 1",
+    )?;
+    let mut filas = stmt.query_map(params![ticket], |f| f.get::<_, String>(0))?;
+    Ok(filas.next().transpose()?)
 }
