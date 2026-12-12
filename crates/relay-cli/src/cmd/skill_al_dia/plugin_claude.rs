@@ -195,7 +195,12 @@ pub fn ensure(project: &Path, skill: &Path) -> Result<Outcome, String> {
 /// through the projects registry — the same resolution the `--forzar`
 /// checkout advance uses.
 fn project_of(mailbox: Option<&str>) -> Option<PathBuf> {
-    let registro = relay_config::leer_registro(&relay_core::entorno::agent_relay_dir().unwrap_or_else(|| PathBuf::from(".agent-relay")).join("proyectos.toml")).ok()?;
+    let registro = relay_config::leer_registro(
+        &relay_core::entorno::agent_relay_dir()
+            .unwrap_or_else(|| PathBuf::from(".agent-relay"))
+            .join("proyectos.toml"),
+    )
+    .ok()?;
     let buzon = match mailbox {
         Some(m) => PathBuf::from(m),
         None => gestion_of(&std::env::current_dir().ok()?).join("inbox"),

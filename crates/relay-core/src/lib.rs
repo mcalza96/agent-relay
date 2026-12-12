@@ -34,8 +34,8 @@ pub use ids::{
 };
 pub use invariantes::{invariantes, Violacion};
 pub use legacy::Desconocido;
-pub use texto::{es_palabra, es_palabra_ascii, es_palabra_extendida};
 pub use reloj::{epoch_of, fmt_cuando};
+pub use texto::{es_palabra, es_palabra_ascii, es_palabra_extendida};
 pub use transicion::{aplicar, Rechazo, Transicion};
 
 use schemars::JsonSchema;
