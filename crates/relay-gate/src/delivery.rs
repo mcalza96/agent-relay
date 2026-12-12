@@ -1116,9 +1116,11 @@ pub fn deliver(
         wait_s: req.wait_s,
         load_1m: load_1m(),
     };
-    if let Err(motivo) =
-        crate::arbol_generado::verificar_commit(&req.project, probado.as_deref().unwrap_or(&tip))
-    {
+    if let Err(motivo) = crate::arbol_generado::verificar_commit_frente_a(
+        &req.project,
+        probado.as_deref().unwrap_or(&tip),
+        req.base.as_deref().or(req.gate_base.as_deref()),
+    ) {
         return rechazo_arbol(&head, &req.gestion, &motivo);
     }
     let steps = phases(&command);
@@ -1539,7 +1541,11 @@ pub fn full(
         .correr(&req.project, &["rev-parse", &format!("{tip}^{{tree}}")])
         .map_err(fail)?;
     // REGISTRO-TRAS-MERGE A: la completa también verifica el árbol generado.
-    if let Err(motivo) = crate::arbol_generado::verificar_commit(&req.project, &tip) {
+    if let Err(motivo) = crate::arbol_generado::verificar_commit_frente_a(
+        &req.project,
+        &tip,
+        req.gate_base.as_deref(),
+    ) {
         let project_name = req
             .project
             .canonicalize()
