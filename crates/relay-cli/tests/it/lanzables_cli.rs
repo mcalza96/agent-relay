@@ -131,18 +131,9 @@ fn lanzables_json_muestra_semilla_e_hijo_fuera_de_orden() {
     )
     .unwrap();
     for (id, texto) in [
-        (
-            "SEM-1",
-            "# SEM-1\n\nclase: bug\n\nestado: semilla\n\n## Files\n\n- `src/s.py`\n",
-        ),
-        (
-            "H-A",
-            "# H-A\n\n**Madre:** `epic-x/tickets/MADRE.md`\n\n## Files\n\n- `src/ha.py`\n",
-        ),
-        (
-            "H-B",
-            "# H-B\n\n**Madre:** `epic-x/tickets/MADRE.md`\n\n## Files\n\n- `src/hb.py`\n",
-        ),
+        ("SEM-1", "# SEM-1\n\nclase: bug\n\nestado: semilla\n"),
+        ("H-A", "# H-A\n\n**Madre:** `epic-x/tickets/MADRE.md`\n"),
+        ("H-B", "# H-B\n\n**Madre:** `epic-x/tickets/MADRE.md`\n"),
     ] {
         std::fs::write(epic.join("tickets").join(format!("{id}.md")), texto).unwrap();
     }

@@ -1,4 +1,4 @@
-//! REQUEST-STATES-CLEAN R2: one test per criterion over the touched Files.
+//! REQUEST-STATES-CLEAN R2: one test per criterion over the touched paths.
 //!
 //! C1 enqueue supersede + keep-notice, C3 launching deadline, C4 old names
 //! read as new (plus the no-twins lock), C5 orphan supersede. C6 and C7 are

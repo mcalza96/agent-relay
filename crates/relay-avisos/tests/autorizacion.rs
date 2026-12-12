@@ -53,29 +53,14 @@ fn pide_validates_with_a_recipe() {
     assert!(motivo.contains("muevo"));
 }
 
-// Criterion 2 of FILES-SOLO-SOLAPE: `inbox send --pide files` is refused
-// with the retired text (the `mailbox.pedir` gate delegates to `validar`).
+// FILES-PURGA: `files` is no longer a type; `--pide files` falls into
+// `tipo desconocido` like any other unknown value.
 #[test]
-fn pide_files_is_retired() {
+fn pide_files_is_unknown() {
     for motivo in ["mueve esto", "mira\n/ruta/a.py"] {
-        let err = validar("files", Some("AX-1"), Some(motivo)).expect_err("retired");
-        assert!(
-            err.receta().contains("--pide files no longer exists"),
-            "{}",
-            err.receta()
-        );
-        assert!(
-            err.receta().contains("delivery is never blocked"),
-            "{}",
-            err.receta()
-        );
+        let err = validar("files", Some("AX-1"), Some(motivo)).expect_err("unknown");
+        assert!(err.receta().contains("desconocido"), "{}", err.receta());
     }
-    let err = validar("files", Some(""), Some("/ruta/a.py")).expect_err("retired first");
-    assert!(
-        err.receta().contains("no longer exists"),
-        "{}",
-        err.receta()
-    );
 }
 
 #[test]

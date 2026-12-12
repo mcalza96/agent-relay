@@ -30,8 +30,6 @@ pub struct Candidato {
     pub avisar: Option<String>,
     /// Freeze rejection text (`lecturas.congelado`), if any.
     pub congelado: Option<String>,
-    /// Declared files, normalized (`ruta_normal`).
-    pub archivos: Vec<String>,
     /// `**Línea:**` declared in the ticket header, if any.
     pub linea_declarada: Option<String>,
     /// Whether the ticket file declares `estado: semilla`.
@@ -80,8 +78,6 @@ pub struct Fila {
     pub ticket: String,
     /// Owning PM (or the clashing line owner); `None` without a lane owner.
     pub pm: Option<String>,
-    /// Declared files, sorted.
-    pub files: Vec<String>,
     /// `None` means launchable now.
     pub motivo: Option<String>,
     /// `**Línea:**` declared in the ticket header.
@@ -98,7 +94,7 @@ pub struct Fila {
 ///
 /// The order of checks mirrors `board/launchable.py::_evaluar_con_indice`:
 /// «NO lanzar», open request, lane owner, previous part, deps, `espera:`,
-/// freeze, clash, files. The quota applies last, over the launchable rows;
+/// freeze. The quota applies last, over the launchable rows;
 /// any quota reason starting with `sin cupo` reads exactly `sin cupo`
 /// (the fair-share text survives intact), like `lanzables()` in Python.
 #[must_use]
@@ -196,11 +192,6 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
     Fila {
         ticket: c.ticket.clone(),
         pm,
-        files: {
-            let mut v = c.archivos.clone();
-            v.sort();
-            v
-        },
         motivo: motivo.map(|m| m.texto()),
         linea: c.linea_declarada.clone(),
         avisar: if lanzable {

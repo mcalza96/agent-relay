@@ -27,4 +27,4 @@ pub use lineas::{leer_lineas, LineaAbierta};
 pub use recibos::{leer_cola, leer_recibos, leer_registro};
 pub use rutas::{ruta_normal, ruta_relativa};
 pub use status::{celdas_de, estado_escrito, filas_status, tickets_de_status};
-pub use tickets::datos_ticket;
+pub use tickets::linea_de;
