@@ -116,7 +116,9 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
     if texto(&data, "id") != id {
         return Err("el pedido en cola no corresponde".into());
     }
-    let estado = texto(&data, "status");
+    // Writers spell the stopped state «bloqueado» or «blocked»: compare
+    // the normalized state (12-12: NR-ENGINE-DESPERTAR stuck in queue).
+    let estado = relay_log::consultas::normalizar(texto(&data, "status"));
     if !matches!(estado, "pending" | "blocked") {
         return Err(format!(
             "el pedido en cola está en «{estado}»; solo pending o blocked se descarta sin lanzar"
