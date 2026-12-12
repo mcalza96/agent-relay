@@ -6,7 +6,7 @@
 //! No suites (the gate ran at merge).
 
 use crate::dev_worktree_cerrar_pasos::{
-    borrar_rama_si_libre, cabeza_o_huerfano, leer, manual, preview_extra, releer_ya_cerrado,
+    borrar_rama_si_libre, cabeza_o_huerfano, leer_recibo, manual, preview_extra, releer_ya_cerrado,
     retirar_worktree, texto, transicionar, ya_cerrado,
 };
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
@@ -83,8 +83,7 @@ pub fn cerrar(
         }
         Err(e) => return Err(e),
     };
-    let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
-    let data = leer(&ruta).ok_or("falta una entrega con commit")?;
+    let data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
     if IDENTIDAD.iter().any(|k| data.get(*k) != entry.get(*k)) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
@@ -207,7 +206,7 @@ pub fn cerrar(
     if let Some(sello) = sello_cierre(&cuadro) {
         cambios.insert("cerrado-por".into(), json!(sello));
     }
-    if let Some(c) = releer_ya_cerrado(&git, &ruta, &project, &sha)? {
+    if let Some(c) = releer_ya_cerrado(&git, root, id, &project, &sha)? {
         return Ok(c);
     }
     let pr_para_cierre = data.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
@@ -243,7 +242,7 @@ pub fn cerrar(
             }
         }
     }
-    if let Some(c) = releer_ya_cerrado(&git, &ruta, &project, &sha)? {
+    if let Some(c) = releer_ya_cerrado(&git, root, id, &project, &sha)? {
         return Ok(c);
     }
     let cerrado = transicionar(root, id, "closed", cierre, None)?;
