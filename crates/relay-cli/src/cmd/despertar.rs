@@ -165,6 +165,21 @@ fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
     }
 }
 
+/// The model `proyecto.toml` declares for `buzon`'s role (`po` for the PO
+/// mailbox, `pm` for the rest) when that role runs on this harness.
+fn modelo_del_rol(gestion: &Path, buzon: &str) -> Option<String> {
+    let cfg = relay_engine::wakeup_config::leer_para(Some(gestion)).ok()?;
+    let rol = if buzon == relay_engine::wakeup_config::po_de(&cfg) {
+        "po"
+    } else {
+        "pm"
+    };
+    match relay_engine::wakeup_config::harness_modelo(rol, &cfg) {
+        (Some(h), Some(m)) if h == HARNESS && !m.is_empty() => Some(m),
+        _ => None,
+    }
+}
+
 /// One wake attempt; returns the decision line.
 pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
     // PULSO-TOKENS nativo: la muestra va en cada pasada, antes del wake
@@ -195,6 +210,20 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
                 let que = if ok { "compact" } else { "compact-fallo" };
                 let _ = registrar(inbox, buzon, &format!("{que} {sid_reg} {ctx}"), ahora(), 0);
                 forzar_ancla = ok;
+            }
+        }
+    }
+    if !creando {
+        if let Some(modelo) = modelo_del_rol(&gestion, buzon) {
+            // DESPERTAR-MODELO: the role's model in proyecto.toml rules the
+            // session; a failed switch never blocks the notice.
+            let linea = match base.fijar_modelo(&sid_reg, &modelo) {
+                Ok(false) => None,
+                Ok(true) => Some(format!("modelo {sid_reg} {modelo}")),
+                Err(e) => Some(format!("modelo-fallo {sid_reg} {modelo}: {e}")),
+            };
+            if let Some(linea) = linea {
+                let _ = registrar(inbox, buzon, &linea, ahora(), 0);
             }
         }
     }

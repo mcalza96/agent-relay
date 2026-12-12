@@ -52,6 +52,29 @@ pub fn entregar<A: ApiOpencode>(tienda: &Opencode, api: &mut A, sesion: &str, av
         .is_ok()
 }
 
+/// Put `sesion` on `modelo` (`<provider>/<id>`, the role's model in
+/// `proyecto.toml`) before a notice: `Ok(true)` when it switched, `Ok(false)`
+/// when it already ran on it.
+///
+/// # Errors
+/// A model without a provider, or the service refusing `session.switchModel`.
+pub fn fijar_modelo<A: ApiOpencode>(
+    tienda: &Opencode,
+    api: &mut A,
+    sesion: &str,
+    modelo: &str,
+) -> Result<bool, String> {
+    let Some((proveedor, id)) = modelo.split_once('/') else {
+        return Err(format!("modelo sin proveedor: {modelo}"));
+    };
+    if tienda.modelo(sesion).as_deref() == Some(modelo) {
+        return Ok(false);
+    }
+    let datos = serde_json::json!({"model": {"id": id, "providerID": proveedor}}).to_string();
+    api.api("session.switchModel", Some(sesion), Some(&datos), &[])?;
+    Ok(true)
+}
+
 /// Hand an already-decided notice to `sesion` before its deadline.
 ///
 /// An expired notice never reaches the service and answers `false`; a
