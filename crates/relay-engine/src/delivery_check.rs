@@ -6,7 +6,7 @@
 use crate::proyeccion::tickets::ruta_ticket;
 use relay_git::arbol::{Git, GitCli};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Report section where a dev names what it decided outside the ticket.

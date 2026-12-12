@@ -19,8 +19,6 @@ pub enum Motivo {
     Espera { detalle: String },
     /// A freeze decision covers one of its files.
     Congelado { texto: String },
-    /// The declared line already holds five integrated requests.
-    LineaLlena { linea: String },
     /// The ticket is a seed (`estado: semilla`): detail it first.
     Semilla { ticket: String },
     /// A non-first sibling with an empty `Depende` cell.
@@ -49,7 +47,6 @@ impl Motivo {
             }
             Motivo::Espera { detalle } => detalle.clone(),
             Motivo::Congelado { texto } => texto.clone(),
-            Motivo::LineaLlena { linea } => format!("línea {linea} llena"),
             Motivo::Semilla { ticket } => format!(
                 "{ticket} es semilla: detalla el ticket y borra `estado: semilla` antes de lanzar"
             ),

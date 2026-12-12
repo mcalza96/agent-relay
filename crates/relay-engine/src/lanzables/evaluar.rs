@@ -186,7 +186,6 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
             motivo = Some(Motivo::Espera { detalle: primera });
         } else if let Some(texto) = c.congelado.clone() {
             motivo = Some(Motivo::Congelado { texto });
-
         }
     }
     let lanzable = motivo.is_none();

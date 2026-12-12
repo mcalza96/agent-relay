@@ -52,7 +52,6 @@ pub(crate) fn linea_integrada(datos: &serde_json::Value) -> bool {
 pub(crate) fn ticket_de_pedido(pid: &str) -> Option<String> {
     relay_request::recibos::ticket_de_pedido(pid)
 }
-}
 
 /// Declared `**Línea:**` on a header line, if any.
 fn linea_declarada(linea: &str) -> Option<String> {

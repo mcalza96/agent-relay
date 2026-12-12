@@ -52,7 +52,7 @@ command ──asks──▶ transition (relay-core, pure) ──▶ event (relay
 These are checked in code (architecture tests in the gate), not by review:
 
 1. **One log.** Every state change is an event in `eventos.db`, written only by `relay-log`.
-   Files under `inbox/`, `.sesiones/` and `STATUS.md` are views or caches, regenerable from the log.
+   Paths under `inbox/`, `.sesiones/` and `STATUS.md` are views or caches, regenerable from the log.
 2. **One machine.** Every request transition goes through `relay_core::transicion::aplicar`.
    A command that changes a request's state without it is a defect.
 3. **Effects follow events.** Launching, waking, gating, merging and notifying are effects the
@@ -68,7 +68,7 @@ These are checked in code (architecture tests in the gate), not by review:
 | Role | Who | Owns |
 |---|---|---|
 | Owner | The human | Objectives, architecture, acceptance |
-| PO | One persistent agent session | Priorities, signatures, merge, Files and locks decisions |
+| PO | One persistent agent session | Priorities, signatures, merge, scope and lock decisions |
 | PM | Persistent agent sessions, one per area | Tickets, verification, PRs |
 | Dev | A fresh one-shot session per request | Implementation, tests, one delivery |
 | Gate | Deterministic checks | The verdict |

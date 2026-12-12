@@ -39,8 +39,6 @@ pub struct Hechos {
 /// How a ticket is stuck, and who can unstick it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Stuck {
-    /// No `## Files` declared: it cannot launch.
-    MissingFiles,
     /// No PM owns the lane: the technical role assigns one.
     NoPmOwner,
     /// Launchable and nobody launched it.
@@ -58,7 +56,6 @@ impl Stuck {
     #[must_use]
     pub fn clave(&self) -> &'static str {
         match self {
-            Stuck::MissingFiles => "sin-files",
             Stuck::NoPmOwner => "sin-pm",
             Stuck::Launchable => "lanzable",
             Stuck::BlockedLaunch(_) => "bloqueado",
@@ -156,8 +153,6 @@ pub enum Accion {
     Alarm(String),
     /// A blocked launch: fix the cause and relaunch, or discard.
     BlockedLaunch { ticket: String, detail: String },
-    /// Add the missing `## Files`.
-    MissingFiles { ticket: String },
     /// Assign a PM owner to the lane.
     NoPmOwner { ticket: String },
     /// A dev ended without delivering: verify and close or send back.
@@ -202,11 +197,6 @@ pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
             return Accion::BlockedLaunch {
                 ticket: ticket_de(objeto),
                 detail: detail.clone(),
-            };
-        }
-        Some(Stuck::MissingFiles) => {
-            return Accion::MissingFiles {
-                ticket: ticket_de(objeto),
             };
         }
         Some(Stuck::NoPmOwner) => {
@@ -314,10 +304,6 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
         Accion::BlockedLaunch { ticket, detail } => format!(
             "[encargo] {ticket}: su lanzamiento {detail} quedó bloqueado: \
              corrige la causa y relánzalo, o descártalo con motivo."
-        ),
-        Accion::MissingFiles { ticket } => format!(
-            "[encargo] {ticket}: no se puede lanzar: le falta `## Files` con rutas \
-             completas entre backticks (- `crates/...`)."
         ),
         Accion::NoPmOwner { ticket } => format!(
             "[encargo] {ticket}: no tiene PM dueño de su lane: asígnalo con \

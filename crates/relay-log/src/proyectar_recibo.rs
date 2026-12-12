@@ -386,7 +386,7 @@ pub fn mostrar_todos(
         })?;
         out.insert(id, datos);
     }
-    // Files without a row fill the gaps; rows always win.
+    // Receipts without a row fill the gaps; rows always win.
     for (id, datos) in por_archivo {
         out.entry(id).or_insert(datos);
     }
