@@ -105,10 +105,10 @@ impl Mundo {
             .collect()
     }
 
-    fn encargos_abiertos(&self) -> Vec<(String, String, Option<String>)> {
+    fn compromisos_abiertos(&self) -> Vec<(String, String, Option<String>)> {
         self.base
             .prepare(
-                "SELECT para, id, objeto FROM encargos WHERE cerrada_ts IS NULL ORDER BY para, id",
+                "SELECT para, id, objeto FROM compromiso WHERE cerrada_ts IS NULL ORDER BY para, id",
             )
             .expect("stmt")
             .query_map([], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)))
@@ -141,7 +141,7 @@ fn dead_archived_session_opens_a_ticket_obligation() {
         "{textos:?}"
     );
 
-    let abiertos = mundo.encargos_abiertos();
+    let abiertos = mundo.compromisos_abiertos();
     assert_eq!(abiertos.len(), 1, "{abiertos:?}");
     assert_eq!(abiertos[0].0, "PM-x");
     assert_eq!(abiertos[0].2.as_deref(), Some("ticket:X"), "{abiertos:?}");
@@ -379,7 +379,7 @@ fn dev_who_wrote_its_pm_with_commits_and_no_receipt_still_notifies() {
         "{textos:?}"
     );
     assert_eq!(
-        mundo.encargos_abiertos().len(),
+        mundo.compromisos_abiertos().len(),
         1,
         "the notice opens an obligation"
     );

@@ -9,8 +9,8 @@
 //! of the ticket, live or not).
 #![allow(clippy::expect_used)]
 
+use relay_avisos::compromiso::PLAZO_SECS;
 use relay_avisos::drenar::{pasar, Ejecutor};
-use relay_avisos::encargos::PLAZO_SECS;
 use relay_core::epoch_of;
 use relay_engine::destinatario_envio::dev_terminado;
 
@@ -62,7 +62,7 @@ fn fondo_ocupado() -> &'static std::path::Path {
 }
 
 fn abrir(base: &rusqlite::Connection, para: &str, id: &str, de: &str) {
-    relay_log::encargos::abrir(base, para, id, de, ABIERTA, None).expect("open");
+    relay_log::compromiso::abrir(base, para, id, de, ABIERTA, None).expect("open");
 }
 
 fn lanzamiento(inbox: &std::path::Path, id: &str, sesion: &str, estado: &str, ticket: &str) {
@@ -103,7 +103,7 @@ fn recibo_archivado(inbox: &std::path::Path, pid: &str, ticket: &str, estado: &s
 
 fn cierre_de(base: &rusqlite::Connection, para: &str, id: &str) -> Option<String> {
     base.query_row(
-        "SELECT cierre FROM encargos WHERE para = ?1 AND id = ?2",
+        "SELECT cierre FROM compromiso WHERE para = ?1 AND id = ?2",
         rusqlite::params![para, id],
         |f| f.get(0),
     )
@@ -141,7 +141,7 @@ fn motor_closes_obligations_of_finished_devs_without_escalating() {
     let reporte = pasar(&base, inbox, t0 + 3 * PLAZO_SECS, &Roles, &terminado).expect("pass");
 
     assert!(
-        relay_log::encargos::abiertos(&base)
+        relay_log::compromiso::abiertos(&base)
             .expect("rows")
             .is_empty(),
         "finished-dev obligations stay open"
@@ -182,7 +182,7 @@ fn motor_keeps_reminding_a_live_dev() {
     let reporte = pasar(&base, inbox, t0 + PLAZO_SECS, &Roles, &terminado).expect("pass");
 
     assert_eq!(
-        relay_log::encargos::abiertos(&base).expect("rows").len(),
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
         1,
         "a live obligation closed"
     );
@@ -214,7 +214,7 @@ fn motor_keeps_obligation_open_when_a_newer_attempt_is_still_live() {
     let reporte = pasar(&base, inbox, t0 + PLAZO_SECS, &Roles, &terminado).expect("pass");
 
     assert_eq!(
-        relay_log::encargos::abiertos(&base).expect("rows").len(),
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
         1,
         "a live obligation closed on an old receipt: {reporte:?}"
     );

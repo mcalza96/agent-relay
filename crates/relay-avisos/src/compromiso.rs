@@ -1,6 +1,6 @@
 //! Commitments (COMPROMISO C1): which messages open an `[encargo]`
 //! obligation and what an open one triggers (pure; rows live in
-//! `relay_log::encargos`).
+//! `relay_log::compromiso`).
 //!
 //! Every message that asks for action opens one (`abre`); system senders
 //! never do unless they declare the object (their notices say "no se
@@ -11,7 +11,7 @@
 //! (idempotency keys carry the stretch). A `ticket:` commitment is quiet
 //! only while nobody works on the ticket: a live attempt holds the clock.
 
-use relay_log::encargos::Encargo;
+use relay_log::compromiso::Encargo;
 
 use crate::ruteo::{es_sistema, etiqueta};
 
@@ -116,26 +116,64 @@ pub fn asegurar_compromiso(
     base: &rusqlite::Connection,
     req: &EnsureRequest<'_>,
 ) -> Result<Asegurado, crate::Error> {
-    if !relay_log::encargos::objeto_valido(req.object) {
+    asegurar(base, req, None)
+}
+
+/// Like [`asegurar_compromiso`], stamping the generating mandate
+/// (`raiz` = `MD-N`, COMPROMISO-C2) on the row it leaves open: a mandate
+/// that ensures a commitment another producer opened still records which
+/// mandate covers the ticket.
+pub fn asegurar_con_raiz(
+    base: &rusqlite::Connection,
+    req: &EnsureRequest<'_>,
+    raiz: &str,
+) -> Result<Asegurado, crate::Error> {
+    asegurar(base, req, Some(raiz))
+}
+
+/// Stamp `root` on `row` when it does not carry it yet, and re-read the row.
+fn estampar_raiz(
+    base: &rusqlite::Connection,
+    row: &Encargo,
+    root: Option<&str>,
+) -> Result<Encargo, crate::Error> {
+    match root {
+        Some(raiz) if row.raiz.as_deref() != Some(raiz) => {
+            relay_log::compromiso::fijar_raiz(base, row, raiz)?;
+            Ok(relay_log::compromiso::obtener(base, &row.para, &row.id)?
+                .unwrap_or_else(|| row.clone()))
+        }
+        _ => Ok(row.clone()),
+    }
+}
+
+fn asegurar(
+    base: &rusqlite::Connection,
+    req: &EnsureRequest<'_>,
+    root: Option<&str>,
+) -> Result<Asegurado, crate::Error> {
+    if !relay_log::compromiso::objeto_valido(req.object) {
         return Err(crate::Error::Drenaje(format!(
             "object refused (a producer never opens object-less commitments): {}",
             req.object
         )));
     }
-    if let Some(existing) = relay_log::encargos::abierta_en(base, req.holder, req.object)? {
+    if let Some(existing) = relay_log::compromiso::abierta_en(base, req.holder, req.object)? {
         if !req.facts.vacio() {
             let mut merged = crate::siguiente::hechos_de(&existing);
             merged.merge(req.facts);
             let json =
                 serde_json::to_string(&merged).map_err(|e| crate::Error::Drenaje(e.to_string()))?;
-            relay_log::encargos::fijar_hechos(base, &existing, &json)?;
+            relay_log::compromiso::fijar_hechos(base, &existing, &json)?;
             let refreshed =
-                relay_log::encargos::obtener(base, req.holder, &existing.id)?.unwrap_or(existing);
+                relay_log::compromiso::obtener(base, req.holder, &existing.id)?.unwrap_or(existing);
+            let refreshed = estampar_raiz(base, &refreshed, root)?;
             return Ok(Asegurado {
                 encargo: refreshed,
                 is_new: false,
             });
         }
+        let existing = estampar_raiz(base, &existing, root)?;
         return Ok(Asegurado {
             encargo: existing,
             is_new: false,
@@ -146,39 +184,56 @@ pub fn asegurar_compromiso(
             "no message id to open the commitment with".to_string(),
         ));
     }
-    relay_log::encargos::abrir(
-        base,
-        req.holder,
-        req.message_id,
-        req.sender,
-        req.when,
-        Some(req.object),
-    )?;
-    let opened = relay_log::encargos::abierta_en(base, req.holder, req.object)?
-        .or_else(|| {
-            relay_log::encargos::obtener(base, req.holder, req.message_id)
-                .ok()
-                .flatten()
-        })
-        .ok_or_else(|| {
-            crate::Error::Drenaje(format!(
+    // Open under the caller's message id; when that key already stands on
+    // a closed row (a board row deferred and reactivated inside the same
+    // pass stamp, COMPROMISO-C2), the insert is ignored and the ensured
+    // row must reopen under a fresh key instead of vanishing.
+    let mut candidate = req.message_id.to_string();
+    let opened = loop {
+        relay_log::compromiso::abrir(
+            base,
+            req.holder,
+            &candidate,
+            req.sender,
+            req.when,
+            Some(req.object),
+        )?;
+        if let Some(opened) = relay_log::compromiso::abierta_en(base, req.holder, req.object)?
+            .or_else(|| {
+                relay_log::compromiso::obtener(base, req.holder, &candidate)
+                    .ok()
+                    .flatten()
+            })
+        {
+            break opened;
+        }
+        match candidate.rsplit_once('#') {
+            Some((stem, n)) if n.parse::<u32>().is_ok() => {
+                candidate = format!("{stem}#{}", n.parse::<u32>().unwrap_or(1) + 1);
+            }
+            _ => candidate = format!("{candidate}#2"),
+        }
+        if candidate.len() > req.message_id.len() + 4 {
+            return Err(crate::Error::Drenaje(format!(
                 "ensured commitment vanished for {} on {}",
                 req.holder, req.object
-            ))
-        })?;
+            )));
+        }
+    };
     if !req.facts.vacio() {
         let json =
             serde_json::to_string(req.facts).map_err(|e| crate::Error::Drenaje(e.to_string()))?;
-        relay_log::encargos::fijar_hechos(base, &opened, &json)?;
+        relay_log::compromiso::fijar_hechos(base, &opened, &json)?;
     }
     if !req.origin.is_empty() {
         base.execute(
-            "UPDATE encargos SET origen = ?3 WHERE para = ?1 AND id = ?2",
+            "UPDATE compromiso SET origen = ?3 WHERE para = ?1 AND id = ?2",
             rusqlite::params![opened.para, opened.id, req.origin],
         )?;
     }
-    let refreshed = relay_log::encargos::obtener(base, req.holder, &opened.id)?.unwrap_or(opened);
-    let is_new = refreshed.id == req.message_id;
+    let refreshed = relay_log::compromiso::obtener(base, req.holder, &opened.id)?.unwrap_or(opened);
+    let is_new = refreshed.id == candidate;
+    let refreshed = estampar_raiz(base, &refreshed, root)?;
     Ok(Asegurado {
         encargo: refreshed,
         is_new,
@@ -219,7 +274,7 @@ pub fn objeto_implicito(de: &str) -> Option<String> {
         _ => ticket,
     };
     let objeto = format!("ticket:{ticket}");
-    relay_log::encargos::objeto_valido(&objeto).then_some(objeto)
+    relay_log::compromiso::objeto_valido(&objeto).then_some(objeto)
 }
 
 /// What a quiet commitment owes at `ahora` (epoch seconds).
@@ -269,10 +324,10 @@ pub fn clave(e: &Encargo, sufijo: &str) -> String {
 }
 
 /// The ticket a commitment is owed on by outcome
-/// (`relay_log::encargos::por_resultado`).
+/// (`relay_log::compromiso::por_resultado`).
 #[must_use]
 pub fn ticket_de(e: &Encargo) -> Option<&str> {
-    relay_log::encargos::por_resultado(&e.para, &e.de, e.objeto.as_deref())
+    relay_log::compromiso::por_resultado(&e.para, &e.de, e.objeto.as_deref())
 }
 
 /// Push of the dev rung (COMPROMISO C3), rendered by
@@ -300,6 +355,7 @@ pub fn empuje_dev(ticket: &str, hechas: i64, n_dev: u64) -> String {
         huella: None,
         huella_n: 0,
         huella_ts: None,
+        raiz: None,
     };
     crate::siguiente::texto(&accion, &fila, "", "")
 }

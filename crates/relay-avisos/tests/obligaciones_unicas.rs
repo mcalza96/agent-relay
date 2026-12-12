@@ -3,8 +3,8 @@
 //! own obligation escalating to the owner.
 #![allow(clippy::expect_used)]
 
+use relay_avisos::compromiso::{abre, objeto_implicito, PLAZO_SECS};
 use relay_avisos::drenar::{pasar, Ejecutor};
-use relay_avisos::encargos::{abre, objeto_implicito, PLAZO_SECS};
 use relay_core::epoch_of;
 use relay_notify::mailbox::Mailbox;
 
@@ -84,12 +84,15 @@ fn a_dev_bloqueo_closes_when_its_ticket_is_delivered() {
         [],
     )
     .expect("launch");
-    relay_log::encargos::abrir(&base, "PM-x", "M-7", "dev-T", ABIERTA, Some("ticket:T"))
+    relay_log::compromiso::abrir(&base, "PM-x", "M-7", "dev-T", ABIERTA, Some("ticket:T"))
         .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
     pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica, &|_: &str| false).expect("pass");
-    assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
+    assert_eq!(
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
+        1
+    );
     base.execute(
         "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
          ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"delivered\"}',
@@ -102,7 +105,7 @@ fn a_dev_bloqueo_closes_when_its_ticket_is_delivered() {
         false
     })
     .expect("pass");
-    assert!(relay_log::encargos::abiertos(&base)
+    assert!(relay_log::compromiso::abiertos(&base)
         .expect("rows")
         .is_empty());
     assert!(
@@ -113,7 +116,7 @@ fn a_dev_bloqueo_closes_when_its_ticket_is_delivered() {
         reporte
             .lineas
             .iter()
-            .any(|l| l == "encargo M-7 de PM-x: ticket T delivered (T--PM-x--1)"),
+            .any(|l| l == "compromiso M-7 de PM-x: ticket T delivered (T--PM-x--1)"),
         "{:?}",
         reporte.lineas
     );
@@ -124,7 +127,7 @@ fn the_technical_role_own_obligation_escalates_to_the_owner() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::encargos::abrir(&base, "claude", "M-7", "PM-x", ABIERTA, None).expect("open");
+    relay_log::compromiso::abrir(&base, "claude", "M-7", "PM-x", ABIERTA, None).expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
 
     pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica, &|_: &str| {

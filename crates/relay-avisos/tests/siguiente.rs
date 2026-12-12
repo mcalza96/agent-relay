@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use relay_avisos::compromiso::PLAZO_SECS;
 use relay_avisos::drenar::{pasar, Ejecutor};
-use relay_avisos::encargos::PLAZO_SECS;
 use relay_avisos::evidencia::{Sesiones, Turno};
 use relay_avisos::siguiente::{
     huella, siguiente, texto, Accion, DevIdlePush, FinishedDev, Hechos, QuietPr, Stuck,
@@ -329,7 +329,7 @@ fn textos(inbox: &Path, buzon: &str) -> Vec<String> {
 
 /// Criterion 2: the same ticket stuck and with a finished dev produces ONE
 /// commitment (held by the PM) whose merged facts drive one `siguiente`
-/// action — never two encargos.
+/// action — never two compromiso.
 #[test]
 fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -368,7 +368,7 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     assert_eq!(avisos.len(), 1, "{avisos:?}");
 
     // One commitment, one immediate notice; both facts merged on the row.
-    let rows = relay_log::encargos::abiertos(&base).expect("rows");
+    let rows = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(
         rows.len(),
         1,
@@ -396,7 +396,7 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
         pm[1]
     );
     assert_eq!(
-        relay_log::encargos::abiertos(&base).expect("rows").len(),
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
         1,
         "the push opened another commitment"
     );

@@ -10,8 +10,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use relay_avisos::compromiso::{Titular, PLAZO_SECS};
 use relay_avisos::drenar::{pasar, Ejecutor};
-use relay_avisos::encargos::{Titular, PLAZO_SECS};
 use relay_core::epoch_of;
 use relay_notify::mailbox::Mailbox;
 
@@ -68,7 +68,7 @@ fn textos(inbox: &std::path::Path, buzon: &str) -> Vec<String> {
 
 fn cierre_de(base: &rusqlite::Connection, para: &str, id: &str) -> Option<String> {
     base.query_row(
-        "SELECT cierre FROM encargos WHERE para = ?1 AND id = ?2",
+        "SELECT cierre FROM compromiso WHERE para = ?1 AND id = ?2",
         rusqlite::params![para, id],
         |f| f.get(0),
     )
@@ -81,7 +81,7 @@ fn an_idle_dev_gets_n_dev_pushes_then_the_pm_takes_over() {
     let inbox = tmp.path();
     let mundo = Mundo::con_titular("dev-T", Titular::IdleSinEntrega);
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::encargos::abrir(
+    relay_log::compromiso::abrir(
         &base,
         "dev-T",
         "T--PM-x--1",
@@ -129,7 +129,7 @@ fn an_idle_dev_gets_n_dev_pushes_then_the_pm_takes_over() {
     );
     assert_eq!(textos(inbox, "dev-T").len(), 2, "no third push");
     assert!(
-        relay_log::encargos::abierta_en(&base, "PM-x", "ticket:T")
+        relay_log::compromiso::abierta_en(&base, "PM-x", "ticket:T")
             .expect("pm row")
             .is_some(),
         "the ticket stays owed by its PM"
@@ -157,7 +157,7 @@ fn an_idle_dev_gets_n_dev_pushes_then_the_pm_takes_over() {
         "the owner was told at the PM's first term"
     );
     assert!(
-        relay_log::encargos::abierta_en(&base, "PM-x", "ticket:T")
+        relay_log::compromiso::abierta_en(&base, "PM-x", "ticket:T")
             .expect("pm row")
             .is_some(),
         "the PM commitment closed at its push"
@@ -174,9 +174,9 @@ fn a_gone_holder_closes_without_reaching_the_owner() {
         .borrow_mut()
         .insert("dev-GONE".to_string(), Titular::Terminado);
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::encargos::abrir(&base, "PO", "M-1", "PM-x", ABIERTA, Some("ticket:T2"))
+    relay_log::compromiso::abrir(&base, "PO", "M-1", "PM-x", ABIERTA, Some("ticket:T2"))
         .expect("open ghost row");
-    relay_log::encargos::abrir(
+    relay_log::compromiso::abrir(
         &base,
         "dev-GONE",
         "P-1",
@@ -205,7 +205,7 @@ fn a_gone_holder_closes_without_reaching_the_owner() {
     assert!(textos(inbox, "PO").is_empty(), "wrote to the ghost mailbox");
     for ticket in ["ticket:T2", "ticket:GONE"] {
         assert!(
-            relay_log::encargos::abierta_en(&base, "PM-x", ticket)
+            relay_log::compromiso::abierta_en(&base, "PM-x", ticket)
                 .expect("pm row")
                 .is_some(),
             "the PM lost the debt on {ticket}"
@@ -219,7 +219,7 @@ fn a_busy_dev_is_never_pushed() {
     let inbox = tmp.path();
     let mundo = Mundo::con_titular("dev-T", Titular::Existe);
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::encargos::abrir(
+    relay_log::compromiso::abrir(
         &base,
         "dev-T",
         "T--PM-x--1",
@@ -233,7 +233,7 @@ fn a_busy_dev_is_never_pushed() {
     pasar(&base, inbox, t0 + 10 * PLAZO_SECS, &mundo, &|_: &str| false).expect("pass");
 
     assert_eq!(
-        relay_log::encargos::abiertos(&base).expect("rows").len(),
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
         1,
         "a busy dev's commitment closed"
     );

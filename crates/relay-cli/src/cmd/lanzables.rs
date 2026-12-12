@@ -141,7 +141,7 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-/// The launch query over a gestion: `{"filas": [...]}` (also `relay mandate next`).
+/// The launch query over a gestion: `{"filas": [...]}`.
 pub fn filas(gestion: &Path, casa: &Path, memo: &Path) -> Result<Value, String> {
     let mut carga = serde_json::json!({
         "op": "plan.lanzables",
