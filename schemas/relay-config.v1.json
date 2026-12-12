@@ -331,6 +331,10 @@
             }
           ]
         },
+        "maquina_transiciones": {
+          "description": "MAQUINA-CONTRATO-C: the project opts in to `registrar-pr` and the\ngate requiring a valid `## Transiciones` section in delivery\nreports (`maquina_transiciones = true` in `proyecto.toml`).\nAbsent or `false` (the default) neither governs the project's\ndeliveries with the internal machine contract; only agent-relay\nitself turns it on.",
+          "type": "boolean"
+        },
         "merge_autoriza": {
           "items": {
             "type": "string"

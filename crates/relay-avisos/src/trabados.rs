@@ -44,6 +44,22 @@ pub struct Trabado {
     pub stuck: crate::siguiente::Stuck,
 }
 
+/// Both dependency motives `lanzables` words (the STATUS column and the
+/// ticket's own `**Depende de:**`, LANZADOR-AUTO-IDENTIDAD): either one is a
+/// wait the holder cannot act on.
+const ESPERAS: [&str; 2] = [
+    "dependencia abierta: ",
+    "dependencia declarada en el ticket: ",
+];
+
+/// What a dependency motive waits on, or `None` for any other motive.
+fn espera_de(motivo: &str) -> Option<&str> {
+    ESPERAS
+        .iter()
+        .find_map(|p| motivo.strip_prefix(p))
+        .map(str::trim)
+}
+
 /// Rows whose motive needs an action of their PM; `tecnica` takes rows without one.
 #[must_use]
 pub fn de_lanzables(filas: &[Fila], tecnica: &str) -> Vec<Trabado> {
@@ -56,10 +72,10 @@ pub fn de_lanzables(filas: &[Fila], tecnica: &str) -> Vec<Trabado> {
             }
             // COMPROMISO-C2 criterion 5: an open dependency is a fact to
             // merge (the pass stays quiet), never a notice to send.
-            Some(m) if m.starts_with("dependencia abierta: ") => (
+            Some(m) if espera_de(m).is_some() => (
                 "espera-dep",
                 crate::siguiente::Stuck::WaitingDependency(
-                    m["dependencia abierta: ".len()..].trim().to_string(),
+                    espera_de(m).unwrap_or_default().to_string(),
                 ),
             ),
             _ => continue,

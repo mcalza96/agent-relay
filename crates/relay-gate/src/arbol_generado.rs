@@ -133,6 +133,60 @@ pub fn verificar_commit(project: &Path, commit: &str) -> Result<String, String> 
     Ok(hash_de(&reales))
 }
 
+/// The tree object of `.agent-relay/` at `commit`, or `None`.
+fn arbol_de(project: &Path, commit: &str) -> Option<String> {
+    let salida = std::process::Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args([
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("{commit}:.agent-relay"),
+        ])
+        .output()
+        .ok()?;
+    salida
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&salida.stdout).trim().to_string())
+}
+
+/// [`verificar_commit`] for a gate over a delivery or a merge: drift the
+/// base already carries does not reject it.
+///
+/// When `commit`'s versioned `.agent-relay/` is the very same tree as
+/// `base`'s, the delivery did not cause the drift: the generator moved (a
+/// new skill template) and the base is stale too. Rejecting it would turn
+/// every delivery red until someone regenerates main (2026-12-12: six
+/// mcview deliveries and every agent-relay merge after FILES-PURGA's
+/// template line). Inherited drift passes with a note; a delivery that
+/// touched `.agent-relay/` and left it stale is still refused.
+pub fn verificar_commit_frente_a(
+    project: &Path,
+    commit: &str,
+    base: Option<&str>,
+) -> Result<String, String> {
+    let motivo = match verificar_commit(project, commit) {
+        Ok(hash) => return Ok(hash),
+        Err(motivo) => motivo,
+    };
+    let Some(base) = base.filter(|b| !b.trim().is_empty()) else {
+        return Err(motivo);
+    };
+    match (arbol_de(project, commit), arbol_de(project, base)) {
+        (Some(propio), Some(heredado)) if propio == heredado => {
+            eprintln!(
+                "[gate] {motivo}: heredado de la base {} (la entrega no toca .agent-relay/); \
+                 no rechaza — regenera en main",
+                base.get(..12).unwrap_or(base)
+            );
+            Ok(String::new())
+        }
+        _ => Err(motivo),
+    }
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
