@@ -33,27 +33,47 @@ fn expand_home(valor: &str) -> PathBuf {
 }
 
 fn agrega(out: &mut Vec<crate::recursos::CacheCandidate>, dir: PathBuf, protected: bool) {
-    if !out.iter().any(|c| c.dir == dir) {
+    // Protection wins on collision: one owner in use protects the dir
+    // even when another listing called it unprotected.
+    if let Some(previo) = out.iter_mut().find(|c| c.dir == dir) {
+        previo.protected |= protected;
+    } else {
         out.push(crate::recursos::CacheCandidate { dir, protected });
     }
 }
 
 /// Every build-cache directory the machine cap judges, per registered
 /// project `(repo, gestion)`: the shared `[resources.cache]` store of the
-/// gate/devs (unprotected: regenerable by construction) and the declared
-/// `build_dirs` of the main checkout and of each managed worktree. A
-/// worktree's output is protected while its dev lives (marker session
-/// alive) or its owner is unknown (no marker: fail closed); the main
-/// checkout's output is protected while any process lives under it.
+/// gate/devs and the declared `build_dirs` of the main checkout and of
+/// each managed worktree. A worktree's output is protected while its dev
+/// lives (marker session alive) or its owner is unknown (no marker: fail
+/// closed); the main checkout's output is protected while any process
+/// lives under it. The shared store is regenerable but *in use* while
+/// any resource-slot holder is alive or any process carries it as
+/// `CARGO_TARGET_DIR` — deleting it mid-build reds the gate with "no
+/// results", so in-use means protected like a live dev's `target`.
 #[must_use]
 pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos::CacheCandidate> {
     let mut out = Vec::new();
+    // One slot/env probe per distinct shared dir, shared by projects
+    // declaring the same store.
+    let mut en_uso: HashMap<PathBuf, bool> = HashMap::new();
+    let compartida_en_uso = |dir: &Path, cache: &mut HashMap<PathBuf, bool>| {
+        *cache.entry(dir.to_path_buf()).or_insert_with(|| {
+            let slot_vivo = relay_core::entorno::casa().is_none_or(|home| {
+                crate::ranuras::hay_titular(&crate::ranuras::dir_ranuras(&home))
+            });
+            slot_vivo || crate::recursos::proceso_usa_cargo_target_dir(dir)
+        })
+    };
     for (repo, _gestion) in proyectos {
         let Ok(cfg) = relay_config::leer(repo) else {
             continue;
         };
         if let Some(cache) = cfg.resources.as_ref().and_then(|r| r.cache.as_ref()) {
-            agrega(&mut out, expand_home(&cache.dir), false);
+            let dir = expand_home(&cache.dir);
+            let protegida = compartida_en_uso(&dir, &mut en_uso);
+            agrega(&mut out, dir, protegida);
         }
         let build_dirs = crate::recursos::build_dirs(&cfg);
         if build_dirs.is_empty() {

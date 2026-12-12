@@ -50,6 +50,35 @@ pub fn dir_ranuras(home: &Path) -> PathBuf {
     home.join(".agent-relay/slots")
 }
 
+/// Whether any slot lock in `dir` is currently held by a live holder.
+///
+/// Each `slot-<n>.lock` is probed with a non-blocking exclusive lock: a
+/// free slot takes the probe lock and releases it at once, a held slot
+/// answers `WouldBlock`. A lock file that cannot even be opened cannot be
+/// proven free, so it counts as held (fail closed — the caller keeps a
+/// shared build cache that a holder may be writing right now).
+#[must_use]
+pub fn hay_titular(dir: &Path) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in rd.flatten() {
+        let nombre = entry.file_name().to_string_lossy().into_owned();
+        if !nombre.starts_with("slot-") || !nombre.ends_with(".lock") {
+            continue;
+        }
+        let Ok(archivo) = OpenOptions::new().read(true).write(true).open(entry.path()) else {
+            return true;
+        };
+        match archivo.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return true,
+            Err(TryLockError::Error(_)) => return true,
+        }
+    }
+    false
+}
+
 /// A held slot: its lock lives as long as this value (and the process).
 #[derive(Debug)]
 pub struct Ranura {

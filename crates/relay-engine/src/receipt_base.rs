@@ -54,6 +54,34 @@ pub(crate) fn todos(root: &Path) -> BTreeMap<String, Value> {
     out
 }
 
+/// Every receipt document by id, failing when the event base cannot be read.
+///
+/// [`todos`] swallows the error into an empty map, which a reader that
+/// *acts* on absence (the orphan sweep) must never see: an occupied or
+/// unreadable base would make every worktree look receipt-less. When the
+/// DB file exists it must open and answer; only a fresh inbox without one
+/// falls back to the file enumeration. Callers that retire worktrees on
+/// this answer use this and retire nothing on `Err`.
+pub(crate) fn todos_legible(root: &Path) -> Result<BTreeMap<String, Value>, String> {
+    let ruta = relay_log::ruta_db(root);
+    let base = if ruta.is_file() {
+        Some(
+            relay_log::conectar(&ruta)
+                .map_err(|e| format!("event base {} unreadable: {e}", ruta.display()))?,
+        )
+    } else {
+        None
+    };
+    let mut out = BTreeMap::new();
+    for (id, mut datos) in
+        relay_log::mostrar_todos(base.as_ref(), root).map_err(|e| e.to_string())?
+    {
+        injertar_ticket(&id, &mut datos);
+        out.insert(id, datos);
+    }
+    Ok(out)
+}
+
 /// Every receipt with its path (`relay_log::recibos_con_ruta`, sorted by
 /// path), ticket graft included: the enumeration the nota/reconcile readers
 /// consume verbatim.
