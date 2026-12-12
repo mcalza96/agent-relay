@@ -130,11 +130,35 @@ fn report_path_of(gestion: &Path, ticket: &str) -> Option<PathBuf> {
     )
 }
 
-/// MAQUINA-CONTRATO-C: a row whose ticket is locatable in the gestion must
-/// carry a report with a valid `## Transiciones` section. A ticket with no
-/// file on disk (legacy/test rows) keeps the old behavior — the same
+/// Whether the project at `proyecto` opted in to the `## Transiciones`
+/// gate check (`maquina_transiciones` in its `.agent-relay/proyecto.toml`,
+/// off by default). Missing, empty or unreadable config reads as off: a
+/// foreign project must never be refused here for another project's
+/// internal contract — its deliveries enqueue unchecked.
+fn project_requires_transitions(proyecto: &str) -> bool {
+    if proyecto.trim().is_empty() {
+        return false;
+    }
+    relay_config::leer(Path::new(proyecto))
+        .map(|c| c.maquina_transiciones)
+        .unwrap_or(false)
+}
+
+/// MAQUINA-CONTRATO-C: an entrega row whose ticket is locatable in the
+/// gestion must carry a report with a valid `## Transiciones` section —
+/// but only when the row's project opted in (see
+/// [`project_requires_transitions`]). Merge rows are never re-checked
+/// here: `registrar-pr` already covered them at registration time, so an
+/// already-registered PR enqueues its merge row untouched. A ticket with
+/// no file on disk (legacy/test rows) keeps the old behavior — the same
 /// precedent as `delivery_check::report_of` in the engine.
 fn require_transitions(gestion: &Path, nuevo: &Nuevo) -> Result<(), Error> {
+    if nuevo.tipo != "entrega" {
+        return Ok(());
+    }
+    if !project_requires_transitions(&nuevo.proyecto) {
+        return Ok(());
+    }
     let Some(ticket) = nuevo.ticket.as_deref().filter(|t| !t.is_empty()) else {
         return Ok(());
     };

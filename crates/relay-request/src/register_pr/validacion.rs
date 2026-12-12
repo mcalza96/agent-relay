@@ -244,32 +244,13 @@ pub fn pr_heredada(pr_dato: Option<u64>, numero: u64) -> bool {
 
 /// Validates the report's `## Transiciones` section (MAQUINA-CONTRATO-C).
 ///
-/// The single pure check lives in `relay_core::maquina::report_transitions`;
-/// this only renders its verdict as a Spanish validation error, like every
-/// other error in this module. Returns the named transitions in report order.
+/// The single pure check lives in `relay_core::maquina::report_transitions`
+/// and its one Spanish rendering next to `TransitionsError`
+/// (`render_refusal_es`); this only forwards the verdict as a validation
+/// error, like every other error in this module. Returns the named
+/// transitions in report order.
 pub fn require_report_transitions(
     report: &str,
 ) -> Result<Vec<relay_core::maquina::NamedTransition>, String> {
-    use relay_core::maquina::TransitionsError;
-    let formato = "escribe al menos un mapeo `- <cambio> -> <Estado> -> <Evento>` \
-                   con transiciones de `docs/MAQUINA.md`";
-    relay_core::maquina::report_transitions(report).map_err(|e| match e {
-        TransitionsError::MissingSection => {
-            format!("el reporte no trae la sección `## Transiciones`: {formato}")
-        }
-        TransitionsError::EmptySection => format!(
-            "la sección `## Transiciones` no trae ningún mapeo cambio→transición: {formato}"
-        ),
-        TransitionsError::MalformedMapping(linea) => {
-            format!("el mapeo «{linea}» de `## Transiciones` no se entiende: {formato}")
-        }
-        TransitionsError::UnknownTransition(nombre) => format!(
-            "la sección `## Transiciones` nombra «{nombre}», que no está en el \
-             catálogo de la máquina (`docs/MAQUINA.md`)"
-        ),
-        TransitionsError::NotAllowedTransition { state, event } => format!(
-            "la sección `## Transiciones` nombra la transición {state} -> {event}, \
-             que la máquina no permite (`docs/MAQUINA.md`)"
-        ),
-    })
+    relay_core::maquina::report_transitions(report).map_err(|e| e.render_refusal_es(None))
 }

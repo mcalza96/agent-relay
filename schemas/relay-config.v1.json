@@ -331,6 +331,10 @@
             }
           ]
         },
+        "maquina_transiciones": {
+          "description": "MAQUINA-CONTRATO-C: the project opts in to the gate requiring a\nvalid `## Transiciones` section in delivery reports\n(`maquina_transiciones = true` in `proyecto.toml`). Absent or\n`false` (the default) the gate never governs the project's\ndeliveries with the internal machine contract; only agent-relay\nitself turns it on.",
+          "type": "boolean"
+        },
         "merge_autoriza": {
           "items": {
             "type": "string"

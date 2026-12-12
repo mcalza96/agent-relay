@@ -541,3 +541,61 @@ fn report_transitions_accepts_catalog_mappings_until_the_next_section() {
         ])
     );
 }
+
+// MAQUINA-CONTRATO-C R2 (M-4329): the Spanish refusal text exists exactly
+// once, rendered here next to `TransitionsError`; `registrar-pr`
+// validation and the gate queue both forward this rendering (their own
+// tests pin the same substrings at each layer). `shown` names the report
+// path when the caller has one.
+
+#[test]
+fn transitions_error_renders_the_one_spanish_refusal() {
+    use maquina::TransitionsError;
+    let formato = "escribe al menos un mapeo `- <cambio> -> <Estado> -> <Evento>` \
+                   con transiciones de `docs/MAQUINA.md`";
+    // Validation layer: no path known.
+    assert_eq!(
+        TransitionsError::MissingSection.render_refusal_es(None),
+        format!("el reporte no trae la sección `## Transiciones`: {formato}")
+    );
+    assert_eq!(
+        TransitionsError::UnknownTransition("Nope".to_string()).render_refusal_es(None),
+        "la sección `## Transiciones` nombra «Nope», que no está en el \
+         catálogo de la máquina (`docs/MAQUINA.md`)"
+    );
+    // Gate layer: the report path is named.
+    let shown = Some("epic/reports/T-1.md");
+    assert_eq!(
+        TransitionsError::MissingSection.render_refusal_es(shown),
+        format!("el reporte epic/reports/T-1.md no trae la sección `## Transiciones`: {formato}")
+    );
+    assert_eq!(
+        TransitionsError::EmptySection.render_refusal_es(shown),
+        format!(
+            "la sección `## Transiciones` del reporte epic/reports/T-1.md no trae \
+             ningún mapeo cambio→transición: {formato}"
+        )
+    );
+    assert_eq!(
+        TransitionsError::MalformedMapping("- cambio -> PrAbierta".to_string())
+            .render_refusal_es(shown),
+        format!(
+            "el mapeo «- cambio -> PrAbierta» de `## Transiciones` del reporte \
+             epic/reports/T-1.md no se entiende: {formato}"
+        )
+    );
+    assert_eq!(
+        TransitionsError::UnknownTransition("Nope".to_string()).render_refusal_es(shown),
+        "la sección `## Transiciones` del reporte epic/reports/T-1.md nombra \
+         «Nope», que no está en el catálogo de la máquina (`docs/MAQUINA.md`)"
+    );
+    assert_eq!(
+        TransitionsError::NotAllowedTransition {
+            state: "Alta".to_string(),
+            event: "PrAbierta".to_string(),
+        }
+        .render_refusal_es(shown),
+        "la sección `## Transiciones` del reporte epic/reports/T-1.md nombra la \
+         transición Alta -> PrAbierta, que la máquina no permite (`docs/MAQUINA.md`)"
+    );
+}

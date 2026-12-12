@@ -423,6 +423,42 @@ pub enum TransitionsError {
     },
 }
 
+impl TransitionsError {
+    /// The one Spanish refusal rendering of this verdict, shared by
+    /// `registrar-pr` validation and the gate queue so the refusal text
+    /// exists exactly once. `shown` names the report path when the caller
+    /// has one (`None` in the validation layer, which never sees the path);
+    /// callers add only their own prefix (`registrar-pr no registra…`,
+    /// `gate: …`) around it.
+    #[must_use]
+    pub fn render_refusal_es(&self, shown: Option<&str>) -> String {
+        let formato = "escribe al menos un mapeo `- <cambio> -> <Estado> -> <Evento>` \
+                       con transiciones de `docs/MAQUINA.md`";
+        let del_reporte = shown.map_or_else(String::new, |s| format!(" del reporte {s}"));
+        let sujeto = shown.map_or_else(String::new, |s| format!(" {s}"));
+        match self {
+            TransitionsError::MissingSection => {
+                format!("el reporte{sujeto} no trae la sección `## Transiciones`: {formato}")
+            }
+            TransitionsError::EmptySection => format!(
+                "la sección `## Transiciones`{del_reporte} no trae ningún mapeo \
+                 cambio→transición: {formato}"
+            ),
+            TransitionsError::MalformedMapping(linea) => format!(
+                "el mapeo «{linea}» de `## Transiciones`{del_reporte} no se entiende: {formato}"
+            ),
+            TransitionsError::UnknownTransition(nombre) => format!(
+                "la sección `## Transiciones`{del_reporte} nombra «{nombre}», que no \
+                 está en el catálogo de la máquina (`docs/MAQUINA.md`)"
+            ),
+            TransitionsError::NotAllowedTransition { state, event } => format!(
+                "la sección `## Transiciones`{del_reporte} nombra la transición \
+                 {state} -> {event}, que la máquina no permite (`docs/MAQUINA.md`)"
+            ),
+        }
+    }
+}
+
 /// The first `->` or `→` in `text`, as the two sides around it.
 fn split_first_arrow(text: &str) -> Option<(&str, &str)> {
     let ascii = text.find("->").map(|i| (i, 2));
