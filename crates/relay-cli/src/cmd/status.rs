@@ -279,6 +279,11 @@ pub fn run(args: &[String]) -> i32 {
     let Some(sub) = args.first().map(String::as_str) else {
         return uso();
     };
+    if args.iter().skip(1).any(|a| a == "--help" || a == "-h") {
+        return uso();
+    }
+    // Args past `sub RAIZ`, empty when absent: each writer prints its own usage.
+    let resto = |desde: usize| args.get(desde..).unwrap_or(&[]);
     match sub {
         "revisar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
@@ -294,11 +299,11 @@ pub fn run(args: &[String]) -> i32 {
         }
         "marcar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_marcar(&gestion_de(raiz), &args[2..])
+            crate::status_escrituras::cmd_marcar(&gestion_de(raiz), resto(2))
         }
         "reactivar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_reactivar(&gestion_de(raiz), &args[2..])
+            crate::status_escrituras::cmd_reactivar(&gestion_de(raiz), resto(2))
         }
         "alta" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
@@ -306,16 +311,16 @@ pub fn run(args: &[String]) -> i32 {
             if let Some(t) = args.get(2) {
                 resto.push(t.clone());
             }
-            resto.extend(args[3..].to_vec());
+            resto.extend(args.get(3..).unwrap_or(&[]).to_vec());
             crate::status_escrituras::cmd_alta(&gestion_de(raiz), &resto)
         }
         "depende" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_depende(&gestion_de(raiz), &args[2..])
+            crate::status_escrituras::cmd_depende(&gestion_de(raiz), resto(2))
         }
         "reasignar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_reasignar(&gestion_de(raiz), &args[2..])
+            crate::status_escrituras::cmd_reasignar(&gestion_de(raiz), resto(2))
         }
         "sin-retroceso" => crate::status_escrituras::cmd_sin_retroceso(args),
         _ => uso(),
