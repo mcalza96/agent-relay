@@ -337,7 +337,7 @@ fn cada_lector_con_lista_normaliza_contra_el_vocabulario_unico() {
         "../relay-request/src/lineas_descarte.rs",
         "../relay-request/src/lineas_cierre.rs",
         "../relay-log/src/consultas.rs",
-        "../relay-log/src/encargos.rs",
+        "../relay-log/src/compromiso.rs",
         "../relay-cli/src/cmd/dev_worktree_registrar.rs",
         "../relay-cli/src/cmd/archivar_cola.rs",
         "../relay-cli/src/cmd/dev_worktree_descartar_linea.rs",

@@ -214,7 +214,7 @@ fn retract(args: &Args) -> i32 {
         Ok(b) => b,
         Err(e) => return fail(&e.to_string()),
     };
-    match relay_log::encargos::retirar(&base, sender, id, motivo.trim(), &bridge_now()) {
+    match relay_log::compromiso::retirar(&base, sender, id, motivo.trim(), &bridge_now()) {
         Ok(true) => {
             println!("{id}");
             0
@@ -258,7 +258,7 @@ fn closers(inbox: &Path, pm: &str) -> i32 {
         return 0;
     }
     let cierran = match relay_log::conectar(&ruta)
-        .and_then(|base| relay_log::encargos::respuestas_que_cierran(&base, pm))
+        .and_then(|base| relay_log::compromiso::respuestas_que_cierran(&base, pm))
     {
         Ok(ids) => ids,
         Err(e) => return fail(&e.to_string()),

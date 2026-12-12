@@ -14,8 +14,8 @@
 
 pub mod aviso;
 pub mod cohorte;
+pub mod compromiso;
 pub mod consultas;
-pub mod encargos;
 pub mod esquema;
 pub mod importar;
 pub mod importar_chain;

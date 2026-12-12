@@ -13,7 +13,7 @@
 //! watermark and restarts the quiet clock, never an end (owner 2026-12-12:
 //! «para que no se rindan»). One open `ticket:` commitment per holder.
 //! `relay avisos pasar` closes the done rows and reminds and escalates the
-//! quiet ones (`relay_avisos::encargos`). No message text is parsed beyond
+//! quiet ones (`relay_avisos::compromiso`). No message text is parsed beyond
 //! the label the sender command already validates.
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -53,6 +53,9 @@ pub struct Encargo {
     /// When the last fingerprint push was counted (`huella_ts` gate: one
     /// count per quiet term).
     pub huella_ts: Option<String>,
+    /// Mandate that generated this commitment (`MD-N`, COMPROMISO-C2);
+    /// `None` for rows no mandate opened or stamped.
+    pub raiz: Option<String>,
 }
 
 impl Encargo {
@@ -137,7 +140,7 @@ pub fn pr_de_objeto(objeto: &str) -> Option<(Option<String>, u64, Option<String>
 
 /// Add the T1f columns to a table created by T1e (idempotent).
 pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
-    let mut stmt = base.prepare("SELECT name FROM pragma_table_info('encargos')")?;
+    let mut stmt = base.prepare("SELECT name FROM pragma_table_info('compromiso')")?;
     let cols = stmt
         .query_map([], |f| f.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -152,9 +155,10 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
         ("huella", "TEXT"),
         ("huella_n", "INTEGER NOT NULL DEFAULT 0"),
         ("huella_ts", "TEXT"),
+        ("raiz", "TEXT"),
     ] {
         if !cols.iter().any(|c| c == col) {
-            base.execute_batch(&format!("ALTER TABLE encargos ADD COLUMN {col} {tipo}"))?;
+            base.execute_batch(&format!("ALTER TABLE compromiso ADD COLUMN {col} {tipo}"))?;
         }
     }
     Ok(())
@@ -198,7 +202,7 @@ pub fn abrir(
     };
     if por_resultado(para, de, objeto).is_some() {
         let ya: bool = base.query_row(
-            "SELECT EXISTS(SELECT 1 FROM encargos
+            "SELECT EXISTS(SELECT 1 FROM compromiso
               WHERE para = ?1 AND objeto = ?2 AND cerrada_ts IS NULL)",
             params![para, objeto],
             |f| f.get(0),
@@ -208,7 +212,7 @@ pub fn abrir(
         }
     }
     base.execute(
-        "INSERT OR IGNORE INTO encargos(para, id, de, abierta_ts, objeto, desde, head)
+        "INSERT OR IGNORE INTO compromiso(para, id, de, abierta_ts, objeto, desde, head)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![para, id, de, ts, objeto, desde, head],
     )?;
@@ -237,7 +241,7 @@ pub fn abierto(base: &Connection, quien: &str, id: &str) -> Result<bool, Error> 
 
 /// Columns read into an [`Encargo`], in [`fila`]'s order.
 const COLUMNAS: &str =
-    "para, id, de, abierta_ts, objeto, desde, head, progreso_ts, empujes, hechos, huella, huella_n, huella_ts";
+    "para, id, de, abierta_ts, objeto, desde, head, progreso_ts, empujes, hechos, huella, huella_n, huella_ts, raiz";
 
 fn fila(f: &rusqlite::Row<'_>) -> rusqlite::Result<Encargo> {
     Ok(Encargo {
@@ -254,6 +258,7 @@ fn fila(f: &rusqlite::Row<'_>) -> rusqlite::Result<Encargo> {
         huella: f.get(10)?,
         huella_n: f.get(11)?,
         huella_ts: f.get(12)?,
+        raiz: f.get(13)?,
     })
 }
 
@@ -261,7 +266,7 @@ fn fila(f: &rusqlite::Row<'_>) -> rusqlite::Result<Encargo> {
 pub fn obtener(base: &Connection, quien: &str, id: &str) -> Result<Option<Encargo>, Error> {
     base.query_row(
         &format!(
-            "SELECT {COLUMNAS} FROM encargos
+            "SELECT {COLUMNAS} FROM compromiso
               WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL"
         ),
         params![quien, id],
@@ -286,7 +291,7 @@ pub fn responder(
     };
     if por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_some() {
         base.execute(
-            "UPDATE encargos SET progreso_ts = ?3, empujes = 0, huella = NULL, huella_n = 0, huella_ts = NULL WHERE para = ?1 AND id = ?2",
+            "UPDATE compromiso SET progreso_ts = ?3, empujes = 0, huella = NULL, huella_n = 0, huella_ts = NULL WHERE para = ?1 AND id = ?2",
             params![quien, id, ts],
         )?;
         return Ok(true);
@@ -298,7 +303,7 @@ pub fn responder(
 /// quiet clock restarts at `ts`.
 pub fn avanzar(base: &Connection, e: &Encargo, evento: i64, ts: &str) -> Result<(), Error> {
     base.execute(
-        "UPDATE encargos SET desde = ?3, progreso_ts = ?4, empujes = 0,
+        "UPDATE compromiso SET desde = ?3, progreso_ts = ?4, empujes = 0,
            huella = NULL, huella_n = 0, huella_ts = NULL
           WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
         params![e.para, e.id, evento, ts],
@@ -311,7 +316,7 @@ pub fn avanzar(base: &Connection, e: &Encargo, evento: i64, ts: &str) -> Result<
 /// survives passes until progress resets it ([`avanzar`], [`responder`]).
 pub fn empujar(base: &Connection, e: &Encargo, ts: &str) -> Result<(), Error> {
     base.execute(
-        "UPDATE encargos SET empujes = empujes + 1, progreso_ts = ?3,
+        "UPDATE compromiso SET empujes = empujes + 1, progreso_ts = ?3,
            huella = NULL, huella_n = 0, huella_ts = NULL
           WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
         params![e.para, e.id, ts],
@@ -322,7 +327,7 @@ pub fn empujar(base: &Connection, e: &Encargo, ts: &str) -> Result<(), Error> {
 /// Store the merged producer facts (JSON) on an open row (COMPROMISO C4).
 pub fn fijar_hechos(base: &Connection, e: &Encargo, hechos: &str) -> Result<(), Error> {
     base.execute(
-        "UPDATE encargos SET hechos = ?3 WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        "UPDATE compromiso SET hechos = ?3 WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
         params![e.para, e.id, hechos],
     )?;
     Ok(())
@@ -343,7 +348,7 @@ pub fn registrar_huella(
         1
     };
     base.execute(
-        "UPDATE encargos SET huella = ?3, huella_n = ?4, huella_ts = ?5
+        "UPDATE compromiso SET huella = ?3, huella_n = ?4, huella_ts = ?5
           WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
         params![e.para, e.id, huella, n, ts],
     )?;
@@ -354,7 +359,7 @@ pub fn registrar_huella(
 /// climb needs another run of identical pushes.
 pub fn reiniciar_huella(base: &Connection, e: &Encargo) -> Result<(), Error> {
     base.execute(
-        "UPDATE encargos SET huella = NULL, huella_n = 0, huella_ts = NULL
+        "UPDATE compromiso SET huella = NULL, huella_n = 0, huella_ts = NULL
           WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
         params![e.para, e.id],
     )?;
@@ -365,7 +370,7 @@ pub fn reiniciar_huella(base: &Connection, e: &Encargo) -> Result<(), Error> {
 pub fn abierta_en(base: &Connection, para: &str, objeto: &str) -> Result<Option<Encargo>, Error> {
     base.query_row(
         &format!(
-            "SELECT {COLUMNAS} FROM encargos
+            "SELECT {COLUMNAS} FROM compromiso
               WHERE para = ?1 AND objeto = ?2 AND cerrada_ts IS NULL"
         ),
         params![para, objeto],
@@ -385,7 +390,7 @@ pub fn cerrar(
     ts: &str,
 ) -> Result<bool, Error> {
     let n = base.execute(
-        "UPDATE encargos SET cerrada_ts = ?3, cierre = ?4
+        "UPDATE compromiso SET cerrada_ts = ?3, cierre = ?4
          WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
         params![quien, id, ts, cierre],
     )?;
@@ -404,7 +409,7 @@ pub fn retirar(
 ) -> Result<bool, Error> {
     let cierre = format!("retirado: {motivo}");
     let n = base.execute(
-        "UPDATE encargos SET cerrada_ts = ?4, cierre = ?3
+        "UPDATE compromiso SET cerrada_ts = ?4, cierre = ?3
           WHERE de = ?1 AND id = ?2 AND cerrada_ts IS NULL",
         params![de, id, cierre, ts],
     )?;
@@ -417,7 +422,7 @@ pub fn retirar(
 pub fn respuestas_que_cierran(base: &Connection, buzon: &str) -> Result<Vec<String>, Error> {
     let sufijo = format!(" en {buzon}");
     let mut st =
-        base.prepare("SELECT cierre FROM encargos WHERE cierre LIKE 'respuesta % en %'")?;
+        base.prepare("SELECT cierre FROM compromiso WHERE cierre LIKE 'respuesta % en %'")?;
     let filas = st.query_map([], |f| f.get::<_, String>(0))?;
     let mut ids = Vec::new();
     for cierre in filas {
@@ -435,11 +440,40 @@ pub fn respuestas_que_cierran(base: &Connection, buzon: &str) -> Result<Vec<Stri
 /// Every open `[encargo]`, oldest first.
 pub fn abiertos(base: &Connection) -> Result<Vec<Encargo>, Error> {
     let mut stmt = base.prepare(&format!(
-        "SELECT {COLUMNAS} FROM encargos
+        "SELECT {COLUMNAS} FROM compromiso
          WHERE cerrada_ts IS NULL ORDER BY abierta_ts, para, id"
     ))?;
     let filas = stmt.query_map([], fila)?;
     Ok(filas.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// The open commitments owed by `para`, oldest first.
+pub fn abiertas_de(base: &Connection, para: &str) -> Result<Vec<Encargo>, Error> {
+    let mut stmt = base.prepare(&format!(
+        "SELECT {COLUMNAS} FROM compromiso
+         WHERE para = ?1 AND cerrada_ts IS NULL ORDER BY abierta_ts, para, id"
+    ))?;
+    let filas = stmt.query_map(params![para], fila)?;
+    Ok(filas.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Every open commitment on `objeto`, any holder, oldest first.
+pub fn abiertas_objeto(base: &Connection, objeto: &str) -> Result<Vec<Encargo>, Error> {
+    let mut stmt = base.prepare(&format!(
+        "SELECT {COLUMNAS} FROM compromiso
+         WHERE objeto = ?1 AND cerrada_ts IS NULL ORDER BY abierta_ts, para, id"
+    ))?;
+    let filas = stmt.query_map(params![objeto], fila)?;
+    Ok(filas.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Stamp the generating mandate (`MD-N`) on an open row (COMPROMISO-C2).
+pub fn fijar_raiz(base: &Connection, e: &Encargo, raiz: &str) -> Result<(), Error> {
+    base.execute(
+        "UPDATE compromiso SET raiz = ?3 WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![e.para, e.id, raiz],
+    )?;
+    Ok(())
 }
 
 /// What `e`'s object did after its watermark, read from recorded facts.

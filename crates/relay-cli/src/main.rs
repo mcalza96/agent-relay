@@ -28,6 +28,8 @@ mod avisos;
 mod away;
 #[path = "cmd/check_report.rs"]
 mod check_report;
+#[path = "cmd/compromiso.rs"]
+mod compromiso;
 #[path = "cmd/config.rs"]
 mod config;
 #[path = "cmd/control.rs"]
@@ -174,12 +176,9 @@ mod stale_worktrees;
 mod status;
 #[path = "cmd/status_escrituras.rs"]
 mod status_escrituras;
+mod tiempos;
 #[path = "cmd/trinquete.rs"]
 mod trinquete;
-#[path = "cmd/turn_end_pendientes.rs"]
-mod turn_end_pendientes;
-
-mod tiempos;
 #[path = "cmd/turn_end.rs"]
 mod turn_end;
 #[path = "cmd/verificar.rs"]
@@ -290,10 +289,25 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // COMPROMISO-C2: the holder's open commitments, read by the stop hook
+    // and the opencode idle plugin.
+    toplevel = toplevel.subcommand(
+        Command::new("compromiso")
+            .about("open commitments (native, COMPROMISO-C2): mios <inbox> --buzon B")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
     // MANDATE-CORE: standing orders as facts of the event log.
     toplevel = toplevel.subcommand(
         Command::new("mandate")
-            .about("mandates (native, MANDATE-CORE): open|close|show|next --inbox DIR")
+            .about("mandates (native, MANDATE-CORE): open|close|show --inbox DIR")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -849,6 +863,7 @@ fn main() {
         // DB-CONSULTAS-B: `db` is native end to end (read-only queries).
         "db" => tiempos::salir(db::run(&remaining(&matches, subcommand))),
         "turn-end" => tiempos::salir(turn_end::run(&remaining(&matches, subcommand))),
+        "compromiso" => tiempos::salir(compromiso::run(&remaining(&matches, subcommand))),
         "mandate" => tiempos::salir(mandate::run(&remaining(&matches, subcommand))),
         "pr_watch" => tiempos::salir(pr_watch::run(&remaining(&matches, subcommand))),
         // PY-CUT-OPENCODE: `control` is native (control.sh deleted).

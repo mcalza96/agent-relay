@@ -7,11 +7,12 @@
 //!
 //! - `mandate.opened`: the order, literal, with scope, deadline and grants.
 //! - `mandate.closed`: deadline, done, owner or superseded.
-//! - `mandate.nudged`: a stop hook handed the next work back to the agent;
-//!   the fingerprint of that list lets the caller see a stuck loop.
 //!
 //! One live mandate per addressee: opening a new one supersedes the old one
-//! in the same transaction.
+//! in the same transaction. The mandate is only the owner's order and its
+//! grants (COMPROMISO-C2): it no longer plans or nudges — opening one
+//! ensures a commitment per in-scope ticket (`raiz` = `MD-N`) and the
+//! commitments ladder does the pushing.
 
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -22,8 +23,6 @@ use crate::Error;
 pub const ABIERTO: &str = "mandate.opened";
 /// Event type of a closed mandate.
 pub const CERRADO: &str = "mandate.closed";
-/// Event type of a nudge from a stop hook.
-pub const EMPUJE: &str = "mandate.nudged";
 
 /// What a mandate covers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,51 +174,4 @@ pub fn vigentes(base: &Connection, ahora: &str) -> Result<Vec<Mandato>, Error> {
         .into_iter()
         .filter(|m| m.vigente_en(ahora))
         .collect())
-}
-
-/// Records a nudge with the fingerprint of the work handed back; returns
-/// how many nudges in a row (this one included) carried that same fingerprint.
-pub fn empujar(base: &mut Connection, id: &str, huella: &str, ts: &str) -> Result<usize, Error> {
-    let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    insertar(
-        &tx,
-        id,
-        EMPUJE,
-        &json(&serde_json::json!({"fingerprint": huella}))?,
-        "turn-end",
-        ts,
-    )?;
-    let mut consulta =
-        tx.prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = ?2 ORDER BY id DESC")?;
-    let huellas = consulta.query_map(params![id, EMPUJE], |f| f.get::<_, String>(0))?;
-    let seguidos = contar_seguidos(huellas, huella)?;
-    drop(consulta);
-    tx.commit()?;
-    Ok(seguidos)
-}
-
-/// Consecutive nudges already recorded with this fingerprint (this one not
-/// included): the read-only half of [`empujar`]. A dry consult uses it so
-/// asking what would be pushed never spends the cap.
-pub fn seguidos(base: &Connection, id: &str, huella: &str) -> Result<usize, Error> {
-    let mut consulta =
-        base.prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = ?2 ORDER BY id DESC")?;
-    let huellas = consulta.query_map(params![id, EMPUJE], |f| f.get::<_, String>(0))?;
-    contar_seguidos(huellas, huella)
-}
-
-/// Counts the leading run of rows carrying `huella`, newest first.
-fn contar_seguidos(
-    filas: impl Iterator<Item = Result<String, rusqlite::Error>>,
-    huella: &str,
-) -> Result<usize, Error> {
-    let mut seguidos = 0;
-    for datos in filas {
-        let valor: serde_json::Value = serde_json::from_str(&datos?).unwrap_or_default();
-        if valor.get("fingerprint").and_then(|v| v.as_str()) != Some(huella) {
-            break;
-        }
-        seguidos += 1;
-    }
-    Ok(seguidos)
 }
