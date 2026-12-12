@@ -1,7 +1,9 @@
 //! The «PR listo» notice of `registrar-pr` (RUST-66 B): ports
 //! `register._avisar_pr_al_po`, `parte_candados`, `encargo_candados` and
 //! `prefirma.aviso_sin_ui`. One `[encargo]` per signing mailbox, with the
-//! presign mark; the PM gets one lock request per (PR, head).
+//! presign mark; the PM gets one lock request per (PR, head). When a
+//! current signature already covers the head, a one-line `[estado]`
+//! replaces the signature encargo instead.
 
 use crate::avisos_real::buzon_de_rol;
 use crate::decisiones_entrega::{decisiones, ruta_reporte};
@@ -91,6 +93,66 @@ fn alcance(root: &Path, entry: &Value) -> String {
     format!("(pedido {},)", campo(entry, "id"))
 }
 
+/// The SHA of a current signature that already covers `head`, per
+/// `juzgar` (exact row, or inherited via `misma_fusion`); an ancestor
+/// SHA wins over an exact-head row. `None` when `juzgar` fails (still
+/// missing a signature, a brake, ...) or when no used row carries a
+/// SHA to name (no signature required): the encargo then goes out
+/// exactly as before.
+fn covering_signature_sha(
+    root: &Path,
+    gestion: &Path,
+    project: &Path,
+    pr: u64,
+    head: &str,
+    ui: bool,
+    git: &dyn Git,
+) -> Option<String> {
+    let used = crate::firma_nativa::juzgar(&crate::firma_nativa::Juicio {
+        project,
+        root,
+        gestion,
+        pr,
+        sha: head,
+        ui: Some(ui),
+        git,
+    })
+    .ok()?;
+    let shas: Vec<&str> = used
+        .iter()
+        .filter_map(|u| {
+            u.fila
+                .get("sha")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        })
+        .collect();
+    shas.iter()
+        .find(|s| **s != head)
+        .or_else(|| shas.first())
+        .map(|s| (*s).to_string())
+}
+
+/// Whether the `[estado]` line for `token` already went out. The
+/// consultable `estado` class writes only the constancy JSONL under
+/// the gestion, never a mailbox, so the mailbox token check in
+/// `avisar` cannot see it: this is the token idempotence for it.
+fn status_notice_sent(root: &Path, token: &str) -> bool {
+    let ruta = root
+        .parent()
+        .unwrap_or(root)
+        .join(".sesiones")
+        .join("estado-avisos.jsonl");
+    std::fs::read_to_string(ruta).is_ok_and(|t| {
+        t.lines().any(|l| {
+            serde_json::from_str::<Value>(l)
+                .ok()
+                .and_then(|v| v.get("texto").and_then(Value::as_str).map(str::to_string))
+                .is_some_and(|texto| texto.contains(token) && texto.starts_with("[estado]"))
+        })
+    })
+}
+
 /// What `avisar` touched (the first mailbox row it wrote, if any).
 pub struct Aviso<'a> {
     pub root: &'a Path,
@@ -155,37 +217,64 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let objeto = format!("{repo}#{pr}");
     let ticket = Some(campo(entry, "id")).filter(|t| !t.is_empty());
     let filas = filas_gates(project);
+    // A current signature may already cover this head (the PR was
+    // signed, then cleanly synced with main): asking again would be
+    // noise. `juzgar` passing is that proof; the one-line `[estado]`
+    // (consultable class: constancy for the PO hook, no mailbox wake)
+    // replaces the signature encargo. The candados notice below is
+    // untouched either way.
+    let gestion = a.root.parent().unwrap_or(a.root);
+    let covering = covering_signature_sha(a.root, gestion, project, pr, head, con_ui, a.git);
     let mut mid = None;
-    for (buzon, pedidas) in &por_buzon {
-        let cuerpo = linea_aviso(&LineaAviso {
-            entry,
-            data,
-            firmas: &pedidas[..],
-            reporte: reporte.as_ref().map(|r| r.display().to_string()).as_deref(),
-            decisiones: dec.as_deref(),
-            atrasada: None,
-            token: &token,
-            alcance: &alcance,
-            mirar: None,
-            filas: &filas,
-            margen,
-            candados: candados.as_deref(),
-        });
-        let texto = texto_con(&format!("{ETIQUETA}{cuerpo}"), &prefirma);
-        let envio = Envio {
-            clase: "firma",
-            remitente: "registrar-pr",
-            texto: &texto,
-            ticket,
-            pr: Some(pr),
-            pm: Some(buzon),
-            objeto: Some(&objeto),
-            head: Some(head),
-            hecho: None,
-        };
-        let enviado = enviar(a.root, &envio, a.entorno)?;
-        if mid.is_none() {
-            mid = enviado;
+    if let Some(covering_sha) = &covering {
+        if !status_notice_sent(a.root, &token) {
+            let text = format!(
+                "[estado] signature of {} covers {}: only combines main {token}",
+                covering_sha.get(..12).unwrap_or(covering_sha),
+                head.get(..12).unwrap_or(head)
+            );
+            let envio = Envio {
+                clase: "estado",
+                remitente: "registrar-pr",
+                texto: &texto_con(&text, &prefirma),
+                ticket,
+                pr: Some(pr),
+                ..Envio::default()
+            };
+            enviar(a.root, &envio, a.entorno)?;
+        }
+    } else {
+        for (buzon, pedidas) in &por_buzon {
+            let cuerpo = linea_aviso(&LineaAviso {
+                entry,
+                data,
+                firmas: &pedidas[..],
+                reporte: reporte.as_ref().map(|r| r.display().to_string()).as_deref(),
+                decisiones: dec.as_deref(),
+                atrasada: None,
+                token: &token,
+                alcance: &alcance,
+                mirar: None,
+                filas: &filas,
+                margen,
+                candados: candados.as_deref(),
+            });
+            let texto = texto_con(&format!("{ETIQUETA}{cuerpo}"), &prefirma);
+            let envio = Envio {
+                clase: "firma",
+                remitente: "registrar-pr",
+                texto: &texto,
+                ticket,
+                pr: Some(pr),
+                pm: Some(buzon),
+                objeto: Some(&objeto),
+                head: Some(head),
+                hecho: None,
+            };
+            let enviado = enviar(a.root, &envio, a.entorno)?;
+            if mid.is_none() {
+                mid = enviado;
+            }
         }
     }
     if !borrados.is_empty() {
@@ -204,7 +293,7 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
         };
         enviar(a.root, &envio, a.entorno)?;
     }
-    if ui == Some(false) && !por_buzon.iter().any(|(b, _)| *b == po) {
+    if covering.is_none() && ui == Some(false) && !por_buzon.iter().any(|(b, _)| *b == po) {
         let texto = format!(
             "[aviso] PR #{pr} registrado sin UI {alcance} head {}): sin preview, el encargo fue a la \
              firma tecnica; sin acción requerida. {token}",
