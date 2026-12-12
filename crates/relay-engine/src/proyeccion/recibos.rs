@@ -10,39 +10,17 @@ use crate::cola_lanzar::EntradaCola;
 use super::tickets::es_sin_entrega;
 
 /// Raw queue entries: `*.json`, `*.json.claim`, `*.json.blocked`, `*.json.discarded`.
+///
+/// FUENTE-UNICA-R3 item 1: the enumeration lives in `relay-log`
+/// (`show_queue`: table queue rows unioned with the live files by id), so
+/// this reader no longer walks `.lanzar` itself. The tuple shape is the
+/// old walk's (name, path, document), sorted by name.
 pub fn leer_cola(root: &Path) -> Vec<(String, PathBuf, serde_json::Value)> {
-    let mut out = Vec::new();
-    let dir = root.join(".lanzar");
-    let entradas = match std::fs::read_dir(&dir) {
-        Ok(rd) => rd,
-        Err(_) => return out,
-    };
-    for entrada in entradas.filter_map(|e| e.ok()) {
-        let nombre = entrada.file_name().to_string_lossy().into_owned();
-        if !nombre.ends_with(".json")
-            && !nombre.ends_with(".json.claim")
-            && !nombre.ends_with(".json.blocked")
-            && !nombre.ends_with(".json.discarded")
-        {
-            continue;
-        }
-        let datos: serde_json::Value = match std::fs::read_to_string(entrada.path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-        {
-            Some(serde_json::Value::Object(_)) => {
-                serde_json::from_str(&std::fs::read_to_string(entrada.path()).unwrap_or_default())
-                    .unwrap_or(serde_json::Value::Null)
-            }
-            _ => continue,
-        };
-        if !matches!(datos, serde_json::Value::Object(_)) {
-            continue;
-        }
-        out.push((nombre, entrada.path(), datos));
-    }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
+    let base = crate::receipt_base::base(root);
+    relay_log::show_queue(base.as_ref(), root)
+        .into_iter()
+        .map(|entry| (entry.name, entry.path, entry.data))
+        .collect()
 }
 
 /// Launch log records (`inbox/.lanzar/log`, one JSON per line).

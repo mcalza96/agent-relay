@@ -383,3 +383,91 @@ fn registration_without_deploy_stores_nothing() {
         "sin_estado stores nothing: {r}"
     );
 }
+
+/// FUENTE-UNICA-R3 item 7: a receipt that lives only as a base row (no
+/// projected file) still resolves its preview wait through the single
+/// relay-log enumeration; clearing the wait writes file and row together.
+#[test]
+fn db_only_receipt_resolves_its_preview_wait() {
+    let sha = "a".repeat(40);
+    let e = inbox_con(&recibo(ID, 7, &sha, Some(espera(&sha, 1000, 0))));
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&e.root)).unwrap();
+    let mut datos = recibo(ID, 7, &sha, Some(espera(&sha, 1000, 0)));
+    datos["_ruta"] = json!(e
+        .root
+        .join(".lanzar")
+        .join(format!("{ID}.delivery"))
+        .display()
+        .to_string());
+    relay_log::proyectar_recibo(
+        &mut base,
+        &e.root,
+        &relay_core::ids::PedidoId::nuevo(ID).unwrap(),
+        &datos,
+        "2026-12-09T00:00:00Z",
+        "dev-test",
+        "fuente-unica-r3-preview",
+    )
+    .unwrap();
+    drop(base);
+    std::fs::remove_file(e.root.join(".lanzar").join(format!("{ID}.delivery"))).unwrap();
+
+    let f = forja(
+        &sha,
+        "open",
+        r#"[{"context":"Vercel","state":"success","target_url":"https://prev.example/7"}]"#,
+    );
+    let mut g = Graba::default();
+    let lineas = preview_espera::pasar(&e.root, 2000, CUANDO, &f, &mut g);
+    assert_eq!(g.avisos.len(), 1, "{lineas:?}");
+    assert!(
+        g.avisos[0].3.contains("preview desplegado"),
+        "{:?}",
+        g.avisos
+    );
+    assert!(
+        leido(&e).get("preview_wait").is_none(),
+        "the wait cleared in file and row together"
+    );
+}
+
+/// FUENTE-UNICA-R3 item 7: a base-final receipt (`discarded`, canonical
+/// spelling) never polls its preview: the wait is moot.
+#[test]
+fn db_only_final_receipt_never_polls() {
+    let sha = "a".repeat(40);
+    let mut r = recibo(ID, 7, &sha, Some(espera(&sha, 1000, 0)));
+    r["status"] = json!("discarded");
+    let e = inbox_con(&r);
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&e.root)).unwrap();
+    let mut datos = r.clone();
+    datos["_ruta"] = json!(e
+        .root
+        .join(".lanzar")
+        .join(format!("{ID}.delivery"))
+        .display()
+        .to_string());
+    relay_log::proyectar_recibo(
+        &mut base,
+        &e.root,
+        &relay_core::ids::PedidoId::nuevo(ID).unwrap(),
+        &datos,
+        "2026-12-09T00:00:00Z",
+        "dev-test",
+        "fuente-unica-r3-preview-final",
+    )
+    .unwrap();
+    drop(base);
+    std::fs::remove_file(e.root.join(".lanzar").join(format!("{ID}.delivery"))).unwrap();
+
+    let f = Cuenta::nueva(forja(
+        &sha,
+        "open",
+        r#"[{"context":"Vercel","state":"success","target_url":"https://prev.example/7"}]"#,
+    ));
+    let mut g = Graba::default();
+    let lineas = preview_espera::pasar(&e.root, 2000, CUANDO, &f, &mut g);
+    assert!(lineas.is_empty(), "{lineas:?}");
+    assert!(g.avisos.is_empty(), "{:?}", g.avisos);
+    assert_eq!(f.consultas.get(), 0, "a final receipt never polls");
+}

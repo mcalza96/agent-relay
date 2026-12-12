@@ -239,16 +239,19 @@ pub fn superseded(inbox: &Path, entry: &Value, id: &str, records: &[Value]) -> V
             !pid.is_empty() && pid != id && text(prev, "ticket") == ticket
         })
         .filter(|prev| {
-            let path = inbox
-                .join(".lanzar")
-                .join(format!("{}.delivery", text(prev, "id")));
-            std::fs::read_to_string(path)
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                .is_some_and(|d| {
-                    !relay_log::consultas::FINALES
-                        .contains(&relay_log::consultas::normalizar(text(&d, "status")))
-                })
+            // FUENTE-UNICA-R3 item 5: liveness comes from the single-reader
+            // document (`mostrar_recibos`, table first — its `status` is
+            // the `estado_fila` vote when a row exists) judged with
+            // `es_final`; a document without `status` stays non-final
+            // exactly like the old file read. Never a direct
+            // `{id}.delivery` read here.
+            match crate::receipt_base::show(inbox, text(prev, "id")) {
+                Some(doc) => {
+                    let status = doc.get("status").and_then(Value::as_str).unwrap_or("");
+                    !relay_log::consultas::es_final(status)
+                }
+                None => false,
+            }
         })
         .cloned()
         .collect()

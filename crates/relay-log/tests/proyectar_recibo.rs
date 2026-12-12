@@ -3,7 +3,7 @@
 use relay_core::ids::PedidoId;
 use relay_log::{
     conectar, mostrar_recibo, mostrar_recibos, mostrar_todos, proyectar_recibo, proyectos_cola,
-    registrar_latido, ruta_db, verificar,
+    queue_sustains, registrar_latido, ruta_db, show_deliveries, show_queue, verificar,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -512,4 +512,200 @@ fn proyectos_cola_lists_queue_projects_sorted() {
     escribir("sin.json", &json!({"id": "sin"}).to_string());
     assert_eq!(proyectos_cola(&raiz), vec!["/p/a", "/p/b"]);
     assert!(proyectos_cola(&temporal.path().join("nada")).is_empty());
+}
+
+/// FUENTE-UNICA-R3: `show_queue` unions table queue rows with live queue
+/// files by id. A row tracking the same file supplies the document; a
+/// suffix-lagged row keeps the file's stage and document; a row without a
+/// file answers at its canonical path; `.delivery` rows and files never
+/// enter. Without a base only the files answer.
+#[test]
+fn show_queue_unions_rows_and_files_by_id() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    let base = valor(conectar(&ruta_db(&raiz)));
+    let insertar = |id: &str, sufijo: &str, sesion: &str| {
+        valor(base.execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', ?3, '2026-12-05T00:00:00Z')",
+            rusqlite::params![
+                id,
+                json!({"id": id, "session": sesion}).to_string(),
+                sufijo
+            ],
+        ));
+    };
+    // Same file as its row: the row document wins over the drifted file.
+    insertar("Q1", ".json.claim", "ses_base");
+    valor(std::fs::write(
+        lanzar.join("Q1.json.claim"),
+        json!({"id": "Q1", "session": "ses_file"}).to_string(),
+    ));
+    // Row suffix lagged behind the rename: the live file is the stage.
+    insertar("Q2", ".json", "ses_stale_row");
+    valor(std::fs::write(
+        lanzar.join("Q2.json.claim"),
+        json!({"id": "Q2", "session": "ses_live_file"}).to_string(),
+    ));
+    // Row without a file.
+    insertar("Q3", ".json.blocked", "ses_row_only");
+    // Delivery rows and files never enter the queue.
+    insertar("D1", ".delivery", "ses_delivery");
+    valor(std::fs::write(
+        lanzar.join("D2.delivery"),
+        json!({"id": "D2"}).to_string(),
+    ));
+    // File without a row.
+    valor(std::fs::write(
+        lanzar.join("Q4.json"),
+        json!({"id": "Q4", "session": "ses_gap"}).to_string(),
+    ));
+
+    let cola = show_queue(Some(&base), &raiz);
+    let nombres: Vec<&str> = cola.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        nombres,
+        vec![
+            "Q1.json.claim",
+            "Q2.json.claim",
+            "Q3.json.blocked",
+            "Q4.json"
+        ]
+    );
+    let sesion = |nombre: &str| {
+        cola.iter()
+            .find(|e| e.name == nombre)
+            .and_then(|e| e.data.get("session"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    assert_eq!(sesion("Q1.json.claim").as_deref(), Some("ses_base"));
+    assert_eq!(sesion("Q2.json.claim").as_deref(), Some("ses_live_file"));
+    assert_eq!(sesion("Q3.json.blocked").as_deref(), Some("ses_row_only"));
+    assert_eq!(sesion("Q4.json").as_deref(), Some("ses_gap"));
+    let por_nombre = |nombre: &str| cola.iter().find(|e| e.name == nombre);
+    assert_eq!(
+        opcion(por_nombre("Q3.json.blocked")).ts,
+        "2026-12-05T00:00:00Z"
+    );
+    assert!(opcion(por_nombre("Q1.json.claim")).path.is_file());
+
+    // Without a base only the files answer (fresh inbox / file fixtures).
+    let sin_base = show_queue(None, &raiz);
+    let nombres: Vec<&str> = sin_base.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(nombres, vec!["Q1.json.claim", "Q2.json.claim", "Q4.json"]);
+}
+
+/// FUENTE-UNICA-R3: `show_deliveries` answers every `.delivery` id once:
+/// the table row first, then the live file, then the archived one (the
+/// per-id answer of `mostrar_recibo`), with duplicates collapsed.
+#[test]
+fn show_deliveries_deduplicates_table_first() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let lanzar = raiz.join(".lanzar");
+    let archivo = lanzar.join("archivo").join("2026");
+    valor(std::fs::create_dir_all(&archivo));
+    let base = valor(conectar(&ruta_db(&raiz)));
+    valor(base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('D-ROW', ?1, 'h', '.delivery', '2026-12-05T00:00:00Z')",
+        [json!({"id": "D-ROW", "status": "closed", "origen": "tabla"}).to_string()],
+    ));
+    valor(std::fs::write(
+        lanzar.join("D-ROW.delivery"),
+        json!({"id": "D-ROW", "status": "delivered", "origen": "archivo_vivo"}).to_string(),
+    ));
+    valor(std::fs::write(
+        lanzar.join("D-BOTH.delivery"),
+        json!({"id": "D-BOTH", "origen": "vivo"}).to_string(),
+    ));
+    valor(std::fs::write(
+        archivo.join("D-BOTH.delivery"),
+        json!({"id": "D-BOTH", "origen": "archivado"}).to_string(),
+    ));
+    valor(std::fs::write(
+        archivo.join("D-OLD.delivery"),
+        json!({"id": "D-OLD", "origen": "archivado"}).to_string(),
+    ));
+
+    let entregas = show_deliveries(Some(&base), &raiz);
+    let ids: Vec<&str> = entregas.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, vec!["D-BOTH", "D-OLD", "D-ROW"], "each id once");
+    let origen = |id: &str| {
+        entregas
+            .iter()
+            .find(|(i, _)| i == id)
+            .and_then(|(_, d)| d.get("origen"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    assert_eq!(origen("D-ROW").as_deref(), Some("tabla"), "row wins drift");
+    assert_eq!(
+        origen("D-BOTH").as_deref(),
+        Some("vivo"),
+        "live wins archived"
+    );
+    assert_eq!(origen("D-OLD").as_deref(), Some("archivado"));
+
+    // Without a base the drifted live file answers for D-ROW.
+    let sin_base = show_deliveries(None, &raiz);
+    assert_eq!(sin_base.len(), 3, "{sin_base:?}");
+    let origen_vivo = sin_base
+        .iter()
+        .find(|(i, _)| i == "D-ROW")
+        .and_then(|(_, d)| d.get("origen"))
+        .and_then(Value::as_str);
+    assert_eq!(origen_vivo, Some("archivo_vivo"));
+}
+
+/// FUENTE-UNICA-R3: `queue_sustains` ORs the row suffix with live-file
+/// existence; a discarded stage sustains nothing in either source.
+#[test]
+fn queue_sustains_reads_suffix_and_existence() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    let base = valor(conectar(&ruta_db(&raiz)));
+    valor(base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('R1', '{}', 'h', '.json.claim', '2026-12-05T00:00:00Z')",
+        [],
+    ));
+    valor(base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('R2', '{}', 'h', '.delivery', '2026-12-05T00:00:00Z')",
+        [],
+    ));
+    valor(base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('R3', '{}', 'h', '.json.discarded', '2026-12-05T00:00:00Z')",
+        [],
+    ));
+    valor(std::fs::write(
+        lanzar.join("F1.json.blocked"),
+        json!({"id": "F1"}).to_string(),
+    ));
+    valor(std::fs::write(lanzar.join("F2.json"), "{roto"));
+    valor(std::fs::write(
+        lanzar.join("F3.json.discarded"),
+        json!({"id": "F3"}).to_string(),
+    ));
+
+    assert!(
+        queue_sustains(Some(&base), &raiz, "R1"),
+        "row at claim stage"
+    );
+    assert!(!queue_sustains(Some(&base), &raiz, "R2"), "row delivered");
+    assert!(!queue_sustains(Some(&base), &raiz, "R3"), "row discarded");
+    assert!(
+        queue_sustains(Some(&base), &raiz, "F1"),
+        "live blocked file"
+    );
+    assert!(
+        queue_sustains(Some(&base), &raiz, "F2"),
+        "unreadable file still sustains"
+    );
+    assert!(!queue_sustains(Some(&base), &raiz, "F3"), "discarded file");
+    assert!(!queue_sustains(Some(&base), &raiz, "none"));
+    assert!(!queue_sustains(None, &raiz, "R1"), "no base, no file");
+    assert!(queue_sustains(None, &raiz, "F1"), "no base, live file");
 }

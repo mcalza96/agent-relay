@@ -204,6 +204,30 @@ fn commits_or_reports_without_delivery_mean_unhanded_work() {
     );
 }
 
+/// FUENTE-UNICA-R3 item 14: a `.delivery` row without its file still
+/// means handed over (the single relay-log delivery enumeration).
+#[test]
+fn db_only_delivery_row_means_handed_over() {
+    let mut mundo = Mundo::nuevo();
+    mundo.lanzar("ses-1", "PM-x", "X", "X--PM-x--1");
+    mundo.muerta("ses-1", turno_vivo("terminé el ticket"));
+    mundo
+        .base
+        .execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('X--PM-x--1', ?1, 'h', '.delivery', '2026-12-05T00:00:00Z')",
+            [serde_json::json!({"id": "X--PM-x--1", "status": "delivered"}).to_string()],
+        )
+        .expect("delivery row");
+
+    mundo.pasa();
+    let textos = mundo.textos("PM-x");
+    assert_eq!(textos.len(), 1, "{textos:?}");
+    assert!(
+        textos[0].contains("terminó y entregó sin avisarte"),
+        "{textos:?}"
+    );
+}
+
 #[test]
 fn second_pass_does_not_repeat() {
     let mut mundo = Mundo::nuevo();

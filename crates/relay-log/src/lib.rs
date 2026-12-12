@@ -27,15 +27,17 @@ pub mod registrar;
 pub mod relaunch_cause;
 
 pub use consultas::{
-    cause_counts_by_day, ids_eventos, ids_recibos, linea_pedido, pedidos_de_pr, pendientes_de,
-    por_linea, recibos_de_linea, resumen_pr, resumen_ticket, vivos, ReciboLinea,
+    cause_counts_by_day, delivery_rows, ids_eventos, ids_recibos, linea_pedido, pedidos_de_pr,
+    pendientes_de, por_linea, queue_rows, recibos_de_linea, resumen_pr, resumen_ticket, row_suffix,
+    row_ts, vivos, QueueRow, ReciboLinea,
 };
-pub use esquema::{conectar, ruta_db};
+pub use esquema::{conectar, connect_if_present, ruta_db};
 pub use importar::{importar, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};
 pub use proyectar_recibo::{
     mostrar_recibo, mostrar_recibos, mostrar_todos, proyectar_recibo, proyectos_cola,
-    recibos_con_ruta, verificar, Informe as InformeVerificacion, TIPO_ESCRITURA,
+    queue_sustains, recibos_con_ruta, show_deliveries, show_queue, verificar,
+    Informe as InformeVerificacion, QueueEntry, TIPO_ESCRITURA,
 };
 pub use registrar::{registrar, registrar_latido};
 pub use relaunch_cause::{
