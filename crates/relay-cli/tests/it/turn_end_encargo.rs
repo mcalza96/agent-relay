@@ -110,8 +110,10 @@ fn an_open_encargo_without_work_blocks_once_then_lets_through() {
     // One injection per turn: the second stop of the same turn never injects.
     assert_eq!(parar(&inbox, &repo, true), serde_json::Value::Null);
 
-    // COMPROMISO-C2: a new turn asks again while the commitment stays
-    // open with no running work (no fingerprint cap any more).
+    // EMPUJE-UNICO (12-12): a new turn inside the window lets the same
+    // line close; past it (memory gone) the open commitment asks again.
+    assert_eq!(parar(&inbox, &repo, false), serde_json::Value::Null);
+    std::fs::remove_dir_all(relay_log::ruta_db(&inbox).with_file_name("sondeo")).unwrap();
     let r = parar(&inbox, &repo, false);
     assert_eq!(r["decision"], "block", "{r}");
 }

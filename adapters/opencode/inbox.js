@@ -47,7 +47,7 @@ function pending(title, sessionID) {
 async function pushCommitments(api, sessionID, title) {
   let out;
   try {
-    const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "compromiso", "mios", root(), "--buzon", title);
+    const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "compromiso", "mios", root(), "--buzon", title, "--empuje");
     out = execFileSync(cmd, args, { encoding: "utf8", timeout: 5000 }).trim();
   } catch (e) {
     // A failed read leaves one line with the reason; the turn is never blocked. Own log next to

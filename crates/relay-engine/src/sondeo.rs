@@ -106,16 +106,21 @@ pub fn juzgar(memoria: &mut Vec<Vista>, cmd: &str, marca: i64, ahora: f64) -> Ve
     if !es_sonda(cmd) {
         return Veredicto::Pasa;
     }
-    let comando = normalizar(cmd);
-    if let Some(v) = memoria.iter().find(|v| v.comando == comando) {
+    recordar(memoria, &normalizar(cmd), marca, ahora)
+}
+
+/// Pure: `clave` repeats when the memory holds it with the same `marca`
+/// less than [`VENTANA_S`] ago; otherwise it is recorded and passes.
+pub fn recordar(memoria: &mut Vec<Vista>, clave: &str, marca: i64, ahora: f64) -> Veredicto {
+    if let Some(v) = memoria.iter().find(|v| v.comando == clave) {
         let hace = ahora - v.epoch;
         if v.marca == marca && hace < VENTANA_S {
             return Veredicto::Repetida { hace };
         }
     }
-    memoria.retain(|v| v.comando != comando);
+    memoria.retain(|v| v.comando != clave);
     memoria.push(Vista {
-        comando,
+        comando: clave.to_string(),
         marca,
         epoch: ahora,
     });
@@ -157,18 +162,31 @@ pub fn revisar(inbox: &Path, sesion: &str, cmd: &str, ahora: f64) -> Veredicto {
     let Ok(marca) = relay_log::consultas::marca_novedad(&base) else {
         return Veredicto::Pasa;
     };
-    let archivo = ruta(inbox, sesion);
-    let mut memoria: Vec<Vista> = std::fs::read_to_string(&archivo)
+    con_memoria(&ruta(inbox, sesion), &normalizar(cmd), marca, ahora)
+}
+
+/// EMPUJE-UNICO (12-12: one PM got the same `[compromiso abierto]` line
+/// 375 times in an hour, each a full turn over ~150k of context): whether
+/// the turn-end push of `texto` to `buzon` goes out. The same line is
+/// pushed once per [`VENTANA_S`]; a changed fact changes the line and
+/// passes at once. A broken memory pushes.
+pub fn empuje(inbox: &Path, buzon: &str, texto: &str, ahora: f64) -> bool {
+    let archivo = ruta(inbox, &format!("empuje-{buzon}"));
+    con_memoria(&archivo, texto.trim(), 0, ahora) == Veredicto::Pasa
+}
+
+fn con_memoria(archivo: &Path, clave: &str, marca: i64, ahora: f64) -> Veredicto {
+    let mut memoria: Vec<Vista> = std::fs::read_to_string(archivo)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    let veredicto = juzgar(&mut memoria, cmd, marca, ahora);
+    let veredicto = recordar(&mut memoria, clave, marca, ahora);
     if veredicto == Veredicto::Pasa {
         if let Some(dir) = archivo.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         if let Ok(t) = serde_json::to_string(&memoria) {
-            let _ = std::fs::write(&archivo, t);
+            let _ = std::fs::write(archivo, t);
         }
     }
     veredicto

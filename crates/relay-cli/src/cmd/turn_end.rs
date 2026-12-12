@@ -165,10 +165,13 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
         if tiene_trabajo(&base, gestion, objeto) {
             continue;
         }
-        return Some(format!(
-            "[compromiso abierto] {}",
-            crate::compromiso::line_for(inbox, &e)
-        ));
+        let linea = crate::compromiso::line_for(inbox, &e);
+        // EMPUJE-UNICO: the same line already pushed inside the window (by
+        // this hook or the idle push) lets the turn close; the mailbox
+        // wakes the holder on news.
+        let ahora = relay_core::entorno::epoch_now();
+        return relay_engine::sondeo::empuje(inbox, para, &linea, ahora)
+            .then(|| format!("[compromiso abierto] {linea}"));
     }
     None
 }
@@ -566,14 +569,16 @@ mod tests {
     }
 
     #[test]
-    fn an_open_commitment_blocks_again_on_the_next_turn() {
-        // COMPROMISO-C2: no fingerprint cap any more. The second stop of
-        // the same turn never injects (`activo`), but a new turn asks
-        // again while the commitment stays open with no running work.
+    fn an_open_commitment_blocks_once_per_window_not_every_turn() {
+        // EMPUJE-UNICO (12-12): the second stop of the same turn never
+        // injects (`activo`), and the next turn inside the window lets the
+        // same line close too: pushing it every turn woke one PM 375 times
+        // an hour. Past the window, or with a changed fact, it pushes again
+        // (relay-engine it::sondeo).
         let dir = encargo_inbox("T-1", Some("ticket:T-1"));
         assert!(por_compromiso(dir.path(), "PM-x", false).is_some());
         assert_eq!(por_compromiso(dir.path(), "PM-x", true), None);
-        assert!(por_compromiso(dir.path(), "PM-x", false).is_some());
+        assert_eq!(por_compromiso(dir.path(), "PM-x", false), None);
     }
 
     #[test]
