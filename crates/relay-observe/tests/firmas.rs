@@ -70,6 +70,7 @@ fn normalizadores_y_catalogo() {
         "cat <wt> <wt>"
     );
     assert_eq!(normalizar_comando(&"x".repeat(300)).chars().count(), 200);
-    assert_eq!(REGLAS.split('|').count(), 36);
+    assert_eq!(REGLAS.split('|').count(), 37);
     assert!(REGLAS.contains("sleep-umbral"));
+    assert!(REGLAS.split('|').any(|r| r == "sondeo"));
 }
