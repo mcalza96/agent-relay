@@ -359,11 +359,36 @@ fn gate_vivo(root: &Path, id: &str) -> bool {
     relay_engine::vida_lecturas::en_gate(root.parent().unwrap_or(root), Some(id), None)
 }
 
+/// Another live receipt also names `id`, by map key or inner `id`: the
+/// legacy discard accepts only the sole live delivery of the request, so an
+/// absent identity never picks between two deliveries.
+fn otra_entrega_viva(root: &Path, id: &str) -> bool {
+    let vivas: Vec<String> = relay_request::recibos::recibos_con_ruta(root)
+        .into_iter()
+        .filter(|(pid, _, d)| {
+            (pid.as_str() == id || texto(d, "id") == id)
+                && !relay_log::consultas::es_final(texto(d, "status"))
+        })
+        .map(|(pid, _, _)| pid)
+        .collect();
+    vivas.len() > 1 || vivas.iter().any(|p| p.as_str() != id)
+}
+
 /// A pending or superseded delivery is retired over its commit.
 fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
     let data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
-    if IDENTIDAD.iter().any(|k| data.get(*k) != entry.get(*k)) {
+    // Legacy damage: an identity field absent from the receipt is not a
+    // mismatch; a field present in both and different still refuses. Any
+    // absent field makes the receipt legacy, and legacy acceptance also
+    // requires the receipt to name no other project (covered by the
+    // present-and-different rule) and to be the sole live delivery.
+    let legacy = IDENTIDAD.iter().any(|k| data.get(*k).is_none());
+    let mismatch = IDENTIDAD.iter().any(|k| {
+        data.get(*k)
+            .is_some_and(|v| entry.get(*k).is_some_and(|e| v != e))
+    });
+    if mismatch {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
     let estado = relay_log::consultas::normalizar(texto(&data, "status"));
@@ -383,6 +408,17 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
         "en_gate" if !gate_vivo(root, id) => {}
         "en_gate" => return Err("su gate corre o está en cola; espera el veredicto".into()),
         _ => return Err("solo una entrega pendiente o superada se descarta".into()),
+    }
+    if legacy && otra_entrega_viva(root, id) {
+        return Err("la entrega no corresponde al lanzamiento".into());
+    }
+    if legacy
+        && (data.get("directory").is_none() || !Path::new(texto(&entry, "directory")).exists())
+    {
+        // Legacy route without a worktree: nothing to resolve, revert or
+        // retire, and a commit already in main does not block. Terminalize
+        // the receipt only; a repeat sees `discarded` above and is a no-op.
+        return escribir_descartado(root, id, cause, Map::new(), Some(data));
     }
     let project = PathBuf::from(texto(&entry, "project"));
     let target_liberado = free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
