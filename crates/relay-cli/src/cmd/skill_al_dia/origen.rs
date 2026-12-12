@@ -24,7 +24,10 @@ fn gestion_de_buzon(buzon: &Path) -> PathBuf {
 }
 
 /// Main checkout owning `buzon` through the projects registry, if registered.
-fn checkout_principal(buzon: &Path, registro: &relay_config::Registro) -> Option<PathBuf> {
+pub(crate) fn checkout_principal(
+    buzon: &Path,
+    registro: &relay_config::Registro,
+) -> Option<PathBuf> {
     let gestion = real(&gestion_de_buzon(buzon));
     registro.lista().into_iter().find_map(|e| {
         let g = real(Path::new(&e.gestion));

@@ -230,9 +230,17 @@ human writes to it, so a message that unblocks it would wait for the human anywa
   `AGENT_RELAY_RELAY`, que el adapter escribe en el `.claude/settings.json` del proyecto; el plugin
   no arma rutas relativas. En `claude -p --resume` el plugin no abre turno (el driver ya lo hace):
   solo actúa cuando `isInteractive`.
-  - Instalación (decisión P1(a)): `relay install <proyecto>` fusiona en su
-    `.claude/settings.json` el marketplace `directory` (`agent-relay`), `enabledPlugins` y
-    `env.AGENT_RELAY_RELAY`, sin tocar `~/.claude/settings.json`.
+  - Instalación (decisión P1(a)): el escritor nativo es
+    `crates/relay-cli/src/cmd/skill_al_dia/plugin_claude.rs`, invocado por el gate de
+    `skill_al_dia`: al arrancar (cada comando `relay`) chequea el proyecto dueño del buzón y,
+    si `env.AGENT_RELAY_RELAY` nombra un archivo que ya no existe, lo reescribe a
+    `["<skill>/bin/relay"]` y lo dice por stderr; el comando `relay skill_al_dia <buzón>` además
+    fusiona en `<proyecto>/.claude/settings.json` el marketplace `directory` (`agent-relay`,
+    apuntando a la skill instalada), `enabledPlugins` (`buzon-relay@agent-relay`) y
+    `env.AGENT_RELAY_RELAY` cuando falta la clave, sin tocar `~/.claude/settings.json` ni ninguna
+    otra clave del proyecto. La versión del plugin (0.3.0) sube cada vez que cambia `hooks/`:
+    `plugin.json` y `.claude-plugin/marketplace.json` se mueven juntos o el caché del marketplace
+    no se refresca.
   - Respaldo (opción (b), solo si la aceptación única del marketplace bloquea):
     `claude --plugin-dir <skill>/adapters/claude/buzon-relay`. No escribe nada.
 - **No timer: a session gets its mail when it stops.** Idle, it wakes at once, whatever the tag.
