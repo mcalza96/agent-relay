@@ -16,7 +16,7 @@
 
 #![forbid(unsafe_code)]
 
-use crate::args::tomar;
+use crate::args::{posicional, tomar};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,14 +35,18 @@ fn uso() -> i32 {
     2
 }
 
-/// `<gestion>/.sesiones/costo-fondo.jsonl` (`root` is `<gestion>/inbox` or the gestion).
-pub fn ruta(root: &Path) -> PathBuf {
+/// Gestion of a `root` (`<gestion>/inbox` or the gestion itself).
+fn gestion_de_raiz(root: &Path) -> PathBuf {
     let mut base = root.to_path_buf();
     if base.file_name().is_none_or(|n| n != "inbox") {
         base.push("inbox");
     }
-    let gestion = base.parent().map(Path::to_path_buf).unwrap_or(base);
-    gestion.join(DIR).join(NOMBRE)
+    base.parent().map(Path::to_path_buf).unwrap_or(base)
+}
+
+/// `<gestion>/.sesiones/costo-fondo.jsonl` (`root` is `<gestion>/inbox` or the gestion).
+pub fn ruta(root: &Path) -> PathBuf {
+    gestion_de_raiz(root).join(DIR).join(NOMBRE)
 }
 
 fn ahora_ms() -> f64 {
@@ -458,15 +462,14 @@ pub fn anotar(a: &Anotacion) -> String {
             json!(redondea3((dur - cpu).max(0.0))),
         );
     }
-    let destino = ruta(&a.root);
+    // Through the primitive: a missing or flag-shaped gestion writes nothing.
+    let Ok(dir) = relay_config::rutas::sesiones_de(&gestion_de_raiz(&a.root)) else {
+        return String::new();
+    };
+    let destino = dir.join(NOMBRE);
     let texto = std::fs::read_to_string(&destino).unwrap_or_default();
     let mezclado = mezclar(&texto, &fila);
-    if destino
-        .parent()
-        .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-    {
-        let _ = std::fs::write(&destino, mezclado);
-    }
+    let _ = std::fs::write(&destino, mezclado);
     String::new()
 }
 
@@ -489,6 +492,7 @@ fn anotacion_de(payload: &Map<String, Value>) -> Result<Anotacion, String> {
     let root = payload
         .get("root")
         .and_then(Value::as_str)
+        .filter(|r| !r.starts_with('-'))
         .map(PathBuf::from)
         .ok_or_else(|| "costo.anotar: la carga trae {\"root\": DIR}".to_string())?;
     let tarea = payload
@@ -597,10 +601,10 @@ pub fn run(args: &[String]) -> i32 {
     };
     match verbo {
         "resumen" => {
-            let Some(root) = args.get(1).filter(|r| !r.starts_with('-')) else {
+            let Some(root) = posicional(&args[1..], &[]) else {
                 return uso();
             };
-            println!("{}", resumen(root));
+            println!("{}", resumen(&root));
             0
         }
         "anotar" => {
@@ -617,6 +621,30 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
         _ => uso(),
+    }
+}
+
+#[cfg(test)]
+mod sin_flag {
+    use super::*;
+
+    #[test]
+    fn help_no_crea_carpeta() {
+        let ayuda = vec!["--help".to_string()];
+        assert_eq!(run(&ayuda), 2);
+        let resumen_flag = vec!["resumen".to_string(), "--help".to_string()];
+        assert_eq!(run(&resumen_flag), 2);
+        let anotar_flag: Vec<String> = [
+            "anotar", "--root", "--help", "--tarea", "sweep", "--t0-ms", "1",
+        ]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+        assert_eq!(run(&anotar_flag), 2);
+        assert!(
+            !Path::new("--help").exists(),
+            "un flag como <gestion> no debe crear --help/"
+        );
     }
 }
 

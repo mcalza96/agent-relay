@@ -25,11 +25,10 @@ fn io(path: &Path, e: impl std::fmt::Display) -> Error {
     }
 }
 
-/// `<gestion>/.sesiones`, created when missing.
+/// `<gestion>/.sesiones`, created when missing (through
+/// [`relay_config::rutas::sesiones_de`], so a flag-shaped gestion is refused).
 pub fn sesiones(gestion: &Path) -> Result<PathBuf, Error> {
-    let dir = gestion.join(".sesiones");
-    fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
-    Ok(dir)
+    relay_config::rutas::sesiones_de(gestion).map_err(|e| io(gestion, e))
 }
 
 /// Every row of the queue; a missing file is an empty queue, blank lines and

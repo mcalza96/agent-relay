@@ -710,7 +710,7 @@ impl Mundo for MundoReal<'_> {
         let ruta = gestion.clone();
         std::thread::spawn(move || {
             let log = ruta.join(".sesiones").join("gate-paso.log");
-            let _ = std::fs::create_dir_all(log.parent().unwrap_or(&ruta));
+            let _ = relay_config::rutas::sesiones_de(&ruta);
             let salida = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -811,7 +811,7 @@ impl Efectos for EfectosReal {
             .parent()
             .map_or_else(|| self.inbox.clone(), Path::to_path_buf);
         let ruta = gestion.join(".sesiones").join("estado-avisos.jsonl");
-        let _ = std::fs::create_dir_all(gestion.join(".sesiones"));
+        let _ = relay_config::rutas::sesiones_de(&gestion);
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
