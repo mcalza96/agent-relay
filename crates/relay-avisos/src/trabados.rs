@@ -235,6 +235,29 @@ pub fn abrir(
     Ok(lineas)
 }
 
+/// Drops the stuck fact of every open ticket commitment whose ticket is no
+/// longer stuck: the commitment outlives its condition, but a stale fact
+/// kept pushing «está lanzable» on a ticket already delivered (12-12:
+/// NR-ENGINE-DESPERTAR, R2 delivered 20:48, alarm at 21:19). Returns how
+/// many rows changed.
+pub fn soltar(base: &Connection, vigentes: &[Trabado]) -> Result<usize, Error> {
+    let mut cambiadas = 0;
+    for e in relay_log::compromiso::abiertos(base)? {
+        let Some(ticket) = e.objeto.as_deref().and_then(|o| o.strip_prefix("ticket:")) else {
+            continue;
+        };
+        let mut hechos = crate::siguiente::hechos_de(&e);
+        if hechos.stuck.is_none() || vigentes.iter().any(|t| t.ticket == ticket) {
+            continue;
+        }
+        hechos.stuck = None;
+        let json = serde_json::to_string(&hechos).map_err(|x| Error::Drenaje(x.to_string()))?;
+        relay_log::compromiso::fijar_hechos(base, &e, &json)?;
+        cambiadas += 1;
+    }
+    Ok(cambiadas)
+}
+
 /// Head of a line whose stuck-ticket `[encargo]` reached a mailbox.
 const PREFIJO: &str = "trabado ";
 
