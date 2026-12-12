@@ -49,6 +49,10 @@ pub struct BoardRow {
     /// Written state, normalized (`pending`, `dropped`, …); empty when the
     /// cell writes none of the known states.
     pub state: String,
+    /// The ticket waits on something its lane PM cannot move (dependency,
+    /// earlier part, `espera:`, freeze, «NO lanzar»): the board owes no
+    /// commitment on it until the wait ends.
+    pub waiting: bool,
 }
 
 impl BoardRow {
@@ -374,12 +378,17 @@ fn asegurar_tablero(
         let board_open = relay_log::compromiso::abiertas_objeto(base, &object)?
             .into_iter()
             .filter(|e| e.de == BOARD_SENDER);
-        if row.ended() {
+        if row.ended() || row.waiting {
+            let cierre = if row.ended() {
+                row.state.as_str()
+            } else {
+                "en espera"
+            };
             for e in board_open {
-                relay_log::compromiso::cerrar(base, &e.para, &e.id, &row.state, cuando)?;
+                relay_log::compromiso::cerrar(base, &e.para, &e.id, cierre, cuando)?;
                 reporte.lineas.push(format!(
                     "compromiso {} de {}: tablero {}",
-                    e.id, e.para, row.state
+                    e.id, e.para, cierre
                 ));
             }
             continue;

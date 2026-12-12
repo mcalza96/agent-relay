@@ -93,6 +93,12 @@ pub struct Fila {
     pub cumplidas: Vec<String>,
     /// Margin warnings (`frontera.txt` R5); informational only.
     pub alertas: Vec<String>,
+    /// The ticket waits on something its lane PM cannot move: an open or
+    /// declared dependency, an earlier part, an `espera:` condition, a
+    /// freeze or a «NO lanzar» row. The board commitment does not escalate
+    /// a wait (12-12: FUENTE-UNICA-S7, a seed behind S6 in flight).
+    #[serde(skip)]
+    pub espera_ajena: bool,
 }
 
 /// The query: every candidate with its launch motive (`None` = launchable).
@@ -205,6 +211,7 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
         }
     }
     let lanzable = motivo.is_none();
+    let espera_ajena = espera_ajena(proyeccion, c, linea_pm.as_deref());
     Fila {
         ticket: c.ticket.clone(),
         pm,
@@ -221,7 +228,27 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
             .get(&c.ticket)
             .cloned()
             .unwrap_or_default(),
+        espera_ajena,
     }
+}
+
+/// Whether `c` waits on something outside its lane PM (see
+/// [`Fila::espera_ajena`]). Evaluated apart from the motive order: a seed
+/// whose dependencies are still open waits too, though its motive reads
+/// `semilla`.
+fn espera_ajena(proyeccion: &Proyeccion, c: &Candidato, linea_pm: Option<&str>) -> bool {
+    if sin_lanzar(&c.celdas) || c.parte_anterior.is_some() || c.congelado.is_some() {
+        return true;
+    }
+    let cerradas = cerradas_para(proyeccion, linea_pm);
+    if !deps_fila(&c.depende, &c.ticket, &cerradas).is_empty()
+        || c.declarada
+            .iter()
+            .any(|d| !cerradas.contains(d) && d != &c.ticket)
+    {
+        return true;
+    }
+    !espera(&c.espera).0.is_empty()
 }
 
 /// Tickets closed for a candidate: shared `cerrados` plus the ones integrated
