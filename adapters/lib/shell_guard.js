@@ -637,12 +637,26 @@ export function enforceQuestion(root, event, projectDir) {
 // GUARD-PUERTO: despachante único. No define reglas ni copia texto: delega en
 // los `enforce*` en el mismo orden para todos los harness. El nombre no empieza
 // con `enforce` a propósito (`test_sync_reglas.py` exige regla literal propia).
+// LECTURA-ACOTADA (12-12): 583 lecturas de dev de más de 8k chars sin `limit`
+// pesaban 245M de cache read al día (21% de los devs): cada una queda en el
+// contexto hasta la compactación. Un `read` sin `limit` lee hasta
+// LECTURA_LIMITE líneas; el harness avisa que el archivo sigue y el agente
+// pide el resto con `offset`. Un `limit` explícito se respeta.
+export const LECTURA_LIMITE = 300;
+
+export function acotarLectura(event) {
+  if (event?.tool !== "read" || !event.input || typeof event.input !== "object") return;
+  if (event.input.limit !== undefined && event.input.limit !== null) return;
+  event.input = { ...event.input, limit: LECTURA_LIMITE };
+}
+
 export function aplicarReglasCompartidas(root, event, projectDir = "", binario = "", adaptacion = {}) {
   const dir = projectDir || event?.input?.workdir || process.cwd();
   const herramienta = adaptacion.herramientaSubagente || "";
   const pidsLanzados = adaptacion.pidsLanzados;
   enforceSubagenteRol(root, event, herramienta);
   enforceQuestion(root, event, dir);
+  acotarLectura(event);
   if (event?.tool === "write" || event?.tool === "edit") {
     enforceEscrituraPrincipal(root, event, dir);
     enforceSesionRelevada(root, event, dir);

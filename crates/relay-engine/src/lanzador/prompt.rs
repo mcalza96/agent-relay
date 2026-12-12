@@ -92,7 +92,9 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              reporte y el aviso. Corre los tests de lo que tocaste mientras iteras, pero no los repitas «para la \
              evidencia» antes de entregar: `entregar` corre la selección afectada sobre tu commit y su fila del \
              gate es la evidencia. Antes de entregar corre `{helper} entregar {root} --pedido {id} --commit <SHA> \
-             --revisar`: lista todas las reglas del reporte que fallan de una vez.\n",
+             --revisar`: lista todas las reglas del reporte que fallan de una vez. \
+             Ubica símbolos con codegraph o mcview (o `grep -n`) y lee solo el rango que necesitas \
+             (`offset`/`limit`): un archivo entero leído queda en tu contexto todo el encargo.\n",
             rama = c.rama,
             helper = c.helper,
             root = c.root,
