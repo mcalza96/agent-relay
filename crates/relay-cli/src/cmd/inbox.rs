@@ -5,7 +5,7 @@
 
 use crate::inbox_encargo::{self as encargo, Encargo};
 use relay_core::entorno::{exe_real, Entorno, Reloj, Sistema};
-use relay_notify::mailbox::{check, mailboxes, token_delivered, Mailbox, SendRequest};
+use relay_notify::mailbox::{check, mailboxes, Mailbox, SendRequest};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
