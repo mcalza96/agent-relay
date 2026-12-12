@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use relay_avisos::resuelto::{ClaveCurso, Evidencia};
+use relay_avisos::resuelto::Evidencia;
 use serde_json::Value;
 
 /// `gh pr view` state of the PR, lowercased; `None` when `gh` fails.
@@ -191,60 +191,6 @@ pub fn evidencia_ticket(ticket: &str, root: &Path) -> Option<Evidencia> {
     let estado = estado_ticket(ticket, root)?;
     matches!(estado.as_str(), "closed" | "dropped")
         .then(|| Evidencia(format!("ticket {ticket} {estado}")))
-}
-
-/// `[encargo]` rows after `desde`: `(mailbox, id, text)` over the inbox.
-pub fn posteriores(root: &Path, desde_epoch: f64) -> Vec<(String, String, String)> {
-    let mut salida = Vec::new();
-    let cajas = relay_notify::mailboxes(root).unwrap_or_default();
-    for buzon in cajas {
-        let ruta = root.join(format!("{buzon}.md"));
-        let texto = std::fs::read_to_string(&ruta).unwrap_or_default();
-        for mensaje in relay_notify::format::parse(&texto) {
-            if !es_encargo(&mensaje.text) {
-                continue;
-            }
-            if relay_avisos::ruteo::SISTEMA.contains(&mensaje.sender.as_str()) {
-                continue;
-            }
-            let cuando = relay_notify::mailbox::seconds(&mensaje.sent).map(|s| s as f64);
-            if cuando.is_some_and(|t| t > desde_epoch) {
-                salida.push((buzon.clone(), mensaje.id.clone(), mensaje.text.clone()));
-            }
-        }
-    }
-    salida
-}
-
-/// `[encargo]` prefix, case-insensitive.
-fn es_encargo(texto: &str) -> bool {
-    let resto = texto.trim_start();
-    resto.len() > 9
-        && resto[..9].eq_ignore_ascii_case("[encargo]")
-        && resto[9..].chars().next().is_none_or(|c| c.is_whitespace())
-}
-
-/// Index keys `(mid, mailbox)` of the in-progress fact for `clave`.
-pub fn mids_en_curso(root: &Path, clave: &ClaveCurso) -> Vec<(String, String)> {
-    let objeto = format!("{}#{}", clave.repo, clave.num);
-    let head = clave.sha.clone().unwrap_or_default();
-    let texto = std::fs::read_to_string(root.join(".hechos.jsonl")).unwrap_or_default();
-    texto
-        .lines()
-        .filter_map(|linea| serde_json::from_str::<Value>(linea).ok())
-        .filter(|fila| {
-            fila.get("hecho")
-                .is_some_and(|h| !h.is_null() && h != false && h != "")
-                && fila.get("objeto").and_then(Value::as_str) == Some(objeto.as_str())
-                && fila.get("head").and_then(Value::as_str).unwrap_or_default() == head
-        })
-        .filter_map(|fila| {
-            Some((
-                fila.get("mid")?.as_str()?.to_string(),
-                fila.get("buzon")?.as_str()?.to_string(),
-            ))
-        })
-        .collect()
 }
 
 /// Live returns on this sha: `(pid, pm, true)` with a recent wake.

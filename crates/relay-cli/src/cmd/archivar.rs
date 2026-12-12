@@ -50,34 +50,16 @@ fn parse_fecha(s: &str) -> Option<f64> {
 }
 
 /// `mailboxes`: rows already read, not the newest, older than 48 h.
+///
+/// Since FUENTE-UNICA-S3 the rows come from the `mensaje.*` facts and the
+/// move goes through `Mailbox::archive` (facts + view regeneration); no
+/// mailbox file is opened here.
 fn buzones(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
     let root = gestion.join("inbox");
-    let Ok(rd) = std::fs::read_dir(&root) else {
-        return Vec::new();
-    };
-    let mut nombres: Vec<String> = Vec::new();
-    for e in rd.filter_map(|e| e.ok()) {
-        let nombre = e.file_name().to_string_lossy().into_owned();
-        if nombre.ends_with(".md")
-            && !nombre.starts_with('.')
-            && e.path().is_file()
-            && nombre != "ARCHIVO.md"
-        {
-            // Mailbox files are `<buzon>.md` with the inbox header.
-            if let Ok(texto) = std::fs::read_to_string(e.path()) {
-                if texto.contains("| Id |") {
-                    nombres.push(nombre.trim_end_matches(".md").to_string());
-                }
-            }
-        }
-    }
+    let mut nombres = relay_notify::mailbox::mailboxes(&root).unwrap_or_default();
     nombres.sort();
     let mut hechos = Vec::new();
     for nombre in nombres {
-        let ruta = root.join(format!("{nombre}.md"));
-        let Ok(texto) = std::fs::read_to_string(&ruta) else {
-            continue;
-        };
         let Ok(mb) = relay_notify::mailbox::Mailbox::new(&root, &nombre) else {
             continue;
         };
@@ -87,15 +69,16 @@ fn buzones(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
             .filter_map(|m| m.id.strip_prefix("M-").and_then(|n| n.parse::<u64>().ok()))
             .max()
             .unwrap_or(0);
-        let mut viejos: Vec<(String, String)> = Vec::new(); // (mes, fila)
+        let mut retiradas: Vec<(String, String)> = Vec::new(); // (id, mes)
         for m in &mensajes {
             if m.unread() {
                 continue;
             }
-            let n: u64 =
-                m.id.strip_prefix("M-")
-                    .and_then(|x| x.parse().ok())
-                    .unwrap_or(0);
+            let n: u64 = m
+                .id
+                .strip_prefix("M-")
+                .and_then(|x| x.parse().ok())
+                .unwrap_or(0);
             if n == tope {
                 continue;
             }
@@ -110,65 +93,14 @@ fn buzones(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
             if (ahora - t) / 3600.0 <= 48.0 {
                 continue;
             }
-            viejos.push((m.sent.get(..7).unwrap_or("1970-01").to_string(), m.row()));
+            retiradas.push((m.id.clone(), m.sent.get(..7).unwrap_or("1970-01").to_string()));
         }
-        if viejos.is_empty() {
+        if retiradas.is_empty() {
             continue;
         }
-        // Group by month like Python (`append_new` dedups by id).
-        let mut por_mes: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-        for (mes, fila) in viejos {
-            por_mes.entry(mes).or_default().push(fila);
-        }
-        let total: usize = por_mes.values().map(Vec::len).sum();
+        let total = retiradas.len();
         if !seco {
-            for (mes, filas) in &por_mes {
-                let destino = root.join("archivo").join(format!("{nombre}-{mes}.md"));
-                let _ = std::fs::create_dir_all(destino.parent().unwrap());
-                let cabecera = format!("# Buzon {nombre} (archivo {mes})\n\n| Id | De | Fecha | Texto | Leido |\n|---|---|---|---|---|\n");
-                let existente = std::fs::read_to_string(&destino).unwrap_or_default();
-                let mut vistos: std::collections::HashSet<String> =
-                    existente.lines().map(str::to_string).collect();
-                let mut nuevas = Vec::new();
-                for f in filas {
-                    if vistos.insert(f.clone()) {
-                        nuevas.push(f.clone());
-                    }
-                }
-                if !nuevas.is_empty() {
-                    let mut salida = String::new();
-                    if existente.is_empty() {
-                        salida.push_str(&cabecera);
-                    } else {
-                        salida.push_str(&existente);
-                        if !salida.ends_with('\n') {
-                            salida.push('\n');
-                        }
-                    }
-                    salida.push_str(&nuevas.join("\n"));
-                    salida.push('\n');
-                    let _ = std::fs::write(&destino, salida);
-                }
-            }
-            // Remove archived rows from the live file (keep the header).
-            let ids_viejos: std::collections::HashSet<String> = por_mes
-                .values()
-                .flatten()
-                .filter_map(|fila| fila.split('|').nth(1).map(|c| c.trim().to_string()))
-                .collect();
-            let mut quedan: Vec<String> = Vec::new();
-            for linea in texto.lines() {
-                let t = linea.trim();
-                if t.starts_with('|') {
-                    if let Some(id) = t.split('|').nth(1).map(str::trim) {
-                        if ids_viejos.contains(id) {
-                            continue;
-                        }
-                    }
-                }
-                quedan.push(linea.to_string());
-            }
-            let _ = std::fs::write(&ruta, quedan.join("\n") + "\n");
+            let _ = mb.archive(&retiradas);
         }
         hechos.push(format!("{nombre}: {total} filas leídas a inbox/archivo/"));
     }

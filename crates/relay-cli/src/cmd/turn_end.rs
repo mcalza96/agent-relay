@@ -346,18 +346,27 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let ahora = "2026-12-07T15:50:00Z";
         assert!(!sin_leer(dir.path(), "claude", ahora));
-        let fila = |cuando: &str, leido: &str| {
-            format!("| M-1 | PM-x | {cuando} | [aviso] hola | {leido} |\n")
+        // Staged through the mailbox doors (FUENTE-UNICA-S3): the view file
+        // is generated, so hand-writing it stages nothing anymore.
+        let mb = relay_notify::Mailbox::new(dir.path(), "claude").expect("mailbox");
+        let send = |cuando: &str| {
+            mb.send(&relay_notify::SendRequest {
+                sender: "PM-x",
+                text: "[aviso] hola",
+                when: cuando,
+                ticket: "",
+                event: None,
+            })
+            .expect("send")
+            .id
         };
-        let escribir = |texto: String| {
-            std::fs::write(dir.path().join("claude.md"), texto).expect("mailbox");
-        };
-        escribir(fila("2026-12-07 12:40 -0300", "unread"));
+        let id = send("2026-12-07 12:40 -0300");
         assert!(sin_leer(dir.path(), "claude", ahora));
-        escribir(fila("2026-12-07 12:40 -0300", "2026-12-07 15:41 +0000"));
+        mb.ack(&[id], "2026-12-07 15:41 +0000", "claude")
+            .expect("ack");
         assert!(!sin_leer(dir.path(), "claude", ahora));
         // An old unread row was already delivered: the mandate push stays on.
-        escribir(fila("2026-12-04 20:34 -0300", "unread"));
+        send("2026-12-04 20:34 -0300");
         assert!(!sin_leer(dir.path(), "claude", ahora));
     }
 
