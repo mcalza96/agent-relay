@@ -10,6 +10,15 @@ use serde_json::Value;
 use super::{es_repositorio, es_sha40, texto};
 use crate::Error;
 
+/// Detail of a PR the forge reports closed or merged.
+pub const NO_ABIERTO: &str = "el PR ya no está abierto para revisión";
+
+/// Whether `e` says the forge saw the PR closed or merged (not a read failure).
+#[must_use]
+pub fn ya_no_abierto(e: &Error) -> bool {
+    matches!(e, Error::Forja { detalle, .. } if detalle == NO_ABIERTO)
+}
+
 /// The observed identity of a PR (port of `pull_identity`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullIdentity {
@@ -76,7 +85,7 @@ pub fn validar_identidad(
     {
         return Err(Error::Forja {
             args: format!("api repos/{forja}/pulls/{}", numero.get()),
-            detalle: "el PR ya no está abierto para revisión".to_string(),
+            detalle: NO_ABIERTO.to_string(),
         });
     }
     let base = pr.get("base").filter(|b| b.is_object());

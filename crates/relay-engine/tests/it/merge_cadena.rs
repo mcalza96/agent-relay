@@ -61,6 +61,7 @@ fn otro_merge(repo: &Path, archivo: &str) -> String {
 #[derive(Default)]
 struct Falso {
     puertas: RefCell<Vec<(String, String)>>,
+    desdes: RefCell<Vec<Option<String>>>,
     rojo: Option<String>,
     tope: bool,
     head: Option<String>,
@@ -71,8 +72,9 @@ struct Falso {
 }
 
 impl Mundo for Falso {
-    fn puerta(&self, fusion: &str, base: &str) -> Puerta {
+    fn puerta(&self, fusion: &str, base: &str, desde: Option<&str>) -> Puerta {
         self.puertas.borrow_mut().push((fusion.into(), base.into()));
+        self.desdes.borrow_mut().push(desde.map(str::to_string));
         if let Some(f) = &self.al_gate {
             f();
         }
@@ -173,6 +175,11 @@ fn main_moving_during_the_gate_rebuilds_f_on_the_new_main() {
         "the second F is built on the moved main"
     );
     assert_eq!(remoto(&repo), f);
+    assert_eq!(
+        *m.desdes.borrow(),
+        vec![None, Some(main.clone())],
+        "the F rebuilt after an outside advance runs only the selection since the green base"
+    );
 }
 
 #[test]
@@ -215,6 +222,11 @@ fn a_red_row_ahead_rebuilds_on_its_base() {
     };
     let bases: Vec<String> = m.puertas.borrow().iter().map(|p| p.1.clone()).collect();
     assert_eq!(bases, vec![adelante, main]);
+    assert_eq!(
+        *m.desdes.borrow(),
+        vec![None, None],
+        "an F that carried the red row ahead proves nothing: the full suite again"
+    );
 }
 
 #[test]

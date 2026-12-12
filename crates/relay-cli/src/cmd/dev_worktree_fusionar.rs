@@ -8,9 +8,9 @@
 //! Without `--base` the start is the F of the queue row ahead, else main.
 
 use crate::args::tomar;
-use relay_engine::merge_cadena::{base_inicial, fusionar, turno, Fin, Mundo, Paso, Puerta, Turno};
-use relay_gate::delivery::{full, FullRequest, Outcome};
-use relay_gate::heredado::{fallan_en_base, heredados, pedido};
+use relay_engine::merge_cadena::{
+    base_inicial, fusionar, puerta_completa, turno, Fin, Mundo, Paso, Puerta, PuertaMerge, Turno,
+};
 use relay_git::arbol::GitCli;
 use relay_git::fusion::{traer_main, VistaPr};
 use relay_git::github::{pulls, GhCli};
@@ -77,42 +77,15 @@ impl Real {
 }
 
 impl Mundo for Real {
-    fn puerta(&self, fusion: &str, base: &str) -> Puerta {
-        let req = FullRequest {
-            project: self.project.clone(),
-            gestion: self.gestion.clone(),
-            head: fusion.into(),
+    fn puerta(&self, fusion: &str, base: &str, desde: Option<&str>) -> Puerta {
+        let g = PuertaMerge {
+            project: &self.project,
+            gestion: &self.gestion,
+            tool: &self.tool,
+            numero: self.numero,
             ticket: self.ticket.clone(),
-            pr: Some(self.numero),
-            gate_base: Some(base.into()),
-            class: "mejora".into(),
-            wait_s: 0.0,
-            stage: Some("mergear".into()),
-            reason: None,
-            regate: None,
-            sha_dev: None,
         };
-        let primera = |d: &str| d.lines().next().unwrap_or("rojo").to_string();
-        match full(&req, &GitCli, &self.tool).map(|r| r.outcome) {
-            Ok(Outcome::Ok) => Puerta::Verde,
-            Ok(Outcome::Timeout { detail }) => Puerta::Tope(detail),
-            Ok(Outcome::Red { failures, detail }) => {
-                let p = pedido(&self.project, &self.gestion, &self.tool, base, &failures);
-                let en_base = p.ok().and_then(|p| fallan_en_base(&p, &GitCli));
-                match heredados(&failures, en_base.as_ref()) {
-                    Some(t) => {
-                        eprintln!(
-                            "aviso: rojo heredado de la base {base:.12}, la F pasa: {}",
-                            t.join(", ")
-                        );
-                        Puerta::Verde
-                    }
-                    None => Puerta::Rojo(primera(&detail)),
-                }
-            }
-            Ok(Outcome::NoResults { detail }) => Puerta::Rojo(primera(&detail)),
-            Err(e) => Puerta::Rojo(primera(&e.to_string())),
-        }
+        puerta_completa(&g, fusion, base, desde)
     }
 
     fn head_actual(&self) -> Option<String> {

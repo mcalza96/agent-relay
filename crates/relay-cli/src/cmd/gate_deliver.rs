@@ -55,6 +55,7 @@ pub fn ejecutar(args: &[String], full: bool) -> i32 {
             reason: option(args, "--reason"),
             regate: option(args, "--regate"),
             sha_dev: option(args, "--sha-dev"),
+            seleccion_desde: None,
         };
         delivery::full(&req, &GitCli, &tool)
     } else {

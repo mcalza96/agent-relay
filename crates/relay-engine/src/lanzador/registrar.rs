@@ -162,14 +162,12 @@ pub fn registrar(
             .and_then(Value::as_str)
             .unwrap_or("lanzado"),
     );
-    // `launching` is this launch's own claim phase: the table-first receipt
-    // read sees the claim payload the launch itself projected (fase/cli),
-    // not the `encolado` the `.delivery` file still carries, and rejecting
-    // it left the receipt without the session the log row has (every
-    // launch after the table-first read landed, automatic or manual).
-    // `lanzado` re-recorded with the same session (the guard above) is
-    // idempotent.
-    if !["encolado", "en_gate", "launching", "lanzado"].contains(&estado) {
+    // The table holds one row per id: while the launcher owns the claim,
+    // that row is the claim (`launching`), not the queued `.delivery`
+    // (FUENTE-UNICA-R6 moved this read to the table; 2026-12-12 every launch
+    // lost its session to this guard and identity checks refused the
+    // deliveries).
+    if !["encolado", "queued", "launching", "en_gate"].contains(&estado) {
         return Err(format!("transición {estado} → lanzado no permitida"));
     }
     // One identity for log and receipt: the receipt starts from whatever

@@ -38,10 +38,11 @@ impl Lanzador for Hijo {
     fn lanzar(&mut self, gestion: &Path, fila: &Entrada) -> Result<u32, String> {
         let logs = gestion.join(".sesiones").join("gate-logs");
         std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+        let ruta = logs.join(paso::nombre_log(fila));
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(logs.join(paso::nombre_log(fila)))
+            .open(&ruta)
             .map_err(|e| e.to_string())?;
         let hijo = std::process::Command::new(&self.relay)
             .arg("gate_cola")
@@ -53,6 +54,7 @@ impl Lanzador for Hijo {
                 &self.relay,
             ))
             .env("RELAY_DESDE_RUST", "1")
+            .env(relay_gate::runner::EN_VIVO, &ruta)
             .current_dir(gestion)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
