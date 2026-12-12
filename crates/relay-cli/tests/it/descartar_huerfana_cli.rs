@@ -19,7 +19,7 @@ fn the_last_request_of_a_line_takes_the_line_with_it() {
     let mut m = Mundo::nuevo();
     con_linea(&mut m, &[]);
     m.entregar("delivered");
-    let (code, v, err) = m.descartar(ID, "ya no va");
+    let (code, v, err) = m.descartar(ID, "rojo-dev");
     assert_eq!(
         (code, v["status"].as_str()),
         (0, Some("descartado")),
@@ -29,7 +29,7 @@ fn the_last_request_of_a_line_takes_the_line_with_it() {
 
     let mut sin = Mundo::nuevo();
     con_linea(&mut sin, &[]);
-    let (code, _, err) = sin.descartar(ID, "muerto sin entregar");
+    let (code, _, err) = sin.descartar(ID, "alcance-partido");
     assert_eq!(code, 0, "{err}");
     assert_eq!(linea(&sin)["motivo"], "sin pedidos vivos");
 }
@@ -48,7 +48,7 @@ fn a_line_with_another_live_request_is_kept() {
     recibo["commit"] = m.entry["base"].clone();
     let ruta = m.root.join(".lanzar").join("TK-2--PM-a--002.delivery");
     std::fs::write(ruta, recibo.to_string()).unwrap();
-    let (code, _, err) = m.descartar(ID, "muerto");
+    let (code, _, err) = m.descartar(ID, "premisa-falsa");
     assert_eq!(code, 0, "{err}");
     assert!(linea(&m).get("motivo").is_none(), "{}", linea(&m));
 }
@@ -60,7 +60,7 @@ fn a_clean_revert_lets_the_discard_go_on() {
     let mut m = Mundo::nuevo();
     con_linea(&mut m, &[]);
     relay_request::lineas_integra::integrar(&m.root, "x", ID, "TK-1", &m.tip).unwrap();
-    let (code, v, err) = m.descartar(ID, "no va");
+    let (code, v, err) = m.descartar(ID, "bug-flujo");
     assert_eq!(
         (code, v["status"].as_str()),
         (0, Some("descartado")),
@@ -82,7 +82,7 @@ fn a_revert_in_conflict_stops_before_retiring_anything() {
     std::fs::write(dir.join("hecho.txt"), "otro pedido lo cambió\n").unwrap();
     correr(&dir, "git", &["commit", "-q", "-am", "otro"]);
     let antes = correr(&dir, "git", &["rev-parse", "HEAD"]);
-    let (code, _, err) = m.descartar(ID, "no va");
+    let (code, _, err) = m.descartar(ID, "bug-flujo");
     assert_eq!(code, 2);
     assert!(err.contains("conflicto al revertir Integra"), "{err}");
     assert!(m.dir.exists() && m.rama() && !m.ruta().exists());
@@ -105,7 +105,7 @@ fn the_live_gate_rows_of_the_request_leave_the_queue() {
     let texto: String = filas.iter().map(|f| format!("{f}\n")).collect();
     let cola = gestion.join(".sesiones").join("gate-cola.jsonl");
     std::fs::write(&cola, texto).unwrap();
-    let (code, _, err) = m.descartar(ID, "ya no sirve");
+    let (code, _, err) = m.descartar(ID, "choque-pr");
     assert_eq!(code, 0, "{err}");
     let quedan = std::fs::read_to_string(&cola).unwrap();
     assert!(
@@ -125,7 +125,7 @@ fn a_branch_another_live_request_holds_with_its_pr_stays() {
     otro["pr"] = json!(7);
     let ruta = m.root.join(".lanzar").join("TK-2--PM-a--002.delivery");
     std::fs::write(&ruta, otro.to_string()).unwrap();
-    let (code, v, err) = m.descartar(ID, "ya no va");
+    let (code, v, err) = m.descartar(ID, "rojo-dev");
     assert_eq!(
         (code, v["status"].as_str()),
         (0, Some("descartado")),
@@ -147,7 +147,7 @@ fn a_branch_another_live_request_holds_with_its_pr_stays() {
     cerrado["status"] = json!("descartado");
     let ruta = libre.root.join(".lanzar").join("TK-2--PM-a--002.delivery");
     std::fs::write(ruta, cerrado.to_string()).unwrap();
-    let (code, _, err) = libre.descartar(ID, "ya no va");
+    let (code, _, err) = libre.descartar(ID, "rojo-dev");
     assert_eq!(code, 0, "{err}");
     assert!(!libre.rama(), "{err}");
 }

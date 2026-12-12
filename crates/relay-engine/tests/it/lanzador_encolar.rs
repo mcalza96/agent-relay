@@ -63,7 +63,7 @@ fn mundo() -> Mundo {
     }
 }
 
-fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool) -> Pedido<'a> {
+fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool, cause: Option<&'a str>) -> Pedido<'a> {
     Pedido {
         root: &m.root,
         pm: "PM-x",
@@ -71,6 +71,7 @@ fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool) -> Pedido<'a> {
         prompt,
         sender: None,
         retry,
+        cause,
         retry_sha: None,
         project: m.project.to_str(),
         linea: None,
@@ -94,7 +95,7 @@ fn writes_the_request_with_its_id_and_fields() {
     let epic = m.root.parent().unwrap().join("epic-ui/prompts/T-1.md");
     std::fs::create_dir_all(epic.parent().unwrap()).unwrap();
     std::fs::write(&epic, "TO: dev T-1\n").unwrap();
-    let id = encolar(&pedido(&m, epic.to_str().unwrap(), false), &Caido).unwrap();
+    let id = encolar(&pedido(&m, epic.to_str().unwrap(), false, None), &Caido).unwrap();
     assert!(id.starts_with("T-1--PM-x--"), "{id}");
     let datos: Value = serde_json::from_str(
         &std::fs::read_to_string(m.root.join(format!(".lanzar/{id}.json"))).unwrap(),
@@ -111,12 +112,12 @@ fn writes_the_request_with_its_id_and_fields() {
 fn an_open_request_refuses_a_second_one() {
     let m = mundo();
     let p = m.prompt.to_str().unwrap();
-    let primero = encolar(&pedido(&m, p, false), &Caido).unwrap();
+    let primero = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
     assert_eq!(
         abierto(&m.root, "T-1", false, &Caido),
         Some(primero.clone())
     );
-    let err = encolar(&pedido(&m, p, false), &Caido).unwrap_err();
+    let err = encolar(&pedido(&m, p, false, None), &Caido).unwrap_err();
     assert!(
         err.contains("en cola, no reintentes") && err.contains(&primero),
         "{err}"
@@ -134,7 +135,7 @@ fn retry_enqueues_and_supersedes_the_blocked_request() {
     )
     .unwrap();
     let p = m.prompt.to_str().unwrap();
-    let nuevo = encolar(&pedido(&m, p, true), &Caido).unwrap();
+    let nuevo = encolar(&pedido(&m, p, true, Some("bug-flujo")), &Caido).unwrap();
     assert_ne!(nuevo, viejo);
     assert_eq!(cola(&m.root, ".json"), vec![format!("{nuevo}.json")]);
     let datos = std::fs::read_to_string(m.root.join(format!(".lanzar/{nuevo}.json"))).unwrap();
@@ -170,14 +171,14 @@ fn files_naming_a_missing_path_refuses_launch_unless_marked_new() {
     .unwrap();
     std::fs::write(m.project.join("existe.py"), "x\n").unwrap();
     let p = m.prompt.to_str().unwrap();
-    let err = encolar(&pedido(&m, p, false), &Caido).unwrap_err();
+    let err = encolar(&pedido(&m, p, false, None), &Caido).unwrap_err();
     assert!(err.contains("falta/a.py"), "{err}");
     std::fs::write(
         tickets.join("T-1.md"),
         "## Files\n- `falta/a.py` (new)\n- `existe.py`\n",
     )
     .unwrap();
-    let id = encolar(&pedido(&m, p, false), &Caido).unwrap();
+    let id = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
     assert!(id.starts_with("T-1--PM-x--"), "{id}");
 }
 
@@ -185,15 +186,15 @@ fn files_naming_a_missing_path_refuses_launch_unless_marked_new() {
 fn refuses_bad_names_a_missing_prompt_and_the_project_as_mailbox() {
     let m = mundo();
     let p = m.prompt.to_str().unwrap();
-    let mut q = pedido(&m, p, false);
+    let mut q = pedido(&m, p, false, None);
     q.pm = "-x";
     assert!(encolar(&q, &Caido).unwrap_err().starts_with("bad pm"));
-    let q = pedido(&m, "/no/existe.md", false);
+    let q = pedido(&m, "/no/existe.md", false, None);
     assert!(encolar(&q, &Caido)
         .unwrap_err()
         .starts_with("prompt not found"));
     let gestion = m.root.parent().unwrap().to_path_buf();
-    let mut q = pedido(&m, p, false);
+    let mut q = pedido(&m, p, false, None);
     q.root = &gestion;
     let err = encolar(&q, &Caido).unwrap_err();
     assert!(err.contains("es el proyecto, no el buzón"), "{err}");
@@ -241,7 +242,7 @@ fn a_log_line_without_a_queue_file_or_session_does_not_block() {
     assert_eq!(abierto(&m.root, "T-1", false, &Caido), None);
     assert_eq!(abierto(&m.root, "T-1", true, &Caido), None);
     let p = m.prompt.to_str().unwrap();
-    let nuevo = encolar(&pedido(&m, p, false), &Caido).unwrap();
+    let nuevo = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
     assert_ne!(nuevo, pid);
 }
 
@@ -249,13 +250,73 @@ fn a_log_line_without_a_queue_file_or_session_does_not_block() {
 fn refuses_a_harness_without_its_mark() {
     let m = mundo();
     let p = m.prompt.to_str().unwrap();
-    let mut q = pedido(&m, p, false);
+    let mut q = pedido(&m, p, false, None);
     q.harness = Some("no-existe-xyz");
     let err = encolar(&q, &Caido).unwrap_err();
     assert!(err.contains("harness invalido 'no-existe-xyz'"), "{err}");
-    let mut q = pedido(&m, p, false);
+    let mut q = pedido(&m, p, false, None);
     q.harness = Some("con/barra");
     let err = encolar(&q, &Caido).unwrap_err();
     assert!(err.contains("harness invalido 'con/barra'"), "{err}");
     assert!(cola(&m.root, ".json").is_empty());
+}
+
+/// The exact usage refusing a retry without a closed cause (RELANZAR-MOTIVO).
+const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--linea L] [--harness H] [--retry [SHA] --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa}]";
+
+#[test]
+fn a_retry_without_a_cause_refuses_with_the_exact_usage() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    assert_eq!(
+        encolar(&pedido(&m, p, true, None), &Caido).unwrap_err(),
+        RETRY_USAGE
+    );
+    assert!(cola(&m.root, ".json").is_empty());
+}
+
+#[test]
+fn a_retry_with_a_free_text_cause_refuses_with_the_exact_usage() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    for raw in ["ya no", "Rojo-dev", ""] {
+        assert_eq!(
+            encolar(&pedido(&m, p, true, Some(raw)), &Caido).unwrap_err(),
+            RETRY_USAGE,
+            "{raw:?}"
+        );
+    }
+    assert!(cola(&m.root, ".json").is_empty());
+}
+
+#[test]
+fn a_retry_stores_its_cause_in_the_superseded_receipt_and_event() {
+    let m = mundo();
+    let viejo = "T-1--PM-x--20261201000000-1";
+    std::fs::write(
+        m.root.join(format!(".lanzar/{viejo}.json.blocked")),
+        json!({"id": viejo, "ticket": "T-1", "pm": "PM-x", "status": "blocked"}).to_string(),
+    )
+    .unwrap();
+    let p = m.prompt.to_str().unwrap();
+    let nuevo = encolar(&pedido(&m, p, true, Some("rojo-dev")), &Caido).unwrap();
+    let recibo: Value = serde_json::from_str(
+        &std::fs::read_to_string(m.root.join(format!(".lanzar/{viejo}.delivery"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(recibo["status"], "superseded");
+    assert_eq!(recibo["superseded_by"], json!(nuevo));
+    assert_eq!(recibo["causa"], "rojo-dev");
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let filas: Vec<String> = base
+        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'recibo.escrito'")
+        .unwrap()
+        .query_map([viejo], |fila| fila.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        filas.iter().any(|d| d.contains("\"causa\":\"rojo-dev\"")),
+        "the cause lands in the transition event: {filas:?}"
+    );
 }

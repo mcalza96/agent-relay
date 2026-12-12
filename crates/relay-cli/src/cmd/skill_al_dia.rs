@@ -14,6 +14,8 @@
 pub mod avisos;
 #[path = "skill_al_dia/origen.rs"]
 pub mod origen;
+#[path = "skill_al_dia/plugin_claude.rs"]
+pub mod plugin_claude;
 #[path = "skill_al_dia/puerta.rs"]
 pub mod puerta;
 #[path = "skill_al_dia/rutas.rs"]

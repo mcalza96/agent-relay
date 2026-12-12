@@ -259,8 +259,10 @@ impl<'a> Reanudar<'a> {
 fn salidas(inbox: &Path, entry: &Value, pid: &str, ticket: &str, motivo: &str) -> String {
     let pm = texto(entry, "pm").unwrap_or("");
     format!(
-        "relanza con `relay inbox lanzar {i} --pm {pm} --ticket {ticket} --retry` \
-         o descarta con `relay dev_worktree descartar {i} --pedido {pid} --motivo \"{motivo}\"`",
+        "relanza con `relay inbox lanzar {i} --pm {pm} --ticket {ticket} --retry --causa CAUSA` \
+         o descarta con `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
+         (CAUSA de la lista cerrada: rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa; \
+         contexto: {motivo})",
         i = inbox.display()
     )
 }
@@ -488,6 +490,18 @@ impl Regla for Stuck<'_> {
         let pm = pm_de(entry, datos, ctx.po).to_string();
         let mut campos = crate::stuck::discard_fields(&motivo);
         campos.insert("avisado_ts".into(), ctx.ahora.into());
+        // DESCARTE-LIBERA-TARGET: the sweep frees the same `<worktree>/target/`
+        // the manual discard frees, keeping worktree and code for rescue. Only
+        // without a live session (fail closed); without a worktree nothing is
+        // freed and the sweep never fails.
+        let viva = self.mundo.borrow().sesion_viva(datos);
+        let dir = texto(entry, "directory").unwrap_or("");
+        let liberado = if !viva && !dir.is_empty() {
+            crate::recursos::liberar_target(Path::new(dir))
+        } else {
+            0
+        };
+        campos.insert("target_liberado".into(), liberado.into());
         *datos = ctx.proyectar(datos, json!(campos), &["espera"]);
         ctx.efectos.avisar(
             &pm,
@@ -1025,7 +1039,8 @@ impl<'a> Registrar<'a> {
                 "[encargo] {ticket}: entregado sin PR y sin salida automática en registrar: {motivo}. \
                  Resuélvelo con `relay dev_worktree registrar-pr {i} --pedido {pid} --pr <N> --sha <SHA>`, \
                  `relay dev_worktree integrar {i} {pid}` o \
-                 `relay dev_worktree descartar {i} --pedido {pid} --motivo \"{motivo}\"`"
+                 `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
+                 (CAUSA de la lista cerrada: rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa)"
             );
             let pm = pm_de(entry, datos, ctx.po).to_string();
             ctx.efectos.avisar(&pm, &ticket, None, &texto);

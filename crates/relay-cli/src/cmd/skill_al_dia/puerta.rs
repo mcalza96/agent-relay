@@ -112,6 +112,13 @@ pub(crate) fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> V
             return unset();
         }
     };
+    // BUZON-RELAY-NATIVO step 2: a stored relay argv naming a file that no
+    // longer exists (the deleted scripts/relay.py) is fused back to the
+    // native binary here, at startup, and said on stderr. Best-effort: it
+    // never changes the verdict.
+    if let Some(notice) = super::plugin_claude::repair_broken(skill, mailbox) {
+        eprintln!("skill_al_dia: {notice}");
+    }
     let mark = binary_mark(skill)
         .and_then(|p| std::fs::read_to_string(p).ok())
         .map(|s| s.trim().to_string())

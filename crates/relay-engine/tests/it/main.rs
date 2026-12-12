@@ -8,6 +8,7 @@ mod alarma_harness;
 mod alarma_merge;
 mod aprobar;
 mod aviso_pr;
+mod born_dead;
 mod caza_unidad;
 mod checks_registro;
 mod cierre_git;
