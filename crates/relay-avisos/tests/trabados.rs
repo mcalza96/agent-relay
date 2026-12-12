@@ -53,6 +53,13 @@ fn actionable_and_waiting_motives_become_facts() {
         fila("E", Some("PM-x"), Some("dependencia abierta: Z")),
         fila("F", Some("PM-x"), Some("pedido abierto: F--PM-x--1")),
         fila("G", Some("PM-x"), Some("cupo lleno")),
+        // LANZADOR-AUTO-IDENTIDAD's ticket-declared dependency waits too
+        // (2026-12-12: FUENTE-UNICA-S3..S8 escalated to the owner).
+        fila(
+            "H",
+            Some("PM-x"),
+            Some("dependencia declarada en el ticket: FUENTE-UNICA-S2"),
+        ),
     ];
     let trabados = de_lanzables(&filas, "claude");
     let vistos: Vec<(&str, &str, &str)> = trabados
@@ -66,6 +73,7 @@ fn actionable_and_waiting_motives_become_facts() {
             ("B", "PM-x", "espera-dep"),
             ("C", "claude", "sin-pm"),
             ("E", "PM-x", "espera-dep"),
+            ("H", "PM-x", "espera-dep"),
         ]
     );
 }
