@@ -162,6 +162,92 @@ pub fn estado_fila(base: &Connection, id: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// One queue-stage row of the `recibos` table (FUENTE-UNICA-R3): every
+/// suffix except the current `.delivery`, so the engine reads the launch
+/// queue from the table instead of walking `<inbox>/.lanzar/*.json*`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueueRow {
+    /// Receipt id (table key).
+    pub id: String,
+    /// Stored file suffix (`.json`, `.json.claim`, …).
+    pub suffix: String,
+    /// Stored queue document.
+    pub data: Value,
+    /// Row timestamp (`ts` column), the projection instant.
+    pub ts: String,
+}
+
+/// Every queue-stage row, ordered by id (one row per id: the PK is `id`).
+pub fn queue_rows(base: &Connection) -> Result<Vec<QueueRow>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT id, sufijo, datos, ts FROM recibos
+          WHERE sufijo <> ?1
+          ORDER BY id",
+    )?;
+    let filas = consulta.query_map([SUFIJO_VIGENTE], |fila| {
+        let id: String = fila.get(0)?;
+        let suffix: String = fila.get(1)?;
+        let texto: String = fila.get(2)?;
+        let ts: String = fila.get(3)?;
+        let data: Value = serde_json::from_str(&texto).map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(
+                2,
+                rusqlite::types::Type::Text,
+                "queue row is not JSON".into(),
+            )
+        })?;
+        Ok(QueueRow {
+            id,
+            suffix,
+            data,
+            ts,
+        })
+    })?;
+    filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
+}
+
+/// Every `.delivery` row by id, ordered (FUENTE-UNICA-R3: the delivery
+/// enumeration behind `resuelto_io::recibos_de` and the finished-dev pass,
+/// moved here so no reader walks `archivo/` itself).
+pub fn delivery_rows(base: &Connection) -> Result<BTreeMap<String, Value>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT id, datos FROM recibos
+          WHERE sufijo = ?1
+          ORDER BY id",
+    )?;
+    let filas = consulta.query_map([SUFIJO_VIGENTE], |fila| {
+        let id: String = fila.get(0)?;
+        let texto: String = fila.get(1)?;
+        let data: Value = serde_json::from_str(&texto).map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(
+                1,
+                rusqlite::types::Type::Text,
+                "delivery row is not JSON".into(),
+            )
+        })?;
+        Ok((id, data))
+    })?;
+    filas
+        .collect::<Result<BTreeMap<_, _>, _>>()
+        .map_err(Error::Sql)
+}
+
+/// File suffix of the `recibos` row for `id`, if any (FUENTE-UNICA-R3: the
+/// queue-stage readers judge the stage from the row, not from a file name).
+pub fn row_suffix(base: &Connection, id: &str) -> Option<String> {
+    let mut consulta = base
+        .prepare("SELECT sufijo FROM recibos WHERE id = ?1")
+        .ok()?;
+    consulta.query_row([id], |fila| fila.get(0)).ok()
+}
+
+/// Projection timestamp (`ts` column) of the `recibos` row for `id`, if any
+/// (FUENTE-UNICA-R3: the stuck clock of a receipt whose file is gone).
+pub fn row_ts(base: &Connection, id: &str) -> Option<String> {
+    let mut consulta = base.prepare("SELECT ts FROM recibos WHERE id = ?1").ok()?;
+    consulta.query_row([id], |fila| fila.get(0)).ok()
+}
+
 /// Every receipt id in the table, ordered. Replaces the reader-side
 /// directory walk that enumerated `.delivery` files: readers take their id
 /// set from here (FUENTE-UNICA-R1: no traversal outside relay-log).

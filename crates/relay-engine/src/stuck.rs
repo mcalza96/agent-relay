@@ -22,8 +22,6 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::lanzador::tick::qdir;
-
 /// Seconds a transitory receipt may sit without progress (6 h).
 pub const STUCK_TIMEOUT_S: f64 = 21_600.0;
 
@@ -163,15 +161,15 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     }
 }
 
-/// Whether a queue file still sustains `id` in the launch queue of `inbox`:
-/// `.json`, `.json.claim` or `.json.blocked`. A discarded file sustains
-/// nothing. Existence (not parseability) decides: an unreadable file still
-/// names a wait the sweeper must not invent away.
+/// Whether a queue stage still sustains `id` in the launch queue of `inbox`:
+/// `.json`, `.json.claim` or `.json.blocked`, judged in `relay-log`
+/// (`queue_sustains`: the row suffix — the `estado_fila` row's stage — or a
+/// live queue file behind it; existence, not parseability, decides there).
+/// A discarded stage sustains nothing.
 #[must_use]
 pub fn queue_held(inbox: &Path, id: &str) -> bool {
-    [".json", ".json.claim", ".json.blocked"]
-        .iter()
-        .any(|suffix| qdir(inbox).join(format!("{id}{suffix}")).exists())
+    let base = crate::receipt_base::base(inbox);
+    relay_log::queue_sustains(base.as_ref(), inbox, id)
 }
 
 /// The gate's latest verdict for `id` over `entrega` rows (the queue

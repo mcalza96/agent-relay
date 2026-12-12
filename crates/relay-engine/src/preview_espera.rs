@@ -17,7 +17,7 @@
 use std::path::Path;
 
 use relay_core::GitHub;
-use relay_request::{deploy, recibo_escritor, recibo_escritor::Cambio, recibos};
+use relay_request::{deploy, recibo_escritor, recibo_escritor::Cambio};
 use serde_json::{json, Value};
 
 /// Smallest gap between two deploy polls of one PR, in seconds.
@@ -25,9 +25,6 @@ pub const CADENCE_S: i64 = 60;
 
 /// Longest a wait lives before one `[bloqueo]` goes to the PO, in seconds.
 pub const WAIT_CAP_S: i64 = 2 * 3600;
-
-/// Receipt states where a wait is moot: the request is over.
-const TERMINAL: [&str; 4] = ["superseded", "descartado", "dropped", "closed"];
 
 /// Whether a deploy state opens a preview wait.
 #[must_use]
@@ -121,19 +118,19 @@ pub fn pasar(
 ) -> Vec<String> {
     let mut lineas = Vec::new();
     let vivo = raiz.join(".lanzar");
-    for (id, ruta, _) in recibos::recibos_con_ruta(raiz) {
+    // FUENTE-UNICA-R3 item 7: the single relay-log enumeration supplies
+    // both the path (the live-only filter below) and the raw document —
+    // the same photo `guardar` compares against, with no derived `ticket`
+    // injected and no per-id re-read.
+    let base = crate::receipt_base::base(raiz);
+    for (id, ruta, datos) in relay_log::recibos_con_ruta(base.as_ref(), raiz).unwrap_or_default() {
         if ruta.parent() != Some(vivo.as_path()) {
             continue;
         }
-        // Raw receipt: the writer compares this same photo, while the walk
-        // above injects a derived `ticket` when the receipt omits it.
-        let Some(datos) = recibo_escritor::leer_recibo(raiz, &id) else {
-            continue;
-        };
         if datos
             .get("status")
             .and_then(Value::as_str)
-            .is_some_and(|e| TERMINAL.contains(&e))
+            .is_some_and(relay_log::consultas::es_final)
         {
             continue;
         }

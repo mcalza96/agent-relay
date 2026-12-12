@@ -10,7 +10,7 @@
 //! the PO after `gate_tope_s` each.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{json, Value};
 
@@ -290,34 +290,58 @@ pub const TOPE_LANZAMIENTO_S: f64 = 900.0;
 /// C3: `launching` claims without a session past `tope_s` are discarded with
 /// reason `launch failed`, one notice to their PM each. Returns the
 /// discarded ids. The decision is [`crate::reacciones::lanzamiento_vencido`];
-/// this only moves the queue files and notifies (a claim has no receipt yet).
+/// this only moves the queue stages and notifies.
+///
+/// FUENTE-UNICA-R3 item 4: claims are read from the single queue
+/// enumeration (`relay_log::show_queue`: table queue rows unioned with the
+/// live claim files by id — a claim has no `.delivery` row yet, so
+/// `consultas::vivos` alone would miss it), an id the base already resolved
+/// to a final state never expires again from a leftover claim, and the
+/// discard is written through the single writer
+/// (`lanzador::reserva::escribir`: row and `.json.discarded` file land in
+/// the same step) instead of a hand `fs::write`. The clock stays the claim
+/// file mtime; a fileless row falls back to its projection `ts`.
 pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> {
     let mut vencidos = Vec::new();
     let Ok(_candado) = relay_request::lineas_descarte::candado_lanzar(root) else {
         return vencidos;
     };
+    let base = crate::receipt_base::base(root);
     let dir = root.join(".lanzar");
-    let mut rutas: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().ends_with(".json.claim"))
-        })
-        .collect();
-    rutas.sort();
-    for ruta in rutas {
-        let datos: Value = std::fs::read_to_string(&ruta)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or(Value::Null);
-        let inicio = std::fs::metadata(&ruta)
+    for entry in relay_log::show_queue(base.as_ref(), root) {
+        if !entry.name.ends_with(".json.claim") {
+            continue;
+        }
+        let datos = &entry.data;
+        let id = datos
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                entry
+                    .name
+                    .strip_suffix(".json.claim")
+                    .unwrap_or("")
+                    .to_string()
+            });
+        if id.is_empty() {
+            continue;
+        }
+        // The base owns the verdict: a finally-resolved id never expires
+        // again from a leftover claim file.
+        if let Some(base) = &base {
+            if relay_log::consultas::estado_fila(base, &id)
+                .is_some_and(|estado| relay_log::consultas::es_final(&estado))
+            {
+                continue;
+            }
+        }
+        let inicio = std::fs::metadata(&entry.path)
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs_f64());
+            .map(|d| d.as_secs_f64())
+            .or_else(|| relay_avisos::obligaciones::epoch_of(&entry.ts).map(|epoch| epoch as f64));
         let entrada = crate::reacciones::Lanzamiento {
             estado: datos.get("status").and_then(Value::as_str).unwrap_or(""),
             sesion: datos.get("session").and_then(Value::as_str),
@@ -328,31 +352,18 @@ pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> 
         if !crate::reacciones::lanzamiento_vencido(&entrada) {
             continue;
         }
-        let id = datos
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                ruta.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .split(".json.claim")
-                    .next()
-                    .unwrap_or("")
-                    .to_string()
-            });
         let mut nuevo = datos.as_object().cloned().unwrap_or_default();
         nuevo.insert("status".into(), json!("discarded"));
         nuevo.insert("motivo".into(), json!("launch failed"));
-        nuevo.insert("fecha".into(), json!(crate::consumidor::ahora_iso()));
+        let fecha = crate::consumidor::ahora_iso();
+        nuevo.insert("fecha".into(), json!(fecha.clone()));
         let destino = dir.join(format!("{id}.json.discarded"));
-        let Ok(texto) = serde_json::to_string(&Value::Object(nuevo)) else {
-            continue;
-        };
-        if std::fs::write(&destino, texto).is_err() {
+        if crate::lanzador::reserva::escribir(root, &destino, &Value::Object(nuevo), &fecha)
+            .is_err()
+        {
             continue;
         }
-        if std::fs::remove_file(&ruta).is_err() {
+        if entry.path.is_file() && std::fs::remove_file(&entry.path).is_err() {
             let _ = std::fs::remove_file(&destino);
             continue;
         }
