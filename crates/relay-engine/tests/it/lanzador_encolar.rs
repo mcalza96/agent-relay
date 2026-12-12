@@ -300,3 +300,18 @@ fn a_retry_stores_its_cause_in_the_superseded_receipt_and_event() {
         "the cause lands in the transition event: {filas:?}"
     );
 }
+
+/// The gestion is a git checkout too: as `--repo` (or the cwd) it is
+/// refused, never queued with no `[roles.dev]` behind it (12-12:
+/// NR-ENGINE-DESPERTAR/TEXTO blocked on harness '').
+#[test]
+fn refuses_the_gestion_as_the_application_repo() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    let gestion = m.root.parent().unwrap().to_str().unwrap().to_string();
+    let mut q = pedido(&m, p, false, None);
+    q.project = Some(&gestion);
+    let err = encolar(&q, &Caido).unwrap_err();
+    assert!(err.contains("es la gestión, no la aplicación"), "{err}");
+    assert!(cola(&m.root, ".json").is_empty());
+}

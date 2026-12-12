@@ -278,6 +278,10 @@ pub fn obtener(base: &Connection, quien: &str, id: &str) -> Result<Option<Encarg
 
 /// An answer to `id` owed by `quien` (`--re`): closes it, except a `ticket:`
 /// commitment, which only its outcome closes — there the answer is progress.
+/// A question from a sender that still owes the same object itself (a PM's
+/// `[decisión]` to the PO on its own ticket) closes on the answer: the
+/// ticket stays with the sender, one holder per object (12-12:
+/// NR-ENGINE-TEXTO kept escalating on the PO after its answer).
 /// Returns false when nothing open matched.
 pub fn responder(
     base: &Connection,
@@ -289,7 +293,16 @@ pub fn responder(
     let Some(e) = obtener(base, quien, id)? else {
         return Ok(false);
     };
-    if por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_some() {
+    let remitente_lo_debe = match e.objeto.as_deref() {
+        Some(objeto) => base.query_row(
+            "SELECT EXISTS(SELECT 1 FROM compromiso
+              WHERE para = ?1 AND objeto = ?2 AND cerrada_ts IS NULL)",
+            params![e.de, objeto],
+            |f| f.get::<_, bool>(0),
+        )?,
+        None => false,
+    };
+    if !remitente_lo_debe && por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_some() {
         base.execute(
             "UPDATE compromiso SET progreso_ts = ?3, empujes = 0, huella = NULL, huella_n = 0, huella_ts = NULL WHERE para = ?1 AND id = ?2",
             params![quien, id, ts],
