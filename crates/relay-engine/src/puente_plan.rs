@@ -242,7 +242,7 @@ pub fn plan_oportunidades(payload: &Value) -> Result<Value, String> {
     if let Some(root) = root {
         let lineas_leidas =
             crate::proyeccion::leer_lineas(&root, &crate::proyeccion::CacheDiffs::default());
-        let recibos = crate::proyeccion::leer_recibos(&root);
+        let recibos = crate::receipt_base::todos(&root);
         for nombre in &lineas {
             let activa = lineas_leidas
                 .iter()

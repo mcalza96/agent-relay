@@ -865,7 +865,7 @@ impl Paso for PasoMotor<'_> {
             return SalidaPaso::default();
         }
         let po = relay_config::po_de_upper(repo);
-        let recibos: Vec<(String, Value)> = crate::proyeccion::recibos::recibos_con_ruta(inbox)
+        let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(inbox)
             .into_iter()
             // RECIBO-STUB-GATE: a delivered receipt without `project` belongs
             // to no repo, so filtering it out here skipped it mute in every

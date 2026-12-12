@@ -19,13 +19,11 @@ impl Ejecutor for EfectosMotor<'_> {
     }
 
     fn publicar_estado(&self, pedido: &str, head: &str, verde: bool) -> Result<(), String> {
-        let recibos = relay_request::recibos::leer_recibos(self.raiz);
-        let proyecto = recibos
-            .get(pedido)
-            .and_then(|d| d.get("project"))
-            .and_then(serde_json::Value::as_str)
+        let proyecto = crate::receipt_base::show(self.raiz, pedido)
+            .and_then(|d| d.get("project").cloned())
+            .and_then(|v| v.as_str().map(str::to_string))
             .ok_or_else(|| format!("{pedido}: el recibo no nombra su proyecto"))?;
-        relay_git::github::estado::publicar(Path::new(proyecto), head, verde)
+        relay_git::github::estado::publicar(Path::new(&proyecto), head, verde)
     }
 
     fn situacion_ticket(&self, ticket: &str) -> Situacion {
@@ -96,7 +94,7 @@ pub fn situacion_ticket(raiz: &Path, ticket: &str) -> Situacion {
     if !estados.is_empty() && estados.iter().all(|e| e.as_deref() == Some("dropped")) {
         return Situacion::Hecho("dropped".to_string());
     }
-    let recibos = crate::proyeccion::leer_recibos(raiz);
+    let recibos = crate::receipt_base::todos(raiz);
     let derivada = crate::proyeccion::tickets::derivacion(
         ticket,
         &recibos,

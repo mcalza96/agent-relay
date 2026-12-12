@@ -22,11 +22,15 @@ fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 
 /// The receipts of PR `pr`: `(id, data)`; an unreadable one is `{}`.
 fn recibos_de_pr(root: &Path, pr: u64) -> Vec<(String, Value)> {
-    let todos = recibos::leer_recibos(root);
-    recibos::pedidos_de_pr(root, pr)
-        .into_iter()
+    let ids = crate::receipt_base::pedidos_de_pr(root, pr);
+    let docs = crate::receipt_base::docs_de(root, &ids);
+    ids.into_iter()
         .map(|id| {
-            let d = todos.get(&id).cloned().unwrap_or_else(|| json!({}));
+            let d = docs
+                .get(&id)
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| json!({}));
             (id, d)
         })
         .collect()
@@ -229,7 +233,7 @@ pub fn juzgar(j: &Juicio) -> Result<Vec<FirmaUsada>, String> {
         })
         .unwrap_or(true);
     let requeridas = firmar::politica_zonas(ui, toca, configuradas)?;
-    let registrado = recibos::head_registrado(j.root, j.pr)?;
+    let registrado = crate::receipt_base::head_registrado(j.root, j.pr)?;
     let frenos = frenos(j.root, j.pr)?;
     let filas: Vec<Map<String, Value>> = recibos::firmas_de_pr(j.gestion, j.pr);
     let buzon = |rol: &str| roles::buzon_de_rol(&mapa, rol).unwrap_or(rol).to_string();

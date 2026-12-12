@@ -99,7 +99,26 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
     let root = inbox.path();
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     let recibo = root.join(".lanzar/T-1--PM-x--1.delivery");
-    std::fs::write(&recibo, r#"{"id": "T-1--PM-x--1", "status": "delivered"}"#).unwrap();
+    // FUENTE-UNICA-R6 item 4: the presign gate reads the table row
+    // (`estado_fila`), so the fixture projects the receipt (row + file),
+    // like a real launch does.
+    {
+        let pid = relay_core::ids::PedidoId::nuevo("T-1--PM-x--1").unwrap();
+        let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+        let datos = json!({"id": "T-1--PM-x--1", "status": "delivered",
+                           "_sufijo": ".delivery",
+                           "_ruta": recibo.to_string_lossy().to_string()});
+        relay_log::proyectar_recibo(
+            &mut base,
+            root,
+            &pid,
+            &datos,
+            "2026-12-10T00:00:00Z",
+            "dev-test",
+            "prefirma-fixture/T-1--PM-x--1",
+        )
+        .unwrap();
+    }
     let entry =
         json!({"id": "T-1--PM-x--1", "project": p.to_str().unwrap(), "base": main, "pm": "PM-x"});
     let data = json!({"pr": 7, "pr_head": head});

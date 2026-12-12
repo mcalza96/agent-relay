@@ -4,7 +4,7 @@
 use relay_avisos::envio::{enviar, Entorno, Envio};
 use relay_core::ids::PedidoId;
 use relay_git::arbol::Git;
-use relay_request::recibo_escritor::{self, ruta_recibo, Cambio};
+use relay_request::recibo_escritor::{self, Cambio};
 use relay_rules::presign::Salida;
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -127,8 +127,8 @@ pub fn aplicar(
     let s = crate::prefirma::prefirma_de_pr(git, entry, data);
     if !(s.detalles.is_empty() && s.avisos.is_empty()) {
         if let Some(id) = campo(entry, "id") {
-            let pid = PedidoId::nuevo(id).map_err(|x| format!("id inválido ({x})"))?;
-            if ruta_recibo(root, &pid).is_file() {
+            PedidoId::nuevo(id).map_err(|x| format!("id inválido ({x})"))?;
+            if crate::receipt_base::estado_fila(root, id).is_some() {
                 let mut datos = Map::new();
                 datos.insert(
                     "prefirma".into(),
