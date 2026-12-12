@@ -25,22 +25,18 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-/// The `relay` argv a dev types (`turn.cita_para`): the project's pyz in
-/// binary mode, else the installed skill's `relay.py`.
+/// The `relay` argv a dev or PM types: `python3 <pyz>` for a project that
+/// ships the zipapp, else the installed skill's native `bin/relay`
+/// (`scripts/relay.py` no longer exists).
 #[must_use]
 pub fn relay_para(project: &Path) -> String {
-    let ruta = super::comprobar::pyz(project)
-        .or_else(|| {
-            std::env::var("RELAY_PY")
-                .ok()
-                .filter(|r| !r.is_empty())
-                .map(PathBuf::from)
-        })
-        .unwrap_or_else(|| skill().join("scripts/relay.py"));
-    format!(
-        "python3 {}",
-        relay_gate::runner::citar(&ruta.to_string_lossy())
-    )
+    if let Some(pyz) = super::comprobar::pyz(project) {
+        return format!(
+            "python3 {}",
+            relay_gate::runner::citar(&pyz.to_string_lossy())
+        );
+    }
+    relay_gate::runner::citar(&skill().join("bin/relay").to_string_lossy())
 }
 
 /// Child environment of a dev session: the project's `[entorno_dev]` under
@@ -279,7 +275,7 @@ impl<G: Git> Mundo for Real<'_, G> {
         );
         let helper = format!("{relay} dev_worktree");
         let cerrar = format!(
-            "python3 dev_worktree.py {}",
+            "{relay} dev_worktree {}",
             cita(&[
                 "cerrar",
                 &self
@@ -323,6 +319,17 @@ impl<G: Git> Mundo for Real<'_, G> {
 mod tests {
     use super::entorno_hijo;
     use std::collections::BTreeMap;
+
+    /// Without a project zipapp the dev and PM commands name the skill's
+    /// native binary: `scripts/relay.py` is gone.
+    #[test]
+    fn relay_for_a_project_without_zipapp_is_the_native_binary() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let relay = super::relay_para(dir.path());
+        assert!(relay.trim_matches('\'').ends_with("/bin/relay"), "{relay}");
+        assert!(!relay.contains("python"), "{relay}");
+        Ok(())
+    }
 
     #[test]
     fn the_dev_child_pins_a_non_interactive_editor() {

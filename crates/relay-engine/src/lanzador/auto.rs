@@ -91,7 +91,7 @@ fn canonico(
     let (skill_md, prompts_md, relay) = (
         abs(skill.join("SKILL.md")),
         abs(skill.join("references/prompts.md")),
-        abs(skill.join("scripts/relay.py")),
+        abs(skill.join("bin/relay")),
     );
     let texto = format!(
         "TO: dev-{ticket}\n\n\
@@ -102,7 +102,7 @@ fn canonico(
          2. Lee las reglas de la skill en {skill_md} y {prompts_md} antes de empezar (reporte y aviso al PM).\n\
          3. Entrega (D-26b): corre los tests de lo que tocaste; haz commit de tus archivos; nombra cada ruta fuera de Files en `## Decisiones fuera del ticket` con una línea de porqué; \
          escribe {reporte} citando el SHA (`git rev-parse HEAD`); regístralo con \
-         `python3 {relay} dev_worktree entregar`. \
+         `{relay} dev_worktree entregar`. \
          Sin el SHA la entrega no vale. Un test nuevo debe fallar en main con una aserción sobre el resultado esperado, no con una excepción ni con un error de import. Si el bug es justo una excepción, el test la captura y verifica el resultado que debería haber.\n\
          4. Prohibido: push, PR, merge o preview; publicar; cambiar modelo o configuración; \
          editar `STATUS.md`: el tablero se deriva de tu entrega; leer sets ocultos. \
