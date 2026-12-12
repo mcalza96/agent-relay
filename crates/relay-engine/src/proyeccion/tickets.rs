@@ -48,11 +48,6 @@ pub(crate) fn linea_integrada(datos: &serde_json::Value) -> bool {
     }
 }
 
-/// Ticket from a request id (the id prefix before the first `--`).
-pub(crate) fn ticket_de_pedido(pid: &str) -> Option<String> {
-    relay_request::recibos::ticket_de_pedido(pid)
-}
-
 /// Ids named by the ticket header's `**Depende de:**`, in declaration
 /// order. Only the leading comma-separated ids count: `—`, `nada` and
 /// `ninguno` name none, and prose after the first id (`en main`, `porque…`)
@@ -132,11 +127,9 @@ pub(crate) enum Derivacion {
 
 /// Derived terminal state for an open-written row (closed/reported/progress).
 ///
-/// A non-terminal receipt excludes the row (in progress, like Python); a
-/// `closed` receipt or a commit already in main closes it — but only when the
-/// deliveries cover the declared `## Partes`
-/// (`len(entregas) >= len(declaradas)`, like `status.estado_derivado`):
-/// with pending parts the row grafts to `pending` and stays a candidate.
+/// A non-terminal receipt excludes the row (in progress); a `closed` receipt
+/// or a commit already in main closes it — but only when the deliveries cover
+/// the declared `## Partes`: with pending parts the row stays a candidate.
 /// Anything else (only terminal receipts, no queue) stays a candidate.
 pub(crate) fn derivacion<D: Diffs>(
     ticket: &str,
@@ -172,12 +165,12 @@ pub(crate) fn derivacion<D: Diffs>(
     Derivacion::Abierta
 }
 
-/// Receipt states without delivery (`records.SIN_ENTREGA`): never an `entrega`.
+/// Receipt states without delivery: never an `entrega`.
 pub(crate) fn es_sin_entrega(estado: &str) -> bool {
     matches!(estado, "descartado" | "superseded" | "dropped")
 }
 
-/// Terminal receipt states (`records.FINAL`).
+/// Terminal receipt states.
 pub(crate) fn es_final(estado: &str) -> bool {
     matches!(estado, "closed" | "descartado" | "superseded" | "dropped")
 }
@@ -230,16 +223,7 @@ pub(crate) fn siguiente_parte<D: Diffs>(
 
 /// `## Partes` items: `(nombre, dependencias)`.
 pub(crate) fn partes_de(gestion: &Path, ticket: &str) -> Vec<(String, Vec<String>)> {
-    let patron = gestion.join("epic-*");
-    let mut rutas: Vec<PathBuf> = Vec::new();
-    for epica in glob_simple(&patron).unwrap_or_default() {
-        let p = epica.join("tickets").join(format!("{ticket}.md"));
-        if p.is_file() {
-            rutas.push(p);
-        }
-    }
-    rutas.sort();
-    let Some(ruta) = rutas.first() else {
+    let Some(ruta) = ruta_ticket(gestion, ticket) else {
         return Vec::new();
     };
     let texto = match std::fs::read_to_string(ruta) {
@@ -282,7 +266,7 @@ pub(crate) fn partes_de(gestion: &Path, ticket: &str) -> Vec<(String, Vec<String
     salida
 }
 
-/// Uppercase hyphenated ids in prose (`DEP_ID_RE`).
+/// Uppercase hyphenated ids in prose.
 fn ids_dep(texto: &str) -> Vec<String> {
     let bytes = texto.as_bytes();
     let mut out = Vec::new();
