@@ -4,11 +4,10 @@
 //! integra is reverted, the worktree and the anchor branch are retired and
 //! the receipt is written `closed` with `sin_merge` and the report.
 
-use crate::dev_worktree_cerrar_pasos::{
-    borrar_rama_si_libre, leer_recibo, retirar_worktree, texto,
-};
+use crate::dev_worktree_cerrar_pasos::{borrar_rama_si_libre, leer_recibo, retirar_worktree};
 use crate::dev_worktree_descartar::revertir;
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
+use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::status::{lane, SOLO_LECTURA};

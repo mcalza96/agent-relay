@@ -2,9 +2,9 @@
 
 use crate::dev_worktree_cerrar::cerrar;
 use crate::dev_worktree_cerrar_linea::cerrar_linea;
-use crate::dev_worktree_cerrar_pasos::texto;
 use relay_avisos::envio::{enviar, hecho_merge, Entorno, Envio};
 use relay_config::roles::{buzon_de_rol, PO_POR_DEFECTO};
+use relay_core::json::texto;
 use relay_engine::avisos_real::{config_de, EntornoReal};
 use relay_engine::proyeccion::recibos::leer_registro;
 use relay_git::arbol::GitCli;

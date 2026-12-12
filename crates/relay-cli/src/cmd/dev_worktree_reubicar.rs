@@ -4,9 +4,10 @@
 //! `worktree/close.py::rebase`. Only on conflict: a registered PR whose
 //! merge with main is clean is integrated by the merge row (SOLO-CONFLICTO).
 
-use crate::dev_worktree_cerrar_pasos::{leer_recibo, texto};
+use crate::dev_worktree_cerrar_pasos::leer_recibo;
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
 use crate::dev_worktree_sin_merge::exigir_limpio;
+use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::lanzamiento::entrada;
 use relay_git::arbol::{Git, GitCli};

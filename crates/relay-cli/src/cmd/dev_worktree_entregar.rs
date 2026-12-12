@@ -26,10 +26,7 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
 use crate::dev_worktree_entregar_pasos::{self as pasos, SUFIJO};
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
+use relay_core::json::texto;
 
 fn falla(motivo: &str) -> i32 {
     eprintln!(
