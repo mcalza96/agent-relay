@@ -45,7 +45,7 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-engine/src/registro_pr.rs",
         ],
     ),
-    ("recibos", &["relay-log/src/compromiso.rs"]),
+    ("recibos", &[]),
     ("recibos_de", &["relay-engine/src/resuelto_io.rs"]),
     ("temp_dirs_for", &[]),
     ("ruta_dia", &[]),
@@ -129,7 +129,7 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-notify/src/outbox.rs",
         ],
     ),
-    ("texto_string", &["relay-core/src/json.rs"]),
+    ("texto_string", &[]),
 ];
 
 fn workspace_root() -> PathBuf {
