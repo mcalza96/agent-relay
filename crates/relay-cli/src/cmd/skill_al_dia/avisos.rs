@@ -175,17 +175,8 @@ fn epoch_of(sent: &str) -> f64 {
         let h = digits[8..10].parse::<i64>().unwrap_or(0);
         let mi = digits[10..12].parse::<i64>().unwrap_or(0);
         let s = digits[12..14].parse::<i64>().unwrap_or(0);
-        // Days since epoch via Howard Hinnant's civil calendar.
-        let (mut y2, mut m2) = (y, mo);
-        if m2 <= 2 {
-            y2 -= 1;
-            m2 += 12;
-        }
-        let era = y2.div_euclid(400);
-        let yoe = y2 - era * 400;
-        let doy = (153 * (m2 - 3) + 2) / 5 + d - 1;
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        let days = era * 146097 + doe - 719468;
+        // Days since epoch via the single civil-date owner.
+        let days = relay_core::entorno::dias_desde_civil(y, mo, d);
         return (days * 86400 + h * 3600 + mi * 60 + s) as f64;
     }
     0.0

@@ -128,16 +128,6 @@ struct Clock {
     prev_month: f64,
 }
 
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 fn civil_from_days(z: i64) -> (i64, i64) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -178,9 +168,9 @@ impl Clock {
         let day = (local / DAY_S).floor() as i64;
         let today = day as f64 * DAY_S - tz;
         let (y, m) = civil_from_days(day);
-        let month = days_from_civil(y, m, 1) as f64 * DAY_S - tz;
+        let month = relay_core::entorno::dias_desde_civil(y, m, 1) as f64 * DAY_S - tz;
         let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
-        let prev_month = days_from_civil(py, pm, 1) as f64 * DAY_S - tz;
+        let prev_month = relay_core::entorno::dias_desde_civil(py, pm, 1) as f64 * DAY_S - tz;
         Clock {
             now,
             today,
@@ -219,7 +209,7 @@ fn stamp(text: &str) -> Option<f64> {
         if d.len() == 3 && (2..=3).contains(&t.len()) && sign != 0 && zone.len() == 5 {
             let zh: i64 = zone[1..3].parse().ok()?;
             let zm: i64 = zone[3..5].parse().ok()?;
-            let secs = days_from_civil(d[0], d[1], d[2]) * 86_400
+            let secs = relay_core::entorno::dias_desde_civil(d[0], d[1], d[2]) * 86_400
                 + t[0] * 3600
                 + t[1] * 60
                 + t.get(2).copied().unwrap_or(0);

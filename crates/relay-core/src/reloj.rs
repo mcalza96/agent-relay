@@ -101,16 +101,8 @@ impl Vigilia {
     }
 }
 
-/// Days from civil (Hinnant): inverse of the civil-from-days used to print.
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
+// Days from civil: the single owner is `crate::entorno::dias_desde_civil`
+// (CONS-PRIMITIVAS residual: this private copy escaped the table name).
 
 /// Epoch seconds for an `Instante` (`YYYY-MM-DDTHH:MM:SSZ`) or a Python `FMT`
 /// stamp (`YYYY-MM-DD HH:MM +ZZZZ`); `None` when it does not parse.
@@ -166,11 +158,12 @@ pub fn epoch_of(text: &str) -> Option<i64> {
     if hour > 23 || min > 59 || sec > 60 {
         return None;
     }
-    let days = days_from_civil(year, month, day);
+    let days = crate::entorno::dias_desde_civil(year, month, day);
     Some(days * 86400 + hour * 3600 + min * 60 + sec - offset)
 }
 
-/// Civil date from days since epoch (Hinnant), inverse of `days_from_civil`.
+/// Civil date from days since epoch (Hinnant), inverse of
+/// [`crate::entorno::dias_desde_civil`].
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;

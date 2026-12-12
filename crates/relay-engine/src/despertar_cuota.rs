@@ -75,16 +75,7 @@ pub fn parsear_iso(texto: &str) -> Option<f64> {
         (z.next()?.parse().ok()?, z.next()?.parse().ok()?)
     };
     let signo = if zona.starts_with('-') { -1.0 } else { 1.0 };
-    let (y, m) = if mes <= 2 {
-        (anyo - 1, mes + 12)
-    } else {
-        (anyo, mes)
-    };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m - 3) + 2) / 5 + dia - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let dias = era * 146_097 + doe - 719_468;
+    let dias = relay_core::entorno::dias_desde_civil(anyo, mes, dia);
     Some(
         dias as f64 * 86_400.0 + (hh * 3_600 + mm * 60) as f64 + ss
             - signo * (zh * 3_600 + zm * 60) as f64,

@@ -442,19 +442,8 @@ pub fn seconds(text: &str) -> Option<i64> {
         let mm = clean.get(2..4)?.parse::<i64>().ok()?;
         signo * (hh * 3600 + mm * 60)
     };
-    let dias = days_from_civil(year, month, day);
+    let dias = relay_core::entorno::dias_desde_civil(year, i64::from(month), i64::from(day));
     Some(dias * 86_400 + hour * 3600 + minute * 60 + second - offset)
-}
-
-/// Hinnant's algorithm, the same one used by `relay-core::entorno::Sistema`.
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let year = year - i64::from(month <= 2);
-    let era = year.div_euclid(400);
-    let yoe = year - era * 400;
-    let mp = i64::from(month) + if month > 2 { -3 } else { 9 };
-    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 /// An `M-NNN` ID and its number, for boundary tests.
