@@ -3,9 +3,9 @@
 //! action instead of the Python usage.
 //!
 //! Live set verified with `git grep` on `is_native`/`run` in
-//! `crates/relay-cli/src/cmd/dev_worktree*.rs` plus the actions
-//! `scripts/cli/dev_worktree.py` still serves (`cerrar`, `descartar`);
-//! `entregar` went native in RUST-ENTREGAR-NATIVO.
+//! `crates/relay-cli/src/cmd/dev_worktree*.rs`; every action is native
+//! since PY-RESIDUO-WORKTREE deleted `scripts/cli/dev_worktree.py`
+//! (`entregar` went native in RUST-ENTREGAR-NATIVO).
 
 use crate::dev_worktree::NATIVAS;
 
