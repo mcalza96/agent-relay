@@ -1,15 +1,20 @@
-//! EVENTOS-T1e: an `[encargo]` to a PM is an open obligation until answered.
+//! Commitments (COMPROMISO C1, `epic-rust/design/COMPROMISO.md`): an
+//! `[encargo]` is an open obligation until its outcome.
 //!
 //! The mailbox ack only says a message was read; it never closes an
 //! `[encargo]` (owner 2026-12-08). A row opens when `relay inbox send`
 //! delivers an `[encargo]` to a PM mailbox (or a system notice opens one
 //! explicitly with `abrir`) and closes only on a recorded fact: a message
-//! from that PM with `--re M-NNN`, or (T1f) an event on the object the
-//! sender declared (`pr:<repo>#<N>@<head>`, `ticket:ID`), read from
-//! `eventos` after the watermark taken when it opened. `relay avisos pasar`
-//! closes the fulfilled rows and reminds and escalates the rest
-//! (`relay_avisos::encargos`). No message text is parsed beyond the label the
-//! sender command already validates.
+//! from that PM with `--re M-NNN`, or an outcome of the object the sender
+//! declared (`pr:<repo>#<N>@<head>`, `ticket:ID`), read from `eventos` after
+//! the watermark. A `ticket:` commitment is owed until the ticket is
+//! integrated or dropped: a launch, a delivery, a discard or a dev that ended
+//! without delivering is progress ([`Movimiento::Avance`]), which moves the
+//! watermark and restarts the quiet clock, never an end (owner 2026-12-12:
+//! «para que no se rindan»). One open `ticket:` commitment per holder.
+//! `relay avisos pasar` closes the done rows and reminds and escalates the
+//! quiet ones (`relay_avisos::encargos`). No message text is parsed beyond
+//! the label the sender command already validates.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -28,13 +33,34 @@ pub struct Encargo {
     pub abierta_ts: String,
     /// Declared object (`pr:<repo>#<N>@<head>`, `ticket:RUST-84B-FIRMAS`), if any.
     pub objeto: Option<String>,
-    /// Last `eventos.id` when it opened: only later events fulfil it.
+    /// Last `eventos.id` seen on the object: only later events count.
     pub desde: i64,
     /// For `pr:N`, the head registered when it opened.
     pub head: Option<String>,
+    /// Last progress on the object, if any since it opened.
+    pub progreso_ts: Option<String>,
 }
 
-/// Recibo statuses that end a PR or a ticket's request.
+impl Encargo {
+    /// Instant the quiet clock runs from: the last progress, else the opening.
+    #[must_use]
+    pub fn quieto_desde(&self) -> &str {
+        self.progreso_ts.as_deref().unwrap_or(&self.abierta_ts)
+    }
+}
+
+/// What the object did since the watermark.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Movimiento {
+    /// The outcome happened: close with this note.
+    Hecho(String),
+    /// A step happened (event id, note): progress, the commitment stays.
+    Avance(i64, String),
+    /// Nothing new.
+    Quieto,
+}
+
+/// Recibo statuses that end a PR's request.
 const FINALES: &[&str] = &["closed", "discarded", "descartado"];
 
 /// `pr:<digits>`, `pr:<digits>@<head>`, `pr:<repo>#<digits>@<head>` or
@@ -106,6 +132,7 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
         ("desde", "INTEGER NOT NULL DEFAULT 0"),
         ("head", "TEXT"),
         ("origen", "TEXT"),
+        ("progreso_ts", "TEXT"),
     ] {
         if !cols.iter().any(|c| c == col) {
             base.execute_batch(&format!("ALTER TABLE encargos ADD COLUMN {col} {tipo}"))?;
@@ -114,7 +141,21 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Open the obligation for a delivered `[encargo]`; a resend is a no-op.
+/// Whether `objeto` names a ticket: owed until the ticket's outcome.
+/// COMPROMISO C1: the ticket a row is owed on by outcome. A `ticket:` object
+/// asked by anyone but a dev is a commitment: only the ticket's end closes
+/// it. A dev's question about its own ticket (`dev-<TICKET>` implies the
+/// object) stays a question: its answer, or the dev's end, closes it.
+#[must_use]
+pub fn por_resultado<'a>(de: &str, objeto: Option<&'a str>) -> Option<&'a str> {
+    if de.starts_with("dev-") {
+        return None;
+    }
+    objeto?.strip_prefix("ticket:")
+}
+
+/// Open the obligation for a delivered `[encargo]`; a resend is a no-op, and
+/// so is a second `ticket:` commitment for a holder that already owes it.
 pub fn abrir(
     base: &Connection,
     para: &str,
@@ -132,6 +173,17 @@ pub fn abrir(
         Some(Some((_, n, None))) => lookup_head(base, &n.to_string())?,
         Some(None) | None => None,
     };
+    if por_resultado(de, objeto).is_some() {
+        let ya: bool = base.query_row(
+            "SELECT EXISTS(SELECT 1 FROM encargos
+              WHERE para = ?1 AND objeto = ?2 AND cerrada_ts IS NULL)",
+            params![para, objeto],
+            |f| f.get(0),
+        )?;
+        if ya {
+            return Ok(());
+        }
+    }
     base.execute(
         "INSERT OR IGNORE INTO encargos(para, id, de, abierta_ts, objeto, desde, head)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -160,26 +212,68 @@ pub fn abierto(base: &Connection, quien: &str, id: &str) -> Result<bool, Error> 
     Ok(obtener(base, quien, id)?.is_some())
 }
 
+/// Columns read into an [`Encargo`], in [`fila`]'s order.
+const COLUMNAS: &str = "para, id, de, abierta_ts, objeto, desde, head, progreso_ts";
+
+fn fila(f: &rusqlite::Row<'_>) -> rusqlite::Result<Encargo> {
+    Ok(Encargo {
+        para: f.get(0)?,
+        id: f.get(1)?,
+        de: f.get(2)?,
+        abierta_ts: f.get(3)?,
+        objeto: f.get(4)?,
+        desde: f.get(5)?,
+        head: f.get(6)?,
+        progreso_ts: f.get(7)?,
+    })
+}
+
 /// The open `[encargo]` `id` owed by `quien`, if any.
 pub fn obtener(base: &Connection, quien: &str, id: &str) -> Result<Option<Encargo>, Error> {
     base.query_row(
-        "SELECT para, id, de, abierta_ts, objeto, desde, head FROM encargos
-          WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        &format!(
+            "SELECT {COLUMNAS} FROM encargos
+              WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL"
+        ),
         params![quien, id],
-        |f| {
-            Ok(Encargo {
-                para: f.get(0)?,
-                id: f.get(1)?,
-                de: f.get(2)?,
-                abierta_ts: f.get(3)?,
-                objeto: f.get(4)?,
-                desde: f.get(5)?,
-                head: f.get(6)?,
-            })
-        },
+        fila,
     )
     .optional()
     .map_err(Error::from)
+}
+
+/// An answer to `id` owed by `quien` (`--re`): closes it, except a `ticket:`
+/// commitment, which only its outcome closes — there the answer is progress.
+/// Returns false when nothing open matched.
+pub fn responder(
+    base: &Connection,
+    quien: &str,
+    id: &str,
+    cierre: &str,
+    ts: &str,
+) -> Result<bool, Error> {
+    let Some(e) = obtener(base, quien, id)? else {
+        return Ok(false);
+    };
+    if por_resultado(&e.de, e.objeto.as_deref()).is_some() {
+        base.execute(
+            "UPDATE encargos SET progreso_ts = ?3 WHERE para = ?1 AND id = ?2",
+            params![quien, id, ts],
+        )?;
+        return Ok(true);
+    }
+    cerrar(base, quien, id, cierre, ts)
+}
+
+/// Record progress on `e`'s object: the watermark moves to `evento` and the
+/// quiet clock restarts at `ts`.
+pub fn avanzar(base: &Connection, e: &Encargo, evento: i64, ts: &str) -> Result<(), Error> {
+    base.execute(
+        "UPDATE encargos SET desde = ?3, progreso_ts = ?4
+          WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![e.para, e.id, evento, ts],
+    )?;
+    Ok(())
 }
 
 /// Close `id` owed by `quien` with the answer `cierre` (e.g. `respuesta M-2720
@@ -241,81 +335,84 @@ pub fn respuestas_que_cierran(base: &Connection, buzon: &str) -> Result<Vec<Stri
 
 /// Every open `[encargo]`, oldest first.
 pub fn abiertos(base: &Connection) -> Result<Vec<Encargo>, Error> {
-    let mut stmt = base.prepare(
-        "SELECT para, id, de, abierta_ts, objeto, desde, head FROM encargos
-         WHERE cerrada_ts IS NULL ORDER BY abierta_ts, para, id",
-    )?;
-    let filas = stmt.query_map([], |f| {
-        Ok(Encargo {
-            para: f.get(0)?,
-            id: f.get(1)?,
-            de: f.get(2)?,
-            abierta_ts: f.get(3)?,
-            objeto: f.get(4)?,
-            desde: f.get(5)?,
-            head: f.get(6)?,
-        })
-    })?;
+    let mut stmt = base.prepare(&format!(
+        "SELECT {COLUMNAS} FROM encargos
+         WHERE cerrada_ts IS NULL ORDER BY abierta_ts, para, id"
+    ))?;
+    let filas = stmt.query_map([], fila)?;
     Ok(filas.collect::<Result<Vec<_>, _>>()?)
 }
 
-/// The recorded fact that fulfils `e`'s object after its watermark, as the
-/// closing note; `None` while nothing happened (or no object was declared).
+/// What `e`'s object did after its watermark, read from recorded facts.
 ///
 /// - `pr:[<repo>#]<N>[@<head>]`: a recibo of PR N registers a head other than
-///   the one at opening, or ends (`closed`, `discarded`). When the object
-///   names a repo, recibos of another repo do not count.
-/// - `ticket:ID`: a request of ticket ID first appears (launched), becomes
-///   `delivered` (S1: the dev's work was handed in), or ends.
-pub fn cumplido(base: &Connection, e: &Encargo) -> Result<Option<String>, Error> {
+///   the one at opening, or ends (`closed`, `discarded`): done. When the
+///   object names a repo, recibos of another repo do not count.
+/// - `ticket:ID`: a request of ID `closed` (integrated) is done. Any other
+///   change of a request's status (launched, delivered, discarded, ended
+///   without delivering) is progress: the last one is returned. Whether the
+///   ticket was dropped or reached main without a closed receipt is the
+///   caller's to add (the board lives outside this base).
+///   A dev's question about its own ticket (`por_resultado` is `None`) is
+///   done on that first change instead.
+/// - no object: nothing (an answer with `--re` closes it).
+pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
     if let Some((repo, num, apertura)) = e.objeto.as_deref().and_then(pr_de_objeto) {
         let valor = num.to_string();
         let apertura = apertura.or(e.head.clone());
-        for (pedido, status, head, _, pr_repo) in recibos(base, pr_filtro(), e.desde, &valor)? {
-            if let Some(r) = repo.as_deref() {
-                if let Some(visto) = pr_repo.as_deref().filter(|s| !s.is_empty()) {
-                    if visto != r {
-                        continue;
-                    }
+        for r in recibos(base, pr_filtro(), e.desde, &valor)? {
+            if let Some(repo) = repo.as_deref() {
+                if r.pr_repo
+                    .as_deref()
+                    .is_some_and(|v| !v.is_empty() && v != repo)
+                {
+                    continue;
                 }
             }
-            if FINALES.contains(&crate::consultas::normalizar(status.as_str())) {
-                return Ok(Some(format!("pr {num} {status} ({pedido})")));
+            if FINALES.contains(&crate::consultas::normalizar(r.status.as_str())) {
+                return Ok(Movimiento::Hecho(format!(
+                    "pr {num} {} ({})",
+                    r.status, r.pedido
+                )));
             }
-            if status == "delivered" && head.is_some() && head != apertura {
-                let corto: String = head.unwrap_or_default().chars().take(12).collect();
-                return Ok(Some(format!("pr {num} registrada en {corto}")));
+            if r.status == "delivered" && r.head.is_some() && r.head != apertura {
+                let corto: String = r.head.unwrap_or_default().chars().take(12).collect();
+                return Ok(Movimiento::Hecho(format!("pr {num} registrada en {corto}")));
             }
         }
-        return Ok(None);
+        return Ok(Movimiento::Quieto);
     }
-    let Some((clase, valor)) = e.objeto.as_deref().and_then(|o| o.split_once(':')) else {
-        return Ok(None);
+    let Some(ticket) = e.objeto.as_deref().and_then(|o| o.strip_prefix("ticket:")) else {
+        return Ok(Movimiento::Quieto);
     };
-    let filas = match clase {
-        "ticket" => recibos(
-            base,
-            "substr(pedido, 1, length(?2) + 2) = ?2 || '--'",
-            e.desde,
-            valor,
-        )?,
-        _ => return Ok(None),
-    };
-    for (pedido, status, _, previo, _) in filas {
-        if FINALES.contains(&crate::consultas::normalizar(status.as_str())) {
-            return Ok(Some(format!("{clase} {valor} {status} ({pedido})")));
+    let filtro = "substr(pedido, 1, length(?2) + 2) = ?2 || '--'";
+    let mut ultimo = std::collections::HashMap::new();
+    let mut avance = Movimiento::Quieto;
+    for r in recibos(base, filtro, e.desde, ticket)? {
+        if crate::consultas::normalizar(r.status.as_str()) == "closed" {
+            return Ok(Movimiento::Hecho(format!(
+                "ticket {ticket} integrado ({})",
+                r.pedido
+            )));
         }
-        match clase {
-            "ticket" if previo.is_none() => {
-                return Ok(Some(format!("ticket {valor} lanzado ({pedido})")));
-            }
-            "ticket" if status == "delivered" && previo.as_deref() != Some("delivered") => {
-                return Ok(Some(format!("ticket {valor} entregado ({pedido})")));
-            }
-            _ => {}
+        let previo = ultimo
+            .entry(r.pedido.clone())
+            .or_insert_with(|| r.previo.clone());
+        if previo.as_deref() != Some(r.status.as_str()) {
+            avance = Movimiento::Avance(
+                r.evento,
+                format!("ticket {ticket} {} ({})", r.status, r.pedido),
+            );
+            *previo = Some(r.status.clone());
         }
     }
-    Ok(None)
+    // A dev's question about its ticket is moot once the ticket moves.
+    if por_resultado(&e.de, e.objeto.as_deref()).is_none() {
+        if let Movimiento::Avance(_, nota) = avance {
+            return Ok(Movimiento::Hecho(nota));
+        }
+    }
+    Ok(avance)
 }
 
 /// SQL filter matching recibos of one PR number.
@@ -323,21 +420,21 @@ fn pr_filtro() -> &'static str {
     "CAST(json_extract(datos, '$.pr') AS TEXT) = ?2"
 }
 
-/// One recibo event: request, status, `pr_head`, previous status, `pr_repo`.
-type Fila = (
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
+/// One recibo event after a watermark.
+struct Fila {
+    evento: i64,
+    pedido: String,
+    status: String,
+    head: Option<String>,
+    /// The request's last status at or before the watermark (`None`: new).
+    previo: Option<String>,
+    pr_repo: Option<String>,
+}
 
-/// Recibo events after `desde` matching `filtro`: (request, status, pr_head,
-/// the request's last status at or before `desde`, `None` if it had none,
-/// pr_repo).
+/// Recibo events after `desde` matching `filtro`, oldest first.
 fn recibos(base: &Connection, filtro: &str, desde: i64, valor: &str) -> Result<Vec<Fila>, Error> {
     let sql = format!(
-        "SELECT pedido, COALESCE(json_extract(datos, '$.status'), ''),
+        "SELECT id, pedido, COALESCE(json_extract(datos, '$.status'), ''),
                 json_extract(datos, '$.pr_head'),
                 (SELECT COALESCE(json_extract(a.datos, '$.status'), '') FROM eventos a
                  WHERE a.pedido = eventos.pedido AND a.id <= ?1 AND a.tipo = 'recibo.escrito'
@@ -348,7 +445,14 @@ fn recibos(base: &Connection, filtro: &str, desde: i64, valor: &str) -> Result<V
     );
     let mut stmt = base.prepare(&sql)?;
     let filas = stmt.query_map(params![desde, valor], |f| {
-        Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?, f.get(4)?))
+        Ok(Fila {
+            evento: f.get(0)?,
+            pedido: f.get(1)?,
+            status: f.get(2)?,
+            head: f.get(3)?,
+            previo: f.get(4)?,
+            pr_repo: f.get(5)?,
+        })
     })?;
     Ok(filas.collect::<Result<Vec<_>, _>>()?)
 }

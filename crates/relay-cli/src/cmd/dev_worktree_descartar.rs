@@ -22,7 +22,7 @@
 //! harness and its `opencode run` tree is terminated, then the discard runs.
 
 use crate::dev_worktree_cerrar_pasos::{
-    borrar_rama_si_libre, leer, preview_extra, retirar_worktree, texto,
+    borrar_rama_si_libre, leer, leer_recibo, preview_extra, retirar_worktree, texto,
 };
 use crate::dev_worktree_integrar::{bloqueo_revert, exigir_idle, harness_propio};
 use crate::dev_worktree_integrar_pr::sigue_abierta;
@@ -57,6 +57,15 @@ fn con_sufijo(base: &Path, sufijo: &str) -> PathBuf {
     PathBuf::from(format!("{}{sufijo}", base.display()))
 }
 
+/// A queue-stage leftover (never delivered, no commit) never counts as a
+/// delivery: the table keeps it until the discard projects it, the live
+/// file until it is retired. The discard decides abort vs retire on the
+/// live file, but reads the content through the table.
+fn es_stub(d: &Value) -> bool {
+    STUBS.contains(&relay_log::consultas::normalizar(texto(d, "status")))
+        && texto(d, "commit").is_empty()
+}
+
 /// Ends a running gate owner and its whole tree (`gate/queue.py::_matar`):
 /// the owner is a harness whose children (a background `cargo test`, the test
 /// binary, the `relay` it spawns) outlive a bare PID kill.
@@ -76,15 +85,20 @@ fn sacar_de_la_cola(root: &Path, id: &str) -> Result<(), String> {
 }
 
 /// A never-launched request leaves the launch queue (`_descartar_pendiente`)
-/// with its closed cause, projected so the cause lands in the transition
-/// event and the per-day reader counts it (RELANZAR-MOTIVO).
-fn descartar_pendiente(root: &Path, id: &str, cause: &str) -> Result<Value, String> {
+/// with its closed cause (RELANZAR-MOTIVO): the stub receipt goes terminal
+/// first through the shared discard, then the discarded marker is written
+/// through the receipt writer carrying both `motivo` (display) and `causa`,
+/// so the projection lands the cause in the transition event. The consumed
+/// queue file is retired after.
+fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Result<Value, String> {
     let base = root.join(".lanzar").join(format!("{id}.json"));
     let candidatas = [base.clone(), con_sufijo(&base, ".blocked")];
     let Some(actual) = candidatas.iter().find(|p| p.is_file()) else {
-        return leer(&con_sufijo(&base, ".discarded")).ok_or_else(|| SIN_LANZAMIENTO.into());
+        return leer_recibo(root, id)
+            .or_else(|| leer(&con_sufijo(&base, ".discarded")))
+            .ok_or_else(|| SIN_LANZAMIENTO.into());
     };
-    let mut data = leer(actual).ok_or("el pedido en cola no se puede leer")?;
+    let data = leer(actual).ok_or("el pedido en cola no se puede leer")?;
     if texto(&data, "id") != id {
         return Err("el pedido en cola no corresponde".into());
     }
@@ -94,17 +108,24 @@ fn descartar_pendiente(root: &Path, id: &str, cause: &str) -> Result<Value, Stri
             "el pedido en cola está en «{estado}»; solo pending o blocked se descarta sin lanzar"
         ));
     }
-    data["status"] = "discarded".into();
-    data["causa"] = cause.into();
-    data["motivo"] = cause.into();
-    data["fecha"] = ahora_iso().into();
-    let destino = con_sufijo(&base, ".discarded");
-    let temporal = con_sufijo(&base, ".discarded.tmp");
-    std::fs::write(&temporal, data.to_string()).map_err(|e| e.to_string())?;
-    std::fs::rename(&temporal, &destino).map_err(|e| e.to_string())?;
-    std::fs::remove_file(actual).map_err(|e| e.to_string())?;
+    let mut datos: Map<String, Value> = data.as_object().cloned().unwrap_or_default();
+    datos.remove("status");
+    datos.insert("causa".into(), cause.into());
+    datos.insert("motivo".into(), motivo.into());
+    datos.insert("fecha".into(), ahora_iso().into());
+    let cambio = Cambio {
+        a: Some("discarded".into()),
+        datos,
+        ruta: Some(con_sufijo(&base, ".discarded")),
+        ..Cambio::default()
+    };
+    // The stub goes terminal before the marker is projected: the writer
+    // never reopens a terminal row, so the stub file is converged while the
+    // row is still its own (the old hand-write ran before `terminalizar`).
     terminalizar_recibo(root, id, cause)?;
-    Ok(data)
+    let hecho = recibo_escritor::actualizar(root, id, &cambio, "descartar")?;
+    std::fs::remove_file(actual).map_err(|e| e.to_string())?;
+    Ok(hecho)
 }
 
 /// The shared discard through the receipt writer: the closed cause every
@@ -301,7 +322,7 @@ fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
         retirar_restos(root, git, &entry, tip.as_deref().map(str::trim), None)?;
     }
     let entry = entrada(root, id, git)?;
-    if let Some(data) = leer(&recibo(root, id)) {
+    if let Some(data) = leer_recibo(root, id).filter(|d| !es_stub(d)) {
         if relay_log::consultas::normalizar(texto(&data, "status")) == "discarded" {
             return Ok(data);
         }
@@ -336,7 +357,7 @@ fn gate_vivo(root: &Path, id: &str) -> bool {
 /// A pending or superseded delivery is retired over its commit.
 fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
-    let data = leer(&recibo(root, id)).ok_or("falta una entrega con commit")?;
+    let data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
     if IDENTIDAD.iter().any(|k| data.get(*k) != entry.get(*k)) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
@@ -449,11 +470,8 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
             Err(e) => return Err(e),
             Ok(entry) => {
                 let ruta = recibo(root, id);
-                let stub = leer(&ruta).is_some_and(|d| {
-                    STUBS.contains(&relay_log::consultas::normalizar(texto(&d, "status")))
-                        && texto(&d, "commit").is_empty()
-                });
-                if stub {
+                let stub = leer_recibo(root, id).is_some_and(|d| es_stub(&d));
+                if stub && ruta.exists() {
                     std::fs::remove_file(&ruta).map_err(|e| e.to_string())?;
                 }
                 let sin = !ruta.exists();
@@ -465,7 +483,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
         }
     };
     let Some(sin_recibo) = sin_recibo else {
-        return descartar_pendiente(root, id, cause);
+        return descartar_pendiente(root, id, cause, cause);
     };
     if sin_recibo {
         sin_entrega(root, id, cause, git)

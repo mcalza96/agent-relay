@@ -8,15 +8,15 @@
 //! filas: cada una usa un indice de expresion (los crea el DDL de
 //! `esquema.rs`) y los tests lo comprueban con `EXPLAIN QUERY PLAN`.
 //!
-//! Alcance (paridad con `core.records`, capturada antes de borrar el Python):
-//! las tres primeras miran solo el `.delivery` vigente (`sufijo = '.delivery'`, la
-//! misma fuente que `records.recibos`) y excluyen los estados finales de
-//! `records.FINAL` (`closed`, `descartado`, `superseded`, `dropped`).
-//! Diferencia intencional: el archivo `archivo/**/*.delivery` no esta en la
-//! base (el importador solo lee el `.lanzar` vivo), asi que un PR cuyo unico
-//! recibo esta archivado no sale aqui; el puente de `pedidos_de_pr` lo
-//! documenta y los llamadores vivos (registrar-pr, mergear) operan sobre PR
-//! vigentes.
+//! Scope (parity with `core.records`, captured before deleting the Python):
+//! the delivery queries look only at the live `.delivery`
+//! (`sufijo = '.delivery'`, the same source as `records.recibos`) and exclude
+//! the final states of `records.FINAL` (`closed`, `descartado`, `superseded`,
+//! `dropped`). Since FUENTE-UNICA-R1 the importer also upserts archived
+//! `.delivery` files into the table (live files win on conflict, native
+//! projections win over imports), so an archived-only receipt answers here;
+//! archived files never emit events (the live file or the native projection
+//! owns the chain).
 //!
 //! `cause_counts_by_day` (RELANZAR-MOTIVO) is not parity: it counts retired
 //! receipts carrying a `causa` under any live suffix (`.delivery` and
@@ -202,6 +202,66 @@ pub fn estado_fila(base: &Connection, id: &str) -> Option<String> {
         .get("status")
         .and_then(|v| v.as_str())
         .map(str::to_string)
+}
+
+/// Every receipt id in the table, ordered. Replaces the reader-side
+/// directory walk that enumerated `.delivery` files: readers take their id
+/// set from here (FUENTE-UNICA-R1: no traversal outside relay-log).
+pub fn ids_recibos(base: &Connection) -> Result<Vec<String>, Error> {
+    let mut consulta = base.prepare("SELECT id FROM recibos ORDER BY id")?;
+    let filas = consulta.query_map([], |fila| fila.get(0))?;
+    filas
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(Error::Sql)
+}
+
+/// Every pedido with at least one event, ordered. Lives here (not in the
+/// CLI oracle) so no SQL stays outside relay-log (FUENTE-UNICA-R1).
+pub fn ids_eventos(base: &Connection) -> Result<Vec<String>, Error> {
+    let mut consulta = base.prepare("SELECT DISTINCT pedido FROM eventos ORDER BY pedido")?;
+    let filas = consulta.query_map([], |fila| fila.get(0))?;
+    filas
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(Error::Sql)
+}
+
+/// One `.delivery` row of a line: callers filter final states in Rust, like
+/// the file walk did, and rank recency by `ts` (projection time for native
+/// rows, file mtime for imported ones, both `YYYY-MM-DDTHH:MM:SSZ`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReciboLinea {
+    /// Receipt id (table key).
+    pub id: String,
+    /// Stored receipt document (raw file text for imported rows).
+    pub datos: Value,
+    /// Row timestamp, lexicographically ordered.
+    pub ts: String,
+}
+
+/// Every `.delivery` row carrying `linea`, oldest first (ties by id).
+/// Final-state filtering stays with the caller: `pendientes` keeps the
+/// non-final ones, `pr_abierta_de_linea` ranks all of them by `(ts, pr)`.
+pub fn recibos_de_linea(base: &Connection, linea: &str) -> Result<Vec<ReciboLinea>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT id, datos, ts FROM recibos
+          WHERE sufijo = ?1
+            AND json_extract(datos, '$.linea') = ?2
+          ORDER BY ts, id",
+    )?;
+    let filas = consulta.query_map(rusqlite::params![SUFIJO_VIGENTE, linea], |fila| {
+        let id: String = fila.get(0)?;
+        let texto: String = fila.get(1)?;
+        let ts: String = fila.get(2)?;
+        let datos: Value = serde_json::from_str(&texto).map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(
+                1,
+                rusqlite::types::Type::Text,
+                "recibo no es JSON".into(),
+            )
+        })?;
+        Ok(ReciboLinea { id, datos, ts })
+    })?;
+    filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
 /// ¿Cuantos estados finales cubre la consulta? (los tests clavan la lista).

@@ -1,9 +1,9 @@
 //! One pass of EVENTOS-TRABADOS: stuck tickets become `[encargo]` obligations.
 //!
-//! Reads the launch query (`relay lanzables`) and the blocked launches, opens
-//! an obligation per stuck ticket its PM can act on, and closes the ones whose
-//! condition went away. Runs beside `drenar::pasar`, in the daemon and in
-//! `relay avisos pasar`; the T1e pass then reminds and escalates them.
+//! Reads the launch query (`relay lanzables`) and the blocked launches and
+//! opens a commitment per stuck ticket its PM can act on (one per holder).
+//! Runs beside `drenar::pasar`, in the daemon and in `relay avisos pasar`;
+//! that pass reminds, escalates and closes them by the ticket's outcome.
 
 #![forbid(unsafe_code)]
 
@@ -13,7 +13,7 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use relay_avisos::drenar::Ejecutor;
-use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, resolver, Fila};
+use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, Fila};
 
 /// Launch rows of the gestion holding `raiz`, or `None` when the query fails
 /// (then nothing is opened or closed this pass).
@@ -66,11 +66,7 @@ pub fn pasar(
         Err(e) => return vec![format!("trabados: {e}")],
     }
     let mut lineas = Vec::new();
-    match resolver(base, &vigentes, cuando) {
-        Ok(l) => lineas.extend(l),
-        Err(e) => lineas.push(format!("trabados: {e}")),
-    }
-    match abrir(base, raiz, &vigentes, &tecnica, ahora, cuando) {
+    match abrir(base, raiz, &vigentes, &tecnica, cuando) {
         Ok(l) => {
             // A new [encargo] that nobody wakes waits for the next message.
             for buzon in l.iter().filter_map(|x| relay_avisos::trabados::avisado(x)) {
