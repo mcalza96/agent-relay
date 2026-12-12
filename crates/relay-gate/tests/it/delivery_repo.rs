@@ -5,9 +5,7 @@
 //! no results, missing `junit`, missing `gate_entrega`, GATE_BASE/GATE_HEAD.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_gate::delivery::{
-    bare_gate_var, book_path, deliver, Outcome, Request, BARE_GATE_VAR, NO_JUNIT,
-};
+use relay_gate::delivery::{bare_gate_var, deliver, Outcome, Request, BARE_GATE_VAR, NO_JUNIT};
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::Path;
@@ -66,11 +64,7 @@ fn run(project: &Path, gestion: &Path, head: &str) -> relay_gate::delivery::Repo
 }
 
 fn book(gestion: &Path) -> Vec<Value> {
-    std::fs::read_to_string(book_path(gestion))
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
+    relay_log::gate::rows_for(gestion)
 }
 
 #[test]
@@ -184,7 +178,7 @@ fn a_declared_command_without_junit_is_an_error_and_says_what_to_declare() {
     let err = deliver(&req, &GitCli, p.path()).unwrap_err().to_string();
     assert!(err.contains(NO_JUNIT), "{err}");
     assert!(
-        !book_path(g.path()).exists(),
+        relay_log::gate::rows_for(g.path()).is_empty(),
         "a configuration error records nothing"
     );
 }
@@ -282,7 +276,7 @@ fn a_bare_gate_var_is_a_named_configuration_error() {
     let err = deliver(&req, &GitCli, p.path()).unwrap_err().to_string();
     assert!(err.contains(BARE_GATE_VAR), "{err}");
     assert!(
-        !book_path(g.path()).exists(),
+        relay_log::gate::rows_for(g.path()).is_empty(),
         "nothing ran, nothing recorded"
     );
 }

@@ -116,13 +116,9 @@ impl Mundo for MundoAlarma {
     }
 }
 
-/// The gate book (`.sesiones/gates.jsonl`), one value per row.
+/// The gate book (the recorded gate events), one value per row.
 fn libro(gestion: &Path) -> Vec<Value> {
-    std::fs::read_to_string(relay_gate::delivery::book_path(gestion))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect()
+    relay_log::gate::rows_for(gestion)
 }
 
 /// Tests main fails today in `project`, by the book's judge (MAIN-ROJO-UNA-REGLA);

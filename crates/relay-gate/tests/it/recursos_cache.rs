@@ -4,7 +4,7 @@
 //! warning instead of red.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_gate::delivery::{book_path, deliver, full, FullRequest, Outcome, Request};
+use relay_gate::delivery::{deliver, full, FullRequest, Outcome, Request};
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::Path;
@@ -59,11 +59,7 @@ fn deliver_report(project: &Path, gestion: &Path, head: &str) -> relay_gate::del
 }
 
 fn book(gestion: &Path) -> Vec<Value> {
-    std::fs::read_to_string(book_path(gestion))
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
+    relay_log::gate::rows_for(gestion)
 }
 
 fn cache_config(dir: &Path, requires: &str) -> String {

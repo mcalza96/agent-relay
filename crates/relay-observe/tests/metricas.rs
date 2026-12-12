@@ -91,6 +91,12 @@ impl Esc {
         fs::write(p, previo).unwrap();
     }
 
+    /// Seeds one gate event (the row shape the old book file carried).
+    fn gate(&self, texto: &str) {
+        let fila: serde_json::Value = serde_json::from_str(texto).unwrap();
+        relay_log::gate::record_at(&self.gestion(), &fila).unwrap();
+    }
+
     fn git(mut self, args: &str, salida: &str) -> Esc {
         self.git = self.git.con(args, Ok(salida));
         self
@@ -117,6 +123,18 @@ fn parity_snapshot_matches_the_python_report() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/metricas");
     let esc = Esc::vacio();
     copiar(&fixtures.join("gestion"), &esc.gestion());
+    // The fixture still carries the legacy book file; the native reader
+    // takes gate rows from events, so seed them (the file is ignored).
+    let legacy = esc.gestion().join(".sesiones/gates.jsonl");
+    if let Ok(texto) = fs::read_to_string(&legacy) {
+        for linea in texto.lines().filter(|l| !l.trim().is_empty()) {
+            // Broken lines never guess a verdict: the old reader skipped
+            // them, and the events simply do not carry them.
+            if serde_json::from_str::<serde_json::Value>(linea).is_ok() {
+                esc.gate(linea);
+            }
+        }
+    }
     let guion: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(fixtures.join("git.json")).unwrap()).unwrap();
     let mut git = FalsoGit::default();
@@ -215,7 +233,7 @@ fn m3_reds_group_by_pr_and_head_and_ignore_other_stages() {
         r#"{"inicio":"2026-11-30T11:03:00-03:00","pr":12,"head":"ccc","etapa":"mergear-total","resultado":"rojo"}"#,
         r#"{"inicio":"2026-11-30T11:10:00-03:00","pr":null,"head":"ddd","etapa":"mergear","resultado":"rojo"}"#,
     ] {
-        esc.escribe(".sesiones/gates.jsonl", fila);
+        esc.gate(fila);
     }
     let m = esc.medida("3.", &gh(None));
     assert!(m.valor.contains("rojos por PR 66.7 % (2/3)"), "{}", m.valor);
@@ -227,8 +245,8 @@ fn m3_change_failure_is_one_merge_and_recovery_is_measured() {
     let esc = Esc::vacio()
         .git(MERGES, PR10)
         .git(CAMBIOS, "2026-11-30T13:00:00-03:00|Revert T1 por main rojo");
-    esc.escribe(".sesiones/gates.jsonl", r#"{"inicio":"2026-11-30T13:00:00-03:00","pr":10,"head":"a","etapa":"main-post-merge","resultado":"rojo"}"#);
-    esc.escribe(".sesiones/gates.jsonl", r#"{"inicio":"2026-11-30T14:00:00-03:00","pr":10,"head":"a","etapa":"main-post-merge","resultado":"ok"}"#);
+    esc.gate(r#"{"inicio":"2026-11-30T13:00:00-03:00","pr":10,"head":"a","etapa":"main-post-merge","resultado":"rojo"}"#);
+    esc.gate(r#"{"inicio":"2026-11-30T14:00:00-03:00","pr":10,"head":"a","etapa":"main-post-merge","resultado":"ok"}"#);
     let m = esc.medida("3.", &gh(None));
     assert!(
         m.valor.contains("fallas de cambio 100.0 % (1/1)"),

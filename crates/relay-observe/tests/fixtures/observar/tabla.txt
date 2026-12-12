@@ -17,6 +17,6 @@ observa: /gestion
 22 merge-al-dia: merges=1
 23 conflictos: conflicto+solapamiento=1 de 3 rechazos de mergear
 24 head-exacto: head+sin-gate=1 de 3 rechazos de mergear
-25 cola-en-curso: CIEGO (sin datos en .sesiones/gates.jsonl)
-26 tope-merge: CIEGO (sin datos en .sesiones/gates.jsonl)
+25 cola-en-curso: CIEGO (sin datos en eventos.db (gate.finished))
+26 tope-merge: CIEGO (sin datos en eventos.db (gate.finished))
 27 cierre: recibos=3 status={'delivered': 2, 'superseded': 1} despliegue={'ok': 1, 'None': 2} con-pr=2

@@ -33,10 +33,8 @@ pub(crate) fn filas_verdes(
     nombre: &str,
     tree: &str,
 ) -> Vec<relay_gate::evidencia::FilaJuez> {
-    let filas: Vec<Value> = std::fs::read_to_string(gestion.join(".sesiones").join("gates.jsonl"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    let filas: Vec<Value> = relay_log::gate::rows_for(gestion)
+        .into_iter()
         .filter(|f| f.get("proyecto").and_then(Value::as_str) == Some(nombre))
         .filter(|f| f.get("tree").and_then(Value::as_str) == Some(tree))
         .collect();

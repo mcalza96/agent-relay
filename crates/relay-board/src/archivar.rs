@@ -274,8 +274,10 @@ pub fn epoch_valor(v: &serde_json::Value) -> Option<f64> {
 
 /// One append-record catalog entry: (name, path under gestion, stamp field).
 /// `""` format means a text line (`sello_linea`); else JSONL (`sello_fila`).
-pub const REGISTROS: [(&str, &str, &str); 11] = [
-    ("gates", ".sesiones/gates.jsonl", "inicio"),
+/// Gate results left the catalog in FUENTE-UNICA-S5: they are events in
+/// `eventos.db`, retained in full, with the window as a query criterion
+/// (`relay_log::gate_rows_since`) instead of a pruned second copy.
+pub const REGISTROS: [(&str, &str, &str); 10] = [
     ("gate-cola", ".sesiones/gate-cola.jsonl", "encolado_ts"),
     ("metricas", ".sesiones/metricas.jsonl", "fin"),
     ("tokens", ".sesiones/tokens.jsonl", "ts"),
