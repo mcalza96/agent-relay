@@ -144,20 +144,12 @@ fn objeto_pr(root: &Path, pr: Option<u64>, head: &str) -> Option<String> {
     }
 }
 
-/// Latest `pr_repo` recorded for `pr`, reusing the existing recibo events.
-fn repo_de_pr(root: &Path, pr: u64) -> Option<String> {
+/// Latest `pr_repo` recorded for `pr`, from the typed object feed (the
+/// receipt rows `registrar_recibo` wrote; the dead `recibo.escrito` is
+/// never read). `None` when no pedido names the PR with a repo.
+pub fn repo_de_pr(root: &Path, pr: u64) -> Option<String> {
     let base = relay_log::conectar(&relay_log::ruta_db(root)).ok()?;
-    base.query_row(
-        "SELECT json_extract(datos, '$.pr_repo') FROM eventos
-         WHERE tipo = 'recibo.escrito'
-           AND CAST(json_extract(datos, '$.pr') AS TEXT) = ?1
-           AND json_extract(datos, '$.pr_repo') IS NOT NULL
-         ORDER BY id DESC LIMIT 1",
-        rusqlite::params![pr.to_string()],
-        |f| f.get::<_, Option<String>>(0),
-    )
-    .ok()?
-    .filter(|s| !s.is_empty())
+    relay_log::objeto::repo_pr(&base, &pr.to_string()).ok()?
 }
 
 /// Ensure the PR commitment the notice owes its PM (PR-AVISO-OBLIGACION,

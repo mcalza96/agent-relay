@@ -2,29 +2,105 @@
 //! on a recorded event of that object after its watermark: a PR is done on a
 //! new head or its end; a ticket only when integrated, every other change of
 //! its requests is progress.
+//!
+//! Every event below is written through `registrar_recibo` (never a raw
+//! `recibo.escrito` row): the feed `movimiento` reads is exactly what the
+//! live path records.
 #![allow(clippy::expect_used)]
 
+use relay_core::ids::PedidoId;
 use relay_log::compromiso::{
     abiertos, abrir, movimiento, objeto_valido, pr_de_objeto, Encargo, Movimiento,
 };
 use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use std::path::Path;
 
 const TS: &str = "2026-12-08 18:22 +0000";
+const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const H1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const H2: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const H3: &str = "dddddddddddddddddddddddddddddddddddddddd";
 
 fn base(dir: &std::path::Path) -> Connection {
     relay_log::conectar(&relay_log::ruta_db(dir)).expect("db")
 }
 
-fn recibo(base: &Connection, pedido: &str, datos: &str) {
+/// Receipt document with full launch identity: genesis, work, delivery and
+/// review steps all derive from it without fill-ins.
+fn doc(ticket: &str, pedido: &str, status: &str) -> Value {
+    json!({
+        "ticket": ticket, "branch": format!("dev/{pedido}"),
+        "base": BASE, "intento": "I-1", "session": "ses-1",
+        "status": status, "commit": H1, "por": "test",
+    })
+}
+
+/// One live receipt write through the single writer, like the central
+/// writer: the document carries its route (`_ruta`), so no stub merge pulls
+/// stale fields in and the target derives from the document alone.
+fn escribir(base: &mut Connection, raiz: &Path, pedido: &str, datos: &Value) {
+    let id = PedidoId::nuevo(pedido).expect("pedido id");
     let n: i64 = base
         .query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0))
         .expect("count");
-    base.execute(
-        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
-         VALUES (?1, 'recibo.escrito', ?2, 'test', '2026-12-08T18:30:00Z', ?3)",
-        params![pedido, datos, format!("o-{n}")],
+    let mut datos = datos.clone();
+    if let Some(mapa) = datos.as_object_mut() {
+        mapa.insert(
+            "_ruta".to_string(),
+            json!(raiz.join(format!("{pedido}.delivery")).to_string_lossy()),
+        );
+    }
+    relay_log::registrar_recibo(
+        base,
+        raiz,
+        &id,
+        &datos,
+        "2026-12-12T00:00:00Z",
+        "test",
+        &format!("t-{n}"),
     )
-    .expect("event");
+    .expect("receipt write");
+}
+
+/// One typed engine event (the merge-queue steps receipts never carry).
+fn emitir(base: &mut Connection, evento: relay_core::evento::Evento, origen: &str) {
+    relay_log::registrar(base, &evento, origen, None).expect("typed event");
+}
+
+fn merge_queue(base: &mut Connection, pedido: &str) {
+    let id = PedidoId::nuevo(pedido).expect("pedido id");
+    let actor = relay_core::evento::Actor::nuevo("test").expect("actor");
+    let en = relay_core::evento::Instante::nuevo("2026-12-12T00:00:00Z").expect("instant");
+    for (k, evento) in [
+        relay_core::evento::Evento::EncoladaMerge {
+            pedido: id.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        relay_core::evento::Evento::Mergeada {
+            pedido: id,
+            actor: actor.clone(),
+            en,
+        },
+    ]
+    .iter()
+    .enumerate()
+    {
+        emitir(base, evento.clone(), &format!("m-{k}"));
+    }
+}
+
+/// No dead receipt event is ever written by the live path.
+fn sin_escrito(base: &Connection) {
+    let n: i64 = base
+        .query_row(
+            "SELECT COUNT(*) FROM eventos WHERE tipo = 'recibo.escrito'",
+            [],
+            |f| f.get(0),
+        )
+        .expect("count");
+    assert_eq!(n, 0, "the live path never emits recibo.escrito");
 }
 
 fn uno(base: &Connection, id: &str) -> Encargo {
@@ -94,157 +170,168 @@ fn new_pr_object_shapes_validate_and_parse() {
 }
 
 #[test]
-fn a_full_pr_object_opens_with_its_head_and_ignores_other_repos() {
+fn a_new_head_of_the_pr_ends_the_commitment_while_other_repos_stay_quiet() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let db = base(tmp.path());
-    recibo(
-        &db,
-        "T--1",
-        r#"{"status":"delivered","pr":7,"pr_repo":"owner/app","pr_head":"aaa"}"#,
-    );
-    abrir(
-        &db,
-        "PM-e",
-        "M-1",
-        "mergear",
-        TS,
-        Some("pr:owner/app#7@aaa"),
-    )
-    .expect("open");
+    let mut db = base(tmp.path());
+    // Pedido A opens PR 7 at H1 through the live path.
+    for status in ["pending", "lanzado", "en_gate", "verified"] {
+        escribir(
+            &mut db,
+            tmp.path(),
+            "T--PM-x--1",
+            &doc("T", "T--PM-x--1", status),
+        );
+    }
+    let mut d = doc("T", "T--PM-x--1", "registrado");
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(H1);
+    d["pr_repo"] = json!("owner/app");
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+
+    // A legacy `pr:N` object opens with the head the typed feed names.
+    abrir(&db, "PM-x", "M-1", "mergear", TS, Some("pr:owner/app#7")).expect("open");
     let e = uno(&db, "M-1");
-    assert_eq!(e.head.as_deref(), Some("aaa"), "head comes from the object");
+    assert_eq!(
+        e.head.as_deref(),
+        Some(H1),
+        "head comes from the typed feed"
+    );
     assert_eq!(
         movimiento(&db, &e).expect("q"),
         Movimiento::Quieto,
         "events before the watermark"
     );
 
-    // Same number, another repo: not this PR.
-    recibo(
-        &db,
-        "T--2",
-        r#"{"status":"delivered","pr":7,"pr_repo":"other/repo","pr_head":"bbb"}"#,
-    );
+    // A payload-only rewrite registers nothing: no event, still quiet.
+    let antes: i64 = db
+        .query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0))
+        .expect("count");
+    let mut d = doc("T", "T--PM-x--1", "registrado");
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(H1);
+    d["pr_repo"] = json!("owner/app");
+    d["reporte"] = json!("informe.md");
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+    let despues: i64 = db
+        .query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0))
+        .expect("count");
+    assert_eq!(antes, despues, "payload-only writes add no event");
     assert_eq!(
-        movimiento(&db, &e).expect("q"),
+        movimiento(&db, &uno(&db, "M-1")).expect("q"),
+        Movimiento::Quieto
+    );
+
+    // Same number, another repo: a retry pedido delivering at H2 elsewhere
+    // is not this PR.
+    for status in ["pending", "lanzado"] {
+        escribir(
+            &mut db,
+            tmp.path(),
+            "T--PM-x--2",
+            &doc("T", "T--PM-x--2", status),
+        );
+    }
+    let mut d = doc("T", "T--PM-x--2", "en_gate");
+    d["commit"] = json!(H2);
+    escribir(&mut db, tmp.path(), "T--PM-x--2", &d);
+    let mut d = doc("T", "T--PM-x--2", "verified");
+    d["commit"] = json!(H2);
+    escribir(&mut db, tmp.path(), "T--PM-x--2", &d);
+    let mut d = doc("T", "T--PM-x--2", "registrado");
+    d["commit"] = json!(H2);
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(H2);
+    d["pr_repo"] = json!("other/repo");
+    escribir(&mut db, tmp.path(), "T--PM-x--2", &d);
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-1")).expect("q"),
         Movimiento::Quieto,
         "another repo"
     );
 
-    // Same repo, same head rewritten: nothing new.
-    recibo(
-        &db,
-        "T--2",
-        r#"{"status":"delivered","pr":7,"pr_repo":"owner/app","pr_head":"aaa"}"#,
+    // A returns the order, retries, and delivers at a new head: done.
+    let mut d = doc("T", "T--PM-x--1", "superseded");
+    d["motivo"] = json!("rework");
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+    let mut d = doc("T", "T--PM-x--1", "pending");
+    d["intento"] = json!("I-2");
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+    escribir(
+        &mut db,
+        tmp.path(),
+        "T--PM-x--1",
+        &doc("T", "T--PM-x--1", "lanzado"),
     );
+    let mut d = doc("T", "T--PM-x--1", "en_gate");
+    d["commit"] = json!(H3);
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
     assert_eq!(
-        movimiento(&db, &e).expect("q"),
-        Movimiento::Quieto,
-        "same head"
+        movimiento(&db, &uno(&db, "M-1")).expect("q"),
+        Movimiento::Hecho(format!("pr 7 registrada en {}", &H3[..12]))
     );
-
-    // A legacy recibo without a repo still matches by number.
-    recibo(
-        &db,
-        "T--2",
-        r#"{"status":"delivered","pr":7,"pr_head":"ccc"}"#,
-    );
-    assert_eq!(
-        movimiento(&db, &e).expect("q"),
-        Movimiento::Hecho("pr 7 registrada en ccc".to_string())
-    );
-
-    // The close ends it: open past the delivery so the close is first.
-    abrir(
-        &db,
-        "PM-e",
-        "M-2",
-        "mergear",
-        TS,
-        Some("pr:owner/app#7@ccc"),
-    )
-    .expect("open");
-    let e = uno(&db, "M-2");
-    assert_eq!(e.head.as_deref(), Some("ccc"));
-    recibo(
-        &db,
-        "T--3",
-        r#"{"status":"closed","pr":7,"pr_repo":"owner/app","pr_head":"ccc"}"#,
-    );
-    assert_eq!(
-        movimiento(&db, &e).expect("q"),
-        Movimiento::Hecho("pr 7 closed (T--3)".to_string())
-    );
+    sin_escrito(&db);
 }
 
 #[test]
-fn a_pr_encargo_closes_only_when_a_new_head_registers_or_the_pr_ends() {
+fn a_finished_pr_ends_the_commitment() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let db = base(tmp.path());
-    recibo(
-        &db,
-        "T--1",
-        r#"{"status":"delivered","pr":1288,"pr_head":"aaa"}"#,
+    let mut db = base(tmp.path());
+    // The PR opens before the commitment does: the lookup finds H1.
+    for status in ["pending", "lanzado"] {
+        escribir(
+            &mut db,
+            tmp.path(),
+            "T--PM-x--1",
+            &doc("T", "T--PM-x--1", status),
+        );
+    }
+    escribir(
+        &mut db,
+        tmp.path(),
+        "T--PM-x--1",
+        &doc("T", "T--PM-x--1", "en_gate"),
     );
-    recibo(&db, "T--1", r#"{"status":"closed","pr":7,"pr_head":"x"}"#);
-    abrir(&db, "PM-e", "M-1", "claude", TS, Some("pr:1288")).expect("open");
-    abrir(&db, "PM-e", "M-2", "claude", TS, None).expect("open");
-    let e = uno(&db, "M-1");
-    assert_eq!(e.head.as_deref(), Some("aaa"), "head at opening");
+    escribir(
+        &mut db,
+        tmp.path(),
+        "T--PM-x--1",
+        &doc("T", "T--PM-x--1", "verified"),
+    );
+    let mut d = doc("T", "T--PM-x--1", "registrado");
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(H1);
+    d["pr_repo"] = json!("owner/app");
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+    abrir(&db, "PM-x", "M-1", "mergear", TS, Some("pr:7")).expect("open");
     assert_eq!(
-        movimiento(&db, &e).expect("q"),
-        Movimiento::Quieto,
-        "events before the watermark"
+        uno(&db, "M-1").head.as_deref(),
+        Some(H1),
+        "opening head comes from the typed feed"
     );
-
-    recibo(
-        &db,
-        "T--1",
-        r#"{"status":"superseded","pr":1288,"pr_head":"aaa"}"#,
-    );
-    recibo(
-        &db,
-        "T--1",
-        r#"{"status":"delivered","pr":1288,"pr_head":"aaa"}"#,
-    );
-    recibo(&db, "T--2", r#"{"status":"delivered"}"#);
-    recibo(
-        &db,
-        "U--1",
-        r#"{"status":"delivered","pr":12880,"pr_head":"bbb"}"#,
-    );
-    assert_eq!(
-        movimiento(&db, &e).expect("q"),
-        Movimiento::Quieto,
-        "same head rewritten"
-    );
-
-    recibo(
-        &db,
-        "T--2",
-        r#"{"status":"delivered","pr":1288,"pr_head":"bbbbbbbbbbbbbbbb"}"#,
-    );
-    assert_eq!(
-        movimiento(&db, &e).expect("q"),
-        Movimiento::Hecho("pr 1288 registrada en bbbbbbbbbbbb".to_string())
-    );
+    abrir(&db, "PM-x", "M-2", "mergear", TS, None).expect("open");
     assert_eq!(
         movimiento(&db, &uno(&db, "M-2")).expect("q"),
         Movimiento::Quieto,
         "no object"
     );
 
-    abrir(&db, "PM-e", "M-3", "claude", TS, Some("pr:7")).expect("open");
-    let e = uno(&db, "M-3");
-    recibo(
-        &db,
-        "V--1",
-        r#"{"status":"discarded","pr":7,"pr_head":"x"}"#,
-    );
+    // The PR signs, merges and closes through the live path.
+    let mut d = doc("T", "T--PM-x--1", "firmado");
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(H1);
+    d["pr_repo"] = json!("owner/app");
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+    merge_queue(&mut db, "T--PM-x--1");
+    let mut d = doc("T", "T--PM-x--1", "closed");
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(H1);
+    d["pr_repo"] = json!("owner/app");
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
     assert_eq!(
-        movimiento(&db, &e).expect("q"),
-        Movimiento::Hecho("pr 7 discarded (V--1)".to_string())
+        movimiento(&db, &uno(&db, "M-1")).expect("q"),
+        Movimiento::Hecho("pr 7 closed (T--PM-x--1)".to_string())
     );
+    sin_escrito(&db);
 }
 
 #[test]
@@ -277,50 +364,122 @@ fn a_pre_rename_table_gains_the_object_columns_on_connect() {
 }
 
 #[test]
-fn a_ticket_commitment_is_done_only_when_integrated_every_other_step_is_progress() {
+fn an_integrated_ticket_walked_as_typed_events_ends_the_commitment() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let db = base(tmp.path());
-    recibo(&db, "RUST-9--PM-r--1", r#"{"status":"launching"}"#);
-    abrir(&db, "PM-r", "M-4", "claude", TS, Some("ticket:RUST-9")).expect("open");
-    let e = uno(&db, "M-4");
-
-    recibo(&db, "RUST-9--PM-r--1", r#"{"status":"launching"}"#);
-    recibo(&db, "RUST-9B--PM-r--2", r#"{"status":"launching"}"#);
-    assert_eq!(
-        movimiento(&db, &e).expect("q"),
-        Movimiento::Quieto,
-        "same status rewritten or other ticket"
-    );
-
-    // A launch, a discard, a dev that ended without delivering: progress.
-    for (pedido, status) in [
-        ("RUST-9--PM-r--3", "launching"),
-        ("RUST-9--PM-r--3", "descartado"),
-        ("RUST-9--PM-r--4", "sin_entrega"),
-    ] {
-        recibo(&db, pedido, &format!(r#"{{"status":"{status}"}}"#));
-        let Movimiento::Avance(evento, nota) = movimiento(&db, &uno(&db, "M-4")).expect("q") else {
-            panic!("{status} is not progress");
-        };
-        assert_eq!(nota, format!("ticket RUST-9 {status} ({pedido})"));
-        relay_log::compromiso::avanzar(&db, &uno(&db, "M-4"), evento, "2026-12-08 19:00 +0000")
-            .expect("advance");
-        assert_eq!(
-            movimiento(&db, &uno(&db, "M-4")).expect("q"),
-            Movimiento::Quieto
+    let mut db = base(tmp.path());
+    abrir(&db, "PM-r", "M-1", "claude", TS, Some("ticket:RUST-9")).expect("open");
+    for status in ["pending", "lanzado", "en_gate", "verified"] {
+        escribir(
+            &mut db,
+            tmp.path(),
+            "RUST-9--PM-r--1",
+            &doc("RUST-9", "RUST-9--PM-r--1", status),
         );
     }
+    let mut d = doc("RUST-9", "RUST-9--PM-r--1", "registrado");
+    d["pr"] = json!(1);
+    d["pr_head"] = json!(H1);
+    d["pr_repo"] = json!("owner/app");
+    escribir(&mut db, tmp.path(), "RUST-9--PM-r--1", &d);
+    let mut d = doc("RUST-9", "RUST-9--PM-r--1", "firmado");
+    d["pr"] = json!(1);
+    d["pr_head"] = json!(H1);
+    d["pr_repo"] = json!("owner/app");
+    escribir(&mut db, tmp.path(), "RUST-9--PM-r--1", &d);
+    merge_queue(&mut db, "RUST-9--PM-r--1");
+    let mut d = doc("RUST-9", "RUST-9--PM-r--1", "closed");
+    d["pr"] = json!(1);
+    d["pr_head"] = json!(H1);
+    d["pr_repo"] = json!("owner/app");
+    escribir(&mut db, tmp.path(), "RUST-9--PM-r--1", &d);
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-1")).expect("q"),
+        Movimiento::Hecho("ticket RUST-9 integrado (RUST-9--PM-r--1)".to_string())
+    );
+    sin_escrito(&db);
+}
+
+#[test]
+fn ticket_progress_is_avance_and_a_payload_rewrite_is_quiet() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    abrir(&db, "PM-r", "M-4", "claude", TS, Some("ticket:RUST-9")).expect("open");
+
+    // A launch is progress: the watermark moves and the quiet clock restarts.
+    escribir(
+        &mut db,
+        tmp.path(),
+        "RUST-9--PM-r--1",
+        &doc("RUST-9", "RUST-9--PM-r--1", "pending"),
+    );
+    let Movimiento::Avance(evento, nota) = movimiento(&db, &uno(&db, "M-4")).expect("q") else {
+        panic!("a launch is progress");
+    };
+    assert_eq!(nota, "ticket RUST-9 encolado (RUST-9--PM-r--1)");
+    relay_log::compromiso::avanzar(&db, &uno(&db, "M-4"), evento, "2026-12-08 19:00 +0000")
+        .expect("advance");
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-4")).expect("q"),
+        Movimiento::Quieto
+    );
+
+    // The session starting is progress too.
+    escribir(
+        &mut db,
+        tmp.path(),
+        "RUST-9--PM-r--1",
+        &doc("RUST-9", "RUST-9--PM-r--1", "lanzado"),
+    );
+    let Movimiento::Avance(evento, nota) = movimiento(&db, &uno(&db, "M-4")).expect("q") else {
+        panic!("starting work is progress");
+    };
+    assert_eq!(nota, "ticket RUST-9 lanzado (RUST-9--PM-r--1)");
+    relay_log::compromiso::avanzar(&db, &uno(&db, "M-4"), evento, "2026-12-08 19:00 +0000")
+        .expect("advance");
+
+    // Another ticket stays quiet: the prefix is the ticket plus `--`.
+    escribir(
+        &mut db,
+        tmp.path(),
+        "RUST-9B--PM-r--2",
+        &doc("RUST-9B", "RUST-9B--PM-r--2", "pending"),
+    );
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-4")).expect("q"),
+        Movimiento::Quieto,
+        "another ticket"
+    );
+
+    // A payload-only rewrite of the same state registers nothing.
+    let mut d = doc("RUST-9", "RUST-9--PM-r--1", "lanzado");
+    d["reporte"] = json!("informe.md");
+    escribir(&mut db, tmp.path(), "RUST-9--PM-r--1", &d);
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-4")).expect("q"),
+        Movimiento::Quieto,
+        "same state rewritten"
+    );
+
+    // The attempt dying without delivering is progress as well.
+    let mut d = doc("RUST-9", "RUST-9--PM-r--1", "sin_entrega");
+    d["motivo"] = json!("infra");
+    escribir(&mut db, tmp.path(), "RUST-9--PM-r--1", &d);
+    let Movimiento::Avance(evento, nota) = movimiento(&db, &uno(&db, "M-4")).expect("q") else {
+        panic!("a dead attempt is progress");
+    };
+    assert_eq!(nota, "ticket RUST-9 sin_entrega (RUST-9--PM-r--1)");
+    relay_log::compromiso::avanzar(&db, &uno(&db, "M-4"), evento, "2026-12-08 19:00 +0000")
+        .expect("advance");
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-4")).expect("q"),
+        Movimiento::Quieto
+    );
     assert_eq!(
         uno(&db, "M-4").progreso_ts.as_deref(),
         Some("2026-12-08 19:00 +0000"),
         "the quiet clock restarts at the progress"
     );
-
-    recibo(&db, "RUST-9--PM-r--5", r#"{"status":"closed"}"#);
-    assert_eq!(
-        movimiento(&db, &uno(&db, "M-4")).expect("q"),
-        Movimiento::Hecho("ticket RUST-9 integrado (RUST-9--PM-r--5)".to_string())
-    );
+    sin_escrito(&db);
 }
 
 #[test]
