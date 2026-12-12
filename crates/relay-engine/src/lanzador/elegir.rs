@@ -56,8 +56,8 @@ pub fn cola_pendiente(root: &Path) -> Vec<Candidato> {
         .collect();
     out.sort_by(|a, b| {
         let (ta, tb) = (
-            crate::despertar_cuota::parsear_iso(&a.ts).unwrap_or(0.0),
-            crate::despertar_cuota::parsear_iso(&b.ts).unwrap_or(0.0),
+            relay_core::tiempo::parsear_iso(&a.ts).unwrap_or(0.0),
+            relay_core::tiempo::parsear_iso(&b.ts).unwrap_or(0.0),
         );
         ta.partial_cmp(&tb)
             .unwrap_or(std::cmp::Ordering::Equal)

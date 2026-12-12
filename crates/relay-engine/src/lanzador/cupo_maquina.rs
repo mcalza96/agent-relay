@@ -174,7 +174,7 @@ pub fn puede(
     let memo = std::env::temp_dir().join("agent-relay-demanda-memo");
     let turno = crate::contexto::turno_actual(casa.as_deref());
     let ahora = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);
-    let ahora_epoch = crate::despertar_cuota::parsear_iso(ahora.as_str());
+    let ahora_epoch = relay_core::tiempo::parsear_iso(ahora.as_str());
     let ahora_min = crate::lanzables::minutos_de_instante(ahora.as_str());
     let espera = |otra: &str| {
         crate::proyeccion::cupo::demanda_de_otra(

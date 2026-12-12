@@ -247,7 +247,7 @@ fn a_past_quota_mark_requeues_only_its_sessions_and_is_cleared() {
     let marca = json!({"hasta": "2026-12-08T00:00:00+00:00", "sesiones": ["s1"]});
     std::fs::write(inbox.join(".cuota-opencode"), marca.to_string()).unwrap();
     assert_eq!(marcas(&inbox), vec!["opencode".to_string()]);
-    let ahora = relay_engine::despertar_cuota::parsear_iso("2026-12-08T01:00:00+00:00").unwrap();
+    let ahora = relay_core::tiempo::parsear_iso("2026-12-08T01:00:00+00:00").unwrap();
     let fuera = reanudar(
         &inbox,
         "opencode",

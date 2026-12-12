@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use super::reserva::escribir;
 use super::tick::qdir;
-use crate::despertar_cuota::{cuota_reencolados, parsear_iso};
+use crate::despertar_cuota::cuota_reencolados;
 
 /// Prefix of the `<inbox>/.cuota-<harness>` marks.
 pub const CUOTA_PREFIJO: &str = ".cuota-";
@@ -71,7 +71,7 @@ pub fn reanudar(root: &Path, harness: &str, ahora: f64, stamp: &str, cuando: &st
     let Some(hasta) = marca
         .get("hasta")
         .and_then(Value::as_str)
-        .and_then(parsear_iso)
+        .and_then(relay_core::tiempo::parsear_iso)
     else {
         return Vec::new();
     };

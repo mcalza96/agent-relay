@@ -110,3 +110,69 @@ fn each_projection_reader_is_defined_only_by_its_owner() {
         violations.join("\n")
     );
 }
+
+/// Single time primitives (NR-ENGINE-DESPERTAR): one definition each in
+/// `relay-core/src/tiempo.rs`, the same shape as the acceptance `rg` over
+/// `crates/relay-engine/src crates/relay-cli/src crates/relay-core/src`.
+/// Only the three measured trees are scanned: same-name helpers in other
+/// crates (`relay-log`'s `instante_de`, `relay-observe`'s civil dates) are
+/// different functions in another domain and stay out of this table.
+const TIEMPO: &[&str] = &[
+    "parsear_iso",
+    "iso_segundos",
+    "parsear_estampa",
+    "waketime_de",
+    "instante_de",
+    "civil_desde_dias",
+    "ahora_iso",
+];
+
+#[test]
+fn each_tiempo_primitive_is_defined_only_in_tiempo() {
+    let root = workspace_root();
+    let mut files = vec![];
+    for arbol in ["relay-engine/src", "relay-cli/src", "relay-core/src"] {
+        collect_rs(&root.join("crates").join(arbol), &mut files);
+    }
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    let mut owner_hits: Vec<&str> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Ok(text) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        for (i, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for name in TIEMPO {
+                if defines(line, name) {
+                    if rel == "relay-core/src/tiempo.rs" {
+                        if !owner_hits.contains(name) {
+                            owner_hits.push(name);
+                        }
+                    } else {
+                        violations.push(format!("{rel}:{}: fn {name} outside its owner", i + 1));
+                    }
+                }
+            }
+        }
+    }
+    for name in TIEMPO {
+        assert!(
+            owner_hits.contains(name),
+            "owner of {name} defines no `fn {name}` (stale table?)"
+        );
+    }
+    assert!(
+        violations.is_empty(),
+        "duplicate time definitions:\n{}",
+        violations.join("\n")
+    );
+}

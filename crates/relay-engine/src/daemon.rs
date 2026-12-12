@@ -1,4 +1,4 @@
-//! Motor tick (RUST-50): one pass over every registered project.
+//! Motor tick: one pass over every registered project.
 //!
 //! Each tick writes a heartbeat per project, warns the PO of a project
 //! silent for more than N minutes (once, plus once on recovery), drains
@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use relay_config::leer_registro;
 use relay_core::reloj::FuenteReposo;
+use relay_core::tiempo::instante_de;
 
-use crate::instalacion::{instante_de, DIR_ESTADO};
+use crate::instalacion::DIR_ESTADO;
 use crate::plazos::{Accion, Arriendo, Plazo, Plazos};
 
 /// Default silence before warning the PO, in minutes.
@@ -83,11 +84,11 @@ pub struct Tick<'a> {
     pub relay_procesos: usize,
     /// Storm alarm threshold (config `relay_procesos_alarma`).
     pub relay_umbral: usize,
-    /// Legacy Python pass (`relay barrido --pass`); `None` skips the step.
+    /// Legacy pass (`relay barrido --pass`); `None` skips the step.
     pub legacy: Option<crate::legacy_pass::LegacyPass<'a>>,
-    /// Receipts already in main (RUST-65 B); `None` skips the step.
+    /// Receipts already in main; `None` skips the step.
     pub reconciliar: Option<&'a mut dyn crate::reconciliar::Paso>,
-    /// Motor rules: integrate, register, resume (RUST-65 C); `None` skips.
+    /// Motor rules: integrate, register, resume; `None` skips.
     pub motor: Option<&'a mut dyn crate::reconciliar::Paso>,
 }
 
@@ -434,8 +435,8 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             }
         }
         ms_drenar += marca_drenar.elapsed();
-        // 3b. Receipts merged outside `mergear` close or discard (RUST-65 B);
-        // 3c. then the motor rules advance the open ones (RUST-65 C).
+        // 3b. Receipts merged outside `mergear` close or discard;
+        // 3c. then the motor rules advance the open ones.
         for paso in [reconciliar.as_deref_mut(), motor.as_deref_mut()]
             .into_iter()
             .flatten()

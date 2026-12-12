@@ -5,8 +5,9 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use relay_core::tiempo::instante_de;
 use relay_engine::daemon::{tick, Avisar, ReporteTick, Tick};
-use relay_engine::instalacion::{instante_de, plist, proyectos_de};
+use relay_engine::instalacion::{plist, proyectos_de};
 use std::path::{Path, PathBuf};
 
 /// Recorded alarms: `(ticket, event, text)`.

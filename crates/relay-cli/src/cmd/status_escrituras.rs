@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use relay_board::{escribir, filas, mando, reunir};
 
-use crate::status::{ahora_iso, cargar_decisiones, diferencias, gestion_raiz, sellos, tablero_de};
+use crate::status::{cargar_decisiones, diferencias, gestion_raiz, sellos, tablero_de};
 
 /// Records one hand decision as a `ticket.decidido` event (FUENTE-UNICA
 /// step 2): the event is the decision; the STATUS cell is regenerated
@@ -30,7 +30,7 @@ fn registrar_decision(
         ticket,
         estado,
         nota,
-        &ahora_iso(),
+        &relay_core::entorno::now_stamp(),
         "relay-status",
         &format!("{origen}#{n}"),
     )
@@ -436,7 +436,7 @@ fn seed_legacy_decisions(gestion: &Path) -> Result<(), String> {
     for (ticket, estado, celda) in &candidatas {
         let (fecha, nota) = split_decision_cell(estado, celda);
         let ts = if fecha.is_empty() {
-            ahora_iso()
+            relay_core::entorno::now_stamp()
         } else {
             format!("{fecha}T00:00:00Z")
         };

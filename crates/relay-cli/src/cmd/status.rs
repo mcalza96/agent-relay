@@ -57,11 +57,6 @@ pub(crate) fn sellos() -> (String, String) {
     (actualizado, hoy)
 }
 
-/// Current instant in RFC 3339 (`Sistema`), for event timestamps.
-pub(crate) fn ahora_iso() -> String {
-    Sistema.ahora().as_str().to_string()
-}
-
 /// Latest hand decisions of the gestion (`ticket.decidido` events in
 /// `inbox/.relay/eventos.db`); empty while the gestion has no base yet.
 pub(crate) fn cargar_decisiones(

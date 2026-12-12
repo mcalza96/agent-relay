@@ -1,11 +1,10 @@
-//! Deadlines with a sleep-discounted monotonic clock (RUST-50).
+//! Deadlines with a sleep-discounted monotonic clock.
 //!
-//! Ports `core/consumer.py` lease decisions and `launcher/deadline_tick.py`.
 //! All decisions are pure over an injected `ahora`; effects (killing the
 //! owner, writing the lease file) stay with the caller, so tests inject
-//! fakes exactly like the Python ones. Fired and escalated deadlines persist
-//! in a state file: each deadline fires once and escalates once even when
-//! the process restarts between ticks.
+//! fakes. Fired and escalated deadlines persist in a state file: each
+//! deadline fires once and escalates once even when the process restarts
+//! between ticks.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BinaryHeap, HashMap};
@@ -25,8 +24,8 @@ pub struct Arriendo {
 impl Arriendo {
     /// Parses a lease file; `None` on missing, corrupt or shapeless content.
     ///
-    /// Same shape rule as Python: a dict with an integer `pid` and a
-    /// numeric `fin`; anything else is no lease.
+    /// Shape rule: a dict with an integer `pid` and a numeric `fin`;
+    /// anything else is no lease.
     #[must_use]
     pub fn leer(camino: &Path) -> Option<Self> {
         let texto = std::fs::read_to_string(camino).ok()?;
@@ -60,7 +59,7 @@ pub enum Causa {
 }
 
 impl Causa {
-    /// Same words Python logs (`relevo g=N (causa)`).
+    /// Log words of a takeover (`relevo g=N (causa)`).
     #[must_use]
     pub fn texto(self) -> &'static str {
         match self {
@@ -222,7 +221,7 @@ impl Plazos {
     /// Registers the leases seen on disk; drops the ones gone.
     ///
     /// A rewritten lease (another end) is a new deadline: its fire and
-    /// escalation memory resets, exactly like a fresh `adquirir_plazo`.
+    /// escalation memory resets, exactly like a fresh [`adquirir`].
     pub fn registrar(&mut self, vistos: Vec<Plazo>) {
         self.pendientes.clear();
         let mut vivos = HashMap::new();

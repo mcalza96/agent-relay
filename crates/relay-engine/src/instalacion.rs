@@ -1,5 +1,4 @@
-//! Install surface of the daemon (RUST-50): instant format, log cap,
-//! plist preview and registry decode.
+//! Install surface of the daemon: log cap, plist preview and registry decode.
 //!
 //! Printing and reading only. The real install (`relay motor instalar`
 //! without `--seco`) writes one plist per machine; the dev never runs it.
@@ -9,10 +8,10 @@ use std::path::{Path, PathBuf};
 
 use relay_config::leer_registro;
 
-/// Label of the motor job (RUST-50).
+/// Label of the motor job.
 pub const MOTOR_LABEL: &str = "cl.jitdata.relay.motor";
 
-/// Label of the retired Python job (RUST-53A2).
+/// Label of the retired Python job.
 pub const LEGACY_LABEL: &str = "cl.jitdata.relay.fondo";
 
 /// Motor state inside `<gestion>/.sesiones/`.
@@ -20,34 +19,6 @@ pub const DIR_ESTADO: &str = "motor";
 
 /// Cap of the daemon log, in lines.
 pub const TOPE_LOG: usize = 2000;
-
-/// Days to civil date (Howard Hinnant, reverse of the wall clock).
-fn civil_desde_dias(dias: i64) -> (i64, u32, u32) {
-    let z = dias + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
-/// Epoch seconds to `YYYY-MM-DDTHH:MM:SSZ`.
-#[must_use]
-pub fn instante_de(ahora: f64) -> String {
-    let secs = ahora as i64;
-    let (y, m, d) = civil_desde_dias(secs.div_euclid(86400));
-    let resto = secs.rem_euclid(86400);
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
-        resto / 3600,
-        resto % 3600 / 60,
-        resto % 60
-    )
-}
 
 /// Trims a log to its last `tope` lines, best-effort.
 pub fn recortar_log(camino: &Path, tope: usize) {
@@ -139,20 +110,20 @@ pub enum InstallAction {
         /// Installed plist.
         dest: PathBuf,
     },
-    /// Unloads the legacy Python plist with launchd (best-effort).
+    /// Unloads the retired job's plist with launchd (best-effort).
     UnloadLegacy {
         /// Installed plist.
         dest: PathBuf,
     },
-    /// Removes the legacy Python plist.
+    /// Removes the retired job's plist.
     RemoveLegacy {
         /// Installed plist.
         dest: PathBuf,
     },
 }
 
-/// Full install plan (RUST-53A2): the motor plist goes in, and with
-/// `remove_legacy` the Python job goes out. Pure: tests snapshot it.
+/// Full install plan: the motor plist goes in, and with
+/// `remove_legacy` the retired job goes out. Pure: tests snapshot it.
 #[must_use]
 pub fn install_plan(
     home: &Path,

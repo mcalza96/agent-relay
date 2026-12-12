@@ -218,7 +218,7 @@ fn waketime() -> Option<String> {
     if !salida.status.success() {
         return None;
     }
-    relay_engine::reposo_macos::waketime_de(&String::from_utf8_lossy(&salida.stdout))
+    relay_core::tiempo::waketime_de(&String::from_utf8_lossy(&salida.stdout))
 }
 
 fn pmset() -> Option<String> {
@@ -336,7 +336,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 motor: Some(&mut reglas),
             });
             let linea = serde_json::json!({
-                "ts": relay_engine::instalacion::instante_de(ahora),
+                "ts": relay_core::tiempo::instante_de(ahora),
                 "dur_ms": inicio.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
                 "ms": reporte.ms,
                 "efectos_ok": reporte.efectos_ok,

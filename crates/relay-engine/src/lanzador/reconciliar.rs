@@ -72,7 +72,7 @@ pub fn reconciliar(r: &mut impl Reconcilio, root: &Path, ahora: f64) {
         }
         // The entry timestamp is the row `ts` (or the file mtime for a
         // file-only claim): the same clock the file walk read, in seconds.
-        let mtime = crate::despertar_cuota::parsear_iso(&ts);
+        let mtime = relay_core::tiempo::parsear_iso(&ts);
         let vencida = vencida(
             LIMITE_CLI_S,
             ahora,
