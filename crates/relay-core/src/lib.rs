@@ -30,6 +30,7 @@ pub use ids::{
 };
 pub use invariantes::{invariantes, Violacion};
 pub use legacy::Desconocido;
+pub use reloj::{epoch_of, fmt_cuando};
 pub use transicion::{aplicar, Rechazo, Transicion};
 
 use schemars::JsonSchema;

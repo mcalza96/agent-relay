@@ -16,7 +16,6 @@ pub mod envio;
 pub mod evidencia;
 pub mod identidad;
 pub mod limpieza;
-pub mod obligaciones;
 pub mod resuelto;
 pub mod ruteo;
 pub mod terminados;
@@ -27,7 +26,6 @@ pub use autorizacion::{Decision, Denegado, Marca, Tipo};
 pub use drenar::Reporte;
 pub use dueno::{es_pregunta, etiqueta_dueno};
 pub use identidad::{desde_sesion, Resolucion};
-pub use obligaciones::{buzon_para, epoch_of, fmt_cuando, plazo_secs, vigente, Obligacion};
 pub use resuelto::{referencia_de, Evidencia};
 pub use ruteo::{Clase, Modo};
 

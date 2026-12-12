@@ -212,7 +212,7 @@ pub fn pasar_terminados(
     registros.sort_by(|a, b| a.sesion.cmp(&b.sesion));
     let gestion = gestion_de(raiz);
     let tope = tope_job_ms(raiz);
-    let cuando = crate::obligaciones::fmt_cuando(ahora_ms.div_euclid(1000));
+    let cuando = relay_core::fmt_cuando(ahora_ms.div_euclid(1000));
     let dia = cuando.get(..10).unwrap_or(&cuando).to_string();
     let cola = raiz.join(".lanzar");
     let mut hechos: HashSet<String> = leer_marcas(&cola.join(AVISO_DEV));

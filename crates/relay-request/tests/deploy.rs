@@ -3,7 +3,7 @@
 //! `_repo` cases of `scripts/tests/test_gh_cuota.py`.
 #![allow(clippy::unwrap_used)]
 
-use relay_avisos::obligaciones::epoch_of;
+use relay_core::epoch_of;
 use relay_core::testkit::github::FalsoGitHub;
 use relay_request::deploy;
 use serde_json::json;

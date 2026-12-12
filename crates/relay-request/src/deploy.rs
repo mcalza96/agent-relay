@@ -7,8 +7,8 @@
 //!
 //! A repo with no hosted deploy answers `sin_estado` / 0 and nothing changes.
 
-use relay_avisos::obligaciones::epoch_of;
 use relay_core::entorno::GitHub;
+use relay_core::epoch_of;
 use serde_json::{json, Map, Value};
 
 const PALABRAS_CUPO: [&str; 5] = [
