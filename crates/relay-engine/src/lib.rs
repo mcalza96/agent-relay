@@ -85,6 +85,7 @@ pub mod retoque;
 pub mod revisar;
 pub mod revisar_aplicar;
 pub mod rotar;
+pub mod sondeo;
 pub mod stuck;
 pub mod supervisor;
 pub mod trabados_pase;

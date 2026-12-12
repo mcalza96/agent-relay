@@ -556,3 +556,28 @@ pub fn pendientes_de(base: &Connection, para: &str, limite: i64) -> Result<Value
     )?;
     Ok(json!({"para": para, "pendientes": filas}))
 }
+
+/// Event kinds that only record reading or bookkeeping: they say nothing new
+/// happened, so a state probe repeated across them is still polling.
+const SIN_NOVEDAD: &[&str] = &[
+    "mensaje.ack",
+    "mensaje.archivado",
+    "mensaje.anotado",
+    "aviso.visto",
+    "aviso.despertado",
+];
+
+/// Highest event id that records something new (a message, a receipt, a
+/// gate, a lifecycle step): the world mark of the anti-polling rule.
+pub fn marca_novedad(base: &Connection) -> Result<i64, Error> {
+    let marcadores = SIN_NOVEDAD
+        .iter()
+        .map(|_| "?")
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(base.query_row(
+        &format!("SELECT COALESCE(MAX(id), 0) FROM eventos WHERE tipo NOT IN ({marcadores})"),
+        rusqlite::params_from_iter(SIN_NOVEDAD.iter()),
+        |f| f.get(0),
+    )?)
+}

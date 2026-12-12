@@ -81,6 +81,7 @@ mod resuelto_paridad;
 mod revisar;
 mod revisar_aplicar;
 mod single_binary_layout;
+mod sondeo;
 mod stuck;
 mod supervisor;
 mod trabados_pase;

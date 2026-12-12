@@ -539,6 +539,8 @@ One mailbox per PM so they can tell each other what they need to know
   ack <inbox> <mailbox> M-N...      mark as read, after acting
   check <inbox>                     messages left unread
   retract <inbox> M-N               withdraw an open [encargo]
+  sondeo <inbox> --sesion S --comando CMD
+                                    ok, or `sondeo <s>`: same state probe, no news (guard)
   traza <inbox> <mailbox> M-N       where a message got: written, decision, wake, seen, read
   lanzar <inbox> --pm PM-x --ticket ID --prompt <path> --repo <app> [--retry --causa CAUSA] [--linea L]
                                     queue a dev; the launcher starts it, never by hand
@@ -565,6 +567,7 @@ pub fn is_native(args: &[String]) -> bool {
                     | "check"
                     | "retract"
                     | "relevada"
+                    | "sondeo"
                     | "lanzar"
                     | "traza"
                     | "avisar"
@@ -608,6 +611,25 @@ pub fn run(args: &[String]) -> i32 {
             (Some(root), Some(sesion)) => crate::inbox_relevada::run(root, sesion),
             _ => usage(),
         },
+        Some("sondeo") => match (
+            args.pos.first(),
+            args.flags.get("--sesion"),
+            args.flags.get("--comando"),
+        ) {
+            (Some(root), Some(sesion), Some(cmd)) => sondeo(root, sesion, cmd),
+            _ => usage(),
+        },
         _ => usage(),
     }
+}
+
+/// `inbox sondeo <inbox> --sesion S --comando CMD`: `ok`, or `sondeo <s>`
+/// when the session repeats a state probe with no news (SONDEO).
+fn sondeo(root: &str, sesion: &str, cmd: &str) -> i32 {
+    let ahora = relay_core::entorno::epoch_now();
+    match relay_engine::sondeo::revisar(Path::new(root), sesion, cmd, ahora) {
+        relay_engine::sondeo::Veredicto::Pasa => println!("ok"),
+        relay_engine::sondeo::Veredicto::Repetida { hace } => println!("sondeo {hace:.0}"),
+    }
+    0
 }

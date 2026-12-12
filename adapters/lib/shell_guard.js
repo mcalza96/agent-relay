@@ -564,6 +564,28 @@ export function enforceMergearSoloPo(root, event, projectDir) {
   throw new Error(`bloqueado: mergear-solo-po (${rol.rol}, ${rol.detalle}). Solo PO/dueño ejecuta mergear.`);
 }
 
+// SONDEO (12-12): repetir la misma consulta de estado sin novedad es sondear.
+// La decisión vive en el binario (`relay inbox sondeo`); si falla, se abstiene.
+export function enforceSondeo(root, event) {
+  const command = event?.input?.command || "";
+  if (!command) return;
+  const sessionID = event.sessionID || "unknown";
+  let salida;
+  try {
+    const relay = fileURLToPath(new URL("../../bin/relay", import.meta.url));
+    salida = execFileSync(relay, ["inbox", "sondeo", root, "--sesion", sessionID, "--comando", command],
+      { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    return;
+  }
+  const m = salida.match(/^sondeo\s+(\d+)/);
+  if (!m) return;
+  logBloqueo(root, sessionID, command, "sondeo", `${m[1]}s`);
+  throw new Error(`bloqueado: sondeo (misma consulta hace ${m[1]} s, sin novedad desde entonces). ` +
+    `No sondees ni narres la espera: termina el turno. El buzón te despierta cuando algo cambie ` +
+    `(mensaje, entrega, gate, merge); nadie lee el texto entre turnos.`);
+}
+
 // Reglas de shell movidas desde el guard: se llaman solo desde el despachante.
 
 function sesionPmReclamado(root, sessionID) {
@@ -642,6 +664,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   enforceServidor(root, event, dir);
   enforceSleep(root, event);
   enforceEsperaVacia(root, event);
+  enforceSondeo(root, event);
   enforceGit(root, event, dir);
   enforceCopiaRepo(root, event);
   enforceLaunchctl(root, event);

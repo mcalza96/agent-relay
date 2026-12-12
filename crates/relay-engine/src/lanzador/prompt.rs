@@ -18,8 +18,6 @@ pub struct Contexto<'a> {
     pub aviso_pm: &'a str,
     /// The `dev_worktree` helper invocation.
     pub helper: &'a str,
-    /// Absolute path of `references/pr-preview.md`.
-    pub ref_preview: &'a str,
     /// `Some(close command)` for a read-only ticket.
     pub solo_lectura: Option<&'a str>,
 }
@@ -88,16 +86,16 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              en gestión citando ese SHA y regístralo antes de declarar reported (entregar rechaza un reporte que \
              falte o no cite el SHA):\n{helper} entregar {root} --pedido {id} --commit <SHA>\n\
              No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` \
-             del reporte y el PO lo muestra al dueño. No hagas push, PR ni merge. El PM verifica, sube la rama y \
-             abre el PR; el PO presenta localhost con los cambios al dueño y autoriza/ejecuta el merge. \
-             El PO registra PR/preview mediante {helper} registrar-preview ({preview}). \
-             Después ejecuta el cierre único que apaga el preview y retira worktree/rama con gate integrado verde; \
-             el dev conserva su worktree hasta ese cierre y no crea previews duplicados. \
-             Los stashes se comparten entre worktrees: no los uses.\n",
+             del reporte y el PO lo muestra al dueño. No hagas push, PR, merge ni preview; conserva tu worktree. \
+             Los stashes se comparten entre worktrees: no los uses.\n\
+             Ahorro (12-12): no escribas texto entre herramientas, nadie lo lee; tu salida es el commit, el \
+             reporte y el aviso. Corre los tests de lo que tocaste mientras iteras, pero no los repitas «para la \
+             evidencia» antes de entregar: `entregar` corre la selección afectada sobre tu commit y su fila del \
+             gate es la evidencia. Antes de entregar corre `{helper} entregar {root} --pedido {id} --commit <SHA> \
+             --revisar`: lista todas las reglas del reporte que fallan de una vez.\n",
             rama = c.rama,
             helper = c.helper,
             root = c.root,
-            preview = c.ref_preview,
         )),
     }
     texto
@@ -123,7 +121,6 @@ mod pruebas {
             base: "main",
             aviso_pm: "/s/bin/relay inbox send",
             helper: "/s/bin/relay dev_worktree",
-            ref_preview: "--pr N",
             solo_lectura: None,
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
