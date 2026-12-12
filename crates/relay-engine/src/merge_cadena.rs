@@ -159,6 +159,7 @@ pub fn puerta_completa(g: &PuertaMerge, fusion: &str, base: &str, desde: Option<
         class: "mejora".to_string(),
         stage: Some("mergear".to_string()),
         seleccion_desde: desde.map(str::to_string),
+        candados_ok: g.candados_ok.clone(),
         ..FullRequest::default()
     };
     let primera = |d: &str| {
@@ -202,6 +203,9 @@ pub struct PuertaMerge<'a> {
     pub tool: &'a Path,
     pub numero: u64,
     pub ticket: Option<String>,
+    /// The `candados-ok` seal over this head, when enqueued/authorized
+    /// with one: a merge changing gate keys against main needs it.
+    pub candados_ok: Option<String>,
 }
 
 /// What the row ahead says to a chain built on `base` (`turno_fila`).

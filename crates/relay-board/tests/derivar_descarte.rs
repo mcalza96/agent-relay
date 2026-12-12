@@ -67,3 +67,20 @@ fn ticket_with_a_live_attempt_derives_in_progress() {
         )
     );
 }
+
+/// Discarded attempts and then a `closed` receipt whose commit is in main:
+/// the integration decides, the ticket is `closed` (12-12: PODA-PAREJA,
+/// RELEVO-REWORK and seven more derived `pending` after merging).
+#[test]
+fn a_closed_receipt_in_main_closes_the_ticket_past_discarded_attempts() {
+    let mut t = tablero(
+        vec![
+            ("Q-1", "T-1", "descartado"),
+            ("Q-2", "T-1", "descartado"),
+            ("Q-3", "T-1", "closed"),
+        ],
+        vec![],
+    );
+    t.recibos.get_mut("Q-3").expect("Q-3").en_main = true;
+    assert_eq!(derivar_ticket(&t, "T-1", "pending", &|_| 1).0, "closed");
+}

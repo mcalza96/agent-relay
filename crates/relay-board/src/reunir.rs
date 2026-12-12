@@ -199,10 +199,12 @@ pub fn derivar_ticket(
         .recibos
         .values()
         .filter(|r| r.ticket == ticket)
+        // A discarded or superseded attempt never decides the state; a
+        // `closed` receipt is the integration itself and stays.
         .filter(|r| {
-            !relay_log::consultas::es_final(
-                r.datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
-            )
+            let status = r.datos.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            !relay_log::consultas::es_final(status)
+                || relay_log::consultas::normalizar(status) == "closed"
         })
         .map(|r| Entrega {
             id: r.id.clone(),
