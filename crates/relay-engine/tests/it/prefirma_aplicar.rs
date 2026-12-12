@@ -131,8 +131,15 @@ fn un_conflicto_devuelve_la_pr_al_pm_y_no_avisa_al_po() {
         "{pm}"
     );
     assert!(!root.join("PO.md").exists());
-    let datos: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&recibo).unwrap()).unwrap();
+    // FUENTE-UNICA-R4: the prefirma stamp lands in the row, not a file.
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo("T-1--PM-x--1").unwrap();
+    let docs = relay_log::mostrar_recibos(Some(&base), root, &[pid]).unwrap();
+    let datos: serde_json::Value = docs
+        .get("T-1--PM-x--1")
+        .cloned()
+        .flatten()
+        .expect("projected receipt");
     assert!(
         datos["prefirma"]["detalles"]
             .as_array()

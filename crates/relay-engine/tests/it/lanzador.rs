@@ -206,8 +206,12 @@ fn a_claimed_request_moves_to_claim_and_a_repeated_block_writes_nothing() {
     let ruta = reclamar(&inbox, &mut c, 4242, "2026-12-08T00:00:02Z").unwrap();
     assert_eq!(ruta, q.join(format!("{id}.json.claim")));
     assert!(!q.join(format!("{id}.json")).exists());
-    let v: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
+    // FUENTE-UNICA-R4: the claim is a row transition; read the row document.
+    let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+    let v: serde_json::Value = relay_log::mostrar_recibo(&base, &inbox, &pid)
+        .unwrap()
+        .expect("claim row");
     assert_eq!(
         (
             v["status"].as_str(),
@@ -253,9 +257,12 @@ fn a_past_quota_mark_requeues_only_its_sessions_and_is_cleared() {
     );
     assert_eq!(fuera, vec!["P1".to_string()]);
     assert!(marcas(&inbox).is_empty());
-    let nuevo = q.join("T1--PM-a--20261208010000-cuota-P1.json");
-    let v: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(nuevo).unwrap()).unwrap();
+    // FUENTE-UNICA-R4: the requeue is a row, not a `.json` file.
+    let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo("T1--PM-a--20261208010000-cuota-P1").unwrap();
+    let v: serde_json::Value = relay_log::mostrar_recibo(&base, &inbox, &pid)
+        .unwrap()
+        .expect("requeued row");
     assert_eq!(
         (
             v["status"].as_str(),

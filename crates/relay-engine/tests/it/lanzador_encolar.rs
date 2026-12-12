@@ -79,14 +79,25 @@ fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool, cause: Option<&'a str>
     }
 }
 
+/// Queue names from the single enumeration (FUENTE-UNICA-R4: rows, not
+/// files — `show_queue` names are `<id><suffix>` exactly like the old walk).
 fn cola(root: &Path, sufijo: &str) -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(root.join(".lanzar"))
-        .unwrap()
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    let mut v: Vec<String> = relay_log::show_queue(base.as_ref(), root)
+        .into_iter()
+        .map(|e| e.name)
         .filter(|n| n.ends_with(sufijo))
         .collect();
     v.sort();
     v
+}
+
+/// Current receipt document of `id` (row first, legacy gaps inside relay-log).
+fn fila(root: &Path, id: &str) -> Value {
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+    let docs = relay_log::mostrar_recibos(base.as_ref(), root, &[pid]).unwrap();
+    docs.get(id).cloned().flatten().unwrap()
 }
 
 #[test]
@@ -97,11 +108,10 @@ fn writes_the_request_with_its_id_and_fields() {
     std::fs::write(&epic, "TO: dev T-1\n").unwrap();
     let id = encolar(&pedido(&m, epic.to_str().unwrap(), false, None), &Caido).unwrap();
     assert!(id.starts_with("T-1--PM-x--"), "{id}");
-    let datos: Value = serde_json::from_str(
-        &std::fs::read_to_string(m.root.join(format!(".lanzar/{id}.json"))).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(datos["status"], "pending");
+    let datos: Value = fila(&m.root, &id);
+    // FUENTE-UNICA-R4: one row now — enqueue writes `pending`, then the
+    // encolado transition lands on the same `.json` row.
+    assert_eq!(datos["status"], "encolado");
     assert_eq!(datos["ticket"], "T-1");
     assert_eq!(datos["from"], "PM-x");
     assert_eq!(datos["project"], json!(m.project));
@@ -138,21 +148,19 @@ fn retry_enqueues_and_supersedes_the_blocked_request() {
     let nuevo = encolar(&pedido(&m, p, true, Some("bug-flujo")), &Caido).unwrap();
     assert_ne!(nuevo, viejo);
     assert_eq!(cola(&m.root, ".json"), vec![format!("{nuevo}.json")]);
-    let datos = std::fs::read_to_string(m.root.join(format!(".lanzar/{nuevo}.json"))).unwrap();
+    let datos = fila(&m.root, &nuevo);
     assert!(
-        !datos.contains("expected"),
+        datos.get("expected").is_none(),
         "no epic folder, no expected: {datos}"
     );
-    let recibo = std::fs::read_to_string(m.root.join(format!(".lanzar/{viejo}.delivery")))
-        .unwrap_or_default();
+    let recibo = fila(&m.root, viejo).to_string();
     assert!(
         recibo.contains("superseded") && recibo.contains(&nuevo),
         "{recibo}"
     );
-    let propio = std::fs::read_to_string(m.root.join(format!(".lanzar/{nuevo}.delivery")))
-        .unwrap_or_default();
-    assert!(
-        propio.contains("\"encolado\""),
+    let propio = fila(&m.root, &nuevo);
+    assert_eq!(
+        propio["status"], "encolado",
         "a retry gets its own encolado receipt: {propio}"
     );
 }
@@ -275,10 +283,7 @@ fn a_retry_stores_its_cause_in_the_superseded_receipt_and_event() {
     .unwrap();
     let p = m.prompt.to_str().unwrap();
     let nuevo = encolar(&pedido(&m, p, true, Some("rojo-dev")), &Caido).unwrap();
-    let recibo: Value = serde_json::from_str(
-        &std::fs::read_to_string(m.root.join(format!(".lanzar/{viejo}.delivery"))).unwrap(),
-    )
-    .unwrap();
+    let recibo: Value = fila(&m.root, viejo);
     assert_eq!(recibo["status"], "superseded");
     assert_eq!(recibo["superseded_by"], json!(nuevo));
     assert_eq!(recibo["causa"], "rojo-dev");

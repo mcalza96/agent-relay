@@ -191,8 +191,11 @@ fn recording_a_session_logs_it_once_takes_the_receipt_and_refuses_a_second_sessi
             && !log.contains("_path")
     );
     assert!(!claim.exists());
-    let r: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(q.join("P1.delivery")).unwrap()).unwrap();
+    // FUENTE-UNICA-R4: registrar projects the row only.
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(&root)).unwrap();
+    let pid_ef = relay_core::ids::PedidoId::nuevo("P1").unwrap();
+    let docs_ef = relay_log::mostrar_recibos(Some(&base), &root, &[pid_ef]).unwrap();
+    let r: serde_json::Value = docs_ef.get("P1").cloned().flatten().expect("receipt row");
     assert_eq!(
         (
             r["status"].as_str(),

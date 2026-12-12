@@ -194,11 +194,8 @@ pub fn estado_pedido(
     // The caller may hand the receipt it already read (legacy ids, ticket-only).
     let recibo = match recibo_dado {
         Some(r) => Some(r.clone()).filter(Value::is_object),
-        None => pid.and_then(|p| {
-            let id = relay_core::ids::PedidoId::nuevo(p).ok()?;
-            let base = relay_log::conectar(&relay_log::ruta_db(root)).ok()?;
-            relay_log::mostrar_recibo(&base, root, &id).ok().flatten()
-        }),
+        // FUENTE-UNICA-R4: shared reader (row first, legacy gaps inside relay-log).
+        None => pid.and_then(|p| crate::receipt_base::show(root, p)),
     };
     let gate_vivo = || en_gate(&gestion, pid, ticket);
     let lanzado = || {

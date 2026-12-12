@@ -733,10 +733,12 @@ fn proyectar(
     cuando: &str,
 ) -> Result<Value, String> {
     let pid = relay_core::ids::PedidoId::nuevo(id).map_err(|e| e.to_string())?;
+    // FUENTE-UNICA-R4: read through the shared reader before opening the
+    // base (which would create it): row first, legacy file gaps inside
+    // relay-log answer for never-projected receipts.
+    let mut actual =
+        crate::receipt_base::show(inbox, id).ok_or_else(|| format!("{id}: sin recibo"))?;
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
-    let mut actual = relay_log::mostrar_recibo(&base, inbox, &pid)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("{id}: sin recibo"))?;
     let mapa = actual.as_object_mut().ok_or("recibo sin objeto")?;
     for clave in quitar {
         mapa.remove(*clave);
