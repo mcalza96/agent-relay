@@ -8,6 +8,7 @@
 //! INTEGRAR-SIN-AUTOBLOQUEO: the receipt writer and `registrar` take the same
 //! non-reentrant lock).
 
+use crate::args::flag;
 use relay_avisos::envio::{enviar, Envio};
 use relay_config::roles;
 use relay_core::entorno::Sistema;
@@ -244,12 +245,6 @@ pub fn integrar(root: &Path, id: &str, repo: &Path) -> Result<Value, String> {
         proyectado = recibo_escritor::leer_recibo(root, id).unwrap_or(proyectado);
     }
     Ok(proyectado)
-}
-
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
 }
 
 /// `args` start at `integrar`.

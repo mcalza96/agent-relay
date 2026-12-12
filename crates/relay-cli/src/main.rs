@@ -20,6 +20,8 @@ mod archivar_cola;
 mod archivar_piernas;
 #[path = "cmd/archivar_tableros.rs"]
 mod archivar_tableros;
+#[path = "cmd/args.rs"]
+mod args;
 #[path = "cmd/avisos.rs"]
 mod avisos;
 #[path = "cmd/away.rs"]

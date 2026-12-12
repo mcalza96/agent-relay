@@ -873,7 +873,7 @@ impl Paso for PasoMotor<'_> {
         if !cfg.as_ref().is_some_and(|c| c.motor == Some(true)) {
             return SalidaPaso::default();
         }
-        let po = crate::daemon::po_de(repo);
+        let po = relay_config::po_de_upper(repo);
         let recibos: Vec<(String, Value)> = crate::proyeccion::recibos::recibos_con_ruta(inbox)
             .into_iter()
             .filter(|(_, _, d)| texto(d, "project").is_some_and(|p| mismo_repo(p, repo)))

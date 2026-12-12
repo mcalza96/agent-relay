@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use crate::lineas::{destino, leer, registro_activo, GitCliLinea};
 use crate::lineas_cierre::pendientes;
-use crate::lineas_sync::{ancestro, en_linea};
+use crate::lineas_sync::en_linea;
 
 /// Requests a line integrates before its PR must open (`records.TOPE_LINEA`).
 pub const TOPE_LINEA: usize = 5;
@@ -145,7 +145,7 @@ pub fn integrar(
     let rama = texto(&ln, "branch");
     let ticket = if ticket.is_empty() { id } else { ticket };
     let head = correr(dir, &["rev-parse", "HEAD"])?;
-    if !ancestro(dir, tip, &head)? {
+    if !relay_git::ancestro_cli(dir, tip, &head)? {
         en_linea(&ln)?;
         let ocupados = pendientes(root, nombre)
             .iter()

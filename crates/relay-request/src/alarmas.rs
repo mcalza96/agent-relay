@@ -24,7 +24,7 @@ pub trait Mundo {
     fn main_actual(&self, p: &Entrada) -> Option<String>;
     /// Wake the queue drainer after a row changed.
     fn despertar_cola(&self, gestion: &Path);
-    fn ahora(&self) -> (f64, String);
+    fn epoch_and_stamp(&self) -> (f64, String);
 }
 
 fn resto<'a>(p: &'a Entrada, k: &str) -> Option<&'a str> {
@@ -311,7 +311,7 @@ pub fn alarma_merge_rojo(
             // did not change, so the same tests would fail again. Only an
             // infrastructure red with no JUnit may have healed with main.
             let reencola = avanzado && cola_reintento::sin_resultados(Some(p), detalle);
-            let (ts, iso) = m.ahora();
+            let (ts, iso) = m.epoch_and_stamp();
             if reencola {
                 cola_reintento::reencolar_rojo_de_base(&gest, &p.id, &actual, ts, &iso)
                     .map_err(|x| x.to_string())?;
@@ -480,7 +480,7 @@ pub fn alarma_merge_rojo(
             }
         }
     }
-    let ahora = e.ahora();
+    let ahora = e.epoch();
     envio::escribir_hechos(root, |mut filas| {
         for (clase, buzon, mid, texto) in &hechas {
             let mut fila = Map::new();

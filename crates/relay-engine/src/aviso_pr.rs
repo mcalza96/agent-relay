@@ -57,7 +57,7 @@ pub fn encargo_candados(entry: &Value, data: &Value, borrados: &[Hallazgo]) -> S
 
 /// Gate rows of the project's management (`_filas_gates`); broken lines skip.
 fn filas_gates(project: &Path) -> Vec<Value> {
-    let ruta = crate::lanzamiento::gestion_de(project)
+    let ruta = relay_config::gestion_declarada(project)
         .join(".sesiones")
         .join("gates.jsonl");
     std::fs::read_to_string(ruta)

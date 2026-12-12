@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use relay_core::entorno::{Entorno, Sistema};
 use relay_dist::checkout::{advance, Outcome};
 
 use super::puerta::{git, Snapshot};
@@ -22,21 +21,6 @@ fn gestion_de_buzon(buzon: &Path) -> PathBuf {
     } else {
         buzon.to_path_buf()
     }
-}
-
-/// Home of the projects registry (`AGENT_RELAY_DIR`, else `~/.agent-relay`):
-/// the same resolution `status::repo_de` uses.
-pub(crate) fn casa() -> PathBuf {
-    Sistema
-        .var("AGENT_RELAY_DIR")
-        .filter(|s| !s.trim().is_empty())
-        .map_or_else(
-            || {
-                let home = Sistema.var("HOME").unwrap_or_default();
-                Path::new(&home).join(".agent-relay")
-            },
-            PathBuf::from,
-        )
 }
 
 /// Main checkout owning `buzon` through the projects registry, if registered.
@@ -66,7 +50,11 @@ fn merge_en_curso(registro: &relay_config::Registro) -> bool {
 /// True when any registered gestion holds its merge lock: the consumer
 /// waits for the merge (registry read is best-effort like Python).
 pub(crate) fn merge_locked() -> bool {
-    let Ok(registro) = relay_config::leer_registro(&casa().join("proyectos.toml")) else {
+    let Ok(registro) = relay_config::leer_registro(
+        &relay_core::entorno::agent_relay_dir()
+            .unwrap_or_else(|| PathBuf::from(".agent-relay"))
+            .join("proyectos.toml"),
+    ) else {
         return false;
     };
     merge_en_curso(&registro)
@@ -104,14 +92,22 @@ pub fn avanzar_si_forzar(args: &[String]) {
     let Some(buzon) = args.iter().find(|a| !a.starts_with('-')) else {
         return;
     };
-    if let Some(linea) = linea_avance(Path::new(buzon), &casa()) {
+    if let Some(linea) = linea_avance(
+        Path::new(buzon),
+        &relay_core::entorno::agent_relay_dir().unwrap_or_else(|| PathBuf::from(".agent-relay")),
+    ) {
         println!("{linea}");
     }
 }
 
 /// Registered repo authorizing self-hosted mode or sharing the skill remote.
 fn source_project(skill: &str) -> Option<String> {
-    let registro = relay_config::leer_registro(&casa().join("proyectos.toml")).ok()?;
+    let registro = relay_config::leer_registro(
+        &relay_core::entorno::agent_relay_dir()
+            .unwrap_or_else(|| PathBuf::from(".agent-relay"))
+            .join("proyectos.toml"),
+    )
+    .ok()?;
     let repos: Vec<String> = registro.lista().iter().map(|e| e.repo.clone()).collect();
     let hosted = std::env::var("SCRUM_SELF_HOSTED").unwrap_or_default();
     for repo in &repos {

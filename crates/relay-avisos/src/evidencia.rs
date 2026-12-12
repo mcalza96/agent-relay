@@ -371,20 +371,10 @@ pub fn ultimo_mensaje(turno: &Turno) -> String {
     texto.chars().take(400).collect()
 }
 
-/// The gestion the mailbox belongs to (its parent when it is `inbox`).
-#[must_use]
-pub fn gestion_de(raiz: &Path) -> PathBuf {
-    if raiz.file_name().is_some_and(|n| n == "inbox") {
-        raiz.parent().map(Path::to_path_buf).unwrap_or(raiz.into())
-    } else {
-        raiz.to_path_buf()
-    }
-}
-
 /// Fresh-job wait, ms: `umbrales.json` over the default.
 #[must_use]
 pub fn tope_job_ms(raiz: &Path) -> i64 {
-    std::fs::read_to_string(gestion_de(raiz).join("umbrales.json"))
+    std::fs::read_to_string(relay_config::gestion_de(raiz).join("umbrales.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|v| {

@@ -17,16 +17,6 @@ pub struct Ts {
     pub off: i32,
 }
 
-fn dias_desde_civil(a: i64, m: i64, d: i64) -> i64 {
-    let a = if m <= 2 { a - 1 } else { a };
-    let era = a.div_euclid(400);
-    let yoe = a - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 fn civil_desde_dias(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -131,7 +121,7 @@ impl Ts {
             seg = hh * 3_600 + mm * 60 + ss;
             off = zona(tz)?;
         }
-        let local = dias_desde_civil(a, m, d) * 86_400 + seg;
+        let local = relay_core::entorno::dias_desde_civil(a, m, d) * 86_400 + seg;
         Some(Ts {
             utc: local - i64::from(off),
             off,

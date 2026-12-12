@@ -180,7 +180,7 @@ pub fn pasar(
             continue;
         }
         if ahora - since >= WAIT_CAP_S {
-            let po = crate::daemon::po_de(&proyecto);
+            let po = relay_config::po_de_upper(&proyecto);
             avisos.avisar(
                 raiz,
                 &po,
@@ -201,7 +201,7 @@ pub fn pasar(
         let estado = deploy::estado(forja, &proyecto, &sha);
         match estado.get("estado").and_then(Value::as_str) {
             Some("desplegado" | "fallido" | "bloqueado_cupo") => {
-                let po = crate::daemon::po_de(&proyecto);
+                let po = relay_config::po_de_upper(&proyecto);
                 avisos.avisar(
                     raiz,
                     &po,

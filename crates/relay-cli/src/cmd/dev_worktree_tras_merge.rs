@@ -6,7 +6,6 @@ use crate::dev_worktree_cerrar_pasos::texto;
 use relay_avisos::envio::{enviar, hecho_merge, Entorno, Envio};
 use relay_config::roles::{buzon_de_rol, PO_POR_DEFECTO};
 use relay_engine::avisos_real::{config_de, EntornoReal};
-use relay_engine::cierre_main::en_main;
 use relay_engine::proyeccion::recibos::leer_registro;
 use relay_git::arbol::GitCli;
 use relay_request::alarmas::retirar_rojos_mergeados;
@@ -200,7 +199,7 @@ fn pendiente(
     error: &str,
 ) -> Result<Value, String> {
     let corto = &m.sha[..m.sha.len().min(12)];
-    if !en_main(&GitCli, Path::new(texto(entry, "project")), m.sha) {
+    if !relay_git::en_main(&GitCli, Path::new(texto(entry, "project")), m.sha) {
         return Err(format!(
             "merge hecho ({corto}) pero el cierre quedó pendiente: {error}. Cuando se resuelva: relay dev_worktree cerrar {} --pedido {} --integrado {} --sincronizar",
             root.display(), m.id, m.sha));

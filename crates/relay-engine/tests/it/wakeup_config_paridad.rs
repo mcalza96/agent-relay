@@ -42,7 +42,7 @@ fn sin_config_rige_lo_historico() {
     let inbox = arbol.path().join("inbox");
     std::fs::create_dir_all(&inbox).unwrap();
     let cfg = wakeup_config::leer_para(Some(&inbox)).unwrap();
-    assert_eq!(wakeup_config::po_de(&cfg), "PO");
+    assert_eq!(relay_config::po_de(&cfg), "PO");
     assert!(wakeup_config::es_pm("PO", &cfg));
     assert!(wakeup_config::es_pm("PM-algo", &cfg));
     assert!(!wakeup_config::es_pm("dato", &cfg));
@@ -58,7 +58,7 @@ fn sin_config_rige_lo_historico() {
     assert_eq!(topes["ventana_wake_s"], 300.0);
     assert_eq!(topes["bloqueo_stale_min"], 10.0);
     let sin_base = wakeup_config::leer_para(None).unwrap();
-    assert_eq!(wakeup_config::po_de(&sin_base), "PO");
+    assert_eq!(relay_config::po_de(&sin_base), "PO");
     assert_eq!(
         wakeup_config::topes_json(&sin_base)["dp_tope_reenvios"],
         5.0
@@ -70,7 +70,7 @@ fn con_config_mandan_roles_y_topes() {
     let arbol = arbol_f2();
     let inbox = arbol.path().join("inbox");
     let cfg = wakeup_config::leer_para(Some(&inbox)).unwrap();
-    assert_eq!(wakeup_config::po_de(&cfg), "PO");
+    assert_eq!(relay_config::po_de(&cfg), "PO");
     assert!(!wakeup_config::es_pm("tec", &cfg));
     assert!(wakeup_config::gestionada("tec", &cfg));
     assert!(!wakeup_config::gestionada("dato", &cfg));

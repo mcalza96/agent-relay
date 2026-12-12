@@ -57,17 +57,9 @@ pub(crate) fn valor(args: &[String], flag: &str) -> Option<String> {
     })
 }
 
-/// The first bare word that is not the value of `--dias` / `--ahora`.
-pub(crate) fn gestion_de(args: &[String]) -> Option<String> {
-    args.iter().enumerate().find_map(|(i, a)| {
-        let es_valor = i > 0 && matches!(args[i - 1].as_str(), "--dias" | "--ahora");
-        (!a.starts_with("--") && !es_valor).then(|| a.clone())
-    })
-}
-
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
-    let Some(gestion) = gestion_de(args) else {
+    let Some(gestion) = crate::args::posicional(args, &["--dias", "--ahora"]) else {
         eprintln!("uso: relay metricas <gestion> [--dias N] [--ahora RFC3339] [--json]");
         return 2;
     };
@@ -136,11 +128,17 @@ mod tests {
     #[test]
     fn management_is_the_first_bare_word_not_a_flag_value() {
         assert_eq!(
-            gestion_de(&a(&["--dias", "3", "/g"])).as_deref(),
+            crate::args::posicional(&a(&["--dias", "3", "/g"]), &["--dias", "--ahora"]).as_deref(),
             Some("/g")
         );
-        assert_eq!(gestion_de(&a(&["/g", "--json"])).as_deref(), Some("/g"));
-        assert_eq!(gestion_de(&a(&["--dias=3"])), None);
+        assert_eq!(
+            crate::args::posicional(&a(&["/g", "--json"]), &["--dias", "--ahora"]).as_deref(),
+            Some("/g")
+        );
+        assert_eq!(
+            crate::args::posicional(&a(&["--dias=3"]), &["--dias", "--ahora"]),
+            None
+        );
         assert_eq!(
             valor(&a(&["/g", "--dias=3"]), "--dias").as_deref(),
             Some("3")

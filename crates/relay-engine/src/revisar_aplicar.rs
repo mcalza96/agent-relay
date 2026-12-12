@@ -38,14 +38,6 @@ fn recibo(root: &Path, id: &str) -> Option<Value> {
     relay_request::recibo_escritor::leer_recibo(root, id)
 }
 
-/// `<gestion>/inbox` -> `<gestion>`; any other root as is.
-fn gestion_de(root: &Path) -> &Path {
-    match (root.file_name(), root.parent()) {
-        (Some(n), Some(p)) if n == "inbox" => p,
-        _ => root,
-    }
-}
-
 fn texto<'a>(v: &'a Value, clave: &str) -> Option<&'a str> {
     v.get(clave).and_then(Value::as_str)
 }
@@ -94,7 +86,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
     if r.veredicto == "devuelve" {
         let marcar = format!(
             "status.py marcar {} {} returned --nota \"{}\"",
-            gestion_de(r.root).display(),
+            relay_config::gestion_de(r.root).display(),
             texto(&respuesta, "ticket").unwrap_or_default(),
             texto(&revision, "motivo").unwrap_or_default()
         );

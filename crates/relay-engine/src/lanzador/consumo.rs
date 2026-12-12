@@ -18,12 +18,6 @@ pub const TICK_LOCK: &str = "lanzar.lock";
 pub const TICK_PLAZO: &str = "lanzar.plazo";
 pub const TICK_LOG: &str = "tick.log";
 
-fn ahora() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
-}
-
 fn flock_nb(ruta: &Path) -> Option<File> {
     let f = std::fs::OpenOptions::new()
         .create(true)
@@ -58,7 +52,7 @@ impl ArriendoTick {
             Arriendo::leer(&self.ruta).as_ref(),
             self.yo,
             self.fin,
-            ahora(),
+            relay_core::entorno::epoch_now(),
             TICK_PLAZO_S,
         );
         if let Some(fin) = nuevo {
@@ -91,7 +85,7 @@ pub fn tick(
         .as_ref()
         .is_some_and(|a| super::reconciliar::pid_vivo(u64::try_from(a.pid).unwrap_or(0)));
     let yo = i32::try_from(std::process::id()).unwrap_or(0);
-    match decidir(actual.as_ref(), ahora(), vivo) {
+    match decidir(actual.as_ref(), relay_core::entorno::epoch_now(), vivo) {
         Decision::Vigente => {
             omitido(root, "otro tick en curso");
             return None;
@@ -124,7 +118,7 @@ pub fn tick(
     let gen = ruta(root, "lanzar", "gen");
     let g0 = numero(&gen, 0);
     linea(&log, &format!("tomó g={g0}"));
-    let inicio = ahora();
+    let inicio = relay_core::entorno::epoch_now();
     let mut arriendo = ArriendoTick {
         ruta: plazo,
         yo,

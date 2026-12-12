@@ -49,7 +49,7 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
             || root.join(".agent-relay").is_dir()
             || root.join(".git").exists());
     if es_gestion {
-        let buzon = real(&crate::lanzamiento::gestion_de(&root).join("inbox"));
+        let buzon = real(&relay_config::gestion_declarada(&root).join("inbox"));
         return Err(format!(
             "{} es el proyecto, no el buzón; ¿quisiste decir {}?",
             q.root.display(),
@@ -92,7 +92,7 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
         ));
     }
     if project.as_os_str().is_empty()
-        || real(&crate::lanzamiento::gestion_de(&project).join("inbox")) != root
+        || real(&relay_config::gestion_declarada(&project).join("inbox")) != root
     {
         return Err("indica --repo con el repositorio de aplicación cuyo .agent-relay/local.toml apunta a este buzón".into());
     }
@@ -104,7 +104,7 @@ pub(crate) fn linea_de(q: &Pedido, root: &Path, project: &Path) -> Result<Option
     let linea = q.linea.map(str::to_string).or_else(|| {
         crate::proyeccion::datos_ticket(
             gestion,
-            &crate::proyeccion::rutas::repo_de(gestion, None),
+            &crate::proyeccion::rutas::repo_registrado(gestion, None),
             q.ticket,
         )
         .1
@@ -136,7 +136,7 @@ pub(crate) fn linea_de(q: &Pedido, root: &Path, project: &Path) -> Result<Option
 }
 
 pub(crate) fn congelado(project: &Path, ticket: &str) -> Result<(), String> {
-    let gestion = crate::lanzamiento::gestion_de(project);
+    let gestion = relay_config::gestion_declarada(project);
     let ignorar = crate::proyeccion::cupo::registros_por_linea(project);
     let archivos = crate::proyeccion::datos_ticket(&gestion, project, ticket)
         .0

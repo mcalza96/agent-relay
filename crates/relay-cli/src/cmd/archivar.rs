@@ -54,23 +54,6 @@ fn parse_fecha(s: &str) -> Option<f64> {
     Some((dias * 86400 + hh * 3600 + mm * 60 - zona_s) as f64)
 }
 
-/// Gestion of a repo path: the dir itself when it carries `inbox/`, else the
-/// current dir (like `gestion.raiz_gestion` for fixtures).
-fn gestion_de(repo: &Path) -> PathBuf {
-    if repo.join("inbox").is_dir() {
-        return repo.to_path_buf();
-    }
-    // Climb to a dir with `inbox/` (gestion layout).
-    let mut base: Option<&Path> = Some(repo);
-    while let Some(dir) = base {
-        if dir.join("inbox").is_dir() {
-            return dir.to_path_buf();
-        }
-        base = dir.parent();
-    }
-    repo.to_path_buf()
-}
-
 /// `mailboxes`: rows already read, not the newest, older than 48 h.
 fn buzones(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
     let root = gestion.join("inbox");
@@ -210,7 +193,7 @@ pub fn run(args: &[String]) -> i32 {
             return uso();
         }
     }
-    let gestion = gestion_de(&repo);
+    let gestion = relay_config::gestion_hasta(&repo);
     let ahora = ahora_epoch();
     let mut hechos = Vec::new();
     hechos.extend(buzones(&gestion, ahora, seco));

@@ -3,6 +3,7 @@
 //! signature is native. `--candados-ok` is the owner's: it needs a decision
 //! or typed authorization that cites it, as in the Python CLI.
 
+use crate::args::flag;
 use relay_config::roles;
 use relay_engine::aprobar::{aprobar, Aprobacion};
 use relay_engine::avisos_real::config_de;
@@ -11,12 +12,6 @@ use relay_engine::firmante::{adapters, dir_adapters, Firmante, SistemaReal};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use std::path::{Path, PathBuf};
-
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
-}
 
 fn falla(e: &str) -> i32 {
     eprintln!(

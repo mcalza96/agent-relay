@@ -26,12 +26,6 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-fn ahora() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
-}
-
 /// `roles.harness_modelo("dev")` of a project.
 fn dev_config(project: &Path) -> (Option<String>, Option<String>) {
     let roles = crate::avisos_real::config_de(project).roles_vigentes();
@@ -123,7 +117,7 @@ impl<G: Git> Reconcilio for TickReal<'_, G> {
 }
 
 impl<G: Git> Tick for TickReal<'_, G> {
-    fn tomar(&mut self) {
+    fn acquire(&mut self) {
         self.candado = relay_request::lineas_descarte::candado_lanzar(self.root).ok();
     }
     fn soltar(&mut self) {
@@ -136,12 +130,23 @@ impl<G: Git> Tick for TickReal<'_, G> {
             .take(14)
             .collect::<String>();
         for h in super::cuota::marcas(self.root) {
-            let n = super::cuota::reanudar(self.root, &h, ahora(), &stamp, &ahora_iso()).len();
+            let n = super::cuota::reanudar(
+                self.root,
+                &h,
+                relay_core::entorno::epoch_now(),
+                &stamp,
+                &ahora_iso(),
+            )
+            .len();
             if n > 0 {
                 super::tick::omitido(self.root, &format!("reanudado {h}; reencolados {n}"));
             }
         }
-        reconciliar(self, self.root.to_path_buf().as_path(), ahora());
+        reconciliar(
+            self,
+            self.root.to_path_buf().as_path(),
+            relay_core::entorno::epoch_now(),
+        );
     }
     fn vivos(&mut self) -> (usize, usize) {
         let corriendo = self.corriendo();

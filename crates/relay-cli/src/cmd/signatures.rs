@@ -1,11 +1,8 @@
 //! `relay signatures <op> --payload-json` (RUST-84B): friction detectors.
 #![forbid(unsafe_code)]
+use crate::args::tomar;
 use relay_observe::firmas::ejecutar;
 use serde_json::Value;
-fn tomar(args: &[String], flag: &str) -> Option<String> {
-    let i = args.iter().position(|a| a == flag)?;
-    args.get(i + 1).cloned()
-}
 pub fn run(args: &[String]) -> i32 {
     const OPS: &str = " repetition tool_error turn_error compaction guard_block guard_first_seen ";
     let sub = args.first().map(String::as_str).unwrap_or("");

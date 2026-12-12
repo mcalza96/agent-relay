@@ -363,7 +363,7 @@ struct VistaFija {
 }
 
 impl Vista for VistaFija {
-    fn en_main(&self, _: &str, _: &str) -> Option<String> {
+    fn sha_on_main(&self, _: &str, _: &str) -> Option<String> {
         None
     }
     fn pr_cerrada(&self, _: &Value) -> Option<(u64, String)> {

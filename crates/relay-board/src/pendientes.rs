@@ -264,7 +264,7 @@ pub fn cola_gates_lineas(pedidos: &[GatePedido], ahora_epoch: f64) -> Vec<String
 }
 
 /// ¿La celda del tablero dice que la entrega está en origin/main?
-fn en_main(estado: &str) -> bool {
+pub(crate) fn is_closed(estado: &str) -> bool {
     estado.trim().to_lowercase().starts_with("closed")
 }
 
@@ -285,12 +285,12 @@ pub fn planes_lineas(planes: &[Plan]) -> Vec<String> {
     for (nombre, tickets, estados, motivos) in planes {
         let main = tickets
             .iter()
-            .filter(|t| en_main(estados.get(*t).map_or("", String::as_str)))
+            .filter(|t| is_closed(estados.get(*t).map_or("", String::as_str)))
             .count();
         let total = tickets.len();
         let sigue = tickets
             .iter()
-            .find(|t| !en_main(estados.get(*t).map_or("", String::as_str)));
+            .find(|t| !is_closed(estados.get(*t).map_or("", String::as_str)));
         match sigue {
             None => lineas.push(format!("plan {nombre}: {main}/{total} en main; archívalo")),
             Some(t) => {

@@ -21,7 +21,7 @@ use relay_notify::mailbox::Mailbox;
 use relay_observe::observar::tokens;
 use serde_json::{Map, Value};
 
-use crate::despertar::{ahora, HARNESS};
+use crate::despertar::HARNESS;
 
 /// Rules appended to every notice (`wake.py::REGLAS_AVISO`, same words).
 pub const REGLAS_AVISO: &str = "Un [encargo] se hace y se responde con el resultado —el commit, \
@@ -75,7 +75,7 @@ impl Harness for Confirmando<'_> {
                 self.inbox,
                 self.buzon,
                 &format!("wake failed for {sesion}: session.prompt refused"),
-                ahora(),
+                relay_core::entorno::epoch_now(),
                 0,
             );
             return false;
@@ -88,7 +88,7 @@ impl Harness for Confirmando<'_> {
             self.inbox,
             self.buzon,
             &format!("no-arranco {sesion} for {ids}"),
-            ahora(),
+            relay_core::entorno::epoch_now(),
             0,
         );
         false
@@ -215,7 +215,7 @@ pub(crate) fn muestrear_tokens(inbox: &Path) {
         Ok(c) => c,
         Err(_) => return,
     };
-    let po = relay_engine::wakeup_config::po_de(&cfg);
+    let po = relay_config::po_de(&cfg);
     let mut sesiones: Vec<tokens::Sesion> = Vec::new();
     let mut fichas: BTreeMap<String, tokens::Ficha> = BTreeMap::new();
     for (buzon, entrada) in &registros {
@@ -267,7 +267,7 @@ pub(crate) fn muestrear_tokens(inbox: &Path) {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    let ts = ahora();
+    let ts = relay_core::entorno::epoch_now();
     let ctx = tokens::Contexto {
         ts,
         ahora_iso: tokens::ahora_iso_utc(ts),
@@ -406,7 +406,7 @@ impl tokens::Puerto for Puerto {
             &self.inbox,
             buzon,
             &format!("pm-rotado {sid} -> {nueva} cache={cache}"),
-            ahora(),
+            relay_core::entorno::epoch_now(),
             0,
         );
         let hay = Mailbox::new(&self.inbox, buzon)
@@ -505,7 +505,7 @@ mod tests {
         let db_path = dir.path().join("opencode.db");
         crate::despertar_fixture::sembrar_opencode(&db_path);
         std::fs::create_dir_all(gestion.join(".sesiones")).expect("sesiones");
-        let viejo = crate::despertar::ahora() - 3600.0;
+        let viejo = relay_core::entorno::epoch_now() - 3600.0;
         std::fs::write(
             gestion.join(".sesiones").join("tokens-muestras.json"),
             format!(

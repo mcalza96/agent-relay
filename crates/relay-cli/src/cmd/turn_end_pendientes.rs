@@ -117,8 +117,13 @@ pub(crate) fn por_pendientes(
     let huella = crate::turn_end::huella(&siguiente, avance, esperando);
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
     let clave = format!("pendientes:{para}");
-    let seguidos =
-        relay_log::mandato::empujar(&mut base, &clave, &huella, &crate::mandate::ahora()).ok()?;
+    let seguidos = relay_log::mandato::empujar(
+        &mut base,
+        &clave,
+        &huella,
+        &relay_core::entorno::now_stamp(),
+    )
+    .ok()?;
     if seguidos <= TOPE_EMPUJES {
         Some((
             Empuje::Seguir(razon_pendientes(para, &items, inbox)),

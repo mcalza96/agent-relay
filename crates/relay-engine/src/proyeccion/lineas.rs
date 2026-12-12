@@ -66,8 +66,8 @@ impl<D: Diffs> relay_request::lineas::GitLinea for PorDiffs<'_, D> {
     fn revision(&self, repo: &str, rev: &str) -> Option<String> {
         self.0.revision(repo, rev)
     }
-    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
-        self.0.ancestro(repo, head, main)
+    fn is_ancestor(&self, repo: &str, head: &str, main: &str) -> bool {
+        self.0.is_ancestor(repo, head, main)
     }
     fn principal(&self, repo: &str) -> Option<String> {
         self.0.principal(repo)

@@ -11,15 +11,6 @@ use std::process::Stdio;
 use relay_gate::cola::Entrada;
 use relay_gate::paso::{self, Cupo, Lanzador};
 
-fn casa() -> PathBuf {
-    if let Some(dir) = std::env::var_os("AGENT_RELAY_DIR") {
-        return PathBuf::from(dir);
-    }
-    relay_core::entorno::casa()
-        .unwrap_or_default()
-        .join(".agent-relay")
-}
-
 fn gestiones(casa: &Path) -> Vec<PathBuf> {
     let Ok(registro) = relay_config::leer_registro(&casa.join("proyectos.toml")) else {
         return Vec::new();
@@ -75,7 +66,8 @@ impl Lanzador for Hijo {
 
 /// Runs the step; returns the exit code.
 pub fn run(args: &[String]) -> i32 {
-    let casa = casa();
+    let casa =
+        relay_core::entorno::agent_relay_dir().unwrap_or_else(|| PathBuf::from(".agent-relay"));
     let objetivo: Vec<PathBuf> = if args.is_empty() {
         gestiones(&casa)
     } else {

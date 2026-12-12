@@ -51,7 +51,7 @@ fn parse_args(args: &[String]) -> (Vec<String>, HashMap<String, String>) {
 
 /// The relay waking a mailbox: nothing under the suite (same rule as
 /// `inbox send`: `SCRUM_TEST_REPO` launches nothing).
-fn relay_para_despertar() -> Option<std::path::PathBuf> {
+pub(crate) fn relay_para_despertar() -> Option<std::path::PathBuf> {
     if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
         return None;
     }

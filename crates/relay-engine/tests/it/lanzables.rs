@@ -27,10 +27,10 @@ impl relay_engine::proyeccion::Diffs for DiffsFijos {
     fn revision(&self, _repo: &str, _rev: &str) -> Option<String> {
         None
     }
-    fn en_main(&self, _repo: &str, _sha: &str) -> bool {
+    fn is_on_main(&self, _repo: &str, _sha: &str) -> bool {
         false
     }
-    fn ancestro(&self, _repo: &str, _head: &str, _main: &str) -> bool {
+    fn is_ancestor(&self, _repo: &str, _head: &str, _main: &str) -> bool {
         false
     }
     fn principal(&self, _repo: &str) -> Option<String> {
@@ -280,10 +280,10 @@ impl relay_engine::proyeccion::Diffs for DiffsTodoEnMain {
     fn revision(&self, _repo: &str, _rev: &str) -> Option<String> {
         None
     }
-    fn en_main(&self, _repo: &str, _sha: &str) -> bool {
+    fn is_on_main(&self, _repo: &str, _sha: &str) -> bool {
         true
     }
-    fn ancestro(&self, _repo: &str, _head: &str, _main: &str) -> bool {
+    fn is_ancestor(&self, _repo: &str, _head: &str, _main: &str) -> bool {
         false
     }
     fn principal(&self, _repo: &str) -> Option<String> {

@@ -70,7 +70,7 @@ pub fn retirar_dir(root: &Path, dir: &Path, git: &dyn Git) -> Result<Value, Stri
 }
 
 pub fn run(args: &[String]) -> i32 {
-    let f = |n: &str| crate::dev_worktree_descartar::flag(args, n);
+    let f = |n: &str| crate::args::flag(args, n);
     let root = args
         .get(1)
         .map(|r| std::path::absolute(r).unwrap_or_else(|_| PathBuf::from(r)));

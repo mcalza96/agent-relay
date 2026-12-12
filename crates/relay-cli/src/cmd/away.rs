@@ -362,7 +362,7 @@ pub trait Mundo {
     /// Mailbox that merges in the project: the role holding `mergear`
     /// (since 2026-11-24 the PO and the technical role are one, `tecnica`),
     /// else the PO.
-    fn po_de(&self, proyecto: &Path) -> String;
+    fn po_mailbox(&self, proyecto: &Path) -> String;
     /// Own mailbox of this session.
     fn buzon(&self) -> String;
     /// Local clock, gathered once.
@@ -535,14 +535,8 @@ impl Mundo for MundoReal {
         git(&["rev-parse", "HEAD"]).filter(|head| !head.is_empty())
     }
 
-    fn po_de(&self, proyecto: &Path) -> String {
-        relay_config::leer(proyecto)
-            .ok()
-            .map(|cfg| cfg.roles_vigentes())
-            .and_then(|roles| {
-                relay_config::roles::buzon_con_accion(&roles, "mergear").map(str::to_string)
-            })
-            .unwrap_or_else(|| crate::dist::po_de(proyecto))
+    fn po_mailbox(&self, proyecto: &Path) -> String {
+        relay_config::po_con_accion(proyecto, "mergear")
     }
 
     fn buzon(&self) -> String {
@@ -590,7 +584,7 @@ pub fn merge_con(mundo: &dyn Mundo, inbox: &str, numero: u64, proyecto: &Path) -
     let reloj = mundo.reloj();
     let motivo = refusal(
         ventana_hasta(inbox, reloj.epoch),
-        Some(mundo.po_de(proyecto).as_str()),
+        Some(mundo.po_mailbox(proyecto).as_str()),
         mundo.buzon().trim(),
         &pr.rama,
         &pr.cuerpo,
@@ -603,7 +597,7 @@ pub fn merge_con(mundo: &dyn Mundo, inbox: &str, numero: u64, proyecto: &Path) -
     );
     let motivo = match motivo {
         None => {
-            let gestion = crate::dist::gestion_de(&[], proyecto);
+            let gestion = relay_config::gestion_de_args(None, proyecto);
             match mundo.entrega(proyecto, &gestion, &pr.head, numero) {
                 Ok(()) => None,
                 Err(detalle) => Some(format!("the test selection is red: {detalle}")),

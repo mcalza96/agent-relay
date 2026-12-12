@@ -18,7 +18,7 @@ pub enum Resultado {
 /// The world of one tick, one method per effect.
 pub trait Tick {
     /// Takes the launch-queue lock (`inbox.launch_lock`).
-    fn tomar(&mut self) {}
+    fn acquire(&mut self) {}
     /// Releases it: receipt projections take it themselves.
     fn soltar(&mut self) {}
     fn reconciliar(&mut self);
@@ -49,7 +49,7 @@ pub trait Tick {
 /// `try_launch_one`; `vista` keeps the harnesses already logged as
 /// exhausted in this loop (one line per tick and harness).
 pub fn uno(t: &mut impl Tick, vista: &mut BTreeSet<String>) -> Resultado {
-    t.tomar();
+    t.acquire();
     t.reconciliar();
     let (vivos, desconocidos) = t.vivos();
     let (puede, razon) = t.puede(vivos);
