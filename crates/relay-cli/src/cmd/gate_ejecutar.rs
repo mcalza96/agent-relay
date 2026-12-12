@@ -374,16 +374,6 @@ fn proyectar_entregado(fila: &Entrada, sha: &str) -> Result<(), String> {
     relay_request::recibo_escritor::actualizar(&root, &id, &cambio, "gate-cola").map(|_| ())
 }
 
-/// `origen` is UNIQUE in `eventos`: number every write, like the other writers.
-fn origen_unico(base: &rusqlite::Connection, id: &str) -> String {
-    let n: i64 = base
-        .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
-            f.get(0)
-        })
-        .unwrap_or(1);
-    format!("gate-cola/{id}#{n}")
-}
-
 /// Whether the project motor integrates the delivery (MOTOR-ENCENDER).
 fn motor_integra(project: &Path) -> bool {
     relay_config::proyecto::leer(project)
@@ -622,24 +612,18 @@ pub(crate) fn avisar_fila(
 
 /// The delivery goes back to `lanzado` after a non-green gate; a foreign or
 /// already materialized receipt is not this gate's business.
+///
+/// RECIBO-STUB-GATE: this went through the receipt writer merge
+/// (`recibo_escritor::actualizar`), never a raw stub to `proyectar_recibo`:
+/// the stub replaced the whole receipt row (launch identity included) and
+/// left an orphan `.json.claim`. The merge keeps branch/directory/base/
+/// project and writes back to the live `.delivery`.
 fn best_effort_lanzado(root: &Path, id: &str) {
-    let Ok(pid) = relay_core::ids::PedidoId::nuevo(id) else {
-        return;
+    let cambio = relay_request::recibo_escritor::Cambio {
+        a: Some("lanzado".to_string()),
+        ..Default::default()
     };
-    let Ok(mut base) = relay_log::conectar(&relay_log::ruta_db(root)) else {
-        return;
-    };
-    let datos = json!({"status": "lanzado", "id": id});
-    let origen = origen_unico(&base, id);
-    if let Err(e) = relay_log::proyectar_recibo(
-        &mut base,
-        root,
-        &pid,
-        &datos,
-        &ahora_iso(),
-        "gate-cola",
-        &origen,
-    ) {
+    if let Err(e) = relay_request::recibo_escritor::actualizar(root, id, &cambio, "gate-cola") {
         eprintln!("aviso: {id} a lanzado: {e}");
     }
 }

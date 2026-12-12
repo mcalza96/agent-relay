@@ -5,7 +5,6 @@
 //! run: the capability matrix comes from `relay_rules::capacidades::firma_toml`.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use relay_config::roles;
 use relay_rules::capacidades::{constantes_de, firma_toml};
@@ -19,7 +18,8 @@ const GUARD: &str = "guard";
 pub struct Candidato {
     pub ruta: PathBuf,
     pub datos: Value,
-    mtime: SystemTime,
+    /// Queue-entry timestamp (row `ts`, or the file mtime): the FIFO key.
+    ts: String,
 }
 
 impl Candidato {
@@ -29,7 +29,7 @@ impl Candidato {
         Self {
             ruta,
             datos,
-            mtime: SystemTime::UNIX_EPOCH,
+            ts: String::new(),
         }
     }
 
@@ -39,25 +39,31 @@ impl Candidato {
     }
 }
 
-/// Pending requests of `qdir`, oldest first (FIFO by mtime); unreadable files are skipped.
-pub fn cola_pendiente(qdir: &Path) -> Vec<Candidato> {
-    let Ok(dir) = std::fs::read_dir(qdir) else {
-        return Vec::new();
-    };
-    let mut out: Vec<Candidato> = dir
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .filter_map(|ruta| {
-            let mtime = std::fs::metadata(&ruta).and_then(|m| m.modified()).ok()?;
-            let texto = std::fs::read_to_string(&ruta).ok()?;
-            let datos: Value = serde_json::from_str(&texto).ok()?;
-            datos
-                .is_object()
-                .then_some(Candidato { ruta, datos, mtime })
+/// Pending requests of `root`, oldest first (FIFO by the queue-entry
+/// timestamp); unreadable entries are skipped. The queue is served from
+/// the table (`relay_log::show_queue`): a pending row whose file is gone
+/// still launches, and a legacy file without a row still answers.
+pub fn cola_pendiente(root: &Path) -> Vec<Candidato> {
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    let mut out: Vec<Candidato> = relay_log::show_queue(base.as_ref(), root)
+        .into_iter()
+        .filter(|e| e.suffix == ".json")
+        .map(|e| Candidato {
+            ruta: e.path,
+            datos: e.data,
+            ts: e.ts,
         })
         .collect();
-    out.sort_by_key(|c| c.mtime);
+    out.sort_by(|a, b| {
+        let (ta, tb) = (
+            crate::despertar_cuota::parsear_iso(&a.ts).unwrap_or(0.0),
+            crate::despertar_cuota::parsear_iso(&b.ts).unwrap_or(0.0),
+        );
+        ta.partial_cmp(&tb)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.ts.cmp(&b.ts))
+            .then_with(|| a.ruta.cmp(&b.ruta))
+    });
     out
 }
 

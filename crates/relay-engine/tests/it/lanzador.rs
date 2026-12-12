@@ -42,14 +42,16 @@ fn project_with_dev_harness(base: &std::path::Path, harness: &str) -> std::path:
 #[test]
 fn the_queue_is_fifo_by_mtime_and_skips_what_is_not_a_pending_request() {
     let d = tempfile::tempdir().unwrap();
+    let q = d.path().join(".lanzar");
+    std::fs::create_dir_all(&q).unwrap();
     for (n, edad) in [("b.json", 10), ("a.json", 20), ("c.json.claim", 30)] {
-        let p = d.path().join(n);
+        let p = q.join(n);
         std::fs::write(&p, json!({"id": n}).to_string()).unwrap();
         let f = std::fs::File::options().write(true).open(&p).unwrap();
         f.set_modified(SystemTime::now() - Duration::from_secs(edad))
             .unwrap();
     }
-    std::fs::write(d.path().join("roto.json"), "{").unwrap();
+    std::fs::write(q.join("roto.json"), "{").unwrap();
     let ids: Vec<_> = cola_pendiente(d.path())
         .iter()
         .map(|c| c.campo("id").unwrap().to_string())
@@ -198,7 +200,7 @@ fn a_claimed_request_moves_to_claim_and_a_repeated_block_writes_nothing() {
     let id = "T1--PM-x--20261208000000-1";
     let base = json!({"id": id, "ticket": "T1", "pm": "PM-x", "status": "pending", "intentos": 2});
     std::fs::write(q.join(format!("{id}.json")), base.to_string()).unwrap();
-    let mut c = cola_pendiente(&q).remove(0);
+    let mut c = cola_pendiente(&inbox).remove(0);
     assert!(bloquear(&inbox, &mut c, "sin guard", "2026-12-08T00:00:00Z").unwrap());
     assert!(!bloquear(&inbox, &mut c, "sin guard", "2026-12-08T00:00:01Z").unwrap());
     let ruta = reclamar(&inbox, &mut c, 4242, "2026-12-08T00:00:02Z").unwrap();

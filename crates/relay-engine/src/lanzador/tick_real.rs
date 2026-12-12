@@ -9,7 +9,6 @@ use super::elegir::{
 use super::lanzar::lanzar;
 use super::real::Real;
 use super::reconciliar::{pid_vivo, reconciliar, Reconcilio};
-use super::tick::qdir;
 use super::uno::Tick;
 use super::vivos::{corriendo_opencode, vivos_en};
 use crate::consumidor::ahora_iso;
@@ -176,7 +175,7 @@ impl<G: Git> Tick for TickReal<'_, G> {
         super::tick::cupo_libre(self.root);
     }
     fn cola(&mut self) -> Vec<Candidato> {
-        cola_pendiente(&qdir(self.root))
+        cola_pendiente(self.root)
     }
     fn pausa(&mut self) -> Option<Option<String>> {
         super::cuota::pausa(self.root)

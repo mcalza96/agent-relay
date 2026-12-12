@@ -2,16 +2,32 @@
 //!
 //! Replaces `enrutador::raiz_repo`: the old anchor
 //! (`scripts/cli/relay.py`) is deleted with the cut, so the root is the
-//! first ancestor of the executable or the cwd holding the checkout
+//! first ancestor of the canonical executable ([`exe_real`], never the
+//! symlink path) or the cwd holding the checkout
 //! markers (`crates/relay-cli` in a dev checkout, `SKILL.md` plus
 //! `bin/relay` in an installed skill). `RELAY_REPO` still pins it
 //! (only tests).
 
+use relay_core::entorno::exe_real;
 use std::path::{Path, PathBuf};
+
+/// Root-not-found message, single-sourced for every caller of
+/// [`raiz_repo`]: it names the real markers (an installed skill carries
+/// `SKILL.md` + `bin/relay`; a dev checkout `crates/relay-cli`) and the
+/// `RELAY_REPO` pin, never the deleted `scripts/cli/relay.py` anchor.
+pub const ROOT_NOT_FOUND: &str = "no se encontró la raíz de agent-relay \
+    (SKILL.md + bin/relay en la skill instalada o crates/relay-cli en un \
+    checkout; RELAY_REPO lo fija)";
+
+/// Dev-checkout marker only (not an installed skill): a binary built
+/// inside the tree must never be an update target.
+pub(crate) fn es_checkout_dev(dir: &Path) -> bool {
+    dir.join("crates").join("relay-cli").is_dir()
+}
 
 /// Marker of a tool checkout: dev tree or installed skill.
 fn es_raiz(dir: &Path) -> bool {
-    if dir.join("crates").join("relay-cli").is_dir() {
+    if es_checkout_dev(dir) {
         return true;
     }
     dir.join("SKILL.md").is_file()
@@ -46,7 +62,7 @@ pub fn raiz_repo() -> Option<PathBuf> {
         return Some(fija);
     }
     let mut puntos: Vec<PathBuf> = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
+    if let Some(exe) = exe_real() {
         puntos.push(exe);
     }
     if let Ok(cwd) = std::env::current_dir() {

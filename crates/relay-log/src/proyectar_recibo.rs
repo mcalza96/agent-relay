@@ -140,15 +140,55 @@ pub fn proyectar_recibo(
     actor: &str,
     origen: &str,
 ) -> Result<Value, Error> {
+    // RECIBO-STUB-GATE: a payload without `_ruta` over an already projected
+    // receipt merges over the stored row instead of replacing it whole. A
+    // stub like `{"status":"lanzado","id":…}` used to wipe the launch
+    // identity (branch/directory/base/project…) and, lacking `_ruta`, write
+    // an orphan `.json.claim` nobody retired. Merging makes that loss
+    // impossible by construction; callers that resolved their path (the
+    // bridge and the native receipt writer always pass `_ruta`) keep the
+    // exact-replacement semantics they already had.
+    let previa = if datos.get("_ruta").is_none() {
+        fila_cruda(base, id)?
+    } else {
+        None
+    };
+    let (efectivo, ruta_previa) = match (&previa, datos.as_object()) {
+        (Some((texto_previo, sufijo_previo)), Some(campos)) => {
+            let guardado: Value = serde_json::from_str(texto_previo).map_err(|e| Error::Json {
+                motivo: e.to_string(),
+            })?;
+            let mut fusion = guardado.as_object().cloned().unwrap_or_default();
+            for (clave, valor) in campos {
+                fusion.insert(clave.clone(), valor.clone());
+            }
+            // Write back where readers look: a live `.delivery` wins, else
+            // the suffix the row was projected with, else the state's.
+            let fusion = Value::Object(fusion);
+            let viva = ruta_recibo(raiz, id.as_str(), ".delivery");
+            let ruta = if viva.is_file() {
+                viva
+            } else if SUFIJOS.contains(&sufijo_previo.as_str()) {
+                ruta_recibo(raiz, id.as_str(), sufijo_previo)
+            } else {
+                ruta_recibo(raiz, id.as_str(), sufijo(&destino(&fusion)?))
+            };
+            (fusion, Some(ruta))
+        }
+        _ => (datos.clone(), None),
+    };
+    let datos = &efectivo;
     let estado = destino(datos)?;
     // El puente pasa la ruta que Python ya había resuelto: la vista de
     // compatibilidad conserva el sufijo de siempre, aunque el estado interno
     // no coincida (p. ej. un `encolado` que nace directamente en `.delivery`).
-    let ruta = datos
-        .get("_ruta")
-        .and_then(Value::as_str)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| ruta_recibo(raiz, id.as_str(), sufijo(&estado)));
+    let ruta = ruta_previa.unwrap_or_else(|| {
+        datos
+            .get("_ruta")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| ruta_recibo(raiz, id.as_str(), sufijo(&estado)))
+    });
     let extension = SUFIJOS
         .iter()
         .find(|s| ruta.to_string_lossy().ends_with(**s))
@@ -221,6 +261,17 @@ pub fn mostrar_recibo(
         return Ok(Some(valor));
     }
     Ok(leer_archivo(raiz, id))
+}
+
+/// Raw stored `(datos, sufijo)` of `id`, if the table already has its row.
+fn fila_cruda(base: &Connection, id: &PedidoId) -> Result<Option<(String, String)>, Error> {
+    base.query_row(
+        "SELECT datos, sufijo FROM recibos WHERE id = ?1",
+        [id.as_str()],
+        |fila| Ok((fila.get::<_, String>(0)?, fila.get::<_, String>(1)?)),
+    )
+    .optional()
+    .map_err(Error::from)
 }
 
 /// The table document of `id`, if any.
@@ -402,6 +453,10 @@ const QUEUE_SUFFIXES: [&str; 4] = [".json.discarded", ".json.blocked", ".json.cl
 pub struct QueueEntry {
     /// File name (`<id><suffix>`), the sort key of the old walk.
     pub name: String,
+    /// Queue suffix of the entry (`.json`, `.json.claim`, `.json.blocked`,
+    /// `.json.discarded`): the live stage, read here so no engine reader
+    /// re-derives it from the file name (FUENTE-UNICA-R5).
+    pub suffix: String,
     /// Live file path when the file exists, else the canonical queue path.
     pub path: PathBuf,
     /// Queue document (table row first when the row tracks the same file).
@@ -472,6 +527,7 @@ pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
             };
             entries.push(QueueEntry {
                 name: nombre,
+                suffix: (*sufijo).to_string(),
                 path: ruta.clone(),
                 data: datos,
                 ts: mtime_iso(&ruta),
@@ -486,6 +542,7 @@ pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
         entries.push(QueueEntry {
             path: raiz.join(".lanzar").join(&nombre),
             name: nombre,
+            suffix: row.suffix.clone(),
             data: row.data.clone(),
             ts: row.ts.clone(),
         });

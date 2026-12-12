@@ -27,9 +27,9 @@ pub mod registrar;
 pub mod relaunch_cause;
 
 pub use consultas::{
-    cause_counts_by_day, delivery_rows, ids_eventos, ids_recibos, linea_pedido, pedidos_de_pr,
-    pendientes_de, por_linea, queue_rows, recibos_de_linea, resumen_pr, resumen_ticket, row_suffix,
-    row_ts, vivos, QueueRow, ReciboLinea,
+    cause_counts_by_day, delivery_rows, ids_eventos, ids_recibos, linea_pedido, next_event_id,
+    pedidos_de_pr, pendientes_de, por_linea, queue_rows, recibos_de_linea, resumen_pr,
+    resumen_ticket, row_suffix, row_ts, vivos, QueueRow, ReciboLinea,
 };
 pub use esquema::{conectar, connect_if_present, ruta_db};
 pub use importar::{importar, importar_seco, Informe, SinMapear};

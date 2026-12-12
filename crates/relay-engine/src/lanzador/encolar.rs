@@ -100,24 +100,16 @@ pub(crate) fn estado_de(root: &Path, e: &Value, log_ids: &[String], p: &dyn Puer
     estado(e, &o).0.nombre().to_string()
 }
 
+/// Queue entries of `ticket` at the given stages, served from the table
+/// (`relay_log::show_queue`): fileless rows answer, legacy files without a
+/// row still fill the gaps, and the order is the old walk's (by name).
 fn cola_de(root: &Path, ticket: &str, sufijos: &[&str]) -> Vec<(PathBuf, Value)> {
-    let mut rutas: Vec<PathBuf> = std::fs::read_dir(qdir(root))
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    relay_log::show_queue(base.as_ref(), root)
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            let n = p.file_name().unwrap_or_default().to_string_lossy();
-            sufijos.iter().any(|x| n.ends_with(x)) && !n.ends_with(".tmp")
-        })
-        .collect();
-    rutas.sort();
-    rutas
-        .into_iter()
-        .filter_map(|r| {
-            let v: Value = serde_json::from_str(&std::fs::read_to_string(&r).ok()?).ok()?;
-            (s(&v, "ticket") == Some(ticket)).then_some((r, v))
-        })
+        .filter(|e| sufijos.contains(&e.suffix.as_str()))
+        .filter(|e| s(&e.data, "ticket") == Some(ticket))
+        .map(|e| (e.path, e.data))
         .collect()
 }
 
@@ -227,6 +219,9 @@ fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> Resul
         d.insert("causa".into(), json!(cause));
     }
     actualizar(root, pid, &cambio("superseded", d), "lanzar")?;
+    // The transition landed in the table: retire the blocked compat file so
+    // the queue enumeration cannot resurrect the superseded stage.
+    let _ = std::fs::remove_file(qdir(root).join(format!("{pid}.json.blocked")));
     // The transition frees what the request owned, as `entregar` does: a
     // superseded worktree has nobody left to work in it (RESOURCES-LIFECYCLE).
     crate::recursos::on_superseded(root, pid, &relay_git::arbol::GitCli);
@@ -371,8 +366,20 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             std::process::id()
         );
         let mut uniq = base.clone();
+        // A fileless table row owns its id too: the candidate id must be
+        // free in the queue as served from the base, not only on disk.
+        let base_ids: std::collections::BTreeSet<String> = {
+            let base = relay_log::connect_if_present(&relay_log::ruta_db(&root));
+            relay_log::show_queue(base.as_ref(), &root)
+                .iter()
+                .filter_map(|e| e.name.strip_suffix(&e.suffix).map(str::to_string))
+                .collect()
+        };
         let mut n = 0;
-        while qd.join(format!("{uniq}.json")).exists() || ids.contains(&uniq) {
+        while qd.join(format!("{uniq}.json")).exists()
+            || ids.contains(&uniq)
+            || base_ids.contains(&uniq)
+        {
             n += 1;
             uniq = format!("{base}-{n}");
         }

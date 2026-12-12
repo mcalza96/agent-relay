@@ -23,6 +23,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("ahora", &["relay-core/src/"]),
     ("dias_desde_civil", &["relay-core/src/entorno.rs"]),
     ("casa", &["relay-core/src/entorno.rs"]),
+    ("exe_real", &["relay-core/src/entorno.rs"]),
     ("es_palabra", &["relay-core/src/texto.rs"]),
     ("ancestro", &["relay-git/src/ancestro.rs"]),
     ("en_main", &["relay-git/src/ancestro.rs"]),
@@ -124,6 +125,64 @@ fn each_primitive_is_defined_only_by_its_owner() {
     assert!(
         violations.is_empty(),
         "duplicate primitive definitions:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// EXE-REAL: `current_exe()` followed (same line or within three more —
+/// the chained-call shape every offender used) by `.parent()` or
+/// `.ancestors()` is rejected outside the primitive's owner file
+/// (`relay-core/src/entorno.rs`): a symlinked binary must resolve through
+/// `exe_real()` before any ancestor walk. Re-executing the binary with a
+/// bare `current_exe()` stays allowed. Production lines only, like the
+/// `create_dir_all` lock below.
+#[test]
+fn current_exe_never_walks_ancestors_outside_exe_real() {
+    const OWNER: &str = "relay-core/src/entorno.rs";
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") || rel == OWNER {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if line.contains("#[cfg(test)]") {
+                break;
+            }
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            let Some(pos) = line.find("current_exe()") else {
+                continue;
+            };
+            let window_end = (i + 3).min(lines.len().saturating_sub(1));
+            let walks = (i..=window_end).any(|j| {
+                let ahead = lines[j];
+                let haystack = if j == i { &ahead[pos..] } else { ahead };
+                haystack.contains(".parent()") || haystack.contains(".ancestors()")
+            });
+            if walks {
+                violations.push(format!(
+                    "{rel}:{}: current_exe() walks ancestors outside exe_real (use relay_core::entorno::exe_real)",
+                    i + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "resolve the executable through exe_real before walking it:\n{}",
         violations.join("\n")
     );
 }

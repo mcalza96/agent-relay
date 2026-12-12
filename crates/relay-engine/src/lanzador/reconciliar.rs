@@ -4,7 +4,6 @@
 //! single notice. The rules are [`crate::ops`]'s `reserva.*`.
 
 use super::cuota::registros;
-use super::tick::qdir;
 use crate::ops::{accion, motivo_incierto, titulo, vencida};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -36,24 +35,17 @@ fn fase(e: &Value) -> String {
         .to_string()
 }
 
-/// Runs over every `.json.claim` of `root`; `ahora` in epoch seconds.
+/// Runs over every claim of `root`, served from the table queue (fileless
+/// claim rows included); `ahora` in epoch seconds.
 pub fn reconciliar(r: &mut impl Reconcilio, root: &Path, ahora: f64) {
     let log = registros(root);
-    let mut reclamos: Vec<PathBuf> = std::fs::read_dir(qdir(root))
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
+    let reclamos: Vec<(PathBuf, String, Value)> = relay_log::show_queue(base.as_ref(), root)
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.to_string_lossy().ends_with(".json.claim"))
+        .filter(|e| e.suffix == ".json.claim")
+        .map(|e| (e.path, e.ts, e.data))
         .collect();
-    reclamos.sort();
-    for ruta in reclamos {
-        let Some(mut entry) = std::fs::read_to_string(&ruta)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        else {
-            continue;
-        };
+    for (ruta, ts, mut entry) in reclamos {
         let id = entry
             .get("id")
             .and_then(Value::as_str)
@@ -78,11 +70,9 @@ pub fn reconciliar(r: &mut impl Reconcilio, root: &Path, ahora: f64) {
         if !(matches!(status, "launching" | "uncertain") && pid.is_some_and(|p| !r.pid_vivo(p))) {
             continue;
         }
-        let mtime = std::fs::metadata(&ruta)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs_f64());
+        // The entry timestamp is the row `ts` (or the file mtime for a
+        // file-only claim): the same clock the file walk read, in seconds.
+        let mtime = crate::despertar_cuota::parsear_iso(&ts);
         let vencida = vencida(
             LIMITE_CLI_S,
             ahora,
@@ -115,9 +105,11 @@ pub fn reconciliar(r: &mut impl Reconcilio, root: &Path, ahora: f64) {
                 n as i64,
             );
             m.insert("title".into(), json!(t));
-            let _ = r.escribir(&ruta, &entry);
+            // Back to the queue as a transition: the single writer lands
+            // the `.json` row + file, then the claim file is retired.
             let destino = PathBuf::from(ruta.to_string_lossy().trim_end_matches(".claim"));
-            let _ = std::fs::rename(&ruta, &destino);
+            let _ = r.escribir(&destino, &entry);
+            let _ = std::fs::remove_file(&ruta);
             let ticket = entry.get("ticket").and_then(Value::as_str).unwrap_or("");
             r.avisar_pm(
                 &entry,

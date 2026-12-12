@@ -8,8 +8,8 @@
 use relay_log::{
     conectar, connect_if_present, delivery_rows,
     esquema::{ESQUEMA, VERSION_ESQUEMA},
-    ids_eventos, ids_recibos, pedidos_de_pr, por_linea, queue_rows, recibos_de_linea, row_suffix,
-    row_ts, ruta_db, vivos,
+    ids_eventos, ids_recibos, next_event_id, pedidos_de_pr, por_linea, queue_rows,
+    recibos_de_linea, row_suffix, row_ts, ruta_db, vivos,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -444,6 +444,21 @@ fn connect_if_present_never_creates_the_base() {
     drop(base);
     assert!(ruta.is_file());
     assert!(connect_if_present(&ruta).is_some());
+}
+
+/// FUENTE-UNICA-R5: `next_event_id` is one on an empty `eventos` table and
+/// `MAX(id) + 1` afterwards (the numbering the single writers use).
+#[test]
+fn next_event_id_counts_from_one() {
+    let temporal = valor(tempdir());
+    let base = valor(conectar(&ruta_db(temporal.path())));
+    assert_eq!(valor(next_event_id(&base)), 1);
+    valor(base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
+         VALUES('A', 't', '{}', 'a', '2026-12-05T00:00:00Z', 'o#1')",
+        [],
+    ));
+    assert_eq!(valor(next_event_id(&base)), 2);
 }
 
 /// FUENTE-UNICA-R1: the line query touches at most O(result) rows, like the

@@ -29,6 +29,7 @@ mod firma_nativa;
 mod firmante;
 mod firmar;
 mod fuente_unica_r3;
+mod fuente_unica_r5;
 mod lanzables;
 mod lanzador;
 mod lanzador_arbol;
