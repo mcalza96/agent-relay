@@ -180,6 +180,68 @@ fn a_delivery_is_retired_over_its_commit() {
     assert_eq!(verde.recibo()["causa"], "bug-flujo");
 }
 
+/// DESCARTAR-SIN-PROJECT: a legacy minimal `delivered` receipt (no identity
+/// beyond `{commit,id,status,ticket,sin_project}`) discards without a
+/// worktree: no git resolve, no idle demand and no in-main block; a repeat
+/// is idempotent. A receipt naming no directory terminalizes without
+/// retiring the launch worktree that still exists.
+#[test]
+fn a_legacy_minimal_receipt_without_a_worktree_is_discarded() {
+    let minimo = |m: &Mundo| {
+        std::fs::write(
+            m.ruta(),
+            json!({"commit": m.tip, "id": ID, "status": "delivered", "ticket": "TK-1",
+                   "sin_project": {"avisado_ts": 1_700_000_000.0}})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let m = Mundo::nuevo();
+    std::fs::remove_file(m.root.join(".lanzar").join(".aviso-dev")).unwrap();
+    let d = m.dir.to_string_lossy().to_string();
+    correr(&m.app, "git", &["worktree", "remove", "--force", &d]);
+    let main = format!("{}:refs/heads/main", m.tip);
+    correr(&m.app, "git", &["push", "-q", "origin", &main]);
+    correr(&m.app, "git", &["fetch", "-q", "origin"]);
+    minimo(&m);
+    let (code, v, err) = m.descartar(ID, "premisa-falsa");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        (v["status"].as_str(), v["causa"].as_str()),
+        (Some("descartado"), Some("premisa-falsa"))
+    );
+    let recibo = m.recibo();
+    assert_eq!(
+        (
+            recibo["status"].as_str(),
+            recibo["causa"].as_str(),
+            recibo["commit"].as_str()
+        ),
+        (
+            Some("descartado"),
+            Some("premisa-falsa"),
+            Some(m.tip.as_str())
+        )
+    );
+    let (code, v, err) = m.descartar(ID, "rojo-dev");
+    assert_eq!(
+        (code, v["causa"].as_str()),
+        (0, Some("premisa-falsa")),
+        "{err}"
+    );
+
+    let kept = Mundo::nuevo();
+    std::fs::remove_file(kept.root.join(".lanzar").join(".aviso-dev")).unwrap();
+    minimo(&kept);
+    let (code, _, err) = kept.descartar(ID, "premisa-falsa");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(kept.recibo()["causa"], "premisa-falsa");
+    assert!(
+        kept.dir.exists(),
+        "no remains are retired on the legacy route"
+    );
+}
+
 /// Final, foreign and integrated deliveries are not discarded (was
 /// `DescartarReciboConCommitTest`).
 #[test]
