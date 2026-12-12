@@ -48,6 +48,7 @@ mod request_transition;
 mod retirar_ticket_cli;
 mod reubicar_cli;
 mod single_binary_layout;
+mod skill_al_dia_plugin;
 mod status_alta_depende_cli;
 mod status_marcar_cli;
 mod turn_end_encargo;

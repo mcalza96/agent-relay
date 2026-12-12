@@ -26,7 +26,7 @@ fn gestion_de_buzon(buzon: &Path) -> PathBuf {
 
 /// Home of the projects registry (`AGENT_RELAY_DIR`, else `~/.agent-relay`):
 /// the same resolution `status::repo_de` uses.
-fn casa() -> PathBuf {
+pub(crate) fn casa() -> PathBuf {
     Sistema
         .var("AGENT_RELAY_DIR")
         .filter(|s| !s.trim().is_empty())
@@ -40,7 +40,10 @@ fn casa() -> PathBuf {
 }
 
 /// Main checkout owning `buzon` through the projects registry, if registered.
-fn checkout_principal(buzon: &Path, registro: &relay_config::Registro) -> Option<PathBuf> {
+pub(crate) fn checkout_principal(
+    buzon: &Path,
+    registro: &relay_config::Registro,
+) -> Option<PathBuf> {
     let gestion = real(&gestion_de_buzon(buzon));
     registro.lista().into_iter().find_map(|e| {
         let g = real(Path::new(&e.gestion));
