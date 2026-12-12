@@ -17,7 +17,8 @@ use serde_json::json;
 use relay_core::ids::PedidoId;
 
 /// Project `datos` for `id` at `suffix`, then drop its file: the row stays
-/// without one. Returns the inbox root.
+/// without one (R2: staged as history through `importar_recibo`).
+/// Returns the inbox root.
 fn stage_row(
     root: &Path,
     id: &str,
@@ -34,7 +35,7 @@ fn stage_row(
     datos["status"] = json!(status);
     datos["_sufijo"] = json!(suffix);
     datos["_ruta"] = json!(ruta.to_string_lossy().to_string());
-    relay_log::proyectar_recibo(
+    relay_log::importar_recibo(
         &mut base,
         root,
         &pid,

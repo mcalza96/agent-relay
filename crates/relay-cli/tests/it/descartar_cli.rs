@@ -523,15 +523,20 @@ fn the_cause_lands_in_the_transition_event_and_counts_per_day() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(m.recibo()["causa"], "choque-pr");
     let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    // CONS-MAQUINA: the cause rides as the typed `Descartado` event's
+    // motivo (no `recibo.escrito` mirror any more); the per-day counter
+    // still reads the projected row's `causa`.
     let events: Vec<String> = base
-        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'recibo.escrito'")
+        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'Descartado'")
         .unwrap()
         .query_map([ID], |row| row.get(0))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
     assert!(
-        events.iter().any(|d| d.contains("\"causa\":\"choque-pr\"")),
+        events
+            .iter()
+            .any(|d| d.contains("\"motivo\":\"choque-pr\"")),
         "the cause lands in the transition event: {events:?}"
     );
     let counts = relay_log::cause_counts_by_day(&base).unwrap();

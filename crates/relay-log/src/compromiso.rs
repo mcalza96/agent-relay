@@ -219,19 +219,10 @@ pub fn abrir(
     Ok(())
 }
 
-/// Last `pr_head` registered for PR `n`, if any.
+/// Last `pr_head` registered for PR `n`, if any: the last head the typed
+/// object feed names for it (CONS-MAQUINA R3; `recibo.escrito` is dead).
 fn lookup_head(base: &Connection, n: &str) -> Result<Option<String>, Error> {
-    base.query_row(
-        "SELECT json_extract(datos, '$.pr_head') FROM eventos
-         WHERE tipo = 'recibo.escrito'
-           AND CAST(json_extract(datos, '$.pr') AS TEXT) = ?1
-           AND json_extract(datos, '$.pr_head') IS NOT NULL
-         ORDER BY id DESC LIMIT 1",
-        params![n],
-        |f| f.get(0),
-    )
-    .optional()
-    .map_err(Error::from)
+    crate::objeto::cabeza_pr(base, n)
 }
 
 /// Whether `id` is an open `[encargo]` owed by `quien`.
@@ -489,11 +480,13 @@ pub fn fijar_raiz(base: &Connection, e: &Encargo, raiz: &str) -> Result<(), Erro
     Ok(())
 }
 
-/// What `e`'s object did after its watermark, read from recorded facts.
+/// What `e`'s object did after its watermark, read from the typed object
+/// feed ([`crate::objeto::hechos`]): the events `registrar_recibo` wrote,
+/// never the dead `recibo.escrito`.
 ///
-/// - `pr:[<repo>#]<N>[@<head>]`: a recibo of PR N registers a head other than
-///   the one at opening, or ends (`closed`, `discarded`): done. When the
-///   object names a repo, recibos of another repo do not count.
+/// - `pr:[<repo>#]<N>[@<head>]`: a delivery at a head other than the one at
+///   opening, or an end (`closed`, `discarded`): done. When the object names
+///   a repo, deliveries recorded under another repo do not count.
 /// - `ticket:ID`: a request of ID `closed` (integrated) is done. Any other
 ///   change of a request's status (launched, delivered, discarded, ended
 ///   without delivering) is progress: the last one is returned. Whether the
@@ -506,7 +499,10 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
     if let Some((repo, num, apertura)) = e.objeto.as_deref().and_then(pr_de_objeto) {
         let valor = num.to_string();
         let apertura = apertura.or(e.head.clone());
-        for r in recibos(base, pr_filtro(), e.desde, &valor)? {
+        for r in crate::objeto::hechos(base, e.desde)? {
+            if r.pr.as_deref() != Some(valor.as_str()) {
+                continue;
+            }
             if let Some(repo) = repo.as_deref() {
                 if r.pr_repo
                     .as_deref()
@@ -532,7 +528,6 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
     let Some(ticket) = e.objeto.as_deref().and_then(|o| o.strip_prefix("ticket:")) else {
         return Ok(Movimiento::Quieto);
     };
-    let filtro = "substr(pedido, 1, length(?2) + 2) = ?2 || '--'";
     let mut ultimo = std::collections::HashMap::new();
     let mut avance = Movimiento::Quieto;
     if let Some(pedido) = ticket_integrado(base, ticket)? {
@@ -540,7 +535,10 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
             "ticket {ticket} integrado ({pedido})"
         )));
     }
-    for r in recibos(base, filtro, e.desde, ticket)? {
+    for r in crate::objeto::hechos(base, e.desde)? {
+        if !r.pedido.starts_with(&format!("{ticket}--")) {
+            continue;
+        }
         if crate::consultas::normalizar(r.status.as_str()) == "closed" {
             return Ok(Movimiento::Hecho(format!(
                 "ticket {ticket} integrado ({})",
@@ -567,46 +565,30 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
     Ok(avance)
 }
 
-/// SQL filter matching recibos of one PR number.
-fn pr_filtro() -> &'static str {
-    "CAST(json_extract(datos, '$.pr') AS TEXT) = ?2"
-}
-
-/// One recibo event after a watermark.
-struct Fila {
-    evento: i64,
-    pedido: String,
-    status: String,
-    head: Option<String>,
-    /// The request's last status at or before the watermark (`None`: new).
-    previo: Option<String>,
-    pr_repo: Option<String>,
-}
-
-/// Recibo events after `desde` matching `filtro`, oldest first.
-fn recibos(base: &Connection, filtro: &str, desde: i64, valor: &str) -> Result<Vec<Fila>, Error> {
-    let sql = format!(
-        "SELECT id, pedido, COALESCE(json_extract(datos, '$.status'), ''),
-                json_extract(datos, '$.pr_head'),
-                (SELECT COALESCE(json_extract(a.datos, '$.status'), '') FROM eventos a
-                 WHERE a.pedido = eventos.pedido AND a.id <= ?1 AND a.tipo = 'recibo.escrito'
-                 ORDER BY a.id DESC LIMIT 1),
-                json_extract(datos, '$.pr_repo')
-         FROM eventos WHERE id > ?1 AND tipo = 'recibo.escrito' AND {filtro}
-         ORDER BY id"
-    );
-    let mut stmt = base.prepare(&sql)?;
-    let filas = stmt.query_map(params![desde, valor], |f| {
-        Ok(Fila {
-            evento: f.get(0)?,
-            pedido: f.get(1)?,
-            status: f.get(2)?,
-            head: f.get(3)?,
-            previo: f.get(4)?,
-            pr_repo: f.get(5)?,
-        })
-    })?;
-    Ok(filas.collect::<Result<Vec<_>, _>>()?)
+/// Whether the relaunch chain of the superseded request `id` ended: its last
+/// `superseded_by` link is a request in a final state. A broken or cyclic
+/// chain counts as alive (fail-closed: the PR stays owed).
+fn cadena_termino(base: &Connection, id: &str) -> Result<bool, Error> {
+    let mut actual = id.to_string();
+    for _ in 0..32 {
+        let fila: Option<(String, Option<String>)> = base
+            .query_row(
+                "SELECT COALESCE(json_extract(datos, '$.status'), ''),
+                        json_extract(datos, '$.superseded_by')
+                 FROM recibos WHERE id = ?1",
+                params![actual],
+                |f| Ok((f.get(0)?, f.get(1)?)),
+            )
+            .optional()?;
+        let Some((status, siguiente)) = fila else {
+            return Ok(false);
+        };
+        match siguiente.filter(|n| !n.is_empty()) {
+            Some(n) if crate::consultas::normalizar(&status) == "superseded" => actual = n,
+            _ => return Ok(FINALES.contains(&crate::consultas::normalizar(&status))),
+        }
+    }
+    Ok(false)
 }
 
 /// The PR's outcome read from the current `recibos` projection, not from
@@ -647,9 +629,18 @@ fn vigente_pr(
         return Ok(None);
     }
     // Same ends as the event path: a superseded request (relaunch in flight)
-    // still owes its PR.
+    // still owes its PR, until the relaunch chain itself ends (12-12: #1618
+    // replaced by #1642, merged, kept escalating to the owner).
     let fin = |s: &str| FINALES.contains(&crate::consultas::normalizar(s));
-    let vivas: Vec<_> = propias.iter().filter(|(_, s, _, _)| !fin(s)).collect();
+    let mut vivas = Vec::new();
+    for fila in &propias {
+        let (id, s, _, _) = fila;
+        if !fin(s)
+            && !(crate::consultas::normalizar(s) == "superseded" && cadena_termino(base, id)?)
+        {
+            vivas.push(fila);
+        }
+    }
     if vivas.is_empty() {
         let (pedido, status, _, _) = &propias[0];
         return Ok(Some(format!(

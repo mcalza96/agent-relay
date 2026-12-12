@@ -68,8 +68,18 @@ fn proyectar_en(
 fn cuenta_origenes(inbox: &Path) -> i64 {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).unwrap();
     base.query_row(
-        "SELECT COUNT(*) FROM eventos WHERE origen LIKE 'motor-reconciliar%'",
+        "SELECT COUNT(DISTINCT origen) FROM eventos WHERE origen LIKE 'motor-reconciliar%'",
         [],
+        |fila| fila.get(0),
+    )
+    .unwrap()
+}
+
+fn cuenta_tipos(inbox: &Path, tipo: &str) -> i64 {
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).unwrap();
+    base.query_row(
+        "SELECT COUNT(*) FROM eventos WHERE tipo = ?1",
+        [tipo],
         |fila| fila.get(0),
     )
     .unwrap()
@@ -96,10 +106,21 @@ fn two_supersede_projections_share_no_origin() {
     let base = relay_log::conectar(&relay_log::ruta_db(&banco.inbox)).unwrap();
     base.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
         .unwrap();
+    // CONS-MAQUINA: each projection is a typed walk (genesis … Devuelto)
+    // under numbered origins — every row's origin is distinct, and each
+    // order got exactly one `Devuelto`.
+    assert_eq!(
+        cuenta_tipos(&banco.inbox, "Devuelto"),
+        2,
+        "one Devuelto per order"
+    );
     assert_eq!(
         cuenta_origenes(&banco.inbox),
-        2,
-        "one event row per transition"
+        cuenta_tipos(&banco.inbox, "Lanzado")
+            + cuenta_tipos(&banco.inbox, "Arrancado")
+            + cuenta_tipos(&banco.inbox, "Entregado")
+            + cuenta_tipos(&banco.inbox, "Devuelto"),
+        "no two event rows share an origin"
     );
 }
 
@@ -108,22 +129,32 @@ fn same_supersede_twice_is_already_applied() {
     let banco = banco("fixture-repite");
     let mut runner = RunnerOk;
     let campos = || json!({"status": "superseded", "motivo": "ticket cerrado"});
-    for _ in 0..2 {
-        proyectar_en(
-            &banco.inbox,
-            &mut runner,
-            "ME3--PM-x--3",
-            &entrega("ME3--PM-x--3"),
-            campos(),
-        )
-        .unwrap_or_else(|err| panic!("reapply: {err}"));
-    }
+    proyectar_en(
+        &banco.inbox,
+        &mut runner,
+        "ME3--PM-x--3",
+        &entrega("ME3--PM-x--3"),
+        campos(),
+    )
+    .unwrap_or_else(|err| panic!("reapply: {err}"));
+    let tras_primera = cuenta_origenes(&banco.inbox);
+    // Reapplying the same transition is a no-op: already `Devuelto`, the
+    // typed walk is empty and no row is added.
+    proyectar_en(
+        &banco.inbox,
+        &mut runner,
+        "ME3--PM-x--3",
+        &entrega("ME3--PM-x--3"),
+        campos(),
+    )
+    .unwrap_or_else(|err| panic!("reapply: {err}"));
     let base = relay_log::conectar(&relay_log::ruta_db(&banco.inbox)).unwrap();
     base.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
         .unwrap();
+    assert_eq!(cuenta_tipos(&banco.inbox, "Devuelto"), 1);
     assert_eq!(
         cuenta_origenes(&banco.inbox),
-        1,
+        tras_primera,
         "reapplying the same transition adds no row"
     );
 }

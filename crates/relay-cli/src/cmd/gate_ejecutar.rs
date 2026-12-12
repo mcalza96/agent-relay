@@ -163,7 +163,7 @@ impl Puertas for Produccion {
         let fusion = match relay_engine::merge_cadena::fusionar(&GitCli, &paso, base, &mundo) {
             Ok(relay_engine::merge_cadena::Fin::Empujado(f)) => f,
             Ok(relay_engine::merge_cadena::Fin::Rojo(detalle)) => {
-                let _ = veredicto_cohorte(&root, pr, &head, false);
+                let _ = veredicto_tipado(&root, pr, &head, false);
                 return ("rojo".to_string(), primera(&detalle));
             }
             Ok(relay_engine::merge_cadena::Fin::Tope(detalle)) => {
@@ -179,7 +179,7 @@ impl Puertas for Produccion {
         };
         // The cohort takes the verdict as an event; a legacy tree reports
         // zero takers and the red notice below still goes out once.
-        let _ = veredicto_cohorte(&root, pr, &head, true);
+        let _ = veredicto_tipado(&root, pr, &head, true);
         match cerrar_merge(fila, &root, pr, &fusion) {
             Ok(detalle) => {
                 // SKILL-TRAS-MERGE: the merge is confirmed and closed; bring
@@ -279,8 +279,8 @@ impl relay_engine::merge_cadena::Mundo for MundoFusion {
     }
 }
 
-/// Best-effort cohort event for a merge verdict (`gate.veredicto_merge`).
-fn veredicto_cohorte(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
+/// Best-effort typed event for a merge verdict (`gate.veredicto_merge`).
+fn veredicto_tipado(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
     match relay_engine::alarma_merge::veredicto(root, pr, head, verde) {
         Ok(n) => n,
         Err(e) => {
@@ -618,7 +618,7 @@ pub(crate) fn avisar_fila(
 /// already materialized receipt is not this gate's business.
 ///
 /// RECIBO-STUB-GATE: this went through the receipt writer merge
-/// (`recibo_escritor::actualizar`), never a raw stub to `proyectar_recibo`:
+/// (`recibo_escritor::actualizar`), never a raw stub to the projector:
 /// the stub replaced the whole receipt row (launch identity included) and
 /// left an orphan `.json.claim`. The merge keeps branch/directory/base/
 /// project and writes back to the live `.delivery`.

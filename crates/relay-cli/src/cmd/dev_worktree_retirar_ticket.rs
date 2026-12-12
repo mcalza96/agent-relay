@@ -1,8 +1,8 @@
 //! RUST-66 step 2: `retirar_ticket` retires a dropped/deferred ticket's undelivered
 //! requests; `retirar_restos` is the sweep's retirement of a dead worktree by marker.
 
-use crate::dev_worktree_cerrar_pasos::texto;
 use crate::dev_worktree_descartar::{descartar, retirar_restos};
+use relay_core::json::texto;
 use relay_engine::proyeccion::recibos::leer_registro;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::lineas_sync::metadata;

@@ -224,6 +224,18 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
         ahora_iso: ahora.clone(),
     };
     let quien = e.pm.unwrap_or("mergear");
+    // Queueing for merge stands on the signature at `head` (already
+    // verified above from the approvals): record it if the typed walk has
+    // not got it yet — idempotent when `aprobar` recorded it first.
+    let head_sha = relay_core::ids::Sha::nuevo(head).map_err(|e| e.to_string())?;
+    crate::cohorte_eventos::registrar(p.root, p.pr, quien, &ahora, |pedido, actor, en| {
+        relay_core::evento::Evento::Firmada {
+            pedido,
+            head: head_sha.clone(),
+            actor,
+            en,
+        }
+    })?;
     crate::cohorte_eventos::registrar(p.root, p.pr, quien, &ahora, |pedido, actor, en| {
         relay_core::evento::Evento::EncoladaMerge { pedido, actor, en }
     })?;

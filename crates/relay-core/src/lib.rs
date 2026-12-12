@@ -10,6 +10,7 @@ pub mod evento;
 pub mod ids;
 pub mod inbox;
 pub mod invariantes;
+pub mod json;
 pub mod legacy;
 pub mod maquina;
 pub mod medida;

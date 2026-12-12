@@ -380,7 +380,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
             data["linea"] = json!(l);
         }
         let ruta = qd.join(format!("{uniq}.json"));
-        super::reserva::escribir(&root, &ruta, &data, "encolar")?;
+        super::reserva::escribir(&root, &ruta, &data, &crate::consumidor::ahora_iso())?;
         // C1: a relaunch supersedes every earlier non-terminal request of the
         // ticket with nothing to rescue (no commit, clean worktree); one with
         // work stays and the PM gets a single notice naming it.

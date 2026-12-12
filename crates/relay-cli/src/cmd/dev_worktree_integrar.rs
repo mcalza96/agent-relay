@@ -12,6 +12,7 @@ use crate::args::flag;
 use relay_avisos::envio::{enviar, Envio};
 use relay_config::roles;
 use relay_core::entorno::{exe_real, Sistema};
+use relay_core::json::texto;
 use relay_engine::avisos_real::{config_de, EntornoReal};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::recibos::devs_procesados;
@@ -28,10 +29,6 @@ use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::{lineas, lineas_integra};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 /// Harness without a native store reader: it cannot tell, like
 /// `NoSoportado` in Python (passes only for a delivered receipt).

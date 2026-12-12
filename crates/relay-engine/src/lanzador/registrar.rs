@@ -5,6 +5,9 @@
 
 use super::reserva::escribir;
 use super::tick::qdir;
+use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::ids::{IntentoId, PedidoId, Sha, Ticket};
+use rusqlite::TransactionBehavior;
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::path::Path;
@@ -168,5 +171,120 @@ pub fn registrar(
     // receipt against the launch record, and the log alone left it out
     // (2026-12-10: every native delivery failed identity).
     nuevo.insert("session".into(), json!(sid));
+    emitir_lanzamiento(root, id, entry, sid, cuando)?;
     escribir(root, &recibo, &Value::Object(nuevo), cuando).map(|_| ())
+}
+
+/// CONS-MAQUINA R2: recording the launch emits its typed events here, where
+/// branch/base/session are real facts (the queue entry was payload-only
+/// until now). A missing projection is seeded at `Alta` and walks
+/// `Lanzado` (branch/base from the prepared entry; attempt `I-1` assigned
+/// here as the first attempt unless the entry carries one) and `Arrancado`
+/// (the session just opened); a projection already `Encolado` only owes
+/// `Arrancado`. The receipt write that follows then lands zero steps.
+fn emitir_lanzamiento(
+    root: &Path,
+    id: &str,
+    entry: &Value,
+    sid: &str,
+    cuando: &str,
+) -> Result<(), String> {
+    let pid = PedidoId::nuevo(id).map_err(|e| e.to_string())?;
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+    let vigente = relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())?;
+    let actor = Actor::nuevo("lanzador").map_err(|e| e.to_string())?;
+    let en = Instante::nuevo(cuando).map_err(|e| e.to_string())?;
+    let campo = |clave: &str| {
+        entry
+            .get(clave)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let intento = || -> Result<IntentoId, String> {
+        let crudo = campo("intento").unwrap_or("I-1");
+        IntentoId::nuevo(crudo).map_err(|e| e.to_string())
+    };
+    fn registrar_tipado(
+        base: &mut rusqlite::Connection,
+        id: &str,
+        evento: &Evento,
+    ) -> Result<(), String> {
+        let n = relay_log::consultas::next_event_id(base).unwrap_or(1);
+        relay_log::registrar(base, evento, &format!("lanzador/{id}#{n}"), None)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    match vigente {
+        None => {
+            let ticket_txt =
+                campo("ticket").ok_or_else(|| format!("{id}: sin ticket para lanzar"))?;
+            let rama = campo("branch").ok_or_else(|| format!("{id}: sin branch para lanzar"))?;
+            let base_sha_txt =
+                campo("base").ok_or_else(|| format!("{id}: sin base para lanzar"))?;
+            let ticket = Ticket::nuevo(ticket_txt).map_err(|e| e.to_string())?;
+            let base_sha = Sha::nuevo(base_sha_txt).map_err(|e| e.to_string())?;
+            let pedido = relay_core::estado::Pedido::nuevo(pid.clone(), ticket, rama.to_string());
+            let tx = base
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| e.to_string())?;
+            relay_log::sembrar(&tx, &pedido, cuando).map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+            let intento = intento()?;
+            let lanzado = registrar_tipado(
+                &mut base,
+                id,
+                &Evento::Lanzado {
+                    pedido: pid.clone(),
+                    intento: intento.clone(),
+                    base: base_sha,
+                    rama: rama.to_string(),
+                    actor: actor.clone(),
+                    en: en.clone(),
+                },
+            );
+            // `registrar` auto-imports legacy files on an empty base: the
+            // import may already have seeded this order to `Encolado`
+            // (its own `Lanzado`), in which case only `Arrancado` is owed.
+            if let Err(e) = lanzado {
+                let ya = relay_log::proyeccion::leer(&base, &pid).map_err(|e| e.to_string())?;
+                let encolado =
+                    matches!(ya, Some(p) if *p.estado() == relay_core::estado::Estado::Encolado);
+                if !encolado {
+                    return Err(e);
+                }
+            }
+            let sesion = relay_core::ids::SesionId::nuevo(sid).map_err(|e| e.to_string())?;
+            registrar_tipado(
+                &mut base,
+                id,
+                &Evento::Arrancado {
+                    pedido: pid,
+                    intento,
+                    sesion,
+                    actor,
+                    en,
+                },
+            )
+        }
+        Some(p) if *p.estado() == relay_core::estado::Estado::Encolado => {
+            let intento = p
+                .intentos()
+                .last()
+                .map(|i| i.id().clone())
+                .ok_or_else(|| format!("{id}: sin intento para arrancar"))?;
+            let sesion = relay_core::ids::SesionId::nuevo(sid).map_err(|e| e.to_string())?;
+            registrar_tipado(
+                &mut base,
+                id,
+                &Evento::Arrancado {
+                    pedido: pid,
+                    intento,
+                    sesion,
+                    actor,
+                    en,
+                },
+            )
+        }
+        Some(_) => Ok(()),
+    }
 }

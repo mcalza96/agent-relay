@@ -8,9 +8,10 @@
 use crate::args::flag;
 use crate::dev_worktree_cerrar_pasos::{
     borrar_rama_si_libre, cabeza_o_huerfano, leer_recibo, manual, preview_extra, releer_ya_cerrado,
-    retirar_worktree, texto, transicionar, ya_cerrado,
+    retirar_worktree, transicionar, ya_cerrado,
 };
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
+use relay_core::json::texto;
 use relay_engine::cierre_git::{esperados, integrado, marker_coincide};
 use relay_engine::cierre_main::{fusion_vacia, sincronizar};
 use relay_engine::delivery::{dirty, resolve};
