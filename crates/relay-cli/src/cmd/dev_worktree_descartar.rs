@@ -15,13 +15,13 @@
 //! `--detener` first stops the dev: its turn is interrupted through the
 //! harness and its `opencode run` tree is terminated, then the discard runs.
 
+use crate::args::flag;
 use crate::dev_worktree_cerrar_pasos::{
     borrar_rama_si_libre, leer, leer_recibo, preview_extra, retirar_worktree, texto,
 };
 use crate::dev_worktree_integrar::{bloqueo_revert, exigir_idle, harness_propio};
 use crate::dev_worktree_integrar_pr::sigue_abierta;
 use relay_engine::cierre_git::marker_coincide;
-use relay_engine::cierre_main::en_main;
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
@@ -377,7 +377,7 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     let project = PathBuf::from(texto(&entry, "project"));
     free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
     let tip = resolve(git, &project, texto(&data, "commit"))?;
-    if estado != "superseded" && en_main(git, &project, &tip) {
+    if estado != "superseded" && relay_git::en_main(git, &project, &tip) {
         return Err("el commit entregado ya está integrado en main: usa cerrar".into());
     }
     exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;
@@ -481,12 +481,6 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
     } else {
         con_entrega(root, id, motivo, git)
     }
-}
-
-pub(crate) fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
 }
 
 /// `args` start at `descartar`.

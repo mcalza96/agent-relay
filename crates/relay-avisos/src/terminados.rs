@@ -18,7 +18,7 @@ use relay_notify::mailbox::{Mailbox, SendRequest};
 use rusqlite::Connection;
 
 use crate::evidencia::{
-    artefacto, escribio_a_pm, gestion_de, reportado, tope_job_ms, ultimo_mensaje, Sesiones, Tienda,
+    artefacto, escribio_a_pm, reportado, tope_job_ms, ultimo_mensaje, Sesiones, Tienda,
 };
 use crate::limpieza::limpiar;
 use crate::Error;
@@ -210,7 +210,7 @@ pub fn pasar_terminados(
         return lineas;
     }
     registros.sort_by(|a, b| a.sesion.cmp(&b.sesion));
-    let gestion = gestion_de(raiz);
+    let gestion = relay_config::gestion_de(raiz);
     let tope = tope_job_ms(raiz);
     let cuando = crate::obligaciones::fmt_cuando(ahora_ms.div_euclid(1000));
     let dia = cuando.get(..10).unwrap_or(&cuando).to_string();

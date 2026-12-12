@@ -3,6 +3,7 @@
 //! `scripts/cli/dev_worktree.py`: `linea <op> <root> [--linea N] [--completo]`.
 //! Every other action still routes to Python with argv intact.
 
+use crate::args::flag;
 use relay_core::ids::PedidoId;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::{lineas_remotas, lineas_sync};
@@ -103,12 +104,6 @@ pub fn is_native(args: &[String]) -> bool {
         Some(a) => ACCIONES.contains(&a),
         None => false,
     }
-}
-
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
 }
 
 fn solo(v: &Value, claves: &[&str]) -> Value {

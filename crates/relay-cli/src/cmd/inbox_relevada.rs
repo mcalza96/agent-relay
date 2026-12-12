@@ -100,10 +100,6 @@ pub(crate) fn texto_usuario(data: &str) -> String {
         .unwrap_or_default()
 }
 
-fn es_palabra(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '.' || c == '-'
-}
-
 /// Next shell token after `s` (quoted or bare) and the rest.
 fn ficha(s: &str) -> Option<(&str, &str)> {
     let s = s.trim_start();
@@ -142,7 +138,9 @@ fn lecturas(cmd: &str) -> Vec<(String, String)> {
             continue;
         }
         let resto = resto.trim_start();
-        let fin = resto.find(|c: char| !es_palabra(c)).unwrap_or(resto.len());
+        let fin = resto
+            .find(|c: char| !relay_core::texto::es_palabra_extendida(c))
+            .unwrap_or(resto.len());
         if fin > 0 {
             out.push((raiz.to_string(), resto[..fin].to_string()));
         }
@@ -158,7 +156,7 @@ pub(crate) fn firmas(cmd: &str) -> Vec<String> {
         let Some(resto) = resto.strip_prefix("send") else {
             continue;
         };
-        if resto.starts_with(es_palabra) {
+        if resto.starts_with(relay_core::texto::es_palabra_extendida) {
             continue;
         }
         let tramo = &resto[..resto.find(['\n', ';', '&', '|']).unwrap_or(resto.len())];
@@ -168,7 +166,9 @@ pub(crate) fn firmas(cmd: &str) -> Vec<String> {
         let valor = tramo[j + "--from".len()..]
             .trim_start_matches(|c: char| c == '=' || c.is_whitespace())
             .trim_start_matches(['"', '\'']);
-        let fin = valor.find(|c: char| !es_palabra(c)).unwrap_or(valor.len());
+        let fin = valor
+            .find(|c: char| !relay_core::texto::es_palabra_extendida(c))
+            .unwrap_or(valor.len());
         if fin > 0 {
             out.push(plain(&valor[..fin]));
         }
@@ -256,7 +256,9 @@ fn reclamos(root: &Path, sesion: &str, entorno: &dyn Entorno) -> Vec<String> {
     if conocidas(root).iter().any(|id| id == sesion) {
         if let Some(titulo) = ctx.titulo.as_deref() {
             let t = titulo.trim_start();
-            let fin = t.find(|c: char| !es_palabra(c)).unwrap_or(t.len());
+            let fin = t
+                .find(|c: char| !relay_core::texto::es_palabra_extendida(c))
+                .unwrap_or(t.len());
             let nombre = &t[..fin];
             if nombre == "PO" || nombre.starts_with("PM-") {
                 suma(plain(nombre));

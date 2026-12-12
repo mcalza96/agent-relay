@@ -226,7 +226,7 @@ pub fn resumen(hallados: &[Hallazgo], archivos: usize) -> String {
 }
 
 /// Take a per-tree exclusive lock; blocks like the old `fcntl` one.
-pub fn tomar(ruta: &Path) -> Result<std::fs::File, Error> {
+pub fn take_lock(ruta: &Path) -> Result<std::fs::File, Error> {
     let archivo = OpenOptions::new()
         .create(true)
         .append(true)

@@ -104,7 +104,7 @@ pub fn run(args: &[String]) -> i32 {
         // TURN-END-BUZON (owner 2026-12-07): an unread message is a prompt the
         // mailbox plugin is holding until the turn ends; keeping the turn
         // would starve it, so the close is let through.
-        (!sin_leer(&raiz, p, &crate::mandate::ahora())).then_some(())?;
+        (!sin_leer(&raiz, p, &relay_core::entorno::now_stamp())).then_some(())?;
         // One consult per stop: `lanzables` takes seconds and the hook has
         // a 10 s budget, so a second consult killed it (TURN-END-UNA-CONSULTA).
         let consulta = crate::mandate::consultar(&raiz, p).ok()??;
@@ -117,7 +117,7 @@ pub fn run(args: &[String]) -> i32 {
     let encargo = mandato.is_none().then(|| {
         para.as_ref().and_then(|p| {
             (!pregunta(&texto)).then_some(())?;
-            (!sin_leer(&raiz, p, &crate::mandate::ahora())).then_some(())?;
+            (!sin_leer(&raiz, p, &relay_core::entorno::now_stamp())).then_some(())?;
             por_encargo(&raiz, p, &marca, esperando, activo)
         })
     });
@@ -134,7 +134,7 @@ pub fn run(args: &[String]) -> i32 {
     let pendientes = if mandato.is_none() && encargo_razon.is_none() && promesa.is_none() {
         para.as_ref().and_then(|p| {
             (!pregunta(&texto) && !esperando).then_some(())?;
-            (!sin_leer(&raiz, p, &crate::mandate::ahora())).then_some(())?;
+            (!sin_leer(&raiz, p, &relay_core::entorno::now_stamp())).then_some(())?;
             crate::turn_end_pendientes::por_pendientes(&raiz, p, &marca, esperando)
         })
     } else {
@@ -291,7 +291,8 @@ pub fn por_mandato(
     let h = huella(&s, avance, esperando);
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
     let seguidos =
-        relay_log::mandato::empujar(&mut base, &m.id, &h, &crate::mandate::ahora()).ok()?;
+        relay_log::mandato::empujar(&mut base, &m.id, &h, &relay_core::entorno::now_stamp())
+            .ok()?;
     decidir(&m, &s, seguidos, esperando)
 }
 
@@ -346,7 +347,8 @@ pub fn por_encargo(
         if relay_log::mandato::seguidos(&base, &e.id, &h).ok()? > 0 {
             continue;
         }
-        relay_log::mandato::empujar(&mut base, &e.id, &h, &crate::mandate::ahora()).ok()?;
+        relay_log::mandato::empujar(&mut base, &e.id, &h, &relay_core::entorno::now_stamp())
+            .ok()?;
         return Some(format!(
             "[encargo abierto] {}: hazlo o responde --re {} qué te traba",
             e.id, e.id

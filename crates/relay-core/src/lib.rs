@@ -15,6 +15,7 @@ pub mod maquina;
 pub mod medida;
 pub mod proceso;
 pub mod reloj;
+pub mod texto;
 pub mod transicion;
 
 pub use avisos_tabla::{avisos_de, destinatarios, TABLA};
@@ -22,7 +23,10 @@ pub use capacidad::{Alcance, Capacidad, Rol};
 pub use efecto::Efecto;
 /// Single common double (`relay-core::testkit`, RUST-42 adds `git`).
 pub mod testkit;
-pub use entorno::{Entorno, GitHub, Reloj, Sistema};
+pub use entorno::{
+    agent_relay_dir, casa, dias_desde_civil, dias_desde_civil_checked, epoch_now, now_stamp,
+    Entorno, GitHub, Reloj, Sistema,
+};
 pub use estado::{Estado, Fase, Intento, Pedido};
 pub use evento::{Actor, Evento, Instante};
 pub use ids::{
@@ -30,6 +34,7 @@ pub use ids::{
 };
 pub use invariantes::{invariantes, Violacion};
 pub use legacy::Desconocido;
+pub use texto::{es_palabra, es_palabra_ascii, es_palabra_extendida};
 pub use transicion::{aplicar, Rechazo, Transicion};
 
 use schemars::JsonSchema;

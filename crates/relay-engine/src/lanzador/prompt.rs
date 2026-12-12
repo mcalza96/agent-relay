@@ -32,10 +32,6 @@ fn tiene_cierre(texto: &str, pm: &str) -> bool {
         && texto.contains(&format!("--to {pm}"))
 }
 
-fn es_palabra(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
 /// `_rutas_de_gestion`: a relative `head/rest` whose head is a gestion
 /// folder absent from the worktree becomes absolute under gestion.
 fn rutas_de_gestion(texto: &str, gestion: &str, worktree: &str) -> String {
@@ -45,11 +41,13 @@ fn rutas_de_gestion(texto: &str, gestion: &str, worktree: &str) -> String {
     while i < cs.len() {
         let previo_libre = i == 0 || {
             let p = cs[i - 1];
-            !(es_palabra(p) || matches!(p, '/' | '.' | '~' | ':' | '-'))
+            !(relay_core::texto::es_palabra(p) || matches!(p, '/' | '.' | '~' | ':' | '-'))
         };
         if previo_libre && (cs[i].is_ascii_alphanumeric() || cs[i] == '_') {
             let mut j = i + 1;
-            while j < cs.len() && (es_palabra(cs[j]) || matches!(cs[j], '.' | '-')) {
+            while j < cs.len()
+                && (relay_core::texto::es_palabra(cs[j]) || matches!(cs[j], '.' | '-'))
+            {
                 j += 1;
             }
             if j < cs.len() && cs[j] == '/' {

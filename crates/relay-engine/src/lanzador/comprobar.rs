@@ -4,7 +4,6 @@
 //! worktree seed.
 
 use super::preparar::{sembrar, Comprobaciones};
-use crate::lanzamiento::gestion_de;
 use relay_dist::canonicas::{errores, validar_auto_hospedada, validar_consumidor, Instalacion};
 use relay_git::arbol::Git;
 use serde_json::{json, Value};
@@ -137,7 +136,7 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
         let adapters = skill().join("adapters");
         let pyz = pyz(project);
         let auto = auto_hospedado(project);
-        let gestion = gestion_de(project);
+        let gestion = relay_config::gestion_declarada(project);
         let i = Instalacion {
             adapters: &adapters,
             pyz: pyz.as_deref(),

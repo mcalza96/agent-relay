@@ -392,7 +392,7 @@ fn check_cli(args: &Args) -> i32 {
         &resolved,
         max_hours,
         &bridge_now(),
-        relay_notify::sin_registro::casa().as_deref(),
+        relay_core::entorno::agent_relay_dir().as_deref(),
     ) {
         Ok(flags) => {
             for f in &flags {
@@ -503,7 +503,7 @@ fn bridge_mode(args: &Args) -> i32 {
                 .get("casa")
                 .and_then(Value::as_str)
                 .map(PathBuf::from)
-                .or_else(relay_notify::sin_registro::casa);
+                .or_else(relay_core::entorno::agent_relay_dir);
             check(&root, max_hours, field("cuando"), casa.as_deref())
                 .map(|flags| json!({ "flags": flags }))
         }

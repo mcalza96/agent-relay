@@ -120,7 +120,7 @@ mod tests {
     const MAIN: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
-    fn ancestro(salida: Result<&str, &str>) -> FalsoGit {
+    fn git_with_ancestor(salida: Result<&str, &str>) -> FalsoGit {
         FalsoGit::default().con(&format!("merge-base --is-ancestor {TIP} {MAIN}"), salida)
     }
 
@@ -140,7 +140,7 @@ mod tests {
     fn a_tip_whose_merge_leaves_main_tree_is_integrated() {
         const ARBOL: &str = "dddddddddddddddddddddddddddddddddddddddd";
         let main = "refs/remotes/origin/main";
-        let git = ancestro(Err(""))
+        let git = git_with_ancestor(Err(""))
             .con(&format!("cherry {MAIN} {TIP} {BASE}"), Ok("+ 1111"))
             .con(&format!("merge-tree --write-tree {main} {TIP}"), Ok(ARBOL))
             .con(&format!("rev-parse {main}^{{tree}}"), Ok(ARBOL));
@@ -149,19 +149,19 @@ mod tests {
 
     #[test]
     fn an_ancestor_tip_is_integrated() {
-        let git = ancestro(Ok(""));
+        let git = git_with_ancestor(Ok(""));
         assert_eq!(integrado(&git, Path::new("/p"), MAIN, TIP, BASE), Ok(()));
     }
 
     #[test]
     fn a_squashed_tip_is_integrated_only_when_every_commit_has_its_patch() {
         let cherry = format!("cherry {MAIN} {TIP} {BASE}");
-        let git = ancestro(Err("")).con(&cherry, Ok("- 1111\n- 2222"));
+        let git = git_with_ancestor(Err("")).con(&cherry, Ok("- 1111\n- 2222"));
         assert_eq!(integrado(&git, Path::new("/p"), MAIN, TIP, BASE), Ok(()));
-        let git = ancestro(Err("")).con(&cherry, Ok("- 1111\n+ 2222"));
+        let git = git_with_ancestor(Err("")).con(&cherry, Ok("- 1111\n+ 2222"));
         assert!(integrado(&git, Path::new("/p"), MAIN, TIP, BASE)
             .is_err_and(|e| e.contains("todavía no está integrado")));
-        let git = ancestro(Err("")).con(&cherry, Ok(""));
+        let git = git_with_ancestor(Err("")).con(&cherry, Ok(""));
         assert!(integrado(&git, Path::new("/p"), MAIN, TIP, BASE).is_err());
     }
 
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn git_failing_on_the_ancestry_check_is_not_a_verdict() {
-        let git = ancestro(Err("fatal: Not a valid commit name"));
+        let git = git_with_ancestor(Err("fatal: Not a valid commit name"));
         assert_eq!(
             integrado(&git, Path::new("/p"), MAIN, TIP, BASE),
             Err("no se pudo comprobar la integración".into())

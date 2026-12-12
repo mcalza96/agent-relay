@@ -2,7 +2,7 @@
 //! Python tests of `_previa_fusion`, `_ancestor` and `_exigir_neto_python`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::registro_git::{ancestro, previa_fusion};
+use relay_engine::registro_git::previa_fusion;
 use relay_git::arbol::GitCli;
 use std::path::Path;
 use std::process::Command;
@@ -43,10 +43,10 @@ fn ancestry_and_the_merge_precheck_name_the_conflict() {
     git(p, &["checkout", "-qb", "pr"]);
     let head = commit(p, "a.txt", "pr\n");
     git(p, &["checkout", "-q", "main"]);
-    assert!(ancestro(&GitCli, p, &base, &head).unwrap());
+    assert!(relay_git::ancestro_verified(&GitCli, p, &base, &head).unwrap());
     let main = commit(p, "a.txt", "main\n");
-    assert!(!ancestro(&GitCli, p, &main, &head).unwrap());
-    assert!(ancestro(&GitCli, p, "0000000", &head).is_err());
+    assert!(!relay_git::ancestro_verified(&GitCli, p, &main, &head).unwrap());
+    assert!(relay_git::ancestro_verified(&GitCli, p, "0000000", &head).is_err());
     assert_eq!(
         previa_fusion(&GitCli, p, &main, &head).unwrap(),
         (false, vec!["a.txt".to_string()])

@@ -8,6 +8,7 @@
 //! `--dry-run` frees nothing; the PO reviews its output before any real run.
 #![forbid(unsafe_code)]
 
+use crate::args::flag_present;
 use relay_engine::recursos::{
     self, live_pids_under, on_pr_registered, plan_sweep, receipt_status, receipts_by_id,
     remove_temp_dirs, request_of_worktree, terminate_under, Candidate,
@@ -15,10 +16,6 @@ use relay_engine::recursos::{
 use relay_git::arbol::{Git, GitCli};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-fn flag(args: &[String], name: &str) -> bool {
-    args.iter().any(|a| a == name)
-}
 
 /// Inbox roots already known here: launches, receipts, queue and lines.
 ///
@@ -193,8 +190,8 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     let root = std::path::absolute(&root).unwrap_or_else(|_| PathBuf::from(&root));
-    let dry = flag(args, "--dry-run");
-    let as_json = flag(args, "--json");
+    let dry = flag_present(args, "--dry-run");
+    let as_json = flag_present(args, "--json");
     let receipts = receipts_by_id(&root);
     let mut cands: Vec<Candidate> = Vec::new();
     for project in projects(&root) {
@@ -292,7 +289,7 @@ fn slot(args: &[String]) -> i32 {
         let mut aviso = |n: usize| {
             eprintln!("relay: esperando una ranura pesada ({n}/{n} ocupadas en la máquina)");
         };
-        match ranuras::tomar(
+        match ranuras::take_slot(
             &dir,
             limite,
             std::time::Duration::from_millis(500),

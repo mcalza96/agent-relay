@@ -157,7 +157,7 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
     let proyecto = actual.get("project").and_then(Value::as_str).unwrap_or("");
     let deploy = relay_request::deploy::estado(c.forja, proyecto, head);
     if let Some(espera) =
-        crate::preview_espera::espera_para(head, &deploy, c.entorno.ahora() as i64)
+        crate::preview_espera::espera_para(head, &deploy, c.entorno.epoch() as i64)
     {
         datos.insert("preview_wait".into(), espera);
     }

@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use relay_core::entorno::Sistema;
 use relay_engine::despertar::{bucle, NoLeido, Puerta};
@@ -45,12 +45,6 @@ pub const ARRANQUE_ESPERA_S: u64 = 60;
 pub const ARRANQUE_POLL_S: u64 = 2;
 /// Fact recorded per woken message.
 pub const TIPO_DESPERTADO: &str = "aviso.despertado";
-
-pub(crate) fn ahora() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
-}
 
 /// Registry entry of `buzon`: `(harness, id, creating, line)`.
 fn entrada(inbox: &Path, buzon: &str) -> Option<(String, String, bool, Option<String>)> {
@@ -169,7 +163,7 @@ fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
 /// mailbox, `pm` for the rest) when that role runs on this harness.
 fn modelo_del_rol(gestion: &Path, buzon: &str) -> Option<String> {
     let cfg = relay_engine::wakeup_config::leer_para(Some(gestion)).ok()?;
-    let rol = if buzon == relay_engine::wakeup_config::po_de(&cfg) {
+    let rol = if buzon == relay_config::po_de(&cfg) {
         "po"
     } else {
         "pm"
@@ -208,7 +202,13 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
             if ctx as f64 > topes.pm_compactar_tokens {
                 let ok = base.compactar(&sid_reg);
                 let que = if ok { "compact" } else { "compact-fallo" };
-                let _ = registrar(inbox, buzon, &format!("{que} {sid_reg} {ctx}"), ahora(), 0);
+                let _ = registrar(
+                    inbox,
+                    buzon,
+                    &format!("{que} {sid_reg} {ctx}"),
+                    relay_core::entorno::epoch_now(),
+                    0,
+                );
                 forzar_ancla = ok;
             }
         }
@@ -223,7 +223,7 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
                 Err(e) => Some(format!("modelo-fallo {sid_reg} {modelo}: {e}")),
             };
             if let Some(linea) = linea {
-                let _ = registrar(inbox, buzon, &linea, ahora(), 0);
+                let _ = registrar(inbox, buzon, &linea, relay_core::entorno::epoch_now(), 0);
             }
         }
     }
@@ -287,7 +287,7 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
         (format!("{entregada}\n\n{bloque}\n\n{cuerpo}"), ids)
     };
     let mut decidir = |que: &str| {
-        let _ = registrar(inbox, buzon, que, ahora(), 0);
+        let _ = registrar(inbox, buzon, que, relay_core::entorno::epoch_now(), 0);
         if let Some(resto) = que.strip_prefix("woke ") {
             let mut partes = resto.splitn(2, " for ");
             let sid = partes.next().unwrap_or_default();
@@ -298,7 +298,14 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
                 .collect();
             anotar_despertados(inbox, buzon, sid, &ids);
             if let Some((h, filas)) = pendiente_ancla.borrow_mut().take() {
-                anotar_ancla(inbox, buzon, sid, &h, ahora() * 1000.0, &filas);
+                anotar_ancla(
+                    inbox,
+                    buzon,
+                    sid,
+                    &h,
+                    relay_core::entorno::epoch_now() * 1000.0,
+                    &filas,
+                );
             }
         }
     };
@@ -319,7 +326,7 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
         &anunciados,
         &mut puerta,
         topes.ventana_wake_s,
-        &ahora,
+        &relay_core::entorno::epoch_now,
     )
 }
 

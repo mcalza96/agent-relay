@@ -1,7 +1,7 @@
 //! RESOURCES-SLOTS criteria 1 and 3 over the slot locks.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::ranuras::{es_pesado, limite_maquina, tomar};
+use relay_engine::ranuras::{es_pesado, limite_maquina, take_slot};
 use std::time::{Duration, Instant};
 
 fn prefijos(p: &[&str]) -> Vec<String> {
@@ -16,12 +16,12 @@ fn args(a: &[&str]) -> Vec<String> {
 #[test]
 fn the_slot_past_the_limit_waits_until_a_holder_exits() {
     let dir = tempfile::tempdir().unwrap();
-    let primera = tomar(dir.path(), 1, Duration::from_millis(10), &mut |_| {}).unwrap();
+    let primera = take_slot(dir.path(), 1, Duration::from_millis(10), &mut |_| {}).unwrap();
     let ruta = dir.path().to_path_buf();
     let hilo = std::thread::spawn(move || {
         let mut esperó = false;
         let inicio = Instant::now();
-        let r = tomar(&ruta, 1, Duration::from_millis(10), &mut |n| {
+        let r = take_slot(&ruta, 1, Duration::from_millis(10), &mut |n| {
             assert_eq!(n, 1);
             esperó = true;
         })
@@ -39,11 +39,11 @@ fn the_slot_past_the_limit_waits_until_a_holder_exits() {
 #[test]
 fn two_slots_hold_two_at_once() {
     let dir = tempfile::tempdir().unwrap();
-    let a = tomar(dir.path(), 2, Duration::from_millis(10), &mut |_| {
+    let a = take_slot(dir.path(), 2, Duration::from_millis(10), &mut |_| {
         panic!("no wait")
     })
     .unwrap();
-    let b = tomar(dir.path(), 2, Duration::from_millis(10), &mut |_| {
+    let b = take_slot(dir.path(), 2, Duration::from_millis(10), &mut |_| {
         panic!("no wait")
     })
     .unwrap();

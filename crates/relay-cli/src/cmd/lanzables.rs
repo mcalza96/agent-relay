@@ -11,6 +11,7 @@
 //! system temp dir. The clock is UTC wall time (`Sistema::ahora`), with the
 //! documented gap for `hora:` conditions on non-UTC machines.
 
+use crate::args::tomar;
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_engine::lanzables::minutos_de_instante;
 use serde_json::Value;
@@ -21,19 +22,8 @@ fn uso() -> i32 {
     2
 }
 
-fn tomar(args: &[String], flag: &str) -> Option<String> {
-    let mut i = 0;
-    while i + 1 < args.len() {
-        if args[i] == flag {
-            return Some(args[i + 1].clone());
-        }
-        i += 1;
-    }
-    None
-}
-
 /// Gestion to gather: flag, environment, then the cwd (never the binary dir).
-fn gestion_de(args: &[String]) -> PathBuf {
+fn gestion_arg(args: &[String]) -> PathBuf {
     if let Some(gestion) = tomar(args, "--gestion") {
         return PathBuf::from(gestion);
     }
@@ -133,7 +123,7 @@ pub fn run(args: &[String]) -> i32 {
             _ => return uso(),
         }
     }
-    match filas(&gestion_de(args), &casa_de(args), &memo_de(args)) {
+    match filas(&gestion_arg(args), &casa_de(args), &memo_de(args)) {
         Ok(respuesta) => match serde_json::to_string(&respuesta) {
             Ok(texto) => {
                 println!("{texto}");

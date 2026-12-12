@@ -22,15 +22,6 @@ pub struct Valores {
     pub pendientes_tope_s: Option<f64>,
 }
 
-/// Buzón del rol PO sobre la config vigente (`roles.po`).
-#[must_use]
-pub fn po_de(config: &ProyectoConfig) -> String {
-    let roles = config.roles_vigentes();
-    relay_config::roles::buzon_de_rol(&roles, "po")
-        .unwrap_or(relay_config::roles::PO_POR_DEFECTO)
-        .to_string()
-}
-
 /// Buzón del rol técnica sobre la config vigente (`roles.tecnica`).
 #[must_use]
 pub fn tecnica_de(config: &ProyectoConfig) -> String {
@@ -44,7 +35,7 @@ pub fn tecnica_de(config: &ProyectoConfig) -> String {
 #[must_use]
 pub fn buzones_de(config: &ProyectoConfig) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
-    [po_de(config), tecnica_de(config)]
+    [relay_config::po_de(config), tecnica_de(config)]
         .into_iter()
         .filter(|b| seen.insert(b.clone()))
         .collect()
@@ -68,7 +59,7 @@ pub fn pendientes_tope_s() -> Option<f64> {
 #[must_use]
 pub fn valores_de(config: &ProyectoConfig) -> Valores {
     Valores {
-        po: po_de(config),
+        po: relay_config::po_de(config),
         buzones: buzones_de(config),
         po_espera_min: po_espera_min_de(config),
         pendientes_tope_s: pendientes_tope_s(),
@@ -147,7 +138,7 @@ pub fn valores_roles_en(
     let config = relay_config::leer(&raiz_config(partida))?;
     let vigentes = config.roles_vigentes();
     Ok(ValoresRoles {
-        po: po_de(&config),
+        po: relay_config::po_de(&config),
         tecnica: tecnica_de(&config),
         roles_de: buzones
             .iter()

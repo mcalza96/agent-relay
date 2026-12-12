@@ -24,7 +24,7 @@ struct Doble {
 }
 
 impl Vista for Doble {
-    fn en_main(&self, _proyecto: &str, valor: &str) -> Option<String> {
+    fn sha_on_main(&self, _proyecto: &str, valor: &str) -> Option<String> {
         self.en_main.contains(valor).then(|| valor.to_string())
     }
     fn pr_cerrada(&self, datos: &Value) -> Option<(u64, String)> {

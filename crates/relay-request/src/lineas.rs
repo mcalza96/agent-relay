@@ -16,7 +16,7 @@ pub trait GitLinea {
     /// `rev-parse --verify <rev>^{commit}` (None when the ref is missing).
     fn revision(&self, repo: &str, rev: &str) -> Option<String>;
     /// Whether `head` is an ancestor of `main` (`merge-base --is-ancestor`).
-    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool;
+    fn is_ancestor(&self, repo: &str, head: &str, main: &str) -> bool;
     /// `rev-parse --verify origin/main` (None without git).
     fn principal(&self, repo: &str) -> Option<String>;
 }
@@ -88,7 +88,7 @@ pub fn linea_en_main<G: GitLinea + ?Sized>(
         return None;
     }
     let main = git.principal(proyecto).filter(|m| !m.is_empty())?;
-    git.ancestro(proyecto, &head, &main).then_some(main)
+    git.is_ancestor(proyecto, &head, &main).then_some(main)
 }
 
 /// `_linea_en_main is None ⇒ activa`: merged head retires the line.
@@ -223,14 +223,8 @@ impl GitLinea for GitCliLinea {
             .map(|s| s.lines().next().unwrap_or("").trim().to_string())
             .filter(|s| !s.is_empty())
     }
-    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
-        use relay_git::Git;
-        relay_git::GitCli
-            .correr(
-                Path::new(repo),
-                &["merge-base", "--is-ancestor", head, main],
-            )
-            .is_ok()
+    fn is_ancestor(&self, repo: &str, head: &str, main: &str) -> bool {
+        relay_git::ancestro(&relay_git::GitCli, Path::new(repo), head, main).unwrap_or(false)
     }
     fn principal(&self, repo: &str) -> Option<String> {
         use relay_git::Git;
@@ -319,12 +313,12 @@ impl GitLinea for GitRefsLinea {
             .filter(|c| c.starts_with("refs/"))
             .find_map(|c| tabla.get(c).cloned())
     }
-    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
+    fn is_ancestor(&self, repo: &str, head: &str, main: &str) -> bool {
         let clave = (repo.to_string(), head.to_string(), main.to_string());
         if let Some(v) = self.ancestros.borrow().get(&clave) {
             return *v;
         }
-        let v = GitCliLinea.ancestro(repo, head, main);
+        let v = GitCliLinea.is_ancestor(repo, head, main);
         self.ancestros.borrow_mut().insert(clave, v);
         v
     }
@@ -348,7 +342,7 @@ mod pruebas {
         fn revision(&self, _repo: &str, _rev: &str) -> Option<String> {
             self.head.map(str::to_string)
         }
-        fn ancestro(&self, _repo: &str, _head: &str, _main: &str) -> bool {
+        fn is_ancestor(&self, _repo: &str, _head: &str, _main: &str) -> bool {
             self.fusionada
         }
         fn principal(&self, _repo: &str) -> Option<String> {
@@ -669,8 +663,8 @@ mod pruebas {
         let sha = GitCliLinea.revision(repo, "pm/l").unwrap();
         assert_eq!(cache.revision(repo, &sha), Some(sha.clone()));
         let main = cache.revision(repo, "main").unwrap();
-        assert!(cache.ancestro(repo, &sha, &main));
-        assert!(!cache.ancestro(repo, &main, &sha));
+        assert!(cache.is_ancestor(repo, &sha, &main));
+        assert!(!cache.is_ancestor(repo, &main, &sha));
         assert_eq!(cache.refs.borrow().len(), 1);
     }
 }

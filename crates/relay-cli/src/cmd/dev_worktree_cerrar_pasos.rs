@@ -4,7 +4,6 @@
 //! and `branch_guard.delete_branch_if_free` (porcelain guard only, as `close`
 //! called it).
 
-use relay_engine::cierre_main::ancestro;
 use relay_engine::delivery::dirty;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::proyeccion::recibos::leer_registro;
@@ -43,7 +42,7 @@ pub(crate) fn ya_cerrado(
 ) -> Result<Value, String> {
     let verificado = Some(texto(&data, "verified")).filter(|v| !v.is_empty());
     let en_main = match verificado {
-        Some(v) => ancestro(git, project, v, sha)?,
+        Some(v) => relay_git::ancestro(git, project, v, sha).map_err(|e| e.to_string())?,
         None => false,
     };
     verificar_cierre(verificado, sha, en_main).map_err(|e| e.to_string())?;
@@ -171,7 +170,7 @@ pub(crate) fn borrar_rama_si_libre(
     if actual.is_empty() || actual == tip {
         return Err(e.to_string());
     }
-    if !relay_engine::cierre_main::en_main(git, project, &actual) {
+    if !relay_git::en_main(git, project, &actual) {
         return Err(format!(
             "{referencia} avanzó de {tip} a {actual} con commits que no están en origin/main: \
              no se borra; intégralos o retíralos antes de descartar"

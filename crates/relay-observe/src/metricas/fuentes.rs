@@ -108,7 +108,7 @@ fn leer_entregas(gestion: &Path) -> Vec<Value> {
         .collect()
 }
 
-fn repo_de(gestion: &Path, entregas: &[Value]) -> Option<PathBuf> {
+fn repo_desde_entregas(gestion: &Path, entregas: &[Value]) -> Option<PathBuf> {
     let mut orden: Vec<&Value> = entregas.iter().collect();
     orden.sort_by_key(|e| std::cmp::Reverse(texto_de(e.get("created"))));
     for e in orden {
@@ -273,7 +273,7 @@ impl Fuentes {
         let entregas = leer_entregas(gestion);
         let repo = repo
             .map(Path::to_path_buf)
-            .or_else(|| repo_de(gestion, &entregas));
+            .or_else(|| repo_desde_entregas(gestion, &entregas));
         let gates = lineas_json(&gestion.join(".sesiones").join("gates.jsonl"))
             .into_iter()
             .map(|dato| Gate {

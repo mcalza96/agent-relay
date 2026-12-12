@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use relay_config::{leer_registro, roles};
+use relay_config::leer_registro;
 use relay_core::reloj::FuenteReposo;
 
 use crate::instalacion::{instante_de, DIR_ESTADO};
@@ -171,15 +171,6 @@ fn latido_min(repo: &str, defecto: u64) -> u64 {
         .unwrap_or(defecto)
 }
 
-/// PO mailbox of the project, or the default PO.
-pub(crate) fn po_de(repo: &str) -> String {
-    relay_config::leer(Path::new(repo))
-        .map(|cfg| cfg.roles_vigentes())
-        .ok()
-        .and_then(|roles_cfg| roles::buzon_de_rol(&roles_cfg, "PO").map(str::to_string))
-        .unwrap_or_else(|| roles::PO_POR_DEFECTO.to_string())
-}
-
 /// Short project name for alarm keys.
 fn nombre_proyecto(repo: &str) -> String {
     Path::new(repo)
@@ -266,7 +257,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     if relay_procesos > relay_umbral {
         if !tormenta_abierta(casa) {
             if let Some(primera) = validas.first() {
-                let po = po_de(&primera.repo);
+                let po = relay_config::po_de_upper(&primera.repo);
                 let raiz = raiz_inbox(&primera.gestion);
                 let ticket = format!("motor-{}", nombre_proyecto(&primera.repo));
                 avisos.avisar(
@@ -300,7 +291,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         let nombre = nombre_proyecto(&entrada.repo);
         reporte.proyectos.push(nombre.clone());
         let estado = dir_estado(&entrada.gestion);
-        let po = po_de(&entrada.repo);
+        let po = relay_config::po_de_upper(&entrada.repo);
         let raiz = raiz_inbox(&entrada.gestion);
         let ticket = format!("motor-{nombre}");
         // 1-2. Silent-machine alarm first (over the *previous* heartbeat),
@@ -470,7 +461,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));
     guardar_json(&ultimo_path, &serde_json::json!({"ts": ahora}).to_string());
     if let (Some(primera), Some(paso)) = (validas.first(), legacy) {
-        let po = po_de(&primera.repo);
+        let po = relay_config::po_de_upper(&primera.repo);
         let raiz = raiz_inbox(&primera.gestion);
         let ticket = format!("motor-{}", nombre_proyecto(&primera.repo));
         let mut avisa = |evento: &str, texto: &str| {

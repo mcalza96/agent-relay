@@ -8,16 +8,12 @@
 //! exact Python message.
 #![forbid(unsafe_code)]
 
+use crate::args::tomar;
 use relay_harness::harness_opencode::{ApiOpencode, CliApi};
 use relay_harness::sesiones::{self, LegacyRow};
 use relay_harness::sesiones_decision as decision;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-
-fn tomar(args: &[String], flag: &str) -> Option<String> {
-    let i = args.iter().position(|a| a == flag)?;
-    args.get(i + 1).cloned()
-}
 
 fn texto(payload: &Value, clave: &str) -> String {
     payload

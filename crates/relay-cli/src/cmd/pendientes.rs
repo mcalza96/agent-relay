@@ -10,6 +10,7 @@
 //! and the wake notice); the deadline thread is gone — the caller bounds
 //! the call itself.
 
+use crate::args::tomar;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -23,24 +24,13 @@ pub(crate) fn uso() -> i32 {
     2
 }
 
-pub(crate) fn tomar(args: &[String], flag: &str) -> Option<String> {
-    let mut i = 0;
-    while i + 1 < args.len() {
-        if args[i] == flag {
-            return Some(args[i + 1].clone());
-        }
-        i += 1;
-    }
-    None
-}
-
-pub(crate) fn gestion_de(args: &[String], proyecto: Option<&str>) -> PathBuf {
+pub(crate) fn gestion_arg(args: &[String], proyecto: Option<&str>) -> PathBuf {
     if let Some(g) = tomar(args, "--gestion") {
         return PathBuf::from(g);
     }
     match proyecto {
-        Some(pr) => crate::status::gestion_de(pr),
-        None => crate::status::gestion_de("."),
+        Some(pr) => crate::status::gestion_raiz(pr),
+        None => crate::status::gestion_raiz("."),
     }
 }
 
@@ -340,7 +330,7 @@ pub fn run(args: &[String]) -> i32 {
                 .filter(|s| !s.trim().is_empty())
         })
         .unwrap_or_else(|| "PO".to_string());
-    let gestion = gestion_de(args, proyecto.as_deref());
+    let gestion = gestion_arg(args, proyecto.as_deref());
     let root = gestion.join("inbox");
     let hoy = hoy_texto();
     let ahora = ahora_epoch();
@@ -382,7 +372,7 @@ pub fn estado(args: &[String]) -> i32 {
     let gestion = if ruta.file_name().is_some_and(|n| n == "inbox") {
         ruta.parent().unwrap_or(ruta).to_path_buf()
     } else {
-        crate::status::gestion_de(&ruta.to_string_lossy())
+        crate::status::gestion_raiz(&ruta.to_string_lossy())
     };
     let roles = relay_engine::avisos_real::config_de(Path::new(".")).roles_vigentes();
     let buzon =

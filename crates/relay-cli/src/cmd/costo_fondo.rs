@@ -16,6 +16,7 @@
 
 #![forbid(unsafe_code)]
 
+use crate::args::tomar;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,17 +27,6 @@ pub const TAREAS: [&str; 2] = ["sweep", "despertar"];
 pub const MAX_LINEAS: usize = 11_000;
 const NOMBRE: &str = "costo-fondo.jsonl";
 const DIR: &str = ".sesiones";
-
-fn tomar(args: &[String], flag: &str) -> Option<String> {
-    let mut i = 0;
-    while i + 1 < args.len() {
-        if args[i] == flag {
-            return Some(args[i + 1].clone());
-        }
-        i += 1;
-    }
-    None
-}
 
 fn uso() -> i32 {
     eprintln!(

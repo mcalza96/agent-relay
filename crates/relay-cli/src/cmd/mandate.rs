@@ -13,7 +13,8 @@
 //! inside the mandate's scope, from the launch query and the epic board.
 //! It never chooses work of its own; the selection is the planner's.
 
-use relay_core::entorno::{Reloj, Sistema};
+use crate::args::tomar;
+use relay_core::entorno::Sistema;
 use relay_log::mandato::{self, Alcance, Mandato};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -24,10 +25,6 @@ fn uso() -> i32 {
         "usage: relay mandate open|close|show|next|nudge --inbox DIR ... (see `relay mandate` docs)"
     );
     2
-}
-
-fn tomar(args: &[String], flag: &str) -> Option<String> {
-    args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
 }
 
 fn todos(args: &[String], flag: &str) -> Vec<String> {
@@ -48,10 +45,6 @@ pub fn raiz(args: &[String]) -> PathBuf {
 }
 
 /// Current UTC instant, `YYYY-MM-DDTHH:MM:SSZ`.
-pub fn ahora() -> String {
-    Sistema.ahora().as_str().to_string()
-}
-
 /// `2026-12-06T08:00-03:00` (or `...:00Z`) → UTC `2026-12-06T11:00:00Z`.
 #[must_use]
 pub fn a_utc(texto: &str) -> Option<String> {
@@ -234,7 +227,9 @@ pub fn siguiente(
 /// The addressee's live mandate and its next work, read from disk.
 pub fn consultar(inbox: &Path, para: &str) -> Result<Option<(Mandato, Siguiente)>, String> {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
-    let Some(m) = mandato::vigente(&base, para, &ahora()).map_err(|e| e.to_string())? else {
+    let Some(m) = mandato::vigente(&base, para, &relay_core::entorno::now_stamp())
+        .map_err(|e| e.to_string())?
+    else {
         return Ok(None);
     };
     let gestion = inbox.parent().unwrap_or(inbox).to_path_buf();
@@ -365,7 +360,7 @@ fn abrir(inbox: &Path, args: &[String]) -> Result<Value, String> {
         },
         until,
         grants: todos(args, "--grant"),
-        opened: ahora(),
+        opened: relay_core::entorno::now_stamp(),
     };
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
     let m = mandato::abrir(&mut base, nuevo).map_err(|e| e.to_string())?;
@@ -380,14 +375,21 @@ fn cerrar(inbox: &Path, args: &[String]) -> Result<Value, String> {
     let motivo = tomar(args, "--reason").unwrap_or_else(|| "owner".into());
     let por = tomar(args, "--by").unwrap_or_else(|| "owner".into());
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
-    let hecho =
-        mandato::cerrar(&mut base, id, &motivo, &por, &ahora()).map_err(|e| e.to_string())?;
+    let hecho = mandato::cerrar(
+        &mut base,
+        id,
+        &motivo,
+        &por,
+        &relay_core::entorno::now_stamp(),
+    )
+    .map_err(|e| e.to_string())?;
     Ok(json!({"closed": hecho, "id": id}))
 }
 
 fn mostrar(inbox: &Path, args: &[String]) -> Result<Value, String> {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
-    let lista = mandato::vigentes(&base, &ahora()).map_err(|e| e.to_string())?;
+    let lista =
+        mandato::vigentes(&base, &relay_core::entorno::now_stamp()).map_err(|e| e.to_string())?;
     let para = tomar(args, "--to");
     let lista: Vec<_> = lista
         .into_iter()

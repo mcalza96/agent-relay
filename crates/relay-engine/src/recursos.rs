@@ -195,7 +195,7 @@ pub fn unpushed_unintegrated(git: &dyn Git, project: &Path, branch: &str, base: 
     if tip == base {
         return false;
     }
-    match crate::cierre_main::ancestro(git, project, &tip, "origin/main") {
+    match relay_git::ancestro(git, project, &tip, "origin/main") {
         Ok(true) => false,
         Ok(false) => true,
         Err(_) => true,

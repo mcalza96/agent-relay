@@ -29,7 +29,7 @@ impl Entorno for Env {
     fn ventana_s(&self) -> f64 {
         60.0
     }
-    fn ahora(&self) -> f64 {
+    fn epoch(&self) -> f64 {
         1000.0
     }
     fn cuando(&self) -> String {
@@ -61,7 +61,7 @@ impl Mundo for Prueba {
     fn despertar_cola(&self, _: &Path) {
         *self.despertadas.borrow_mut() += 1;
     }
-    fn ahora(&self) -> (f64, String) {
+    fn epoch_and_stamp(&self) -> (f64, String) {
         (2000.0, "t2".into())
     }
 }

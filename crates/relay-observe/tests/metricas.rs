@@ -32,7 +32,7 @@ fn gh(salida: Option<&str>) -> FakeGh {
     }
 }
 
-fn ahora() -> Ts {
+fn fixed_ts() -> Ts {
     Ts::parse("2026-11-30T21:00:00-03:00").unwrap()
 }
 
@@ -97,7 +97,7 @@ impl Esc {
     }
 
     fn informe(&self, dias: i64, g: &FakeGh) -> Informe {
-        medir(&self.gestion(), dias, ahora(), &self.git, g, None)
+        medir(&self.gestion(), dias, fixed_ts(), &self.git, g, None)
     }
 
     fn medida(&self, prefijo: &str, g: &FakeGh) -> Medida {
@@ -129,7 +129,7 @@ fn parity_snapshot_matches_the_python_report() {
     let informe = medir(
         &esc.gestion(),
         7,
-        ahora(),
+        fixed_ts(),
         &git,
         &gh(Some(releases.trim())),
         skill.parent(),
@@ -253,7 +253,7 @@ fn m5_two_levels_and_gh_failure_is_sin_dato() {
     let skill = esc.gestion().parent().unwrap().join("skill/0123456789ab");
     fs::create_dir_all(&skill).unwrap();
     let g = gh(Some(""));
-    let i = medir(&esc.gestion(), 7, ahora(), &esc.git, &g, skill.parent());
+    let i = medir(&esc.gestion(), 7, fixed_ts(), &esc.git, &g, skill.parent());
     let filas: Vec<_> = i
         .medidas
         .iter()

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::diffs::Diffs;
-use super::rutas::{glob_simple, repo_de, ruta_relativa};
+use super::rutas::{glob_simple, repo_registrado, ruta_relativa};
 
 /// Ticket file (`epic-*/tickets/<T>.md`), sorted first match, if any.
 pub(crate) fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
@@ -115,7 +115,7 @@ pub(crate) fn linea_integrada(datos: &serde_json::Value) -> bool {
 
 /// Ticket `## Files` (`_archivos_ticket`); relativized against the registered repo.
 pub(crate) fn archivos_ticket(gestion: &Path, casa: Option<&Path>, ticket: &str) -> Vec<String> {
-    let repo = repo_de(gestion, casa);
+    let repo = repo_registrado(gestion, casa);
     datos_ticket(gestion, &repo, ticket).0
 }
 
@@ -247,7 +247,7 @@ fn en_main_recibo<D: Diffs>(datos: &serde_json::Value, diffs: &D) -> bool {
     }
     for clave in ["commit", "integrado"] {
         if let Some(sha) = datos.get(clave).and_then(|v| v.as_str()) {
-            if es_sha(sha) && diffs.en_main(project, sha) {
+            if es_sha(sha) && diffs.is_on_main(project, sha) {
                 return true;
             }
         }

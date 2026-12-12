@@ -8,7 +8,6 @@ use crate::avisos_real::{buzon_de_rol, EntornoReal};
 use crate::firma_nativa::{self, Juicio};
 use crate::firma_ops::{op_approve, op_candados_stamp};
 use crate::firmante::{sesion_registrada, Firmante};
-use crate::lanzamiento::gestion_de;
 use crate::merge_auto::{merge_si_cumple, Auto, Resultado};
 use crate::proyeccion::recibos::leer_registro;
 use crate::registro_preview::registrar_sin_preview;
@@ -208,7 +207,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     let ui = firma_nativa::ui_de_pr(a.root, a.pr, a.git)? != Some(false);
     let cfg = proyecto::leer(project).map_err(|e| e.to_string())?;
     let firmas_config = (ui && !cfg.merge_autoriza.is_empty()).then_some(&cfg.merge_autoriza);
-    let gestion = gestion_de(project);
+    let gestion = relay_config::gestion_declarada(project);
     let filas: Vec<Value> = recibos::firmas_de_pr(&gestion, a.pr)
         .into_iter()
         .map(Value::Object)

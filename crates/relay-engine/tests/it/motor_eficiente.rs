@@ -132,7 +132,7 @@ fn same_supersede_twice_is_already_applied() {
 struct VistaVacia;
 
 impl Vista for VistaVacia {
-    fn en_main(&self, _proyecto: &str, _valor: &str) -> Option<String> {
+    fn sha_on_main(&self, _proyecto: &str, _valor: &str) -> Option<String> {
         Some(String::new())
     }
 
@@ -186,7 +186,7 @@ struct VistaFija {
 }
 
 impl Vista for VistaFija {
-    fn en_main(&self, _proyecto: &str, valor: &str) -> Option<String> {
+    fn sha_on_main(&self, _proyecto: &str, valor: &str) -> Option<String> {
         self.en_main
             .contains(&valor.to_string())
             .then(|| SHA.to_string())

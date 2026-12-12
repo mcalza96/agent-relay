@@ -104,16 +104,6 @@ fn buzon_pm_de_rama(rama: &str) -> Option<String> {
 }
 
 /// Days from civil (Hinnant): inverse of the civil-from-days used to print.
-fn dias_desde_civil(anyo: i64, mes: i64, dia: i64) -> i64 {
-    let y = if mes <= 2 { anyo - 1 } else { anyo };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (mes + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + dia - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
 /// Epoch seconds for an `Instante` (`YYYY-MM-DDTHH:MM:SSZ`) or a Python `FMT`
 /// stamp (`YYYY-MM-DD HH:MM +ZZZZ`); `None` when it does not parse.
 #[must_use]
@@ -168,7 +158,7 @@ pub fn epoch_of(texto: &str) -> Option<i64> {
     if hora > 23 || min > 59 || seg > 60 {
         return None;
     }
-    let dias = dias_desde_civil(anyo, mes, dia);
+    let dias = relay_core::entorno::dias_desde_civil(anyo, mes, dia);
     Some(dias * 86400 + hora * 3600 + min * 60 + seg - desfase)
 }
 

@@ -14,6 +14,7 @@
 //! line), `estado` (role-status lines), `tope` (next-interval factor).
 #![forbid(unsafe_code)]
 
+use crate::args::tomar;
 use crate::pulso_vistas::{estado, salud, tope};
 use relay_observe::pulso::{foto::foto, roles::sesiones};
 use serde_json::{json, Value};
@@ -21,13 +22,6 @@ use serde_json::{json, Value};
 fn uso() -> i32 {
     eprintln!("uso: relay pulso <foto|salud|estado|tope> --payload-json '{{\"op\":OP, ...}}'");
     2
-}
-
-pub(crate) fn tomar(args: &[String], flag: &str) -> Option<String> {
-    args.iter()
-        .position(|a| a == flag)
-        .and_then(|i| args.get(i + 1))
-        .cloned()
 }
 
 /// One photo plus the views the panel slices from the same payload (one

@@ -26,19 +26,6 @@ fn fail(reason: &str) -> i32 {
     1
 }
 
-/// Gestion of `repo`: the dir itself when it carries `inbox/`, else the
-/// closest ancestor that does, else `repo` itself.
-fn gestion_de(repo: &Path) -> PathBuf {
-    let mut base: Option<&Path> = Some(repo);
-    while let Some(dir) = base {
-        if dir.join("inbox").is_dir() {
-            return dir.to_path_buf();
-        }
-        base = dir.parent();
-    }
-    repo.to_path_buf()
-}
-
 /// Opencode store: `$OPENCODE_DB`, else `~/.local/share/opencode/opencode.db`.
 fn ruta_db(sistema: &dyn Entorno) -> Option<PathBuf> {
     if let Some(db) = sistema.var("OPENCODE_DB").filter(|v| !v.trim().is_empty()) {
@@ -180,7 +167,7 @@ fn cola_po(inbox: &Path) -> Vec<String> {
 /// The audit report; `db` is the opencode store (missing reads as empty).
 fn informe(repo: &Path, minutos: f64, db: Option<&rusqlite::Connection>, ahora_ms: i64) -> String {
     let desde_ms = ahora_ms - (minutos * 60_000.0).round() as i64;
-    let gestion = gestion_de(repo);
+    let gestion = relay_config::gestion_hasta(repo);
     let inbox = gestion.join("inbox");
     let mut out = format!("== {} · últimos {minutos} min ==\n", hhmm(db));
     out.push_str("-- commits\n");
