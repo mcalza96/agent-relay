@@ -15,17 +15,6 @@ use std::path::Path;
 
 /// Fields that change what was checked (`_CAMPOS_GATEADOS`).
 const GATEADOS: [&str; 4] = ["pr", "pr_head", "commit", "sha"];
-/// Launch fields the receipt must still match.
-const LANZAMIENTO: [&str; 7] = [
-    "id",
-    "project",
-    "branch",
-    "base",
-    "gestion",
-    "directory",
-    "session",
-];
-
 /// What phase 2 receives from phase 1.
 pub struct Completar<'a> {
     pub root: &'a Path,
@@ -85,10 +74,9 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
     relay_core::ids::PedidoId::nuevo(c.request_id).map_err(|e| format!("id inválido ({e})"))?;
     let vigente: Value = crate::receipt_base::show(c.root, c.request_id)
         .ok_or_else(|| format!("sin recibo legible para {}", c.request_id))?;
-    if LANZAMIENTO
-        .iter()
-        .any(|k| campo(&vigente, k) != campo(&actual, k))
-    {
+    // The single identity primitive: a field the receipt lost (`session`
+    // null after `reubicar` on pre-fix launches) is not a contradiction.
+    if relay_request::integrar_reglas::identidad_contradice(&actual, &vigente) {
         return Err(
             "la entrega ya no corresponde al lanzamiento; revisa y repite \
                     registrar-pr; no se registra"
