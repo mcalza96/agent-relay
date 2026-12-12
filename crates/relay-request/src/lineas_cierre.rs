@@ -57,7 +57,7 @@ pub(crate) fn pendientes(root: &Path, nombre: &str) -> Vec<Value> {
             })
             .collect();
     }
-    crate::recibos::recibos_con_ruta(root)
+    relay_log::receipts_with_path_at(root)
         .into_iter()
         .map(|(_, _, d)| d)
         .filter(|d| d.get("linea").and_then(Value::as_str) == Some(nombre))

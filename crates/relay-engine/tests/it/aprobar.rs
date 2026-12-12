@@ -282,15 +282,10 @@ fn without_the_flag_the_missing_preview_notice_names_the_line_command() {
         .collect();
     buzones.sort();
     assert_eq!(buzones, vec!["claude.md".to_string()]);
-    // FUENTE-UNICA-R4: read the projected row (batch gap-fill), not the file.
-    let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root));
-    let pid = relay_core::ids::PedidoId::nuevo("T-1").unwrap();
-    let docs = relay_log::mostrar_recibos(base.as_ref(), &c.root, &[pid]).unwrap();
-    let r: Value = docs
-        .get("T-1")
-        .cloned()
-        .flatten()
-        .expect("projected receipt");
+    // FUENTE-UNICA-S2 item 4b: the strict batch reads the table only
+    // and this path never projected the receipt; read through the root
+    // reader (row first, live file for the gap).
+    let r: Value = relay_log::receipt_at(&c.root, "T-1").expect("receipt");
     assert!(r.get("preview").is_none(), "{r}");
 }
 

@@ -52,7 +52,7 @@ fn projects(root: &Path) -> Vec<String> {
             }
         }
     }
-    for (_, ruta, v) in relay_request::recibos::recibos_con_ruta(root) {
+    for (_, ruta, v) in relay_log::receipts_with_path_at(root) {
         // Live files only, like the old walk: archived receipts never
         // counted projects here.
         if ruta.parent().is_some_and(|p| p == root.join(".lanzar")) {

@@ -177,14 +177,10 @@ fn relanzar_conserva_al_anterior_con_trabajo() {
     )
     .unwrap();
     assert_ne!(nuevo, viejo);
-    // FUENTE-UNICA-R4: row first (batch gap-fill), staged file only when
-    // nothing was projected (kept-with-work case).
-    let recibo: Value = {
-        let base = relay_log::connect_if_present(&relay_log::ruta_db(&m.root));
-        let pid = relay_core::ids::PedidoId::nuevo(viejo).unwrap();
-        let docs = relay_log::mostrar_recibos(base.as_ref(), &m.root, &[pid]).unwrap();
-        docs.get(viejo).cloned().flatten().unwrap()
-    };
+    // FUENTE-UNICA-S2 item 4b: the strict batch reads the table only;
+    // the kept-with-work receipt was never projected, so this read goes
+    // through the root reader (row first, staged file for the gap).
+    let recibo: Value = relay_log::receipt_at(&m.root, viejo).unwrap();
     assert_eq!(recibo["status"], "lanzado");
 }
 

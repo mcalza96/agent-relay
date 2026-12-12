@@ -16,14 +16,12 @@ pub(crate) fn base(root: &Path) -> Option<rusqlite::Connection> {
     relay_log::connect_if_present(&relay_log::ruta_db(root))
 }
 
-/// The receipt document of `id`: the table row first, the live then the
-/// archived file only for gap ids (inside `relay-log`). `None` when the id
-/// is not a pedido id or no source holds it.
+/// The receipt document of `id` through the single relay-log reader
+/// (FUENTE-UNICA-S2 item 4b): the table row when the inbox has a base,
+/// the live file only while there is no base file yet. `None` when the
+/// id is not a pedido id or the answering source holds nothing.
 pub(crate) fn show(root: &Path, id: &str) -> Option<Value> {
-    let pid = relay_core::ids::PedidoId::nuevo(id).ok()?;
-    let base = base(root);
-    let docs = relay_log::mostrar_recibos(base.as_ref(), root, &[pid]).ok()?;
-    docs.get(id).cloned().flatten()
+    relay_log::receipt_at(root, id)
 }
 
 /// The ticket-default graft `relay-request` applied over `mostrar_*`: every
@@ -82,12 +80,12 @@ pub(crate) fn todos_legible(root: &Path) -> Result<BTreeMap<String, Value>, Stri
     Ok(out)
 }
 
-/// Every receipt with its path (`relay_log::recibos_con_ruta`, sorted by
-/// path), ticket graft included: the enumeration the nota/reconcile readers
-/// consume verbatim.
+/// Every receipt with its path (`relay_log::receipts_with_paths`, sorted
+/// by path), ticket graft included: the enumeration the nota/reconcile
+/// readers consume verbatim.
 pub(crate) fn con_ruta(root: &Path) -> Vec<(String, PathBuf, Value)> {
     let base = base(root);
-    relay_log::recibos_con_ruta(base.as_ref(), root)
+    relay_log::receipts_with_paths(base.as_ref(), root)
         .unwrap_or_default()
         .into_iter()
         .map(|(id, ruta, mut datos)| {
@@ -116,22 +114,13 @@ pub(crate) fn pedidos_de_pr(root: &Path, pr: u64) -> Vec<String> {
         .collect()
 }
 
-/// Documents of `ids` in one `mostrar_recibos` pass (table first, files for
-/// gap ids inside relay-log). Ids that are not pedido ids map to `None`
-/// (table keys are pedido ids by construction).
+/// Documents of `ids` through the single relay-log reader (one
+/// semantic, FUENTE-UNICA-S2 item 4b). Ids that are not pedido ids map
+/// to `None` (table keys are pedido ids by construction).
 pub(crate) fn docs_de(root: &Path, ids: &[String]) -> BTreeMap<String, Option<Value>> {
-    let pids: Vec<relay_core::ids::PedidoId> = ids
-        .iter()
-        .filter_map(|id| relay_core::ids::PedidoId::nuevo(id).ok())
-        .collect();
-    let base = base(root);
-    let mut docs = relay_log::mostrar_recibos(base.as_ref(), root, &pids)
-        .map_err(|e| e.to_string())
-        .unwrap_or_default();
-    for id in ids {
-        docs.entry(id.clone()).or_insert(None);
-    }
-    docs
+    ids.iter()
+        .map(|id| (id.clone(), relay_log::receipt_at(root, id)))
+        .collect()
 }
 
 /// The head to merge of PR `pr`: the one `pr_head` of its delivered receipts

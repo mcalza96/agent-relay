@@ -23,7 +23,7 @@ pub fn retirar_ticket(
     let cause =
         relay_log::parse_relaunch_cause(cause.trim()).ok_or_else(relay_log::discard_usage)?;
     let estado = |id: &str| {
-        relay_request::recibos::recibos_con_ruta(root)
+        relay_log::receipts_with_path_at(root)
             .into_iter()
             .find(|(p, _, _)| p == id)
             .map(|(_, _, d)| texto(&d, "status").to_string())

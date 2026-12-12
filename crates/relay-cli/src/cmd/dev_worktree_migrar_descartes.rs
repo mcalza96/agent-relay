@@ -48,26 +48,24 @@ fn respaldar(origen: &Path, respaldo_dir: &Path) -> Result<PathBuf, String> {
 
 /// Migrates one queue-discarded request; returns the outcome row.
 fn migrar_uno(root: &Path, id: &str, queue_motivo: &str, seco: bool) -> Value {
-    let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
-    // FUENTE-UNICA-R4: the `recibos` row is the current receipt (a prior
-    // migration terminalized it there; the legacy file still shows the old
-    // status, so a rerun must not migrate twice). The legacy file remains
-    // the source for never-projected receipts and the backup input below.
-    let en_tabla = relay_log::connect_if_present(&relay_log::ruta_db(root)).and_then(|base| {
-        let pid = relay_core::ids::PedidoId::nuevo(id).ok()?;
-        relay_log::mostrar_recibo(&base, root, &pid).ok().flatten()
-    });
-    let recibo: Value = match en_tabla {
+    // FUENTE-UNICA-S2 item 4c: the receipt comes from the single
+    // `relay_log::receipt_at` reader (table row first — a prior migration
+    // terminalized it there, so a rerun must not migrate twice — then the
+    // live legacy file for never-projected receipts). The path is only
+    // the backup input below, built by relay-log.
+    let ruta = relay_log::live_receipt_path(root, id);
+    let recibo: Value = match relay_log::receipt_at(root, id) {
         Some(v) => v,
-        None => match std::fs::read_to_string(&ruta) {
-            Ok(crudo) => match serde_json::from_str(&crudo) {
-                Ok(v) => v,
-                Err(_) => {
-                    return serde_json::json!({"id": id, "estado": "omitido: recibo ilegible"})
+        None => {
+            return serde_json::json!({
+                "id": id,
+                "estado": if ruta.is_file() {
+                    "omitido: recibo ilegible"
+                } else {
+                    "omitido: sin recibo"
                 }
-            },
-            Err(_) => return serde_json::json!({"id": id, "estado": "omitido: sin recibo"}),
-        },
+            })
+        }
     };
     if relay_log::consultas::es_final(texto(&recibo, "status")) {
         return serde_json::json!({"id": id, "estado": "omitido: recibo terminal"});
@@ -99,29 +97,14 @@ fn migrar_uno(root: &Path, id: &str, queue_motivo: &str, seco: bool) -> Value {
 
 /// Migrates every queue-discarded request with a live receipt under `root`.
 pub fn migrar(root: &Path, seco: bool) -> Value {
-    let qdir = root.join(".lanzar");
-    let mut nombres: Vec<String> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&qdir) {
-        for e in rd.filter_map(|e| e.ok()) {
-            let nombre = e.file_name().to_string_lossy().into_owned();
-            if nombre.ends_with(".json.discarded") {
-                nombres.push(nombre);
-            }
-        }
-    }
-    nombres.sort();
+    // FUENTE-UNICA-S2 item 4c: the discarded queue records enumerate in
+    // `relay-log` (`discarded_queue_at`); this command only migrates.
     let mut filas: Vec<Value> = Vec::new();
-    for nombre in nombres {
-        let id = nombre.trim_end_matches(".json.discarded").to_string();
+    for (id, queue_motivo) in relay_log::discarded_queue_at(root) {
         if relay_core::ids::PedidoId::nuevo(&id).is_err() {
             filas.push(serde_json::json!({"id": id, "estado": "omitido: id inválido"}));
             continue;
         }
-        let queue_motivo = std::fs::read_to_string(qdir.join(&nombre))
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .map(|d| texto(&d, "motivo").to_string())
-            .unwrap_or_default();
         filas.push(migrar_uno(root, &id, &queue_motivo, seco));
     }
     let migrados = filas

@@ -311,3 +311,133 @@ fn a_recorded_signature_covers_its_exact_pr_and_head_only() {
     assert!(cola_io::hay_firma(dir.path(), 7, &"h".repeat(40)));
     assert!(!cola_io::hay_firma(dir.path(), 9, &"h".repeat(40)));
 }
+
+// ---------------------------------------------------------------------------
+// MAQUINA-CONTRATO-C: an entrega row of a project that opted in
+// (`maquina_transiciones = true` in its `.agent-relay/proyecto.toml`) needs
+// a report with a valid `## Transiciones` section when its ticket is on
+// disk; without the opt-in the row enqueues unchecked, and merge rows are
+// never re-checked (registrar-pr covered them at registration). A row with
+// no ticket file keeps the old behavior (the fixtures above ride on that).
+// ---------------------------------------------------------------------------
+
+fn con_reporte(dir: &std::path::Path, ticket: &str, texto: Option<&str>) {
+    let tickets = dir.join("epic-x/tickets");
+    fs::create_dir_all(&tickets).unwrap();
+    fs::write(tickets.join(format!("{ticket}.md")), "# ticket\n").unwrap();
+    if let Some(texto) = texto {
+        let reports = dir.join("epic-x/reports");
+        fs::create_dir_all(&reports).unwrap();
+        fs::write(reports.join(format!("{ticket}.md")), texto).unwrap();
+    }
+}
+
+/// A project dir whose `proyecto.toml` carries the opt-in key (`exige`) or
+/// simply lacks it (the off-by-default case a foreign project lives in).
+fn proyecto(dir: &std::path::Path, exige: bool) -> String {
+    let carpeta = dir.join("proj/.agent-relay");
+    fs::create_dir_all(&carpeta).unwrap();
+    let texto = if exige {
+        "maquina_transiciones = true\n"
+    } else {
+        "motor = true\n"
+    };
+    fs::write(carpeta.join("proyecto.toml"), texto).unwrap();
+    dir.join("proj").display().to_string()
+}
+
+fn entrega(proyecto: String, ticket: &str) -> Nuevo {
+    let mut n = nuevo("aaa", "entrega", Some(ticket));
+    n.proyecto = proyecto;
+    n
+}
+
+#[test]
+fn a_row_without_a_transitions_section_is_rejected_with_the_reason() {
+    // Opted-in delivery row, report without the section.
+    let dir = tempfile::tempdir().unwrap();
+    con_reporte(
+        dir.path(),
+        "T-1",
+        Some("# T-1\n\n## Decisiones fuera del ticket\n\nNinguna.\n"),
+    );
+    let err = cola_io::enqueue(dir.path(), entrega(proyecto(dir.path(), true), "T-1"), "t1")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("no trae la sección `## Transiciones`"),
+        "{err}"
+    );
+    assert!(cola_io::leer(dir.path()).unwrap().is_empty());
+
+    // Opted-in delivery row, report with an unknown transition.
+    let dir = tempfile::tempdir().unwrap();
+    con_reporte(
+        dir.path(),
+        "T-9",
+        Some("# T-9\n\n## Transiciones\n\n- cambio -> Nope -> PrAbierta\n"),
+    );
+    let err = cola_io::enqueue(dir.path(), entrega(proyecto(dir.path(), true), "T-9"), "t1")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no está en el catálogo"), "{err}");
+    assert!(cola_io::leer(dir.path()).unwrap().is_empty());
+
+    // Ticket on disk, report missing entirely.
+    let dir = tempfile::tempdir().unwrap();
+    con_reporte(dir.path(), "T-1", None);
+    let err = cola_io::enqueue(dir.path(), entrega(proyecto(dir.path(), true), "T-1"), "t1")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("falta el reporte"), "{err}");
+    assert!(cola_io::leer(dir.path()).unwrap().is_empty());
+}
+
+#[test]
+fn a_row_with_a_valid_transitions_section_enqueues() {
+    let dir = tempfile::tempdir().unwrap();
+    con_reporte(
+        dir.path(),
+        "T-1",
+        Some("# T-1\n\n## Transiciones\n\n- gate entrega -> Entregado -> ARevision\n"),
+    );
+    let hecha =
+        cola_io::enqueue(dir.path(), entrega(proyecto(dir.path(), true), "T-1"), "t1").unwrap();
+    assert_eq!(cola_io::leer(dir.path()).unwrap().len(), 1);
+    assert_eq!(hecha.fila.ticket.as_deref(), Some("T-1"));
+}
+
+#[test]
+fn a_row_without_a_transitions_section_enqueues_when_the_project_did_not_opt_in() {
+    let dir = tempfile::tempdir().unwrap();
+    con_reporte(
+        dir.path(),
+        "T-1",
+        Some("# T-1\n\n## Decisiones fuera del ticket\n\nNinguna.\n"),
+    );
+    let hecha = cola_io::enqueue(
+        dir.path(),
+        entrega(proyecto(dir.path(), false), "T-1"),
+        "t1",
+    )
+    .unwrap();
+    assert_eq!(cola_io::leer(dir.path()).unwrap().len(), 1);
+    assert_eq!(hecha.fila.ticket.as_deref(), Some("T-1"));
+}
+
+#[test]
+fn a_merge_row_without_a_transitions_section_enqueues() {
+    // Even opted in, a merge row is never re-checked: registrar-pr already
+    // covered the PR at registration time.
+    let dir = tempfile::tempdir().unwrap();
+    con_reporte(
+        dir.path(),
+        "T-9",
+        Some("# T-9\n\n## Decisiones fuera del ticket\n\nNinguna.\n"),
+    );
+    let mut merge = merge_de_pr(Some("h0"), Some("h0"));
+    merge.proyecto = proyecto(dir.path(), true);
+    let hecha = cola_io::enqueue(dir.path(), merge, "t1").unwrap();
+    assert_eq!(cola_io::leer(dir.path()).unwrap().len(), 1);
+    assert_eq!(hecha.fila.tipo, "merge");
+}
