@@ -241,3 +241,16 @@ pub fn head_de_pr(numero: u64, cabezas: &[Option<String>]) -> Result<Option<Stri
 pub fn pr_heredada(pr_dato: Option<u64>, numero: u64) -> bool {
     pr_dato == Some(numero)
 }
+
+/// Validates the report's `## Transiciones` section (MAQUINA-CONTRATO-C).
+///
+/// The single pure check lives in `relay_core::maquina::report_transitions`
+/// and its one Spanish rendering next to `TransitionsError`
+/// (`render_refusal_es`); this only forwards the verdict as a validation
+/// error, like every other error in this module. Returns the named
+/// transitions in report order.
+pub fn require_report_transitions(
+    report: &str,
+) -> Result<Vec<relay_core::maquina::NamedTransition>, String> {
+    relay_core::maquina::report_transitions(report).map_err(|e| e.render_refusal_es(None))
+}

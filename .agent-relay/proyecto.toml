@@ -67,6 +67,11 @@ skill_min = "0.10.0"
 junit = ["reports/junit-rust.xml"]
 merge_autoriza = ["po", "tecnica"]
 motor = true
+# MAQUINA-CONTRATO-C: this project opts in — the gate requires a valid
+# `## Transiciones` section in delivery reports. The key is off by
+# default, so other projects sharing the inbox are never governed by
+# this internal machine contract.
+maquina_transiciones = true
 # ESTRUCTURA-CONFIG-UNICA: claves de proyecto que antes vivían en la raíz.
 ui = false
 tests_glob = "crates/*/tests/*.rs,crates/*/tests/**/*.rs"
