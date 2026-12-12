@@ -4,7 +4,7 @@
 //! (`indice_recibos_de`, `finales_recibos`) y `core/recibos_indice.py` releian
 //! todos los recibos del `.lanzar` en cada pasada
 //! (RECIBOS-SIN-BARRIDO-CUADRATICO). Estas consultas leen la tabla
-//! `recibos` que mantiene `proyectar_recibo` y tocan como maximo O(resultado)
+//! `recibos` que mantiene `registrar_recibo` y tocan como maximo O(resultado)
 //! filas: cada una usa un indice de expresion (los crea el DDL de
 //! `esquema.rs`) y los tests lo comprueban con `EXPLAIN QUERY PLAN`.
 //!

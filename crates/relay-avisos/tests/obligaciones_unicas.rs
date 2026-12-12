@@ -72,18 +72,41 @@ fn a_dev_implies_its_ticket_without_the_round() {
     }
 }
 
+/// Walk `pedido` through `pasos` receipt statuses through the live path
+/// (typed events only): the launch and the delivery the dev's ticket
+/// commitment moves on.
+fn caminar(inbox: &std::path::Path, pedido: &str, pasos: &[&str], n0: u32) {
+    const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let cuerpo = |status: &str| {
+        serde_json::json!({
+            "ticket": "T", "branch": format!("dev/{pedido}"),
+            "base": BASE, "intento": "I-1", "session": "ses-1",
+            "status": status, "commit": BASE, "por": "test",
+            "_ruta": inbox.join(".lanzar").join(format!("{pedido}.delivery")).to_string_lossy(),
+        })
+    };
+    for (k, status) in pasos.iter().enumerate() {
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            &cuerpo(status),
+            "2026-12-12T00:00:00Z",
+            "test",
+            &format!("d-{}", n0 + k as u32),
+        )
+        .expect("receipt write");
+    }
+}
+
 #[test]
 fn a_dev_bloqueo_closes_when_its_ticket_is_delivered() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    base.execute(
-        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
-         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"in progress\"}',
-          'test', '2026-12-08T15:00:00Z', 'o-1')",
-        [],
-    )
-    .expect("launch");
+    caminar(inbox, "T--PM-x--1", &["pending", "lanzado"], 0);
     relay_log::compromiso::abrir(&base, "PM-x", "M-7", "dev-T", ABIERTA, Some("ticket:T"))
         .expect("open");
     let t0 = epoch_of(ABIERTA).expect("epoch");
@@ -93,13 +116,7 @@ fn a_dev_bloqueo_closes_when_its_ticket_is_delivered() {
         relay_log::compromiso::abiertos(&base).expect("rows").len(),
         1
     );
-    base.execute(
-        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen) VALUES
-         ('T--PM-x--1', 'recibo.escrito', '{\"status\":\"delivered\"}',
-          'test', '2026-12-08T15:40:00Z', 'o-2')",
-        [],
-    )
-    .expect("delivery");
+    caminar(inbox, "T--PM-x--1", &["en_gate"], 2);
 
     let reporte = pasar(&base, inbox, t0 + 2 * PLAZO_SECS, &Tecnica, &|_: &str| {
         false

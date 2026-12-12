@@ -1,15 +1,15 @@
-//! Receipt projection into the event log (RUST-22; write cut FUENTE-UNICA-R4).
+//! Receipt readers (RUST-22 read side; write side in `registrar`).
 //!
-//! `relay-log` is the single writer of the `recibos` table and of the
-//! `recibo.escrito` event. Since the R4 write cut the projector no longer
-//! writes the legacy compat files under `inbox/.lanzar/` (no new `.delivery`
-//! or queue-stage files land there in normal operation); the stored row,
-//! with its `huella`, is the projection. The importer still backfills legacy
-//! files into the table, and `verificar` still compares any legacy file a
-//! foreign writer may have left against the row fingerprint.
-//!
-//! No clock or global environment here: `ts`, `actor` and `origin` are
-//! passed by the caller at the edge (`relay-cli`).
+//! `relay-log` is the single writer of the `recibos` table. Since the R4
+//! write cut no compat files are written under `inbox/.lanzar/` (no new
+//! `.delivery` or queue-stage files land there in normal operation); the
+//! stored row, with its `huella`, is the projection. The importer still
+//! backfills legacy files into the table, and `verificar` still compares
+//! any legacy file a foreign writer may have left against the row
+//! fingerprint. Receipt writes go through `registrar_recibo`
+//! (CONS-MAQUINA): typed domain events plus this row in one transaction;
+//! the historical `recibo.escrito` events stay readable but are no longer
+//! emitted.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,14 +17,10 @@ use std::path::{Path, PathBuf};
 
 use relay_core::estado::Estado;
 use relay_core::ids::PedidoId;
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use serde_json::{Map, Value};
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::Value;
 
-use crate::importar_chain::proyectar;
-use crate::{cohorte, proyeccion, Error, TIPO_LATIDO_CHECK};
-
-/// Evento con el que el registro deja constancia de cada proyección escrita.
-pub const TIPO_ESCRITURA: &str = "recibo.escrito";
+use crate::{Error, TIPO_LATIDO_CHECK};
 
 /// File suffix of a delivered receipt (the live stage of the queue).
 pub const DELIVERY_SUFFIX: &str = ".delivery";
@@ -83,7 +79,7 @@ pub(crate) fn huella(bytes: &[u8]) -> String {
 }
 
 /// Traduce el `status` legado del puente al estado de la tabla pura.
-fn destino(datos: &Value) -> Result<Estado, Error> {
+pub(crate) fn destino(datos: &Value) -> Result<Estado, Error> {
     let estado = datos.get("status").and_then(Value::as_str).unwrap_or("");
     // `pending` es el estado con el que la cola nace en Python.
     let estado = if estado == "pending" {
@@ -99,127 +95,8 @@ fn destino(datos: &Value) -> Result<Estado, Error> {
 }
 
 /// Ruta de la vista de compatibilidad.
-fn ruta_recibo(raiz: &Path, id: &str, sufijo: &str) -> PathBuf {
+pub(crate) fn ruta_recibo(raiz: &Path, id: &str, sufijo: &str) -> PathBuf {
     raiz.join(".lanzar").join(format!("{id}{sufijo}"))
-}
-
-/// Projects one request receipt into the event log and the `recibos` table.
-///
-/// Returns the receipt document as projected. No file is written
-/// (FUENTE-UNICA-R4 write cut): the event insert and the `recibos` upsert
-/// below are the whole projection.
-pub fn proyectar_recibo(
-    base: &mut Connection,
-    raiz: &Path,
-    id: &PedidoId,
-    datos: &Value,
-    ts: &str,
-    actor: &str,
-    origen: &str,
-) -> Result<Value, Error> {
-    // RECIBO-STUB-GATE: a payload without `_ruta` over an already projected
-    // receipt merges over the stored row instead of replacing it whole. A
-    // stub like `{"status":"lanzado","id":…}` used to wipe the launch
-    // identity (branch/directory/base/project…) and, lacking `_ruta`, write
-    // an orphan `.json.claim` nobody retired. Merging makes that loss
-    // impossible by construction; callers that resolved their path (the
-    // bridge and the native receipt writer always pass `_ruta`) keep the
-    // exact-replacement semantics they already had.
-    let previa = if datos.get("_ruta").is_none() {
-        fila_cruda(base, id)?
-    } else {
-        None
-    };
-    let (efectivo, ruta_previa) = match (&previa, datos.as_object()) {
-        (Some((texto_previo, sufijo_previo)), Some(campos)) => {
-            let guardado: Value = serde_json::from_str(texto_previo).map_err(|e| Error::Json {
-                motivo: e.to_string(),
-            })?;
-            let mut fusion = guardado.as_object().cloned().unwrap_or_default();
-            for (clave, valor) in campos {
-                fusion.insert(clave.clone(), valor.clone());
-            }
-            // Keep the suffix the row was projected with (the row is the
-            // truth since the R4 write cut; no file is consulted), else the
-            // state's suffix.
-            let fusion = Value::Object(fusion);
-            let ruta = if SUFIJOS.contains(&sufijo_previo.as_str()) {
-                ruta_recibo(raiz, id.as_str(), sufijo_previo)
-            } else {
-                ruta_recibo(raiz, id.as_str(), sufijo(&destino(&fusion)?))
-            };
-            (fusion, Some(ruta))
-        }
-        _ => (datos.clone(), None),
-    };
-    let datos = &efectivo;
-    let estado = destino(datos)?;
-    // El puente pasa la ruta que Python ya había resuelto: la vista de
-    // compatibilidad conserva el sufijo de siempre, aunque el estado interno
-    // no coincida (p. ej. un `encolado` que nace directamente en `.delivery`).
-    let ruta = ruta_previa.unwrap_or_else(|| {
-        datos
-            .get("_ruta")
-            .and_then(Value::as_str)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| ruta_recibo(raiz, id.as_str(), sufijo(&estado)))
-    });
-    let extension = SUFIJOS
-        .iter()
-        .find(|s| ruta.to_string_lossy().ends_with(**s))
-        .copied()
-        .unwrap_or_else(|| sufijo(&estado));
-    // Outside the typed cohort a chain the table cannot represent (manual
-    // close without PR) does not block the legacy file; it only skips the view.
-
-    let mut recibo: Map<String, Value> = datos.as_object().cloned().unwrap_or_default();
-    recibo.retain(|clave, _| !clave.starts_with('_'));
-    recibo.insert("id".to_string(), Value::String(id.as_str().to_string()));
-    // La vista de compatibilidad conserva el `status` que el puente recibió:
-    // los lectores Python distinguen `en_gate`/`delivered` y `excepcion` de
-    // sus equivalentes tipados; la tabla solo decide el sufijo y el evento.
-    // R4: el cierre desde `delivered` con PR (con `verified` y `cerrado-por`)
-    // y el descarte con `motivo` llegan ya resueltos desde Python; el
-    // proyector no los reinterpreta y conserva esas claves tal cual (paridad
-    // `insta` en los tests del crate).
-    let status = datos
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| estado_legacy(&estado));
-    recibo.insert("status".to_string(), Value::String(status.to_string()));
-    let texto = serde_json::to_string(&Value::Object(recibo.clone())).map_err(|e| Error::Json {
-        motivo: e.to_string(),
-    })?;
-    let huella_actual = huella(texto.as_bytes());
-    let datos_evento = serde_json::to_string(datos).map_err(|e| Error::Json {
-        motivo: e.to_string(),
-    })?;
-
-    let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute(
-        "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
-         VALUES(?1, NULL, ?2, ?3, ?4, ?5, ?6)",
-        params![id.as_str(), TIPO_ESCRITURA, datos_evento, actor, ts, origen],
-    )?;
-    if cohorte::es_cohorte(&tx, id, datos)? {
-        cohorte::avanzar(&tx, id, datos, &estado, origen)?;
-    } else if let Ok((pedido, ts_pedido)) = proyectar(id, datos, &estado, origen) {
-        proyeccion::guardar(&tx, &pedido, &ts_pedido)?;
-    }
-    tx.execute(
-        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(id) DO UPDATE SET datos = excluded.datos, huella = excluded.huella,
-         sufijo = excluded.sufijo, ts = excluded.ts",
-        params![id.as_str(), texto, huella_actual, extension, ts],
-    )?;
-    tx.commit()?;
-
-    // FUENTE-UNICA-R4 write cut: no compat file is written here any more.
-    // `ruta` only carries the suffix the row keeps (derived above from the
-    // caller's `_ruta` or the state's suffix); the committed row is the
-    // projection readers answer from.
-    let _ = &ruta;
-    Ok(Value::Object(recibo))
 }
 
 /// Reads one receipt from the `recibos` table only (FUENTE-UNICA-R4).
@@ -238,7 +115,10 @@ pub fn mostrar_recibo(
 }
 
 /// Raw stored `(datos, sufijo)` of `id`, if the table already has its row.
-fn fila_cruda(base: &Connection, id: &PedidoId) -> Result<Option<(String, String)>, Error> {
+pub(crate) fn fila_cruda(
+    base: &Connection,
+    id: &PedidoId,
+) -> Result<Option<(String, String)>, Error> {
     base.query_row(
         "SELECT datos, sufijo FROM recibos WHERE id = ?1",
         [id.as_str()],
