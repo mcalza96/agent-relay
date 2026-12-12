@@ -7,13 +7,8 @@ Misma API que antes; cada decisión de estado llama al binario
 from __future__ import annotations
 
 from core import receipt_contract as _contrato
-import json
-import time
 
 from core import rust_puente
-
-CONFIRMACIONES = 6  # lecturas de GitHub tras el push
-ESPERA_CONFIRMACION_S = 2.0
 
 
 class Conflicto(ValueError):
@@ -62,16 +57,3 @@ def fusion(project: str, main: str, head: str, number: int, vista: dict) -> str:
     if "error" in salida:
         raise ValueError(salida.get("mensaje") or salida)
     return salida["fusion"]
-
-
-def confirmar(project: str, number: int, vista_pr) -> None:
-    """GitHub debe marcar la PR como mergeada tras el push; si no, error explícito."""
-    vista: dict = {}
-    for i in range(CONFIRMACIONES):
-        vista = vista_pr(project, number)
-        if vista.get("state") == "MERGED":
-            return
-        if i + 1 < CONFIRMACIONES:
-            time.sleep(ESPERA_CONFIRMACION_S)
-    raise ValueError(f"main avanzó con la fusión de la PR #{number} pero GitHub no la marcó mergeada: "
-                     f"{json.dumps(vista)}; cuando GitHub la marque, `mergear` retoma el cierre")
