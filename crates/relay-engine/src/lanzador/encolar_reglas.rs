@@ -80,6 +80,15 @@ pub(crate) fn validar(q: &Pedido) -> Result<(PathBuf, PathBuf), String> {
     if crate::lanzamiento::es_copia_de_skill(&project) {
         return Err(format!("el repo resuelto ({}) es la skill instalada o un snapshot suyo, no la aplicación; encola desde el checkout de la aplicación o con --repo <checkout de la aplicación> ({origen})", project.display()));
     }
+    // The gestion is a git checkout too: run from its cwd without --repo it
+    // resolves as the project and the dev reads no [roles.dev] (12-12:
+    // NR-ENGINE-DESPERTAR/TEXTO blocked on harness '').
+    if root.parent().is_some_and(|g| real(g) == project) {
+        return Err(format!(
+            "el repo resuelto ({}) es la gestión, no la aplicación; usa --repo <checkout de la aplicación> ({origen})",
+            project.display()
+        ));
+    }
     if project.as_os_str().is_empty()
         || real(&relay_config::gestion_declarada(&project).join("inbox")) != root
     {
