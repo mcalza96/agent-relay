@@ -74,22 +74,10 @@ pub(crate) fn parse_fecha_minutos(texto: &str) -> Option<f64> {
         resto.get(..2)?.parse::<i64>().ok()?,
         resto.get(3..5)?.parse::<i64>().ok()?,
     );
-    let dias = dias_desde_epoch(y, m, d)?;
+    let dias = relay_core::entorno::dias_desde_civil_checked(y, m, d)?;
     let zona: i64 = resto.get(6..11).and_then(|z| z.parse().ok()).unwrap_or(0);
     let zona_s = (zona / 100) * 3600 + (zona % 100) * 60;
     Some((dias * 86400 + hh * 3600 + mm * 60 - zona_s) as f64)
-}
-
-pub(crate) fn dias_desde_epoch(y: i64, m: i64, d: i64) -> Option<i64> {
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
-        return None;
-    }
-    let (y, m) = if m <= 2 { (y - 1, m + 12) } else { (y, m) };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m - 3) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146097 + doe - 719468)
 }
 
 /// Minutes since the row's Updated (or the date inside State).

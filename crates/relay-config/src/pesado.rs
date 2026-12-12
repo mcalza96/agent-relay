@@ -122,12 +122,9 @@ fn escribir_shim(dir: &Path, programa: &str, texto: &str) -> std::io::Result<()>
     std::fs::rename(&tmp, &ruta)
 }
 
-/// `HOME` when set and non-empty, else the account's home directory
-/// (`relay_core::entorno::casa`'s rule; this crate does not depend on core).
+/// The user's home: delegates to the single owner
+/// [`relay_core::entorno::casa`] (CONS-PRIMITIVAS residual copy, identical
+/// `HOME`-or-account-dir rule).
 pub(crate) fn home() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(std::env::home_dir)
-        .filter(|h| !h.as_os_str().is_empty())
+    relay_core::entorno::casa()
 }

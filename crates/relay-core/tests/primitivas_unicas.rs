@@ -14,6 +14,11 @@ use std::path::{Path, PathBuf};
 /// the whole `relay-core` crate: the `Reloj` trait and its `Sistema`
 /// implementation live in `entorno.rs`, and the shared test double in
 /// `testkit.rs` implements that same owner trait.
+/// Alias spellings of `dias_desde_civil` found as residual copies after the
+/// first consolidation (reloj/mailbox/panel_live/pendientes): banned in
+/// every `src` tree, owner included — the owner's name is the table one.
+const BANNED_ALIASES: &[&str] = &["days_from_civil", "dias_desde_epoch"];
+
 const TABLE: &[(&str, &[&str])] = &[
     ("ahora", &["relay-core/src/"]),
     ("dias_desde_civil", &["relay-core/src/entorno.rs"]),
@@ -87,6 +92,14 @@ fn each_primitive_is_defined_only_by_its_owner() {
         for (i, line) in text.lines().enumerate() {
             if line.trim_start().starts_with("//") {
                 continue;
+            }
+            for name in BANNED_ALIASES {
+                if defines(line, name) {
+                    violations.push(format!(
+                        "{rel}:{}: fn {name} is a banned alias (use dias_desde_civil)",
+                        i + 1
+                    ));
+                }
             }
             for (name, owners) in TABLE {
                 if defines(line, name) {

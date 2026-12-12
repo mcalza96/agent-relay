@@ -71,12 +71,10 @@ pub fn a_utc(texto: &str) -> Option<String> {
     let mut hp = hora.split(':').map(|p| p.parse::<i64>());
     let (hh, mm) = (hp.next()?.ok()?, hp.next()?.ok()?);
     let ss = hp.next().and_then(Result::ok).unwrap_or(0);
-    // Days from civil (Hinnant), then back: no clock, no timezone database.
-    let (yy, mp) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
-    let era = yy.div_euclid(400);
-    let yoe = yy - era * 400;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let dias = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    // Days from civil via the single owner, then back: no clock, no
+    // timezone database. The +719_468 shift is this fn's internal epoch
+    // (its inverse below starts from the shifted count, as before).
+    let dias = relay_core::entorno::dias_desde_civil(y, m, d) + 719_468;
     let total = dias * 86_400 + hh * 3_600 + mm * 60 + ss - offset_min * 60;
     let (dias, seg) = (total.div_euclid(86_400), total.rem_euclid(86_400));
     let era = dias.div_euclid(146_097);

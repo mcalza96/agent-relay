@@ -111,13 +111,7 @@ pub fn parse_iso(texto: &str) -> Option<(i64, i32)> {
         ),
         _ => return None,
     };
-    let y2 = if m <= 2 { y - 1 } else { y };
-    let era = y2.div_euclid(400);
-    let resto_anyos = y2.rem_euclid(400);
-    let mp = (m + 9) % 12;
-    let dias_anyo = (153 * mp + 2) / 5 + d - 1;
-    let dias_era = resto_anyos * 365 + resto_anyos / 4 - resto_anyos / 100 + dias_anyo;
-    let dias = era * 146_097 + dias_era - 719_468;
+    let dias = relay_core::entorno::dias_desde_civil(y, m, d);
     Some((
         dias * 86_400 + hh * 3600 + mm * 60 + ss - i64::from(offset),
         offset,
