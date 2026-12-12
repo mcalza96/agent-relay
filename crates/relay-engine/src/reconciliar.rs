@@ -884,6 +884,18 @@ impl Ejecutor for EjecutorReal<'_> {
         let pid = relay_core::ids::PedidoId::nuevo(id).map_err(|e| e.to_string())?;
         let mut base =
             relay_log::conectar(&relay_log::ruta_db(&self.inbox)).map_err(|e| e.to_string())?;
+        // CONS-MAQUINA R2: seed a legacy receipt's history first (importer
+        // only); the projection below lands at most one typed transition.
+        let n_semilla = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+        crate::receipt_base::sembrar_si_sin_proyeccion(
+            &mut base,
+            &self.inbox,
+            &pid,
+            &nuevos,
+            &self.cuando,
+            "motor",
+            &format!("motor-reconciliar-semilla/{id}#{n_semilla}"),
+        )?;
         // `origen` is UNIQUE in `eventos`: one deterministic origin per
         // transition, so re-applying the same transition collides on this
         // origin instead of piling rows or failing forever.

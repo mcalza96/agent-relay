@@ -273,7 +273,7 @@ fn a_retry_with_a_free_text_cause_refuses_with_the_exact_usage() {
 }
 
 #[test]
-fn a_retry_stores_its_cause_in_the_superseded_receipt_and_event() {
+fn a_retry_stores_its_cause_in_the_superseded_receipt() {
     let m = mundo();
     let viejo = "T-1--PM-x--20261201000000-1";
     std::fs::write(
@@ -288,8 +288,10 @@ fn a_retry_stores_its_cause_in_the_superseded_receipt_and_event() {
     assert_eq!(recibo["superseded_by"], json!(nuevo));
     assert_eq!(recibo["causa"], "rojo-dev");
     let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
-    // CONS-MAQUINA: the cause rides as the typed `Devuelto` event's motivo
-    // (no `recibo.escrito` mirror any more).
+    // CONS-MAQUINA R2: the blocked entry was never launched (no pedido
+    // exists in the machine), so superseding it records no `Devuelto`
+    // event and invents no intermediate walk; the cause lands in the
+    // receipt row above, which the per-day reader accounts.
     let filas: Vec<String> = base
         .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'Devuelto'")
         .unwrap()
@@ -298,7 +300,7 @@ fn a_retry_stores_its_cause_in_the_superseded_receipt_and_event() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert!(
-        filas.iter().any(|d| d.contains("\"motivo\":\"rojo-dev\"")),
-        "the cause lands in the transition event: {filas:?}"
+        filas.is_empty(),
+        "a never-launched entry records no Devuelto event: {filas:?}"
     );
 }

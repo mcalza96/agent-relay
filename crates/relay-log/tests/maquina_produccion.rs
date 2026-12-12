@@ -33,8 +33,54 @@ fn recibo(status: &str) -> Value {
     json!({
         "id": ID, "ticket": "CONS-MAQUINA", "branch": format!("dev/{ID}"),
         "base": SHA, "session": "ses-1", "status": status, "commit": HEAD,
-        "pr": 7, "pr_head": HEAD, "por": "dev-test",
+        "intento": "I-1", "por": "dev-test",
     })
+}
+
+fn recibo_con_pr(status: &str) -> Value {
+    let mut datos = recibo(status);
+    datos["pr"] = json!(7);
+    datos["pr_head"] = json!(HEAD);
+    datos
+}
+
+/// R2: the full walk lands one live transition at a time; the queue and
+/// merge steps are the typed events the merge path emits (`registrar`),
+/// not receipt writes. Statuses: pending, lanzado, en_gate, verified,
+/// registrado, firmado, [EncoladaMerge, Mergeada], closed.
+fn caminar(base: &mut Connection, raiz: &Path) {
+    for status in ["pending", "lanzado", "en_gate", "verified"] {
+        valor(escribir(base, raiz, &recibo(status)));
+    }
+    for status in ["registrado", "firmado"] {
+        valor(escribir(base, raiz, &recibo_con_pr(status)));
+    }
+    let pid = valor(PedidoId::nuevo(ID));
+    let actor = valor(relay_core::evento::Actor::nuevo("dev-test"));
+    let en = valor(relay_core::evento::Instante::nuevo("2026-12-12T00:00:00Z"));
+    for (k, evento) in [
+        relay_core::evento::Evento::EncoladaMerge {
+            pedido: pid.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        relay_core::evento::Evento::Mergeada {
+            pedido: pid,
+            actor: actor.clone(),
+            en,
+        },
+    ]
+    .iter()
+    .enumerate()
+    {
+        valor(relay_log::registrar(
+            base,
+            evento,
+            &format!("walk-typed#{k}"),
+            None,
+        ));
+    }
+    valor(escribir(base, raiz, &recibo_con_pr("closed")));
 }
 
 fn escribir(base: &mut Connection, raiz: &Path, datos: &Value) -> Result<Value, relay_log::Error> {
@@ -70,18 +116,7 @@ fn mundo() -> (tempfile::TempDir, PathBuf, Connection) {
 #[test]
 fn a_request_walks_lanzado_to_cerrado_as_typed_events() {
     let (_temporal, raiz, mut base) = mundo();
-    for status in [
-        "pending",
-        "lanzado",
-        "en_gate",
-        "verified",
-        "registrado",
-        "firmado",
-        "integrado",
-        "closed",
-    ] {
-        valor(escribir(&mut base, &raiz, &recibo(status)));
-    }
+    caminar(&mut base, &raiz);
     assert_eq!(
         tipos(&base),
         [
@@ -113,7 +148,7 @@ fn a_request_walks_lanzado_to_cerrado_as_typed_events() {
 #[test]
 fn a_refused_step_writes_nothing() {
     let (_temporal, raiz, mut base) = mundo();
-    valor(escribir(&mut base, &raiz, &recibo("closed")));
+    caminar(&mut base, &raiz);
     let antes = tipos(&base);
     assert!(escribir(&mut base, &raiz, &recibo("delivered")).is_err());
     assert_eq!(tipos(&base), antes);
@@ -126,7 +161,9 @@ fn a_refused_step_writes_nothing() {
 #[test]
 fn a_payload_only_update_writes_no_event() {
     let (_temporal, raiz, mut base) = mundo();
-    valor(escribir(&mut base, &raiz, &recibo("en_gate")));
+    for status in ["pending", "lanzado", "en_gate"] {
+        valor(escribir(&mut base, &raiz, &recibo(status)));
+    }
     let antes = tipos(&base);
     let mut datos = recibo("en_gate");
     datos["reporte"] = json!("informe.md");

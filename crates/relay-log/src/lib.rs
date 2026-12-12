@@ -15,10 +15,10 @@
 pub mod aviso;
 pub mod compromiso;
 pub mod consultas;
-mod derivar;
 pub mod esquema;
 pub mod importar;
 pub mod importar_chain;
+mod importar_derivar;
 pub mod importar_gate;
 pub mod mandato;
 pub mod proyeccion;
@@ -32,7 +32,7 @@ pub use consultas::{
     resumen_ticket, row_suffix, row_ts, vivos, QueueRow, ReciboLinea,
 };
 pub use esquema::{conectar, connect_if_present, ruta_db};
-pub use importar::{importar, importar_seco, Informe, SinMapear};
+pub use importar::{importar, importar_recibo, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};
 pub use proyectar_recibo::{
     mostrar_recibo, mostrar_recibos, mostrar_todos, proyectos_cola, queue_sustains,
@@ -86,4 +86,15 @@ pub enum Error {
     /// The owning root is not an inbox root: nothing was created.
     #[error("not an inbox root: {ruta}: {motivo}")]
     NoInbox { ruta: String, motivo: String },
+    /// A live receipt write that needs more than one transition from the
+    /// stored state, or whose single transition lacks a required field in
+    /// the document: nothing was written. Carries the order, the stored
+    /// state and the requested state (CONS-MAQUINA R2, fail-closed).
+    #[error("el recibo de {pedido} no puede pasar de {vigente} a {destino}: {motivo}")]
+    ReceiptJump {
+        pedido: String,
+        vigente: String,
+        destino: String,
+        motivo: String,
+    },
 }

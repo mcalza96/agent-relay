@@ -1,8 +1,11 @@
-//! Typed derivation for receipt writes (CONS-MAQUINA): the shortest path of
-//! domain events that `transicion::aplicar` accepts from the stored
-//! projection to the receipt's target state, built from the receipt payload
-//! (sha/head/pr/session/base/motive ride as event fields). No path within
-//! the depth cap is an error: the caller writes nothing (fail-closed).
+//! History-only derivation (CONS-MAQUINA R2): the shortest path of domain
+//! events that `transicion::aplicar` accepts from genesis (or the stored
+//! projection) to a legacy receipt's state, built from the receipt payload
+//! with the importer's fill-in values (`ses-importada`, the fixed base sha,
+//! attempt `I-1`). Only the history importer (`importar`, which seeds a
+//! legacy order from its receipt) may walk these paths; the live write path
+//! (`registrar_recibo`) accepts exactly one transition and never invents
+//! fields. No path within the depth cap is an error: nothing is written.
 
 use std::collections::{HashSet, VecDeque};
 

@@ -275,7 +275,7 @@ fn recibo_nativo_sin_archivo(root: &Path, id: &str, datos: serde_json::Value) {
     let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
     let mut datos = datos;
     datos["_ruta"] = json!(ruta.to_string_lossy().to_string());
-    relay_log::registrar_recibo(
+    relay_log::importar_recibo(
         &mut base,
         root,
         &pid,

@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use relay_core::ids::PedidoId;
 
 /// Project `datos` for `id` at `suffix`, then drop its file: the row stays
-/// without one (the R3 staging helper).
+/// without one (the R3 staging helper; R2: staged as history).
 fn stage_row(root: &Path, id: &str, status: &str, suffix: &str, extra: Value) {
     let pid = PedidoId::nuevo(id).unwrap();
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
@@ -33,7 +33,7 @@ fn stage_row(root: &Path, id: &str, status: &str, suffix: &str, extra: Value) {
     datos["_ruta"] = json!(ruta.to_string_lossy().to_string());
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    relay_log::registrar_recibo(
+    relay_log::importar_recibo(
         &mut base,
         root,
         &pid,
@@ -909,7 +909,7 @@ fn lanzador_registrar_reads_the_base_receipt() {
     let id = "T-1--PM-x--1";
     stage_row(&root, id, "encolado", ".delivery", json!({"ticket": "T-1"}));
     let entry = json!({"id": id, "ticket": "T-1", "pm": "PM-x", "project": "/p",
-                       "directory": "/d", "branch": "dev/T-1", "base": "main"});
+                       "directory": "/d", "branch": "dev/T-1", "base": "b".repeat(40)});
     registrar(&root, &entry, "ses-1", "claude", "2026-12-10T01:00:00Z").unwrap();
     // FUENTE-UNICA-R4: registrar projects the row only.
     let doc: Value = {
@@ -937,7 +937,7 @@ fn lanzador_registrar_takes_the_session_over_the_launching_claim_row() {
         json!({"ticket": "T-1"}),
     );
     let entry = json!({"id": id, "ticket": "T-1", "pm": "PM-x", "project": "/p",
-                       "directory": "/d", "branch": "dev/T-1", "base": "main"});
+                       "directory": "/d", "branch": "dev/T-1", "base": "b".repeat(40)});
     registrar(&root, &entry, "ses-2", "opencode", "2026-12-12T15:00:00Z").unwrap();
     // FUENTE-UNICA-R4: registrar projects the row only.
     let doc: Value = {

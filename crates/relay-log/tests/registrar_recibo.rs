@@ -60,15 +60,79 @@ fn proyecto_datos(
             Value::String(ruta.to_string_lossy().to_string()),
         );
     }
-    valor(registrar_recibo(
-        &mut base,
-        &raiz,
-        &id,
-        &carga,
-        "2026-12-03T00:00:00Z",
-        "dev-test",
-        origen,
-    ));
+    // R2: the live write lands one transition at a time, so the fixture
+    // walks pending -> lanzado -> delivered -> closed instead of seeding
+    // the final state in one write. Intermediate steps carry the launch
+    // identity (ticket/branch/base/session/intento) and no PR fields; the
+    // final step is the caller's document verbatim (snapshots unchanged).
+    let objetivo = carga
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let ruta = carga
+        .get("_ruta")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_default();
+    let pasos: Vec<Value> = if objetivo == "descartado" || objetivo == "encolado" {
+        vec![carga.clone()]
+    } else {
+        let cadena: &[&str] = match objetivo.as_str() {
+            "lanzado" => &["pending", "lanzado"],
+            "closed" => &["pending", "lanzado", "delivered", "closed"],
+            _ => &["pending", "lanzado", "delivered"],
+        };
+        let ultimo = cadena.len() - 1;
+        cadena
+            .iter()
+            .enumerate()
+            .map(|(k, paso)| {
+                if k == ultimo {
+                    carga.clone()
+                } else {
+                    let mut doc = carga.clone();
+                    let mapa = opcion(doc.as_object_mut());
+                    mapa.insert("status".to_string(), Value::String((*paso).to_string()));
+                    mapa.insert("_ruta".to_string(), Value::String(ruta.clone()));
+                    mapa.entry("ticket".to_string())
+                        .or_insert_with(|| Value::String(id_texto.to_string()));
+                    mapa.entry("branch".to_string())
+                        .or_insert_with(|| Value::String(format!("dev/{id_texto}")));
+                    mapa.entry("session".to_string())
+                        .or_insert_with(|| Value::String("ses-test".to_string()));
+                    mapa.entry("intento".to_string())
+                        .or_insert_with(|| Value::String("I-1".to_string()));
+                    let commit = mapa
+                        .get("commit")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let base_cha = if commit.len() == 40 {
+                        commit
+                    } else {
+                        "e".repeat(40)
+                    };
+                    mapa.entry("base".to_string())
+                        .or_insert_with(|| Value::String(base_cha));
+                    mapa.remove("pr");
+                    mapa.remove("pr_head");
+                    doc
+                }
+            })
+            .collect()
+    };
+    for (k, paso) in pasos.iter().enumerate() {
+        valor(registrar_recibo(
+            &mut base,
+            &raiz,
+            &id,
+            paso,
+            "2026-12-03T00:00:00Z",
+            "dev-test",
+            &format!("{origen}#{k}"),
+        ));
+    }
     (temporal, raiz, base)
 }
 

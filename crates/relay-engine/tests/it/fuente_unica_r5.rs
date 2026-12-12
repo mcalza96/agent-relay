@@ -17,8 +17,8 @@ use serde_json::{json, Value};
 
 use relay_core::ids::PedidoId;
 
-/// Project `datos` for `id` at `suffix` through the single writer; the
-/// file stays. Returns the projected path.
+/// Project `datos` for `id` at `suffix` (R2: staged as history through
+/// `importar_recibo`); the file stays. Returns the projected path.
 fn project(root: &Path, id: &str, status: &str, suffix: &str, ts: &str, extra: Value) -> PathBuf {
     let pid = PedidoId::nuevo(id).unwrap();
     let mut base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
@@ -28,7 +28,7 @@ fn project(root: &Path, id: &str, status: &str, suffix: &str, ts: &str, extra: V
     datos["status"] = json!(status);
     datos["_sufijo"] = json!(suffix);
     datos["_ruta"] = json!(ruta.to_string_lossy().to_string());
-    relay_log::registrar_recibo(
+    relay_log::importar_recibo(
         &mut base,
         root,
         &pid,

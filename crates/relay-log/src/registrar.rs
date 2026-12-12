@@ -7,15 +7,15 @@
 use relay_core::efecto::Efecto;
 use relay_core::estado::{Estado, Pedido};
 use relay_core::evento::{Actor, Evento, Instante};
-use relay_core::ids::PedidoId;
+use relay_core::ids::{ArbolId, IntentoId, PedidoId, SesionId, Ticket};
 use relay_core::transicion::Transicion;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
-use crate::importar::{pr_de, sha_de};
+use crate::importar::{pr_de, sha_de, texto as texto_campo, texto_o};
 use crate::proyectar_recibo::{estado_legacy, fila_cruda, huella, ruta_recibo, sufijo, SUFIJOS};
-use crate::{derivar, es_reservado, proyeccion, Error, TIPO_LATIDO_CHECK};
+use crate::{es_reservado, importar_derivar, proyeccion, Error, TIPO_LATIDO_CHECK};
 
 /// Cuerpo del evento (bajo el tag externo del enum) para leer un campo.
 fn cuerpo(plano: &serde_json::Value) -> Result<&serde_json::Value, Error> {
@@ -200,15 +200,333 @@ fn destino_refinado(datos: &Value) -> Result<Estado, Error> {
     })
 }
 
-/// Writes a receipt as typed domain events plus its `recibos` projection,
-/// in one transaction (CONS-MAQUINA). The receipt document is merged over
-/// the stored row when it carries no `_ruta` (stub gate: a partial payload
-/// never wipes the launch identity), the target state is derived, and the
-/// shortest typed walk from the stored projection is applied event by
-/// event: any rejection (or no walk) fails the whole write and leaves no
-/// row behind. The non-state fields (sha, report, `gate_pedido`, pr, head)
-/// ride as the events' fields and land in the projected row in the same
-/// transaction. A payload that keeps the current state writes only the row.
+/// Whether `actual` already stands for `destino`: a legacy-refined target
+/// may leave `pr`/`head` unknown (`None`), which any carried value satisfies.
+fn alcanza(actual: &Estado, destino: &Estado) -> bool {
+    match (actual, destino) {
+        (
+            Estado::PrAbierta {
+                pr: pr_a,
+                head: head_a,
+            },
+            Estado::PrAbierta {
+                pr: pr_d,
+                head: head_d,
+            },
+        ) => (pr_d.is_none() || pr_d == pr_a) && (head_d.is_none() || head_d == head_a),
+        (Estado::Firmada { head: head_a }, Estado::Firmada { head: head_d }) => {
+            head_d.is_none() || head_d == head_a
+        }
+        _ => actual == destino,
+    }
+}
+
+/// The fail-closed live-write error: order, stored state, requested state.
+fn jump(id: &PedidoId, vigente: &str, destino: &Estado, motivo: String) -> Error {
+    Error::ReceiptJump {
+        pedido: id.as_str().to_string(),
+        vigente: vigente.to_string(),
+        destino: destino.nombre().to_string(),
+        motivo,
+    }
+}
+
+/// The next attempt id after the stored attempts (`I-{n}` by construction
+/// from the stored projection, never invented for a missing attempt).
+fn next_attempt(vigente: &Pedido) -> Option<IntentoId> {
+    let mut n = vigente.intentos().len() + 1;
+    loop {
+        if let Ok(id) = IntentoId::nuevo(format!("I-{n}")) {
+            if !vigente.intentos().iter().any(|i| i.id() == &id) {
+                return Some(id);
+            }
+        }
+        n += 1;
+        if n > 10_000 {
+            return None;
+        }
+    }
+}
+
+/// Builds the ONE typed event a live receipt write may land on `destino`
+/// from the stored projection (CONS-MAQUINA R2). Every field comes from the
+/// document or from the stored projection itself; a missing required field
+/// or a target that needs an intermediate step is a `ReceiptJump` failure
+/// naming the order, the stored state and the requested state. No fill-in
+/// values are ever invented here.
+fn one_event(
+    vigente: &Pedido,
+    id: &PedidoId,
+    datos: &Value,
+    destino: &Estado,
+    actor: &Actor,
+    en: &Instante,
+) -> Result<Evento, Error> {
+    let desde = vigente.estado().nombre();
+    let multi = |destino: &Estado| {
+        jump(
+            id,
+            desde,
+            destino,
+            format!(
+                "hace falta más de un paso desde {desde}; emite primero el evento intermedio tipado"
+            ),
+        )
+    };
+    let vivo = vigente.intentos().last();
+    let intento_vivo = || -> Result<IntentoId, Error> {
+        vivo.map(|i| i.id().clone()).ok_or_else(|| {
+            jump(
+                id,
+                desde,
+                destino,
+                "el pedido no tiene un intento vivo en la proyección guardada".to_string(),
+            )
+        })
+    };
+    let motivo_doc = || -> Result<String, Error> {
+        let motivo = texto_o(
+            datos,
+            "motivo",
+            texto_o(datos, "causa", texto_o(datos, "error", "")),
+        );
+        if motivo.is_empty() {
+            Err(jump(
+                id,
+                desde,
+                destino,
+                "falta el motivo (motivo/causa/error) en el documento".to_string(),
+            ))
+        } else {
+            Ok(motivo.to_string())
+        }
+    };
+    let head_doc = || -> Result<relay_core::ids::Sha, Error> {
+        sha_de(datos, &["pr_head", "commit"]).ok_or_else(|| {
+            jump(
+                id,
+                desde,
+                destino,
+                "falta el head (pr_head/commit) en el documento".to_string(),
+            )
+        })
+    };
+    let intento_doc = || {
+        texto_o(datos, "intento", "")
+            .parse::<IntentoId>()
+            .ok()
+            .filter(|_| !texto_o(datos, "intento", "").is_empty())
+    };
+    let p = || id.clone();
+    let a = || actor.clone();
+    let t = || en.clone();
+    match destino {
+        Estado::Alta => Err(multi(destino)),
+        Estado::Encolado => match vigente.estado() {
+            Estado::Alta => {
+                let intento = intento_doc().ok_or_else(|| {
+                    jump(
+                        id,
+                        desde,
+                        destino,
+                        "falta el intento (intento) en el documento".to_string(),
+                    )
+                })?;
+                let base = sha_de(datos, &["base", "commit"]).ok_or_else(|| {
+                    jump(
+                        id,
+                        desde,
+                        destino,
+                        "falta la base (base/commit) en el documento".to_string(),
+                    )
+                })?;
+                Ok(Evento::Lanzado {
+                    pedido: p(),
+                    intento,
+                    base,
+                    rama: vigente.rama().to_string(),
+                    actor: a(),
+                    en: t(),
+                })
+            }
+            Estado::Detenido | Estado::Caido | Estado::Devuelto => {
+                let intento = intento_doc()
+                    .or_else(|| next_attempt(vigente))
+                    .ok_or_else(|| multi(destino))?;
+                let base = sha_de(datos, &["base", "commit"])
+                    .or_else(|| vivo.map(|i| i.base().clone()))
+                    .ok_or_else(|| {
+                        jump(
+                            id,
+                            desde,
+                            destino,
+                            "falta la base (base/commit) en el documento y en la proyección"
+                                .to_string(),
+                        )
+                    })?;
+                Ok(Evento::Reintentado {
+                    pedido: p(),
+                    intento,
+                    base,
+                    actor: a(),
+                    en: t(),
+                })
+            }
+            _ => Err(multi(destino)),
+        },
+        Estado::Trabajando => {
+            let intento = intento_vivo()?;
+            let sesion = vivo
+                .and_then(|i| i.sesion().cloned())
+                .or_else(|| {
+                    texto_o(datos, "session", "")
+                        .parse::<SesionId>()
+                        .ok()
+                        .filter(|_| !texto_o(datos, "session", "").is_empty())
+                })
+                .ok_or_else(|| {
+                    jump(
+                        id,
+                        desde,
+                        destino,
+                        "falta la sesión (session) en el documento".to_string(),
+                    )
+                })?;
+            Ok(Evento::Arrancado {
+                pedido: p(),
+                intento,
+                sesion,
+                actor: a(),
+                en: t(),
+            })
+        }
+        Estado::Entregado => Ok(Evento::Entregado {
+            pedido: p(),
+            intento: intento_vivo()?,
+            head: head_doc()?,
+            actor: a(),
+            en: t(),
+        }),
+        Estado::EnRevision => {
+            let head = head_doc()?;
+            let arbol = ArbolId::nuevo(head.as_str().to_string()).map_err(|_| {
+                jump(
+                    id,
+                    desde,
+                    destino,
+                    "falta el árbol (pr_head/commit) en el documento".to_string(),
+                )
+            })?;
+            Ok(Evento::ARevision {
+                pedido: p(),
+                arbol,
+                actor: a(),
+                en: t(),
+            })
+        }
+        Estado::PrAbierta { pr, head } => {
+            let pr = (*pr).or_else(|| pr_de(datos)).ok_or_else(|| {
+                jump(
+                    id,
+                    desde,
+                    destino,
+                    "falta la PR (pr) en el documento".to_string(),
+                )
+            })?;
+            let head = (*head)
+                .clone()
+                .or_else(|| sha_de(datos, &["pr_head", "commit"]))
+                .ok_or_else(|| {
+                    jump(
+                        id,
+                        desde,
+                        destino,
+                        "falta el head (pr_head/commit) en el documento".to_string(),
+                    )
+                })?;
+            Ok(Evento::PrAbierta {
+                pedido: p(),
+                pr,
+                head,
+                actor: a(),
+                en: t(),
+            })
+        }
+        Estado::Firmada { head } => {
+            let head = (*head)
+                .clone()
+                .or_else(|| sha_de(datos, &["pr_head", "commit", "base"]))
+                .ok_or_else(|| {
+                    jump(
+                        id,
+                        desde,
+                        destino,
+                        "falta el head firmado (pr_head/commit) en el documento".to_string(),
+                    )
+                })?;
+            Ok(Evento::Firmada {
+                pedido: p(),
+                head,
+                actor: a(),
+                en: t(),
+            })
+        }
+        Estado::EnColaMerge => Ok(Evento::EncoladaMerge {
+            pedido: p(),
+            actor: a(),
+            en: t(),
+        }),
+        Estado::Mergeado => Ok(Evento::Mergeada {
+            pedido: p(),
+            actor: a(),
+            en: t(),
+        }),
+        Estado::Cerrado => Ok(Evento::Cerrado {
+            pedido: p(),
+            actor: a(),
+            en: t(),
+        }),
+        Estado::Detenido => Ok(Evento::Detenido {
+            pedido: p(),
+            motivo: motivo_doc()?,
+            actor: a(),
+            en: t(),
+        }),
+        Estado::Caido => Ok(Evento::Caido {
+            pedido: p(),
+            intento: intento_vivo()?,
+            motivo: motivo_doc()?,
+            actor: a(),
+            en: t(),
+        }),
+        Estado::Devuelto => Ok(Evento::Devuelto {
+            pedido: p(),
+            motivo: motivo_doc()?,
+            actor: a(),
+            en: t(),
+        }),
+        Estado::Descartado => Ok(Evento::Descartado {
+            pedido: p(),
+            motivo: motivo_doc()?,
+            actor: a(),
+            en: t(),
+        }),
+    }
+}
+
+/// Writes a receipt as ONE typed domain event plus its `recibos` projection,
+/// in one transaction (CONS-MAQUINA R2, live path). The receipt document is
+/// merged over the stored row when it carries no `_ruta` (stub gate: a
+/// partial payload never wipes the launch identity) and the target state is
+/// derived; the write then lands exactly one transition from the stored
+/// state, or none when only the payload changes. A target that needs more
+/// than one step, a missing required field, or a table rejection fails the
+/// whole write with the order, the stored state and the requested state —
+/// nothing is written and no field is ever invented. Genesis without a
+/// stored projection may only land on a queue stage (`Encolado` carries its
+/// launch identity as a typed `Lanzado` when present, `Detenido`/`Devuelto`/`Descartado`
+/// stay payload-only queue entries until a launch is recorded); anything
+/// further fails. History reconstruction belongs to `importar_recibo`.
 /// Returns the receipt document as projected.
 #[allow(clippy::too_many_lines)]
 pub fn registrar_recibo(
@@ -219,6 +537,37 @@ pub fn registrar_recibo(
     ts: &str,
     actor: &str,
     origen: &str,
+) -> Result<Value, Error> {
+    registrar_recibo_modo(base, raiz, id, datos, ts, actor, origen, false)
+}
+
+/// History-only receipt write (CONS-MAQUINA R2): seeds a legacy order from
+/// its receipt through the importer's shortest-path derivation
+/// (`importar_derivar`), fill-in values included. Only `importar` history
+/// reconstruction may call this; the live path is [`registrar_recibo`].
+#[allow(clippy::too_many_lines)]
+pub(crate) fn registrar_recibo_historial(
+    base: &mut Connection,
+    raiz: &Path,
+    id: &PedidoId,
+    datos: &Value,
+    ts: &str,
+    actor: &str,
+    origen: &str,
+) -> Result<Value, Error> {
+    registrar_recibo_modo(base, raiz, id, datos, ts, actor, origen, true)
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+fn registrar_recibo_modo(
+    base: &mut Connection,
+    raiz: &Path,
+    id: &PedidoId,
+    datos: &Value,
+    ts: &str,
+    actor: &str,
+    origen: &str,
+    historial: bool,
 ) -> Result<Value, Error> {
     let previa = if datos.get("_ruta").is_none() {
         fila_cruda(base, id)?
@@ -276,67 +625,160 @@ pub fn registrar_recibo(
         Ok(a) => a,
         Err(_) => crate::importar::actor_de(datos)?,
     };
-    // The instant falls back ts → receipt dates → epoch: legacy callers
-    // pass non-RFC3339 stamps (a word, a local date) that the old mirror
-    // event stored verbatim; the typed event must still be valid.
+    // The instant falls back ts → receipt dates: legacy (history) callers
+    // pass non-RFC3339 stamps that must still yield a valid typed event, so
+    // history keeps the epoch fallback. The live path never invents one:
+    // an unparseable stamp with no parseable receipt date fails closed.
     let en_t = match Instante::nuevo(ts.to_string()) {
         Ok(i) => i,
-        Err(_) => match crate::importar::instante_de(datos) {
-            Ok(i) => i,
-            Err(_) => Instante::nuevo(crate::importar::EPOCA).map_err(|e| Error::Json {
-                motivo: e.to_string(),
-            })?,
-        },
+        Err(_) => {
+            let del_recibo = texto_campo(datos, "fecha")
+                .or_else(|| texto_campo(datos, "created"))
+                .and_then(|t| Instante::nuevo(t.to_string()).ok());
+            match del_recibo {
+                Some(i) => i,
+                None if historial => {
+                    Instante::nuevo(crate::importar::EPOCA).map_err(|e| Error::Json {
+                        motivo: e.to_string(),
+                    })?
+                }
+                None => {
+                    return Err(Error::Json {
+                        motivo: format!(
+                            "instante inválido ({ts}) y sin fecha válida en el documento"
+                        ),
+                    });
+                }
+            }
+        }
     };
     let tx = base.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut vigente = proyeccion::leer(&tx, id)?;
     // A receipt rewrite that restates the open PR at the signed head keeps
     // the signature (and a queued order stays queued): the receipt cannot
-    // say «signed» or «queued», those came as their own events.
-    let destino = match (&vigente, &destino) {
-        (Some(p), Estado::PrAbierta { head: Some(h), .. })
-            if matches!(p.estado(), Estado::Firmada { head: Some(f) } if f == h)
-                || matches!(p.estado(), Estado::EnColaMerge) =>
-        {
-            p.estado().clone()
-        }
-        _ => destino.clone(),
-    };
-    let eventos = derivar::eventos_hasta(
-        vigente.as_ref(),
-        id,
-        datos,
-        &destino,
-        origen,
-        &actor_t,
-        &en_t,
-    )?;
-    for (k, evento) in eventos.iter().enumerate() {
-        let actual = match vigente.take() {
-            Some(p) => p,
-            None => {
-                let ticket = crate::importar::nuevo(
-                    origen,
-                    crate::importar::texto_o(datos, "ticket", id.as_str()),
-                    relay_core::ids::Ticket::nuevo,
-                )?;
-                Pedido::nuevo(
-                    id.clone(),
-                    ticket,
-                    crate::importar::texto_o(datos, "branch", "importada").to_string(),
-                )
+    // say «signed» or «queued», those came as their own events. A
+    // `launching` claim is the launcher owning the queue entry before any
+    // session exists: it never moves the machine state (the session lands
+    // with `lanzado`, whose `Arrancado` carries it).
+    let es_launching = texto_campo(datos, "status") == Some("launching");
+    let destino = if es_launching {
+        vigente
+            .as_ref()
+            .map(|p| p.estado().clone())
+            .unwrap_or(Estado::Encolado)
+    } else {
+        match (&vigente, &destino) {
+            (Some(p), Estado::PrAbierta { head: Some(h), .. })
+                if matches!(p.estado(), Estado::Firmada { head: Some(f) } if f == h)
+                    || matches!(p.estado(), Estado::EnColaMerge) =>
+            {
+                p.estado().clone()
             }
-        };
-        // Pure re-check inside the transaction: a rejection drops `tx`
-        // without committing, so no event or receipt row survives.
-        let paso = relay_core::aplicar(&actual, evento)?;
-        let origen_evento = if k == 0 {
-            origen.to_string()
-        } else {
-            format!("{origen}#{k}")
-        };
-        escribir(&tx, evento, &paso, &origen_evento)?;
-        vigente = Some(paso.nuevo_pedido().clone());
+            _ => destino.clone(),
+        }
+    };
+    if historial {
+        // History only: the importer's shortest-path walk (fill-ins live
+        // there, never on the live path).
+        let eventos = importar_derivar::eventos_hasta(
+            vigente.as_ref(),
+            id,
+            datos,
+            &destino,
+            origen,
+            &actor_t,
+            &en_t,
+        )?;
+        for (k, evento) in eventos.iter().enumerate() {
+            let actual = match vigente.take() {
+                Some(p) => p,
+                None => {
+                    let ticket = crate::importar::nuevo(
+                        origen,
+                        crate::importar::texto_o(datos, "ticket", id.as_str()),
+                        Ticket::nuevo,
+                    )?;
+                    Pedido::nuevo(
+                        id.clone(),
+                        ticket,
+                        crate::importar::texto_o(datos, "branch", "importada").to_string(),
+                    )
+                }
+            };
+            // Pure re-check inside the transaction: a rejection drops `tx`
+            // without committing, so no event or receipt row survives.
+            let paso = relay_core::aplicar(&actual, evento)?;
+            let origen_evento = if k == 0 {
+                origen.to_string()
+            } else {
+                format!("{origen}#{k}")
+            };
+            escribir(&tx, evento, &paso, &origen_evento)?;
+            vigente = Some(paso.nuevo_pedido().clone());
+        }
+    } else if let Some(p) = vigente.as_ref() {
+        if !alcanza(p.estado(), &destino) {
+            let evento = one_event(p, id, datos, &destino, &actor_t, &en_t)?;
+            // Pure re-check inside the transaction: a rejection drops `tx`
+            // without committing, so no event or receipt row survives.
+            let paso = relay_core::aplicar(p, &evento)
+                .map_err(|e| jump(id, p.estado().nombre(), &destino, e.to_string()))?;
+            escribir(&tx, &evento, &paso, origen)?;
+        }
+        // Otherwise only the payload changes: the row below is the write.
+    } else {
+        // Genesis without a stored projection (live path): only a queue
+        // stage may be born here. `Encolado` carrying its launch identity
+        // (intento/base/branch/ticket in the document) is born as one typed
+        // `Lanzado`; a bare queue placeholder (and a never-launched
+        // `Detenido`/`Devuelto`/`Descartado` queue entry) writes only its row until
+        // the launcher records the launch. Anything further needs steps
+        // nobody emitted: fail closed naming the order and the states.
+        match &destino {
+            Estado::Encolado => {
+                let intento = texto_o(datos, "intento", "")
+                    .parse::<IntentoId>()
+                    .ok()
+                    .filter(|_| !texto_o(datos, "intento", "").is_empty());
+                let base = sha_de(datos, &["base", "commit"]);
+                let ticket = texto_campo(datos, "ticket").filter(|t| !t.is_empty());
+                let branch = texto_campo(datos, "branch").filter(|t| !t.is_empty());
+                if let (Some(intento), Some(base), Some(ticket), Some(branch)) =
+                    (intento, base, ticket, branch)
+                {
+                    let ticket = Ticket::nuevo(ticket.to_string()).map_err(|_| {
+                        jump(
+                            id,
+                            "Alta",
+                            &destino,
+                            "falta un ticket válido en el documento".to_string(),
+                        )
+                    })?;
+                    let semilla = Pedido::nuevo(id.clone(), ticket, branch.to_string());
+                    let evento = Evento::Lanzado {
+                        pedido: id.clone(),
+                        intento,
+                        base,
+                        rama: branch.to_string(),
+                        actor: actor_t.clone(),
+                        en: en_t.clone(),
+                    };
+                    let paso = relay_core::aplicar(&semilla, &evento)
+                        .map_err(|e| jump(id, "Alta", &destino, e.to_string()))?;
+                    escribir(&tx, &evento, &paso, origen)?;
+                }
+            }
+            Estado::Detenido | Estado::Devuelto | Estado::Descartado => {}
+            otro => {
+                return Err(jump(
+                    id,
+                    "Alta",
+                    otro,
+                    "sin proyección guardada: el primer evento debe ser Lanzado y este recibo necesitaría más de un paso"
+                        .to_string(),
+                ));
+            }
+        }
     }
     tx.execute(
         "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)

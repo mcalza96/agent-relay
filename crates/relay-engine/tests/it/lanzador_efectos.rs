@@ -181,7 +181,7 @@ fn recording_a_session_logs_it_once_takes_the_receipt_and_refuses_a_second_sessi
         r#"{"id":"P1","status":"encolado","ticket":"T"}"#,
     )
     .unwrap();
-    let e = serde_json::json!({"id": "P1", "ticket": "T", "pm": "PM-a", "_path": claim.to_str().unwrap(), "branch": "dev/P1"});
+    let e = serde_json::json!({"id": "P1", "ticket": "T", "pm": "PM-a", "_path": claim.to_str().unwrap(), "branch": "dev/P1", "base": "b".repeat(40)});
     registrar(&root, &e, "ses_1", "opencode", "2026-12-08T10:00:00-03:00").unwrap();
     let log = std::fs::read_to_string(q.join("log")).unwrap();
     assert_eq!(log.lines().count(), 1);

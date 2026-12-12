@@ -1,9 +1,11 @@
 //! Typed command events (CONS-MAQUINA, ex EVENTOS-T1b): `aprobar`,
 //! `encolar_merge` and the merge gate record their own step through
 //! `relay_log::registrar` for every order of the PR. An order without a
-//! stored projection is seeded from its receipt first (`registrar_recibo`
-//! walks it to its receipt state); a step the table refuses is an error
-//! and writes nothing (fail-closed).
+//! stored projection is a legacy order: it is seeded from its receipt
+//! through the history importer (`importar_recibo`, the only place the
+//! shortest-path derivation with its fill-in values still lives), never
+//! through the live one-transition write; a step the table refuses is an
+//! error and writes nothing (fail-closed).
 
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::PedidoId;
@@ -38,7 +40,7 @@ pub fn registrar(
                 let doc = crate::receipt_base::show(root, id.as_str())
                     .ok_or_else(|| format!("{id}: sin recibo"))?;
                 n += 1;
-                relay_log::registrar_recibo(
+                relay_log::importar_recibo(
                     &mut base,
                     root,
                     &pid,
