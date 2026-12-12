@@ -593,3 +593,20 @@ fn an_orphan_receipt_without_launch_or_queue_is_terminalized() {
     let (code, v, err) = m.descartar(id, "rojo-dev");
     assert_eq!((code, v["causa"].as_str()), (0, Some("bug-flujo")), "{err}");
 }
+
+/// A queued request whose stopped state is spelled «bloqueado» (the
+/// Spanish writer) discards like «blocked» (12-12: NR-ENGINE-DESPERTAR
+/// stuck: descartar said only pending/blocked, relanzar said queued).
+#[test]
+fn a_bloqueado_request_is_discarded_like_blocked() {
+    let m = Mundo::nuevo();
+    let id = "T-9--PM-a--001";
+    let bloqueado = en_cola(&m, &format!("{id}.json.blocked"), "bloqueado");
+    let (code, v, err) = m.descartar(id, "bug-flujo");
+    assert_eq!(
+        (code, v["status"].as_str()),
+        (0, Some("discarded")),
+        "{err}"
+    );
+    assert!(!bloqueado.exists());
+}

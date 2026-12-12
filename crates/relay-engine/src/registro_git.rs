@@ -1,11 +1,9 @@
-//! The git facts `registrar-pr` reads (RUST-66 B): ports `state._ancestor`,
-//! `runner._previa_fusion`, `_traer_revision` and the BORRA-PYTHON check of
-//! `pr_boundary` (`_neto_python`, `_exigir_neto_python`, `_es_epic_rust`,
-//! `_clase_bug`, retired with D-229).
+//! The git facts `registrar-pr` reads: merge-tree precheck facts, revision
+//! fetch, and the class verdict of the ticket.
 
-use crate::merge_encolar::ruta_ticket;
 use crate::merge_previo::en_conflicto;
 use crate::registro_preview::commit;
+use relay_config::ruta_ticket;
 use relay_git::arbol::Git;
 use std::path::Path;
 

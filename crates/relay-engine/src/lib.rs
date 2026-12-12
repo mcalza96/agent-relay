@@ -3,7 +3,7 @@
 //! Ports the Python background (`consumer` leases, `deadline_tick`, the
 //! sleep clock behind `trait Reloj`, self-update) into one tokio
 //! `current_thread` process under launchd. Each responsibility has a single
-//! owner from RUST-50 on: this crate decides, the Python modules bridge.
+//! owner from here on: this crate decides, the Python modules bridge.
 #![forbid(unsafe_code)]
 
 pub mod adoptar;
@@ -66,7 +66,7 @@ pub mod preview_espera;
 pub mod proyeccion;
 pub mod ranuras;
 pub mod reacciones;
-mod receipt_base;
+pub(crate) mod receipt_base;
 pub mod reconciliar;
 pub mod recursos;
 pub mod registro_completar;
