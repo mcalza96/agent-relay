@@ -192,10 +192,7 @@ const COLUMNAS_VISTAS: &[(&str, &str)] = &[
         "v_ticket",
         "evento_id pedido ticket intento tipo pr actor ts origen estado",
     ),
-    (
-        "v_pr",
-        "evento_id pedido pr tipo actor ts origen dueno nominal abierta_ts",
-    ),
+    ("v_pr", "evento_id pedido pr tipo actor ts origen"),
     ("v_pendientes", "para id de abierta_ts objeto desde head"),
 ];
 
@@ -328,7 +325,7 @@ fn vistas_conservan_sus_columnas_si_la_tabla_cambia() {
     }
     valor(base.execute_batch(
         "ALTER TABLE eventos ADD COLUMN extra TEXT; ALTER TABLE pedidos ADD COLUMN extra TEXT;
-         ALTER TABLE encargos ADD COLUMN extra TEXT; ALTER TABLE obligaciones ADD COLUMN extra TEXT;",
+         ALTER TABLE encargos ADD COLUMN extra TEXT;",
     ));
     for (vista, cols) in COLUMNAS_VISTAS {
         assert_eq!(columnas_de(&base, vista).join(" "), cols.to_string());

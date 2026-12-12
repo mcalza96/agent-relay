@@ -139,6 +139,10 @@ pub trait GitHub {
     fn nombre_forja(&self, repo: &str) -> Result<String, String>;
     /// Raw body of `gh api <ruta>` on `repo`.
     fn api(&self, repo: &str, ruta: &str) -> Result<String, String>;
+    /// Raw body of `gh pr view <number> --json state,mergeCommit` on
+    /// `repo`: `state` (`MERGED` closes a merge row) and `mergeCommit`
+    /// (the merge commit the forge recorded, if any), unparsed.
+    fn pr_view(&self, repo: &str, number: u64) -> Result<String, String>;
     /// Every page of a listing route as one JSON array of pages
     /// (`gh api --paginate --slurp <ruta>`). The default asks `api` for the
     /// same route, so a double stores the already-slurped body.

@@ -5,8 +5,8 @@
 
 use relay_avisos::drenar::{pasar, Ejecutor};
 use relay_avisos::encargos::PLAZO_SECS;
-use relay_avisos::obligaciones::epoch_of;
 use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, Fila};
+use relay_core::epoch_of;
 use relay_notify::mailbox::Mailbox;
 
 const CUANDO: &str = "2026-12-08 15:04 +0000";

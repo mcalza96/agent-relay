@@ -3,6 +3,8 @@
 //! of one PR, native (was `worktree/cadena.py`). It refuses deleted assertions
 //! without a reason first. Prints `{"fusion": F}` (exit 0); a red exits 1, a gate past its
 //! timeout 3, a text conflict 4, anything else 2, reason on stderr.
+//! After the push it polls GitHub until the PR reads MERGED (like
+//! `merge_row.confirmar`); unconfirmed exits 2.
 //! Without `--base` the start is the F of the queue row ahead, else main.
 
 use relay_engine::merge_cadena::{base_inicial, fusionar, turno, Fin, Mundo, Paso, Puerta, Turno};
@@ -224,5 +226,9 @@ fn ejecutar(args: &[String]) -> Result<Fin, (i32, String)> {
         head: &head,
         vista: &vista,
     };
-    fusionar(&GitCli, &paso, base, &real).map_err(dos)
+    let fin = fusionar(&GitCli, &paso, base, &real).map_err(dos)?;
+    if let Fin::Empujado(_) = fin {
+        relay_git::confirm_merged(&GhCli, &project, numero).map_err(dos)?;
+    }
+    Ok(fin)
 }

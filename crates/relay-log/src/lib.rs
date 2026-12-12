@@ -3,8 +3,7 @@
 //! `relay-log` es el unico escritor de `<raiz de inbox>/.relay/eventos.db`
 //! (SQLite WAL). `registrar` abre `BEGIN IMMEDIATE`, lee la proyeccion, llama
 //! a `relay_core::aplicar` y en la misma transaccion inserta el evento,
-//! actualiza la proyeccion y deja los avisos en `outbox` (`INSERT OR IGNORE`)
-//! y las obligaciones en `obligaciones`.
+//! actualiza la proyeccion y deja los avisos en `outbox` (`INSERT OR IGNORE`).
 //! Un rechazo revierte todo: no queda ninguna fila nueva.
 //!
 //! Reserva M-26/M-95: el latido del check tiene su tipo propio

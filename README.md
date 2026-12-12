@@ -1,231 +1,94 @@
 # Agent Relay
 
-**Entrega verificada con agentes.**
+**Verified software delivery by agents that do not trust each other.**
 
-Del encargo al merge, con agentes coordinados y evidencia en cada entrega.
+Agent Relay runs a software team made of AI agents — PMs, devs and a PO — on one repository,
+with a human owner who keeps product and architecture decisions. It is not a prompt library: it
+is a state machine, a gate and a set of guards that make the agents' work checkable and keep
+`main` green while many of them work in parallel.
 
-Un flujo de desarrollo para equipos de agentes: el dev implementa en su propio worktree;
-el PM verifica el commit y prepara el PR; el PO presenta los cambios al dueño, hace merge
-y se encarga del cierre. El dueño conserva las decisiones de producto y arquitectura.
+## The problems it solves
 
-Nació de un proyecto real con agentes trabajando en paralelo sobre el mismo repositorio.
-Su foco es que puedas revisar lo que construyeron, comprobar qué llegó a main y conservar
-el trabajo cuando algo falla.
+Every mechanism in Agent Relay exists because one of these failures was observed in practice.
+Each problem has **exactly one owning mechanism** in the code. A second mechanism for the same
+problem is a defect.
 
-## El flujo
+| # | Multi-agent failure | Owning mechanism | Crate |
+|---|---|---|---|
+| P1 | An agent claims work it did not do, or tests it did not run | Literal evidence + the gate runs on the exact delivered tree | `relay-gate` |
+| P2 | An agent makes a test pass by weakening it | Removed-assertion locks (`candados`) and the known-failure ratchet | `relay-gate` |
+| P3 | Agents overwrite each other in a shared checkout | One worktree per request; the guard blocks shared-tree mutations | `relay-engine::lanzador`, `adapters/*/guard` |
+| P4 | A long session drifts: the objective is lost after compaction | Focus anchors re-injected at session start and after compaction | `relay-cli::focus` |
+| P5 | A session takes a second task and mixes contexts | One-shot devs: one request, one session, one delivery | `relay-engine::lanzador` |
+| P6 | Persistent agents must talk without a human relaying | Mailboxes; a message to an idle agent wakes it | `relay-avisos`, `relay-notify` |
+| P7 | Work is dropped: nobody owns a debt once it stalls | Commitments closed only by their outcome, escalating dev → PM → PO → owner | `relay-log::compromiso`, `relay-avisos` |
+| P8 | The state contradicts itself across files, boards and memories | One event log (`eventos.db`); every view is a projection of it | `relay-log`, `relay-core::transicion` |
+| P9 | Parallel merges break `main` | One merge queue; the full suite runs once on the fused tree that is pushed | `relay-gate::cola` |
+| P10 | N agents exhaust the machine (CPU, disk, quota) | One machine-wide slot budget shared by projects | `relay-engine::ranuras` |
+| P11 | The process is tied to one model, harness or language | Harness and gate adapters behind traits; the core is agnostic | `relay-harness`, `relay-gate` adapters |
+| P12 | Agents decide what belongs to the human | Roles, signatures on exact SHAs, owner-only windows (`away`) | `relay-request`, `relay-cli::away` |
 
-```text
-Dueño → objetivo, alcance y decisiones
-            ↓
-PM    → ticket, dependencias y encargo
-            ↓
-Dev   → worktree propio → implementación → pruebas → commit + reporte
-            ↓
-PM    → verifica evidencia y SHA → push de la rama → PR → aviso al PO
-            ↓
-PO    → localhost + explicación de cambios → revisión del dueño → merge
-            ↓
-PO    → cierre verificado: main, gate, preview, worktree y rama
-            ↓
-PM    → registra closed con la evidencia del cierre
-```
-
-Si la revisión técnica falla, el PM devuelve el ticket a una **nueva sesión dev**.
-El trabajo conserva su estado `reported` mientras falte revisión, merge o cierre verificable.
-Un commit, un reporte o un PR abierto son pasos de la entrega; `closed` exige completar el ciclo.
-
-| Rol | Responsabilidad |
-|---|---|
-| Dueño | Define objetivos, decide los cambios de arquitectura y acepta los cambios visibles. |
-| PO | Coordina producto y dependencias, presenta el preview, ejecuta el merge y cierra sus recursos. |
-| PM | Prepara tickets, verifica el trabajo, sube la rama, abre el PR y registra el cierre. |
-| Dev | Resuelve un encargo por sesión, prueba, hace commit y entrega SHA, reporte y bitácora. |
-| Gates | Comprueban condiciones reproducibles sobre el commit que se está evaluando. |
-
-## Qué puedes esperar
-
-### Una entrega que puedes comprobar
-
-Los reportes incluyen comandos y salidas literales. El PM contrasta esa evidencia, revisa el
-commit y consulta los registros reales de la sesión. Un build sobre el checkout compartido
-puede depender de archivos sin commit: la verificación debe corresponder al SHA entregado.
-
-Los gates conservan sus condiciones de aceptación. Si el proyecto admite fallos conocidos,
-el trinquete impide ampliar la lista para esconder regresiones.
-[Reportes y evidencia](references/evidence.md) · [Gates](references/gates.md).
-
-### Trabajo paralelo con límites claros
-
-Cada encargo tiene un worktree temporal, rama, base y entrega identificables. Las lanes
-coordinan cambios sobre los mismos archivos; los worktrees aíslan árboles e índices.
-El dev conserva su trabajo hasta que se comprueba la integración y el cierre.
-
-El guard de OpenCode bloquea operaciones que pueden pisar trabajo ajeno en el checkout
-compartido, mutaciones de stashes y atajos de retiro sobre worktrees administrados.
-Los stashes pertenecen al repositorio y se comparten entre worktrees.
-[Flujo Git y aislamiento](references/file-mode.md#worktree-temporal-y-cierre-verificado).
-
-### Revisión humana sobre cambios visibles
-
-Para un cambio revisable en navegador, el PO abre localhost y explica **qué cambió,
-qué revisar y qué limitaciones quedan**, con enlaces a las rutas afectadas y al PR.
-Comprueba el SHA y el contenido mostrado. Identifica la configuración de datos utilizada:
-localhost puede conectarse a una base remota.
-
-El preview queda registrado con PR, SHA, directorio, PID, inicio del proceso y puerto.
-El cierre exige integración, gate verde, proceso terminado y puerto libre antes de retirar
-los worktrees y la rama local correspondientes. Si falta evidencia o main diverge,
-se conserva la entrega y se informa el bloqueo. [Preview y cierre](references/pr-preview.md).
-
-### Coordinación que sobrevive entre sesiones
-
-Los objetivos y decisiones vigentes viven en archivos de focus; los tickets y estados,
-en el tablero; las conversaciones entre responsables, en buzones con mensajes y acuses.
-El siguiente agente puede retomar desde esos registros.
-
-En OpenCode, los mensajes despiertan al responsable cuando está idle. El lanzador procesa
-encargos en segundo plano y avisa al PM cuando termina un dev. El barrido existente de
-cinco minutos detecta PRs abiertos listos para revisión, cambios de HEAD y cierres pendientes
-tras el merge; avisa al PO aunque se haya omitido el aviso manual. Los avisos de PR se deduplican
-por repositorio, PR y SHA; los de cierre, por entrega y PR.
-[Focus](references/focus-log.md) · [Buzones, wake y lanzador](references/inbox.md).
-
-## Empieza con el alcance que necesitas
-
-La skill contiene instrucciones, plantillas y scripts. Puedes usar el flujo con un tablero
-Markdown o un tablero externo. La automatización depende del adaptador y de su instalación.
-
-1. Define el objetivo, las restricciones y quién ocupa los roles de dueño, PO y PM.
-2. Crea la épica y tickets desde [las plantillas](templates/), con alcance y criterios verificables.
-3. Lee [SKILL.md](SKILL.md) y elige [modo archivos](references/file-mode.md) o
-   [modo tablero](references/board-mode.md).
-4. Instala el adaptador que corresponda si necesitas lanzamiento, avisos y protecciones automáticas.
-
-Para trabajo complejo, la skill incluye revisión adversarial del plan y un plan de cierre
-para épicas que siguen creciendo. Las referencias detallan cuándo aplicarlos.
-
-## Instalación: una implementación canónica
-
-Clona una sola vez donde tu agente pueda descubrir la skill. Por ejemplo:
-
-```sh
-git clone https://github.com/mcalza96/scrum-kanban-agents \
-  "$HOME/.agents/skills/scrum-kanban-agents"
-```
-
-Si ya tienes una instalación canónica en otra ubicación, reutilízala. Las demás rutas de
-descubrimiento pueden apuntar a ella mediante enlaces simbólicos. Los proyectos cargan esa
-implementación a través de entradas mínimas; copiar los adaptadores crea versiones que divergen.
-
-Agent Relay conserva el identificador técnico `scrum-kanban-agents` para invocar la skill
-y mantener compatibles las instalaciones existentes.
-Pide al agente que lea su `SKILL.md` y asuma el rol que le corresponde.
-
-### Automatización en OpenCode
-
-Desde la instalación canónica:
-
-```sh
-relay install /ruta/al/proyecto
-relay install /ruta/al/proyecto --check
-```
-
-El instalador crea las entradas mínimas. Por defecto cargan
-`~/.agents/skills/scrum-kanban-agents`; `SCRUM_SKILL` permite indicar otra ubicación canónica.
-Si encuentra una implementación previa que requiere revisión, informa el conflicto.
-
-La configuración de `.agent-relay/` (`local.toml` para la instalación, `proyecto.toml` versionado) permite separar el repositorio de aplicación del de gestión.
-Con `sesion = ["<cookie de login>"]` declara qué delata un inicio de sesión a mano: un dev no
-verifica con login (ni cookies firmadas ni cuentas de prueba). Si un comando suyo, o un archivo que
-nombra, contiene ese texto, el guard lo bloquea (regla `sesion-solo-po`). Lo que requiera sesión
-sube al PO, que levanta un localhost para el dueño.
-El buzón es estado vivo y queda fuera de Git. Configura el barrido con launchd o cron cada cinco
-minutos, pasando **el repositorio de aplicación**:
-
-```sh
-python3 adapters/opencode/wake.py --sweep /ruta/al/proyecto
-```
-
-El instalador de entradas y la configuración del timer son pasos distintos. Comprueba los
-plugins en el runtime; al cambiar su código JavaScript puede hacer falta reiniciar OpenCode
-para recargarlo. Después de actualizar OpenCode, ejecuta `scripts/opencode_inbox_smoke.sh`.
-
-Para actualizar la skill instalada: `git -C ~/.claude/skills/scrum-kanban-agents pull --ff-only`
-y reinicia OpenCode. Si falla por cambios locales, son trabajo de otra sesión: no los resetees ni
-los muevas (el guard lo bloquea, regla `skill-instalada`); avisa al dueño.
-[Configuración y diagnóstico del adaptador](adapters/opencode.md).
-
-### Otros entornos
-
-| Entorno | Guía |
-|---|---|
-| Claude Code | Hooks de focus y buzón descritos en [focus](references/focus-log.md) y [buzones](references/inbox.md). |
-| Git | [Gates y pre-push](references/gates.md); la configuración del hook es explícita por repositorio. |
-| Otros agentes o tableros | Usa roles, tickets, reportes y criterios de cierre desde `SKILL.md`; conecta el transporte disponible. |
-
-## Herramientas principales
-
-| Herramienta | Para qué sirve |
-|---|---|
-| `relay inbox` | Enviar, leer y acusar mensajes; encolar encargos. |
-| `adapters/opencode/lanzar.py` | Admitir y lanzar encargos en worktrees propios, con registro recuperable del arranque. |
-| `adapters/opencode/wake.py` | Despertar responsables idle y ejecutar el barrido existente. |
-| `scripts/dev_worktree.py` | Registrar entrega y preview; cerrar el worktree administrado tras las verificaciones. |
-| `scripts/despliegue.py` | Ver si el SHA integrado llegó a desplegarse y cuánto cupo diario de despliegues queda. |
-| `scripts/check_report.py` | Extraer comandos de un reporte y contrastar sus salidas. |
-| `scripts/candados.py` / `scripts/trinquete.py` | Detectar aserciones retiradas y ampliaciones de fallos conocidos. |
-| `relay focus` | Cargar objetivos y decisiones vigentes y detectar problemas en sus registros. |
-| `relay archivar` | Archivar estado operativo; STATUS y focus requieren la acción manual explícita `--tableros`, sin editores concurrentes. |
-
-Para revisar un reporte, primero lista sus comandos:
-
-```sh
-relay check_report reports/T-07.md
-```
-
-Después de leerlos, puedes ejecutarlos con `--run --cwd /ruta/al/repo`, o seleccionar un
-subconjunto con `--only`. Esa opción ejecuta comandos del reporte.
-
-Los comandos completos de entrega, registro del preview y cierre están en
-[el protocolo de revisión local](references/pr-preview.md#cierre-único-verificable).
-
-## Alcance y verificación
-
-Las protecciones reducen errores operativos; requieren configuración y comprobación en el
-runtime utilizado. El guard es una barrera sobre herramientas conocidas, con límites frente
-a comandos indirectos. El responsable debe comprobar la entrega y el cierre reales.
-
-La suite de scripts se ejecuta con:
-
-```sh
-python3 -m unittest discover -s scripts/tests
-```
-
-Los scripts Python usan la biblioteca estándar. Las pruebas del guard y del preview requieren
-Node; la observación de previews utiliza `ps` y `lsof`. La suite verifica el flujo de la skill;
-los tests, builds y gates de cada aplicación siguen siendo responsabilidad del proyecto.
-
-### Requisitos del proyecto: hosting con cupo
-
-Si la aplicación despliega en un hosting con cupo diario (Vercel Hobby, por ejemplo), el
-proyecto configura que **solo main y las ramas con PR abierto** construyan; los pushes
-intermedios de las ramas de agente no generan preview alojado, porque la revisión del dueño es
-en localhost. En Vercel se hace con el *Ignored Build Step* (`ignoreCommand` en `vercel.json`
-o `vercel.ts`), con un test del proyecto que falle si la regla desaparece. Además, define
-`AGENT_RELAY_TOPE_DESPLIEGUES` con el cupo del plan para que `despliegue.py cupo` avise al 80 %.
-Sin esto, varios agentes en paralelo agotan el cupo y main queda integrado sin desplegar.
-
-## Estructura
+## The model
 
 ```text
-SKILL.md       roles, ciclo de trabajo, reglas y definición de terminado
-references/    procedimientos por tema: evidencia, gates, focus, buzones, preview
-templates/    plantillas de épicas, tickets, estados, prompts y revisiones
-scripts/       herramientas deterministas, hooks y pruebas
-adapters/      integración con los runtimes y tableros disponibles
+command ──asks──▶ transition (relay-core, pure) ──▶ event (relay-log, one writer)
+                                                        │
+                       views ◀── projections ◀──────────┤
+                    (STATUS, mailbox, panel)            ▼
+                                              effects (relay-engine motor):
+                                              launch, wake, gate, merge, notify
 ```
 
-## Contribuir
+- A **request** (`pedido`) is one attempt at one ticket. Its life is the state machine in
+  [`docs/MAQUINA.md`](docs/MAQUINA.md): `Alta → Encolado → Trabajando → Entregado →
+  EnRevision → PrAbierta → Firmada → EnColaMerge → Mergeado → Cerrado`, plus `Detenido`,
+  `Caido`, `Devuelto`, `Descartado`.
+- A **commitment** is «this holder owes this outcome» (`ticket:`, `pr:`, `msg:`). It closes on
+  the outcome, never on an acknowledgement.
+- The **gate** decides; agents never edit the gate that judges them.
 
-Trae el caso observado, el comando, su salida y la verificación del cambio.
-[Formato de lecciones](references/lessons.md). Licencia [AGPL-3.0-only](LICENSE); contribuciones en [CONTRIBUTING.md](CONTRIBUTING.md).
+## Invariants the code must keep
+
+These are checked in code (architecture tests in the gate), not by review:
+
+1. **One log.** Every state change is an event in `eventos.db`, written only by `relay-log`.
+   Files under `inbox/`, `.sesiones/` and `STATUS.md` are views or caches, regenerable from the log.
+2. **One machine.** Every request transition goes through `relay_core::transicion::aplicar`.
+   A command that changes a request's state without it is a defect.
+3. **Effects follow events.** Launching, waking, gating, merging and notifying are effects the
+   motor runs because an event happened — not side paths a command takes on its own.
+4. **One mechanism per problem.** The table above is closed: a new mechanism either owns a new
+   problem (and gets a row) or replaces the owner (and deletes it in the same change).
+5. **One primitive per concern.** Clock, git ancestry, the management root, argument parsing and
+   the `relay` invocation each exist once, in the lowest crate that needs them.
+6. **Agnostic core.** Model, harness, language and test-runner specifics live in adapters.
+
+## Roles
+
+| Role | Who | Owns |
+|---|---|---|
+| Owner | The human | Objectives, architecture, acceptance |
+| PO | One persistent agent session | Priorities, signatures, merge, Files and locks decisions |
+| PM | Persistent agent sessions, one per area | Tickets, verification, PRs |
+| Dev | A fresh one-shot session per request | Implementation, tests, one delivery |
+| Gate | Deterministic checks | The verdict |
+
+## Install
+
+```sh
+git clone https://github.com/mcalza96/agent-relay ~/.agents/skills/scrum-kanban-agents
+~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project
+```
+
+The skill id stays `scrum-kanban-agents` for compatibility. `bin/relay` is the only entry point.
+
+## Layout
+
+```text
+crates/     the system (Rust): core, log, engine, gate, cli and adapters' cores
+adapters/   runtime integration (opencode, claude) — thin, no business logic
+docs/       generated contracts (MAQUINA.md)
+references/ procedures for agents (evidence, gates, focus, inbox, preview)
+templates/  tickets, prompts, epics
+SKILL.md    what each role reads first
+```

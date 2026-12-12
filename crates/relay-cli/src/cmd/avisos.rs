@@ -1,11 +1,12 @@
-//! `relay avisos pasar` (RUST-32): drain the notice outbox, expire obligations.
+//! `relay avisos pasar` (RUST-32): drain the notice outbox, run the pass.
 //!
 //! Until the engine (F5) exists, the Python sweep calls this once per pass.
 //! Delivery is idempotent: running the pass N times still leaves exactly one
-//! message per (order, event, recipient), and a due obligation escalates once.
+//! message per (order, event, recipient).
 
-use relay_avisos::{drenar, epoch_of};
+use relay_avisos::drenar;
 use relay_core::entorno::{Entorno, Reloj, Sistema};
+use relay_core::epoch_of;
 
 fn usage() -> i32 {
     eprintln!("usage: relay avisos pasar [--inbox DIR]");
@@ -64,7 +65,7 @@ pub fn run(args: &[String]) -> i32 {
             }
             // EVENTOS-TRABADOS: stuck tickets become obligations.
             let casa = crate::lanzables::casa_de(&[]);
-            let cuando = relay_avisos::fmt_cuando(ahora);
+            let cuando = relay_core::fmt_cuando(ahora);
             for linea in relay_engine::trabados_pase::pasar_si_toca(
                 &base,
                 &root,

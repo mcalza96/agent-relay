@@ -6,8 +6,8 @@
 //!   bridge for `close.py` and `register.py`, `{"resultado": ..., "aviso": ...}`;
 //!   `deploy.aviso` only words the notice of a stored `resultado`.
 
-use relay_avisos::obligaciones::epoch_of;
 use relay_core::entorno::{Entorno, Reloj, Sistema};
+use relay_core::epoch_of;
 use relay_git::github::GhCli;
 use relay_request::deploy;
 use serde_json::{json, Value};

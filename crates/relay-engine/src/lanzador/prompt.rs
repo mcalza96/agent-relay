@@ -133,7 +133,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
             "\n\nEntrega aislada obligatoria ({id}): trabaja en {dir} sobre {rama}, base {base}. \
              El checkout principal es compartido. Haz commit de los archivos de tu ticket, escribe el reporte \
              en gestión citando ese SHA y regístralo antes de declarar reported (entregar rechaza un reporte que \
-             falte o no cite el SHA):\npython3 {helper} entregar {root} --pedido {id} --commit <SHA>\n\
+             falte o no cite el SHA):\n{helper} entregar {root} --pedido {id} --commit <SHA>\n\
              No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` \
              del reporte y el PO lo muestra al dueño. No hagas push, PR ni merge. El PM verifica, sube la rama y \
              abre el PR; el PO presenta localhost con los cambios al dueño y autoriza/ejecuta el merge. \
@@ -148,4 +148,37 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
         )),
     }
     texto
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// The delivery line is the helper as given, typed once: the helper
+    /// already carries its interpreter, so a `python3` prefix doubled it
+    /// («python3 python3 …/scripts/relay.py dev_worktree entregar», 12-12).
+    #[test]
+    fn the_delivery_command_is_the_native_helper_without_a_python_prefix() {
+        let c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            aviso_pm: "/s/bin/relay inbox send",
+            helper: "/s/bin/relay dev_worktree",
+            ref_preview: "--pr N",
+            solo_lectura: None,
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(
+            texto.contains("\n/s/bin/relay dev_worktree entregar /g/inbox --pedido T--PM-a--1"),
+            "{texto}"
+        );
+        assert!(!texto.contains("python3"), "{texto}");
+    }
 }

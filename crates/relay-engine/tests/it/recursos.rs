@@ -8,7 +8,8 @@
 
 use relay_config::ProyectoConfig;
 use relay_engine::recursos::{
-    build_dirs, low_disk_line, plan, plan_sweep, remove_build_dirs, Candidate, Transition,
+    build_dirs, liberar_target, low_disk_line, plan, plan_sweep, remove_build_dirs, Candidate,
+    Transition,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -385,4 +386,36 @@ fn reconcile_terminal_skips_open_receipts_and_missing_worktrees() {
     let lines = relay_engine::recursos::reconcile_terminal(root.path(), &relay_git::arbol::GitCli);
     assert!(lines.is_empty(), "{lines:?}");
     assert!(vivo.path().is_dir(), "no launch entry keeps the worktree");
+}
+
+// DESCARTE-LIBERA-TARGET: `<worktree>/target` goes with its bytes reported,
+// code and worktree stay; anything but a real dir inside the worktree frees
+// nothing and never fails.
+#[test]
+fn liberar_target_removes_only_target_and_reports_its_bytes() {
+    let wt = tempfile::tempdir().unwrap();
+    let target = wt.path().join("target");
+    std::fs::create_dir_all(target.join("debug")).unwrap();
+    std::fs::write(target.join("debug").join("blob.o"), vec![7u8; 512]).unwrap();
+    std::fs::write(target.join("top.o"), vec![7u8; 64]).unwrap();
+    std::fs::write(wt.path().join("codigo.rs"), b"fn main() {}").unwrap();
+    assert_eq!(liberar_target(wt.path()), 576);
+    assert!(!target.exists(), "target goes");
+    assert!(wt.path().join("codigo.rs").is_file(), "code stays");
+    assert!(wt.path().is_dir(), "the worktree stays");
+    // Idempotent: a missing `target` frees nothing and never fails.
+    assert_eq!(liberar_target(wt.path()), 0);
+    // A file or symlink in `target`'s place is never touched.
+    std::fs::write(&target, b"not a dir").unwrap();
+    assert_eq!(liberar_target(wt.path()), 0);
+    assert!(target.is_file(), "a file named target stays");
+    std::fs::remove_file(&target).unwrap();
+    #[cfg(unix)]
+    {
+        let fuera = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(fuera.path(), &target).unwrap();
+        std::fs::write(fuera.path().join("afuera.o"), vec![7u8; 100]).unwrap();
+        assert_eq!(liberar_target(wt.path()), 0);
+        assert!(fuera.path().join("afuera.o").is_file(), "outside stays");
+    }
 }

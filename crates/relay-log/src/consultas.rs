@@ -369,17 +369,16 @@ pub fn resumen_ticket(base: &Connection, ticket: &str, limite: i64) -> Result<Va
     Ok(json!({"ticket": ticket, "intentos": intentos}))
 }
 
-/// La PR: pedidos, firmas (`Firmada`) y obligaciones abiertas.
+/// La PR: pedidos y firmas (`Firmada`).
 pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Error> {
     let filas = todas(
         base,
-        "SELECT pedido, tipo, actor, ts, origen, dueno, nominal, abierta_ts
+        "SELECT pedido, tipo, actor, ts, origen
          FROM v_pr WHERE pr = ?1 ORDER BY ts LIMIT ?2",
         rusqlite::params![pr, limite],
     )?;
     let mut pedidos: Vec<String> = Vec::new();
     let mut firmas: Vec<Value> = Vec::new();
-    let mut obligaciones: Vec<Value> = Vec::new();
     for fila in &filas {
         let pedido = fila
             .get("pedido")
@@ -397,19 +396,8 @@ pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Erro
                 "origen": fila.get("origen").cloned().unwrap_or(Value::Null),
             }));
         }
-        if fila.get("dueno").is_some_and(|v| !v.is_null()) {
-            let obligacion = json!({
-                "pedido": pedido,
-                "dueno": fila.get("dueno").cloned().unwrap_or(Value::Null),
-                "nominal": fila.get("nominal").cloned().unwrap_or(Value::Null),
-                "abierta_ts": fila.get("abierta_ts").cloned().unwrap_or(Value::Null),
-            });
-            if !obligaciones.contains(&obligacion) {
-                obligaciones.push(obligacion);
-            }
-        }
     }
-    Ok(json!({"pr": pr, "pedidos": pedidos, "firmas": firmas, "obligaciones": obligaciones}))
+    Ok(json!({"pr": pr, "pedidos": pedidos, "firmas": firmas}))
 }
 
 /// Encargos abiertos del buzón con su objeto (misma que usará turn-end).
