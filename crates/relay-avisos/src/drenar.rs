@@ -1,11 +1,12 @@
-//! One pass over the notice outbox and the obligations (RUST-32).
+//! One pass over the notice outbox and the open commitments.
 //!
-//! `pasar` delivers every pending `Avisar` row to its mailbox and escalates
-//! every due obligation that is still current to its owner; a PM duty left
-//! unanswered for a second term escalates to the technical role. Writes go through
-//! `relay-notify`, whose idempotency keys turn a resend into a no-op: running
-//! the pass N times still leaves exactly one message per key. Nothing here
-//! writes to `eventos.db`; that base keeps its single writer (`relay-log`).
+//! `pasar` delivers every pending `Avisar` row to its mailbox, then runs
+//! `pasar_encargos`: commitments whose outcome happened close, the rest
+//! record progress, and the quiet ones climb the ladder (holder, technical
+//! role, owner), once per quiet stretch. Writes go through `relay-notify`,
+//! whose idempotency keys turn a resend into a no-op: running the pass N
+//! times still leaves exactly one message per key. Nothing here writes to
+//! `eventos.db`; that base keeps its single writer (`relay-log`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -15,7 +16,6 @@ use rusqlite::Connection;
 use relay_core::estado::{Fase, Pedido};
 use relay_notify::mailbox::{Mailbox, SendRequest};
 
-use crate::obligaciones::{buzon_para, fmt_cuando, Obligacion};
 use crate::Error;
 
 /// What one pass did, for the sweep log.
@@ -23,7 +23,7 @@ use crate::Error;
 pub struct Reporte {
     /// `Avisar` rows delivered (resends excluded).
     pub entregados: usize,
-    /// Due obligations escalated (resends excluded).
+    /// Commitment reminders and escalations (resends excluded).
     pub escalados: usize,
     /// Rows skipped (unknown term or unreadable projection).
     pub omitidas: usize,
@@ -67,14 +67,34 @@ pub trait Ejecutor {
     }
 }
 
+/// Mailbox for a recipient role. `pm` resolves through the order branch
+/// (`dev/<ticket>--<PM-line>...`); without a PM segment it falls back to
+/// `PO`, fail-closed (never drop a notice; the owner sees it).
+fn mailbox_for(role: &str, branch: &str) -> String {
+    match role {
+        "po" => "PO".to_string(),
+        "pm-urgencias" => "PM-urgencias".to_string(),
+        "pm" => pm_mailbox_from_branch(branch).unwrap_or_else(|| "PO".to_string()),
+        other => other.to_string(),
+    }
+}
+
+/// `PM-<line>` from a branch segment, or `None` without one.
+fn pm_mailbox_from_branch(branch: &str) -> Option<String> {
+    branch
+        .split("--")
+        .find_map(|seg| seg.strip_prefix("PM-").filter(|r| !r.is_empty()))
+        .map(|r| format!("PM-{r}"))
+}
+
 /// Mailbox of a recipient: the PM by branch, any other role by registry.
 fn buzon_de(destinatario: &str, rama: &str, ejecutor: &dyn Ejecutor) -> String {
     if destinatario == "pm" {
-        return buzon_para(destinatario, rama);
+        return mailbox_for(destinatario, rama);
     }
     ejecutor
         .buzon_de_rol(destinatario)
-        .unwrap_or_else(|| buzon_para(destinatario, rama))
+        .unwrap_or_else(|| mailbox_for(destinatario, rama))
 }
 
 /// Statuses already published, one outbox key per line (`eventos.db` keeps
@@ -180,40 +200,6 @@ fn avisos_pendientes(base: &Connection) -> Result<Vec<Aviso>, Error> {
     Ok(avisos)
 }
 
-/// Obligations joined with the current phase and branch of their order.
-fn obligaciones(base: &Connection) -> Result<Vec<(Obligacion, String, Fase)>, Error> {
-    let mapa = fases(base)?;
-    let mut stmt = base.prepare("SELECT pedido, dueno, nominal, abierta_ts FROM obligaciones")?;
-    let filas = stmt.query_map([], |fila| {
-        let pedido: String = fila.get(0)?;
-        let dueno: String = fila.get(1)?;
-        let nominal: String = fila.get(2)?;
-        let abierta_ts: String = fila.get(3)?;
-        Ok((pedido, dueno, nominal, abierta_ts))
-    })?;
-    let mut lista = Vec::new();
-    for fila in filas {
-        let (pedido, dueno, nominal, abierta_ts) = fila?;
-        let Some((fase, rama)) = mapa.get(&pedido).cloned() else {
-            continue;
-        };
-        let Some(ts) = crate::obligaciones::epoch_of(&abierta_ts) else {
-            continue;
-        };
-        lista.push((
-            Obligacion {
-                pedido,
-                dueno,
-                nominal,
-                abierta_ts: ts,
-            },
-            rama,
-            fase,
-        ));
-    }
-    Ok(lista)
-}
-
 /// Sender of pass messages: a system sender never escalates and gets no reply.
 const REMITENTE: &str = "motor";
 
@@ -244,12 +230,12 @@ fn enviar(
     Ok(())
 }
 
-/// Drain the outbox and expire due obligations (see the module docs), with
-/// the engine's [`Ejecutor`] for registry roles and GitHub statuses.
-/// `terminado` tells whether a `dev-` requester is gone (nobody can answer
-/// it): the caller owns that predicate (`relay-avisos` must not depend on
-/// the engine that owns the launch log), so each due obligation of a
-/// finished dev closes instead of reminding forever.
+/// Drain the outbox, run the commitments ladder and the finished-dev and
+/// disk notices (see the module docs), with the engine's [`Ejecutor`] for
+/// registry roles and GitHub statuses. `terminado` tells whether a `dev-`
+/// requester is gone (nobody can answer it): the caller owns that predicate
+/// (`relay-avisos` must not depend on the engine that owns the launch log),
+/// so a question from a finished dev closes instead of reminding forever.
 pub fn pasar(
     base: &Connection,
     raiz: &Path,
@@ -258,7 +244,7 @@ pub fn pasar(
     terminado: &dyn Fn(&str) -> bool,
 ) -> Result<Reporte, Error> {
     let mut reporte = Reporte::default();
-    let cuando = fmt_cuando(ahora);
+    let cuando = relay_core::fmt_cuando(ahora);
     let mapa = fases(base)?;
     for aviso in avisos_pendientes(base)? {
         let Some((_, rama)) = mapa.get(&aviso.pedido).cloned() else {
@@ -286,60 +272,6 @@ pub fn pasar(
         )?;
         if reporte.lineas.len() > antes {
             reporte.entregados += 1;
-        }
-    }
-    for (obligacion, rama, fase) in obligaciones(base)? {
-        if !obligacion.vencida(ahora) {
-            continue;
-        }
-        if !crate::obligaciones::vigente(&obligacion.dueno, &obligacion.nominal, fase) {
-            reporte.omitidas += 1;
-            continue;
-        }
-        let buzon = buzon_de(&obligacion.dueno, &rama, ejecutor);
-        let texto = format!(
-            "[bloqueo] obligacion vencida: {} esperaba a {} ({})",
-            obligacion.pedido, obligacion.dueno, obligacion.nominal
-        );
-        let antes = reporte.lineas.len();
-        enviar(
-            raiz,
-            &buzon,
-            &texto,
-            &cuando,
-            &obligacion.pedido,
-            &obligacion.clave(),
-            &mut reporte,
-        )?;
-        if reporte.lineas.len() > antes {
-            reporte.escalados += 1;
-        }
-        let Some(rol) =
-            crate::obligaciones::escala_a(&obligacion.dueno).filter(|_| obligacion.escalada(ahora))
-        else {
-            continue;
-        };
-        let texto = format!(
-            "[bloqueo] obligacion sin atender: {} esperaba a {} ({}) desde {}; escalada a {rol}",
-            obligacion.pedido,
-            obligacion.dueno,
-            obligacion.nominal,
-            fmt_cuando(obligacion.abierta_ts)
-        );
-        let antes = reporte.lineas.len();
-        let buzon = buzon_de(rol, &rama, ejecutor);
-        let clave = format!("{}:{rol}", obligacion.clave());
-        enviar(
-            raiz,
-            &buzon,
-            &texto,
-            &cuando,
-            &obligacion.pedido,
-            &clave,
-            &mut reporte,
-        )?;
-        if reporte.lineas.len() > antes {
-            reporte.escalados += 1;
         }
     }
     pasar_encargos(
@@ -439,7 +371,7 @@ fn pasar_encargos(
         if es_sistema(&e.de) && e.objeto.is_none() {
             continue;
         }
-        let Some(quieto) = crate::obligaciones::epoch_of(e.quieto_desde()) else {
+        let Some(quieto) = relay_core::epoch_of(e.quieto_desde()) else {
             reporte.omitidas += 1;
             continue;
         };
@@ -495,4 +427,20 @@ fn pasar_encargos(
         reporte.escalados += reporte.lineas.len() - antes;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::mailbox_for;
+
+    #[test]
+    fn pm_branch_resolves_pm_mailbox() {
+        assert_eq!(
+            mailbox_for("pm", "dev/RUST-32-x--PM-rust--20261204-1"),
+            "PM-rust"
+        );
+        assert_eq!(mailbox_for("po", "dev/whatever"), "PO");
+        assert_eq!(mailbox_for("pm-urgencias", "dev/whatever"), "PM-urgencias");
+        assert_eq!(mailbox_for("pm", "dev/sem"), "PO");
+    }
 }

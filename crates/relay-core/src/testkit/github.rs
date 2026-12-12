@@ -2,7 +2,7 @@
 //! Doble de la forja para tests: `FalsoGitHub` (RUST-62).
 
 /// Scripted forge double (RUST-62): `respuestas` keys are the `gh`
-/// invocation after the repo (`"api repos/o/a/pulls/7"`,
+/// invocation after the repo (`"api repos/o/a/pulls/7"`, `"pr view 7"`,
 /// `"pr create --base main …"`); unknown calls fail closed, like a
 /// broken network. Mirrors the receipts the RETRY-* seeds replay.
 #[derive(Default)]
@@ -49,6 +49,10 @@ impl crate::entorno::GitHub for FalsoGitHub {
 
     fn api(&self, _repo: &str, ruta: &str) -> Result<String, String> {
         self.buscar(&format!("api {ruta}"))
+    }
+
+    fn pr_view(&self, _repo: &str, number: u64) -> Result<String, String> {
+        self.buscar(&format!("pr view {number}"))
     }
 
     fn crear_pr(

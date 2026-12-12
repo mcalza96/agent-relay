@@ -141,17 +141,10 @@ fn firmada(head: &str) -> relay_core::evento::Evento {
     }
 }
 
-fn obligaciones(base: &Connection) -> Vec<String> {
-    let mut consulta =
-        valor(base.prepare("SELECT nominal FROM obligaciones WHERE pedido = ?1 ORDER BY nominal"));
-    let filas = valor(consulta.query_map([ID], |f| f.get::<_, String>(0)));
-    filas.map(valor).collect()
-}
-
 /// T1b criterion 1: the PR fields `registrar-pr` adds open the PR as typed
-/// events and open the review and signature obligations.
+/// events.
 #[test]
-fn registered_pr_opens_the_pr_with_its_obligations() {
+fn registered_pr_opens_the_pr() {
     let (temporal, mut base) = entregado();
     valor(escribir(&mut base, temporal.path(), &con_pr(HEAD)));
     assert_eq!(
@@ -165,7 +158,6 @@ fn registered_pr_opens_the_pr_with_its_obligations() {
         ]
     );
     assert_eq!(estado(&base), "PrAbierta");
-    assert_eq!(obligaciones(&base), ["firma", "revision_min"]);
 }
 
 /// T1b criterion 2: a signature survives a rewrite of the same head and
@@ -249,15 +241,14 @@ fn outbox(base: &Connection) -> Vec<(String, Value)> {
         .collect()
 }
 
-/// T1c criterion 1 (MD-7): a red merge gate returns the order to its PM with
-/// the obligation to fix the PR, notices the PM and the technical role, and
-/// asks for the red `agent-relay/gate` status on the head.
+/// T1c criterion 1 (MD-7): a red merge gate returns the order, notices the
+/// PM and the technical role, and asks for the red `agent-relay/gate`
+/// status on the head.
 #[test]
-fn red_merge_gate_returns_the_order_with_its_obligation() {
+fn red_merge_gate_returns_the_order() {
     let (_temporal, mut base) = en_cola();
     assert!(hecho(&mut base, &veredicto(false)));
     assert_eq!(estado(&base), "Devuelto");
-    assert!(obligaciones(&base).contains(&"arreglar_pr".to_string()));
     let filas = outbox(&base);
     let a = |quien: &str| {
         filas

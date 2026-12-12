@@ -12,17 +12,17 @@
     ]
   },
   "gate": [
-    "python3 adapters/gate/python_unittest.py correr --junit reports/junit.xml --workers auto -- discover -s scripts/tests",
+    "relay gate python-unittest correr --junit reports/junit.xml --workers auto -- discover -s scripts/tests",
     "cargo nextest run --workspace --profile ci",
     "cargo clippy --workspace --all-targets -- -D warnings",
     "cargo fmt --check",
     "cargo deny check"
   ],
   "gate_entrega": [
-    "python3 adapters/gate/python_unittest.py afectados --junit reports/junit.xml",
+    "relay gate python-unittest afectados --junit reports/junit.xml",
     "crates=$(git diff --name-only --no-renames \"$GATE_BASE\" \"$GATE_HEAD\" -- crates/ | cut -d/ -f2 | sort -u) && if [ -z \"$crates\" ]; then exit 0; elif printf \"%s\\n\" \"$crates\" | grep -qx \"relay-core\"; then cargo nextest run --workspace --profile ci && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check && cargo deny check; else pkgs=$(printf \" -p %s\" $crates) && cargo nextest run --profile ci $pkgs && cargo clippy --all-targets $pkgs -- -D warnings && cargo fmt --check && cargo deny check; fi"
   ],
-  "gate_reglas": "python3 adapters/gate/python_unittest.py reglas --junit reports/junit.xml --workers auto",
+  "gate_reglas": "relay gate python-unittest reglas --junit reports/junit.xml --workers auto",
   "gate_siempre": [
     "scripts/tests/test_cola_minima.py",
     "scripts/tests/test_main_una_fuente.py",
@@ -170,7 +170,7 @@
       "ticket": "REGLAS-ENTREGA-COMPLETAS"
     }
   ],
-  "rojo": "python3 adapters/gate/python_unittest.py rojo {tests}",
+  "rojo": "relay gate python-unittest rojo {tests}",
   "roles": {
     "dev": {
       "harness": "opencode",

@@ -5,7 +5,7 @@
 
 use relay_avisos::drenar::{pasar, Ejecutor};
 use relay_avisos::encargos::{abre, paso, recordatorio, Paso, Situacion, PLAZO_SECS};
-use relay_avisos::obligaciones::epoch_of;
+use relay_core::epoch_of;
 use relay_notify::mailbox::Mailbox;
 
 const ABIERTA: &str = "2026-12-08 15:04 +0000";
@@ -426,7 +426,7 @@ fn the_pass_lines_name_the_mailbox_to_wake() {
 fn a_system_notice_carries_the_class_that_wakes_its_reader() {
     use relay_avisos::ruteo::{despierta, marcado};
     assert!(despierta(&marcado("[encargo] M-1 sigue abierto"), "motor"));
-    assert!(despierta(&marcado("[bloqueo] obligacion vencida"), "motor"));
+    assert!(despierta(&marcado("[bloqueo] vencida"), "motor"));
     assert!(!despierta(&marcado("[aviso] pedido P: x"), "motor"));
     assert!(!despierta("[encargo] M-1 sigue abierto", "motor"));
     assert_eq!(marcado("[x] y {clase:estado}"), "[x] y {clase:estado}");

@@ -74,15 +74,6 @@ fn checkout_trabajado_avisa() {
     assert!(avisos(&t[6]).is_empty());
 }
 
-// OBLIGACION-ABIERTA: revisar abre obligacion al PM con plazo.
-#[test]
-fn obligacion_abierta() {
-    let t = corre_t(&ped(), &hasta_revision());
-    assert!(t[3]
-        .efectos()
-        .contains(&Efecto::obligacion("pm", "revision_min")));
-}
-
 // VIGIA-MECANICO: detener pide detener la sesion viva.
 #[test]
 fn vigia_mecanico() {
