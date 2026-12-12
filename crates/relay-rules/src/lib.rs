@@ -1,7 +1,7 @@
 //! Process rules over a parsed [`Ticket`] (epic-rust, RUST-43).
 //!
 //! Pure rule half of `scripts/worktree/prefirma.py`, `scripts/worktree/pr_boundary.py`
-//! (Files/neto half), `scripts/gate/runner.py` (`_candados_borrados` decision,
+//! (neto half), `scripts/gate/runner.py` (`_candados_borrados` decision,
 //! `_rojo_sin_fix` pre-execution routing) and `scripts/gate/boundary.py`
 //! (`archivos_nucleo`, `parse_deuda`). Git, clocks and thresholds stay
 //! caller-side (the Python bridge gathers, like `relay-gate::candados`):

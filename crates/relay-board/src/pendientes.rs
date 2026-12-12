@@ -98,7 +98,6 @@ pub struct FilaLanzable {
     pub pm: String,
     pub motivo: Option<String>,
     pub linea: Option<String>,
-    pub files: Vec<String>,
     pub epic: String,
 }
 
@@ -132,13 +131,12 @@ pub fn seccion_pm(
         lineas.push("filas: ninguna sin cerrar".to_string());
     }
     for fila in mias {
-        let archivos = fila.files.join(", ");
         let motivo = fila
             .motivo
             .as_deref()
             .filter(|m| !m.is_empty())
             .unwrap_or("lanzable");
-        lineas.push(format!("fila: {} ({archivos}): {motivo}", fila.ticket));
+        lineas.push(format!("fila: {}: {motivo}", fila.ticket));
     }
     if abiertas.is_empty() {
         lineas.push("entregas: ninguna abierta".to_string());

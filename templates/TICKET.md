@@ -7,14 +7,14 @@ Epic <NAME> · Lane **<LANE>** · Agent: **<agent>** · Depends on: <ID> closed 
 Two to five lines. Give the measured problem, with a pointer to the report that measured it.
 Say which files the dev must read first, and which ones it must **not** read (hidden sets).
 
-## Files (lane <LANE>)
+## Scope (lane <LANE>)
 
 - `path/to/file.py`: only `<function>`, around lines ~120–180.
 - `path/to/test_file.py`: only the class `<TestX>`.
 - **New:** `path/to/test_new.py`.
-- `## Files` is an estimate, not a closed list: touch whatever the task needs. Name every path
-  outside Files under `## Decisiones fuera del ticket`, with one line saying why; the PM compares
-  the diff with Files and with that section (step 5). Scope is judged by the criteria, not by Files.
+- The scope list is a hint, not a closed list: touch whatever the task needs. Name every path
+  the ticket did not ask for under `## Decisiones fuera del ticket`, with one line saying why; the PM compares
+  the diff with that section (step 5). Scope is judged by the criteria, not by the list.
 
 ## Tasks
 
@@ -54,9 +54,8 @@ In `reports/<ID>.md`:
 - the answer to T3;
 - the suites, with their command;
 - `## Decisiones fuera del ticket`: cada dependencia, compatibilidad o cambio de alcance que el
-  ticket no pidió, y cada ruta tocada fuera de Files con su línea de porqué, o «Ninguna». Sin esta
-  sección `entregar` rechaza la entrega; las rutas fuera de Files ya no bloquean (solo se avisan
-  por stdout para el PM).
+  ticket no pidió, y cada ruta tocada que el ticket no pidió con su línea de porqué, o «Ninguna». Sin esta
+  sección `entregar` rechaza la entrega.
 - `## Qué mirar con sesión`: rutas, viewport, tema y qué debe verse. No captures: el PO lo
   muestra al dueño en su localhost (`references/evidence.md`).
 

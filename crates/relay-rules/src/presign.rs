@@ -12,7 +12,7 @@ use crate::scopes::{lineas_doc, sentencias_por_linea};
 use crate::token::tokenizar;
 use serde::{Deserialize, Serialize};
 
-/// Files both checks consult for added rows.
+/// Paths both checks consult for added rows.
 pub const ARCHIVOS_FRONTERA: [&str; 2] = ["scripts/capas.txt", "scripts/frontera.txt"];
 /// New code stays this far below the core tope.
 pub const MARGEN_TOPE: u64 = 50;

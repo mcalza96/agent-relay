@@ -125,6 +125,16 @@ fn inbox_con(recibo: &Value) -> Espera {
 }
 
 fn leido(e: &Espera) -> Value {
+    // FUENTE-UNICA-R4: row first (batch gap-fill), staged file only when
+    // nothing was projected yet.
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(&e.root));
+    if let Ok(pid) = relay_core::ids::PedidoId::nuevo(ID) {
+        if let Ok(docs) = relay_log::mostrar_recibos(base.as_ref(), &e.root, &[pid]) {
+            if let Some(Some(v)) = docs.get(ID) {
+                return v.clone();
+            }
+        }
+    }
     serde_json::from_str(
         &std::fs::read_to_string(e.root.join(".lanzar").join(format!("{ID}.delivery"))).unwrap(),
     )
@@ -410,7 +420,7 @@ fn db_only_receipt_resolves_its_preview_wait() {
     )
     .unwrap();
     drop(base);
-    std::fs::remove_file(e.root.join(".lanzar").join(format!("{ID}.delivery"))).unwrap();
+    let _ = std::fs::remove_file(e.root.join(".lanzar").join(format!("{ID}.delivery"))); // R4: no file written
 
     let f = forja(
         &sha,
@@ -458,7 +468,7 @@ fn db_only_final_receipt_never_polls() {
     )
     .unwrap();
     drop(base);
-    std::fs::remove_file(e.root.join(".lanzar").join(format!("{ID}.delivery"))).unwrap();
+    let _ = std::fs::remove_file(e.root.join(".lanzar").join(format!("{ID}.delivery"))); // R4: no file written
 
     let f = Cuenta::nueva(forja(
         &sha,

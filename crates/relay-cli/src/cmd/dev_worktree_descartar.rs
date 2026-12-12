@@ -307,7 +307,9 @@ fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
     let target_liberado = {
         let _candado = candado_lanzar(root)?;
         let entry = entrada(root, id, git)?;
-        if recibo(root, id).exists() {
+        // FUENTE-UNICA-R4: a delivery is a non-stub receipt (row first),
+        // not the legacy file the projector no longer writes.
+        if leer_recibo(root, id).is_some_and(|d| !es_stub(&d)) {
             return Err(
                 "el pedido ya tiene una entrega con commit; no se aborta: usa descartar o cerrar"
                     .into(),
@@ -513,11 +515,16 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
             Err(e) => return Err(e),
             Ok(entry) => {
                 let ruta = recibo(root, id);
-                let stub = leer_recibo(root, id).is_some_and(|d| es_stub(&d));
+                // FUENTE-UNICA-R4: presence is the receipt (row first via
+                // `leer_recibo`), not the legacy file: since the write cut
+                // a terminalized receipt lives only in the table, and a
+                // retry must still see it (idempotent discard).
+                let actual = leer_recibo(root, id);
+                let stub = actual.as_ref().is_some_and(es_stub);
                 if stub && ruta.exists() {
                     std::fs::remove_file(&ruta).map_err(|e| e.to_string())?;
                 }
-                let sin = !ruta.exists();
+                let sin = actual.is_none_or(|d| es_stub(&d));
                 if sin {
                     revertir(root, &entry)?;
                 }

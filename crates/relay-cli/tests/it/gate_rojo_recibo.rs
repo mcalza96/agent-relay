@@ -96,10 +96,12 @@ fn gate_entrega_rojo_conserva_el_recibo_del_lanzamiento() -> Result<(), String> 
         String::from_utf8_lossy(&salida.stderr)
     );
 
-    let ruta = root.join(".lanzar").join(format!("{ID}.delivery"));
-    let recibo: Value =
-        serde_json::from_str(&std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+    // FUENTE-UNICA-R4: the red gate sends the receipt back in the table.
+    let base = relay_log::conectar(&relay_log::ruta_db(&root)).map_err(|e| e.to_string())?;
+    let pid = relay_core::ids::PedidoId::nuevo(ID).map_err(|e| e.to_string())?;
+    let recibo: Value = relay_log::mostrar_recibo(&base, &root, &pid)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "missing receipt row".to_string())?;
     assert_eq!(
         recibo["status"], "lanzado",
         "red gate sends it back: {recibo}"

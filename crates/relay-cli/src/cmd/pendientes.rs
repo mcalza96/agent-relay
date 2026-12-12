@@ -108,7 +108,6 @@ pub(crate) struct Lanz {
     pub(crate) pm: String,
     pub(crate) motivo: Option<String>,
     pub(crate) linea: Option<String>,
-    pub(crate) files: Vec<String>,
     pub(crate) epic: String,
 }
 
@@ -170,7 +169,6 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
             pm: f.pm.unwrap_or_default(),
             motivo: f.motivo,
             linea: f.linea,
-            files: f.files,
             epic: String::new(),
         })
         .collect()

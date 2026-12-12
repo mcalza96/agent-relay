@@ -88,6 +88,15 @@ fn forja(head: &str) -> FalsoGitHub {
 }
 
 fn recibo(c: &Caso) -> Value {
+    // FUENTE-UNICA-R4: row first (batch gap-fill inside relay-log), then file.
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root));
+    if let Ok(pid) = relay_core::ids::PedidoId::nuevo("T-1") {
+        if let Ok(docs) = relay_log::mostrar_recibos(base.as_ref(), &c.root, &[pid]) {
+            if let Some(Some(v)) = docs.get("T-1") {
+                return v.clone();
+            }
+        }
+    }
     serde_json::from_str(&std::fs::read_to_string(c.root.join(".lanzar/T-1.delivery")).unwrap())
         .unwrap()
 }

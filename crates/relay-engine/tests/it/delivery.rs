@@ -286,7 +286,7 @@ fn recibo_nativo_sin_archivo(root: &Path, id: &str, datos: serde_json::Value) {
     )
     .unwrap();
     drop(base);
-    std::fs::remove_file(&ruta).unwrap();
+    let _ = std::fs::remove_file(&ruta); // R4: the projector writes no file any more
     assert!(!ruta.is_file(), "retry sin archivo proyectado");
 }
 
@@ -309,6 +309,7 @@ fn prior_reads_the_native_receipt_when_the_retry_never_projected_the_file() {
         prior(&root, "R-1", &"b".repeat(40)).unwrap_err(),
         "el pedido ya tiene otro commit entregado"
     );
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::write(
         root.join(".lanzar/R-1.delivery"),
         json!({"id": "R-1", "status": "delivered", "commit": sha}).to_string(),
@@ -385,10 +386,13 @@ fn registrar_sin_preview_advances_on_a_retry_without_a_projected_file() {
         .con("repo view", Ok("o/app"))
         .con("api repos/o/app/pulls/7", Ok(&pr.to_string()));
     registrar_sin_preview(&c.root, "T-1", Some(7), &GitCli, &f).unwrap();
-    let r: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(c.root.join(".lanzar/T-1.delivery")).unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: the preview stamp lands in the row only.
+    let r: serde_json::Value = {
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root)).unwrap();
+        let pid = relay_core::ids::PedidoId::nuevo("T-1").unwrap();
+        let docs = relay_log::mostrar_recibos(Some(&base), &c.root, &[pid]).unwrap();
+        docs.get("T-1").cloned().flatten().unwrap()
+    };
     assert_eq!(r["preview"], serde_json::Value::Null);
     assert_eq!(r["preview_current"], json!(false));
     assert_eq!(r["pr_repo"], json!("o/app"));
@@ -444,8 +448,12 @@ fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
     })
     .unwrap();
     assert_eq!(hecho.fila["veredicto"], "ok");
-    let r: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(root.join(".lanzar/T-1.delivery")).unwrap())
-            .unwrap();
+    // FUENTE-UNICA-R4: the verdict lands in the row only.
+    let r: serde_json::Value = {
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(&root)).unwrap();
+        let pid = relay_core::ids::PedidoId::nuevo("T-1").unwrap();
+        let docs = relay_log::mostrar_recibos(Some(&base), &root, &[pid]).unwrap();
+        docs.get("T-1").cloned().flatten().unwrap()
+    };
     assert_eq!(r["revision"]["veredicto"], "ok");
 }

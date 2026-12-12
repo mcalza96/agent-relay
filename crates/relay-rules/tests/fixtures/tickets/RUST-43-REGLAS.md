@@ -1,4 +1,4 @@
-# RUST-43-REGLAS · reglas de proceso sobre un Ticket parseado: Files, candados, rojo-sin-fix y prefirma
+# RUST-43-REGLAS · reglas de proceso sobre un Ticket parseado: candados, rojo-sin-fix y prefirma
 
 clase: mejora
 
@@ -40,34 +40,6 @@ ROJO-PROSA…).
 | Python borrado (código) | Python borrado (tests) | Rust añadido (código, estimado) | Rust (tests, estimado) | Puentes que quedan | Neto |
 |---|---|---|---|---|---|
 | 1719 | 979 | 560 | 420 | 5 (~100 líneas) | -1618 |
-
-## Files
-
-- `crates/relay-reglas/src/lib.rs` (crear)
-- `crates/relay-reglas/src/ticket.rs` (crear)
-- `crates/relay-reglas/src/files.rs` (crear)
-- `crates/relay-reglas/src/candados.rs` (crear)
-- `crates/relay-reglas/src/rojo_sin_fix.rs` (crear)
-- `crates/relay-reglas/src/prefirma.rs` (crear)
-- `crates/relay-reglas/tests/snapshots.rs` (crear)
-- `crates/relay-reglas/tests/fixtures/tickets/` (crear)
-- `scripts/gate/boundary.py` (queda como puente: lo importa Python vivo)
-- `scripts/worktree/early_rules.py` (queda como puente: lo importa Python vivo)
-- `scripts/worktree/merge_precheck.py` (queda como puente: lo importa Python vivo)
-- `scripts/worktree/pr_boundary.py` (queda como puente: lo importa Python vivo)
-- `scripts/worktree/prefirma.py` (queda como puente: lo importa Python vivo)
-- `scripts/gate/failures.py` (borrar: puente de un ticket anterior que ya nadie importa)
-- `scripts/tests/arbol_real.py` (borrar: test huérfano, 59 líneas)
-- `scripts/tests/integration/gate/test_frontera_base_comun.py` (borrar: test huérfano, 131 líneas)
-- `scripts/tests/integration/gate/test_frontera_mismo_arbol.py` (borrar: test huérfano, 103 líneas)
-- `scripts/tests/integration/gate/test_tope_al_mergear.py` (borrar: test huérfano, 133 líneas)
-- `scripts/tests/test_cola_minima.py` (borrar: test huérfano, 74 líneas)
-- `scripts/tests/test_frontera_movidos.py` (borrar: test huérfano, 31 líneas)
-- `scripts/tests/test_regla_arbol_puente.py` (borrar: test huérfano, 76 líneas)
-- `scripts/tests/unit/gate/test_frontera_cero_capa.py` (borrar: test huérfano, 140 líneas)
-- `scripts/tests/unit/gate/test_gate_nucleo.py` (borrar: test huérfano, 54 líneas)
-- `scripts/tests/unit/gate/test_refactor_no_crece.py` (borrar: test huérfano, 61 líneas)
-- `scripts/tests/unit/gate/test_tiempos_junit.py` (borrar: test huérfano, 117 líneas)
 
 ## D-228 (2026-12-04, dueño)
 

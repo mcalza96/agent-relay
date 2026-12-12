@@ -77,15 +77,9 @@ fn esperado(ticket: &str, prompt: &Path) -> Option<String> {
 /// The motor state of one entry (`store.estado_recibo`).
 pub(crate) fn estado_de(root: &Path, e: &Value, log_ids: &[String], p: &dyn Puerto) -> String {
     let gestion = root.parent().unwrap_or(root).to_path_buf();
-    let base = relay_log::conectar(&relay_log::ruta_db(root)).ok();
     let (pid, ticket) = (s(e, "id"), s(e, "ticket"));
-    let recibo = match (
-        &base,
-        pid.and_then(|x| relay_core::ids::PedidoId::nuevo(x).ok()),
-    ) {
-        (Some(b), Some(id)) => relay_log::mostrar_recibo(b, root, &id).ok().flatten(),
-        _ => None,
-    };
+    // FUENTE-UNICA-R4: shared reader (row first, legacy gaps inside relay-log).
+    let recibo = pid.and_then(|x| crate::receipt_base::show(root, x));
     let hechos = procesados(root);
     let o = Observado {
         recibo: recibo.as_ref(),
@@ -186,11 +180,8 @@ fn cambio(a: &str, datos: Map<String, Value>) -> Cambio {
 /// `_superseder_bloqueado`: the `.blocked` request goes terminal with the
 /// relaunch cause (RELANZAR-MOTIVO), so the per-day reader can count it.
 fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> Result<(), String> {
-    let actual = relay_log::conectar(&relay_log::ruta_db(root))
-        .ok()
-        .zip(relay_core::ids::PedidoId::nuevo(pid).ok())
-        .and_then(|(b, id)| relay_log::mostrar_recibo(&b, root, &id).ok().flatten())
-        .and_then(|r| s(&r, "status").map(str::to_string));
+    let actual =
+        crate::receipt_base::show(root, pid).and_then(|r| s(&r, "status").map(str::to_string));
     if actual
         .as_deref()
         .is_some_and(|a| FINAL.contains(&relay_log::consultas::normalizar(a)))
@@ -237,12 +228,7 @@ fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> Resul
 pub fn trabajo_por_rescatar(root: &Path, entry: &Value) -> bool {
     let pid = s(entry, "id").unwrap_or("");
     if let Some(recibo) = (!pid.is_empty())
-        .then(|| {
-            relay_log::conectar(&relay_log::ruta_db(root))
-                .ok()
-                .zip(relay_core::ids::PedidoId::nuevo(pid).ok())
-                .and_then(|(b, id)| relay_log::mostrar_recibo(&b, root, &id).ok().flatten())
-        })
+        .then(|| crate::receipt_base::show(root, pid))
         .flatten()
     {
         if ["commit", "pr_head", "linea_integrada"].iter().any(|k| {
@@ -485,10 +471,8 @@ fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
 
 /// `status_recibo`: the receipt's raw `status`.
 fn estado_crudo(root: &Path, e: &Value) -> String {
-    relay_log::conectar(&relay_log::ruta_db(root))
-        .ok()
-        .zip(s(e, "id").and_then(|x| relay_core::ids::PedidoId::nuevo(x).ok()))
-        .and_then(|(b, id)| relay_log::mostrar_recibo(&b, root, &id).ok().flatten())
+    s(e, "id")
+        .and_then(|x| crate::receipt_base::show(root, x))
         .and_then(|r| s(&r, "status").map(str::to_string))
         .unwrap_or_default()
 }

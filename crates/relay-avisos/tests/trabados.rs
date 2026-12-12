@@ -47,12 +47,19 @@ fn textos(inbox: &std::path::Path, buzon: &str) -> Vec<String> {
 fn actionable_and_waiting_motives_become_facts() {
     let filas = [
         fila("A", Some("PM-x"), None),
-        fila("B", Some("PM-x"), Some("sin archivos declarados")),
+        fila("B", Some("PM-x"), Some("dependencia abierta: Z")),
         fila("C", None, Some("sin PM dueño para la lane")),
         fila("D", Some("PM-x"), Some("espera a Z")),
         fila("E", Some("PM-x"), Some("dependencia abierta: Z")),
         fila("F", Some("PM-x"), Some("pedido abierto: F--PM-x--1")),
         fila("G", Some("PM-x"), Some("cupo lleno")),
+        // LANZADOR-AUTO-IDENTIDAD's ticket-declared dependency waits too
+        // (2026-12-12: FUENTE-UNICA-S3..S8 escalated to the owner).
+        fila(
+            "H",
+            Some("PM-x"),
+            Some("dependencia declarada en el ticket: FUENTE-UNICA-S2"),
+        ),
     ];
     let trabados = de_lanzables(&filas, "claude");
     let vistos: Vec<(&str, &str, &str)> = trabados
@@ -63,9 +70,10 @@ fn actionable_and_waiting_motives_become_facts() {
         vistos,
         vec![
             ("A", "PM-x", "lanzable"),
-            ("B", "PM-x", "sin-files"),
+            ("B", "PM-x", "espera-dep"),
             ("C", "claude", "sin-pm"),
             ("E", "PM-x", "espera-dep"),
+            ("H", "PM-x", "espera-dep"),
         ]
     );
 }
@@ -109,10 +117,7 @@ fn a_stuck_ticket_opens_one_commitment_that_reminds_and_outlives_the_condition()
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let t0 = epoch_of(CUANDO).expect("epoch");
-    let vigentes = de_lanzables(
-        &[fila("B", Some("PM-x"), Some("sin archivos declarados"))],
-        "claude",
-    );
+    let vigentes = de_lanzables(&[fila("B", Some("PM-x"), None)], "claude");
 
     let abiertas = abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("open");
     assert_eq!(abiertas.len(), 1, "{abiertas:?}");
@@ -123,7 +128,7 @@ fn a_stuck_ticket_opens_one_commitment_that_reminds_and_outlives_the_condition()
     let recibidos = textos(inbox, "PM-x");
     assert_eq!(recibidos.len(), 1);
     assert!(
-        recibidos[0].starts_with("[encargo] B: no se puede lanzar"),
+        recibidos[0].starts_with("[encargo] B: está lanzable"),
         "{recibidos:?}"
     );
 
@@ -131,7 +136,7 @@ fn a_stuck_ticket_opens_one_commitment_that_reminds_and_outlives_the_condition()
     pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica, &|_: &str| false).expect("pass");
     assert_eq!(textos(inbox, "PM-x").len(), 2, "no reminder");
 
-    // Files added: no longer stuck, but the ticket is still owed until its
+    // No longer stuck, but the ticket is still owed until its
     // outcome; nothing but the outcome closes it.
     assert!(abrir(&base, inbox, &[], "claude", CUANDO)
         .expect("unstuck")

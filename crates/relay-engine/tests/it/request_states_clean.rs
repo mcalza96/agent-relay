@@ -1,4 +1,4 @@
-//! REQUEST-STATES-CLEAN R2: one test per criterion over the touched Files.
+//! REQUEST-STATES-CLEAN R2: one test per criterion over the touched paths.
 //!
 //! C1 enqueue supersede + keep-notice, C3 launching deadline, C4 old names
 //! read as new (plus the no-twins lock), C5 orphan supersede. C6 and C7 are
@@ -137,10 +137,14 @@ fn relanzar_supersede_al_anterior_limpio_sin_commit() {
     )
     .unwrap();
     assert_ne!(nuevo, viejo);
-    let recibo: Value = serde_json::from_str(
-        &std::fs::read_to_string(m.root.join(format!(".lanzar/{viejo}.delivery"))).unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: row first (batch gap-fill), staged file only when
+    // nothing was projected (kept-with-work case).
+    let recibo: Value = {
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(&m.root));
+        let pid = relay_core::ids::PedidoId::nuevo(viejo).unwrap();
+        let docs = relay_log::mostrar_recibos(base.as_ref(), &m.root, &[pid]).unwrap();
+        docs.get(viejo).cloned().flatten().unwrap()
+    };
     assert_eq!(recibo["status"], "superseded");
     assert_eq!(recibo["superseded_by"], nuevo);
 }
@@ -173,10 +177,14 @@ fn relanzar_conserva_al_anterior_con_trabajo() {
     )
     .unwrap();
     assert_ne!(nuevo, viejo);
-    let recibo: Value = serde_json::from_str(
-        &std::fs::read_to_string(m.root.join(format!(".lanzar/{viejo}.delivery"))).unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: row first (batch gap-fill), staged file only when
+    // nothing was projected (kept-with-work case).
+    let recibo: Value = {
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(&m.root));
+        let pid = relay_core::ids::PedidoId::nuevo(viejo).unwrap();
+        let docs = relay_log::mostrar_recibos(base.as_ref(), &m.root, &[pid]).unwrap();
+        docs.get(viejo).cloned().flatten().unwrap()
+    };
     assert_eq!(recibo["status"], "lanzado");
 }
 
@@ -272,10 +280,13 @@ fn vencer_lanzamientos_descarta_solo_el_vencido() {
         vec![vieja.to_string()]
     );
     assert!(!dir.join(format!("{vieja}.json.claim")).exists());
-    let descartado: Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.join(format!("{vieja}.json.discarded"))).unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: the discard lands in the row only.
+    let descartado: Value = {
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(&m.root)).unwrap();
+        let pid = relay_core::ids::PedidoId::nuevo(vieja).unwrap();
+        let docs = relay_log::mostrar_recibos(Some(&base), &dir, &[pid]).unwrap();
+        docs.get(vieja).cloned().flatten().unwrap()
+    };
     assert_eq!(descartado["status"], "discarded");
     assert_eq!(descartado["motivo"], "launch failed");
     assert!(dir.join("T-1--PM-x--2.json.claim").is_file());

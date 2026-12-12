@@ -64,37 +64,6 @@ pub(crate) fn registros_por_linea(repo: &Path) -> BTreeSet<String> {
     out
 }
 
-/// Margin warnings (`frontera.txt` R5), like `_alertas_margen`.
-pub(crate) fn alertas_margen(
-    repo: &Path,
-    topes: &BTreeMap<String, u64>,
-    archivos: &[String],
-) -> Vec<String> {
-    let mut archivos = archivos.to_vec();
-    archivos.sort();
-    let mut alertas = Vec::new();
-    for archivo in archivos {
-        let ruta = archivo.trim_start_matches("./");
-        let Some(tope) = topes.get(ruta) else {
-            continue;
-        };
-        let contenido = match std::fs::read_to_string(repo.join(ruta)) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let actual = contenido.lines().count() as u64;
-        if *tope >= actual && tope - actual < 25 {
-            alertas.push(format!(
-                "{ruta}: {actual} lineas, tope {tope} (margen {})",
-                tope - actual
-            ));
-        } else if actual > *tope {
-            alertas.push(format!("{ruta}: {actual} lineas, tope {tope} (margen 0)"));
-        }
-    }
-    alertas
-}
-
 /// Quota decision from file-visible counts (fair share over `tope`).
 pub(crate) fn cupo_de(
     entrada: &super::armar::Entrada,

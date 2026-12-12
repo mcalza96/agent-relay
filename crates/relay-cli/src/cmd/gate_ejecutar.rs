@@ -1095,18 +1095,15 @@ mod tests {
         assert_eq!((estado.as_str(), detalle.as_str()), ("ok", ""));
         let fila = fila(gestion.path(), &id);
         assert_eq!(fila.estado, "ok");
-        assert!(
-            root.join(".lanzar")
-                .join("EJ-1--PM-x--1.delivery")
-                .is_file(),
-            "the green delivery projects its receipt"
-        );
+        // FUENTE-UNICA-R4: the green delivery projects its receipt into the
+        // table only; the staged legacy file is untouched on disk.
         // A green gate merges into the receipt: the launch identity stays,
         // or registrar-pr / integrar / descartar reject the delivery.
-        let recibo: Value = serde_json::from_str(
-            &std::fs::read_to_string(root.join(".lanzar").join("EJ-1--PM-x--1.delivery")).unwrap(),
-        )
-        .unwrap();
+        let base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+        let pid = relay_core::ids::PedidoId::nuevo("EJ-1--PM-x--1").unwrap();
+        let recibo: Value = relay_log::mostrar_recibo(&base, &root, &pid)
+            .unwrap()
+            .expect("the green delivery projects its receipt row");
         assert_eq!(recibo["status"], "delivered");
         assert_eq!(recibo["commit"], Value::from(head.clone()));
         for clave in [
