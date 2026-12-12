@@ -241,14 +241,18 @@ def _sign_payload(project: str, root: str, pr: int, sha: str,
     from worktree.register import head_de_pr
     if ui is None:
         ui = _ui_de_pr(root, pr) is not False
-    from gate import merge_row as fila_merge
+    from core import rust_puente
     filas = _filas_de_pr(project, pr)
     misma = {}
     for fila in filas:
         origen = fila.get("sha")
         if (origen != sha and isinstance(origen, str) and _SHA.fullmatch(origen)):
-            misma.setdefault(
-                origen, bool(fila_merge.misma_fusion(project, origen, sha)))
+            try:
+                misma.setdefault(origen, bool(rust_puente.llamar(
+                    "gate_cola", {"op": "fusion.same", "project": project,
+                                  "a": origen, "b": sha})["misma"]))
+            except Exception:
+                misma.setdefault(origen, False)
     todos = _buzones(root)
     buzones = {rol: todos[rol] for rol in ("po", "tecnica")}
     sesiones = {}
@@ -285,32 +289,34 @@ def sin_resultados(pedido: dict | None, causa: str = "") -> bool:
     return SIN_RESULTADOS in texto or "sin resultados:" in texto
 
 
-def _clave_reintento(pedido: dict) -> tuple:
-    """(pr, head, main): clave del reintento único de infraestructura."""
-    return (pedido.get("pr"), pedido.get("head") or pedido.get("sha"),
-            pedido.get("main_sha") or pedido.get("gate_base") or "")
+def _despertar_cola(gestion: str) -> None:
+    """GATE-PASO: one native step (`relay gate_cola paso`), detached; no drainer waits."""
+    import subprocess
+    from core import rust_puente
+    binario = rust_puente._binario()
+    if binario is None:
+        return
+    ses = os.path.join(gestion, ".sesiones")
+    os.makedirs(ses, exist_ok=True)
+    with open(os.path.join(ses, "gate-paso.log"), "a", encoding="utf-8") as log:
+        subprocess.Popen([str(binario), "gate_cola", "paso", gestion], cwd=ses,
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                         start_new_session=True)
 
 
 def reintentar(gestion: str, pedido: dict) -> dict | None:
     """Un `interrumpido` vuelve a la fila una vez por (pr, head, main); agotado, None."""
-    import gate.queue as gate_cola
+    from core import rust_puente
     if not pedido or pedido.get("estado") != "interrumpido": return None
     if pedido.get("reencolado"): return None  # ya es el reintento: sin bucle
-    clave = _clave_reintento(pedido)
-    creado = []
-    def cambio(pedidos):
-        if any(p.get("id") != pedido["id"] and _clave_reintento(p) == clave for p in pedidos):
-            return []
-        seq = max([p.get("seq", 0) for p in pedidos] + [0]) + 1
-        nuevo = {k: v for k, v in pedido.items() if k not in ("id", "seq", "estado", "inicio_ts", "inicio", "dueno", "drenador", "fin", "espera_s", "avisado_tope", "motivo", "detalle", "veredicto")}
-        nuevo.update(id=f"G-{seq}", seq=seq, estado="encolado", encolado_ts=time.time(),
-                     encolado=datetime.now().astimezone().isoformat(timespec="seconds"),
-                     reintentos=pedido.get("reintentos", 0) + 1,
-                     reencolado_de=pedido.get("id"), reencolado=True, main_sha=clave[2])
-        pedidos.append(nuevo); creado.append(dict(nuevo))
-        return [nuevo["id"]]
-    gate_cola.actualizar(gestion, cambio)
-    return creado[0] if creado else None
+    salida = rust_puente.llamar("gate_cola", {
+        "op": "cola.reintentar", "gestion": gestion, "pedido": pedido,
+        "ahora_ts": time.time(),
+        "ahora_iso": datetime.now().astimezone().isoformat(timespec="seconds")})
+    fila = salida.get("fila")
+    if fila is not None:
+        _despertar_cola(gestion)
+    return fila
 
 
 def alarma_merge_rojo(root: str, pedido: dict, estado: str, detalle: str | None) -> str | None:
@@ -352,6 +358,49 @@ def candados_ok_vigente(root: str, pr: int, explicito: str | None = None,
     return respuesta.get("motivo")
 
 
+def _encolar(project: str, *, sha: str, tipo: str, ticket: str | None = None,
+               pr: int | None = None, clase: str = "mejora",
+               quien: str | None = None, etapa: str | None = None,
+               gate_base: str | None = None, **carga) -> dict:
+    """Enqueue and return; the decision (dedup, replacement, seq) lives in the binary."""
+    import contextlib
+    import signal
+    import core.config as _g
+    from core import rust_puente
+    if carga.get("root"):
+        abs_root = _g.buzon(carga["root"])
+        carga["root"] = carga["root"] if os.path.isabs(carga["root"]) else abs_root
+    if tipo not in ("merge", "entrega"):
+        raise ValueError(f"tipo de gate desconocido: {tipo!r}")
+    gest = _g.raiz_gestion(project)
+    nombre = os.path.basename(os.path.abspath(project))
+    ahora_ts, ahora_iso = time.time(), datetime.now().astimezone().isoformat(timespec="seconds")
+    nuevo = {"proyecto": project, "nombre": nombre, "sha": sha, "tipo": tipo,
+             "head": carga.get("head"), "pr": pr, "ticket": ticket,
+             "clase": clase, "quien": quien, "etapa": etapa,
+             "ahora_ts": ahora_ts, "ahora_iso": ahora_iso,
+             "extra": {"encolado": ahora_iso, "gate_base": gate_base, **carga}}
+    salida = rust_puente.llamar("gate_cola", {"op": "cola.enqueue", "gestion": gest,
+                                              "nuevo": nuevo, "ahora_iso": ahora_iso})
+    if "error" in salida:
+        raise ValueError(salida.get("mensaje") or salida)
+    if salida.get("dueno_reemplazado"):
+        for fn in (os.killpg, os.kill):
+            with contextlib.suppress(OSError):
+                fn(salida["dueno_reemplazado"], signal.SIGKILL)
+    pedido = salida["fila"]
+    _despertar_cola(gest)
+    from worktree import state as nucleo
+    if (tipo == "entrega" and carga.get("root") and carga.get("request_id")
+            and nucleo.receipt(carga["root"], carga["request_id"]).exists()):
+        # RUST-25 + RUST-93B2-HUBS-OPS B2: the guarded door re-verifies
+        # `_commit` for `sin_entrega → en_gate` (native, no hub import).
+        from core.receipt_contract import transicionar as _transicionar
+        _transicionar({"id": carga["request_id"], "inbox": carga["root"],
+                       "a": "en_gate", "commit": sha, "datos": {}})
+    return pedido
+
+
 def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
                   head: str, pr: int, linea: str | None = None,
                   request_id: str | None = None, merge_auto: bool = True,
@@ -362,13 +411,12 @@ def encolar_merge(entry: dict, *, root: str, candados_ok: str | None,
     `head=sha`, `candados_ok` y `merge_auto=True`. El worker lo completa con
     `continuar_merge`, con turno; quien encola no corre ninguna suite.
     """
-    import gate.queue as gate_cola
     from worktree.state import clase_del_pedido
     candados_ok = candados_ok_vigente(root, pr, candados_ok, head)
     from worktree.merge_precheck import rechazo  # PRECHECK: antes de la fila, no en el worker
     if r := rechazo(entry, root, pr, head, candados_ok, merge_auto, linea=linea):
         return r
-    pedido = gate_cola.encolar(
+    pedido = _encolar(
         entry["project"], sha=head, tipo="merge",
         ticket=entry.get("ticket"), pr=pr,
         clase=clase_del_pedido(entry), quien=entry.get("pm"),
