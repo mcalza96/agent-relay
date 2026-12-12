@@ -424,9 +424,7 @@ impl Stuck<'_> {
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duracion| duracion.as_secs_f64())
-            .or_else(|| {
-                fila_ts.and_then(|ts| relay_avisos::obligaciones::epoch_of(&ts).map(|e| e as f64))
-            })
+            .or_else(|| fila_ts.and_then(|ts| relay_core::reloj::epoch_of(&ts).map(|e| e as f64)))
     }
 
     fn entrada_decision(

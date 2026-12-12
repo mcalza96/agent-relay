@@ -341,7 +341,7 @@ pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> 
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs_f64())
-            .or_else(|| relay_avisos::obligaciones::epoch_of(&entry.ts).map(|epoch| epoch as f64));
+            .or_else(|| relay_core::reloj::epoch_of(&entry.ts).map(|epoch| epoch as f64));
         let entrada = crate::reacciones::Lanzamiento {
             estado: datos.get("status").and_then(Value::as_str).unwrap_or(""),
             sesion: datos.get("session").and_then(Value::as_str),
