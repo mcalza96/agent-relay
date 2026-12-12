@@ -212,7 +212,7 @@ pub fn mes_de(epoch: f64) -> String {
     // the archive groups by the stamp's own calendar day in UTC, like the
     // fixture months. Tests fix stamps, so this stays deterministic.
     let dias = (epoch / 86400.0).floor() as i64;
-    let (y, m, _) = relay_core::entorno::civil_desde_dias(dias);
+    let (y, m, _) = relay_core::tiempo::civil_desde_dias(dias);
     format!("{y:04}-{m:02}")
 }
 
@@ -356,7 +356,7 @@ pub fn objetivo_recibos(gestion: &Path) -> std::collections::HashSet<String> {
 /// Stamp for the launch-log backup name (`%Y%m%d-%H%M%S`, UTC).
 pub fn sello_respaldo(epoch: f64) -> String {
     let e = epoch as i64;
-    let (y, m, d) = relay_core::entorno::civil_desde_dias(e.div_euclid(86400));
+    let (y, m, d) = relay_core::tiempo::civil_desde_dias(e.div_euclid(86400));
     let resto = e.rem_euclid(86400);
     format!(
         "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",

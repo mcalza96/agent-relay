@@ -167,7 +167,7 @@ pub fn epoch_of(text: &str) -> Option<i64> {
 pub fn fmt_cuando(epoch: i64) -> String {
     let days = epoch.div_euclid(86400);
     let rest = epoch.rem_euclid(86400);
-    let (year, month, day) = crate::entorno::civil_desde_dias(days);
+    let (year, month, day) = crate::tiempo::civil_desde_dias(days);
     format!(
         "{year:04}-{month:02}-{day:02} {:02}:{:02} +0000",
         rest / 3600,

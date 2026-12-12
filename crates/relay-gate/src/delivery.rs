@@ -395,7 +395,7 @@ pub fn time_warnings(
 pub fn iso_utc(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let rest = secs % 86_400;
-    let (y, m, d) = relay_core::entorno::civil_desde_dias(days);
+    let (y, m, d) = relay_core::tiempo::civil_desde_dias(days);
     format!(
         "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}+00:00",
         rest / 3600,

@@ -50,7 +50,7 @@ pub struct Dia {
 #[must_use]
 pub fn dia_de(epoch: f64, desfase_s: i64) -> String {
     let dias = (epoch as i64 + desfase_s).div_euclid(86400);
-    let (y, m, d) = relay_core::entorno::civil_desde_dias(dias);
+    let (y, m, d) = relay_core::tiempo::civil_desde_dias(dias);
     format!("{y:04}-{m:02}-{d:02}")
 }
 

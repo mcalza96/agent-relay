@@ -148,7 +148,7 @@ impl Ts {
 
     /// `YYYY-MM-DD` in the instant's own offset.
     pub fn fecha(self) -> String {
-        let (a, m, d) = relay_core::entorno::civil_desde_dias(self.local().div_euclid(86_400));
+        let (a, m, d) = relay_core::tiempo::civil_desde_dias(self.local().div_euclid(86_400));
         format!("{a:04}-{m:02}-{d:02}")
     }
 

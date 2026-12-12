@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 /// re-delivery): wall-clock fns under other names (`epoch_ahora`,
 /// `ahora_epoch`, `ahora_ts`, `now_secs`), the word-char copy (`palabra`),
 /// and the exact `fn civil` spellings of the inverse date copies. The
-/// owners are `epoch_now*` in entorno, `civil_desde_dias` in entorno and
+/// owners are `epoch_now*` in entorno, `civil_desde_dias` in tiempo (M-16922,
+/// M-3594: main owns the inverse in `relay_core::tiempo`) and
 /// `es_palabra` in texto.
 const BANNED_ALIASES: &[&str] = &[
     "days_from_civil",
@@ -42,7 +43,7 @@ const BANNED_ALIASES: &[&str] = &[
 const TABLE: &[(&str, &[&str])] = &[
     ("ahora", &["relay-core/src/"]),
     ("dias_desde_civil", &["relay-core/src/entorno.rs"]),
-    ("civil_desde_dias", &["relay-core/src/entorno.rs"]),
+    ("civil_desde_dias", &["relay-core/src/tiempo.rs"]),
     ("casa", &["relay-core/src/entorno.rs"]),
     ("exe_real", &["relay-core/src/entorno.rs"]),
     ("es_palabra", &["relay-core/src/texto.rs"]),

@@ -185,7 +185,7 @@ impl Clock {
         let local = now + tz;
         let day = (local / DAY_S).floor() as i64;
         let today = day as f64 * DAY_S - tz;
-        let (y, m, _) = relay_core::entorno::civil_desde_dias(day);
+        let (y, m, _) = relay_core::tiempo::civil_desde_dias(day);
         let m = i64::from(m);
         let month = relay_core::entorno::dias_desde_civil(y, m, 1) as f64 * DAY_S - tz;
         let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };

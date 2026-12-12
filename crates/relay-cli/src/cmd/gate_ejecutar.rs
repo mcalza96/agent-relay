@@ -450,10 +450,8 @@ fn reclamar(gestion: &Path, id: &str, dueno: u32) -> Result<(Entrada, f64), Stri
             return Err(relay_gate::Error::Payload("pedido ausente".to_string()));
         };
         fila.resto.insert("dueno".into(), json!(dueno));
-        fila.resto.insert(
-            "inicio".into(),
-            json!(relay_engine::consumidor::ahora_iso()),
-        );
+        fila.resto
+            .insert("inicio".into(), json!(relay_core::tiempo::ahora_iso()));
         fila.resto.insert("inicio_ts".into(), json!(ahora));
         fila.resto.insert(
             "espera_s".into(),
@@ -508,7 +506,7 @@ fn cerrar(
             texto(&final_fila, "detalle").unwrap_or_default(),
         );
     }
-    let ahora = relay_engine::consumidor::ahora_iso();
+    let ahora = relay_core::tiempo::ahora_iso();
     match cola_reintento::reintentar(
         gestion,
         &final_fila,

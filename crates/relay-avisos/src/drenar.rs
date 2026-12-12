@@ -375,11 +375,25 @@ fn asegurar_tablero(
         if !relay_log::compromiso::objeto_valido(&object) {
             continue;
         }
-        let board_open = relay_log::compromiso::abiertas_objeto(base, &object)?
-            .into_iter()
-            .filter(|e| e.de == BOARD_SENDER);
+        let abiertas = relay_log::compromiso::abiertas_objeto(base, &object)?;
         let integrado =
             !row.ended() && relay_log::compromiso::ticket_integrado(base, &row.ticket)?.is_some();
+        // A ticket waiting on others owes nothing to anyone (12-12: PM-rust's
+        // [bloqueo] «S7 waits on S6» kept the PO owing S7); the silent
+        // dependency fact keeps its own row (COMPROMISO-C2 criterion 5).
+        let en_espera = |e: &relay_log::compromiso::Encargo| {
+            !matches!(
+                crate::siguiente::hechos_de(e).stuck,
+                Some(crate::siguiente::Stuck::WaitingDependency(_))
+            )
+        };
+        let board_open: Vec<_> = abiertas
+            .into_iter()
+            .filter(|e| {
+                e.de == BOARD_SENDER || (row.waiting && !row.ended() && !integrado && en_espera(e))
+            })
+            .collect();
+        let board_open = board_open.into_iter();
         if row.ended() || row.waiting || integrado {
             let cierre = if row.ended() {
                 row.state.as_str()

@@ -1,5 +1,4 @@
-//! Install surface of the daemon: instant format, log cap,
-//! plist preview and registry decode.
+//! Install surface of the daemon: log cap, plist preview and registry decode.
 //!
 //! Printing and reading only. The real install (`relay motor instalar`
 //! without `--seco`) writes one plist per machine; the dev never runs it.
@@ -20,20 +19,6 @@ pub const DIR_ESTADO: &str = "motor";
 
 /// Cap of the daemon log, in lines.
 pub const TOPE_LOG: usize = 2000;
-
-/// Epoch seconds to `YYYY-MM-DDTHH:MM:SSZ`.
-#[must_use]
-pub fn instante_de(ahora: f64) -> String {
-    let secs = ahora as i64;
-    let (y, m, d) = relay_core::entorno::civil_desde_dias(secs.div_euclid(86400));
-    let resto = secs.rem_euclid(86400);
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
-        resto / 3600,
-        resto % 3600 / 60,
-        resto % 60
-    )
-}
 
 /// Trims a log to its last `tope` lines, best-effort.
 pub fn recortar_log(camino: &Path, tope: usize) {
@@ -125,12 +110,12 @@ pub enum InstallAction {
         /// Installed plist.
         dest: PathBuf,
     },
-    /// Unloads the legacy Python plist with launchd (best-effort).
+    /// Unloads the retired job's plist with launchd (best-effort).
     UnloadLegacy {
         /// Installed plist.
         dest: PathBuf,
     },
-    /// Removes the legacy Python plist.
+    /// Removes the retired job's plist.
     RemoveLegacy {
         /// Installed plist.
         dest: PathBuf,
@@ -138,7 +123,7 @@ pub enum InstallAction {
 }
 
 /// Full install plan: the motor plist goes in, and with
-/// `remove_legacy` the Python job goes out. Pure: tests snapshot it.
+/// `remove_legacy` the retired job goes out. Pure: tests snapshot it.
 #[must_use]
 pub fn install_plan(
     home: &Path,

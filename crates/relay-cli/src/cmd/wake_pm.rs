@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 use relay_avisos::identidad::{destinatario_de, plain};
 use relay_core::entorno::{Entorno, Sistema};
-use relay_engine::despertar_log::registrar;
+use relay_engine::despertar::registrar;
 use relay_harness::harness_opencode::{ApiOpencode, CliApi};
 use relay_harness::sesion::Opencode;
 use relay_harness::sesiones::{self, Error};

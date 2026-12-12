@@ -22,11 +22,11 @@ use std::time::{Duration, Instant};
 
 use relay_core::entorno::Sistema;
 use relay_engine::despertar::{bucle, NoLeido, Puerta};
+use relay_engine::despertar::{cola_log, ids_anunciados, registrar, ruta_log};
 use relay_engine::despertar_ancla::{
     anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, filas_ancla, huella,
     motivo_ancla, MotivoAncla,
 };
-use relay_engine::despertar_log::{cola_log, ids_anunciados, registrar, ruta_log};
 use relay_harness::harness_opencode::{CliApi, OpencodeHarness};
 use relay_harness::sesion::Opencode;
 use relay_harness::Harness;

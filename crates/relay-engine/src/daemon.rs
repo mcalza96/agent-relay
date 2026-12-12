@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use relay_config::{leer_registro, raiz_inbox};
 use relay_core::reloj::FuenteReposo;
+use relay_core::tiempo::instante_de;
 
-use crate::instalacion::{instante_de, DIR_ESTADO};
+use crate::instalacion::DIR_ESTADO;
 use crate::plazos::{Accion, Arriendo, Plazo, Plazos};
 
 /// Default silence before warning the PO, in minutes.

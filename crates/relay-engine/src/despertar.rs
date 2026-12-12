@@ -1,15 +1,13 @@
 //! Wake nucleus: one wake-up per unread batch, decided in pure functions.
-//! Ports `wakeup/wake_core.py`; only `.wakes.log` is touched here.
-//! `_accion_previa` is not ported (dead in production).
+//! Owns `.wakes.log`: stamp codec, tail scan and decision-line queries.
 
 #![forbid(unsafe_code)]
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use fs4::FileExt;
 use relay_harness::Harness;
-
-use crate::despertar_log::{cola_log, leer_log, no_despertable_anunciado, ultimo_despertar};
 
 /// Labels that may wait for the next wake when the mailbox woke recently.
 pub const AGRUPABLES: [&str; 2] = ["aviso", "oportunidades"];
@@ -141,9 +139,8 @@ pub struct Puerta<'a> {
 
 /// Wakes the mailbox session while new unread ids arrive; returns the line.
 ///
-/// Mirrors `bucle_despertar`: each round the caller lists the unread, the
-/// nucleus decides, the harness delivers. One notice per sleeping batch;
-/// busy ends the loop at once.
+/// Each round the caller lists the unread, the nucleus decides, the harness
+/// delivers. One notice per sleeping batch; busy ends the loop at once.
 #[allow(clippy::too_many_arguments)]
 pub fn bucle<H: Harness>(
     root: &Path,
@@ -257,4 +254,122 @@ pub fn bucle<H: Harness>(
             }
         }
     }
+}
+
+/// Tail window for the last-wake scan: the log grows unbounded, the decision
+/// cost stays constant.
+pub const COLA_BYTES: usize = 256 * 1024;
+
+/// `<root>/.wakes.log`.
+#[must_use]
+pub fn ruta_log(root: &Path) -> PathBuf {
+    root.join(".wakes.log")
+}
+
+/// Append one decision line, under an exclusive lock.
+pub fn registrar(
+    root: &Path,
+    pm: &str,
+    que: &str,
+    ahora: f64,
+    desplazamiento_s: i64,
+) -> std::io::Result<()> {
+    let archivo = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(ruta_log(root))?;
+    archivo.lock()?;
+    use std::io::Write;
+    let mut archivo = archivo;
+    let salida = writeln!(archivo, "{} {pm} {que}", estampa(ahora, desplazamiento_s));
+    FileExt::unlock(&archivo)?;
+    salida
+}
+
+/// `2026-12-06 14:11 -0300` from epoch seconds and a zone offset in seconds.
+#[must_use]
+pub fn estampa(ahora: f64, desplazamiento_s: i64) -> String {
+    let instante = ahora + desplazamiento_s as f64;
+    let (anyo, mes, dia) =
+        relay_core::tiempo::civil_desde_dias(instante.div_euclid(86_400.0) as i64);
+    let resto_dia = instante.rem_euclid(86_400.0) as u32;
+    let signo = if desplazamiento_s < 0 { '-' } else { '+' };
+    let resto = desplazamiento_s.abs();
+    let (zh, zm) = (resto / 3_600, resto % 3_600 / 60);
+    format!(
+        "{anyo:04}-{mes:02}-{dia:02} {:02}:{:02} {signo}{zh:02}{zm:02}",
+        resto_dia / 3_600,
+        resto_dia % 3_600 / 60
+    )
+}
+
+/// Whitespace fields of one log line.
+fn campos(linea: &str) -> Vec<&str> {
+    linea.split_whitespace().collect()
+}
+
+/// The line belongs to this mailbox (`<fecha> <hora> <zona> <pm> ...`).
+fn del_buzon(partes: &[&str], pm: &str) -> bool {
+    partes.len() > 6 && partes[3] == pm
+}
+
+/// Ids a previous wake already announced to `sid` (never twice per message).
+#[must_use]
+pub fn ids_anunciados(contenido: &str, pm: &str, sid: &str) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    for linea in contenido.lines() {
+        let partes = campos(linea);
+        if del_buzon(&partes, pm) && partes[4] == "woke" && partes[5] == sid {
+            ids.extend(partes[7..].iter().map(|s| (*s).to_string()));
+        }
+    }
+    ids
+}
+
+/// Whether the `skipped: <sid> no despertable` mark is already logged.
+#[must_use]
+pub fn no_despertable_anunciado(contenido: &str, pm: &str, sid: &str) -> bool {
+    contenido.lines().any(|linea| {
+        let partes = campos(linea);
+        del_buzon(&partes, pm) && partes[4] == "skipped:" && partes[5] == sid && partes[6] == "no"
+    })
+}
+
+/// Epoch of the last `woke` of this mailbox, scanning only the tail.
+#[must_use]
+pub fn ultimo_despertar(cola: &[u8], pm: &str) -> Option<f64> {
+    let texto = String::from_utf8_lossy(cola);
+    for linea in texto.lines().rev() {
+        let partes = campos(linea);
+        if del_buzon(&partes, pm) && partes[4] == "woke" {
+            if let Some(ts) = relay_core::tiempo::parsear_estampa(&partes[..3].join(" ")) {
+                return Some(ts);
+            }
+        }
+    }
+    None
+}
+
+/// Last bytes of the log (a possibly split first line drops whole).
+#[must_use]
+pub fn cola_log(contenido: &[u8]) -> &[u8] {
+    if contenido.len() <= COLA_BYTES {
+        return contenido;
+    }
+    let corte = contenido.len() - COLA_BYTES;
+    let inicio = contenido[corte..]
+        .iter()
+        .position(|b| *b == b'\n')
+        .map_or(contenido.len(), |p| corte + p + 1);
+    &contenido[inicio.min(contenido.len())..]
+}
+
+/// Raw log bytes (`[]` when the mailbox never woke).
+fn leer_bytes_log(root: &Path) -> Vec<u8> {
+    std::fs::read(ruta_log(root)).unwrap_or_default()
+}
+
+/// Whole log text (`""` when the mailbox never woke).
+fn leer_log(root: &Path) -> String {
+    String::from_utf8_lossy(&leer_bytes_log(root)).into_owned()
 }

@@ -247,7 +247,7 @@ pub(crate) fn iso_con_offset(epoca: f64, off_min: i32) -> String {
     let total = (epoca as i64) + off_min as i64 * 60;
     let dias = total.div_euclid(86400);
     let resto = total.rem_euclid(86400);
-    let (y, mes, d) = relay_core::entorno::civil_desde_dias(dias);
+    let (y, mes, d) = relay_core::tiempo::civil_desde_dias(dias);
     let (hh, mm, ss) = (resto / 3600, (resto % 3600) / 60, resto % 60);
     let signo = if off_min < 0 { '-' } else { '+' };
     let off = off_min.abs();

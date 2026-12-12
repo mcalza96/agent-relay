@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use relay_core::entorno::{Entorno, Sistema};
-use relay_engine::despertar_log::registrar;
+use relay_engine::despertar::registrar;
 use relay_harness::harness_opencode::{CliApi, OpencodeHarness};
 use relay_harness::sesion::Opencode;
 use relay_harness::sesiones_decision::should_rotate;
