@@ -127,3 +127,23 @@ fn depende_a_fantasma_sigue_rechazando() {
         "fila intacta"
     );
 }
+
+/// `status <writer> --help` and a writer with too few args print usage
+/// (exit 2) instead of panicking on an out-of-range slice.
+#[test]
+fn writers_with_help_or_missing_args_print_usage_without_panicking() {
+    for sub in ["alta", "marcar", "reactivar", "depende", "reasignar"] {
+        for resto in [vec!["--help"], vec![], vec!["/no/such/gestion"]] {
+            let mut args = vec!["status", sub];
+            args.extend(resto.iter().copied());
+            let out = Command::new(binario())
+                .args(&args)
+                .output()
+                .expect("relay status");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(!err.contains("panicked"), "{args:?} panicked: {err}");
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+            assert!(err.contains("uso"), "{args:?} without usage: {err}");
+        }
+    }
+}
