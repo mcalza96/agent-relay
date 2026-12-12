@@ -377,3 +377,38 @@ fn a_squash_merged_pr_closes_on_the_forge_word() -> Result<(), String> {
     assert_eq!(m.recibo()["status"], "closed");
     Ok(())
 }
+
+/// DESCARTE-LIBERA-TARGET: an already-closed close keeps the worktree and
+/// still sheds its `target/`, reporting the bytes in the command output
+/// without rewriting the stored receipt.
+#[test]
+fn an_already_closed_close_keeps_the_worktree_and_sheds_target() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let sha = m.integrar()?;
+    // An old close that kept its worktree: closed receipt, tree still here.
+    let mut recibo = m.recibo();
+    recibo["status"] = json!("closed");
+    recibo["verified"] = json!(sha);
+    std::fs::write(
+        m.root.join(".lanzar").join(format!("{ID}.delivery")),
+        recibo.to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(m.dir.join("target")).map_err(|e| e.to_string())?;
+    std::fs::write(m.dir.join("target").join("blob.o"), vec![0u8; 300])
+        .map_err(|e| e.to_string())?;
+    std::fs::write(m.dir.join("codigo.rs"), b"code").map_err(|e| e.to_string())?;
+    let (rc, salida) = m.cerrar(&sha);
+    assert_eq!(rc, 0, "{salida}");
+    let v: Value =
+        serde_json::from_str(salida.lines().next().unwrap_or("null")).map_err(|e| e.to_string())?;
+    assert!(
+        v["target_liberado"].as_u64().is_some_and(|n| n >= 300),
+        "{v}"
+    );
+    assert!(!m.dir.join("target").exists(), "target goes");
+    assert!(m.dir.join("codigo.rs").is_file(), "code stays");
+    assert!(m.dir.exists(), "the worktree stays");
+    assert_eq!(m.recibo(), recibo, "the stored closed receipt is untouched");
+    Ok(())
+}

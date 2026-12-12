@@ -294,7 +294,7 @@ pub fn run(root: &str, sesion: &str) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{firmas, lecturas};
+    use super::{comandos, firmas, lecturas, texto_usuario};
 
     #[test]
     fn reads_and_signatures_parse_like_the_python_patterns() {
@@ -308,5 +308,36 @@ mod tests {
             vec!["PM-calidad".to_string()]
         );
         assert!(firmas("inbox.py sender --from PM-x").is_empty());
+    }
+
+    /// Characterization of the Python readers in the deleted
+    /// `scripts/wakeup/sessions.py` (`_texto_usuario`, `_commands`):
+    /// stored user-message text and the shell commands it ran.
+    #[test]
+    fn stored_message_text_and_commands_match_the_python_readers() {
+        // `text` wins; an empty `text` falls back to the content parts.
+        assert_eq!(
+            texto_usuario(r#"{"text":"hola","content":[{"text":"x"}]}"#),
+            "hola"
+        );
+        assert_eq!(
+            texto_usuario(r#"{"text":"","content":[{"text":"a"},{"text":"b"},7]}"#),
+            "ab"
+        );
+        // Not JSON: the raw row text, like the Python fallback.
+        assert_eq!(texto_usuario("plain prompt"), "plain prompt");
+        // JSON that is not an object reads as empty.
+        assert_eq!(texto_usuario("[1,2]"), "");
+        assert_eq!(texto_usuario("{}"), "");
+
+        // Only string tool-input commands of content parts are collected.
+        assert_eq!(
+            comandos(
+                r#"{"content":[{"state":{"input":{"command":"ls"}}},{"state":{}},"x",{"state":{"input":{"command":3}}}]}"#
+            ),
+            vec!["ls".to_string()]
+        );
+        assert!(comandos("not json").is_empty());
+        assert!(comandos(r#"{"content":{}}"#).is_empty());
     }
 }

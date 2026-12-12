@@ -1,8 +1,11 @@
 //! Esquema y apertura de `eventos.db` (SQLite WAL, escritor unico).
 //!
 //! Tablas: `eventos` (append-only, `origen UNIQUE`), `pedidos` (proyeccion) y
-//! `outbox` (avisos idempotentes por `clave`) y `obligaciones` (vencimientos
-//! que `relay avisos pasar` escala una vez). Ningun otro crate escribe aqui.
+//! `outbox` (avisos idempotentes por `clave`). Ningun otro crate escribe aqui.
+//!
+//! The retired `obligaciones` table (COMPROMISO-C1B) is no longer created:
+//! existing databases keep the orphan table as inert data; nothing migrates
+//! or drops it.
 //!
 //! `ticket`/`pr` son generadas e indexadas de `eventos`; `v_pedido`,
 //! `v_ticket`, `v_pr` y `v_pendientes` listan sus columnas. `ESQUEMA` las
@@ -71,16 +74,6 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("destinatario", "destino"),
             Columna("cuerpo", "aviso en JSON"),
             Columna("entregado_ts", "NULL si pendiente"),
-        ],
-    ),
-    Objeto(
-        "obligaciones",
-        "vencimientos",
-        &[
-            Columna("pedido", "pedido obligado"),
-            Columna("dueno", "rol que cumple"),
-            Columna("nominal", "que vence"),
-            Columna("abierta_ts", "apertura"),
         ],
     ),
     Objeto(
@@ -153,9 +146,6 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("actor", "quien emitio"),
             Columna("ts", "momento del hecho"),
             Columna("origen", "origen del hecho"),
-            Columna("dueno", "rol obligado"),
-            Columna("nominal", "que vence"),
-            Columna("abierta_ts", "apertura"),
         ],
     ),
     Objeto(
@@ -198,13 +188,6 @@ CREATE TABLE IF NOT EXISTS outbox(
   destinatario TEXT NOT NULL,
   cuerpo TEXT NOT NULL,
   entregado_ts TEXT
-);
-CREATE TABLE IF NOT EXISTS obligaciones(
-  pedido TEXT NOT NULL,
-  dueno TEXT NOT NULL,
-  nominal TEXT NOT NULL,
-  abierta_ts TEXT NOT NULL,
-  PRIMARY KEY(pedido, dueno, nominal)
 );
 CREATE TABLE IF NOT EXISTS encargos(
   para TEXT NOT NULL,
@@ -253,7 +236,7 @@ CREATE INDEX IF NOT EXISTS idx_recibos_linea
 const DDL_VISTAS: &str = "
 CREATE VIEW v_pedido AS SELECT id, pedido, ticket, intento, tipo, pr, actor, ts, origen FROM eventos;
 CREATE VIEW v_ticket AS SELECT e.id AS evento_id, e.pedido AS pedido, e.ticket AS ticket, e.intento AS intento, e.tipo AS tipo, e.pr AS pr, e.actor AS actor, e.ts AS ts, e.origen AS origen, json_extract(p.datos, '$.estado') AS estado FROM eventos e LEFT JOIN pedidos p ON p.id = e.pedido;
-CREATE VIEW v_pr AS SELECT e.id AS evento_id, e.pedido AS pedido, e.pr AS pr, e.tipo AS tipo, e.actor AS actor, e.ts AS ts, e.origen AS origen, o.dueno AS dueno, o.nominal AS nominal, o.abierta_ts AS abierta_ts FROM eventos e LEFT JOIN obligaciones o ON o.pedido = e.pedido WHERE e.pr IS NOT NULL;
+CREATE VIEW v_pr AS SELECT e.id AS evento_id, e.pedido AS pedido, e.pr AS pr, e.tipo AS tipo, e.actor AS actor, e.ts AS ts, e.origen AS origen FROM eventos e WHERE e.pr IS NOT NULL;
 CREATE VIEW v_pendientes AS SELECT para, id, de, abierta_ts, objeto, desde, head FROM encargos WHERE cerrada_ts IS NULL;
 ";
 

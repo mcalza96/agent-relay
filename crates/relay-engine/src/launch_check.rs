@@ -864,7 +864,7 @@ fn intervalo_gate(fila: &Value) -> Option<(f64, f64)> {
 
 /// Epoch seconds of an ISO-8601 start (`fromisoformat` output, `Z` or numeric
 /// offset, optional fraction); `None` on anything else.
-fn epoch_segundos(inicio: &str) -> Option<f64> {
+pub(crate) fn epoch_segundos(inicio: &str) -> Option<f64> {
     let (fecha, resto) = inicio.split_once('T')?;
     let mut f = fecha.split('-');
     let (anio, mes, dia): (i64, i64, i64) = (

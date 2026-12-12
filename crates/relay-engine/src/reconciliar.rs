@@ -281,7 +281,7 @@ fn en_gracia(datos: &Value, ahora: f64, gracia_s: f64) -> bool {
     let mergeado = texto(datos, "merged_at")
         .or_else(|| datos.get("observado").and_then(|o| texto(o, "merged_at")));
     mergeado
-        .and_then(relay_avisos::obligaciones::epoch_of)
+        .and_then(relay_core::epoch_of)
         .is_some_and(|cuando| ahora - (cuando as f64) < gracia_s)
 }
 

@@ -57,8 +57,8 @@ fn auto_importar(base: &mut Connection) -> Result<(), Error> {
 }
 
 /// Persists one applied transition inside the caller's transaction: event
-/// row, projection, notices to `outbox` and opened obligations. Shared by
-/// `registrar` and the typed cohort of `proyectar_recibo` (EVENTOS-T1).
+/// row, projection and notices to `outbox`. Shared by `registrar` and the
+/// typed cohort of `proyectar_recibo` (EVENTOS-T1).
 pub(crate) fn escribir(
     tx: &rusqlite::Transaction<'_>,
     evento: &Evento,
@@ -110,15 +110,6 @@ pub(crate) fn escribir(
                     "INSERT OR IGNORE INTO outbox(clave, destinatario, cuerpo, entregado_ts)
                      VALUES(?1, ?2, ?3, NULL)",
                     params![clave, destinatario, cuerpo],
-                )?;
-            }
-            Efecto::Obligacion { dueno, vence } => {
-                // Each nominal opens at most once per order: the state table
-                // only emits it on entry, so the first opening stands.
-                tx.execute(
-                    "INSERT OR IGNORE INTO obligaciones(pedido, dueno, nominal, abierta_ts)
-                     VALUES(?1, ?2, ?3, ?4)",
-                    params![evento.pedido().as_str(), dueno, vence, ts],
                 )?;
             }
             Efecto::PublicarEstado { head, verde } => {

@@ -107,6 +107,51 @@ pub fn remove_build_dirs(worktree: &Path, dirs: &[String]) -> Vec<String> {
     removed
 }
 
+/// Bytes under `dir`, ignoring errors and never following symlinks (a
+/// linked `target` pointing outside the worktree must never count outside
+/// bytes, nor be removed below).
+fn dir_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    for entry in rd.flatten() {
+        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        } else if meta.is_dir() {
+            total = total.saturating_add(dir_bytes(&entry.path()));
+        } else {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
+}
+
+/// Frees `<worktree>/target` (DESCARTE-LIBERA-TARGET) and reports the bytes
+/// gone, best-effort: a missing `target`, a file or symlink in its place,
+/// or any IO error frees nothing and reports zero, never failing the
+/// caller. Only `target` directly under the worktree goes; anything else —
+/// tracked code included — stays.
+#[must_use]
+pub fn liberar_target(worktree: &Path) -> u64 {
+    let target = worktree.join("target");
+    let Ok(meta) = std::fs::symlink_metadata(&target) else {
+        return 0;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return 0;
+    }
+    let bytes = dir_bytes(&target);
+    if std::fs::remove_dir_all(&target).is_ok() {
+        bytes
+    } else {
+        0
+    }
+}
+
 /// Temp dirs of one request: entries under `tmp` carrying the request id
 /// in the name.
 #[must_use]

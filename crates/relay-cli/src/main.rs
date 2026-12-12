@@ -862,6 +862,11 @@ fn main() {
         // RUST-41: `gate --payload-json` enables bridge mode (same signature).
         "gate" => {
             let args = remaining(&matches, subcommand);
+            // PY-RESIDUO-GATE-ADAPTERS: native Python unittest runner
+            // as a gate phase (`relay gate python-unittest ...`).
+            if args.first().map(String::as_str) == Some("python-unittest") {
+                tiempos::salir(gate::python_unittest(&args[1..]));
+            }
             if args.iter().any(|a| a == "--payload-json") {
                 tiempos::salir(gate::ejecutar(&args));
             }

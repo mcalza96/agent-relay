@@ -148,7 +148,7 @@ fn gracia_se_respeta() {
         "P1",
         json!({"pr_head": SHA, "merged_at": "2025-12-06T05:46:00Z"}),
     );
-    let ahora = relay_avisos::obligaciones::epoch_of("2025-12-06T05:50:00Z").unwrap() as f64;
+    let ahora = relay_core::epoch_of("2025-12-06T05:50:00Z").unwrap() as f64;
     assert!(decidir(&[reciente], &doble(), ahora, GRACIA_S).is_empty());
     let viejo = recibo(
         "P1",
