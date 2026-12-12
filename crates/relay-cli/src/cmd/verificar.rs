@@ -125,24 +125,24 @@ pub(crate) fn registrados(raiz_gestion: &Path) -> Vec<Fila> {
     .iter()
     .filter(|v| v.is_object())
     .map(|v| Fila {
-                        sesion: v
-                            .get("sesion")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_string),
-                        buzon: v
-                            .get("buzon")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_string),
-                        hash: v
-                            .get("hash")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_string),
-                        harness: v
-                            .get("harness")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_string),
-                    })
-                    .collect()
+        sesion: v
+            .get("sesion")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+        buzon: v
+            .get("buzon")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+        hash: v
+            .get("hash")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+        harness: v
+            .get("harness")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+    })
+    .collect()
 }
 
 /// Archived session ids (`.sesiones/YYYY-MM/*.jsonl.gz` on disk).

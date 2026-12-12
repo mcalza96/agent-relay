@@ -142,7 +142,10 @@ fn build_event(
                 .get("sesion")
                 .and_then(|v| v.as_str())
                 .map(str::to_string),
-            nota: data.get("nota").and_then(|v| v.as_str()).map(str::to_string),
+            nota: data
+                .get("nota")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
         }),
         "EncoladaMerge" => Ok(Evento::EncoladaMerge {
             pedido,

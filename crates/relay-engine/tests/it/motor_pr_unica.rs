@@ -168,7 +168,10 @@ fn misma_rama_se_reutiliza_sin_crear_ni_cerrar() {
 #[test]
 fn otro_pedido_vivo_o_lanzado_sin_recibo_rechaza_y_no_crea() {
     for (ids, recibos) in [
-        (vec![(A, TICKET, "delivered")], vec![recibo(A, TICKET, "delivered")]),
+        (
+            vec![(A, TICKET, "delivered")],
+            vec![recibo(A, TICKET, "delivered")],
+        ),
         (vec![], vec![]),
     ] {
         let c = caja(&ids);

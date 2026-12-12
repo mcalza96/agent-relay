@@ -21,7 +21,14 @@ fn entrega(id: &str) -> Entrega {
 #[test]
 fn forge_close_marks_the_ticket_closed_without_a_merge_in_main() {
     // CUT (S6): the `trailer_closed` parameter is gone; `pr_closed` stays.
-    let (derivado, _) = derivar("T-1", "reported 2026-12-09", &[entrega("T-1--a")], &[], 1, true);
+    let (derivado, _) = derivar(
+        "T-1",
+        "reported 2026-12-09",
+        &[entrega("T-1--a")],
+        &[],
+        1,
+        true,
+    );
     assert_eq!(derivado, "closed");
 }
 
@@ -29,6 +36,13 @@ fn forge_close_marks_the_ticket_closed_without_a_merge_in_main() {
 fn without_forge_close_or_merge_the_ticket_stays_reported() {
     // CUT (S6): no trailer input can close this any more.
     let lanz: Vec<Lanzamiento> = Vec::new();
-    let (derivado, _) = derivar("T-1", "reported 2026-12-09", &[entrega("T-1--a")], &lanz, 1, false);
+    let (derivado, _) = derivar(
+        "T-1",
+        "reported 2026-12-09",
+        &[entrega("T-1--a")],
+        &lanz,
+        1,
+        false,
+    );
     assert_eq!(derivado, "reported");
 }

@@ -660,9 +660,8 @@ pub fn firmas_de_pr(base: &Connection, pr: i64) -> Result<Vec<Value>, Error> {
 ///
 /// FUENTE-UNICA-S6: replaces the `.sesiones/registro.jsonl` walk.
 pub fn sesiones(base: &Connection) -> Result<Vec<Value>, Error> {
-    let mut consulta = base.prepare(
-        "SELECT sesion, rol, hash, buzon, harness FROM sesiones ORDER BY rowid",
-    )?;
+    let mut consulta =
+        base.prepare("SELECT sesion, rol, hash, buzon, harness FROM sesiones ORDER BY rowid")?;
     let filas = consulta.query_map([], |fila| {
         let sesion: String = fila.get(0)?;
         let rol: String = fila.get(1)?;
@@ -737,10 +736,7 @@ pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> 
         .unwrap_or_default()
         .into_iter()
         .filter_map(|fila| {
-            let id = fila
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::to_string);
+            let id = fila.get("id").and_then(Value::as_str).map(str::to_string);
             id.map(|id| (id, fila))
         })
         .collect();
@@ -754,9 +750,7 @@ pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> 
             .to_string();
         if let Some(fila) = tabla.get(id.as_str()) {
             let mut mezcla = linea.clone();
-            if let (Some(destino), Some(origen)) =
-                (mezcla.as_object_mut(), fila.as_object())
-            {
+            if let (Some(destino), Some(origen)) = (mezcla.as_object_mut(), fila.as_object()) {
                 for (k, v) in origen {
                     destino.insert(k.clone(), v.clone());
                 }

@@ -66,10 +66,12 @@ pub(crate) fn session_busy(session: &str) -> Option<bool> {
     });
     // Single line by design: the single-writer ratchet (`single_writer.rs`)
     // sanctions read-only opens only when `SQLITE_OPEN_READ_ONLY` shares
-    // the `open_with_flags` line. This opens the external harness mirror,
-    // never the event store.
-    let conn = rusqlite::Connection::open_with_flags(Path::new(&db), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-    .ok()?;
+    // the `open_with_flags` line, and rustfmt keeps a line under 100 cols
+    // whole — hence the short paths. This opens the external harness
+    // mirror, never the event store.
+    use rusqlite::{Connection, OpenFlags};
+    let conn =
+        Connection::open_with_flags(Path::new(&db), OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     conn.query_row(
         "select time_busy, time_idle from session_v2 where id = ?1",
         [session],

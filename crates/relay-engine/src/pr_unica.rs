@@ -42,14 +42,8 @@ fn marcar_superado(root: &Path, pedido: &str, nombre: &str) -> Result<(), String
             )
         })
         || relay_log::receipt_at(root, pedido)
-            .and_then(|d| {
-                d.get("status")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-            .is_some_and(|e| {
-                relay_request::recibo_escritor::rechazar(Some(&e), None).is_some()
-            });
+            .and_then(|d| d.get("status").and_then(Value::as_str).map(str::to_string))
+            .is_some_and(|e| relay_request::recibo_escritor::rechazar(Some(&e), None).is_some());
     let mut datos = Map::new();
     datos.insert("superseded_by".into(), json!(nombre));
     datos.insert("causa".into(), json!(causa));

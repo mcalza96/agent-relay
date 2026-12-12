@@ -98,16 +98,13 @@ pub fn head_registrado(root: &Path, pr: u64) -> Result<Option<String>, String> {
 /// file rows, deduped ([`relay_log::firmas_todas`], FUENTE-UNICA-S6).
 #[must_use]
 pub fn firmas_de_pr(gestion: &Path, pr: u64) -> Vec<serde_json::Map<String, serde_json::Value>> {
-    relay_log::firmas_todas(
-        base_si_hay(&gestion.join("inbox")).as_ref(),
-        gestion,
-    )
-    .into_iter()
-    .filter(|f| {
-        f.get("pr")
-            .and_then(|n| n.as_u64().or_else(|| n.as_i64().map(|i| i as u64)))
-            == Some(pr)
-    })
-    .filter_map(|f| f.as_object().cloned())
-    .collect()
+    relay_log::firmas_todas(base_si_hay(&gestion.join("inbox")).as_ref(), gestion)
+        .into_iter()
+        .filter(|f| {
+            f.get("pr")
+                .and_then(|n| n.as_u64().or_else(|| n.as_i64().map(|i| i as u64)))
+                == Some(pr)
+        })
+        .filter_map(|f| f.as_object().cloned())
+        .collect()
 }

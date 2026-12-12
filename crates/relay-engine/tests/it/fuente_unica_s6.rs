@@ -167,10 +167,7 @@ fn signature_readers_serve_the_recorded_event() {
     let filas = relay_request::recibos::firmas_de_pr(&c.gestion, 7);
     assert_eq!(filas.len(), 1);
     assert_eq!(filas[0].get("sha").and_then(Value::as_str), Some(SHA));
-    assert!(relay_engine::vida_lecturas::firmado(
-        &c.gestion,
-        &json!(7)
-    ));
+    assert!(relay_engine::vida_lecturas::firmado(&c.gestion, &json!(7)));
 }
 
 #[test]

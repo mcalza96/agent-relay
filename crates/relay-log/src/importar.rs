@@ -431,10 +431,7 @@ fn planificar(raiz_inbox: &Path) -> Result<Plan, Error> {
         &sesiones.join("aprobaciones.jsonl"),
         ".sesiones/aprobaciones.jsonl",
     )?;
-    let registro = lineas(
-        &sesiones.join("registro.jsonl"),
-        ".sesiones/registro.jsonl",
-    )?;
+    let registro = lineas(&sesiones.join("registro.jsonl"), ".sesiones/registro.jsonl")?;
     let en_log = ids_en_log(&lanzar.join("log"));
     let mut plan = Plan::default();
     let mut recibos: BTreeMap<String, (Value, String)> = BTreeMap::new();

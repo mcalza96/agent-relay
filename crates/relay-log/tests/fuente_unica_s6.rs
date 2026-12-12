@@ -85,10 +85,7 @@ fn native_signature_answers_with_signer_and_pr() {
     let firmas = valor(relay_log::firmas(&base));
     assert_eq!(firmas.len(), 1);
     assert_eq!(firmas[0].get("pr").and_then(Value::as_i64), Some(7));
-    assert_eq!(
-        firmas[0].get("sha").and_then(Value::as_str),
-        Some(HEAD)
-    );
+    assert_eq!(firmas[0].get("sha").and_then(Value::as_str), Some(HEAD));
     assert_eq!(firmas[0].get("por").and_then(Value::as_str), Some("po"));
     assert_eq!(
         firmas[0].get("harness").and_then(Value::as_str),
@@ -120,7 +117,7 @@ fn signature_backfill_answers_with_signer() {
         gestion.join(".sesiones").join("aprobaciones.jsonl"),
         format!(
             "{}\n",
-json!({
+            json!({
                 "pr": 7, "sha": HEAD, "por": "po",
                 "fecha": "2026-12-10T00:00:00Z",
                 "harness": "opencode", "sesion": "ses-s6", "nota": "ok",
@@ -144,10 +141,7 @@ json!({
         registrada.get("harness").and_then(Value::as_str),
         Some("opencode")
     );
-    assert_eq!(
-        registrada.get("nota").and_then(Value::as_str),
-        Some("ok")
-    );
+    assert_eq!(registrada.get("nota").and_then(Value::as_str), Some("ok"));
 }
 
 /// The session writer upserts by (`sesion`, `rol`); the reader answers
@@ -200,7 +194,7 @@ fn session_backfill_answers_registry_rows() {
         gestion.join(".sesiones").join("registro.jsonl"),
         format!(
             "{}\n{}\n",
-json!({"rol": "dev", "hash": "abc", "buzon": Value::Null,
+            json!({"rol": "dev", "hash": "abc", "buzon": Value::Null,
                   "harness": "opencode", "sesion": "ses-1"}),
             json!({"sesion": "ses-huerfana"}),
         ),
@@ -252,10 +246,14 @@ fn union_launch_records_merge_file_and_table_per_id() {
         ),
     ));
     let mut base = valor(conectar(&ruta_db(&raiz)));
-    escribir(&mut base, &raiz, &json!({
-        "id": ID, "ticket": "S6", "session": "ses-s6",
-        "status": "delivered", "commit": HEAD,
-    }));
+    escribir(
+        &mut base,
+        &raiz,
+        &json!({
+            "id": ID, "ticket": "S6", "session": "ses-s6",
+            "status": "delivered", "commit": HEAD,
+        }),
+    );
     let todos = relay_log::lanzamientos_todos(
         relay_log::connect_if_present(&ruta_db(&raiz)).as_ref(),
         &raiz,
@@ -273,10 +271,7 @@ fn union_launch_records_merge_file_and_table_per_id() {
         todos[0].get("status").and_then(Value::as_str),
         Some("delivered")
     );
-    assert_eq!(
-        todos[0].get("commit").and_then(Value::as_str),
-        Some(HEAD)
-    );
+    assert_eq!(todos[0].get("commit").and_then(Value::as_str), Some(HEAD));
 }
 
 /// File-only records fill the gaps of a partial table instead of vanishing
@@ -296,9 +291,13 @@ fn union_launch_records_keep_file_only_ids() {
         ),
     ));
     let mut base = valor(conectar(&ruta_db(&raiz)));
-    escribir(&mut base, &raiz, &json!({
-        "id": ID, "ticket": "S6", "session": "ses-s6", "status": "lanzado",
-    }));
+    escribir(
+        &mut base,
+        &raiz,
+        &json!({
+            "id": ID, "ticket": "S6", "session": "ses-s6", "status": "lanzado",
+        }),
+    );
     let todos = relay_log::lanzamientos_todos(
         relay_log::connect_if_present(&ruta_db(&raiz)).as_ref(),
         &raiz,
@@ -346,8 +345,7 @@ fn union_signatures_dedupe_and_fill_gaps() {
     let gestion = raiz.parent().unwrap();
     valor(std::fs::create_dir_all(gestion.join(".sesiones")));
     let fila = |pr: i64, por: &str| {
-        json!({"pr": pr, "sha": HEAD, "por": por, "fecha": "2026-12-10T00:00:00Z"})
-            .to_string()
+        json!({"pr": pr, "sha": HEAD, "por": por, "fecha": "2026-12-10T00:00:00Z"}).to_string()
     };
     valor(std::fs::write(
         raiz.join(".lanzar").join(format!("{ID}.delivery")),
@@ -360,8 +358,7 @@ fn union_signatures_dedupe_and_fill_gaps() {
     let ruta = ruta_db(&raiz);
     let mut base = valor(conectar(&ruta));
     valor(importar(&mut base, &raiz));
-    let base_tras_importar =
-        relay_log::connect_if_present(&ruta_db(&raiz)).expect("base");
+    let base_tras_importar = relay_log::connect_if_present(&ruta_db(&raiz)).expect("base");
     let antes = relay_log::firmas_todas(Some(&base_tras_importar), gestion);
     // The recorded row is one row, not two (no file+event double).
     assert_eq!(
@@ -376,8 +373,7 @@ fn union_signatures_dedupe_and_fill_gaps() {
         gestion.join(".sesiones").join("aprobaciones.jsonl"),
         format!("{}\n{}\n", fila(7, "po"), fila(7, "tecnica")),
     ));
-    let base_tras_importar =
-        relay_log::connect_if_present(&ruta_db(&raiz)).expect("base");
+    let base_tras_importar = relay_log::connect_if_present(&ruta_db(&raiz)).expect("base");
     let despues = relay_log::firmas_todas(Some(&base_tras_importar), gestion);
     assert!(
         despues
@@ -396,8 +392,7 @@ fn union_sessions_dedupe_and_fill_gaps() {
     valor(std::fs::create_dir_all(raiz.join(".lanzar")));
     let gestion = raiz.parent().unwrap();
     valor(std::fs::create_dir_all(gestion.join(".sesiones")));
-    let fila =
-        |sesion: &str| json!({"rol": "dev", "sesion": sesion}).to_string();
+    let fila = |sesion: &str| json!({"rol": "dev", "sesion": sesion}).to_string();
     valor(std::fs::write(
         gestion.join(".sesiones").join("registro.jsonl"),
         format!("{}\n", fila("ses-1")),
@@ -405,16 +400,14 @@ fn union_sessions_dedupe_and_fill_gaps() {
     let ruta = ruta_db(&raiz);
     let mut base = valor(conectar(&ruta));
     valor(importar(&mut base, &raiz));
-    let base_tras_importar =
-        relay_log::connect_if_present(&ruta_db(&raiz)).expect("base");
+    let base_tras_importar = relay_log::connect_if_present(&ruta_db(&raiz)).expect("base");
     let antes = relay_log::sesiones_todas(Some(&base_tras_importar), gestion);
     assert_eq!(antes.len(), 1);
     valor(std::fs::write(
         gestion.join(".sesiones").join("registro.jsonl"),
         format!("{}\n{}\n", fila("ses-1"), fila("ses-2")),
     ));
-    let base_tras_importar =
-        relay_log::connect_if_present(&ruta_db(&raiz)).expect("base");
+    let base_tras_importar = relay_log::connect_if_present(&ruta_db(&raiz)).expect("base");
     let despues = relay_log::sesiones_todas(Some(&base_tras_importar), gestion);
     assert_eq!(despues.len(), 2);
     assert!(

@@ -1209,8 +1209,7 @@ impl<'a> Registrar<'a> {
                 continue;
             }
             let estado = texto(vista, "status").unwrap_or("");
-            if estado != "superseded"
-                && !FINAL.contains(&relay_log::consultas::normalizar(estado))
+            if estado != "superseded" && !FINAL.contains(&relay_log::consultas::normalizar(estado))
             {
                 continue;
             }

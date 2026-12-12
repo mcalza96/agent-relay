@@ -275,9 +275,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
             // queued on a satisfied policy), so skipping loses no signer.
             let cubierta = relay_log::proyeccion::leer(&base, &pid)
                 .map_err(|e| e.to_string())?
-                .is_some_and(|p| {
-                    *p.estado() == relay_core::estado::Estado::EnColaMerge
-                })
+                .is_some_and(|p| *p.estado() == relay_core::estado::Estado::EnColaMerge)
                 && relay_log::firmada_cubre(&base, &id, a.sha).map_err(|e| e.to_string())?;
             if cubierta {
                 continue;
