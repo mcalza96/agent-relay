@@ -323,11 +323,12 @@ mod tests {
     /// Without a project zipapp the dev and PM commands name the skill's
     /// native binary: `scripts/relay.py` is gone.
     #[test]
-    fn relay_for_a_project_without_zipapp_is_the_native_binary() {
-        let dir = tempfile::tempdir().expect("tempdir");
+    fn relay_for_a_project_without_zipapp_is_the_native_binary() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
         let relay = super::relay_para(dir.path());
         assert!(relay.trim_matches('\'').ends_with("/bin/relay"), "{relay}");
         assert!(!relay.contains("python"), "{relay}");
+        Ok(())
     }
 
     #[test]
