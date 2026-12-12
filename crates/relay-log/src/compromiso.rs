@@ -565,6 +565,32 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
     Ok(avance)
 }
 
+/// Whether the relaunch chain of the superseded request `id` ended: its last
+/// `superseded_by` link is a request in a final state. A broken or cyclic
+/// chain counts as alive (fail-closed: the PR stays owed).
+fn cadena_termino(base: &Connection, id: &str) -> Result<bool, Error> {
+    let mut actual = id.to_string();
+    for _ in 0..32 {
+        let fila: Option<(String, Option<String>)> = base
+            .query_row(
+                "SELECT COALESCE(json_extract(datos, '$.status'), ''),
+                        json_extract(datos, '$.superseded_by')
+                 FROM recibos WHERE id = ?1",
+                params![actual],
+                |f| Ok((f.get(0)?, f.get(1)?)),
+            )
+            .optional()?;
+        let Some((status, siguiente)) = fila else {
+            return Ok(false);
+        };
+        match siguiente.filter(|n| !n.is_empty()) {
+            Some(n) if crate::consultas::normalizar(&status) == "superseded" => actual = n,
+            _ => return Ok(FINALES.contains(&crate::consultas::normalizar(&status))),
+        }
+    }
+    Ok(false)
+}
+
 /// The PR's outcome read from the current `recibos` projection, not from
 /// events after the watermark: a PR whose requests all ended before the
 /// commitment opened (merged, then a stale red row reopened it), or whose
@@ -603,9 +629,18 @@ fn vigente_pr(
         return Ok(None);
     }
     // Same ends as the event path: a superseded request (relaunch in flight)
-    // still owes its PR.
+    // still owes its PR, until the relaunch chain itself ends (12-12: #1618
+    // replaced by #1642, merged, kept escalating to the owner).
     let fin = |s: &str| FINALES.contains(&crate::consultas::normalizar(s));
-    let vivas: Vec<_> = propias.iter().filter(|(_, s, _, _)| !fin(s)).collect();
+    let mut vivas = Vec::new();
+    for fila in &propias {
+        let (id, s, _, _) = fila;
+        if !fin(s)
+            && !(crate::consultas::normalizar(s) == "superseded" && cadena_termino(base, id)?)
+        {
+            vivas.push(fila);
+        }
+    }
     if vivas.is_empty() {
         let (pedido, status, _, _) = &propias[0];
         return Ok(Some(format!(
