@@ -27,6 +27,7 @@ fn tablero(recibos: Vec<(&str, &str, &str)>, lanzamientos: Vec<(&str, &str)>) ->
     }
     Tablero {
         filas: Vec::new(),
+        decisiones: BTreeMap::new(),
         recibos: rs,
         lanzamientos: ls,
         vivos,

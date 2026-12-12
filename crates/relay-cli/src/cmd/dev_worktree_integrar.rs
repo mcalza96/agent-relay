@@ -147,8 +147,7 @@ fn exigir_candados(git: &dyn Git, entry: &Value, data: &Value) -> Result<(), Str
 fn comprobar(root: &Path, id: &str, propio: &str) -> Result<(Value, Value, Value), String> {
     let git = GitCli;
     let entry = entrada(root, id, &git)?;
-    let data: Value =
-        recibo_escritor::leer_recibo(root, id).ok_or("falta una entrega con commit")?;
+    let data: Value = relay_log::receipt_at(root, id).ok_or("falta una entrega con commit")?;
     let nombre = previas(&entry, &data)?;
     exigir_candados(&git, &entry, &data)?;
     let ln = lineas::destino(root, nombre)
@@ -242,7 +241,7 @@ pub fn integrar(root: &Path, id: &str, repo: &Path) -> Result<Value, String> {
         git.correr(project, &["push", "origin", texto(&ln, "branch")])
             .map_err(|e| e.to_string())?;
         crate::dev_worktree_integrar_pr::registrar_linea(root, id, pr, &head, repo)?;
-        proyectado = recibo_escritor::leer_recibo(root, id).unwrap_or(proyectado);
+        proyectado = relay_log::receipt_at(root, id).unwrap_or(proyectado);
     }
     Ok(proyectado)
 }

@@ -24,10 +24,28 @@ pub struct Recibo {
     pub en_main: bool,
 }
 
+/// One hand decision as the derivation consumes it (`ticket.decidido`
+/// events, FUENTE-UNICA step 2): the decided state, its note and the
+/// decision date.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    /// Decided state (`deferred`, `dropped`, `returned`, or the derived
+    /// state a reactivation returns to).
+    pub estado: String,
+    /// The reason given with the decision.
+    pub nota: String,
+    /// Decision timestamp (RFC 3339 or the board date stamp).
+    pub fecha: String,
+}
+
 /// Everything `migrar`/`sincronizar`/`filas_derivadas` need, gathered once.
 pub struct Tablero {
     /// `(ruta, índice, celdas)` over live `STATUS.md`.
     pub filas: Vec<(PathBuf, usize, Vec<String>)>,
+    /// Latest hand decision per ticket (`ticket.decidido` events); the
+    /// written state a decision carries wins over the State cell, which
+    /// the generated view merely renders.
+    pub decisiones: BTreeMap<String, Decision>,
     /// Receipts by request id.
     pub recibos: BTreeMap<String, Recibo>,
     /// Launch-log entries (raw).
@@ -119,6 +137,8 @@ pub fn diferencias(
         if ticket.is_empty() {
             continue;
         }
+        // The comparison is against the rendered cell: a decision whose
+        // sticky state the cell no longer shows is a diff to regenerate.
         let escrito = estado_de(celdas.get(3).map_or("", String::as_str));
         let (derivado, motivo) = derivar_ticket(
             tablero,
@@ -134,6 +154,32 @@ pub fn diferencias(
     diff
 }
 
+/// The written state that governs a ticket: its latest hand decision
+/// when one exists, else the State cell of the (generated) board — the
+/// legacy fallback until `sincronizar` seeds the cell decisions as
+/// events.
+#[must_use]
+pub fn escrito_efectivo(tablero: &Tablero, ticket: &str, celda: &str) -> Option<String> {
+    match tablero.decisiones.get(ticket) {
+        Some(decision) => estado_de(&decision.estado),
+        None => estado_de(celda),
+    }
+}
+
+/// The State cell a decision renders as (`<estado> <fecha> (<nota>)`),
+/// the same text shape `marcar` has always written, so the derivation
+/// (sticky manual states, the `returned FECHA` mark) reads it exactly
+/// like a written cell.
+fn celda_de_decision(decision: &Decision) -> String {
+    let fecha = decision.fecha.get(..10).unwrap_or("");
+    let mut texto = format!("{} {}", decision.estado, fecha);
+    let nota = decision.nota.trim();
+    if !nota.is_empty() {
+        texto.push_str(&format!(" ({nota})"));
+    }
+    texto.trim().to_string()
+}
+
 /// Derived `(estado, motivo)` of one ticket over the gathered board.
 pub fn derivar_ticket(
     tablero: &Tablero,
@@ -141,6 +187,14 @@ pub fn derivar_ticket(
     celda: &str,
     partes: &dyn Fn(&str) -> usize,
 ) -> (String, String) {
+    let celda_efectiva;
+    let celda = match tablero.decisiones.get(ticket) {
+        Some(decision) => {
+            celda_efectiva = celda_de_decision(decision);
+            &celda_efectiva
+        }
+        None => celda,
+    };
     let mut entregas: Vec<Entrega> = tablero
         .recibos
         .values()

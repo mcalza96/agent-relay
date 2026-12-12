@@ -14,7 +14,6 @@ use relay_git::arbol::GitCli;
 use relay_request::lineas_descarte::descartar_linea;
 use relay_request::lineas_sync::en_linea;
 use relay_request::recibo_escritor::{self, Cambio};
-use relay_request::recibos::recibos_con_ruta;
 use relay_request::register_pr::FINAL;
 use serde_json::Value;
 
@@ -47,7 +46,7 @@ pub fn descartar(root: &Path, nombre: &str, motivo: &str) -> Result<Value, Strin
         }
     }
     let git = GitCli;
-    for (id, _, data) in recibos_con_ruta(root) {
+    for (id, _, data) in relay_log::receipts_with_path_at(root) {
         if texto(&data, "linea") != nombre
             || FINAL.contains(&relay_log::consultas::normalizar(texto(&data, "status")))
         {
@@ -66,7 +65,7 @@ pub fn descartar(root: &Path, nombre: &str, motivo: &str) -> Result<Value, Strin
         .cloned()
         .unwrap_or_default();
     for id in devueltos.iter().filter_map(Value::as_str) {
-        let entregado = recibos_con_ruta(root)
+        let entregado = relay_log::receipts_with_path_at(root)
             .into_iter()
             .any(|(i, _, d)| i == id && texto(&d, "status") == "delivered");
         if entregado {

@@ -9,12 +9,50 @@ use std::path::{Path, PathBuf};
 
 use relay_board::{escribir, filas, mando, reunir};
 
-use crate::status::{diferencias, gestion_raiz, sellos, tablero_de};
+use crate::status::{ahora_iso, cargar_decisiones, diferencias, gestion_raiz, sellos, tablero_de};
+
+/// Records one hand decision as a `ticket.decidido` event (FUENTE-UNICA
+/// step 2): the event is the decision; the STATUS cell is regenerated
+/// from it below, never written by hand as a second source.
+fn registrar_decision(
+    gestion: &Path,
+    ticket: &str,
+    estado: &str,
+    nota: &str,
+    origen: &str,
+) -> Result<(), String> {
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&gestion.join("inbox")))
+        .map_err(|e| format!("{ticket}: no se pudo abrir el registro de decisiones; {e}"))?;
+    let n = relay_log::next_event_id(&base)
+        .map_err(|e| format!("{ticket}: no se pudo numerar la decisión; {e}"))?;
+    relay_log::record_ticket_decision(
+        &mut base,
+        ticket,
+        estado,
+        nota,
+        &ahora_iso(),
+        "relay-status",
+        &format!("{origen}#{n}"),
+    )
+    .map_err(|e| format!("{ticket}: no se registró la decisión; {e}"))?;
+    Ok(())
+}
+
+/// The governing written state of a ticket: its latest decision when
+/// one exists, else the State cell (legacy fallback).
+fn estado_vigente(gestion: &Path, ticket: &str, celda: &str) -> String {
+    cargar_decisiones(gestion)
+        .get(ticket)
+        .and_then(|d| filas::estado_de(&d.estado))
+        .unwrap_or_else(|| filas::estado_de(celda).unwrap_or_default())
+}
 
 fn escribe_decision(
     gestion: &Path,
     ticket: &str,
     texto: &str,
+    estado: &str,
+    nota: &str,
     verbo: &str,
 ) -> Result<String, String> {
     let (actualizado, _) = sellos();
@@ -34,7 +72,9 @@ fn escribe_decision(
     // Only the NEW state is checked against the derived ones
     // (`mando::validar_marcar`): a derived row (pending, in progress…) is
     // exactly what a manual decision (dropped, deferred) moves out of.
-    let actual = filas::estado_de(celdas.get(3).map_or("", String::as_str)).unwrap_or_default();
+    // The current state is the governing one (decision event, else the
+    // generated cell).
+    let actual = estado_vigente(gestion, ticket, celdas.get(3).map_or("", String::as_str));
     if actual == "dropped" {
         return Err(format!(
             "{ticket}: dropped es final (los derivados se recalculan, no se escriben)"
@@ -45,6 +85,9 @@ fn escribe_decision(
             "{ticket}: reactivar solo sale de deferred (la fila está en «{actual}»)"
         ));
     }
+    registrar_decision(gestion, ticket, estado, nota, "status.marcar")?;
+    escribir::ensure_generated_header(ruta)
+        .map_err(|e| format!("{ticket}: no se escribió; {e}"))?;
     escribir::escribir_celda(ruta, ticket, texto, &actualizado)
         .map_err(|e| format!("{ticket}: no se escribió; {e}"))?;
     Ok(format!(
@@ -78,7 +121,7 @@ pub(super) fn cmd_marcar(gestion: &Path, args: &[String]) -> i32 {
             return 2;
         }
     };
-    match escribe_decision(gestion, &ticket, &texto, "marcar") {
+    match escribe_decision(gestion, &ticket, &texto, &nuevo, &base, "marcar") {
         Ok(linea) => {
             println!("{linea}");
             0
@@ -97,10 +140,11 @@ pub(super) fn cmd_reactivar(gestion: &Path, args: &[String]) -> i32 {
     };
     let nota = tomar(args, "--nota").unwrap_or_default();
     let rows = filas::filas(gestion, Some(&ticket), "STATUS.md");
-    let actual = rows
+    let celda_actual = rows
         .first()
-        .map(|(_, _, c)| filas::estado_de(c.get(3).map_or("", String::as_str)).unwrap_or_default())
+        .map(|(_, _, c)| c.get(3).cloned().unwrap_or_default())
         .unwrap_or_default();
+    let actual = estado_vigente(gestion, &ticket, &celda_actual);
     if let Err(e) = mando::validar_reactivar(&ticket, &actual, &nota) {
         eprintln!("error: {e}");
         return 2;
@@ -121,7 +165,7 @@ pub(super) fn cmd_reactivar(gestion: &Path, args: &[String]) -> i32 {
             return 2;
         }
     };
-    match escribe_decision(gestion, &ticket, &texto, "reactivar") {
+    match escribe_decision(gestion, &ticket, &texto, &derivado, &base, "reactivar") {
         Ok(linea) => {
             println!("{linea}");
             0
@@ -208,7 +252,8 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let cabecera = format!(
-            "# STATUS · {epica}\n\n| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n"
+            "# STATUS · {epica}\n{}\n\n| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n|---|---|---|---|---|---|---|\n",
+            escribir::GENERATED_HEADER
         );
         if let Some(padre) = ruta.parent() {
             let _ = std::fs::create_dir_all(padre);
@@ -235,6 +280,7 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
     } else {
         lineas.push(fila);
     }
+    let lineas = escribir::with_generated_header(&lineas);
     match escribir::escribir_atomico(&ruta, &antes, &lineas) {
         Ok(()) => {
             println!("{ticket}: alta en {} (pending {hoy})", ruta.display());
@@ -327,7 +373,99 @@ pub(super) fn cmd_reasignar(gestion: &Path, args: &[String]) -> i32 {
     }
 }
 
+/// Splits a legacy hand-written cell (`<estado> <fecha> (<nota>)`) into
+/// its date and note for seeding (`seed_legacy_decisions`).
+fn split_decision_cell(estado: &str, celda: &str) -> (String, String) {
+    let resto = celda.trim().trim_matches('*').trim();
+    let resto = resto.strip_prefix(estado).unwrap_or(resto).trim();
+    let es_fecha = |t: &str| {
+        let b = t.as_bytes();
+        b.len() == 10
+            && b[4] == b'-'
+            && b[7] == b'-'
+            && b.iter()
+                .enumerate()
+                .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+    };
+    let (fecha, resto) = match resto.get(..10) {
+        Some(f) if es_fecha(f) => (f.to_string(), resto[10..].trim()),
+        _ => (String::new(), resto),
+    };
+    let nota = resto
+        .strip_prefix('(')
+        .and_then(|r| r.strip_suffix(')'))
+        .unwrap_or(resto)
+        .trim()
+        .to_string();
+    (fecha, nota)
+}
+
+/// One-time migration (FUENTE-UNICA step 2): hand decisions still only
+/// written in State cells (`deferred`/`dropped`/`returned` + note)
+/// become `ticket.decidido` events, once per ticket. After seeding the
+/// event governs and the generated view renders it back; a hand edit of
+/// the cell no longer creates a decision.
+fn seed_legacy_decisions(gestion: &Path) -> Result<(), String> {
+    let tablero = tablero_de(gestion);
+    let mut candidatas: Vec<(String, String, String)> = Vec::new();
+    for (_, _, celdas) in &tablero.filas {
+        let ticket = celdas
+            .first()
+            .map(|c| c.split_whitespace().next().unwrap_or("").to_string())
+            .unwrap_or_default();
+        if ticket.is_empty() || ticket.to_lowercase() == "ticket" {
+            continue;
+        }
+        if tablero.decisiones.contains_key(&ticket) {
+            continue;
+        }
+        let celda = celdas.get(3).map_or("", String::as_str);
+        let Some(estado) = filas::estado_de(celda) else {
+            continue;
+        };
+        if !relay_board::derivar::MANUALES.contains(&estado.as_str()) {
+            continue;
+        }
+        candidatas.push((ticket, estado, celda.to_string()));
+    }
+    if candidatas.is_empty() {
+        return Ok(());
+    }
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&gestion.join("inbox")))
+        .map_err(|e| format!("sembrar decisiones: {e}"))?;
+    for (ticket, estado, celda) in &candidatas {
+        let (fecha, nota) = split_decision_cell(estado, celda);
+        let ts = if fecha.is_empty() {
+            ahora_iso()
+        } else {
+            format!("{fecha}T00:00:00Z")
+        };
+        let n = relay_log::next_event_id(&base).map_err(|e| format!("sembrar decisiones: {e}"))?;
+        relay_log::record_ticket_decision(
+            &mut base,
+            ticket,
+            estado,
+            &nota,
+            &ts,
+            "relay-status",
+            &format!("ticket.decidido.seed:{ticket}#{n}"),
+        )
+        .map_err(|e| format!("sembrar decisiones: {e}"))?;
+    }
+    Ok(())
+}
+
 pub(super) fn cmd_sincronizar(gestion: &Path) -> i32 {
+    if let Err(e) = seed_legacy_decisions(gestion) {
+        eprintln!("error: sincronizar: {e}");
+        return 2;
+    }
+    for ruta in filas::tableros(gestion, "STATUS.md") {
+        if let Err(e) = escribir::ensure_generated_header(&ruta) {
+            eprintln!("error: sincronizar: no se escribió {}; {e}", ruta.display());
+            return 2;
+        }
+    }
     let tablero = tablero_de(gestion);
     let diff = diferencias(gestion, &tablero);
     if diff.is_empty() {
@@ -339,7 +477,22 @@ pub(super) fn cmd_sincronizar(gestion: &Path) -> i32 {
     let mut lineas = Vec::new();
     for (ruta, ticket, celdas, derivado, motivo) in &diff {
         let anterior = celdas.get(3).cloned().unwrap_or_default();
-        match mando::texto_auto(derivado, motivo, &hoy, &anterior) {
+        // A ticket governed by a hand decision renders its decision
+        // text (state + date + note from the event); anything else
+        // renders the derived auto text, as before.
+        let decision_texto = tablero
+            .decisiones
+            .get(ticket)
+            .filter(|d| &d.estado == derivado)
+            .map(|d| {
+                let fecha = d.fecha.get(..10).unwrap_or(&hoy);
+                mando::texto_decision(derivado, &d.nota, fecha, &anterior)
+            });
+        let resultado = match decision_texto {
+            Some(texto) => texto,
+            None => mando::texto_auto(derivado, motivo, &hoy, &anterior),
+        };
+        match resultado {
             Ok(texto) => {
                 por_ruta.entry(ruta.clone()).or_default().push((
                     ticket.clone(),

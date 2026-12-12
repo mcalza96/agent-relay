@@ -24,31 +24,25 @@
 //!    never reads receipt state). `reglas.rs` sits in the same group: its
 //!    `.delivery` path is read for mtime only (the clock preference),
 //!    never for content.
-//! 2. Delegating wrappers and their callers (`recibos_con_ruta`,
-//!    `leer_cola`, `recibo_escritor::leer_recibo`): these call
-//!    `relay_log::consultas` / `mostrar_*` / `show_queue` — the walk lives
-//!    in relay-log; no traversal happens at the call site. Deleting the
-//!    wrappers is later-step cleanup (paths still feed `_ruta` injection
-//!    in the nota/reconcile readers).
-//! 3. Suffix vocabulary and DB-suffix comparisons: `relay-core::legacy`
+//! 2. Suffix vocabulary and DB-suffix comparisons: `relay-core::legacy`
 //!    is the single status/suffix translation table; engine launcher
 //!    files compare the suffix *column* relay-log already resolved
 //!    (`.json.claim` etc. as data values, not file walks).
-//! 4. Writer path construction: `reserva`, `registrar`, `motor_real`,
+//! 3. Writer path construction: `reserva`, `registrar`, `motor_real`,
 //!    `avanzar`, `recibo_escritor::ruta_recibo` build the `_ruta` string
 //!    the projector reads its suffix from. Since the R4 write cut no file
 //!    lands there; the string only carries the stage.
-//! 5. Legacy readers slated for later steps: `archivar_cola`'s
-//!    `finales_lanzar` (terminal certificate for the launch-log archive,
-//!    step 6) and `dev_worktree_migrar_descartes` (the one-shot legacy
-//!    migration itself — it reads legacy files by definition). The R4
-//!    ticket's own cuts (`poda_recibos`, `comparar` file votes) are gone
-//!    from the list; `request.rs` remains only for the reconciler's
-//!    `_sufijo` literal.
-//! 6. Homonyms and labels, not readers: `turn_end::leer_cola` (the hook
+//! 4. Homonyms and labels, not readers: `turn_end::leer_cola` (the hook
 //!    transcript queue, explicitly excluded by the plan), `gate_ejecutar`
 //!    (`..delivery::` module paths match `.delivery`), `medidas`
 //!    (descriptive source labels naming `.delivery` inputs).
+//!
+//! FUENTE-UNICA-S2 item 4c drained the former groups 2 (delegating
+//! wrappers and their callers) and 5 (legacy file readers): every
+//! receipt/queue enumeration now answers from `relay_log` root readers
+//! (`receipt_at`, `receipts_with_path_at`, `queue_at`,
+//! `terminal_ids_at`, `discarded_queue_at`) and the S2 drained list is
+//! exactly those groups' files.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -72,28 +66,7 @@ const ALLOWLIST: &[&str] = &[
     // 1. mtime signatures (the documented panel_live exception first).
     "crates/relay-cli/src/cmd/panel_live.rs",
     "crates/relay-engine/src/reglas.rs",
-    // 2. Delegating wrappers (`relay_log` enumerations) and their callers.
-    "crates/relay-cli/src/cmd/dev_worktree_cerrar_pasos.rs",
-    "crates/relay-cli/src/cmd/dev_worktree_descartar.rs",
-    "crates/relay-cli/src/cmd/dev_worktree_descartar_linea.rs",
-    "crates/relay-cli/src/cmd/dev_worktree_entregar_pasos.rs",
-    "crates/relay-cli/src/cmd/dev_worktree_integrar.rs",
-    "crates/relay-cli/src/cmd/dev_worktree_registrar.rs",
-    "crates/relay-cli/src/cmd/dev_worktree_retirar_ticket.rs",
-    "crates/relay-cli/src/cmd/dev_worktree_tras_merge.rs",
-    "crates/relay-cli/src/cmd/recursos.rs",
-    "crates/relay-engine/src/delivery.rs",
-    "crates/relay-engine/src/empujon.rs",
-    "crates/relay-engine/src/preview_espera.rs",
-    "crates/relay-engine/src/proyeccion/armar.rs",
-    "crates/relay-engine/src/proyeccion/recibos.rs",
-    "crates/relay-engine/src/proyeccion.rs",
-    "crates/relay-engine/src/receipt_base.rs",
-    "crates/relay-request/src/lineas.rs",
-    "crates/relay-request/src/lineas_cierre.rs",
-    "crates/relay-request/src/lineas_descarte.rs",
-    "crates/relay-request/src/recibos.rs",
-    // 3. Suffix vocabulary and DB-suffix comparisons.
+    // 2. Suffix vocabulary and DB-suffix comparisons.
     "crates/relay-core/src/legacy.rs",
     "crates/relay-engine/src/efectos_motor.rs",
     "crates/relay-engine/src/lanzador/encolar.rs",
@@ -101,18 +74,14 @@ const ALLOWLIST: &[&str] = &[
     "crates/relay-engine/src/lanzador/vivos.rs",
     "crates/relay-engine/src/proyeccion/cupo.rs",
     "crates/relay-engine/src/vida_lecturas.rs",
-    // 4. Writer `_ruta` construction (suffix carrier, no file written).
+    // 3. Writer `_ruta` construction (suffix carrier, no file written).
     "crates/relay-cli/src/cmd/dev_worktree.rs",
     "crates/relay-engine/src/avanzar.rs",
     "crates/relay-engine/src/lanzador/registrar.rs",
     "crates/relay-engine/src/lanzador/reserva.rs",
     "crates/relay-engine/src/motor_real.rs",
     "crates/relay-request/src/recibo_escritor.rs",
-    // 5. Legacy readers slated for later steps; request reconciler suffix.
-    "crates/relay-cli/src/cmd/archivar_cola.rs",
-    "crates/relay-cli/src/cmd/dev_worktree_migrar_descartes.rs",
-    "crates/relay-cli/src/cmd/request.rs",
-    // 6. Homonyms and descriptive labels.
+    // 4. Homonyms and descriptive labels.
     "crates/relay-cli/src/cmd/gate_ejecutar.rs",
     "crates/relay-cli/src/cmd/turn_end.rs",
     "crates/relay-observe/src/metricas/medidas.rs",

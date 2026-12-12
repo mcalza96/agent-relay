@@ -161,7 +161,7 @@ pub fn validate(
 pub fn prior(inbox: &Path, id: &str, sha: &str) -> Result<Option<Value>, String> {
     // A `--retry` launch never projects the file: read through the single
     // fallback so the native receipt answers like the projected one.
-    let old = match relay_request::recibo_escritor::leer_recibo(inbox, id) {
+    let old = match relay_log::receipt_at(inbox, id) {
         Some(old) => old,
         None => return Ok(None),
     };

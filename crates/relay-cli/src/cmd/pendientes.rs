@@ -269,17 +269,23 @@ pub fn run(args: &[String]) -> i32 {
     0
 }
 
-/// `relay estado [INBOX|GESTION|PROYECTO] [--rol R]` (ESTADO-NATIVO): the
-/// pending work of one role's mailbox, as `pendientes` projects it. The
-/// Python `estado` died with `scripts/observe` (PY-CUT-OBSERVE) and nothing
-/// replaced it; this maps its arguments onto `pendientes`. `--rol` resolves
-/// through the project's `[roles]` (`po` by default).
+/// `relay estado [INBOX|GESTION|PROYECTO] [--rol R] [--json]`
+/// (ESTADO-NATIVO): the pending work of one role's mailbox, as
+/// `pendientes` projects it. The Python `estado` died with
+/// `scripts/observe` (PY-CUT-OBSERVE) and nothing replaced it; this maps
+/// its arguments onto `pendientes`. `--rol` resolves through the
+/// project's `[roles]` (`po` by default). `--json` prints the board
+/// rows (FUENTE-UNICA step 2: the machine-readable replacement for
+/// readers that used to parse `STATUS.md`): one object per ticket with
+/// its derived `state`, the written state governing it and the static
+/// row cells.
 pub fn estado(args: &[String]) -> i32 {
     let mut ruta: Option<&str> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--rol" => i += 2,
+            "--json" => i += 1,
             a if a.starts_with('-') => return uso_estado(),
             a if ruta.is_none() => {
                 ruta = Some(a);
@@ -295,6 +301,10 @@ pub fn estado(args: &[String]) -> i32 {
     } else {
         crate::status::gestion_raiz(&ruta.to_string_lossy())
     };
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", estado_json(&gestion));
+        return 0;
+    }
     let roles = relay_engine::avisos_real::config_de(Path::new(".")).roles_vigentes();
     let buzon =
         relay_config::roles::buzon_de_rol(&roles, &rol).map_or_else(|| rol.clone(), str::to_string);
@@ -307,8 +317,54 @@ pub fn estado(args: &[String]) -> i32 {
 }
 
 fn uso_estado() -> i32 {
-    eprintln!("uso: relay estado [INBOX|GESTION|PROYECTO] [--rol R]");
+    eprintln!("uso: relay estado [INBOX|GESTION|PROYECTO] [--rol R] [--json]");
     2
+}
+
+/// `relay estado --json`: the board as JSON. Rows come from the
+/// generated `STATUS.md` view (static cells); `state` is the derived
+/// state with hand decisions applied (`ticket.decidido` events), the
+/// same computation `relay status migrar` reports.
+fn estado_json(gestion: &Path) -> String {
+    let tablero = crate::status::tablero_de(gestion);
+    let mut tickets = Vec::new();
+    for (ruta, _, celdas) in &tablero.filas {
+        let epic = ruta
+            .parent()
+            .and_then(|q| q.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let primera = celdas.first().map_or("", String::as_str);
+        let ticket = primera.split_whitespace().next().unwrap_or("");
+        if ticket.is_empty()
+            || ticket.to_lowercase() == "ticket"
+            || !ticket
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphanumeric())
+        {
+            continue;
+        }
+        let title = primera[ticket.len()..].trim().to_string();
+        let celda = |i: usize| celdas.get(i).cloned().unwrap_or_default();
+        let (state, motivo) = reunir::derivar_ticket(&tablero, ticket, &celda(3), &|t| {
+            relay_board::partes::partes(gestion, t).len()
+        });
+        tickets.push(serde_json::json!({
+            "epic": epic,
+            "ticket": ticket,
+            "title": title,
+            "lane": celda(1),
+            "depends_on": celda(2),
+            "state": state,
+            "motivo": motivo,
+            "written_state": celda(3),
+            "agent": celda(4),
+            "report": celda(5),
+            "updated": celda(6),
+        }));
+    }
+    serde_json::json!({"tickets": tickets}).to_string()
 }
 
 /// The read-only pending-work text for one mailbox (PO or one PM).

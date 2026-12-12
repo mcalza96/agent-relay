@@ -40,7 +40,7 @@ fn falla(e: &str) -> i32 {
 /// Line requests not final and already integrated (`line_requests` +
 /// `linea_integrada`).
 fn de_linea(root: &Path, linea: &str) -> Vec<String> {
-    relay_request::recibos::recibos_con_ruta(root)
+    relay_log::receipts_with_path_at(root)
         .into_iter()
         .filter(|(_, _, d)| {
             d.get("linea").and_then(Value::as_str) == Some(linea)

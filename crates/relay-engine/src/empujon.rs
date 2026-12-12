@@ -130,11 +130,11 @@ pub fn pasar_inactivos(
     if buzones.is_empty() {
         return Vec::new();
     }
-    let pendientes: Vec<(String, Value)> = crate::proyeccion::recibos::leer_cola(inbox)
+    let pendientes: Vec<(String, Value)> = relay_log::queue_at(inbox)
         .into_iter()
-        .filter(|(nombre, _, _)| nombre.ends_with(".json"))
-        .filter(|(_, _, d)| texto(d, "project").is_some_and(|p| mismo_repo(&p, repo)))
-        .map(|(_, _, d)| (texto(&d, "id").unwrap_or_default(), d))
+        .filter(|e| e.name.ends_with(".json"))
+        .filter(|e| texto(&e.data, "project").is_some_and(|p| mismo_repo(&p, repo)))
+        .map(|e| (texto(&e.data, "id").unwrap_or_default(), e.data))
         .collect();
     let curso: Vec<(String, Value)> = crate::proyeccion::recibos::leer_registro(inbox)
         .into_iter()
