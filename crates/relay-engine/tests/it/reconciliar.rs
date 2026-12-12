@@ -686,6 +686,9 @@ fn one_pass_fetches_each_pr_once() {
         fn cerrar_pr(&mut self, repo: &str, numero: u64, comentario: &str) -> Result<(), String> {
             self.falso.cerrar_pr(repo, numero, comentario)
         }
+        fn pr_view(&self, repo: &str, number: u64) -> Result<String, String> {
+            self.falso.pr_view(repo, number)
+        }
         fn comentar(&self, repo: &str, numero: u64, texto: &str) -> Result<(), String> {
             self.falso.comentar(repo, numero, texto)
         }
