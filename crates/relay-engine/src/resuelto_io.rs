@@ -55,12 +55,7 @@ pub fn repo_camino(repo: &str, root: &Path) -> PathBuf {
 
 /// Whether `sha` is an ancestor of `origin/main` in the reference repo.
 pub fn es_ancestro(repo: &str, sha: &str, root: &Path) -> bool {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo_camino(repo, root))
-        .args(["merge-base", "--is-ancestor", sha, "origin/main"])
-        .output()
-        .is_ok_and(|s| s.status.success())
+    relay_git::en_main(&relay_git::GitCli, &repo_camino(repo, root), sha)
 }
 
 /// PRs merged per local receipts (`closed` + number), without new network.
@@ -171,18 +166,17 @@ fn contiene_palabra(linea: &str, ticket: &str) -> bool {
         let antes = linea[..ini]
             .chars()
             .next_back()
-            .is_none_or(|c| !es_palabra(c));
-        let despues = linea[fin..].chars().next().is_none_or(|c| !es_palabra(c));
+            .is_none_or(|c| !relay_core::texto::es_palabra(c));
+        let despues = linea[fin..]
+            .chars()
+            .next()
+            .is_none_or(|c| !relay_core::texto::es_palabra(c));
         if antes && despues {
             return true;
         }
         desde = fin;
     }
     false
-}
-
-fn es_palabra(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
 }
 
 /// PR evidence, one query per PR per pass via `memo` (`red = false`: local).

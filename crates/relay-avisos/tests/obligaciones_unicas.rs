@@ -5,7 +5,7 @@
 
 use relay_avisos::drenar::{pasar, Ejecutor};
 use relay_avisos::encargos::{abre, objeto_implicito, PLAZO_SECS};
-use relay_avisos::obligaciones::epoch_of;
+use relay_core::epoch_of;
 use relay_notify::mailbox::Mailbox;
 
 const ABIERTA: &str = "2026-12-08 15:04 +0000";

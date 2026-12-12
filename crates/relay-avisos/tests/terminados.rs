@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 
 use relay_avisos::evidencia::{Sesiones, Tienda, Turno};
-use relay_avisos::terminados::{pasar_terminados, Buzones, Destino};
+use relay_avisos::terminados::{pasar_terminados, Buzones, Destino, Resultado};
 use relay_harness::sesion::Estado;
 use relay_notify::mailbox::Mailbox;
 
@@ -221,24 +221,28 @@ struct FallaUna {
 }
 
 impl Destino for FallaUna {
-    fn enviar(
+    fn asegurar(
         &mut self,
         para: &str,
-        texto: &str,
+        accion: &relay_avisos::siguiente::Accion,
+        _hechos: &relay_avisos::siguiente::Hechos,
         _cuando: &str,
         _clave: &str,
         objeto: Option<&str>,
-    ) -> Result<String, relay_avisos::Error> {
+    ) -> Result<Resultado, relay_avisos::Error> {
         if self.fallos > 0 {
             self.fallos -= 1;
             return Err(relay_avisos::Error::Drenaje("caído".to_string()));
         }
         self.enviados.push((
             para.to_string(),
-            texto.to_string(),
+            format!("{accion:?}"),
             objeto.map(str::to_string),
         ));
-        Ok(format!("M-{}", self.enviados.len()))
+        Ok(Resultado {
+            id: format!("M-{}", self.enviados.len()),
+            is_new: true,
+        })
     }
 }
 

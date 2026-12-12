@@ -1,0 +1,237 @@
+//! BUZON-RELAY-NATIVO: `relay skill_al_dia <inbox>` fuses the buzon-relay
+//! plugin settings into the owning project natively — a Python argv
+//! pointing at the deleted `scripts/relay.py` is rewritten to
+//! `<skill>/bin/relay` (and said on stderr), a missing key is added, and
+//! unrelated settings survive. Also the plugin version lock: `hooks/`
+//! changes only land together with a version bump.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn binario() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_relay"))
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let salida = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("git runs");
+    assert!(
+        salida.status.success(),
+        "git {args:?} in {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&salida.stderr)
+    );
+}
+
+/// A throwaway installed skill: a clone, at `origin/main`, of a bare remote
+/// holding a dummy `bin/relay`. Returns the clone path (the skill dir).
+fn skill_clone(base: &Path) -> PathBuf {
+    let origin = base.join("origin.git");
+    std::fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "-q", "--bare", "-b", "main"]);
+    let seed = base.join("seed");
+    std::fs::create_dir_all(seed.join("bin")).unwrap();
+    std::fs::write(seed.join("bin/relay"), "#!/bin/sh\n").unwrap();
+    git(&seed, &["init", "-q", "-b", "main"]);
+    git(&seed, &["add", "-A"]);
+    git(
+        &seed,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "skill",
+        ],
+    );
+    git(
+        &seed,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    );
+    git(&seed, &["push", "-q", "origin", "main"]);
+    let skill = base.join("skill");
+    git(
+        base,
+        &[
+            "clone",
+            "-q",
+            &origin.to_string_lossy(),
+            &skill.to_string_lossy(),
+        ],
+    );
+    skill
+}
+
+/// A project through the registry: `<base>/casa/proyectos.toml` maps the
+/// gestion to the project repo, and `<gestion>/inbox` is the mailbox the
+/// command receives. Returns `(project, inbox, casa)`.
+fn proyecto(base: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let project = base.join("proyecto");
+    let gestion = base.join("gestion");
+    let inbox = gestion.join("inbox");
+    std::fs::create_dir_all(&inbox).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    let casa = base.join("casa");
+    std::fs::create_dir_all(&casa).unwrap();
+    std::fs::write(
+        casa.join("proyectos.toml"),
+        format!(
+            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            project.display(),
+            gestion.display()
+        ),
+    )
+    .unwrap();
+    (project, inbox, casa)
+}
+
+fn settings(project: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(project.join(".claude/settings.json")).unwrap())
+        .unwrap()
+}
+
+type Salida = (i32, String, String);
+
+/// `relay skill_al_dia <inbox>` against the throwaway skill, with HOME and
+/// the registry pointed at the fixture so nothing real is touched.
+fn corre(skill: &Path, casa: &Path, inbox: &Path, base: &Path, cwd: &Path) -> Salida {
+    let mut cmd = Command::new(binario());
+    cmd.arg("skill_al_dia").arg(inbox).current_dir(cwd);
+    cmd.env("SCRUM_SKILL", skill);
+    cmd.env("AGENT_RELAY_DIR", casa);
+    cmd.env("HOME", base.join("home"));
+    for var in [
+        "SCRUM_GESTION",
+        "GESTION",
+        "SCRUM_TEST_REPO",
+        "AGENT_RELAY_BUZON",
+        "CLAUDE_CODE_SESSION_ID",
+    ] {
+        cmd.env_remove(var);
+    }
+    let salida = cmd.output().unwrap();
+    (
+        salida.status.code().unwrap_or(1),
+        String::from_utf8_lossy(&salida.stdout).into_owned(),
+        String::from_utf8_lossy(&salida.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn a_broken_python_argv_is_rewritten_to_the_native_binary() {
+    let base = tempfile::tempdir().unwrap();
+    let skill = skill_clone(base.path());
+    let (project, inbox, casa) = proyecto(base.path());
+    let missing = base.path().join("agent-relay/scripts/relay.py");
+    let dir = project.join(".claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("settings.json"),
+        format!(
+            "{{\"env\": {{\"AGENT_RELAY_RELAY\": \"[\\\"python3.14\\\", \\\"{}\\\"]\", \"OTRA\": \"1\"}}, \
+             \"hooks\": {{\"SessionStart\": []}}, \"enabledPlugins\": {{\"otro@market\": true}}}}",
+            missing.display()
+        ),
+    )
+    .unwrap();
+
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let after = settings(&project);
+    assert_eq!(
+        after["env"]["AGENT_RELAY_RELAY"],
+        serde_json::json!(format!("[\"{}\"]", skill.join("bin/relay").display())),
+        "the argv is the native binary"
+    );
+    assert_eq!(after["env"]["OTRA"], "1", "sibling env keys survive");
+    assert_eq!(after["hooks"], serde_json::json!({"SessionStart": []}));
+    assert_eq!(after["enabledPlugins"]["otro@market"], true);
+    assert_eq!(after["enabledPlugins"]["buzon-relay@agent-relay"], true);
+    assert_eq!(
+        after["extraKnownMarketplaces"]["agent-relay"]["source"],
+        serde_json::json!({"source": "directory", "path": skill.to_string_lossy()}),
+    );
+    assert!(
+        stderr.contains("corrected AGENT_RELAY_RELAY"),
+        "the correction is said on stderr: {stderr}"
+    );
+}
+
+#[test]
+fn a_missing_relay_key_is_added_by_the_installer_path() {
+    let base = tempfile::tempdir().unwrap();
+    let skill = skill_clone(base.path());
+    let (project, inbox, casa) = proyecto(base.path());
+    let dir = project.join(".claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("settings.json"),
+        "{\"env\": {\"OTRA\": \"1\"}, \"hooks\": {\"SessionStart\": []}}",
+    )
+    .unwrap();
+
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    let after = settings(&project);
+    assert_eq!(
+        after["env"]["AGENT_RELAY_RELAY"],
+        serde_json::json!(format!("[\"{}\"]", skill.join("bin/relay").display())),
+        "the missing key is added"
+    );
+    assert_eq!(after["env"]["OTRA"], "1");
+    assert_eq!(after["hooks"], serde_json::json!({"SessionStart": []}));
+}
+
+/// Plugin version lock (BUZON-RELAY-NATIVO step 3): the marketplace only
+/// refreshes the installed cache when the version moves, so `hooks/`
+/// changes must land with a bump. Changing `hooks/` without touching
+/// `plugin.json` — or the marketplace entry — fails here; the fix is to
+/// bump both versions and re-pin the digest below.
+#[test]
+fn plugin_version_moves_with_hooks() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let plugin: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            root.join("adapters/claude/buzon-relay/.claude-plugin/plugin.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let marketplace: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join(".claude-plugin/marketplace.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(plugin["version"], "0.3.0");
+    assert_eq!(
+        marketplace["plugins"][0]["version"], plugin["version"],
+        "marketplace and plugin versions move together"
+    );
+
+    // FNV-1a 64 over the hooks/ file bytes, filenames sorted.
+    let hooks = root.join("adapters/claude/buzon-relay/hooks");
+    let mut names: Vec<String> = std::fs::read_dir(&hooks)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for name in &names {
+        for byte in std::fs::read(hooks.join(name)).unwrap() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    assert_eq!(
+        hash, 0xafa3_bf02_ffa5_18aa,
+        "hooks/ changed since 0.3.0: bump plugin.json + marketplace.json and re-pin this digest"
+    );
+}

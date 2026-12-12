@@ -914,6 +914,7 @@ mod tests {
         let gestion = dir.path().join("gestion");
         let root = dir.path().join("inbox");
         std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&gestion).unwrap();
         let falsas = Falsas {
             forja: FalsoGitHub::default(),
             git: FalsoGit::default().con("rev-parse --verify abc123^{commit}", Ok("abc123")),
@@ -949,6 +950,7 @@ mod tests {
         let gestion = dir.path().join("gestion");
         let root = dir.path().join("inbox");
         std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&gestion).unwrap();
         let falsas = Falsas {
             forja: FalsoGitHub::default().con(
                 "api repos/o/a/pulls/7",
@@ -985,6 +987,7 @@ mod tests {
         let gestion = dir.path().join("gestion");
         let root = dir.path().join("inbox");
         std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&gestion).unwrap();
         let falsas = Falsas {
             forja: FalsoGitHub::default(),
             git: FalsoGit::default(),

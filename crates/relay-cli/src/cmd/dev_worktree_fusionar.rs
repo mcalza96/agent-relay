@@ -3,8 +3,11 @@
 //! of one PR, native (was `worktree/cadena.py`). It refuses deleted assertions
 //! without a reason first. Prints `{"fusion": F}` (exit 0); a red exits 1, a gate past its
 //! timeout 3, a text conflict 4, anything else 2, reason on stderr.
+//! After the push it polls GitHub until the PR reads MERGED (like
+//! `merge_row.confirmar`); unconfirmed exits 2.
 //! Without `--base` the start is the F of the queue row ahead, else main.
 
+use crate::args::tomar;
 use relay_engine::merge_cadena::{base_inicial, fusionar, turno, Fin, Mundo, Paso, Puerta, Turno};
 use relay_gate::delivery::{full, FullRequest, Outcome};
 use relay_gate::heredado::{fallan_en_base, heredados, pedido};
@@ -153,10 +156,6 @@ impl Mundo for Real {
     }
 }
 
-fn flag(args: &[String], name: &str) -> Option<String> {
-    args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone())
-}
-
 /// `args` start at `fusionar`.
 pub fn run(args: &[String]) -> i32 {
     match ejecutar(args) {
@@ -184,36 +183,36 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 fn ejecutar(args: &[String]) -> Result<Fin, (i32, String)> {
-    let need = |n: &str| flag(args, n).ok_or((2, format!("falta {n}")));
+    let need = |n: &str| tomar(args, n).ok_or((2, format!("falta {n}")));
     let dos = |e: String| (2, e);
     let project = PathBuf::from(need("--project")?);
     let numero = need("--pr")?
         .parse::<u64>()
         .map_err(|e| dos(e.to_string()))?;
     let head = need("--head")?;
-    let vista: VistaPr = flag(args, "--vista")
+    let vista: VistaPr = tomar(args, "--vista")
         .map(|v| serde_json::from_str(&v).map_err(|e| dos(e.to_string())))
         .transpose()?
         .unwrap_or_default();
     let config = relay_config::proyecto::leer(&project).map_err(|e| dos(e.to_string()))?;
     let globs = (config.tests_glob.clone())
         .unwrap_or_else(|| relay_rules::red::TESTS_GLOB_DEFAULT.to_string());
-    let motivo = flag(args, "--candados-ok");
+    let motivo = tomar(args, "--candados-ok");
     match relay_gate::borrados::revisar(&GitCli, &project, &head, motivo.as_deref(), &globs) {
         Ok(relay_gate::borrados::Salida::Pasa(_)) => {}
         Ok(relay_gate::borrados::Salida::Rechazo(t)) | Err(t) => return Err((2, t)),
     }
-    let gestion = relay_engine::lanzamiento::gestion_de(&project);
+    let gestion = relay_config::gestion_declarada(&project);
     let real = Real {
         tool: crate::raiz::raiz_repo().unwrap_or_else(|| project.clone()),
         project: project.clone(),
         gestion: gestion.clone(),
         numero,
-        fila: flag(args, "--fila"),
-        ticket: flag(args, "--ticket"),
+        fila: tomar(args, "--fila"),
+        ticket: tomar(args, "--ticket"),
         tope: Duration::from_secs_f64(config.topes.gate_tope_s.max(0.0)),
     };
-    let base = match flag(args, "--base") {
+    let base = match tomar(args, "--base") {
         Some(b) => b,
         None => real.base().map_err(dos)?,
     };
@@ -224,5 +223,9 @@ fn ejecutar(args: &[String]) -> Result<Fin, (i32, String)> {
         head: &head,
         vista: &vista,
     };
-    fusionar(&GitCli, &paso, base, &real).map_err(dos)
+    let fin = fusionar(&GitCli, &paso, base, &real).map_err(dos)?;
+    if let Fin::Empujado(_) = fin {
+        relay_git::confirm_merged(&GhCli, &project, numero).map_err(dos)?;
+    }
+    Ok(fin)
 }

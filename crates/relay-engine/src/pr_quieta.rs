@@ -11,8 +11,10 @@
 //   owns anything, the motor closes the PR in GitHub itself.
 //
 // Past [`DEFAULT_QUIET_MIN`] minutes (a `[topes]` key, same clock as every
-// other rule) with no new fact, the rule opens ONE `[encargo]` with
-// `--objeto pr:<N>` to the owner naming the step. A new fact (head, gate
+// other rule) with no new fact, the rule ensures ONE commitment on
+// `--objeto pr:<N>` for the owner and merges the step fact into it
+// (COMPROMISO C4); the pass pushes the action `siguiente` derives. A new
+// fact (head, gate
 // row, signature, `--objeto` message) changes the step or the head and the
 // rule drops its mark silently: a fact closes it, never a timeout, so the
 // same quiet PR never notifies twice for the same step.
@@ -67,17 +69,6 @@ impl Paso {
         match self {
             Paso::GateRojo | Paso::ListaParaMerge | Paso::CierreVacio => Dueno::Pm,
             Paso::FirmaPedida => Dueno::Po,
-        }
-    }
-
-    /// The step named the way the PM/PO reads it.
-    #[must_use]
-    pub fn texto(self) -> &'static str {
-        match self {
-            Paso::GateRojo => "gate en rojo: rework/relanzar",
-            Paso::FirmaPedida => "firma pedida sin firmar",
-            Paso::ListaParaMerge => "verde + firmada sin encolar: mergear",
-            Paso::CierreVacio => "diff vacío contra main con recibo closed: cerrar la PR en GitHub",
         }
     }
 }
@@ -172,24 +163,9 @@ pub fn vencida(marca: &Value, ahora: f64, tope: f64) -> bool {
     }
 }
 
-/// The single `[encargo]` to the owner: names the ticket, the step, the
-/// configured quiet window in minutes and the PR object the facts close.
-#[must_use]
-pub fn texto_obligacion(
-    ticket: &str,
-    id: &str,
-    pr: u64,
-    head: &str,
-    paso: Paso,
-    tope_min: f64,
-) -> String {
-    let corto = head.get(..12).unwrap_or(head);
-    format!(
-        "[encargo] {ticket}: PR #{pr} quieta sin hecho nuevo en {tope_min:.0} min \
-         ({id} sobre {corto}); próximo paso: {}. (--objeto pr:{pr})",
-        paso.texto()
-    )
-}
+// The owner's notice is worded by `relay_avisos::siguiente` (COMPROMISO
+// C4): this rule only supplies the quiet-PR fact and ensures the PR
+// commitment the pass later pushes.
 
 /// Comment posted when the motor closes an empty-diff PR itself.
 #[must_use]

@@ -15,7 +15,7 @@ struct Falsa {
 }
 
 impl Maquina for Falsa {
-    fn ahora(&self) -> f64 {
+    fn epoch(&self) -> f64 {
         self.ahora
     }
     fn vivo(&self, pid: i32) -> bool {

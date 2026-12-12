@@ -4,15 +4,17 @@
 //! Python port under test shells out the same way. No gix/git2 here.
 #![forbid(unsafe_code)]
 
+pub mod ancestro;
 pub mod arbol;
 pub mod fusion;
 pub mod github;
 pub mod worktree;
 
+pub use ancestro::{ancestro, ancestro_cli, ancestro_verified, en_main, MAIN_REF};
 pub use arbol::{arbol_de, arbol_fusion, base, Git, GitCli};
 pub use fusion::{
-    confirmar_estado, empujar, fusion, fusion_temporal, mensaje_fusion, misma_fusion, sha_main,
-    traer_main, VistaPr,
+    confirm_merged, confirmar_estado, empujar, fusion, fusion_temporal, mensaje_fusion,
+    misma_fusion, sha_main, traer_main, VistaPr, CONFIRM_READS, CONFIRM_WAIT_SECS,
 };
 pub use github::pulls::{abiertas, crear, identidad, PullIdentity, PullResumida};
 pub use github::{es_repositorio, es_sha40, nombre_origen, GhCli};

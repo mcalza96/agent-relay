@@ -8,7 +8,7 @@ use std::path::Path;
 use relay_board::{derivar, filas, reunir};
 use serde_json::{json, Value};
 
-use crate::status::{gestion_de, tablero_de};
+use crate::status::{gestion_raiz, tablero_de};
 use crate::status_escrituras::cmd_alta;
 
 /// Bridge ops for the Python readers that stay alive.
@@ -97,7 +97,7 @@ pub(super) fn puente(args: &[String]) -> i32 {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let gestion = gestion_de(&g);
+            let gestion = gestion_raiz(&g);
             let rc = cmd_alta(
                 &gestion,
                 &[t, "--titulo".to_string(), titulo, "--pm".to_string(), pm],
@@ -110,7 +110,7 @@ pub(super) fn puente(args: &[String]) -> i32 {
                 .get("gestion")
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            let gestion = gestion_de(g);
+            let gestion = gestion_raiz(g);
             let tablero = tablero_de(&gestion);
             let partes = |t: &str| relay_board::partes::partes(&gestion, t).len();
             let mut filas_out = Vec::new();

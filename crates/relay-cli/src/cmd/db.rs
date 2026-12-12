@@ -1,6 +1,7 @@
 //! `relay db` (DB-CONSULTAS-B): lectura con nombre de `eventos.db`.
 //! Solo lectura (`mode=ro`, `query_only`), JSON, `--limite` (50).
 
+use crate::args::tomar;
 use std::path::{Path, PathBuf};
 
 use relay_core::entorno::{Entorno, Sistema};
@@ -11,11 +12,6 @@ pub(crate) fn uso() -> i32 {
         "uso: relay db (pedido <id> | ticket <T> | pr <N> | pendientes --de <BUZON> | esquema) [--limite N] [--inbox DIR]"
     );
     2
-}
-
-/// Valor de `flag` (`--flag valor`).
-fn tomar(args: &[String], flag: &str) -> Option<String> {
-    args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
 }
 
 /// Raíz del inbox (`--inbox`, `RELAY_INBOX` o el cwd; la gestión resuelve sola).

@@ -316,10 +316,65 @@ pub fn confirmar_estado(estados: &[Option<&str>]) -> bool {
     estados.contains(&Some("MERGED"))
 }
 
+/// Forge reads before a pushed merge counts: like `merge_row.CONFIRMACIONES`.
+pub const CONFIRM_READS: u32 = 6;
+/// Wait between confirmation reads: like `merge_row.ESPERA_CONFIRMACION_S`.
+pub const CONFIRM_WAIT_SECS: f64 = 2.0;
+
+/// `(state, merge_commit)` of one `gh pr view --json state,mergeCommit`
+/// body: `mergeCommit` is null or carries the merge `oid`. `None` when the
+/// body does not parse.
+fn pr_state(body: &str) -> Option<(String, Option<String>)> {
+    let view: serde_json::Value = serde_json::from_str(body).ok()?;
+    let state = view.get("state")?.as_str()?.to_string();
+    let merge = match view.get("mergeCommit") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(oid)) => Some(oid.clone()),
+        Some(obj) => obj.get("oid")?.as_str().map(str::to_string),
+    };
+    Some((state, merge))
+}
+
+/// One view in Python `json.dumps` shape (`{"state": ..., "mergeCommit": ...}`),
+/// so the failure text matches `merge_row.confirmar` byte for byte.
+fn view_text(state: &str, merge: &Option<String>) -> String {
+    let quote = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"?\"".to_string());
+    let merge = merge.as_deref().map_or("null".to_string(), quote);
+    format!("{{\"state\": {}, \"mergeCommit\": {merge}}}", quote(state))
+}
+
+/// GitHub-side proof the push landed: poll `pr view` until the PR reads
+/// `MERGED`, like `merge_row.confirmar`. Anything else after every read —
+/// including an unreadable forge — fails with its exact text (exit 2 in the
+/// caller); the last view seen rides along, starting from `{}`.
+pub fn confirm_merged(
+    gh: &impl relay_core::GitHub,
+    repo: &Path,
+    number: u64,
+) -> Result<(), String> {
+    let repo = repo.to_str().unwrap_or_default();
+    let mut seen = "{}".to_string();
+    for i in 0..CONFIRM_READS {
+        if let Some((state, merge)) = gh.pr_view(repo, number).ok().and_then(|b| pr_state(&b)) {
+            seen = view_text(&state, &merge);
+            if state == "MERGED" {
+                return Ok(());
+            }
+        }
+        if i + 1 < CONFIRM_READS {
+            std::thread::sleep(std::time::Duration::from_secs_f64(CONFIRM_WAIT_SECS));
+        }
+    }
+    Err(format!(
+        "main avanzó con la fusión de la PR #{number} pero GitHub no la marcó mergeada: {seen}; cuando GitHub la marque, `mergear` retoma el cierre"
+    ))
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
     use crate::arbol::FalsoGit;
+    use relay_core::testkit::github::FalsoGitHub;
     use std::path::PathBuf;
 
     fn repo() -> PathBuf {
@@ -429,5 +484,35 @@ mod pruebas {
         assert!(confirmar_estado(&[Some("OPEN"), Some("MERGED")]));
         assert!(!confirmar_estado(&[Some("OPEN"), None]));
         assert!(!confirmar_estado(&[]));
+    }
+
+    #[test]
+    fn confirm_merged_passes_on_a_merged_view() {
+        let gh = FalsoGitHub::default().con(
+            "pr view 7",
+            Ok(r#"{"state":"MERGED","mergeCommit":{"oid":"f00f00"}}"#),
+        );
+        assert!(confirm_merged(&gh, &repo(), 7).is_ok());
+    }
+
+    #[test]
+    fn confirm_view_parses_null_and_string_merges() {
+        assert_eq!(
+            pr_state(r#"{"state":"OPEN","mergeCommit":null}"#),
+            Some(("OPEN".to_string(), None))
+        );
+        assert_eq!(
+            pr_state(r#"{"state":"MERGED","mergeCommit":{"oid":"ab"}}"#),
+            Some(("MERGED".to_string(), Some("ab".to_string())))
+        );
+        assert!(pr_state("no json").is_none());
+    }
+
+    #[test]
+    fn confirm_view_matches_the_python_shape() {
+        assert_eq!(
+            view_text("OPEN", &None),
+            "{\"state\": \"OPEN\", \"mergeCommit\": null}"
+        );
     }
 }

@@ -122,16 +122,6 @@ pub(crate) fn dia_de(sello: Option<&str>) -> String {
     "sin-fecha".to_string()
 }
 
-fn dias_desde_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
 fn civil_desde_dias(z: i64) -> (i64, u32, u32) {
     let z = z + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
@@ -200,7 +190,10 @@ fn epoch_fecha(y: i64, mes: i64, d: i64, hh: i64, mm: i64, ss: f64, off_min: i32
         return None;
     }
     Some(
-        dias_desde_civil(y, mes, d) as f64 * 86400.0 + hh as f64 * 3600.0 + mm as f64 * 60.0 + ss
+        relay_core::entorno::dias_desde_civil(y, mes, d) as f64 * 86400.0
+            + hh as f64 * 3600.0
+            + mm as f64 * 60.0
+            + ss
             - off_min as f64 * 60.0,
     )
 }

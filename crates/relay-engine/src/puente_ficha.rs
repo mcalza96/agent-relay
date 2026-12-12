@@ -47,7 +47,7 @@ fn datos_de(payload: &Value) -> Result<(Vec<String>, Option<String>, bool), Stri
     let gestion_p = std::path::Path::new(gestion);
     let casa = casa_de(payload);
     let existe = crate::proyeccion::tickets::ruta_ticket(gestion_p, ticket).is_some();
-    let repo = crate::proyeccion::rutas::repo_de(gestion_p, casa.as_deref());
+    let repo = crate::proyeccion::rutas::repo_registrado(gestion_p, casa.as_deref());
     let (archivos, linea) = crate::proyeccion::datos_ticket(gestion_p, &repo, ticket);
     Ok((archivos, linea, existe))
 }
@@ -76,7 +76,7 @@ pub fn plan_ruta_relativa(payload: &Value) -> Result<Value, String> {
     let ruta = payload.get("ruta").and_then(Value::as_str).unwrap_or("");
     let repo = match payload.get("repo").and_then(Value::as_str) {
         Some(r) => std::path::PathBuf::from(r),
-        None => crate::proyeccion::rutas::repo_de(
+        None => crate::proyeccion::rutas::repo_registrado(
             std::path::Path::new(gestion),
             casa_de(payload).as_deref(),
         ),
@@ -231,7 +231,7 @@ pub fn plan_diff_pedido(payload: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            crate::proyeccion::rutas::repo_de(
+            crate::proyeccion::rutas::repo_registrado(
                 std::path::Path::new(gestion),
                 casa_de(payload).as_deref(),
             )

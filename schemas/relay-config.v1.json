@@ -35,6 +35,40 @@
       ],
       "type": "object"
     },
+    "CompromisoCfg": {
+      "additionalProperties": false,
+      "description": "`[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3/C4).\nAbsent table or absent key, today's values rule (30 min, 2 dev pushes,\n3 identical fingerprint pushes before climbing a rung).",
+      "properties": {
+        "n_arriba": {
+          "description": "Identical fingerprint pushes (object + action + state) with no\nprogress before the pass climbs one rung (COMPROMISO C4).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "n_dev": {
+          "description": "Pushes the dev rung sends before the PM's commitment takes over.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "plazo_min": {
+          "description": "Quiet term between two pushes of a rung, in minutes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "EntradaRegistro": {
       "additionalProperties": false,
       "description": "Un proyecto registrado: repo y gestión, nada más.",
@@ -186,6 +220,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "compromiso": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CompromisoCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[compromiso]`: ladder terms of the commitments pass (COMPROMISO\nC3); absent changes nothing (defaults rule)."
         },
         "entorno_dev": {
           "additionalProperties": {

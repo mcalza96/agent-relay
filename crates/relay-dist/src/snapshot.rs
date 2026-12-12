@@ -264,10 +264,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
 /// Current epoch seconds (the bridge passes it to [`podar`]).
 #[must_use]
 pub fn ahora_epoch() -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    relay_core::entorno::epoch_now() as u64
 }
 
 /// Staging directory of an install: `<skill>.nuevo`, clean of crashed runs.
@@ -307,13 +304,6 @@ mod tests_snapshot {
         d.set_modified(mtime).expect("age dir");
     }
 
-    fn ahora() -> u64 {
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
-    }
-
     #[test]
     fn prune_keeps_the_live_snapshot_and_fresh_entries() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -322,7 +312,7 @@ mod tests_snapshot {
         vieja(base, &"b".repeat(12), 1);
         let conservar = ruta(base, &"a".repeat(40));
         let _uso = adquirir(&conservar).expect("shared lock");
-        let fuera = podar(base, &conservar, ahora()).expect("podar");
+        let fuera = podar(base, &conservar, super::ahora_epoch()).expect("podar");
         assert_eq!(fuera, 0);
         assert!(conservar.is_dir());
         assert!(ruta(base, &"b".repeat(40)).is_dir());
@@ -337,7 +327,7 @@ mod tests_snapshot {
         vieja(base, &"c".repeat(12), 1);
         std::fs::create_dir_all(base.join("skill").join(".tmp-x")).expect("tmp");
         let conservar = base.join("skill").join("nueva");
-        let fuera = podar(base, &conservar, ahora()).expect("podar");
+        let fuera = podar(base, &conservar, super::ahora_epoch()).expect("podar");
         assert_eq!(fuera, 2);
         assert!(!ruta(base, &"a".repeat(40)).exists());
         assert!(!ruta(base, &"b".repeat(40)).exists());

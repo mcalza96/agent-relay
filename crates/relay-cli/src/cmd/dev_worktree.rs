@@ -1,8 +1,9 @@
 //! `relay dev_worktree linea abrir|podar-remotas|sincronizar` (RUST-66 paso 2, A2):
 //! `retener|soltar` and `aprobar` (`dev_worktree_aprobar.rs`) are native. Same argv as
-//! `scripts/cli/dev_worktree.py`: `linea <op> <root> [--linea N] [--completo]`.
-//! Every other action still routes to Python with argv intact.
+//! the retired `scripts/cli/dev_worktree.py`: `linea <op> <root> [--linea N] [--completo]`.
+//! Every action is native since PY-RESIDUO-WORKTREE deleted the Python CLI.
 
+use crate::args::flag;
 use relay_core::ids::PedidoId;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::{lineas_remotas, lineas_sync};
@@ -34,6 +35,7 @@ const CLAVES: &[&str] = &[
     "gate_pedido",
     "merge_auto",
     "motivo",
+    "causa",
     "aviso",
     "avisos",
     "despliegue",
@@ -103,12 +105,6 @@ pub fn is_native(args: &[String]) -> bool {
         Some(a) => ACCIONES.contains(&a),
         None => false,
     }
-}
-
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
 }
 
 fn solo(v: &Value, claves: &[&str]) -> Value {

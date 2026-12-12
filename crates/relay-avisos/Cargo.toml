@@ -10,6 +10,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+relay-config = { path = "../relay-config" }
 relay-core = { path = "../relay-core" }
 relay-harness = { path = "../relay-harness" }
 relay-notify = { path = "../relay-notify" }

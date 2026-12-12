@@ -74,6 +74,20 @@ impl GitHub for GhCli {
         correr(repo, &["api", ruta]).map_err(|e| e.to_string())
     }
 
+    fn pr_view(&self, repo: &str, number: u64) -> Result<String, String> {
+        correr(
+            repo,
+            &[
+                "pr",
+                "view",
+                &number.to_string(),
+                "--json",
+                "state,mergeCommit",
+            ],
+        )
+        .map_err(|e| e.to_string())
+    }
+
     fn api_paginada(&self, repo: &str, ruta: &str) -> Result<String, String> {
         correr(repo, &["api", "--paginate", "--slurp", ruta]).map_err(|e| e.to_string())
     }

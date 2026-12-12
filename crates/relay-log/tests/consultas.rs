@@ -132,10 +132,14 @@ fn planes_tocan_como_maximo_o_resultado() {
     let select_linea = "SELECT id FROM recibos WHERE sufijo = '.delivery'
         AND json_extract(datos, '$.status') NOT IN ('closed', 'descartado', 'superseded', 'dropped')
         AND json_extract(datos, '$.linea') IS NOT NULL";
+    let select_causa = "SELECT substr(ts, 1, 10), json_extract(datos, '$.causa'), COUNT(*) FROM recibos
+        WHERE json_extract(datos, '$.causa') IN ('rojo-dev', 'alcance-partido', 'bug-flujo', 'choque-pr', 'premisa-falsa')
+        GROUP BY 1, 2 ORDER BY 1, 2";
     for (nombre, sql, parametros) in [
         ("pr", select_pr, rusqlite::params![7i64]),
         ("vivos", select_vivos, rusqlite::params![]),
         ("linea", select_linea, rusqlite::params![]),
+        ("causa", select_causa, rusqlite::params![]),
     ] {
         let detalle = plan(&base, sql, parametros);
         assert!(
@@ -188,10 +192,7 @@ const COLUMNAS_VISTAS: &[(&str, &str)] = &[
         "v_ticket",
         "evento_id pedido ticket intento tipo pr actor ts origen estado",
     ),
-    (
-        "v_pr",
-        "evento_id pedido pr tipo actor ts origen dueno nominal abierta_ts",
-    ),
+    ("v_pr", "evento_id pedido pr tipo actor ts origen"),
     ("v_pendientes", "para id de abierta_ts objeto desde head"),
 ];
 
@@ -275,6 +276,14 @@ fn migracion_agrega_generadas_y_es_idempotente() {
         |f| f.get(0),
     ));
     assert_eq!(cuantos, 4);
+    // RELANZAR-MOTIVO: migrating also creates the `causa` index (schema
+    // version 2 covers already-created bases).
+    let causa: i64 = valor(base.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_recibos_causa'",
+        [],
+        |f| f.get(0),
+    ));
+    assert_eq!(causa, 1);
 }
 
 /// Definicion (`sql`) de cada vista, en orden: si `migrar` las recreara,
@@ -316,7 +325,7 @@ fn vistas_conservan_sus_columnas_si_la_tabla_cambia() {
     }
     valor(base.execute_batch(
         "ALTER TABLE eventos ADD COLUMN extra TEXT; ALTER TABLE pedidos ADD COLUMN extra TEXT;
-         ALTER TABLE encargos ADD COLUMN extra TEXT; ALTER TABLE obligaciones ADD COLUMN extra TEXT;",
+         ALTER TABLE encargos ADD COLUMN extra TEXT;",
     ));
     for (vista, cols) in COLUMNAS_VISTAS {
         assert_eq!(columnas_de(&base, vista).join(" "), cols.to_string());

@@ -491,6 +491,22 @@ pub fn rechazo_objeto(gestion: &Path, ticket: &str) -> Option<String> {
     None
 }
 
+/// Whether `ticket` exists in the gestion: a STATUS row or a ticket file
+/// under `epic-*/tickets/` (COMPROMISO C4, for the `[bloqueo]` object rule).
+#[must_use]
+pub fn existe_ticket(gestion: &Path, ticket: &str) -> bool {
+    if ticket.is_empty() {
+        return false;
+    }
+    if filas_status(gestion).iter().any(|(_, id, _)| id == ticket) {
+        return true;
+    }
+    glob_simple(&gestion.join("epic-*"))
+        .unwrap_or_default()
+        .iter()
+        .any(|ruta| ruta.join("tickets").join(format!("{ticket}.md")).is_file())
+}
+
 /// Row-creation data when the ticket has no STATUS row: the `status.py alta`
 /// inputs, so the caller creates it instead of refusing. `None` with a row
 /// (never duplicates) or without any STATUS table (fixtures skip the check,
@@ -753,7 +769,7 @@ fn fases_retoque(proyecto: &str) -> Vec<String> {
 /// (same reader as the delivery notice: skip broken lines).
 fn filas_mecanicas(root: &str, proyecto: &str, cabeza: &str) -> Vec<FilaMecanica> {
     let _ = root;
-    let ruta = crate::lanzamiento::gestion_de(Path::new(proyecto))
+    let ruta = relay_config::gestion_declarada(Path::new(proyecto))
         .join(".sesiones")
         .join("gates.jsonl");
     let nombre = Path::new(proyecto)
@@ -864,7 +880,7 @@ fn intervalo_gate(fila: &Value) -> Option<(f64, f64)> {
 
 /// Epoch seconds of an ISO-8601 start (`fromisoformat` output, `Z` or numeric
 /// offset, optional fraction); `None` on anything else.
-fn epoch_segundos(inicio: &str) -> Option<f64> {
+pub(crate) fn epoch_segundos(inicio: &str) -> Option<f64> {
     let (fecha, resto) = inicio.split_once('T')?;
     let mut f = fecha.split('-');
     let (anio, mes, dia): (i64, i64, i64) = (
@@ -894,24 +910,11 @@ fn epoch_segundos(inicio: &str) -> Option<f64> {
         };
         signo * (oh * 3600.0 + om * 60.0)
     };
-    let dias = dias_desde_civil(anio, mes, dia)?;
+    let dias = relay_core::entorno::dias_desde_civil_checked(anio, mes, dia)?;
     Some(dias as f64 * 86400.0 + hh as f64 * 3600.0 + mm as f64 * 60.0 + seg - compensacion)
 }
 
 /// Days since 1970-01-01 (Hinnant's civil calendar); `None` on out-of-range input.
-fn dias_desde_civil(anio: i64, mes: i64, dia: i64) -> Option<i64> {
-    if !(1..=12).contains(&mes) || !(1..=31).contains(&dia) {
-        return None;
-    }
-    let y = if mes <= 2 { anio - 1 } else { anio };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (mes + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + dia - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146097 + doe - 719468)
-}
-
 /// Red phase from the row's log (`[fase-roja]`), if any.
 fn fase_roja_de(fila: &Value) -> Option<String> {
     let ruta = fila.get("log")?.as_str()?;

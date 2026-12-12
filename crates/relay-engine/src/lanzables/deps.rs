@@ -56,8 +56,14 @@ pub fn sin_lanzar(celdas: &str) -> bool {
         while let Some(pos) = lower[i..].find(marca) {
             let ini = i + pos;
             let fin = ini + marca.len();
-            let antes = lower[..ini].chars().next_back().is_some_and(es_palabra);
-            let despues = lower[fin..].chars().next().is_some_and(es_palabra);
+            let antes = lower[..ini]
+                .chars()
+                .next_back()
+                .is_some_and(relay_core::texto::es_palabra);
+            let despues = lower[fin..]
+                .chars()
+                .next()
+                .is_some_and(relay_core::texto::es_palabra);
             if !antes && !despues {
                 return true;
             }
@@ -65,10 +71,6 @@ pub fn sin_lanzar(celdas: &str) -> bool {
         }
     }
     false
-}
-
-fn es_palabra(c: char) -> bool {
-    c == '_' || c.is_alphanumeric()
 }
 
 /// Raw dependencies of a row (`_deps_fila`): the field wins, else the prose.

@@ -16,9 +16,9 @@ pub trait Diffs {
     /// `rev-parse --verify <rev>^{commit}` (None when the ref is missing).
     fn revision(&self, repo: &str, rev: &str) -> Option<String>;
     /// Whether `sha` is an ancestor of the remote main (False without git).
-    fn en_main(&self, repo: &str, sha: &str) -> bool;
+    fn is_on_main(&self, repo: &str, sha: &str) -> bool;
     /// Whether `head` is already merged (`merge-base --is-ancestor`).
-    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool;
+    fn is_ancestor(&self, repo: &str, head: &str, main: &str) -> bool;
     /// `rev-parse --verify origin/main` (None without git).
     fn principal(&self, repo: &str) -> Option<String>;
 }
@@ -70,17 +70,12 @@ impl Diffs for CliDiffs {
         GitCliLinea.revision(repo, rev)
     }
 
-    fn en_main(&self, repo: &str, sha: &str) -> bool {
-        relay_git::GitCli
-            .correr(
-                Path::new(repo),
-                &["merge-base", "--is-ancestor", sha, "origin/main"],
-            )
-            .is_ok()
+    fn is_on_main(&self, repo: &str, sha: &str) -> bool {
+        relay_git::en_main(&relay_git::GitCli, Path::new(repo), sha)
     }
 
-    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
-        GitCliLinea.ancestro(repo, head, main)
+    fn is_ancestor(&self, repo: &str, head: &str, main: &str) -> bool {
+        GitCliLinea.is_ancestor(repo, head, main)
     }
 
     fn principal(&self, repo: &str) -> Option<String> {
@@ -123,11 +118,11 @@ impl Diffs for CacheDiffs {
     fn revision(&self, repo: &str, rev: &str) -> Option<String> {
         self.0.revision(repo, rev)
     }
-    fn en_main(&self, repo: &str, sha: &str) -> bool {
+    fn is_on_main(&self, repo: &str, sha: &str) -> bool {
         // `merge-base --is-ancestor sha origin/main` is membership in its
         // rev-list; a short sha matches by unique prefix, else asks git.
         let Some(main) = self.main_de(repo) else {
-            return CliDiffs.en_main(repo, sha);
+            return CliDiffs.is_on_main(repo, sha);
         };
         let sha = sha.to_ascii_lowercase();
         let mut con_prefijo = main
@@ -136,11 +131,11 @@ impl Diffs for CacheDiffs {
         match (con_prefijo.next(), con_prefijo.next()) {
             (Some(_), None) => true,
             (None, _) => false,
-            (Some(_), Some(_)) => CliDiffs.en_main(repo, &sha),
+            (Some(_), Some(_)) => CliDiffs.is_on_main(repo, &sha),
         }
     }
-    fn ancestro(&self, repo: &str, head: &str, main: &str) -> bool {
-        self.0.ancestro(repo, head, main)
+    fn is_ancestor(&self, repo: &str, head: &str, main: &str) -> bool {
+        self.0.is_ancestor(repo, head, main)
     }
     fn principal(&self, repo: &str) -> Option<String> {
         self.0.principal(repo)

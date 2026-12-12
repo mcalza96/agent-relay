@@ -3,9 +3,9 @@
 //! action instead of the Python usage.
 //!
 //! Live set verified with `git grep` on `is_native`/`run` in
-//! `crates/relay-cli/src/cmd/dev_worktree*.rs` plus the actions
-//! `scripts/cli/dev_worktree.py` still serves (`cerrar`, `descartar`);
-//! `entregar` went native in RUST-ENTREGAR-NATIVO.
+//! `crates/relay-cli/src/cmd/dev_worktree*.rs`; every action is native
+//! since PY-RESIDUO-WORKTREE deleted `scripts/cli/dev_worktree.py`
+//! (`entregar` went native in RUST-ENTREGAR-NATIVO).
 
 use crate::dev_worktree::NATIVAS;
 
@@ -39,7 +39,7 @@ live actions, one per line:
   aprobar <root> --pr N --sha SHA: approve the PR head of a delivery
   cerrar <root> (--pedido ID | --linea X) --integrado SHA: close a delivery or a line
   cerrar_tras_merge <root> --pedido ID --pr N --sha SHA: close after the merge lands
-  descartar <root> --pedido ID --motivo M: discard a delivery
+  descartar <root> --pedido ID --causa CAUSA: discard a delivery
   entregar <root> --pedido ID --commit SHA: deliver a commit for a request
   fusionar <root> --project P --pr N --head H: run the merge chain of one PR
   integrar <root> --pedido ID: integrate a delivery
@@ -51,7 +51,7 @@ live actions, one per line:
   registrar-pr <root> (--pedido ID | --linea L) --pr N --sha SHA: register a PR
   registrar-preview <root> (--pedido ID | --linea L): register a preview
   retener <root> --pedido ID --motivo M: hold a delivery
-  retirar_ticket <root> --ticket T --motivo M: withdraw a ticket
+  retirar_ticket <root> --ticket T --causa CAUSA: withdraw a ticket
   retirar_restos <root> --directorio DIR: withdraw leftover paths
   retocar <root> --pedido ID: retouch a delivery
   reubicar <root> --pedido ID [--continuar|--abortar]: rebase a delivery

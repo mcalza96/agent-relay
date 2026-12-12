@@ -5,7 +5,7 @@
 
 use relay_avisos::drenar::{pasar, Ejecutor};
 use relay_avisos::encargos::{abre, paso, recordatorio, Paso, Situacion, PLAZO_SECS};
-use relay_avisos::obligaciones::epoch_of;
+use relay_core::epoch_of;
 use relay_notify::mailbox::Mailbox;
 
 const ABIERTA: &str = "2026-12-08 15:04 +0000";
@@ -40,9 +40,12 @@ fn textos(inbox: &std::path::Path, buzon: &str) -> Vec<String> {
 #[test]
 fn the_term_decides_reminder_then_escalation() {
     let t0 = epoch_of(ABIERTA).expect("epoch");
-    assert_eq!(paso(t0, t0 + PLAZO_SECS - 1), Paso::Nada);
-    assert_eq!(paso(t0, t0 + PLAZO_SECS), Paso::Recordar);
-    assert_eq!(paso(t0, t0 + 2 * PLAZO_SECS), Paso::Escalar);
+    assert_eq!(paso(t0, t0 + PLAZO_SECS - 1, PLAZO_SECS), Paso::Nada);
+    assert_eq!(paso(t0, t0 + PLAZO_SECS, PLAZO_SECS), Paso::Recordar);
+    assert_eq!(paso(t0, t0 + 2 * PLAZO_SECS, PLAZO_SECS), Paso::Escalar);
+    // COMPROMISO C3: the project's term moves the whole ladder.
+    assert_eq!(paso(t0, t0 + 59, 60), Paso::Nada);
+    assert_eq!(paso(t0, t0 + 60, 60), Paso::Recordar);
     assert!(abre("[encargo] x", "claude", "PM-rust", false));
     assert!(!abre("[encargo] x", "registrar-pr", "PM-rust", false));
     assert!(!abre("[encargo] x", "claude", "claude", false));
@@ -375,6 +378,11 @@ fn encargo(de: &str) -> relay_log::encargos::Encargo {
         desde: 0,
         head: Some("abc".to_string()),
         progreso_ts: None,
+        empujes: 0,
+        hechos: None,
+        huella: None,
+        huella_n: 0,
+        huella_ts: None,
     }
 }
 
@@ -422,11 +430,70 @@ fn the_pass_lines_name_the_mailbox_to_wake() {
     assert_eq!(terminados::avisado("PM-x ses_1 dev T-1: otra cosa"), None);
 }
 
+/// Executor with `n_arriba = 1`: the first counted push already climbs.
+struct ArribaUnaVez;
+
+impl Ejecutor for ArribaUnaVez {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        matches!(rol, "tecnica" | "po").then(|| "claude".to_string())
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, _: &str) {}
+    fn compromiso(&self) -> relay_avisos::encargos::Compromiso {
+        relay_avisos::encargos::Compromiso {
+            plazo_secs: PLAZO_SECS,
+            n_dev: 2,
+            n_arriba: 1,
+        }
+    }
+}
+
+/// Criterion 3: the same fingerprint (object + action + state) pushed
+/// `n_arriba` times with no progress climbs one rung — once. With
+/// `n_arriba = 1` the climb fires at the first term, where the time
+/// ladder alone would only remind.
+#[test]
+fn same_fingerprint_n_arriba_times_climbs_once() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::encargos::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| pasar(&base, inbox, t, &ArribaUnaVez, &|_: &str| false).expect("pass");
+
+    pasa(t0 + PLAZO_SECS);
+    assert_eq!(textos(inbox, "PM-x").len(), 1, "the holder was pushed");
+    assert_eq!(
+        textos(inbox, "claude").len(),
+        1,
+        "the fingerprint climbed to the technical role at the first term"
+    );
+    let fila = &relay_log::encargos::abiertos(&base).expect("rows")[0];
+    assert_eq!(fila.huella_n, 0, "the count restarted after climbing");
+    assert!(fila.huella.is_none(), "the fingerprint restarted");
+
+    // Later terms repeat the same fingerprint: the climb already fired
+    // once per stretch (its rung key dedups), so nothing new arrives.
+    pasa(t0 + 2 * PLAZO_SECS);
+    pasa(t0 + 3 * PLAZO_SECS);
+    assert_eq!(textos(inbox, "PM-x").len(), 1, "the holder was re-pushed");
+    assert_eq!(
+        textos(inbox, "claude").len(),
+        1,
+        "the same fingerprint did not climb twice"
+    );
+}
+
 #[test]
 fn a_system_notice_carries_the_class_that_wakes_its_reader() {
     use relay_avisos::ruteo::{despierta, marcado};
     assert!(despierta(&marcado("[encargo] M-1 sigue abierto"), "motor"));
-    assert!(despierta(&marcado("[bloqueo] obligacion vencida"), "motor"));
+    assert!(despierta(&marcado("[bloqueo] vencida"), "motor"));
     assert!(!despierta(&marcado("[aviso] pedido P: x"), "motor"));
     assert!(!despierta("[encargo] M-1 sigue abierto", "motor"));
     assert_eq!(marcado("[x] y {clase:estado}"), "[x] y {clase:estado}");

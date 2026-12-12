@@ -36,6 +36,8 @@ pub struct Pedido<'a> {
     pub prompt: &'a str,
     pub sender: Option<&'a str>,
     pub retry: bool,
+    /// Closed relaunch cause, required when `retry` (RELANZAR-MOTIVO).
+    pub cause: Option<&'a str>,
     /// `--retry <sha>`: the rescued commit the new worktree resumes at.
     /// `None` is a plain request (or a bare `--retry` that only supersedes).
     pub retry_sha: Option<&'a str>,
@@ -189,8 +191,9 @@ fn cambio(a: &str, datos: Map<String, Value>) -> Cambio {
     }
 }
 
-/// `_superseder_bloqueado`: the `.blocked` request goes terminal.
-fn superseder(root: &Path, pid: &str, nuevo: &str) -> Result<(), String> {
+/// `_superseder_bloqueado`: the `.blocked` request goes terminal with the
+/// relaunch cause (RELANZAR-MOTIVO), so the per-day reader can count it.
+fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> Result<(), String> {
     let actual = relay_log::conectar(&relay_log::ruta_db(root))
         .ok()
         .zip(relay_core::ids::PedidoId::nuevo(pid).ok())
@@ -220,6 +223,9 @@ fn superseder(root: &Path, pid: &str, nuevo: &str) -> Result<(), String> {
     }
     let mut d = Map::new();
     d.insert("superseded_by".into(), json!(nuevo));
+    if let Some(cause) = cause {
+        d.insert("causa".into(), json!(cause));
+    }
     actualizar(root, pid, &cambio("superseded", d), "lanzar")?;
     // The transition frees what the request owned, as `entregar` does: a
     // superseded worktree has nobody left to work in it (RESOURCES-LIFECYCLE).
@@ -294,6 +300,17 @@ pub fn trabajo_por_rescatar(root: &Path, entry: &Value) -> bool {
 
 /// Enqueues the request and returns its id, or the refusal text.
 pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
+    // A retry without a closed cause is refused with the exact usage: the
+    // cause lands in every superseded event below, and without it the
+    // per-day reader could not account the relaunch (RELANZAR-MOTIVO).
+    let cause = if q.retry {
+        match q.cause.and_then(relay_log::parse_relaunch_cause) {
+            Some(cause) => Some(cause),
+            None => return Err(relay_log::launch_usage()),
+        }
+    } else {
+        None
+    };
     let (prompt, project) = validar(q)?;
     let root = real(q.root);
     let linea = linea_de(q, &root, &project)?;
@@ -390,10 +407,10 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         (uniq, data, bloqueados, supersedables, conservados)
     };
     for pid in bloqueados {
-        superseder(&root, &pid, &uniq)?;
+        superseder(&root, &pid, &uniq, cause)?;
     }
     for pid in &supersedables {
-        superseder(&root, pid, &uniq)?;
+        superseder(&root, pid, &uniq, cause)?;
     }
     if !conservados.is_empty() {
         let aviso = json!({
@@ -421,7 +438,42 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     let mut d = data.as_object().cloned().unwrap_or_default();
     d.retain(|k, _| k != "id" && k != "status");
     actualizar(&root, &uniq, &cambio("encolado", d), "lanzar")?;
+    // COMPROMISO C3: launching a dev opens its `ticket:` commitment, held
+    // by the dev mailbox and asked by the PM. The ladder's dev rung pushes
+    // it while it sits idle; a second launch for the same ticket dedups
+    // on the open row.
+    abrir_compromiso_dev(&root, q.ticket, q.pm, &uniq);
     Ok(uniq)
+}
+
+/// Open the dev's `ticket:` commitment (COMPROMISO C3): holder
+/// `dev-<ticket>`, asked by the PM, keyed by the request id. Best-effort:
+/// a launch whose commitment cannot open still launches (the PM's own
+/// commitment on the ticket keeps the debt).
+fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
+    let objeto = format!("ticket:{ticket}");
+    if !relay_log::encargos::objeto_valido(&objeto) {
+        return;
+    }
+    let para = format!("dev-{ticket}");
+    let cuando = local("%Y-%m-%d %H:%M %z");
+    if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(root)) {
+        // COMPROMISO C4: through the single ensure point, never a direct
+        // open — a relaunch for the same ticket merges facts instead.
+        let facts = relay_avisos::siguiente::Hechos::default();
+        let _ = relay_avisos::encargos::asegurar_compromiso(
+            &base,
+            &relay_avisos::encargos::EnsureRequest {
+                holder: &para,
+                message_id: uniq,
+                sender: pm,
+                when: &cuando,
+                object: &objeto,
+                origin: "lanzador",
+                facts: &facts,
+            },
+        );
+    }
 }
 
 /// `status_recibo`: the receipt's raw `status`.

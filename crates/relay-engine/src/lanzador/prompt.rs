@@ -32,10 +32,6 @@ fn tiene_cierre(texto: &str, pm: &str) -> bool {
         && texto.contains(&format!("--to {pm}"))
 }
 
-fn es_palabra(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
 /// `_rutas_de_gestion`: a relative `head/rest` whose head is a gestion
 /// folder absent from the worktree becomes absolute under gestion.
 fn rutas_de_gestion(texto: &str, gestion: &str, worktree: &str) -> String {
@@ -45,11 +41,13 @@ fn rutas_de_gestion(texto: &str, gestion: &str, worktree: &str) -> String {
     while i < cs.len() {
         let previo_libre = i == 0 || {
             let p = cs[i - 1];
-            !(es_palabra(p) || matches!(p, '/' | '.' | '~' | ':' | '-'))
+            !(relay_core::texto::es_palabra(p) || matches!(p, '/' | '.' | '~' | ':' | '-'))
         };
         if previo_libre && (cs[i].is_ascii_alphanumeric() || cs[i] == '_') {
             let mut j = i + 1;
-            while j < cs.len() && (es_palabra(cs[j]) || matches!(cs[j], '.' | '-')) {
+            while j < cs.len()
+                && (relay_core::texto::es_palabra(cs[j]) || matches!(cs[j], '.' | '-'))
+            {
                 j += 1;
             }
             if j < cs.len() && cs[j] == '/' {
@@ -133,7 +131,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
             "\n\nEntrega aislada obligatoria ({id}): trabaja en {dir} sobre {rama}, base {base}. \
              El checkout principal es compartido. Haz commit de los archivos de tu ticket, escribe el reporte \
              en gestión citando ese SHA y regístralo antes de declarar reported (entregar rechaza un reporte que \
-             falte o no cite el SHA):\npython3 {helper} entregar {root} --pedido {id} --commit <SHA>\n\
+             falte o no cite el SHA):\n{helper} entregar {root} --pedido {id} --commit <SHA>\n\
              No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` \
              del reporte y el PO lo muestra al dueño. No hagas push, PR ni merge. El PM verifica, sube la rama y \
              abre el PR; el PO presenta localhost con los cambios al dueño y autoriza/ejecuta el merge. \
@@ -148,4 +146,37 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
         )),
     }
     texto
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    /// The delivery line is the helper as given, typed once: the helper
+    /// already carries its interpreter, so a `python3` prefix doubled it
+    /// («python3 python3 …/scripts/relay.py dev_worktree entregar», 12-12).
+    #[test]
+    fn the_delivery_command_is_the_native_helper_without_a_python_prefix() {
+        let c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            aviso_pm: "/s/bin/relay inbox send",
+            helper: "/s/bin/relay dev_worktree",
+            ref_preview: "--pr N",
+            solo_lectura: None,
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(
+            texto.contains("\n/s/bin/relay dev_worktree entregar /g/inbox --pedido T--PM-a--1"),
+            "{texto}"
+        );
+        assert!(!texto.contains("python3"), "{texto}");
+    }
 }

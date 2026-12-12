@@ -82,7 +82,7 @@ impl Mundo for FalsoMundo {
     fn skill(&self) -> Option<String> {
         self.skill.clone()
     }
-    fn po_de(&self, _proyecto: &Path) -> String {
+    fn po_mailbox(&self, _proyecto: &Path) -> String {
         PO.to_string()
     }
     fn buzon(&self) -> String {

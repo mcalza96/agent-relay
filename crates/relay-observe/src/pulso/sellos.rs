@@ -6,16 +6,6 @@
 
 use serde_json::Value;
 
-fn dias_desde_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
 fn dias_mes(y: i64, m: i64) -> i64 {
     match m {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -37,7 +27,10 @@ fn epoch_dia(y: i64, m: i64, d: i64, h: i64, min: i64, s: i64) -> Option<f64> {
     if !(0..24).contains(&h) || !(0..60).contains(&min) || !(0..61).contains(&s) {
         return None;
     }
-    Some((dias_desde_civil(y, m, d) as f64) * 86400.0 + (h * 3600 + min * 60 + s) as f64)
+    Some(
+        (relay_core::entorno::dias_desde_civil(y, m, d) as f64) * 86400.0
+            + (h * 3600 + min * 60 + s) as f64,
+    )
 }
 
 fn dos_digitos(s: &str) -> Option<i64> {

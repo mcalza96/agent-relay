@@ -2,17 +2,11 @@
 //! [--completo]` (MOTOR-REVISAR): the PM/PO verdict, native. Was
 //! `worktree/review.py`.
 
-use relay_engine::lanzamiento::gestion_de;
+use crate::args::flag;
 use relay_engine::revisar_aplicar::{revisar, Revision};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use std::path::{Path, PathBuf};
-
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
-}
 
 /// `args` start at `revisar`.
 pub fn run(args: &[String]) -> i32 {
@@ -40,7 +34,8 @@ pub fn run(args: &[String]) -> i32 {
     }
     let root = match raiz {
         Some(r) => std::fs::canonicalize(r).unwrap_or_else(|_| PathBuf::from(r)),
-        None => gestion_de(&std::env::current_dir().unwrap_or_default()).join("inbox"),
+        None => relay_config::gestion_declarada(&std::env::current_dir().unwrap_or_default())
+            .join("inbox"),
     };
     let buzon = std::env::var("AGENT_RELAY_BUZON").unwrap_or_default();
     let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));

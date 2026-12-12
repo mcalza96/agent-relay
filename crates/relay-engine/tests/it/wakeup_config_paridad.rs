@@ -42,7 +42,7 @@ fn sin_config_rige_lo_historico() {
     let inbox = arbol.path().join("inbox");
     std::fs::create_dir_all(&inbox).unwrap();
     let cfg = wakeup_config::leer_para(Some(&inbox)).unwrap();
-    assert_eq!(wakeup_config::po_de(&cfg), "PO");
+    assert_eq!(relay_config::po_de(&cfg), "PO");
     assert!(wakeup_config::es_pm("PO", &cfg));
     assert!(wakeup_config::es_pm("PM-algo", &cfg));
     assert!(!wakeup_config::es_pm("dato", &cfg));
@@ -58,7 +58,7 @@ fn sin_config_rige_lo_historico() {
     assert_eq!(topes["ventana_wake_s"], 300.0);
     assert_eq!(topes["bloqueo_stale_min"], 10.0);
     let sin_base = wakeup_config::leer_para(None).unwrap();
-    assert_eq!(wakeup_config::po_de(&sin_base), "PO");
+    assert_eq!(relay_config::po_de(&sin_base), "PO");
     assert_eq!(
         wakeup_config::topes_json(&sin_base)["dp_tope_reenvios"],
         5.0
@@ -70,7 +70,7 @@ fn con_config_mandan_roles_y_topes() {
     let arbol = arbol_f2();
     let inbox = arbol.path().join("inbox");
     let cfg = wakeup_config::leer_para(Some(&inbox)).unwrap();
-    assert_eq!(wakeup_config::po_de(&cfg), "PO");
+    assert_eq!(relay_config::po_de(&cfg), "PO");
     assert!(!wakeup_config::es_pm("tec", &cfg));
     assert!(wakeup_config::gestionada("tec", &cfg));
     assert!(!wakeup_config::gestionada("dato", &cfg));
@@ -127,24 +127,4 @@ fn topes_f2_igual_que_python() {
         ),
         @"pm_rotar_tokens=123 dp_tope_reenvios=7 ventana_wake_s=60 aviso=3/100 bloqueo=42 inactividad=61 turno=301"
     );
-}
-
-#[test]
-fn ops_wakeup_sirven_al_puente() {
-    let arbol = arbol_f2();
-    let base = arbol.path().join("inbox").to_string_lossy().to_string();
-    let ficha = relay_engine::despertar_ops::atender(
-        "despertar.wakeup_roles",
-        &serde_json::json!({"base": base, "buzon": "tec"}),
-    )
-    .unwrap();
-    assert_eq!(ficha["po"], "PO");
-    assert_eq!(ficha["gestionada"], true);
-    assert_eq!(ficha["es_pm"], false);
-    let topes = relay_engine::despertar_ops::atender(
-        "despertar.wakeup_topes",
-        &serde_json::json!({"base": base}),
-    )
-    .unwrap();
-    assert_eq!(topes["topes"]["pm_rotar_tokens"], 123.0);
 }

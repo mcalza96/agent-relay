@@ -6,29 +6,8 @@
 use relay_git::arbol::Git;
 use std::path::Path;
 
-const REF: &str = "refs/remotes/origin/main";
+const REF: &str = relay_git::MAIN_REF;
 const LOCAL: &str = "refs/heads/main";
-
-/// `merge-base --is-ancestor a b`: `Ok(false)` on rc 1 (git says nothing),
-/// `Err` on any other failure.
-///
-/// # Errors
-/// git could not answer.
-pub fn ancestro(git: &dyn Git, project: &Path, a: &str, b: &str) -> Result<bool, String> {
-    match git.correr(project, &["merge-base", "--is-ancestor", a, b]) {
-        Ok(_) => Ok(true),
-        Err(relay_git::Error::Git { detalle, .. }) if detalle.is_empty() => Ok(false),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-/// `commit` is in `origin/main`; anything git cannot answer is «no».
-#[must_use]
-pub fn en_main(git: &dyn Git, project: &Path, commit: &str) -> bool {
-    git.correr(project, &["rev-parse", REF])
-        .ok()
-        .is_some_and(|main| ancestro(git, project, commit, main.trim()).unwrap_or(false))
-}
 
 /// Merging `commit` into `origin/main` changes nothing: its content already
 /// landed under another commit (a squash, a reubicar onto main). The board
@@ -77,10 +56,12 @@ fn avanzar(git: &dyn Git, project: &Path, remoto: &str) -> Result<Option<String>
         .correr(project, &["rev-parse", LOCAL])
         .map_err(|e| e.to_string())?;
     let viejo = viejo.trim();
-    if viejo == remoto || ancestro(git, project, remoto, viejo)? {
+    if viejo == remoto
+        || relay_git::ancestro(git, project, remoto, viejo).map_err(|e| e.to_string())?
+    {
         return Ok(None);
     }
-    if !ancestro(git, project, viejo, remoto)
+    if !relay_git::ancestro(git, project, viejo, remoto)
         .map_err(|_| "no se pudo comprobar el avance directo de main".to_string())?
     {
         return Err(
@@ -227,8 +208,8 @@ mod tests {
         let git = FalsoGit::default()
             .con(&format!("rev-parse {REF}"), Ok(NUEVO))
             .con(&format!("merge-base --is-ancestor {VIEJO} {NUEVO}"), Ok(""));
-        assert!(en_main(&git, Path::new("/p"), VIEJO));
+        assert!(relay_git::en_main(&git, Path::new("/p"), VIEJO));
         let ciego = FalsoGit::default();
-        assert!(!en_main(&ciego, Path::new("/p"), VIEJO));
+        assert!(!relay_git::en_main(&ciego, Path::new("/p"), VIEJO));
     }
 }

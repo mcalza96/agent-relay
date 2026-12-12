@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use relay_avisos::drenar::Ejecutor;
-use relay_avisos::encargos::Situacion;
+use relay_avisos::encargos::{Compromiso, Situacion, Titular};
 
 /// Effects runner over the inbox root `raiz`.
 pub struct EfectosMotor<'a> {
@@ -30,6 +30,29 @@ impl Ejecutor for EfectosMotor<'_> {
 
     fn situacion_ticket(&self, ticket: &str) -> Situacion {
         situacion_ticket(self.raiz, ticket)
+    }
+
+    fn compromiso(&self) -> Compromiso {
+        let cfg = crate::avisos_real::config_de(self.raiz);
+        match cfg.compromiso {
+            Some(c) => {
+                let (plazo_secs, n_dev, n_arriba) = c.valores();
+                Compromiso {
+                    plazo_secs,
+                    n_dev,
+                    n_arriba,
+                }
+            }
+            None => Compromiso::default(),
+        }
+    }
+
+    fn titular(&self, buzon: &str) -> Titular {
+        titular(self.raiz, buzon)
+    }
+
+    fn pm_del_ticket(&self, ticket: &str) -> Option<String> {
+        pm_del_ticket(self.raiz, ticket)
     }
 
     fn libre_gb(&self, raiz: &std::path::Path) -> f64 {
@@ -95,4 +118,133 @@ pub fn situacion_ticket(raiz: &Path, ticket: &str) -> Situacion {
     } else {
         Situacion::Espera
     }
+}
+
+/// PM that owns the board row of `ticket` (its `Lane` cell), if any.
+#[must_use]
+pub fn pm_del_ticket(raiz: &Path, ticket: &str) -> Option<String> {
+    let gestion = raiz.parent().unwrap_or(raiz);
+    crate::proyeccion::filas_status(gestion)
+        .into_iter()
+        .find(|(_, id, _)| id == ticket)
+        .and_then(|(_, _, celdas)| celdas.get(1).cloned())
+        .map(|c| {
+            c.trim()
+                .trim_matches(|ch| ch == '*' || ch == ' ')
+                .to_string()
+        })
+        .filter(|c| c.starts_with("PM-"))
+}
+
+/// COMPROMISO C3: whether the holder `buzon` is gone. A `dev-` holder is
+/// gone when no live launch record stands behind it and no queued request
+/// waits for its ticket; a dev whose session sits idle on a launched,
+/// undelivered request is the dev rung's push, not a disappearance. Any
+/// other mailbox exists only as a role mailbox (from the project
+/// registry) or a registered PM session; without a PM registry no PM
+/// mailbox can be told from a ghost, so PM mailboxes pass (the same
+/// fail-open as the send validation).
+#[must_use]
+pub fn titular(raiz: &Path, buzon: &str) -> Titular {
+    if let Some(ticket) = buzon.strip_prefix("dev-") {
+        if dev_idle_sin_entrega(raiz, ticket) {
+            return Titular::IdleSinEntrega;
+        }
+        return if dev_titular_terminado(raiz, ticket) {
+            Titular::Terminado
+        } else {
+            Titular::Existe
+        };
+    }
+    if buzon_existe(raiz, buzon) {
+        Titular::Existe
+    } else {
+        Titular::Terminado
+    }
+}
+
+/// A live (not processed, not terminal) launch record of `ticket` whose
+/// receipt still says launched and whose session the harness sees idle.
+fn dev_idle_sin_entrega(raiz: &Path, ticket: &str) -> bool {
+    use crate::destinatario::es_terminal;
+    use crate::destinatario_envio::{
+        estado_recibo, lanzamientos_de, procesados_de, sesion_inactiva,
+    };
+    let procesados = procesados_de(raiz);
+    lanzamientos_de(raiz).iter().any(|p| {
+        p.ticket == ticket
+            && !p.sesion.is_empty()
+            && !procesados.contains(&p.sesion)
+            && !es_terminal(&p.estado)
+            && !p.id.is_empty()
+            && !crate::destinatario_envio::recibo_terminal(raiz, &p.id)
+            && matches!(
+                estado_recibo(raiz, &p.id).as_deref(),
+                Some("lanzado" | "launched" | "launching")
+            )
+            && sesion_inactiva(&p.sesion)
+    })
+}
+
+/// No live launch record and no queued request of `ticket`: the dev
+/// holder (`dev-<ticket>`) is gone for good.
+fn dev_titular_terminado(raiz: &Path, ticket: &str) -> bool {
+    use crate::destinatario::es_terminal;
+    use crate::destinatario_envio::{lanzamientos_de, procesados_de};
+    let procesados = procesados_de(raiz);
+    let vivo = lanzamientos_de(raiz).iter().any(|p| {
+        p.ticket == ticket
+            && !p.sesion.is_empty()
+            && !procesados.contains(&p.sesion)
+            && !es_terminal(&p.estado)
+            && (p.id.is_empty() || !crate::destinatario_envio::recibo_terminal(raiz, &p.id))
+    });
+    if vivo {
+        return false;
+    }
+    // A request still in the launch queue has no launch record yet: its
+    // dev has not started, it has not finished either.
+    let cola = crate::lanzador::tick::qdir(raiz);
+    let Ok(rd) = std::fs::read_dir(&cola) else {
+        return true;
+    };
+    !rd.flatten().any(|entrada| {
+        let ruta = entrada.path();
+        let nombre = ruta.file_name().unwrap_or_default().to_string_lossy();
+        if !(nombre.ends_with(".json") || nombre.ends_with(".json.claim")) {
+            return false;
+        }
+        std::fs::read_to_string(&ruta)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| {
+                v.get("ticket")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            })
+            .is_some_and(|t| t == ticket)
+    })
+}
+
+/// Whether `buzon` is a role mailbox of the project or a registered PM.
+fn buzon_existe(raiz: &Path, buzon: &str) -> bool {
+    let cfg = crate::avisos_real::config_de(raiz);
+    let roles = cfg.roles_vigentes();
+    let mut nombres: Vec<&str> = roles.keys().map(String::as_str).collect();
+    nombres.push("po");
+    nombres.push("tecnica");
+    if nombres
+        .iter()
+        .any(|rol| relay_config::roles::buzon_de_rol(&roles, rol) == Some(buzon))
+    {
+        return true;
+    }
+    if buzon.starts_with("PM-") {
+        return match crate::destinatario::registro(raiz) {
+            Ok(m) if m.is_empty() => true,
+            Ok(m) => m.contains_key(buzon),
+            Err(_) => true,
+        };
+    }
+    buzon == crate::avisos_real::asistente(raiz)
 }

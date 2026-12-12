@@ -1,10 +1,10 @@
 #![allow(clippy::expect_used)]
-//! Exactly-once drain and escalate-once obligations (RUST-32).
+//! Exactly-once drain (RUST-32).
 //!
 //! Criterion 1: for any event sequence, each (order, event, recipient)
-//! yields exactly one message. Criterion 2: a due obligation escalates once
-//! even when `pasar` runs N times. Criterion 3 (EVENTOS-T1c, MD-7): a red
-//! merge verdict publishes its `agent-relay/gate` status once.
+//! yields exactly one message, however many times the pass runs.
+//! Criterion 2 (EVENTOS-T1c, MD-7): a red merge verdict publishes its
+//! `agent-relay/gate` status once.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ const RAMA: &str = "dev/P-9--PM-rust";
 
 fn instante(epoch: i64) -> Instante {
     // `fmt_cuando` prints minutes; the event needs seconds too.
-    let f = relay_avisos::fmt_cuando(epoch);
+    let f = relay_core::fmt_cuando(epoch);
     let iso = f.replace(" +0000", ":00Z").replacen(' ', "T", 1);
     Instante::nuevo(iso).expect("fixed test instant")
 }
@@ -184,7 +184,7 @@ fn leidas(raiz: &Path, buzon: &str) -> usize {
 }
 
 /// A full review chain drains to exactly one message per (order, event,
-/// recipient); the review obligation lapses once the PR opens.
+/// recipient), however many times the pass runs.
 #[test]
 fn cadena_revision_entrega_un_mensaje_por_clave() {
     let mut mundo = Mundo::nuevo();
@@ -205,10 +205,11 @@ fn cadena_revision_entrega_un_mensaje_por_clave() {
         durante.entregados, 0,
         "resend delivers nothing, got {durante:?}"
     );
-    // The review obligation lapsed (the order left EnRevision); the signature
-    // obligation is due and escalates exactly once.
-    assert_eq!(durante.escalados, 1, "only po/firma, got {durante:?}");
-    assert_eq!(durante.omitidas, 1, "pm/revision lapsed, got {durante:?}");
+    assert_eq!(
+        durante.escalados, 0,
+        "nothing escalates again, got {durante:?}"
+    );
+    assert_eq!(durante.omitidas, 0, "nothing skipped, got {durante:?}");
     let despues = mundo.pasa(T0 + 30 * 60 + 1);
     assert_eq!(despues.entregados, 0);
     assert_eq!(
@@ -219,37 +220,10 @@ fn cadena_revision_entrega_un_mensaje_por_clave() {
         assert_eq!(n, 1, "clave {clave} delivered {n} times");
     }
     assert_eq!(leidas(&mundo.raiz, "PM-rust"), 1);
-    assert_eq!(leidas(&mundo.raiz, "PO"), 2);
+    assert_eq!(leidas(&mundo.raiz, "PO"), 1);
     insta::assert_snapshot!(durante.lineas.join("\n"), @"
-PO: M-3
-avisos: 0 entregados, 1 escalados, 1 omitidos
+avisos: 0 entregados, 0 escalados, 0 omitidos
 ");
-}
-
-/// A due obligation escalates once even when the pass runs N times.
-#[test]
-fn obligacion_vencida_escala_una_vez() {
-    let mut mundo = Mundo::nuevo();
-    for evento in [
-        evento_lanzado(0),
-        evento_arrancado(),
-        evento_entregado(),
-        evento_revision(),
-    ] {
-        mundo.registra(&evento);
-    }
-    let pronto = mundo.pasa(T0 + 30 * 60 - 1);
-    assert_eq!(pronto.escalados, 0, "not due yet, got {pronto:?}");
-    let justo = mundo.pasa(T0 + 30 * 60);
-    assert_eq!(justo.escalados, 1, "due now, got {justo:?}");
-    for _ in 0..5 {
-        let otra = mundo.pasa(T0 + 30 * 60 + 100);
-        assert_eq!(otra.escalados, 0, "no repeat, got {otra:?}");
-    }
-    for (clave, n) in mundo.mensajes_por_clave() {
-        assert_eq!(n, 1, "clave {clave} delivered {n} times");
-    }
-    assert_eq!(leidas(&mundo.raiz, "PM-rust"), 2);
 }
 
 proptest! {
@@ -308,7 +282,7 @@ impl Ejecutor for Publica {
 }
 
 /// Launch → PR → signed → queued → red merge verdict: the PR is `Devuelto`
-/// with the PM's `arreglar_pr` obligation open since `T0`.
+/// since `T0`.
 fn cadena_roja(mundo: &mut Mundo) {
     let (id, actor, en) = (
         PedidoId::nuevo(PEDIDO).expect("id"),
@@ -343,32 +317,6 @@ fn cadena_roja(mundo: &mut Mundo) {
         },
     ] {
         assert!(mundo.registra(&evento), "{}", evento.nombre());
-    }
-}
-
-/// A returned PR reminds its PM at the deadline and reaches the technical
-/// role (by registry) one term later, each once however many passes run.
-#[test]
-fn a_returned_pr_reminds_the_pm_then_escalates_to_tecnica_once() {
-    let mut mundo = Mundo::nuevo();
-    cadena_roja(&mut mundo);
-    let tecnica = |m: &Mundo| {
-        m.mensajes_por_clave()
-            .keys()
-            .filter(|k| k.starts_with("obligacion:") && k.ends_with(":tecnica"))
-            .count()
-    };
-    mundo.pasa(T0 + 30 * 60);
-    assert_eq!(tecnica(&mundo), 0, "first term: only the PM");
-    assert!(leidas(&mundo.raiz, "PM-rust") >= 1);
-    mundo.pasa(T0 + 60 * 60 - 1);
-    assert_eq!(tecnica(&mundo), 0);
-    for _ in 0..3 {
-        mundo.pasa(T0 + 60 * 60);
-    }
-    assert_eq!(tecnica(&mundo), 1, "second term: technical role, once");
-    for (clave, n) in mundo.mensajes_por_clave() {
-        assert_eq!(n, 1, "clave {clave} delivered {n} times");
     }
 }
 

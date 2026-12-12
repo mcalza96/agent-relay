@@ -1,27 +1,33 @@
-//! `relay dev_worktree descartar <root> --pedido ID --motivo M [--completo]`
-//! (RUST-66 step 2, MD-4): retires a request that will not be integrated.
+//! `relay dev_worktree descartar <root> --pedido ID --causa CAUSA [--detener]`
+//! (RUST-66 step 2, MD-4; RELANZAR-MOTIVO): retires a request that will not be integrated.
 //! Port of `worktree/close.py::descartar`, `_descartar_pendiente`,
 //! `retirar_si_huerfana` and `worktree/delivery.py::abort`:
 //!
 //! - never launched (`.json`/`.json.blocked` pending or blocked) → renamed
-//!   `.json.discarded` with its reason;
+//!   `.json.discarded` with its cause, projected so the cause lands in the
+//!   transition event;
 //! - launched without a delivery (or a stub without commit) → the line's
 //!   integra is reverted, the worktree and branch are retired and the
-//!   receipt is written `descartado`;
+//!   receipt is written `descartado` with its cause;
 //! - delivered or superseded → same retirement over the delivered commit,
 //!   with the preview worktree too.
+//!
+//! The cause comes from the closed relaunch list only
+//! (`relay_log::relaunch_cause`): no free text. The receipt keeps the cause
+//! under both `causa` (the accounting key the per-day reader counts) and
+//! `motivo` (the legacy key summaries display).
 //!
 //! Then an open line left without live requests nor an open PR is discarded.
 //! `--detener` first stops the dev: its turn is interrupted through the
 //! harness and its `opencode run` tree is terminated, then the discard runs.
 
+use crate::args::flag;
 use crate::dev_worktree_cerrar_pasos::{
     borrar_rama_si_libre, leer, leer_recibo, preview_extra, retirar_worktree, texto,
 };
 use crate::dev_worktree_integrar::{bloqueo_revert, exigir_idle, harness_propio};
 use crate::dev_worktree_integrar_pr::sigue_abierta;
 use relay_engine::cierre_git::marker_coincide;
-use relay_engine::cierre_main::en_main;
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{live_entry, resolve};
 use relay_engine::lanzamiento::entrada;
@@ -78,17 +84,13 @@ fn sacar_de_la_cola(root: &Path, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A never-launched request leaves the launch queue (`_descartar_pendiente`).
-///
-/// The stub receipt left behind (queued receipts exist before any launch
-/// record) goes terminal first through the shared discard function, exactly
-/// as before; then the discarded queue marker (same content as the old
-/// hand-written file, same legacy `discarded` spelling) is written through
-/// the receipt writer, which projects it to the table in the same step.
-/// The consumed queue file is retired after. Already-discarded markers
-/// answer from the table first, then from the marker file they came from
-/// (engine-written markers the table never mirrored still answer).
-fn descartar_pendiente(root: &Path, id: &str, motivo: &str) -> Result<Value, String> {
+/// A never-launched request leaves the launch queue (`_descartar_pendiente`)
+/// with its closed cause (RELANZAR-MOTIVO): the stub receipt goes terminal
+/// first through the shared discard, then the discarded marker is written
+/// through the receipt writer carrying both `motivo` (display) and `causa`,
+/// so the projection lands the cause in the transition event. The consumed
+/// queue file is retired after.
+fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Result<Value, String> {
     let base = root.join(".lanzar").join(format!("{id}.json"));
     let candidatas = [base.clone(), con_sufijo(&base, ".blocked")];
     let Some(actual) = candidatas.iter().find(|p| p.is_file()) else {
@@ -108,6 +110,7 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str) -> Result<Value, Str
     }
     let mut datos: Map<String, Value> = data.as_object().cloned().unwrap_or_default();
     datos.remove("status");
+    datos.insert("causa".into(), cause.into());
     datos.insert("motivo".into(), motivo.into());
     datos.insert("fecha".into(), ahora_iso().into());
     let cambio = Cambio {
@@ -119,23 +122,23 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str) -> Result<Value, Str
     // The stub goes terminal before the marker is projected: the writer
     // never reopens a terminal row, so the stub file is converged while the
     // row is still its own (the old hand-write ran before `terminalizar`).
-    terminalizar_recibo(root, id, motivo)?;
+    terminalizar_recibo(root, id, cause)?;
     let hecho = recibo_escritor::actualizar(root, id, &cambio, "descartar")?;
     std::fs::remove_file(actual).map_err(|e| e.to_string())?;
     Ok(hecho)
 }
 
-/// The shared discard through the receipt writer: the motive every discard
-/// path carries, plus this path's clock stamp. Already-terminal receipts
-/// stay untouched (idempotent); missing ones are not invented here.
-pub(crate) fn terminalizar_recibo(root: &Path, id: &str, motivo: &str) -> Result<(), String> {
+/// The shared discard through the receipt writer: the closed cause every
+/// discard path carries, plus this path's clock stamp. Already-terminal
+/// receipts stay untouched (idempotent); missing ones are not invented here.
+pub(crate) fn terminalizar_recibo(root: &Path, id: &str, cause: &str) -> Result<(), String> {
     let terminal = recibo_escritor::leer_recibo(root, id).is_none_or(|r| {
         relay_log::consultas::es_final(r.get("status").and_then(Value::as_str).unwrap_or(""))
     });
     if terminal {
         return Ok(());
     }
-    escribir_descartado(root, id, motivo, Map::new(), None)?;
+    escribir_descartado(root, id, cause, Map::new(), None)?;
     Ok(())
 }
 
@@ -200,13 +203,16 @@ fn pedidos_vivos(root: &Path) -> Vec<PedidoVivo> {
 }
 
 /// Best-effort: the declared build output goes even when the worktree is
-/// kept (live session, kept branch, removal error). Never fails the caller:
-/// build output is regenerable, keeping it is never needed to rescue work.
-fn free_kept_build_dirs(project: &Path, dir: &Path) {
+/// kept (live session, kept branch, removal error), plus always Rust's own
+/// `target/`, which needs no declaration (DESCARTE-LIBERA-TARGET). Never
+/// fails the caller: build output is regenerable, keeping it is never
+/// needed to rescue work. Returns the freed `target/` bytes.
+fn free_kept_build_dirs(project: &Path, dir: &Path) -> u64 {
     let dirs = relay_config::leer(project)
         .map(|c| relay_engine::recursos::build_dirs(&c))
         .unwrap_or_default();
     let _ = relay_engine::recursos::remove_build_dirs(dir, &dirs);
+    relay_engine::recursos::liberar_target(dir)
 }
 
 /// Retires the worktree (and the preview one) and the branch at `tip`; the
@@ -245,18 +251,20 @@ pub(crate) fn retirar_restos(
     }
 }
 
-/// The terminal receipt write every discard path shares: status and motive
-/// from [`stuck::discard_fields`], plus this path's clock stamp and any
-/// extra identity fields the caller carries.
+/// The terminal receipt write every discard path shares: status and closed
+/// cause from [`stuck::discard_fields`], plus this path's clock stamp and any
+/// extra identity fields the caller carries. `causa` is the accounting key
+/// the per-day reader counts; `motivo` mirrors it for legacy display.
 fn escribir_descartado(
     root: &Path,
     id: &str,
-    motivo: &str,
+    cause: &str,
     extra: Map<String, Value>,
     esperado: Option<Value>,
 ) -> Result<Value, String> {
-    let mut datos = stuck::discard_fields(motivo);
+    let mut datos = stuck::discard_fields(cause);
     datos.remove("status");
+    datos.insert("causa".into(), cause.into());
     datos.insert("fecha".into(), ahora_iso().into());
     datos.extend(extra);
     let cambio = Cambio {
@@ -295,8 +303,8 @@ fn retirar_si_huerfana(root: &Path, entry: &Value, hecho: Value) -> Result<Value
 /// write, so a concurrent delivery cannot slip between the check and the
 /// write; it drops before `retirar_si_huerfana`, which takes the lock again
 /// to discard the line.
-fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
-    {
+fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
+    let target_liberado = {
         let _candado = candado_lanzar(root)?;
         let entry = entrada(root, id, git)?;
         if recibo(root, id).exists() {
@@ -306,7 +314,7 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
             );
         }
         let project = PathBuf::from(texto(&entry, "project"));
-        free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
+        let liberado = free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
         exigir_idle(root, &entry, None, &harness_propio(&project))?;
         if !Path::new(texto(&entry, "directory")).exists() {
             return Err("el pedido no tiene worktree: nada que abortar".into());
@@ -315,7 +323,8 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
         let rama = format!("refs/heads/{}^{{commit}}", texto(&entry, "branch"));
         let tip = git.correr(&project, &["rev-parse", &rama]).ok();
         retirar_restos(root, git, &entry, tip.as_deref().map(str::trim), None)?;
-    }
+        liberado
+    };
     let entry = entrada(root, id, git)?;
     if let Some(data) = leer_recibo(root, id).filter(|d| !es_stub(d)) {
         if relay_log::consultas::normalizar(texto(&data, "status")) == "discarded" {
@@ -341,7 +350,8 @@ fn sin_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     if !texto(&entry, "linea").is_empty() {
         campos.insert("linea".into(), entry["linea"].clone());
     }
-    let hecho = escribir_descartado(root, id, motivo, campos, None)?;
+    campos.insert("target_liberado".into(), target_liberado.into());
+    let hecho = escribir_descartado(root, id, cause, campos, None)?;
     retirar_si_huerfana(root, &entry, hecho)
 }
 /// A green gate leaves en_gate until signed: only a live queue row runs.
@@ -350,7 +360,7 @@ fn gate_vivo(root: &Path, id: &str) -> bool {
 }
 
 /// A pending or superseded delivery is retired over its commit.
-fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
+fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
     let entry = entrada(root, id, git)?;
     let data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
     if IDENTIDAD.iter().any(|k| data.get(*k) != entry.get(*k)) {
@@ -375,9 +385,9 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
         _ => return Err("solo una entrega pendiente o superada se descarta".into()),
     }
     let project = PathBuf::from(texto(&entry, "project"));
-    free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
+    let target_liberado = free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
     let tip = resolve(git, &project, texto(&data, "commit"))?;
-    if estado != "superseded" && en_main(git, &project, &tip) {
+    if estado != "superseded" && relay_git::en_main(git, &project, &tip) {
         return Err("el commit entregado ya está integrado en main: usa cerrar".into());
     }
     exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;
@@ -388,7 +398,9 @@ fn con_entrega(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Val
     }
     let extra = preview_extra(git, &entry, &data)?;
     retirar_restos(root, git, &entry, Some(&tip), extra.as_deref())?;
-    let hecho = escribir_descartado(root, id, motivo, Map::new(), Some(data))?;
+    let mut extra_campos = Map::new();
+    extra_campos.insert("target_liberado".into(), target_liberado.into());
+    let hecho = escribir_descartado(root, id, cause, extra_campos, Some(data))?;
     retirar_si_huerfana(root, &entry, hecho)
 }
 
@@ -435,19 +447,23 @@ fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
     }
 }
 
-pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<Value, String> {
-    let motivo = motivo.trim();
-    if motivo.is_empty() {
-        return Err("descartar exige --motivo no vacío".into());
-    }
+pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
+    let cause =
+        relay_log::parse_relaunch_cause(cause.trim()).ok_or_else(relay_log::discard_usage)?;
     sacar_de_la_cola(root, id)?;
     // C6: the discard is already logged (`.json.discarded`) but the receipt
     // is not terminal: the event is the single source of truth, so project
     // the receipt before following the normal path (which then sees it).
+    // The logged file's own closed cause wins over a new one: the first
+    // discard accounts, a retry stays idempotent.
     {
         let base = root.join(".lanzar").join(format!("{id}.json"));
-        if con_sufijo(&base, ".discarded").is_file() {
-            terminalizar_recibo(root, id, motivo)?;
+        let logged = con_sufijo(&base, ".discarded");
+        if logged.is_file() {
+            let stored = leer(&logged)
+                .and_then(|v| v.get("causa").and_then(Value::as_str).map(str::to_string))
+                .filter(|c| relay_log::parse_relaunch_cause(c).is_some());
+            terminalizar_recibo(root, id, stored.as_deref().unwrap_or(cause))?;
         }
     }
     // Pending queue is a marker (`None`): `descartar_pendiente` runs AFTER
@@ -474,33 +490,30 @@ pub fn descartar(root: &Path, id: &str, motivo: &str, git: &dyn Git) -> Result<V
         }
     };
     let Some(sin_recibo) = sin_recibo else {
-        return descartar_pendiente(root, id, motivo);
+        return descartar_pendiente(root, id, cause, cause);
     };
     if sin_recibo {
-        sin_entrega(root, id, motivo, git)
+        sin_entrega(root, id, cause, git)
     } else {
-        con_entrega(root, id, motivo, git)
+        con_entrega(root, id, cause, git)
     }
-}
-
-pub(crate) fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
 }
 
 /// `args` start at `descartar`.
 pub fn run(args: &[String]) -> i32 {
-    let con_valor = ["--pedido", "--motivo"];
+    let con_valor = ["--pedido", "--causa"];
     let root = args.iter().enumerate().skip(1).find_map(|(i, a)| {
         (!a.starts_with("--") && !con_valor.contains(&args[i - 1].as_str())).then_some(a)
     });
-    let (Some(root), Some(id), Some(motivo)) =
-        (root, flag(args, "--pedido"), flag(args, "--motivo"))
+    let (Some(root), Some(id), Some(cause)) = (root, flag(args, "--pedido"), flag(args, "--causa"))
     else {
-        eprintln!("uso: relay dev_worktree descartar <root> --pedido ID --motivo M");
+        eprintln!("{}", relay_log::discard_usage());
         return 2;
     };
+    if relay_log::parse_relaunch_cause(cause).is_none() {
+        eprintln!("{}", relay_log::discard_usage());
+        return 2;
+    }
     let root = std::path::absolute(root).unwrap_or_else(|_| PathBuf::from(root));
     if args.iter().any(|a| a == "--detener") {
         if let Err(e) = detener(&root, id, &GitCli) {
@@ -508,7 +521,7 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     }
-    match descartar(&root, id, motivo, &GitCli) {
+    match descartar(&root, id, cause, &GitCli) {
         Ok(v) => {
             if args.iter().any(|a| a == "--completo") {
                 println!("{v}");

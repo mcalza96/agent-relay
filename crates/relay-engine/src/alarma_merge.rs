@@ -5,7 +5,6 @@
 //! notice) and `gate.veredicto_merge` (the cohort event).
 
 use crate::avisos_real::EntornoReal;
-use crate::lanzamiento::gestion_de;
 use relay_avisos::envio::Entorno;
 use relay_gate::cola::Entrada;
 use relay_gate::evidencia::{self, FilaJuez};
@@ -79,7 +78,7 @@ impl Mundo for MundoAlarma {
                 .parent()
                 .map_or_else(|| root.clone(), Path::to_path_buf);
         }
-        gestion_de(Path::new(project))
+        relay_config::gestion_declarada(Path::new(project))
     }
 
     fn atribuir(&self, p: &Entrada, tests: &[String]) -> (String, String, String) {
@@ -112,8 +111,8 @@ impl Mundo for MundoAlarma {
         }
     }
 
-    fn ahora(&self) -> (f64, String) {
-        (self.entorno.ahora(), self.entorno.cuando())
+    fn epoch_and_stamp(&self) -> (f64, String) {
+        (self.entorno.epoch(), self.entorno.cuando())
     }
 }
 

@@ -133,7 +133,7 @@ fn ruta_plazo(raiz: &Path, nombre: &str, candado: Option<&Path>) -> PathBuf {
 
 /// What a consumer event needs from the machine: doubles answer it in tests.
 pub trait Maquina {
-    fn ahora(&self) -> f64;
+    fn epoch(&self) -> f64;
     fn vivo(&self, pid: i32) -> bool;
     fn matar(&self, pid: i32);
     /// Launch `argv` detached in `cwd` with exactly `env`.
@@ -145,10 +145,8 @@ pub trait Maquina {
 pub struct MaquinaReal;
 
 impl Maquina for MaquinaReal {
-    fn ahora(&self) -> f64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64())
+    fn epoch(&self) -> f64 {
+        relay_core::entorno::epoch_now()
     }
     fn vivo(&self, pid: i32) -> bool {
         pid > 0
@@ -230,7 +228,7 @@ pub fn asegurar(e: &Evento, m: &dyn Maquina) -> Resultado {
     let plazo = ruta_plazo(e.raiz, e.nombre, e.candado);
     let decision = Arriendo::leer(&plazo).map(|a| {
         let vivo = m.vivo(a.pid);
-        (decidir(Some(&a), m.ahora(), vivo), a, vivo)
+        (decidir(Some(&a), m.epoch(), vivo), a, vivo)
     });
     let candado = e
         .candado

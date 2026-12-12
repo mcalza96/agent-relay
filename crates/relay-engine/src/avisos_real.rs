@@ -137,10 +137,8 @@ impl Entorno for EntornoReal {
         config_de(&self.root).topes.aviso_ventana_s
     }
 
-    fn ahora(&self) -> f64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64())
+    fn epoch(&self) -> f64 {
+        relay_core::entorno::epoch_now()
     }
 
     /// `store.py::FMT`, like `relay inbox send`.

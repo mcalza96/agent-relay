@@ -13,10 +13,11 @@
 
 #![forbid(unsafe_code)]
 
+use crate::args::flag;
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{self};
 use relay_engine::delivery_check::{op_quick, op_reglas};
-use relay_engine::lanzamiento::{entrada, gestion_de};
+use relay_engine::lanzamiento::entrada;
 use relay_engine::merge_encolar::despertar_drenador;
 use relay_gate::{cola_io, delivery as puerta, evidencia};
 use relay_git::arbol::{Git, GitCli};
@@ -30,12 +31,6 @@ fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
-}
-
 fn falla(motivo: &str) -> i32 {
     eprintln!(
         "error: {motivo}\nNo retires manualmente la entrega. Usa el inbox registrado y \
@@ -47,7 +42,7 @@ fn falla(motivo: &str) -> i32 {
 /// Enqueues the delivery gate and wakes the drainer; answers the short row.
 fn encolar(root: &Path, id: &str, entry: &Value, sha: &str) -> Result<Value, String> {
     let project = texto(entry, "project").to_string();
-    let gestion = gestion_de(Path::new(&project));
+    let gestion = relay_config::gestion_declarada(Path::new(&project));
     let nombre = Path::new(&project)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -129,7 +124,7 @@ fn entregar(
     let entry = delivery::live_entry(entrada(root, id, &git)?)?;
     let project = PathBuf::from(texto(&entry, "project"));
     let dir = PathBuf::from(texto(&entry, "directory"));
-    let gestion = gestion_de(&project);
+    let gestion = relay_config::gestion_declarada(&project);
     let casa = relay_core::entorno::casa();
     let actual = std::env::current_dir().map_err(|e| format!("entregar: no hay cwd ({e})"))?;
     let (entry, sha, errores, avisos) =

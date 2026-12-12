@@ -3,7 +3,6 @@
 //! commits on its first-parent history; main's commits enter by the second
 //! parent and `Reintegra` counts as integrating.
 
-use crate::registro_git::ancestro;
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::Path;
@@ -37,7 +36,7 @@ pub fn exigir_solo_codigo(root: &Path, name: &str, git: &dyn Git) -> Result<(), 
         return Ok(());
     }
     let repite = format!("`relay registrar-pr --linea {name} --pr <n> --sha <nuevo-head>`");
-    if !ancestro(git, project, base, head)? {
+    if !relay_git::ancestro_verified(git, project, base, head)? {
         return Err(format!(
             "la línea {name} no desciende de su base {}: ábrela de nuevo e integra solo con \
              `relay integrar` y `relay linea sincronizar`, y repite {repite}",

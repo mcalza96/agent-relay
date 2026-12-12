@@ -236,13 +236,11 @@ pub fn etiqueta(texto: &str) -> String {
     }
 }
 
-fn es_palabra(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
 fn toma_grupo(baja: &[char], mut i: usize) -> Option<String> {
     let ini = i;
-    while i < baja.len() && (es_palabra(baja[i]) || baja[i] == '.' || baja[i] == '-') {
+    while i < baja.len()
+        && (relay_core::texto::es_palabra(baja[i]) || baja[i] == '.' || baja[i] == '-')
+    {
         i += 1;
     }
     (i > ini).then(|| baja[ini..i].iter().collect())
@@ -277,7 +275,8 @@ pub fn clase(texto: &str) -> String {
             i += 1;
             continue;
         }
-        if baja[i..].starts_with(&marca) && (i == 0 || !es_palabra(baja[i - 1])) {
+        if baja[i..].starts_with(&marca) && (i == 0 || !relay_core::texto::es_palabra(baja[i - 1]))
+        {
             let mut k = i + 5;
             while k < baja.len() && baja[k].is_whitespace() {
                 k += 1;
@@ -467,16 +466,20 @@ pub fn citados_en(texto: &str) -> Vec<String> {
     let mut i = 0;
     while i + 2 < b.len() {
         if b[i] == b'M' && b[i + 1] == b'-' && b[i + 2].is_ascii_digit() {
-            let antes = texto
-                .get(..i)
-                .is_some_and(|t| t.chars().next_back().is_none_or(|c| !es_palabra(c)));
+            let antes = texto.get(..i).is_some_and(|t| {
+                t.chars()
+                    .next_back()
+                    .is_none_or(|c| !relay_core::texto::es_palabra(c))
+            });
             let mut j = i + 2;
             while j < b.len() && b[j].is_ascii_digit() {
                 j += 1;
             }
-            let despues = texto
-                .get(j..)
-                .is_some_and(|t| t.chars().next().is_none_or(|c| !es_palabra(c)));
+            let despues = texto.get(j..).is_some_and(|t| {
+                t.chars()
+                    .next()
+                    .is_none_or(|c| !relay_core::texto::es_palabra(c))
+            });
             if antes && despues {
                 if let Some(id) = texto.get(i..j) {
                     out.push(id.to_string());

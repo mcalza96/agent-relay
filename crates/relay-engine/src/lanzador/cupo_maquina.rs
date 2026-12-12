@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// The machine cap of this user (`[topes] devs_maquina`, default 12).
 #[must_use]
 pub fn tope() -> usize {
-    crate::cupo::cupo_maquina(casa().as_deref())
+    crate::cupo::cupo_maquina(relay_core::entorno::agent_relay_dir().as_deref())
 }
 
 fn real(p: &Path) -> PathBuf {
@@ -28,19 +28,10 @@ fn temporal(ruta: &str) -> bool {
         .any(|t| r.starts_with(t))
 }
 
-/// The registry home: `AGENT_RELAY_DIR` or `~/.agent-relay`.
-fn casa() -> Option<PathBuf> {
-    std::env::var("AGENT_RELAY_DIR")
-        .ok()
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| relay_core::entorno::casa().map(|h| h.join(".agent-relay")))
-}
-
 /// `projects.gestiones`: real, existing, deduplicated.
 #[must_use]
 pub fn gestiones() -> Vec<PathBuf> {
-    let casa = casa();
+    let casa = relay_core::entorno::agent_relay_dir();
     let registro_real = relay_core::entorno::casa()
         .is_some_and(|h| casa.as_deref().map(real) == Some(real(&h.join(".agent-relay"))));
     let mut vistas: Vec<PathBuf> = proyectos_registrados(casa.as_deref())
@@ -86,7 +77,7 @@ pub fn puede(
     // Another gestion waits only when it has something launchable: the
     // memoized demand, computed when stale (#1369). `|_| true` read every
     // idle project as waiting and held each one at its fair share.
-    let casa = casa();
+    let casa = relay_core::entorno::agent_relay_dir();
     let memo = std::env::temp_dir().join("agent-relay-demanda-memo");
     let turno = crate::contexto::turno_actual(casa.as_deref());
     let ahora = relay_core::entorno::Reloj::ahora(&relay_core::entorno::Sistema);

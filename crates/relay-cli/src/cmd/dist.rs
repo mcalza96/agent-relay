@@ -17,15 +17,8 @@ use relay_dist::{build, instalar, publish, respaldo, update};
 use relay_git::GitCli;
 use std::path::{Path, PathBuf};
 
-fn valor(args: &[String], nombre: &str) -> Option<String> {
-    args.windows(2)
-        .find(|w| w[0] == nombre)
-        .map(|w| w[1].clone())
-}
-
-fn tiene(args: &[String], nombre: &str) -> bool {
-    args.iter().any(|a| a == nombre)
-}
+use crate::args::flag_present as tiene;
+use crate::args::tomar as valor;
 
 fn falla(prog: &str, detalle: &str) -> i32 {
     eprintln!("{prog}: error: {detalle}");
@@ -33,7 +26,7 @@ fn falla(prog: &str, detalle: &str) -> i32 {
 }
 
 /// Checkout root: `--repo` or the first ancestor with `scripts/cli/relay.py`.
-fn repo_de(args: &[String]) -> Option<PathBuf> {
+fn repo_arg(args: &[String]) -> Option<PathBuf> {
     if let Some(repo) = valor(args, "--repo") {
         return Some(PathBuf::from(repo));
     }
@@ -55,17 +48,9 @@ fn es_dev(checkout: &Path) -> bool {
     checkout.join(rel).join("scrum-dev.json").is_file()
 }
 
-pub(crate) fn po_de(repo: &Path) -> String {
-    relay_config::leer(repo)
-        .ok()
-        .map(|cfg| cfg.roles_vigentes())
-        .and_then(|roles| relay_config::roles::buzon_de_rol(&roles, "po").map(str::to_string))
-        .unwrap_or_else(|| "PO".to_string())
-}
-
 fn sesion_de(repo: &Path) -> publish::Sesion {
     let buzon = Sistema.var("AGENT_RELAY_BUZON").unwrap_or_default();
-    let po = po_de(repo);
+    let po = relay_config::po_de_en(repo);
     let es_pm = !buzon.trim().is_empty() && (buzon.trim() == po || buzon.trim().starts_with("PM-"));
     publish::sesion_de(
         if buzon.trim().is_empty() {
@@ -89,7 +74,7 @@ fn path_sistema() -> String {
 /// `relay dist build [--repo DIR] [--salida DIR] [--seco]`.
 fn build_cli(args: &[String]) -> i32 {
     const PROG: &str = "relay dist build";
-    let Some(repo) = repo_de(args) else {
+    let Some(repo) = repo_arg(args) else {
         return falla(PROG, "sin checkout a la vista (pasa --repo DIR)");
     };
     let git = GitCli;
@@ -122,7 +107,7 @@ fn build_cli(args: &[String]) -> i32 {
 /// `relay dist publish [--repo DIR] [--salida DIR] [--releases R] [--gh G] [--notas N]`.
 fn publish_cli(args: &[String]) -> i32 {
     const PROG: &str = "relay dist publish";
-    let Some(repo) = repo_de(args) else {
+    let Some(repo) = repo_arg(args) else {
         return falla(PROG, "sin checkout a la vista (pasa --repo DIR)");
     };
     let salida = valor(args, "--salida")
@@ -233,35 +218,6 @@ fn modo_crudo(args: &[String], repo: &Path) -> Result<Option<String>, String> {
         .filter(|r| !r.is_empty()))
 }
 
-/// Management root behind the adapters-replica check: `--gestion`, the
-/// launcher variables, the project config, else the project itself
-/// (parity with `core.config.raiz_gestion`, minus the dev-marker route the
-/// bridge still owns).
-pub(crate) fn gestion_de(args: &[String], repo: &Path) -> PathBuf {
-    if let Some(gestion) = valor(args, "--gestion") {
-        return PathBuf::from(gestion);
-    }
-    for var in ["SCRUM_GESTION", "GESTION"] {
-        let crudo = Sistema.var(var).unwrap_or_default();
-        if !crudo.trim().is_empty() {
-            return PathBuf::from(crudo.trim());
-        }
-    }
-    if let Some(gestion) = relay_config::leer(repo)
-        .ok()
-        .and_then(|cfg| cfg.gestion)
-        .map(|g| g.trim().to_string())
-        .filter(|g| !g.is_empty() && g != "." && g != "./")
-    {
-        let ruta = PathBuf::from(&gestion);
-        if ruta.is_absolute() {
-            return ruta;
-        }
-        return repo.join(ruta);
-    }
-    repo.to_path_buf()
-}
-
 /// Adapters checkout behind the hooks: `--adapters-dir`, the checkout in
 /// view, else the project itself.
 fn adapters_de(args: &[String], repo: &Path) -> PathBuf {
@@ -280,7 +236,7 @@ fn adapters_de(args: &[String], repo: &Path) -> PathBuf {
 /// `relay dist install`: entradas del proyecto (`--check` verifica, `--replace` reescribe).
 fn install_cli(args: &[String]) -> i32 {
     const PROG: &str = "relay dist install";
-    let Some(repo) = repo_de(args) else {
+    let Some(repo) = repo_arg(args) else {
         return falla(PROG, "sin checkout a la vista (pasa --repo DIR)");
     };
     let crudo = match modo_crudo(args, &repo) {
@@ -300,7 +256,7 @@ fn install_cli(args: &[String]) -> i32 {
     };
     let auto =
         instalar::modo_auto_hospedado(&repo, &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default());
-    let gestion = gestion_de(args, &repo);
+    let gestion = relay_config::gestion_de_args(valor(args, "--gestion"), &repo);
     let adapters_dir = adapters_de(args, &repo);
     // El prefijo sale del checkout en vista, como el puerto Python.
     let base = match (valor(args, "--adapters-dir"), crate::raiz::raiz_repo()) {

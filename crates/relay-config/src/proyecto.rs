@@ -182,6 +182,39 @@ pub struct Regla {
     pub ruta: String,
 }
 
+/// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3/C4).
+/// Absent table or absent key, today's values rule (30 min, 2 dev pushes,
+/// 3 identical fingerprint pushes before climbing a rung).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompromisoCfg {
+    /// Quiet term between two pushes of a rung, in minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plazo_min: Option<u64>,
+    /// Pushes the dev rung sends before the PM's commitment takes over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n_dev: Option<u64>,
+    /// Identical fingerprint pushes (object + action + state) with no
+    /// progress before the pass climbs one rung (COMPROMISO C4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n_arriba: Option<u64>,
+}
+
+impl CompromisoCfg {
+    /// Effective `(plazo_secs, n_dev, n_arriba)` with the historical defaults.
+    #[must_use]
+    pub fn valores(&self) -> (i64, u64, u64) {
+        let plazo_secs = self.plazo_min.filter(|m| *m > 0).map_or(30 * 60, |m| {
+            i64::try_from(m.saturating_mul(60)).unwrap_or(30 * 60)
+        });
+        (
+            plazo_secs,
+            self.n_dev.unwrap_or(2),
+            self.n_arriba.unwrap_or(3),
+        )
+    }
+}
+
 /// `[retoque]`: mechanical fix-up the PM runs in the request's worktree
 /// (`relay dev_worktree retocar`, PM-MECHANICAL-BY-CODE): language-agnostic
 /// shell commands plus the gate phases those commands heal (the launcher
@@ -315,6 +348,10 @@ pub struct ProyectoConfig {
     /// `[suite-dev]`: full suite refused in dev sessions; absent changes nothing.
     #[serde(default, rename = "suite-dev", skip_serializing_if = "Option::is_none")]
     pub suite_dev: Option<SuiteDevCfg>,
+    /// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO
+    /// C3); absent changes nothing (defaults rule).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compromiso: Option<CompromisoCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -356,6 +393,7 @@ impl Default for ProyectoConfig {
             resources: None,
             retoque: None,
             suite_dev: None,
+            compromiso: None,
             entorno_dev: BTreeMap::new(),
         }
     }

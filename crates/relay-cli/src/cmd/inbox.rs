@@ -392,7 +392,7 @@ fn check_cli(args: &Args) -> i32 {
         &resolved,
         max_hours,
         &bridge_now(),
-        relay_notify::sin_registro::casa().as_deref(),
+        relay_core::entorno::agent_relay_dir().as_deref(),
     ) {
         Ok(flags) => {
             for f in &flags {
@@ -503,7 +503,7 @@ fn bridge_mode(args: &Args) -> i32 {
                 .get("casa")
                 .and_then(Value::as_str)
                 .map(PathBuf::from)
-                .or_else(relay_notify::sin_registro::casa);
+                .or_else(relay_core::entorno::agent_relay_dir);
             check(&root, max_hours, field("cuando"), casa.as_deref())
                 .map(|flags| json!({ "flags": flags }))
         }
@@ -549,7 +549,7 @@ One mailbox per PM so they can tell each other what they need to know
   check <inbox>                     messages left unread
   retract <inbox> M-N               withdraw an open [encargo]
   traza <inbox> <mailbox> M-N       where a message got: written, decision, wake, seen, read
-  lanzar <inbox> --pm PM-x --ticket ID --prompt <path> --repo <app> [--retry] [--linea L]
+  lanzar <inbox> --pm PM-x --ticket ID --prompt <path> --repo <app> [--retry --causa CAUSA] [--linea L]
                                     queue a dev; the launcher starts it, never by hand
   pending | hook | registrar        (still routed to Python)
 ";

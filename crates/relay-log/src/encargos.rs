@@ -39,6 +39,20 @@ pub struct Encargo {
     pub head: Option<String>,
     /// Last progress on the object, if any since it opened.
     pub progreso_ts: Option<String>,
+    /// Pushes the dev rung has sent in the current quiet stretch
+    /// (COMPROMISO C3): zero since the last progress.
+    pub empujes: i64,
+    /// Producer facts as JSON (`relay_avisos::siguiente::Hechos`), merged by
+    /// every producer that ensured this commitment (COMPROMISO C4).
+    pub hechos: Option<String>,
+    /// Fingerprint of the last counted push (object + action + state,
+    /// COMPROMISO C4); `None` since the last progress.
+    pub huella: Option<String>,
+    /// Consecutive counted pushes with the same fingerprint and no progress.
+    pub huella_n: i64,
+    /// When the last fingerprint push was counted (`huella_ts` gate: one
+    /// count per quiet term).
+    pub huella_ts: Option<String>,
 }
 
 impl Encargo {
@@ -133,6 +147,11 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
         ("head", "TEXT"),
         ("origen", "TEXT"),
         ("progreso_ts", "TEXT"),
+        ("empujes", "INTEGER NOT NULL DEFAULT 0"),
+        ("hechos", "TEXT"),
+        ("huella", "TEXT"),
+        ("huella_n", "INTEGER NOT NULL DEFAULT 0"),
+        ("huella_ts", "TEXT"),
     ] {
         if !cols.iter().any(|c| c == col) {
             base.execute_batch(&format!("ALTER TABLE encargos ADD COLUMN {col} {tipo}"))?;
@@ -146,9 +165,13 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
 /// asked by anyone but a dev is a commitment: only the ticket's end closes
 /// it. A dev's question about its own ticket (`dev-<TICKET>` implies the
 /// object) stays a question: its answer, or the dev's end, closes it.
+/// COMPROMISO C3: the dev as **holder** (`para` is the dev mailbox) is a
+/// commitment like any other — launching a dev opens `ticket:ID` held by
+/// the dev session and asked by its PM — while the dev as **requester**
+/// (`de`) stays a question.
 #[must_use]
-pub fn por_resultado<'a>(de: &str, objeto: Option<&'a str>) -> Option<&'a str> {
-    if de.starts_with("dev-") {
+pub fn por_resultado<'a>(para: &str, de: &str, objeto: Option<&'a str>) -> Option<&'a str> {
+    if de.starts_with("dev-") && !para.starts_with("dev-") {
         return None;
     }
     objeto?.strip_prefix("ticket:")
@@ -173,7 +196,7 @@ pub fn abrir(
         Some(Some((_, n, None))) => lookup_head(base, &n.to_string())?,
         Some(None) | None => None,
     };
-    if por_resultado(de, objeto).is_some() {
+    if por_resultado(para, de, objeto).is_some() {
         let ya: bool = base.query_row(
             "SELECT EXISTS(SELECT 1 FROM encargos
               WHERE para = ?1 AND objeto = ?2 AND cerrada_ts IS NULL)",
@@ -213,7 +236,8 @@ pub fn abierto(base: &Connection, quien: &str, id: &str) -> Result<bool, Error> 
 }
 
 /// Columns read into an [`Encargo`], in [`fila`]'s order.
-const COLUMNAS: &str = "para, id, de, abierta_ts, objeto, desde, head, progreso_ts";
+const COLUMNAS: &str =
+    "para, id, de, abierta_ts, objeto, desde, head, progreso_ts, empujes, hechos, huella, huella_n, huella_ts";
 
 fn fila(f: &rusqlite::Row<'_>) -> rusqlite::Result<Encargo> {
     Ok(Encargo {
@@ -225,6 +249,11 @@ fn fila(f: &rusqlite::Row<'_>) -> rusqlite::Result<Encargo> {
         desde: f.get(5)?,
         head: f.get(6)?,
         progreso_ts: f.get(7)?,
+        empujes: f.get(8)?,
+        hechos: f.get(9)?,
+        huella: f.get(10)?,
+        huella_n: f.get(11)?,
+        huella_ts: f.get(12)?,
     })
 }
 
@@ -255,9 +284,9 @@ pub fn responder(
     let Some(e) = obtener(base, quien, id)? else {
         return Ok(false);
     };
-    if por_resultado(&e.de, e.objeto.as_deref()).is_some() {
+    if por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_some() {
         base.execute(
-            "UPDATE encargos SET progreso_ts = ?3 WHERE para = ?1 AND id = ?2",
+            "UPDATE encargos SET progreso_ts = ?3, empujes = 0, huella = NULL, huella_n = 0, huella_ts = NULL WHERE para = ?1 AND id = ?2",
             params![quien, id, ts],
         )?;
         return Ok(true);
@@ -269,11 +298,81 @@ pub fn responder(
 /// quiet clock restarts at `ts`.
 pub fn avanzar(base: &Connection, e: &Encargo, evento: i64, ts: &str) -> Result<(), Error> {
     base.execute(
-        "UPDATE encargos SET desde = ?3, progreso_ts = ?4
+        "UPDATE encargos SET desde = ?3, progreso_ts = ?4, empujes = 0,
+           huella = NULL, huella_n = 0, huella_ts = NULL
           WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
         params![e.para, e.id, evento, ts],
     )?;
     Ok(())
+}
+
+/// Count one push of the dev rung (COMPROMISO C3) on `e` and restart its
+/// quiet clock at `ts`: the next push is a whole term away, and the count
+/// survives passes until progress resets it ([`avanzar`], [`responder`]).
+pub fn empujar(base: &Connection, e: &Encargo, ts: &str) -> Result<(), Error> {
+    base.execute(
+        "UPDATE encargos SET empujes = empujes + 1, progreso_ts = ?3,
+           huella = NULL, huella_n = 0, huella_ts = NULL
+          WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![e.para, e.id, ts],
+    )?;
+    Ok(())
+}
+
+/// Store the merged producer facts (JSON) on an open row (COMPROMISO C4).
+pub fn fijar_hechos(base: &Connection, e: &Encargo, hechos: &str) -> Result<(), Error> {
+    base.execute(
+        "UPDATE encargos SET hechos = ?3 WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![e.para, e.id, hechos],
+    )?;
+    Ok(())
+}
+
+/// Count one push with fingerprint `huella` on `e` (COMPROMISO C4): the
+/// consecutive count restarts at 1 when the fingerprint changes and grows
+/// by one when it repeats with no progress in between. Returns the count.
+pub fn registrar_huella(
+    base: &Connection,
+    e: &Encargo,
+    huella: &str,
+    ts: &str,
+) -> Result<i64, Error> {
+    let n = if e.huella.as_deref() == Some(huella) {
+        e.huella_n + 1
+    } else {
+        1
+    };
+    base.execute(
+        "UPDATE encargos SET huella = ?3, huella_n = ?4, huella_ts = ?5
+          WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![e.para, e.id, huella, n, ts],
+    )?;
+    Ok(n)
+}
+
+/// Restart the fingerprint count after a climb (COMPROMISO C4): the next
+/// climb needs another run of identical pushes.
+pub fn reiniciar_huella(base: &Connection, e: &Encargo) -> Result<(), Error> {
+    base.execute(
+        "UPDATE encargos SET huella = NULL, huella_n = 0, huella_ts = NULL
+          WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![e.para, e.id],
+    )?;
+    Ok(())
+}
+
+/// The open `[encargo]` `para` owes on `objeto`, if any.
+pub fn abierta_en(base: &Connection, para: &str, objeto: &str) -> Result<Option<Encargo>, Error> {
+    base.query_row(
+        &format!(
+            "SELECT {COLUMNAS} FROM encargos
+              WHERE para = ?1 AND objeto = ?2 AND cerrada_ts IS NULL"
+        ),
+        params![para, objeto],
+        fila,
+    )
+    .optional()
+    .map_err(Error::from)
 }
 
 /// Close `id` owed by `quien` with the answer `cierre` (e.g. `respuesta M-2720
@@ -407,7 +506,7 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
         }
     }
     // A dev's question about its ticket is moot once the ticket moves.
-    if por_resultado(&e.de, e.objeto.as_deref()).is_none() {
+    if por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_none() {
         if let Movimiento::Avance(_, nota) = avance {
             return Ok(Movimiento::Hecho(nota));
         }

@@ -19,6 +19,66 @@ pub struct Encargo<'a> {
     pub objeto: Option<&'a str>,
 }
 
+/// First `#<digits>` PR reference in `texto`, if any.
+fn pr_ref_en(texto: &str) -> Option<String> {
+    let bytes = texto.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#' {
+            let inicio = i + 1;
+            let mut fin = inicio;
+            while fin < bytes.len() && bytes[fin].is_ascii_digit() {
+                fin += 1;
+            }
+            if fin > inicio {
+                return Some(texto[inicio..fin].to_string());
+            }
+            i = fin;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// First existing-ticket token in `texto` (a STATUS row or ticket file of
+/// the gestion owning `inbox`), if any.
+fn ticket_ref_en(inbox: &Path, texto: &str) -> Option<String> {
+    let gestion = gestion_de_buzon(inbox);
+    for token in texto.split(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c))) {
+        if token.len() < 2
+            || !token.as_bytes()[0].is_ascii_uppercase()
+            || !token
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b"-_.".contains(&b))
+        {
+            continue;
+        }
+        if relay_engine::launch_check::existe_ticket(&gestion, token) {
+            return Some(token.to_string());
+        }
+    }
+    None
+}
+
+/// The fix text for a `[bloqueo]` naming a PR or ticket without `--objeto`,
+/// or `Ok(())` when the text names neither.
+fn arreglo_bloqueo(inbox: &Path, texto: &str) -> Result<(), String> {
+    if let Some(n) = pr_ref_en(texto) {
+        return Err(format!(
+            "--objeto: this [bloqueo] names #{n} but declares no --objeto; \
+             add --objeto pr:{n} so its commitment closes on the PR outcome"
+        ));
+    }
+    if let Some(ticket) = ticket_ref_en(inbox, texto) {
+        return Err(format!(
+            "--objeto: this [bloqueo] names ticket {ticket} but declares no --objeto; \
+             add --objeto ticket:{ticket} so its commitment closes on the ticket outcome"
+        ));
+    }
+    Ok(())
+}
+
 /// Refuse a wrong `--re` or `--objeto` before anything is written.
 pub fn validar(
     inbox: &Path,
@@ -48,6 +108,17 @@ pub fn validar(
             }
         }
     }
+    // COMPROMISO C4: a [bloqueo] that names a PR (`#NNNN`) or an existing
+    // ticket must declare --objeto, so the commitment it opens closes on
+    // that object's outcome instead of accumulating as a loose question.
+    // A dev sender naming its own ticket is exempt: `registrar` implies
+    // that object from the sender name.
+    if e.objeto.is_none()
+        && relay_avisos::ruteo::etiqueta(req.text) == "bloqueo"
+        && relay_avisos::encargos::objeto_implicito(req.sender).is_none()
+    {
+        arreglo_bloqueo(inbox, req.text)?;
+    }
     let Some(id) = e.re else {
         return Ok(());
     };
@@ -63,7 +134,7 @@ pub fn validar(
         // A dev's question about its own ticket is answered like any question.
         let solo = fila.objeto.as_deref().filter(|o| {
             relay_log::encargos::pr_de_objeto(o).is_some()
-                || relay_log::encargos::por_resultado(&fila.de, Some(o)).is_some()
+                || relay_log::encargos::por_resultado(&fila.para, &fila.de, Some(o)).is_some()
         });
         if let Some(objeto) = solo {
             return Err(format!(

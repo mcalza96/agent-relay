@@ -216,13 +216,11 @@ pub fn gate_verdict(rows: &[relay_gate::cola::Entrada], id: &str) -> Option<Gate
     None
 }
 
-/// Start of the stuck clock: the resume mark, the launch record, then the
-/// receipt stamps (same priority as the stopped-dev clock, so a resumed dev
-/// gets the whole window again).
+/// Start of the stuck clock: the launch record, then the receipt stamps
+/// (same priority as the stopped-dev clock).
 #[must_use]
 pub fn started_of(entry: &Value, receipt: &Value) -> Option<f64> {
-    crate::reglas::epoch(receipt.get("reanudado_ts"))
-        .or_else(|| crate::reglas::epoch(entry.get("ts")))
+    crate::reglas::epoch(entry.get("ts"))
         .or_else(|| crate::reglas::epoch(receipt.get("created")))
         .or_else(|| crate::reglas::epoch(receipt.get("ts")))
         .or_else(|| crate::reglas::epoch(receipt.get("fecha")))
