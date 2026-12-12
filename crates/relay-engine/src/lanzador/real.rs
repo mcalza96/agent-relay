@@ -222,7 +222,15 @@ impl<G: Git> Mundo for Real<'_, G> {
         } else {
             format!("{raiz}.json{sufijo}")
         };
-        std::fs::rename(&origen, &destino).map_err(|e| e.to_string())?;
+        // The move is a transition, not a rename: the single writer lands
+        // the destination row + file (the row suffix moves with it), then
+        // the claim compat file is retired. A table-served entry may have
+        // no origin file at all.
+        let destino_ruta = PathBuf::from(&destino);
+        super::reserva::escribir(self.root, &destino_ruta, entry, &ahora_iso())?;
+        if origen != destino_ruta {
+            let _ = std::fs::remove_file(&origen);
+        }
         if let Some(m) = entry.as_object_mut() {
             m.insert("_path".into(), json!(destino));
         }

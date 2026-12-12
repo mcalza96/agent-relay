@@ -402,6 +402,10 @@ const QUEUE_SUFFIXES: [&str; 4] = [".json.discarded", ".json.blocked", ".json.cl
 pub struct QueueEntry {
     /// File name (`<id><suffix>`), the sort key of the old walk.
     pub name: String,
+    /// Queue suffix of the entry (`.json`, `.json.claim`, `.json.blocked`,
+    /// `.json.discarded`): the live stage, read here so no engine reader
+    /// re-derives it from the file name (FUENTE-UNICA-R5).
+    pub suffix: String,
     /// Live file path when the file exists, else the canonical queue path.
     pub path: PathBuf,
     /// Queue document (table row first when the row tracks the same file).
@@ -472,6 +476,7 @@ pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
             };
             entries.push(QueueEntry {
                 name: nombre,
+                suffix: (*sufijo).to_string(),
                 path: ruta.clone(),
                 data: datos,
                 ts: mtime_iso(&ruta),
@@ -486,6 +491,7 @@ pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
         entries.push(QueueEntry {
             path: raiz.join(".lanzar").join(&nombre),
             name: nombre,
+            suffix: row.suffix.clone(),
             data: row.data.clone(),
             ts: row.ts.clone(),
         });
