@@ -418,6 +418,10 @@ pub fn run(args: &[String]) -> i32 {
         .map(|d| d.as_secs_f64() * 1000.0)
         .ok();
     let verdict = synchronize(None, Some(&root), force, true, started);
+    // BUZON-RELAY-NATIVO step 1 (installer side): fuse the buzon-relay
+    // plugin settings into the owning project, adding the relay argv when
+    // missing. The startup check (puerta) already repaired a broken argv.
+    super::plugin_claude::install_for_mailbox(&root);
     if let Some(message) = verdict.rejection {
         println!("{message}");
     } else if verdict.row_set {

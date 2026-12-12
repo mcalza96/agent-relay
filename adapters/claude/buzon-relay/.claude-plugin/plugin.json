@@ -1,6 +1,6 @@
 {
   "name": "buzon-relay",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Despierta una sesión Claude interactiva cuando llega correo nuevo a su buzón de Agent Relay, sin procesos de fondo",
   "types": "./types/index.d.ts"
 }
