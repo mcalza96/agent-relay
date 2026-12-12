@@ -127,39 +127,21 @@ pub fn dev_terminado(inbox: &Path, destino: &str) -> bool {
         &|pid| recibo_terminal(inbox, pid),
     )
 }
-/// Terminal receipt of `pid`: any `.delivery` (live or archived) in state.
+/// Terminal receipt of `pid`: the single-reader document (`mostrar_recibos`,
+/// table first, live then archived file for gap ids) in a terminal state.
+///
+/// FUENTE-UNICA-R3 item 6: no `archivo/` walk here anymore. The state
+/// predicate is the union of the canonical finals (`es_final`: `closed`/
+/// `discarded` in both spellings) with the legacy queue predicate
+/// (`es_terminal`: `cerrado`, `verified`, `finished`, …), so the only
+/// change vs the file walk is that the new `closed`/`discarded` spellings
+/// now count as terminal too.
 pub fn recibo_terminal(inbox: &Path, pid: &str) -> bool {
-    let nombre = format!("{pid}.delivery");
-    let mut pila = vec![inbox.join(".lanzar/archivo")];
-    if inbox.join(".lanzar").join(&nombre).is_file() {
-        pila.push(inbox.join(".lanzar"));
-    }
-    while let Some(dir) = pila.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entrada in rd.flatten() {
-            let camino = entrada.path();
-            if camino.is_dir() {
-                pila.push(camino);
-            } else if camino.file_name().is_some_and(|n| n == nombre.as_str()) {
-                let terminal = std::fs::read_to_string(&camino)
-                    .ok()
-                    .and_then(|texto| serde_json::from_str::<Value>(&texto).ok())
-                    .and_then(|valor| {
-                        valor
-                            .get("status")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    })
-                    .is_some_and(|estado| es_terminal(&estado));
-                if terminal {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    crate::receipt_base::show(inbox, pid).is_some_and(|doc| {
+        doc.get("status")
+            .and_then(Value::as_str)
+            .is_some_and(|estado| relay_log::consultas::es_final(estado) || es_terminal(estado))
+    })
 }
 
 /// The CLI chokepoint: roles, sessions and live devs; the rest never writes.

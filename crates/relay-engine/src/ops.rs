@@ -337,8 +337,12 @@ pub(crate) fn barrido_op(payload: &Value) -> Value {
 
 #[cfg(test)]
 mod tests_tabla {
-    use super::{barrido_op, contar_relay, parsear_tabla};
+    use super::{
+        barrido_op, base_de, clasificar_op, contar_relay, gitdir_de_op, parsear_tabla,
+        por_ejecutable, script_en, validar_op,
+    };
     use serde_json::{json, Value};
+    use std::collections::{HashMap, HashSet};
 
     #[test]
     fn keeps_commands_with_arguments() {
@@ -372,6 +376,106 @@ mod tests_tabla {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string()
+    }
+
+    fn viva(pid: u64, kill: &str, estado: Value) -> bool {
+        clasificar_op(&json!({"pid": pid, "kill": kill, "estado": estado}))
+            .get("viva")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn pid_missing_is_dead_epperm_is_alive_zombie_is_dead() {
+        assert!(!viva(7, "ausente", Value::Null));
+        assert!(viva(7, "permiso", Value::Null));
+        assert!(!viva(7, "ok", json!("Z+")));
+        assert!(viva(7, "ok", json!("R+")));
+        // No `ps` output: nobody is declared dead (fail-safe).
+        assert!(viva(7, "ok", Value::Null));
+        assert!(!viva(0, "ok", json!("R+")));
+    }
+
+    #[test]
+    fn script_en_only_first_or_first_non_option_token_counts() {
+        let reales: HashMap<String, String> = HashMap::from([
+            ("/repo/wt".to_string(), "/repo/wt".to_string()),
+            ("/link".to_string(), "/repo/wt/sub".to_string()),
+        ]);
+        let dentro = |cmd: &str| script_en(cmd, "/repo/wt", &reales);
+        assert!(dentro("/repo/wt/scripts/x.py run"));
+        assert!(dentro("python3 /repo/wt/scripts/x.py"));
+        assert!(dentro("python3 -u /repo/wt/x.py"));
+        assert!(dentro("/link"));
+        assert!(!dentro("relay entregar /repo/wt"));
+        assert!(!dentro("/repo/wt2/x.py"));
+        assert!(!dentro(""));
+        assert!(!script_en("/repo/wt/x.py", "", &reales));
+    }
+
+    #[test]
+    fn por_ejecutable_climbs_ancestors_and_fails_closed() {
+        let tabla: HashMap<String, (i64, String)> = HashMap::from([
+            ("10".to_string(), (9, "/bin/sh".to_string())),
+            ("9".to_string(), (1, "relay motor".to_string())),
+        ]);
+        let relay = HashSet::from(["relay".to_string()]);
+        assert_eq!(por_ejecutable(&relay, &tabla, 10), Some(9));
+        assert_eq!(por_ejecutable(&relay, &tabla, 1), None);
+        assert_eq!(por_ejecutable(&relay, &tabla, 99), None);
+        assert_eq!(por_ejecutable(&HashSet::new(), &tabla, 10), None);
+        let ciclo: HashMap<String, (i64, String)> = HashMap::from([
+            ("10".to_string(), (9, "sh".to_string())),
+            ("9".to_string(), (10, "sh".to_string())),
+        ]);
+        assert_eq!(por_ejecutable(&relay, &ciclo, 10), None);
+        let propio = HashMap::from([("10".to_string(), (10, "/opt/bin/Relay.EXE".to_string()))]);
+        assert_eq!(por_ejecutable(&relay, &propio, 10), Some(10));
+    }
+
+    #[test]
+    fn base_de_strips_path_case_and_exe() {
+        assert_eq!(base_de("/opt/Python3.EXE args"), "python3");
+        assert_eq!(base_de("relay motor"), "relay");
+        assert_eq!(base_de("C:\\tools\\Relay.exe"), "relay");
+        assert_eq!(base_de(""), "");
+    }
+
+    #[test]
+    fn gitdir_de_takes_only_the_pointer_suffix() {
+        let sufijo = |texto: &str| {
+            gitdir_de_op(&json!({"texto": texto}))
+                .get("sufijo")
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        assert_eq!(
+            sufijo("gitdir: /repo/.git/worktrees/x"),
+            json!("/repo/.git/worktrees/x")
+        );
+        assert_eq!(sufijo("ref: refs/heads/main"), Value::Null);
+        assert_eq!(sufijo("gitdir:/x"), Value::Null);
+    }
+
+    #[test]
+    fn validar_requires_the_marker_directory_to_match() {
+        let valida = |directory: &str, datos: Value| {
+            let r = validar_op(&json!({"directory": directory, "datos": datos}));
+            (
+                r.get("valida").and_then(Value::as_bool).unwrap_or(false),
+                r.get("error").cloned().unwrap_or(Value::Null),
+            )
+        };
+        assert_eq!(
+            valida("/wt", json!({"directory": "/wt"})),
+            (true, Value::Null)
+        );
+        assert_eq!(
+            valida("/wt", json!({"directory": "/otro"})),
+            (false, json!("metadata de worktree inconsistente"))
+        );
+        assert!(!valida("/wt", Value::Null).0);
+        assert!(!valida("/wt", json!("texto")).0);
     }
 
     #[test]

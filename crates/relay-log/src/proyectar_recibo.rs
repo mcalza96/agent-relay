@@ -140,15 +140,55 @@ pub fn proyectar_recibo(
     actor: &str,
     origen: &str,
 ) -> Result<Value, Error> {
+    // RECIBO-STUB-GATE: a payload without `_ruta` over an already projected
+    // receipt merges over the stored row instead of replacing it whole. A
+    // stub like `{"status":"lanzado","id":…}` used to wipe the launch
+    // identity (branch/directory/base/project…) and, lacking `_ruta`, write
+    // an orphan `.json.claim` nobody retired. Merging makes that loss
+    // impossible by construction; callers that resolved their path (the
+    // bridge and the native receipt writer always pass `_ruta`) keep the
+    // exact-replacement semantics they already had.
+    let previa = if datos.get("_ruta").is_none() {
+        fila_cruda(base, id)?
+    } else {
+        None
+    };
+    let (efectivo, ruta_previa) = match (&previa, datos.as_object()) {
+        (Some((texto_previo, sufijo_previo)), Some(campos)) => {
+            let guardado: Value = serde_json::from_str(texto_previo).map_err(|e| Error::Json {
+                motivo: e.to_string(),
+            })?;
+            let mut fusion = guardado.as_object().cloned().unwrap_or_default();
+            for (clave, valor) in campos {
+                fusion.insert(clave.clone(), valor.clone());
+            }
+            // Write back where readers look: a live `.delivery` wins, else
+            // the suffix the row was projected with, else the state's.
+            let fusion = Value::Object(fusion);
+            let viva = ruta_recibo(raiz, id.as_str(), ".delivery");
+            let ruta = if viva.is_file() {
+                viva
+            } else if SUFIJOS.contains(&sufijo_previo.as_str()) {
+                ruta_recibo(raiz, id.as_str(), sufijo_previo)
+            } else {
+                ruta_recibo(raiz, id.as_str(), sufijo(&destino(&fusion)?))
+            };
+            (fusion, Some(ruta))
+        }
+        _ => (datos.clone(), None),
+    };
+    let datos = &efectivo;
     let estado = destino(datos)?;
     // El puente pasa la ruta que Python ya había resuelto: la vista de
     // compatibilidad conserva el sufijo de siempre, aunque el estado interno
     // no coincida (p. ej. un `encolado` que nace directamente en `.delivery`).
-    let ruta = datos
-        .get("_ruta")
-        .and_then(Value::as_str)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| ruta_recibo(raiz, id.as_str(), sufijo(&estado)));
+    let ruta = ruta_previa.unwrap_or_else(|| {
+        datos
+            .get("_ruta")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| ruta_recibo(raiz, id.as_str(), sufijo(&estado)))
+    });
     let extension = SUFIJOS
         .iter()
         .find(|s| ruta.to_string_lossy().ends_with(**s))
@@ -221,6 +261,17 @@ pub fn mostrar_recibo(
         return Ok(Some(valor));
     }
     Ok(leer_archivo(raiz, id))
+}
+
+/// Raw stored `(datos, sufijo)` of `id`, if the table already has its row.
+fn fila_cruda(base: &Connection, id: &PedidoId) -> Result<Option<(String, String)>, Error> {
+    base.query_row(
+        "SELECT datos, sufijo FROM recibos WHERE id = ?1",
+        [id.as_str()],
+        |fila| Ok((fila.get::<_, String>(0)?, fila.get::<_, String>(1)?)),
+    )
+    .optional()
+    .map_err(Error::from)
 }
 
 /// The table document of `id`, if any.
@@ -388,6 +439,150 @@ pub fn recibos_con_ruta(
     }
     out.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(out)
+}
+
+/// Queue suffixes the launch queue readers enumerate (FUENTE-UNICA-R3),
+/// longest first so suffix stripping reads the stage, not a prefix of it.
+const QUEUE_SUFFIXES: [&str; 4] = [".json.discarded", ".json.blocked", ".json.claim", ".json"];
+
+/// One launch-queue entry as [`show_queue`] answers it (FUENTE-UNICA-R3):
+/// the name and path the old file walk produced, plus the table `ts` of a
+/// base-backed row (or the file mtime, in the native ISO shape, for a file
+/// that only exists on disk).
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueueEntry {
+    /// File name (`<id><suffix>`), the sort key of the old walk.
+    pub name: String,
+    /// Live file path when the file exists, else the canonical queue path.
+    pub path: PathBuf,
+    /// Queue document (table row first when the row tracks the same file).
+    pub data: Value,
+    /// Row `ts`, or the file mtime as `YYYY-MM-DDTHH:MM:SSZ`.
+    pub ts: String,
+}
+
+/// File mtime of `ruta` in the native ISO shape (the importer owns the
+/// civil-date algorithm; epoch `0` reads as the epoch stamp).
+fn mtime_iso(ruta: &Path) -> String {
+    let secs = fs::metadata(ruta)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    crate::importar::iso_mtime(secs)
+}
+
+/// Every launch-queue entry (`*.json` and its stage suffixes, top level of
+/// `.lanzar`): the single queue enumeration (FUENTE-UNICA-R3), moved here so
+/// no engine reader walks the queue directory itself.
+///
+/// The set is the union of the table queue rows and the live queue files,
+/// keyed by request id: an id with a live file keeps the file's name and
+/// path (the file's suffix is the current stage; a rename after projection
+/// lags the row suffix by construction), and takes the row document only
+/// when the row tracks that exact file. An id with only a row (file gone)
+/// answers the row. Without a base the files alone answer, exactly like the
+/// old walk. Sorted by name.
+pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
+    let mut rows: BTreeMap<String, crate::consultas::QueueRow> = BTreeMap::new();
+    if let Some(base) = base {
+        for row in crate::consultas::queue_rows(base).unwrap_or_default() {
+            rows.insert(row.id.clone(), row);
+        }
+    }
+    let mut entries = Vec::new();
+    let mut file_ids = std::collections::BTreeSet::new();
+    if let Ok(rd) = fs::read_dir(raiz.join(".lanzar")) {
+        let mut rutas: Vec<PathBuf> = rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| QUEUE_SUFFIXES.iter().any(|s| n.ends_with(s)))
+            })
+            .collect();
+        rutas.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+        for ruta in rutas {
+            let nombre = ruta
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let Some(sufijo) = QUEUE_SUFFIXES.iter().find(|s| nombre.ends_with(**s)) else {
+                continue;
+            };
+            let Some(datos) = leer_json(&ruta).filter(Value::is_object) else {
+                continue;
+            };
+            let id = nombre.strip_suffix(sufijo).unwrap_or(&nombre).to_string();
+            file_ids.insert(id.clone());
+            let datos = match rows.get(&id) {
+                Some(row) if row.suffix == *sufijo => row.data.clone(),
+                _ => datos,
+            };
+            entries.push(QueueEntry {
+                name: nombre,
+                path: ruta.clone(),
+                data: datos,
+                ts: mtime_iso(&ruta),
+            });
+        }
+    }
+    for (id, row) in &rows {
+        if file_ids.contains(id) {
+            continue;
+        }
+        let nombre = format!("{}{}", row.id, row.suffix);
+        entries.push(QueueEntry {
+            path: raiz.join(".lanzar").join(&nombre),
+            name: nombre,
+            data: row.data.clone(),
+            ts: row.ts.clone(),
+        });
+    }
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    entries
+}
+
+/// Every `.delivery` document by id (FUENTE-UNICA-R3): the table
+/// `.delivery` rows plus the files that fill the gaps (live first, then
+/// archived — the per-id answer of [`mostrar_recibo`]), deduplicated by id
+/// with the row winning. Without a base the files alone answer. Sorted by
+/// id. This is the enumeration behind `resuelto_io::recibos_de` and the
+/// finished-dev pass; no reader walks `.lanzar/archivo` itself any more.
+pub fn show_deliveries(base: Option<&Connection>, raiz: &Path) -> Vec<(String, Value)> {
+    let mut out: BTreeMap<String, Value> = BTreeMap::new();
+    for ruta in rutas_recibos(raiz) {
+        if let Some(datos) = leer_json(&ruta).filter(Value::is_object) {
+            out.entry(id_de(&ruta, &datos)).or_insert(datos);
+        }
+    }
+    if let Some(base) = base {
+        for (id, datos) in crate::consultas::delivery_rows(base).unwrap_or_default() {
+            out.insert(id, datos);
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Whether a live queue stage still sustains `id` (FUENTE-UNICA-R3): the
+/// table row sits at `.json`, `.json.claim` or `.json.blocked`, or such a
+/// file exists in `.lanzar` (existence, not parseability, decides — an
+/// unreadable queue file still names a wait the stuck sweeper must not
+/// invent away). A discarded stage sustains nothing. The two sources are
+/// OR-ed so a stale row suffix never hides a live file and vice versa.
+pub fn queue_sustains(base: Option<&Connection>, raiz: &Path, id: &str) -> bool {
+    if let Some(base) = base {
+        if crate::consultas::row_suffix(base, id)
+            .is_some_and(|suf| [".json", ".json.claim", ".json.blocked"].contains(&suf.as_str()))
+        {
+            return true;
+        }
+    }
+    [".json", ".json.claim", ".json.blocked"]
+        .iter()
+        .any(|suf| raiz.join(".lanzar").join(format!("{id}{suf}")).exists())
 }
 
 /// Live files' project names from the launch queue (`<inbox>/.lanzar/*.json`,

@@ -268,6 +268,18 @@ pub fn fusion_temporal(
         .map(|s| (arbol, s))
 }
 
+/// SHA of [`REF`] exactly as the local remote-tracking ref reads it
+/// (`scripts/core/main.py::sha`): `rev-parse --verify <REF>^{commit}`,
+/// trimmed, empty when the ref or the repo is missing. Never reads
+/// [`LOCAL`]: the shared checkout's main is nobody's to sync here.
+#[must_use]
+pub fn sha_main(git: &impl Git, repo: &Path) -> String {
+    let rev = format!("{REF}^{{commit}}");
+    git.correr(repo, &["rev-parse", "--verify", &rev])
+        .map(|salida| salida.trim().to_string())
+        .unwrap_or_default()
+}
+
 /// Fetch `origin/main` and return the commit read (the `M` of the row).
 pub fn traer_main(git: &impl Git, repo: &Path) -> Result<Sha, Error> {
     git.correr(repo, &["fetch", "origin", NOMBRE])?;
@@ -391,6 +403,21 @@ mod pruebas {
             mensaje_fusion("alt", 8, &VistaPr::default()),
             "Merge pull request #8 from alt/pr-8"
         );
+    }
+
+    #[test]
+    fn sha_main_reads_the_verified_ref_or_empty() {
+        let git = FalsoGit::default().con(
+            "rev-parse --verify refs/remotes/origin/main^{commit}",
+            Ok("abc123\n"),
+        );
+        assert_eq!(sha_main(&git, &repo()), "abc123");
+        let git = FalsoGit::default().con(
+            "rev-parse --verify refs/remotes/origin/main^{commit}",
+            Err("sin repo"),
+        );
+        assert_eq!(sha_main(&git, &repo()), "");
+        assert_eq!(sha_main(&FalsoGit::default(), &repo()), "");
     }
 
     #[test]

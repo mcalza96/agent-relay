@@ -391,3 +391,14 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
     crate::compromiso::migrar(&base)?;
     Ok(base)
 }
+
+/// Opens the DB at `ruta` only when the file already exists (FUENTE-UNICA-R3:
+/// readers never create the base, so a fresh inbox or a file-only fixture
+/// answers `None` and the caller falls back to the relay-log file readers).
+/// `ruta` is the DB path itself (`ruta_db` of the inbox root).
+pub fn connect_if_present(ruta: &Path) -> Option<Connection> {
+    if !ruta.is_file() {
+        return None;
+    }
+    conectar(ruta).ok()
+}

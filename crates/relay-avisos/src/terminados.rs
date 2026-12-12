@@ -263,6 +263,17 @@ pub fn pasar_terminados(
     let cuando = relay_core::fmt_cuando(ahora_ms.div_euclid(1000));
     let dia = cuando.get(..10).unwrap_or(&cuando).to_string();
     let cola = raiz.join(".lanzar");
+    // FUENTE-UNICA-R3 item 14: handed over means a `.delivery` document in
+    // the single relay-log enumeration (table rows plus live/archived file
+    // gaps), never a hand-built `{p}.delivery` path here. The launch log
+    // above stays: it is step 6 territory.
+    let entregadas: HashSet<String> = relay_log::show_deliveries(
+        relay_log::connect_if_present(&relay_log::ruta_db(raiz)).as_ref(),
+        raiz,
+    )
+    .into_iter()
+    .map(|(id, _)| id)
+    .collect();
     let mut hechos: HashSet<String> = leer_marcas(&cola.join(AVISO_DEV));
     for r in &registros {
         if hechos.contains(&r.sesion) {
@@ -275,10 +286,7 @@ pub fn pasar_terminados(
             continue;
         }
         let turno = sesiones.turno(&r.sesion);
-        let con_recibo = r
-            .pedido
-            .as_deref()
-            .is_some_and(|p| cola.join(format!("{p}.delivery")).is_file());
+        let con_recibo = r.pedido.as_deref().is_some_and(|p| entregadas.contains(p));
         if estado == relay_harness::sesion::Estado::Inactiva && (!turno.vivo || con_recibo) {
             continue;
         }

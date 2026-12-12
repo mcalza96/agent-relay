@@ -241,7 +241,60 @@ fn vivos_cuenta_con(raiz: &Path, store: Option<&dyn ObservarSesion>) -> u64 {
     let corriendo = |e: &serde_json::Value| {
         crate::lanzador::vivos::corriendo_opencode(store?, &|sid| hechos.contains(sid), e)
     };
-    crate::lanzador::vivos::vivos_en(raiz, &corriendo).len() as u64
+    let vivos = crate::lanzador::vivos::vivos_en(raiz, &corriendo);
+    let cuenta = vivos.len() as u64;
+    // FUENTE-UNICA-R3 item 2: the base's live ids (`consultas::vivos`) the
+    // log/claim walk never judged — a native receipt whose log entry and
+    // claim file are gone — join through the same life machine, disjoint
+    // from the walk above by construction. A literal `vivos().len()` swap
+    // would break the quota: `delivered` frees its slot and an idle
+    // `lanzado` holds none (covered by the tests below), so the machine
+    // keeps judging, now over the table-first documents (`mostrar_recibos`
+    // inside `con_vida`) plus this base-only slice.
+    let Some(base) = crate::receipt_base::base(raiz) else {
+        return cuenta;
+    };
+    let Ok(vivos_db) = relay_log::consultas::vivos(&base) else {
+        return cuenta;
+    };
+    if vivos_db.is_empty() {
+        return cuenta;
+    }
+    let mut conocidos: BTreeSet<String> = crate::lanzador::cuota::registros(raiz)
+        .iter()
+        .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))
+        .collect();
+    conocidos.extend(
+        vivos
+            .iter()
+            .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string)),
+    );
+    // Unlogged claims ride `vivos_en` too; their ids come from the single
+    // queue enumeration, never from a directory walk here.
+    for entry in relay_log::show_queue(Some(&base), raiz) {
+        if let Some(id) = entry.name.strip_suffix(".json.claim") {
+            conocidos.insert(id.to_string());
+        }
+    }
+    let extra_ids: Vec<String> = vivos_db
+        .into_iter()
+        .filter(|id| !conocidos.contains(id))
+        .collect();
+    if extra_ids.is_empty() {
+        return cuenta;
+    }
+    let pids: Vec<relay_core::ids::PedidoId> = extra_ids
+        .iter()
+        .filter_map(|id| relay_core::ids::PedidoId::nuevo(id).ok())
+        .collect();
+    let Ok(recibos) = relay_log::mostrar_recibos(Some(&base), raiz, &pids) else {
+        return cuenta;
+    };
+    let solo: Vec<serde_json::Value> = extra_ids
+        .iter()
+        .filter_map(|id| recibos.get(id).cloned().flatten())
+        .collect();
+    cuenta + crate::lanzador::vivos::con_vida(raiz, &solo, &corriendo, true).len() as u64
 }
 
 #[cfg(test)]
@@ -315,5 +368,49 @@ mod tests {
         )
         .unwrap();
         assert_eq!(vivos_cuenta(dir.path()), 1);
+    }
+
+    /// FUENTE-UNICA-R3 item 2: a base mirroring the files keeps the quota
+    /// (the delivered row rides the log walk as before, never double
+    /// counted); a live row the files lost counts through the same
+    /// machine, and a delivered row without files frees its slot.
+    #[test]
+    fn base_mirroring_files_keeps_the_count_and_a_fileless_live_row_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let lanzar = dir.path().join(".lanzar");
+        std::fs::create_dir_all(&lanzar).unwrap();
+        std::fs::write(
+            lanzar.join("log"),
+            "{\"id\":\"A--PM-x--1\",\"ticket\":\"A\"}\n{\"id\":\"B--PM-x--2\",\"ticket\":\"B\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            lanzar.join("A--PM-x--1.delivery"),
+            "{\"id\":\"A--PM-x--1\",\"status\":\"delivered\",\"commit\":\"abc\"}",
+        )
+        .unwrap();
+        std::fs::write(
+            lanzar.join("B--PM-x--2.delivery"),
+            "{\"id\":\"B--PM-x--2\",\"status\":\"lanzado\"}",
+        )
+        .unwrap();
+        assert_eq!(vivos_cuenta(dir.path()), 1);
+        let base = relay_log::conectar(&relay_log::ruta_db(dir.path())).unwrap();
+        for (id, status) in [
+            ("A--PM-x--1", "delivered"),
+            ("B--PM-x--2", "lanzado"),
+            ("C--PM-x--3", "lanzado"),
+            ("D--PM-x--4", "delivered"),
+        ] {
+            base.execute(
+                "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', '.delivery', '2026-12-10T00:00:00Z')",
+                rusqlite::params![id, format!("{{\"id\":\"{id}\",\"status\":\"{status}\"}}")],
+            )
+            .unwrap();
+        }
+        drop(base);
+        // A (delivered) and D (fileless delivered) free their slots; B
+        // rides the log walk and fileless C joins through the base.
+        assert_eq!(vivos_cuenta(dir.path()), 2);
     }
 }

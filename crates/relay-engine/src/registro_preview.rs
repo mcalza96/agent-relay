@@ -161,11 +161,12 @@ pub fn registrar_sin_preview(
     git: &dyn Git,
     forja: &dyn GitHub,
 ) -> Result<Value, String> {
-    let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
-    // A `--retry` launch never projects the file: the native receipt stands
-    // in through the single fallback.
-    let previo: Value = relay_request::recibo_escritor::leer_recibo(root, id)
-        .ok_or_else(|| format!("{}: recibo ilegible", ruta.display()))?;
+    // FUENTE-UNICA-R3 item 8: the previous receipt comes through the
+    // single reader (`mostrar_recibos`, table first — a `--retry` launch
+    // never projects the file and the native row stands in), never from a
+    // hand-built `{id}.delivery` path.
+    let previo: Value =
+        crate::receipt_base::show(root, id).ok_or_else(|| format!("{id}: recibo ilegible"))?;
     if previo
         .get("preview")
         .is_some_and(|p| !p.is_null() && p != &json!("") && p != &json!(false))

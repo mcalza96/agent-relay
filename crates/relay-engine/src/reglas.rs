@@ -408,13 +408,23 @@ impl Stuck<'_> {
         if let Some(inicio) = crate::stuck::started_of(entry, datos) {
             return Some(inicio);
         }
-        std::fs::metadata(self.inbox.join(".lanzar").join(format!("{id}.delivery")))
-            .ok()?
-            .modified()
-            .ok()?
-            .duration_since(std::time::UNIX_EPOCH)
+        // FUENTE-UNICA-R3 item 9: presence is the base row
+        // (`row_ts`/`estado_fila` vote) or the legacy file; the clock
+        // prefers the receipt file mtime when the file exists (the exact
+        // old instant) and falls back to the row projection `ts` for a
+        // receipt whose file is gone.
+        let fila_ts = crate::receipt_base::base(&self.inbox)
+            .and_then(|base| relay_log::consultas::row_ts(&base, id));
+        let ruta = self.inbox.join(".lanzar").join(format!("{id}.delivery"));
+        if fila_ts.is_none() && !ruta.is_file() {
+            return None;
+        }
+        std::fs::metadata(&ruta)
             .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duracion| duracion.as_secs_f64())
+            .or_else(|| fila_ts.and_then(|ts| relay_core::reloj::epoch_of(&ts).map(|e| e as f64)))
     }
 
     fn entrada_decision(

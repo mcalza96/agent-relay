@@ -55,26 +55,18 @@ impl Lecturas {
     }
 }
 
-/// The queue files of `root` with a queue suffix, by name, parsed.
+/// The queue entries of `root` with a queue suffix, by name, parsed.
+///
+/// FUENTE-UNICA-R3 item 11: the single queue enumeration
+/// (`relay_log::show_queue`) supplies table queue rows and live queue
+/// files alike — `consultas::vivos` alone cannot answer a ticket-only
+/// queue lookup, because a queued request has no `.delivery` row yet.
+/// `en_cola_de` keeps its suffix priority and matching untouched.
 fn cola_leida(root: &Path) -> Vec<(String, Value)> {
-    let Ok(dir) = std::fs::read_dir(qdir(root)) else {
-        return Vec::new();
-    };
-    let mut nombres: Vec<String> = dir
-        .filter_map(Result::ok)
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| SUFIJOS_COLA.iter().any(|s| n.ends_with(s)))
-        .collect();
-    nombres.sort();
-    nombres
+    let base = crate::receipt_base::base(root);
+    relay_log::show_queue(base.as_ref(), root)
         .into_iter()
-        .filter_map(|n| {
-            let datos = std::fs::read_to_string(qdir(root).join(&n))
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                .filter(Value::is_object)?;
-            Some((n, datos))
-        })
+        .map(|entry| (entry.name, entry.data))
         .collect()
 }
 
