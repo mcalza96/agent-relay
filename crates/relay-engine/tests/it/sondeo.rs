@@ -52,7 +52,7 @@ fn the_same_probe_without_news_is_refused_until_news_or_the_window() {
 
 #[test]
 fn the_memory_persists_per_session_beside_the_database() {
-    let tmp = tempfile::tempdir().expect("tmp");
+    let tmp = tempfile::tempdir().unwrap();
     let inbox = tmp.path();
     assert_eq!(revisar(inbox, "ses_a", PROBE, 100.0), Veredicto::Pasa);
     assert!(matches!(
