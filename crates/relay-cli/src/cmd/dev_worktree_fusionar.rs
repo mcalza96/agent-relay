@@ -26,6 +26,8 @@ struct Real {
     fila: Option<String>,
     ticket: Option<String>,
     tope: Duration,
+    /// The `--candados-ok` motive, when the caller brought one.
+    candados_ok: Option<String>,
 }
 
 impl Real {
@@ -84,6 +86,7 @@ impl Mundo for Real {
             tool: &self.tool,
             numero: self.numero,
             ticket: self.ticket.clone(),
+            candados_ok: self.candados_ok.clone(),
         };
         puerta_completa(&g, fusion, base, desde)
     }
@@ -184,6 +187,7 @@ fn ejecutar(args: &[String]) -> Result<Fin, (i32, String)> {
         fila: tomar(args, "--fila"),
         ticket: tomar(args, "--ticket"),
         tope: Duration::from_secs_f64(config.topes.gate_tope_s.max(0.0)),
+        candados_ok: motivo,
     };
     let base = match tomar(args, "--base") {
         Some(b) => b,

@@ -268,6 +268,7 @@ fn entregar(
                     reason: None,
                     regate: None,
                     sha_dev: None,
+                    candados_ok: None,
                     seleccion_desde: None,
                 },
                 &git,
