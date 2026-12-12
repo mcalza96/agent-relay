@@ -325,7 +325,7 @@ fn vistas_conservan_sus_columnas_si_la_tabla_cambia() {
     }
     valor(base.execute_batch(
         "ALTER TABLE eventos ADD COLUMN extra TEXT; ALTER TABLE pedidos ADD COLUMN extra TEXT;
-         ALTER TABLE encargos ADD COLUMN extra TEXT;",
+         ALTER TABLE compromiso ADD COLUMN extra TEXT;",
     ));
     for (vista, cols) in COLUMNAS_VISTAS {
         assert_eq!(columnas_de(&base, vista).join(" "), cols.to_string());

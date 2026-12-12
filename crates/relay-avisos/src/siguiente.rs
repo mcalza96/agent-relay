@@ -5,7 +5,7 @@
 //! alarms: each producer only ensures the object's commitment and merges
 //! its fact into [`Hechos`]; the commitments pass (and `turn_end`) renders
 //! the action [`siguiente`] derives. Rows carry the merged facts as JSON in
-//! `encargos.hechos`, so the pass needs no producer state.
+//! `compromiso.hechos`, so the pass needs no producer state.
 //!
 //! Priority is fixed: a dev-idle push first (the dev rung sets it), then an
 //! alarm's own text, then the stuck facts a PM can act on, then a finished
@@ -13,13 +13,13 @@
 //! finally the generic debt of the object (a ticket still owed, a PR still
 //! open, or a plain question).
 
-use relay_log::encargos::Encargo;
+use relay_log::compromiso::Encargo;
 
 use crate::ruteo::es_sistema;
 
 /// Facts about one commitment's object, as producers observe them.
 ///
-/// Stored as JSON on the row and merged by [`crate::encargos::asegurar_compromiso`]
+/// Stored as JSON on the row and merged by [`crate::compromiso::asegurar_compromiso`]
 /// whenever another producer ensures the same commitment.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Hechos {
@@ -251,6 +251,7 @@ pub fn fila_sintetica(para: &str, de: &str, cuando: &str, objeto: Option<&str>) 
         huella: None,
         huella_n: 0,
         huella_ts: None,
+        raiz: None,
     }
 }
 

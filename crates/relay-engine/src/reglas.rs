@@ -711,9 +711,9 @@ impl Regla for PrQuieta<'_> {
                     .avisar(&buzon, &ticket, Some("pr-quieta"), &texto_aviso);
                 if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(ctx.inbox)) {
                     let synthetic_id = format!("{id}:pr{pr}@{head}");
-                    let _ = relay_avisos::encargos::asegurar_compromiso(
+                    let _ = relay_avisos::compromiso::asegurar_compromiso(
                         &base,
-                        &relay_avisos::encargos::EnsureRequest {
+                        &relay_avisos::compromiso::EnsureRequest {
                             holder: &buzon,
                             message_id: &synthetic_id,
                             sender: "motor",

@@ -137,10 +137,10 @@ pub fn abrir(
             stuck: Some(t.stuck.clone()),
             ..Default::default()
         };
-        if relay_log::encargos::abierta_en(base, &t.para, &objeto)?.is_some() {
-            crate::encargos::asegurar_compromiso(
+        if relay_log::compromiso::abierta_en(base, &t.para, &objeto)?.is_some() {
+            crate::compromiso::asegurar_compromiso(
                 base,
-                &crate::encargos::EnsureRequest {
+                &crate::compromiso::EnsureRequest {
                     holder: &t.para,
                     message_id: "",
                     sender: de,
@@ -170,9 +170,9 @@ pub fn abrir(
             event: Some(&clave),
         })?;
         let origen = format!("trabado:{}", t.clase);
-        let asegurado = crate::encargos::asegurar_compromiso(
+        let asegurado = crate::compromiso::asegurar_compromiso(
             base,
-            &crate::encargos::EnsureRequest {
+            &crate::compromiso::EnsureRequest {
                 holder: &t.para,
                 message_id: &resultado.id,
                 sender: de,

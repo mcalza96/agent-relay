@@ -5,7 +5,8 @@
 //!
 //! The retired `obligaciones` table (COMPROMISO-C1B) is no longer created:
 //! existing databases keep the orphan table as inert data; nothing migrates
-//! or drops it.
+//! or drops it. COMPROMISO-C2 renamed the commitments table in `conectar`
+//! (idempotent ALTER TABLE … RENAME, before any versioned migration).
 //!
 //! `ticket`/`pr` son generadas e indexadas de `eventos`; `v_pedido`,
 //! `v_ticket`, `v_pr` y `v_pendientes` listan sus columnas. `ESQUEMA` las
@@ -79,8 +80,8 @@ pub const ESQUEMA: &[Objeto] = &[
         ],
     ),
     Objeto(
-        "encargos",
-        "encargos abiertos",
+        "compromiso",
+        "open commitments",
         &[
             Columna("para", "buzon que responde"),
             Columna("id", "mensaje M-NNN"),
@@ -101,6 +102,7 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("huella", "push fingerprint (COMPROMISO C4)"),
             Columna("huella_n", "consecutive pushes with the same fingerprint"),
             Columna("huella_ts", "when the last fingerprint push was counted"),
+            Columna("raiz", "generating mandate MD-N (COMPROMISO-C2)"),
         ],
     ),
     Objeto(
@@ -160,7 +162,7 @@ pub const ESQUEMA: &[Objeto] = &[
     ),
     Objeto(
         "v_pendientes",
-        "encargos abiertos",
+        "open commitments",
         &[
             Columna("para", "buzon que responde"),
             Columna("id", "mensaje M-NNN"),
@@ -199,7 +201,7 @@ CREATE TABLE IF NOT EXISTS outbox(
   cuerpo TEXT NOT NULL,
   entregado_ts TEXT
 );
-CREATE TABLE IF NOT EXISTS encargos(
+CREATE TABLE IF NOT EXISTS compromiso(
   para TEXT NOT NULL,
   id TEXT NOT NULL,
   de TEXT NOT NULL,
@@ -216,6 +218,7 @@ CREATE TABLE IF NOT EXISTS encargos(
   huella TEXT,
   huella_n INTEGER NOT NULL DEFAULT 0,
   huella_ts TEXT,
+  raiz TEXT,
   PRIMARY KEY(para, id)
 );
 CREATE TABLE IF NOT EXISTS recibos(
@@ -256,7 +259,7 @@ const DDL_VISTAS: &str = "
 CREATE VIEW v_pedido AS SELECT id, pedido, ticket, intento, tipo, pr, actor, ts, origen FROM eventos;
 CREATE VIEW v_ticket AS SELECT e.id AS evento_id, e.pedido AS pedido, e.ticket AS ticket, e.intento AS intento, e.tipo AS tipo, e.pr AS pr, e.actor AS actor, e.ts AS ts, e.origen AS origen, json_extract(p.datos, '$.estado') AS estado FROM eventos e LEFT JOIN pedidos p ON p.id = e.pedido;
 CREATE VIEW v_pr AS SELECT e.id AS evento_id, e.pedido AS pedido, e.pr AS pr, e.tipo AS tipo, e.actor AS actor, e.ts AS ts, e.origen AS origen FROM eventos e WHERE e.pr IS NOT NULL;
-CREATE VIEW v_pendientes AS SELECT para, id, de, abierta_ts, objeto, desde, head FROM encargos WHERE cerrada_ts IS NULL;
+CREATE VIEW v_pendientes AS SELECT para, id, de, abierta_ts, objeto, desde, head FROM compromiso WHERE cerrada_ts IS NULL;
 ";
 
 /// Borra las vistas para recrearlas (su definicion puede haber cambiado).
@@ -367,10 +370,24 @@ pub fn conectar(ruta: &Path) -> Result<Connection, Error> {
          PRAGMA busy_timeout=5000;
          PRAGMA foreign_keys=ON;",
     )?;
+    // COMPROMISO-C2: the commitments table takes its new name on every
+    // connect, before any migration can create an empty table beside the
+    // old one. Idempotent: only a lone pre-rename table is renamed; an
+    // up-to-date database is opened without writes.
+    let hay: Vec<String> = {
+        let mut stmt = base.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('encargos', 'compromiso')",
+        )?;
+        let filas = stmt.query_map([], |f| f.get::<_, String>(0))?;
+        filas.collect::<Result<Vec<_>, _>>()?
+    };
+    if hay.iter().any(|n| n == "encargos") && !hay.iter().any(|n| n == "compromiso") {
+        base.execute_batch("ALTER TABLE encargos RENAME TO compromiso;")?;
+    }
     let version: i64 = base.query_row("PRAGMA user_version", [], |fila| fila.get(0))?;
     if version < VERSION_ESQUEMA {
         migrar(&mut base)?;
     }
-    crate::encargos::migrar(&base)?;
+    crate::compromiso::migrar(&base)?;
     Ok(base)
 }

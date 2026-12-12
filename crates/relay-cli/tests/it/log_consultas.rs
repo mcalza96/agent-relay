@@ -118,7 +118,7 @@ fn op_desconocido_es_mal_uso() {
 // DB-CONSULTAS-B (rework TESTS-UN-BINARIO): `relay db` sobre una base de
 // prueba, un JSON por comando. La semilla es SQL directa (no el camino de
 // `request transition`): los comandos `pr`/`pendientes` necesitan filas
-// `Firmada` y `encargos` que esa vía no produce. Se comparte el ayudante
+// `Firmada` y `compromiso` que esa vía no produce. Se comparte el ayudante
 // `binario()` de este archivo para no duplicarlo.
 
 /// Inbox temporal: T1 (PR 7 firmada) y un encargo a PM-x.
@@ -133,7 +133,7 @@ fn semilla_db() -> tempfile::TempDir {
          ('T1--PM-a--1', 'Firmada', '{"ticket":"T1","pr":7}', 'po', '2026-12-03T00:00:00Z', 'o3');
          INSERT INTO pedidos(id, datos, ts) VALUES ('T1--PM-a--1', '{"id":"T1--PM-a--1","estado":"Firmada"}', '2026-12-03T00:00:00Z');
          INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES ('T1--PM-a--1', '{"status":"delivered","pr":7}', 'h', '.delivery', '2026-12-03T00:00:00Z');
-         INSERT INTO encargos(para, id, de, abierta_ts, objeto, head, origen) VALUES ('PM-x', 'M-1', 'PO', '2026-12-01T00:00:00Z', 'ticket:T1', 'abc', 'M-1');"#,
+         INSERT INTO compromiso(para, id, de, abierta_ts, objeto, head, origen) VALUES ('PM-x', 'M-1', 'PO', '2026-12-01T00:00:00Z', 'ticket:T1', 'abc', 'M-1');"#,
     )
     .unwrap_or_else(|e| panic!("sin semilla db: {e}"));
     tmp

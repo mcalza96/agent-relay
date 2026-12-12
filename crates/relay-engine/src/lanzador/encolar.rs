@@ -452,7 +452,7 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
 /// commitment on the ticket keeps the debt).
 fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
     let objeto = format!("ticket:{ticket}");
-    if !relay_log::encargos::objeto_valido(&objeto) {
+    if !relay_log::compromiso::objeto_valido(&objeto) {
         return;
     }
     let para = format!("dev-{ticket}");
@@ -461,9 +461,9 @@ fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
         // COMPROMISO C4: through the single ensure point, never a direct
         // open — a relaunch for the same ticket merges facts instead.
         let facts = relay_avisos::siguiente::Hechos::default();
-        let _ = relay_avisos::encargos::asegurar_compromiso(
+        let _ = relay_avisos::compromiso::asegurar_compromiso(
             &base,
-            &relay_avisos::encargos::EnsureRequest {
+            &relay_avisos::compromiso::EnsureRequest {
                 holder: &para,
                 message_id: uniq,
                 sender: pm,

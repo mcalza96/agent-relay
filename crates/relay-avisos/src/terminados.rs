@@ -122,14 +122,14 @@ impl Destino for Buzones<'_> {
         clave: &str,
         objeto: Option<&str>,
     ) -> Result<Resultado, Error> {
-        let valido = objeto.filter(|o| relay_log::encargos::objeto_valido(o));
+        let valido = objeto.filter(|o| relay_log::compromiso::objeto_valido(o));
         if let Some(obj) = valido {
-            if let Some(existing) = relay_log::encargos::abierta_en(self.base, para, obj)? {
+            if let Some(existing) = relay_log::compromiso::abierta_en(self.base, para, obj)? {
                 // COMPROMISO C4: the PM already owes this ticket (another
                 // producer ensured it): merge the fact, send nothing new.
-                crate::encargos::asegurar_compromiso(
+                crate::compromiso::asegurar_compromiso(
                     self.base,
-                    &crate::encargos::EnsureRequest {
+                    &crate::compromiso::EnsureRequest {
                         holder: para,
                         message_id: "",
                         sender: REMITENTE,
@@ -160,9 +160,9 @@ impl Destino for Buzones<'_> {
                 is_new: !r.duplicated,
             });
         };
-        let asegurado = crate::encargos::asegurar_compromiso(
+        let asegurado = crate::compromiso::asegurar_compromiso(
             self.base,
-            &crate::encargos::EnsureRequest {
+            &crate::compromiso::EnsureRequest {
                 holder: para,
                 message_id: &r.id,
                 sender: REMITENTE,
@@ -347,7 +347,7 @@ pub fn pasar_terminados(
         };
         let objeto = r.ticket.as_deref().and_then(|t| {
             let obj = format!("ticket:{t}");
-            relay_log::encargos::objeto_valido(&obj).then_some(obj)
+            relay_log::compromiso::objeto_valido(&obj).then_some(obj)
         });
         let accion = crate::siguiente::siguiente(objeto.as_deref(), &facts);
         let clave = format!("terminado:{}:{dia}", r.sesion);

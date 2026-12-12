@@ -11,7 +11,7 @@
 //
 // El plugin no lanza procesos (PLUGIN-NO-LANZA, FONDO-A-EVENTOS): ni devs ni reap, y sin reloj.
 // El despertar por correo nuevo lo lanza `inbox.send` (DESPERTAR-POR-EVENTO); al quedar inactivo,
-// `relay mandate nudge --send` solo deja un mensaje y ese evento despierta.
+// el plugin pregunta `relay compromiso mios` y inyecta el siguiente paso (COMPROMISO-C2).
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -37,27 +37,32 @@ function pending(title, sessionID) {
   }
 }
 
-// MANDATO-OPENCODE (owner 2026-12-07): an idle PM with a live mandate gets its next work as an
-// [encargo], which wakes it like any message; the core stops after the same list three times.
-// MANDATO-EMPUJE-OPENCODE: the SDK idle hook is `experimental.idle` on `session.hook`
-// (opencode fires `trigger("session", "experimental.idle", {sessionID, background})` and its own
-// goal plugin reads the same shape). `background` is the list of running background items, and
-// an empty list is truthy in JS, so the guard checks `.length`: `[]` means idle.
-function nudge(title, sessionID) {
+// COMPROMISO-C2: an idle session asks one thing — its open commitments
+// and their next action (`relay compromiso mios`) — and gets that answer
+// injected as a synthetic message. `experimental.idle` is the SDK hook
+// name (opencode fires it with `{sessionID, background}`; `background`
+// is a list, so `[]` means idle and the guard checks `.length`).
+// Returns the inject via ("synthetic"/"prompt"), or null when nothing
+// is owed or the inject is unavailable.
+async function pushCommitments(api, sessionID, title) {
+  let out;
   try {
-    const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "mandate", "nudge", "--inbox", root(), "--to", title, "--send");
-    execFileSync(cmd, args, { encoding: "utf8", timeout: 5000 });
+    const [cmd, ...args] = relayCmdPara(PROJECT, RELAY, "compromiso", "mios", root(), "--buzon", title);
+    out = execFileSync(cmd, args, { encoding: "utf8", timeout: 5000 }).trim();
   } catch (e) {
-    // A failed send leaves one line with the reason; the turn is never blocked. Own log next to
+    // A failed read leaves one line with the reason; the turn is never blocked. Own log next to
     // the mailbox, never `.bloqueos.log`: an unknown rule there counts as unparsed in firmas.
     try {
       const r = root();
-      if (!existsSync(r)) return;
+      if (!existsSync(r)) return null;
       const limpio = String(title).replace(/"/g, "'");
       const reason = String((e && e.stderr) || (e && e.message) || e).replace(/\s+/g, " ").slice(0, 200);
-      appendFileSync(join(r, ".nudge.log"), `${new Date().toISOString()} ${sessionID} "mandate nudge --to ${limpio}" ${reason}\n`, "utf8");
+      appendFileSync(join(r, ".nudge.log"), `${new Date().toISOString()} ${sessionID} "compromiso mios --buzon ${limpio}" ${reason}\n`, "utf8");
     } catch {}
+    return null;
   }
+  if (!out) return null;
+  return injectTurnEnd(api, sessionID, out);
 }
 
 // TURN-END-OPENCODE-VIVO (owner 2026-12-09): every idle outcome leaves one
@@ -83,7 +88,7 @@ function measure(root, sessionID, event, extra = "") {
 // (`relay turn-end` reads stdin JSON, no transcript_path); on
 // `decision: block` the reason is injected as a synthetic message, which the
 // loop treats as new input and keeps the turn. Order: turn-end first, the
-// mandate nudge only runs when turn-end did not keep the turn.
+// compromiso mios push only runs when turn-end did not keep the turn.
 function textOfMessage(msg) {
   if (typeof msg?.content === "string") return msg.content;
   // The `session.context` shape (opencode v2 plugin SDK): a user message
@@ -143,10 +148,8 @@ async function readLastAssistant(api, sessionID) {
 }
 
 // Fail-open: any error (or empty output, or unparsable JSON) lets the turn close.
-// TURN-END-PENDIENTES: the core also reads the PM's own pending list, so the
-// consult carries `--to` (this session's mailbox) and `--inbox`, like the
-// mandate nudge. A pendientes block also reports its count (`pendientes`),
-// and the cap answers `systemMessage` with `tope` instead of a decision.
+// The core reads the holder's open commitments (COMPROMISO-C2), so the
+// consult carries `--to` (this session's mailbox) and `--inbox`.
 function checkTurnEnd(projectDir, relayPy, text, stopActive, to, inbox) {
   try {
     const [cmd, ...args] = relayCmdPara(projectDir, relayPy, "turn-end", "--to", to, "--inbox", inbox);
@@ -160,11 +163,10 @@ function checkTurnEnd(projectDir, relayPy, text, stopActive, to, inbox) {
       return { status: "error" };
     }
     if (parsed && parsed.decision === "block" && typeof parsed.reason === "string" && parsed.reason) {
-      const n = typeof parsed.pendientes === "number" ? parsed.pendientes : 0;
-      return { status: "block", reason: parsed.reason, pendientes: n };
+      return { status: "block", reason: parsed.reason };
     }
     if (parsed && typeof parsed.systemMessage === "string" && parsed.systemMessage) {
-      return { status: "tope", systemMessage: parsed.systemMessage, tope: parsed.tope };
+      return { status: "tope", systemMessage: parsed.systemMessage };
     }
     return { status: "pass" };
   } catch {
@@ -223,8 +225,13 @@ return {
         const stopActive = turnEndPushed.has(sid);
         const lastText = await readLastAssistant(api, sid);
         if (!lastText) {
-          measure(root(), sid, "idle-no-push", "no-message");
-          nudge(session.title, sid);
+          const via = await pushCommitments(api, sid, session.title);
+          if (via) {
+            turnEndPushed.add(sid);
+            measure(root(), sid, "push", `compromiso:${via}`);
+          } else {
+            measure(root(), sid, "idle-no-push", "no-message");
+          }
           return;
         }
         const consulted = checkTurnEnd(PROJECT, RELAY, lastText, stopActive, session.title, root());
@@ -232,23 +239,28 @@ return {
           const via = await injectTurnEnd(api, sid, consulted.reason);
           if (via) {
             turnEndPushed.add(sid);
-            const que = consulted.pendientes > 0
-              ? `pendientes:${consulted.pendientes} injected:${via}`
-              : `injected:${via}`;
-            measure(root(), sid, "push", que);
-            return; // the turn continues; the mandate nudge waits for the next idle
+            measure(root(), sid, "push", `injected:${via}`);
+            return; // the turn continues; the compromiso push waits for the next idle
           }
           measure(root(), sid, "push", "injected:failed");
           return;
         }
-        // The dedup guard (stopActive) or the core let the turn close this time.
+        // Turn-end did not keep the turn: ask the open commitments once.
+        // Skipped when this turn already injected (stopActive), so an
+        // idle retry never pushes twice.
+        if (!stopActive) {
+          const via = await pushCommitments(api, sid, session.title);
+          if (via) {
+            turnEndPushed.add(sid);
+            measure(root(), sid, "push", `compromiso:${via}`);
+            return;
+          }
+        }
         if (consulted.status === "error") measure(root(), sid, "idle-no-push", "core-error");
-        else if (consulted.status === "tope" && consulted.tope === "pendientes") {
-          measure(root(), sid, "idle-no-push", "tope-pendientes");
-        } else if (stopActive || consulted.status === "block") {
+        else if (consulted.status === "tope") measure(root(), sid, "idle-no-push", "tope");
+        else if (stopActive || consulted.status === "block") {
           measure(root(), sid, "idle-no-push", "already-pushed");
         } else measure(root(), sid, "idle-no-push", "no-promise");
-        nudge(session.title, sid);
       } catch {}
     });
   },

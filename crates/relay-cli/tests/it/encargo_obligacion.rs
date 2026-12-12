@@ -49,7 +49,7 @@ fn id_of(out: &Output) -> String {
 
 fn abiertos(inbox: &Path) -> Vec<(String, String)> {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::encargos::abiertos(&base)
+    relay_log::compromiso::abiertos(&base)
         .expect("rows")
         .into_iter()
         .map(|e| (e.para, e.id))
@@ -130,7 +130,7 @@ fn every_request_for_action_opens_one_and_a_dev_implies_its_ticket() {
     // The PO's [decisión] to a PM is a directive: it opens nothing.
     id_of(&send(inbox, "claude", "PM-x", "[decisión] hazlo así", None));
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    let filas: Vec<_> = relay_log::encargos::abiertos(&base)
+    let filas: Vec<_> = relay_log::compromiso::abiertos(&base)
         .expect("rows")
         .into_iter()
         .map(|e| (e.para, e.id, e.objeto))
@@ -299,7 +299,7 @@ fn objeto_is_checked_before_writing_and_kept_on_the_obligation() {
 
     id_of(&con_objeto("PM-x", "[encargo] registra la R3", "pr:1288"));
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    let filas = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(filas.len(), 1);
     assert_eq!(filas[0].objeto.as_deref(), Some("pr:1288"));
 }
@@ -433,7 +433,7 @@ fn retract_cierra_solo_el_encargo_propio() {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let cierre: String = base
         .query_row(
-            "SELECT cierre FROM encargos WHERE para = 'PM-x' AND id = ?1",
+            "SELECT cierre FROM compromiso WHERE para = 'PM-x' AND id = ?1",
             [a.as_str()],
             |f| f.get(0),
         )
@@ -588,7 +588,7 @@ fn prefix_children_without_madre_link_are_not_mothers() {
     let out = send_objeto(&gestion, "ticket:GATE-MOTIVO");
     let id = id_of(&out);
     let base = relay_log::conectar(&relay_log::ruta_db(&buzon)).expect("db");
-    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    let filas = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(filas.len(), 1);
     assert_eq!(filas[0].id, id);
     assert_eq!(filas[0].objeto.as_deref(), Some("ticket:GATE-MOTIVO"));
@@ -650,7 +650,7 @@ fn pending_child_object_passes() {
     let out = send_objeto(&gestion, "ticket:MADRE-A");
     let id = id_of(&out);
     let base = relay_log::conectar(&relay_log::ruta_db(&buzon)).expect("db");
-    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    let filas = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(filas.len(), 1);
     assert_eq!(filas[0].id, id);
     assert_eq!(filas[0].objeto.as_deref(), Some("ticket:MADRE-A"));
@@ -678,7 +678,7 @@ fn pr_object_passes_unchanged() {
     );
     let id = id_of(&out);
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    let filas = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(filas.len(), 1);
     assert_eq!(filas[0].id, id);
     assert_eq!(filas[0].objeto.as_deref(), Some("pr:42@abc123"));
@@ -728,7 +728,7 @@ fn bloqueo_naming_a_pr_without_objeto_is_refused_with_the_fix() {
         ],
     ));
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    let filas = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(filas.len(), 1);
     assert_eq!(filas[0].id, id);
     assert_eq!(filas[0].objeto.as_deref(), Some("pr:1555"));
@@ -850,7 +850,7 @@ fn lanzamiento(inbox: &Path, id: &str, sesion: &str, estado: &str, ticket: &str)
 
 fn abierta(inbox: &Path, id: &str) -> bool {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    relay_log::encargos::abierto(&base, "PM-x", id).expect("row")
+    relay_log::compromiso::abierto(&base, "PM-x", id).expect("row")
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! One pass over the notice outbox and the open commitments.
 //!
 //! `pasar` delivers every pending `Avisar` row to its mailbox, then runs
-//! `pasar_encargos`: commitments whose outcome happened close, the rest
+//! `pasar_compromisos`: commitments whose outcome happened close, the rest
 //! record progress, and the quiet ones climb the ladder (holder, technical
 //! role, owner), once per quiet stretch. Writes go through `relay-notify`,
 //! whose idempotency keys turn a resend into a no-op: running the pass N
@@ -34,6 +34,32 @@ pub struct Reporte {
     pub despertar: std::collections::BTreeSet<String>,
 }
 
+/// Sender of board-opened commitments (COMPROMISO-C2): the STATUS board
+/// itself asked, so a later board pass can tell its own rows apart when a
+/// row is reassigned, dropped, closed or deferred.
+pub const BOARD_SENDER: &str = "tablero";
+
+/// One STATUS board row, as the commitments pass reads it (COMPROMISO-C2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardRow {
+    /// Ticket id of the row.
+    pub ticket: String,
+    /// PM mailbox in the row's lane cell, if it names one.
+    pub holder: Option<String>,
+    /// Written state, normalized (`pending`, `dropped`, …); empty when the
+    /// cell writes none of the known states.
+    pub state: String,
+}
+
+impl BoardRow {
+    /// Whether the written state ends the board's claim on the ticket:
+    /// `dropped`, `closed` or `deferred`.
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        matches!(self.state.as_str(), "dropped" | "closed" | "deferred")
+    }
+}
+
 /// One undelivered `outbox` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Aviso {
@@ -61,25 +87,31 @@ pub trait Ejecutor {
     /// Where `ticket` stands (board, receipts, main), for the commitments
     /// owed on it. Without a reader nothing is done or in flight: the
     /// holder's quiet clock runs.
-    fn situacion_ticket(&self, ticket: &str) -> crate::encargos::Situacion {
+    fn situacion_ticket(&self, ticket: &str) -> crate::compromiso::Situacion {
         let _ = ticket;
-        crate::encargos::Situacion::Espera
+        crate::compromiso::Situacion::Espera
     }
     /// Ladder terms of the project (`[compromiso]`, COMPROMISO C3).
     /// Default: today's values (30 min, 2 dev pushes).
-    fn compromiso(&self) -> crate::encargos::Compromiso {
-        crate::encargos::Compromiso::default()
+    fn compromiso(&self) -> crate::compromiso::Compromiso {
+        crate::compromiso::Compromiso::default()
     }
     /// Whether the holder `buzon` can still be reached (COMPROMISO C3).
     /// Default: every holder exists, so legacy doubles keep the ladder.
-    fn titular(&self, _buzon: &str) -> crate::encargos::Titular {
-        crate::encargos::Titular::Existe
+    fn titular(&self, _buzon: &str) -> crate::compromiso::Titular {
+        crate::compromiso::Titular::Existe
     }
     /// PM that owns the board row of `ticket`, if any (COMPROMISO C3):
     /// when a holder is gone, the ticket's debt moves to this PM instead
     /// of being lost.
     fn pm_del_ticket(&self, _ticket: &str) -> Option<String> {
         None
+    }
+    /// Every STATUS board row (COMPROMISO-C2): each pass ensures one
+    /// `ticket:` commitment per row that names a PM and has not ended.
+    /// Default: no board, so legacy doubles pass without one.
+    fn board_rows(&self) -> Vec<BoardRow> {
+        Vec::new()
     }
 }
 
@@ -290,7 +322,7 @@ pub fn pasar(
             reporte.entregados += 1;
         }
     }
-    pasar_encargos(
+    pasar_compromisos(
         base,
         raiz,
         ahora,
@@ -321,10 +353,77 @@ pub fn pasar(
     Ok(reporte)
 }
 
+/// COMPROMISO-C2 board pass: for every STATUS row, ensure the lane PM
+/// owes `ticket:<ID>` (sender [`BOARD_SENDER`]). An ended row
+/// (`dropped`/`closed`/`deferred`) closes the board's row on the ticket;
+/// a row whose lane changed closes the previous holder's board row as
+/// reassigned and opens the new holder's. Rows another producer opened
+/// (a dev's own commitment, an inbox `[encargo]`) are never closed here:
+/// the board only moves what the board opened.
+fn asegurar_tablero(
+    base: &Connection,
+    cuando: &str,
+    ejecutor: &dyn Ejecutor,
+    reporte: &mut Reporte,
+) -> Result<(), Error> {
+    for row in ejecutor.board_rows() {
+        let object = format!("ticket:{}", row.ticket);
+        if !relay_log::compromiso::objeto_valido(&object) {
+            continue;
+        }
+        let board_open = relay_log::compromiso::abiertas_objeto(base, &object)?
+            .into_iter()
+            .filter(|e| e.de == BOARD_SENDER);
+        if row.ended() {
+            for e in board_open {
+                relay_log::compromiso::cerrar(base, &e.para, &e.id, &row.state, cuando)?;
+                reporte.lineas.push(format!(
+                    "compromiso {} de {}: tablero {}",
+                    e.id, e.para, row.state
+                ));
+            }
+            continue;
+        }
+        let Some(holder) = row.holder.as_deref().filter(|h| !h.is_empty()) else {
+            continue;
+        };
+        for e in board_open.filter(|e| e.para != holder) {
+            relay_log::compromiso::cerrar(base, &e.para, &e.id, "reasignado", cuando)?;
+            reporte
+                .lineas
+                .push(format!("compromiso {} de {}: reasignado", e.id, e.para));
+        }
+        // The message id carries the pass stamp so a row the board closed
+        // (deferred, then reactivated) can open again under a fresh key;
+        // while it stays open the ensure dedups on (holder, object).
+        let message_id = format!("tablero:{}@{cuando}", row.ticket);
+        let facts = crate::siguiente::Hechos::default();
+        let asegurado = crate::compromiso::asegurar_compromiso(
+            base,
+            &crate::compromiso::EnsureRequest {
+                holder,
+                message_id: &message_id,
+                sender: BOARD_SENDER,
+                when: cuando,
+                object: &object,
+                origin: "tablero",
+                facts: &facts,
+            },
+        )?;
+        if asegurado.is_new {
+            reporte.lineas.push(format!(
+                "compromiso {} de {}: tablero {}",
+                asegurado.encargo.id, asegurado.encargo.para, row.ticket
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// COMPROMISO C1: close the commitments whose outcome happened, record the
 /// progress of the rest, and push the quiet ones up the ladder (holder,
 /// technical role, owner), once per quiet stretch.
-fn pasar_encargos(
+fn pasar_compromisos(
     base: &Connection,
     raiz: &Path,
     ahora: i64,
@@ -333,35 +432,39 @@ fn pasar_encargos(
     terminado: &dyn Fn(&str) -> bool,
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
-    use crate::encargos::{
+    use crate::compromiso::{
         clave, escalamiento, escalamiento_al_dueno, paso, ticket_de, Paso, Situacion, Titular,
     };
     use crate::ruteo::es_sistema;
-    use relay_log::encargos::Movimiento;
+    use relay_log::compromiso::Movimiento;
     let inbox = raiz.to_string_lossy();
     let cfg = ejecutor.compromiso();
     let plazo = if cfg.plazo_secs > 0 {
         cfg.plazo_secs
     } else {
-        crate::encargos::PLAZO_SECS
+        crate::compromiso::PLAZO_SECS
     };
     // The PO mailbox is the one the project declares for the `po`
     // role (same resolver as `inbox send` and `al-dueño`).
     let po = buzon_de("po", "", ejecutor);
-    for e in relay_log::encargos::abiertos(base)? {
-        match relay_log::encargos::movimiento(base, &e)? {
+    // COMPROMISO-C2: the board opens the pass. Every live STATUS row with
+    // a PM ensures its `ticket:` commitment; an ended row closes the
+    // board's row and a reassigned lane moves it.
+    asegurar_tablero(base, cuando, ejecutor, reporte)?;
+    for e in relay_log::compromiso::abiertos(base)? {
+        match relay_log::compromiso::movimiento(base, &e)? {
             Movimiento::Hecho(cierre) => {
-                relay_log::encargos::cerrar(base, &e.para, &e.id, &cierre, cuando)?;
+                relay_log::compromiso::cerrar(base, &e.para, &e.id, &cierre, cuando)?;
                 reporte
                     .lineas
-                    .push(format!("encargo {} de {}: {cierre}", e.id, e.para));
+                    .push(format!("compromiso {} de {}: {cierre}", e.id, e.para));
                 continue;
             }
             Movimiento::Avance(evento, nota) => {
-                relay_log::encargos::avanzar(base, &e, evento, cuando)?;
+                relay_log::compromiso::avanzar(base, &e, evento, cuando)?;
                 reporte
                     .lineas
-                    .push(format!("encargo {} de {}: avance, {nota}", e.id, e.para));
+                    .push(format!("compromiso {} de {}: avance, {nota}", e.id, e.para));
                 continue;
             }
             Movimiento::Quieto => {}
@@ -371,10 +474,11 @@ fn pasar_encargos(
         // the PM that owns its board row takes a commitment on it.
         let titular = ejecutor.titular(&e.para);
         if titular == Titular::Terminado {
-            relay_log::encargos::cerrar(base, &e.para, &e.id, "titular terminado", cuando)?;
-            reporte
-                .lineas
-                .push(format!("encargo {} de {}: titular terminado", e.id, e.para));
+            relay_log::compromiso::cerrar(base, &e.para, &e.id, "titular terminado", cuando)?;
+            reporte.lineas.push(format!(
+                "compromiso {} de {}: titular terminado",
+                e.id, e.para
+            ));
             if let Some(ticket) = ticket_de(&e) {
                 asegurar_pm(base, &e, ticket, cuando, ejecutor, false)?;
             }
@@ -385,10 +489,10 @@ fn pasar_encargos(
             match ejecutor.situacion_ticket(ticket) {
                 Situacion::Hecho(nota) => {
                     let cierre = format!("ticket {ticket} {nota}");
-                    relay_log::encargos::cerrar(base, &e.para, &e.id, &cierre, cuando)?;
+                    relay_log::compromiso::cerrar(base, &e.para, &e.id, &cierre, cuando)?;
                     reporte
                         .lineas
-                        .push(format!("encargo {} de {}: {cierre}", e.id, e.para));
+                        .push(format!("compromiso {} de {}: {cierre}", e.id, e.para));
                     continue;
                 }
                 // A live attempt holds the holder's clock — except the dev
@@ -414,9 +518,15 @@ fn pasar_encargos(
                     continue;
                 }
                 if e.empujes >= i64::try_from(cfg.n_dev).unwrap_or(i64::MAX) {
-                    relay_log::encargos::cerrar(base, &e.para, &e.id, "titular terminado", cuando)?;
+                    relay_log::compromiso::cerrar(
+                        base,
+                        &e.para,
+                        &e.id,
+                        "titular terminado",
+                        cuando,
+                    )?;
                     reporte.lineas.push(format!(
-                        "encargo {} de {}: titular terminado tras {} empujes",
+                        "compromiso {} de {}: titular terminado tras {} empujes",
                         e.id, e.para, e.empujes
                     ));
                     asegurar_pm(base, &e, ticket, cuando, ejecutor, true)?;
@@ -432,7 +542,7 @@ fn pasar_encargos(
                 let texto = crate::siguiente::texto(&accion_dev, &e, &inbox, &po);
                 let clave_dev = format!("{}:dev{}", clave(&e, ""), e.empujes + 1);
                 enviar(raiz, &e.para, &texto, cuando, ticket, &clave_dev, reporte)?;
-                relay_log::encargos::empujar(base, &e, cuando)?;
+                relay_log::compromiso::empujar(base, &e, cuando)?;
                 reporte.escalados += reporte.lineas.len() - antes;
                 continue;
             }
@@ -440,9 +550,9 @@ fn pasar_encargos(
             // OBLIGACION-DEV-TERMINADO: a question from a dev that is gone
             // has nobody to answer; what it owed on its ticket is the
             // ticket's commitment, which stays.
-            relay_log::encargos::cerrar(base, &e.para, &e.id, "solicitante terminado", cuando)?;
+            relay_log::compromiso::cerrar(base, &e.para, &e.id, "solicitante terminado", cuando)?;
             reporte.lineas.push(format!(
-                "encargo {} de {}: solicitante terminado",
+                "compromiso {} de {}: solicitante terminado",
                 e.id, e.para
             ));
             continue;
@@ -479,7 +589,7 @@ fn pasar_encargos(
         let toca_contar = e.huella.as_deref() != Some(hu.as_str())
             || ultimo.is_none_or(|ts| ahora.saturating_sub(ts) >= plazo);
         let n_huella = if toca_contar {
-            relay_log::encargos::registrar_huella(base, &e, &hu, cuando)?
+            relay_log::compromiso::registrar_huella(base, &e, &hu, cuando)?
         } else {
             e.huella_n
         };
@@ -510,7 +620,7 @@ fn pasar_encargos(
                     reporte,
                 )?;
             }
-            relay_log::encargos::reiniciar_huella(base, &e)?;
+            relay_log::compromiso::reiniciar_huella(base, &e)?;
         }
         if paso != Paso::Recordar {
             let tecnica = buzon_de("tecnica", "", ejecutor);
@@ -563,7 +673,7 @@ fn pasar_encargos(
 /// clock so its own push comes a term later, once.
 fn asegurar_pm(
     base: &Connection,
-    e: &relay_log::encargos::Encargo,
+    e: &relay_log::compromiso::Encargo,
     ticket: &str,
     cuando: &str,
     ejecutor: &dyn Ejecutor,
@@ -589,9 +699,9 @@ fn asegurar_pm(
     // owes the ticket (a producer ensured it), its facts merge instead of
     // opening a second row.
     let hechos = crate::siguiente::hechos_de(e);
-    let asegurado = crate::encargos::asegurar_compromiso(
+    let asegurado = crate::compromiso::asegurar_compromiso(
         base,
-        &crate::encargos::EnsureRequest {
+        &crate::compromiso::EnsureRequest {
             holder: &pm,
             message_id: &id,
             sender: &de,
@@ -604,7 +714,7 @@ fn asegurar_pm(
     if progreso {
         let maximo: i64 =
             base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
-        relay_log::encargos::avanzar(base, &asegurado.encargo, maximo, cuando)?;
+        relay_log::compromiso::avanzar(base, &asegurado.encargo, maximo, cuando)?;
     }
     Ok(())
 }

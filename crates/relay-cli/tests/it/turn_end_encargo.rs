@@ -4,7 +4,8 @@
 //! End to end over the built binary: an `[encargo]` with `ticket:` object and
 //! nothing running blocks once with `[encargo abierto]`; a launched pedido in
 //! `eventos.db` lets the close through, while a `delivered` row still blocks
-//! (it waits on the PM).
+//! (it waits on the PM). The pendientes branch is gone (COMPROMISO-C2):
+//! a delivered receipt with no open commitment no longer holds the turn.
 #![allow(clippy::expect_used)]
 
 use std::io::Write;
@@ -100,7 +101,7 @@ fn an_open_encargo_without_work_blocks_once_then_lets_through() {
     assert!(
         r["reason"]
             .as_str()
-            .is_some_and(|s| s.contains("[encargo abierto]")
+            .is_some_and(|s| s.contains("[compromiso abierto]")
                 && s.contains(id.as_str())
                 && s.contains(&format!("--re {id}"))),
         "{r}"
@@ -109,8 +110,10 @@ fn an_open_encargo_without_work_blocks_once_then_lets_through() {
     // One injection per turn: the second stop of the same turn never injects.
     assert_eq!(parar(&inbox, &repo, true), serde_json::Value::Null);
 
-    // Already pushed without a new fact: the next turn also goes through.
-    assert_eq!(parar(&inbox, &repo, false), serde_json::Value::Null);
+    // COMPROMISO-C2: a new turn asks again while the commitment stays
+    // open with no running work (no fingerprint cap any more).
+    let r = parar(&inbox, &repo, false);
+    assert_eq!(r["decision"], "block", "{r}");
 }
 
 #[test]
@@ -155,7 +158,7 @@ fn a_delivered_receipt_blocks_the_turn() {
     assert!(
         r["reason"]
             .as_str()
-            .is_some_and(|s| s.contains("[encargo abierto]")
+            .is_some_and(|s| s.contains("[compromiso abierto]")
                 && s.contains(id.as_str())
                 && s.contains(&format!("--re {id}"))),
         "{r}"
@@ -167,101 +170,4 @@ fn no_obligations_closes_like_today() {
     let dir = temporal("turn-end-encargo-vacio");
     let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
     assert_eq!(parar(&inbox, &repo, false), serde_json::Value::Null);
-}
-
-/// A delivered file receipt plus its launch-log row, the same pair the
-/// `pendientes` projection reads (`plan.entregas_abiertas`).
-fn entregar(inbox: &Path, pid: &str, ticket: &str, status: &str) {
-    std::fs::create_dir_all(inbox.join(".lanzar")).expect("lanzar");
-    std::fs::write(
-        inbox.join(".lanzar").join(format!("{pid}.delivery")),
-        serde_json::json!({"id": pid, "ticket": ticket, "status": status}).to_string(),
-    )
-    .expect("delivery");
-    std::fs::write(
-        inbox.join(".lanzar").join("log"),
-        serde_json::json!({"id": pid, "ticket": ticket, "pm": "PM-x"}).to_string() + "\n",
-    )
-    .expect("log");
-}
-
-#[test]
-fn a_delivered_receipt_without_review_blocks_with_its_revisar_command() {
-    let dir = temporal("turn-end-pendientes-entregado");
-    let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
-    entregar(&inbox, "T-1--PM-x--1", "T-1", "delivered");
-    let r = parar(&inbox, &repo, false);
-    assert_eq!(r["decision"], "block", "{r}");
-    assert_eq!(r["pendientes"], 1, "{r}");
-    assert!(
-        r["reason"]
-            .as_str()
-            .is_some_and(|s| s.contains("T-1--PM-x--1") && s.contains("revisar")),
-        "{r}"
-    );
-}
-
-#[test]
-fn a_blocked_receipt_blocks_with_its_answer_command() {
-    let dir = temporal("turn-end-pendientes-bloqueado");
-    let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
-    entregar(&inbox, "T-2--PM-x--1", "T-2", "blocked");
-    let r = parar(&inbox, &repo, false);
-    assert_eq!(r["decision"], "block", "{r}");
-    assert!(
-        r["reason"]
-            .as_str()
-            .is_some_and(|s| s.contains("T-2--PM-x--1") && s.contains("--re T-2--PM-x--1")),
-        "{r}"
-    );
-}
-
-#[test]
-fn a_running_gate_for_the_ticket_lets_the_turn_close() {
-    let dir = temporal("turn-end-pendientes-gate");
-    let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
-    entregar(&inbox, "T-9--PM-x--1", "T-9", "delivered");
-    std::fs::create_dir_all(dir.join(".sesiones")).expect("sesiones");
-    std::fs::write(
-        dir.join(".sesiones").join("gate-cola.jsonl"),
-        r#"{"id":"G-1","seq":1,"proyecto":"p","tipo":"entrega","estado":"corriendo","encolado_ts":0,"ticket":"T-9"}"#,
-    )
-    .expect("gate queue");
-    assert_eq!(parar(&inbox, &repo, false), serde_json::Value::Null);
-}
-
-#[test]
-fn an_open_dependency_lets_the_turn_close() {
-    let dir = temporal("turn-end-pendientes-dep");
-    let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
-    entregar(&inbox, "T-2--PM-x--1", "T-2", "delivered");
-    std::fs::create_dir_all(dir.join("epic-x")).expect("epic");
-    std::fs::write(
-        dir.join("epic-x").join("STATUS.md"),
-        "| Ticket | Lane | Depends on | Estado |\n\
-         | T-2 algo | PM-x | T-9 | pending |\n\
-         | T-9 otra | PM-x | — | pending |\n",
-    )
-    .expect("board");
-    assert_eq!(parar(&inbox, &repo, false), serde_json::Value::Null);
-}
-
-#[test]
-fn the_same_list_without_progress_closes_with_a_system_message_past_the_cap() {
-    let dir = temporal("turn-end-pendientes-tope");
-    let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
-    entregar(&inbox, "T-1--PM-x--1", "T-1", "delivered");
-    for i in 0..2 {
-        let r = parar(&inbox, &repo, false);
-        assert_eq!(r["decision"], "block", "stop {i}: {r}");
-    }
-    let tope = parar(&inbox, &repo, false);
-    assert!(tope.get("decision").is_none(), "{tope}");
-    assert!(
-        tope["systemMessage"]
-            .as_str()
-            .is_some_and(|s| s.contains("pending")),
-        "{tope}"
-    );
-    assert_eq!(tope["tope"], "pendientes", "{tope}");
 }
