@@ -1,6 +1,4 @@
-//! `origin/main` reads of the per-request close: ports of
-//! `worktree.close._en_main`, `_traer_main_con_aviso` and
-//! `worktree.state._traer_main` / `_avanzar_main`. Only `origin/main` proves
+//! `origin/main` reads of the per-request close. Only `origin/main` proves
 //! integration; the local main only fast-forwards.
 
 use relay_git::arbol::Git;

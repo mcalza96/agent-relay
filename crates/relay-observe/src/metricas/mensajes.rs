@@ -134,20 +134,59 @@ impl Acopio {
 }
 
 /// Every dated owner message of the management.
+///
+/// Mailbox rows come from the `mensaje.*` facts through the mailbox doors
+/// (FUENTE-UNICA-S3); the `.md` files are generated views and are never
+/// opened for rows. Files that are not mailbox views (like `ARCHIVO.md`)
+/// keep their line scan.
 pub fn leer_mensajes(gestion: &Path) -> Vec<Mensaje> {
     let mut a = Acopio::default();
     let inbox = gestion.join("inbox");
+    let buzones = relay_notify::mailbox::mailboxes(&inbox).unwrap_or_default();
+    let es_vista = |ruta: &Path| -> bool {
+        let base = ruta.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let Some(stem) = base.strip_suffix(".md") else {
+            return false;
+        };
+        if ruta
+            .parent()
+            .is_some_and(|p| p.file_name().is_some_and(|n| n == "archivo"))
+        {
+            super::medir::pm_archivado(base).is_some_and(|pm| buzones.iter().any(|b| b == &pm))
+        } else {
+            buzones.iter().any(|b| b == stem)
+        }
+    };
+    // Rows from the events, as the same bytes the views render.
+    for pm in &buzones {
+        if let Ok(mb) = relay_notify::mailbox::Mailbox::new(&inbox, pm) {
+            if let Ok(filas) = mb.all_messages() {
+                for m in &filas {
+                    let linea = m.row();
+                    if let Some((clase, ts, t)) = fila_de_buzon(&linea) {
+                        a.anadir(clase, Some(ts), &t);
+                    }
+                }
+            }
+        }
+    }
     for ruta in archivos(&inbox, "md")
         .into_iter()
         .chain(archivos(&inbox.join("archivo"), "md"))
     {
+        // Rows of a mailbox view come from the events (fed above); other
+        // lines of the same file (legacy `{clase:...}` log lines) still
+        // scan here, like the old whole-file loop did.
+        let vista = es_vista(&ruta);
         let Ok(texto) = fs::read_to_string(&ruta) else {
             continue;
         };
         for linea in texto.lines() {
-            if let Some((clase, ts, t)) = fila_de_buzon(linea) {
-                a.anadir(clase, Some(ts), &t);
-                continue;
+            if !vista {
+                if let Some((clase, ts, t)) = fila_de_buzon(linea) {
+                    a.anadir(clase, Some(ts), &t);
+                    continue;
+                }
             }
             let rol = if linea.contains("{clase:al-dueno}") {
                 Some(AL_DUENO)

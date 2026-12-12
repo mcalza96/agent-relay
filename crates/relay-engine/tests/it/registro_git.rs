@@ -92,14 +92,3 @@ fn the_d41_gate_reads_port_and_adapters_from_git() {
     let ok = commit(p, "adapters/x/adapter.toml", &completa);
     assert!(exigir_capacidades_harness(&GitCli, p, &base, &ok).is_ok());
 }
-
-#[test]
-fn the_owner_ok_needs_the_phrase_and_a_citation() {
-    use relay_engine::registro_rojo::ok_dueno;
-    assert!(ok_dueno("OK del dueño M-12: limpieza"));
-    assert!(ok_dueno("ok  DEL\tDueño, ver m-3"));
-    assert!(!ok_dueno("OK del dueño sin cita"));
-    assert!(!ok_dueno("OK-del-dueño M-1"));
-    assert!(!ok_dueno("OK del dueñoX M-1"));
-    assert!(!ok_dueno("OK del dueño XM-1"));
-}

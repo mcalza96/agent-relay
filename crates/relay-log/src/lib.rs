@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aviso;
+pub mod buzon;
 pub mod compromiso;
 pub mod consultas;
 pub mod decision;

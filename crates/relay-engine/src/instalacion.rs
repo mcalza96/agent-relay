@@ -1,4 +1,4 @@
-//! Install surface of the daemon (RUST-50): instant format, log cap,
+//! Install surface of the daemon: instant format, log cap,
 //! plist preview and registry decode.
 //!
 //! Printing and reading only. The real install (`relay motor instalar`
@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 
 use relay_config::leer_registro;
 
-/// Label of the motor job (RUST-50).
+/// Label of the motor job.
 pub const MOTOR_LABEL: &str = "cl.jitdata.relay.motor";
 
-/// Label of the retired Python job (RUST-53A2).
+/// Label of the retired Python job.
 pub const LEGACY_LABEL: &str = "cl.jitdata.relay.fondo";
 
 /// Motor state inside `<gestion>/.sesiones/`.
@@ -151,7 +151,7 @@ pub enum InstallAction {
     },
 }
 
-/// Full install plan (RUST-53A2): the motor plist goes in, and with
+/// Full install plan: the motor plist goes in, and with
 /// `remove_legacy` the Python job goes out. Pure: tests snapshot it.
 #[must_use]
 pub fn install_plan(

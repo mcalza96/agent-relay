@@ -266,6 +266,19 @@ pub fn message_line(message: &Message, _root: &str) -> String {
     )
 }
 
+/// Renders the generated `<buzon>.md` view (FUENTE-UNICA-S3): the header plus
+/// one row per message, in order. Byte-identical to what the incremental
+/// `send`/`ack` writes produced before the cut.
+#[must_use]
+pub fn render(buzon: &str, mensajes: &[Message]) -> String {
+    let mut out = HEADER.replace("{pm}", buzon);
+    for m in mensajes {
+        out.push_str(&m.row());
+        out.push('\n');
+    }
+    out
+}
+
 /// Output of `inbox.py read`: one block per message and the `ack` line.
 #[must_use]
 pub fn format_read(messages: &[Message], root: &str, pm: &str, all: bool) -> String {

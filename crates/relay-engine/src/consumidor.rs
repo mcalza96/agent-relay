@@ -1,14 +1,9 @@
-//! The consumer event (RUST-66 B): ports `core.consumer.asegurar` and its
-//! pieces (`ruta`, `negar_desde_dev`, `_relevo`, `_numero`, `_linea`,
-//! `candado`) for the native wake of a consumer (the gate drainer). The
-//! lease decision is [`crate::plazos::decidir`]; this module resolves the
-//! owner's life, kills an expired live owner, bumps the generation and
-//! launches unless an owner is in force. The best-effort hooks Python runs
-//! (`retomar_pendientes`) take an inbox root; a consumer root under
-//! `.sesiones` is none, so they do nothing here and are not ported.
+//! The consumer event: the native wake of a consumer (the gate drainer).
+//! The lease decision is [`crate::plazos::decidir`]; this module resolves
+//! the owner's life, kills an expired live owner, bumps the generation and
+//! launches unless an owner is in force.
 //!
-//! The flock file now holds only the owner's pid: Python opens it in
-//! append mode, so every take added one more line.
+//! The flock file holds only the owner's pid: one line per take.
 
 use crate::plazos::{decidir, Arriendo, Decision};
 use std::io::{Read, Seek, Write};
@@ -30,10 +25,10 @@ pub fn ruta(raiz: &Path, nombre: &str, ext: &str) -> PathBuf {
     base.join(format!("{nombre}.{ext}"))
 }
 
-/// Local time with offset, as Python's `astimezone().isoformat(timespec="seconds")`.
+/// Local time with offset, seconds precision (`date +%Y-%m-%dT%H:%M:%S%z`).
 #[must_use]
 pub fn ahora_iso() -> String {
-    // Local offset like Python's `astimezone().isoformat(timespec="seconds")`.
+    // Local offset, seconds precision.
     Command::new("date")
         .arg("+%Y-%m-%dT%H:%M:%S%z")
         .output()
@@ -273,7 +268,7 @@ pub fn asegurar(e: &Evento, m: &dyn Maquina) -> Resultado {
             Resultado::Relevo(g, causa.texto())
         }
     };
-    // Python releases the flock before launching: the child takes it.
+    // Release the flock before launching: the child takes it.
     drop(guarda);
     if m.lanzar(e.argv, e.env, e.raiz) {
         linea(&log, &format!("lanza g={g}"));

@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 use relay_config::registro::Registro;
 use relay_config::topes::LINEA_QUIETA_MIN;
 
-use crate::format::parse;
-use crate::mailbox::{mailboxes, seconds};
+use crate::mailbox::{mailboxes, seconds, Mailbox};
 
 // Nota: el piso de línea quieta vive en `relay_config::topes::LINEA_QUIETA_MIN`
 // (regla movida, era `core.thresholds.LINEA_QUIETA_MIN`); el Python se borró.
@@ -66,8 +65,12 @@ pub fn sin_registro(hoy: f64, raiz: &Path, registro: &Registro) -> Vec<String> {
         let mut viejo: Option<f64> = None;
         let cajas = mailboxes(&buzon).unwrap_or_default();
         for pm in cajas {
-            let texto = std::fs::read_to_string(buzon.join(format!("{pm}.md"))).unwrap_or_default();
-            for m in parse(&texto) {
+            // The rows come from the events (seeded once from the legacy
+            // files); no mailbox file is opened here.
+            let mensajes = Mailbox::new(&buzon, &pm)
+                .and_then(|mb| mb.messages())
+                .unwrap_or_default();
+            for m in mensajes {
                 if !m.unread() {
                     continue;
                 }

@@ -199,14 +199,6 @@ pub fn temp_dirs_in(tmp: &Path, id: &str) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Temp dirs of one request: entries under `$TMPDIR` carrying the request
-/// id in the name.
-#[must_use]
-pub fn temp_dirs_for(id: &str) -> Vec<PathBuf> {
-    let tmp = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".to_string());
-    temp_dirs_in(Path::new(&tmp), id)
-}
-
 /// Removes the temp dirs of one request under `tmp`, returning the removed.
 pub fn remove_temp_dirs_in(tmp: &Path, id: &str) -> Vec<PathBuf> {
     let mut removed = Vec::new();
@@ -224,8 +216,7 @@ pub fn remove_temp_dirs(id: &str) -> Vec<PathBuf> {
     remove_temp_dirs_in(Path::new(&tmp), id)
 }
 
-/// Shortest rendering of a GB figure (`18.5`, not `18.500000`), like the
-/// Python `f"{n:g}"`.
+/// Shortest rendering of a GB figure (`18.5`, not `18.500000`).
 fn short(n: f64) -> String {
     if n == n.trunc() {
         format!("{}", n as u64)

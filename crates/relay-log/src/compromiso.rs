@@ -611,8 +611,13 @@ fn vigente_pr(
         }))
 }
 
-/// A request of `ticket` closed (integrated) in the current projection.
-fn ticket_integrado(base: &Connection, ticket: &str) -> Result<Option<String>, Error> {
+/// The request that integrated `ticket` (a `closed` receipt in the
+/// projection), if any: the derived state the board pass trusts over a
+/// stale written STATUS cell.
+///
+/// # Errors
+/// A failed projection query.
+pub fn ticket_integrado(base: &Connection, ticket: &str) -> Result<Option<String>, Error> {
     let mut stmt = base.prepare(
         "SELECT id FROM recibos
          WHERE substr(id, 1, length(?1) + 2) = ?1 || '--'

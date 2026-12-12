@@ -1,5 +1,4 @@
-//! `relay inbox lanzar` (RUST-91A-LANZADOR): ports `launch_queue.lanzar`.
-//! Validates the request, decides under the queue lock whether the ticket
+//! `relay inbox lanzar`. Validates the request, decides under the queue lock whether the ticket
 //! already has an open request (`vida::estado` with the harness port) and
 //! writes `<id>.json` plus its `encolado` receipt. A retry supersedes the
 //! ticket's `.blocked` requests.
@@ -78,7 +77,7 @@ fn esperado(ticket: &str, prompt: &Path) -> Option<String> {
 pub(crate) fn estado_de(root: &Path, e: &Value, log_ids: &[String], p: &dyn Puerto) -> String {
     let gestion = root.parent().unwrap_or(root).to_path_buf();
     let (pid, ticket) = (s(e, "id"), s(e, "ticket"));
-    // FUENTE-UNICA-R4: shared reader (row first, legacy gaps inside relay-log).
+    // Shared reader (row first, legacy gaps inside relay-log).
     let recibo = pid.and_then(|x| crate::receipt_base::show(root, x));
     let hechos = procesados(root);
     let o = Observado {
@@ -94,9 +93,9 @@ pub(crate) fn estado_de(root: &Path, e: &Value, log_ids: &[String], p: &dyn Puer
     estado(e, &o).0.nombre().to_string()
 }
 
-/// Queue entries of `ticket` at the given stages, served from the table
-/// (`relay_log::show_queue`): fileless rows answer, legacy files without a
-/// row still fill the gaps, and the order is the old walk's (by name).
+/// Queue entries of `ticket` at the given stages, served from the table:
+/// fileless rows answer, legacy files without a row still fill the gaps,
+/// ordered by name.
 fn cola_de(root: &Path, ticket: &str, sufijos: &[&str]) -> Vec<(PathBuf, Value)> {
     let base = relay_log::connect_if_present(&relay_log::ruta_db(root));
     relay_log::show_queue(base.as_ref(), root)
@@ -117,7 +116,7 @@ fn id_de(ruta: &Path, v: &Value) -> String {
     )
 }
 
-/// `pedido_abierto` with the entries gathered as Python does.
+/// `pedido_abierto` over the gathered entries.
 pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option<String> {
     let log = registros(root);
     let ids: Vec<String> = log

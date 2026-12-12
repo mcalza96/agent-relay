@@ -1,8 +1,8 @@
-//! Validación del destinatario de `send` (port of `messaging.recipient`).
+//! Validación del destinatario de `send`.
 //!
 //! Roles and sessions make the writable mailboxes; anything else never writes.
-//! The ranking ports `difflib.get_close_matches` so refusals name the same
-//! neighbours as Python. Only caller: the native `relay inbox send`.
+//! The ranking names the closest neighbours in refusals. Only caller:
+//! the native `relay inbox send`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -10,8 +10,8 @@ use std::path::Path;
 use relay_config::roles::PO_POR_DEFECTO;
 use serde_json::Value;
 
-/// `.pm-sessions.json` of the inbox; missing reads as no sessions, like
-/// `core.records.sesiones`. Only corrupt JSON fails closed.
+/// `.pm-sessions.json` of the inbox; missing reads as no sessions.
+/// Only corrupt JSON fails closed.
 pub fn registro(root: &Path) -> Result<HashMap<String, String>, String> {
     let texto = match std::fs::read_to_string(root.join(".pm-sessions.json")) {
         Ok(texto) => texto,
@@ -69,7 +69,7 @@ pub fn nombres_validos(
     validos
 }
 
-/// `difflib` quick upper bounds, in order: length, char counts, blocks.
+/// Quick upper bounds, in order: length, char counts, blocks.
 fn proporciones(a: &str, b: &str) -> Option<f64> {
     let (la, lb) = (a.chars().count(), b.chars().count());
     if la == 0 || lb == 0 || (2.0 * la.min(lb) as f64 / (la + lb) as f64) < 0.3 {
@@ -93,7 +93,7 @@ fn proporciones(a: &str, b: &str) -> Option<f64> {
     (tanto >= 0.3).then_some(tanto)
 }
 
-/// `difflib.SequenceMatcher.ratio`: twice the matching blocks over both.
+/// Similarity ratio: twice the matching blocks over both.
 fn ratio(a: &str, b: &str) -> f64 {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
@@ -182,7 +182,7 @@ pub fn sugerencias(destino: &str, validos: &HashSet<String>) -> Vec<String> {
     salida
 }
 
-/// The refusal Python raised: same wording, same neighbours.
+/// The refusal: same wording, same neighbours.
 #[must_use]
 pub fn error(destino: &str, validos: &HashSet<String>) -> String {
     let sug = sugerencias(destino, validos);
@@ -229,8 +229,8 @@ pub fn es_terminal(estado: &str) -> bool {
 
 /// Live dev behind `buzon` (`dev-<ticket>`): a standing request with a busy
 /// session and no terminal receipt. Child sessions always write to
-/// `dev-<ticket>` (Python's `sesiones` fallback); a PM-owned mailbox never
-/// equals one, so matching the ticket is exactly the old rule.
+/// `dev-<ticket>`; a PM-owned mailbox never equals one, so the ticket
+/// decides.
 pub fn dev_vivo(
     buzon: &str,
     lanzamientos: &[Lanzamiento],

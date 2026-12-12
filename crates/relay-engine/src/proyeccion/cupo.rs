@@ -12,9 +12,6 @@ use relay_harness::sesion::ObservarSesion;
 use super::rutas::{realpath, ruta_normal};
 
 /// `registros por línea` of the project config (empty without the key).
-///
-/// `core.config.leer`: `.agent-relay/proyecto.toml` + `local.toml`, with the
-/// `[project]` table flattened; only the `registros_por_linea` list is read.
 pub(crate) fn registros_por_linea(repo: &Path) -> BTreeSet<String> {
     if repo.as_os_str().is_empty() {
         return BTreeSet::new();
@@ -131,10 +128,7 @@ impl Drop for FinCalculo {
 ///
 /// A fresh memo answers. Otherwise the reader computes it (the gestion's
 /// rows before the machine quota, any without a motive) and memoizes it for
-/// one sweep: the Python sweep that wrote the memo every 2 minutes is gone
-/// (SWEEP-OFF), and a stale memo read as demand capped every project at its
-/// fair share while the others sat idle. Unknown clock or a nested call:
-/// fail-closed, demand.
+/// one sweep. Unknown clock or a nested call: fail-closed, demand.
 fn demanda_de(
     entrada: &super::armar::Entrada,
     memo_dir: &Path,
@@ -197,9 +191,7 @@ pub fn demanda_de_otra(
 /// Live count for the quota: the launcher's own count (`vivos_en`), so the
 /// projection, the panel and the launch agree. A `lanzado` request holds a
 /// slot only while its session runs a turn and an `en_gate` one while its
-/// gate runs; a store that cannot answer counts it (fail closed). Before,
-/// the projection counted by written state, and dead devs left `lanzado`
-/// filled the machine with nobody working (2026-12-09: 12/12, 0 alive).
+/// gate runs.
 fn vivos_cuenta(raiz: &Path) -> u64 {
     let store = relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema);
     vivos_cuenta_con(raiz, store.as_ref().map(|o| o as &dyn ObservarSesion))
@@ -212,14 +204,8 @@ fn vivos_cuenta_con(raiz: &Path, store: Option<&dyn ObservarSesion>) -> u64 {
     };
     let vivos = crate::lanzador::vivos::vivos_en(raiz, &corriendo);
     let cuenta = vivos.len() as u64;
-    // FUENTE-UNICA-R3 item 2: the base's live ids (`consultas::vivos`) the
-    // log/claim walk never judged — a native receipt whose log entry and
-    // claim file are gone — join through the same life machine, disjoint
-    // from the walk above by construction. A literal `vivos().len()` swap
-    // would break the quota: `delivered` frees its slot and an idle
-    // `lanzado` holds none (covered by the tests below), so the machine
-    // keeps judging, now over the table-first documents (`mostrar_recibos`
-    // inside `con_vida`) plus this base-only slice.
+    // Live ids only in the base join through the same life machine;
+    // `delivered` frees its slot and an idle `lanzado` holds none.
     let Some(base) = crate::receipt_base::base(raiz) else {
         return cuenta;
     };
@@ -339,10 +325,8 @@ mod tests {
         assert_eq!(vivos_cuenta(dir.path()), 1);
     }
 
-    /// FUENTE-UNICA-R3 item 2: a base mirroring the files keeps the quota
-    /// (the delivered row rides the log walk as before, never double
-    /// counted); a live row the files lost counts through the same
-    /// machine, and a delivered row without files frees its slot.
+    /// A fileless live row counts through the same machine, and a delivered
+    /// row without files frees its slot.
     #[test]
     fn base_mirroring_files_keeps_the_count_and_a_fileless_live_row_counts() {
         let dir = tempfile::tempdir().unwrap();
