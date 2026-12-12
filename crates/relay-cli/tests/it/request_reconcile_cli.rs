@@ -1,6 +1,7 @@
 //! REQUEST-STATES-CLEAN C7: `relay request reconcile --dry-run` lists every
-//! request whose receipt, `recibos` row and launch log disagree; without the
-//! flag it projects the event state. Additive only.
+//! request whose `recibos` row and event projection disagree (recycled
+//! table-only in FUENTE-UNICA-R4); without the flag it projects the event
+//! state into the row. Additive only.
 
 #![allow(clippy::unwrap_used)]
 
@@ -42,45 +43,47 @@ fn seco_sin_fuentes_no_lista_nada() {
     assert!(out.contains("0 desacuerdos"), "{out}");
 }
 
+/// Stages one request whose `recibos` row (`lanzado`) and event projection
+/// (`Descartado` → `discarded`) disagree, entirely in the table.
+fn desacuerdo_tabla_evento(root: &Path) {
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('X1--PM-t--001', ?1, 'h', '.delivery', '2026-12-01T00:00:00Z')",
+        [serde_json::json!({"id": "X1--PM-t--001", "status": "lanzado"}).to_string()],
+    )
+    .unwrap();
+    base.execute(
+        "INSERT INTO pedidos(id, datos, ts) VALUES ('X1--PM-t--001', ?1, '2026-12-01T00:00:00Z')",
+        [serde_json::json!({"id": "X1--PM-t--001", "ticket": "X1", "rama": "dev/x", "pr": null, "intentos": [], "estado": "Descartado"}).to_string()],
+    )
+    .unwrap();
+}
+
 #[test]
-fn seco_lista_el_recibo_contra_la_cola() {
+fn seco_lista_la_tabla_contra_el_evento() {
     let (_tmp, root) = inbox();
-    std::fs::write(
-        root.join(".lanzar/X1.delivery"),
-        serde_json::json!({"id": "X1", "status": "lanzado"}).to_string(),
-    )
-    .unwrap();
-    std::fs::write(
-        root.join(".lanzar/X1.json.blocked"),
-        serde_json::json!({"id": "X1", "status": "bloqueado"}).to_string(),
-    )
-    .unwrap();
+    desacuerdo_tabla_evento(&root);
     let (rc, out, _) = reconcile(&root, &["--dry-run"]);
     assert_eq!(rc, Some(0), "{out}");
-    assert!(out.contains("X1"), "{out}");
-    assert!(out.contains("archivo=lanzado"), "{out}");
-    assert!(out.contains("lanzamiento=bloqueado"), "{out}");
+    assert!(out.contains("X1--PM-t--001"), "{out}");
+    assert!(out.contains("tabla=lanzado"), "{out}");
+    assert!(out.contains("evento=discarded"), "{out}");
     assert!(out.contains("1 desacuerdos"), "{out}");
 }
 
 #[test]
-fn sin_seco_y_sin_evento_no_proyecta() {
+fn sin_seco_proyecta_el_evento_en_la_tabla() {
     let (_tmp, root) = inbox();
-    std::fs::write(
-        root.join(".lanzar/X1.delivery"),
-        serde_json::json!({"id": "X1", "status": "lanzado"}).to_string(),
-    )
-    .unwrap();
-    std::fs::write(
-        root.join(".lanzar/X1.json.blocked"),
-        serde_json::json!({"id": "X1", "status": "bloqueado"}).to_string(),
-    )
-    .unwrap();
+    desacuerdo_tabla_evento(&root);
     let (rc, out, _) = reconcile(&root, &[]);
     assert_eq!(rc, Some(0), "{out}");
-    assert!(out.contains("sin evento"), "{out}");
-    let recibo: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(root.join(".lanzar/X1.delivery")).unwrap())
-            .unwrap();
-    assert_eq!(recibo["status"], "lanzado");
+    assert!(out.contains("1 proyectados"), "{out}");
+    // The row now carries the event state; no compat file is written (R4).
+    let base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo("X1--PM-t--001").unwrap();
+    let recibo = relay_log::mostrar_recibo(&base, &root, &pid)
+        .unwrap()
+        .expect("projected row");
+    assert_eq!(recibo["status"], "discarded");
+    assert!(!root.join(".lanzar/X1--PM-t--001.delivery").exists());
 }

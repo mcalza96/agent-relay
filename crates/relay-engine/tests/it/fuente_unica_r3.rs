@@ -45,7 +45,7 @@ fn stage_row(
     )
     .unwrap();
     drop(base);
-    std::fs::remove_file(&ruta).unwrap();
+    let _ = std::fs::remove_file(&ruta); // R4: the projector writes no file any more
     assert!(!ruta.is_file(), "staged row keeps no file");
 }
 
@@ -255,13 +255,14 @@ fn expired_claim_row_projects_its_discard_and_final_rows_skip() {
         vencer_lanzamientos(&root, ahora, 900.0),
         vec![id.to_string()]
     );
-    let descartado: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.join(format!("{id}.json.discarded"))).unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: the discard lands in the row only (no file).
+    let base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+    let pid = PedidoId::nuevo(id).unwrap();
+    let descartado: serde_json::Value = relay_log::mostrar_recibo(&base, &root, &pid)
+        .unwrap()
+        .expect("discard row");
     assert_eq!(descartado["status"], json!("discarded"));
     assert_eq!(descartado["motivo"], json!("launch failed"));
-    let base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
     assert_eq!(
         relay_log::consultas::estado_fila(&base, id).as_deref(),
         Some("discarded"),

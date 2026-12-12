@@ -41,7 +41,17 @@ impl Mundo {
         .unwrap();
     }
 
+    /// Current receipt: the `recibos` row first (FUENTE-UNICA-R4: migrated
+    /// receipts project the row); the staged legacy file for skipped rows
+    /// that were never projected.
     fn leer_recibo(&self, id: &str) -> Value {
+        if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&self.root)) {
+            if let Ok(pid) = relay_core::ids::PedidoId::nuevo(id) {
+                if let Ok(Some(v)) = relay_log::mostrar_recibo(&base, &self.root, &pid) {
+                    return v;
+                }
+            }
+        }
         serde_json::from_str(
             &std::fs::read_to_string(self.root.join(".lanzar").join(format!("{id}.delivery")))
                 .unwrap(),

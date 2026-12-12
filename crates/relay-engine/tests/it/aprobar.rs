@@ -176,10 +176,15 @@ fn candados_ok_stamps_the_motive_and_the_signed_head() {
     let rec = json!({"id": "T-1", "pr": 7, "pr_head": HEAD, "status": "delivered"});
     std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
     firmar(&c, "claude", Some("assert movido a test_x"), false).unwrap();
-    let r: Value = serde_json::from_str(
-        &std::fs::read_to_string(c.root.join(".lanzar/T-1.delivery")).unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: read the projected row (batch gap-fill), not the file.
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root));
+    let pid = relay_core::ids::PedidoId::nuevo("T-1").unwrap();
+    let docs = relay_log::mostrar_recibos(base.as_ref(), &c.root, &[pid]).unwrap();
+    let r: Value = docs
+        .get("T-1")
+        .cloned()
+        .flatten()
+        .expect("projected receipt");
     assert_eq!(r["candados_ok"], json!("assert movido a test_x"));
     assert_eq!(r["candados_ok_head"], json!(SHA));
 }
@@ -277,10 +282,15 @@ fn without_the_flag_the_missing_preview_notice_names_the_line_command() {
         .collect();
     buzones.sort();
     assert_eq!(buzones, vec!["claude.md".to_string()]);
-    let r: Value = serde_json::from_str(
-        &std::fs::read_to_string(c.root.join(".lanzar/T-1.delivery")).unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: read the projected row (batch gap-fill), not the file.
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(&c.root));
+    let pid = relay_core::ids::PedidoId::nuevo("T-1").unwrap();
+    let docs = relay_log::mostrar_recibos(base.as_ref(), &c.root, &[pid]).unwrap();
+    let r: Value = docs
+        .get("T-1")
+        .cloned()
+        .flatten()
+        .expect("projected receipt");
     assert!(r.get("preview").is_none(), "{r}");
 }
 

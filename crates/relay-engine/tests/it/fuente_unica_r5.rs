@@ -45,7 +45,7 @@ fn project(root: &Path, id: &str, status: &str, suffix: &str, ts: &str, extra: V
 /// without one.
 fn stage_row(root: &Path, id: &str, status: &str, suffix: &str, ts: &str, extra: Value) {
     let ruta = project(root, id, status, suffix, ts, extra);
-    std::fs::remove_file(&ruta).unwrap();
+    let _ = std::fs::remove_file(&ruta); // R4: the projector writes no file any more
     assert!(!ruta.is_file(), "staged row keeps no file");
 }
 
@@ -145,7 +145,7 @@ fn the_pending_queue_is_served_from_the_base_in_fifo_order() {
 /// Items 2/3 (`reserva::reclamar`): claiming a table-served candidate is one
 /// transition — the row suffix and the claim file move together.
 #[test]
-fn claiming_moves_the_row_suffix_and_the_file_together() {
+fn claiming_moves_the_row_suffix_to_claim() {
     use relay_engine::lanzador::elegir::cola_pendiente;
     use relay_engine::lanzador::reserva::reclamar;
     let (_tmp, root) = inbox();
@@ -168,7 +168,13 @@ fn claiming_moves_the_row_suffix_and_the_file_together() {
         !root.join(".lanzar").join(format!("{id}.json")).exists(),
         "the pending file is retired by the transition"
     );
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(&ruta).unwrap()).unwrap();
+    // FUENTE-UNICA-R4: the claim transition lands in the row only.
+    let v: Value = {
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(&root)).unwrap();
+        let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+        let docs = relay_log::mostrar_recibos(Some(&base), &root, &[pid]).unwrap();
+        docs.get(id).cloned().flatten().expect("claim row")
+    };
     assert_eq!(v["status"], json!("launching"));
     assert_eq!(v["fase"], json!("reservado"));
     assert_eq!(v["launcher_pid"], json!(4242));
@@ -225,10 +231,12 @@ fn a_fileless_orphan_claim_returns_to_the_queue_as_a_transition() {
     };
     reconciliar(&mut r, &root, 1e10);
     assert_eq!(r.avisos.len(), 1, "{:?}", r.avisos);
-    let devuelto: Value = serde_json::from_str(
-        &std::fs::read_to_string(root.join(".lanzar").join(format!("{id}.json"))).unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: the returned claim is a row transition, no file.
+    let base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+    let devuelto: Value = relay_log::mostrar_recibo(&base, &root, &pid)
+        .unwrap()
+        .expect("returned claim row");
     assert_eq!(devuelto["status"], json!("pending"));
     assert_eq!(devuelto["intentos"], json!(1));
     assert!(
@@ -367,7 +375,13 @@ fn moving_a_claim_is_a_transition_through_the_single_writer() {
     };
     real.mover(&mut entry, ".blocked").unwrap();
     let destino = root.join(".lanzar").join(format!("{id}.json.blocked"));
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(&destino).unwrap()).unwrap();
+    // FUENTE-UNICA-R4: the blocked transition lands in the row only.
+    let v: Value = {
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(&root)).unwrap();
+        let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+        let docs = relay_log::mostrar_recibos(Some(&base), &root, &[pid]).unwrap();
+        docs.get(id).cloned().flatten().expect("blocked row")
+    };
     assert_eq!(v["status"], json!("blocked"));
     assert!(
         !claim.exists(),

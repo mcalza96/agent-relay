@@ -207,10 +207,19 @@ pub fn actualizar_con(
     actor: &str,
 ) -> Result<Value, String> {
     let pid = PedidoId::nuevo(id).map_err(|e| format!("id inválido ({e})"))?;
-    let ruta = cambio
-        .ruta
-        .clone()
-        .unwrap_or_else(|| ruta_recibo(root, &pid));
+    // FUENTE-UNICA-R4: without an explicit route, write back at the row's
+    // current stage suffix (`.json` for a queued request, `.delivery` for
+    // a delivered receipt), not always `.delivery`. Before the write cut
+    // both files coexisted; with a single row, forcing `.delivery` would
+    // hide a queued request from the queue enumeration. No row yet (new
+    // receipt) keeps the `.delivery` default.
+    let ruta = cambio.ruta.clone().unwrap_or_else(|| {
+        relay_log::connect_if_present(&relay_log::ruta_db(root))
+            .and_then(|base| relay_log::consultas::row_suffix(&base, pid.as_str()))
+            .filter(|s| relay_log::proyectar_recibo::SUFIJOS.contains(&s.as_str()))
+            .map(|s| root.join(".lanzar").join(format!("{}{s}", pid.as_str())))
+            .unwrap_or_else(|| ruta_recibo(root, &pid))
+    });
     let vigente = match &cambio.ruta {
         // Queue stages resolve their own path: the file is the receipt.
         Some(ruta) => std::fs::read_to_string(ruta)
