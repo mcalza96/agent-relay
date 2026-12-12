@@ -108,12 +108,26 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
-    /// Firma ligada al `head` exacto (I3).
+    /// Signature bound to the exact `head` (I3). The optional signer
+    /// identity (`harness`, `sesion`) feeds the same-actor double-signature
+    /// guard, and `nota` binds the signature to the request that asked for
+    /// it (FUENTE-UNICA-S6: the file row carried all three). `None` reads
+    /// as "unrecorded", like a legacy file row without the key; the machine
+    /// ignores every field but `head`.
     Firmada {
         pedido: PedidoId,
         head: Sha,
         actor: Actor,
         en: Instante,
+        /// Harness that signed, when verified.
+        #[serde(default)]
+        harness: Option<String>,
+        /// Session that signed, when verified.
+        #[serde(default)]
+        sesion: Option<String>,
+        /// Request note the signature answers, if any.
+        #[serde(default)]
+        nota: Option<String>,
     },
     /// Entra a la cola de merge.
     EncoladaMerge {

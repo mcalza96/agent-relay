@@ -45,40 +45,42 @@ fn texto(v: &serde_json::Value, k: &str) -> Option<String> {
     v.get(k)?.as_str().map(str::to_string)
 }
 
-/// Launch rows with a session and a PM, in log order.
+/// Launch rows with a session and a PM, in log order
+/// ([`relay_log::lanzamientos_todos`], FUENTE-UNICA-S6).
 #[must_use]
 pub fn leer_registro(raiz: &Path) -> Vec<Lanzamiento> {
-    let mut out = Vec::new();
-    let log = std::fs::read_to_string(raiz.join(".lanzar").join("log")).unwrap_or_default();
-    for linea in log.lines() {
-        let v: serde_json::Value = match serde_json::from_str(linea) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let (Some(sesion), Some(pm)) = (texto(&v, "session"), texto(&v, "pm")) else {
-            continue;
-        };
-        if sesion.is_empty() || pm.is_empty() {
-            continue;
-        }
-        // Another harness owns an explicit foreign record; the opencode
-        // store below would misread it as dead.
-        if v.get("harness")
-            .and_then(|h| h.as_str())
-            .is_some_and(|h| h != "opencode")
-        {
-            continue;
-        }
-        out.push(Lanzamiento {
-            sesion,
-            pm,
-            ticket: texto(&v, "ticket"),
-            pedido: texto(&v, "id"),
-            directorio: texto(&v, "directory"),
-            expected: texto(&v, "expected"),
-        });
+    relay_log::lanzamientos_todos(
+        relay_log::connect_if_present(&relay_log::ruta_db(raiz)).as_ref(),
+        raiz,
+    )
+    .iter()
+    .filter_map(de_fila)
+    .collect()
+}
+
+fn de_fila(v: &serde_json::Value) -> Option<Lanzamiento> {
+    let (Some(sesion), Some(pm)) = (texto(v, "session"), texto(v, "pm")) else {
+        return None;
+    };
+    if sesion.is_empty() || pm.is_empty() {
+        return None;
     }
-    out
+    // Another harness owns an explicit foreign record; the opencode
+    // store below would misread it as dead.
+    if v.get("harness")
+        .and_then(|h| h.as_str())
+        .is_some_and(|h| h != "opencode")
+    {
+        return None;
+    }
+    Some(Lanzamiento {
+        sesion,
+        pm,
+        ticket: texto(v, "ticket"),
+        pedido: texto(v, "id"),
+        directorio: texto(v, "directory"),
+        expected: texto(v, "expected"),
+    })
 }
 
 /// Outcome of ensuring a finished dev's ticket commitment.

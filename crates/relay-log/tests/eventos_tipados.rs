@@ -134,6 +134,9 @@ fn firmada(head: &str) -> relay_core::evento::Evento {
         head: valor(relay_core::ids::Sha::nuevo(head)),
         actor: valor(relay_core::evento::Actor::nuevo("po")),
         en: valor(relay_core::evento::Instante::nuevo("2026-12-08T00:00:01Z")),
+        harness: None,
+        sesion: None,
+        nota: None,
     }
 }
 

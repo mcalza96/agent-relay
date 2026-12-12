@@ -36,7 +36,6 @@ impl Sistema for Nadie {
 struct Caso {
     _d: tempfile::TempDir,
     root: PathBuf,
-    gestion: PathBuf,
 }
 
 fn caso() -> Caso {
@@ -67,11 +66,7 @@ fn caso() -> Caso {
         format!("{}\n", json!({"id": "T-1", "project": project})),
     )
     .unwrap();
-    Caso {
-        _d: d,
-        root,
-        gestion,
-    }
+    Caso { _d: d, root }
 }
 
 fn firmar(
@@ -114,11 +109,11 @@ fn firmar_como(
 }
 
 fn filas(c: &Caso) -> Vec<Value> {
-    std::fs::read_to_string(c.gestion.join(".sesiones/aprobaciones.jsonl"))
+    // FUENTE-UNICA-S6: the signature lives in the event store only; the
+    // file row is gone. No base (a refused signature records nothing).
+    relay_log::connect_if_present(&relay_log::ruta_db(&c.root))
+        .and_then(|base| relay_log::firmas(&base).ok())
         .unwrap_or_default()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
 }
 
 #[test]
@@ -132,6 +127,10 @@ fn a_mailbox_without_a_role_cannot_sign() {
 #[test]
 fn one_signature_of_the_joined_mailbox_writes_one_row() {
     let c = caso();
+    // FUENTE-UNICA-S6: the event is the record, so the test stages the
+    // delivered order it covers (production: you sign a delivered PR).
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered"});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
     let fila = firmar(&c, "claude", None, false).unwrap();
     assert_eq!(fila["pr"], json!(7));
     assert_eq!(fila["sha"], json!(SHA));
@@ -163,6 +162,10 @@ fn sin_preview_needs_requests_of_the_pr_and_never_overwrites_a_real_preview() {
     let rec = json!({"id": "T-1", "pr": 7, "pr_head": HEAD, "status": "delivered",
                      "preview": "http://localhost:3000"});
     std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
+    // FUENTE-UNICA-S6: readers answer the table, so the staged file enters
+    // through the backfill (production: `relay log` import / auto-import).
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    relay_log::importar(&mut base, &c.root).unwrap();
     assert_eq!(
         firmar(&c, "claude", None, true).unwrap_err(),
         "el pedido T-1 ya tiene preview real; no se pisa con --sin-preview"
@@ -173,8 +176,8 @@ fn sin_preview_needs_requests_of_the_pr_and_never_overwrites_a_real_preview() {
 #[test]
 fn candados_ok_stamps_the_motive_and_the_signed_head() {
     let c = caso();
-    // The receipt head is the signed SHA: the typed signature event is
-    // bound to the exact head (I3) and a mismatch now fails closed.
+    // FUENTE-UNICA-S6: the signature is a machine transition bound to the
+    // exact head (I3), so the receipt carries the signed head.
     let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered"});
     std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
     firmar(&c, "claude", Some("assert movido a test_x"), false).unwrap();
@@ -233,6 +236,9 @@ fn a_registered_session_stamps_harness_and_session_on_the_row() {
         propio: "opencode",
         sistema: &s,
     };
+    // FUENTE-UNICA-S6: the event is the record: stage the covered order.
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered"});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
     let fila = firmar_como(&c, "claude", None, false, &f).unwrap();
     assert_eq!(fila["harness"], json!("claude"), "{fila}");
     assert_eq!(fila["sesion"], json!("s1"), "{fila}");
@@ -245,6 +251,9 @@ fn a_registered_session_stamps_harness_and_session_on_the_row() {
 #[test]
 fn without_a_registered_session_the_row_carries_none() {
     let c = caso();
+    // FUENTE-UNICA-S6: the event is the record: stage the covered order.
+    let rec = json!({"id": "T-1", "pr": 7, "pr_head": SHA, "status": "delivered"});
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), rec.to_string()).unwrap();
     firmar(&c, "claude", None, false).unwrap();
     let escrita = &filas(&c)[0];
     assert!(escrita.get("harness").is_none(), "{escrita}");

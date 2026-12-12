@@ -320,24 +320,27 @@ pub fn anotar_dueno(gestion: &Path, id: &str, pid: u32) -> Result<bool, Error> {
     })
 }
 
-/// Whether a signature row for `pr` over `head` is already recorded
-/// (FIRMA-REENCOLA-MERGE): the same rows `firmar::exigir` reads
-/// (`<gestion>/.sesiones/aprobaciones.jsonl`), a signing role over the
-/// exact head. A missing or broken file reads as no signature.
+/// Whether a signature for `pr` over `head` is already recorded
+/// (FIRMA-REENCOLA-MERGE): the same signatures `firmar::exigir` reads, a
+/// signing role over the exact head. FUENTE-UNICA-S6: the union of the
+/// `Firmada` events and the frozen file rows ([`relay_log::firmas_todas`]),
+/// so a writer-created base missing the legacy rows still sees them.
 #[must_use]
 pub fn hay_firma(gestion: &Path, pr: u64, head: &str) -> bool {
-    let ruta = gestion.join(".sesiones").join("aprobaciones.jsonl");
-    let texto = std::fs::read_to_string(&ruta).unwrap_or_default();
-    texto
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .any(|v| {
-            v.get("pr").and_then(Value::as_u64) == Some(pr)
-                && v.get("sha").and_then(Value::as_str) == Some(head)
-                && v.get("por")
-                    .and_then(Value::as_str)
-                    .is_some_and(|p| p == "po" || p == "tecnica")
-        })
+    relay_log::firmas_todas(
+        relay_log::connect_if_present(&relay_log::ruta_db(&gestion.join("inbox"))).as_ref(),
+        gestion,
+    )
+    .iter()
+    .any(|v| {
+        v.get("pr")
+            .and_then(|n| n.as_u64().or_else(|| n.as_i64().map(|i| i as u64)))
+            == Some(pr)
+            && v.get("sha").and_then(Value::as_str) == Some(head)
+            && v.get("por")
+                .and_then(Value::as_str)
+                .is_some_and(|p| p == "po" || p == "tecnica")
+    })
 }
 
 /// Harvest the registered book verdicts over `interrumpido` rows (GATE-COSECHA

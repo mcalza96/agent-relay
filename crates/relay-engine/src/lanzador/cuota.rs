@@ -15,14 +15,14 @@ use crate::despertar_cuota::cuota_reencolados;
 /// Prefix of the `<inbox>/.cuota-<harness>` marks.
 pub const CUOTA_PREFIJO: &str = ".cuota-";
 
-/// Every entry of the launch log; a broken line is skipped.
+/// Every launch record ([`relay_log::lanzamientos_todos`], FUENTE-UNICA-S6):
+/// the table row overlaid on the frozen log line per id. A broken line is
+/// skipped.
 pub fn registros(root: &Path) -> Vec<Value> {
-    std::fs::read_to_string(qdir(root).join("log"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
-        .filter(Value::is_object)
-        .collect()
+    relay_log::lanzamientos_todos(
+        relay_log::connect_if_present(&relay_log::ruta_db(root)).as_ref(),
+        root,
+    )
 }
 
 /// The pause in force: `inbox/.pausa` = `<owner PM> <ticket> [why]`; the owner is `None` unless it starts with `PM`.

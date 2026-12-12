@@ -681,9 +681,14 @@ fn verdad(v: Option<&Value>) -> bool {
 /// PRs firmados y gates con `rojo_heredado` posteriores, por día.
 pub fn medir_rojos(gestion: &Path, desde: &str, hasta: &str) -> Result<Rojos, Error> {
     validar_ventana(desde, hasta)?;
-    let sesiones = gestion.join(".sesiones");
+    // FUENTE-UNICA-S6: the `Firmada` events plus the frozen file rows,
+    // deduped ([`relay_log::firmas_todas`]).
+    let firmas: Vec<Value> = relay_log::firmas_todas(
+        relay_log::connect_if_present(&relay_log::ruta_db(&gestion.join("inbox"))).as_ref(),
+        gestion,
+    );
     let mut por_pr: BTreeMap<i64, (String, BTreeSet<String>)> = BTreeMap::new();
-    for fila in lee_jsonl(&sesiones.join("aprobaciones.jsonl")) {
+    for fila in firmas {
         let pr = fila.get("pr").and_then(Value::as_i64);
         let d = dia(&texto_o_vacio(fila.get("fecha")));
         let (Some(pr), Some(d)) = (pr, d) else {

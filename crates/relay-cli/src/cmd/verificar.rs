@@ -113,34 +113,36 @@ pub(crate) struct Fila {
     pub(crate) harness: Option<String>,
 }
 
-/// Private registry rows (`registro.jsonl`); a broken line is skipped,
-// like `session_archive.registrados`.
+/// Private registry rows: the `sesiones` table plus the frozen
+/// `registro.jsonl` rows, deduped ([`relay_log::sesiones_todas`],
+/// FUENTE-UNICA-S6); a broken line is skipped, like
+/// `session_archive.registrados`.
 pub(crate) fn registrados(raiz_gestion: &Path) -> Vec<Fila> {
-    let ruta = raiz_gestion.join(".sesiones").join("registro.jsonl");
-    let texto = std::fs::read_to_string(ruta).unwrap_or_default();
-    texto
-        .lines()
-        .filter_map(|linea| serde_json::from_str::<serde_json::Value>(linea).ok())
-        .filter(|v| v.is_object())
-        .map(|v| Fila {
-            sesion: v
-                .get("sesion")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
-            buzon: v
-                .get("buzon")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
-            hash: v
-                .get("hash")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
-            harness: v
-                .get("harness")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
-        })
-        .collect()
+    relay_log::sesiones_todas(
+        relay_log::connect_if_present(&relay_log::ruta_db(&raiz_gestion.join("inbox"))).as_ref(),
+        raiz_gestion,
+    )
+    .iter()
+    .filter(|v| v.is_object())
+    .map(|v| Fila {
+                        sesion: v
+                            .get("sesion")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string),
+                        buzon: v
+                            .get("buzon")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string),
+                        hash: v
+                            .get("hash")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string),
+                        harness: v
+                            .get("harness")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string),
+                    })
+                    .collect()
 }
 
 /// Archived session ids (`.sesiones/YYYY-MM/*.jsonl.gz` on disk).

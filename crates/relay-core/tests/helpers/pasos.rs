@@ -95,7 +95,7 @@ pub fn ev(p: &Pedido, s: &S) -> Evento {
         S::Revisar => paso!(p, ARevision, arbol: arbol()),
         S::Abrir(n) => paso!(p, PrAbierta, pr: NumeroPr::nuevo(*n).expect("fijo"), head: head_a()),
         S::AbrirB(n) => paso!(p, PrAbierta, pr: NumeroPr::nuevo(*n).expect("fijo"), head: head_b()),
-        S::Firmar => paso!(p, Firmada, head: head_a()),
+        S::Firmar => paso!(p, Firmada, head: head_a(), harness: None, sesion: None, nota: None),
         S::Encolar => paso!(p, EncoladaMerge),
         S::Mergar => paso!(p, Mergeada),
         S::Cerrar => paso!(p, Cerrado),

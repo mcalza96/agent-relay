@@ -2,6 +2,11 @@
 //! `launch._record_session`. One launch-log row per request (a second
 //! session for the same request is refused), the dev's row in the sessions
 //! registry, the claim removed, and the receipt taken to `lanzado`.
+//!
+//! FUENTE-UNICA-S6: the launch record and the session registry live in
+//! `eventos.db` only (the receipt carries the session; the `sesiones`
+//! table carries the registry row). The `.lanzar/log` append and the
+//! `.sesiones/registro.jsonl` rewrite are cut.
 
 use super::reserva::escribir;
 use super::tick::qdir;
@@ -9,7 +14,6 @@ use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{IntentoId, PedidoId, Sha, Ticket};
 use rusqlite::TransactionBehavior;
 use serde_json::{json, Map, Value};
-use std::io::Write;
 use std::path::Path;
 
 /// `CAMPOS_REGISTRO`: the request fields the launch log keeps.
@@ -46,44 +50,18 @@ fn campos(entry: &Value, sin_id: bool) -> Map<String, Value> {
 }
 
 /// `session_archive.registrar` for a dev: upsert by (session, role), no mailbox.
+/// FUENTE-UNICA-S6: the row lives in the `sesiones` table; the
+/// `.sesiones/registro.jsonl` rewrite is cut.
 fn registrar_sesion(
-    gestion: &Path,
+    base: &rusqlite::Connection,
     rol: &str,
     hash: &str,
     harness: &str,
     sesion: &str,
+    ts: &str,
 ) -> Result<(), String> {
-    let rol = rol.trim().to_lowercase();
-    let ruta = gestion.join(".sesiones").join("registro.jsonl");
-    let previas: Vec<Value> = std::fs::read_to_string(&ruta)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(Value::is_object)
-        .collect();
-    let fila =
-        json!({"rol": rol, "hash": hash, "buzon": null, "harness": harness, "sesion": sesion});
-    let mut texto = String::new();
-    for f in previas.iter().filter(|f| {
-        !(f.get("sesion").and_then(Value::as_str) == Some(sesion)
-            && f.get("rol")
-                .and_then(Value::as_str)
-                .map(|r| r.trim().to_lowercase())
-                .as_deref()
-                == Some(rol.as_str()))
-    }) {
-        texto.push_str(&serde_json::to_string(f).map_err(|e| e.to_string())?);
-        texto.push('\n');
-    }
-    texto.push_str(&serde_json::to_string(&fila).map_err(|e| e.to_string())?);
-    texto.push('\n');
-    relay_config::rutas::sesiones_de(gestion)?;
-    let tmp = ruta.with_extension("jsonl.tmp");
-    let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    f.write_all(texto.as_bytes())
-        .and_then(|()| f.sync_all())
-        .map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &ruta).map_err(|e| e.to_string())
+    relay_log::sesiones::registrar(base, rol, hash, None, harness, sesion, ts)
+        .map_err(|e| e.to_string())
 }
 
 /// Records `sid` for the claimed `entry` (whose `_path` is its claim file).
@@ -113,32 +91,19 @@ pub fn registrar(
             if !root.is_dir() {
                 return Err(format!("no existe el buzón {}", root.display()));
             }
-            let mut fila = campos(entry, false);
-            fila.insert("ts".into(), json!(cuando));
-            fila.insert("session".into(), json!(sid));
-            fila.insert("harness".into(), json!(harness));
-            std::fs::create_dir_all(qdir(root)).map_err(|e| e.to_string())?;
-            let mut log = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(qdir(root).join("log"))
-                .map_err(|e| e.to_string())?;
-            writeln!(log, "{}", Value::Object(fila)).map_err(|e| e.to_string())?;
+            // FUENTE-UNICA-S6: no `.lanzar/log` append. The receipt below
+            // carries the session, so the launch record lives in the
+            // `recibos` table; `cuota::registros` answers it from there.
             let arbol = ["directory", "project"]
                 .iter()
                 .find_map(|k| entry.get(*k).and_then(Value::as_str));
             if let Some(hash) =
                 relay_gate::arbol_config::hash_archivos(Path::new(arbol.unwrap_or("")))
             {
-                let gestion = root.canonicalize().map_err(|e| e.to_string())?;
+                let base =
+                    relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
                 let rol = entry.get("rol").and_then(Value::as_str).unwrap_or("dev");
-                registrar_sesion(
-                    gestion.parent().unwrap_or(&gestion),
-                    rol,
-                    &hash,
-                    harness,
-                    sid,
-                )?;
+                registrar_sesion(&base, rol, &hash, harness, sid, cuando)?;
             }
         }
     }

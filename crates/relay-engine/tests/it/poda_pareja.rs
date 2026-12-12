@@ -628,12 +628,31 @@ fn kept_no_se_repite_con_el_mismo_motivo() -> Result<(), String> {
     );
     assert!(m.dir.is_dir(), "still kept");
     // The reason changes (session gone, worktree dirty): reported again.
-    let ruta_log = m.root.join(".lanzar").join("log");
-    let mut entrada: Value =
-        serde_json::from_str(&std::fs::read_to_string(&ruta_log).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-    entrada["session"] = json!("");
-    std::fs::write(&ruta_log, format!("{entrada}\n")).map_err(|e| e.to_string())?;
+    // FUENTE-UNICA-S6: the launch record is the receipt row (table wins
+    // when non-empty). The single writer refuses terminal receipts, so the
+    // test clears the session in the row and the frozen files directly.
+    {
+        let ruta_log = m.root.join(".lanzar").join("log");
+        let mut entrada: Value =
+            serde_json::from_str(&std::fs::read_to_string(&ruta_log).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        entrada["session"] = json!("");
+        std::fs::write(&ruta_log, format!("{entrada}\n")).map_err(|e| e.to_string())?;
+        let ruta_recibo = m.root.join(".lanzar").join(format!("{ID}.delivery"));
+        if let Ok(texto) = std::fs::read_to_string(&ruta_recibo) {
+            if let Ok(mut recibo) = serde_json::from_str::<Value>(&texto) {
+                recibo["session"] = json!("");
+                let _ = std::fs::write(&ruta_recibo, format!("{recibo}\n"));
+            }
+        }
+        let ruta_db = relay_log::ruta_db(&m.root);
+        if let Some(base) = relay_log::connect_if_present(&ruta_db) {
+            let _ = base.execute(
+                "UPDATE recibos SET datos = json_set(datos, '$.session', '') WHERE id = ?1",
+                [ID],
+            );
+        }
+    }
     std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
     let tercera = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
     assert!(

@@ -399,8 +399,10 @@ fn la_firma_de_otro_head_no_reencola() {
                "detalle": receta_falta_firma(&c)}),
     );
     let otro = "c".repeat(40);
-    let fila = firmar(&c, &otro).unwrap();
-    assert!(fila.get("merge_auto").is_none(), "{fila}");
+    // FUENTE-UNICA-S6: the signature is a machine transition bound to the
+    // exact head (I3): signing another head fails instead of recording.
+    let err = firmar(&c, &otro).unwrap_err();
+    assert!(err.contains("no vale para este head"), "{err}");
     let filas = filas_cola(&c);
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].estado, "espera");

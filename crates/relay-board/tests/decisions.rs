@@ -24,7 +24,6 @@ fn tablero(decisiones: Vec<(&str, &str, &str, &str)>) -> Tablero {
         recibos: BTreeMap::new(),
         lanzamientos: Vec::new(),
         vivos: BTreeSet::new(),
-        trailers: BTreeSet::new(),
     }
 }
 

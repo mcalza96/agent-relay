@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -102,6 +103,20 @@ pub fn pedidos_de_pr(base: &Connection, pr: i64) -> Result<Vec<String>, Error> {
     filas
         .collect::<Result<Vec<String>, _>>()
         .map_err(Error::Sql)
+}
+
+/// Whether the order already carries a `Firmada` event at `head`
+/// (FUENTE-UNICA-S6): signature ensures skip the orders the walk already
+/// covers instead of stacking a redundant row.
+pub fn firmada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<bool, Error> {
+    let n: i64 = base.query_row(
+        "SELECT COUNT(*) FROM eventos
+         WHERE tipo = 'Firmada' AND pedido = ?1
+           AND json_extract(datos, '$.Firmada.head') = ?2",
+        rusqlite::params![pedido, head],
+        |fila| fila.get(0),
+    )?;
+    Ok(n > 0)
 }
 
 /// Ids con recibo vigente no final, ordenados.
@@ -580,4 +595,250 @@ pub fn marca_novedad(base: &Connection) -> Result<i64, Error> {
         rusqlite::params_from_iter(SIN_NOVEDAD.iter()),
         |f| f.get(0),
     )?)
+}
+/// Recorded signatures as legacy-shaped rows (`pr`, `sha`, `por`, `fecha`,
+/// plus `harness`/`sesion`/`nota` when recorded).
+///
+/// FUENTE-UNICA-S6: replaces the `.sesiones/aprobaciones.jsonl` walk. The
+/// PR comes from the receipt of the signed order — native `Firmada` events
+/// carry no PR (their generated `pr` column is NULL) — so a signature whose
+/// receipt is gone answers without `pr`, like an unmapped legacy row.
+pub fn firmas(base: &Connection) -> Result<Vec<Value>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT e.pedido, e.actor, e.ts,
+                json_extract(e.datos, '$.Firmada.head'),
+                json_extract(e.datos, '$.Firmada.harness'),
+                json_extract(e.datos, '$.Firmada.sesion'),
+                json_extract(e.datos, '$.Firmada.nota'),
+                json_extract(r.datos, '$.pr')
+         FROM eventos e LEFT JOIN recibos r ON r.id = e.pedido
+         WHERE e.tipo = 'Firmada' ORDER BY e.ts, e.id",
+    )?;
+    let filas = consulta.query_map([], |fila| {
+        let pedido: String = fila.get(0)?;
+        let por: String = fila.get(1)?;
+        let fecha: String = fila.get(2)?;
+        let sha: Option<String> = fila.get(3)?;
+        let harness: Option<String> = fila.get(4)?;
+        let sesion: Option<String> = fila.get(5)?;
+        let nota: Option<String> = fila.get(6)?;
+        let pr: Option<i64> = fila.get(7)?;
+        let mut fila_json = Map::new();
+        fila_json.insert("pedido".into(), json!(pedido));
+        if let Some(n) = pr {
+            fila_json.insert("pr".into(), json!(n));
+        }
+        if let Some(s) = sha {
+            fila_json.insert("sha".into(), json!(s));
+        }
+        fila_json.insert("por".into(), json!(por));
+        fila_json.insert("fecha".into(), json!(fecha));
+        if let Some(h) = harness {
+            fila_json.insert("harness".into(), json!(h));
+        }
+        if let Some(s) = sesion {
+            fila_json.insert("sesion".into(), json!(s));
+        }
+        if let Some(n) = nota.filter(|n| !n.is_empty()) {
+            fila_json.insert("nota".into(), json!(n));
+        }
+        Ok(Value::Object(fila_json))
+    })?;
+    filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
+}
+
+/// Signatures of PR `pr`, oldest first.
+pub fn firmas_de_pr(base: &Connection, pr: i64) -> Result<Vec<Value>, Error> {
+    Ok(firmas(base)?
+        .into_iter()
+        .filter(|f| f.get("pr").and_then(Value::as_i64) == Some(pr))
+        .collect())
+}
+
+/// Session registry rows as legacy-shaped objects
+/// (`sesion`, `rol`, `hash`, `buzon`, `harness`).
+///
+/// FUENTE-UNICA-S6: replaces the `.sesiones/registro.jsonl` walk.
+pub fn sesiones(base: &Connection) -> Result<Vec<Value>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT sesion, rol, hash, buzon, harness FROM sesiones ORDER BY rowid",
+    )?;
+    let filas = consulta.query_map([], |fila| {
+        let sesion: String = fila.get(0)?;
+        let rol: String = fila.get(1)?;
+        let hash: Option<String> = fila.get(2)?;
+        let buzon: Option<String> = fila.get(3)?;
+        let harness: Option<String> = fila.get(4)?;
+        Ok(json!({
+            "sesion": sesion, "rol": rol, "hash": hash,
+            "buzon": buzon, "harness": harness,
+        }))
+    })?;
+    filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
+}
+
+/// Launch records: receipts carrying a `session`, oldest first.
+///
+/// FUENTE-UNICA-S6: replaces the `.lanzar/log` walks (`cuota::registros`,
+/// `proyeccion::recibos::leer_registro`, `reunir::leer_lanzamientos`). The
+/// receipt carries the launch fields the log row held (`registrar` copies
+/// them over), so the table row answers the same keys.
+pub fn lanzamientos(base: &Connection) -> Result<Vec<Value>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT datos FROM recibos
+         WHERE json_extract(datos, '$.session') IS NOT NULL
+         ORDER BY ts, id",
+    )?;
+    let textos: Vec<String> = consulta
+        .query_map([], |fila| fila.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    textos
+        .iter()
+        .map(|t| {
+            serde_json::from_str::<Value>(t).map_err(|e| Error::Json {
+                motivo: format!("launch record is not JSON: {e}"),
+            })
+        })
+        .collect()
+}
+
+/// One JSON object per line of a frozen JSONL file; broken lines are
+/// skipped, like every legacy file reader.
+fn filas_jsonl(ruta: &Path) -> Vec<Value> {
+    std::fs::read_to_string(ruta)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|linea| serde_json::from_str::<Value>(linea).ok())
+        .filter(|v| v.is_object())
+        .collect()
+}
+
+/// String key of a JSON value for union purposes (`7` and `7` compare
+/// equal across int shapes).
+fn texto_o_num(v: Option<&Value>) -> String {
+    v.map(|n| n.to_string()).unwrap_or_default()
+}
+
+/// Launch records as the readers knew them (FUENTE-UNICA-S6): the `recibos`
+/// rows carrying a `session` overlaid on the frozen `.lanzar/log` lines,
+/// joined by request id, the table winning per key.
+///
+/// A writer-created base holds only the rows it projected, so file-only
+/// records would vanish under table-wins-when-nonempty (a discard would
+/// orphan a live line-mate, a re-delivery would miss the launch fields the
+/// delivery receipt never copied). The frozen log line stays the authority
+/// for the static launch fields; the table row owns the live receipt state.
+/// Order: log order (duplicates kept, so a doubled launch still errors),
+/// then table-only rows in table order.
+#[must_use]
+pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> {
+    let tabla: BTreeMap<String, Value> = base
+        .and_then(|b| lanzamientos(b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|fila| {
+            let id = fila
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            id.map(|id| (id, fila))
+        })
+        .collect();
+    let mut vistos = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for linea in filas_jsonl(&raiz.join(".lanzar").join("log")) {
+        let id = linea
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if let Some(fila) = tabla.get(id.as_str()) {
+            let mut mezcla = linea.clone();
+            if let (Some(destino), Some(origen)) =
+                (mezcla.as_object_mut(), fila.as_object())
+            {
+                for (k, v) in origen {
+                    destino.insert(k.clone(), v.clone());
+                }
+            }
+            out.push(mezcla);
+        } else {
+            out.push(linea);
+        }
+        if !id.is_empty() {
+            vistos.insert(id.to_string());
+        }
+    }
+    if let Some(b) = base {
+        if let Ok(filas) = lanzamientos(b) {
+            for fila in filas {
+                let id = fila.get("id").and_then(Value::as_str).unwrap_or("");
+                if !vistos.contains(id) {
+                    if !id.is_empty() {
+                        vistos.insert(id.to_string());
+                    }
+                    out.push(fila);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Signature rows as the readers knew them (FUENTE-UNICA-S6): the `Firmada`
+/// events plus the frozen `.sesiones/aprobaciones.jsonl` rows, deduped by
+/// (pr, head, signer), the event winning. The importer backfills every file
+/// key into the event, so the event row is a superset and no merge is
+/// needed — unlike the launch records, whose receipts never copied every
+/// log key.
+#[must_use]
+pub fn firmas_todas(base: Option<&Connection>, gestion: &Path) -> Vec<Value> {
+    let tabla = base.and_then(|b| firmas(b).ok()).unwrap_or_default();
+    let mut vistas = std::collections::BTreeSet::new();
+    for fila in &tabla {
+        vistas.insert((
+            texto_o_num(fila.get("pr")),
+            texto_o_num(fila.get("sha")),
+            texto_o_num(fila.get("por")),
+        ));
+    }
+    let mut out = tabla;
+    for fila in filas_jsonl(&gestion.join(".sesiones").join("aprobaciones.jsonl")) {
+        let clave = (
+            texto_o_num(fila.get("pr")),
+            texto_o_num(fila.get("sha")),
+            texto_o_num(fila.get("por")),
+        );
+        if vistas.insert(clave) {
+            out.push(fila);
+        }
+    }
+    out
+}
+
+/// Session-registry rows as the readers knew them (FUENTE-UNICA-S6): the
+/// `sesiones` table plus the frozen `.sesiones/registro.jsonl` rows,
+/// deduped by (session, role), the table row winning. The importer
+/// backfills every file key, so no merge is needed.
+#[must_use]
+pub fn sesiones_todas(base: Option<&Connection>, gestion: &Path) -> Vec<Value> {
+    let tabla = base.and_then(|b| sesiones(b).ok()).unwrap_or_default();
+    let mut vistas = std::collections::BTreeSet::new();
+    for fila in &tabla {
+        vistas.insert((
+            texto_o_num(fila.get("sesion")),
+            texto_o_num(fila.get("rol")),
+        ));
+    }
+    let mut out = tabla;
+    for fila in filas_jsonl(&gestion.join(".sesiones").join("registro.jsonl")) {
+        let clave = (
+            texto_o_num(fila.get("sesion")),
+            texto_o_num(fila.get("rol")),
+        );
+        if vistas.insert(clave) {
+            out.push(fila);
+        }
+    }
+    out
 }

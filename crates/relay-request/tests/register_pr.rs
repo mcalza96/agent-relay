@@ -142,7 +142,7 @@ fn cierra_una_vez_la_pr_superseded_y_la_misma_no() {
     );
     assert_eq!(
         exigir_unica(&ajenas, TICKET, HEAD2, Some(PR_NUEVA)),
-        Ok(vec![DecisionAjenas::Cerrar {
+        Ok(vec![DecisionAjenas::Supersede {
             pr: PR_VIEJA,
             pedido: r1,
         }])

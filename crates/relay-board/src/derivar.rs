@@ -183,9 +183,11 @@ pub fn deriva_returned(recibo: &serde_json::Value, en_main: bool) -> bool {
 /// `dropped`; `returned` unless a merge in main or a posterior launch wins;
 /// live launches beat deliveries; the last delivery decides (`returned`,
 /// squash-close, `in progress` without PR, `reported` with PR, `closed`
-/// when the deliveries cover the declared `## Partes`); trailer/PR closes;
+/// when the deliveries cover the declared `## Partes`); forge PR closes;
 /// migration grace for written `closed`/`reported` without any receipt or
 /// live launch; else `pending`. Returns `(derivado, motivo)`.
+///
+/// FUENTE-UNICA-S6: no `Cierra:`-trailer input (the mechanism is dead).
 #[must_use]
 pub fn derivar(
     ticket: &str,
@@ -193,7 +195,6 @@ pub fn derivar(
     entregas: &[Entrega],
     lanzamientos: &[Lanzamiento],
     partes_len: usize,
-    trailer_closed: bool,
     pr_closed: bool,
 ) -> (String, String) {
     let escrito = estado_de(celda).unwrap_or_default();
@@ -222,7 +223,7 @@ pub fn derivar(
             let motivo = motivo_para("returned").to_string();
             return ("returned".to_string(), motivo);
         }
-        if !puesta && (trailer_closed || pr_closed) {
+        if !puesta && pr_closed {
             let motivo = motivo_para("closed").to_string();
             return ("closed".to_string(), motivo);
         }
@@ -239,7 +240,7 @@ pub fn derivar(
             return ("closed".to_string(), motivo);
         }
     }
-    if trailer_closed || pr_closed {
+    if pr_closed {
         let motivo = motivo_para("closed").to_string();
         return ("closed".to_string(), motivo);
     }

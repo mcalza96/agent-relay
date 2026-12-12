@@ -477,6 +477,9 @@ fn one_event(
                 head,
                 actor: a(),
                 en: t(),
+                harness: texto_campo(datos, "harness").map(str::to_string),
+                sesion: texto_campo(datos, "sesion").map(str::to_string),
+                nota: texto_campo(datos, "nota").map(str::to_string),
             })
         }
         Estado::EnColaMerge => Ok(Evento::EncoladaMerge {

@@ -309,20 +309,21 @@ pub fn otras_ajenas(
     encontradas
 }
 
-/// What `exigir_unica` decides per foreign PR: close the superseded one or
-/// reject without creating another PR (`PR-UNICA-POR-CABEZA`).
+/// What `exigir_unica` decides per foreign PR: the superseded attempt is
+/// marked, never closed here (`PR-UNICA-POR-CABEZA`, FUENTE-UNICA-S6: the
+/// single closer is `Registrar::cerrar_superseded`, by world transition).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecisionAjenas {
-    /// Close the PR of the superseded attempt.
-    Cerrar {
-        /// PR to close.
+    /// Mark the attempt's receipt `superseded` in favor of the new order.
+    Supersede {
+        /// PR the mark retires (read back from the receipt when closing).
         pr: u64,
         /// Attempt it belonged to.
         pedido: String,
     },
 }
 
-/// Closed (`Cerrar`) or rejected: the exact Python wording, byte-for-byte.
+/// Superseded (`Supersede`) or rejected: the exact Python wording, byte-for-byte.
 pub fn exigir_unica(
     ajenas: &[Ajena],
     ticket: &str,
@@ -347,7 +348,7 @@ pub fn exigir_unica(
                 .as_deref()
                 .is_some_and(|e| SIN_ENTREGA.contains(&relay_log::consultas::normalizar(e)))
             {
-                cierres.push(DecisionAjenas::Cerrar {
+                cierres.push(DecisionAjenas::Supersede {
                     pr: ajena.numero,
                     pedido,
                 });

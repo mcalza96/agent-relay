@@ -120,11 +120,17 @@ pub(crate) fn cadena(
                 en: en.clone(),
             });
             if !matches!(destino_estado, Estado::PrAbierta { .. }) {
+                // Rebuilt from receipt state, not from a recorded row: the
+                // signer identity is unknown (the receipt session launched,
+                // it did not necessarily sign), so it stays unrecorded.
                 v.push(Evento::Firmada {
                     pedido: id.clone(),
                     head: head.clone(),
                     actor: actor.clone(),
                     en: en.clone(),
+                    harness: None,
+                    sesion: None,
+                    nota: None,
                 });
                 if !matches!(destino_estado, Estado::Firmada { .. }) {
                     v.push(Evento::EncoladaMerge {

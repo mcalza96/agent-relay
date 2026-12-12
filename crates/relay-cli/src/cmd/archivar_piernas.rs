@@ -1,11 +1,11 @@
-//! Remaining archive legs (RUST-70-STATUS): records, log, durations.
+//! Remaining archive legs (RUST-70-STATUS): records and durations.
 //!
 //! Moves what `archive.archive` moves after the board legs: old `append`
-//! records and `.wakes.log` to monthly files (`podar_registros`), old
-//! terminal lines of the launch log with a verified backup (`lanzar_log`)
-//! and the durations window beyond `VENTANA_TEST` (discarded, owner
-//! decision). The receipt prune (`_poda_recibos`) was cut in
-//! FUENTE-UNICA-R4 with the projector write cut. Nothing is committed;
+//! records and `.wakes.log` to monthly files (`podar_registros`) and the
+//! durations window beyond `VENTANA_TEST` (discarded, owner decision). The
+//! receipt prune (`_poda_recibos`) was cut in FUENTE-UNICA-R4 with the
+//! projector write cut; the launch-log leg (`lanzar_log`) was cut in
+//! FUENTE-UNICA-S6 with the log write cut. Nothing is committed;
 //! `--dry-run` lists without writing.
 
 use std::path::Path;
@@ -68,10 +68,4 @@ pub fn podar_registros(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
         hechos.push(format!("{rotulo}: {escritas} líneas a {destino}"));
     }
     hechos
-}
-
-pub(crate) fn id_de(linea: &str) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(linea)
-        .ok()
-        .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(str::to_string))
 }

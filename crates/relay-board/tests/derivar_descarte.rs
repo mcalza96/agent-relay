@@ -31,7 +31,6 @@ fn tablero(recibos: Vec<(&str, &str, &str)>, lanzamientos: Vec<(&str, &str)>) ->
         recibos: rs,
         lanzamientos: ls,
         vivos,
-        trailers: BTreeSet::new(),
     }
 }
 

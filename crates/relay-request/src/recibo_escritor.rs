@@ -14,6 +14,14 @@ use crate::lineas_descarte::Guardia;
 /// Receipts in these states are final: nothing updates them.
 const TERMINALES: &[&str] = &["closed", "discarded"];
 
+/// Metadata keys that may annotate even a final receipt: the single-closer
+/// pointer (FUENTE-UNICA-S6, M-4733 option A). The state never moves, nothing
+/// is removed, and the receipt must already exist; anything else a final
+/// receipt still refuses. Without this the mark that tells
+/// `Registrar::cerrar_superseded` which open PR to close could never land
+/// on an already-discarded attempt, and its PR would stay open forever.
+const ANOTACION_FINAL: &[&str] = &["superseded_by", "causa"];
+
 /// Suffixes the projection keeps on the legacy path.
 const SUFIJOS: &[&str] = &[
     ".json.discarded",
@@ -133,8 +141,17 @@ pub fn aplicar(id: &str, vigente: Value, cambio: &Cambio) -> Result<Map<String, 
         .and_then(Value::as_str)
         .map(str::to_string);
     let a = cambio.a.as_deref();
-    if let Some(motivo) = rechazar(estado.as_deref(), a) {
-        return Err(motivo);
+    let solo_anotacion_cierre = a.is_none()
+        && cambio.quitar.is_empty()
+        && !vigente.is_empty()
+        && cambio
+            .datos
+            .keys()
+            .all(|k| ANOTACION_FINAL.contains(&k.as_str()));
+    if !solo_anotacion_cierre {
+        if let Some(motivo) = rechazar(estado.as_deref(), a) {
+            return Err(motivo);
+        }
     }
     if a == Some("closed")
         // Python truthiness: `verified` is the integrated SHA (or `true`).

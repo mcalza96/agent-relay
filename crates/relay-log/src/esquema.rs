@@ -30,7 +30,9 @@ use crate::Error;
 /// version menor y `migrar` deja la base en esta version al terminar.
 /// RELANZAR-MOTIVO raised it to 2 for `idx_recibos_causa` (the per-day cause
 /// reader needs the index on already-created bases too).
-pub const VERSION_ESQUEMA: i64 = 2;
+/// FUENTE-UNICA-S6 raised it to 3 for the `sesiones` table (the session
+/// registry leaves `.sesiones/registro.jsonl` for the event store).
+pub const VERSION_ESQUEMA: i64 = 3;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -114,6 +116,18 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("huella", "FNV del texto"),
             Columna("sufijo", ".delivery u otro"),
             Columna("ts", "proyeccion"),
+        ],
+    ),
+    Objeto(
+        "sesiones",
+        "session registry (FUENTE-UNICA-S6: replaces registro.jsonl)",
+        &[
+            Columna("sesion", "session id (PK with rol)"),
+            Columna("rol", "role that launched (PK with sesion)"),
+            Columna("hash", "tree hash at launch"),
+            Columna("buzon", "mailbox, NULL for dev launches"),
+            Columna("harness", "launching harness"),
+            Columna("ts", "launch time"),
         ],
     ),
     Objeto(
@@ -227,6 +241,15 @@ CREATE TABLE IF NOT EXISTS recibos(
   huella TEXT NOT NULL,
   sufijo TEXT NOT NULL,
   ts TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sesiones(
+  sesion TEXT NOT NULL,
+  rol TEXT NOT NULL,
+  hash TEXT,
+  buzon TEXT,
+  harness TEXT,
+  ts TEXT NOT NULL,
+  PRIMARY KEY(sesion, rol)
 );
 ";
 

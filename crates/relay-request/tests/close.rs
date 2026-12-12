@@ -74,6 +74,9 @@ fn evento_mergeado() -> Vec<Evento> {
             head: sha('a'),
             actor: actor.clone(),
             en: en.clone(),
+            harness: None,
+            sesion: None,
+            nota: None,
         },
         Evento::EncoladaMerge {
             pedido: pedido.clone(),

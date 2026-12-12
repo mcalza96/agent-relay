@@ -197,6 +197,9 @@ fn all_events(verde: bool) -> Vec<Evento> {
             head: sha(),
             actor: a.clone(),
             en: t.clone(),
+            harness: None,
+            sesion: None,
+            nota: None,
         },
         Evento::EncoladaMerge {
             pedido: p.clone(),
