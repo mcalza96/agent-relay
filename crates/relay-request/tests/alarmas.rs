@@ -578,3 +578,15 @@ fn every_red_notice_is_one_short_line_naming_its_gate_row() {
         assert!(t.contains(&format!("relay gate_cola estado {id}")), "{t}");
     }
 }
+
+#[test]
+fn a_pr_merged_outside_the_queue_notifies_nobody() {
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "main-rojo", "m1");
+    let detalle = "PR #7 ya no está abierta (mergeada o cerrada fuera de la cola): sin gate";
+    assert!(alarma_merge_rojo(&root, &fila, "reemplazado", detalle, &m)
+        .unwrap()
+        .is_none());
+    assert!(sin_leer(&root, "PM-x").is_empty());
+    assert_eq!(*m.despertadas.borrow(), 0);
+}
