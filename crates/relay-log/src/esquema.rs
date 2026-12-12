@@ -94,6 +94,13 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("origen", "mensaje que abrio"),
             Columna("progreso_ts", "ultimo avance del objeto"),
             Columna("empujes", "empujes del escalon dev (COMPROMISO C3)"),
+            Columna(
+                "hechos",
+                "producer facts JSON for siguiente (COMPROMISO C4)",
+            ),
+            Columna("huella", "push fingerprint (COMPROMISO C4)"),
+            Columna("huella_n", "consecutive pushes with the same fingerprint"),
+            Columna("huella_ts", "when the last fingerprint push was counted"),
         ],
     ),
     Objeto(
@@ -205,6 +212,10 @@ CREATE TABLE IF NOT EXISTS encargos(
   origen TEXT,
   progreso_ts TEXT,
   empujes INTEGER NOT NULL DEFAULT 0,
+  hechos TEXT,
+  huella TEXT,
+  huella_n INTEGER NOT NULL DEFAULT 0,
+  huella_ts TEXT,
   PRIMARY KEY(para, id)
 );
 CREATE TABLE IF NOT EXISTS recibos(

@@ -323,6 +323,14 @@ fn a_red_pr_opens_a_pr_obligation_that_ack_does_not_close() {
     assert_eq!(e.para, "PM-x");
     assert_eq!(e.objeto.as_deref(), Some("pr:owner/app#7@abc"));
     assert_eq!(e.de, "mergear");
+    // COMPROMISO C4: the alarm text is the merged fact `siguiente` replays.
+    assert!(
+        e.hechos
+            .as_deref()
+            .is_some_and(|h| h.contains("merge rojo")),
+        "{:?}",
+        e.hechos
+    );
 
     // The ack only marks the message read: the obligation stays open.
     let buzon = Mailbox::new(&root, "PM-x").expect("mailbox");

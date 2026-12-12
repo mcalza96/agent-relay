@@ -458,7 +458,21 @@ fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
     let para = format!("dev-{ticket}");
     let cuando = local("%Y-%m-%d %H:%M %z");
     if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(root)) {
-        let _ = relay_log::encargos::abrir(&base, &para, uniq, pm, &cuando, Some(&objeto));
+        // COMPROMISO C4: through the single ensure point, never a direct
+        // open — a relaunch for the same ticket merges facts instead.
+        let facts = relay_avisos::siguiente::Hechos::default();
+        let _ = relay_avisos::encargos::asegurar_compromiso(
+            &base,
+            &relay_avisos::encargos::EnsureRequest {
+                holder: &para,
+                message_id: uniq,
+                sender: pm,
+                when: &cuando,
+                object: &objeto,
+                origin: "lanzador",
+                facts: &facts,
+            },
+        );
     }
 }
 

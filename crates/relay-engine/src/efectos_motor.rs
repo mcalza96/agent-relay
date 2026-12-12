@@ -36,8 +36,12 @@ impl Ejecutor for EfectosMotor<'_> {
         let cfg = crate::avisos_real::config_de(self.raiz);
         match cfg.compromiso {
             Some(c) => {
-                let (plazo_secs, n_dev) = c.valores();
-                Compromiso { plazo_secs, n_dev }
+                let (plazo_secs, n_dev, n_arriba) = c.valores();
+                Compromiso {
+                    plazo_secs,
+                    n_dev,
+                    n_arriba,
+                }
             }
             None => Compromiso::default(),
         }

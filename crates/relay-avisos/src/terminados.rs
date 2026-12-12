@@ -81,17 +81,29 @@ pub fn leer_registro(raiz: &Path) -> Vec<Lanzamiento> {
     out
 }
 
-/// A finished-dev send: the message id, or why it failed.
+/// Outcome of ensuring a finished dev's ticket commitment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resultado {
+    /// Message id the commitment is keyed by.
+    pub id: String,
+    /// True when this call opened the commitment (and notified the PM).
+    pub is_new: bool,
+}
+
+/// A finished-dev destination: mailboxes plus commitment rows.
 pub trait Destino {
-    /// Sends `texto` to `para`; opens the `ticket:<T>` obligation with it.
-    fn enviar(
+    /// Ensures `para` owes `objeto` (when valid), merging `hechos` into
+    /// the row; sends the rendered `accion` notice only when the
+    /// commitment is new.
+    fn asegurar(
         &mut self,
         para: &str,
-        texto: &str,
+        accion: &crate::siguiente::Accion,
+        hechos: &crate::siguiente::Hechos,
         cuando: &str,
         clave: &str,
         objeto: Option<&str>,
-    ) -> Result<String, Error>;
+    ) -> Result<Resultado, Error>;
 }
 
 /// Mailboxes plus the obligation rows, like the stuck-ticket pass.
@@ -101,15 +113,40 @@ pub struct Buzones<'a> {
 }
 
 impl Destino for Buzones<'_> {
-    fn enviar(
+    fn asegurar(
         &mut self,
         para: &str,
-        texto: &str,
+        accion: &crate::siguiente::Accion,
+        hechos: &crate::siguiente::Hechos,
         cuando: &str,
         clave: &str,
         objeto: Option<&str>,
-    ) -> Result<String, Error> {
-        let texto = crate::ruteo::marcado(texto);
+    ) -> Result<Resultado, Error> {
+        let valido = objeto.filter(|o| relay_log::encargos::objeto_valido(o));
+        if let Some(obj) = valido {
+            if let Some(existing) = relay_log::encargos::abierta_en(self.base, para, obj)? {
+                // COMPROMISO C4: the PM already owes this ticket (another
+                // producer ensured it): merge the fact, send nothing new.
+                crate::encargos::asegurar_compromiso(
+                    self.base,
+                    &crate::encargos::EnsureRequest {
+                        holder: para,
+                        message_id: "",
+                        sender: REMITENTE,
+                        when: cuando,
+                        object: obj,
+                        origin: "",
+                        facts: hechos,
+                    },
+                )?;
+                return Ok(Resultado {
+                    id: existing.id,
+                    is_new: false,
+                });
+            }
+        }
+        let sintetica = crate::siguiente::fila_sintetica(para, REMITENTE, cuando, objeto);
+        let texto = crate::ruteo::marcado(&crate::siguiente::texto(accion, &sintetica, "", ""));
         let r = Mailbox::new(self.raiz, para)?.send(&SendRequest {
             sender: REMITENTE,
             text: &texto,
@@ -117,17 +154,28 @@ impl Destino for Buzones<'_> {
             ticket: "",
             event: Some(clave),
         })?;
-        if r.duplicated {
-            return Ok(r.id);
-        }
-        if let Some(obj) = objeto.filter(|o| relay_log::encargos::objeto_valido(o)) {
-            relay_log::encargos::abrir(self.base, para, &r.id, REMITENTE, cuando, Some(obj))?;
-            self.base.execute(
-                "UPDATE encargos SET origen = 'terminado' WHERE para = ?1 AND id = ?2",
-                rusqlite::params![para, r.id],
-            )?;
-        }
-        Ok(r.id)
+        let Some(obj) = valido else {
+            return Ok(Resultado {
+                id: r.id,
+                is_new: !r.duplicated,
+            });
+        };
+        let asegurado = crate::encargos::asegurar_compromiso(
+            self.base,
+            &crate::encargos::EnsureRequest {
+                holder: para,
+                message_id: &r.id,
+                sender: REMITENTE,
+                when: cuando,
+                object: obj,
+                origin: "terminado",
+                facts: hechos,
+            },
+        )?;
+        Ok(Resultado {
+            id: asegurado.encargo.id,
+            is_new: asegurado.is_new && !r.duplicated,
+        })
     }
 }
 
@@ -284,15 +332,26 @@ pub fn pasar_terminados(
         } else {
             format!("commits {}", shas.join(" "))
         };
-        let texto = format!(
-            "[encargo] {nombre} {que}: {evidencia} | session {} | reported: {} | último mensaje: {}. Verifica y cierra o devuelve.{colgado}",
-            r.sesion, if reportada { "sí" } else { "no" }, ultimo_mensaje(&turno));
+        // COMPROMISO C4: the evidence becomes facts; `siguiente` words it.
+        let facts = crate::siguiente::Hechos {
+            finished_dev: Some(crate::siguiente::FinishedDev {
+                name: nombre.clone(),
+                phrase: que.to_string(),
+                evidence: evidencia,
+                session: r.sesion.clone(),
+                reported: reportada,
+                last_message: ultimo_mensaje(&turno),
+                hanging_note: colgado.clone(),
+            }),
+            ..Default::default()
+        };
         let objeto = r.ticket.as_deref().and_then(|t| {
             let obj = format!("ticket:{t}");
             relay_log::encargos::objeto_valido(&obj).then_some(obj)
         });
+        let accion = crate::siguiente::siguiente(objeto.as_deref(), &facts);
         let clave = format!("terminado:{}:{dia}", r.sesion);
-        match destino.enviar(&r.pm, &texto, &cuando, &clave, objeto.as_deref()) {
+        match destino.asegurar(&r.pm, &accion, &facts, &cuando, &clave, objeto.as_deref()) {
             Ok(_) => {
                 limpiar(raiz, &r.pm, &r.sesion, r.directorio.as_deref(), &cuando);
                 anotar(&cola.join(AVISO_DEV), &r.sesion);

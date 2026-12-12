@@ -42,6 +42,17 @@ pub struct Encargo {
     /// Pushes the dev rung has sent in the current quiet stretch
     /// (COMPROMISO C3): zero since the last progress.
     pub empujes: i64,
+    /// Producer facts as JSON (`relay_avisos::siguiente::Hechos`), merged by
+    /// every producer that ensured this commitment (COMPROMISO C4).
+    pub hechos: Option<String>,
+    /// Fingerprint of the last counted push (object + action + state,
+    /// COMPROMISO C4); `None` since the last progress.
+    pub huella: Option<String>,
+    /// Consecutive counted pushes with the same fingerprint and no progress.
+    pub huella_n: i64,
+    /// When the last fingerprint push was counted (`huella_ts` gate: one
+    /// count per quiet term).
+    pub huella_ts: Option<String>,
 }
 
 impl Encargo {
@@ -137,6 +148,10 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
         ("origen", "TEXT"),
         ("progreso_ts", "TEXT"),
         ("empujes", "INTEGER NOT NULL DEFAULT 0"),
+        ("hechos", "TEXT"),
+        ("huella", "TEXT"),
+        ("huella_n", "INTEGER NOT NULL DEFAULT 0"),
+        ("huella_ts", "TEXT"),
     ] {
         if !cols.iter().any(|c| c == col) {
             base.execute_batch(&format!("ALTER TABLE encargos ADD COLUMN {col} {tipo}"))?;
@@ -221,7 +236,8 @@ pub fn abierto(base: &Connection, quien: &str, id: &str) -> Result<bool, Error> 
 }
 
 /// Columns read into an [`Encargo`], in [`fila`]'s order.
-const COLUMNAS: &str = "para, id, de, abierta_ts, objeto, desde, head, progreso_ts, empujes";
+const COLUMNAS: &str =
+    "para, id, de, abierta_ts, objeto, desde, head, progreso_ts, empujes, hechos, huella, huella_n, huella_ts";
 
 fn fila(f: &rusqlite::Row<'_>) -> rusqlite::Result<Encargo> {
     Ok(Encargo {
@@ -234,6 +250,10 @@ fn fila(f: &rusqlite::Row<'_>) -> rusqlite::Result<Encargo> {
         head: f.get(6)?,
         progreso_ts: f.get(7)?,
         empujes: f.get(8)?,
+        hechos: f.get(9)?,
+        huella: f.get(10)?,
+        huella_n: f.get(11)?,
+        huella_ts: f.get(12)?,
     })
 }
 
@@ -266,7 +286,7 @@ pub fn responder(
     };
     if por_resultado(&e.para, &e.de, e.objeto.as_deref()).is_some() {
         base.execute(
-            "UPDATE encargos SET progreso_ts = ?3, empujes = 0 WHERE para = ?1 AND id = ?2",
+            "UPDATE encargos SET progreso_ts = ?3, empujes = 0, huella = NULL, huella_n = 0, huella_ts = NULL WHERE para = ?1 AND id = ?2",
             params![quien, id, ts],
         )?;
         return Ok(true);
@@ -278,7 +298,8 @@ pub fn responder(
 /// quiet clock restarts at `ts`.
 pub fn avanzar(base: &Connection, e: &Encargo, evento: i64, ts: &str) -> Result<(), Error> {
     base.execute(
-        "UPDATE encargos SET desde = ?3, progreso_ts = ?4, empujes = 0
+        "UPDATE encargos SET desde = ?3, progreso_ts = ?4, empujes = 0,
+           huella = NULL, huella_n = 0, huella_ts = NULL
           WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
         params![e.para, e.id, evento, ts],
     )?;
@@ -290,9 +311,52 @@ pub fn avanzar(base: &Connection, e: &Encargo, evento: i64, ts: &str) -> Result<
 /// survives passes until progress resets it ([`avanzar`], [`responder`]).
 pub fn empujar(base: &Connection, e: &Encargo, ts: &str) -> Result<(), Error> {
     base.execute(
-        "UPDATE encargos SET empujes = empujes + 1, progreso_ts = ?3
+        "UPDATE encargos SET empujes = empujes + 1, progreso_ts = ?3,
+           huella = NULL, huella_n = 0, huella_ts = NULL
           WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
         params![e.para, e.id, ts],
+    )?;
+    Ok(())
+}
+
+/// Store the merged producer facts (JSON) on an open row (COMPROMISO C4).
+pub fn fijar_hechos(base: &Connection, e: &Encargo, hechos: &str) -> Result<(), Error> {
+    base.execute(
+        "UPDATE encargos SET hechos = ?3 WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![e.para, e.id, hechos],
+    )?;
+    Ok(())
+}
+
+/// Count one push with fingerprint `huella` on `e` (COMPROMISO C4): the
+/// consecutive count restarts at 1 when the fingerprint changes and grows
+/// by one when it repeats with no progress in between. Returns the count.
+pub fn registrar_huella(
+    base: &Connection,
+    e: &Encargo,
+    huella: &str,
+    ts: &str,
+) -> Result<i64, Error> {
+    let n = if e.huella.as_deref() == Some(huella) {
+        e.huella_n + 1
+    } else {
+        1
+    };
+    base.execute(
+        "UPDATE encargos SET huella = ?3, huella_n = ?4, huella_ts = ?5
+          WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![e.para, e.id, huella, n, ts],
+    )?;
+    Ok(n)
+}
+
+/// Restart the fingerprint count after a climb (COMPROMISO C4): the next
+/// climb needs another run of identical pushes.
+pub fn reiniciar_huella(base: &Connection, e: &Encargo) -> Result<(), Error> {
+    base.execute(
+        "UPDATE encargos SET huella = NULL, huella_n = 0, huella_ts = NULL
+          WHERE para = ?1 AND id = ?2 AND cerrada_ts IS NULL",
+        params![e.para, e.id],
     )?;
     Ok(())
 }
