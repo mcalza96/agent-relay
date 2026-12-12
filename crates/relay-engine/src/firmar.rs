@@ -1,17 +1,17 @@
-//! RUST-61: signing binds the exact registered head (I3).
+//! Signing binds the exact registered head.
 //!
-//! Pure decision half of `scripts/worktree/approvals.py`: a `Firmada{head}`
-//! only exists when `head == pr.head`. The Python bridge gathers (receipts,
+//! Pure decision half of the approval check: a `Firmada{head}`
+//! only exists when `head == pr.head`. The gatherer brings (receipts,
 //! signature rows, mailbox roles, `misma_fusion` over git) and the binary
-//! decides; every recipe keeps the exact Spanish wording the Python rules
-//! used, so the ported tests pin the same text.
+//! decides; every recipe keeps the exact Spanish wording, so the pinned
+//! tests keep passing.
 
 use serde_json::{Map, Value};
 
-/// Signature roles, in mailbox order (`_ROLES`).
+/// Signature roles, in mailbox order.
 pub const ROLES: [&str; 2] = ["po", "tecnica"];
 
-/// First 12 hex chars, as the recipes show (`sha[:12]`).
+/// First 12 hex chars, as the recipes show.
 fn corto(sha: &str) -> &str {
     sha.get(..12).unwrap_or(sha)
 }
@@ -119,13 +119,13 @@ pub fn rol_firmante(requeridas: &[String], ocupados: &[String]) -> Result<String
         .ok_or_else(|| format!("firma {por} no exigida por la política de este PR"))
 }
 
-/// PO-TECNICO (`_rechazar_doble_firma`): one actor never signs twice for the
-/// same PR and SHA. `firma` is the verified `(harness, sesion)`; without it
-/// there is nothing to match (legacy rows). `requeridas` is the policy in
-/// force: an earlier signature under a role it does not require counts for
-/// nothing, so it is not a second signature (2026-12-08, #1302: signed as `po`
-/// before registering, when the policy still assumed UI, then the no-UI
-/// policy required `tecnica` and the same actor could never sign it).
+/// PO-TECNICO: one actor never signs twice for the same PR and SHA.
+/// `firma` is the verified `(harness, sesion)`; without it there is
+/// nothing to match (legacy rows). `requeridas` is the policy in force:
+/// an earlier signature under a role it does not require counts for
+/// nothing, so it is not a second signature (a signature as `po` before
+/// registering, when the policy still assumed UI, left the same actor
+/// unable to sign `tecnica` under the no-UI policy).
 pub fn doble_firma(
     filas: &[Map<String, Value>],
     pr: u64,
@@ -215,8 +215,7 @@ pub fn exigir(e: &Exigir) -> Result<Vec<FirmaUsada>, String> {
                 .is_some_and(|p| ROLES.contains(&p))
         })
         .collect();
-    // Exact rows, first-seen order per role (later duplicates overwrite,
-    // as the Python dict does).
+    // Exact rows, first-seen order per role (later duplicates overwrite).
     let mut exactas: Vec<(String, Map<String, Value>)> = Vec::new();
     for fila in &filas {
         let por = fila.get("por").and_then(Value::as_str).unwrap_or_default();

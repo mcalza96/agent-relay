@@ -50,8 +50,8 @@ pub struct Proyeccion {
     pub candidatos: Vec<Candidato>,
     /// Tickets closed for launching (`closed` rows, archived).
     pub cerrados: BTreeSet<String>,
-    /// Terminal `dropped` rows: excluded from deps like `cerrados` (Python's
-    /// `cerrados_lanzar`), but still reported as candidates when open.
+    /// Terminal `dropped` rows: excluded from deps like `cerrados`, but
+    /// still reported as candidates when open.
     pub dropped: BTreeSet<String>,
     /// Managed mailboxes (`PM-…`).
     pub pms: Vec<String>,
@@ -61,13 +61,13 @@ pub struct Proyeccion {
     pub integrados: BTreeMap<String, BTreeSet<String>>,
     /// `registros por línea`: files that never clash nor freeze.
     pub registros_linea: BTreeSet<String>,
-    /// Machine quota (`records.puede_lanzar`) resolved by the feeder.
+    /// Machine quota resolved by the feeder.
     pub cupo: Cupo,
     /// Margin warnings by ticket (`frontera.txt` R5); informational only.
     pub alertas: BTreeMap<String, Vec<String>>,
 }
 
-/// Machine quota (`records.puede_lanzar`) resolved by the feeder.
+/// Machine quota resolved by the feeder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cupo {
     /// Whether the machine (and fair share) still admits launches.
@@ -97,11 +97,10 @@ pub struct Fila {
 
 /// The query: every candidate with its launch motive (`None` = launchable).
 ///
-/// The order of checks mirrors `board/launchable.py::_evaluar_con_indice`:
-/// «NO lanzar», open request, lane owner, previous part, deps, `espera:`,
+/// The order of checks: «NO lanzar», open request, lane owner, previous part, deps, `espera:`,
 /// freeze. The quota applies last, over the launchable rows;
 /// any quota reason starting with `sin cupo` reads exactly `sin cupo`
-/// (the fair-share text survives intact), like `lanzables()` in Python.
+/// (the fair-share text survives intact).
 #[must_use]
 pub fn evaluar(proyeccion: &Proyeccion) -> Vec<Fila> {
     let mut filas = evaluar_sin_cupo(proyeccion);

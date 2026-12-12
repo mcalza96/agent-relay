@@ -1,7 +1,6 @@
-//! RUST-60: the content rules of `dev_worktree entregar`, ported from
-//! `worktree/delivery.py`. Every rule runs and every failure is reported at
-//! once (ENTREGAR-REVISAR). Messages keep the Python wording: devs and PMs
-//! read them, and the Python tests pin them.
+//! The content rules of `dev_worktree entregar`. Every rule runs and
+//! every failure is reported at once (ENTREGAR-REVISAR). Messages keep
+//! their wording: devs and PMs read them, and the tests pin them.
 
 use crate::proyeccion::tickets::ruta_ticket;
 use relay_git::arbol::{Git, GitCli};
@@ -155,7 +154,7 @@ pub fn named(text: &str) -> Vec<String> {
     out
 }
 
-/// Every blocking content rule, in the Python order; one error line per
+/// Every blocking content rule, in order; one error line per
 /// failure.
 pub fn rules(git: &dyn Git, d: &Delivery) -> Vec<String> {
     let changed = changed(git, d);
@@ -165,15 +164,15 @@ pub fn rules(git: &dyn Git, d: &Delivery) -> Vec<String> {
         .collect()
 }
 
-/// Suffix of every worktree delivery refusal (same literal as the Python step).
+/// Suffix of every worktree delivery refusal.
 const SUFIJO_REGLAS: &str =
     "corrige en este worktree, haz commit y vuelve a entregar; no es una ronda nueva";
-/// Tailed lines of a red rules output (Python's `ULTIMAS_LINEAS`).
+/// Tailed lines of a red rules output.
 const COLA_REGLAS: usize = 20;
 
 /// Failing `modulo.test` of a unittest run (`FAIL: test (module)`), kept
-/// only when the `FAILED (...)` summary counts them all (like Python:
-/// `fallos` is set only when the summary exists and the count covers it).
+/// only when the `FAILED (...)` summary counts them all (`fallos` is set
+/// only when the summary exists and the count covers it).
 fn fallos_reglas(salida: &str) -> Option<Vec<String>> {
     let mut hallados = Vec::new();
     for linea in salida.lines() {
