@@ -268,9 +268,10 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     // failed for lack of it. The queue row of this PR and head decides in
     // the same step: a wait or red for lack of signature goes back to the
     // queue (only then is `merge-encolado` reported); a live row picks the
-    // signature up when its run starts; a red for another motive stays.
-    // Either way the signature alone reports no `merge_auto`.
+    // signature up when its run starts and reports `en-cola`; a red for
+    // another motive stays; no row runs the normal auto-merge.
     let cola_gestion = a.root.parent().unwrap_or(a.root);
+    let mut already_queued: Option<String> = None;
     let auto = match reencolar_por_firma(cola_gestion, a.pr, a.sha, ahora_ts, &fecha)
         .map_err(|e| e.to_string())?
     {
@@ -278,7 +279,11 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
             crate::merge_encolar::despertar_drenador(cola_gestion, a.relay);
             Some(Resultado::Encolado(id))
         }
-        FirmaFila::Viva(_) | FirmaFila::RojaOtra(_) => None,
+        FirmaFila::Viva(id) => {
+            already_queued = Some(id);
+            None
+        }
+        FirmaFila::RojaOtra(_) => None,
         FirmaFila::Nada => merge_si_cumple(&Auto {
             root: a.root,
             pr: a.pr,
@@ -290,6 +295,11 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     };
     if let Some(r) = &auto {
         fila.insert("merge_auto".into(), resultado_json(r));
+    } else if let Some(id) = &already_queued {
+        fila.insert(
+            "merge_auto".into(),
+            json!({"estado": "en-cola", "gate_pedido": id}),
+        );
     }
     let completa_sin_ui = || {
         firma_nativa::juzgar(&Juicio {
