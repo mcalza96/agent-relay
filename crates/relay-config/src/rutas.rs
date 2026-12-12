@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use relay_core::entorno::{Entorno, Sistema};
 
-use crate::proyecto::{self, ProyectoConfig};
+use crate::proyecto::{self, ProyectoConfig, RUTA_CONFIG, RUTA_LOCAL, RUTA_RESERVA};
 use crate::roles;
 
 fn real(p: &Path) -> PathBuf {
@@ -193,4 +193,129 @@ pub fn repo_de_registro(gestion: &Path, casa: &Path) -> Option<String> {
         let g = real(Path::new(&e.gestion));
         (g == real_gestion && !e.repo.is_empty()).then(|| e.repo.clone())
     })
+}
+
+/// Ticket file (`<gestion>/*/tickets/<ticket>.md`), first in path order, if
+/// any. Any direct child holding `tickets/<ticket>.md` counts: in a real
+/// gestion only `epic-*` dirs hold one.
+#[must_use]
+pub fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
+    let mut hallados: Vec<PathBuf> = std::fs::read_dir(gestion)
+        .ok()?
+        .flatten()
+        .map(|e| e.path().join("tickets").join(format!("{ticket}.md")))
+        .filter(|p| p.is_file())
+        .collect();
+    hallados.sort();
+    hallados.into_iter().next()
+}
+
+/// Mailbox root of a gestion (`<gestion>/inbox`).
+#[must_use]
+pub fn raiz_inbox(gestion: &Path) -> PathBuf {
+    gestion.join("inbox")
+}
+
+/// Inbox of the declared gestion of `project`.
+#[must_use]
+pub fn inbox_de(project: &Path) -> PathBuf {
+    gestion_declarada(project).join("inbox")
+}
+
+/// Legacy thresholds filename: a dir holding it is its own gestion.
+pub const ARCHIVO_UMBRALES: &str = "umbrales.json";
+
+/// Directory whose config governs `desde`: from a file its dirname, then up
+/// while no config file names it; the git checkout holding it is still
+/// checked, nothing above it is.
+#[must_use]
+pub fn resolver_base(desde: &Path) -> PathBuf {
+    let mut nivel = if desde.is_file() {
+        desde
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| desde.to_path_buf())
+    } else {
+        desde.to_path_buf()
+    };
+    loop {
+        if [RUTA_CONFIG, RUTA_LOCAL, RUTA_RESERVA]
+            .iter()
+            .any(|nombre| nivel.join(nombre).is_file())
+        {
+            return nivel;
+        }
+        if nivel.join(".git").exists() {
+            return nivel;
+        }
+        match nivel.parent() {
+            Some(padre) => nivel = padre.to_path_buf(),
+            None => return nivel,
+        }
+    }
+}
+
+/// Management dir of `desde` for the legacy thresholds file: an inbox belongs
+/// to its parent, a dir holding `umbrales.json` is its own, otherwise the
+/// config dir governs.
+#[must_use]
+pub fn dir_gestion(desde: &Path) -> PathBuf {
+    let abs = if desde.is_file() {
+        desde
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| desde.to_path_buf())
+    } else {
+        desde.to_path_buf()
+    };
+    if abs.file_name().is_some_and(|n| n == "inbox") {
+        abs.parent().map(Path::to_path_buf).unwrap_or(abs.clone())
+    } else if abs.join(ARCHIVO_UMBRALES).is_file() {
+        abs
+    } else {
+        resolver_base(desde)
+    }
+}
+
+/// A relative `head/rest` whose head is a gestion folder absent from the
+/// worktree becomes absolute under gestion; anything else passes through.
+#[must_use]
+pub fn rutas_de_gestion(texto: &str, gestion: &str, worktree: &str) -> String {
+    let cs: Vec<char> = texto.chars().collect();
+    let mut out = String::with_capacity(texto.len());
+    let mut i = 0;
+    while i < cs.len() {
+        let previo_libre = i == 0 || {
+            let p = cs[i - 1];
+            !(relay_core::texto::es_palabra(p) || matches!(p, '/' | '.' | '~' | ':' | '-'))
+        };
+        if previo_libre && (cs[i].is_ascii_alphanumeric() || cs[i] == '_') {
+            let mut j = i + 1;
+            while j < cs.len()
+                && (relay_core::texto::es_palabra(cs[j]) || matches!(cs[j], '.' | '-'))
+            {
+                j += 1;
+            }
+            if j < cs.len() && cs[j] == '/' {
+                let cabeza: String = cs[i..j].iter().collect();
+                let mut k = j + 1;
+                while k < cs.len() && !(cs[k].is_whitespace() || "`'\")]".contains(cs[k])) {
+                    k += 1;
+                }
+                let ruta: String = cs[i..k].iter().collect();
+                if Path::new(gestion).join(&cabeza).is_dir()
+                    && !Path::new(worktree).join(&cabeza).exists()
+                {
+                    out.push_str(&format!("{}/{ruta}", gestion.trim_end_matches('/')));
+                } else {
+                    out.push_str(&ruta);
+                }
+                i = k;
+                continue;
+            }
+        }
+        out.push(cs[i]);
+        i += 1;
+    }
+    out
 }
