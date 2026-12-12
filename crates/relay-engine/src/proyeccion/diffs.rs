@@ -1,4 +1,4 @@
-//! File effects the gather needs from git (D4: CLI `git`, typed outputs).
+//! File effects the gather needs from git (CLI `git`, typed outputs).
 
 #![forbid(unsafe_code)]
 
@@ -7,7 +7,7 @@ use std::path::Path;
 use relay_git::Git;
 use relay_request::lineas::{GitCliLinea, GitLinea};
 
-/// File effects the gather needs from git (D4: CLI `git`, typed outputs).
+/// File effects the gather needs from git (CLI `git`, typed outputs).
 pub trait Diffs {
     /// `git diff --name-only --no-renames <rango>` (empty when git fails).
     fn nombres(&self, repo: &str, rango: &str) -> Vec<String>;

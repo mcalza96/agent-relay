@@ -46,7 +46,8 @@ pub fn leer_lineas<D: Diffs>(root: &Path, diffs: &D) -> Vec<LineaAbierta> {
             .get("base")
             .and_then(|v| v.as_str())
             .map(str::to_string);
-        let activa = linea_activa(proyecto, rama, base.as_deref(), diffs);
+        let activa =
+            relay_request::lineas::linea_activa(proyecto, rama, base.as_deref(), &PorDiffs(diffs));
         lineas.push(LineaAbierta {
             nombre: nombre.to_string(),
             pm: pm.to_string(),
@@ -72,16 +73,6 @@ impl<D: Diffs> relay_request::lineas::GitLinea for PorDiffs<'_, D> {
     fn principal(&self, repo: &str) -> Option<String> {
         self.0.principal(repo)
     }
-}
-
-/// Liveness of a line (`relay_request::lineas::linea_activa`) over `Diffs`.
-pub(crate) fn linea_activa<D: Diffs>(
-    proyecto: &str,
-    rama: &str,
-    base: Option<&str>,
-    diffs: &D,
-) -> bool {
-    relay_request::lineas::linea_activa(proyecto, rama, base, &PorDiffs(diffs))
 }
 
 /// Managed mailboxes: `PM-*` files plus session keys.

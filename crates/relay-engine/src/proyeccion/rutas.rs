@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// `receipt_contract.ruta_normal` + relativization against the repo.
+/// Path normalization plus relativization against the repo.
 pub fn ruta_relativa(ruta: &str, repo: &Path) -> String {
     let limpia = ruta_normal(ruta);
     if !limpia.starts_with('/') {

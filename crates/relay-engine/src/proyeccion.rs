@@ -1,11 +1,11 @@
-//! Projection gather (RUST-52): the gestion files as [`Proyeccion`].
+//! Projection gather: the gestion files as [`Proyeccion`].
 //!
 //! Everything read here is file-visible: STATUS tables, ticket headers,
 //! the launch queue, line records, receipts, freezes and the registry.
-//! Harness-live states (dev processes, gate flights) resolve to the same
-//! fail-closed values Python uses when its port is unreachable, so the
-//! native query never launches what the file state forbids. Git goes through
-//! [`Diffs`], injected like every other effect.
+//! Harness-live states resolve to the same fail-closed values when its
+//! port is unreachable, so the native query never launches what the
+//! file state forbids. Git goes through [`Diffs`], injected like every
+//! other effect.
 
 #![forbid(unsafe_code)]
 
