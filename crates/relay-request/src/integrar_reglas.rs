@@ -15,6 +15,19 @@ pub const IDENTIDAD: [&str; 7] = [
     "session",
 ];
 
+/// The receipt contradicts its launch: an identity field present in both
+/// and different. A field absent from the receipt is damage, not a
+/// contradiction (2026-12-12: every launch since FUENTE-UNICA-R6 left its
+/// receipt without `session` until the launcher fix), and the launch
+/// record, which still holds it, stays the reference.
+#[must_use]
+pub fn identidad_contradice(entry: &Value, data: &Value) -> bool {
+    IDENTIDAD.iter().any(|k| {
+        data.get(*k)
+            .is_some_and(|v| entry.get(*k).is_some_and(|e| v != e))
+    })
+}
+
 fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -25,7 +38,7 @@ fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
 /// # Errors
 /// The rejection text the PM reads.
 pub fn previas<'a>(entry: &'a Value, data: &Value) -> Result<&'a str, String> {
-    if IDENTIDAD.iter().any(|k| data.get(*k) != entry.get(*k)) {
+    if identidad_contradice(entry, data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
     if texto(data, "status") != "delivered" {
@@ -123,6 +136,17 @@ mod tests {
         let mut data = entry.clone();
         data["status"] = json!("delivered");
         (entry, data)
+    }
+
+    #[test]
+    fn an_identity_field_absent_from_the_receipt_is_not_a_contradiction() {
+        let (entry, mut data) = par();
+        if let Some(o) = data.as_object_mut() {
+            o.remove("session");
+        }
+        assert!(!identidad_contradice(&entry, &data));
+        data["branch"] = json!("otra");
+        assert!(identidad_contradice(&entry, &data));
     }
 
     #[test]
