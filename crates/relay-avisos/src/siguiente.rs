@@ -47,6 +47,10 @@ pub enum Stuck {
     Launchable,
     /// The last launch was blocked; detail is `"{request} ({error})"`.
     BlockedLaunch(String),
+    /// An open dependency (`Y`, as `lanzables` words it) blocks the
+    /// ticket: the holder cannot act until it enters main
+    /// (COMPROMISO-C2 criterion 5).
+    WaitingDependency(String),
 }
 
 impl Stuck {
@@ -58,6 +62,7 @@ impl Stuck {
             Stuck::NoPmOwner => "sin-pm",
             Stuck::Launchable => "lanzable",
             Stuck::BlockedLaunch(_) => "bloqueado",
+            Stuck::WaitingDependency(_) => "espera-dep",
         }
     }
 }
@@ -159,6 +164,8 @@ pub enum Accion {
     DevFinished { finished: FinishedDev },
     /// A quiet PR: register, sign or merge, per its step.
     QuietPr(QuietPr),
+    /// An open dependency blocks the ticket: wait for `waiting_on`.
+    WaitingDependency { ticket: String, waiting_on: String },
     /// Launchable and nobody launched it.
     Launchable { ticket: String },
     /// A ticket nobody is working on: launch, rescope or drop.
@@ -205,6 +212,12 @@ pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
         Some(Stuck::NoPmOwner) => {
             return Accion::NoPmOwner {
                 ticket: ticket_de(objeto),
+            };
+        }
+        Some(Stuck::WaitingDependency(espera)) => {
+            return Accion::WaitingDependency {
+                ticket: ticket_de(objeto),
+                waiting_on: espera.clone(),
             };
         }
         Some(Stuck::Launchable) | None => {}
@@ -333,6 +346,10 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
                 step = texto_paso(&q.step),
             )
         }
+        Accion::WaitingDependency { ticket, waiting_on } => format!(
+            "[encargo] {ticket}: espera {waiting_on}: dependencia abierta; \
+             el compromiso queda quieto hasta que entre a main."
+        ),
         Accion::Launchable { ticket } => format!(
             "[encargo] {ticket}: está lanzable y nadie lo lanzó: lánzalo, \
              o responde por qué espera."

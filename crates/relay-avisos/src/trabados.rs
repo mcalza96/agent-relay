@@ -55,6 +55,14 @@ pub fn de_lanzables(filas: &[Fila], tecnica: &str) -> Vec<Trabado> {
             Some(m) if m.starts_with("sin PM dueño") => {
                 ("sin-pm", crate::siguiente::Stuck::NoPmOwner)
             }
+            // COMPROMISO-C2 criterion 5: an open dependency is a fact to
+            // merge (the pass stays quiet), never a notice to send.
+            Some(m) if m.starts_with("dependencia abierta: ") => (
+                "espera-dep",
+                crate::siguiente::Stuck::WaitingDependency(
+                    m["dependencia abierta: ".len()..].trim().to_string(),
+                ),
+            ),
             _ => continue,
         };
         let para = match (&f.pm, clase) {
@@ -137,6 +145,25 @@ pub fn abrir(
             stuck: Some(t.stuck.clone()),
             ..Default::default()
         };
+        // COMPROMISO-C2 criterion 5: a ticket waiting on an open
+        // dependency merges its waiting fact silently — no notice now,
+        // and the ladder pass stays quiet while the fact stands.
+        if matches!(t.stuck, crate::siguiente::Stuck::WaitingDependency(_)) {
+            let message_id = format!("espera-dep:{}", t.ticket);
+            crate::compromiso::asegurar_compromiso(
+                base,
+                &crate::compromiso::EnsureRequest {
+                    holder: &t.para,
+                    message_id: &message_id,
+                    sender: de,
+                    when: cuando,
+                    object: &objeto,
+                    origin: "espera-dep",
+                    facts: &hechos,
+                },
+            )?;
+            continue;
+        }
         if relay_log::compromiso::abierta_en(base, &t.para, &objeto)?.is_some() {
             crate::compromiso::asegurar_compromiso(
                 base,

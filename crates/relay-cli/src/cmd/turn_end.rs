@@ -152,6 +152,16 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
     let gestion = inbox.parent().unwrap_or(inbox);
     for e in abiertas.into_iter().filter(|e| e.objeto.is_some()) {
         let objeto = e.objeto.as_deref().unwrap_or("");
+        // COMPROMISO-C2 criterion 5: a ticket waiting on an open
+        // dependency holds no turn — `siguiente` says `espera Y` and the
+        // commitment stays quiet (`compromiso mios` still lists it).
+        let hechos = relay_avisos::siguiente::hechos_de(&e);
+        if matches!(
+            relay_avisos::siguiente::siguiente(e.objeto.as_deref(), &hechos),
+            relay_avisos::siguiente::Accion::WaitingDependency { .. }
+        ) {
+            continue;
+        }
         if tiene_trabajo(&base, gestion, objeto) {
             continue;
         }
@@ -561,6 +571,35 @@ mod tests {
     fn the_second_stop_of_the_same_turn_never_injects() {
         let dir = encargo_inbox("T-1", Some("ticket:T-1"));
         assert_eq!(por_compromiso(dir.path(), "PM-x", true), None);
+    }
+
+    /// COMPROMISO-C2 criterion 5: a ticket waiting on an open dependency
+    /// holds no turn (`espera Y`, no push).
+    #[test]
+    fn a_commitment_waiting_on_a_dependency_holds_no_turn() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = relay_log::conectar(&relay_log::ruta_db(dir.path())).expect("db");
+        let hechos = relay_avisos::siguiente::Hechos {
+            stuck: Some(relay_avisos::siguiente::Stuck::WaitingDependency(
+                "FUENTE-UNICA-R4".to_string(),
+            )),
+            ..Default::default()
+        };
+        relay_avisos::compromiso::asegurar_compromiso(
+            &base,
+            &relay_avisos::compromiso::EnsureRequest {
+                holder: "PM-x",
+                message_id: "M-1",
+                sender: "tablero",
+                when: ENCARGO_TS,
+                object: "ticket:T-1",
+                origin: "tablero",
+                facts: &hechos,
+            },
+        )
+        .expect("ensure");
+        drop(base);
+        assert_eq!(por_compromiso(dir.path(), "PM-x", false), None);
     }
 
     #[test]

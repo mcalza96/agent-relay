@@ -469,6 +469,19 @@ fn pasar_compromisos(
             }
             Movimiento::Quieto => {}
         }
+        // COMPROMISO-C2 criterion 5: a ticket waiting on an open
+        // dependency (`siguiente` = `espera Y`) neither pushes nor
+        // escalates; the row stays quiet until Y enters main, when a
+        // fresh producer fact overwrites the waiting one.
+        {
+            let hechos = crate::siguiente::hechos_de(&e);
+            if matches!(
+                crate::siguiente::siguiente(e.objeto.as_deref(), &hechos),
+                crate::siguiente::Accion::WaitingDependency { .. }
+            ) {
+                continue;
+            }
+        }
         // COMPROMISO C3: a holder nobody can reach closes instead of
         // climbing to the owner in vain. The ticket's debt is not lost:
         // the PM that owns its board row takes a commitment on it.
