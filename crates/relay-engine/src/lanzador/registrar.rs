@@ -152,7 +152,12 @@ pub fn registrar(
             .and_then(Value::as_str)
             .unwrap_or("lanzado"),
     );
-    if !["encolado", "en_gate"].contains(&estado) {
+    // The table holds one row per id: while the launcher owns the claim,
+    // that row is the claim (`launching`), not the queued `.delivery`
+    // (FUENTE-UNICA-R6 moved this read to the table; 2026-12-12 every launch
+    // lost its session to this guard and identity checks refused the
+    // deliveries).
+    if !["encolado", "queued", "launching", "en_gate"].contains(&estado) {
         return Err(format!("transición {estado} → lanzado no permitida"));
     }
     let mut nuevo = vigente.as_object().cloned().unwrap_or_default();
