@@ -316,7 +316,7 @@ fn a_pending_discard_projects_the_marker_to_the_table() {
     let m = Mundo::nuevo();
     let id = "T-9--PM-a--001";
     let _ = en_cola(&m, &format!("{id}.json"), "pending");
-    let (code, v, err) = m.descartar(id, "ya no");
+    let (code, v, err) = m.descartar(id, "premisa-falsa");
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "discarded");
     let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
@@ -332,7 +332,7 @@ fn a_pending_discard_projects_the_marker_to_the_table() {
     .unwrap();
     assert_eq!(
         (archivo["status"].as_str(), archivo["motivo"].as_str()),
-        (Some("discarded"), Some("ya no"))
+        (Some("discarded"), Some("premisa-falsa"))
     );
 }
 
