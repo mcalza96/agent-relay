@@ -773,11 +773,8 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         let Some(gestion) = self.gestion.as_deref() else {
             return false;
         };
-        let libro = gestion.join(".sesiones").join("gates.jsonl");
-        std::fs::read_to_string(&libro)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        relay_log::gate::rows_for(gestion)
+            .iter()
             .filter(|fila| fila.get("etapa").and_then(Value::as_str) == Some("entrega"))
             .filter(|fila| fila.get("sha").and_then(Value::as_str) == Some(commit))
             .filter(|fila| fila.get("proyecto").and_then(Value::as_str) == Some(base.as_str()))

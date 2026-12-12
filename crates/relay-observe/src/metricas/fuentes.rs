@@ -5,7 +5,7 @@
 //! `sin dato`, it never estimates.
 
 use super::fecha::Ts;
-use super::mensajes::{leer_mensajes, leer_rollback, lineas_json, Mensaje};
+use super::mensajes::{leer_mensajes, leer_rollback, Mensaje};
 use super::{Gh, Ventana};
 use relay_git::Git;
 use serde_json::Value;
@@ -27,7 +27,7 @@ pub struct Merge {
     pub entrega: Option<Value>,
 }
 
-/// A row of `.sesiones/gates.jsonl` with its parsed start.
+/// A gate event row with its parsed start.
 #[derive(Debug, Clone)]
 pub struct Gate {
     pub ts: Option<Ts>,
@@ -81,6 +81,9 @@ pub fn texto_de(v: Option<&Value>) -> String {
 /// Every delivery receipt: the live table first, the files only for gap
 /// ids (FUENTE-UNICA-R1). Without an event DB the files answer, exactly
 /// like the old live-only walk on fixtures without archived receipts.
+/// A database that exists but holds no live receipts yet (for example one
+/// created by a gate event, FUENTE-UNICA-S5) also leaves the files
+/// answering: the table has nothing to vote with.
 fn leer_entregas(gestion: &Path) -> Vec<Value> {
     let inbox = gestion.join("inbox");
     let db = inbox.join(".relay").join("eventos.db");
@@ -91,12 +94,14 @@ fn leer_entregas(gestion: &Path) -> Vec<Value> {
                     .iter()
                     .filter_map(|id| relay_core::ids::PedidoId::nuevo(id).ok())
                     .collect();
-                if let Ok(lote) = relay_log::mostrar_recibos(Some(&base), &inbox, &ids) {
-                    return lote
-                        .into_values()
-                        .flatten()
-                        .filter(Value::is_object)
-                        .collect();
+                if !ids.is_empty() {
+                    if let Ok(lote) = relay_log::mostrar_recibos(Some(&base), &inbox, &ids) {
+                        return lote
+                            .into_values()
+                            .flatten()
+                            .filter(Value::is_object)
+                            .collect();
+                    }
                 }
             }
         }
@@ -274,7 +279,7 @@ impl Fuentes {
         let repo = repo
             .map(Path::to_path_buf)
             .or_else(|| repo_desde_entregas(gestion, &entregas));
-        let gates = lineas_json(&gestion.join(".sesiones").join("gates.jsonl"))
+        let gates = relay_log::gate::rows_for(gestion)
             .into_iter()
             .map(|dato| Gate {
                 ts: dato.get("inicio").and_then(Ts::de_valor),

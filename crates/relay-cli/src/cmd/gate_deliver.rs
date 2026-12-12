@@ -2,7 +2,7 @@
 //! GATE-FULL-NATIVE): the delivery selection and the full suite, native.
 //!
 //! Both run over the head in a clean tree (temporary or warm) and record one
-//! row in `<gestion>/.sesiones/gates.jsonl`. `full` takes `--stage`,
+//! `gate.finished` event in `eventos.db`. `full` takes `--stage`,
 //! `--reason` and `--regate`; a tree already green records a `cache` row.
 //! The run output goes to stdout; `--out FILE` receives the outcome as JSON.
 //! Exit: 0 green, 1 red, 3 timeout, 4 no results, 2 usage or configuration.
@@ -14,7 +14,8 @@ use std::path::PathBuf;
 const USAGE: &str = "usage: relay gate deliver --project DIR --gestion DIR --head SHA \
 [--base REF] [--ticket ID] [--pr N] [--gate-base SHA] [--class C] [--wait S] [--sha-dev SHA] [--out FILE]
        relay gate full --project DIR --gestion DIR --head SHA [--stage S] [--reason R] [--regate R] \
-[--ticket ID] [--pr N] [--gate-base REF] [--class C] [--wait S] [--sha-dev SHA] [--out FILE]";
+[--ticket ID] [--pr N] [--gate-base REF] [--class C] [--wait S] [--sha-dev SHA] [--out FILE] \
+[--candados-ok MOTIVO]";
 
 fn option(args: &[String], name: &str) -> Option<String> {
     args.iter()
@@ -55,6 +56,7 @@ pub fn ejecutar(args: &[String], full: bool) -> i32 {
             reason: option(args, "--reason"),
             regate: option(args, "--regate"),
             sha_dev: option(args, "--sha-dev"),
+            candados_ok: option(args, "--candados-ok"),
             seleccion_desde: None,
         };
         delivery::full(&req, &GitCli, &tool)

@@ -1,30 +1,22 @@
-//! Gate book: one line per finished run, as an event.
+//! Gate book: one finished run, as an event.
 //!
-//! `GateFinished` is the fact; `gates.jsonl` is a lightweight projection that
-//! `relay-log` writes for the remaining Python readers. The event carries no
-//! clock or order: the engine adds them when recording it.
+//! `GateFinished` is the in-memory fact. It is recorded as a
+//! `gate.finished` event in `eventos.db` through `relay-log` (the single
+//! writer); no file carries gate results any more, and retention over the
+//! events is a query criterion (`relay_log::gate_rows_since`), not a
+//! second archive copy.
 
 use relay_core::ids::ArbolId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
 
 use crate::delivery;
 use crate::evidencia::{rojo_real, FilaJuez};
 use crate::verdict::{to_result, Verdict};
-use crate::{Error, Origin};
+use crate::Origin;
 
-/// Stable type name of the event in the record.
-pub const KIND: &str = "gate.finished";
-
-/// Days of history the live book keeps; older rows archive on `append`.
-pub const RETENTION_DAYS: u64 = 7;
-/// Seconds in a day, for the retention cutoff.
-const DAY_SECS: u64 = 24 * 60 * 60;
-/// Archive next to the live book; hot readers never open it.
-pub const ARCHIVE_NAME: &str = "gates-archivo.jsonl";
+/// Stable type name of the event in the record (owned by `relay-log`).
+pub const KIND: &str = relay_log::gate::TIPO;
 
 /// One gate finished over a tree, with verdict and origin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,9 +29,6 @@ pub struct GateFinished {
     /// Full run, cache from another tree or incremental run.
     pub origin: Origin,
     /// Seconds since epoch when the engine recorded the event (retention key).
-    ///
-    /// Missing on legacy lines (`default`): they archive verbatim on the next
-    /// pass, so nothing is ever lost.
     #[serde(default)]
     pub recorded_at: u64,
 }
@@ -49,25 +38,6 @@ impl GateFinished {
     #[must_use]
     pub const fn kind() -> &'static str {
         KIND
-    }
-}
-
-/// Whether a raw book line falls inside the retention window.
-///
-/// The stamp comes from the serialized `recorded_at`; lines without one
-/// (legacy or broken) count as old: they archive, never drop.
-fn is_recent(line: &str, cutoff: u64) -> bool {
-    serde_json::from_str::<serde_json::Value>(line)
-        .ok()
-        .and_then(|value| value.get("recorded_at")?.as_u64())
-        .is_some_and(|stamped| stamped >= cutoff)
-}
-
-/// Archive path in the same directory as the live book.
-fn archive_next_to(path: &Path) -> std::path::PathBuf {
-    match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.join(ARCHIVE_NAME),
-        _ => std::path::PathBuf::from(ARCHIVE_NAME),
     }
 }
 
@@ -108,163 +78,14 @@ impl Book {
         &self.events
     }
 
-    /// Read events from a `.jsonl`; unreadable lines are never guessed.
-    pub fn read(path: &Path) -> Result<Self, Error> {
-        let file = match File::open(path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::new()),
-            Err(e) => {
-                return Err(Error::Io {
-                    path: path.display().to_string(),
-                    reason: e.to_string(),
-                })
-            }
-        };
-        let mut events = Vec::new();
-        for line in BufReader::new(file).lines() {
-            let line = line.map_err(|e| Error::Io {
-                path: path.display().to_string(),
-                reason: e.to_string(),
-            })?;
-            if line.trim().is_empty() {
-                continue;
-            }
-            match serde_json::from_str::<GateFinished>(&line) {
-                Ok(event) => events.push(event),
-                Err(_) => continue, // a verdict is never guessed
-            }
-        }
-        Ok(Self { events })
-    }
-
-    /// Append events to the on-disk book, keeping only recent rows live.
-    ///
-    /// Every call enforces the retention window: rows older than
-    /// [`RETENTION_DAYS`] move verbatim to `gates-archivo.jsonl` in the same
-    /// directory, and the live file keeps the rest plus the new events.
-    /// Unparseable or stampless lines count as old (they archive, never drop).
-    /// The archive is written before the live file is replaced, so a crash in
-    /// between duplicates at worst and never loses a row. Hot readers only
-    /// open the live file.
-    pub fn append(&self, path: &Path) -> Result<(), Error> {
-        let cutoff =
-            relay_core::entorno::epoch_now_secs().saturating_sub(RETENTION_DAYS * DAY_SECS);
-        let existing = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => {
-                return Err(Error::Io {
-                    path: path.display().to_string(),
-                    reason: e.to_string(),
-                })
-            }
-        };
-        let mut live: Vec<String> = Vec::new();
-        let mut old: Vec<String> = Vec::new();
-        for line in existing.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            if is_recent(line, cutoff) {
-                live.push(line.to_string());
-            } else {
-                old.push(line.to_string());
-            }
-        }
-        for event in &self.events {
-            let line = serde_json::to_string(event).map_err(|e| Error::Json {
-                reason: e.to_string(),
-            })?;
-            if event.recorded_at >= cutoff {
-                live.push(line);
-            } else {
-                old.push(line);
-            }
-        }
-        if !old.is_empty() {
-            let archive = archive_next_to(path);
-            let mut file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&archive)
-                .map_err(|e| Error::Io {
-                    path: archive.display().to_string(),
-                    reason: e.to_string(),
-                })?;
-            for line in &old {
-                file.write_all(line.as_bytes()).map_err(|e| Error::Io {
-                    path: archive.display().to_string(),
-                    reason: e.to_string(),
-                })?;
-                file.write_all(b"\n").map_err(|e| Error::Io {
-                    path: archive.display().to_string(),
-                    reason: e.to_string(),
-                })?;
-            }
-            file.flush().map_err(|e| Error::Io {
-                path: archive.display().to_string(),
-                reason: e.to_string(),
-            })?;
-            file.sync_all().map_err(|e| Error::Io {
-                path: archive.display().to_string(),
-                reason: e.to_string(),
-            })?;
-        }
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent).map_err(|e| Error::Io {
-                    path: parent.display().to_string(),
-                    reason: e.to_string(),
-                })?;
-            }
-        }
-        let mut text = String::new();
-        for line in &live {
-            text.push_str(line);
-            text.push('\n');
-        }
-        let tmp = path.with_extension("jsonl.tmp");
-        fs::write(&tmp, text).map_err(|e| Error::Io {
-            path: tmp.display().to_string(),
-            reason: e.to_string(),
-        })?;
-        fs::rename(&tmp, path).map_err(|e| Error::Io {
-            path: path.display().to_string(),
-            reason: e.to_string(),
-        })
-    }
-
-    /// Project each event into a lightweight `gates.jsonl` row.
+    /// Project each event into a lightweight gate row.
     #[must_use]
     pub fn project(&self) -> Vec<GateRow> {
         self.events.iter().map(GateRow::from_event).collect()
     }
-
-    /// Write the projection (overwrite: it is a view, not a source).
-    pub fn project_to(&self, path: &Path) -> Result<(), Error> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent).map_err(|e| Error::Io {
-                    path: parent.display().to_string(),
-                    reason: e.to_string(),
-                })?;
-            }
-        }
-        let mut text = String::new();
-        for row in self.project() {
-            text.push_str(&serde_json::to_string(&row).map_err(|e| Error::Json {
-                reason: e.to_string(),
-            })?);
-            text.push('\n');
-        }
-        fs::write(path, text).map_err(|e| Error::Io {
-            path: path.display().to_string(),
-            reason: e.to_string(),
-        })
-    }
 }
 
-/// Lightweight `gates.jsonl` row: only what Python readers read.
+/// Lightweight gate row projected from one finished event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GateRow {
@@ -318,7 +139,7 @@ impl GateRow {
     }
 }
 
-/// Whether a `gates.jsonl` row is a registered verdict (harvestable).
+/// Whether a gate row is a registered verdict (harvestable).
 ///
 /// The queue harvest (`cola_estado::cosechar`) only trusts these: a green row
 /// by the single judge (`delivery::green`) lifts to `ok`; a real red
@@ -363,16 +184,6 @@ mod tests {
             origin: Origin::Run,
             recorded_at: 0,
         }
-    }
-
-    #[test]
-    fn book_round_trip() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let path = temp.path().join("gate.jsonl");
-        let mut book = Book::new();
-        assert_eq!(book.finish(event()), 0);
-        book.append(&path).expect("append");
-        assert_eq!(Book::read(&path).expect("read"), book);
     }
 
     #[test]

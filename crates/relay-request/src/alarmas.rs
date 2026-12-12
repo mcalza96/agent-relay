@@ -305,6 +305,12 @@ pub fn alarma_merge_rojo(
     detalle: &str,
     m: &dyn Mundo,
 ) -> Result<Option<String>, String> {
+    // A PR merged or closed outside the queue (`reemplazado`) owes no gate
+    // and blocks nobody: a notice would open an obligation that no event
+    // ever closes, and it escalates to the owner.
+    if estado == "reemplazado" {
+        return Ok(None);
+    }
     let e = m.entorno();
     let head = head_de(p);
     let pr_txt = p.pr.map_or_else(|| "None".to_string(), |n| n.to_string());

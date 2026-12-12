@@ -44,7 +44,7 @@ pub trait Mundo {
     fn head_real(&self, proyecto: &str, pr: u64) -> Result<String, Falla>;
     /// Rows of `.sesiones/aprobaciones.jsonl`.
     fn firmas(&self) -> Vec<Value>;
-    /// Rows of the project's gate book (`.sesiones/gates.jsonl`); `None` when unreadable.
+    /// Rows of the project's gate book (the recorded gate events); `None` when unreadable.
     fn filas_gate(&self, proyecto: &str) -> Option<Vec<Value>>;
     /// Tree the merge of `head` with today's main would give.
     fn arbol_de_main(&self, proyecto: &str, head: &str) -> Option<String>;
@@ -63,12 +63,12 @@ pub trait Mundo {
         let _ = proyecto;
         crate::pr_quieta::tope_s(crate::pr_quieta::DEFAULT_QUIETA_MIN)
     }
-    /// The gate judged `head` of the PR red (a `gates.jsonl` row).
+    /// The gate judged `head` of the PR red (a gate event row).
     fn gate_rojo(&self, proyecto: &str, pr: u64, head: &str) -> bool {
         let _ = (proyecto, pr, head);
         false
     }
-    /// The gate judged `head` of the PR green (a `gates.jsonl` row).
+    /// The gate judged `head` of the PR green (a gate event row).
     fn gate_verde(&self, proyecto: &str, pr: u64, head: &str) -> bool {
         let _ = (proyecto, pr, head);
         false

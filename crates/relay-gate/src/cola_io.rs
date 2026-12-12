@@ -355,19 +355,10 @@ pub fn cosechar(gestion: &Path) -> Result<Vec<(String, String)>, Error> {
     })
 }
 
-/// Every book row; a missing book is an empty book, broken lines never guess.
+/// Every book row (the recorded gate events); an absent database is an
+/// empty book.
 fn leer_libro(gestion: &Path) -> Result<Vec<Value>, Error> {
-    let ruta = crate::delivery::book_path(gestion);
-    let texto = match fs::read_to_string(&ruta) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(io(&ruta, e)),
-    };
-    Ok(texto
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect())
+    Ok(relay_log::gate::rows_for(gestion))
 }
 
 /// Leaves the run's verdict on its row (REGISTRO-MINIMO) under the lock.

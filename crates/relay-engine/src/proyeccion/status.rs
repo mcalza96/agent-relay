@@ -7,11 +7,11 @@ use std::path::Path;
 
 use super::rutas::glob_simple;
 
-/// Lane of a read-only ticket (`state.SOLO_LECTURA`).
+/// Lane of a read-only ticket.
 pub const SOLO_LECTURA: &str = "solo lectura";
 
-/// The normalized Lane of the ticket's only row in `epic-*/STATUS.md`;
-/// `None` without exactly one row (`state.lane`).
+/// The normalized lane of the ticket's only row in `epic-*/STATUS.md`;
+/// `None` without exactly one row.
 #[must_use]
 pub fn lane(gestion: &Path, ticket: &str) -> Option<String> {
     let filas: Vec<_> = filas_status(gestion)
@@ -68,7 +68,7 @@ fn es_fila(linea: &str) -> bool {
     t.starts_with('|') && t.ends_with('|')
 }
 
-/// Split a STATUS row on unescaped pipes (`CELDA`), like `board.status`.
+/// Split a STATUS row on unescaped pipes.
 pub fn celdas_de(linea: &str) -> Vec<String> {
     let t = linea.trim();
     let dentro = t
@@ -93,7 +93,7 @@ pub fn celdas_de(linea: &str) -> Vec<String> {
     celdas
 }
 
-/// Ticket id of the first cell (`mailbox.TICKET_RE`, prefix match).
+/// Ticket id of the first cell (prefix match).
 fn id_ticket(primera: &str) -> Option<String> {
     let bytes = primera.as_bytes();
     let mut j = 0;
@@ -124,7 +124,7 @@ fn id_ticket(primera: &str) -> Option<String> {
     Some(primera[..j].to_string())
 }
 
-/// Written state of a cell (`closed (auto: …)` → `closed`), like `estado_de`.
+/// Written state of a cell (`closed (auto: …)` → `closed`).
 pub fn estado_escrito(celda: &str) -> Option<String> {
     let texto = celda.trim().trim_matches('*').trim();
     for estado in [
@@ -135,7 +135,7 @@ pub fn estado_escrito(celda: &str) -> Option<String> {
         "dropped",
         "closed",
         "pending",
-        // `_empieza(_estado(c), "open", "pending")`: `open` rows are launchable too.
+        // `open` rows are launchable too.
         "open",
     ] {
         if let Some(resto) = texto.get(..estado.len()) {

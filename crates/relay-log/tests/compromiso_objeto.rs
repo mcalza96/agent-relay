@@ -353,3 +353,71 @@ fn one_ticket_commitment_per_holder_and_an_answer_never_closes_it() {
         "an answer still closes a question"
     );
 }
+
+fn fila(base: &Connection, id: &str, datos: &str) {
+    base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES (?1, ?2, 'h', '.delivery', 't')",
+        params![id, datos],
+    )
+    .expect("projection row");
+}
+
+#[test]
+fn a_pr_whose_requests_already_ended_owes_nothing_without_new_events() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let db = base(dir.path());
+    // Merged before the commitment opened: no event after the watermark.
+    fila(
+        &db,
+        "T--PM-r--1",
+        r#"{"status":"closed","pr":3,"pr_head":"a328bb5"}"#,
+    );
+    abrir(&db, "PM-r", "M-1", "gate", TS, Some("pr:3@a328bb5")).expect("open");
+    let m = movimiento(&db, &uno(&db, "M-1")).expect("move");
+    assert!(
+        matches!(m, Movimiento::Hecho(ref n) if n.contains("sin pedido vivo")),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn a_live_request_at_the_opening_head_keeps_the_pr_commitment() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let db = base(dir.path());
+    // An earlier request of the same PR was discarded; the live one carries it on.
+    fila(
+        &db,
+        "T--PM-r--1",
+        r#"{"status":"descartado","pr":9,"pr_head":"old"}"#,
+    );
+    fila(
+        &db,
+        "T--PM-r--2",
+        r#"{"status":"delivered","pr":9,"pr_head":"h1"}"#,
+    );
+    abrir(&db, "PM-r", "M-1", "gate", TS, Some("pr:9@h1")).expect("open");
+    assert!(matches!(
+        movimiento(&db, &uno(&db, "M-1")).expect("move"),
+        Movimiento::Quieto
+    ));
+    // The live request already registered another head: done.
+    abrir(&db, "PM-r", "M-2", "gate", TS, Some("pr:9@h0")).expect("open");
+    let m = movimiento(&db, &uno(&db, "M-2")).expect("move");
+    assert!(
+        matches!(m, Movimiento::Hecho(ref n) if n.contains("registrada en h1")),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn a_ticket_already_integrated_in_the_projection_is_done_without_events() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let db = base(dir.path());
+    fila(&db, "RUST-9--PM-r--1", r#"{"status":"closed"}"#);
+    abrir(&db, "PM-r", "M-1", "claude", TS, Some("ticket:RUST-9")).expect("open");
+    let m = movimiento(&db, &uno(&db, "M-1")).expect("move");
+    assert!(
+        matches!(m, Movimiento::Hecho(ref n) if n.contains("integrado")),
+        "{m:?}"
+    );
+}

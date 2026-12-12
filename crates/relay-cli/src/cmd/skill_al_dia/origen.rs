@@ -136,32 +136,26 @@ fn self_hosted(project: &str, raw: &str) -> bool {
     })
 }
 
-/// Rows of the project in `gates.jsonl`, each tagged with its gestion like
-/// `gate.runner._filas_gate` (the only other reader).
+/// Rows of the project in the gate events, each tagged with its gestion.
 fn gate_rows(project: &str) -> Vec<serde_json::Value> {
     let name = Path::new(project)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("");
     let gestion = gestion_of(Path::new(project));
-    let path = gestion.join(".sesiones/gates.jsonl");
-    std::fs::read_to_string(&path)
-        .map(|text| {
-            text.lines()
-                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-                .filter(|f| f.get("proyecto").and_then(|p| p.as_str()) == Some(name))
-                .map(|mut f| {
-                    if let Some(obj) = f.as_object_mut() {
-                        obj.insert(
-                            "gestion".to_string(),
-                            serde_json::Value::String(gestion.to_string_lossy().into_owned()),
-                        );
-                    }
-                    f
-                })
-                .collect()
+    relay_log::gate::rows_for(&gestion)
+        .into_iter()
+        .filter(|f| f.get("proyecto").and_then(|p| p.as_str()) == Some(name))
+        .map(|mut f| {
+            if let Some(obj) = f.as_object_mut() {
+                obj.insert(
+                    "gestion".to_string(),
+                    serde_json::Value::String(gestion.to_string_lossy().into_owned()),
+                );
+            }
+            f
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// `(sha to advance to, held sha or None, hold notice)`. P1 without a readable book.

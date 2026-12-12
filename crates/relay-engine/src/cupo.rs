@@ -101,6 +101,29 @@ pub fn cupo_maquina(dir_relay: Option<&std::path::Path>) -> usize {
         .unwrap_or(CUPO_MAQUINA_DEFECTO)
 }
 
+/// Build-cache cap of this machine, in GB: `[topes] cache_build_max_gb` of
+/// the same `config.toml` [`cupo_maquina`] reads. The ONE key the build
+/// cache trim judges by. Absent, zero or unreadable means no cap declared:
+/// nothing is trimmed on a guess.
+#[must_use]
+pub fn cache_build_max_gb(dir_relay: Option<&std::path::Path>) -> Option<f64> {
+    dir_relay
+        .and_then(|d| std::fs::read_to_string(d.join("config.toml")).ok())
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| {
+            let v = t.get("topes")?.get("cache_build_max_gb")?;
+            v.as_float().or_else(|| v.as_integer().map(|n| n as f64))
+        })
+        .filter(|n| *n > 0.0)
+}
+
+/// The cache cap in bytes (`cache_build_max_gb` × 10⁹, the GB this codebase
+/// already uses for disk), or `None` when the machine declares no cap.
+#[must_use]
+pub fn cache_build_max_bytes(dir_relay: Option<&std::path::Path>) -> Option<u64> {
+    cache_build_max_gb(dir_relay).map(|gb| (gb * 1_000_000_000.0) as u64)
+}
+
 /// Guaranteed share of one project: the machine cap over the registered
 /// projects (owner, 2026-12-09: 12 over 3 guarantees 4 each). Free slots
 /// are lent: `a` 8 + `b` 4 is legal, and a `c` with demand below its share

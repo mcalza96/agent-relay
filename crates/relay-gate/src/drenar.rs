@@ -26,7 +26,7 @@ pub const PLAZO_MIN_S: f64 = 0.05;
 pub const TURNO_HIJO_ENV: &str = "GATE_COLA_TURNO_HIJO";
 /// What the guard teaches when it rejects the manual suite.
 pub const MENSAJE_SUITE_MANUAL: &str = "[suite-completa] la suite completa no se corre a mano: la corre solo el gate \
-    al llamar a `entregar`/`registrar-pr`, una vez por arbol, en `.sesiones/gates.jsonl`.\n\
+    al llamar a `entregar`/`registrar-pr`, una vez por arbol, en los eventos del gate (`eventos.db`).\n\
     Usa `-k` o módulos afectados; `-p` con patrón ancho cuenta como suite completa; diagnóstico con `gate_cola.encolar`. Sin variable para saltarse el candado.";
 
 /// True only for the background job argv, never for harness variables.

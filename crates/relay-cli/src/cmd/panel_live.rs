@@ -41,8 +41,9 @@ const GATE_CONCURRENCY_DEFAULT: i64 = 2;
 const DAY_S: f64 = 86_400.0;
 
 /// One log of the catalog (`core/records.py::REGISTROS`): only the sources
-/// the global view draws (gate queues and merge counts from `gates`,
-/// session and model counts from `metricas`, token costs from `tokens`).
+/// the global view draws (session and model counts from `metricas`,
+/// token costs from `tokens`). Gate results are no longer a tailed log:
+/// they are events in `eventos.db`, read per photo (see `gate_events`).
 ///
 /// `keep` lists the only row fields the photo reads (`pulso::foto`,
 /// `pulso::tokens`, `pulso::enriquece`): everything else (tool histograms,
@@ -61,29 +62,26 @@ struct Spec {
     keep: &'static [&'static str],
 }
 
-const SOURCES: [Spec; 3] = [
-    Spec {
-        name: "gates",
-        path: ".sesiones/gates.jsonl",
-        stamp: "inicio",
-        month: false,
-        keep: &[
-            "ticket",
-            "id",
-            "pr",
-            "inicio",
-            "etapa",
-            "resultado",
-            "sha",
-            "tree",
-            "modo",
-            "fallos",
-            "motivo",
-            "superseded",
-            "espera_s",
-            "duracion_s",
-        ],
-    },
+/// Row fields of a gate event the photo reads (the old `gates` tail spec's
+/// keep list, unchanged): everything else is dropped at read time.
+const GATE_KEEP: &[&str] = &[
+    "ticket",
+    "id",
+    "pr",
+    "inicio",
+    "etapa",
+    "resultado",
+    "sha",
+    "tree",
+    "modo",
+    "fallos",
+    "motivo",
+    "superseded",
+    "espera_s",
+    "duracion_s",
+];
+
+const SOURCES: [Spec; 2] = [
     Spec {
         name: "metricas",
         path: ".sesiones/metricas.jsonl",
@@ -114,6 +112,45 @@ const SOURCES: [Spec; 3] = [
 
 /// Sources whose coverage the photo reports (`Pulso.FUENTES`).
 const COVERED: [&str; 3] = ["gates", "metricas", "tokens"];
+
+/// Gate events of the gestion at or after `floor`, as the old tail shaped
+/// them: `[ts, kept-row]` pairs plus the coverage entry (`ausente` when no
+/// event database exists, `desde` the oldest retained stamp, `rotas` 0 —
+/// events are never broken lines). Rows without a stamp keep the tail's
+/// `inicio + duracion_s` fallback.
+fn gate_events(gestion: &Path, floor: f64) -> (Vec<Value>, Value) {
+    let absent = relay_log::gate::connection_for(gestion).is_none();
+    let mut pairs: Vec<Value> = Vec::new();
+    let mut desde: Option<f64> = None;
+    for row in relay_log::gate::rows_for(gestion) {
+        let Value::Object(row) = row else { continue };
+        let mut t = row.get("inicio").and_then(epocho);
+        if t.is_none() {
+            let start = row.get("inicio").and_then(epocho);
+            let dur = row.get("duracion_s").and_then(Value::as_f64);
+            if let (Some(s), Some(d)) = (start, dur) {
+                t = Some(s + d);
+            }
+        }
+        let Some(t) = t.filter(|t| *t >= floor) else {
+            continue;
+        };
+        desde = Some(desde.map_or(t, |d: f64| d.min(t)));
+        let mut kept = Map::with_capacity(GATE_KEEP.len() + 2);
+        for k in GATE_KEEP {
+            if let Some(v) = row.get(*k) {
+                kept.insert((*k).to_string(), v.clone());
+            }
+        }
+        kept.insert("t".into(), Value::from(t));
+        kept.insert("fuente".into(), Value::from("gates"));
+        pairs.push(json!([t, Value::Object(kept)]));
+    }
+    (
+        pairs,
+        json!({"ausente": absent, "desde": desde, "rotas": 0}),
+    )
+}
 
 // ---------------------------------------------------------------- clock
 
@@ -726,6 +763,8 @@ impl Pulse {
         for t in self.tails.iter().filter(|t| COVERED.contains(&t.spec.name)) {
             coverage.insert(t.spec.name.to_string(), t.coverage());
         }
+        let (gate_pairs, gate_coverage) = gate_events(&self.gestion, since);
+        coverage.insert("gates".to_string(), gate_coverage);
         let mut payload = json!({
             "op": "foto",
             "ahora_ts": clock.now,
@@ -739,7 +778,7 @@ impl Pulse {
             "quiet_min": QUIET_LINE_MIN,
             "tope_s": self.gate_cap_s,
             "precios": self.prices,
-            "gates": pairs(self.events("gates")),
+            "gates": gate_pairs,
             "metricas_dev": dev_metrics,
             "pm_modelos": pm_models,
             "tokens": tokens,
@@ -1302,12 +1341,21 @@ mod tests {
 
     #[test]
     fn tail_reads_only_appended_lines_and_restarts_when_trimmed() {
+        // The generic tail behavior, over a metricas-shaped log (the gates
+        // source left the catalog in FUENTE-UNICA-S5; its events are read
+        // per photo by `gate_events`, covered in relay-log's gate tests).
         let dir = tempfile::tempdir().expect("tempdir");
         let ses = dir.path().join(".sesiones");
         std::fs::create_dir_all(&ses).expect("mkdir");
-        let path = ses.join("gates.jsonl");
+        let path = ses.join("metricas.jsonl");
         std::fs::write(&path, "{\"inicio\": 100}\nnot json\n{\"inicio\": 200}").expect("write");
-        let spec = SOURCES[0];
+        let spec = Spec {
+            name: "metricas",
+            path: ".sesiones/metricas.jsonl",
+            stamp: "inicio",
+            month: false,
+            keep: &["inicio"],
+        };
         let mut tail = Tail::new(dir.path(), spec);
         tail.read(0.0);
         assert_eq!(tail.events.len(), 1, "the unterminated line waits");
@@ -1320,7 +1368,7 @@ mod tests {
         tail.read(0.0);
         let ts: Vec<f64> = tail.events.iter().map(|(t, _)| *t).collect();
         assert_eq!(ts, vec![100.0, 200.0, 300.0]);
-        assert_eq!(tail.events[2].1["fuente"], "gates");
+        assert_eq!(tail.events[2].1["fuente"], "metricas");
         std::fs::write(&path, "{\"inicio\": 400}\n").expect("trim");
         tail.read(150.0);
         let ts: Vec<f64> = tail.events.iter().map(|(t, _)| *t).collect();

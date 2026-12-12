@@ -167,7 +167,7 @@ pub fn clasificar(estado: &str, fila: Option<&FilaJuez>, fallos_main: &[String])
     }
 }
 
-/// Time notices as they go into the `gates.jsonl` row.
+/// Time notices as they go into the gate event row.
 ///
 /// Time notices judge the global history, not the run: the row keeps the
 /// first ones plus a summary.
@@ -196,7 +196,7 @@ pub fn para_libro(avisos: Option<Vec<String>>, tope: usize) -> Option<Vec<String
     Some(salida)
 }
 
-/// The row as written to `gates.jsonl`: the single size gate of the book.
+/// The row as recorded: the single size gate of the book.
 ///
 /// Trims `avisos` (`para_libro`, count kept in `avisos_n`) and drops the
 /// `junit` lists (only counters survive). Never mutates the caller row:

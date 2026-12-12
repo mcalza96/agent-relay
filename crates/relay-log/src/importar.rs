@@ -1,9 +1,13 @@
-//! Importador idempotente de recibos, firmas y libro del gate (RUST-21).
+//! Importador idempotente de recibos y firmas (RUST-21).
 //!
-//! Lee `.lanzar/*.json` y sus sufijos, `.sesiones/aprobaciones.jsonl` y
-//! `.sesiones/gates.jsonl` sin modificarlos. Cada línea mapeada emite un
-//! evento con `origen = ruta#línea` (UNIQUE en `eventos`): importar dos veces
-//! no duplica nada. Lo que no mapea va al informe; nunca se adivina.
+//! Lee `.lanzar/*.json` y sus sufijos y `.sesiones/aprobaciones.jsonl` sin
+//! modificarlos. Cada línea mapeada emite un evento con `origen =
+//! ruta#línea` (UNIQUE en `eventos`): importar dos veces no duplica nada.
+//! Lo que no mapea va al informe; nunca se adivina.
+//!
+//! Gate results are not imported any more (FUENTE-UNICA-S5): they are
+//! recorded natively as `gate.finished` events, so there is no book file
+//! left to import.
 //!
 //! La traducción `status`/sufijo ⇒ `Estado` es la de `relay_core::legacy`;
 //! aquí solo se enriquece `pr`/`head` y se aplica la tabla pura en memoria
@@ -21,7 +25,7 @@ use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::Value;
 
 use crate::importar_chain::{cadena, campos, proyectar};
-use crate::{importar_gate, proyeccion, Error};
+use crate::{proyeccion, Error};
 
 pub(crate) const EPOCA: &str = "1970-01-01T00:00:00Z";
 const SUFIJOS: [&str; 5] = [
@@ -178,13 +182,115 @@ pub(crate) fn pr_de(datos: &Value) -> Option<NumeroPr> {
         .and_then(|n| NumeroPr::nuevo(n).ok())
 }
 
+/// One line of a `.jsonl` source, with its stable `ruta#línea` origin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Linea {
+    pub(crate) origen: String,
+    pub(crate) numero: usize,
+    pub(crate) fila: Value,
+}
+
+/// Reads a `.jsonl` without modifying it. Blank or unreadable lines are
+/// skipped (they are not a result); non-object rows too. A missing file
+/// reads as empty.
+pub(crate) fn lineas(ruta: &Path, nombre: &str) -> Result<Vec<Linea>, Error> {
+    let texto = match fs::read_to_string(ruta) {
+        Ok(texto) => texto,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(Error::Io {
+                ruta: ruta.display().to_string(),
+                motivo: e.to_string(),
+            })
+        }
+    };
+    let mut out = Vec::new();
+    for (n, texto_linea) in texto.lines().enumerate() {
+        if texto_linea.trim().is_empty() {
+            continue;
+        }
+        let Ok(fila) = serde_json::from_str::<Value>(texto_linea) else {
+            continue;
+        };
+        if !fila.is_object() {
+            continue;
+        }
+        out.push(Linea {
+            origen: format!("{nombre}#{}", n + 1),
+            numero: n + 1,
+            fila,
+        });
+    }
+    Ok(out)
+}
+
+/// Numeric `pr` field of a row (or `None` when not a positive integer).
+pub(crate) fn pr_numero(fila: &Value) -> Option<u64> {
+    fila.get("pr").and_then(Value::as_u64).filter(|n| *n > 0)
+}
+
+/// A signature counts only when one of the roles Python accepted gave it:
+/// `po` or `tecnica` in `por`. The `sha` enriches the event.
+pub(crate) fn firma_valida(fila: &Value) -> bool {
+    fila.get("por")
+        .and_then(Value::as_str)
+        .is_some_and(|rol| rol == "po" || rol == "tecnica")
+}
+
+/// Signature lines become `Firmada` events over the receipt of their PR.
+fn add_firmas(
+    plan: &mut Plan,
+    firmas: &[Linea],
+    por_pr: &BTreeMap<u64, (String, Value)>,
+) -> Result<(), Error> {
+    for linea in firmas {
+        let Some(pr) = pr_numero(&linea.fila) else {
+            plan.informe.sin_mapear.push(SinMapear {
+                origen: linea.origen.clone(),
+                motivo: "firma sin pr".to_string(),
+            });
+            continue;
+        };
+        if !firma_valida(&linea.fila) {
+            plan.informe.sin_mapear.push(SinMapear {
+                origen: linea.origen.clone(),
+                motivo: "firma de rol no aceptado".to_string(),
+            });
+            continue;
+        }
+        let Some((id, recibo)) = por_pr.get(&pr) else {
+            plan.informe.sin_mapear.push(SinMapear {
+                origen: linea.origen.clone(),
+                motivo: format!("pr {pr} sin recibo"),
+            });
+            continue;
+        };
+        let Some(sha) = texto(&linea.fila, "sha").and_then(|s| Sha::nuevo(s.to_string()).ok())
+        else {
+            plan.informe.sin_mapear.push(SinMapear {
+                origen: linea.origen.clone(),
+                motivo: "firma sin sha válido".to_string(),
+            });
+            continue;
+        };
+        let evento = Evento::Firmada {
+            pedido: pedido_de(recibo, &linea.origen)?,
+            head: sha,
+            actor: actor_de(&linea.fila)?,
+            en: instante_de(&linea.fila)?,
+        };
+        plan.lineas.push(Importada {
+            origen: linea.origen.clone(),
+            pedido: id.clone(),
+            evento,
+        });
+        plan.informe.lineas += 1;
+    }
+    Ok(())
+}
+
 /// Mismo árbol de decisión que `state_store.estado` sobre las fuentes dadas.
-fn estado_legacy<'a>(
-    datos: &'a Value,
-    firmas: &[importar_gate::Linea],
-    en_log: bool,
-    sufijo: &str,
-) -> &'a str {
+fn estado_legacy<'a>(datos: &'a Value, firmas: &[Linea], en_log: bool, sufijo: &str) -> &'a str {
     if sufijo != ".delivery" {
         return if sufijo.ends_with(".discarded") {
             "descartado"
@@ -207,8 +313,7 @@ fn estado_legacy<'a>(
             let pr = pr_de(datos);
             let firmado = pr.is_some_and(|pr| {
                 firmas.iter().any(|linea| {
-                    importar_gate::pr(&linea.fila) == Some(pr.get())
-                        && importar_gate::firma_valida(&linea.fila)
+                    pr_numero(&linea.fila) == Some(pr.get()) && firma_valida(&linea.fila)
                 })
             });
             if firmado {
@@ -274,11 +379,10 @@ fn planificar(raiz_inbox: &Path) -> Result<Plan, Error> {
     let lanzar = raiz_inbox.join(".lanzar");
     let gestion = raiz_inbox.parent().unwrap_or(raiz_inbox);
     let sesiones = gestion.join(".sesiones");
-    let firmas = importar_gate::lineas(
+    let firmas = lineas(
         &sesiones.join("aprobaciones.jsonl"),
         ".sesiones/aprobaciones.jsonl",
     )?;
-    let gates = importar_gate::lineas(&sesiones.join("gates.jsonl"), ".sesiones/gates.jsonl")?;
     let en_log = ids_en_log(&lanzar.join("log"));
     let mut plan = Plan::default();
     let mut recibos: BTreeMap<String, (Value, String)> = BTreeMap::new();
@@ -369,7 +473,7 @@ fn planificar(raiz_inbox: &Path) -> Result<Plan, Error> {
         }
     }
 
-    importar_gate::anadir_sesiones(&mut plan, &firmas, &gates, &por_pr)?;
+    add_firmas(&mut plan, &firmas, &por_pr)?;
 
     // Archived receipts: documents only, never events (FUENTE-UNICA-R1).
     // The walk is recursive; the origin names the archive path so reruns

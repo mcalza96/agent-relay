@@ -112,16 +112,16 @@ acciones = ["aprobar:tecnica", "mergear", "cerrar",
             "autoriza:sin-rojo", "autoriza:candados-ok",
             "autoriza:tope"]
 
-# Dueño 2026-12-12: PMs y devs con muse ember 1.1 free (spark 1.3 al
-# acabarse su cuota). El despertar fija este modelo en la sesión del PM.
+# Dueño 2026-12-12: PMs y devs con muse ember 1.1 free; su cuota se agotó el
+# mismo día y pasaron a spark 1.3. El despertar fija este modelo en la sesión del PM.
 [roles.pm]
 harness = "opencode"
-modelo = "opencode-go/muse-ember-1.1-free"
+modelo = "opencode-go/muse-spark-1.3-contributor"
 acciones = ["asignar"]
 
 [roles.dev]
 harness = "opencode"
-modelo = "opencode-go/muse-ember-1.1-free"
+modelo = "opencode-go/muse-spark-1.3-contributor"
 
 # CAZA-BUGS-MUSE: sesión efímera de solo lectura que caza bugs del flujo.
 # Ningún nombre de harness o modelo vive en el código: se resuelve aquí.

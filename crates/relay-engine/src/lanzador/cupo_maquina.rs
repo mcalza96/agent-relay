@@ -16,6 +16,99 @@ pub fn tope() -> usize {
     crate::cupo::cupo_maquina(relay_core::entorno::agent_relay_dir().as_deref())
 }
 
+/// Build-cache cap in bytes from the machine config at `casa`
+/// (`[topes] cache_build_max_gb`, the one key; see [`crate::cupo`]).
+#[must_use]
+pub fn cache_cap_bytes(casa: &Path) -> Option<u64> {
+    crate::cupo::cache_build_max_bytes(Some(casa))
+}
+
+fn expand_home(valor: &str) -> PathBuf {
+    if let Some(resto) = valor.strip_prefix("~/") {
+        if let Some(casa) = relay_core::entorno::casa() {
+            return casa.join(resto);
+        }
+    }
+    PathBuf::from(valor)
+}
+
+fn agrega(out: &mut Vec<crate::recursos::CacheCandidate>, dir: PathBuf, protected: bool) {
+    // Protection wins on collision: one owner in use protects the dir
+    // even when another listing called it unprotected.
+    if let Some(previo) = out.iter_mut().find(|c| c.dir == dir) {
+        previo.protected |= protected;
+    } else {
+        out.push(crate::recursos::CacheCandidate { dir, protected });
+    }
+}
+
+/// Every build-cache directory the machine cap judges, per registered
+/// project `(repo, gestion)`: the shared `[resources.cache]` store of the
+/// gate/devs and the declared `build_dirs` of the main checkout and of
+/// each managed worktree. A worktree's output is protected while its dev
+/// lives (marker session alive) or its owner is unknown (no marker: fail
+/// closed); the main checkout's output is protected while any process
+/// lives under it. The shared store is regenerable but *in use* while
+/// any resource-slot holder is alive or any process carries it as
+/// `CARGO_TARGET_DIR` — deleting it mid-build reds the gate with "no
+/// results", so in-use means protected like a live dev's `target`.
+#[must_use]
+pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos::CacheCandidate> {
+    let mut out = Vec::new();
+    // One slot/env probe per distinct shared dir, shared by projects
+    // declaring the same store.
+    let mut en_uso: HashMap<PathBuf, bool> = HashMap::new();
+    let compartida_en_uso = |dir: &Path, cache: &mut HashMap<PathBuf, bool>| {
+        *cache.entry(dir.to_path_buf()).or_insert_with(|| {
+            let slot_vivo = relay_core::entorno::casa().is_none_or(|home| {
+                crate::ranuras::hay_titular(&crate::ranuras::dir_ranuras(&home))
+            });
+            slot_vivo || crate::recursos::proceso_usa_cargo_target_dir(dir)
+        })
+    };
+    for (repo, _gestion) in proyectos {
+        let Ok(cfg) = relay_config::leer(repo) else {
+            continue;
+        };
+        if let Some(cache) = cfg.resources.as_ref().and_then(|r| r.cache.as_ref()) {
+            let dir = expand_home(&cache.dir);
+            let protegida = compartida_en_uso(&dir, &mut en_uso);
+            agrega(&mut out, dir, protegida);
+        }
+        let build_dirs = crate::recursos::build_dirs(&cfg);
+        if build_dirs.is_empty() {
+            continue;
+        }
+        let en_vivo = !crate::recursos::live_pids_under(repo).is_empty();
+        for bd in &build_dirs {
+            agrega(&mut out, repo.join(bd), en_vivo);
+        }
+        let nombre = repo.file_name().unwrap_or_default();
+        let padre = repo.parent().unwrap_or(repo);
+        let raiz = padre.join(".scrum-worktrees").join(nombre);
+        let Ok(rd) = std::fs::read_dir(&raiz) else {
+            continue;
+        };
+        let mut wts: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        wts.sort();
+        for wt in wts {
+            let marker = crate::delivery::marker(&wt).ok().flatten();
+            let protegido = match &marker {
+                Some(m) => crate::recursos::session_alive(m.get("session")),
+                None => true,
+            };
+            for bd in &build_dirs {
+                agrega(&mut out, wt.join(bd), protegido);
+            }
+        }
+    }
+    out
+}
+
 fn real(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }

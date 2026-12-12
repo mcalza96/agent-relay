@@ -10,7 +10,7 @@
 //! y fallar por aserción también en main, no por import).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_gate::delivery::{book_path, deliver, full, FullRequest, Outcome, Request};
+use relay_gate::delivery::{deliver, full, FullRequest, Outcome, Request};
 use relay_git::arbol::GitCli;
 use serde_json::Value;
 use std::path::Path;
@@ -76,11 +76,7 @@ fn envilecer(p: &Path) {
 }
 
 fn book(gestion: &Path) -> Vec<Value> {
-    std::fs::read_to_string(book_path(gestion))
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
+    relay_log::gate::rows_for(gestion)
 }
 
 /// Repo sin `.agent-relay/`: el proyecto no declara árbol generado y el

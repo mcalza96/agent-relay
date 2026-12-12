@@ -57,19 +57,9 @@ pub fn encargo_candados(entry: &Value, data: &Value, borrados: &[Hallazgo]) -> S
     )
 }
 
-/// Gate rows of the project's management (`_filas_gates`); broken lines skip.
+/// Gate rows of the project's management (the recorded gate events).
 fn filas_gates(project: &Path) -> Vec<Value> {
-    let ruta = relay_config::gestion_declarada(project)
-        .join(".sesiones")
-        .join("gates.jsonl");
-    std::fs::read_to_string(ruta)
-        .map(|t| {
-            t.lines()
-                .filter(|l| !l.trim().is_empty())
-                .filter_map(|l| serde_json::from_str(l).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    relay_log::gate::rows_for(&relay_config::gestion_declarada(project))
 }
 
 fn alcance(root: &Path, entry: &Value) -> String {
