@@ -583,3 +583,36 @@ fn stdout_after_stderr_stays_after_it() {
     let diff = corrida.salida.find("diff-at-the-end").expect("stdout kept");
     assert!(ruido < diff, "out of order: {:?}", corrida.salida);
 }
+
+// COLA-UNA-PUERTA: a running gate is followed in its queue row's log; the
+// phase header and both streams land there as they arrive, not at the end.
+#[test]
+fn a_gate_phase_streams_to_the_live_log_while_it_runs() {
+    let base = tempdir();
+    let tmp = base.path().join("tmp");
+    std::fs::create_dir(&tmp).expect("tmp");
+    let log = base.path().join("G-1.log");
+    std::env::set_var(runner::EN_VIVO, &log);
+    let mut entorno = BTreeMap::new();
+    entorno.insert("PATH".to_string(), "/usr/bin:/bin".to_string());
+    runner::anotar_en_vivo("[gate] fase 1/1: echo");
+    let corrida = runner::correr(
+        &[
+            "sh".into(),
+            "-c".into(),
+            "echo fuera; echo error >&2".into(),
+        ],
+        base.path(),
+        &entorno,
+        &["PATH".to_string()],
+        &BTreeMap::new(),
+        &tmp,
+        Some(30.0),
+    )
+    .expect("corre");
+    assert_eq!(corrida.codigo, Some(0));
+    let vivo = std::fs::read_to_string(&log).expect("live log");
+    for linea in ["[gate] fase 1/1: echo", "fuera", "error"] {
+        assert!(vivo.contains(linea), "{linea} missing in {vivo:?}");
+    }
+}
