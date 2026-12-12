@@ -31,7 +31,9 @@ pub trait Mundo {
     fn registrar(&mut self, entry: &Value, sid: &str) -> Result<(), String>;
     /// The session a concurrent launcher already recorded for this request.
     fn registrada(&mut self, id: &str) -> Option<String>;
-    /// `.json.claim` → `suffix` (`.json` back to the queue, `.blocked`).
+    /// Claim → `suffix` (`.json` back to the queue, `.blocked`) as a
+    /// transition: the destination row + file land through the single
+    /// writer and the claim file is retired (FUENTE-UNICA-R5).
     fn mover(&mut self, entry: &mut Value, sufijo: &str) -> Result<(), String>;
     fn pausar_harness(&mut self, harness: &str, reanudar: Option<&str>);
     fn avisar(&mut self, entry: &Value, msg: &str);

@@ -973,9 +973,7 @@ impl Paso for PasoMotor<'_> {
             opencode: Opencode::del_entorno(&Sistema),
             candado: None,
         };
-        let pendiente =
-            !crate::lanzador::elegir::cola_pendiente(&crate::lanzador::tick::qdir(inbox))
-                .is_empty();
+        let pendiente = !crate::lanzador::elegir::cola_pendiente(inbox).is_empty();
         let lanzo = matches!(
             crate::reglas::lanzar_tick(&mut lanzamiento, &filas, &mut vista, pendiente),
             crate::lanzador::uno::Resultado::Lanzado(_)

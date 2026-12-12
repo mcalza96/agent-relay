@@ -283,6 +283,17 @@ pub fn row_suffix(base: &Connection, id: &str) -> Option<String> {
     consulta.query_row([id], |fila| fila.get(0)).ok()
 }
 
+/// Next free `eventos.id` (FUENTE-UNICA-R5): writers number their `origen`
+/// with it to keep the UNIQUE constraint, so the `MAX(id)` stays in this
+/// crate instead of one SQL copy per writer.
+pub fn next_event_id(base: &Connection) -> Result<i64, Error> {
+    Ok(
+        base.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |fila| {
+            fila.get(0)
+        })?,
+    )
+}
+
 /// Projection timestamp (`ts` column) of the `recibos` row for `id`, if any
 /// (FUENTE-UNICA-R3: the stuck clock of a receipt whose file is gone).
 pub fn row_ts(base: &Connection, id: &str) -> Option<String> {
