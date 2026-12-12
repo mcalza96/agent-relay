@@ -385,3 +385,181 @@ pub fn render_doc() -> Option<String> {
     }
     Some(doc)
 }
+
+/// Heading a delivery report must carry to name the transitions it touches.
+pub const TRANSITIONS_SECTION: &str = "Transiciones";
+
+/// One `State -> Event` transition named by a report mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NamedTransition {
+    /// Name from [`state_name`].
+    pub state: &'static str,
+    /// Name from [`event_name`].
+    pub event: &'static str,
+}
+
+/// Why a report's `## Transiciones` section does not hold.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TransitionsError {
+    /// No `## Transiciones` heading in the report.
+    #[error("report has no `## Transiciones` section")]
+    MissingSection,
+    /// The section is present but names no change→transition mapping.
+    #[error("report section `## Transiciones` names no change-to-transition mapping")]
+    EmptySection,
+    /// A mapping line does not name a `<State> -> <Event>` transition.
+    #[error("mapping `{0}` does not name a `<State> -> <Event>` transition")]
+    MalformedMapping(String),
+    /// A named state or event is not in the machine catalog.
+    #[error("transition `{0}` is not in the machine catalog (docs/MAQUINA.md)")]
+    UnknownTransition(String),
+    /// Both names exist, but the machine rejects the event in that state.
+    #[error("transition `{state} -> {event}` is not allowed by the machine")]
+    NotAllowedTransition {
+        /// State name as written in the report.
+        state: String,
+        /// Event name as written in the report.
+        event: String,
+    },
+}
+
+/// The first `->` or `→` in `text`, as the two sides around it.
+fn split_first_arrow(text: &str) -> Option<(&str, &str)> {
+    let ascii = text.find("->").map(|i| (i, 2));
+    let unicode = text.find('→').map(|i| (i, '→'.len_utf8()));
+    let (index, width) = match (ascii, unicode) {
+        (Some(a), Some(u)) if u.0 < a.0 => u,
+        (Some(a), _) => a,
+        (None, Some(u)) => u,
+        (None, None) => return None,
+    };
+    Some((&text[..index], &text[index + width..]))
+}
+
+/// The first whitespace-delimited token, stripped of quotes and punctuation.
+fn first_token(text: &str) -> Option<String> {
+    let raw = text.split_whitespace().next()?;
+    let token = raw.trim_matches(|c: char| "`'\".,;:()[]{}*".contains(c));
+    (!token.is_empty()).then(|| token.to_string())
+}
+
+/// The change side of a mapping, without its bullet marker.
+fn mapping_change(text: &str) -> &str {
+    let trimmed = text.trim();
+    let trimmed = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .unwrap_or(trimmed);
+    trimmed.trim()
+}
+
+/// Whether a trimmed line ends the transitions section: a `#` or `##` heading.
+fn ends_section(line: &str) -> bool {
+    line == "##"
+        || line
+            .strip_prefix("##")
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+        || line
+            .strip_prefix('#')
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+}
+
+/// Resolve one named pair against the catalog: both names must exist and
+/// [`is_allowed`] must accept the event in the state (green or red gate).
+fn catalog_transition(
+    state_token: &str,
+    event_token: &str,
+    line: &str,
+) -> Result<NamedTransition, TransitionsError> {
+    let states =
+        catalog_states().ok_or_else(|| TransitionsError::MalformedMapping(line.to_string()))?;
+    let Some(state) = states.iter().find(|state| state_name(state) == state_token) else {
+        return Err(TransitionsError::UnknownTransition(state_token.to_string()));
+    };
+    let named_state = state_name(state);
+    let mut named: Option<NamedTransition> = None;
+    for verde in [true, false] {
+        let events = catalog_events(verde)
+            .ok_or_else(|| TransitionsError::MalformedMapping(line.to_string()))?;
+        let Some(event) = events.iter().find(|event| event_name(event) == event_token) else {
+            continue;
+        };
+        named = Some(NamedTransition {
+            state: named_state,
+            event: event_name(event),
+        });
+        if is_allowed(state, event) {
+            return Ok(NamedTransition {
+                state: named_state,
+                event: event_name(event),
+            });
+        }
+    }
+    match named {
+        Some(_) => Err(TransitionsError::NotAllowedTransition {
+            state: state_token.to_string(),
+            event: event_token.to_string(),
+        }),
+        None => Err(TransitionsError::UnknownTransition(event_token.to_string())),
+    }
+}
+
+/// Extract and validate the `## Transiciones` section of a delivery report.
+///
+/// One shared pure check: `registrar-pr` and the gate both call this, so the
+/// section contract lives in exactly one place. A mapping line names a
+/// change and the transition it touches, in any of these shapes:
+///
+/// ```text
+/// - registrar-pr refuses a report without the section -> EnRevision -> PrAbierta
+/// - gate rejects a merge row -> `Firmada -> EncoladaMerge`
+/// ```
+///
+/// The section runs from its `## Transiciones` heading to the next `#`/`##`
+/// heading. Lines without an arrow are prose and are ignored. Every named
+/// transition must belong to the catalog ([`state_name`]/[`event_name`]) and
+/// be allowed by [`is_allowed`]; the returned names keep report order,
+/// without duplicates.
+pub fn report_transitions(text: &str) -> Result<Vec<NamedTransition>, TransitionsError> {
+    let heading = format!("## {TRANSITIONS_SECTION}");
+    let mut found = false;
+    let mut named: Vec<NamedTransition> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !found {
+            found = trimmed == heading;
+            continue;
+        }
+        if ends_section(trimmed) {
+            break;
+        }
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((change, rest)) = split_first_arrow(trimmed) else {
+            continue;
+        };
+        if mapping_change(change).trim_matches('`').trim().is_empty() {
+            continue;
+        }
+        let Some((state_side, event_side)) = split_first_arrow(rest) else {
+            return Err(TransitionsError::MalformedMapping(trimmed.to_string()));
+        };
+        let (Some(state_token), Some(event_token)) =
+            (first_token(state_side), first_token(event_side))
+        else {
+            return Err(TransitionsError::MalformedMapping(trimmed.to_string()));
+        };
+        let transition = catalog_transition(&state_token, &event_token, trimmed)?;
+        if !named.contains(&transition) {
+            named.push(transition);
+        }
+    }
+    if !found {
+        return Err(TransitionsError::MissingSection);
+    }
+    if named.is_empty() {
+        return Err(TransitionsError::EmptySection);
+    }
+    Ok(named)
+}

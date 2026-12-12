@@ -447,3 +447,97 @@ fn prompt_section_states_the_writer_rule_and_table_home() {
         "section points at the contract doc"
     );
 }
+
+// MAQUINA-CONTRATO-C: the shared pure check behind `registrar-pr` and the
+// gate. The section heading is `## Transiciones`; a mapping line is
+// `- <change> -> <State> -> <Event>` (backticks and `→` welcome), and every
+// named transition must exist in the catalog and be allowed by `is_allowed`.
+
+#[test]
+fn report_transitions_requires_the_section() {
+    let sin = "# T-1\n\n## Decisiones fuera del ticket\n\nNinguna.\n";
+    assert_eq!(
+        maquina::report_transitions(sin),
+        Err(maquina::TransitionsError::MissingSection)
+    );
+    // A mention in prose is not the heading.
+    let mencionado = "la sección ## Transiciones va abajo\n";
+    assert_eq!(
+        maquina::report_transitions(mencionado),
+        Err(maquina::TransitionsError::MissingSection)
+    );
+}
+
+#[test]
+fn report_transitions_requires_a_mapping() {
+    let vacia = "# T-1\n\n## Transiciones\n\n- todavia sin mapeos\n";
+    assert_eq!(
+        maquina::report_transitions(vacia),
+        Err(maquina::TransitionsError::EmptySection)
+    );
+    let mal = "# T-1\n\n## Transiciones\n\n- cambio -> PrAbierta\n";
+    assert_eq!(
+        maquina::report_transitions(mal),
+        Err(maquina::TransitionsError::MalformedMapping(
+            "- cambio -> PrAbierta".to_string()
+        ))
+    );
+}
+
+#[test]
+fn report_transitions_rejects_names_outside_the_catalog() {
+    let estado = "# T-1\n\n## Transiciones\n\n- cambio -> Nope -> PrAbierta\n";
+    assert_eq!(
+        maquina::report_transitions(estado),
+        Err(maquina::TransitionsError::UnknownTransition(
+            "Nope".to_string()
+        ))
+    );
+    let evento = "# T-1\n\n## Transiciones\n\n- cambio -> EnRevision -> Nope\n";
+    assert_eq!(
+        maquina::report_transitions(evento),
+        Err(maquina::TransitionsError::UnknownTransition(
+            "Nope".to_string()
+        ))
+    );
+}
+
+#[test]
+fn report_transitions_rejects_a_pair_the_machine_forbids() {
+    let texto = "# T-1\n\n## Transiciones\n\n- cambio -> Alta -> PrAbierta\n";
+    assert_eq!(
+        maquina::report_transitions(texto),
+        Err(maquina::TransitionsError::NotAllowedTransition {
+            state: "Alta".to_string(),
+            event: "PrAbierta".to_string(),
+        })
+    );
+}
+
+#[test]
+fn report_transitions_accepts_catalog_mappings_until_the_next_section() {
+    let texto = "# T-1\n\n## Transiciones\n\n\
+                 - registrar-pr -> EnRevision -> PrAbierta\n\
+                 - gate entrega -> `Entregado -> ARevision`\n\
+                 - gate merge -> Firmada → EncoladaMerge\n\
+                 - registrar-pr otra vez -> EnRevision -> PrAbierta\n\
+                 \n## Otros\n\n\
+                 - fuera -> Nope -> Nope\n";
+    assert_eq!(
+        maquina::report_transitions(texto),
+        Ok(vec![
+            maquina::NamedTransition {
+                state: "EnRevision",
+                event: "PrAbierta",
+            },
+            maquina::NamedTransition {
+                state: "Entregado",
+                event: "ARevision",
+            },
+            maquina::NamedTransition {
+                state: "Firmada",
+                event: "EncoladaMerge",
+            },
+        ])
+    );
+}

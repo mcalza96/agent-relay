@@ -240,6 +240,72 @@ fn a_part_title_with_declared_parts_passes_the_parts_check() {
     }
 }
 
+/// MAQUINA-CONTRATO-C: ticket file plus its report (`epic-x/reports/`).
+/// `None` leaves the report unwritten (the ticket still exists).
+fn con_reporte(c: &Caso, ticket: &str, texto: Option<&str>) {
+    con_ticket(c, ticket, Some("# ticket\n"));
+    if let Some(texto) = texto {
+        let dir = c.root.parent().unwrap().join("epic-x/reports");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{ticket}.md")), texto).unwrap();
+    }
+}
+
+#[test]
+fn a_report_without_transitions_section_is_refused_before_the_gate() {
+    // No report file at all.
+    let c = caso(None);
+    con_reporte(&c, "MOTOR-X", None);
+    let mut gh = forja_titulo(&c.head, "MOTOR-X: arregla");
+    let e = correr(&c, &c.head, false, &mut gh).unwrap_err();
+    assert!(e.contains("falta el reporte"), "{e}");
+    assert!(e.contains("## Transiciones"), "{e}");
+    assert!(e.contains("no se corre el gate"), "{e}");
+
+    // Report present, section missing.
+    let c = caso(None);
+    con_reporte(
+        &c,
+        "MOTOR-X",
+        Some("# MOTOR-X\n\n## Decisiones fuera del ticket\n\nNinguna.\n"),
+    );
+    let mut gh = forja_titulo(&c.head, "MOTOR-X: arregla");
+    let e = correr(&c, &c.head, false, &mut gh).unwrap_err();
+    assert!(e.contains("no trae la sección `## Transiciones`"), "{e}");
+    assert!(e.contains("no se corre el gate"), "{e}");
+}
+
+#[test]
+fn a_report_with_an_unknown_transition_is_refused_before_the_gate() {
+    let c = caso(None);
+    con_reporte(
+        &c,
+        "MOTOR-X",
+        Some("# MOTOR-X\n\n## Transiciones\n\n- cambio -> Nope -> PrAbierta\n"),
+    );
+    let mut gh = forja_titulo(&c.head, "MOTOR-X: arregla");
+    let e = correr(&c, &c.head, false, &mut gh).unwrap_err();
+    assert!(e.contains("no está en el catálogo"), "{e}");
+    assert!(e.contains("Nope"), "{e}");
+    assert!(e.contains("no se corre el gate"), "{e}");
+}
+
+#[test]
+fn a_report_with_a_valid_transitions_section_registers() {
+    let c = caso(None);
+    con_reporte(
+        &c,
+        "MOTOR-X",
+        Some("# MOTOR-X\n\n## Transiciones\n\n- registrar-pr -> EnRevision -> PrAbierta\n"),
+    );
+    let mut gh = forja_titulo(&c.head, "MOTOR-X: arregla");
+    // The fixture has no `origin` remote, so registration may still stop at
+    // the fetch; it must not stop at the transitions check.
+    if let Err(e) = correr(&c, &c.head, false, &mut gh) {
+        assert!(!e.contains("## Transiciones"), "{e}");
+    }
+}
+
 #[test]
 fn a_plain_title_needs_no_parts() {
     let c = caso(None);

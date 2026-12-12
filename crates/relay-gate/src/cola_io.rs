@@ -110,10 +110,52 @@ pub struct Encolada {
     pub dueno_reemplazado: Option<i64>,
 }
 
+/// The report of `ticket` (`<epic>/reports/<ticket>.md`), when the ticket
+/// file itself is on disk under the gestion.
+fn report_path_of(gestion: &Path, ticket: &str) -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(gestion)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path().join("tickets").join(format!("{ticket}.md")))
+        .filter(|path| path.is_file())
+        .collect();
+    found.sort();
+    let ticket_path = found.into_iter().next()?;
+    Some(
+        ticket_path
+            .parent()?
+            .parent()?
+            .join("reports")
+            .join(ticket_path.file_name()?),
+    )
+}
+
+/// MAQUINA-CONTRATO-C: a row whose ticket is locatable in the gestion must
+/// carry a report with a valid `## Transiciones` section. A ticket with no
+/// file on disk (legacy/test rows) keeps the old behavior — the same
+/// precedent as `delivery_check::report_of` in the engine.
+fn require_transitions(gestion: &Path, nuevo: &Nuevo) -> Result<(), Error> {
+    let Some(ticket) = nuevo.ticket.as_deref().filter(|t| !t.is_empty()) else {
+        return Ok(());
+    };
+    let Some(report) = report_path_of(gestion, ticket) else {
+        return Ok(());
+    };
+    let shown = report.display().to_string();
+    let text = fs::read_to_string(&report).map_err(|e| {
+        Error::Payload(format!(
+            "gate: falta el reporte {shown} del ticket {ticket} (con su sección \
+             `## Transiciones`): {e}"
+        ))
+    })?;
+    cola::require_report_transitions(&text, &shown)
+}
+
 /// Enqueues under the lock and rewrites the file. A delivery row `cola`
 /// displaced gets `fin = ahora_iso`; its owner pid is returned so
 /// the caller kills it after the lock is released.
 pub fn enqueue(gestion: &Path, nuevo: Nuevo, ahora_iso: &str) -> Result<Encolada, Error> {
+    require_transitions(gestion, &nuevo)?;
     con_bloqueo(gestion, || {
         let mut filas = leer(gestion)?;
         let salida = cola::encolar(&mut filas, nuevo)?;

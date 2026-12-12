@@ -159,6 +159,28 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         }
     }
     observado.remove("pr_title");
+    // MAQUINA-CONTRATO-C: the pedido ticket's report must carry a valid
+    // `## Transiciones` section. The pure check lives in
+    // `relay_core::maquina::report_transitions` (same one the gate calls);
+    // `validacion` only renders the Spanish reason. A ticket with no file
+    // in the gestion has no locatable report and keeps the old behavior
+    // (same precedent as `delivery_check::report_of`).
+    if let Some(report) = crate::decisiones_entrega::ruta_reporte(&entry) {
+        let shown = report.display();
+        let text = std::fs::read_to_string(&report).map_err(|e| {
+            format!(
+                "registrar-pr no registra el PR #{pr}: falta el reporte {shown} \
+                 del pedido {id} (con su sección `## Transiciones`): {e}; \
+                 no se corre el gate"
+            )
+        })?;
+        relay_request::register_pr::validacion::require_report_transitions(&text).map_err(|e| {
+            format!(
+                "registrar-pr no registra el PR #{pr}: el reporte {shown} del \
+                 pedido {id}: {e}; no se corre el gate"
+            )
+        })?;
+    }
     r.git
         .correr(project, &["fetch", "origin", "main"])
         .map_err(|e| e.to_string())?;

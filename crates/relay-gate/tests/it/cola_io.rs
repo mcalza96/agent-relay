@@ -311,3 +311,74 @@ fn a_recorded_signature_covers_its_exact_pr_and_head_only() {
     assert!(cola_io::hay_firma(dir.path(), 7, &"h".repeat(40)));
     assert!(!cola_io::hay_firma(dir.path(), 9, &"h".repeat(40)));
 }
+
+// ---------------------------------------------------------------------------
+// MAQUINA-CONTRATO-C: a row whose ticket is on disk needs a report with a
+// valid `## Transiciones` section; a row with no ticket file keeps the old
+// behavior (the fixtures above ride on that).
+// ---------------------------------------------------------------------------
+
+fn con_reporte(dir: &std::path::Path, ticket: &str, texto: Option<&str>) {
+    let tickets = dir.join("epic-x/tickets");
+    fs::create_dir_all(&tickets).unwrap();
+    fs::write(tickets.join(format!("{ticket}.md")), "# ticket\n").unwrap();
+    if let Some(texto) = texto {
+        let reports = dir.join("epic-x/reports");
+        fs::create_dir_all(&reports).unwrap();
+        fs::write(reports.join(format!("{ticket}.md")), texto).unwrap();
+    }
+}
+
+#[test]
+fn a_row_without_a_transitions_section_is_rejected_with_the_reason() {
+    // Delivery row, report without the section.
+    let dir = tempfile::tempdir().unwrap();
+    con_reporte(
+        dir.path(),
+        "T-1",
+        Some("# T-1\n\n## Decisiones fuera del ticket\n\nNinguna.\n"),
+    );
+    let err = cola_io::enqueue(dir.path(), nuevo("aaa", "entrega", Some("T-1")), "t1")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("no trae la sección `## Transiciones`"),
+        "{err}"
+    );
+    assert!(cola_io::leer(dir.path()).unwrap().is_empty());
+
+    // Merge row, report with an unknown transition.
+    let dir = tempfile::tempdir().unwrap();
+    con_reporte(
+        dir.path(),
+        "T-9",
+        Some("# T-9\n\n## Transiciones\n\n- cambio -> Nope -> PrAbierta\n"),
+    );
+    let err = cola_io::enqueue(dir.path(), merge_de_pr(Some("h0"), Some("h0")), "t1")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no está en el catálogo"), "{err}");
+    assert!(cola_io::leer(dir.path()).unwrap().is_empty());
+
+    // Ticket on disk, report missing entirely.
+    let dir = tempfile::tempdir().unwrap();
+    con_reporte(dir.path(), "T-1", None);
+    let err = cola_io::enqueue(dir.path(), nuevo("aaa", "entrega", Some("T-1")), "t1")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("falta el reporte"), "{err}");
+    assert!(cola_io::leer(dir.path()).unwrap().is_empty());
+}
+
+#[test]
+fn a_row_with_a_valid_transitions_section_enqueues() {
+    let dir = tempfile::tempdir().unwrap();
+    con_reporte(
+        dir.path(),
+        "T-1",
+        Some("# T-1\n\n## Transiciones\n\n- gate entrega -> Entregado -> ARevision\n"),
+    );
+    let hecha = cola_io::enqueue(dir.path(), nuevo("aaa", "entrega", Some("T-1")), "t1").unwrap();
+    assert_eq!(cola_io::leer(dir.path()).unwrap().len(), 1);
+    assert_eq!(hecha.fila.ticket.as_deref(), Some("T-1"));
+}

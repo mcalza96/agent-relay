@@ -216,6 +216,42 @@ pub fn head_de(p: &Entrada) -> Option<&str> {
     fila_head(p)
 }
 
+/// Validates the `## Transiciones` section of a delivery/merge row's report
+/// (MAQUINA-CONTRATO-C). The single pure check lives in
+/// `relay_core::maquina::report_transitions`; this only renders its verdict
+/// as a gate rejection reason. `shown` names the report for the reader.
+pub fn require_report_transitions(report: &str, shown: &str) -> Result<(), Error> {
+    use relay_core::maquina::TransitionsError;
+    let formato = "escribe al menos un mapeo `- <cambio> -> <Estado> -> <Evento>` \
+                   con transiciones de `docs/MAQUINA.md`";
+    relay_core::maquina::report_transitions(report)
+        .map(|_| ())
+        .map_err(|e| {
+            Error::Payload(match e {
+                TransitionsError::MissingSection => format!(
+                    "gate: el reporte {shown} no trae la sección `## Transiciones`: {formato}"
+                ),
+                TransitionsError::EmptySection => format!(
+                    "gate: la sección `## Transiciones` del reporte {shown} no trae \
+                     ningún mapeo cambio→transición: {formato}"
+                ),
+                TransitionsError::MalformedMapping(linea) => format!(
+                    "gate: el mapeo «{linea}» de `## Transiciones` del reporte {shown} \
+                     no se entiende: {formato}"
+                ),
+                TransitionsError::UnknownTransition(nombre) => format!(
+                    "gate: la sección `## Transiciones` del reporte {shown} nombra \
+                     «{nombre}», que no está en el catálogo de la máquina (`docs/MAQUINA.md`)"
+                ),
+                TransitionsError::NotAllowedTransition { state, event } => format!(
+                    "gate: la sección `## Transiciones` del reporte {shown} nombra la \
+                     transición {state} -> {event}, que la máquina no permite \
+                     (`docs/MAQUINA.md`)"
+                ),
+            })
+        })
+}
+
 fn es_verdad(v: &Value) -> bool {
     match v {
         Value::Bool(b) => *b,
