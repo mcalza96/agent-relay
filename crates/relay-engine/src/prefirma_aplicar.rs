@@ -87,7 +87,7 @@ pub fn devolucion(
     };
     let mid = enviar(root, &envio, e)?;
     if let (Some(buzon), Some(id)) = (buzon_pm, mid) {
-        if relay_log::encargos::objeto_valido(&objeto) {
+        if relay_log::compromiso::objeto_valido(&objeto) {
             let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
             // COMPROMISO C4: through the single ensure point, with the
             // returned-PR notice as the alarm fact `siguiente` replays.
@@ -96,9 +96,9 @@ pub fn devolucion(
                 ..Default::default()
             };
             let cuando = e.cuando();
-            relay_avisos::encargos::asegurar_compromiso(
+            relay_avisos::compromiso::asegurar_compromiso(
                 &base,
-                &relay_avisos::encargos::EnsureRequest {
+                &relay_avisos::compromiso::EnsureRequest {
                     holder: buzon,
                     message_id: &id,
                     sender: "registrar-pr",

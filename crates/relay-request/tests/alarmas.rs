@@ -113,9 +113,9 @@ fn recibo(root: &Path, pedido: &str, datos: &str) {
     .expect("event");
 }
 
-fn encargos_abiertos(root: &Path) -> Vec<relay_log::encargos::Encargo> {
+fn compromisos_abiertos(root: &Path) -> Vec<relay_log::compromiso::Encargo> {
     let base = relay_log::conectar(&relay_log::ruta_db(root)).expect("db");
-    relay_log::encargos::abiertos(&base).expect("rows")
+    relay_log::compromiso::abiertos(&base).expect("rows")
 }
 
 /// Unread rows starting with `[bloqueo]`, in any of the test mailboxes.
@@ -284,12 +284,12 @@ fn a_closed_pr_fulfils_the_obligation_its_red_opened() {
         .unwrap()
         .unwrap();
     let base = relay_log::conectar(&relay_log::ruta_db(&root)).expect("db");
-    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    let filas = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(filas.len(), 1, "{filas:?}");
     let e = filas.into_iter().next().unwrap();
     assert_eq!(
-        relay_log::encargos::movimiento(&base, &e).expect("q"),
-        relay_log::encargos::Movimiento::Quieto
+        relay_log::compromiso::movimiento(&base, &e).expect("q"),
+        relay_log::compromiso::Movimiento::Quieto
     );
     recibo(
         &root,
@@ -297,8 +297,8 @@ fn a_closed_pr_fulfils_the_obligation_its_red_opened() {
         r#"{"status":"closed","pr":7,"pr_head":"abc"}"#,
     );
     assert_eq!(
-        relay_log::encargos::movimiento(&base, &e).expect("q"),
-        relay_log::encargos::Movimiento::Hecho("pr 7 closed (T-7--PM-x--1)".to_string())
+        relay_log::compromiso::movimiento(&base, &e).expect("q"),
+        relay_log::compromiso::Movimiento::Hecho("pr 7 closed (T-7--PM-x--1)".to_string())
     );
 }
 
@@ -317,7 +317,7 @@ fn a_red_pr_opens_a_pr_obligation_that_ack_does_not_close() {
     assert!(t.contains("merge rojo"), "{t}");
     assert_eq!(sin_leer(&root, "PM-x").len(), 1);
 
-    let filas = encargos_abiertos(&root);
+    let filas = compromisos_abiertos(&root);
     assert_eq!(filas.len(), 1, "{filas:?}");
     let e = filas.into_iter().next().unwrap();
     assert_eq!(e.para, "PM-x");
@@ -344,10 +344,13 @@ fn a_red_pr_opens_a_pr_obligation_that_ack_does_not_close() {
         .ack(&ids, "2026-12-07T12:01:00-03:00", "PM-x")
         .expect("ack");
     let base = relay_log::conectar(&relay_log::ruta_db(&root)).expect("db");
-    assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
     assert_eq!(
-        relay_log::encargos::movimiento(&base, &e).expect("q"),
-        relay_log::encargos::Movimiento::Quieto
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
+        1
+    );
+    assert_eq!(
+        relay_log::compromiso::movimiento(&base, &e).expect("q"),
+        relay_log::compromiso::Movimiento::Quieto
     );
 
     // A newly registered head of the same PR fulfils it.
@@ -357,8 +360,8 @@ fn a_red_pr_opens_a_pr_obligation_that_ack_does_not_close() {
         r#"{"status":"delivered","pr":7,"pr_repo":"owner/app","pr_head":"def"}"#,
     );
     assert_eq!(
-        relay_log::encargos::movimiento(&base, &e).expect("q"),
-        relay_log::encargos::Movimiento::Hecho("pr 7 registrada en def".to_string())
+        relay_log::compromiso::movimiento(&base, &e).expect("q"),
+        relay_log::compromiso::Movimiento::Hecho("pr 7 registrada en def".to_string())
     );
 }
 
@@ -370,7 +373,7 @@ fn a_rejected_pr_opens_a_pr_obligation_on_the_pm() {
         .unwrap()
         .unwrap();
     assert!(t.contains("Pide autorización"), "{t}");
-    let filas = encargos_abiertos(&root);
+    let filas = compromisos_abiertos(&root);
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].para, "PM-x");
     assert_eq!(filas[0].objeto.as_deref(), Some("pr:7@abc"));
@@ -397,7 +400,7 @@ fn a_main_red_without_requeue_notices_the_pm_and_opens_an_obligation() {
         "{}",
         pm[0]
     );
-    let filas = encargos_abiertos(&root);
+    let filas = compromisos_abiertos(&root);
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].para, "PM-x");
     assert_eq!(filas[0].objeto.as_deref(), Some("pr:7@abc"));

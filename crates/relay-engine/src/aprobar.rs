@@ -76,10 +76,15 @@ fn identidad(root: &Path, buzon: &str) -> Result<Vec<String>, String> {
         .collect();
     if ocupados.is_empty() {
         let de = |r| buzon_de_rol(root, r).unwrap_or_else(|| r.to_string());
+        // One mailbox may own both roles: name it once, never twice.
+        let mut nombres = vec![de("po")];
+        let tecnica = de("tecnica");
+        if tecnica != nombres[0] {
+            nombres.push(tecnica);
+        }
         return Err(format!(
-            "sin identidad válida en AGENT_RELAY_BUZON ({} o {})",
-            de("po"),
-            de("tecnica")
+            "sin identidad válida en AGENT_RELAY_BUZON ({})",
+            nombres.join(" o ")
         ));
     }
     Ok(ocupados)

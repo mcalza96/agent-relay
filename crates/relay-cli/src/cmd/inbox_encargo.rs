@@ -87,12 +87,12 @@ pub fn validar(
     e: &Encargo<'_>,
 ) -> Result<(), String> {
     if let Some(objeto) = e.objeto {
-        if !relay_log::encargos::objeto_valido(objeto) {
+        if !relay_log::compromiso::objeto_valido(objeto) {
             return Err(format!(
                 "--objeto {objeto}: expected pr:[<repo>#]<N>[@<head>] or ticket:<ID>"
             ));
         }
-        if !relay_avisos::encargos::abre(req.text, req.sender, to, true) {
+        if !relay_avisos::compromiso::abre(req.text, req.sender, to, true) {
             return Err(format!(
                 "--objeto {objeto}: only a message that opens an obligation has an object \
                  ([encargo] to a PM-*, [bloqueo], or a PM's [decisión] to the PO)"
@@ -115,7 +115,7 @@ pub fn validar(
     // that object from the sender name.
     if e.objeto.is_none()
         && relay_avisos::ruteo::etiqueta(req.text) == "bloqueo"
-        && relay_avisos::encargos::objeto_implicito(req.sender).is_none()
+        && relay_avisos::compromiso::objeto_implicito(req.sender).is_none()
     {
         arreglo_bloqueo(inbox, req.text)?;
     }
@@ -123,7 +123,7 @@ pub fn validar(
         return Ok(());
     };
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
-    let fila = relay_log::encargos::obtener(&base, req.sender, id).map_err(|e| e.to_string())?;
+    let fila = relay_log::compromiso::obtener(&base, req.sender, id).map_err(|e| e.to_string())?;
     let Some(fila) = fila else {
         return Err(format!(
             "--re {id}: no open obligation {id} owed by {}",
@@ -133,8 +133,8 @@ pub fn validar(
     if relay_avisos::ruteo::etiqueta(req.text) == "respuesta" && !to.starts_with("PM-") {
         // A dev's question about its own ticket is answered like any question.
         let solo = fila.objeto.as_deref().filter(|o| {
-            relay_log::encargos::pr_de_objeto(o).is_some()
-                || relay_log::encargos::por_resultado(&fila.para, &fila.de, Some(o)).is_some()
+            relay_log::compromiso::pr_de_objeto(o).is_some()
+                || relay_log::compromiso::por_resultado(&fila.para, &fila.de, Some(o)).is_some()
         });
         if let Some(objeto) = solo {
             return Err(format!(
@@ -189,7 +189,7 @@ fn grupo_copia_de(inbox: &Path, de: &str, id: &str) -> Vec<(String, String)> {
 }
 
 /// After a delivery, close the answered `[encargo]` and open the obligation
-/// of a new one (`relay_avisos::encargos::abre`).
+/// of a new one (`relay_avisos::compromiso::abre`).
 pub fn registrar(
     inbox: &Path,
     to: &str,
@@ -197,17 +197,17 @@ pub fn registrar(
     result: &SendResult,
     e: &Encargo<'_>,
 ) -> Result<(), String> {
-    let implicito = relay_avisos::encargos::objeto_implicito(req.sender);
+    let implicito = relay_avisos::compromiso::objeto_implicito(req.sender);
     let objeto = e.objeto.or(implicito.as_deref());
     let abre = !result.duplicated
-        && relay_avisos::encargos::abre(req.text, req.sender, to, objeto.is_some());
+        && relay_avisos::compromiso::abre(req.text, req.sender, to, objeto.is_some());
     if e.re.is_none() && !abre {
         return Ok(());
     }
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
     if let Some(id) = e.re {
         let cierre = format!("respuesta {} en {to}", result.id);
-        relay_log::encargos::responder(&base, req.sender, id, &cierre, req.when)
+        relay_log::compromiso::responder(&base, req.sender, id, &cierre, req.when)
             .map_err(|e| e.to_string())?;
         // M-2924: la respuesta que cita la copia cierra el original y
         // viceversa: el grupo enlazado por `(orig <buzon> <M-NNN>)` cierra
@@ -217,12 +217,12 @@ pub fn registrar(
                 continue;
             }
             let cierre_grupo = format!("respuesta {} en {to} (grupo {id})", result.id);
-            relay_log::encargos::responder(&base, &b, &i, &cierre_grupo, req.when)
+            relay_log::compromiso::responder(&base, &b, &i, &cierre_grupo, req.when)
                 .map_err(|e| e.to_string())?;
         }
     }
     if abre {
-        relay_log::encargos::abrir(&base, to, &result.id, req.sender, req.when, objeto)
+        relay_log::compromiso::abrir(&base, to, &result.id, req.sender, req.when, objeto)
             .map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -244,7 +244,7 @@ pub fn cerrar_para_terminado(
         return Ok(None);
     }
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
-    let fila = relay_log::encargos::obtener(&base, sender, re).map_err(|e| e.to_string())?;
+    let fila = relay_log::compromiso::obtener(&base, sender, re).map_err(|e| e.to_string())?;
     let Some(fila) = fila else {
         return Ok(None);
     };
@@ -252,7 +252,7 @@ pub fn cerrar_para_terminado(
         return Ok(None);
     }
     let cierre = format!("solicitante terminado: --re {re} sin entrega a {to}");
-    relay_log::encargos::responder(&base, sender, re, &cierre, cuando)
+    relay_log::compromiso::responder(&base, sender, re, &cierre, cuando)
         .map_err(|e| e.to_string())?;
     Ok(Some(format!(
         "{re}: obligación cerrada (solicitante terminado, sin entrega a {to})"
@@ -268,13 +268,13 @@ mod pruebas {
     fn mundo(de: &str, id: &str) -> tempfile::TempDir {
         let tmp = tempfile::tempdir().expect("tempdir");
         let base = relay_log::conectar(&relay_log::ruta_db(tmp.path())).expect("db connects");
-        relay_log::encargos::abrir(&base, "PM-x", id, de, CUANDO, None).expect("open");
+        relay_log::compromiso::abrir(&base, "PM-x", id, de, CUANDO, None).expect("open");
         tmp
     }
 
     fn abierta(inbox: &std::path::Path, id: &str) -> bool {
         let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-        relay_log::encargos::abierto(&base, "PM-x", id).expect("row")
+        relay_log::compromiso::abierto(&base, "PM-x", id).expect("row")
     }
 
     #[test]

@@ -95,7 +95,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     let Some(repo) = crate::raiz::raiz_repo() else {
-        return falla("no se encontró la raíz de agent-relay (ni checkout ni skill instalada)");
+        return falla(crate::raiz::ROOT_NOT_FOUND);
     };
     let lista = adapters(&dir_adapters(&repo));
     let propio = roles::harness(&config_de(&repo).roles_vigentes(), "dev")

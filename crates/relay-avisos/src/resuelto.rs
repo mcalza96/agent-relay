@@ -213,7 +213,7 @@ pub fn hecho_en_curso(
     for (buzon, id, _) in posteriores {
         if mids_en_curso.iter().any(|(mid, b)| mid == id && b == buzon) {
             return Some(Evidencia(format!(
-                "encargo en curso {buzon} {id} para {objeto}@{head}"
+                "compromiso en curso {buzon} {id} para {objeto}@{head}"
             )));
         }
     }
@@ -222,7 +222,7 @@ pub fn hecho_en_curso(
         for (buzon, id, texto) in posteriores {
             if texto.contains(&marca) {
                 return Some(Evidencia(format!(
-                    "encargo en curso {buzon} {id} con {marca}"
+                    "compromiso en curso {buzon} {id} con {marca}"
                 )));
             }
         }

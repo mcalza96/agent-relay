@@ -24,7 +24,7 @@ export function ejecutableRelay(projectDir, relayPy) {
   if (process.env.RELAY_PY) return ["python3", process.env.RELAY_PY];
   // The skill's native binary (<skill>/bin/relay, next to scripts/) runs the
   // migrated commands and routes the rest to Python itself; the Python CLI
-  // alone rejects every native-only command (2026-12-09: `mandate nudge`
+  // alone rejects every native-only command (2026-12-09: `compromiso mios`
   // failed on every idle push).
   const nativo = relayBinario(relayPy);
   if (nativo) return [nativo];

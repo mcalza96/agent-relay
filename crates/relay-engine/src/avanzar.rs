@@ -398,7 +398,7 @@ fn aviso_sin_project(ctx: &mut Contexto, id: &str, datos: &mut Value) -> bool {
     }
     let ticket = texto(datos, "ticket").unwrap_or(id).to_string();
     let objeto = format!("ticket:{ticket}");
-    if !relay_log::encargos::objeto_valido(&objeto) {
+    if !relay_log::compromiso::objeto_valido(&objeto) {
         return false;
     }
     let texto_aviso = format!(
@@ -423,9 +423,9 @@ fn aviso_sin_project(ctx: &mut Contexto, id: &str, datos: &mut Value) -> bool {
         .avisar(&po, &ticket, Some("sin-project"), &texto);
     if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(ctx.inbox)) {
         let synthetic_id = format!("motor-sin-project:{id}");
-        let _ = relay_avisos::encargos::asegurar_compromiso(
+        let _ = relay_avisos::compromiso::asegurar_compromiso(
             &base,
-            &relay_avisos::encargos::EnsureRequest {
+            &relay_avisos::compromiso::EnsureRequest {
                 holder: &po,
                 message_id: &synthetic_id,
                 sender: "motor",
@@ -667,7 +667,7 @@ mod tests {
         );
         // The commitment is open for the PO on the ticket object.
         let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
-        let abierto = relay_log::encargos::abierta_en(&base, "po", "ticket:T-9")
+        let abierto = relay_log::compromiso::abierta_en(&base, "po", "ticket:T-9")
             .unwrap()
             .expect("the PO commitment stays open");
         assert_eq!(abierto.para, "po");

@@ -4,8 +4,8 @@
 
 use std::path::Path;
 
+use relay_avisos::compromiso::{Compromiso, Situacion, Titular};
 use relay_avisos::drenar::Ejecutor;
-use relay_avisos::encargos::{Compromiso, Situacion, Titular};
 
 /// Effects runner over the inbox root `raiz`.
 pub struct EfectosMotor<'a> {
@@ -51,6 +51,10 @@ impl Ejecutor for EfectosMotor<'_> {
 
     fn pm_del_ticket(&self, ticket: &str) -> Option<String> {
         pm_del_ticket(self.raiz, ticket)
+    }
+
+    fn board_rows(&self) -> Vec<relay_avisos::drenar::BoardRow> {
+        board_rows(self.raiz)
     }
 
     fn libre_gb(&self, raiz: &std::path::Path) -> f64 {
@@ -116,6 +120,40 @@ pub fn situacion_ticket(raiz: &Path, ticket: &str) -> Situacion {
     } else {
         Situacion::Espera
     }
+}
+
+/// Every STATUS board row (COMPROMISO-C2): ticket, lane PM if the cell
+/// names one (same `PM-` rule as [`pm_del_ticket`]), and the written
+/// state normalized through `estado_escrito`. Duplicate rows for one
+/// ticket collapse to the first, like every other board reader here.
+#[must_use]
+pub fn board_rows(raiz: &Path) -> Vec<relay_avisos::drenar::BoardRow> {
+    let gestion = raiz.parent().unwrap_or(raiz);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut rows = Vec::new();
+    for (_, ticket, celdas) in crate::proyeccion::filas_status(gestion) {
+        if !seen.insert(ticket.clone()) {
+            continue;
+        }
+        let holder = celdas
+            .get(1)
+            .map(|c| {
+                c.trim()
+                    .trim_matches(|ch| ch == '*' || ch == ' ')
+                    .to_string()
+            })
+            .filter(|c| c.starts_with("PM-"));
+        let state = celdas
+            .get(3)
+            .and_then(|c| crate::proyeccion::estado_escrito(c))
+            .unwrap_or_default();
+        rows.push(relay_avisos::drenar::BoardRow {
+            ticket,
+            holder,
+            state,
+        });
+    }
+    rows
 }
 
 /// PM that owns the board row of `ticket` (its `Lane` cell), if any.
@@ -245,4 +283,37 @@ fn buzon_existe(raiz: &Path, buzon: &str) -> bool {
         };
     }
     buzon == crate::avisos_real::asistente(raiz)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn board_rows_read_ticket_lane_and_written_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let gestion = dir.path();
+        std::fs::create_dir_all(gestion.join("epic-x")).unwrap();
+        std::fs::write(
+            gestion.join("epic-x").join("STATUS.md"),
+            "| Ticket | Lane | Depends on | Estado |\n\
+             | T-1 algo | PM-x | x | pending |\n\
+             | T-2 otra | PM-y | x | dropped |\n\
+             | T-3 libre | solo lectura | x | pending |\n",
+        )
+        .unwrap();
+        let rows = board_rows(&gestion.join("inbox"));
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows[0].ticket, "T-1");
+        assert_eq!(rows[0].holder.as_deref(), Some("PM-x"));
+        assert_eq!(rows[0].state, "pending");
+        assert!(!rows[0].ended());
+        assert_eq!(rows[1].ticket, "T-2");
+        assert_eq!(rows[1].state, "dropped");
+        assert!(rows[1].ended());
+        assert_eq!(rows[2].ticket, "T-3");
+        assert_eq!(rows[2].holder, None);
+    }
 }

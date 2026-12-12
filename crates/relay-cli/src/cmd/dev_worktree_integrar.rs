@@ -11,7 +11,7 @@
 use crate::args::flag;
 use relay_avisos::envio::{enviar, Envio};
 use relay_config::roles;
-use relay_core::entorno::Sistema;
+use relay_core::entorno::{exe_real, Sistema};
 use relay_engine::avisos_real::{config_de, EntornoReal};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::recibos::devs_procesados;
@@ -188,7 +188,7 @@ pub(crate) fn bloqueo_revert(
     };
     let entorno = EntornoReal {
         root: root.to_path_buf(),
-        relay: std::env::current_exe().ok(),
+        relay: exe_real(),
     };
     if let Err(e) = enviar(root, &envio, &entorno) {
         eprintln!("integrar: [bloqueo] no enviado ({e})");
@@ -259,8 +259,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
     let resultado = (|| {
-        let repo = crate::raiz::raiz_repo()
-            .ok_or("no se encontró la raíz de agent-relay (scripts/cli/relay.py)")?;
+        let repo = crate::raiz::raiz_repo().ok_or(crate::raiz::ROOT_NOT_FOUND)?;
         anotar_candados_ok(&root, id, flag(args, "--candados-ok"))?;
         integrar(&root, id, &repo)
     })();

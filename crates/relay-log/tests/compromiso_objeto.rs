@@ -4,7 +4,7 @@
 //! its requests is progress.
 #![allow(clippy::expect_used)]
 
-use relay_log::encargos::{
+use relay_log::compromiso::{
     abiertos, abrir, movimiento, objeto_valido, pr_de_objeto, Encargo, Movimiento,
 };
 use rusqlite::{params, Connection};
@@ -248,7 +248,9 @@ fn a_pr_encargo_closes_only_when_a_new_head_registers_or_the_pr_ends() {
 }
 
 #[test]
-fn a_t1e_table_gains_the_object_columns_on_connect() {
+fn a_pre_rename_table_gains_the_object_columns_on_connect() {
+    // COMPROMISO-C2: the old table name migrates in `conectar` (rename +
+    // missing columns), keeping its rows.
     let tmp = tempfile::tempdir().expect("tempdir");
     let ruta = relay_log::ruta_db(tmp.path());
     std::fs::create_dir_all(ruta.parent().expect("parent")).expect("dir");
@@ -259,10 +261,11 @@ fn a_t1e_table_gains_the_object_columns_on_connect() {
                abierta_ts TEXT NOT NULL, cerrada_ts TEXT, cierre TEXT, PRIMARY KEY(para, id));
              INSERT INTO encargos(para, id, de, abierta_ts) VALUES ('PM-x', 'M-1', 'c', 't');",
         )
-        .expect("t1e table");
+        .expect("pre-rename table");
     let db = base(tmp.path());
     let e = uno(&db, "M-1");
     assert_eq!((e.objeto, e.desde, e.head), (None, 0, None));
+    assert_eq!(e.raiz, None);
     abrir(&db, "PM-x", "M-2", "c", TS, Some("pr:1")).expect("open after migration");
     drop(db);
     let db = base(tmp.path());
@@ -300,7 +303,7 @@ fn a_ticket_commitment_is_done_only_when_integrated_every_other_step_is_progress
             panic!("{status} is not progress");
         };
         assert_eq!(nota, format!("ticket RUST-9 {status} ({pedido})"));
-        relay_log::encargos::avanzar(&db, &uno(&db, "M-4"), evento, "2026-12-08 19:00 +0000")
+        relay_log::compromiso::avanzar(&db, &uno(&db, "M-4"), evento, "2026-12-08 19:00 +0000")
             .expect("advance");
         assert_eq!(
             movimiento(&db, &uno(&db, "M-4")).expect("q"),
@@ -335,14 +338,14 @@ fn one_ticket_commitment_per_holder_and_an_answer_never_closes_it() {
     assert_eq!(ids, ["M-1", "M-3"]);
 
     assert!(
-        relay_log::encargos::responder(&db, "PM-r", "M-1", "respuesta M-9 en x", TS)
+        relay_log::compromiso::responder(&db, "PM-r", "M-1", "respuesta M-9 en x", TS)
             .expect("answer")
     );
     assert_eq!(uno(&db, "M-1").progreso_ts.as_deref(), Some(TS));
 
     abrir(&db, "PM-r", "M-4", "claude", TS, None).expect("question");
     assert!(
-        relay_log::encargos::responder(&db, "PM-r", "M-4", "respuesta M-10 en x", TS)
+        relay_log::compromiso::responder(&db, "PM-r", "M-4", "respuesta M-10 en x", TS)
             .expect("answer")
     );
     assert!(

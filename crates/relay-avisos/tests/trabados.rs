@@ -3,8 +3,8 @@
 //! the condition (only the outcome closes it) and the pass reminds it.
 #![allow(clippy::expect_used)]
 
+use relay_avisos::compromiso::PLAZO_SECS;
 use relay_avisos::drenar::{pasar, Ejecutor};
-use relay_avisos::encargos::PLAZO_SECS;
 use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, Fila};
 use relay_core::epoch_of;
 use relay_notify::mailbox::Mailbox;
@@ -44,7 +44,7 @@ fn textos(inbox: &std::path::Path, buzon: &str) -> Vec<String> {
 }
 
 #[test]
-fn only_motives_the_pm_can_act_on_are_stuck() {
+fn actionable_and_waiting_motives_become_facts() {
     let filas = [
         fila("A", Some("PM-x"), None),
         fila("B", Some("PM-x"), Some("sin archivos declarados")),
@@ -65,7 +65,41 @@ fn only_motives_the_pm_can_act_on_are_stuck() {
             ("A", "PM-x", "lanzable"),
             ("B", "PM-x", "sin-files"),
             ("C", "claude", "sin-pm"),
+            ("E", "PM-x", "espera-dep"),
         ]
+    );
+}
+
+/// COMPROMISO-C2 criterion 5: a ticket waiting on an open dependency
+/// merges the waiting fact silently — no notice reaches the holder.
+#[test]
+fn a_dependency_wait_merges_silently_with_no_notice() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let vigentes = de_lanzables(
+        &[fila(
+            "CONS-MAQUINA",
+            Some("PM-rust"),
+            Some("dependencia abierta: FUENTE-UNICA-R4"),
+        )],
+        "claude",
+    );
+    let lineas = abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("ensure");
+    assert!(lineas.is_empty(), "{lineas:?}");
+    assert!(
+        textos(inbox, "PM-rust").is_empty(),
+        "the holder got a notice for a ticket it cannot move"
+    );
+    let rows = relay_log::compromiso::abiertas_de(&base, "PM-rust").expect("rows");
+    assert_eq!(rows.len(), 1);
+    let hechos = relay_avisos::siguiente::hechos_de(&rows[0]);
+    assert_eq!(
+        relay_avisos::siguiente::siguiente(rows[0].objeto.as_deref(), &hechos),
+        relay_avisos::siguiente::Accion::WaitingDependency {
+            ticket: "CONS-MAQUINA".to_string(),
+            waiting_on: "FUENTE-UNICA-R4".to_string(),
+        }
     );
 }
 
@@ -102,7 +136,10 @@ fn a_stuck_ticket_opens_one_commitment_that_reminds_and_outlives_the_condition()
     assert!(abrir(&base, inbox, &[], "claude", CUANDO)
         .expect("unstuck")
         .is_empty());
-    assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
+    assert_eq!(
+        relay_log::compromiso::abiertos(&base).expect("rows").len(),
+        1
+    );
 }
 
 #[test]
@@ -112,15 +149,19 @@ fn an_answer_records_progress_and_never_closes_the_ticket() {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let vigentes = de_lanzables(&[fila("A", Some("PM-x"), None)], "claude");
     abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("open");
-    let id = relay_log::encargos::abiertos(&base).expect("rows")[0]
+    let id = relay_log::compromiso::abiertos(&base).expect("rows")[0]
         .id
         .clone();
-    assert!(
-        relay_log::encargos::responder(&base, "PM-x", &id, "respuesta M-9 en claude", CUANDO)
-            .expect("answer")
-    );
+    assert!(relay_log::compromiso::responder(
+        &base,
+        "PM-x",
+        &id,
+        "respuesta M-9 en claude",
+        CUANDO
+    )
+    .expect("answer"));
 
-    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    let filas = relay_log::compromiso::abiertos(&base).expect("rows");
     assert_eq!(filas.len(), 1, "an answer closed a ticket commitment");
     assert_eq!(filas[0].progreso_ts.as_deref(), Some(CUANDO));
     assert!(

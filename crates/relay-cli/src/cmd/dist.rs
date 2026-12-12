@@ -12,7 +12,7 @@
 //! view), `relay` mode from the flag or the project config, `SCRUM_SELF_HOSTED`
 //! for self-hosted checkouts, and the adapters checkout behind the hooks.
 
-use relay_core::entorno::{Entorno, Sistema};
+use relay_core::entorno::{exe_real, Entorno, Sistema};
 use relay_dist::{build, instalar, publish, respaldo, update};
 use relay_git::GitCli;
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ fn falla(prog: &str, detalle: &str) -> i32 {
     1
 }
 
-/// Checkout root: `--repo` or the first ancestor with `scripts/cli/relay.py`.
+/// Checkout root: `--repo` or the first ancestor [`crate::raiz::raiz_repo`] finds.
 fn repo_arg(args: &[String]) -> Option<PathBuf> {
     if let Some(repo) = valor(args, "--repo") {
         return Some(PathBuf::from(repo));
@@ -148,10 +148,10 @@ fn publish_cli(args: &[String]) -> i32 {
 
 /// Implicit update target: the running binary, unless it lives in a checkout.
 fn destino_implicito() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let en_checkout = exe
-        .ancestors()
-        .any(|a| a.join("scripts").join("cli").join("relay.py").is_file());
+    let exe = exe_real()?;
+    // Dev checkout only: an installed skill (SKILL.md + bin/relay) is the
+    // update target, a binary built inside the tree never is.
+    let en_checkout = exe.ancestors().any(crate::raiz::es_checkout_dev);
     if en_checkout {
         return None;
     }
