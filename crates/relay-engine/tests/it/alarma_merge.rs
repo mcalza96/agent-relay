@@ -57,11 +57,11 @@ fn the_gate_base_wins_and_an_old_base_is_recomputed_against_the_fusion() {
     assert_eq!(MundoAlarma::base(&fila(json!({})), p).unwrap(), main);
 }
 
-/// `cola.reencolar_espera` reads the gate book of the project: a wait whose
-/// main still fails its test stays; once the book no longer names it, it
-/// goes back to the queue. Replaces `test_rojo_atribuido.EsperaTest`.
-#[test]
-fn a_wait_returns_only_when_the_book_no_longer_fails_its_test_on_main() {
+/// `cola.reencola_espera` reads the gate book of the project: a wait whose
+/// main still fails its test stays; without that failure it goes back to
+/// the queue. Replaces `test_rojo_atribuido.EsperaTest`. The book is now
+/// append-only events, so the two halves run as two scenarios.
+fn escenario_espera(con_rojo: bool) -> (tempfile::TempDir, std::path::PathBuf, String) {
     use relay_gate::cola::Nuevo;
     use relay_gate::cola_io;
     let d = tempfile::tempdir().unwrap();
@@ -73,10 +73,12 @@ fn a_wait_returns_only_when_the_book_no_longer_fails_its_test_on_main() {
     git(&p, &["config", "user.name", "t"]);
     let main = commit(&p, "a");
     git(&p, &["update-ref", "refs/remotes/origin/main", &main]);
-    let arbol = git(&p, &["rev-parse", "HEAD^{tree}"]);
-    let rojo = json!({"proyecto": "app", "resultado": "rojo", "modo": "completa", "tree": arbol,
-                      "tests": {"corridos": 1}, "fallos": ["t::a"]});
-    std::fs::write(g.join(".sesiones/gates.jsonl"), format!("{rojo}\n")).unwrap();
+    if con_rojo {
+        let arbol = git(&p, &["rev-parse", "HEAD^{tree}"]);
+        let rojo = json!({"proyecto": "app", "resultado": "rojo", "modo": "completa", "tree": arbol,
+                          "tests": {"corridos": 1}, "fallos": ["t::a"]});
+        relay_log::gate::record_at(&g, &rojo).unwrap();
+    }
     let n = Nuevo {
         proyecto: p.display().to_string(),
         nombre: "app".into(),
@@ -94,9 +96,21 @@ fn a_wait_returns_only_when_the_book_no_longer_fails_its_test_on_main() {
     };
     let id = cola_io::enqueue(&g, n, "t0").unwrap().fila.id;
     cola_io::wait(&g, &id, "viejo", vec!["t::a".into()], "t1").unwrap();
-    let pedir = || relay_engine::alarma_merge::reencolar_espera(&g, None).unwrap();
-    assert_eq!(pedir(), Vec::<String>::new());
-    std::fs::write(g.join(".sesiones/gates.jsonl"), "").unwrap();
-    assert_eq!(pedir(), vec![id.clone()]);
-    assert_eq!(cola_io::leer(&g).unwrap()[0].estado, "encolado");
+    (d, g, id)
+}
+
+#[test]
+fn a_wait_returns_only_when_the_book_no_longer_fails_its_test_on_main() {
+    use relay_gate::cola_io;
+    let (_d, g, _id) = escenario_espera(true);
+    assert_eq!(
+        relay_engine::alarma_merge::reencolar_espera(&g, None).unwrap(),
+        Vec::<String>::new()
+    );
+    let (_d2, g2, id2) = escenario_espera(false);
+    assert_eq!(
+        relay_engine::alarma_merge::reencolar_espera(&g2, None).unwrap(),
+        vec![id2]
+    );
+    assert_eq!(cola_io::leer(&g2).unwrap()[0].estado, "encolado");
 }

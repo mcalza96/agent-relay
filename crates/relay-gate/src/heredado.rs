@@ -4,7 +4,7 @@
 //! Fail-closed: anything unclear is `None` and the caller rejects.
 
 use crate::atribucion::{clave, rojos_en, Pedido};
-use crate::delivery::{book_path, full, FullRequest};
+use crate::delivery::{full, FullRequest};
 use crate::tree::State;
 use relay_git::arbol::Git;
 use serde_json::Value;
@@ -36,10 +36,8 @@ pub fn pedido(
 
 /// Failures of the full rows of tree `arbol` in the book, or `None` without one.
 pub fn fallos_del_libro(gestion: &Path, arbol: &str) -> Option<BTreeSet<String>> {
-    let texto = std::fs::read_to_string(book_path(gestion)).ok()?;
-    let filas: Vec<Value> = texto
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    let filas: Vec<Value> = relay_log::gate::rows_for(gestion)
+        .into_iter()
         .filter(|f| f["tree"] == arbol && f["modo"] == "completa" && f["fallos"].is_array())
         .collect();
     (!filas.is_empty()).then(|| {
@@ -149,12 +147,10 @@ mod tests {
     #[test]
     fn the_book_row_of_the_base_tree_answers_without_running() {
         let tmp = tempfile::tempdir().unwrap();
-        let ruta = book_path(tmp.path());
-        std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
-        let fila = |t: &str, m: &str| {
-            format!("{{\"tree\":\"{t}\",\"modo\":\"{m}\",\"fallos\":[\"a.b.c\"]}}\n")
-        };
-        std::fs::write(&ruta, fila("T1", "completa") + &fila("T2", "incremental")).unwrap();
+        let fila =
+            |t: &str, m: &str| serde_json::json!({"tree": t, "modo": m, "fallos": ["a.b.c"]});
+        relay_log::gate::record_at(tmp.path(), &fila("T1", "completa")).unwrap();
+        relay_log::gate::record_at(tmp.path(), &fila("T2", "incremental")).unwrap();
         assert_eq!(fallos_del_libro(tmp.path(), "T1").unwrap().len(), 1);
         assert_eq!(fallos_del_libro(tmp.path(), "T2"), None);
     }

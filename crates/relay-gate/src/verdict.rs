@@ -331,7 +331,7 @@ pub fn from_result(result: &str, ctx: &Context) -> Result<(Verdict, Origin), Err
     Err(Error::UnknownResult(result.to_string()))
 }
 
-/// Inverse projection for `gates.jsonl`: always one of the 13 values.
+/// Inverse projection for the gate event row: always one of the 13 values.
 #[must_use]
 pub const fn to_result(verdict: &Verdict) -> &'static str {
     match verdict {

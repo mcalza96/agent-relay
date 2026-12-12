@@ -58,6 +58,7 @@ mod motor_pr_unica;
 mod motor_reglas;
 mod obligacion_dev_terminado;
 mod plazos;
+mod poda_pareja;
 mod pr_quieta;
 mod predecesor_derivado;
 mod prefirma;

@@ -9,7 +9,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The event DB when `root` has one: readers never create it.
 pub(crate) fn base_si_hay(root: &Path) -> Option<rusqlite::Connection> {
@@ -53,27 +53,6 @@ pub fn ticket_de_pedido(pid: &str) -> Option<String> {
     Some(prefijo.to_string())
 }
 
-/// Receipts with their file: `(id, path, data)`, sorted by path.
-///
-/// Same enumeration as [`leer_recibos`]: the path is the live file when it
-/// exists, else the archived one, else the canonical live path. The walk
-/// lives in `relay_log`; this only adds the ticket default.
-pub fn recibos_con_ruta(root: &Path) -> Vec<(String, PathBuf, serde_json::Value)> {
-    let base = base_si_hay(root);
-    relay_log::recibos_con_ruta(base.as_ref(), root)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(id, ruta, mut datos)| {
-            if datos.get("ticket").and_then(|v| v.as_str()).is_none() {
-                if let (Some(t), Some(m)) = (ticket_de_pedido(&id), datos.as_object_mut()) {
-                    m.insert("ticket".into(), serde_json::Value::String(t));
-                }
-            }
-            (id, ruta, datos)
-        })
-        .collect()
-}
-
 /// Ids of the `delivered` receipts of PR `pr`, sorted (`records.pedidos_de_pr`).
 ///
 /// With an event DB this is [`relay_log::consultas::pedidos_de_pr`]
@@ -84,7 +63,7 @@ pub fn pedidos_de_pr(root: &Path, pr: u64) -> Vec<String> {
         let pr_i64 = i64::try_from(pr).unwrap_or(i64::MAX);
         return relay_log::pedidos_de_pr(&base, pr_i64).unwrap_or_default();
     }
-    let mut ids: Vec<String> = recibos_con_ruta(root)
+    let mut ids: Vec<String> = relay_log::receipts_with_path_at(root)
         .into_iter()
         .filter(|(_, _, d)| {
             d.get("pr").and_then(serde_json::Value::as_u64) == Some(pr)

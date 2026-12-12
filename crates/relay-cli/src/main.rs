@@ -604,7 +604,9 @@ fn cli() -> Command {
             "despertar" => "wake core (native, RUST-54)",
             "despliegue" => "deploy (native, RUST-66)",
             "dev_worktree" => "native actions plus the native help (RUST-66, RUST-68)",
-            "estado" => "board readout (native, ESTADO-NATIVO): [INBOX|GESTION|PROYECTO] [--rol R]",
+            "estado" => {
+                "board readout (native, ESTADO-NATIVO): [INBOX|GESTION|PROYECTO] [--rol R] [--json]"
+            }
             "focus" => "focus (native, RUST-71)",
             "gate" => "native gate (RUST-40, RUST-41): deliver|tree-run|full|inherited",
             "gate_cola" => "merge queue (native, RUST-42): paso|ejecutar",

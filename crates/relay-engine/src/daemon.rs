@@ -114,6 +114,37 @@ fn guardar_json(camino: &Path, texto: &str) {
     }
 }
 
+/// Appends motor lines to `<casa>/motor.log`, best-effort.
+fn anotar_log(casa: &Path, lineas: &[String]) {
+    if lineas.is_empty() {
+        return;
+    }
+    use std::io::Write;
+    if let Ok(mut log) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(casa.join("motor.log"))
+    {
+        let _ = writeln!(log, "{}", lineas.join("\n"));
+    }
+}
+
+/// The prune of final receipts (PODA-PAREJA): terminal receipts whose
+/// worktree outlived their transition, plus the orphan sweep over the
+/// project's managed worktrees. Same guards both ways; every keep is
+/// reported with its reason.
+fn poda_finales(raiz: &Path, repo: &str) -> Vec<String> {
+    let mut lineas = crate::recursos::reconcile_terminal(raiz, &relay_git::arbol::GitCli);
+    // A final receipt with a launch entry is judged by both passes; the
+    // identical line is reported once.
+    for linea in crate::recursos::sweep_orphans(raiz, Path::new(repo), &relay_git::arbol::GitCli) {
+        if !lineas.contains(&linea) {
+            lineas.push(linea);
+        }
+    }
+    lineas
+}
+
 /// Last heartbeat epoch, or 0 without one.
 fn ultimo_latido(estado: &Path) -> f64 {
     let texto = std::fs::read_to_string(estado.join("latido.json")).unwrap_or_default();
@@ -251,6 +282,25 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         .into_iter()
         .filter(|entrada| Path::new(&entrada.repo).is_dir() && !registro.pausada(&entrada.gestion))
         .collect();
+    let pausadas: Vec<_> = registro
+        .lista()
+        .into_iter()
+        .filter(|entrada| Path::new(&entrada.repo).is_dir() && registro.pausada(&entrada.gestion))
+        .collect();
+    // Build-cache cap (PODA-PAREJA): once per tick, machine-wide, LRU trim
+    // over every registered project's caches. No cap declared, no trim.
+    if let Some(max) = crate::lanzador::cupo_maquina::cache_cap_bytes(casa) {
+        let proyectos: Vec<(PathBuf, PathBuf)> = registro
+            .lista()
+            .iter()
+            .map(|e| (PathBuf::from(&e.repo), PathBuf::from(&e.gestion)))
+            .collect();
+        let lineas = crate::recursos::trim_build_caches(
+            max,
+            crate::lanzador::cupo_maquina::cache_candidates(&proyectos),
+        );
+        anotar_log(casa, &lineas);
+    }
     // Process storm: one alarm per episode over the live `relay` processes,
     // addressed to the first project; the latch clears silently below it.
     let marca_tormenta = Instant::now();
@@ -358,11 +408,9 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                     );
                     // 3b. Terminal requests whose worktree outlived the
                     // transition effect (live session at the time) free it
-                    // once the guards allow.
-                    lineas.extend(crate::recursos::reconcile_terminal(
-                        &raiz,
-                        &relay_git::arbol::GitCli,
-                    ));
+                    // once the guards allow, and the orphan sweep retires
+                    // managed worktrees no receipt reaches any more.
+                    lineas.extend(poda_finales(&raiz, &entrada.repo));
                     // 3c. PR preview waits: poll the deploy status, tell the
                     // PO once the preview is ready (PREVIEW-LISTA-AVISA).
                     lineas.extend(crate::preview_espera::pasar(
@@ -457,6 +505,14 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
             reporte.acciones.push((id, accion));
         }
         ms_alarmas += marca_plazos.elapsed();
+    }
+    // Paused projects (PODA-PAREJA point 4): no heartbeat, no rules and no
+    // launch, but the prune of final receipts still runs — freeing disk is
+    // exactly what a paused project needs from the motor.
+    for entrada in &pausadas {
+        let raiz = raiz_inbox(&entrada.gestion);
+        let lineas = poda_finales(&raiz, &entrada.repo);
+        anotar_log(casa, &lineas);
     }
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));
     guardar_json(&ultimo_path, &serde_json::json!({"ts": ahora}).to_string());

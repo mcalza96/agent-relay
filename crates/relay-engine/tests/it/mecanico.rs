@@ -171,14 +171,11 @@ fn relanzamiento_mecanico_se_rehusa_con_el_comando() {
         "[retoque]\ncomandos = []\nfases = [\"cargo fmt --check\", \"cargo clippy\"]\n",
     )
     .unwrap();
-    std::fs::write(
-        proyecto.join(".sesiones/gates.jsonl"),
-        format!(
-            "{}\n",
-            json!({"inicio": "2026-12-08T10:00:00+00:00", "resultado": "ok",
-                   "sha": HEAD_NUEVO, "sin": [], "modo": "completa",
-                   "proyecto": nombre})
-        ),
+    relay_log::gate::record_at(
+        &proyecto,
+        &json!({"inicio": "2026-12-08T10:00:00+00:00", "resultado": "ok",
+                "sha": HEAD_NUEVO, "sin": [], "modo": "completa",
+                "proyecto": nombre}),
     )
     .unwrap();
     let rechazo = check_mecanico(
@@ -229,14 +226,11 @@ fn rojo_mecanico_sale_del_log_de_la_fila() {
     .unwrap();
     let log = proyecto.join("gate.log");
     std::fs::write(&log, "salida del gate\n[fase-roja] cargo fmt --check\n").unwrap();
-    std::fs::write(
-        proyecto.join(".sesiones/gates.jsonl"),
-        format!(
-            "{}\n",
-            json!({"inicio": "2026-12-08T11:00:00+00:00", "resultado": "rojo",
-                   "sha": HEAD_NUEVO, "sin": [], "modo": "completa", "fallos": [],
-                   "log": log, "proyecto": nombre})
-        ),
+    relay_log::gate::record_at(
+        &proyecto,
+        &json!({"inicio": "2026-12-08T11:00:00+00:00", "resultado": "rojo",
+                "sha": HEAD_NUEVO, "sin": [], "modo": "completa", "fallos": [],
+                "log": log, "proyecto": nombre}),
     )
     .unwrap();
     let rechazo = check_mecanico(

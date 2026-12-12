@@ -239,7 +239,7 @@ pub const INDICADORES: &[Ind] = &[
 /// Ruta del catálogo por registro (`core/records.py::REGISTROS`).
 pub fn ruta_registro(nombre: &str) -> &'static str {
     match nombre {
-        "gates" => ".sesiones/gates.jsonl",
+        "gates" => "eventos.db (gate.finished)",
         "reap" => ".sesiones/reap.jsonl",
         "aprobaciones" => ".sesiones/aprobaciones.jsonl",
         "wakes" => "inbox/.wakes.log",

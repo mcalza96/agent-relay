@@ -522,7 +522,7 @@ pub struct RowHead {
     pub load_1m: Option<f64>,
 }
 
-/// The `gates.jsonl` row of a delivery run, same keys as the Python row.
+/// The gate event row of a delivery run, same keys as the Python row was.
 #[must_use]
 pub fn row(head: &RowHead, result: &str, duration_s: u64) -> Map<String, Value> {
     let mut row = json!({
@@ -560,7 +560,7 @@ pub const BOOK_WARNINGS: usize = 20;
 pub const TIME_WINDOW: usize = 5;
 /// Per-test time cap in ms (`TOPE_TEST_MS`, owner 2026-11-24).
 pub const TIME_CAP_MS: f64 = 10.0;
-/// Sibling JSONL of `gates.jsonl` with the per-test times.
+/// Per-test times JSONL (history for the time warnings, not gate results).
 pub const DURATIONS: &str = "duraciones-tests.jsonl";
 
 /// One delivery gate request.
@@ -697,17 +697,13 @@ fn append_line(path: &Path, line: &str) -> Result<(), Error> {
         .map_err(|e| io(path, e))
 }
 
-/// Book path of the project: `<gestion>/.sesiones/gates.jsonl`.
-#[must_use]
-pub fn book_path(gestion: &Path) -> std::path::PathBuf {
-    gestion.join(".sesiones").join("gates.jsonl")
-}
-
-/// Append the row through the single size gate of the book.
+/// Record the row as one `gate.finished` event in `eventos.db` (the single
+/// size gate of the book applies first, as before). The gate writes no
+/// file: `relay-log` is the only writer of the event.
 pub fn record(gestion: &Path, row: &Map<String, Value>) -> Result<(), Error> {
     let light = crate::evidencia::fila_para_libro(&Value::Object(row.clone()), BOOK_WARNINGS);
-    let line = serde_json::to_string(&light).map_err(fail)?;
-    append_line(&book_path(gestion), &line)
+    relay_log::gate::record_at(gestion, &light).map_err(|e| Error::Payload(e.to_string()))?;
+    Ok(())
 }
 
 /// Per-test times: append this run, read the history, warn on medians.
@@ -1475,12 +1471,10 @@ fn green_cache(git: &dyn relay_git::arbol::Git, project: &Path) -> Option<std::p
     .map(|d| Path::new(&d).join(GREEN_CACHE))
 }
 
-/// Rows of the book, best-effort.
+/// Rows of the book (the recorded gate events), best-effort.
 fn book_rows(gestion: &Path) -> Vec<Map<String, Value>> {
-    std::fs::read_to_string(book_path(gestion))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    relay_log::gate::rows_for(gestion)
+        .into_iter()
         .filter_map(|v| v.as_object().cloned())
         .collect()
 }

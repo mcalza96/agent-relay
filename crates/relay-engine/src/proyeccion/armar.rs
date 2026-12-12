@@ -12,8 +12,8 @@ use super::diffs::Diffs;
 use super::lineas::leer_lineas;
 use super::lineas::{buzones_gestionados, leer_sesiones};
 use super::recibos::{
-    estados_cola, leer_cola, leer_recibos, leer_registro, pedido_para_ticket, pedidos_vivos,
-    prs_mergeadas, recibos_por_ticket,
+    estados_cola, leer_recibos, leer_registro, pedido_para_ticket, pedidos_vivos, prs_mergeadas,
+    recibos_por_ticket,
 };
 use super::rutas::repo_registrado;
 use super::status::{celda, estado_escrito, filas_status, tickets_de_status};
@@ -106,7 +106,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
             }
         }
     }
-    let cola = leer_cola(&root);
+    let cola = relay_log::queue_at(&root);
     let registros = leer_registro(&root);
     let estados = estados_cola(&root, &cola, &registros, &recibos, entrada.estados.as_ref());
     let vivos = pedidos_vivos(&registros, &estados);
@@ -275,7 +275,9 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
     }
     let mut abiertas = Vec::new();
     let base = crate::receipt_base::base(root);
-    for (pid, ruta, datos) in relay_log::recibos_con_ruta(base.as_ref(), root).unwrap_or_default() {
+    for (pid, ruta, datos) in
+        relay_log::receipts_with_paths(base.as_ref(), root).unwrap_or_default()
+    {
         if crate::proyeccion::tickets::es_final(
             datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
         ) {

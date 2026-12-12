@@ -8,61 +8,14 @@
 //! window per test (`duraciones`, discarded).
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use relay_board::archivar as a;
 
 use super::archivar_piernas::{anexar, id_de};
 
-/// Ids with a terminal certificate: a FINAL `.delivery` (live or archived)
-/// or a `<id>.json.discarded` (live or archived).
-fn finales_lanzar(qdir: &Path) -> HashSet<String> {
-    let mut finales = HashSet::new();
-    for base in [qdir.to_path_buf(), qdir.join("archivo")] {
-        let Ok(rd) = std::fs::read_dir(&base) else {
-            continue;
-        };
-        for e in rd.filter_map(|e| e.ok()) {
-            let p = e.path();
-            if p.is_dir() {
-                if let Ok(rd2) = std::fs::read_dir(&p) {
-                    for f in rd2.filter_map(|f| f.ok()) {
-                        nota_final(f.path(), &mut finales);
-                    }
-                }
-                continue;
-            }
-            nota_final(p, &mut finales);
-        }
-    }
-    finales
-}
-
-fn nota_final(p: PathBuf, finales: &mut HashSet<String>) {
-    let nombre = p
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if let Some(pid) = nombre.strip_suffix(".json.discarded") {
-        finales.insert(pid.to_string());
-    } else if nombre.ends_with(".delivery") {
-        let datos: Option<serde_json::Value> = std::fs::read_to_string(&p)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok());
-        if let Some(m) = datos.and_then(|v| v.as_object().cloned()) {
-            let estado = m.get("status").and_then(|v| v.as_str()).unwrap_or("");
-            let pid = m
-                .get("id")
-                .and_then(|v| v.as_str())
-                .map(str::to_string)
-                .unwrap_or_else(|| nombre.trim_end_matches(".delivery").to_string());
-            if a::FINALES.contains(&relay_log::consultas::normalizar(estado)) {
-                finales.insert(pid);
-            }
-        }
-    }
-}
-
+/// Ids with a terminal certificate come from `relay_log::terminal_ids_at`
+/// (FUENTE-UNICA-S2 item 4c: the queue walk lives in `relay-log`).
 /// Old terminal lines of the launch log to monthly files (`lanzar_log`).
 pub fn lanzar_log(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
     let qdir = gestion.join("inbox").join(".lanzar");
@@ -74,7 +27,7 @@ pub fn lanzar_log(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
     if lineas.is_empty() {
         return Vec::new();
     }
-    let finales = finales_lanzar(&qdir);
+    let finales = relay_log::terminal_ids_at(&gestion.join("inbox"));
     let limite = ahora - a::LANZAR_LOG_HORAS * 3600.0;
     let mut quedan = Vec::new();
     let mut por_mes: BTreeMap<String, Vec<String>> = BTreeMap::new();

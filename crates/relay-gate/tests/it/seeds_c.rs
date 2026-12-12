@@ -80,12 +80,9 @@ fn gate_env_base() {
 #[test]
 fn gate_merged_delivery() {
     // TICKET: GATE-ENTREGA-FUSIONADO
-    let temp = tempfile::tempdir().expect("tempdir");
-    let path = temp.path().join("gate.jsonl");
     let mut book = Book::new();
-    book.finish(red(Attribution::Base));
-    book.append(&path).expect("append");
-    assert_eq!(Book::read(&path).expect("read"), book);
+    assert_eq!(book.finish(red(Attribution::Base)), 0);
+    assert_eq!(Book::from_events(book.events().to_vec()), book);
 }
 
 #[test]
@@ -205,12 +202,11 @@ fn publish_template_test() {
 #[test]
 fn wake_self_contained() {
     // TICKET: TEST-DESPIERTA-AUTOCONTENIDO
-    let temp = tempfile::tempdir().expect("tempdir");
-    let path = temp.path().join("gates.jsonl");
     let mut book = Book::new();
     book.finish(red(Attribution::Head));
-    book.project_to(&path).expect("projection");
-    assert!(path.is_file());
+    let rows = book.project();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].result, "rojo");
 }
 
 #[test]

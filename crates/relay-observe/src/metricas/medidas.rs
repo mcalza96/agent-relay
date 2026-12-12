@@ -272,7 +272,7 @@ pub fn m3_rojos(f: &Fuentes, v: &Ventana) -> Medida {
     Medida::nueva(
         "3. Rojos por PR / fallas de cambio",
         valor,
-        ".sesiones/gates.jsonl (PR+head, etapas merge) + git log --merges (señal revert/main rojo → último merge en 24 h)",
+        "gate events in eventos.db (PR+head, etapas merge) + git log --merges (señal revert/main rojo → último merge en 24 h)",
         format!("PRs con gate de merge en la ventana (n={}); merges (n={})", grupos.len(), merges.len()),
         v,
     )
