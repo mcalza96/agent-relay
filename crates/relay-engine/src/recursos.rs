@@ -95,9 +95,13 @@ pub fn build_dirs(config: &relay_config::ProyectoConfig) -> Vec<String> {
 }
 
 /// Removes the declared build dirs inside `worktree`, returning the ones
-/// actually removed. Absolute entries and `..` escapes are skipped: the
+/// actually freed. Absolute entries and `..` escapes are skipped: the
 /// declaration may only name output inside the worktree. Tracked files are
-/// never touched: only the listed directories go.
+/// never touched: when a listed directory holds tracked files (`git
+/// ls-files -- <dir>` is non-empty) only its untracked and ignored content
+/// goes (equivalent to `git clean -fdx -- <dir>`); without tracked files
+/// the whole directory goes, as before. Outside a git repo the whole
+/// directory goes, as before.
 pub fn remove_build_dirs(worktree: &Path, dirs: &[String]) -> Vec<String> {
     let mut removed = Vec::new();
     for dir in dirs {
@@ -110,11 +114,56 @@ pub fn remove_build_dirs(worktree: &Path, dirs: &[String]) -> Vec<String> {
             continue;
         }
         let target = worktree.join(rel);
-        if target.is_dir() && std::fs::remove_dir_all(&target).is_ok() {
-            removed.push(dir.clone());
+        if !target.is_dir() {
+            continue;
+        }
+        match has_tracked_files(worktree, rel) {
+            Some(true) => {
+                if clean_untracked(worktree, rel) {
+                    removed.push(dir.clone());
+                }
+            }
+            _ => {
+                if std::fs::remove_dir_all(&target).is_ok() {
+                    removed.push(dir.clone());
+                }
+            }
         }
     }
     removed
+}
+
+/// Do `git ls-files -- <rel>` under `worktree` list tracked files? `None`
+/// when git cannot answer (not a repo, git missing): the caller keeps the
+/// current behaviour then.
+fn has_tracked_files(worktree: &Path, rel: &Path) -> Option<bool> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(worktree)
+        .arg("ls-files")
+        .arg("--")
+        .arg(rel)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(!String::from_utf8_lossy(&out.stdout).trim().is_empty())
+}
+
+/// Removes only untracked and ignored content under `rel` (equivalent to
+/// `git clean -fdx -- <rel>`), leaving tracked files intact.
+fn clean_untracked(worktree: &Path, rel: &Path) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(worktree)
+        .arg("clean")
+        .arg("-fdx")
+        .arg("--")
+        .arg(rel)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 /// Bytes under `dir` and the newest mtime in it (epoch seconds), ignoring
