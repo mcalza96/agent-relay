@@ -867,7 +867,13 @@ impl Paso for PasoMotor<'_> {
         let po = relay_config::po_de_upper(repo);
         let recibos: Vec<(String, Value)> = crate::proyeccion::recibos::recibos_con_ruta(inbox)
             .into_iter()
-            .filter(|(_, _, d)| texto(d, "project").is_some_and(|p| mismo_repo(p, repo)))
+            // RECIBO-STUB-GATE: a delivered receipt without `project` belongs
+            // to no repo, so filtering it out here skipped it mute in every
+            // tick. Keep it: `avanzar::pasar` opens the PO commitment once.
+            .filter(|(_, _, d)| match texto(d, "project") {
+                Some(p) => mismo_repo(p, repo),
+                None => texto(d, "status") == Some("delivered"),
+            })
             .map(|(id, _, d)| (id, d))
             .collect();
         let mut entradas = entradas_unicas(&crate::proyeccion::recibos::leer_registro(inbox));
