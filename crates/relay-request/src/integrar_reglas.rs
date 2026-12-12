@@ -16,16 +16,17 @@ pub const IDENTIDAD: [&str; 7] = [
 ];
 
 /// The receipt contradicts its launch: an identity field present in both
-/// and different. A field absent from the receipt is damage, not a
+/// and different. A field absent or `null` on either side is damage, not a
 /// contradiction (2026-12-12: every launch since FUENTE-UNICA-R6 left its
-/// receipt without `session` until the launcher fix), and the launch
-/// record, which still holds it, stays the reference.
+/// receipt without `session` until the launcher fix, and `reubicar` writes
+/// it back as `null`), and the record that still holds it stays the
+/// reference.
 #[must_use]
 pub fn identidad_contradice(entry: &Value, data: &Value) -> bool {
-    IDENTIDAD.iter().any(|k| {
-        data.get(*k)
-            .is_some_and(|v| entry.get(*k).is_some_and(|e| v != e))
-    })
+    let dato = |v: &Value, k: &str| v.get(k).filter(|x| !x.is_null()).cloned();
+    IDENTIDAD
+        .iter()
+        .any(|k| dato(data, k).is_some_and(|v| dato(entry, k).is_some_and(|e| v != e)))
 }
 
 fn texto<'a>(v: &'a Value, k: &str) -> &'a str {

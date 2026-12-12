@@ -338,6 +338,12 @@ fn entrega_distinta_se_rechaza() {
     let mut otra_sesion = entrada.clone();
     otra_sesion["session"] = "t".into();
     assert!(identidad_contradice(&entrada, &otra_sesion));
+    // `reubicar` on a pre-fix launch writes `session: null` (mcview
+    // T-RUST-05A, 2026-12-12): null is damage, not a contradiction.
+    let mut nula = entrada.clone();
+    nula["session"] = serde_json::Value::Null;
+    assert!(!identidad_contradice(&entrada, &nula));
+    assert!(!identidad_contradice(&nula, &entrada));
 }
 
 // `motivo_espera`: la línea espera a sus pendientes; sin línea no espera.
