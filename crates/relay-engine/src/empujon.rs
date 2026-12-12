@@ -13,6 +13,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::avanzar::Efectos;
+use relay_core::json::texto_string;
 
 /// Inactividad que dispara el empujón (N min del ticket).
 pub const UMBRAL_S: f64 = 30.0 * 60.0;
@@ -65,10 +66,6 @@ pub fn decidir(e: &Estado, umbral_s: f64, tope: usize) -> Option<Empujon> {
     })
 }
 
-fn texto(valor: &Value, clave: &str) -> Option<String> {
-    valor.get(clave).and_then(Value::as_str).map(str::to_string)
-}
-
 fn mismo_repo(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
@@ -109,7 +106,7 @@ fn ticket_de(lanzables: &[(String, Value)], en_curso: &[(String, Value)]) -> Str
     en_curso
         .iter()
         .chain(lanzables.iter())
-        .filter_map(|(_, d)| texto(d, "ticket"))
+        .filter_map(|(_, d)| texto_string(d, "ticket"))
         .next()
         .unwrap_or_default()
 }
@@ -133,14 +130,14 @@ pub fn pasar_inactivos(
     let pendientes: Vec<(String, Value)> = relay_log::queue_at(inbox)
         .into_iter()
         .filter(|e| e.name.ends_with(".json"))
-        .filter(|e| texto(&e.data, "project").is_some_and(|p| mismo_repo(&p, repo)))
-        .map(|e| (texto(&e.data, "id").unwrap_or_default(), e.data))
+        .filter(|e| texto_string(&e.data, "project").is_some_and(|p| mismo_repo(&p, repo)))
+        .map(|e| (texto_string(&e.data, "id").unwrap_or_default(), e.data))
         .collect();
     let curso: Vec<(String, Value)> = crate::proyeccion::recibos::leer_registro(inbox)
         .into_iter()
-        .filter(|d| texto(d, "project").is_some_and(|p| mismo_repo(&p, repo)))
-        .filter(|d| texto(d, "status").as_deref() == Some("lanzado"))
-        .map(|d| (texto(&d, "id").unwrap_or_default(), d))
+        .filter(|d| texto_string(d, "project").is_some_and(|p| mismo_repo(&p, repo)))
+        .filter(|d| texto_string(d, "status").as_deref() == Some("lanzado"))
+        .map(|d| (texto_string(&d, "id").unwrap_or_default(), d))
         .collect();
     if pendientes.is_empty() && curso.is_empty() {
         return Vec::new();
@@ -150,12 +147,12 @@ pub fn pasar_inactivos(
     for buzon in &buzones {
         let propios_pend: Vec<(String, Value)> = pendientes
             .iter()
-            .filter(|(_, d)| texto(d, "pm").as_deref() == Some(buzon.as_str()))
+            .filter(|(_, d)| texto_string(d, "pm").as_deref() == Some(buzon.as_str()))
             .cloned()
             .collect();
         let propios_curso: Vec<(String, Value)> = curso
             .iter()
-            .filter(|(_, d)| texto(d, "pm").as_deref() == Some(buzon.as_str()))
+            .filter(|(_, d)| texto_string(d, "pm").as_deref() == Some(buzon.as_str()))
             .cloned()
             .collect();
         if propios_pend.is_empty() && propios_curso.is_empty() {

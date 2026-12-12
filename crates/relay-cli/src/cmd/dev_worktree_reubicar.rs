@@ -1,12 +1,12 @@
-//! `relay dev_worktree reubicar <root> --pedido ID [--continuar|--abortar]`
-//! (RUST-66 step 2, MD-4): brings a delivery without a line onto the current
-//! `origin/main` by a merge in its own worktree. Port of
-//! `worktree/close.py::rebase`. Only on conflict: a registered PR whose
-//! merge with main is clean is integrated by the merge row (SOLO-CONFLICTO).
+//! `relay dev_worktree reubicar <root> --pedido ID [--continuar|--abortar]`:
+//! brings a delivery without a line onto the current `origin/main` by a
+//! merge in its own worktree. Only on conflict: a registered PR whose merge
+//! with main is clean is integrated by the merge row.
 
-use crate::dev_worktree_cerrar_pasos::{leer_recibo, texto};
+use crate::dev_worktree_cerrar_pasos::leer_recibo;
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
 use crate::dev_worktree_sin_merge::exigir_limpio;
+use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::lanzamiento::entrada;
 use relay_git::arbol::{Git, GitCli};
@@ -73,10 +73,10 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
     if identidad_contradice(&entry, &data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
-    if texto(&data, "status") != "delivered" {
+    if texto(&data, "status").unwrap_or("") != "delivered" {
         return Err("solo una entrega pendiente admite reubicar".into());
     }
-    let linea = texto(&entry, "linea");
+    let linea = texto(&entry, "linea").unwrap_or("");
     if !linea.is_empty() {
         let r = root.display();
         return Err(format!(
@@ -85,9 +85,9 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
              `relay dev_worktree linea sincronizar {r} --linea {linea}`"
         ));
     }
-    let project = PathBuf::from(texto(&entry, "project"));
+    let project = PathBuf::from(texto(&entry, "project").unwrap_or(""));
     exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;
-    let dir = PathBuf::from(texto(&entry, "directory"));
+    let dir = PathBuf::from(texto(&entry, "directory").unwrap_or(""));
     if !marker_coincide(metadata(&dir)?.as_ref(), &entry) {
         return Err("metadata no coincide".into());
     }
@@ -97,7 +97,7 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
             return Err("reubicación en curso; usa --continuar o --abortar".into())
         }
         (Modo::Empezar, None) => {
-            let commit = texto(&data, "commit").to_string();
+            let commit = texto(&data, "commit").unwrap_or("").to_string();
             if correr(git, &dir, &["rev-parse", "HEAD"])? != commit {
                 return Err("el worktree avanzó después de entregar".into());
             }
@@ -127,7 +127,7 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
             datos.insert("reubicando".into(), p.clone());
             data = cambiar(root, id, &data, datos, false)?;
             pendiente = Some(p);
-            let rama = texto(&entry, "branch");
+            let rama = texto(&entry, "branch").unwrap_or("");
             let corto = &sobre[..12.min(sobre.len())];
             let mensaje = format!("Sincroniza {rama} con main {corto}");
             if git
@@ -146,7 +146,7 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
             if let Some(op) = en_curso(git, &dir) {
                 correr(git, &dir, &[op, "--abort"])?;
             }
-            if correr(git, &dir, &["rev-parse", "HEAD"])? != texto(p, "desde") {
+            if correr(git, &dir, &["rev-parse", "HEAD"])? != texto(p, "desde").unwrap_or("") {
                 return Err(
                     "el worktree no volvió a la entrega original; requiere revisión".into(),
                 );
@@ -173,7 +173,7 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
     }
     let p = pendiente.unwrap_or_default();
     let head = correr(git, &dir, &["rev-parse", "HEAD"])?;
-    let rama = format!("refs/heads/{}", texto(&entry, "branch"));
+    let rama = format!("refs/heads/{}", texto(&entry, "branch").unwrap_or(""));
     if correr(git, &dir, &["symbolic-ref", "HEAD"])? != rama {
         return Err("el worktree no quedó en la rama del pedido".into());
     }
@@ -181,7 +181,12 @@ pub fn reubicar(root: &Path, id: &str, modo: Modo, git: &dyn Git) -> Result<Valu
         correr(
             git,
             &project,
-            &["merge-base", "--is-ancestor", texto(&p, k), &head],
+            &[
+                "merge-base",
+                "--is-ancestor",
+                texto(&p, k).unwrap_or(""),
+                &head,
+            ],
         )?;
     }
     exigir_limpio(git, &dir)?;

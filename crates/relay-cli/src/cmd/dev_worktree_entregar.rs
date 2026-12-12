@@ -1,11 +1,8 @@
 //! `relay dev_worktree entregar <root> --pedido ID --commit SHA [--regate MOTIVO] [--revisar] [--completo]`
-//! (RUST-ENTREGAR-NATIVO): native port of `worktree/delivery.py::deliver`
-//! (+ `completar`, + the `base_red` red-base lane). Every check runs
-//! in-process through relay-engine/gate/request; nothing shells to Python.
+//! Every check runs in-process through relay-engine/gate/request.
 //!
-//! Intentional deviations from the Python step (also listed in the ticket
-//! report): the AST frontera reconcile (`_conciliar_frontera`) has no native
-//! counterpart (`gate/boundary.py` stays Python until RUST-94), so the
+//! Intentional deviations (also listed in the ticket report): the AST frontera reconcile (`_conciliar_frontera`) has no
+//! native counterpart, so the
 //! `inherited` receipt annotation is always empty and a new AST violation is
 //! caught one step later, at `registrar-pr` (`checks_registro` still runs
 //! `pr_boundary`). Usage errors answer in the native `uso:` style; the exit
@@ -14,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 use crate::args::flag;
+use relay_core::json::{texto, texto_string};
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{self};
 use relay_engine::delivery_check::{quick, reglas, Reglas};
@@ -27,10 +25,6 @@ use std::path::{Path, PathBuf};
 
 use crate::dev_worktree_entregar_pasos::{self as pasos, SUFIJO};
 
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
 fn falla(motivo: &str) -> i32 {
     eprintln!(
         "error: {motivo}\nNo retires manualmente la entrega. Usa el inbox registrado y \
@@ -41,13 +35,13 @@ fn falla(motivo: &str) -> i32 {
 
 /// Enqueues the delivery gate and wakes the drainer; answers the short row.
 fn encolar(root: &Path, id: &str, entry: &Value, sha: &str) -> Result<Value, String> {
-    let project = texto(entry, "project").to_string();
+    let project = texto_string(entry, "project").unwrap_or_default();
     let gestion = relay_config::gestion_declarada(Path::new(&project));
     let nombre = Path::new(&project)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let ticket = texto(entry, "ticket");
+    let ticket = texto(entry, "ticket").unwrap_or("");
     let ticket = if ticket.is_empty() {
         id.split("--").next().unwrap_or(id).to_string()
     } else {
@@ -85,7 +79,7 @@ fn encolar(root: &Path, id: &str, entry: &Value, sha: &str) -> Result<Value, Str
                 &gestion,
                 Some(&ticket),
             )),
-            quien: Some(texto(entry, "pm"))
+            quien: texto(entry, "pm")
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
             etapa: Some("entrega".into()),
@@ -122,8 +116,8 @@ fn entregar(
 ) -> Result<Value, String> {
     let git = GitCli;
     let entry = delivery::live_entry(entrada(root, id, &git)?)?;
-    let project = PathBuf::from(texto(&entry, "project"));
-    let dir = PathBuf::from(texto(&entry, "directory"));
+    let project = PathBuf::from(texto(&entry, "project").unwrap_or(""));
+    let dir = PathBuf::from(texto(&entry, "directory").unwrap_or(""));
     let gestion = relay_config::gestion_declarada(&project);
     let casa = relay_core::entorno::casa();
     let actual = std::env::current_dir().map_err(|e| format!("entregar: no hay cwd ({e})"))?;
@@ -148,8 +142,8 @@ fn entregar(
             "entrega rechazada: fase rápida en rojo ({fase}):\n{detalle}. {SUFIJO}"
         ));
     }
-    let base = texto(&entry, "base").to_string();
-    let dir_texto = texto(&entry, "directory").to_string();
+    let base = texto_string(&entry, "base").unwrap_or_default();
+    let dir_texto = texto_string(&entry, "directory").unwrap_or_default();
     let dir_ref = if dir_texto.is_empty() {
         &project
     } else {
@@ -247,7 +241,7 @@ fn entregar(
     let marca = regate.is_none() && puerta::already_green(&git, &project, &gestion, &tree);
     if vigente.is_some() || marca {
         if marca {
-            let ticket = texto(&entry, "ticket");
+            let ticket = texto(&entry, "ticket").unwrap_or("");
             let ticket = (!ticket.is_empty()).then(|| ticket.to_string());
             let destino = pasos::destino(root, &entry)?;
             let informe = puerta::full(
@@ -261,7 +255,7 @@ fn entregar(
                     class: pasos::clase_del_pedido(
                         root,
                         &gestion,
-                        Some(texto(&entry, "ticket")).filter(|s| !s.is_empty()),
+                        texto(&entry, "ticket").filter(|s| !s.is_empty()),
                     ),
                     wait_s: 0.0,
                     stage: Some("entrega".into()),

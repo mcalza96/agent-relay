@@ -1,4 +1,4 @@
-//! The verified launch of a request (RUST-66 B): ports `state._entry`,
+//! The verified launch of a request: `state._entry`,
 //! `_location`, `_binding` and `projects.es_copia_de_skill`. A request
 //! counts only with one launch record, its managed worktree, a base and a
 //! `dev/<id>` branch (or the retry's PR branch), in the main checkout of
@@ -6,6 +6,7 @@
 
 use crate::proyeccion::recibos::leer_registro;
 use relay_core::ids::PedidoId;
+use relay_core::json::texto;
 use relay_git::arbol::Git;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -92,10 +93,6 @@ pub fn vinculo(root: &Path, project: &Path, git: &dyn Git) -> Result<PathBuf, St
         return Err("el buzón no corresponde al proyecto explícito".to_string());
     }
     Ok(project)
-}
-
-fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
-    v.get(k).and_then(Value::as_str)
 }
 
 /// The single launch record of `id`, verified.

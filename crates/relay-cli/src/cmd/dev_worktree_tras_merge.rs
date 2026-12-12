@@ -1,10 +1,10 @@
-//! RUST-66 step 2: close after a merge, one notice, sweep; a failed close of a commit in main stays pending.
+//! Close after a merge, one notice, sweep; a failed close of a commit in main stays pending.
 
 use crate::dev_worktree_cerrar::cerrar;
 use crate::dev_worktree_cerrar_linea::cerrar_linea;
-use crate::dev_worktree_cerrar_pasos::texto;
 use relay_avisos::envio::{enviar, hecho_merge, Entorno, Envio};
 use relay_config::roles::{buzon_de_rol, PO_POR_DEFECTO};
+use relay_core::json::texto;
 use relay_engine::avisos_real::{config_de, EntornoReal};
 use relay_engine::proyeccion::recibos::leer_registro;
 use relay_git::arbol::GitCli;
@@ -75,7 +75,7 @@ pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
     let entry = leer_registro(root)
         .into_iter()
         .rev()
-        .find(|e| texto(e, "id") == m.id)
+        .find(|e| texto(e, "id").unwrap_or("") == m.id)
         .ok_or("el pedido no tiene lanzamiento registrado")?;
     let data = recibo(root, m.id);
     let corto = &m.sha[..m.sha.len().min(12)];
@@ -83,7 +83,9 @@ pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
         Ok(r) => r,
         Err(e) => return pendiente(root, m, &entry, &data, &e),
     };
-    if texto(&data, "status") == "closed" || recibo(root, m.id).get("cierre-pendiente").is_some() {
+    if texto(&data, "status").unwrap_or("") == "closed"
+        || recibo(root, m.id).get("cierre-pendiente").is_some()
+    {
         return Ok(result); // a retry: the PM was already notified
     }
     let despliegue = result
@@ -94,7 +96,14 @@ pub fn cerrar_tras_merge(root: &Path, m: &Merge) -> Result<Value, String> {
         "[encargo] {} integrado: PR #{} mergeado en main {corto} (pedido {}); preview apagado, worktree y rama retirados, despliegue {despliegue}. ",
         m.id.split("--").next().unwrap_or(m.id), m.pr, m.id
     );
-    integrado(root, m, &entry, &result, &cuerpo, texto(&data, "pr_head"));
+    integrado(
+        root,
+        m,
+        &entry,
+        &result,
+        &cuerpo,
+        texto(&data, "pr_head").unwrap_or(""),
+    );
     Ok(result)
 }
 
@@ -106,7 +115,7 @@ fn integrado(root: &Path, m: &Merge, entry: &Value, result: &Value, cuerpo: &str
         .map(|a| format!("Aviso: {a}. "));
     let roles = config_de(root).roles_vigentes();
     let po = buzon_de_rol(&roles, "po").unwrap_or(PO_POR_DEFECTO);
-    let pm = Some(texto(entry, "pm"))
+    let pm = texto(entry, "pm")
         .filter(|p| !p.is_empty())
         .or(aviso.as_ref().map(|_| po));
     let candados = m
@@ -152,7 +161,7 @@ fn linea_tras_merge(
     let Some(entry) = leer_registro(root)
         .into_iter()
         .rev()
-        .find(|e| texto(e, "id") == m.id)
+        .find(|e| texto(e, "id").unwrap_or("") == m.id)
     else {
         return Ok(result); // a line without requests: nobody to notify
     };
@@ -185,7 +194,14 @@ fn linea_tras_merge(
         tras.unwrap_or_default()
     );
     let head = recibo(root, m.id);
-    integrado(root, m, &entry, &result, &cuerpo, texto(&head, "pr_head"));
+    integrado(
+        root,
+        m,
+        &entry,
+        &result,
+        &cuerpo,
+        texto(&head, "pr_head").unwrap_or(""),
+    );
     Ok(result)
 }
 
@@ -198,14 +214,18 @@ fn pendiente(
     error: &str,
 ) -> Result<Value, String> {
     let corto = &m.sha[..m.sha.len().min(12)];
-    if !relay_git::en_main(&GitCli, Path::new(texto(entry, "project")), m.sha) {
+    if !relay_git::en_main(
+        &GitCli,
+        Path::new(texto(entry, "project").unwrap_or("")),
+        m.sha,
+    ) {
         return Err(format!(
             "merge hecho ({corto}) pero el cierre quedó pendiente: {error}. Cuando se resuelva: relay dev_worktree cerrar {} --pedido {} --integrado {} --sincronizar",
             root.display(), m.id, m.sha));
     }
-    let head = Some(texto(data, "pr_head"))
+    let head = texto(data, "pr_head")
         .filter(|h| !h.is_empty())
-        .unwrap_or(texto(data, "commit"));
+        .unwrap_or_else(|| texto(data, "commit").unwrap_or(""));
     let clave = format!("{}:{head}:{}", m.pr, m.sha);
     if let Some(p) = relay_log::receipts_with_path_at(root)
         .into_iter()
@@ -232,12 +252,12 @@ fn pendiente(
         },
         "mergear",
     )?;
-    let ticket = Some(texto(entry, "ticket"))
+    let ticket = texto(entry, "ticket")
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| m.id.split("--").next().unwrap_or(m.id));
     let texto_aviso = format!(
         "[encargo] {ticket}: merge de PR #{} en main {corto} con cierre pendiente: {motivo}. El cierre se reintenta solo; no se repite el gate del merge.", m.pr);
-    let pm = Some(texto(entry, "pm")).filter(|p| !p.is_empty());
+    let pm = texto(entry, "pm").filter(|p| !p.is_empty());
     let (ticket, pr) = (Some(ticket), Some(m.pr));
     let envio = Envio {
         clase: "tecnico",

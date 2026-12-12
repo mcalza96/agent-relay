@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::avanzar::{pm_de, texto, ticket_de, Contexto, Falla, Regla, FINAL};
+use relay_core::json::texto;
+
+use crate::avanzar::{pm_de, ticket_de, Contexto, Falla, Regla, FINAL};
 
 /// Outside world of the rules: child commands, git, the forge and files.
 pub trait Mundo {
@@ -129,7 +131,9 @@ pub trait Mundo {
 
 /// Statuses whose request no longer lives.
 fn final_(datos: &Value) -> bool {
-    texto(datos, "status").is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
+    texto(datos, "status")
+        .filter(|s| !s.is_empty())
+        .is_some_and(|s| FINAL.contains(&relay_log::consultas::normalizar(s)))
 }
 
 fn entero(datos: &Value, clave: &str) -> Option<u64> {
@@ -149,7 +153,9 @@ fn pendientes(recibos: &[(String, Value)], linea: &str) -> Vec<String> {
     recibos
         .iter()
         .filter(|(_, d)| {
-            texto(d, "linea") == Some(linea) && !final_(d) && !verdadero(d, "linea_integrada")
+            texto(d, "linea").filter(|s| !s.is_empty()) == Some(linea)
+                && !final_(d)
+                && !verdadero(d, "linea_integrada")
         })
         .map(|(id, _)| id.clone())
         .collect()
@@ -159,7 +165,7 @@ fn pendientes(recibos: &[(String, Value)], linea: &str) -> Vec<String> {
 fn pr_de_linea(recibos: &[(String, Value)], linea: &str) -> Option<u64> {
     recibos
         .iter()
-        .filter(|(_, d)| texto(d, "linea") == Some(linea) && !final_(d))
+        .filter(|(_, d)| texto(d, "linea").filter(|s| !s.is_empty()) == Some(linea) && !final_(d))
         .filter_map(|(_, d)| entero(d, "pr"))
         .min()
 }
@@ -189,18 +195,24 @@ impl Regla for Integrar<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<bool, Falla> {
-        let Some(nombre) = texto(entry, "linea") else {
+        let Some(nombre) = texto(entry, "linea").filter(|s| !s.is_empty()) else {
             return Ok(false);
         };
-        if texto(datos, "status") != Some("delivered") || verdadero(datos, "linea_integrada") {
+        if texto(datos, "status").filter(|s| !s.is_empty()) != Some("delivered")
+            || verdadero(datos, "linea_integrada")
+        {
             return Ok(false);
         }
         // Without a record there is nothing to check: `integrate` says the line is gone.
         if let Some(ln) = self.mundo.borrow().linea(nombre) {
             let viva = !matches!(
-                relay_log::consultas::normalizar(texto(&ln, "status").unwrap_or("")),
+                relay_log::consultas::normalizar(
+                    texto(&ln, "status").filter(|s| !s.is_empty()).unwrap_or("")
+                ),
                 "closed" | "discarded"
-            ) && texto(&ln, "directory").is_some_and(|d| self.mundo.borrow().existe(d));
+            ) && texto(&ln, "directory")
+                .filter(|s| !s.is_empty())
+                .is_some_and(|d| self.mundo.borrow().existe(d));
             if !viva {
                 return Ok(false);
             }
@@ -219,7 +231,10 @@ impl Regla for Integrar<'_> {
         _entry: &Value,
         datos: &mut Value,
     ) -> Result<(), Falla> {
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto(datos, "id")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         let inbox = ctx.inbox.display().to_string();
         match self
             .mundo
@@ -230,7 +245,7 @@ impl Regla for Integrar<'_> {
             Err(Falla::Error(motivo)) if PASAJERAS.iter().any(|p| motivo.contains(p)) => {
                 Err(Falla::Espera {
                     tipo: "linea".into(),
-                    de: json!(texto(datos, "linea")),
+                    de: json!(texto(datos, "linea").filter(|s| !s.is_empty())),
                     motivo,
                 })
             }
@@ -257,7 +272,7 @@ impl<'a> Reanudar<'a> {
 }
 
 fn salidas(inbox: &Path, entry: &Value, pid: &str, ticket: &str, motivo: &str) -> String {
-    let pm = texto(entry, "pm").unwrap_or("");
+    let pm = texto(entry, "pm").filter(|s| !s.is_empty()).unwrap_or("");
     format!(
         "relanza con `relay inbox lanzar {i} --pm {pm} --ticket {ticket} --retry --causa CAUSA` \
          o descarta con `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
@@ -284,11 +299,12 @@ impl Regla for Reanudar<'_> {
             .and_then(|e| e.get("regla"))
             .and_then(Value::as_str)
             == Some(crate::reacciones::RESUME);
-        if texto(datos, "status") != Some("lanzado") && !propia {
+        if texto(datos, "status").filter(|s| !s.is_empty()) != Some("lanzado") && !propia {
             return Ok(false);
         }
         let proyecto = texto(entry, "project")
-            .or_else(|| texto(datos, "project"))
+            .filter(|s| !s.is_empty())
+            .or_else(|| texto(datos, "project").filter(|s| !s.is_empty()))
             .unwrap_or("");
         let nulo = Value::Null;
         let de = entry
@@ -340,7 +356,10 @@ impl Regla for Reanudar<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<(), Falla> {
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto(datos, "id")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         let ticket = ticket_de(entry, datos, &id).to_string();
         let pm = pm_de(entry, datos, ctx.po).to_string();
         match self.decision.take() {
@@ -434,7 +453,9 @@ impl Stuck<'_> {
         id: &str,
         ahora: f64,
     ) -> Option<(String, String)> {
-        let estado = texto(datos, "status").unwrap_or("");
+        let estado = texto(datos, "status")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("");
         let nombre = crate::stuck::canonical(estado)?;
         let inicio = self.inicio(entry, datos, id)?;
         let mut held = false;
@@ -480,7 +501,10 @@ impl Regla for Stuck<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<bool, Falla> {
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto(datos, "id")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         Ok(self
             .entrada_decision(entry, datos, &id, ctx.ahora)
             .is_some())
@@ -492,7 +516,10 @@ impl Regla for Stuck<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<(), Falla> {
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto(datos, "id")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         let Some((estado, motivo)) = self.entrada_decision(entry, datos, &id, ctx.ahora) else {
             return Ok(());
         };
@@ -505,7 +532,9 @@ impl Regla for Stuck<'_> {
         // without a live session (fail closed); without a worktree nothing is
         // freed and the sweep never fails.
         let viva = self.mundo.borrow().sesion_viva(datos);
-        let dir = texto(entry, "directory").unwrap_or("");
+        let dir = texto(entry, "directory")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("");
         let liberado = if !viva && !dir.is_empty() {
             crate::recursos::liberar_target(Path::new(dir))
         } else {
@@ -573,7 +602,8 @@ impl<'a> PrQuieta<'a> {
 impl PrQuieta<'_> {
     fn proyecto<'v>(entry: &'v Value, datos: &'v Value) -> &'v str {
         texto(entry, "project")
-            .or_else(|| texto(datos, "project"))
+            .filter(|s| !s.is_empty())
+            .or_else(|| texto(datos, "project").filter(|s| !s.is_empty()))
             .unwrap_or("")
     }
 
@@ -611,7 +641,9 @@ impl PrQuieta<'_> {
 
     fn decision_fria(&mut self, entry: &Value, datos: &Value) -> Option<VistaQuieta> {
         let pr = entero(datos, "pr")?;
-        let head = texto(datos, "pr_head")?.to_string();
+        let head = texto(datos, "pr_head")
+            .filter(|s| !s.is_empty())?
+            .to_string();
         let proyecto = Self::proyecto(entry, datos).to_string();
         if !self.abiertas(&proyecto)?.contains(&pr) {
             return None;
@@ -647,13 +679,21 @@ impl Regla for PrQuieta<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<bool, Falla> {
-        if !matches!(texto(datos, "status"), Some("delivered" | "verified")) {
+        if !matches!(
+            texto(datos, "status").filter(|s| !s.is_empty()),
+            Some("delivered" | "verified")
+        ) {
             return Ok(false);
         }
-        if texto(datos, "pr_head").is_none() || entero(datos, "pr").is_none() {
+        if texto(datos, "pr_head").filter(|s| !s.is_empty()).is_none()
+            || entero(datos, "pr").is_none()
+        {
             return Ok(false);
         }
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto(datos, "id")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         if self.decision(entry, datos, &id).is_some() {
             return Ok(true);
         }
@@ -666,9 +706,15 @@ impl Regla for PrQuieta<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<(), Falla> {
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto(datos, "id")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         let pr = entero(datos, "pr").unwrap_or(0);
-        let head = texto(datos, "pr_head").unwrap_or("").to_string();
+        let head = texto(datos, "pr_head")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         let Some(v) = self.decision(entry, datos, &id) else {
             if datos.get(crate::pr_quieta::MARCA_QUIETA).is_some() {
                 *datos = ctx.proyectar(datos, json!({}), &[crate::pr_quieta::MARCA_QUIETA]);
@@ -769,16 +815,21 @@ impl PrQuieta<'_> {
         let mut por_proyecto: BTreeMap<String, Vec<&(String, Value)>> = BTreeMap::new();
         for recibo in recibos {
             let datos = &recibo.1;
-            if texto(datos, "status") != Some("closed") {
+            if texto(datos, "status").filter(|s| !s.is_empty()) != Some("closed") {
                 continue;
             }
-            let (Some(pr), Some(head)) = (entero(datos, "pr"), texto(datos, "pr_head")) else {
+            let (Some(pr), Some(head)) = (
+                entero(datos, "pr"),
+                texto(datos, "pr_head").filter(|s| !s.is_empty()),
+            ) else {
                 continue;
             };
             if pr == 0 || head.is_empty() {
                 continue;
             }
-            let proyecto = texto(datos, "project").unwrap_or("");
+            let proyecto = texto(datos, "project")
+                .filter(|s| !s.is_empty())
+                .unwrap_or("");
             if proyecto.is_empty() {
                 continue;
             }
@@ -794,15 +845,23 @@ impl PrQuieta<'_> {
             };
             for (id, datos) in grupo {
                 let pr = entero(datos, "pr").unwrap_or(0);
-                let head = texto(datos, "pr_head").unwrap_or("");
+                let head = texto(datos, "pr_head")
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("");
                 if !abiertas.contains(&pr) {
                     continue;
                 }
                 if mundo.borrow().diff_vacio(proyecto, head) != Some(true) {
                     continue;
                 }
-                let ticket = texto(datos, "ticket").unwrap_or(id).to_string();
-                let pm = texto(datos, "pm").unwrap_or(po).to_string();
+                let ticket = texto(datos, "ticket")
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(id)
+                    .to_string();
+                let pm = texto(datos, "pm")
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(po)
+                    .to_string();
                 match mundo.borrow_mut().cerrar_pr(
                     proyecto,
                     pr,
@@ -901,24 +960,33 @@ pub fn merge_del_dueno(comentarios: &Value, commits: &Value, dueno: &str) -> Opt
 /// LOTE-RETRY-PROPIO: the branch of the open PR the request works on.
 pub fn pr_propia(datos: &Value) -> Option<String> {
     if verdadero(datos, "pr_retry") || verdadero(datos, "rama_pr") {
-        return Some(texto(datos, "rama_pr").map_or_else(
-            || {
-                format!(
-                    "PR #{}",
-                    datos.get("pr_retry").cloned().unwrap_or(Value::Null)
-                )
-            },
-            str::to_string,
-        ));
+        return Some(
+            texto(datos, "rama_pr")
+                .filter(|s| !s.is_empty())
+                .map_or_else(
+                    || {
+                        format!(
+                            "PR #{}",
+                            datos.get("pr_retry").cloned().unwrap_or(Value::Null)
+                        )
+                    },
+                    str::to_string,
+                ),
+        );
     }
     let pr = entero(datos, "pr").or_else(|| entero(datos, "pr_abierta"));
     if let Some(pr) = pr {
-        if texto(datos, "linea").is_some_and(|l| l.starts_with(PREFIJO_LOTE)) {
+        if texto(datos, "linea")
+            .filter(|s| !s.is_empty())
+            .is_some_and(|l| l.starts_with(PREFIJO_LOTE))
+        {
             return Some(format!("PR #{pr}"));
         }
     }
-    let rama = texto(datos, "branch").unwrap_or("");
-    match texto(datos, "id") {
+    let rama = texto(datos, "branch")
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    match texto(datos, "id").filter(|s| !s.is_empty()) {
         Some(id) if rama.starts_with("dev/") && rama != format!("dev/{id}") => {
             Some(rama.to_string())
         }
@@ -953,17 +1021,24 @@ impl<'a> Registrar<'a> {
 
     fn proyecto<'v>(entry: &'v Value, datos: &'v Value) -> &'v str {
         texto(entry, "project")
-            .or_else(|| texto(datos, "project"))
+            .filter(|s| !s.is_empty())
+            .or_else(|| texto(datos, "project").filter(|s| !s.is_empty()))
             .unwrap_or("")
     }
 
     /// MOTOR-MERGE-DESDE-GITHUB: the owner's `/merge` bound to the head he saw.
     fn comentario_merge(&self, entry: &Value, datos: &Value) -> Result<Option<String>, Falla> {
-        let (Some(pr), Some(_)) = (entero(datos, "pr"), texto(datos, "pr_head")) else {
+        let (Some(pr), Some(_)) = (
+            entero(datos, "pr"),
+            texto(datos, "pr_head").filter(|s| !s.is_empty()),
+        ) else {
             return Ok(None);
         };
         let proyecto = Self::proyecto(entry, datos);
-        let Some(nombre) = texto(datos, "pr_repo").filter(|_| !proyecto.is_empty()) else {
+        let Some(nombre) = texto(datos, "pr_repo")
+            .filter(|s| !s.is_empty())
+            .filter(|_| !proyecto.is_empty())
+        else {
             return Ok(None);
         };
         let Some(dueno) = nombre
@@ -993,13 +1068,18 @@ impl<'a> Registrar<'a> {
         self.mundo.borrow().firmas().iter().any(|f| {
             f.get("pr") == pr
                 && f.get("sha") == head
-                && matches!(texto(f, "por"), Some("po" | "tecnica"))
-                && texto(f, "nota").is_some_and(|n| n.contains(url))
+                && matches!(
+                    texto(f, "por").filter(|s| !s.is_empty()),
+                    Some("po" | "tecnica")
+                )
+                && texto(f, "nota")
+                    .filter(|s| !s.is_empty())
+                    .is_some_and(|n| n.contains(url))
         })
     }
 
     fn gate_vigente(&self, entry: &Value, datos: &Value, ahora: f64) -> bool {
-        let Some(head) = texto(datos, "pr_head") else {
+        let Some(head) = texto(datos, "pr_head").filter(|s| !s.is_empty()) else {
             return false;
         };
         let proyecto = Self::proyecto(entry, datos);
@@ -1012,7 +1092,9 @@ impl<'a> Registrar<'a> {
         };
         let mut arbol: Option<Option<String>> = None;
         for fila in filas.iter().rev() {
-            let sha = texto(fila, "sha").or_else(|| texto(fila, "head"));
+            let sha = texto(fila, "sha")
+                .filter(|s| !s.is_empty())
+                .or_else(|| texto(fila, "head").filter(|s| !s.is_empty()));
             if sha != Some(head) || !verdadero(fila, "resultado") {
                 continue;
             }
@@ -1024,7 +1106,8 @@ impl<'a> Registrar<'a> {
             }
             let arbol =
                 arbol.get_or_insert_with(|| self.mundo.borrow().arbol_de_main(proyecto, head));
-            if arbol.is_some() && texto(fila, "tree") == arbol.as_deref() {
+            if arbol.is_some() && texto(fila, "tree").filter(|s| !s.is_empty()) == arbol.as_deref()
+            {
                 return true;
             }
         }
@@ -1032,8 +1115,8 @@ impl<'a> Registrar<'a> {
     }
 
     fn quieta(&self, entry: &Value, datos: &Value, ahora: f64) -> bool {
-        texto(entry, "linea").is_none()
-            && texto(datos, "status") == Some("delivered")
+        texto(entry, "linea").filter(|s| !s.is_empty()).is_none()
+            && texto(datos, "status").filter(|s| !s.is_empty()) == Some("delivered")
             && verdadero(datos, "pr")
             && verdadero(datos, "pr_head")
             && datos.get("commit") != datos.get("pr_head")
@@ -1045,8 +1128,8 @@ impl<'a> Registrar<'a> {
 
     /// Why it is not registered today, and whether only the PM can solve it.
     fn motivo_espera(&self, entry: &Value, datos: &Value) -> Option<(String, bool)> {
-        let linea = texto(entry, "linea");
-        let id = texto(datos, "id").unwrap_or("");
+        let linea = texto(entry, "linea").filter(|s| !s.is_empty());
+        let id = texto(datos, "id").filter(|s| !s.is_empty()).unwrap_or("");
         let pendientes = linea.map_or(0, |l| {
             pendientes(self.recibos, l)
                 .iter()
@@ -1055,7 +1138,9 @@ impl<'a> Registrar<'a> {
         });
         let registro = linea.and_then(|l| self.mundo.borrow().linea(l));
         relay_request::register_pr::validacion::motivo_espera(
-            texto(datos, "status").unwrap_or(""),
+            texto(datos, "status")
+                .filter(|s| !s.is_empty())
+                .unwrap_or(""),
             entero(datos, "pr"),
             linea,
             id,
@@ -1064,7 +1149,9 @@ impl<'a> Registrar<'a> {
             linea.is_some()
                 && self.mundo.borrow().estado_fila(entry).as_deref() == Some("returned"),
             registro.is_some() || linea.is_none(),
-            registro.as_ref().and_then(|r| texto(r, "status")),
+            registro
+                .as_ref()
+                .and_then(|r| texto(r, "status").filter(|s| !s.is_empty())),
             verdadero(datos, "linea_integrada"),
         )
     }
@@ -1082,7 +1169,10 @@ impl<'a> Registrar<'a> {
         }
         *datos = ctx.proyectar(datos, json!({"espera": nueva}), &[]);
         if salida {
-            let pid = texto(datos, "id").unwrap_or("").to_string();
+            let pid = texto(datos, "id")
+                .filter(|s| !s.is_empty())
+                .unwrap_or("")
+                .to_string();
             let ticket = ticket_de(entry, datos, &pid).to_string();
             let i = ctx.inbox.display().to_string();
             let texto = format!(
@@ -1100,7 +1190,9 @@ impl<'a> Registrar<'a> {
     fn pedir_firma(ctx: &mut Contexto, datos: &mut Value, url: &str) {
         let (pr, head) = (
             entero(datos, "pr").unwrap_or(0),
-            texto(datos, "pr_head").unwrap_or(""),
+            texto(datos, "pr_head")
+                .filter(|s| !s.is_empty())
+                .unwrap_or(""),
         );
         let marca = json!({"pr": pr, "head": head, "nota": url});
         if datos.get(MARCA_FIRMA_GITHUB) == Some(&marca) {
@@ -1128,7 +1220,10 @@ impl<'a> Registrar<'a> {
     ) -> Result<(), Falla> {
         let (pr, head) = (
             entero(datos, "pr").unwrap_or(0),
-            texto(datos, "pr_head").unwrap_or("").to_string(),
+            texto(datos, "pr_head")
+                .filter(|s| !s.is_empty())
+                .unwrap_or("")
+                .to_string(),
         );
         let detalle = detalle.trim();
         let motivo: String = detalle
@@ -1171,12 +1266,16 @@ impl<'a> Registrar<'a> {
         datos: &mut Value,
         pr_nueva: u64,
     ) {
-        if texto(entry, "linea").is_some() {
+        if texto(entry, "linea").filter(|s| !s.is_empty()).is_some() {
             return;
         }
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto(datos, "id")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         let ticket_de_recibo = |pid: &str, d: &Value| {
             texto(d, "ticket")
+                .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .or_else(|| self.tickets.get(pid).cloned())
         };
@@ -1185,8 +1284,8 @@ impl<'a> Registrar<'a> {
         };
         let mut objetivos = Vec::new();
         for (pid, otro) in self.recibos {
-            if texto(otro, "status") != Some("superseded")
-                || texto(otro, "superseded_by") != Some(id.as_str())
+            if texto(otro, "status").filter(|s| !s.is_empty()) != Some("superseded")
+                || texto(otro, "superseded_by").filter(|s| !s.is_empty()) != Some(id.as_str())
                 || ticket_de_recibo(pid, otro).as_deref() != Some(ticket.as_str())
             {
                 continue;
@@ -1198,6 +1297,7 @@ impl<'a> Registrar<'a> {
                 continue;
             }
             let proyecto = texto(otro, "project")
+                .filter(|s| !s.is_empty())
                 .unwrap_or(Self::proyecto(entry, datos))
                 .to_string();
             objetivos.push((anterior, proyecto));
@@ -1222,7 +1322,10 @@ impl<'a> Registrar<'a> {
 }
 
 fn texto_o(datos: &Value, clave: &str) -> String {
-    texto(datos, clave).unwrap_or("").to_string()
+    texto(datos, clave)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string()
 }
 
 impl Regla for Registrar<'_> {
@@ -1237,14 +1340,14 @@ impl Regla for Registrar<'_> {
         datos: &mut Value,
     ) -> Result<bool, Falla> {
         self.comentario = None;
-        if texto(datos, "status") != Some("delivered") {
+        if texto(datos, "status").filter(|s| !s.is_empty()) != Some("delivered") {
             return Ok(false);
         }
         if let Some(url) = self.comentario_merge(entry, datos)? {
             self.comentario = Some(url);
             return Ok(true);
         }
-        let linea = texto(entry, "linea");
+        let linea = texto(entry, "linea").filter(|s| !s.is_empty());
         // RE-REGISTRA-REUBICADA: a registered PR whose head changed.
         if linea.is_none()
             && verdadero(datos, "pr")
@@ -1262,7 +1365,9 @@ impl Regla for Registrar<'_> {
             return Ok(false);
         }
         // RETRY-PR-ABIERTA-REGISTRA: a batch retry with its own PR registers by itself.
-        if texto(datos, "linea").is_some_and(|l| l.starts_with(PREFIJO_LOTE))
+        if texto(datos, "linea")
+            .filter(|s| !s.is_empty())
+            .is_some_and(|l| l.starts_with(PREFIJO_LOTE))
             && pr_propia(datos).is_some()
         {
             return Ok(true);
@@ -1329,7 +1434,9 @@ impl Regla for Registrar<'_> {
                 Err(espera) => Err(espera),
             };
         }
-        let linea = texto(entry, "linea").map(str::to_string);
+        let linea = texto(entry, "linea")
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         let quieta = self.quieta(entry, datos, ctx.ahora);
         let resultado = (|| {
             let (pr, sha) = if quieta {
@@ -1423,16 +1530,22 @@ impl Regla for Reglas<'_> {
         datos: &mut Value,
     ) -> Result<(), Falla> {
         let proyecto = texto(entry, "project")
-            .or_else(|| texto(datos, "project"))
+            .filter(|s| !s.is_empty())
+            .or_else(|| texto(datos, "project").filter(|s| !s.is_empty()))
             .unwrap_or("")
             .to_string();
         let base = texto(entry, "base")
-            .or_else(|| texto(datos, "base"))
+            .filter(|s| !s.is_empty())
+            .or_else(|| texto(datos, "base").filter(|s| !s.is_empty()))
             .unwrap_or("")
             .to_string();
-        let head = texto(datos, "commit").unwrap_or("").to_string();
+        let head = texto(datos, "commit")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         let dir = texto(entry, "directory")
-            .or_else(|| texto(datos, "directory"))
+            .filter(|s| !s.is_empty())
+            .or_else(|| texto(datos, "directory").filter(|s| !s.is_empty()))
             .unwrap_or(&proyecto)
             .to_string();
         let revision = self
@@ -1496,8 +1609,12 @@ impl Regla for EntregaAutorizada<'_> {
         entry: &Value,
         datos: &mut Value,
     ) -> Result<(), Falla> {
-        let head = texto(datos, "commit").unwrap_or("").to_string();
+        let head = texto(datos, "commit")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         let tipo = texto(datos, "espera_autorizacion")
+            .filter(|s| !s.is_empty())
             .unwrap_or("")
             .to_string();
         let pr = datos.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
@@ -1512,7 +1629,10 @@ impl Regla for EntregaAutorizada<'_> {
                 motivo: format!("entrega bloqueada: espera {tipo} sobre {head}"),
             });
         };
-        let id = texto(datos, "id").unwrap_or("").to_string();
+        let id = texto(datos, "id")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
         let ticket = ticket_de(entry, datos, &id).to_string();
         let pm = pm_de(entry, datos, ctx.po).to_string();
         *datos = ctx.proyectar(

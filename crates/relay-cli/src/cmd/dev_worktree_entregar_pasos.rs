@@ -1,10 +1,11 @@
-//! Phase 2 and the red-base lane of native `entregar` (RUST-ENTREGAR-NATIVO):
+//! Phase 2 and the red-base lane of native `entregar`:
 //! `completar` (receipt write, `[listo]` notice, supersede) and
 //! `base_red.entregar_heredando` (receipt with `rojo_base` when the whole red
 //! already fails on main). Same split as `dev_worktree_cerrar_pasos`.
 
 #![forbid(unsafe_code)]
 
+use relay_core::json::{texto, texto_string};
 use relay_engine::delivery::{self};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::recursos::{on_delivered, on_superseded};
@@ -14,17 +15,13 @@ use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
-/// Suffix of every worktree delivery refusal (same literal as Python).
+/// Suffix of every worktree delivery refusal (same literal).
 pub(crate) const SUFIJO: &str =
     "corrige en este worktree, haz commit y vuelve a entregar; no es una ronda nueva";
 /// Destination of a delivery without a line (same ref as the gate runner).
 pub(crate) const MAIN: &str = "refs/remotes/origin/main";
-/// Receipt states whose dev may still be running (`records.VIVOS`, strict).
+/// Receipt states whose dev may still be running (strict).
 const VIVOS: &[&str] = &["lanzado", "en_gate"];
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 /// Reads the project's book rows for `tree` with the single green judge.
 /// (Lives here so `dev_worktree_entregar.rs` stays under the 400-line cap.)
@@ -71,7 +68,7 @@ pub(crate) fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>
 
 /// Ref the delivery lands on: the request's line branch, else main.
 pub(crate) fn destino(root: &Path, entry: &Value) -> Result<String, String> {
-    match texto(entry, "linea") {
+    match texto(entry, "linea").unwrap_or("") {
         "" => Ok(MAIN.to_string()),
         linea => {
             let abs = if root.is_absolute() {
@@ -82,7 +79,7 @@ pub(crate) fn destino(root: &Path, entry: &Value) -> Result<String, String> {
                     .map_err(|e| e.to_string())?
             };
             relay_request::lineas::leer(&abs, linea)
-                .map(|fila| format!("refs/heads/{}", texto(&fila, "branch")))
+                .map(|fila| format!("refs/heads/{}", texto(&fila, "branch").unwrap_or("")))
         }
     }
 }
@@ -95,7 +92,7 @@ fn avisar_listo(
     sha: &str,
     puerta: &str,
 ) -> Result<(), String> {
-    let ticket = texto(entry, "ticket");
+    let ticket = texto(entry, "ticket").unwrap_or("");
     let ticket = if ticket.is_empty() { id } else { ticket };
     let envio = relay_avisos::envio::Envio {
         clase: "tecnico",
@@ -103,7 +100,7 @@ fn avisar_listo(
         texto: &format!("[listo] {ticket} {sha} {puerta}"),
         ticket: Some(id),
         pr: None,
-        pm: Some(texto(entry, "pm")).filter(|s| !s.is_empty()),
+        pm: texto(entry, "pm").filter(|s| !s.is_empty()),
         objeto: Some(ticket),
         head: Some(sha),
         hecho: None,
@@ -117,15 +114,15 @@ fn avisar_listo(
         .map_err(|e| format!("delivery without [listo] notice to the PM: {e}"))
 }
 
-/// Interrupts the superseded dev's turn through its harness, like the
-/// Python close did; nothing to stop when no run of `id` is alive.
+/// Interrupts the superseded dev's turn through its harness; nothing to stop
+/// when no run of `id` is alive.
 fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
     let entry = entrada(root, id, git)?;
     if relay_harness::sesion::pids_corrida(id).is_empty() {
         return Ok(());
     }
-    let project = PathBuf::from(texto(&entry, "project"));
-    let harness = texto(&entry, "harness");
+    let project = PathBuf::from(texto(&entry, "project").unwrap_or(""));
+    let harness = texto(&entry, "harness").unwrap_or("");
     let harness = if harness.is_empty() {
         crate::dev_worktree_integrar::harness_propio(&project)
     } else {
@@ -136,7 +133,7 @@ fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
             "no se pudo detener el pedido {id}: el harness {harness} no soporta interrumpir"
         ));
     }
-    let sesion = texto(&entry, "session");
+    let sesion = texto(&entry, "session").unwrap_or("");
     if !sesion.is_empty() {
         let binario = relay_harness::lanzar_opencode::binario();
         let _ = relay_harness::sesion::interrumpir_opencode(&binario, sesion);
@@ -191,7 +188,7 @@ fn tests_del_detalle(detalle: &str) -> Vec<String> {
 }
 
 /// Receipt with `rojo_base` when the whole red already fails on main, else
-/// `None` (`base_red.entregar_heredando`, native through `heredado`).
+/// `None`.
 pub(crate) fn rojo_de_base(
     root: &Path,
     id: &str,
@@ -200,10 +197,10 @@ pub(crate) fn rojo_de_base(
     detalle: &str,
     fallos: &[String],
 ) -> Result<Option<Value>, String> {
-    let project = PathBuf::from(texto(entry, "project"));
+    let project = PathBuf::from(texto(entry, "project").unwrap_or(""));
     let gestion = relay_config::gestion_declarada(&project);
     let base = {
-        let b = texto(entry, "base");
+        let b = texto(entry, "base").unwrap_or("");
         (!b.is_empty()).then_some(b)
     };
     let mut pruebas: Vec<String> = fallos.to_vec();
@@ -269,9 +266,9 @@ pub(crate) fn completar(
 ) -> Result<Value, String> {
     let git = GitCli;
     let entry = delivery::live_entry(entrada(root, id, &git)?)?;
-    let project = PathBuf::from(texto(&entry, "project"));
-    let dir = PathBuf::from(texto(&entry, "directory"));
-    let base = texto(&entry, "base").to_string();
+    let project = PathBuf::from(texto(&entry, "project").unwrap_or(""));
+    let dir = PathBuf::from(texto(&entry, "directory").unwrap_or(""));
+    let base = texto_string(&entry, "base").unwrap_or_default();
     let sha = delivery::resolve(&git, &project, sha)?;
     {
         let _guardia = candado_lanzar(root)?;
@@ -327,7 +324,7 @@ pub(crate) fn completar(
         id,
         &relay_engine::proyeccion::recibos::leer_registro(root),
     ) {
-        let pid = texto(&prev, "id").to_string();
+        let pid = texto_string(&prev, "id").unwrap_or_default();
         let viva = relay_log::receipt_at(root, &pid)
             .and_then(|r| r.get("status").and_then(Value::as_str).map(str::to_string))
             .is_some_and(|s| VIVOS.contains(&s.as_str()));

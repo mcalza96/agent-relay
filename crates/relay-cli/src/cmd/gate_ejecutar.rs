@@ -1,4 +1,4 @@
-//! `relay gate_cola ejecutar <gestion> <id>` (PY-CUT-R1A): one claimed queue
+//! `relay gate_cola ejecutar <gestion> <id>`: one claimed queue
 //! row, natively.
 //!
 //! Dispatch over the native callees: `entrega` runs `delivery::deliver` and
@@ -9,10 +9,10 @@
 //! a failure there never touches the confirmed merge). Notices go
 //! through `relay-avisos::envio` (`linea_estado` text) and
 //! `relay-request::alarmas`; the row lifecycle (claim, record, terminar,
-//! retry, wake) reuses `relay-gate`. The child closes its own row, like the
-//! Python worker this replaces (`scripts/gate/queue_exec.py`, deleted).
+//! retry, wake) reuses `relay-gate`. The child closes its own row.
 #![forbid(unsafe_code)]
 
+use relay_core::json::texto;
 use relay_gate::cola::Entrada;
 use relay_gate::{
     cola_estado, cola_io, cola_linea, cola_reintento, delivery,
@@ -24,14 +24,6 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
 const USO: &str = "uso: relay gate_cola ejecutar <gestion> <id>";
-
-fn texto(fila: &Entrada, clave: &str) -> Option<String> {
-    fila.resto
-        .get(clave)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
 
 fn primera(texto: &str) -> String {
     texto
@@ -63,7 +55,9 @@ fn proyecto_de(fila: &Entrada) -> PathBuf {
 }
 
 fn raiz_de(fila: &Entrada) -> Option<PathBuf> {
-    texto(fila, "root").map(PathBuf::from)
+    texto(&Value::Object(fila.resto.clone()), "root")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 fn ahora_iso() -> String {
@@ -90,14 +84,18 @@ impl Puertas for Produccion {
             head: sha.clone(),
             ticket: fila.ticket.clone(),
             pr: fila.pr,
-            gate_base: texto(fila, "gate_base"),
+            gate_base: texto(&Value::Object(fila.resto.clone()), "gate_base")
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
             class: fila.clase.clone().unwrap_or_else(|| "mejora".to_string()),
             wait_s: fila
                 .resto
                 .get("espera_s")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0),
-            sha_dev: texto(fila, "sha_dev"),
+            sha_dev: texto(&Value::Object(fila.resto.clone()), "sha_dev")
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
             ..delivery::Request::default()
         };
         let informe = match delivery::deliver(&req, &GitCli, &self.tool) {
@@ -140,7 +138,11 @@ impl Puertas for Produccion {
         if let Some(detalle) = fuera_de_la_cola(&project, pr) {
             return ("reemplazado".to_string(), detalle);
         }
-        let base = match texto(fila, "base").filter(|b| !b.is_empty()) {
+        let base = match texto(&Value::Object(fila.resto.clone()), "base")
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .filter(|b| !b.is_empty())
+        {
             Some(base) => base,
             None => match traer_main(&GitCli, &project) {
                 Ok(sha) => sha.as_str().to_string(),
@@ -154,7 +156,9 @@ impl Puertas for Produccion {
             tool: self.tool.clone(),
             numero: pr,
             fila: fila.id.clone(),
-            candados_ok: texto(fila, "candados_ok"),
+            candados_ok: texto(&Value::Object(fila.resto.clone()), "candados_ok")
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
         };
         let vista = relay_git::fusion::VistaPr::default();
         let paso = relay_engine::merge_cadena::Paso {
@@ -298,7 +302,14 @@ fn veredicto_cohorte(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
 fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<String, String> {
     use crate::dev_worktree_tras_merge::Merge;
     let id = blame_id(fila, root, pr);
-    let candados = texto(fila, "origen_candados").or_else(|| texto(fila, "candados_ok"));
+    let candados = texto(&Value::Object(fila.resto.clone()), "origen_candados")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            texto(&Value::Object(fila.resto.clone()), "candados_ok")
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
     let cierre = Merge::nuevo(&id, pr, fusion, candados.as_deref());
     if let Some(linea) = linea_origen(fila) {
         let head = fila.head.clone().filter(|h| !h.is_empty());
@@ -315,7 +326,10 @@ fn cerrar_merge(fila: &Entrada, root: &Path, pr: u64, fusion: &str) -> Result<St
 
 /// The request the push closes: the origin's request, else the line's first.
 fn blame_id(fila: &Entrada, root: &Path, pr: u64) -> String {
-    if let Some(id) = texto(fila, "request_id") {
+    if let Some(id) = texto(&Value::Object(fila.resto.clone()), "request_id")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    {
         return id;
     }
     if let Some(origen) = fila.resto.get("origen") {
@@ -369,7 +383,12 @@ fn constancia(valor: Value) -> String {
 /// launch identity (`project`, `branch`, `base`, `directory`, `session`...)
 /// stays, so `registrar-pr`, `integrar` and `descartar` still match it.
 fn proyectar_entregado(fila: &Entrada, sha: &str) -> Result<(), String> {
-    let (Some(root), Some(id)) = (raiz_de(fila), texto(fila, "request_id")) else {
+    let (Some(root), Some(id)) = (
+        raiz_de(fila),
+        texto(&Value::Object(fila.resto.clone()), "request_id")
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    ) else {
         return Ok(());
     };
     let mut datos = Map::new();
@@ -506,7 +525,10 @@ fn cerrar(
     {
         return (
             final_fila.estado.clone(),
-            texto(&final_fila, "detalle").unwrap_or_default(),
+            texto(&Value::Object(final_fila.resto.clone()), "detalle")
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_default(),
         );
     }
     let ahora = ahora_iso();
@@ -526,7 +548,10 @@ fn cerrar(
     }
     (
         final_fila.estado.clone(),
-        texto(&final_fila, "detalle").unwrap_or_default(),
+        texto(&Value::Object(final_fila.resto.clone()), "detalle")
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_default(),
     )
 }
 
@@ -575,7 +600,10 @@ pub(crate) fn avisar_fila(
 ) -> Option<String> {
     let root = raiz_de(fila)?;
     let causa = if detalle.is_empty() {
-        texto(fila, "detalle").unwrap_or_default()
+        texto(&Value::Object(fila.resto.clone()), "detalle")
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_default()
     } else {
         detalle.to_string()
     };
@@ -597,7 +625,10 @@ pub(crate) fn avisar_fila(
         };
     }
     if estado != "ok" && fila.tipo == "entrega" {
-        if let Some(id) = texto(fila, "request_id") {
+        if let Some(id) = texto(&Value::Object(fila.resto.clone()), "request_id")
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+        {
             best_effort_lanzado(&root, &id);
         }
     }

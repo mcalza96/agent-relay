@@ -8,15 +8,12 @@
 //! skipped; a receipt carrying a delivery commit is skipped for a human (a
 //! commit is delivery evidence, not a stub).
 
+use relay_core::json::texto;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 /// Motive when the queue record carries none.
 const MOTIVO_POR_DEFECTO: &str = "migración: pedido descartado con recibo activo";
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 fn ahora_epoch() -> f64 {
     std::time::SystemTime::now()
@@ -67,10 +64,10 @@ fn migrar_uno(root: &Path, id: &str, queue_motivo: &str, seco: bool) -> Value {
             })
         }
     };
-    if relay_log::consultas::es_final(texto(&recibo, "status")) {
+    if relay_log::consultas::es_final(texto(&recibo, "status").unwrap_or("")) {
         return serde_json::json!({"id": id, "estado": "omitido: recibo terminal"});
     }
-    if !texto(&recibo, "commit").is_empty() {
+    if !texto(&recibo, "commit").unwrap_or("").is_empty() {
         return serde_json::json!({"id": id, "estado": "omitido: con commit, revisión humana"});
     }
     let motivo = if queue_motivo.trim().is_empty() {
@@ -109,7 +106,7 @@ pub fn migrar(root: &Path, seco: bool) -> Value {
     }
     let migrados = filas
         .iter()
-        .filter(|f| texto(f, "estado") == "migrado")
+        .filter(|f| texto(f, "estado").unwrap_or("") == "migrado")
         .count();
     let mut resumen = Map::new();
     resumen.insert("migrados".into(), migrados.into());

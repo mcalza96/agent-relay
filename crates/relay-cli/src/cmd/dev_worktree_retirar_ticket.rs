@@ -1,8 +1,8 @@
-//! RUST-66 step 2: `retirar_ticket` retires a dropped/deferred ticket's undelivered
+//! `retirar_ticket` retires a dropped/deferred ticket's undelivered
 //! requests; `retirar_restos` is the sweep's retirement of a dead worktree by marker.
 
-use crate::dev_worktree_cerrar_pasos::texto;
 use crate::dev_worktree_descartar::{descartar, retirar_restos};
+use relay_core::json::{texto, texto_string};
 use relay_engine::proyeccion::recibos::leer_registro;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::lineas_sync::metadata;
@@ -26,12 +26,12 @@ pub fn retirar_ticket(
         relay_log::receipts_with_path_at(root)
             .into_iter()
             .find(|(p, _, _)| p == id)
-            .map(|(_, _, d)| texto(&d, "status").to_string())
+            .map(|(_, _, d)| texto_string(&d, "status").unwrap_or_default())
     };
     let (mut retirados, mut conservados) = (Vec::<String>::new(), Vec::<String>::new());
     for entry in leer_registro(root) {
-        let id = texto(&entry, "id");
-        if texto(&entry, "ticket") != ticket
+        let id = texto(&entry, "id").unwrap_or("");
+        if texto(&entry, "ticket").unwrap_or("") != ticket
             || id.is_empty()
             || retirados.iter().chain(&conservados).any(|p| p == id)
         {
@@ -61,9 +61,15 @@ pub fn retirar_ticket(
 /// Retires the worktree at `dir` and its branch at the tip read before.
 pub fn retirar_dir(root: &Path, dir: &Path, git: &dyn Git) -> Result<Value, String> {
     let marca = metadata(dir)?.ok_or("el worktree no tiene marcador de dev")?;
-    let rama = format!("refs/heads/{}^{{commit}}", texto(&marca, "branch"));
+    let rama = format!(
+        "refs/heads/{}^{{commit}}",
+        texto(&marca, "branch").unwrap_or("")
+    );
     let tip = git
-        .correr(Path::new(texto(&marca, "project")), &["rev-parse", &rama])
+        .correr(
+            Path::new(texto(&marca, "project").unwrap_or("")),
+            &["rev-parse", &rama],
+        )
         .ok();
     retirar_restos(root, git, &marca, tip.as_deref().map(str::trim), None)?;
     Ok(marca)

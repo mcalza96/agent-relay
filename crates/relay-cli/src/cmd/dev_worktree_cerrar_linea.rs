@@ -1,7 +1,6 @@
 //! `relay dev_worktree cerrar <root> --linea X --integrado SHA [--sincronizar]
 //! [--pr-head H]`: close what a line PR integrated and retire the branch when
-//! its tip is on main (RUST-66 tramo 3c). Native replacement of
-//! `worktree.lines.close_line` and `_retirar_linea`: the checks and the
+//! its tip is on main. The checks and the
 //! decision live in `relay_request::lineas_cierre`, each request closes through
 //! the native per-request close, and the retire in `lineas_retiro`.
 
@@ -9,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::dev_worktree_integrar::{harness_propio, lector};
+use relay_core::json::{texto, texto_string};
 use relay_engine::cierre_main::sincronizar;
 use relay_engine::proyeccion::recibos::{devs_procesados, leer_registro, vivos_por_linea};
 use relay_git::arbol::GitCli;
@@ -19,31 +19,29 @@ use relay_request::lineas_retiro::retirar_linea;
 use relay_request::recibos::leer_recibos;
 use serde_json::{json, Value};
 
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
 /// Requests of the line launched with a session the files cannot settle
 /// (no receipt, or a `lanzado` one) whose session the harness sees gone:
-/// they are `sin_entrega`, as Python's `estado_recibo` decided through the
-/// port. A session the harness cannot observe stays open (fail-closed).
+/// they are `sin_entrega`, as `estado_recibo` decided. A session the harness cannot observe stays open (fail-closed).
 fn muertos_del_harness(root: &Path, nombre: &str, project: &Path) -> BTreeMap<String, String> {
     let recibos = leer_recibos(root);
     let procesados = devs_procesados(root);
     let propio = harness_propio(project);
     let mut muertos = BTreeMap::new();
     for e in leer_registro(root) {
-        let (id, sesion) = (texto(&e, "id"), texto(&e, "session"));
-        if texto(&e, "linea") != nombre || id.is_empty() || sesion.is_empty() {
+        let (id, sesion) = (
+            texto(&e, "id").unwrap_or(""),
+            texto(&e, "session").unwrap_or(""),
+        );
+        if texto(&e, "linea").unwrap_or("") != nombre || id.is_empty() || sesion.is_empty() {
             continue;
         }
         let sin_recibo = recibos
             .get(id)
-            .is_none_or(|r| texto(r, "status") == "lanzado");
+            .is_none_or(|r| texto(r, "status").unwrap_or("") == "lanzado");
         if !sin_recibo || procesados.contains(sesion) {
             continue;
         }
-        let harness = match texto(&e, "harness") {
+        let harness = match texto(&e, "harness").unwrap_or("") {
             "" => propio.as_str(),
             h => h,
         };
@@ -76,7 +74,7 @@ pub fn cerrar_linea(
         return Err(format!("la línea {nombre} no existe"));
     }
     let previo = verificar_integrada(root, nombre, integrado, pr_head)?;
-    let sha = texto(&previo, "sha").to_string();
+    let sha = texto_string(&previo, "sha").unwrap_or_default();
     let head = previo
         .get("head")
         .and_then(Value::as_str)
@@ -86,7 +84,7 @@ pub fn cerrar_linea(
         .and_then(Value::as_str)
         .map(str::to_string);
     let ln = relay_request::lineas::leer(root, nombre)?;
-    let project = PathBuf::from(texto(&ln, "project"));
+    let project = PathBuf::from(texto(&ln, "project").unwrap_or(""));
     let aviso = if sincroniza {
         sincronizar(&GitCli, &project)?
     } else {

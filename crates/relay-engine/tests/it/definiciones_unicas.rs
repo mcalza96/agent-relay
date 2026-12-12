@@ -30,6 +30,53 @@ const TABLE: &[(&str, &[&str])] = &[
     ("ruta_dia", &[]),
     ("fin_efectivo", &[]),
     ("ok_dueno", &[]),
+    // NR-ENGINE-TEXTO: `texto`/`texto_string` live in `relay-core/src/json.rs`.
+    // Every other `fn texto` below is out of scope: excluded by in-flight
+    // work, owned by another crate, or a method with another meaning.
+    // Only shrinkable as later tickets consolidate them.
+    (
+        "texto",
+        &[
+            "relay-core/src/json.rs",
+            "relay-engine/src/reconciliar.rs",
+            "relay-engine/src/registro_preview.rs",
+            "relay-engine/src/revisar_aplicar.rs",
+            "relay-engine/src/vida.rs",
+            "relay-engine/src/reparo_registro.rs",
+            "relay-engine/src/prefirma.rs",
+            "relay-engine/src/firma_ops.rs",
+            "relay-engine/src/lanzador/aviso.rs",
+            "relay-engine/src/lanzables/motivo.rs",
+            "relay-engine/src/plazos.rs",
+            "relay-cli/src/cmd/panel_muestra.rs",
+            "relay-avisos/src/terminados.rs",
+            "relay-avisos/src/siguiente.rs",
+            "relay-request/src/lineas_abrir.rs",
+            "relay-request/src/lineas_integra.rs",
+            "relay-request/src/integrar_reglas.rs",
+            "relay-request/src/lineas_cierre.rs",
+            "relay-observe/src/metricas.rs",
+            "relay-observe/src/metricas/fuentes.rs",
+            "relay-observe/src/metricas/medir.rs",
+            "relay-log/src/importar.rs",
+            "relay-gate/src/nulo.rs",
+            "relay-gate/src/cola_reintento.rs",
+            "relay-git/src/github.rs",
+        ],
+    ),
+    // NR-ENGINE-TEXTO: no `fn text` lives in the owner; the row still pins
+    // the five remaining copies outside it. Only shrinkable.
+    (
+        "text",
+        &[
+            "relay-cli/src/cmd/stale_worktrees/ordenes.rs",
+            "relay-cli/src/cmd/recursos.rs",
+            "relay-notify/src/outbox.rs",
+            "relay-engine/src/delivery.rs",
+            "relay-engine/src/recursos.rs",
+        ],
+    ),
+    ("texto_string", &["relay-core/src/json.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {

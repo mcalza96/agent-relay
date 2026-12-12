@@ -1,14 +1,12 @@
-//! `relay dev_worktree cerrar <root> --pedido ID --sin-merge --reporte R`
-//! (RUST-66 step 2, MD-4): closes a read-only request (Lane «solo lectura»)
-//! without a merge. Port of `worktree/close.py::close_sin_merge`: the line
-//! integra is reverted, the worktree and the anchor branch are retired and
-//! the receipt is written `closed` with `sin_merge` and the report.
+//! `relay dev_worktree cerrar <root> --pedido ID --sin-merge --reporte R`:
+//! closes a read-only request without a merge: the line integra is reverted,
+//! the worktree and the anchor branch are retired and the receipt is written
+//! `closed` with `sin_merge` and the report.
 
-use crate::dev_worktree_cerrar_pasos::{
-    borrar_rama_si_libre, leer_recibo, retirar_worktree, texto,
-};
+use crate::dev_worktree_cerrar_pasos::{borrar_rama_si_libre, leer_recibo, retirar_worktree};
 use crate::dev_worktree_descartar::revertir;
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
+use relay_core::json::texto;
 use relay_engine::cierre_git::marker_coincide;
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::status::{lane, SOLO_LECTURA};
@@ -75,11 +73,11 @@ pub fn cerrar_sin_merge(
     if identidad_contradice(&entry, &data) {
         return Err("el recibo no corresponde al lanzamiento".into());
     }
-    if texto(&data, "status") == "closed" {
+    if texto(&data, "status").unwrap_or("") == "closed" {
         return Ok(data);
     }
-    let gestion = Path::new(texto(&entry, "gestion"));
-    let ticket = texto(&entry, "ticket");
+    let gestion = Path::new(texto(&entry, "gestion").unwrap_or(""));
+    let ticket = texto(&entry, "ticket").unwrap_or("");
     let hallada = lane(gestion, ticket);
     if hallada.as_deref() != Some(SOLO_LECTURA) {
         let hallada = hallada.unwrap_or_else(|| "sin fila única en epic-*/STATUS.md".into());
@@ -89,8 +87,8 @@ pub fn cerrar_sin_merge(
         ));
     }
     let reporte = exigir_reporte(gestion, reporte)?;
-    let project = Path::new(texto(&entry, "project"));
-    let dir = Path::new(texto(&entry, "directory"));
+    let project = Path::new(texto(&entry, "project").unwrap_or(""));
+    let dir = Path::new(texto(&entry, "directory").unwrap_or(""));
     exigir_idle(root, &entry, previo.as_ref(), &harness_propio(project))?;
     // LINEA-REVERT: an integra in the line goes out by revert before anything is retired.
     let revertido = revertir(root, &entry)?.is_some();
@@ -100,13 +98,13 @@ pub fn cerrar_sin_merge(
         }
         exigir_limpio(git, dir)?;
     }
-    let rama = format!("refs/heads/{}", texto(&entry, "branch"));
+    let rama = format!("refs/heads/{}", texto(&entry, "branch").unwrap_or(""));
     let tip = git
         .correr(project, &["rev-parse", "--verify", &rama])
         .ok()
         .map(|t| t.trim().to_string());
     if let Some(t) = &tip {
-        let base = texto(&entry, "base");
+        let base = texto(&entry, "base").unwrap_or("");
         if !revertido && git.correr(project, &["diff", "--quiet", base, t]).is_err() {
             return Err(
                 "la rama trae cambios; un ticket de solo lectura no deja commits \

@@ -1,5 +1,5 @@
-//! `relay dev_worktree mergear <root> (--pedido ID | --pr N)` native (was
-//! `approvals._mergear_encolado`/`_encolar_cli`): resolves the request or
+//! `relay dev_worktree mergear <root> (--pedido ID | --pr N)` native:
+//! resolves the request or
 //! the line of the PR and queues the merge over the registered head. The
 //! queue worker completes it with its turn; the precheck's refusal is an
 //! error here.
@@ -8,6 +8,7 @@ use crate::lanzamiento::entrada;
 use crate::merge_auto::linea_del_pedido;
 use crate::merge_encolar::{encolar_merge, Encargo, Salida};
 use crate::merge_previo::Previo;
+use relay_core::json::texto;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use serde_json::{json, Value};
@@ -29,10 +30,6 @@ pub struct Mergear<'a> {
     pub git: &'a dyn Git,
     pub forja: &'a dyn GitHub,
     pub relay: &'a Path,
-}
-
-fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
-    v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
 /// The request and line to merge: an explicit request, the PR's single
@@ -82,7 +79,11 @@ pub fn mergear(m: &Mergear) -> Result<Value, String> {
         None => crate::receipt_base::head_registrado(m.root, pr)?
             .ok_or_else(|| format!("PR #{pr}: sin head registrado; repite registrar-pr"))?,
     };
-    let project = Path::new(texto(&entry, "project").unwrap_or_default());
+    let project = Path::new(
+        texto(&entry, "project")
+            .filter(|s| !s.is_empty())
+            .unwrap_or_default(),
+    );
     let encargo = Encargo {
         previo: Previo {
             project,
@@ -96,8 +97,8 @@ pub fn mergear(m: &Mergear) -> Result<Value, String> {
             git: m.git,
             forja: m.forja,
         },
-        ticket: texto(&entry, "ticket"),
-        pm: texto(&entry, "pm"),
+        ticket: texto(&entry, "ticket").filter(|s| !s.is_empty()),
+        pm: texto(&entry, "pm").filter(|s| !s.is_empty()),
         request_id: if linea.is_some() {
             None
         } else {

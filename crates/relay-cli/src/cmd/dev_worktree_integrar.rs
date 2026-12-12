@@ -1,7 +1,6 @@
 //! `relay dev_worktree integrar <root> --pedido ID [--candados-ok MOTIVO]
-//! [--completo]` (RUST-90-ESTADO): the PM merges a verified delivery into its
-//! line with `merge --no-ff`, in the line's worktree. Port of
-//! `worktree/lines.py::integrate`.
+//! [--completo]`: the PM merges a verified delivery into its
+//! line with `merge --no-ff`, in the line's worktree.
 //!
 //! Checks run under the launch lock; the merge, the receipt projection, the
 //! push and the PR registration run outside it (TRANSICION-UNICA,
@@ -12,6 +11,7 @@ use crate::args::flag;
 use relay_avisos::envio::{enviar, Envio};
 use relay_config::roles;
 use relay_core::entorno::{exe_real, Sistema};
+use relay_core::json::{texto, texto_string};
 use relay_engine::avisos_real::{config_de, EntornoReal};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::proyeccion::recibos::devs_procesados;
@@ -29,12 +29,8 @@ use relay_request::{lineas, lineas_integra};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
 /// Harness without a native store reader: it cannot tell, like
-/// `NoSoportado` in Python (passes only for a delivered receipt).
+/// `NoSoportado` (passes only for a delivered receipt).
 struct SinLector(String);
 
 impl ObservarSesion for SinLector {
@@ -55,10 +51,13 @@ pub(crate) fn lector(harness: &str) -> Box<dyn ObservarSesion> {
 
 /// Receipt delivered over the worktree's clean HEAD (`_idle`'s `entregado`).
 fn entregado(git: &dyn Git, entry: &Value, data: &Value) -> bool {
-    if !matches!(texto(data, "status"), "delivered" | "verified" | "closed") {
+    if !matches!(
+        texto(data, "status").unwrap_or(""),
+        "delivered" | "verified" | "closed"
+    ) {
         return false;
     }
-    let dir = Path::new(texto(entry, "directory"));
+    let dir = Path::new(texto(entry, "directory").unwrap_or(""));
     let limpio = git
         .correr(
             dir,
@@ -73,7 +72,7 @@ fn entregado(git: &dyn Git, entry: &Value, data: &Value) -> bool {
     limpio
         && git
             .correr(dir, &["rev-parse", "HEAD"])
-            .is_ok_and(|h| h.trim() == texto(data, "commit"))
+            .is_ok_and(|h| h.trim() == texto(data, "commit").unwrap_or(""))
 }
 
 /// The ticket's STATUS row reads `returned` (`_corrige_devuelto`).
@@ -86,8 +85,8 @@ pub(crate) fn exigir_idle(
     data: Option<&Value>,
     propio: &str,
 ) -> Result<(), String> {
-    let sesion = texto(entry, "session");
-    let harness = match texto(entry, "harness") {
+    let sesion = texto(entry, "session").unwrap_or("");
+    let harness = match texto(entry, "harness").unwrap_or("") {
         "" => propio,
         h => h,
     };
@@ -108,7 +107,10 @@ pub(crate) fn harness_propio(repo: &Path) -> String {
 }
 
 fn corrige_devuelto(entry: &Value) -> bool {
-    let (gestion, ticket) = (texto(entry, "gestion"), texto(entry, "ticket"));
+    let (gestion, ticket) = (
+        texto(entry, "gestion").unwrap_or(""),
+        texto(entry, "ticket").unwrap_or(""),
+    );
     if gestion.is_empty() || ticket.is_empty() {
         return false;
     }
@@ -122,11 +124,11 @@ fn corrige_devuelto(entry: &Value) -> bool {
 
 /// `integrable.exigir` past the hold: deleted assertions stop here.
 fn exigir_candados(git: &dyn Git, entry: &Value, data: &Value) -> Result<(), String> {
-    let project = match texto(data, "project") {
-        "" => texto(entry, "project"),
+    let project = match texto(data, "project").unwrap_or("") {
+        "" => texto(entry, "project").unwrap_or(""),
         p => p,
     };
-    let commit = texto(data, "commit");
+    let commit = texto(data, "commit").unwrap_or("");
     if commit.is_empty() || !Path::new(project).join(".git").exists() {
         return Ok(());
     }
@@ -175,14 +177,14 @@ pub(crate) fn bloqueo_revert(
     let texto_aviso = format!(
         "[bloqueo] {operacion} en {rama} en conflicto ({archivos}): revert \
          abortado, línea intacta. Resuélvelo a mano en {dir} y repite.",
-        rama = texto(ln, "branch"),
-        dir = texto(ln, "directory"),
+        rama = texto(ln, "branch").unwrap_or(""),
+        dir = texto(ln, "directory").unwrap_or(""),
     );
     let envio = Envio {
         clase: "tecnico",
         remitente: "dev_worktree",
         texto: &texto_aviso,
-        pm: Some(texto(entry, "pm")).filter(|p| !p.is_empty()),
+        pm: texto(entry, "pm").filter(|p| !p.is_empty()),
         ..Envio::default()
     };
     let entorno = EntornoReal {
@@ -199,18 +201,24 @@ pub fn integrar(root: &Path, id: &str, repo: &Path) -> Result<Value, String> {
     let propio = harness_propio(repo);
     let (entry, data, ln) = bajo_candado(|| candado_lanzar(root), || comprobar(root, id, &propio))?;
     let git = GitCli;
-    let project = Path::new(texto(&entry, "project"));
+    let project = Path::new(texto(&entry, "project").unwrap_or(""));
     let tip = git
         .correr(
             project,
             &[
                 "rev-parse",
-                &format!("{}^{{commit}}", texto(&data, "commit")),
+                &format!("{}^{{commit}}", texto(&data, "commit").unwrap_or("")),
             ],
         )
         .map_err(|e| e.to_string())?;
-    let nombre = texto(&entry, "linea");
-    let hecho = lineas_integra::integrar(root, nombre, id, texto(&entry, "ticket"), tip.trim())?;
+    let nombre = texto(&entry, "linea").unwrap_or("");
+    let hecho = lineas_integra::integrar(
+        root,
+        nombre,
+        id,
+        texto(&entry, "ticket").unwrap_or(""),
+        tip.trim(),
+    )?;
     if let Some(conflicto) = hecho.get("conflicto").and_then(Value::as_array) {
         let archivos: Vec<&str> = conflicto.iter().filter_map(Value::as_str).collect();
         let lista = if archivos.is_empty() {
@@ -222,10 +230,10 @@ pub fn integrar(root: &Path, id: &str, repo: &Path) -> Result<Value, String> {
         return Err(format!(
             "conflicto al reintegrar {id} en {} ({lista}): revert abortado, línea intacta, \
              PM avisado con [bloqueo]",
-            texto(&ln, "branch")
+            texto(&ln, "branch").unwrap_or("")
         ));
     }
-    let head = texto(&hecho, "head").to_string();
+    let head = texto_string(&hecho, "head").unwrap_or_default();
     let mut datos = Map::new();
     datos.insert("linea_integrada".into(), Value::String(head.clone()));
     let cambio = Cambio {
@@ -238,8 +246,11 @@ pub fn integrar(root: &Path, id: &str, repo: &Path) -> Result<Value, String> {
         crate::dev_worktree_integrar_pr::sigue_abierta(project, pr)
     });
     if let Some(pr) = pr {
-        git.correr(project, &["push", "origin", texto(&ln, "branch")])
-            .map_err(|e| e.to_string())?;
+        git.correr(
+            project,
+            &["push", "origin", texto(&ln, "branch").unwrap_or("")],
+        )
+        .map_err(|e| e.to_string())?;
         crate::dev_worktree_integrar_pr::registrar_linea(root, id, pr, &head, repo)?;
         proyectado = relay_log::receipt_at(root, id).unwrap_or(proyectado);
     }
@@ -304,7 +315,7 @@ mod tests {
         }
     }
 
-    /// Was `test_motor_idle_por_recibo` (head moved, no receipt, receipt on the commit).
+    /// Head moved, no receipt, receipt on the commit.
     #[test]
     fn delivered_means_a_delivered_receipt_over_the_clean_head() {
         let entry = json!({"directory": "/wt"});
@@ -329,8 +340,7 @@ mod tests {
         assert!(!entregado(&sucio, &entry, &recibo("delivered")));
     }
 
-    /// Was `test_idle_puerto::test_adapter_sin_estado_nombra_el_harness` and the
-    /// codex half of `test_sid_codex_ausente_de_la_db_de_opencode_no_se_rechaza_por_eso`.
+    /// A harness without a reader names itself and fails closed.
     #[test]
     fn a_harness_without_a_reader_names_itself_and_fails_closed() {
         let err = exigir_terminada(lector("codex").as_ref(), "s", false, false).unwrap_err();

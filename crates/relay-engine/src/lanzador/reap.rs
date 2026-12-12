@@ -1,12 +1,12 @@
-//! Devs that died without reporting (RUST-91A-LANZADOR): ports
-//! `launch._reap_failed`. The harness answers whether a session's last turn
-//! failed ([`relay_harness::trait_harness::Harness::sesion_fallida`]); this
+//! Devs that died without reporting: the harness answers whether a
+//! session's last turn failed ([`relay_harness::trait_harness::Harness::sesion_fallida`]); this
 //! module reads the launch log, dedups by session in `.failed` and returns
 //! who to reap. The caller projects `sin_entrega` and sends the notice.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use relay_core::json::texto;
 use serde_json::Value;
 
 use super::tick::qdir;
@@ -73,13 +73,6 @@ impl Muerto {
     }
 }
 
-fn texto(e: &Value, k: &str) -> String {
-    e.get(k)
-        .and_then(Value::as_str)
-        .unwrap_or("None")
-        .to_string()
-}
-
 /// Sessions of the launch log whose last turn failed and were not reaped yet.
 ///
 /// `fallida` is the harness question. Every reaped session is added to
@@ -108,9 +101,9 @@ pub fn muertos(root: &Path, fallida: &dyn Fn(&str) -> Option<String>) -> Vec<Mue
         if let Some(error) = fallida(sesion) {
             vistas.insert(sesion.to_string());
             out.push(Muerto {
-                id: texto(&e, "id"),
-                ticket: texto(&e, "ticket"),
-                pm: texto(&e, "pm"),
+                id: texto(&e, "id").unwrap_or("None").to_string(),
+                ticket: texto(&e, "ticket").unwrap_or("None").to_string(),
+                pm: texto(&e, "pm").unwrap_or("None").to_string(),
                 sesion: sesion.to_string(),
                 error,
             });

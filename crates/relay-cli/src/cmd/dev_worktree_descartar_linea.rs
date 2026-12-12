@@ -1,6 +1,5 @@
 //! `relay dev_worktree linea descartar <root> --linea X --motivo "..."`: retire a PM
-//! line without merging (RUST-66 tramo 3b). Native replacement of
-//! `worktree.lines.discard_line` and `close.descartar_linea`: the worktree identity
+//! line without merging. The worktree identity
 //! is checked before, every integrated request must have an idle dev session, the
 //! git/GitHub/lock half runs in `relay_request::lineas_descarte`, and the requests
 //! that go back lose their line fields after.
@@ -8,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
+use relay_core::json::texto;
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::lanzamiento::entrada;
 use relay_git::arbol::GitCli;
@@ -19,10 +19,6 @@ use serde_json::Value;
 
 /// Fields a request loses when its line is discarded.
 const SIN_LINEA: [&str; 4] = ["linea_integrada", "pr", "pr_head", "preview"];
-
-fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
 
 /// Same truth as `lineas_descarte`: not null, false, "" or 0.
 fn integrado(v: &Value) -> bool {
@@ -41,20 +37,22 @@ pub fn descartar(root: &Path, nombre: &str, motivo: &str) -> Result<Value, Strin
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .ok_or_else(|| format!("registro de la línea {nombre} ilegible"))?;
-        if PathBuf::from(texto(&ln, "directory")).exists() {
+        if PathBuf::from(texto(&ln, "directory").unwrap_or("")).exists() {
             en_linea(&ln)?;
         }
     }
     let git = GitCli;
     for (id, _, data) in relay_log::receipts_with_path_at(root) {
-        if texto(&data, "linea") != nombre
-            || FINAL.contains(&relay_log::consultas::normalizar(texto(&data, "status")))
+        if texto(&data, "linea").unwrap_or("") != nombre
+            || FINAL.contains(&relay_log::consultas::normalizar(
+                texto(&data, "status").unwrap_or(""),
+            ))
         {
             continue;
         }
         if integrado(&data) {
             let entry = entrada(root, &id, &git)?;
-            let proyecto = PathBuf::from(texto(&entry, "project"));
+            let proyecto = PathBuf::from(texto(&entry, "project").unwrap_or(""));
             exigir_idle(root, &entry, Some(&data), &harness_propio(&proyecto))?;
         }
     }
@@ -67,7 +65,7 @@ pub fn descartar(root: &Path, nombre: &str, motivo: &str) -> Result<Value, Strin
     for id in devueltos.iter().filter_map(Value::as_str) {
         let entregado = relay_log::receipts_with_path_at(root)
             .into_iter()
-            .any(|(i, _, d)| i == id && texto(&d, "status") == "delivered");
+            .any(|(i, _, d)| i == id && texto(&d, "status").unwrap_or("") == "delivered");
         if entregado {
             let cambio = Cambio {
                 quitar: SIN_LINEA.iter().map(|s| (*s).to_string()).collect(),

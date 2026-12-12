@@ -1,9 +1,10 @@
-//! Steps of `relay dev_worktree cerrar --pedido` (RUST-66 step 2, MD-4):
-//! ports of `close._ya_cerrado`, `_releer_ya_cerrado`, `_preview_extra`,
-//! `state.cabeza_o_huerfano`, `dev_worktree_retiro::retire_with`, `_manual`
-//! and `branch_guard.delete_branch_if_free` (porcelain guard only, as `close`
+//! Steps of `relay dev_worktree cerrar --pedido`: `_ya_cerrado`,
+//! `_releer_ya_cerrado`, `_preview_extra`, `cabeza_o_huerfano`,
+//! `dev_worktree_retiro::retire_with`, `_manual` and
+//! `branch_guard.delete_branch_if_free` (porcelain guard only, as `close`
 //! called it).
 
+use relay_core::json::texto;
 use relay_engine::delivery::dirty;
 use relay_engine::lanzamiento::ubicacion;
 use relay_engine::proyeccion::recibos::leer_registro;
@@ -15,20 +16,14 @@ use relay_request::retiro::guardia_porcelana;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
-pub(crate) fn texto<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
 pub(crate) fn leer(ruta: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(ruta).ok()?).ok()
 }
 
 /// One receipt through the table first (FUENTE-UNICA-R2): the `recibos`
 /// table answers when the inbox has an event base, the live `.delivery`
-/// file (then the archived one) only fills the gaps. The callers below used
-/// to build `<root>/.lanzar/<id>.delivery` and read it straight from disk;
-/// the path construction and the direct read both move here, behind the
-/// single R1 reader.
+/// file (then the archived one) only fills the gaps. The path construction
+/// and the direct read both live here, behind the single R1 reader.
 pub(crate) fn leer_recibo(root: &Path, id: &str) -> Option<Value> {
     relay_log::receipt_at(root, id)
 }
@@ -40,7 +35,7 @@ pub(crate) fn ya_cerrado(
     data: Value,
     sha: &str,
 ) -> Result<Value, String> {
-    let verificado = Some(texto(&data, "verified")).filter(|v| !v.is_empty());
+    let verificado = texto(&data, "verified").filter(|v| !v.is_empty());
     let en_main = match verificado {
         Some(v) => relay_git::ancestro(git, project, v, sha).map_err(|e| e.to_string())?,
         None => false,
@@ -58,7 +53,7 @@ pub(crate) fn releer_ya_cerrado(
     sha: &str,
 ) -> Result<Option<Value>, String> {
     match leer_recibo(root, id) {
-        Some(actual) if texto(&actual, "status") == "closed" => {
+        Some(actual) if texto(&actual, "status").unwrap_or("") == "closed" => {
             ya_cerrado(git, project, actual, sha).map(Some)
         }
         _ => Ok(None),
@@ -107,8 +102,8 @@ pub(crate) fn preview_extra(
     let Some(preview) = data.get("preview").filter(|p| p.is_object()) else {
         return Ok(None);
     };
-    let cwd = texto(preview, "cwd");
-    if cwd == texto(entry, "directory") || !Path::new(cwd).exists() {
+    let cwd = texto(preview, "cwd").unwrap_or("");
+    if cwd == texto(entry, "directory").unwrap_or("") || !Path::new(cwd).exists() {
         return Ok(None);
     }
     let dir = Path::new(cwd);
@@ -116,7 +111,7 @@ pub(crate) fn preview_extra(
     if gitdir(dir).is_none()
         || metadata(dir).map_or(true, |m| m.is_some())
         || leer(&["rev-parse", "--abbrev-ref", "HEAD"]).as_deref() != Some("HEAD")
-        || leer(&["rev-parse", "HEAD"]).as_deref() != Some(texto(preview, "sha"))
+        || leer(&["rev-parse", "HEAD"]).as_deref() != Some(texto(preview, "sha").unwrap_or(""))
     {
         return Err("el worktree de preview cambió; se conserva".into());
     }
@@ -194,10 +189,10 @@ fn proyectos(root: &Path) -> Vec<String> {
         }
     };
     for v in leer_registro(root) {
-        agrega(&mut vistos, texto(&v, "project"));
+        agrega(&mut vistos, texto(&v, "project").unwrap_or(""));
     }
     for (_, _, datos) in relay_log::receipts_with_path_at(root) {
-        agrega(&mut vistos, texto(&datos, "project"));
+        agrega(&mut vistos, texto(&datos, "project").unwrap_or(""));
     }
     for proyecto in relay_log::proyectos_cola(root) {
         agrega(&mut vistos, &proyecto);
@@ -212,7 +207,7 @@ fn proyectos(root: &Path) -> Vec<String> {
             let nombre = ruta.to_string_lossy();
             if sufijos.iter().any(|s| nombre.ends_with(s)) {
                 if let Some(v) = leer(&ruta) {
-                    agrega(&mut vistos, texto(&v, "project"));
+                    agrega(&mut vistos, texto(&v, "project").unwrap_or(""));
                 }
             }
         }
@@ -234,10 +229,10 @@ pub(crate) fn manual(root: &Path, id: &str) -> Option<Value> {
             ("directory", &d),
         ]
         .iter()
-        .all(|(k, v)| texto(&meta, k) == *v);
-        (coincide && !texto(&meta, "base").is_empty()).then(|| {
+        .all(|(k, v)| texto(&meta, k).unwrap_or("") == *v);
+        (coincide && !texto(&meta, "base").unwrap_or("").is_empty()).then(|| {
             serde_json::json!({"id": id, "project": project, "branch": rama,
-                "base": texto(&meta, "base"), "gestion": meta.get("gestion"),
+                "base": texto(&meta, "base").unwrap_or(""), "gestion": meta.get("gestion"),
                 "directory": d})
         })
     })
