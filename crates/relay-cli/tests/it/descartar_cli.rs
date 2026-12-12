@@ -563,3 +563,28 @@ fn a_successful_discard_reports_the_freed_target_bytes() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["target_liberado"], json!(0), "no target, no failure");
 }
+
+/// A receipt left without launch entry nor queue stage (its launch log aged
+/// out) is terminalized, not returned unchanged as if discarded (12-12:
+/// RUST-70-STATUS …14919 stuck `en_gate` since 12-06).
+#[test]
+fn an_orphan_receipt_without_launch_or_queue_is_terminalized() {
+    let m = Mundo::nuevo();
+    let id = "T-9--PM-a--001";
+    std::fs::write(
+        m.root.join(".lanzar").join(format!("{id}.delivery")),
+        json!({"id": id, "ticket": "T-9", "status": "en_gate"}).to_string(),
+    )
+    .unwrap();
+    let (code, v, err) = m.descartar(id, "bug-flujo");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        (
+            v["status"].as_str().map(relay_log::consultas::normalizar),
+            v["causa"].as_str()
+        ),
+        (Some("discarded"), Some("bug-flujo"))
+    );
+    let (code, v, err) = m.descartar(id, "rojo-dev");
+    assert_eq!((code, v["causa"].as_str()), (0, Some("bug-flujo")), "{err}");
+}
