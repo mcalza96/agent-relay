@@ -421,3 +421,30 @@ fn a_ticket_already_integrated_in_the_projection_is_done_without_events() {
         "{m:?}"
     );
 }
+
+/// A PM's question to the PO on a ticket the PM still owes closes on the
+/// PO's answer: the ticket stays with the PM (12-12: NR-ENGINE-TEXTO kept
+/// escalating on the PO after its answer). A sender that does not owe the
+/// ticket leaves it with the PO as before.
+#[test]
+fn an_answer_hands_the_ticket_back_to_a_sender_that_still_owes_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db = base(tmp.path());
+    abrir(&db, "PM-r", "M-1", "tablero", TS, Some("ticket:RUST-7")).expect("board");
+    abrir(&db, "claude", "M-2", "PM-r", TS, Some("ticket:RUST-7")).expect("question");
+    abrir(&db, "claude", "M-3", "PM-s", TS, Some("ticket:RUST-8")).expect("other");
+    assert!(
+        relay_log::compromiso::responder(&db, "claude", "M-2", "respuesta M-9", TS)
+            .expect("answer")
+    );
+    assert!(
+        relay_log::compromiso::responder(&db, "claude", "M-3", "respuesta M-10", TS)
+            .expect("answer")
+    );
+    let ids: Vec<String> = abiertos(&db)
+        .expect("rows")
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(ids, ["M-1", "M-3"]);
+}
