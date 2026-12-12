@@ -1,5 +1,6 @@
 //! SONDEO: a repeated state probe with no news is refused; news, another
 //! command or the window lets it pass (12-12: PM-rust polled ~700 times).
+#![allow(clippy::unwrap_used)]
 
 use relay_engine::sondeo::{es_sonda, juzgar, revisar, Veredicto, VENTANA_S};
 
