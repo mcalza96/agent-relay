@@ -524,11 +524,7 @@ fn config_desde_tabla(
     config.ruta = ruta;
     // La clave retirada se ignora para que los configs viejos sigan cargando;
     // cualquier otra acción desconocida sigue fallando en `validar`.
-    for (rol, entrada) in config
-        .roles
-        .iter_mut()
-        .chain(config.por_defecto.iter_mut())
-    {
+    for (rol, entrada) in config.roles.iter_mut().chain(config.por_defecto.iter_mut()) {
         entrada.acciones.retain(|a| a != "autoriza:files");
         entrada.validar(rol, origen)?;
     }

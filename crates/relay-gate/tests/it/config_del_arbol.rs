@@ -7,8 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_gate::delivery::{
-    book_path, claves_gate_cambiadas, deliver, full, rechazo_candado, FullRequest, Outcome,
-    Request, NO_JUNIT,
+    claves_gate_cambiadas, deliver, full, rechazo_candado, FullRequest, Outcome, Request, NO_JUNIT,
 };
 use relay_git::arbol::GitCli;
 use serde_json::Value;
@@ -83,11 +82,7 @@ fn full_req(p: &Path, gestion: &Path, head: &str, candados_ok: Option<&str>) -> 
 }
 
 fn book(gestion: &Path) -> Vec<Value> {
-    std::fs::read_to_string(book_path(gestion))
-        .unwrap_or_default()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
+    relay_log::gate::rows_for(gestion)
 }
 
 /// Criterion: a PR that adds `junit` and its command — without the seal
