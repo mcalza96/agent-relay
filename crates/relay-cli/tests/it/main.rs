@@ -12,6 +12,7 @@ mod bases_sueltas_cli;
 mod cerrar_cli;
 mod cerrar_sin_merge_cli;
 mod cerrar_tras_merge_cli;
+mod cola_reintentar_cli;
 mod control;
 mod descartar_arbol_cli;
 mod descartar_cli;
