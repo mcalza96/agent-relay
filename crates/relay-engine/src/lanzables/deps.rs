@@ -141,7 +141,7 @@ fn campo_depende(texto: &str) -> Option<String> {
 ///
 /// Like the Python field parser (`([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)\b`): the
 /// hyphenated tail is optional, so `PRED` matches as well as `T-UNO`.
-fn id_al_inicio(parte: &str) -> Option<String> {
+pub(crate) fn id_al_inicio(parte: &str) -> Option<String> {
     let t = parte.trim_start();
     let bytes = t.as_bytes();
     if bytes.is_empty() || !(bytes[0] as char).is_ascii_uppercase() {

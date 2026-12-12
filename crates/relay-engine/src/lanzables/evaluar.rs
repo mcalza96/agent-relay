@@ -16,6 +16,11 @@ pub struct Candidato {
     pub ticket: String,
     /// Raw lane cell (`pm/ejecutable`, `PM-rust`, …).
     pub lane: String,
+    /// Ids from the ticket file's `**Depende de:**` (the STATUS cell is
+    /// not the only source); `#[serde(default)]` keeps older projections
+    /// readable.
+    #[serde(default)]
+    pub declarada: Vec<String>,
     /// Raw `Depends on` cell (deps + `espera:`/`al-cumplirse:` fields).
     pub depende: String,
     /// Joined row cells, for the «NO lanzar» mark scan.
@@ -178,10 +183,22 @@ fn evaluar_uno(proyeccion: &Proyeccion, c: &Candidato) -> Fila {
     } else {
         let cerradas = cerradas_para(proyeccion, linea_pm.as_deref());
         let deps = deps_fila(&c.depende, &c.ticket, &cerradas);
+        // Declared in the ticket file but not in the STATUS cell: the
+        // discrepancy itself blocks, with its own motive (never silence).
+        let declaradas: Vec<String> = c
+            .declarada
+            .iter()
+            .filter(|d| !cerradas.contains(*d) && !deps.contains(*d) && *d != &c.ticket)
+            .cloned()
+            .collect();
         let (pendientes, cumpl) = espera(&c.espera);
         cumplidas = cumpl;
         if !deps.is_empty() {
             motivo = Some(Motivo::Dependencia { abiertas: deps });
+        } else if !declaradas.is_empty() {
+            motivo = Some(Motivo::DependenciaDeclarada {
+                abiertas: declaradas,
+            });
         } else if let Some(primera) = pendientes.first().cloned() {
             motivo = Some(Motivo::Espera { detalle: primera });
         } else if let Some(texto) = c.congelado.clone() {
