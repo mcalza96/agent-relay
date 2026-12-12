@@ -130,10 +130,16 @@ impl Mundo {
     }
 
     /// The receipt reaches `discarded` through the single writer
-    /// (`recibo_escritor`), the way a repair or `descartar` writes it.
+    /// (`recibo_escritor`), the way a repair or `descartar` writes it:
+    /// carrying `motivo` and `causa`, which the live projection requires
+    /// for the `Descartado` transition (fail-closed otherwise).
     fn descartar_por_escritor(&self) -> Result<Value, String> {
+        let mut datos = serde_json::Map::new();
+        datos.insert("motivo".into(), json!("poda-test: stale launch retired"));
+        datos.insert("causa".into(), json!("poda-test: stale launch retired"));
         let cambio = relay_request::recibo_escritor::Cambio {
             a: Some("discarded".to_string()),
+            datos,
             ..Default::default()
         };
         relay_request::recibo_escritor::actualizar(&self.root, ID, &cambio, "poda-test")
