@@ -21,7 +21,7 @@ use relay_request::close::{
     cerrar_pr_huerfana, integrada_por_otro, sello_cierre, verificar_cierre, Cuadro,
 };
 use relay_request::deploy;
-use relay_request::integrar_reglas::IDENTIDAD;
+use relay_request::integrar_reglas::identidad_contradice;
 use relay_request::lineas_descarte::candado_lanzar;
 use relay_request::lineas_remotas::borrar_rama_remota;
 use relay_request::lineas_sync::metadata;
@@ -95,7 +95,7 @@ pub fn cerrar(
         Err(e) => return Err(e),
     };
     let data = leer_recibo(root, id).ok_or("falta una entrega con commit")?;
-    if IDENTIDAD.iter().any(|k| data.get(*k) != entry.get(*k)) {
+    if identidad_contradice(&entry, &data) {
         return Err("la entrega no corresponde al lanzamiento".into());
     }
     if texto(&data, "status") == "superseded" {
