@@ -116,7 +116,7 @@ acciones = ["aprobar:tecnica", "mergear", "cerrar",
 # acabarse su cuota). El despertar fija este modelo en la sesión del PM.
 [roles.pm]
 harness = "opencode"
-modelo = "opencode-go/muse-ember-1.1-free"
+modelo = "opencode-go/muse-spark-1.3-contributor"
 acciones = ["asignar"]
 
 [roles.dev]
