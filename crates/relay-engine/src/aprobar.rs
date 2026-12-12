@@ -16,7 +16,7 @@ use relay_config::proyecto;
 use relay_core::GitHub;
 use relay_gate::cola_reintento::{reencolar_por_firma, FirmaFila};
 use relay_git::arbol::Git;
-use relay_request::recibo_escritor::{self, ruta_recibo, Cambio};
+use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -40,11 +40,7 @@ pub struct Aprobacion<'a> {
 }
 
 fn recibo(root: &Path, id: &str) -> Value {
-    relay_core::ids::PedidoId::nuevo(id)
-        .ok()
-        .and_then(|p| std::fs::read_to_string(ruta_recibo(root, &p)).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_else(|| json!({}))
+    crate::receipt_base::show(root, id).unwrap_or_else(|| json!({}))
 }
 
 fn con_preview(d: &Value) -> bool {
@@ -53,7 +49,7 @@ fn con_preview(d: &Value) -> bool {
 }
 
 fn sin_preview_de_pr(a: &Aprobacion) -> Result<(), String> {
-    let pedidos = recibos::pedidos_de_pr(a.root, a.pr);
+    let pedidos = crate::receipt_base::pedidos_de_pr(a.root, a.pr);
     if pedidos.is_empty() {
         return Err(format!(
             "PR #{}: no hay pedidos para registrar --sin-preview",
@@ -94,7 +90,7 @@ fn sellar_candados(
     motivo: &str,
     firma: Option<&(String, String)>,
 ) -> Result<(), String> {
-    for pedido in recibos::pedidos_de_pr(a.root, a.pr) {
+    for pedido in crate::receipt_base::pedidos_de_pr(a.root, a.pr) {
         let datos = recibo(a.root, &pedido);
         let respuesta = op_candados_stamp(&json!({
             "motivo": motivo, "sha": a.sha, "pr_head": datos.get("pr_head"),
@@ -304,7 +300,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         .is_ok()
     };
     if matches!(auto, Some(Resultado::Pendiente(_))) && ui && !a.sin_preview && completa_sin_ui() {
-        let pedidos = recibos::pedidos_de_pr(a.root, a.pr);
+        let pedidos = crate::receipt_base::pedidos_de_pr(a.root, a.pr);
         if !pedidos.is_empty() {
             if let Some(aviso) = aviso_falta_preview(a, &pedidos) {
                 fila.insert("aviso_preview".into(), json!(aviso));

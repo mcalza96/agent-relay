@@ -293,7 +293,7 @@ pub fn plan_entregas_abiertas(payload: &Value) -> Result<Value, String> {
         }
     }
     let mut abiertas = Vec::new();
-    for (pid, ruta, datos) in crate::proyeccion::recibos::recibos_con_ruta(root_p) {
+    for (pid, ruta, datos) in crate::receipt_base::con_ruta(root_p) {
         if crate::proyeccion::tickets::es_final(
             datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
         ) {

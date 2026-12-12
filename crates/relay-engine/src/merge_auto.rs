@@ -10,7 +10,6 @@ use crate::merge_previo::Previo;
 use crate::proyeccion::recibos::leer_registro;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
-use relay_request::recibos;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -25,7 +24,7 @@ pub fn linea_del_pedido(root: &Path, request_id: &str) -> Option<String> {
             .filter(|l| !l.is_empty())
             .map(str::to_string)
     };
-    if let Some(l) = recibos::leer_recibos(root).get(request_id).and_then(s) {
+    if let Some(l) = crate::receipt_base::show(root, request_id).and_then(|d| s(&d)) {
         return Some(l);
     }
     let hallados: Vec<Value> = leer_registro(root)
@@ -64,7 +63,7 @@ fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 
 /// `None` when there is nothing to merge; else the outcome.
 pub fn merge_si_cumple(a: &Auto) -> Result<Option<Resultado>, String> {
-    let Ok(Some(head)) = recibos::head_registrado(a.root, a.pr) else {
+    let Ok(Some(head)) = crate::receipt_base::head_registrado(a.root, a.pr) else {
         return Ok(None);
     };
     if a.sha.is_some_and(|s| s != head) {
@@ -77,7 +76,7 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Option<Resultado>, String> {
         );
         return Ok(None);
     }
-    let pedidos = recibos::pedidos_de_pr(a.root, a.pr);
+    let pedidos = crate::receipt_base::pedidos_de_pr(a.root, a.pr);
     let Some(primero) = pedidos.first() else {
         return Ok(None);
     };
@@ -109,9 +108,7 @@ pub fn merge_si_cumple(a: &Auto) -> Result<Option<Resultado>, String> {
             .unwrap_or_else(|| "política sin cumplir".to_string());
         return Ok(Some(Resultado::Pendiente(aviso)));
     }
-    let datos = recibos::leer_recibos(a.root)
-        .remove(primero)
-        .unwrap_or(Value::Null);
+    let datos = crate::receipt_base::show(a.root, primero).unwrap_or(Value::Null);
     let lanzamiento = lanzamientos
         .iter()
         .rev()

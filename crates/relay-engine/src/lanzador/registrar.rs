@@ -143,9 +143,7 @@ pub fn registrar(
         let _ = std::fs::remove_file(p);
     }
     let recibo = qdir(root).join(format!("{id}.delivery"));
-    let vigente: Value = std::fs::read_to_string(&recibo)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+    let vigente: Value = crate::receipt_base::show(root, id)
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
     let estado = relay_log::consultas::normalizar(

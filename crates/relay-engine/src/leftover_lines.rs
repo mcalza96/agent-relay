@@ -17,7 +17,7 @@ use relay_git::Git;
 use serde_json::{json, Value};
 
 use crate::proyeccion::lineas::linea_activa;
-use crate::proyeccion::recibos::{leer_registro, recibos_con_ruta};
+use crate::proyeccion::recibos::leer_registro;
 use crate::proyeccion::Diffs;
 
 /// Awake days without activity after which an active line is abandoned.
@@ -113,7 +113,7 @@ pub fn line_has_live_request(root: &Path, name: &str, running: &BTreeSet<String>
         .iter()
         .map(|e| (text(e, "id"), text(e, "linea")))
         .collect();
-    for (id, _, data) in recibos_con_ruta(root) {
+    for (id, _, data) in crate::receipt_base::con_ruta(root) {
         let line = Some(text(&data, "linea"))
             .filter(|l| !l.is_empty())
             .or_else(|| by_id.get(&id).cloned())

@@ -11,7 +11,6 @@ use crate::consumidor;
 use crate::merge_previo::{prechequear, Previo};
 use relay_gate::cola::{Entrada, Nuevo};
 use relay_request::alarmas;
-use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -44,10 +43,11 @@ pub fn candados_ok_vigente(
     explicito: Option<&str>,
     head: Option<&str>,
 ) -> Result<Option<String>, String> {
-    let todos = recibos::leer_recibos(root);
-    let lista: Vec<Value> = recibos::pedidos_de_pr(root, pr)
+    let ids = crate::receipt_base::pedidos_de_pr(root, pr);
+    let docs = crate::receipt_base::docs_de(root, &ids);
+    let lista: Vec<Value> = ids
         .iter()
-        .filter_map(|id| todos.get(id).cloned())
+        .filter_map(|id| docs.get(id).cloned().flatten())
         .collect();
     let r = crate::firma_ops::op_candados(
         &json!({"pr": pr, "explicito": explicito, "head": head, "recibos": lista}),

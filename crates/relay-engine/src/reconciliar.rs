@@ -512,7 +512,7 @@ pub fn pasar_con_memoria(
     gracia_s: f64,
     memoria: &mut MemoriaFallos,
 ) -> SalidaPaso {
-    let recibos: Vec<(String, Value)> = crate::proyeccion::recibos::recibos_con_ruta(inbox)
+    let recibos: Vec<(String, Value)> = crate::receipt_base::con_ruta(inbox)
         .into_iter()
         .map(|(id, ruta, mut datos)| {
             if let Some(mapa) = datos.as_object_mut() {
