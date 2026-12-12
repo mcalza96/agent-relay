@@ -42,6 +42,18 @@ fn campos(entry: &Value, sin_id: bool) -> Map<String, Value> {
         .collect()
 }
 
+/// The identity of one launch, built once: the exact fields the launch log
+/// row and the receipt share. Automatic and manual launches both record
+/// through here, so neither path can leave the receipt with a different (or
+/// missing) identity than the log — `session` included, which only the
+/// launcher knows at record time and no queue payload carries.
+fn identidad(entry: &Value, sid: &str, harness: &str) -> Map<String, Value> {
+    let mut fila = campos(entry, false);
+    fila.insert("session".into(), json!(sid));
+    fila.insert("harness".into(), json!(harness));
+    fila
+}
+
 /// `session_archive.registrar` for a dev: upsert by (session, role), no mailbox.
 fn registrar_sesion(
     gestion: &Path,
@@ -110,10 +122,8 @@ pub fn registrar(
             if !root.is_dir() {
                 return Err(format!("no existe el buzón {}", root.display()));
             }
-            let mut fila = campos(entry, false);
+            let mut fila = identidad(entry, sid, harness);
             fila.insert("ts".into(), json!(cuando));
-            fila.insert("session".into(), json!(sid));
-            fila.insert("harness".into(), json!(harness));
             std::fs::create_dir_all(qdir(root)).map_err(|e| e.to_string())?;
             let mut log = std::fs::OpenOptions::new()
                 .create(true)
@@ -152,16 +162,23 @@ pub fn registrar(
             .and_then(Value::as_str)
             .unwrap_or("lanzado"),
     );
-    if !["encolado", "en_gate"].contains(&estado) {
+    // `launching` is this launch's own claim phase: the table-first receipt
+    // read sees the claim payload the launch itself projected (fase/cli),
+    // not the `encolado` the `.delivery` file still carries, and rejecting
+    // it left the receipt without the session the log row has (every
+    // launch after the table-first read landed, automatic or manual).
+    // `lanzado` re-recorded with the same session (the guard above) is
+    // idempotent.
+    if !["encolado", "en_gate", "launching", "lanzado"].contains(&estado) {
         return Err(format!("transición {estado} → lanzado no permitida"));
     }
+    // One identity for log and receipt: the receipt starts from whatever
+    // the row accumulated, then the launch identity built above overwrites
+    // every shared field, `session` included (deliver/discard/close
+    // compare the receipt against the launch record).
     let mut nuevo = vigente.as_object().cloned().unwrap_or_default();
     nuevo.entry("id").or_insert(json!(id));
     nuevo.insert("status".into(), json!("lanzado"));
-    nuevo.extend(campos(entry, true));
-    // The receipt carries the session too: deliver/register compare the
-    // receipt against the launch record, and the log alone left it out
-    // (2026-12-10: every native delivery failed identity).
-    nuevo.insert("session".into(), json!(sid));
+    nuevo.extend(identidad(entry, sid, harness));
     escribir(root, &recibo, &Value::Object(nuevo), cuando).map(|_| ())
 }

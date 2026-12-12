@@ -15,6 +15,8 @@ pub enum Motivo {
     ParteAnterior { siguiente: String },
     /// Open dependencies.
     Dependencia { abiertas: Vec<String> },
+    /// Dependencies declared in the ticket file but absent from STATUS.
+    DependenciaDeclarada { abiertas: Vec<String> },
     /// A pending `espera:` condition (or an invalid one).
     Espera { detalle: String },
     /// A freeze decision covers one of its files.
@@ -55,6 +57,12 @@ impl Motivo {
             }
             Motivo::Dependencia { abiertas } => {
                 format!("dependencia abierta: {}", abiertas.join(", "))
+            }
+            Motivo::DependenciaDeclarada { abiertas } => {
+                format!(
+                    "dependencia declarada en el ticket: {}",
+                    abiertas.join(", ")
+                )
             }
             Motivo::Espera { detalle } => detalle.clone(),
             Motivo::Congelado { texto } => texto.clone(),

@@ -119,6 +119,54 @@ pub(crate) fn archivos_ticket(gestion: &Path, casa: Option<&Path>, ticket: &str)
     datos_ticket(gestion, &repo, ticket).0
 }
 
+/// Ids named by the ticket header's `**Depende de:**`, in declaration
+/// order. Only the leading comma-separated ids count: `—`, `nada` and
+/// `ninguno` name none, and prose after the first id (`en main`, `porque…`)
+/// is not a dependency. The segment ends at the next bold field.
+pub fn depende_declarada(gestion: &Path, ticket: &str) -> Vec<String> {
+    let Some(ruta) = ruta_ticket(gestion, ticket) else {
+        return Vec::new();
+    };
+    let Ok(texto) = std::fs::read_to_string(&ruta) else {
+        return Vec::new();
+    };
+    for linea in texto.lines() {
+        let Some(ini) = linea.find("**Depende de:**") else {
+            continue;
+        };
+        let resto = &linea[ini + "**Depende de:**".len()..];
+        let segmento = resto.split("**").next().unwrap_or("");
+        return ids_declarados(segmento);
+    }
+    Vec::new()
+}
+
+/// Leading uppercase ids of a `**Depende de:**` segment, comma-separated.
+fn ids_declarados(segmento: &str) -> Vec<String> {
+    let mut salida = Vec::new();
+    let mut resto = segmento;
+    loop {
+        resto = resto.trim_start();
+        let Some(id) = crate::lanzables::deps::id_al_inicio(resto) else {
+            break;
+        };
+        let id_len = id.len();
+        if !salida.contains(&id) {
+            salida.push(id);
+        }
+        resto = resto.trim_start();
+        // Advance past the id just read plus the separator.
+        resto = &resto[id_len..];
+        resto = resto.trim_start();
+        if let Some(siguiente) = resto.strip_prefix(',').or_else(|| resto.strip_prefix(';')) {
+            resto = siguiente;
+            continue;
+        }
+        break;
+    }
+    salida
+}
+
 fn linea_declarada(linea: &str) -> Option<String> {
     let ini = linea.find("**Línea:**")?;
     let resto = linea[ini + "**Línea:**".len()..].trim_start();

@@ -181,6 +181,10 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
         candidatos.push(crate::lanzables::Candidato {
             ticket: ticket.clone(),
             lane: celda(celdas, 1).to_string(),
+            // The ticket file's own `**Depende de:**`: the STATUS cell is
+            // not the only source, and a dependency declared only there
+            // must still block the launch (with its own motive).
+            declarada: crate::proyeccion::tickets::depende_declarada(gestion, ticket),
             depende,
             celdas: celdas_texto,
             pedido_abierto: pedido,

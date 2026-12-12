@@ -102,6 +102,8 @@ fn pedido<'a>(m: &'a Mundo, prompt: &'a str, retry: bool, cause: Option<&'a str>
         project: m.project.to_str(),
         linea: None,
         harness: None,
+        auto: false,
+        expected: None,
     }
 }
 
