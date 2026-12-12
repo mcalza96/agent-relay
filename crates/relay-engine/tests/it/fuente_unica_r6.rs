@@ -604,7 +604,7 @@ fn frenos_reads_a_return_from_a_base_row() {
 /// ticket situation answer from base rows.
 #[test]
 fn pm_destination_and_ticket_situation_read_base_rows() {
-    use relay_avisos::encargos::Situacion;
+    use relay_avisos::compromiso::Situacion;
     use relay_engine::avisos_real::EntornoReal;
     use relay_engine::efectos_motor::situacion_ticket;
     let (_tmp, root) = inbox();
