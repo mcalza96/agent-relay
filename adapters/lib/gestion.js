@@ -34,7 +34,7 @@ function fromFile(repo) {
   return null;
 }
 
-// Ficha que dev_worktree.py deja en el gitdir de cada worktree de dev; null si no es uno.
+// Ficha que `relay dev_worktree` deja en el gitdir de cada worktree de dev; null si no es uno.
 export function devWorktree(base) {
   try {
     const pointer = readFileSync(join(base, ".git"), "utf8").trim();

@@ -19,7 +19,7 @@ si ya estaba registrada queda bloqueada hasta el relevo: el wake no la despierta
 Sus subagentes heredan el directorio del padre, así que tampoco aparecerían en la lista.
 
 - Para crear un PM nuevo, usa `<buzón> --repo <checkout-principal>`. Altas repetidas devuelven
-  el mismo ID. Envía el encargo por `inbox.py send` y el primer wake inicializa el rol.
+  el mismo ID. Envía el encargo por `relay inbox send` y el primer wake inicializa el rol.
 - Para relevar al PM, agrega `--reemplazar <ID-actual>` al alta o a la adopción. Comprueba antes
   sus encargos abiertos. Si la sesión sigue ocupada, el comando rechaza el relevo.
   Si la sesión nueva no llega a crearse, el registro vuelve a la anterior: el buzón nunca
@@ -93,10 +93,10 @@ select
   (select count(*) from tools where name = 'shell' and arg like '%' || :suite || '%') as suite_runs,
   (select count(*) - count(distinct arg) from tools where name = 'read') as rereads,
   (select count(*) from tools where status = 'error') as failed,
-  (select count(*) from tools where name = 'shell' and arg like '%inbox.py send%') as sends;
+  (select count(*) from tools where name = 'shell' and arg like '%relay inbox send%') as sends;
 ```
 
-`prompts` above 1 means the session was not one-shot. `sends` counts every `inbox.py send`; to see
+`prompts` above 1 means the session was not one-shot. `sends` counts every `relay inbox send`; to see
 whom it wrote, list the shell calls (`select arg from tools where name = 'shell'`). Read the output
 of a call from `$.state.content`. Tested on opencode 2.2.5 (2026-11-04): on SIM-102 it gave
 `prompts 3, minutes 28.7, suite_runs 6`.
@@ -116,19 +116,19 @@ of a call from `$.state.content`. Tested on opencode 2.2.5 (2026-11-04): on SIM-
   () => ({ "chat.message": ... })`) does not load: the log says «Plugin must export a default
   definition with an id and an effect or setup function». `adapters/opencode/inbox.js` is a working
   v2 plugin; `scripts/opencode_inbox_smoke.sh` proves it still works after an upgrade.
-- En un inbox migrado, `wake.py` usa la operación `session.prompt` del servicio para encolar
+- En un inbox migrado, `relay wake` usa la operación `session.prompt` del servicio para encolar
   el turno en el ID registrado. La CLI `opencode run --session` puede crear un ID ausente.
   Idle significa `session_v2.time_busy <= time_idle` en la base.
 - A detached process started from a session's shell tool did not survive the command in a real
   run (2026-10-30: two sends, no line in the log; the cause was not isolated). Work that must
-  outlive a turn starts from a plugin, which runs in the service (`inbox.js` starts `wake.py`).
+  outlive a turn starts from a plugin, which runs in the service.
 - **Lanzador de devs (CAL-25, mudado al fondo en LANZADOR-EN-FONDO).** `opencode run --title "dev <ticket>"` crea la sesión del dev;
   flags `--model` y `--agent` fijan el modelo/agente si hiciera falta (verificados con
   `opencode run --help`), pero por defecto se usan los del servicio. No hay flag `--parent` para
   fijar el padre; la trazabilidad dev→PM queda en `<buzón>/.lanzar/log` y en el título `dev <ticket>`
-  (que `medir-agentes.py` ya reconoce). El PM encola con `inbox.py lanzar` que escribe en
+  (que `relay medir` ya reconoce). El PM encola con `relay inbox lanzar` que escribe en
   `<buzón>/.lanzar/`. **El plugin ya no observa esa carpeta ni arranca nada (PLUGIN-NO-LANZA):
-  el tick del núcleo lo corre el fondo único** (`scripts/barrido.py`), un solo lanzador por máquina
+  el tick del núcleo lo corre el motor** (`relay motor tick`), un solo lanzador por máquina
   que respeta el tope global (10, sin tope por PM) y la cola FIFO, y encola el aviso de falla si
   el dev muere sin reportar. Un ticket no se encola dos veces mientras haya uno en cola, tomado o con dev vivo: `lanzar` dice `en cola, no reintentes, mira <buzón>/.lanzar/log` (D-285) y un candado verifica que dos `lanzar` seguidos del mismo ticket generen un solo pedido. No toques `<buzón>/.lanzar/` a mano.
 - **Lo que sigue en el plugin.** Solo el reap. El despertar del PM al llegar un mensaje lo lanza

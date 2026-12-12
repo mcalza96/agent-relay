@@ -54,7 +54,7 @@ fn paridad_validar_cli_con_registro() {
         if destino.starts_with("dev-") {
             assert_eq!(
                 error(&inbox, destino),
-                "dev terminado: usa inbox.py lanzar",
+                "dev terminado: usa relay inbox lanzar",
                 "{destino}"
             );
         } else {

@@ -137,8 +137,8 @@ Where the runtime can inject text into the context, let it:
   It is the ONLY entry that formats and prints an anchor: project, the turn's line when the
   environment names it, the bounded `[pendientes]` block, and the `[ancla]` flags that enforce
   the size cap (D6). Missing files or a paused line come back as `[focus]` warnings, never as a
-  failure. `focus.py hook` survives only as a compatibility alias that forwards to `relay ancla`;
-  it holds no anchor logic and reads no line from the environment. In the project's
+  failure. `relay ancla` is the only entry that formats and prints an anchor; no
+  compatibility alias survives. In the project's
   `.claude/settings.json` (adjust both paths):
 
   ```json

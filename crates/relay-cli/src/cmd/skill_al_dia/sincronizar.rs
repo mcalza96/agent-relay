@@ -516,7 +516,7 @@ mod pruebas {
         std::fs::write(skill.join("bin/relay"), "").unwrap();
         std::fs::create_dir_all(home.path().join("bin")).unwrap();
         let entry = home.path().join("bin/relay");
-        std::os::unix::fs::symlink(skill.join("scripts/relay.py"), &entry).unwrap();
+        std::os::unix::fs::symlink(skill.join("scripts/falta.py"), &entry).unwrap();
         assert_eq!(repoint_entry(&skill, &entry), Some(skill.join("bin/relay")));
         assert_eq!(std::fs::read_link(&entry).unwrap(), skill.join("bin/relay"));
         assert_eq!(repoint_entry(&skill, &entry), None, "already on the binary");

@@ -4,7 +4,7 @@ variables_sesion = ["CODEX_THREAD_ID"]
 ejecutables = ["codex"]
 
 # Capability matrix of the adapter (ADAPTER-MARCA-TOML): this file is the
-# port mark. States mirror adapters/codex/harness.py MATRIZ.
+# port mark. States mirror the [matriz.*] states below (HARNESS-MATRIZ-F2).
 [matriz.basica]
 estado = "verificado"
 fecha = "2026-11-22"

@@ -28,7 +28,7 @@ function configBody(full = FULL, hint = HINT) {
   return `[suite-dev]\ncompleta = [${list}]\nseleccion = "${hint}"\n`;
 }
 
-// A scratch dev worktree: `.git` pointer plus marker, like dev_worktree.py
+// A scratch dev worktree: `.git` pointer plus marker, like `relay dev_worktree`
 // leaves in the gitdir of a managed worktree.
 function scratchDev({ body = configBody(), inbox = true } = {}) {
   const base = mkdtempSync(join(tmpdir(), "suite-dev-"));

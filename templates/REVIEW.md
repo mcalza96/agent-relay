@@ -43,7 +43,7 @@
 - Autorización y merge del PO: `<referencia>`; SHA integrado: `<SHA>`.
 - Gate del SHA integrado desde principal: `<comando>` → `<resultado>`.
 - Preview apagado por el PO: `<resultado>`; proceso propio detenido y puerto sin listener: `<evidencia>`.
-- Cierre del PO `dev_worktree.py cerrar`: `<resultado>`; worktree y rama local retirados: `<evidencia>`.
+- Cierre del PO `relay dev_worktree cerrar`: `<resultado>`; worktree y rama local retirados: `<evidencia>`.
 - Solo entonces: actualizaciones de `EPIC.md` o del tablero que este cierre requiere.
 
 ---

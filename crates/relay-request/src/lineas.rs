@@ -44,7 +44,7 @@ pub fn leer(root: &Path, nombre: &str) -> Result<Value, String> {
     let path = ruta(root, nombre)?;
     if !path.is_file() {
         return Err(format!(
-            "la línea {nombre} no existe; ábrela con dev_worktree.py linea abrir"
+            "la línea {nombre} no existe; ábrela con relay dev_worktree linea abrir"
         ));
     }
     let texto = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;

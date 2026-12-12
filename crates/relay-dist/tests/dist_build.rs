@@ -48,6 +48,10 @@ fn armar(dir: &Path) {
         "def main(argv=None):\n    return 0\n",
     )
     .expect("init");
+    // Bug 1 (PY-REFS-RESIDUO): the checkout marker is the workspace manifest,
+    // not the retired `scripts/relay.py`. Untracked: `prepara` ignores
+    // untracked files, and `listar` only sees committed ones.
+    std::fs::write(dir.join("Cargo.toml"), "[workspace]\n").expect("manifiesto");
     for (archivo, contenido) in [
         ("scripts/capas.py", "LAYERS = {}\n"),
         ("scripts/cli/relay.py", "MAIN = 1\n"),
@@ -118,8 +122,7 @@ fn prepara_rechaza_arbol_sucio() {
 #[test]
 fn prepara_sucio_sale_del_git_doblado() {
     let tmp = repo();
-    std::fs::create_dir_all(tmp.path().join("scripts")).expect("scripts");
-    std::fs::write(tmp.path().join("scripts").join("relay.py"), "x\n").expect("relay");
+    std::fs::write(tmp.path().join("Cargo.toml"), "[workspace]\n").expect("manifiesto");
     let git = double(
         Ok("M scripts/relay.py"),
         Ok("abc1234"),
@@ -133,12 +136,34 @@ fn prepara_sucio_sale_del_git_doblado() {
 #[test]
 fn prepara_version_corta_sale_del_commit_doblado() {
     let tmp = repo();
-    std::fs::create_dir_all(tmp.path().join("scripts")).expect("scripts");
-    std::fs::write(tmp.path().join("scripts").join("relay.py"), "x\n").expect("relay");
+    std::fs::write(tmp.path().join("Cargo.toml"), "[workspace]\n").expect("manifiesto");
     let git = double(Ok(""), Ok("abc1234"), Ok(&"f".repeat(40)), Ok(""));
     let version = build::prepara(&git, tmp.path()).expect("prepara");
     assert_eq!(version.corta, "abc1234");
     assert_eq!(version.larga, "f".repeat(40));
+}
+
+#[test]
+fn prepara_reconoce_los_marcadores_vivos_del_checkout() {
+    // Bug 1 (PY-REFS-RESIDUO): `scripts/relay.py` no longer exists, so it
+    // must not mark the checkout. The workspace manifest or the project
+    // config does; a tree with neither is refused before git runs.
+    let git_ok = || double(Ok(""), Ok("abc1234"), Ok(&"f".repeat(40)), Ok(""));
+    let tmp = repo();
+    std::fs::write(tmp.path().join("Cargo.toml"), "[workspace]\n").expect("manifiesto");
+    let version = build::prepara(&git_ok(), tmp.path()).expect("el manifiesto marca checkout");
+    assert_eq!(version.corta, "abc1234");
+    let tmp = repo();
+    let conf = tmp.path().join(".agent-relay");
+    std::fs::create_dir_all(&conf).expect("dir de config");
+    std::fs::write(conf.join("proyecto.toml"), "skill_min = \"0.10.0\"\n").expect("config");
+    let version = build::prepara(&git_ok(), tmp.path()).expect("la config marca checkout");
+    assert_eq!(version.corta, "abc1234");
+    let tmp = repo();
+    std::fs::create_dir_all(tmp.path().join("scripts")).expect("scripts");
+    std::fs::write(tmp.path().join("scripts").join("relay.py"), "x\n").expect("viejo marcador");
+    let err = build::prepara(&git_ok(), tmp.path()).expect_err("el viejo marcador ya no vale");
+    assert!(err.to_string().contains("no es el checkout"), "{err}");
 }
 
 #[test]

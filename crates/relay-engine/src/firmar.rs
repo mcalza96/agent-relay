@@ -333,7 +333,7 @@ pub fn exigir(e: &Exigir) -> Result<Vec<FirmaUsada>, String> {
         };
         return Err(format!(
             "faltan aprobaciones {} para PR #{} sobre HEAD {}; registra con: \
-             dev_worktree.py aprobar {} --pr {} --sha {}{detalle}",
+             relay dev_worktree aprobar {} --pr {} --sha {}{detalle}",
             pendientes.join(", "),
             e.pr,
             e.sha,

@@ -103,20 +103,18 @@ export function enforcePmSession(root, event, binario = "") {
 
 
 // 2026-11-18: «US$0,40» llegó al buzón como «US/bin/zsh,40». El shell expande $0..$9 dentro de
-// comillas dobles antes de que inbox.py vea el texto, y $1..$9 vacíos desaparecen sin rastro: solo
+// comillas dobles antes de que `relay inbox` vea el texto, y $1..$9 vacíos desaparecen sin rastro: solo
 // aquí, con el comando aún sin expandir, se puede frenar. Lo que va tras «<<» es un heredoc: fuera.
 export function isMensajeConDolarExpandido(cmd) {
   const linea = cmd.split("<<")[0];
   if (!shellSegments(linea).some(words => {
     const i = words.findIndex(word => {
       const base = basename(word);
-      return base === "inbox.py" || base === "relay.py" || base === "relay";
+      return base === "relay";
     });
     if (i < 0) return false;
-    const base = basename(words[i]);
-    if (base === "inbox.py") return ["send", "reply"].includes(words[i + 1]);
-    // ESTRUCTURA-ENTRADA-UNICA: `relay[.py] inbox send|reply` manda lo mismo
-    // que el antiguo `inbox.py send|reply`; el guard aplica la misma regla.
+    // ESTRUCTURA-ENTRADA-UNICA: `relay inbox send|reply` manda el texto con
+    // expansión del shell; el guard aplica la misma regla que antes.
     return words[i + 1] === "inbox" && ["send", "reply"].includes(words[i + 2]);
   })) return false;
   let quote = null;
@@ -150,7 +148,7 @@ const DESTRUCTIVO = /\bgit\b[^;&|\n]*\b(?:reset\s+--hard|checkout\s+(?:-f\b|--\s
 // GUARD-SKILL-SEGMENTO (2026-11-24): la regla se evalúa por segmento. Antes se
 // bloqueaba si el comando ENTERO traía un destructivo en cualquier segmento y la
 // ruta de la skill en cualquier otro (falso positivo M-1161: `rm -rf inbox` del
-// dev encadenado con `dev_worktree.py entregar` de la skill). Ahora bloquea solo
+// dev encadenado con `relay dev_worktree entregar` de la skill). Ahora bloquea solo
 // si el MISMO segmento es destructivo y apunta a la skill, o si el workdir
 // (efectivo) es la skill y el segmento es destructivo. Un `cd <skill>` mueve el
 // workdir efectivo de los segmentos siguientes (`cd S && git checkout -- .`
@@ -228,7 +226,7 @@ function rutasStatus(texto) {
   return [...String(texto).matchAll(fx)].map(m => m[0]);
 }
 
-// Devuelve el fragmento que disparó, o null. `status.py` es la única excepción:
+// Devuelve el fragmento que disparó, o null. `relay status` es la única excepción:
 // su invocación se permite, pero una redirección propia a un STATUS sí se frena.
 export function statusSoloStatuspy(cmd, workdir = "") {
   const efectivo = String(cmd || "").split("<<")[0];
@@ -240,11 +238,7 @@ export function statusSoloStatuspy(cmd, workdir = "") {
       if (rutasStatus(m[1]).length) return recorte;
     }
     const bases = palabras.map(w => basename(w));
-    const rutas = palabras.map(w => String(w).replace(/\\/g, "/"));
-    const esTablero = bases.includes("status.py")
-      || rutas.some(w => /(?:^|\/)board\/status\.py$/.test(w))
-      || (bases.includes("relay.py") && palabras.includes("status"))
-      || (bases.includes("relay") && palabras.includes("status"));
+    const esTablero = (bases.includes("relay") && palabras.includes("status"));
     if (esTablero) continue;
     if (bases.includes("tee")) return recorte;
     if (bases.includes("sed") && palabras.some(w => /(?:^|\s)-[^\s]*i/.test(w))) return recorte;
@@ -328,8 +322,8 @@ export function enforceSesionSoloPo(root, event, projectDir) {
 // SESION-RELEVADA (2026-11-20): una sesión de PM reemplazada no puede seguir
 // actuando. Si la sesión no es la registrada para su buzón, se bloquea lo que
 // muta estado; la lectura sigue permitida para que explique qué pasó. La
-// identidad y el registro viven en Python (`inbox.py relevada`: registro +
-// AGENT_RELAY_BUZON + título + lecturas); aquí solo el clasificador de
+// identidad y el registro viven en el núcleo (`relay inbox relevada`:
+// registro + AGENT_RELAY_BUZON + título + lecturas); aquí solo el clasificador de
 // comandos. El guard nunca lee el registro de PM (candado
 // `test_no_hay_interruptor`).
 export function esComandoRelevadaBloqueable(cmd) {
@@ -354,21 +348,8 @@ export function esComandoRelevadaBloqueable(cmd) {
     // de estado no es posicional), antes de que la cadena de abajo descarte
     // sus formas por base desconocida.
     if (esWakePmMutante(args)) return true;
-    if (prog === "relay" || prog === "relay.py") {
+    if (prog === "relay") {
       [modulo, sub] = pos;
-    } else if (/^python\d?$/.test(prog)) {
-      const script = pos[0];
-      if (!script || !script.endsWith(".py")) continue;
-      const tras = pos.slice(1);
-      const base = script.split("/").pop();
-      if (base === "inbox.py") [modulo, sub] = ["inbox", tras[0]];
-      else if (base === "dev_worktree.py") [modulo, sub] = ["dev_worktree", tras[0]];
-      else if (base === "relay.py") [modulo, sub] = tras;
-      else continue;
-    } else if (prog === "inbox.py") {
-      [modulo, sub] = ["inbox", pos[0]];
-    } else if (prog === "dev_worktree.py") {
-      [modulo, sub] = ["dev_worktree", pos[0]];
     } else continue;
     // T-SESION: registrar da de alta la sesión en su harness (último
     // registro gana): una sesión vieja no puede re-registrarse.
@@ -387,17 +368,10 @@ export function esComandoRelevadaBloqueable(cmd) {
 function esWakePmMutante(args) {
   const prog = args[0].split("/").pop();
   let i = 1;
-  if (prog === "relay" || prog === "relay.py") {
+  if (prog === "relay") {
     if (args[1] !== "wake") return false;
     i = 2;
-  } else if (/^python\d?$/.test(prog)) {
-    const j = args.findIndex((w, k) => k >= 1 && !w.startsWith("-") && w.endsWith(".py"));
-    if (j < 0) return false;
-    const base = args[j].split("/").pop();
-    if (base === "wake.py") i = j + 1;
-    else if (base === "relay.py" && args[j + 1] === "wake") i = j + 2;
-    else return false;
-  } else if (prog !== "wake.py") return false;
+  } else return false;
   const flags = args.slice(i).filter(w => w.startsWith("--")).map(w => w.split("=")[0]);
   return flags.includes("--pm") && (flags.includes("--adoptar") || flags.includes("--repo"));
 }
@@ -414,12 +388,10 @@ export function isPublicarBlocked(cmd) {
     if (!args.length) continue;
     const prog = basename(args[0]);
     if (prog === "relay" && args[1] === "publicar") return true;
-    if (prog === "relay.py" && args[1] === "publicar") return true;
     if (prog === "publicar.py") return true;
     if ((prog === "python3" || prog === "python") && args[1]) {
       const script = basename(args[1]);
       if (script === "publicar.py") return true;
-      if (script === "relay.py" && args[2] === "publicar") return true;
     }
     if (args[0] === "gh" && args[1] === "release" && args[2] === "create") return true;
   }
@@ -547,10 +519,9 @@ export function isMergearCommand(cmd) {
   return shellSegments(cmd.split("<<")[0]).some(words => {
     const args = [...words];
     while (args.length && /^(?:\w+=|env$|command$|exec$|sudo$|nohup$)/.test(args[0])) args.shift();
-    const i = args.findIndex(word => basename(word) === "dev_worktree.py");
-    if (i >= 0) return args[i + 1] === "mergear";
-    const relay = args.findIndex(word => basename(word) === "relay");
-    return relay >= 0 && args[relay + 1] === "dev_worktree" && args[relay + 2] === "mergear";
+    const i = args.findIndex(word => basename(word) === "relay");
+    if (i >= 0) return args[i + 1] === "dev_worktree" && args[i + 2] === "mergear";
+    return false;
   });
 }
 
@@ -624,8 +595,8 @@ export function enforceQuestion(root, event, projectDir) {
   if (rol.rol !== "dev" && rol.rol !== "pm") return;
   logBloqueo(root, event.sessionID || "unknown", "question", "question", rol.detalle);
   const destino = rol.rol === "dev" ? "--to <tu PM> --from dev-<tu ticket>" : "--to PO --from <tu buzón>";
-  const relayPy = fileURLToPath(new URL("../../scripts/relay.py", import.meta.url));
-  const [rcmd, ...rargs] = relayCmdPara(projectDir, relayPy,
+  const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
+  const [rcmd, ...rargs] = relayCmdPara(projectDir, ancla,
     "inbox", "send", root, ...destino.split(" "), '"[bloqueo] <tu pregunta>"');
   throw new Error(`bloqueado: question (${rol.rol}, ${rol.detalle}). Ningún dev ni PM ` +
     `pregunta al humano: pregunta por buzón con \`${[rcmd, ...rargs].join(" ")}\` y termina ` +

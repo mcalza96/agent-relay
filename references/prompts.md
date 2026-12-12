@@ -66,11 +66,11 @@ En su lugar:
 4. El dev entrega un commit mediante `relay dev_worktree entregar`; el PM verifica, sube la rama
    y abre el PR. El PO presenta localhost y los cambios al dueño; tras su merge apaga el preview
    y ejecuta el gate integrado y el cierre con
-   `dev_worktree.py cerrar --integrado <SHA>` (flujo completo en `file-mode.md`).
+   `relay dev_worktree cerrar --integrado <SHA>` (flujo completo en `file-mode.md`).
    El dev sigue siendo one-shot con `TO:` y una sola tarea; al terminar escribe su reporte, lo
-   registra con `relay dev_worktree entregar` y avisa al PM por buzón: `inbox.py send --to PM-x` citando
+   registra con `relay dev_worktree entregar` y avisa al PM por buzón: `relay inbox send --to PM-x` citando
    ticket y ruta del reporte.
-   `wake.py` despierta al PM.
+   `relay wake` despierta al PM.
 
 `subagent` para devs queda **reemplazado** por este flujo. Tampoco se usa para crear PM:
 el PO aplica «PO: establecer los PM antes de delegar» de `SKILL.md` y reutiliza sus sesiones

@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Drainer decisions: fondo-only guard, backoff wait, skill reload.
+//! Drainer decisions: backoff wait, skill reload.
 //!
 //! Ports `scripts/gate/drain.py`. Everything here is pure over caller-owned
 //! values: the wait itself (threads) and the spawn stay with the caller, so
@@ -8,18 +8,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-/// The background job argv flag: only the fondo drains the queue.
-pub const FONDO_ARGV: &str = "--fondo";
-/// Old plist entry point.
-pub const FONDO_SCRIPT: &str = "barrido.py";
-/// Fixed entry name (ESTRUCTURA-ENTRADAS-RELAY).
-pub const FONDO_RELAY: &str = "relay.py";
-/// The command name is never translated.
-pub const FONDO_COMANDO: &str = "barrido";
-/// Message of the core guard.
-pub const MENSAJE_SOLO_FONDO: &str = "[drenar] la cola la drena solo el fondo: el job de launchd \
-    `relay.py barrido --fondo`. Un dev se encola y listo; no corre avanzar ni \
-    drenar desde su sesión (sus gates hijos mueren al cerrarla).";
 /// Wait floor: the drainer waits for an event, it never re-reads in a loop.
 pub const PLAZO_MIN_S: f64 = 0.05;
 /// Child mark: the suite only runs inside the row (SUITE-UNA-VEZ).
@@ -28,28 +16,6 @@ pub const TURNO_HIJO_ENV: &str = "GATE_COLA_TURNO_HIJO";
 pub const MENSAJE_SUITE_MANUAL: &str = "[suite-completa] la suite completa no se corre a mano: la corre solo el gate \
     al llamar a `entregar`/`registrar-pr`, una vez por arbol, en los eventos del gate (`eventos.db`).\n\
     Usa `-k` o módulos afectados; `-p` con patrón ancho cuenta como suite completa; diagnóstico con `gate_cola.encolar`. Sin variable para saltarse el candado.";
-
-/// True only for the background job argv, never for harness variables.
-///
-/// Accepts the old plist (`barrido.py --fondo`) and the new one
-/// (`relay.py barrido --fondo`).
-#[must_use]
-pub fn es_fondo(argv0: &str, resto: &[String]) -> bool {
-    if !resto.iter().any(|a| a == FONDO_ARGV) {
-        return false;
-    }
-    let base = argv0.rsplit('/').next().unwrap_or(argv0);
-    if base == FONDO_SCRIPT {
-        return true;
-    }
-    base == FONDO_RELAY && resto.first().is_some_and(|a| a == FONDO_COMANDO)
-}
-
-/// Core guard: `false` (with message) when the caller is not the fondo.
-#[must_use]
-pub fn rechazar(fondo: bool) -> bool {
-    fondo
-}
 
 /// What the wait saw: a finished child, a changed queue, or the deadline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,28 +226,6 @@ pub fn reclamar_turno(
 #[cfg(test)]
 mod pruebas {
     use super::*;
-
-    fn fondo(argv0: &str, resto: &[&str]) -> bool {
-        es_fondo(
-            argv0,
-            &resto.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        )
-    }
-
-    #[test]
-    fn fondo_solo_con_flag_y_entrada_fija() {
-        assert!(fondo("barrido.py", &["--fondo"]));
-        assert!(fondo("relay.py", &["barrido", "--fondo"]));
-        assert!(!fondo("relay.py", &["gate_cola", "drenar", "0"]));
-        assert!(!fondo("relay.py", &["barrido"]));
-        assert!(!fondo("pytest", &["--fondo"]));
-    }
-
-    #[test]
-    fn rechazar_deja_pasar_solo_al_fondo() {
-        assert!(rechazar(true));
-        assert!(!rechazar(false));
-    }
 
     #[test]
     fn espera_duplica_hasta_el_tope_y_vuelve_al_minimo() {

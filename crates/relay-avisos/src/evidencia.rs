@@ -326,11 +326,9 @@ fn trabajos_lanzados(v: &serde_json::Value) -> Vec<String> {
 /// Whether `shell` shows the dev sending to its PM (a `[listo]` mention is not a notice).
 #[must_use]
 pub fn escribio_a_pm(shell: &[String], buzon: &str) -> bool {
-    shell.iter().any(|c| {
-        (c.contains("inbox.py send") || c.contains("inbox send"))
-            && envia_a(c, buzon)
-            && !c.contains("[listo]")
-    })
+    shell
+        .iter()
+        .any(|c| c.contains("inbox send") && envia_a(c, buzon) && !c.contains("[listo]"))
 }
 
 /// `--to[ =]['"]?<buzon>` past a word boundary.

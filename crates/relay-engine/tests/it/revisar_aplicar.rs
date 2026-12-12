@@ -111,7 +111,7 @@ fn devuelve_writes_the_verdict_prints_the_recipe_and_leaves_the_board() {
         hecho.marcar.as_deref(),
         Some(
             format!(
-                "status.py marcar {} T returned --nota \"faltó evidencia\"",
+                "relay status marcar {} T returned --nota \"faltó evidencia\"",
                 c.gestion.display()
             )
             .as_str()

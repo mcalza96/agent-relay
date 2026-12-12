@@ -101,10 +101,12 @@ pub struct Salida {
 /// hand number, and a dirty tree is refused (the binary must describe
 /// exactly one commit).
 pub fn prepara(git: &impl Git, repo: &Path) -> Result<Version, Error> {
-    if !repo.join("scripts").join("relay.py").is_file() {
+    if !repo.join("Cargo.toml").is_file()
+        && !repo.join(".agent-relay").join("proyecto.toml").is_file()
+    {
         return Err(Error::Git {
             detalle: format!(
-                "{} no es el checkout (falta scripts/relay.py)",
+                "{} no es el checkout (falta Cargo.toml o .agent-relay/proyecto.toml)",
                 repo.display()
             ),
         });

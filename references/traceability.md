@@ -62,7 +62,7 @@ What the PM looks at, per dev session:
 | How many test runs? | shell calls whose command matches the suite command |
 | Re-reads, failures, hangs | tool calls per file, tool calls that ended in error, the slowest call |
 | What did it really run? | the shell calls, with their output (rule 2) |
-| Did it tell its PM? | an `inbox.py send --to <PM>` among its shell calls |
+| Did it tell its PM? | a `relay inbox send --to <PM>` among its shell calls |
 
 `adapters/opencode.md` («Measuring a session») has the queries for opencode. For another runtime,
 write the same few queries against its store.

@@ -89,7 +89,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
     });
     if r.veredicto == "devuelve" {
         let marcar = format!(
-            "status.py marcar {} {} returned --nota \"{}\"",
+            "relay status marcar {} {} returned --nota \"{}\"",
             relay_config::gestion_de(r.root).display(),
             respuesta.ticket.clone().unwrap_or_default(),
             texto(&revision, "motivo").unwrap_or_default()

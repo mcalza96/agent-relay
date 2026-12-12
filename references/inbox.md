@@ -184,30 +184,23 @@ and nearly all of them were status echoes (D-282).
 
 ## Reading is enforced, not hoped for
 
-1. **Every PM turn starts with its own pending line, never other mailboxes'.** A hook prints
-   `inbox.py pending inbox/ --titulo <PM> --sesion <id>` (o `hook`, que lee `AGENT_RELAY_BUZON`), una línea
-   en segunda persona para el buzón propio cuando tiene no leídos y nada en cualquier otro
-   caso: sin identidad conocida, con el buzón al día o con un buzón que no existe, no imprime
-   nada. Los buzones ajenos atrasados ya los vigilan `wake.py` y el barrido con avisos
+1. **Every PM turn starts with its own mailbox, never other mailboxes'.** The PM reads its own mailbox first (`relay inbox read`) and nothing else's: los buzones ajenos atrasados ya los vigilan `relay wake` y el barrido con avisos
    dirigidos al PO; el aviso general sobra.
    - **opencode:** run `relay install <project>`. This writes minimal plugin and Python entrypoints, never copies implementations. They load `~/.agents/skills/scrum-kanban-agents` (or `SCRUM_SKILL`). Keep one skill installation; other agent directories link to it. Use `--replace` only after comparing old copies; use `--check` as the regression gate. Management repositories hold tickets and evidence, not adapter copies.
-     It appends the line to the message right before the model call, passing the
-     session title as `--titulo` and the session id as `--sesion`. En proyectos migrados,
-     PO y PM reciben la línea solo en el ID registrado para ese buzón. Para migrar, consultar
+     En proyectos migrados,
+     PO y PM reciben el aviso solo en el ID registrado para ese buzón. Para migrar, consultar
      o reemplazar sesiones, ver [el adaptador OpenCode](../adapters/opencode.md).
-     The line is not
-     stored in the session, and sessions with a parent (one-shot devs) never get it. After every
+     After every
      `opencode upgrade`, run `scripts/opencode_inbox_smoke.sh`: the plugin API it relies on is not
-     documented, and the script makes one real model call to prove the line still arrives.
-   - **Claude Code:** `AGENT_RELAY_BUZON=<PM> relay inbox hook "$CLAUDE_PROJECT_DIR/inbox"` on
-     `UserPromptSubmit`.
-   - **Any other runtime:** the PM's system prompt orders running `inbox.py pending --titulo <PM>`
+     documented, and the script makes one real model call to prove the idle push still arrives.
+   - **Claude Code:** sin gancho de turno: el PM lee su buzón al empezar (`relay inbox read`).
+   - **Any other runtime:** the PM's system prompt orders running `relay inbox read <inbox> <PM>`
      at the start
      of every turn.
-2. **La línea te habla a ti: lee antes que nada:** `inbox.py read inbox/ <PM>`.
-3. **It acks after acting, not after reading:** `inbox.py ack inbox/ <PM> M-3`. The ack is the
+2. **La línea te habla a ti: lee antes que nada:** `relay inbox read inbox/ <PM>`.
+3. **It acks after acting, not after reading:** `relay inbox ack inbox/ <PM> M-3`. The ack is the
    proof. A sender that depends on a message checks its row before assuming it was received.
-4. **`inbox.py check inbox/ --max-hours 4` flags messages left unread.** The PO or any PM runs it
+4. **`relay inbox check inbox/ --max-hours 4` flags messages left unread.** The PO or any PM runs it
    at the daily; a flag means a PM that is not running or not looking.
 
 ## A message wakes an idle PM
@@ -215,10 +208,10 @@ and nearly all of them were status echoes (D-282).
 The hook only works while the PM has a turn. A PM that finished its turn sees nothing until the
 human writes to it, so a message that unblocks it would wait for the human anyway.
 
-- **opencode:** the same plugin, `inbox.js`, watches `inbox/` and starts
-  `adapters/opencode/wake.py` for every mailbox that changes. It runs in the plugin because the
+- **opencode:** the same plugin, `inbox.js`, wakes every mailbox that changes through
+  `relay wake`. It runs in the plugin because the
   opencode service outlives every turn, while a waker started from a PM's shell command left no
-  trace in a real run. `wake.py` finds the PM's session (the newest top-level session that ran `inbox.py read inbox/ <PM>`, so a PM is
+  trace in a real run. `relay wake` finds the PM's session (the newest top-level session that ran `relay inbox read inbox/ <PM>`, so a PM is
   findable after its first read), waits up to 30 minutes for it to be idle, and sends it one turn
   that says to read the mailbox. The turn shows live in the PM's window. It does not pass
   `--auto`: permission prompts still go to the human.
@@ -248,9 +241,9 @@ human writes to it, so a message that unblocks it would wait for the human anywa
   arrived during the work (owner, 2026-11-05, replacing a 120 s debounce for the PO).
 - **No cap on wakes** (owner, 2026-11-04). No id wakes a PM twice: a PM that read a message and is waiting on someone else is left alone, and an
   ack, which also changes the mailbox, wakes nobody.
-- A PM that never ran `inbox.py read` (it opened the file with `cat`) is not findable: its line in
-  the log says `skipped: no opencode session`. Its next turn shows the pending line; once it reads
-  with `inbox.py read`, it is.
+- A PM that never ran `relay inbox read` (it opened the file with `cat`) is not findable: its line in
+  the log says `skipped: no opencode session`. Once it reads
+  with `relay inbox read`, it is.
 - Every decision (woke, capped, skipped and why) is a line in `inbox/.wakes.log`, which is also
   what the cap counts. Read it at the daily next to `check`.
 
@@ -272,24 +265,24 @@ failed to wake and were never reported, and the owner had to notice it by hand a
 
 The same reap deletes what already served its purpose (`opencode session delete`): the one-shot dev
 that `reap_finished` already processed (in `.aviso-dev`, idle, with a parent or launched by
-`lanzar.py`) and the PM session replaced by a newer one of the same mailbox (idle, with no
+`relay inbox lanzar`) and the PM session replaced by a newer one of the same mailbox (idle, with no
 unprocessed children, and current in no other mailbox). Each deletion is a line in `.wakes.log`;
 The motor does it natively; there is no dry-run entry point.
 
 ## The PM never waits on its dev
 
 A PM launches a dev and goes on with other work. It does not poll. Every minute the motor checks: for each dev session in `inbox/.lanzar/log` that finished in the last 30 minutes
-and did not run `inbox.py send --to <its PM>`, the PM gets one `[encargo]` from `lanzador`:
+and did not run `relay inbox send --to <its PM>`, the PM gets one `[encargo]` from `lanzador`:
 «<ticket> terminó y entregó sin avisarte» (a commit, a `reported` row, or the expected report) or
 «terminó sin entregar», with the commits and the session id. That wakes it. A dev that did write
 to its PM gets no second message. Commits are read from the output of `git commit` only, and
-«wrote to its PM» means a shell call that ran `inbox.py send --to <PM>`, not a file that mentions
+«wrote to its PM» means a shell call that ran `relay inbox send --to <PM>`, not a file that mentions
 it.
 
 Para nuevos devs aislados, el aviso exige un recibo `.delivery` válido con commit del encargo:
 ni una fila reported ni enviar un mensaje sustituyen esa entrega. El PM recibe el directorio,
 pedido y SHA para verificar y preparar el PR. El PO presenta localhost, hace merge y retira
-preview/worktree con `dev_worktree.py cerrar` (ver `pr-preview.md`). El barrido
+preview/worktree con `relay dev_worktree cerrar` (ver `pr-preview.md`). El barrido
 genérico conserva esos worktrees hasta el cierre verificado.
 
 ## PRs que despiertan al PO

@@ -201,11 +201,11 @@ pub fn validar_registro(
     match (contiene, linea) {
         (Some(false), Some(nombre)) => Err(format!(
             "el head del PR no contiene la entrega {pid}; intégrala a la línea {nombre} \
-             con `dev_worktree.py integrar` y registra el PR por línea con \
-             `python3 dev_worktree.py registrar-pr --linea {nombre}`"
+             con `relay dev_worktree integrar` y registra el PR por línea con \
+             `relay dev_worktree registrar-pr --linea {nombre}`"
         )),
         (Some(false), None) => Err(
-            "el head del PR no contiene la entrega; reubícala con dev_worktree.py reubicar \
+            "el head del PR no contiene la entrega; reubícala con relay dev_worktree reubicar \
              y abre el PR desde la rama del pedido"
                 .to_string(),
         ),

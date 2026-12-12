@@ -50,9 +50,9 @@ ticket, or a measurement and not code:**
    rejects a report that is missing or does not cite the SHA, and a branch with copies of gestion
    files. Conserva el worktree: el PM verifica, sube la rama y abre el PR. El PO presenta localhost
    al dueño y hace el merge; después apaga el preview y retira el worktree con
-   `dev_worktree.py cerrar`, sujeto al gate del SHA integrado. El dev no borra su worktree ni inicia
+   `relay dev_worktree cerrar`, sujeto al gate del SHA integrado. El dev no borra su worktree ni inicia
    un preview adicional por su cuenta.
-4. Do not edit `STATUS.md`: the board row is derived from your `entregar` receipt and the PR (`status.py`).
-5. Tell the PM: `inbox.py send --to <PM> --from dev-<ID> <inbox root> "[aviso] <ID> reported: <report path>"`.
+4. Do not edit `STATUS.md`: the board row is derived from your `entregar` receipt and the PR (`relay status`).
+5. Tell the PM: `relay inbox send --to <PM> --from dev-<ID> <inbox root> "[aviso] <ID> reported: <report path>"`.
 
 A task that ends without `entregar` (step 3) and the notice to the PM (step 5) counts as not delivered, even if the file exists.

@@ -135,7 +135,7 @@ pub fn validar_para_envio(inbox: &Path, destino: &str) -> Result<(), String> {
     }
     if destino.starts_with("dev-") {
         return if dev_terminado(inbox, destino) {
-            Err("dev terminado: usa inbox.py lanzar".to_string())
+            Err("dev terminado: usa relay inbox lanzar".to_string())
         } else {
             Ok(())
         };

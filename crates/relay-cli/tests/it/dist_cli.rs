@@ -56,6 +56,8 @@ fn repo_fixture() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo = tmp.path().join("repo");
     for (ruta, contenido) in [
+        // Bug 1 (PY-REFS-RESIDUO): checkout marker.
+        ("Cargo.toml", "[workspace]\n"),
         ("scripts/relay.py", "def main(argv=None):\n    return 0\n"),
         ("scripts/cli/relay.py", "MAIN = 1\n"),
         ("adapters/a/b.py", "B = 1\n"),

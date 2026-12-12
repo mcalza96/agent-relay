@@ -136,7 +136,7 @@ pub fn prechequear(p: &Previo) -> Option<String> {
     if !p.merge_auto && ui && falta_preview(p.root, p.pr) {
         return Some(p.linea.map_or_else(
             || {
-                "registra el preview (dev_worktree.py preview) o --sin-preview antes del merge"
+                "registra el preview (relay dev_worktree registrar-preview) o --sin-preview antes del merge"
                     .to_string()
             },
             |l| format!("registra el preview de la línea (registrar-preview --linea {l}) antes del merge"),

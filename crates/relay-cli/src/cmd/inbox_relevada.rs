@@ -116,15 +116,31 @@ fn ficha(s: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// Every `inbox.py read <root> <pm>` in `cmd`, as (root, pm).
+/// `resto` after `inbox` when it is the native `relay inbox` shape: the
+/// previous word is `relay` (bare or as a path), so older `inbox.py` forms
+/// and bare inbox paths never match.
+fn tras_relay(cmd: &str, i: usize) -> Option<&str> {
+    let previo = cmd[..i].trim_end();
+    let token = previo.split_whitespace().next_back()?;
+    let base = token
+        .trim_matches(['"', '\''])
+        .rsplit('/')
+        .next()
+        .unwrap_or("");
+    if base != "relay" {
+        return None;
+    }
+    let resto = &cmd[i + "inbox".len()..];
+    resto.strip_prefix(char::is_whitespace)
+}
+
+/// Every `relay inbox read <root> <pm>` in `cmd`, as (root, pm).
 fn lecturas(cmd: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for (i, _) in cmd.match_indices("inbox.py") {
-        let resto = &cmd[i + "inbox.py".len()..];
-        if !resto.starts_with(char::is_whitespace) {
+    for (i, _) in cmd.match_indices("inbox") {
+        let Some(resto) = tras_relay(cmd, i) else {
             continue;
-        }
-        let resto = resto.trim_start();
+        };
         let Some(resto) = resto.strip_prefix("read") else {
             continue;
         };
@@ -148,11 +164,14 @@ fn lecturas(cmd: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Names a session signs its sends with (`inbox.py send … --from <name>`).
+/// Names a session signs its sends with (`relay inbox send … --from <name>`).
 pub(crate) fn firmas(cmd: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for (i, _) in cmd.match_indices("inbox.py") {
-        let resto = cmd[i + "inbox.py".len()..].trim_start();
+    for (i, _) in cmd.match_indices("inbox") {
+        let Some(resto) = tras_relay(cmd, i) else {
+            continue;
+        };
+        let resto = resto.trim_start();
         let Some(resto) = resto.strip_prefix("send") else {
             continue;
         };
@@ -297,17 +316,17 @@ mod tests {
     use super::{comandos, firmas, lecturas, texto_usuario};
 
     #[test]
-    fn reads_and_signatures_parse_like_the_python_patterns() {
+    fn reads_and_signatures_parse_the_native_shape_only() {
         assert_eq!(
-            lecturas("python3 scripts/inbox.py read '/g/inbox' PM-rust; ls"),
+            lecturas("relay inbox read '/g/inbox' PM-rust; ls"),
             vec![("'/g/inbox'".to_string(), "PM-rust".to_string())]
         );
-        assert!(lecturas("inbox.py reader /g PM-x").is_empty());
+        assert!(lecturas("relay inbox reader /g PM-x").is_empty());
         assert_eq!(
-            firmas("inbox.py send /g --to PO --from=PM-calidad \"[aviso] x\" | tee"),
+            firmas("relay inbox send /g --to PO --from=PM-calidad \"[aviso] x\" | tee"),
             vec!["PM-calidad".to_string()]
         );
-        assert!(firmas("inbox.py sender --from PM-x").is_empty());
+        assert!(firmas("relay inbox sender --from PM-x").is_empty());
     }
 
     /// Characterization of the Python readers in the deleted

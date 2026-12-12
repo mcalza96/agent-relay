@@ -130,7 +130,7 @@ impl Puerto {
             return Vec::new();
         }
         let Ok(lectura) = Regex::new(&format!(
-            r"(?:inbox\.py|relay(?:\.py|\.pyz)?\s+inbox)\s+read\s+(\S+)\s+{}(?:$|[^\w.-])",
+            r"relay\s+inbox\s+read\s+(\S+)\s+{}(?:$|[^\w.-])",
             regex::escape(pm)
         )) else {
             return Vec::new();
@@ -141,15 +141,10 @@ impl Puerto {
              join session_v2 s on s.id = m.session_id \
              where m.type = 'assistant' and s.parent_id is null and s.time_archived is null \
              and m.session_id in ({marcas}) \
-             and (m.data like ? or m.data like ? or m.data like ? or m.data like ?) \
+             and m.data like ? \
              order by m.time_created desc limit 500"
         );
-        let likes = [
-            format!("%inbox.py read %{pm}%"),
-            format!("%relay.py inbox read %{pm}%"),
-            format!("%relay.pyz inbox read %{pm}%"),
-            format!("%relay inbox read %{pm}%"),
-        ];
+        let likes = [format!("%relay inbox read %{pm}%")];
         let mut params: Vec<&dyn rusqlite::ToSql> = Vec::new();
         for id in &ids {
             params.push(id);
