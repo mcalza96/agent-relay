@@ -33,7 +33,6 @@ pub mod despertar;
 pub mod despertar_ancla;
 pub mod despertar_cuota;
 pub mod despertar_log;
-pub mod despertar_ops;
 pub mod destinatario;
 pub mod destinatario_envio;
 pub mod efectos_motor;

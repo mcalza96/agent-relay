@@ -152,7 +152,6 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         op if op.starts_with("plan.") || op.starts_with("cola.") => {
             crate::puente_plan::atender_plan(op, payload)
         }
-        op if op.starts_with("despertar.") => crate::despertar_ops::atender(op, payload),
         _ => crate::supervisor::ops(op, payload),
     }
 }
