@@ -4,7 +4,9 @@
 //! Dispatch over the native callees: `entrega` runs `delivery::deliver` and
 //! then projects the receipt; `merge` runs the fusion chain
 //! (`merge_cadena::fusionar`, the same chain `dev_worktree fusionar` runs)
-//! with the full suite as its gate, then `cerrar_tras_merge`. Notices go
+//! with the full suite as its gate, then `cerrar_tras_merge`, then the
+//! installed-skill advance (`skill_al_dia::avanzar_tras_merge`, best-effort:
+//! a failure there never touches the confirmed merge). Notices go
 //! through `relay-avisos::envio` (`linea_estado` text) and
 //! `relay-request::alarmas`; the row lifecycle (claim, record, terminar,
 //! retry, wake) reuses `relay-gate`. The child closes its own row, like the
@@ -177,10 +179,21 @@ impl Puertas for Produccion {
         // zero takers and the red notice below still goes out once.
         let _ = veredicto_cohorte(&root, pr, &head, true);
         match cerrar_merge(fila, &root, pr, &fusion) {
-            // I4: a merge never lands silently; the fusion names the run
-            // when the close leaves no constancy of its own.
-            Ok(detalle) if detalle.is_empty() => ("ok".to_string(), format!("F {fusion}")),
-            Ok(detalle) => ("ok".to_string(), detalle),
+            Ok(detalle) => {
+                // SKILL-TRAS-MERGE: the merge is confirmed and closed; bring
+                // the installed skill to main in this same process, directly
+                // (no subprocess). Best-effort: the advance only prints its
+                // one line; a held or dirty skill leaves the merge intact
+                // and the queue row still closes `ok` below.
+                println!("{}", crate::skill_al_dia::avanzar_tras_merge(&root));
+                // I4: a merge never lands silently; the fusion names the run
+                // when the close leaves no constancia of its own.
+                if detalle.is_empty() {
+                    ("ok".to_string(), format!("F {fusion}"))
+                } else {
+                    ("ok".to_string(), detalle)
+                }
+            }
             Err(e) => ("error".to_string(), primera(&e)),
         }
     }
