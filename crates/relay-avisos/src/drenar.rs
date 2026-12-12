@@ -58,6 +58,13 @@ pub trait Ejecutor {
     /// Free GB where `raiz` lives. Behind the trait so a test pass never
     /// reads the machine's disk (a full laptop turned unrelated tests red).
     fn libre_gb(&self, raiz: &Path) -> f64;
+    /// Where `ticket` stands (board, receipts, main), for the commitments
+    /// owed on it. Without a reader nothing is done or in flight: the
+    /// holder's quiet clock runs.
+    fn situacion_ticket(&self, ticket: &str) -> crate::encargos::Situacion {
+        let _ = ticket;
+        crate::encargos::Situacion::Espera
+    }
 }
 
 /// Mailbox of a recipient: the PM by branch, any other role by registry.
@@ -366,9 +373,9 @@ pub fn pasar(
     Ok(reporte)
 }
 
-/// EVENTOS-T1e: remind each PM of its unanswered `[encargo]` after one term
-/// and escalate to the technical role after two, each once; T1f closes first
-/// the ones whose declared object already moved.
+/// COMPROMISO C1: close the commitments whose outcome happened, record the
+/// progress of the rest, and push the quiet ones up the ladder (holder,
+/// technical role, owner), once per quiet stretch.
 fn pasar_encargos(
     base: &Connection,
     raiz: &Path,
@@ -378,21 +385,47 @@ fn pasar_encargos(
     terminado: &dyn Fn(&str) -> bool,
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
-    use crate::encargos::{clave, escalamiento, escalamiento_al_dueno, paso, recordatorio, Paso};
+    use crate::encargos::{
+        clave, escalamiento, escalamiento_al_dueno, paso, recordatorio, ticket_de, Paso, Situacion,
+    };
     use crate::ruteo::es_sistema;
+    use relay_log::encargos::Movimiento;
     let inbox = raiz.to_string_lossy();
     for e in relay_log::encargos::abiertos(base)? {
-        if let Some(cierre) = relay_log::encargos::cumplido(base, &e)? {
-            relay_log::encargos::cerrar(base, &e.para, &e.id, &cierre, cuando)?;
-            reporte
-                .lineas
-                .push(format!("encargo {} de {}: {cierre}", e.id, e.para));
-            continue;
+        match relay_log::encargos::movimiento(base, &e)? {
+            Movimiento::Hecho(cierre) => {
+                relay_log::encargos::cerrar(base, &e.para, &e.id, &cierre, cuando)?;
+                reporte
+                    .lineas
+                    .push(format!("encargo {} de {}: {cierre}", e.id, e.para));
+                continue;
+            }
+            Movimiento::Avance(evento, nota) => {
+                relay_log::encargos::avanzar(base, &e, evento, cuando)?;
+                reporte
+                    .lineas
+                    .push(format!("encargo {} de {}: avance, {nota}", e.id, e.para));
+                continue;
+            }
+            Movimiento::Quieto => {}
         }
-        // OBLIGACION-DEV-TERMINADO: the requester is gone (the caller says
-        // so, from the launch log the motor owns): close instead of
-        // reminding forever; a dead dev never answers, so nothing escalates.
-        if terminado(&e.de) {
+        if let Some(ticket) = ticket_de(&e) {
+            match ejecutor.situacion_ticket(ticket) {
+                Situacion::Hecho(nota) => {
+                    let cierre = format!("ticket {ticket} {nota}");
+                    relay_log::encargos::cerrar(base, &e.para, &e.id, &cierre, cuando)?;
+                    reporte
+                        .lineas
+                        .push(format!("encargo {} de {}: {cierre}", e.id, e.para));
+                    continue;
+                }
+                Situacion::Fuera => continue,
+                Situacion::Espera => {}
+            }
+        } else if terminado(&e.de) {
+            // OBLIGACION-DEV-TERMINADO: a question from a dev that is gone
+            // has nobody to answer; what it owed on its ticket is the
+            // ticket's commitment, which stays.
             relay_log::encargos::cerrar(base, &e.para, &e.id, "solicitante terminado", cuando)?;
             reporte.lineas.push(format!(
                 "encargo {} de {}: solicitante terminado",
@@ -400,44 +433,64 @@ fn pasar_encargos(
             ));
             continue;
         }
-        // A system sender takes no reply (`inbox send --to <sistema>` is
-        // refused), so its rows stay silent unless they are PR obligations
-        // the system opened for the PM (PR-AVISO-OBLIGACION, object
-        // `pr:...`): those remind and escalate like any other, and close
-        // when their fact resolves above. Any other system row (no object,
-        // or a non-PR object such as `ticket:...`) never reminds.
-        if es_sistema(&e.de)
-            && !e
-                .objeto
-                .as_deref()
-                .is_some_and(|o| relay_log::encargos::pr_de_objeto(o).is_some())
-        {
+        // A system sender takes no reply, so a row it opened without an
+        // object stays silent; with one (a PR or a ticket) it is a
+        // commitment like any other.
+        if es_sistema(&e.de) && e.objeto.is_none() {
             continue;
         }
-        let Some(abierta) = crate::obligaciones::epoch_of(&e.abierta_ts) else {
+        let Some(quieto) = crate::obligaciones::epoch_of(e.quieto_desde()) else {
             reporte.omitidas += 1;
             continue;
         };
-        let paso = paso(abierta, ahora);
+        let paso = paso(quieto, ahora);
         if paso == Paso::Nada {
             continue;
         }
         let antes = reporte.lineas.len();
         // The PO mailbox is the one the project declares for the `po`
-        // role (same resolver as `inbox send` and `al-dueño`), never a
-        // literal `PO.md` nobody reads.
+        // role (same resolver as `inbox send` and `al-dueño`).
         let po = buzon_de("po", "", ejecutor);
         let texto = recordatorio(&e, &inbox, &po);
         enviar(raiz, &e.para, &texto, cuando, "", &clave(&e, ""), reporte)?;
-        if paso == Paso::Escalar {
-            let buzon = buzon_de("tecnica", "", ejecutor);
-            // The technical role's own obligation goes to the owner.
-            let (texto, clave) = if e.para == buzon {
-                (escalamiento_al_dueno(&e), clave(&e, "dueno"))
+        if paso != Paso::Recordar {
+            let tecnica = buzon_de("tecnica", "", ejecutor);
+            if e.para == tecnica {
+                // The technical role's own obligation goes to the owner.
+                let texto = escalamiento_al_dueno(&e);
+                enviar(
+                    raiz,
+                    &tecnica,
+                    &texto,
+                    cuando,
+                    "",
+                    &clave(&e, "dueno"),
+                    reporte,
+                )?;
             } else {
-                (escalamiento(&e), clave(&e, "tecnica"))
-            };
-            enviar(raiz, &buzon, &texto, cuando, "", &clave, reporte)?;
+                let texto = escalamiento(&e);
+                enviar(
+                    raiz,
+                    &tecnica,
+                    &texto,
+                    cuando,
+                    "",
+                    &clave(&e, "tecnica"),
+                    reporte,
+                )?;
+                if paso == Paso::AlDueno {
+                    let texto = escalamiento_al_dueno(&e);
+                    enviar(
+                        raiz,
+                        &tecnica,
+                        &texto,
+                        cuando,
+                        "",
+                        &clave(&e, "dueno"),
+                        reporte,
+                    )?;
+                }
+            }
         }
         reporte.escalados += reporte.lineas.len() - antes;
     }

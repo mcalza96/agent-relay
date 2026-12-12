@@ -5,8 +5,8 @@
 //! ticket waited forever (RUST-92-DIST: launch blocked 12-07 21:55, read
 //! 12-08 15:05, five tickets idle ~20 h). Each pass now opens one `[encargo]`
 //! with object `ticket:<ID>` to the PM for every stuck ticket it can act on, so
-//! the T1e machine reminds at 30 min, escalates at 60, and the T1f/S1 rules
-//! close it when the ticket launches, is delivered or ends.
+//! the commitment ladder reminds and escalates it while nobody works on the
+//! ticket, and only the ticket's outcome (integrated, dropped) closes it.
 //!
 //! Motives that only wait on other work (dependencies, overlap, quota, freeze)
 //! open nothing.
@@ -23,9 +23,6 @@ use crate::Error;
 
 /// System sender of these obligations.
 pub const REMITENTE: &str = "lanzables";
-
-/// Silence after a PM closed one by answering (`--re`), seconds.
-pub const SILENCIO_TRAS_RESPUESTA: i64 = 24 * 3600;
 
 /// One `relay lanzables` row: ticket, owning PM, motive (`None` = launchable).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,8 +116,9 @@ pub fn bloqueados(base: &Connection, tecnica: &str) -> Result<Vec<Trabado>, Erro
     Ok(out)
 }
 
-/// Whether `t` already has an open obligation, or one its PM answered recently.
-fn cubierto(base: &Connection, t: &Trabado, ahora: i64) -> Result<bool, Error> {
+/// Whether `t`'s holder already owes the ticket: one commitment per holder,
+/// closed only by the ticket's outcome.
+fn cubierto(base: &Connection, t: &Trabado) -> Result<bool, Error> {
     let objeto = format!("ticket:{}", t.ticket);
     let abierta: Option<i64> = base
         .query_row(
@@ -129,20 +127,7 @@ fn cubierto(base: &Connection, t: &Trabado, ahora: i64) -> Result<bool, Error> {
             |f| f.get(0),
         )
         .optional()?;
-    if abierta.is_some() {
-        return Ok(true);
-    }
-    let respuestas: Vec<String> = base
-        .prepare(
-            "SELECT cerrada_ts FROM encargos
-             WHERE para = ?1 AND objeto = ?2 AND cierre LIKE 'respuesta %'",
-        )?
-        .query_map(params![t.para, objeto], |f| f.get(0))?
-        .collect::<Result<_, _>>()?;
-    Ok(respuestas
-        .iter()
-        .filter_map(|ts| crate::obligaciones::epoch_of(ts))
-        .any(|c| ahora - c < SILENCIO_TRAS_RESPUESTA))
+    Ok(abierta.is_some())
 }
 
 /// Opens one obligation per uncovered stuck ticket; returns a line per new one.
@@ -154,12 +139,11 @@ pub fn abrir(
     raiz: &Path,
     trabados: &[Trabado],
     de: &str,
-    ahora: i64,
     cuando: &str,
 ) -> Result<Vec<String>, Error> {
     let mut lineas = Vec::new();
     for t in trabados {
-        if cubierto(base, t, ahora)? {
+        if cubierto(base, t)? {
             continue;
         }
         let texto = format!("[encargo] {}: {}.", t.ticket, t.accion);
@@ -203,36 +187,4 @@ pub fn avisado(linea: &str) -> Option<&str> {
     let resto = linea.strip_prefix(PREFIJO)?;
     let (_, tras) = resto.split_once(" → ")?;
     tras.split_once(": ").map(|(para, _)| para)
-}
-
-/// Closes this module's open obligations whose ticket is no longer stuck for
-/// the same reason (Files added, PM assigned, the ticket left the launchable
-/// set); the event-based closures (launch, delivery, end) run in the T1e pass.
-pub fn resolver(
-    base: &Connection,
-    vigentes: &[Trabado],
-    cuando: &str,
-) -> Result<Vec<String>, Error> {
-    let abiertas: Vec<(String, String, String, String)> = base
-        .prepare(
-            "SELECT para, id, COALESCE(objeto, ''), origen FROM encargos
-             WHERE cerrada_ts IS NULL AND origen LIKE 'trabado:%'",
-        )?
-        .query_map([], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?)))?
-        .collect::<Result<_, _>>()?;
-    let mut lineas = Vec::new();
-    for (para, id, objeto, origen) in abiertas {
-        let ticket = objeto.strip_prefix("ticket:").unwrap_or_default();
-        let clase = origen.strip_prefix("trabado:").unwrap_or_default();
-        let sigue = vigentes
-            .iter()
-            .any(|t| t.para == para && t.ticket == ticket && t.clase == clase);
-        if sigue {
-            continue;
-        }
-        let cierre = format!("ticket {ticket} ya no está trabado ({clase})");
-        relay_log::encargos::cerrar(base, &para, &id, &cierre, cuando)?;
-        lineas.push(format!("encargo {id} de {para}: {cierre}"));
-    }
-    Ok(lineas)
 }
