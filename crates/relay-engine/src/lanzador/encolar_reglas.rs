@@ -3,7 +3,6 @@
 //! mailbox of the project, the ticket's line and the freeze.
 
 use super::encolar::{real, s, Pedido};
-use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 fn nombre_ok(t: &str, primero: bool) -> bool {
@@ -110,8 +109,8 @@ pub(crate) fn linea_de(q: &Pedido, root: &Path, project: &Path) -> Result<Option
         .1
     });
     let Some(linea) = linea else {
-        let r = crate::puente_ficha::plan_sesion_pm(&json!({"root": root, "pm": q.pm}))?;
-        if r.get("exigir").and_then(Value::as_bool) == Some(true) {
+        let exigir = crate::vida_lecturas::sesion_pm_exigida(root, q.pm)?;
+        if exigir {
             let (r, pj) = (root.to_string_lossy(), project.to_string_lossy());
             let alta = format!(
                 "{} {}",

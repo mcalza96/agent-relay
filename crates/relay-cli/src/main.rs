@@ -109,10 +109,6 @@ mod focus_revision;
 mod fusionar_registro;
 #[path = "cmd/gate.rs"]
 mod gate;
-#[path = "cmd/gate_cola.rs"]
-mod gate_cola;
-#[path = "cmd/gate_cola_git.rs"]
-mod gate_cola_git;
 #[path = "cmd/gate_deliver.rs"]
 mod gate_deliver;
 #[path = "cmd/gate_ejecutar.rs"]
@@ -151,28 +147,16 @@ mod metricas;
 mod motor;
 #[path = "cmd/motor_install.rs"]
 mod motor_install;
-#[path = "cmd/notice.rs"]
-mod notice;
-#[path = "cmd/notice_resuelto.rs"]
-mod notice_resuelto;
-#[path = "cmd/observar.rs"]
-mod observar;
 #[path = "cmd/panel_live.rs"]
 mod panel_live;
 #[path = "cmd/panel_muestra.rs"]
 mod panel_muestra;
-#[path = "cmd/payload.rs"]
-mod payload;
 #[path = "cmd/pendientes.rs"]
 mod pendientes;
-#[path = "cmd/pendientes_puente.rs"]
-mod pendientes_puente;
 #[path = "cmd/pendientes_secciones.rs"]
 mod pendientes_secciones;
 #[path = "cmd/pr_watch.rs"]
 mod pr_watch;
-#[path = "cmd/pulso.rs"]
-mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
 mod pulso_vistas;
 #[path = "cmd/quien.rs"]
@@ -182,14 +166,8 @@ mod raiz;
 mod recursos;
 #[path = "cmd/request.rs"]
 mod request;
-#[path = "cmd/request_register.rs"]
-mod request_register;
-#[path = "cmd/rules.rs"]
-mod rules;
 #[path = "cmd/sesiones.rs"]
 mod sesiones;
-#[path = "cmd/signatures.rs"]
-mod signatures;
 #[path = "cmd/skill_al_dia.rs"]
 mod skill_al_dia;
 #[path = "cmd/stale_worktrees.rs"]
@@ -198,10 +176,6 @@ mod stale_worktrees;
 mod status;
 #[path = "cmd/status_escrituras.rs"]
 mod status_escrituras;
-#[path = "cmd/status_puente.rs"]
-mod status_puente;
-#[path = "cmd/store.rs"]
-mod store;
 mod tiempos;
 #[path = "cmd/trinquete.rs"]
 mod trinquete;
@@ -344,20 +318,6 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-31: `notice` is native bridge mode only (no Python command).
-    toplevel = toplevel.subcommand(
-        Command::new("notice")
-            .about("routing/authorization/identity decisions (native, RUST-31): --payload-json")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
     // RESOURCES-LIFECYCLE: `recursos barrer` is native; the sweep frees the
     // worktrees of terminal requests and of requests without a receipt.
     toplevel = toplevel.subcommand(
@@ -423,36 +383,6 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("panel")
             .about("panel: live global view (native)")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    // RUST-81: `pulso` derives over drained inputs (native; gathering
-    // stays in the `pulse.py` bridge).
-    toplevel = toplevel.subcommand(
-        Command::new("pulso")
-            .about("pulse derivation (native, RUST-81): foto|salud|estado|tope|sesiones --payload-json")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    // RUST-84C: `observar` deriva indicadores y devs sobre el drenado
-    // (nativo; el muestreo de tokens también es nativo).
-    toplevel = toplevel.subcommand(
-        Command::new("observar")
-            .about("observability derivation (native, RUST-84C): indicadores|fila|gates-resumen|dev-filas|dev-tabla|tokens-dif --payload-json")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -537,37 +467,6 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-84B: `signatures` derives friction detectors natively (bridge
-    // only; `scripts/core/signatures.py` calls here while session_archive
-    // and observe still import it).
-    toplevel = toplevel.subcommand(
-        Command::new("signatures")
-            .about("friction signatures (native, RUST-84B): <op> --payload-json '{...}'")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    // RUST-91B: `store` is the native opencode store reads (bridge only;
-    // the last Python readers of `adapters/opencode/wake.py` call here).
-    toplevel = toplevel.subcommand(
-        Command::new("store")
-            .about("opencode store reads (native, RUST-91B): <op> --payload-json '{...}'")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
     // RUST-92-DIST: `dist build|publish|update` is native (part A).
     toplevel = toplevel.subcommand(
         Command::new("dist")
@@ -609,8 +508,7 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-55: `sesiones` is the native session registry (show|migrate,
-    // plus `--payload-json` bridge mode for the Python shims).
+    // RUST-55: `sesiones` is the native session registry (show|migrate).
     toplevel = toplevel.subcommand(
         Command::new("sesiones")
             .about("session registry (native, RUST-55): show|migrate <inbox> [--json]")
@@ -659,20 +557,6 @@ fn cli() -> Command {
     toplevel = toplevel.subcommand(
         Command::new("skill_al_dia")
             .about("installed skill freshness (native, PY-CUT-SWEEP-R2): <buzon> [--forzar]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    // RUST-43: `rules` is native bridge mode only (no Python command).
-    toplevel = toplevel.subcommand(
-        Command::new("rules")
-            .about("process rules over gathered inputs (native, RUST-43): --payload-json")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -754,29 +638,11 @@ fn cli() -> Command {
 }
 
 fn remaining(matches: &clap::ArgMatches, subcommand: &str) -> Vec<String> {
-    let args: Vec<String> = matches
+    matches
         .subcommand_matches(subcommand)
         .and_then(|m| m.get_many::<String>("resto"))
         .map(|v| v.cloned().collect())
-        .unwrap_or_default();
-    payload_de_stdin(args, std::io::stdin().lock())
-}
-
-/// PUENTE-STDIN: `--payload-json -` reads the payload from stdin, so a bridge
-/// call carrying the gate ledger (13 MB) does not hit the argv limit (E2BIG).
-fn payload_de_stdin(mut args: Vec<String>, mut entrada: impl std::io::Read) -> Vec<String> {
-    let valor = args
-        .iter()
-        .position(|a| a == "--payload-json")
-        .map(|i| i + 1)
-        .filter(|&i| args.get(i).is_some_and(|v| v == "-"));
-    if let Some(i) = valor {
-        let mut texto = String::new();
-        if entrada.read_to_string(&mut texto).is_ok() {
-            args[i] = texto;
-        }
-    }
-    args
+        .unwrap_or_default()
 }
 
 fn main() {
@@ -804,8 +670,7 @@ fn main() {
     // for the local plumbing (`config`, `gate`, `generar`,
     // `fusionar-registro`, `verificar`, `quien` never delegated), and the
     // gate child (`gate_cola ejecutar`) runs from a snapshot, not the
-    // live skill. No stdin is touched here (`remaining` may drain
-    // `--payload-json -`).
+    // live skill.
     if !EXENTOS_PUERTA.contains(&canonical) {
         let primero = matches
             .subcommand_matches(subcommand)
@@ -832,57 +697,24 @@ fn main() {
         // RUST-20: `request transition|show` is native.
         "request" => {
             let args = remaining(&matches, subcommand);
-            // RUST-62: `register-pr --payload-json` is bridge mode already here.
-            if args.first().is_some_and(|a| a == "register-pr") {
-                tiempos::salir(request_register::ejecutar(&args[1..]));
-            }
-            // RUST-66: `request deploy` reads the hosted deploy from GitHub.
-            if args.first().is_some_and(|a| a == "deploy") {
-                tiempos::salir(deploy::request(&args[1..]));
-            }
-            // RUST-66 (3a/2): `request line` answers the line readers (temporary
-            // bridge, owner exception to D-329; deleted when tramo 3 closes).
-            if args.first().is_some_and(|a| a == "line") {
-                tiempos::salir(request::line(&args[1..]));
-            }
-            // RUST-64: `request close` is native bridge mode (same signature).
-            if args.first().is_some_and(|a| a == "close") {
-                tiempos::salir(request::close(&args[1..]));
-            }
-            // RUST-22: `--payload-json` enables bridge mode (same signature).
-            // RUST-25B: `show` reads through the same bridge (`request show`).
-            if args.iter().any(|a| a == "--payload-json") {
-                match args.first().map(String::as_str) {
-                    Some("show") => tiempos::salir(payload::mostrar(&args)),
-                    _ => tiempos::salir(payload::transicionar(&args)),
-                }
-            }
             match args.first().map(String::as_str) {
                 Some("transition") => tiempos::salir(request::transition(&args[1..])),
-                Some("register-pr") => tiempos::salir(request_register::ejecutar(&args[1..])),
                 Some("show") => tiempos::salir(request::show(&args[1..])),
-                Some("close") => tiempos::salir(request::close(&args[1..])),
                 // REQUEST-STATES-CLEAN C7: `reconcile --dry-run` lists, without
                 // it projects the event state (the PO reviews the dry run first).
                 Some("reconcile") => tiempos::salir(request::reconcile(&args[1..])),
                 _ => {
-                    eprintln!(
-                        "usage: relay request <transition|register-pr|show|close|reconcile> ..."
-                    );
+                    eprintln!("usage: relay request <transition|show|reconcile> ...");
                     tiempos::salir(2);
                 }
             }
         }
-        // RUST-41: `gate --payload-json` enables bridge mode (same signature).
         "gate" => {
             let args = remaining(&matches, subcommand);
             // PY-RESIDUO-GATE-ADAPTERS: native Python unittest runner
             // as a gate phase (`relay gate python-unittest ...`).
             if args.first().map(String::as_str) == Some("python-unittest") {
                 tiempos::salir(gate::python_unittest(&args[1..]));
-            }
-            if args.iter().any(|a| a == "--payload-json") {
-                tiempos::salir(gate::ejecutar(&args));
             }
             if args.first().map(String::as_str) == Some("deliver") {
                 tiempos::salir(gate_deliver::ejecutar(&args[1..], false));
@@ -897,19 +729,10 @@ fn main() {
                 tiempos::salir(gate_deliver::inherited(&args[1..]));
             }
         }
-        // RUST-31: `notice --payload-json` enables bridge mode (same signature).
-        "notice" => {
-            let args = remaining(&matches, subcommand);
-            if args.iter().any(|a| a == "--payload-json") {
-                tiempos::salir(notice::run(&args));
-            }
-        }
-        // RUST-42: `gate_cola --payload-json` enables bridge mode (same signature).
+
+        // RUST-42: `gate_cola paso|ejecutar` is native (no bridge).
         "gate_cola" => {
             let args = remaining(&matches, subcommand);
-            if args.iter().any(|a| a == "--payload-json") {
-                tiempos::salir(gate_cola::ejecutar(&args));
-            }
             // GATE-PASO: the queue moves by one native step, no drainer waits.
             if args.first().is_some_and(|a| a == "paso") {
                 tiempos::salir(gate_paso::run(&args[1..]));
@@ -920,38 +743,24 @@ fn main() {
                 tiempos::salir(gate_ejecutar::run(&args));
             }
         }
-        // RUST-55: `sesiones` is native (registry verbs and bridge mode).
+        // RUST-55: `sesiones` is native (registry verbs).
         "sesiones" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(sesiones::run(&args));
         }
-        // RUST-91B: `store` is the native opencode store reads (bridge only).
-        "store" => {
-            let args = remaining(&matches, subcommand);
-            tiempos::salir(store::run(&args));
-        }
+
         // RUST-55: `wake` is fully native; no shape routes to Python.
         "wake" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(wake::run(&args));
         }
-        // RUST-43: `rules --payload-json` enables bridge mode (same signature).
-        "rules" => {
-            let args = remaining(&matches, subcommand);
-            if args.iter().any(|a| a == "--payload-json") {
-                tiempos::salir(rules::ejecutar(&args));
-            }
-        }
+
         // PANEL-SOLO-GLOBAL: `panel` is the native live global view.
         "panel" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(panel_live::run(&args));
         }
-        // RUST-84B: `signatures` is native bridge mode only.
-        "signatures" => {
-            let args = remaining(&matches, subcommand);
-            tiempos::salir(signatures::run(&args));
-        }
+
         // RUST-84A-1: `check_report` is native end to end.
         "check_report" => {
             let args = remaining(&matches, subcommand);
@@ -976,23 +785,12 @@ fn main() {
             let args = remaining(&matches, subcommand);
             tiempos::salir(metricas::run(&args));
         }
-        // RUST-81: `pulso foto|...` is native over a drained payload.
-        "pulso" => {
-            let args = remaining(&matches, subcommand);
-            tiempos::salir(pulso::run(&args));
-        }
-        // RUST-84C: `observar` is native bridge mode (same signature).
-        "observar" => {
-            let args = remaining(&matches, subcommand);
-            tiempos::salir(observar::run(&args));
-        }
-        // RUST-12: `config show` is native; the rest of `config` stays in
-        // Python until its ticket. RUST-93B4: `--payload-json` serves the
-        // gate bridge (`board_gate.valores`).
+
+        // RUST-12: `config show` is native; `gate-values` serves the shell guard.
         "config" => {
             let args = remaining(&matches, subcommand);
-            if args.iter().any(|a| a == "--payload-json") {
-                tiempos::salir(config::puente(&args));
+            if args.first().is_some_and(|a| a == "gate-values") {
+                tiempos::salir(config::gate_values(&args[1..]));
             }
             if args.first().is_some_and(|a| a == "show") {
                 tiempos::salir(config::mostrar(&args[1..]));
@@ -1014,15 +812,13 @@ fn main() {
             let args = remaining(&matches, subcommand);
             tiempos::salir(alarma::run(&args));
         }
-        // RUST-52: `lanzables --json` is native; `--payload-json` serves
-        // the Python bridges.
+        // RUST-52: `lanzables --json` is native.
         "lanzables" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(lanzables::run(&args));
         }
         // PY-CUT-LAUNCHER-BOARD: the background cost ledger is native
-        // (`resumen` aggregates, `anotar` appends, `--payload-json`
-        // serves the Python callers through `costo.anotar`).
+        // (`resumen` aggregates, `anotar` appends).
         "costo_fondo" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(costo_fondo::run(&args));
@@ -1048,7 +844,7 @@ fn main() {
             tiempos::salir(motor::run(&args));
         }
         // RUST-30: `inbox send|leer|ack|check` es nativo y es el único escritor
-        // de `inbox/*.md`. El modo `--payload-json` atiende a los puentes Python.
+        // de `inbox/*.md`.
         // Other actions (`hook`, `pending`, `registrar`, `relevada`)
         // still live in Python and fall through to the router.
         // `inbox lanzar` is native (RUST-91A-LANZADOR).
@@ -1146,25 +942,4 @@ fn main() {
     };
     eprintln!("error: unrecognized subcommand '{detalle}'\n\nUsage: relay [COMMAND]\n\nFor more information, try '--help'.");
     tiempos::salir(2);
-}
-
-#[cfg(test)]
-mod tests_payload_stdin {
-    use super::payload_de_stdin;
-
-    fn v(xs: &[&str]) -> Vec<String> {
-        xs.iter().map(|x| (*x).to_string()).collect()
-    }
-
-    #[test]
-    fn dash_reads_the_payload_from_stdin() {
-        let args = payload_de_stdin(v(&["--payload-json", "-"]), &b"{\"op\":\"x\"}"[..]);
-        assert_eq!(args, v(&["--payload-json", "{\"op\":\"x\"}"]));
-    }
-
-    #[test]
-    fn inline_payload_is_left_alone() {
-        let args = payload_de_stdin(v(&["--payload-json", "{}"]), &b"ignored"[..]);
-        assert_eq!(args, v(&["--payload-json", "{}"]));
-    }
 }

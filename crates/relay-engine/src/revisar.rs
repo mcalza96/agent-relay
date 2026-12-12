@@ -137,70 +137,67 @@ pub fn frenos(recibos: &[Recibo]) -> Vec<String> {
         .collect()
 }
 
-fn texto(valor: Option<&Value>) -> Option<String> {
-    valor.and_then(Value::as_str).map(str::to_string)
+/// A validated review ready to write on the receipt.
+#[derive(Debug)]
+pub struct RevisionLista {
+    pub revision: Value,
+    pub ticket: Option<String>,
 }
 
-/// `request.review`: validates and authorizes a `revisar` call over the
-/// gathered receipt and launch record. Returns the revision to write, or
-/// the recipe as `{error}`.
-pub fn op_review(payload: &Value) -> Result<Value, String> {
-    let id = texto(payload.get("id")).unwrap_or_default();
-    let veredicto = texto(payload.get("veredicto")).unwrap_or_default();
-    let motivo = texto(payload.get("motivo")).unwrap_or_default();
-    if let Err(receta) = validar(&veredicto, motivo.trim()) {
-        return Ok(serde_json::json!({"error": receta}));
+/// `request.review` as a direct call: validates and authorizes a
+/// `revisar` call over the gathered receipt and launch record. `Err`
+/// carries the recipe the caller surfaces.
+#[allow(clippy::too_many_arguments)]
+pub fn review(
+    id: &str,
+    veredicto: &str,
+    motivo: &str,
+    por: &str,
+    dueno: Option<&str>,
+    po_buzon: &str,
+    es_pm: bool,
+    tiene_recibo: bool,
+    commit: Option<&str>,
+    ticket: Option<&str>,
+) -> Result<RevisionLista, String> {
+    validar(veredicto, motivo.trim())?;
+    autorizar(por, dueno, po_buzon, es_pm, id)?;
+    if !tiene_recibo {
+        return Err(format!("{id}: sin entrega registrada; no se puede revisar"));
     }
-    let buzon = texto(payload.get("por")).unwrap_or_default();
-    let dueno = texto(payload.get("dueno"));
-    let po_buzon = texto(payload.get("po_buzon")).unwrap_or_default();
-    let es_pm = payload
-        .get("es_pm")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if let Err(receta) = autorizar(&buzon, dueno.as_deref(), &po_buzon, es_pm, &id) {
-        return Ok(serde_json::json!({"error": receta}));
-    }
-    if !payload
-        .get("tiene_recibo")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        return Ok(
-            serde_json::json!({"error": format!("{id}: sin entrega registrada; no se puede revisar")}),
-        );
-    }
-    let commit = texto(payload.get("commit"));
-    let Some(commit) = commit.filter(|c| !c.is_empty()) else {
-        return Ok(
-            serde_json::json!({"error": format!("{id}: el recibo no tiene commit entregado; no se puede revisar")}),
-        );
+    let commit = commit.filter(|c| !c.is_empty());
+    let Some(commit) = commit else {
+        return Err(format!(
+            "{id}: el recibo no tiene commit entregado; no se puede revisar"
+        ));
     };
     if veredicto == "devuelve" {
-        let ticket = texto(payload.get("ticket")).unwrap_or_default();
+        let ticket = ticket.unwrap_or_default();
         if ticket.is_empty() {
-            return Ok(
-                serde_json::json!({"error": format!("{id}: sin ticket; no se puede imprimir el returned")}),
-            );
+            return Err(format!(
+                "{id}: sin ticket; no se puede imprimir el returned"
+            ));
         }
-        return Ok(serde_json::json!({
-            "revision": {"veredicto": veredicto, "commit": commit, "por": buzon,
-                         "motivo": motivo.trim()},
-            "ticket": ticket,
-        }));
+        return Ok(RevisionLista {
+            revision: serde_json::json!({
+                "veredicto": veredicto, "commit": commit, "por": por,
+                "motivo": motivo.trim(),
+            }),
+            ticket: Some(ticket.to_string()),
+        });
     }
-    Ok(serde_json::json!({
-        "revision": {"veredicto": veredicto, "commit": commit, "por": buzon,
-                     "motivo": motivo.trim()},
-    }))
+    Ok(RevisionLista {
+        revision: serde_json::json!({
+            "veredicto": veredicto, "commit": commit, "por": por,
+            "motivo": motivo.trim(),
+        }),
+        ticket: None,
+    })
 }
 
-/// `request.review_brakes`: the PM brakes over the gathered receipts.
-pub fn op_review_brakes(payload: &Value) -> Result<Value, String> {
-    let recibos: Vec<Recibo> = payload
-        .get("recibos")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().map(recibo_de).collect())
-        .unwrap_or_default();
-    Ok(serde_json::json!({"frenos": frenos(&recibos)}))
+/// `request.review_brakes` as a direct call: the PM brakes over the
+/// gathered receipts (JSON rows).
+pub fn frenos_sobre(recibos: &[Value]) -> Vec<String> {
+    let recibos: Vec<Recibo> = recibos.iter().map(recibo_de).collect();
+    frenos(&recibos)
 }

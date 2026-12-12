@@ -9,7 +9,6 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use serde_json::{json, Value};
 use thiserror::Error;
 
 /// What can go wrong while reading the pid directory.
@@ -83,50 +82,4 @@ pub fn filtrar(
         }
     }
     adoptadas
-}
-
-/// Bridge op `adoptar.filtrar`: same adoption over a JSON payload.
-///
-/// Expects `{candidatos: [{sesion, pid}], vivos: {pid: bool},
-/// conocidos: [...]}` and answers `{adoptadas: [...]}`.
-pub fn op_filtrar(payload: &Value) -> Result<Value, String> {
-    let mut candidatos = Vec::new();
-    if let Some(lista) = payload.get("candidatos").and_then(Value::as_array) {
-        for item in lista {
-            let sesion = item
-                .get("sesion")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let pid = item.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
-            if !sesion.is_empty() && pid > 0 {
-                candidatos.push(Candidato { sesion, pid });
-            }
-        }
-    }
-    let vivos: std::collections::HashMap<u32, bool> = payload
-        .get("vivos")
-        .and_then(Value::as_object)
-        .map(|m| {
-            m.iter()
-                .filter_map(|(k, v)| Some((k.parse::<u32>().ok()?, v.as_bool()?)))
-                .collect()
-        })
-        .unwrap_or_default();
-    let conocidos: Vec<String> = payload
-        .get("conocidos")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let adoptadas = filtrar(
-        &candidatos,
-        &|pid| vivos.get(&pid).copied().unwrap_or(false),
-        &conocidos,
-    );
-    Ok(json!({"adoptadas": adoptadas}))
 }

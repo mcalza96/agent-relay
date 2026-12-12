@@ -8,8 +8,8 @@
 use crate::delivery_check::{estimate_notice, rules, Delivery};
 use crate::launch_check::ticket_of;
 use crate::proyeccion::tickets::archivos_ticket;
-use relay_git::arbol::{Git, GitCli};
-use serde_json::{json, Value};
+use relay_git::arbol::Git;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// The identity card a launch writes in the worktree's gitdir.
@@ -163,33 +163,6 @@ pub fn validate(
     Ok((entry, sha, errors, avisos))
 }
 
-/// `delivery.validate`: `{entry, commit, cwd, casa?}` →
-/// `{refusal}` or `{entry, sha, errors, avisos}`.
-pub fn op_validate(payload: &Value) -> Result<Value, String> {
-    let need = |k: &str| {
-        payload
-            .get(k)
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("delivery.validate: missing `{k}`"))
-    };
-    let entry = payload.get("entry").cloned().unwrap_or(Value::Null);
-    let casa = payload.get("casa").and_then(Value::as_str).map(Path::new);
-    Ok(
-        match validate(
-            &GitCli,
-            entry,
-            need("commit")?,
-            Path::new(need("cwd")?),
-            casa,
-        ) {
-            Ok((entry, sha, errors, avisos)) => {
-                json!({"entry": entry, "sha": sha, "errors": errors, "avisos": avisos})
-            }
-            Err(refusal) => json!({"refusal": refusal}),
-        },
-    )
-}
-
 /// The receipt already delivered for `sha`, `None` when there is none yet
 /// (`_recibo_previo`): the launch receipt (no commit) is completed, not a
 /// delivery; another commit is refused.
@@ -206,17 +179,6 @@ pub fn prior(inbox: &Path, id: &str, sha: &str) -> Result<Option<Value>, String>
         Some(Value::String(c)) if c == sha => Ok(Some(old)),
         Some(_) => Err("el pedido ya tiene otro commit entregado".to_string()),
     }
-}
-
-/// `delivery.prior`: `{root, id, sha}` → `{prior}` or `{refusal}`.
-pub fn op_prior(payload: &Value) -> Result<Value, String> {
-    let text = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or("");
-    Ok(
-        match prior(Path::new(text("root")), text("id"), text("sha")) {
-            Ok(old) => json!({"prior": old}),
-            Err(refusal) => json!({"refusal": refusal}),
-        },
-    )
 }
 
 /// The earlier attempts of the ticket a retry delivery supersedes
@@ -255,26 +217,4 @@ pub fn superseded(inbox: &Path, entry: &Value, id: &str, records: &[Value]) -> V
         })
         .cloned()
         .collect()
-}
-
-/// `delivery.superseded`: `{root, entry, id, records}` → `{records}`.
-pub fn op_superseded(payload: &Value) -> Result<Value, String> {
-    let root = payload.get("root").and_then(Value::as_str).unwrap_or("");
-    let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
-    let entry = payload.get("entry").cloned().unwrap_or(Value::Null);
-    let records = payload
-        .get("records")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    Ok(json!({"records": superseded(Path::new(root), &entry, id, &records)}))
-}
-
-/// `delivery.live_entry`: `{entry}` → `{entry}` or `{refusal}` (`pedido_vivo`).
-pub fn op_live_entry(payload: &Value) -> Result<Value, String> {
-    let entry = payload.get("entry").cloned().unwrap_or(Value::Null);
-    Ok(match live_entry(entry) {
-        Ok(entry) => json!({"entry": entry}),
-        Err(refusal) => json!({"refusal": refusal}),
-    })
 }

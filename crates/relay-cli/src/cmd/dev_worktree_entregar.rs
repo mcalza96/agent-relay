@@ -16,7 +16,7 @@
 use crate::args::flag;
 use relay_engine::consumidor::ahora_iso;
 use relay_engine::delivery::{self};
-use relay_engine::delivery_check::{op_quick, op_reglas};
+use relay_engine::delivery_check::{quick, reglas, Reglas};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::merge_encolar::despertar_drenador;
 use relay_gate::{cola_io, delivery as puerta, evidencia};
@@ -135,19 +135,11 @@ fn entregar(
     if !errores.is_empty() {
         return Err(errores.join("\n"));
     }
-    let rapidas = op_quick(&json!({"project": project, "directory": dir}))?;
-    if !rapidas.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-        let detalle = rapidas
-            .get("output")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        let fase = rapidas.get("phase").and_then(Value::as_str).unwrap_or("?");
-        if rapidas
-            .get("timeout")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
+    let rapidas = quick(&project, &dir)?;
+    if !rapidas.ok {
+        let detalle = rapidas.output.trim();
+        let fase = rapidas.phase.as_deref().unwrap_or("?");
+        if rapidas.timeout {
             return Err(format!(
                 "entrega rechazada: fase rápida excedió el tope ({fase}):\n{detalle}. {SUFIJO}"
             ));
@@ -157,28 +149,40 @@ fn entregar(
         ));
     }
     let base = texto(&entry, "base").to_string();
-    let reglas = op_reglas(&json!({"project": project, "base": base, "sha": sha,
-                                   "directory": texto(&entry, "directory")}))?;
-    for aviso in reglas
-        .get("avisos")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-    {
-        if let Some(a) = aviso.as_str() {
-            println!("{a}");
-        }
+    let dir_texto = texto(&entry, "directory").to_string();
+    let dir_ref = if dir_texto.is_empty() {
+        &project
+    } else {
+        Path::new(&dir_texto)
+    };
+    let reglas = reglas(&project, &base, &sha, Some(dir_ref))?;
+    let (reglas_avisos, es_roja_timeout, tope_txt, rechazo_txt, fallos_txt) = match &reglas {
+        Reglas::Pasa { avisos } => (avisos.clone(), None, String::new(), None, Vec::new()),
+        Reglas::Expiro { avisos, tope_s } => (
+            avisos.clone(),
+            Some(()),
+            tope_s.to_string(),
+            None,
+            Vec::new(),
+        ),
+        Reglas::Rechazo {
+            motivo,
+            fallos,
+            avisos,
+        } => (
+            avisos.clone(),
+            None,
+            String::new(),
+            Some(motivo.clone()),
+            fallos.clone(),
+        ),
+    };
+    for aviso in &reglas_avisos {
+        println!("{aviso}");
     }
-    if !reglas.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-        if reglas
-            .get("timeout")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
-            let tope = reglas
-                .get("tope_s")
-                .map(|t| t.to_string())
-                .unwrap_or("?".into());
+    if es_roja_timeout.is_some() || rechazo_txt.is_some() {
+        if es_roja_timeout.is_some() {
+            let tope = tope_txt;
             if revisar {
                 return Err(format!(
                     "entrega no verificada: reglas excedieron el tope de {tope} s; \
@@ -207,21 +211,9 @@ fn entregar(
             );
             return Ok(recibo);
         }
-        let refusal = reglas
-            .get("refusal")
-            .and_then(Value::as_str)
-            .unwrap_or("entrega rechazada: reglas en rojo")
-            .to_string();
-        let fallos: Vec<String> = reglas
-            .get("fallos")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let refusal =
+            rechazo_txt.unwrap_or_else(|| "entrega rechazada: reglas en rojo".to_string());
+        let fallos = fallos_txt;
         if revisar || fallos.is_empty() {
             return Err(refusal);
         }

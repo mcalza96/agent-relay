@@ -9,7 +9,7 @@
 
 #![forbid(unsafe_code)]
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// Rol canónico: un solo rol por capitalización (`PO` y `po` son el mismo).
 fn rol_normalizado(rol: &Value) -> String {
@@ -148,90 +148,6 @@ pub fn reparar_una(
             buzon: (!buzon.is_empty()).then(|| buzon.to_string()),
         })
         .collect()
-}
-
-/// `registro.reparar`: decide sobre un lote de candidatas.
-///
-/// Carga: `hash` actual, `propio` (harness de la config), `registro`
-/// (`.pm-sessions.json`), `recibos` (ids de sesión de los pedidos
-/// lanzados), `filas` (filas de sesión vivas), `declarados`
-/// (`{buzon: [roles]}` para el alta sin filas) y `candidatas`
-/// (`[{sesion, buzon}]`; el harness se lee del propio registro).
-/// Responde `{"reparar": [...]}`.
-pub fn op_reparar(payload: &Value) -> Result<Value, String> {
-    let actual = payload
-        .get("hash")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let propio = payload
-        .get("propio")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let registro = payload.get("registro").cloned().unwrap_or(Value::Null);
-    let recibos: Vec<String> = payload
-        .get("recibos")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|r| {
-                    r.as_str()
-                        .map(str::to_string)
-                        .or_else(|| texto(r, "session"))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let filas: Vec<Value> = payload
-        .get("filas")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let candidatas = payload
-        .get("candidatas")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut reparar = Vec::new();
-    for candidata in &candidatas {
-        let sesion = texto(candidata, "sesion").unwrap_or_default();
-        let buzon = texto(candidata, "buzon").unwrap_or_default();
-        let harness = registro
-            .get(&buzon)
-            .and_then(|e| e.get("harness"))
-            .and_then(Value::as_str)
-            .unwrap_or(&propio)
-            .to_string();
-        let declarados: Vec<String> = payload
-            .get("declarados")
-            .and_then(|d| d.get(&buzon))
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(|r| r.trim().to_lowercase())
-                    .filter(|r| !r.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
-        reparar.extend(
-            reparar_una(
-                &sesion,
-                &buzon,
-                &harness,
-                &propio,
-                &actual,
-                &registro,
-                &recibos,
-                &filas,
-                &declarados,
-            )
-            .into_iter()
-            .map(|r| json!({"sesion": r.sesion, "rol": r.rol, "buzon": r.buzon})),
-        );
-    }
-    Ok(json!({"reparar": reparar}))
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! `relay status` (RUST-70-STATUS): the board as a native command.
 //!
 //! `marcar|reactivar|alta|depende|reasignar|revisar|migrar|sincronizar|sin-retroceso`
-//! with the Python flags, plus `--payload-json` bridge ops for the Python
+//! with the Python flags.
 //! readers that stay alive (`reportado`, `tiene_fila`, `hay_status`,
 //! `ticket_de_pedido`, `lane`, `filas_derivadas`, `alta`).
 //!
@@ -250,9 +250,6 @@ pub(crate) fn cmd_migrar(gestion: &Path) -> i32 {
 
 /// `0` on success, `1` on flagged rows, `2` on misuse.
 pub fn run(args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--payload-json") {
-        return crate::status_puente::puente(args);
-    }
     let Some(sub) = args.first().map(String::as_str) else {
         return uso();
     };

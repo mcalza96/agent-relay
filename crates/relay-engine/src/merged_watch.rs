@@ -11,10 +11,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use relay_core::ids::{NumeroPr, PedidoId, Sha};
-use relay_core::GitHub;
-use relay_git::{GhCli, Git, GitCli};
+use relay_git::Git;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use thiserror::Error;
 
 /// `gh` calls per pass: with the forge double, 100 open PRs cost at most one
@@ -351,108 +350,4 @@ impl Watcher {
         }
         Some(first.to_string())
     }
-}
-
-fn is_transient(detail: &str) -> bool {
-    detail.to_lowercase().contains("rate limit")
-}
-
-/// Production forge: `gh api repos/{name}/pulls/{n}`.
-struct GhForge {
-    repo: String,
-    name: String,
-}
-
-impl Forge for GhForge {
-    fn view(&mut self, pr: NumeroPr) -> Result<PrView, ForgeError> {
-        let route = format!("repos/{}/pulls/{}", self.name, pr.get());
-        let raw = GhCli.api(&self.repo, &route).map_err(|d| {
-            if is_transient(&d) {
-                ForgeError::Transient(d)
-            } else {
-                ForgeError::Hard(d)
-            }
-        })?;
-        let value: Value =
-            serde_json::from_str(&raw).map_err(|_| ForgeError::Hard("invalid PR answer".into()))?;
-        PrView::from_rest(&value).ok_or_else(|| ForgeError::Hard("invalid PR answer".into()))
-    }
-}
-
-/// Bridge op `pr.watch_merged`.
-///
-/// Payload: `{"repo": DIR, "base": "main", "tick": N, "state": PATH,
-/// "watched": [{"request": ID, "pr": N, "heads": [SHA, ...]}]}`.
-/// Answer: `{"merged": [{"request": ID, "pr": N, "sha": SHA}], "queries": N}`.
-pub fn op_watch_merged(payload: &Value) -> Result<Value, String> {
-    let repo = payload
-        .get("repo")
-        .and_then(Value::as_str)
-        .ok_or("pr.watch_merged: payload needs {\"repo\": DIR}")?;
-    let base = payload
-        .get("base")
-        .and_then(Value::as_str)
-        .unwrap_or("main");
-    let tick = payload.get("tick").and_then(Value::as_u64).unwrap_or(0);
-    let state_path = payload
-        .get("state")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
-    let list = payload
-        .get("watched")
-        .and_then(Value::as_array)
-        .ok_or("pr.watch_merged: payload needs {\"watched\": [...]}")?;
-    if list.is_empty() {
-        return Ok(json!({"merged": [], "queries": 0}));
-    }
-    let name = GhCli.repo_visto(repo).map_err(|d| {
-        let prefix = if is_transient(&d) { "transient: " } else { "" };
-        format!("{prefix}gh config --get remote.origin.url: {d}")
-    })?;
-    let mut watched = Vec::new();
-    for item in list {
-        let request = item
-            .get("request")
-            .and_then(Value::as_str)
-            .ok_or("pr.watch_merged: watched item without {\"request\"}")?;
-        let pr = item
-            .get("pr")
-            .and_then(Value::as_u64)
-            .ok_or("pr.watch_merged: watched item without {\"pr\"}")?;
-        let heads: Vec<Sha> = item
-            .get("heads")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .filter_map(|s| Sha::nuevo(s.to_string()).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        watched.push(Watched {
-            request: PedidoId::nuevo(request.to_string()).map_err(|e| e.to_string())?,
-            pr: NumeroPr::nuevo(pr).map_err(|e| e.to_string())?,
-            heads,
-            repo: PathBuf::from(repo),
-        });
-    }
-    let mut watcher = match &state_path {
-        Some(path) => Watcher::load(path, QUERY_BUDGET, TRANSIENT_BACKOFF),
-        None => Watcher::new(QUERY_BUDGET, TRANSIENT_BACKOFF),
-    };
-    let mut forge = GhForge {
-        repo: repo.to_string(),
-        name,
-    };
-    let output = watcher.tick(tick, &watched, &mut forge, &GitCli, base);
-    if let Some(path) = &state_path {
-        watcher.save(path)?;
-    }
-    let merged: Vec<Value> = output
-        .merged
-        .iter()
-        .map(|m| json!({"request": m.request.to_string(), "pr": m.pr.get(), "sha": m.sha.as_str()}))
-        .collect();
-    Ok(json!({"merged": merged, "queries": output.queries}))
 }

@@ -1,8 +1,7 @@
 //! `relay pendientes` (RUST-70-STATUS): read-only projection of the pending work.
 //!
 //! `relay pendientes [PROYECTO] [--buzon BUZON]` prints what the code already
-//! derives, for the PO or one PM, without writing anything. `--payload-json`
-//! serves the two bridge ops the wakers use (`bloque`, `texto`).
+//! derives, for the PO or one PM, without writing anything.
 //!
 //! Intentional differences with `board/pending.py`: the `[pendientes]`
 //! drop hint now reads `relay status marcar` (native); line-quiet rows and
@@ -17,7 +16,6 @@ use std::path::{Path, PathBuf};
 use relay_board::reunir;
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_engine::{vida, vida_lecturas};
-use serde_json::{json, Value};
 
 pub(crate) fn uso() -> i32 {
     eprintln!("uso: relay pendientes [PROYECTO] [--buzon BUZON]");
@@ -156,56 +154,26 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
     }
     let casa = crate::lanzables::casa_de(args);
     let memo = crate::lanzables::memo_de(args);
-    let mut carga = json!({
-        "op": "plan.lanzables",
-        "gestion": gestion.to_string_lossy(),
-        "casa": casa.to_string_lossy(),
-        "memo_dir": memo.to_string_lossy(),
-        "estados": estados,
-    });
-    if let Some(min) = relay_engine::lanzables::minutos_de_instante(Sistema.ahora().as_str()) {
-        carga["ahora_min"] = min.into();
-    }
-    carga["ahora_epoch"] = ahora_epoch().into();
-    let Ok(valor) = relay_engine::puente::atender(&carga) else {
-        return Vec::new();
+    let entrada = relay_engine::proyeccion::Entrada {
+        gestion,
+        casa: Some(&casa),
+        ahora_min: relay_engine::lanzables::minutos_de_instante(Sistema.ahora().as_str()),
+        ahora_epoch: Some(ahora_epoch()),
+        memo_dir: &memo,
+        registros_linea: None,
+        estados: Some(estados),
     };
-    valor
-        .get("filas")
-        .and_then(|v| v.as_array())
-        .map(|fs| {
-            fs.iter()
-                .map(|f| Lanz {
-                    ticket: f
-                        .get("ticket")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    pm: f
-                        .get("pm")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    motivo: f.get("motivo").and_then(|v| v.as_str()).map(str::to_string),
-                    linea: f.get("linea").and_then(|v| v.as_str()).map(str::to_string),
-                    files: f
-                        .get("files")
-                        .and_then(|v| v.as_array())
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|x| x.as_str().map(str::to_string))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    epic: f
-                        .get("epic")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                })
-                .collect()
+    relay_engine::proyeccion::lanzables(&entrada)
+        .into_iter()
+        .map(|f| Lanz {
+            ticket: f.ticket,
+            pm: f.pm.unwrap_or_default(),
+            motivo: f.motivo,
+            linea: f.linea,
+            files: f.files,
+            epic: String::new(),
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 pub(crate) struct Abierta {
@@ -216,53 +184,30 @@ pub(crate) struct Abierta {
 }
 
 pub(crate) fn abiertas_de(root: &Path) -> Vec<(Abierta, String)> {
-    // (row, pm): `plan.entregas_abiertas` answers in-process.
-    let carga = json!({"op": "plan.entregas_abiertas", "root": root.to_string_lossy()});
-    let Ok(respuesta) = relay_engine::puente::atender(&carga) else {
-        return Vec::new();
-    };
-    respuesta
-        .get("abiertas")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|e| {
-                    let (pid, datos, pm, ticket) = match e {
-                        Value::Array(a) => (
-                            a.first()?.as_str().unwrap_or("").to_string(),
-                            a.get(2)?.clone(),
-                            a.get(3)?.as_str().unwrap_or("").to_string(),
-                            a.get(4)?.as_str().unwrap_or("").to_string(),
-                        ),
-                        Value::Object(m) => (
-                            m.get("id")?.as_str().unwrap_or("").to_string(),
-                            m.get("datos")?.clone(),
-                            m.get("pm")?.as_str().unwrap_or("").to_string(),
-                            m.get("ticket")?.as_str().unwrap_or("").to_string(),
-                        ),
-                        _ => return None,
-                    };
-                    Some((
-                        Abierta {
-                            pid,
-                            status: datos
-                                .get("status")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                            ticket,
-                            linea: datos
-                                .get("linea")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                        },
-                        pm,
-                    ))
-                })
-                .collect()
+    relay_engine::proyeccion::entregas_abiertas(root)
+        .into_iter()
+        .map(|e| {
+            (
+                Abierta {
+                    pid: e.pid,
+                    status: e
+                        .datos
+                        .get("status")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    ticket: e.ticket.unwrap_or_default(),
+                    linea: e
+                        .datos
+                        .get("linea")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                },
+                e.pm.unwrap_or_default(),
+            )
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 pub(crate) fn noleidos_de(root: &Path, buzon: &str) -> Vec<(String, String, String)> {
@@ -287,9 +232,6 @@ pub(crate) fn orden_drop(gestion: &Path, ticket: &str) -> String {
 
 /// `0` always (read-only); `2` on misuse.
 pub fn run(args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--payload-json") {
-        return super::pendientes_puente::puente(args);
-    }
     let mut proyecto: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
@@ -324,14 +266,7 @@ pub fn run(args: &[String]) -> i32 {
     let ahora = ahora_epoch();
     print!(
         "{}",
-        super::pendientes_puente::texto_pendientes(
-            &root,
-            &gestion,
-            buzon.trim(),
-            &hoy,
-            ahora,
-            args
-        )
+        texto_pendientes(&root, &gestion, buzon.trim(), &hoy, ahora, args)
     );
     0
 }
@@ -376,4 +311,65 @@ pub fn estado(args: &[String]) -> i32 {
 fn uso_estado() -> i32 {
     eprintln!("uso: relay estado [INBOX|GESTION|PROYECTO] [--rol R]");
     2
+}
+
+/// The read-only pending-work text for one mailbox (PO or one PM).
+pub(crate) fn texto_pendientes(
+    root: &Path,
+    gestion: &Path,
+    buzon: &str,
+    hoy: &str,
+    ahora: f64,
+    args: &[String],
+) -> String {
+    let lanz = gather_lanzables(gestion, args);
+    // Board rows: (epic, ticket, cells); derivados graft `estado_derivado`
+    // like `mailbox._filas_status` so plans count main like Python.
+    let tablero = crate::status::tablero_de(gestion);
+    let mut filas_tab: Vec<(String, String, Vec<String>)> = Vec::new();
+    for (ruta, _, celdas) in &tablero.filas {
+        let epic = ruta
+            .parent()
+            .and_then(|q| q.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let ticket = celdas.first().cloned().unwrap_or_default();
+        let ticket = ticket.split_whitespace().next().unwrap_or("").to_string();
+        // Header and separator rows carry no ticket (old `TICKET_RE.match`).
+        if ticket.is_empty()
+            || ticket.to_lowercase() == "ticket"
+            || !ticket
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphanumeric())
+        {
+            continue;
+        }
+        filas_tab.push((epic, ticket, celdas.clone()));
+    }
+    let mut derivados: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for (_, ticket, celdas) in &filas_tab {
+        if derivados.contains_key(ticket) {
+            continue;
+        }
+        let celda = celdas.get(3).map_or("", String::as_str);
+        let (derivado, _) = reunir::derivar_ticket(&tablero, ticket, celda, &|t| {
+            relay_board::partes::partes(gestion, t).len()
+        });
+        derivados.insert(ticket.clone(), derivado);
+    }
+    let es_po = buzon == "PO" || buzon.ends_with("/PO") || buzon == "po";
+    if es_po {
+        crate::pendientes_secciones::seccion_po(
+            gestion, root, hoy, ahora, &lanz, &filas_tab, &derivados,
+        )
+        .join("\n")
+            + "\n"
+    } else {
+        let abiertas = abiertas_de(root);
+        let noleidos = noleidos_de(root, buzon);
+        crate::pendientes_secciones::seccion_pm(gestion, buzon, &lanz, &abiertas, &noleidos)
+            .join("\n")
+            + "\n"
+    }
 }

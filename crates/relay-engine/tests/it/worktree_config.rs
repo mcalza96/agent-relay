@@ -5,11 +5,10 @@
 //! Full answers are pinned as inline `insta` snapshots; the broken-config
 //! recipes only assert their shape (they carry the tempdir path).
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::firma_ops::{op_policy, op_sign};
-use relay_engine::ops_worktree::{buzones_op, config_valida_op, topes_op};
-use serde_json::{json, Value};
+use relay_config::topes::LINEA_QUIETA_MIN;
+use relay_engine::ops_worktree::{buzones, config_valida, topes, SEG_POR_MIN};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
@@ -43,184 +42,69 @@ fn gestion(toml: Option<&str>, legado: Option<&str>) -> (TempDir, PathBuf, PathB
     (guard, gestion, inbox)
 }
 
-fn texto(respuesta: &Value, clave: &str) -> String {
-    respuesta
-        .get(clave)
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
-}
-
 #[test]
 fn buzones_sin_config_dan_los_historicos() {
     let (_g, _gestion, inbox) = gestion(None, None);
-    let base = inbox.to_string_lossy().to_string();
-    insta::assert_snapshot!(serde_json::to_string_pretty(&buzones_op(&json!({"base": base}))).unwrap(), @r#"
-    {
-      "buzones": {
-        "po": "PO",
-        "tecnica": "claude"
-      }
-    }
-    "#);
-    assert_eq!(
-        buzones_op(&json!({"base": base, "rol": "po"})),
-        json!({"buzon": "PO"})
-    );
-    assert_eq!(
-        buzones_op(&json!({"base": base, "rol": "urgencias"})),
-        json!({"buzon": Value::Null})
-    );
+    let mapa = buzones(&inbox).unwrap();
+    assert_eq!(mapa.get("po").map(String::as_str), Some("PO"));
+    assert_eq!(mapa.get("tecnica").map(String::as_str), Some("claude"));
+    assert_eq!(mapa.get("urgencias"), None);
 }
 
 #[test]
 fn buzones_con_config_leen_los_declarados() {
     let (_g, _gestion, inbox) = gestion(Some(TOML_CONFIG), None);
-    let base = inbox.to_string_lossy().to_string();
-    insta::assert_snapshot!(serde_json::to_string_pretty(&buzones_op(&json!({"base": base}))).unwrap(), @r#"
-    {
-      "buzones": {
-        "po": "PO-test",
-        "tecnica": "tec-test"
-      }
-    }
-    "#);
-    assert_eq!(
-        texto(
-            &buzones_op(&json!({"base": base, "rol": "tecnica"})),
-            "buzon"
-        ),
-        "tec-test"
-    );
+    let mapa = buzones(&inbox).unwrap();
+    assert_eq!(mapa.get("po").map(String::as_str), Some("PO-test"));
+    assert_eq!(mapa.get("tecnica").map(String::as_str), Some("tec-test"));
 }
 
 #[test]
 fn topes_sin_config_dan_defaults_y_constantes() {
     let (_g, _gestion, inbox) = gestion(None, None);
-    let respuesta = topes_op(&json!({"base": inbox.to_string_lossy()}));
-    assert_eq!(
-        respuesta.get("topes"),
-        Some(&json!({
-            "ocupada_frescura_s": 900,
-            "reglas_entrega_s": 120,
-        }))
-    );
-    assert_eq!(
-        respuesta.get("constantes"),
-        Some(&json!({
-            "seg_por_min": 60.0,
-            "linea_quieta_min": 30.0,
-            "libro_gate_avisos_k": 20,
-        }))
-    );
+    let respuesta = topes(&inbox).unwrap();
+    assert_eq!(respuesta.ocupada_frescura_s, 900.0);
+    assert_eq!(respuesta.reglas_entrega_s, 120.0);
+    assert_eq!(SEG_POR_MIN, 60.0);
+    assert_eq!(LINEA_QUIETA_MIN, 30.0);
 }
 
 #[test]
 fn topes_con_config_aplican_toml_y_legado() {
     let (_g, _gestion, inbox) = gestion(Some(TOML_CONFIG), None);
-    insta::assert_snapshot!(serde_json::to_string_pretty(&topes_op(&json!({"base": inbox.to_string_lossy()}))).unwrap(), @r#"
-    {
-      "constantes": {
-        "libro_gate_avisos_k": 20,
-        "linea_quieta_min": 30.0,
-        "seg_por_min": 60.0
-      },
-      "topes": {
-        "ocupada_frescura_s": 100,
-        "reglas_entrega_s": 45
-      }
-    }
-    "#);
+    let respuesta = topes(&inbox).unwrap();
+    assert_eq!(respuesta.ocupada_frescura_s, 100.0);
+    assert_eq!(respuesta.reglas_entrega_s, 45.0);
     let (_g, _gestion, inbox) = gestion(None, Some(r#"{"reglas_entrega_s": 33}"#));
-    let respuesta = topes_op(&json!({"base": inbox.to_string_lossy()}));
-    assert_eq!(
-        respuesta.pointer("/topes/reglas_entrega_s"),
-        Some(&json!(33))
-    );
-    assert_eq!(
-        respuesta.pointer("/topes/ocupada_frescura_s"),
-        Some(&json!(900))
-    );
+    let respuesta = topes(&inbox).unwrap();
+    assert_eq!(respuesta.reglas_entrega_s, 33.0);
+    assert_eq!(respuesta.ocupada_frescura_s, 900.0);
 }
 
 #[test]
 fn topes_invalidos_caen_al_default() {
     let toml = "[topes]\nreglas_entrega_s = true\n";
     let (_g, _gestion, inbox) = gestion(Some(toml), None);
-    let respuesta = topes_op(&json!({"base": inbox.to_string_lossy()}));
-    assert_eq!(
-        respuesta.pointer("/topes/reglas_entrega_s"),
-        Some(&json!(120))
-    );
+    let respuesta = topes(&inbox).unwrap();
+    assert_eq!(respuesta.reglas_entrega_s, 120.0);
 }
 
 #[test]
 fn config_rota_da_receta_en_una_linea() {
-    let (_g, gestion, inbox) = gestion(Some("esto no es toml [[[\n"), None);
-    let base = inbox.to_string_lossy().to_string();
-    let valida = config_valida_op(&json!({"base": base}));
-    let motivo = texto(&valida, "motivo");
+    let (_g, _gestion, inbox) = gestion(Some("esto no es toml [[[\n"), None);
+    let motivo = config_valida(&inbox).expect("motivo");
     assert!(motivo.contains("TOML roto"), "motivo: {motivo}");
     assert!(!motivo.contains('\n'), "motivo: {motivo}");
-    let error = texto(&buzones_op(&json!({"base": base, "rol": "po"})), "error");
+    let error = buzones(&inbox).unwrap_err();
     assert!(error.contains("TOML roto"), "error: {error}");
-    let project = gestion.to_string_lossy().to_string();
-    let policy = op_policy(&json!({"ui": true, "project": project})).unwrap();
-    assert!(
-        texto(&policy, "error").contains("TOML roto"),
-        "policy: {policy}"
-    );
-    let topes = topes_op(&json!({"base": base}));
-    assert!(
-        texto(&topes, "error").contains("TOML roto"),
-        "topes: {topes}"
-    );
+    let error = topes(&inbox).unwrap_err();
+    assert!(error.contains("TOML roto"), "topes: {error}");
 }
 
 #[test]
 fn config_valida_ok_sin_config_y_con_config() {
     let (_g, _gestion, inbox) = gestion(None, None);
-    assert_eq!(
-        config_valida_op(&json!({"base": inbox.to_string_lossy()})),
-        json!({"motivo": Value::Null})
-    );
+    assert_eq!(config_valida(&inbox), None);
     let (_g, _gestion, inbox) = gestion(Some(TOML_CONFIG), None);
-    assert_eq!(
-        config_valida_op(&json!({"base": inbox.to_string_lossy()})),
-        json!({"motivo": Value::Null})
-    );
-}
-
-#[test]
-fn policy_resuelve_project_desde_disco() {
-    let (_g, gestion, _inbox) = gestion(Some(TOML_CONFIG), None);
-    let project = gestion.to_string_lossy().to_string();
-    let ui = op_policy(&json!({"ui": true, "project": project})).unwrap();
-    assert_eq!(ui.get("roles"), Some(&json!(["po", "tecnica"])));
-    let sin_ui = op_policy(&json!({"ui": false, "project": project})).unwrap();
-    assert_eq!(sin_ui.get("roles"), Some(&json!(["tecnica"])));
-}
-
-#[test]
-fn sign_resuelve_buzones_desde_disco() {
-    let (_g, gestion, inbox) = gestion(Some(TOML_CONFIG), None);
-    let sha = "a".repeat(40);
-    let respuesta = op_sign(&json!({
-        "op": "request.sign",
-        "pr": 7,
-        "sha": sha,
-        "root": inbox.to_string_lossy(),
-        "project": gestion.to_string_lossy(),
-        "ui": true,
-        "frenos": [],
-        "filas": [],
-        "misma": {},
-        "sesion_por_buzon": {},
-    }))
-    .unwrap();
-    // No rows: the policy recipe (not a config error) proves the mailboxes
-    // and `merge_autoriza` resolved from disk.
-    let error = texto(&respuesta, "error");
-    assert!(error.contains("faltan aprobaciones"), "error: {error}");
-    assert!(error.contains("po, tecnica"), "error: {error}");
+    assert_eq!(config_valida(&inbox), None);
 }

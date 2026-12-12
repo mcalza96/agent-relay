@@ -626,12 +626,11 @@ fn pm_destination_and_ticket_situation_read_base_rows() {
     assert_eq!(situacion_ticket(&root, "T-1"), Situacion::Fuera);
 }
 
-/// Item 7 (`puente_ficha`, `puente_plan`): open deliveries list base rows
+/// Item 7 (direct plan readers): open deliveries list base rows
 /// (with their path) and an integrated line receipt closes its ticket.
 #[test]
 fn plan_readers_read_base_rows() {
-    use relay_engine::puente_ficha::plan_entregas_abiertas;
-    use relay_engine::puente_plan::plan_oportunidades;
+    use relay_engine::proyeccion::{cerrados_oportunidades, entregas_abiertas};
 
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("app");
@@ -671,37 +670,33 @@ fn plan_readers_read_base_rows() {
         json!({"ticket": "T-9", "pm": "PM-x"}),
     );
 
-    let abiertas = plan_entregas_abiertas(&json!({"root": root})).unwrap();
-    let lista = abiertas["abiertas"].as_array().unwrap();
+    let abiertas = entregas_abiertas(&root);
+    let pids: Vec<&str> = abiertas.iter().map(|e| e.pid.as_str()).collect();
+    assert!(abiertas.iter().any(|e| e.pid == "T-9--PM-x--1"), "{pids:?}");
     assert!(
-        lista.iter().any(|f| f[0] == json!("T-9--PM-x--1")),
-        "{abiertas}"
-    );
-    assert!(
-        lista.iter().any(|f| f[0] == json!("L-1--PM-x--1")
-            && f[1].as_str().is_some_and(|r| r.ends_with(".delivery"))),
-        "{abiertas}"
+        abiertas
+            .iter()
+            .any(|e| e.pid == "L-1--PM-x--1" && e.ruta.to_string_lossy().ends_with(".delivery")),
+        "{pids:?}"
     );
 
-    let out = plan_oportunidades(&json!({
-        "filas": [["epic-x", "T-1", ["pm/x", "—", "reported"]]],
-        "lineas": ["L"],
-        "root": root,
-        "gestion": gestion,
-    }))
-    .unwrap();
-    let cerrados = out["cerrados"].as_array().unwrap();
+    let filas = vec![(
+        "epic-x".to_string(),
+        "T-1".to_string(),
+        vec!["pm/x".to_string(), "—".to_string(), "reported".to_string()],
+    )];
+    let lineas = vec!["L".to_string()];
+    let cerrados = cerrados_oportunidades(&filas, &lineas, Some(&root), Some(&gestion));
     assert!(
-        cerrados.iter().any(|c| c == &json!("T-1")),
-        "integrated line receipt closes T-1: {out}"
+        cerrados.contains("T-1"),
+        "integrated line receipt closes T-1: {cerrados:?}"
     );
 }
 
-/// Item 7 (`reconciliar`, `leftover_lines`): the reconcile pass closes from
-/// a base row and a launched base row keeps its line alive.
+/// Item 7 (`reconciliar`): the reconcile pass closes from a base row
+/// (the `leftover_lines` half died with the bridge module in PUENTE).
 #[test]
-fn reconciliar_and_leftover_read_base_rows() {
-    use relay_engine::leftover_lines::line_has_live_request;
+fn reconciliar_reads_base_rows() {
     use relay_engine::reconciliar::{pasar, Efecto, Ejecutor, Vista};
     #[derive(Default)]
     struct Doble {
@@ -768,15 +763,13 @@ fn reconciliar_and_leftover_read_base_rows() {
             sha: sha.clone()
         }]
     );
-    assert!(line_has_live_request(&root, "L1", &BTreeSet::new()));
-    assert!(!line_has_live_request(&root, "otra", &BTreeSet::new()));
 }
 
 /// Item 7 (`launch_check`): a predecessor closed by a base receipt derives
 /// closed, and the mechanical check sees the attempt's head in the base.
 #[test]
 fn launch_check_reads_base_rows() {
-    use relay_engine::launch_check::{op_check_mecanico, refusal};
+    use relay_engine::launch_check::{check_mecanico, refusal};
 
     let d = tempfile::tempdir().unwrap();
     let gestion = d.path().join("gestion");
@@ -837,13 +830,13 @@ fn launch_check_reads_base_rows() {
         ".delivery",
         json!({"commit": cabeza}),
     );
-    let payload = json!({"root": root, "intento": intento, "proyecto": project});
-    let r = op_check_mecanico(&payload).unwrap();
+    let root_s = root.to_string_lossy().into_owned();
+    let proyecto_s = project.to_string_lossy().into_owned();
+    let r = check_mecanico(&root_s, "T-9", intento, &proyecto_s);
     assert!(
-        r["rechazo"]
-            .as_str()
+        r.as_deref()
             .is_some_and(|t| t.contains("en verde sin entregar")),
-        "{r}"
+        "{r:?}"
     );
     stage_row(
         &root,
@@ -852,8 +845,8 @@ fn launch_check_reads_base_rows() {
         ".delivery",
         json!({"commit": cabeza}),
     );
-    let r = op_check_mecanico(&payload).unwrap();
-    assert_eq!(r["rechazo"], Value::Null, "delivered from the base: {r}");
+    let r = check_mecanico(&root_s, "T-9", intento, &proyecto_s);
+    assert_eq!(r, None, "delivered from the base: {r:?}");
 }
 
 /// Item 7 (`recursos`): the sweep map and the superseded effect read base

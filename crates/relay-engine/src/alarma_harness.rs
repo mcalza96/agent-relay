@@ -7,8 +7,6 @@
 
 #![forbid(unsafe_code)]
 
-use serde_json::{json, Value};
-
 /// Clase del hecho que marca la caída avisada.
 pub const CLASE: &str = "harness-caido";
 
@@ -41,42 +39,6 @@ pub fn decidir(
     Some(format!(
         "sin servicio {harness}: el PM cae a hook+check; revisa el servicio"
     ))
-}
-
-/// `harness.alarma`: la decisión como op del puente.
-pub fn op_harness_alarma(payload: &Value) -> Result<Value, String> {
-    let harness = payload
-        .get("harness")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let registrado = payload
-        .get("registrado")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let servicio = payload
-        .get("servicio")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let head = payload
-        .get("head")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let avisados: Vec<String> = payload
-        .get("avisados")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    match decidir(&harness, registrado, servicio, &head, &avisados) {
-        Some(motivo) => Ok(json!({"alarmar": true, "head": head, "motivo": motivo})),
-        None => Ok(json!({"alarmar": false, "head": head})),
-    }
 }
 
 #[cfg(test)]

@@ -103,17 +103,7 @@ fn lanzables_json_trae_los_tickets_y_motivos() {
 }
 
 #[test]
-fn puente_op_desconocida_falla_1_y_sin_json_uso_2() {
-    let salida = Command::new(binario())
-        .args(["lanzables", "--payload-json", r#"{"op":"no.existe"}"#])
-        .output()
-        .expect("el binario relay corre");
-    assert_eq!(salida.status.code(), Some(1), "op desconocida sale 1");
-    let salida = Command::new(binario())
-        .args(["lanzables", "--payload-json", "no-json"])
-        .output()
-        .expect("el binario relay corre");
-    assert_eq!(salida.status.code(), Some(1), "payload roto sale 1");
+fn sin_json_sale_2() {
     let salida = Command::new(binario())
         .arg("lanzables")
         .output()

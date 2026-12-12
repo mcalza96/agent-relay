@@ -45,39 +45,29 @@ pub fn mostrar(args: &[String]) -> i32 {
     0
 }
 
-/// `relay config --payload-json {"op":"board_gate.valores","proyecto":...}`
-/// (RUST-93B4): po, buzones, espera y tope que gate leía de `core.roles` /
-/// `core.thresholds`. La decisión vive en `relay-board::identidad`; aquí solo
-/// se compone el JSON. Con config rota responde `{"error", "mensaje"}` y 0
-/// (el llamador Python degrada a `ValueError`, como `gate_cola.encolar`).
-pub fn puente(args: &[String]) -> i32 {
-    let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
-        eprintln!("uso: relay config --payload-json {{\"op\":\"board_gate.valores\", ...}}");
-        return 2;
-    };
-    let payload: serde_json::Value = match args
-        .get(indice + 1)
-        .and_then(|crudo| serde_json::from_str(crudo).ok())
-    {
-        Some(valor) => valor,
-        None => {
-            eprintln!("relay config: --payload-json no es JSON");
+/// `relay config gate-values [--json] [proyecto]` (RUST-93B4, named
+/// subcommand since PY-RESIDUO-PUENTE): po, buzones, espera y tope that
+/// the gate reads; the decision lives in `relay-board::identidad`. With a
+/// broken config it prints `{"error", "mensaje"}` and exits 0 (the JS
+/// caller degrades fail-closed, like the old bridge).
+pub fn gate_values(args: &[String]) -> i32 {
+    let mut proyecto: Option<&str> = None;
+    for arg in args {
+        if arg == "--json" {
+            continue;
+        } else if arg.starts_with('-') || proyecto.is_some() {
+            eprintln!("usage: relay config gate-values [--json] [project]");
             return 2;
+        } else {
+            proyecto = Some(arg);
         }
-    };
-    if payload.get("op").and_then(|v| v.as_str()) != Some("board_gate.valores") {
-        if payload.get("op").and_then(|v| v.as_str()) == Some("roles.valores") {
-            return valores(&payload);
-        }
-        eprintln!("uso: relay config --payload-json {{\"op\":\"board_gate.valores\", ...}}");
-        return 2;
     }
-    let base = match payload.get("proyecto").and_then(|v| v.as_str()) {
-        Some(p) => PathBuf::from(p),
-        None => match std::env::current_dir() {
+    let base = match &proyecto {
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => match std::env::current_dir() {
             Ok(dir) => dir,
             Err(e) => {
-                eprintln!("relay config: sin cwd ({e})");
+                eprintln!("relay config gate-values: no working directory ({e})");
                 return 1;
             }
         },
@@ -90,61 +80,6 @@ pub fn puente(args: &[String]) -> i32 {
                 "buzones": v.buzones,
                 "po_espera_min": v.po_espera_min,
                 "pendientes_tope_s": v.pendientes_tope_s,
-            })
-        ),
-        Err(e) => println!(
-            "{}",
-            serde_json::json!({"error": "Config", "mensaje": e.to_string()})
-        ),
-    }
-    0
-}
-
-/// `relay config --payload-json {"op":"roles.valores","proyecto":...}`
-/// (RUST-93B5-RESTO): po, técnica, roles por buzón y harness/modelo por rol
-/// que `scripts/cli/relay.py` y el puerto leían de `core.roles`. La decisión
-/// vive en `relay-board::identidad`; aquí solo se compone el JSON. Con config
-/// rota responde `{"error", "mensaje"}` y 0 (el llamador Python degrada a
-/// `ValueError`, como `gate_cola.encolar`).
-pub fn valores(payload: &serde_json::Value) -> i32 {
-    let base = match payload.get("proyecto").and_then(|v| v.as_str()) {
-        Some(p) => PathBuf::from(p),
-        None => match std::env::current_dir() {
-            Ok(dir) => dir,
-            Err(e) => {
-                eprintln!("relay config: sin cwd ({e})");
-                return 1;
-            }
-        },
-    };
-    let buzones: Vec<String> = payload
-        .get("buzones")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let roles: Vec<String> = payload
-        .get("roles")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    match relay_board::identidad::valores_roles_en(&base, &buzones, &roles) {
-        Ok(v) => println!(
-            "{}",
-            serde_json::json!({
-                "po": v.po,
-                "tecnica": v.tecnica,
-                "roles_de": v.roles_de,
-                "harness": v.harness,
-                "modelo": v.modelo,
-                "es_pm": v.es_pm,
             })
         ),
         Err(e) => println!(

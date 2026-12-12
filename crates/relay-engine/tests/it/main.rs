@@ -4,7 +4,6 @@
 //! `crates/relay-engine/tests/consolidate.sh`; re-run it after
 //! adding a file instead of hand-editing).
 
-mod alarma_harness;
 mod alarma_merge;
 mod aprobar;
 mod aviso_pr;
@@ -26,7 +25,6 @@ mod delivery_retoque;
 mod demanda_sin_barrido;
 mod despertar;
 mod destinatario_paridad;
-mod empujon;
 mod entrega_motor;
 mod firma_nativa;
 mod firmante;
@@ -42,7 +40,6 @@ mod lanzador_encolar;
 mod lanzador_tick;
 mod lanzador_vigia;
 mod launch_check;
-mod leftover_lines;
 mod legacy_pass;
 mod mantencion;
 mod mecanico;
@@ -76,7 +73,6 @@ mod registro_git;
 mod registro_pr;
 mod registro_preview;
 mod registro_reemplazo;
-mod reparo_registro;
 mod request_states_clean;
 mod resuelto_paridad;
 mod revisar;
