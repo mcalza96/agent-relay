@@ -421,7 +421,28 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
     let mut d = data.as_object().cloned().unwrap_or_default();
     d.retain(|k, _| k != "id" && k != "status");
     actualizar(&root, &uniq, &cambio("encolado", d), "lanzar")?;
+    // COMPROMISO C3: launching a dev opens its `ticket:` commitment, held
+    // by the dev mailbox and asked by the PM. The ladder's dev rung pushes
+    // it while it sits idle; a second launch for the same ticket dedups
+    // on the open row.
+    abrir_compromiso_dev(&root, q.ticket, q.pm, &uniq);
     Ok(uniq)
+}
+
+/// Open the dev's `ticket:` commitment (COMPROMISO C3): holder
+/// `dev-<ticket>`, asked by the PM, keyed by the request id. Best-effort:
+/// a launch whose commitment cannot open still launches (the PM's own
+/// commitment on the ticket keeps the debt).
+fn abrir_compromiso_dev(root: &Path, ticket: &str, pm: &str, uniq: &str) {
+    let objeto = format!("ticket:{ticket}");
+    if !relay_log::encargos::objeto_valido(&objeto) {
+        return;
+    }
+    let para = format!("dev-{ticket}");
+    let cuando = local("%Y-%m-%d %H:%M %z");
+    if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(root)) {
+        let _ = relay_log::encargos::abrir(&base, &para, uniq, pm, &cuando, Some(&objeto));
+    }
 }
 
 /// `status_recibo`: the receipt's raw `status`.

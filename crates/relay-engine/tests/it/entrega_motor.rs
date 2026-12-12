@@ -53,7 +53,6 @@ impl Efectos for Efe {
 #[derive(Default)]
 struct Falso {
     llamadas: Vec<String>,
-    reanudadas: Vec<String>,
     sesion_consultada: Cell<bool>,
     revision: Option<Result<RevisionReglas, String>>,
     encoladas: Vec<String>,
@@ -71,10 +70,6 @@ impl Mundo for Falso {
     }
     fn tope_detenido_s(&self, _p: &str) -> f64 {
         1800.0
-    }
-    fn reanudar(&mut self, sesion: &str, _texto: &str) -> bool {
-        self.reanudadas.push(sesion.into());
-        false
     }
     fn tope_gate_s(&self, _p: &str) -> f64 {
         900.0
@@ -220,7 +215,6 @@ fn queued_rules_pass_enqueues_the_gate() {
         e.avisos.is_empty(),
         "el dev ya se fue con queued: sin aviso"
     );
-    assert!(m.reanudadas.is_empty());
 }
 
 #[test]
@@ -274,7 +268,6 @@ fn blocked_granted_is_delivered_with_the_authorization_and_no_session() {
         e.avisos[0].2
     );
     assert!(e.avisos[0].2.contains("candados-ok"), "{}", e.avisos[0].2);
-    assert!(m.reanudadas.is_empty(), "sin sesión nueva");
     assert!(
         !m.llamadas
             .iter()
@@ -296,7 +289,7 @@ fn blocked_without_grant_waits_quietly() {
         concedida: Some(None),
         ..Falso::default()
     };
-    let (m, e) = correr(
+    let (_m, e) = correr(
         m,
         "r1",
         recibo(
@@ -309,7 +302,6 @@ fn blocked_without_grant_waits_quietly() {
     assert_eq!(e.recibos["r1"]["status"], "blocked");
     assert_eq!(e.recibos["r1"]["espera"]["tipo"], "autorizacion");
     assert!(e.avisos.is_empty());
-    assert!(m.reanudadas.is_empty());
 }
 
 #[test]

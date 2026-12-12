@@ -40,9 +40,12 @@ fn textos(inbox: &std::path::Path, buzon: &str) -> Vec<String> {
 #[test]
 fn the_term_decides_reminder_then_escalation() {
     let t0 = epoch_of(ABIERTA).expect("epoch");
-    assert_eq!(paso(t0, t0 + PLAZO_SECS - 1), Paso::Nada);
-    assert_eq!(paso(t0, t0 + PLAZO_SECS), Paso::Recordar);
-    assert_eq!(paso(t0, t0 + 2 * PLAZO_SECS), Paso::Escalar);
+    assert_eq!(paso(t0, t0 + PLAZO_SECS - 1, PLAZO_SECS), Paso::Nada);
+    assert_eq!(paso(t0, t0 + PLAZO_SECS, PLAZO_SECS), Paso::Recordar);
+    assert_eq!(paso(t0, t0 + 2 * PLAZO_SECS, PLAZO_SECS), Paso::Escalar);
+    // COMPROMISO C3: the project's term moves the whole ladder.
+    assert_eq!(paso(t0, t0 + 59, 60), Paso::Nada);
+    assert_eq!(paso(t0, t0 + 60, 60), Paso::Recordar);
     assert!(abre("[encargo] x", "claude", "PM-rust", false));
     assert!(!abre("[encargo] x", "registrar-pr", "PM-rust", false));
     assert!(!abre("[encargo] x", "claude", "claude", false));
@@ -375,6 +378,7 @@ fn encargo(de: &str) -> relay_log::encargos::Encargo {
         desde: 0,
         head: Some("abc".to_string()),
         progreso_ts: None,
+        empujes: 0,
     }
 }
 

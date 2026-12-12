@@ -127,6 +127,14 @@ modelo = "opencode-go/muse-spark-1.3-contributor"
 [roles.dueno]
 acciones = ["sin-rojo", "candados-ok"]
 
+# COMPROMISO C3: plazos de la escalera de compromisos que lee la pasada
+# (`relay avisos pasar`): silencio tras el que se empuja al titular y
+# empujes del escalón dev antes de escalar al PM. Con la tabla ausente
+# valen estos mismos defaults.
+[compromiso]
+plazo_min = 30
+n_dev = 2
+
 # LOTE-CHICOS: umbrales de la línea-lote del PM. Con la tabla ausente el lote
 # está apagado y cada pedido sigue con su PR; un valor que falte cae al default.
 [lote]

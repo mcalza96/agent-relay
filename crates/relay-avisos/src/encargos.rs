@@ -18,6 +18,45 @@ use crate::ruteo::{es_sistema, etiqueta};
 /// Term before the reminder; the escalations come at two and four terms.
 pub const PLAZO_SECS: i64 = 30 * 60;
 
+/// Pushes the dev rung sends before the dev's commitment closes and the
+/// PM's takes over (COMPROMISO C3).
+pub const N_DEV: u64 = 2;
+
+/// Ladder terms of a project (`[compromiso]` in `proyecto.toml`, COMPROMISO
+/// C3): the quiet term between pushes and how many times the dev rung
+/// pushes. Absent table, today's values rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Compromiso {
+    /// Seconds of quiet between two pushes of the same rung.
+    pub plazo_secs: i64,
+    /// Pushes the dev rung allows itself before escalating to the PM.
+    pub n_dev: u64,
+}
+
+impl Default for Compromiso {
+    fn default() -> Self {
+        Self {
+            plazo_secs: PLAZO_SECS,
+            n_dev: N_DEV,
+        }
+    }
+}
+
+/// Whether the holder of a commitment can still be reached (COMPROMISO
+/// C3): a finished dev or a mailbox no role or registered PM owns closes
+/// instead of escalating to the owner in vain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Titular {
+    /// Reachable: busy, queued, or a role/PM mailbox that exists.
+    Existe,
+    /// A dev holder whose session sits idle without delivering: the dev
+    /// rung pushes it («terminaste sin entregar»).
+    IdleSinEntrega,
+    /// Nobody there: the dev ended for good, or the mailbox belongs to no
+    /// role and no registered PM.
+    Terminado,
+}
+
 /// Where a ticket stands, as the engine reads it (board, receipts, main).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Situacion {
@@ -81,15 +120,17 @@ pub enum Paso {
     AlDueno,
 }
 
-/// Pure: the step for a commitment quiet since `quieto` (epoch seconds).
+/// Pure: the step for a commitment quiet since `quieto` (epoch seconds),
+/// with the project's term `plazo_secs` (COMPROMISO C3).
 #[must_use]
-pub fn paso(quieto: i64, ahora: i64) -> Paso {
+pub fn paso(quieto: i64, ahora: i64, plazo_secs: i64) -> Paso {
+    let plazo = plazo_secs.max(1);
     let edad = ahora.saturating_sub(quieto);
-    if edad >= 4 * PLAZO_SECS {
+    if edad >= 4 * plazo {
         Paso::AlDueno
-    } else if edad >= 2 * PLAZO_SECS {
+    } else if edad >= 2 * plazo {
         Paso::Escalar
-    } else if edad >= PLAZO_SECS {
+    } else if edad >= plazo {
         Paso::Recordar
     } else {
         Paso::Nada
@@ -116,7 +157,21 @@ pub fn clave(e: &Encargo, sufijo: &str) -> String {
 /// (`relay_log::encargos::por_resultado`).
 #[must_use]
 pub fn ticket_de(e: &Encargo) -> Option<&str> {
-    relay_log::encargos::por_resultado(&e.de, e.objeto.as_deref())
+    relay_log::encargos::por_resultado(&e.para, &e.de, e.objeto.as_deref())
+}
+
+/// Push of the dev rung (COMPROMISO C3): the text
+/// `reglas::turno_sin_entrega` used to send by resuming the harness
+/// session, now a mailbox push in the commitments ladder. `hechas` is the
+/// push number about to go out (1-based) of `n_dev`.
+#[must_use]
+pub fn empuje_dev(ticket: &str, hechas: i64, n_dev: u64) -> String {
+    format!(
+        "[encargo] Tu turno terminó sin entregar {ticket}. Si el trabajo está listo, \
+         entrégalo ahora con `dev_worktree entregar` como dice tu prompt. Si algo \
+         te traba, escríbelo en el reporte y entrega lo que tengas. \
+         Reanudación {hechas} de {n_dev}."
+    )
 }
 
 /// Reminder to the holder: names the id and what closes it.
@@ -192,12 +247,12 @@ pub fn escalamiento_al_dueno(e: &Encargo) -> String {
 
 /// Escalation to the technical role.
 #[must_use]
-pub fn escalamiento(e: &Encargo) -> String {
+pub fn escalamiento(e: &Encargo, plazo_secs: i64) -> String {
     format!(
         "[bloqueo] {} {} (recordado a los {} min). Revisa su sesión y decide: \
          relanzar, recortar, reasignar o retirar.",
         e.para,
         falta(e),
-        PLAZO_SECS / 60,
+        plazo_secs / 60,
     )
 }
