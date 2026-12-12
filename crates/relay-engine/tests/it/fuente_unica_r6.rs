@@ -939,10 +939,13 @@ fn lanzador_registrar_takes_the_session_over_the_launching_claim_row() {
     let entry = json!({"id": id, "ticket": "T-1", "pm": "PM-x", "project": "/p",
                        "directory": "/d", "branch": "dev/T-1", "base": "main"});
     registrar(&root, &entry, "ses-2", "opencode", "2026-12-12T15:00:00Z").unwrap();
-    let doc: Value = serde_json::from_str(
-        &std::fs::read_to_string(root.join(".lanzar").join(format!("{id}.delivery"))).unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: registrar projects the row only.
+    let doc: Value = {
+        let base = relay_log::connect_if_present(&relay_log::ruta_db(&root)).unwrap();
+        let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+        let docs = relay_log::mostrar_recibos(Some(&base), &root, &[pid]).unwrap();
+        docs.get(id).cloned().flatten().expect("receipt row")
+    };
     assert_eq!(doc["status"], json!("lanzado"), "{doc}");
     assert_eq!(doc["session"], json!("ses-2"), "{doc}");
 }
