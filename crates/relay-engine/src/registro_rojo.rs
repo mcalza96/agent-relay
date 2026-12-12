@@ -1,13 +1,9 @@
 //! `boundary.ok_dueno`: a reason that cites the owner. The red-without-fix
 //! check that lived here was retired (owner, 2026-12-08).
 
-fn palabra(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
 /// `\bOK\s+del\s+dueño\b` (case-insensitive) at char index `i` of `t`.
 fn ok_en(t: &[char], i: usize) -> bool {
-    if i > 0 && palabra(t[i - 1]) {
+    if i > 0 && relay_core::texto::es_palabra(t[i - 1]) {
         return false;
     }
     let mut k = i;
@@ -28,19 +24,22 @@ fn ok_en(t: &[char], i: usize) -> bool {
             k += 1;
         }
     }
-    t.get(k).is_none_or(|c| !palabra(*c))
+    t.get(k).is_none_or(|c| !relay_core::texto::es_palabra(*c))
 }
 
 /// `\bM-\d+\b` (case-insensitive) at char index `i` of `t`.
 fn cita_en(t: &[char], i: usize) -> bool {
-    if (i > 0 && palabra(t[i - 1])) || !matches!(t[i], 'm' | 'M') || t.get(i + 1) != Some(&'-') {
+    if (i > 0 && relay_core::texto::es_palabra(t[i - 1]))
+        || !matches!(t[i], 'm' | 'M')
+        || t.get(i + 1) != Some(&'-')
+    {
         return false;
     }
     let mut k = i + 2;
     while t.get(k).is_some_and(char::is_ascii_digit) {
         k += 1;
     }
-    k > i + 2 && t.get(k).is_none_or(|c| !palabra(*c))
+    k > i + 2 && t.get(k).is_none_or(|c| !relay_core::texto::es_palabra(*c))
 }
 
 /// The reason cites the owner explicitly (`OK del dueño M-NNN`).

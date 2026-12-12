@@ -64,16 +64,6 @@ fn raiz_de(fila: &Entrada) -> Option<PathBuf> {
     texto(fila, "root").map(PathBuf::from)
 }
 
-fn ahora_iso() -> String {
-    relay_engine::consumidor::ahora_iso()
-}
-
-fn ahora_ts() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
-}
-
 impl Puertas for Produccion {
     fn entrega(&self, gestion: &Path, fila: &Entrada) -> (String, String) {
         let sha = fila
@@ -458,14 +448,17 @@ fn clasificar(gestion: &Path, fila: &Entrada, estado: &str) -> String {
 
 /// Claim the row: owner, start and wait under the lock, like `_ejecutar_hijo`.
 fn reclamar(gestion: &Path, id: &str, dueno: u32) -> Result<(Entrada, f64), String> {
-    let ahora = ahora_ts();
+    let ahora = relay_core::entorno::epoch_now();
     cola_io::con_bloqueo(gestion, || {
         let mut filas = cola_io::leer(gestion)?;
         let Some(fila) = filas.iter_mut().find(|p| p.id == id) else {
             return Err(relay_gate::Error::Payload("pedido ausente".to_string()));
         };
         fila.resto.insert("dueno".into(), json!(dueno));
-        fila.resto.insert("inicio".into(), json!(ahora_iso()));
+        fila.resto.insert(
+            "inicio".into(),
+            json!(relay_engine::consumidor::ahora_iso()),
+        );
         fila.resto.insert("inicio_ts".into(), json!(ahora));
         fila.resto.insert(
             "espera_s".into(),
@@ -488,7 +481,13 @@ fn cerrar(
     relay: Option<&Path>,
     tool: &Path,
 ) -> (String, String) {
-    let _ = cola_io::record_verdict(gestion, &fila.id, estado, detalle, ahora_ts());
+    let _ = cola_io::record_verdict(
+        gestion,
+        &fila.id,
+        estado,
+        detalle,
+        relay_core::entorno::epoch_now(),
+    );
     let final_fila = cola_io::con_bloqueo(gestion, || {
         let mut filas = cola_io::leer(gestion)?;
         let clasificado = clasificar(gestion, fila, estado);
@@ -514,8 +513,13 @@ fn cerrar(
             texto(&final_fila, "detalle").unwrap_or_default(),
         );
     }
-    let ahora = ahora_iso();
-    match cola_reintento::reintentar(gestion, &final_fila, ahora_ts(), &ahora) {
+    let ahora = relay_engine::consumidor::ahora_iso();
+    match cola_reintento::reintentar(
+        gestion,
+        &final_fila,
+        relay_core::entorno::epoch_now(),
+        &ahora,
+    ) {
         Ok(Some(_)) => {}
         Ok(None) => {
             avisar_fila(
@@ -638,7 +642,7 @@ fn best_effort_lanzado(root: &Path, id: &str) {
         root,
         &pid,
         &datos,
-        &ahora_iso(),
+        &relay_engine::consumidor::ahora_iso(),
         "gate-cola",
         &origen,
     ) {
@@ -666,7 +670,7 @@ fn aviso_linea(
         &cola_linea::Contexto {
             cola: &filas,
             libro: &libro,
-            ahora: ahora_ts(),
+            ahora: relay_core::entorno::epoch_now(),
             reposo: &relay_core::reloj::SinReposo,
             motor_integra: integra,
         },

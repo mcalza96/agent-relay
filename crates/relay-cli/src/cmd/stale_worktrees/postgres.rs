@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn idle_postgres_needs_a_root() {
-        let now = crate::stale_worktrees::lista::now_secs();
+        let now = relay_core::entorno::epoch_now();
         assert!(idle_postgres(None, 24.0, now).is_empty());
         assert!(idle_postgres(Some(""), 24.0, now).is_empty());
     }

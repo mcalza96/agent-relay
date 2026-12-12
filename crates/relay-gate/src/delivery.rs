@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::junit::Summary;
 use crate::runner::{self, Corrida};
@@ -302,38 +301,13 @@ pub fn time_warnings(
 pub fn iso_utc(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let rest = secs % 86_400;
-    let (y, m, d) = civil(days);
+    let (y, m, d) = relay_core::entorno::civil_desde_dias(days);
     format!(
         "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}+00:00",
         rest / 3600,
         (rest % 3600) / 60,
         rest % 60
     )
-}
-
-/// Now as [`iso_utc`].
-#[must_use]
-pub fn now_iso() -> String {
-    iso_utc(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0),
-    )
-}
-
-/// Days since 1970-01-01 to (year, month, day), proleptic Gregorian.
-fn civil(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, m, d)
 }
 
 /// Log stem `<sha12>-<YYYYmmddHHMMSS>` from the row start (`inicio`).
@@ -382,7 +356,7 @@ fn rechazo_arbol_completa(
     motivo: &str,
 ) -> Result<Report, Error> {
     let head = RowHead {
-        start: now_iso(),
+        start: iso_utc(relay_core::entorno::epoch_now_secs()),
         project: project_name.to_string(),
         ticket: req.ticket.clone(),
         pr: req.pr,
@@ -1101,7 +1075,7 @@ pub fn deliver(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let head = RowHead {
-        start: now_iso(),
+        start: iso_utc(relay_core::entorno::epoch_now_secs()),
         project: project_name,
         ticket: req.ticket.clone(),
         pr: req.pr,
@@ -1536,7 +1510,10 @@ pub fn full(
     let mut put = |k: &str, v: Value| {
         row.insert(k.to_string(), v);
     };
-    put("inicio", Value::from(now_iso()));
+    put(
+        "inicio",
+        Value::from(iso_utc(relay_core::entorno::epoch_now_secs())),
+    );
     put("proyecto", Value::from(project_name));
     put("ticket", json!(req.ticket));
     put("pr", json!(req.pr));

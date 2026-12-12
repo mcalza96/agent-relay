@@ -72,8 +72,8 @@ pub(crate) fn text(value: Option<&serde_json::Value>) -> &str {
 /// `None` on an unreadable store: unknown, never a removal reason.
 pub(crate) fn session_busy(session: &str) -> Option<bool> {
     let db = std::env::var("OPENCODE_DB").unwrap_or_else(|_| {
-        let home = std::env::var("HOME").unwrap_or_default();
-        format!("{home}/.local/share/opencode/opencode.db")
+        let home = relay_core::entorno::casa().unwrap_or_default();
+        format!("{}/.local/share/opencode/opencode.db", home.display())
     });
     let conn = rusqlite::Connection::open_with_flags(
         Path::new(&db),

@@ -162,27 +162,12 @@ pub fn epoch_of(text: &str) -> Option<i64> {
     Some(days * 86400 + hour * 3600 + min * 60 + sec - offset)
 }
 
-/// Civil date from days since epoch (Hinnant), inverse of
-/// [`crate::entorno::dias_desde_civil`].
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
 /// Python `FMT` stamp (`YYYY-MM-DD HH:MM +0000`) for a `Sent` cell.
 #[must_use]
 pub fn fmt_cuando(epoch: i64) -> String {
     let days = epoch.div_euclid(86400);
     let rest = epoch.rem_euclid(86400);
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = crate::entorno::civil_desde_dias(days);
     format!(
         "{year:04}-{month:02}-{day:02} {:02}:{:02} +0000",
         rest / 3600,

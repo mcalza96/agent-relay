@@ -37,14 +37,6 @@ fn ruta_db(sistema: &dyn Entorno) -> Option<PathBuf> {
         .map(|casa| Path::new(&casa).join(".local/share/opencode/opencode.db"))
 }
 
-/// Now, epoch millis (the window math never reads the event log).
-fn ahora_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis().min(i64::MAX as u128) as i64)
-        .unwrap_or(0)
-}
-
 /// `HH:MM` for the header: the store's local clock when it opens, else UTC.
 fn hhmm(db: Option<&rusqlite::Connection>) -> String {
     if let Some(base) = db {
@@ -54,8 +46,8 @@ fn hhmm(db: Option<&rusqlite::Connection>) -> String {
             return hora;
         }
     }
-    let h = (ahora_ms() / 3_600_000 % 24 + 24) % 24;
-    let m = (ahora_ms() / 60_000 % 60 + 60) % 60;
+    let h = (relay_core::entorno::epoch_now_millis() / 3_600_000 % 24 + 24) % 24;
+    let m = (relay_core::entorno::epoch_now_millis() / 60_000 % 60 + 60) % 60;
     format!("{h:02}:{m:02}")
 }
 
@@ -281,6 +273,14 @@ pub fn run(args: &[String]) -> i32 {
     if db.is_none() {
         eprintln!("relay control: sin base de opencode, esas secciones salen vacías");
     }
-    print!("{}", informe(&repo, minutos, db.as_ref(), ahora_ms()));
+    print!(
+        "{}",
+        informe(
+            &repo,
+            minutos,
+            db.as_ref(),
+            relay_core::entorno::epoch_now_millis()
+        )
+    );
     0
 }

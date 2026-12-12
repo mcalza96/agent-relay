@@ -128,18 +128,6 @@ struct Clock {
     prev_month: f64,
 }
 
-fn civil_from_days(z: i64) -> (i64, i64) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, m)
-}
-
 /// Local UTC offset in seconds (`date +%z`; the binary has no tz database).
 fn tz_offset_s() -> f64 {
     let out = Command::new("date").arg("+%z").output().ok();
@@ -155,19 +143,13 @@ fn tz_offset_s() -> f64 {
     sign * (h * 3600.0 + m * 60.0)
 }
 
-fn epoch_now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
 impl Clock {
     fn at(now: f64, tz: f64) -> Clock {
         let local = now + tz;
         let day = (local / DAY_S).floor() as i64;
         let today = day as f64 * DAY_S - tz;
-        let (y, m) = civil_from_days(day);
+        let (y, m, _) = relay_core::entorno::civil_desde_dias(day);
+        let m = i64::from(m);
         let month = relay_core::entorno::dias_desde_civil(y, m, 1) as f64 * DAY_S - tz;
         let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
         let prev_month = relay_core::entorno::dias_desde_civil(py, pm, 1) as f64 * DAY_S - tz;
@@ -1267,7 +1249,7 @@ pub fn run(args: &[String]) -> i32 {
         factor: 1,
     };
     loop {
-        let clock = Clock::at(epoch_now(), tz);
+        let clock = Clock::at(relay_core::entorno::epoch_now(), tz);
         let f = view.refresh(&clock);
         let text = if a.json {
             f.to_string()

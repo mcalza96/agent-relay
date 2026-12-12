@@ -34,20 +34,6 @@ pub(crate) fn gestion_arg(args: &[String], proyecto: Option<&str>) -> PathBuf {
     }
 }
 
-pub(crate) fn ahora_epoch() -> f64 {
-    if let Some(fijo) = Sistema.var("RELAY_AHORA_EPOCH") {
-        if let Ok(e) = fijo.trim().parse::<f64>() {
-            return e;
-        }
-    }
-    // Edge clock like `lanzables::ahora_epoch` (the pure board takes `ahora`
-    // as data; only this CLI edge reads the wall clock).
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
 /// `RELAY_AHORA` (tests, `store.FMT`) or the system clock.
 pub(crate) fn hoy_texto() -> String {
     if let Some(fijo) = Sistema.var("RELAY_AHORA").filter(|s| !s.trim().is_empty()) {
@@ -166,7 +152,7 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
     if let Some(min) = relay_engine::lanzables::minutos_de_instante(Sistema.ahora().as_str()) {
         carga["ahora_min"] = min.into();
     }
-    carga["ahora_epoch"] = ahora_epoch().into();
+    carga["ahora_epoch"] = relay_core::entorno::epoch_now_fijo().into();
     let Ok(valor) = relay_engine::puente::atender(&carga) else {
         return Vec::new();
     };
@@ -321,7 +307,7 @@ pub fn run(args: &[String]) -> i32 {
     let gestion = gestion_arg(args, proyecto.as_deref());
     let root = gestion.join("inbox");
     let hoy = hoy_texto();
-    let ahora = ahora_epoch();
+    let ahora = relay_core::entorno::epoch_now_fijo();
     print!(
         "{}",
         super::pendientes_puente::texto_pendientes(

@@ -100,15 +100,8 @@ pub(crate) struct ReciboDoc {
 /// File mtime as `YYYY-MM-DDTHH:MM:SSZ` (same civil-date algorithm as
 /// `relay_core::entorno::Sistema::ahora`, which owns the canonical one).
 pub(crate) fn iso_mtime(secs: u64) -> String {
-    let dias = (secs / 86_400) as i64 + 719_468;
-    let era = dias.div_euclid(146_097);
-    let dia_era = dias.rem_euclid(146_097);
-    let anyo_era = (dia_era - dia_era / 1_460 + dia_era / 36_524 - dia_era / 146_096) / 365;
-    let dia_anyo = dia_era - (365 * anyo_era + anyo_era / 4 - anyo_era / 100);
-    let mes_p = (5 * dia_anyo + 2) / 153;
-    let dia = (dia_anyo - (153 * mes_p + 2) / 5 + 1) as u32;
-    let mes = if mes_p < 10 { mes_p + 3 } else { mes_p - 9 } as u32;
-    let anyo = (era * 400 + anyo_era + i64::from(mes <= 2)) as u32;
+    let (anyo_i, mes, dia) = relay_core::entorno::civil_desde_dias((secs / 86_400) as i64);
+    let anyo = anyo_i as u32;
     let resto = (secs % 86_400) as u32;
     format!(
         "{anyo:04}-{mes:02}-{dia:02}T{:02}:{:02}:{:02}Z",

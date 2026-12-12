@@ -142,7 +142,7 @@ fn sin_cambio_de_binario(skill: &str, viejo: &str) -> Option<String> {
 
 /// `~/.local/bin/relay` when `HOME` is set.
 fn entry_link() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin/relay"))
+    relay_core::entorno::casa().map(|h| h.join(".local/bin/relay"))
 }
 
 /// Canonical form of `path`, or of its deepest ancestor that exists (a

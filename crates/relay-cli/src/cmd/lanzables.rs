@@ -61,14 +61,6 @@ fn ahora_min() -> Option<u32> {
     minutos_de_instante(Sistema.ahora().as_str())
 }
 
-/// Epoch seconds for the demand-memo freshness (edge clock, like motor).
-fn ahora_epoch() -> Option<f64> {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .ok()
-}
-
 /// Serves one Python bridge call; prints the JSON answer.
 fn puente(args: &[String]) -> i32 {
     let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
@@ -152,7 +144,7 @@ pub fn filas(gestion: &Path, casa: &Path, memo: &Path) -> Result<Value, String> 
     if let Some(min) = ahora_min() {
         carga["ahora_min"] = min.into();
     }
-    if let Some(epoch) = ahora_epoch() {
+    if let Some(epoch) = relay_core::entorno::epoch_now_opcional() {
         carga["ahora_epoch"] = epoch.into();
     }
     relay_engine::puente::atender(&carga).map_err(|e| e.to_string())

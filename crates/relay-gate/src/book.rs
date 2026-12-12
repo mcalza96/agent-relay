@@ -52,14 +52,6 @@ impl GateFinished {
     }
 }
 
-/// Seconds since the epoch; zero only when the clock is before it.
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// Whether a raw book line falls inside the retention window.
 ///
 /// The stamp comes from the serialized `recorded_at`; lines without one
@@ -104,7 +96,7 @@ impl Book {
     /// survive, so a freshly recorded event never archives right away.
     pub fn finish(&mut self, mut event: GateFinished) -> usize {
         if event.recorded_at == 0 {
-            event.recorded_at = now_secs();
+            event.recorded_at = relay_core::entorno::epoch_now_secs();
         }
         self.events.push(event);
         self.events.len() - 1
@@ -155,7 +147,8 @@ impl Book {
     /// between duplicates at worst and never loses a row. Hot readers only
     /// open the live file.
     pub fn append(&self, path: &Path) -> Result<(), Error> {
-        let cutoff = now_secs().saturating_sub(RETENTION_DAYS * DAY_SECS);
+        let cutoff =
+            relay_core::entorno::epoch_now_secs().saturating_sub(RETENTION_DAYS * DAY_SECS);
         let existing = match fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),

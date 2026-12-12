@@ -1,7 +1,7 @@
 //! `pendientes_puente` (RUST-70-STATUS): the read-only text projection plus the waker bridge ops.
 
 use super::pendientes::gather_lanzables;
-use super::pendientes::{abiertas_de, ahora_epoch, hoy_texto, noleidos_de, uso};
+use super::pendientes::{abiertas_de, hoy_texto, noleidos_de, uso};
 use super::pendientes_secciones::{seccion_pm, seccion_po};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -99,7 +99,7 @@ pub(crate) fn puente(args: &[String]) -> i32 {
     let respuesta = match op {
         "bloque" | "texto" => {
             let hoy = hoy_texto();
-            let ahora = ahora_epoch();
+            let ahora = relay_core::entorno::epoch_now_fijo();
             let texto = texto_pendientes(&inbox, &gestion, buzon, &hoy, ahora, args);
             if op == "bloque" {
                 json!({"bloque": p::bloque_con_texto(&texto)})

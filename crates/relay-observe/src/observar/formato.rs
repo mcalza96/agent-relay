@@ -122,19 +122,6 @@ pub(crate) fn dia_de(sello: Option<&str>) -> String {
     "sin-fecha".to_string()
 }
 
-fn civil_desde_dias(z: i64) -> (i64, u32, u32) {
-    let z = z + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
 fn dos(s: &str) -> Option<i64> {
     if s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()) {
         s.parse().ok()
@@ -260,7 +247,7 @@ pub(crate) fn iso_con_offset(epoca: f64, off_min: i32) -> String {
     let total = (epoca as i64) + off_min as i64 * 60;
     let dias = total.div_euclid(86400);
     let resto = total.rem_euclid(86400);
-    let (y, mes, d) = civil_desde_dias(dias);
+    let (y, mes, d) = relay_core::entorno::civil_desde_dias(dias);
     let (hh, mm, ss) = (resto / 3600, (resto % 3600) / 60, resto % 60);
     let signo = if off_min < 0 { '-' } else { '+' };
     let off = off_min.abs();

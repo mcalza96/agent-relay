@@ -7,24 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
-use relay_core::entorno::{Entorno, Sistema};
-
 fn uso() -> i32 {
     eprintln!("uso: relay archivar REPO [--dry-run] [--tableros]");
     2
-}
-
-/// Now for age checks: `RELAY_AHORA` (tests) or the wall clock.
-fn ahora_epoch() -> f64 {
-    if let Some(fijo) = Sistema.var("RELAY_AHORA_EPOCH") {
-        if let Ok(e) = fijo.trim().parse::<f64>() {
-            return e;
-        }
-    }
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
 }
 
 fn parse_fecha(s: &str) -> Option<f64> {
@@ -189,7 +174,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     let gestion = relay_config::gestion_hasta(&repo);
-    let ahora = ahora_epoch();
+    let ahora = relay_core::entorno::epoch_now_fijo();
     let mut hechos = Vec::new();
     hechos.extend(buzones(&gestion, ahora, seco));
     hechos.extend(super::archivar_piernas::podar_registros(

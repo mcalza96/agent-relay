@@ -19,7 +19,6 @@
 use crate::args::{posicional, tomar};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Tasks the summary aggregates (same order as the Python table).
 pub const TAREAS: [&str; 2] = ["sweep", "despertar"];
@@ -47,13 +46,6 @@ fn gestion_de_raiz(root: &Path) -> PathBuf {
 /// `<gestion>/.sesiones/costo-fondo.jsonl` (`root` is `<gestion>/inbox` or the gestion).
 pub fn ruta(root: &Path) -> PathBuf {
     gestion_de_raiz(root).join(DIR).join(NOMBRE)
-}
-
-fn ahora_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64() * 1000.0)
-        .unwrap_or(0.0)
 }
 
 /// `hizo`/`omitido…` from the wake decision line (ports `clasificar`).
@@ -523,7 +515,7 @@ fn anotacion_de(payload: &Map<String, Value>) -> Result<Anotacion, String> {
             .map(str::to_string),
         cpu_ms: numero_de(payload, "cpu_ms"),
         rss_max_mb: numero_de(payload, "rss_max_mb"),
-        ahora_ms: ahora_ms(),
+        ahora_ms: relay_core::entorno::epoch_now() * 1000.0,
     })
 }
 

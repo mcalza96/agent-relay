@@ -96,7 +96,7 @@ pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("tick") => {
             let casa = casa_de(&args[1..]);
-            let ahora = epoch_ahora();
+            let ahora = relay_core::entorno::epoch_now();
             let fuente = fuente_paso(&casa);
             let mut buzon = Buzon;
             let (relay_procesos, relay_umbral) = recursos_paso(&casa);
@@ -225,14 +225,6 @@ fn puente(args: &[String]) -> i32 {
     }
 }
 
-/// Current time, epoch seconds.
-fn epoch_ahora() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
 /// Sleep source of the pass: `sysctl` fast path, else fresh `pmset`.
 fn fuente_paso(casa: &Path) -> FuentePaso {
     let cache = ruta_cache(casa);
@@ -248,8 +240,12 @@ fn fuente_paso(casa: &Path) -> FuentePaso {
     let pares = pmset()
         .map(|texto| relay_engine::reposo_macos::parse_log(&texto))
         .unwrap_or_default();
-    let (recientes, refrescar) =
-        relay_engine::reposo_macos::seleccionar(actual.as_deref(), guardado, pares, epoch_ahora());
+    let (recientes, refrescar) = relay_engine::reposo_macos::seleccionar(
+        actual.as_deref(),
+        guardado,
+        pares,
+        relay_core::entorno::epoch_now(),
+    );
     if refrescar {
         if let Some(wake) = actual {
             relay_engine::reposo_macos::guardar_cache(&cache, &wake, &recientes);
@@ -366,7 +362,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                     return 0;
                 }
             }
-            let ahora = epoch_ahora();
+            let ahora = relay_core::entorno::epoch_now();
             let fuente = fuente_paso(casa);
             let mut buzon = Buzon;
             let (relay_procesos, relay_umbral) = recursos_paso(casa);

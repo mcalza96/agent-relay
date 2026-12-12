@@ -74,7 +74,7 @@ pub fn hecho_curso(payload: &Value, referencia: Option<&resuelto::Referencia>) -
         let ahora = payload
             .get("ahora")
             .and_then(Value::as_f64)
-            .unwrap_or_else(epoch_ahora);
+            .unwrap_or_else(relay_core::entorno::epoch_now);
         let clave = resuelto::clave_en_curso(referencia);
         let posteriores = relay_engine::resuelto_io::posteriores(root, desde);
         let (mids, devoluciones) = match clave {
@@ -104,12 +104,4 @@ pub fn hecho_curso(payload: &Value, referencia: Option<&resuelto::Referencia>) -
     json!({"evidencia": resuelto::hecho_en_curso(
         referencia, &posteriores, &mids, &devoluciones,
     ).map(|e| e.0)})
-}
-
-/// Current time, epoch seconds.
-fn epoch_ahora() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
 }

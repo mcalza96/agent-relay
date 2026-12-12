@@ -96,6 +96,45 @@ pub fn epoch_now() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
+/// [`epoch_now`] as whole seconds, truncated (the `now_secs`/`ahora_epoch`
+/// u64 shape several crates used to copy).
+#[must_use]
+pub fn epoch_now_secs() -> u64 {
+    epoch_now() as u64
+}
+
+/// [`epoch_now`] in milliseconds, exact (the `ahora_ms` i64 shape).
+#[must_use]
+pub fn epoch_now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
+/// [`epoch_now`] keeping the clock-failure case distinct (`None` before the
+/// epoch instead of the `0.0` collapse): the demand-memo freshness variant.
+#[must_use]
+pub fn epoch_now_opcional() -> Option<f64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs_f64())
+}
+
+/// [`epoch_now`] with the `RELAY_AHORA_EPOCH` test override (a fixed epoch
+/// from the launcher environment wins over the wall clock): the variant the
+/// archivar/pendientes CLI edges shared as a copied `ahora_epoch` fn.
+#[must_use]
+pub fn epoch_now_fijo() -> f64 {
+    if let Some(fijo) = Sistema.var("RELAY_AHORA_EPOCH") {
+        if let Ok(e) = fijo.trim().parse::<f64>() {
+            return e;
+        }
+    }
+    epoch_now()
+}
+
 /// Current instant as its RFC 3339 text (`Sistema.ahora()`), for callers
 /// that stamp text records rather than [`Instante`] values.
 #[must_use]
@@ -116,6 +155,23 @@ pub fn dias_desde_civil(anyo: i64, mes: i64, dia: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// Civil date `(year, month, day)` of `z` days since 1970-01-01 (Hinnant's
+/// inverse): the single inverse the per-crate `civil_from_days` /
+/// `civil_desde_dias` / inline copies duplicated.
+#[must_use]
+pub fn civil_desde_dias(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
 /// [`dias_desde_civil`] with the month/day range check the launch path
 /// applies before trusting a parsed date (`None` outside `1..=12`/`1..=31`).
 #[must_use]
@@ -132,16 +188,8 @@ impl Reloj for Sistema {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        // Dias a fecha civil (algoritmo de Hinnant): sin reloj externo.
-        let dias = (secs / 86_400) as i64 + 719_468;
-        let era = dias.div_euclid(146_097);
-        let dia_era = dias.rem_euclid(146_097);
-        let anyo_era = (dia_era - dia_era / 1_460 + dia_era / 36_524 - dia_era / 146_096) / 365;
-        let dia_anyo = dia_era - (365 * anyo_era + anyo_era / 4 - anyo_era / 100);
-        let mes_p = (5 * dia_anyo + 2) / 153;
-        let dia = (dia_anyo - (153 * mes_p + 2) / 5 + 1) as u32;
-        let mes = if mes_p < 10 { mes_p + 3 } else { mes_p - 9 } as u32;
-        let anyo = (era * 400 + anyo_era + i64::from(mes <= 2)) as u32;
+        let (anyo_i, mes, dia) = civil_desde_dias((secs / 86_400) as i64);
+        let anyo = anyo_i as u32;
         let resto = (secs % 86_400) as u32;
         // Válido por construcción (ASCII de 20 caracteres con `T`): la reserva
         // solo existe porque el reloj no puede fallar (M-79, sin `expect`).

@@ -17,11 +17,28 @@ use std::path::{Path, PathBuf};
 /// Alias spellings of `dias_desde_civil` found as residual copies after the
 /// first consolidation (reloj/mailbox/panel_live/pendientes): banned in
 /// every `src` tree, owner included — the owner's name is the table one.
-const BANNED_ALIASES: &[&str] = &["days_from_civil", "dias_desde_epoch"];
+/// The middle group is the same residual sweep one layer down (2026-12-12
+/// re-delivery): wall-clock fns under other names (`epoch_ahora`,
+/// `ahora_epoch`, `ahora_ts`, `now_secs`), the word-char copy (`palabra`),
+/// and the exact `fn civil` spellings of the inverse date copies. The
+/// owners are `epoch_now*` in entorno, `civil_desde_dias` in entorno and
+/// `es_palabra` in texto.
+const BANNED_ALIASES: &[&str] = &[
+    "days_from_civil",
+    "dias_desde_epoch",
+    "civil_from_days",
+    "civil",
+    "epoch_ahora",
+    "ahora_epoch",
+    "ahora_ts",
+    "now_secs",
+    "palabra",
+];
 
 const TABLE: &[(&str, &[&str])] = &[
     ("ahora", &["relay-core/src/"]),
     ("dias_desde_civil", &["relay-core/src/entorno.rs"]),
+    ("civil_desde_dias", &["relay-core/src/entorno.rs"]),
     ("casa", &["relay-core/src/entorno.rs"]),
     ("es_palabra", &["relay-core/src/texto.rs"]),
     ("ancestro", &["relay-git/src/ancestro.rs"]),
@@ -172,6 +189,50 @@ fn no_create_dir_all_sobre_sesiones_fuera_de_la_primitiva() {
     assert!(
         violations.is_empty(),
         "create `.sesiones` only through sesiones_de:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// CONS-PRIMITIVAS (re-delivery): raw `std::env` HOME reads live only in
+/// `relay-core::entorno` (`casa()`); every other crate resolves the home
+/// through the owner (or the injected `Entorno` seam, whose `Sistema`
+/// implementation already delegates `HOME` to `casa()`).
+#[test]
+fn no_raw_home_env_outside_entorno() {
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") {
+            continue;
+        }
+        if rel == "relay-core/src/entorno.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            if line.contains("env::var") && line.contains("\"HOME\"") {
+                violations.push(format!(
+                    "{rel}:{}: raw env HOME read outside entorno::casa",
+                    i + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "resolve HOME only through relay_core::entorno::casa:\n{}",
         violations.join("\n")
     );
 }

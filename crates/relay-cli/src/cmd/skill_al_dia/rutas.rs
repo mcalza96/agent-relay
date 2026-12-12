@@ -16,11 +16,9 @@ pub(crate) fn skill_dir() -> Result<String, String> {
     if !env.trim().is_empty() {
         return Ok(env);
     }
-    let home = std::env::var("HOME").map_err(|_| "sin HOME para la skill instalada".to_string())?;
-    Ok(Path::new(&home)
-        .join(SKILL_DEFAULT)
-        .to_string_lossy()
-        .into_owned())
+    let home = relay_core::entorno::casa()
+        .ok_or_else(|| "sin HOME para la skill instalada".to_string())?;
+    Ok(home.join(SKILL_DEFAULT).to_string_lossy().into_owned())
 }
 
 /// Gestion of `path`: `SCRUM_GESTION`/`GESTION`, the dev-worktree marker,

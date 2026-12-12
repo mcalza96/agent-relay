@@ -43,30 +43,19 @@ pub fn registrar(
 /// `2026-12-06 14:11 -0300` from epoch seconds and a zone offset in seconds.
 #[must_use]
 pub fn estampa(ahora: f64, desplazamiento_s: i64) -> String {
-    let (fecha, hora, minuto) = civil(ahora + desplazamiento_s as f64);
+    let instante = ahora + desplazamiento_s as f64;
+    let (anyo, mes, dia) =
+        relay_core::entorno::civil_desde_dias(instante.div_euclid(86_400.0) as i64);
+    let segundos_dia = instante.rem_euclid(86_400.0) as u32;
+    let (fecha, hora, minuto) = (
+        format!("{anyo:04}-{mes:02}-{dia:02}"),
+        segundos_dia / 3_600,
+        segundos_dia % 3_600 / 60,
+    );
     let signo = if desplazamiento_s < 0 { '-' } else { '+' };
     let resto = desplazamiento_s.abs();
     let (zh, zm) = (resto / 3_600, resto % 3_600 / 60);
     format!("{fecha} {hora:02}:{minuto:02} {signo}{zh:02}{zm:02}")
-}
-
-/// `(date, hour, minute)` for epoch seconds (Hinnant's civil date, UTC).
-fn civil(ahora: f64) -> (String, u32, u32) {
-    let dias = (ahora.div_euclid(86_400.0)) as i64 + 719_468;
-    let era = dias.div_euclid(146_097);
-    let dia_era = dias.rem_euclid(146_097);
-    let anyo_era = (dia_era - dia_era / 1_460 + dia_era / 36_524 - dia_era / 146_096) / 365;
-    let dia_anyo = dia_era - (365 * anyo_era + anyo_era / 4 - anyo_era / 100);
-    let mes_p = (5 * dia_anyo + 2) / 153;
-    let dia = (dia_anyo - (153 * mes_p + 2) / 5 + 1) as u32;
-    let mes = (if mes_p < 10 { mes_p + 3 } else { mes_p - 9 }) as u32;
-    let anyo = (era * 400 + anyo_era + i64::from(mes <= 2)) as u32;
-    let resto = ahora.rem_euclid(86_400.0) as u32;
-    (
-        format!("{anyo:04}-{mes:02}-{dia:02}"),
-        resto / 3_600,
-        resto % 3_600 / 60,
-    )
 }
 
 /// Epoch seconds for `YYYY-MM-DD HH:MM ±HHMM`; `None` on bad shape.

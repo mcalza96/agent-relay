@@ -140,7 +140,7 @@ fn self_hosted(project: &str, raw: &str) -> bool {
             return false;
         }
         let expanded = if let Some(rest) = token.strip_prefix("~/") {
-            Path::new(&std::env::var("HOME").unwrap_or_default()).join(rest)
+            relay_core::entorno::casa().unwrap_or_default().join(rest)
         } else {
             PathBuf::from(token)
         };
