@@ -897,3 +897,47 @@ fn an_integrated_ticket_with_a_stale_cell_owes_no_board_commitment() {
         Some("closed")
     );
 }
+
+/// A ticket waiting on others owes nothing to anyone: a PM's [bloqueo] on it
+/// closes too (12-12: «S7 waits on S6» kept the PO owing S7), while the
+/// silent dependency fact of the trabados pass keeps its own row.
+#[test]
+fn a_waiting_ticket_closes_every_commitment_but_the_dependency_fact() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let board = Tablero(std::cell::RefCell::new(vec![board_row(
+        "T-1",
+        Some("PM-x"),
+        "pending",
+    )]));
+    board.0.borrow_mut()[0].waiting = true;
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    relay_log::compromiso::abrir(&base, "claude", "M-1", "PM-x", ABIERTA, Some("ticket:T-1"))
+        .expect("bloqueo");
+    let dep = relay_avisos::trabados::de_lanzables(
+        &[relay_avisos::trabados::Fila {
+            ticket: "T-1".to_string(),
+            pm: Some("PM-x".to_string()),
+            motivo: Some("dependencia abierta: T-0".to_string()),
+        }],
+        "claude",
+    );
+    relay_avisos::trabados::abrir(&base, inbox, &dep, "claude", ABIERTA).expect("dep");
+
+    pasar(&base, inbox, t0 + 60, &board, &|_: &str| false).expect("pass");
+    assert!(relay_log::compromiso::abiertas_de(&base, "claude")
+        .expect("rows")
+        .is_empty());
+    assert_eq!(
+        cierre_de(&base, "claude", "ticket:T-1").as_deref(),
+        Some("en espera")
+    );
+    assert_eq!(
+        relay_log::compromiso::abiertas_de(&base, "PM-x")
+            .expect("rows")
+            .len(),
+        1,
+        "the dependency fact row must stay"
+    );
+}
