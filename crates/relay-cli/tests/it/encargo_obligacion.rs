@@ -349,7 +349,7 @@ fn respuesta_al_po_sobre_encargo_con_objeto_se_rechaza() {
         "respuesta a encargo con objeto aceptada"
     );
     assert!(String::from_utf8_lossy(&out.stderr)
-        .contains("se cierra solo cuando el pedido se lanza o se entrega; no respondas"));
+        .contains("se cierra solo cuando su objeto llega a su fin"));
     assert_eq!(
         mensajes(inbox, "claude"),
         antes,

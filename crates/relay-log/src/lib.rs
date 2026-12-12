@@ -27,14 +27,15 @@ pub mod proyectar_recibo;
 pub mod registrar;
 
 pub use consultas::{
-    linea_pedido, pedidos_de_pr, pendientes_de, por_linea, resumen_pr, resumen_ticket, vivos,
+    ids_eventos, ids_recibos, linea_pedido, pedidos_de_pr, pendientes_de, por_linea,
+    recibos_de_linea, resumen_pr, resumen_ticket, vivos, ReciboLinea,
 };
 pub use esquema::{conectar, ruta_db};
 pub use importar::{importar, importar_seco, Informe, SinMapear};
 pub use proyeccion::{guardar, leer, sembrar};
 pub use proyectar_recibo::{
-    mostrar_recibo, mostrar_recibos, proyectar_recibo, verificar, Informe as InformeVerificacion,
-    TIPO_ESCRITURA,
+    mostrar_recibo, mostrar_recibos, mostrar_todos, proyectar_recibo, proyectos_cola,
+    recibos_con_ruta, verificar, Informe as InformeVerificacion, TIPO_ESCRITURA,
 };
 pub use registrar::{registrar, registrar_latido};
 

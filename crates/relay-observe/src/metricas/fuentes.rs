@@ -5,12 +5,11 @@
 //! `sin dato`, it never estimates.
 
 use super::fecha::Ts;
-use super::mensajes::{archivos, leer_mensajes, leer_rollback, lineas_json, Mensaje};
+use super::mensajes::{leer_mensajes, leer_rollback, lineas_json, Mensaje};
 use super::{Gh, Ventana};
 use relay_git::Git;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Directory of the delivery receipts inside `inbox/`.
@@ -79,10 +78,32 @@ pub fn texto_de(v: Option<&Value>) -> String {
     }
 }
 
+/// Every delivery receipt: the live table first, the files only for gap
+/// ids (FUENTE-UNICA-R1). Without an event DB the files answer, exactly
+/// like the old live-only walk on fixtures without archived receipts.
 fn leer_entregas(gestion: &Path) -> Vec<Value> {
-    archivos(&gestion.join("inbox").join(QUEUE_DIRNAME), "delivery")
-        .iter()
-        .filter_map(|r| serde_json::from_str::<Value>(&fs::read_to_string(r).ok()?).ok())
+    let inbox = gestion.join("inbox");
+    let db = inbox.join(".relay").join("eventos.db");
+    if db.is_file() {
+        if let Ok(base) = relay_log::conectar(&db) {
+            if let Ok(vivos) = relay_log::consultas::vivos(&base) {
+                let ids: Vec<relay_core::ids::PedidoId> = vivos
+                    .iter()
+                    .filter_map(|id| relay_core::ids::PedidoId::nuevo(id).ok())
+                    .collect();
+                if let Ok(lote) = relay_log::mostrar_recibos(Some(&base), &inbox, &ids) {
+                    return lote
+                        .into_values()
+                        .flatten()
+                        .filter(Value::is_object)
+                        .collect();
+                }
+            }
+        }
+    }
+    relay_log::mostrar_todos(None, &inbox)
+        .unwrap_or_default()
+        .into_values()
         .filter(Value::is_object)
         .collect()
 }

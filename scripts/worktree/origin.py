@@ -28,6 +28,8 @@ def _libro_avisos_tiempo() -> int:
 
 TOPE_FILA_BYTES = 64 * 1024
 
+GATES = "gates.jsonl"
+
 
 def _origen_registrado(project: str, gestion_dir: str, *, git=None) -> tuple:
     """(registrado, motivo): si `project` es el repo del proyecto registrado.
@@ -86,28 +88,28 @@ def _registrar_gate(project: str, fila: dict) -> None:
     """
     import sys
     import core.config as gestion
-    from gate import runner as _puerta  # perezoso: este punto vive re-exportado ahí y los dobles también
+    from worktree import state as nucleo_git
     from core import rust_puente
     try:
         gestion_dir = gestion.raiz_gestion(project)
-        registrado, motivo = _origen_registrado(project, gestion_dir, git=_puerta.git)
+        registrado, motivo = _origen_registrado(project, gestion_dir, git=nucleo_git.git)
         if not registrado:
-            print(f"aviso: gate de diagnóstico, no se registra en {_puerta.GATES}: {motivo}",
+            print(f"aviso: gate de diagnóstico, no se registra en {GATES}: {motivo}",
                   file=sys.stderr)
             return
-        base = os.path.join(gestion_dir, ".sesiones", _puerta.GATES)
+        base = os.path.join(gestion_dir, ".sesiones", GATES)
         os.makedirs(os.path.dirname(base), exist_ok=True)
         liviana = dict(rust_puente.llamar(
             "gate_cola", {"op": "evidencia.book_row", "fila": dict(fila),
                           "tope": _libro_avisos_tiempo()})["fila"])
         linea = json.dumps(liviana, ensure_ascii=False)
         if len(linea.encode("utf-8")) > TOPE_FILA_BYTES:
-            print(f"aviso: fila de {_puerta.GATES} de {len(linea) // 1024} KB (tope "
+            print(f"aviso: fila de {GATES} de {len(linea) // 1024} KB (tope "
                   f"{TOPE_FILA_BYTES // 1024} KB): revisa qué campo crece", file=sys.stderr)
         with open(base, "a", encoding="utf-8") as f:
             f.write(linea + "\n")
             f.flush()
             os.fsync(f.fileno())
     except Exception as exc:
-        print(f"aviso: no se pudo registrar el gate en {_puerta.GATES}: {exc}",
+        print(f"aviso: no se pudo registrar el gate en {GATES}: {exc}",
               file=sys.stderr)

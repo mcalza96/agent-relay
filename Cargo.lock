@@ -914,7 +914,9 @@ version = "0.1.0"
 dependencies = [
  "insta",
  "regex",
+ "relay-core",
  "relay-git",
+ "relay-log",
  "serde_json",
  "sha1",
  "tempfile",

@@ -107,14 +107,16 @@ acciones = ["aprobar:tecnica", "mergear", "cerrar",
             "autoriza:sin-rojo", "autoriza:candados-ok",
             "autoriza:files", "autoriza:tope"]
 
+# Dueño 2026-12-12: PMs y devs con muse ember 1.1 free (spark 1.3 al
+# acabarse su cuota). El despertar fija este modelo en la sesión del PM.
 [roles.pm]
-harness = "codex"
-modelo = "gpt-6-luna"
+harness = "opencode"
+modelo = "opencode-go/muse-ember-1.1-free"
 acciones = ["asignar"]
 
 [roles.dev]
 harness = "opencode"
-modelo = "gpt-6-luna"
+modelo = "opencode-go/muse-ember-1.1-free"
 
 # CAZA-BUGS-MUSE: sesión efímera de solo lectura que caza bugs del flujo.
 # Ningún nombre de harness o modelo vive en el código: se resuelve aquí.
@@ -205,6 +207,11 @@ salida = 0.281     # $0.281 / 1M salida
 entrada = 0.07
 cache = 0.003
 salida = 0.281
+
+[precios."muse-ember-1.1-free"]  # free
+entrada = 0.0
+cache = 0.0
+salida = 0.0
 
 [precios."muse-spark-1.3-contributor"]
 entrada = 0.10

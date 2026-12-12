@@ -1,12 +1,12 @@
-//! EVENTOS-TRABADOS: a ticket only its PM can unstick opens one obligation
-//! to that PM; waiting on other work opens none; the obligation closes when
-//! the condition goes away, and the T1e pass reminds and escalates it.
+//! EVENTOS-TRABADOS: a ticket only its PM can unstick opens one commitment
+//! to that PM; waiting on other work opens none; the commitment outlives
+//! the condition (only the outcome closes it) and the pass reminds it.
 #![allow(clippy::expect_used)]
 
 use relay_avisos::drenar::{pasar, Ejecutor};
 use relay_avisos::encargos::PLAZO_SECS;
 use relay_avisos::obligaciones::epoch_of;
-use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, resolver, Fila};
+use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, Fila};
 use relay_notify::mailbox::Mailbox;
 
 const CUANDO: &str = "2026-12-08 15:04 +0000";
@@ -70,7 +70,7 @@ fn only_motives_the_pm_can_act_on_are_stuck() {
 }
 
 #[test]
-fn a_stuck_ticket_opens_one_obligation_that_reminds_and_closes_when_unstuck() {
+fn a_stuck_ticket_opens_one_commitment_that_reminds_and_outlives_the_condition() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
@@ -80,10 +80,10 @@ fn a_stuck_ticket_opens_one_obligation_that_reminds_and_closes_when_unstuck() {
         "claude",
     );
 
-    let abiertas = abrir(&base, inbox, &vigentes, "claude", t0, CUANDO).expect("open");
+    let abiertas = abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("open");
     assert_eq!(abiertas.len(), 1, "{abiertas:?}");
     // A second pass with the same condition opens nothing more.
-    assert!(abrir(&base, inbox, &vigentes, "claude", t0 + 60, CUANDO)
+    assert!(abrir(&base, inbox, &vigentes, "claude", CUANDO)
         .expect("again")
         .is_empty());
     let recibidos = textos(inbox, "PM-x");
@@ -97,43 +97,37 @@ fn a_stuck_ticket_opens_one_obligation_that_reminds_and_closes_when_unstuck() {
     pasar(&base, inbox, t0 + PLAZO_SECS, &Tecnica, &|_: &str| false).expect("pass");
     assert_eq!(textos(inbox, "PM-x").len(), 2, "no reminder");
 
-    // Files added: the condition is gone and the obligation closes.
-    let cerradas = resolver(&base, &[], CUANDO).expect("resolve");
-    assert_eq!(cerradas.len(), 1, "{cerradas:?}");
-    assert!(relay_log::encargos::abiertos(&base)
-        .expect("rows")
+    // Files added: no longer stuck, but the ticket is still owed until its
+    // outcome; nothing but the outcome closes it.
+    assert!(abrir(&base, inbox, &[], "claude", CUANDO)
+        .expect("unstuck")
         .is_empty());
+    assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
 }
 
 #[test]
-fn a_pm_answer_silences_the_ticket_for_a_day() {
+fn an_answer_records_progress_and_never_closes_the_ticket() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
-    let t0 = epoch_of(CUANDO).expect("epoch");
     let vigentes = de_lanzables(&[fila("A", Some("PM-x"), None)], "claude");
-    abrir(&base, inbox, &vigentes, "claude", t0, CUANDO).expect("open");
+    abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("open");
     let id = relay_log::encargos::abiertos(&base).expect("rows")[0]
         .id
         .clone();
-    relay_log::encargos::cerrar(&base, "PM-x", &id, "respuesta M-9 en claude", CUANDO)
-        .expect("close");
+    assert!(
+        relay_log::encargos::responder(&base, "PM-x", &id, "respuesta M-9 en claude", CUANDO)
+            .expect("answer")
+    );
 
-    assert!(abrir(&base, inbox, &vigentes, "claude", t0 + 3600, CUANDO)
-        .expect("silenced")
-        .is_empty());
-    assert_eq!(
-        abrir(
-            &base,
-            inbox,
-            &vigentes,
-            "claude",
-            t0 + 25 * 3600,
-            "2026-12-09 16:04 +0000"
-        )
-        .expect("reopen")
-        .len(),
-        1
+    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    assert_eq!(filas.len(), 1, "an answer closed a ticket commitment");
+    assert_eq!(filas[0].progreso_ts.as_deref(), Some(CUANDO));
+    assert!(
+        abrir(&base, inbox, &vigentes, "claude", CUANDO)
+            .expect("again")
+            .is_empty(),
+        "a second commitment opened for the same holder and ticket"
     );
 }
 

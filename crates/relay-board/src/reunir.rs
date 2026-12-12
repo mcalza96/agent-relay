@@ -50,56 +50,19 @@ pub fn leer_lanzamientos(inbox: &Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// Read every live `.delivery` receipt (plus archived ones, like `_rutas_recibos`).
+/// Read every receipt: the table answers when it exists, the files
+/// otherwise. The launch log stays file-side (step 6 owns it).
 pub fn leer_recibos(inbox: &Path) -> BTreeMap<String, serde_json::Value> {
-    let mut out = BTreeMap::new();
-    let lanzar = inbox.join(".lanzar");
-    let mut rutas: Vec<PathBuf> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&lanzar) {
-        for e in rd.filter_map(|e| e.ok()) {
-            let p = e.path();
-            if p.extension().is_some_and(|x| x == "delivery") {
-                rutas.push(p);
-            }
-        }
-    }
-    let archivo = lanzar.join("archivo");
-    if archivo.is_dir() {
-        let mut pila = vec![archivo];
-        while let Some(dir) = pila.pop() {
-            if let Ok(rd) = std::fs::read_dir(&dir) {
-                for e in rd.filter_map(|e| e.ok()) {
-                    let p = e.path();
-                    if p.is_dir() {
-                        pila.push(p);
-                    } else if p.extension().is_some_and(|x| x == "delivery") {
-                        rutas.push(p);
-                    }
-                }
-            }
-        }
-    }
-    rutas.sort();
-    for ruta in rutas {
-        let Ok(texto) = std::fs::read_to_string(&ruta) else {
-            continue;
-        };
-        let Ok(datos) = serde_json::from_str::<serde_json::Value>(&texto) else {
-            continue;
-        };
-        let id = datos.get("id").and_then(|v| v.as_str()).map_or_else(
-            || {
-                ruta.file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            },
-            str::to_string,
-        );
-        if !id.is_empty() {
-            out.insert(id, datos);
-        }
-    }
-    out
+    let db = inbox.join(".relay").join("eventos.db");
+    let base = db
+        .is_file()
+        .then(|| relay_log::conectar(&db).ok())
+        .flatten();
+    relay_log::mostrar_todos(base.as_ref(), inbox)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(id, _)| !id.is_empty())
+        .collect()
 }
 
 /// Ticket of a receipt: `datos.ticket`, or the id prefix before `--`.

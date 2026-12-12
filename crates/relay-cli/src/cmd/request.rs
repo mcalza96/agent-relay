@@ -723,15 +723,13 @@ pub fn comparar(inbox: &Path) -> Result<Vec<Desacuerdo>, String> {
         .filter_map(|v| v.get("id").and_then(|s| s.as_str()).map(str::to_string))
         .collect();
     ids.extend(en_log.iter().cloned());
-    for tabla in [
-        "SELECT id FROM recibos",
-        "SELECT DISTINCT pedido FROM eventos",
-    ] {
-        if let Ok(mut consulta) = base.prepare(tabla) {
-            if let Ok(filas) = consulta.query_map([], |fila| fila.get::<_, String>(0)) {
-                ids.extend(filas.filter_map(|r| r.ok()));
-            }
-        }
+    // No SQL outside relay-log (FUENTE-UNICA-R1): the oracle takes both id
+    // sets from `consultas`.
+    if let Ok(ids_tabla) = relay_log::ids_recibos(&base) {
+        ids.extend(ids_tabla);
+    }
+    if let Ok(ids_eventos) = relay_log::ids_eventos(&base) {
+        ids.extend(ids_eventos);
     }
     let mut desacuerdos = Vec::new();
     for id in ids {
@@ -803,7 +801,9 @@ pub fn reconcile(args: &[String]) -> i32 {
             println!("reconcile: {} sin evento; no se proyecta", d.id);
             continue;
         };
-        let ruta = inbox.join(".lanzar").join(format!("{}.delivery", d.id));
+        // The receipt comes only from `mostrar_recibo` (FUENTE-UNICA-R1):
+        // no direct `{id}.delivery` path is read here; the projector derives
+        // the compat path from `_sufijo`.
         let mut datos = relay_log::mostrar_recibo(&base, &inbox, &pid)
             .ok()
             .flatten()
@@ -817,10 +817,6 @@ pub fn reconcile(args: &[String]) -> i32 {
         datos.insert(
             "_sufijo".into(),
             serde_json::Value::String(".delivery".to_string()),
-        );
-        datos.insert(
-            "_ruta".into(),
-            serde_json::Value::String(ruta.display().to_string()),
         );
         let cuando = sistema.ahora();
         match relay_log::proyectar_recibo(

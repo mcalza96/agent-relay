@@ -1,8 +1,9 @@
 //! The opencode wake transport: expiry and delivery (RUST-91B).
 //!
-//! Two tests, one per criterion: the expiry/delivery contract over the
+//! One test per criterion: the expiry/delivery contract over the
 //! real store with the fake service (parity P1–P7, D1–D4 in the R1
-//! report), and the static no-timers lock from the 2026-12-08 re-spec.
+//! report), the static no-timers lock from the 2026-12-08 re-spec, and the
+//! role model the wake puts the session on (DESPERTAR-MODELO).
 
 use relay_core::evento::Instante;
 use relay_core::testkit::FalsoReloj;
@@ -136,4 +137,54 @@ fn el_transporte_no_trae_temporizadores() {
             "temporizador en el transporte: {palabra}"
         );
     }
+}
+
+/// DESPERTAR-MODELO: the role's model rules the session. A session already
+/// on it is left alone; another one is switched; a refused switch is an
+/// error the caller logs, never a lost notice.
+#[test]
+fn el_despertar_fija_el_modelo_del_rol_solo_si_cambia() {
+    let (_dir, db) = tienda();
+    let c = Connection::open(&db).unwrap();
+    c.execute_batch(
+        "alter table session_v2 add column model text; \
+         update session_v2 set model = '{\"id\":\"muse-ember-1.1-free\",\"providerID\":\"opencode-go\"}' \
+           where id = 'ses-libre'; \
+         update session_v2 set model = '{\"id\":\"muse-spark-1.3-contributor\",\"providerID\":\"opencode-go\",\"variant\":\"medium\"}' \
+           where id = 'ses-ocupada';",
+    )
+    .unwrap();
+    let tienda = Opencode::en(&db);
+    assert_eq!(
+        tienda.modelo("ses-ocupada").as_deref(),
+        Some("opencode-go/muse-spark-1.3-contributor")
+    );
+    let ember = "opencode-go/muse-ember-1.1-free";
+    let mut api = ServicioFalso::nuevo();
+
+    assert_eq!(
+        despertar_opencode::fijar_modelo(&tienda, &mut api, "ses-libre", ember),
+        Ok(false)
+    );
+    assert!(
+        api.llamadas().is_empty(),
+        "switched a session already on it"
+    );
+    assert_eq!(
+        despertar_opencode::fijar_modelo(&tienda, &mut api, "ses-ocupada", ember),
+        Ok(true)
+    );
+    assert_eq!(
+        api.llamadas(),
+        &[(
+            "session.switchModel".to_string(),
+            Some("ses-ocupada".to_string())
+        )]
+    );
+    assert!(
+        despertar_opencode::fijar_modelo(&tienda, &mut api, "ses-libre", "sin-proveedor").is_err()
+    );
+
+    let mut caida = ServicioFalso::nuevo().con_error("session.switchModel", "quota");
+    assert!(despertar_opencode::fijar_modelo(&tienda, &mut caida, "ses-ocupada", ember).is_err());
 }

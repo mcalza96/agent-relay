@@ -311,6 +311,35 @@ fn un_descartado_logueado_proyecta_el_recibo_no_terminal() {
     assert_eq!(v["status"], "descartado");
 }
 
+/// FUENTE-UNICA-R2: a pending discard goes through the receipt writer, so
+/// the marker is projected to the table in the same step: the `recibos`
+/// row votes discarded (same normalized state as the marker file) and the
+/// legacy spelling stays byte-identical.
+#[test]
+fn a_pending_discard_projects_the_marker_to_the_table() {
+    let m = Mundo::nuevo();
+    let id = "T-9--PM-a--001";
+    let _ = en_cola(&m, &format!("{id}.json"), "pending");
+    let (code, v, err) = m.descartar(id, "ya no");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["status"], "discarded");
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let fila = relay_log::consultas::estado_fila(&base, id);
+    assert!(
+        fila.as_deref().is_some_and(relay_log::consultas::es_final),
+        "{fila:?}"
+    );
+    let archivo: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(m.root.join(".lanzar").join(format!("{id}.json.discarded")))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        (archivo["status"].as_str(), archivo["motivo"].as_str()),
+        (Some("discarded"), Some("ya no"))
+    );
+}
+
 /// M-93319 (TURNO): discarding a launched request writes the terminal state
 /// to the `recibos` table and `consultas::vivos` no longer lists it. The
 /// table votes, never the file: a stale `lanzado` row kept pushing TURNO.

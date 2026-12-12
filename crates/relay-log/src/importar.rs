@@ -78,6 +78,54 @@ pub(crate) struct Plan {
     pub(crate) lineas: Vec<Importada>,
     pub(crate) proyecciones: Vec<(Pedido, String)>,
     pub(crate) informe: Informe,
+    /// Receipt documents mirrored into the `recibos` table (FUENTE-UNICA-R1):
+    /// every live `.delivery` plus every archived one, so table-only readers
+    /// answer the same set as the file walk. Native projections always win
+    /// (`INSERT OR IGNORE`); archived files never emit events (the live file
+    /// or the native projection owns the chain).
+    pub(crate) recibos_docs: Vec<ReciboDoc>,
+}
+
+/// One receipt document for the `recibos` table.
+#[derive(Debug, Clone)]
+pub(crate) struct ReciboDoc {
+    pub(crate) id: String,
+    /// Raw file text (the `huella` matches the file, so `verificar` stays quiet).
+    pub(crate) texto: String,
+    pub(crate) sufijo: &'static str,
+    /// File mtime as `YYYY-MM-DDTHH:MM:SSZ`, the native `ts` shape.
+    pub(crate) ts: String,
+}
+
+/// File mtime as `YYYY-MM-DDTHH:MM:SSZ` (same civil-date algorithm as
+/// `relay_core::entorno::Sistema::ahora`, which owns the canonical one).
+pub(crate) fn iso_mtime(secs: u64) -> String {
+    let dias = (secs / 86_400) as i64 + 719_468;
+    let era = dias.div_euclid(146_097);
+    let dia_era = dias.rem_euclid(146_097);
+    let anyo_era = (dia_era - dia_era / 1_460 + dia_era / 36_524 - dia_era / 146_096) / 365;
+    let dia_anyo = dia_era - (365 * anyo_era + anyo_era / 4 - anyo_era / 100);
+    let mes_p = (5 * dia_anyo + 2) / 153;
+    let dia = (dia_anyo - (153 * mes_p + 2) / 5 + 1) as u32;
+    let mes = if mes_p < 10 { mes_p + 3 } else { mes_p - 9 } as u32;
+    let anyo = (era * 400 + anyo_era + i64::from(mes <= 2)) as u32;
+    let resto = (secs % 86_400) as u32;
+    format!(
+        "{anyo:04}-{mes:02}-{dia:02}T{:02}:{:02}:{:02}Z",
+        resto / 3_600,
+        resto % 3_600 / 60,
+        resto % 60,
+    )
+}
+
+fn mtime_de(ruta: &Path) -> String {
+    let secs = fs::metadata(ruta)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    iso_mtime(secs)
 }
 
 pub(crate) fn fallo(origen: &str, motivo: impl Display) -> Error {
@@ -291,6 +339,12 @@ fn planificar(raiz_inbox: &Path) -> Result<Plan, Error> {
             if let Some(pr) = pr_de(&datos) {
                 por_pr.insert(pr.get(), (id.as_str().to_string(), datos.clone()));
             }
+            plan.recibos_docs.push(ReciboDoc {
+                id: id.as_str().to_string(),
+                texto: contenido.clone(),
+                sufijo: ".delivery",
+                ts: mtime_de(&ruta),
+            });
         }
         let estado_py = estado_legacy(&datos, &firmas, en_log.contains(id.as_str()), sufijo);
         let destino_estado = match destino(estado_py, sufijo, &datos, &origen) {
@@ -323,6 +377,67 @@ fn planificar(raiz_inbox: &Path) -> Result<Plan, Error> {
     }
 
     importar_gate::anadir_sesiones(&mut plan, &firmas, &gates, &por_pr)?;
+
+    // Archived receipts: documents only, never events (FUENTE-UNICA-R1).
+    // The walk is recursive; the origin names the archive path so reruns
+    // stay idempotent.
+    let mut pila = vec![lanzar.join("archivo")];
+    let mut archivados: Vec<PathBuf> = Vec::new();
+    while let Some(dir) = pila.pop() {
+        let Ok(entradas) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entrada in entradas.flatten() {
+            let ruta = entrada.path();
+            if ruta.is_dir() {
+                pila.push(ruta);
+            } else if ruta.extension().is_some_and(|x| x == "delivery") {
+                archivados.push(ruta);
+            }
+        }
+    }
+    archivados.sort();
+    for ruta in archivados {
+        let rel = ruta
+            .strip_prefix(&lanzar)
+            .map(|r| r.display().to_string())
+            .unwrap_or_else(|_| ruta.display().to_string());
+        let origen = format!(".lanzar/{rel}#1");
+        let contenido = match fs::read_to_string(&ruta) {
+            Ok(texto) => texto,
+            Err(e) => {
+                plan.informe.sin_mapear.push(SinMapear {
+                    origen,
+                    motivo: e.to_string(),
+                });
+                continue;
+            }
+        };
+        let Ok(datos) = serde_json::from_str::<Value>(&contenido) else {
+            plan.informe.sin_mapear.push(SinMapear {
+                origen,
+                motivo: "JSON ilegible".to_string(),
+            });
+            continue;
+        };
+        if !datos.is_object() {
+            continue;
+        }
+        let id = match pedido_de(&datos, &origen) {
+            Ok(id) => id,
+            Err(Error::Importacion { motivo, .. }) => {
+                plan.informe.sin_mapear.push(SinMapear { origen, motivo });
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        plan.recibos_docs.push(ReciboDoc {
+            id: id.as_str().to_string(),
+            texto: contenido,
+            sufijo: ".delivery",
+            ts: mtime_de(&ruta),
+        });
+    }
 
     plan.informe.pedidos = plan
         .proyecciones
@@ -371,6 +486,16 @@ pub fn importar(base: &mut Connection, raiz_inbox: &Path) -> Result<Informe, Err
         if nuevos.contains(pedido.id().as_str()) {
             proyeccion::guardar(&tx, pedido, ts)?;
         }
+    }
+    // Mirror every receipt document into the table (FUENTE-UNICA-R1):
+    // `INSERT OR IGNORE` keeps native projections (and earlier imports)
+    // untouched, so reruns add nothing.
+    for doc in &plan.recibos_docs {
+        let huella = crate::proyectar_recibo::huella(doc.texto.as_bytes());
+        tx.execute(
+            "INSERT OR IGNORE INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![doc.id, doc.texto, huella, doc.sufijo, doc.ts],
+        )?;
     }
     tx.commit()?;
     let mut informe = plan.informe;

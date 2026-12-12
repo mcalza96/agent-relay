@@ -195,6 +195,18 @@ impl<A> OpencodeHarness<A> {
             .is_ok()
     }
 
+    /// Puts `sid` on `modelo` before a notice
+    /// ([`fijar_modelo`][crate::despertar_opencode::fijar_modelo]).
+    ///
+    /// # Errors
+    /// A model without a provider, or the service refusing the switch.
+    pub fn fijar_modelo(&mut self, sid: &str, modelo: &str) -> Result<bool, String>
+    where
+        A: ApiOpencode,
+    {
+        crate::despertar_opencode::fijar_modelo(&self.tienda, &mut self.api, sid, modelo)
+    }
+
     /// Tokens of the last assistant turn of `sid`.
     #[must_use]
     pub fn contexto(&self, sid: &str) -> Option<i64> {

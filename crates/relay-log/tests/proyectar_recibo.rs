@@ -2,8 +2,8 @@
 
 use relay_core::ids::PedidoId;
 use relay_log::{
-    conectar, mostrar_recibo, mostrar_recibos, proyectar_recibo, registrar_latido, ruta_db,
-    verificar,
+    conectar, mostrar_recibo, mostrar_recibos, mostrar_todos, proyectar_recibo, proyectos_cola,
+    registrar_latido, ruta_db, verificar,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -328,9 +328,11 @@ fn mostrar_repliega_al_archivado() {
     );
 }
 
-/// RUST-25B: the `.delivery` file wins over a lagging DB row.
+/// FUENTE-UNICA-R1 (M-2537, supersedes the old file-wins rule): the table
+/// row wins over the file. Queue stages and direct updates that bypass the
+/// projection leave no row, so the file fallback still covers them.
 #[test]
-fn mostrar_prefiere_el_archivo() {
+fn mostrar_prefiere_la_tabla() {
     let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-show-2");
     valor(std::fs::write(
         raiz.join(".lanzar").join(format!("{ID}.delivery")),
@@ -340,13 +342,13 @@ fn mostrar_prefiere_el_archivo() {
     let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
     assert_eq!(
         recibo.get("status").and_then(Value::as_str),
-        Some("encolado"),
+        Some("delivered"),
         "{recibo:?}"
     );
 }
 
 /// PANEL-RECIBOS-LOTE: the batch answers each id exactly as `mostrar_recibo`
-/// does alone: live file, archived file (live wins), DB row, or nothing.
+/// does alone: DB row, live file, archived file, or nothing.
 #[test]
 fn mostrar_recibos_en_lote_igual_que_uno_a_uno() {
     let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-lote");
@@ -393,4 +395,121 @@ fn mostrar_recibos_en_lote_igual_que_uno_a_uno() {
         Some("delivered")
     );
     assert_eq!(lote.get("T-NADA--PM-x--1"), Some(&None));
+}
+
+/// FUENTE-UNICA-R1: `mostrar_todos` answers every id from the table first
+/// and fills the gaps (never-imported files) from the walk, like the old
+/// batch readers did.
+#[test]
+fn mostrar_todos_table_first_with_file_gaps() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-todos");
+    let lanzar = raiz.join(".lanzar");
+    let archivo = lanzar.join("archivo");
+    valor(std::fs::create_dir_all(&archivo));
+    let escribir = |ruta: std::path::PathBuf, texto: &str| {
+        valor(std::fs::write(ruta, texto));
+    };
+    escribir(
+        archivo.join("T-ARCH--PM-x--1.delivery"),
+        &json!({"id": "T-ARCH--PM-x--1", "status": "closed"}).to_string(),
+    );
+    escribir(
+        lanzar.join("T-LIVE--PM-x--1.delivery"),
+        &json!({"id": "T-LIVE--PM-x--1", "status": "en_gate"}).to_string(),
+    );
+    escribir(
+        archivo.join("T-AMBOS--PM-x--1.delivery"),
+        &json!({"id": "T-AMBOS--PM-x--1", "status": "closed"}).to_string(),
+    );
+    escribir(
+        lanzar.join("T-AMBOS--PM-x--1.delivery"),
+        &json!({"id": "T-AMBOS--PM-x--1", "status": "delivered"}).to_string(),
+    );
+    valor(std::fs::write(lanzar.join("T-ROTO--PM-x--1.delivery"), "{"));
+    let todos = valor(mostrar_todos(Some(&base), &raiz));
+    let estado = |id: &str| {
+        todos
+            .get(id)
+            .and_then(|v| v.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(estado(ID), "delivered", "the row answers");
+    assert_eq!(estado("T-ARCH--PM-x--1"), "closed", "archived gap answers");
+    assert_eq!(estado("T-LIVE--PM-x--1"), "en_gate", "live gap answers");
+    assert_eq!(
+        estado("T-AMBOS--PM-x--1"),
+        "closed",
+        "gap ids keep the old last-wins walk"
+    );
+    assert!(!todos.contains_key("T-ROTO--PM-x--1"), "unreadable out");
+    assert!(!todos.contains_key("T-NADA--PM-x--1"), "unknown out");
+}
+
+/// FUENTE-UNICA-R1: without a base only the files answer (fresh inboxes and
+/// file-only fixtures keep the old set).
+#[test]
+fn mostrar_todos_without_base_answers_files() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let lanzar = raiz.join(".lanzar");
+    let archivo = lanzar.join("archivo");
+    valor(std::fs::create_dir_all(&archivo));
+    valor(std::fs::write(
+        lanzar.join("T-LIVE--PM-x--1.delivery"),
+        json!({"id": "T-LIVE--PM-x--1", "status": "en_gate"}).to_string(),
+    ));
+    valor(std::fs::write(
+        archivo.join("T-OLD--PM-x--1.delivery"),
+        json!({"id": "T-OLD--PM-x--1", "status": "closed"}).to_string(),
+    ));
+    let todos = valor(mostrar_todos(None, &raiz));
+    assert_eq!(todos.len(), 2, "{todos:?}");
+    assert_eq!(
+        todos
+            .get("T-LIVE--PM-x--1")
+            .and_then(|v| v.get("status"))
+            .and_then(Value::as_str),
+        Some("en_gate")
+    );
+    assert_eq!(
+        todos
+            .get("T-OLD--PM-x--1")
+            .and_then(|v| v.get("status"))
+            .and_then(Value::as_str),
+        Some("closed")
+    );
+}
+
+/// FUENTE-UNICA-R1: the queue-side walk behind `recursos projects` lists the
+/// `project` of every top-level `.lanzar/*.json`, sorted and deduplicated.
+/// Queue stages (`.json.claim`), deliveries and unreadable files never count.
+#[test]
+fn proyectos_cola_lists_queue_projects_sorted() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let lanzar = raiz.join(".lanzar");
+    valor(std::fs::create_dir_all(&lanzar));
+    let escribir = |nombre: &str, texto: &str| {
+        valor(std::fs::write(lanzar.join(nombre), texto));
+    };
+    escribir("b.json", &json!({"id": "b", "project": "/p/b"}).to_string());
+    escribir("a.json", &json!({"id": "a", "project": "/p/a"}).to_string());
+    escribir(
+        "otro.json",
+        &json!({"id": "otro", "project": "/p/b"}).to_string(),
+    );
+    escribir(
+        "c.json.claim",
+        &json!({"id": "c", "project": "/p/c"}).to_string(),
+    );
+    escribir(
+        "d.delivery",
+        &json!({"id": "d", "project": "/p/d"}).to_string(),
+    );
+    escribir("roto.json", "{");
+    escribir("sin.json", &json!({"id": "sin"}).to_string());
+    assert_eq!(proyectos_cola(&raiz), vec!["/p/a", "/p/b"]);
+    assert!(proyectos_cola(&temporal.path().join("nada")).is_empty());
 }
