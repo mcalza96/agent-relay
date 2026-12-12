@@ -113,8 +113,12 @@ pub fn validar(
     // that object's outcome instead of accumulating as a loose question.
     // A dev sender naming its own ticket is exempt: `registrar` implies
     // that object from the sender name.
+    // Only a [bloqueo] that opens a commitment owes an object: one that opens
+    // none (to its own sender) would be refused the --objeto it was told to
+    // add (2026-12-12: the turn-end hook's own self-escalation hit both).
     if e.objeto.is_none()
         && relay_avisos::ruteo::etiqueta(req.text) == "bloqueo"
+        && relay_avisos::compromiso::abre(req.text, req.sender, to, true)
         && relay_avisos::compromiso::objeto_implicito(req.sender).is_none()
     {
         arreglo_bloqueo(inbox, req.text)?;
