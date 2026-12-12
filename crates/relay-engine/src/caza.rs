@@ -1,4 +1,4 @@
-//! Daily bug hunt as a motor job (RUST-56): delta of the day plus a cap.
+//! Daily bug hunt as a motor job: delta of the day plus a cap.
 //!
 //! The hunt reads only what is new since the check mark, opens one ephemeral
 //! session per pass and files one `[bloqueo]` per finding. The day mark is
@@ -8,7 +8,6 @@
 
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 
 /// Daily hunt tag in the report line.
 pub const CAZA: &str = "caza";
@@ -19,7 +18,7 @@ pub const ARCHIVO_DIA: &str = "caza-{dia}.json";
 /// Where the model writes its verdict.
 pub const SALIDA: &str = ".caza";
 
-/// Red words of a gate row (same tuple as the Python it replaces).
+/// Red words of a gate row.
 pub const ROJOS: &[&str] = &[
     "rojo",
     "error",
@@ -63,14 +62,6 @@ pub fn dia_de(epoch: f64, desfase_s: i64) -> String {
     format!("{:04}-{:02}-{:02}", if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// Day-file path for `epoch` under `<gestion>/.sesiones/`.
-#[must_use]
-pub fn ruta_dia(gestion: &Path, epoch: f64, desfase_s: i64) -> PathBuf {
-    gestion
-        .join(".sesiones")
-        .join(ARCHIVO_DIA.replace("{dia}", &dia_de(epoch, desfase_s)))
-}
-
 /// Parses the day file; absent or malformed reads as empty (fail-closed).
 #[must_use]
 pub fn estado_dia(texto: Option<&str>) -> Dia {
@@ -95,7 +86,7 @@ pub fn estado_dia(texto: Option<&str>) -> Dia {
     dia
 }
 
-/// Serializes the day state (sorted keys, like the Python it replaces).
+/// Serializes the day state (sorted keys).
 #[must_use]
 pub fn texto_dia(dia: &Dia) -> String {
     let mut offsets: Vec<(&String, &u64)> = dia.offsets.iter().collect();

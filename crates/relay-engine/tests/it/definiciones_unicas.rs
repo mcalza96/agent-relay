@@ -1,9 +1,11 @@
-//! Single definitions behind `armar` (NR-ENGINE-PROYECCION): one owner file
-//! per shared reader or predicate of the projection. This test scans every
-//! `crates/*/src` tree and fails when a table `fn <name>` at a word boundary
-//! (the same shape as the acceptance `rg`) is defined outside its owner file.
+//! Single definitions (epic net-reduce): one owner list per shared `fn`.
+//! This test scans every `crates/*/src` tree and fails when a table
+//! `fn <name>` at a word boundary (the same shape as the acceptance `rg`)
+//! is defined outside its owner files. An empty owner list means the name
+//! must not be defined at all.
 //! `linea_activa` lives in `relay-request` (D9 del mapa); the engine only
 //! adapts its own `Diffs` to that owner's trait.
+//! Later tickets only add rows, never loosen one.
 
 #![allow(clippy::expect_used)]
 
@@ -24,6 +26,10 @@ const TABLE: &[(&str, &[&str])] = &[
         "es_sin_entrega",
         &["relay-engine/src/proyeccion/tickets.rs"],
     ),
+    ("temp_dirs_for", &[]),
+    ("ruta_dia", &[]),
+    ("fin_efectivo", &[]),
+    ("ok_dueno", &[]),
 ];
 
 fn workspace_root() -> PathBuf {
@@ -63,14 +69,13 @@ fn defines(line: &str, name: &str) -> bool {
 }
 
 #[test]
-fn each_projection_reader_is_defined_only_by_its_owner() {
+fn each_shared_definition_lives_only_in_its_owner() {
     let root = workspace_root();
     let mut files = vec![];
     collect_rs(&root.join("crates"), &mut files);
     assert!(!files.is_empty(), "no source files scanned");
 
     let mut violations: Vec<String> = vec![];
-    let mut owner_hits: Vec<&str> = vec![];
     for file in &files {
         let rel = file
             .strip_prefix(root.join("crates"))
@@ -86,27 +91,20 @@ fn each_projection_reader_is_defined_only_by_its_owner() {
                 continue;
             }
             for (name, owners) in TABLE {
-                if defines(line, name) {
-                    if owners.iter().any(|o| rel.starts_with(o)) {
-                        if !owner_hits.contains(name) {
-                            owner_hits.push(name);
-                        }
+                if defines(line, name) && !owners.iter().any(|o| rel.starts_with(o)) {
+                    let esperado = if owners.is_empty() {
+                        "must not exist"
                     } else {
-                        violations.push(format!("{rel}:{}: fn {name} outside its owner", i + 1));
-                    }
+                        "outside its owner"
+                    };
+                    violations.push(format!("{rel}:{}: fn {name} {esperado}", i + 1));
                 }
             }
         }
     }
-    for (name, _) in TABLE {
-        assert!(
-            owner_hits.contains(name),
-            "owner of {name} defines no `fn {name}` (stale table?)"
-        );
-    }
     assert!(
         violations.is_empty(),
-        "duplicate projection definitions:\n{}",
+        "duplicate definitions:\n{}",
         violations.join("\n")
     );
 }
