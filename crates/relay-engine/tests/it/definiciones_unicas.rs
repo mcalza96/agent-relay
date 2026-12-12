@@ -91,9 +91,7 @@ fn each_shared_definition_lives_only_in_its_owner() {
                 continue;
             }
             for (name, owners) in TABLE {
-                if defines(line, name)
-                    && !owners.iter().any(|o| rel.starts_with(o))
-                {
+                if defines(line, name) && !owners.iter().any(|o| rel.starts_with(o)) {
                     let esperado = if owners.is_empty() {
                         "must not exist"
                     } else {
