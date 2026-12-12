@@ -301,7 +301,6 @@ impl<G: Git> Mundo for Real<'_, G> {
         let solo = crate::proyeccion::status::lane(Path::new(s(entry, "gestion")), ticket)
             .as_deref()
             == Some(crate::proyeccion::status::SOLO_LECTURA);
-        let preview = skill().join("references/pr-preview.md");
         armar(
             s(entry, "_prompt_text"),
             &Contexto {
@@ -316,7 +315,6 @@ impl<G: Git> Mundo for Real<'_, G> {
                 base: s(entry, "base"),
                 aviso_pm: &aviso_pm,
                 helper: &helper,
-                ref_preview: &preview.to_string_lossy(),
                 solo_lectura: solo.then_some(cerrar.as_str()),
             },
         )
