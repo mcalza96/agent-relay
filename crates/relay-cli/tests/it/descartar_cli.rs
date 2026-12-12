@@ -29,11 +29,16 @@ fn a_pending_or_blocked_request_is_discarded_from_the_queue() {
         (Some("discarded"), Some("bug-flujo"), Some("bug-flujo"))
     );
     assert!(!pendiente.exists());
-    assert!(m
-        .root
-        .join(".lanzar")
-        .join(format!("{id}.json.discarded"))
-        .is_file());
+    // FUENTE-UNICA-R4: the marker lands as the row suffix, not a file.
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let sufijo: String = base
+        .query_row(
+            "SELECT sufijo FROM recibos WHERE id = ?1",
+            rusqlite::params![id],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(sufijo, ".json.discarded");
     let (code, v, err) = m.descartar(id, "rojo-dev");
     assert_eq!((code, v["causa"].as_str()), (0, Some("bug-flujo")), "{err}");
 
@@ -74,11 +79,14 @@ fn a_pending_request_with_a_stub_receipt_leaves_it_terminal() {
     let (code, _, err) = m.descartar(id, "bug-flujo");
     assert_eq!(code, 0, "{err}");
     assert!(!pendiente.exists());
-    let recibo: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(m.root.join(".lanzar").join(format!("{id}.delivery"))).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(recibo["status"], "descartado");
+    // FUENTE-UNICA-R4: the terminal receipt lives in the table now.
+    let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+    let recibo: serde_json::Value = relay_log::mostrar_recibo(&base, &m.root, &pid)
+        .unwrap()
+        .expect("terminal receipt row");
+    // The projected row carries the canonical spelling (R4: table, not file).
+    assert_eq!(recibo["status"], "discarded");
     assert_eq!(recibo["causa"], "bug-flujo");
     // Idempotent: a second discard keeps the first cause.
     let (code, v, err) = m.descartar(id, "rojo-dev");
@@ -398,15 +406,27 @@ fn a_pending_discard_projects_the_marker_to_the_table() {
         fila.as_deref().is_some_and(relay_log::consultas::es_final),
         "{fila:?}"
     );
-    let archivo: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(m.root.join(".lanzar").join(format!("{id}.json.discarded")))
-            .unwrap(),
-    )
-    .unwrap();
+    // FUENTE-UNICA-R4: no `.json.discarded` file any more; the marker row
+    // keeps the discarded suffix, status and cause in the table.
+    let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+    let fila_recibo = relay_log::mostrar_recibo(&base, &m.root, &pid)
+        .unwrap()
+        .expect("marker receipt row");
     assert_eq!(
-        (archivo["status"].as_str(), archivo["motivo"].as_str()),
+        (
+            fila_recibo["status"].as_str(),
+            fila_recibo["motivo"].as_str()
+        ),
         (Some("discarded"), Some("premisa-falsa"))
     );
+    let sufijo: String = base
+        .query_row(
+            "SELECT sufijo FROM recibos WHERE id = ?1",
+            rusqlite::params![id],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(sufijo, ".json.discarded");
 }
 
 /// M-93319 (TURNO): discarding a launched request writes the terminal state

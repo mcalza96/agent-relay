@@ -397,14 +397,15 @@ pub fn show(args: &[String]) -> i32 {
     }
 }
 
-/// One request whose sources disagree (C7): the receipt file, the `recibos`
-/// row, the launch queue/log and the event projection, as observed.
+/// One request whose two table sources disagree (C7, recycled in
+/// FUENTE-UNICA-R4): the `recibos` row and the event projection, as
+/// observed. The file and launch-queue votes died with the projector
+/// write cut: no compat files are written any more, so comparing them
+/// would only flag stale legacy drift no writer can reconcile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Desacuerdo {
     pub id: String,
-    pub archivo: Option<String>,
     pub tabla: Option<String>,
-    pub lanzamiento: Option<String>,
     pub evento: Option<String>,
 }
 
@@ -412,12 +413,12 @@ fn mostrar(valor: &Option<String>) -> &str {
     valor.as_deref().unwrap_or("-")
 }
 
-/// True when two or more present sources name different states (old
-/// spellings count as their canonical one; a missing source never votes).
+/// True when both present sources name different states (old spellings
+/// count as their canonical one; a missing source never votes).
 #[must_use]
 pub fn en_desacuerdo(d: &Desacuerdo) -> bool {
     let mut vistos = std::collections::BTreeSet::new();
-    for fuente in [&d.archivo, &d.tabla, &d.lanzamiento, &d.evento] {
+    for fuente in [&d.tabla, &d.evento] {
         if let Some(estado) = fuente.as_deref() {
             vistos.insert(relay_log::consultas::normalizar(estado));
         }
@@ -444,72 +445,17 @@ fn estado_a_recibo(nombre: &str) -> Option<&'static str> {
     }
 }
 
-fn estado_archivo(inbox: &Path, id: &str) -> Option<String> {
-    let texto =
-        std::fs::read_to_string(inbox.join(".lanzar").join(format!("{id}.delivery"))).ok()?;
-    let datos: serde_json::Value = serde_json::from_str(&texto).ok()?;
-    datos
-        .get("status")
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
-}
-
-fn estado_lanzamiento(inbox: &Path, id: &str, en_log: bool) -> Option<String> {
-    let dir = inbox.join(".lanzar");
-    for (sufijo, defecto) in [
-        (".json.discarded", "discarded"),
-        (".json.blocked", "bloqueado"),
-        (".json.claim", "launching"),
-        (".json", "encolado"),
-    ] {
-        let ruta = dir.join(format!("{id}{sufijo}"));
-        if !ruta.is_file() {
-            continue;
-        }
-        let estado = std::fs::read_to_string(&ruta)
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| v.get("status").and_then(|s| s.as_str()).map(str::to_string));
-        return Some(estado.unwrap_or_else(|| defecto.to_string()));
-    }
-    en_log.then(|| "lanzado".to_string())
-}
-
-/// Every request whose present sources disagree. Missing sources never vote:
-/// without an event row an old request simply has nothing to project.
+/// Every request whose `recibos` row and event projection disagree
+/// (FUENTE-UNICA-R4 recycle: table-only check, zero file votes). A missing
+/// source never votes: without an event row a request simply has nothing
+/// to project against.
 pub fn comparar(inbox: &Path) -> Result<Vec<Desacuerdo>, String> {
     let ruta = relay_log::ruta_db(inbox);
     let base = relay_log::conectar(&ruta).map_err(|e| format!("no database ({e})"))?;
     let mut ids = std::collections::BTreeSet::new();
-    let lanzar = inbox.join(".lanzar");
-    if let Ok(entradas) = std::fs::read_dir(&lanzar) {
-        for entrada in entradas.flatten() {
-            let nombre = entrada.file_name().to_string_lossy().to_string();
-            for sufijo in [
-                ".delivery",
-                ".json.discarded",
-                ".json.blocked",
-                ".json.claim",
-                ".json",
-            ] {
-                if let Some(id) = nombre.strip_suffix(sufijo) {
-                    if !id.is_empty() && !id.starts_with('.') {
-                        ids.insert(id.to_string());
-                    }
-                    break;
-                }
-            }
-        }
-    }
-    let en_log: std::collections::BTreeSet<String> = std::fs::read_to_string(lanzar.join("log"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter_map(|v| v.get("id").and_then(|s| s.as_str()).map(str::to_string))
-        .collect();
-    ids.extend(en_log.iter().cloned());
     // No SQL outside relay-log (FUENTE-UNICA-R1): the oracle takes both id
-    // sets from `consultas`.
+    // sets from `consultas`. No file walk any more (R4): the id set is the
+    // table plus the event rows, so a file-only id cannot vote.
     if let Ok(ids_tabla) = relay_log::ids_recibos(&base) {
         ids.extend(ids_tabla);
     }
@@ -527,9 +473,7 @@ pub fn comparar(inbox: &Path) -> Result<Vec<Desacuerdo>, String> {
             .flatten()
             .and_then(|p| estado_a_recibo(p.estado().nombre()).map(str::to_string));
         let d = Desacuerdo {
-            archivo: estado_archivo(inbox, &id),
             tabla: relay_log::consultas::estado_fila(&base, &id),
-            lanzamiento: estado_lanzamiento(inbox, &id, en_log.contains(&id)),
             evento,
             id,
         };
@@ -540,10 +484,11 @@ pub fn comparar(inbox: &Path) -> Result<Vec<Desacuerdo>, String> {
     Ok(desacuerdos)
 }
 
-/// `relay request reconcile [--dry-run] [--inbox DIR]`: C7. The dry run
-/// lists every request whose receipt, `recibos` row and launch log disagree
-/// (the PO reviews it first); without it, each disagreement with an event
-/// row projects the event state. Never reconciles without `--dry-run` by
+/// `relay request reconcile [--dry-run] [--inbox DIR]`: C7, recycled in
+/// FUENTE-UNICA-R4 as a table-only check. The dry run lists every request
+/// whose `recibos` row and event projection disagree (the PO reviews it
+/// first); without it, each disagreement with an event row projects the
+/// event state into the row. Never reconciles without `--dry-run` by
 /// accident: the flag is what separates listing from writing.
 pub fn reconcile(args: &[String]) -> i32 {
     let seco = args.iter().any(|a| a == "--dry-run");
@@ -558,11 +503,9 @@ pub fn reconcile(args: &[String]) -> i32 {
     if seco {
         for d in &desacuerdos {
             println!(
-                "reconcile: {} archivo={} tabla={} lanzamiento={} evento={}",
+                "reconcile: {} tabla={} evento={}",
                 d.id,
-                mostrar(&d.archivo),
                 mostrar(&d.tabla),
-                mostrar(&d.lanzamiento),
                 mostrar(&d.evento),
             );
         }
@@ -586,9 +529,9 @@ pub fn reconcile(args: &[String]) -> i32 {
             println!("reconcile: {} sin evento; no se proyecta", d.id);
             continue;
         };
-        // The receipt comes only from `mostrar_recibo` (FUENTE-UNICA-R1):
-        // no direct `{id}.delivery` path is read here; the projector derives
-        // the compat path from `_sufijo`.
+        // The receipt comes only from `mostrar_recibo` (FUENTE-UNICA-R1/R4):
+        // the table row or an empty document; `_sufijo` below tells the
+        // projector which suffix the reconciled row keeps.
         let mut datos = relay_log::mostrar_recibo(&base, &inbox, &pid)
             .ok()
             .flatten()
@@ -634,53 +577,28 @@ pub fn reconcile(args: &[String]) -> i32 {
 mod pruebas_reconcile {
     use super::*;
 
-    fn d(
-        archivo: Option<&str>,
-        tabla: Option<&str>,
-        lanzamiento: Option<&str>,
-        evento: Option<&str>,
-    ) -> Desacuerdo {
+    fn d(tabla: Option<&str>, evento: Option<&str>) -> Desacuerdo {
         Desacuerdo {
             id: "x".to_string(),
-            archivo: archivo.map(str::to_string),
             tabla: tabla.map(str::to_string),
-            lanzamiento: lanzamiento.map(str::to_string),
             evento: evento.map(str::to_string),
         }
     }
 
     #[test]
     fn el_desacuerdo_exige_dos_fuentes_distintas() {
-        assert!(!en_desacuerdo(&d(None, None, None, None)));
-        assert!(!en_desacuerdo(&d(Some("lanzado"), None, None, None)));
-        assert!(en_desacuerdo(&d(
-            Some("lanzado"),
-            Some("descartado"),
-            None,
-            None
-        )));
+        assert!(!en_desacuerdo(&d(None, None)));
+        assert!(!en_desacuerdo(&d(Some("lanzado"), None)));
+        assert!(!en_desacuerdo(&d(None, Some("lanzado"))));
+        assert!(en_desacuerdo(&d(Some("descartado"), Some("lanzado"))));
     }
 
     #[test]
     fn las_grafias_viejas_no_desacuerdan() {
-        assert!(!en_desacuerdo(&d(
-            Some("descartado"),
-            Some("discarded"),
-            Some("dropped"),
-            None
-        )));
-        assert!(!en_desacuerdo(&d(
-            Some("bloqueado"),
-            Some("blocked"),
-            None,
-            None
-        )));
-        assert!(!en_desacuerdo(&d(
-            Some("cerrado"),
-            Some("closed"),
-            None,
-            None
-        )));
+        assert!(!en_desacuerdo(&d(Some("descartado"), Some("discarded"))));
+        assert!(!en_desacuerdo(&d(Some("bloqueado"), Some("blocked"))));
+        assert!(!en_desacuerdo(&d(Some("cerrado"), Some("closed"))));
+        assert!(!en_desacuerdo(&d(Some("dropped"), Some("discarded"))));
     }
 
     #[test]

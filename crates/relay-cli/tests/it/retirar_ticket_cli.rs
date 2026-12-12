@@ -35,9 +35,11 @@ fn a_ticket_retires_its_undelivered_requests_once_and_keeps_its_delivery() {
         (&json!([ID]), &json!(["TK-1--PM-a--002"]))
     );
     assert_eq!(m.recibo()["status"], "descartado");
-    let antes = std::fs::read_to_string(m.ruta()).unwrap();
+    // FUENTE-UNICA-R4: the retired receipt lives in the table; a second
+    // retire leaves that row untouched.
+    let antes = m.recibo();
     assert_eq!(retirar().1["retirados"], json!([]));
-    assert_eq!(std::fs::read_to_string(m.ruta()).unwrap(), antes);
+    assert_eq!(m.recibo(), antes);
 }
 
 #[test]

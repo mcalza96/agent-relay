@@ -250,16 +250,20 @@ mod tests {
             Ok(false)
         );
         assert_eq!(anotar_candados_ok(root, "T-1--PM--001", None), Ok(false));
-        let leido = |r: &std::path::Path| -> Result<Value, String> {
-            serde_json::from_str(&std::fs::read_to_string(r).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())
+        // FUENTE-UNICA-R4: blank reasons project nothing (no row yet), and a
+        // landed reason is read back from the `recibos` table, not a file
+        // (the projector writes no compat file any more).
+        let pid = relay_core::ids::PedidoId::nuevo("T-1--PM--001").map_err(|e| e.to_string())?;
+        let leido = |root: &std::path::Path| -> Result<Option<Value>, String> {
+            let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+            relay_log::mostrar_recibo(&base, root, &pid).map_err(|e| e.to_string())
         };
-        assert!(leido(&ruta)?.get("candados_ok").is_none());
+        assert!(leido(root)?.is_none());
         assert_eq!(
             anotar_candados_ok(root, "T-1--PM--001", Some("renombre del test")),
             Ok(true)
         );
-        let recibo = leido(&ruta)?;
+        let recibo = leido(root)?.ok_or_else(|| "missing projected receipt".to_string())?;
         assert_eq!(recibo["candados_ok"], "renombre del test");
         assert_eq!(recibo["status"], "delivered");
         Ok(())

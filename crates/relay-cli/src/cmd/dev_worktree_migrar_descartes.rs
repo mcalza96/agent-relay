@@ -49,13 +49,25 @@ fn respaldar(origen: &Path, respaldo_dir: &Path) -> Result<PathBuf, String> {
 /// Migrates one queue-discarded request; returns the outcome row.
 fn migrar_uno(root: &Path, id: &str, queue_motivo: &str, seco: bool) -> Value {
     let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
-    let crudo = match std::fs::read_to_string(&ruta) {
-        Ok(t) => t,
-        Err(_) => return serde_json::json!({"id": id, "estado": "omitido: sin recibo"}),
-    };
-    let recibo: Value = match serde_json::from_str(&crudo) {
-        Ok(v) => v,
-        Err(_) => return serde_json::json!({"id": id, "estado": "omitido: recibo ilegible"}),
+    // FUENTE-UNICA-R4: the `recibos` row is the current receipt (a prior
+    // migration terminalized it there; the legacy file still shows the old
+    // status, so a rerun must not migrate twice). The legacy file remains
+    // the source for never-projected receipts and the backup input below.
+    let en_tabla = relay_log::connect_if_present(&relay_log::ruta_db(root)).and_then(|base| {
+        let pid = relay_core::ids::PedidoId::nuevo(id).ok()?;
+        relay_log::mostrar_recibo(&base, root, &pid).ok().flatten()
+    });
+    let recibo: Value = match en_tabla {
+        Some(v) => v,
+        None => match std::fs::read_to_string(&ruta) {
+            Ok(crudo) => match serde_json::from_str(&crudo) {
+                Ok(v) => v,
+                Err(_) => {
+                    return serde_json::json!({"id": id, "estado": "omitido: recibo ilegible"})
+                }
+            },
+            Err(_) => return serde_json::json!({"id": id, "estado": "omitido: sin recibo"}),
+        },
     };
     if relay_log::consultas::es_final(texto(&recibo, "status")) {
         return serde_json::json!({"id": id, "estado": "omitido: recibo terminal"});

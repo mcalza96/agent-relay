@@ -68,7 +68,16 @@ fn recibo(root: &std::path::Path, estado: &str) {
     let _ = std::fs::write(root.join(".lanzar/P-1.delivery"), r.to_string());
 }
 
+/// Current receipt: the `recibos` row first (FUENTE-UNICA-R4); the staged
+/// legacy file only when no row exists yet.
 fn leer(root: &std::path::Path) -> serde_json::Value {
+    if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) {
+        if let Ok(pid) = relay_core::ids::PedidoId::nuevo("P-1") {
+            if let Ok(Some(v)) = relay_log::mostrar_recibo(&base, root, &pid) {
+                return v;
+            }
+        }
+    }
     std::fs::read_to_string(root.join(".lanzar/P-1.delivery"))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
