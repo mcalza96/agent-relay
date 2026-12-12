@@ -66,10 +66,6 @@ fn raiz_de(fila: &Entrada) -> Option<PathBuf> {
     texto(fila, "root").map(PathBuf::from)
 }
 
-fn ahora_iso() -> String {
-    relay_engine::consumidor::ahora_iso()
-}
-
 fn ahora_ts() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -460,7 +456,8 @@ fn reclamar(gestion: &Path, id: &str, dueno: u32) -> Result<(Entrada, f64), Stri
             return Err(relay_gate::Error::Payload("pedido ausente".to_string()));
         };
         fila.resto.insert("dueno".into(), json!(dueno));
-        fila.resto.insert("inicio".into(), json!(ahora_iso()));
+        fila.resto
+            .insert("inicio".into(), json!(relay_core::tiempo::ahora_iso()));
         fila.resto.insert("inicio_ts".into(), json!(ahora));
         fila.resto.insert(
             "espera_s".into(),
@@ -509,7 +506,7 @@ fn cerrar(
             texto(&final_fila, "detalle").unwrap_or_default(),
         );
     }
-    let ahora = ahora_iso();
+    let ahora = relay_core::tiempo::ahora_iso();
     match cola_reintento::reintentar(gestion, &final_fila, ahora_ts(), &ahora) {
         Ok(Some(_)) => {}
         Ok(None) => {

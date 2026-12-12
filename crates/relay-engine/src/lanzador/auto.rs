@@ -194,7 +194,7 @@ fn filas(root: &Path, project: &Path, p: &dyn Puerto) -> Vec<Value> {
         gestion,
         casa: casa.as_deref(),
         ahora_min: crate::lanzables::minutos_de_instante(ahora.as_str()),
-        ahora_epoch: crate::despertar_cuota::parsear_iso(ahora.as_str()),
+        ahora_epoch: relay_core::tiempo::parsear_iso(ahora.as_str()),
         memo_dir: &memo,
         registros_linea: Some(crate::proyeccion::cupo::registros_por_linea(project)),
         estados: Some(estados),

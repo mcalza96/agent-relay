@@ -213,7 +213,7 @@ impl Plazos {
     /// Registers the leases seen on disk; drops the ones gone.
     ///
     /// A rewritten lease (another end) is a new deadline: its fire and
-    /// escalation memory resets, exactly like a fresh `adquirir_plazo`.
+    /// escalation memory resets, exactly like a fresh [`adquirir`].
     pub fn registrar(&mut self, vistos: Vec<Plazo>) {
         self.pendientes.clear();
         let mut vivos = HashMap::new();

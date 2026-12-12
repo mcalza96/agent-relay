@@ -45,7 +45,7 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-engine/src/registro_pr.rs",
         ],
     ),
-    ("recibos", &["relay-log/src/compromiso.rs"]),
+    ("recibos", &[]),
     ("recibos_de", &["relay-engine/src/resuelto_io.rs"]),
     ("temp_dirs_for", &[]),
     ("ruta_dia", &[]),
@@ -57,6 +57,26 @@ const TABLE: &[(&str, &[&str])] = &[
     ("dir_gestion", &["relay-config/src/rutas.rs"]),
     ("resolver_base", &["relay-config/src/rutas.rs"]),
     ("rutas_de_gestion", &["relay-config/src/rutas.rs"]),
+    // NR-ENGINE-DESPERTAR: time primitives live in `relay_core::tiempo`.
+    // `instante_de` and `civil_desde_dias` keep their same-named helpers
+    // of another domain (log receipts, observe metrics) where named here.
+    ("parsear_iso", &["relay-core/src/tiempo.rs"]),
+    ("iso_segundos", &["relay-core/src/tiempo.rs"]),
+    ("parsear_estampa", &["relay-core/src/tiempo.rs"]),
+    ("waketime_de", &["relay-core/src/tiempo.rs"]),
+    (
+        "instante_de",
+        &["relay-core/src/tiempo.rs", "relay-log/src/importar.rs"],
+    ),
+    (
+        "civil_desde_dias",
+        &[
+            "relay-core/src/tiempo.rs",
+            "relay-observe/src/metricas/fecha.rs",
+            "relay-observe/src/observar/formato.rs",
+        ],
+    ),
+    ("ahora_iso", &["relay-core/src/tiempo.rs"]),
     // NR-ENGINE-TEXTO: JSON `texto` readers live in `relay-core/src/json.rs`
     // (the dominant `&str` + `""` shape). Every other `fn texto` keeps a
     // different shape or meaning, or migrates in a later ticket; `text`
@@ -109,7 +129,7 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-notify/src/outbox.rs",
         ],
     ),
-    ("texto_string", &["relay-core/src/json.rs"]),
+    ("texto_string", &[]),
 ];
 
 fn workspace_root() -> PathBuf {
@@ -156,6 +176,7 @@ fn each_shared_definition_lives_only_in_its_owner() {
     assert!(!files.is_empty(), "no source files scanned");
 
     let mut violations: Vec<String> = vec![];
+    let mut owner_hits: Vec<&str> = vec![];
     for file in &files {
         let rel = file
             .strip_prefix(root.join("crates"))
@@ -171,15 +192,29 @@ fn each_shared_definition_lives_only_in_its_owner() {
                 continue;
             }
             for (name, owners) in TABLE {
-                if defines(line, name) && !owners.iter().any(|o| rel.starts_with(o)) {
-                    let esperado = if owners.is_empty() {
-                        "must not exist"
+                if defines(line, name) {
+                    if owners.iter().any(|o| rel.starts_with(o)) {
+                        if !owner_hits.contains(name) {
+                            owner_hits.push(name);
+                        }
                     } else {
-                        "outside its owner"
-                    };
-                    violations.push(format!("{rel}:{}: fn {name} {esperado}", i + 1));
+                        let esperado = if owners.is_empty() {
+                            "must not exist"
+                        } else {
+                            "outside its owner"
+                        };
+                        violations.push(format!("{rel}:{}: fn {name} {esperado}", i + 1));
+                    }
                 }
             }
+        }
+    }
+    for (name, owners) in TABLE {
+        if !owners.is_empty() {
+            assert!(
+                owner_hits.contains(name),
+                "owner of {name} defines no `fn {name}` (stale table?)"
+            );
         }
     }
     assert!(

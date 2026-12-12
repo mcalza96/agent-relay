@@ -1,15 +1,15 @@
-//! macOS sleep source (RUST-50): `pmset -g log` behind [`FuenteReposo`].
+//! macOS sleep source: `pmset -g log` behind [`FuenteReposo`].
 //!
-//! Ports `scripts/messaging/reposo_macos.py`. The log format and the
-//! `sysctl` fast path live here; the core (`relay_core::reloj`) only sees
-//! `(start, end)` epoch pairs and never knows about macOS.
+//! The log format and the `sysctl` fast path live here; the core
+//! (`relay_core::reloj`) only sees `(start, end)` epoch pairs and never
+//! knows about macOS.
 
 use relay_core::reloj::{recortar, FuenteReposo};
 
 /// Cache file name inside `<gestion>/.sesiones/`.
 pub const NOMBRE_CACHE: &str = "reposo.json";
 
-/// Last 48 h are kept, like the Python cache.
+/// Last 48 h are kept.
 pub const VENTANA_CACHE_S: f64 = 48.0 * 3600.0;
 
 /// Sleep pairs of the pass, memoized by the caller.
@@ -80,7 +80,7 @@ fn duracion(resto: &str) -> Option<f64> {
 ///
 /// A `Sleep … N secs` line already carries its length; without it, the
 /// segment closes on the next `Wake`/`DarkWake`. Short `DarkWake`s only cut
-/// the open segment, exactly like Python.
+/// the open segment.
 #[must_use]
 pub fn parse_log(texto: &str) -> Vec<(f64, f64)> {
     let mut pares = Vec::new();
@@ -131,23 +131,6 @@ pub fn parse_log(texto: &str) -> Vec<(f64, f64)> {
         }
     }
     pares
-}
-
-/// Seconds of the last wake from `sysctl -n kern.waketime`; `None` unreadable.
-#[must_use]
-pub fn waketime_de(salida: &str) -> Option<String> {
-    let (_, cola) = salida.split_once("sec")?;
-    let (_, cola) = cola.split_once('=')?;
-    let numero: String = cola
-        .chars()
-        .skip_while(|c| !c.is_ascii_digit())
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    if numero.is_empty() {
-        None
-    } else {
-        Some(numero)
-    }
 }
 
 /// Saved pass, or `None` on missing, corrupt or shapeless file.

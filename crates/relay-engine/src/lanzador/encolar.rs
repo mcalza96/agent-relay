@@ -152,7 +152,7 @@ pub fn abierto(root: &Path, ticket: &str, retry: bool, p: &dyn Puerto) -> Option
 fn revision_pendiente(root: &Path, e: &Value, p: &dyn Puerto) -> bool {
     if let (Some(exp), Some(ts)) = (s(e, "expected"), s(e, "ts")) {
         let reporte = real(root).parent().unwrap_or(root).join(exp);
-        let desde = crate::despertar_cuota::parsear_iso(ts);
+        let desde = relay_core::tiempo::parsear_iso(ts);
         let mtime = std::fs::metadata(&reporte)
             .and_then(|m| m.modified())
             .ok()

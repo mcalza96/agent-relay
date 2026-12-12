@@ -8,19 +8,17 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use relay_core::tiempo::{iso_segundos, parsear_estampa};
 use relay_engine::despertar::{
-    bucle, decidir_ronda, es_agrupable, etiqueta_de, Directiva, NoLeido, Puerta, Ronda,
+    bucle, cola_log, decidir_ronda, es_agrupable, estampa, etiqueta_de, ids_anunciados, registrar,
+    ultimo_despertar, Directiva, NoLeido, Puerta, Ronda,
 };
 use relay_engine::despertar_ancla::{
     anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, entregar_efecto, filas_ancla,
     huella, motivo_ancla, MotivoAncla,
 };
 use relay_engine::despertar_cuota::{
-    bloqueo_nuevos, cuota_atender, cuota_hasta, cuota_reencolados, iso_segundos,
-    procesos_candidatos,
-};
-use relay_engine::despertar_log::{
-    cola_log, estampa, ids_anunciados, parsear_estampa, registrar, ultimo_despertar,
+    bloqueo_nuevos, cuota_atender, cuota_hasta, cuota_reencolados, procesos_candidatos,
 };
 use relay_harness::testkit::FalsoHarness;
 use std::collections::{HashMap, HashSet};
@@ -58,8 +56,8 @@ fn un_aviso_a_buzon_dormido_produce_exactamente_un_despertar() {
     }];
     let mut no_leidos = || sin_leer.clone();
     let anunciados = |sid: &str| {
-        let texto = std::fs::read_to_string(relay_engine::despertar_log::ruta_log(root))
-            .unwrap_or_default();
+        let texto =
+            std::fs::read_to_string(relay_engine::despertar::ruta_log(root)).unwrap_or_default();
         ids_anunciados(&texto, "PM-x", sid)
     };
     let mut decisiones = Vec::new();
@@ -306,7 +304,7 @@ fn log_ids_ultimo_y_registro() {
     let root = casa.path();
     registrar(root, "PM-x", "woke ses-1 for M-1 M-2", 1_000.0, 0).expect("registra");
     registrar(root, "PM-x", "busy: ses-1", 1_100.0, 0).expect("registra");
-    let texto = std::fs::read_to_string(relay_engine::despertar_log::ruta_log(root)).expect("log");
+    let texto = std::fs::read_to_string(relay_engine::despertar::ruta_log(root)).expect("log");
     assert_eq!(
         ids_anunciados(&texto, "PM-x", "ses-1"),
         HashSet::from(["M-1".to_string(), "M-2".to_string()])
@@ -316,7 +314,7 @@ fn log_ids_ultimo_y_registro() {
     // Stamps only carry minutes (same `%H:%M` shape as the Python log).
     assert_eq!(ultimo_despertar(cola_log(&crudo), "PM-x"), Some(960.0));
     // Beyond the tail window only old wakes remain: the cut costs nothing.
-    let mut grande = vec![b'x'; relay_engine::despertar_log::COLA_BYTES];
+    let mut grande = vec![b'x'; relay_engine::despertar::COLA_BYTES];
     grande.extend_from_slice(b"\n2026-12-06 14:11 +0000 PM-x woke ses-1 for M-9\n");
     assert_eq!(
         ultimo_despertar(cola_log(&grande), "PM-x"),
@@ -457,7 +455,7 @@ fn efecto_despertar_pasa_por_el_harness() {
 }
 
 fn parsear_iso_helper(texto: &str) -> Option<f64> {
-    relay_engine::despertar_cuota::parsear_iso(texto)
+    relay_core::tiempo::parsear_iso(texto)
 }
 // Parity with the pre-bridge Python (`fixtures/despertar-paridad.json`).
 //
@@ -527,7 +525,7 @@ fn corre_caso(
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(relay_engine::despertar_log::ruta_log(root))
+            .open(relay_engine::despertar::ruta_log(root))
             .unwrap();
         writeln!(f, "{}", linea.as_str().unwrap()).unwrap();
     }
@@ -601,7 +599,7 @@ fn corre_caso(
         )
     };
     let texto =
-        std::fs::read_to_string(relay_engine::despertar_log::ruta_log(root)).unwrap_or_default();
+        std::fs::read_to_string(relay_engine::despertar::ruta_log(root)).unwrap_or_default();
     let previas = caso
         .get("log_previo")
         .and_then(|v| v.as_array())

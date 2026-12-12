@@ -25,25 +25,10 @@ pub fn ruta(raiz: &Path, nombre: &str, ext: &str) -> PathBuf {
     base.join(format!("{nombre}.{ext}"))
 }
 
-/// Local time with offset, seconds precision (`date +%Y-%m-%dT%H:%M:%S%z`).
-#[must_use]
-pub fn ahora_iso() -> String {
-    // Local offset, seconds precision.
-    Command::new("date")
-        .arg("+%Y-%m-%dT%H:%M:%S%z")
-        .output()
-        .ok()
-        .map(|o| {
-            let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if t.len() > 5 {
-                let (a, b) = t.split_at(t.len() - 2);
-                format!("{a}:{b}")
-            } else {
-                t
-            }
-        })
-        .unwrap_or_default()
-}
+/// Current local stamp; the single definition lives in
+/// `relay_core::tiempo` — this alias stays so the callers pinned to this
+/// path (including files with work in flight) keep compiling.
+pub use relay_core::tiempo::ahora_iso;
 
 /// Appends a timestamped line and trims the log past its cap (best-effort).
 pub fn linea(log: &Path, texto: &str) {

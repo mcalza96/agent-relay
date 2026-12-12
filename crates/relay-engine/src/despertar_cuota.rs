@@ -1,9 +1,7 @@
 //! Quota, blockage alarms and process candidates for the wake nucleus.
 //!
-//! Ports the CUOTA-AGOTADA policy, the PO blockage notice and the
-//! PROCESOS-HUERFANOS candidate rule from `wakeup/wake_loop.py`. Decisions
-//! are pure over caller-supplied evidence; the caller keeps the locks, the
-//! file writes and the signals.
+//! Decisions are pure over caller-supplied evidence; the caller keeps the
+//! locks, the file writes and the signals.
 
 #![forbid(unsafe_code)]
 
@@ -32,77 +30,8 @@ pub fn ruta_cuota(root: &Path, harness: &str) -> Option<std::path::PathBuf> {
 #[must_use]
 pub fn cuota_hasta(marca: Option<&Value>, ahora: f64) -> Option<f64> {
     let hasta = marca?.get("hasta")?.as_str()?;
-    let ts = parsear_iso(hasta)?;
+    let ts = relay_core::tiempo::parsear_iso(hasta)?;
     (ts > ahora).then_some(ts)
-}
-
-/// Parses `YYYY-MM-DDTHH:MM:SS[.f][±HH:MM|Z]` to epoch seconds.
-#[must_use]
-pub fn parsear_iso(texto: &str) -> Option<f64> {
-    let (fecha_hora, zona) = if let Some(base) = texto.strip_suffix('Z') {
-        (base, "+00:00")
-    } else if let Some(i) = texto.rfind(['+', '-']) {
-        if i < 10 {
-            return None;
-        }
-        (&texto[..i], &texto[i..])
-    } else {
-        (texto, "+00:00")
-    };
-    let (fecha, hora) = fecha_hora.split_once('T')?;
-    let mut f = fecha.split('-');
-    let (anyo, mes, dia): (i64, i64, i64) = (
-        f.next()?.parse().ok()?,
-        f.next()?.parse().ok()?,
-        f.next()?.parse().ok()?,
-    );
-    if f.next().is_some() || !(1..=12).contains(&mes) || !(1..=31).contains(&dia) {
-        return None;
-    }
-    let mut h = hora.split(':');
-    let hh: i64 = h.next()?.parse().ok()?;
-    let mm: i64 = h.next()?.parse().ok()?;
-    let ss: f64 = h.next()?.parse().ok()?;
-    if h.next().is_some() || hh > 23 || mm > 59 || ss >= 61.0 {
-        return None;
-    }
-    let zona = zona.strip_suffix(":00").unwrap_or(zona);
-    let (zh, zm): (i64, i64) = if zona == "+00" || zona == "+00:00" {
-        (0, 0)
-    } else {
-        let z = zona.strip_prefix(['+', '-'])?;
-        let mut z = z.split(':');
-        (z.next()?.parse().ok()?, z.next()?.parse().ok()?)
-    };
-    let signo = if zona.starts_with('-') { -1.0 } else { 1.0 };
-    let dias = relay_core::entorno::dias_desde_civil(anyo, mes, dia);
-    Some(
-        dias as f64 * 86_400.0 + (hh * 3_600 + mm * 60) as f64 + ss
-            - signo * (zh * 3_600 + zm * 60) as f64,
-    )
-}
-
-/// Resume time truncated to seconds with its offset, like the quota
-/// notice text (`isoformat(timespec="seconds")`); shapeless input passes
-/// through unchanged.
-#[must_use]
-pub fn iso_segundos(reanudar: &str) -> String {
-    let t = match reanudar.find('T') {
-        Some(i) => i,
-        None => return reanudar.to_string(),
-    };
-    let (fecha, resto) = reanudar.split_at(t);
-    let cuerpo = &resto[1..];
-    let zona = match cuerpo.rfind(['+', '-']) {
-        Some(i) if i >= 8 => Some(i),
-        _ => cuerpo.rfind('Z'),
-    };
-    let Some(z) = zona else {
-        return reanudar.to_string();
-    };
-    let (hora, zona) = cuerpo.split_at(z);
-    let hora = hora.split('.').next().unwrap_or(hora);
-    format!("{fecha}T{hora}{zona}")
 }
 
 /// Decision for `atender_cuota`: create the mark once per episode, or skip.
@@ -137,7 +66,7 @@ pub fn cuota_atender(
         "marca": {"harness": harness, "hasta": reanudar, "sesiones": sesiones},
         "texto": format!(
             "[aviso] cuota de {harness} agotada; se reanuda {}; {} devs murieron sin entregar: {ids}",
-            iso_segundos(reanudar),
+            relay_core::tiempo::iso_segundos(reanudar),
             sesiones.len(),
         ),
     })
