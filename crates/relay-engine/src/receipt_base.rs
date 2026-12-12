@@ -95,6 +95,16 @@ pub(crate) fn con_ruta(root: &Path) -> Vec<(String, PathBuf, Value)> {
         .collect()
 }
 
+/// Every `.delivery` document by id, verbatim (no ticket graft): the table
+/// `.delivery` rows plus the legacy files that fill the gaps, deduplicated
+/// by id with the row winning, sorted by id. Readers that need the delivery
+/// enumeration (not the whole receipt map) come through here instead of
+/// calling `relay_log::show_deliveries` themselves.
+pub(crate) fn deliveries(root: &Path) -> Vec<(String, Value)> {
+    let base = base(root);
+    relay_log::show_deliveries(base.as_ref(), root)
+}
+
 /// Ids of the `delivered` receipts of PR `pr`, sorted: the table query
 /// (`consultas::pedidos_de_pr`) when the inbox has a base, the same filter
 /// over the relay-log file enumeration (`mostrar_todos`) without one.

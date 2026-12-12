@@ -26,6 +26,27 @@ const TABLE: &[(&str, &[&str])] = &[
         "es_sin_entrega",
         &["relay-engine/src/proyeccion/tickets.rs"],
     ),
+    // NR-ENGINE-MOTOR: receipt readers live in `receipt_base`; a wrapper
+    // with one of these names may only remain where named here (excluded
+    // files migrating later and same-named helpers of another kind).
+    (
+        "recibo",
+        &[
+            "relay-cli/src/cmd/dev_worktree_descartar.rs",
+            "relay-cli/src/cmd/dev_worktree_tras_merge.rs",
+            "relay-engine/src/aprobar.rs",
+            "relay-engine/src/revisar_aplicar.rs",
+        ],
+    ),
+    (
+        "leer_recibo",
+        &[
+            "relay-cli/src/cmd/dev_worktree_cerrar_pasos.rs",
+            "relay-engine/src/registro_pr.rs",
+        ],
+    ),
+    ("recibos", &["relay-log/src/compromiso.rs"]),
+    ("recibos_de", &["relay-engine/src/resuelto_io.rs"]),
     ("temp_dirs_for", &[]),
     ("ruta_dia", &[]),
     ("fin_efectivo", &[]),
