@@ -57,6 +57,36 @@ pub(crate) fn sellos() -> (String, String) {
     (actualizado, hoy)
 }
 
+/// Current instant in RFC 3339 (`Sistema`), for event timestamps.
+pub(crate) fn ahora_iso() -> String {
+    Sistema.ahora().as_str().to_string()
+}
+
+/// Latest hand decisions of the gestion (`ticket.decidido` events in
+/// `inbox/.relay/eventos.db`); empty while the gestion has no base yet.
+pub(crate) fn cargar_decisiones(
+    gestion: &Path,
+) -> std::collections::BTreeMap<String, reunir::Decision> {
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&gestion.join("inbox")))
+    else {
+        return std::collections::BTreeMap::new();
+    };
+    relay_log::latest_ticket_decisions(&base)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(ticket, d)| {
+            (
+                ticket,
+                reunir::Decision {
+                    estado: d.state,
+                    nota: d.note,
+                    fecha: d.ts,
+                },
+            )
+        })
+        .collect()
+}
+
 /// Ancestors of `origin/main` in one read, with short-sha prefix match.
 struct Main {
     repo: String,
@@ -205,6 +235,7 @@ pub(crate) fn tablero_de(gestion: &Path) -> reunir::Tablero {
     }
     reunir::Tablero {
         filas,
+        decisiones: cargar_decisiones(gestion),
         recibos,
         lanzamientos,
         vivos,

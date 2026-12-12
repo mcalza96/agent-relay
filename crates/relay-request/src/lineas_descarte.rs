@@ -92,7 +92,7 @@ fn devueltos_de(root: &Path, nombre: &str) -> Vec<String> {
             .map(|f| f.id)
             .collect();
     }
-    crate::recibos::recibos_con_ruta(root)
+    relay_log::receipts_with_path_at(root)
         .into_iter()
         .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
         .filter(|(_, _, d)| {

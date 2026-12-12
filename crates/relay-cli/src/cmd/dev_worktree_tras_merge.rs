@@ -10,7 +10,6 @@ use relay_engine::proyeccion::recibos::leer_registro;
 use relay_git::arbol::GitCli;
 use relay_request::alarmas::retirar_rojos_mergeados;
 use relay_request::recibo_escritor::{self, Cambio};
-use relay_request::recibos::recibos_con_ruta;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -36,7 +35,7 @@ impl<'a> Merge<'a> {
 }
 
 fn recibo(root: &Path, id: &str) -> Value {
-    recibos_con_ruta(root)
+    relay_log::receipts_with_path_at(root)
         .into_iter()
         .find(|(p, _, _)| p == id)
         .map_or(Value::Null, |(_, _, d)| d)
@@ -208,7 +207,7 @@ fn pendiente(
         .filter(|h| !h.is_empty())
         .unwrap_or(texto(data, "commit"));
     let clave = format!("{}:{head}:{}", m.pr, m.sha);
-    if let Some(p) = recibos_con_ruta(root)
+    if let Some(p) = relay_log::receipts_with_path_at(root)
         .into_iter()
         .filter_map(|(_, _, d)| d.get("cierre-pendiente").cloned())
         .find(|p| p.get("hecho").and_then(Value::as_str) == Some(clave.as_str()))

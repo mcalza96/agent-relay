@@ -173,7 +173,7 @@ pub fn pr_de_linea(root: &Path, nombre: &str) -> Option<u64> {
             .filter_map(|f| pr_de(&f.datos))
             .min();
     }
-    crate::recibos::recibos_con_ruta(root)
+    relay_log::receipts_with_path_at(root)
         .iter()
         .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
         .filter(|(_, _, d)| {
@@ -197,7 +197,7 @@ pub fn pr_abierta_de_linea(root: &Path, nombre: &str) -> Option<u64> {
             .max()
             .map(|(_, pr)| pr);
     }
-    crate::recibos::recibos_con_ruta(root)
+    relay_log::receipts_with_path_at(root)
         .iter()
         .filter(|(_, _, d)| d.get("linea").and_then(Value::as_str) == Some(nombre))
         .filter_map(|(_, ruta, d)| {
