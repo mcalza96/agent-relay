@@ -813,13 +813,10 @@ fn launch_check_reads_base_rows() {
     )
     .unwrap();
     let cabeza = "c".repeat(40);
-    std::fs::write(
-        ses.join("gates.jsonl"),
-        format!(
-            "{}\n",
-            json!({"proyecto": "app", "sha": cabeza, "resultado": "ok",
-                   "tests": {"total": 1}, "inicio": "2026-01-01T00:00:00Z"})
-        ),
+    relay_log::gate::record_at(
+        &gestion,
+        &json!({"proyecto": "app", "sha": cabeza, "resultado": "ok",
+                "tests": {"total": 1}, "inicio": "2026-01-01T00:00:00Z"}),
     )
     .unwrap();
     let intento = "T-9--PM-x--1";

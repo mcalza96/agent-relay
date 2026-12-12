@@ -18,9 +18,9 @@ pub mod compromiso;
 pub mod consultas;
 pub mod decision;
 pub mod esquema;
+pub mod gate;
 pub mod importar;
 pub mod importar_chain;
-pub mod importar_gate;
 pub mod mandato;
 pub mod proyeccion;
 pub mod proyectar_recibo;
@@ -28,9 +28,9 @@ pub mod registrar;
 pub mod relaunch_cause;
 
 pub use consultas::{
-    cause_counts_by_day, delivery_rows, ids_eventos, ids_recibos, linea_pedido, next_event_id,
-    pedidos_de_pr, pendientes_de, por_linea, queue_rows, recibos_de_linea, resumen_pr,
-    resumen_ticket, row_suffix, row_ts, vivos, QueueRow, ReciboLinea,
+    cause_counts_by_day, delivery_rows, gate_rows, gate_rows_since, ids_eventos, ids_recibos,
+    linea_pedido, next_event_id, pedidos_de_pr, pendientes_de, por_linea, queue_rows,
+    recibos_de_linea, resumen_pr, resumen_ticket, row_suffix, row_ts, vivos, QueueRow, ReciboLinea,
 };
 pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};
 pub use esquema::{conectar, connect_if_present, ruta_db};

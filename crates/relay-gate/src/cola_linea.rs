@@ -1,7 +1,7 @@
 //! One line per gate (RUST-66 B): ports `linea_estado`, `_fila_resultado`,
 //! `_una_linea` and `_sufijo_entrega` from `scripts/gate/gate_status.py`.
 //! Live rows give place and wait; finished rows take their result from the
-//! book (`gates.jsonl`) by `gate_id`, else by sha with start ≥ enqueue.
+//! book (the gate events) by `gate_id`, else by sha with start ≥ enqueue.
 
 use crate::cola::{orden_clase, orden_tipo, Entrada, VIVOS};
 use relay_core::reloj::{minutos_despiertos, FuenteReposo};

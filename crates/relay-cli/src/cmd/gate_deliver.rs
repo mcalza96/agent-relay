@@ -2,7 +2,7 @@
 //! GATE-FULL-NATIVE): the delivery selection and the full suite, native.
 //!
 //! Both run over the head in a clean tree (temporary or warm) and record one
-//! row in `<gestion>/.sesiones/gates.jsonl`. `full` takes `--stage`,
+//! `gate.finished` event in `eventos.db`. `full` takes `--stage`,
 //! `--reason` and `--regate`; a tree already green records a `cache` row.
 //! The run output goes to stdout; `--out FILE` receives the outcome as JSON.
 //! Exit: 0 green, 1 red, 3 timeout, 4 no results, 2 usage or configuration.

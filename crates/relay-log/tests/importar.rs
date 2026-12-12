@@ -17,9 +17,6 @@ use std::path::PathBuf;
 /// Fixture recortada (18 pedidos, sin datos privados): se materializa en `tempdir`.
 const FIRMAS: &str = r#"{"fecha": "2026-12-01T11:00:00Z", "por": "po", "pr": 902, "sha": "cccccccccccccccccccccccccccccccccccccccc"}
 {"fecha": "2026-12-01T11:05:00Z", "por": "tecnica", "pr": 903, "sha": "9999999999999999999999999999999999999999"}"#;
-const GATES: &str = r#"{"pr": 901, "proyecto": "fixture", "resultado": "ok", "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "tests": {"corridos": 10, "errores": 0, "fallidos": 0}}
-{"pr": 902, "proyecto": "fixture", "resultado": "ok", "sha": "cccccccccccccccccccccccccccccccccccccccc", "tests": {"corridos": 12, "errores": 0, "fallidos": 0}}
-{"pr": 904, "proyecto": "fixture", "resultado": "rojo", "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}"#;
 const LOG: &str = r#"{"id": "FIX-SUFIJO-CLAIM", "status": "launching"}"#;
 const RECIBOS: &[(&str, &str)] = &[
     (
@@ -109,7 +106,6 @@ fn fixture() -> (tempfile::TempDir, PathBuf) {
     }
     fs::write(lanzar.join("log"), LOG).expect("log");
     fs::write(sesiones.join("aprobaciones.jsonl"), FIRMAS).expect("firmas");
-    fs::write(sesiones.join("gates.jsonl"), GATES).expect("gates");
     (tmp, gestion.join("inbox"))
 }
 
@@ -210,11 +206,6 @@ fn sin_mapear_va_al_informe() {
         "{\"pr\":1,\"sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"por\":\"dev\"}\n",
     )
     .expect("firma de rol no aceptado");
-    fs::write(
-        sesiones.join("gates.jsonl"),
-        "{\"pr\":1,\"sha\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"resultado\":\"nuevo\"}\n",
-    )
-    .expect("gate");
     let inbox = gestion.join("inbox");
     let informe = importar_seco(&inbox).expect("seco");
     let origenes: Vec<_> = informe
@@ -224,10 +215,6 @@ fn sin_mapear_va_al_informe() {
         .collect();
     assert!(
         origenes.contains(&".sesiones/aprobaciones.jsonl#1"),
-        "{origenes:?}"
-    );
-    assert!(
-        origenes.contains(&".sesiones/gates.jsonl#1"),
         "{origenes:?}"
     );
     assert_eq!(informe.lineas, 0, "nada inventado");

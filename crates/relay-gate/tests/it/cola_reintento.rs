@@ -204,9 +204,9 @@ fn a_spent_retry_key_still_harvests_the_registered_ok() {
     assert!(reintentar(d.path(), &reintento, 9.0, "t9")
         .unwrap()
         .is_none());
-    std::fs::write(
-        d.path().join(".sesiones").join("gates.jsonl"),
-        fila_ok_libro(sha, "2026-12-08T23:01:35+00:00", 380).to_string() + "\n",
+    relay_log::gate::record_at(
+        d.path(),
+        &fila_ok_libro(sha, "2026-12-08T23:01:35+00:00", 380),
     )
     .unwrap();
     assert_eq!(

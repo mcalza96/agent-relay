@@ -562,8 +562,8 @@ pub fn check_launch(
     refusal(gestion, &ticket, linea, retry)
 }
 
-/// Gate row inputs of the mechanical check, read inside the op from
-/// `gates.jsonl` (the single `verde` predicate decides over them).
+/// Gate row inputs of the mechanical check, read inside the op from the
+/// gate events (the single `verde` predicate decides over them).
 #[derive(Debug, Clone, Default)]
 pub struct FilaMecanica {
     /// Row start (`inicio`): the latest row of the head decides.
@@ -710,26 +710,16 @@ fn fases_retoque(proyecto: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Gate rows of the head, read here from the project's `gates.jsonl`
-/// (same reader as the delivery notice: skip broken lines).
+/// Gate rows of the head, read here from the project's gate events
+/// (same reader as the delivery notice).
 fn filas_mecanicas(root: &str, proyecto: &str, cabeza: &str) -> Vec<FilaMecanica> {
     let _ = root;
-    let ruta = relay_config::gestion_declarada(Path::new(proyecto))
-        .join(".sesiones")
-        .join("gates.jsonl");
     let nombre = Path::new(proyecto)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let texto = match std::fs::read_to_string(&ruta) {
-        Ok(t) => t,
-        Err(_) => return Vec::new(),
-    };
-    let todas: Vec<Value> = texto
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect();
+    let todas: Vec<Value> =
+        relay_log::gate::rows_for(&relay_config::gestion_declarada(Path::new(proyecto)));
     todas
         .iter()
         .filter(|f| {

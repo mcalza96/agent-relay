@@ -405,12 +405,10 @@ fn a_clean_merge_without_a_row_merges_and_gates_the_fusion() {
     assert_eq!(code, 0, "{err}");
     let f = Mundo::fusion_salida(&out);
     assert_eq!(git(&m.app, &["rev-parse", "origin/main"]), f);
-    let libro = std::fs::read_to_string(m.gestion.join(".sesiones").join("gates.jsonl"))
-        .unwrap_or_default();
+    let libro = relay_log::gate::rows_for(&m.gestion);
     assert!(
         libro
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .iter()
             .any(|r| r["sha"] == f && r["modo"] == "completa"),
         "the gate ran on the fusion"
     );

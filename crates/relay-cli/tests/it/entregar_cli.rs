@@ -192,9 +192,10 @@ impl Mundo {
         let fila = json!({"proyecto": nombre, "tree": tree, "resultado": "ok",
             "modo": "completa", "sha": self.tip, "inicio": "2026-01-01T00:00:00+00:00",
             "duracion_s": 1.0, "salida_por_hilo": true});
-        let ses = self.root.parent().unwrap_or(&self.root).join(".sesiones");
-        std::fs::create_dir_all(&ses).map_err(|e| e.to_string())?;
-        std::fs::write(ses.join("gates.jsonl"), format!("{fila}\n")).map_err(|e| e.to_string())
+        let gestion = self.root.parent().unwrap_or(&self.root);
+        relay_log::gate::record_at(gestion, &fila)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     fn recibo(&self) -> Value {

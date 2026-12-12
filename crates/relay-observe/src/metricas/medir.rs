@@ -739,7 +739,7 @@ pub fn medir_rojos(gestion: &Path, desde: &str, hasta: &str) -> Result<Rojos, Er
         .collect();
 
     let mut rojos = Vec::new();
-    for fila in lee_jsonl(&sesiones.join("gates.jsonl")) {
+    for fila in relay_log::gate::rows_for(gestion) {
         if !verdad(fila.get("rojo_heredado")) {
             continue;
         }
@@ -1068,14 +1068,15 @@ mod pruebas {
              {\"pr\": true, \"fecha\": \"2026-12-08 10:00 +0000\", \"por\": \"po\"}\n",
         )
         .unwrap();
-        fs::write(
-            g.join(".sesiones").join("gates.jsonl"),
-            "{\"pr\": 3, \"inicio\": \"2026-12-07 10:00 +0000\", \"rojo_heredado\": true}\n\
-             {\"pr\": 3, \"inicio\": \"2026-12-08 12:00 +0000\", \"rojo_heredado\": true}\n\
-             {\"pr\": 3, \"inicio\": \"2026-12-08 12:00 +0000\"}\n\
-             {\"pr\": 9, \"inicio\": \"2026-12-08 12:00 +0000\", \"rojo_heredado\": 1}\n",
-        )
-        .unwrap();
+        for fila in [
+            r#"{"pr": 3, "inicio": "2026-12-07 10:00 +0000", "rojo_heredado": true}"#,
+            r#"{"pr": 3, "inicio": "2026-12-08 12:00 +0000", "rojo_heredado": true}"#,
+            r#"{"pr": 3, "inicio": "2026-12-08 12:00 +0000"}"#,
+            r#"{"pr": 9, "inicio": "2026-12-08 12:00 +0000", "rojo_heredado": 1}"#,
+        ] {
+            let fila: serde_json::Value = serde_json::from_str(fila).unwrap();
+            relay_log::gate::record_at(g, &fila).unwrap();
+        }
         let r = medir_rojos(g, "2026-12-08", "2026-12-09").unwrap();
         assert_eq!(r.merges.len(), 1);
         assert_eq!(r.merges[0].firmas, ["po", "tecnica"]);

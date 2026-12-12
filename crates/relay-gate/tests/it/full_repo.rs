@@ -7,7 +7,7 @@
 //! declared state and the warm tree.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_gate::delivery::{book_path, full, FullRequest, Outcome, NO_GATE, NO_JUNIT};
+use relay_gate::delivery::{full, FullRequest, Outcome, NO_GATE, NO_JUNIT};
 use relay_gate::tree::{run, Setup, State};
 use relay_git::arbol::GitCli;
 use serde_json::Value;
@@ -70,11 +70,7 @@ fn request(root: &Path, gestion: &Path, head: &str) -> FullRequest {
 }
 
 fn book(gestion: &Path) -> Vec<Value> {
-    std::fs::read_to_string(book_path(gestion))
-        .unwrap_or_default()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
+    relay_log::gate::rows_for(gestion)
 }
 
 #[test]
