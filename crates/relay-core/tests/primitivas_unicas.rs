@@ -33,6 +33,10 @@ const BANNED_ALIASES: &[&str] = &[
     "ahora_ts",
     "now_secs",
     "palabra",
+    // Gestion spellings deleted in the config sweep: both bodies were
+    // exactly `relay_config::gestion_de` (strip the `inbox` suffix).
+    "gestion_de_buzon",
+    "gestion_de_raiz",
 ];
 
 const TABLE: &[(&str, &[&str])] = &[

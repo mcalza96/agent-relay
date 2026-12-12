@@ -34,18 +34,9 @@ fn uso() -> i32 {
     2
 }
 
-/// Gestion of a `root` (`<gestion>/inbox` or the gestion itself).
-fn gestion_de_raiz(root: &Path) -> PathBuf {
-    let mut base = root.to_path_buf();
-    if base.file_name().is_none_or(|n| n != "inbox") {
-        base.push("inbox");
-    }
-    base.parent().map(Path::to_path_buf).unwrap_or(base)
-}
-
 /// `<gestion>/.sesiones/costo-fondo.jsonl` (`root` is `<gestion>/inbox` or the gestion).
 pub fn ruta(root: &Path) -> PathBuf {
-    gestion_de_raiz(root).join(DIR).join(NOMBRE)
+    relay_config::gestion_de(root).join(DIR).join(NOMBRE)
 }
 
 /// `hizo`/`omitido…` from the wake decision line (ports `clasificar`).
@@ -455,7 +446,7 @@ pub fn anotar(a: &Anotacion) -> String {
         );
     }
     // Through the primitive: a missing or flag-shaped gestion writes nothing.
-    let Ok(dir) = relay_config::rutas::sesiones_de(&gestion_de_raiz(&a.root)) else {
+    let Ok(dir) = relay_config::rutas::sesiones_de(&relay_config::gestion_de(&a.root)) else {
         return String::new();
     };
     let destino = dir.join(NOMBRE);

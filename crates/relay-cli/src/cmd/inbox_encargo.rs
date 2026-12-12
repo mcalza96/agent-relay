@@ -9,7 +9,7 @@
 //! implied by a `dev-<TICKET>` sender) and watermark.
 
 use relay_notify::mailbox::{SendRequest, SendResult};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// What the sender declared about the obligation.
 pub struct Encargo<'a> {
@@ -44,7 +44,7 @@ fn pr_ref_en(texto: &str) -> Option<String> {
 /// First existing-ticket token in `texto` (a STATUS row or ticket file of
 /// the gestion owning `inbox`), if any.
 fn ticket_ref_en(inbox: &Path, texto: &str) -> Option<String> {
-    let gestion = gestion_de_buzon(inbox);
+    let gestion = relay_config::gestion_de(inbox);
     for token in texto.split(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c))) {
         if token.len() < 2
             || !token.as_bytes()[0].is_ascii_uppercase()
@@ -102,7 +102,7 @@ pub fn validar(
         // refused before writing (no message, no obligation). `pr:` objects
         // are untouched; without a gestion (fixtures) everything passes.
         if let Some(ticket) = objeto.strip_prefix("ticket:") {
-            let gestion = gestion_de_buzon(inbox);
+            let gestion = relay_config::gestion_de(inbox);
             if let Some(rechazo) = relay_engine::launch_check::rechazo_objeto(&gestion, ticket) {
                 return Err(rechazo);
             }
@@ -145,19 +145,6 @@ pub fn validar(
         }
     }
     Ok(())
-}
-
-/// The gestion owning `buzon`: `<gestion>/inbox` → `gestion`, else itself
-/// (mirrors `skill_al_dia::gestion_de_buzon`): STATUS rows live next to the
-/// inbox, so a bare inbox without them (fixtures) skips the closable check.
-fn gestion_de_buzon(buzon: &Path) -> PathBuf {
-    if buzon.file_name().is_some_and(|n| n == "inbox") {
-        buzon
-            .parent()
-            .map_or_else(|| buzon.to_path_buf(), Path::to_path_buf)
-    } else {
-        buzon.to_path_buf()
-    }
 }
 
 /// `(mailbox, id, text)` of every live message, skipping unreadable

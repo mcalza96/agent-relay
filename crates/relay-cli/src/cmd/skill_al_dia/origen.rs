@@ -11,24 +11,12 @@ const DIR_COLA: &str = ".lanzar";
 /// Merge lock the sweep holds while merging (`skill_sync._merge_en_curso`).
 const CANDADO_MERGE: &str = ".merge.lock";
 
-/// The gestion owning `buzon`: `<gestion>/inbox` → `gestion`, else itself
-/// (mirrors `skill_sync._checkout_principal`).
-fn gestion_de_buzon(buzon: &Path) -> PathBuf {
-    if buzon.file_name().is_some_and(|n| n == "inbox") {
-        buzon
-            .parent()
-            .map_or_else(|| buzon.to_path_buf(), Path::to_path_buf)
-    } else {
-        buzon.to_path_buf()
-    }
-}
-
 /// Main checkout owning `buzon` through the projects registry, if registered.
 pub(crate) fn checkout_principal(
     buzon: &Path,
     registro: &relay_config::Registro,
 ) -> Option<PathBuf> {
-    let gestion = real(&gestion_de_buzon(buzon));
+    let gestion = real(&relay_config::gestion_de(buzon));
     registro.lista().into_iter().find_map(|e| {
         let g = real(Path::new(&e.gestion));
         (g == gestion && !e.repo.is_empty()).then(|| PathBuf::from(&e.repo))
@@ -237,8 +225,14 @@ mod pruebas {
 
     #[test]
     fn buzon_dirige_a_la_gestion() {
-        assert_eq!(gestion_de_buzon(Path::new("/g/inbox")), PathBuf::from("/g"));
-        assert_eq!(gestion_de_buzon(Path::new("/g")), PathBuf::from("/g"));
+        assert_eq!(
+            relay_config::gestion_de(Path::new("/g/inbox")),
+            PathBuf::from("/g")
+        );
+        assert_eq!(
+            relay_config::gestion_de(Path::new("/g")),
+            PathBuf::from("/g")
+        );
     }
 
     fn git(repo: &Path, args: &[&str]) {

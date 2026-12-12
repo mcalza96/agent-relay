@@ -20,6 +20,18 @@ pub fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
         .map(|w| w[1].as_str())
 }
 
+/// Value of `flag` in `--flag=value` or `--flag value` form (the
+/// `metricas::valor` variant): first match wins; a trailing bare flag with
+/// no following argument does not match.
+#[must_use]
+pub fn tomar_o_igual(args: &[String], flag: &str) -> Option<String> {
+    args.iter().enumerate().find_map(|(i, a)| {
+        a.strip_prefix(&format!("{flag}="))
+            .map(str::to_string)
+            .or_else(|| (a == flag).then(|| args.get(i + 1).cloned()).flatten())
+    })
+}
+
 /// Whether `name` appears anywhere in `args` (presence only, no value).
 #[must_use]
 pub fn flag_present(args: &[String], name: &str) -> bool {
