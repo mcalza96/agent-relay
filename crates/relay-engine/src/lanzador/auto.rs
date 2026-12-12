@@ -5,9 +5,10 @@
 
 use super::cuota::{pausa, registros};
 use super::encolar::{encolar, estado_de, Pedido, Puerto};
+use super::reserva::escribir;
 use super::tick::qdir;
 use relay_avisos::envio::{enviar, Envio};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -281,10 +282,6 @@ pub fn lanzar_auto(
         };
         let harness = harness_de_pm(root, pm);
         let (prompt_s, project_s) = (prompt.to_string_lossy(), project.to_string_lossy());
-        // The automatic mark and the expected report ride the single
-        // enqueue write, like a manual launch: no post-hoc rewrite of the
-        // queue row (or of the receipt it projects) afterwards.
-        let esperado_auto = esperado(&gestion, ticket);
         let q = Pedido {
             root,
             pm,
@@ -297,10 +294,21 @@ pub fn lanzar_auto(
             project: Some(&project_s),
             linea: None,
             harness: harness.as_deref(),
-            auto: true,
-            expected: esperado_auto.as_deref(),
         };
         let Ok(qid) = encolar(&q, p) else { continue };
+        let ruta = qdir(root).join(format!("{qid}.json"));
+        if let Some(mut pedido) = std::fs::read_to_string(&ruta)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        {
+            pedido["auto"] = json!(true);
+            if pedido.get("expected").is_none_or(Value::is_null) {
+                if let Some(e) = esperado(&gestion, ticket) {
+                    pedido["expected"] = json!(e);
+                }
+            }
+            let _ = escribir(root, &ruta, &pedido, "lanzar_auto");
+        }
         let aviso = format!("[aviso] lanzado solo: {qid}");
         mandar(
             root,

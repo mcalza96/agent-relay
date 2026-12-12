@@ -8,7 +8,6 @@
 mod descartar_mundo;
 
 use descartar_mundo::{correr, en_cola, Mundo, ID};
-use relay_engine::lanzador::registrar::registrar;
 use serde_json::json;
 
 /// Was `DescartarPendienteTest`: a never-launched request leaves the queue
@@ -543,82 +542,4 @@ fn a_successful_discard_reports_the_freed_target_bytes() {
     let (code, v, err) = otro.descartar(ID, "bug-flujo");
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["target_liberado"], json!(0), "no target, no failure");
-}
-
-/// LANZADOR-AUTO-IDENTIDAD: an automatic launch (`from: lanzador`,
-/// `auto: true`) records through the same identity builder as a manual
-/// one. The receipt the claim phase left behind (`launching`, queue
-/// payload, no session — the mcview T-RUST-08 shape) must end up with the
-/// log row's exact identity, so the delivery that follows is accepted by
-/// both `cerrar` and `descartar`.
-#[test]
-fn an_automatic_launch_records_the_same_identity_in_log_and_receipt() {
-    let m = Mundo::nuevo();
-    std::fs::write(m.root.join(".lanzar").join("log"), "").unwrap();
-    let mut vigente = m.entry.clone();
-    vigente["status"] = json!("launching");
-    vigente["fase"] = json!("cli");
-    vigente["cli_desde"] = json!(1_797_086_568_i64);
-    vigente["auto"] = json!(true);
-    if let Some(o) = vigente.as_object_mut() {
-        o.remove("session");
-    }
-    std::fs::write(m.ruta(), vigente.to_string()).unwrap();
-    let claim = m.root.join(".lanzar").join(format!("{ID}.json.claim"));
-    let mut entry = m.entry.clone();
-    entry["auto"] = json!(true);
-    entry["from"] = json!("lanzador");
-    entry["_path"] = json!(claim.to_string_lossy().to_string());
-    std::fs::write(&claim, entry.to_string()).unwrap();
-    let registrado = registrar(
-        &m.root,
-        &entry,
-        "ses-1",
-        "opencode",
-        "2026-12-12T11:42:55-03:00",
-    );
-    assert!(
-        registrado.is_ok(),
-        "registrar accepts the launching claim: {registrado:?}"
-    );
-    let texto_log = std::fs::read_to_string(m.root.join(".lanzar").join("log")).unwrap();
-    let log_line: serde_json::Value =
-        serde_json::from_str(texto_log.lines().next().unwrap()).unwrap();
-    let recibo = m.recibo();
-    assert_eq!(recibo["status"], "lanzado", "{recibo}");
-    for clave in [
-        "id",
-        "project",
-        "branch",
-        "base",
-        "gestion",
-        "directory",
-        "session",
-    ] {
-        assert_eq!(recibo[clave], log_line[clave], "{clave}");
-    }
-    assert_eq!(recibo["auto"], json!(true));
-    // The delivery lands on the recorded receipt (the merge `entregar` does).
-    let mut datos = serde_json::Map::new();
-    datos.insert("commit".into(), json!(m.tip));
-    let cambio = relay_request::recibo_escritor::Cambio {
-        a: Some("delivered".into()),
-        datos,
-        ..relay_request::recibo_escritor::Cambio::default()
-    };
-    let entregado = relay_request::recibo_escritor::actualizar(&m.root, ID, &cambio, "test");
-    assert!(
-        entregado.is_ok(),
-        "entregar over the auto receipt: {entregado:?}"
-    );
-    // `cerrar` answers past the identity check: its refusal here is the
-    // missing preview registration, never «no corresponde al lanzamiento».
-    let base = m.entry["base"].as_str().unwrap().to_string();
-    let (code, _, err) = m.cli(&["cerrar", "--pedido", ID, "--integrado", &base]);
-    assert_eq!(code, 2, "{err}");
-    assert!(!err.contains("no corresponde"), "{err}");
-    // And `descartar` retires the delivered receipt outright.
-    let (code, v, err) = m.descartar(ID, "bug-flujo");
-    assert_eq!(code, 0, "{err}");
-    assert_eq!(v["status"].as_str(), Some("descartado"), "{v}");
 }

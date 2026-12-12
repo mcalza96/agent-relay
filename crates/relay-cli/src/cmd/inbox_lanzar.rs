@@ -126,8 +126,6 @@ pub fn run(args: &[String]) -> i32 {
         project: flags.get("--repo").copied(),
         linea: flags.get("--linea").copied(),
         harness: flags.get("--harness").copied(),
-        auto: false,
-        expected: None,
     };
     let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let puerto = PuertoOpencode {

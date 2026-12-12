@@ -44,13 +44,6 @@ pub struct Pedido<'a> {
     pub project: Option<&'a str>,
     pub linea: Option<&'a str>,
     pub harness: Option<&'a str>,
-    /// Automatic launch (`lanzador` with `motor`): born marked `auto` in
-    /// the single enqueue write, like every other field.
-    pub auto: bool,
-    /// Expected report path when the prompt does not name its epic (the
-    /// launcher-resolved `<epic>/reports/<T>.md`); the prompt-inferred one
-    /// still wins when both exist.
-    pub expected: Option<&'a str>,
 }
 
 const FINAL: [&str; 4] = ["discarded", "superseded", "dropped", "closed"];
@@ -395,13 +388,8 @@ pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
         if let Some(sha) = q.retry_sha.filter(|s| !s.is_empty()) {
             data["retry_sha"] = json!(sha);
         }
-        if let Some(e) = esperado(q.ticket, &prompt)
-            .or_else(|| q.expected.filter(|s| !s.is_empty()).map(str::to_string))
-        {
+        if let Some(e) = esperado(q.ticket, &prompt) {
             data["expected"] = json!(e);
-        }
-        if q.auto {
-            data["auto"] = json!(true);
         }
         if let Some(l) = &linea {
             data["linea"] = json!(l);
