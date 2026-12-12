@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use super::elegir::Candidato;
-use crate::ops::titulo_op;
+use crate::ops::titulo;
 
 const SUFIJOS: [&str; 5] = [
     ".json.claim",
@@ -98,16 +98,15 @@ pub fn reclamar(
     pid: u32,
     cuando: &str,
 ) -> Result<PathBuf, String> {
-    let titulo = titulo_op(&json!({
-        "ticket": c.campo("ticket").unwrap_or(""),
-        "id": c.campo("id").unwrap_or(""),
-        "intentos": c.datos.get("intentos").and_then(Value::as_i64).unwrap_or(0),
-    }))["titulo"]
-        .clone();
+    let titulo = titulo(
+        c.campo("ticket").unwrap_or(""),
+        c.campo("id").unwrap_or(""),
+        c.datos.get("intentos").and_then(Value::as_i64).unwrap_or(0),
+    );
     if let Some(m) = c.datos.as_object_mut() {
         m.insert("status".into(), json!("launching"));
         m.insert("launcher_pid".into(), json!(pid));
-        m.insert("title".into(), titulo);
+        m.insert("title".into(), json!(titulo));
         m.insert("fase".into(), json!("reservado"));
     }
     escribir(inbox, &c.ruta, &c.datos, cuando)?;

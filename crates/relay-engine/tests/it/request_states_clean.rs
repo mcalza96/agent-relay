@@ -331,7 +331,6 @@ fn cada_lector_con_lista_normaliza_contra_el_vocabulario_unico() {
         "src/proyeccion/recibos.rs",
         "src/lanzador/encolar.rs",
         "src/lanzador/registrar.rs",
-        "src/leftover_lines.rs",
         "../relay-request/src/register_pr.rs",
         "../relay-request/src/recibo_escritor.rs",
         "../relay-request/src/lineas.rs",

@@ -1,14 +1,14 @@
 //! Native `relay inbox send|leer|ack|check|retract` (RUST-30): the only writer of mailboxes.
 //!
-//! Same flags as `inbox.py`, plus `--payload-json` for the Python bridge.
+//! Same flags as `inbox.py`.
 //! The clock is injected via `RELAY_INBOX_CUANDO` (tests) or `relay-core::Sistema`.
 
 use crate::inbox_encargo::{self as encargo, Encargo};
 use relay_core::entorno::{Entorno, Reloj, Sistema};
-use relay_notify::mailbox::{check, mailboxes, token_delivered, Mailbox, SendRequest};
+use relay_notify::mailbox::{check, mailboxes, Mailbox, SendRequest};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Value flags and boolean flags of `inbox.py`.
 const VALUE_FLAGS: &[&str] = &[
@@ -21,7 +21,6 @@ const VALUE_FLAGS: &[&str] = &[
     "--sesion",
     "--actor",
     "--max-hours",
-    "--payload-json",
     "--re",
     "--objeto",
     "--buzon",
@@ -409,126 +408,6 @@ fn check_cli(args: &Args) -> i32 {
     }
 }
 
-/// Bridge mode: `llamar("inbox send", payload)` -> JSON on stdout.
-///
-/// Payload keys stay in the shape the Python bridge already sends.
-fn bridge_mode(args: &Args) -> i32 {
-    let Some(raw) = args.flags.get("--payload-json") else {
-        return usage();
-    };
-    let payload: Value = match serde_json::from_str(raw) {
-        Ok(v) => v,
-        Err(e) => return fail(&format!("--payload-json is not JSON ({e})")),
-    };
-    let field = |key: &str| payload.get(key).and_then(Value::as_str).unwrap_or("");
-    let action = field("accion");
-    let root = relay_core::inbox::resolve_inbox(Path::new(field("root")));
-    let pm = field("pm");
-    let result = match action {
-        "send" => {
-            let fallback = bridge_now();
-            let when = field("when");
-            let when = if when.is_empty() {
-                fallback.as_str()
-            } else {
-                when
-            };
-            let request = SendRequest {
-                sender: field("sender"),
-                text: field("texto"),
-                when,
-                ticket: field("pedido"),
-                event: payload.get("evento").and_then(Value::as_str),
-            };
-            let obl = Encargo {
-                re: payload.get("re").and_then(Value::as_str),
-                objeto: payload.get("objeto").and_then(Value::as_str),
-            };
-            if let Err(e) = relay_engine::destinatario_envio::validar_para_envio(&root, pm) {
-                if let Some(re) = obl.re {
-                    match encargo::cerrar_para_terminado(&root, pm, field("sender"), re, when) {
-                        Ok(Some(linea)) => {
-                            println!("{linea}");
-                            return 0;
-                        }
-                        Ok(None) => {}
-                        Err(db) => return fail(&db),
-                    }
-                }
-                return fail(&e);
-            }
-            if let Err(e) = encargo::validar(&root, pm, &request, &obl) {
-                return fail(&e);
-            }
-            Mailbox::new(&root, pm)
-                .and_then(|b| b.send(&request))
-                .map(|r| {
-                    if let Err(e) = encargo::registrar(&root, pm, &request, &r, &obl) {
-                        eprintln!("relay inbox: {e}");
-                    }
-                    json!({ "id": r.id, "duplicado": r.duplicated })
-                })
-        }
-        "leer" | "read" => Mailbox::new(&root, pm)
-            .and_then(|b| {
-                b.read(
-                    payload
-                        .get("todos")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                )
-            })
-            .map(|text| json!({ "texto": text })),
-        "ack" => {
-            let ids: Vec<String> = payload
-                .get("ids")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            Mailbox::new(&root, pm)
-                .and_then(|b| b.ack(&ids, field("when"), field("actor")))
-                .map(|missing| json!({ "faltan": missing }))
-        }
-        "check" => {
-            let max_hours = payload
-                .get("max_horas")
-                .and_then(Value::as_f64)
-                .unwrap_or(4.0);
-            let casa = payload
-                .get("casa")
-                .and_then(Value::as_str)
-                .map(PathBuf::from)
-                .or_else(relay_core::entorno::agent_relay_dir);
-            check(&root, max_hours, field("cuando"), casa.as_deref())
-                .map(|flags| json!({ "flags": flags }))
-        }
-        "buzones" => mailboxes(&root).map(|n| json!({ "buzones": n })),
-        "delivered" => token_delivered(
-            &root,
-            field("po"),
-            field("token"),
-            payload
-                .get("todos")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        )
-        .map(|d| json!({ "delivered": d })),
-        _ => return fail(&format!("unknown action: {action:?}")),
-    };
-    match result {
-        Ok(value) => {
-            println!("{value}");
-            0
-        }
-        Err(e) => fail(&e.to_string()),
-    }
-}
-
 /// Native subcommand entry point.
 /// True when `relay inbox <args>` is served natively; anything else is routed
 /// to Python with argv intact.
@@ -564,7 +443,6 @@ fn es_ayuda(args: &[String]) -> bool {
 pub fn is_native(args: &[String]) -> bool {
     let parsed = parse_args(args);
     es_ayuda(args)
-        || parsed.flags.contains_key("--payload-json")
         || matches!(
             parsed.pos.first().map(String::as_str),
             Some(
@@ -597,9 +475,6 @@ pub fn run(args: &[String]) -> i32 {
         return crate::inbox_avisar::run(&args[1..]);
     }
     let mut args = parse_args(args);
-    if args.flags.contains_key("--payload-json") {
-        return bridge_mode(&args);
-    }
     let action = args.pos.first().cloned();
     if !args.pos.is_empty() {
         args.pos.remove(0);

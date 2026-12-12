@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::lanzables::{resolver_espera, Proyeccion};
 
@@ -245,6 +245,173 @@ fn entregas_ids<'a>(
                     || ticket_de_pedido(pid).as_deref() == Some(ticket))
         })
         .map(|(pid, _)| pid.as_str())
+        .collect()
+}
+
+/// Launchable rows of one gestion, gathered and evaluated in one call
+/// (the direct replacement of the old `plan.lanzables` bridge op).
+#[must_use]
+pub fn lanzables(entrada: &Entrada) -> Vec<crate::lanzables::Fila> {
+    crate::lanzables::evaluar(&leer(entrada, &super::diffs::CacheDiffs::default()))
+}
+
+/// One non-final receipt with its owner and ticket (the direct
+/// replacement of the old `plan.entregas_abiertas` bridge op).
+pub struct EntregaAbierta {
+    pub pid: String,
+    pub ruta: std::path::PathBuf,
+    pub datos: serde_json::Value,
+    pub pm: Option<String>,
+    pub ticket: Option<String>,
+}
+
+/// Non-final receipts of `root`: the pm and ticket come from the launch
+/// log, falling back to the line owner.
+#[must_use]
+pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
+    let registros = leer_registro(root);
+    let por_id: BTreeMap<&str, &serde_json::Value> = registros
+        .iter()
+        .filter_map(|e| Some((e.get("id")?.as_str()?, e)))
+        .collect();
+    let lineas = leer_lineas(root, &super::diffs::CacheDiffs::default());
+    let mut duenas = BTreeMap::new();
+    for l in lineas.iter().filter(|l| l.activa) {
+        if !l.nombre.is_empty() && !l.pm.is_empty() {
+            duenas.insert(l.nombre.clone(), l.pm.clone());
+        }
+    }
+    let mut abiertas = Vec::new();
+    for (pid, ruta, datos) in super::recibos::recibos_con_ruta(root) {
+        if crate::proyeccion::tickets::es_final(
+            datos.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+        ) {
+            continue;
+        }
+        let clave = datos
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or(pid.as_str());
+        let entry = por_id
+            .get(clave)
+            .copied()
+            .unwrap_or(&serde_json::Value::Null);
+        let pm = entry
+            .get("pm")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or_else(|| {
+                datos
+                    .get("linea")
+                    .and_then(|v| v.as_str())
+                    .and_then(|n| duenas.get(n).cloned())
+            });
+        let ticket = entry
+            .get("ticket")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        abiertas.push(EntregaAbierta {
+            pid,
+            ruta,
+            datos,
+            pm,
+            ticket,
+        });
+    }
+    abiertas
+}
+
+/// Closed tickets for the launch view (`plan.oportunidades` cerrados as a
+/// direct call): every ticket whose rows all read `closed`, plus tickets
+/// integrated in `lineas` (active lines at `root`) and archived ones at
+/// `gestion` (or at `root`'s parent when `root` is an inbox).
+#[must_use]
+pub fn cerrados_oportunidades(
+    filas: &[(String, String, Vec<String>)],
+    lineas: &[String],
+    root: Option<&Path>,
+    gestion: Option<&Path>,
+) -> BTreeSet<String> {
+    let mut por_ticket: BTreeMap<String, Vec<&Vec<String>>> = BTreeMap::new();
+    for (_, ticket, celdas) in filas {
+        por_ticket.entry(ticket.clone()).or_default().push(celdas);
+    }
+    let es_cerrada = |c: &[String]| estado_escrito(celda(c, 3)).as_deref() == Some("closed");
+    let mut cerrados: BTreeSet<String> = por_ticket
+        .iter()
+        .filter(|(_, cs)| cs.iter().all(|c| es_cerrada(c)))
+        .map(|(t, _)| t.clone())
+        .collect();
+    if let Some(root) = root {
+        let lineas_leidas = leer_lineas(root, &super::diffs::CacheDiffs::default());
+        let recibos = leer_recibos(root);
+        for nombre in lineas {
+            let activa = lineas_leidas
+                .iter()
+                .any(|l| &l.nombre == nombre && l.activa);
+            if !activa {
+                continue;
+            }
+            for ticket in por_ticket.keys() {
+                let integrado = recibos.values().any(|d| {
+                    d.get("linea").and_then(|v| v.as_str()) == Some(nombre.as_str())
+                        && d.get("ticket").and_then(|v| v.as_str()) == Some(ticket.as_str())
+                        && crate::proyeccion::tickets::linea_integrada(d)
+                });
+                if integrado {
+                    cerrados.insert(ticket.clone());
+                }
+            }
+        }
+        let gestion_archivo: Option<PathBuf> = gestion.map(Path::to_path_buf).or_else(|| {
+            (root.file_name().and_then(|n| n.to_str()) == Some("inbox"))
+                .then(|| root.parent().map(Path::to_path_buf))
+                .flatten()
+        });
+        if let Some(gestion) = gestion_archivo {
+            let (archivados, _) = tickets_de_status(&gestion);
+            cerrados.extend(
+                archivados
+                    .into_iter()
+                    .filter(|t| !por_ticket.contains_key(t)),
+            );
+        }
+    }
+    cerrados
+}
+
+/// Still-open deps of a ticket (`plan.dependencias` as a direct call):
+/// closed means `closed` rows plus archived tickets; without an open or
+/// pending row there is nothing to wait for.
+#[must_use]
+pub fn dependencias_abiertas(gestion: &Path, ticket: &str) -> Vec<String> {
+    let mut por_ticket: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
+    for (_, id, celdas) in filas_status(gestion) {
+        por_ticket.entry(id).or_default().push(celdas);
+    }
+    let es = |c: &[String], prefs: &[&str]| {
+        estado_escrito(celda(c, 3)).is_some_and(|e| prefs.iter().any(|p| e == *p))
+    };
+    let mut cerrados: BTreeSet<String> = por_ticket
+        .iter()
+        .filter(|(_, cs)| cs.iter().all(|c| es(c, &["closed"])))
+        .map(|(t, _)| t.clone())
+        .collect();
+    let (archivados, _) = tickets_de_status(gestion);
+    cerrados.extend(
+        archivados
+            .into_iter()
+            .filter(|t| !por_ticket.contains_key(t)),
+    );
+    let vacias: Vec<Vec<String>> = Vec::new();
+    let vivas = por_ticket.get(ticket).unwrap_or(&vacias);
+    let Some(primera) = vivas.iter().find(|c| es(c, &["open", "pending"])) else {
+        return Vec::new();
+    };
+    let depende = celda(primera, 2);
+    crate::lanzables::deps_crudos(depende, ticket)
+        .into_iter()
+        .filter(|d| !cerrados.contains(d))
         .collect()
 }
 

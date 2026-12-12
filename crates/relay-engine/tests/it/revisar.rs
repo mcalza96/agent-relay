@@ -3,9 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use relay_engine::revisar::{
-    autorizar, frenos, op_review, op_review_brakes, validar, Recibo, Revision,
-};
+use relay_engine::revisar::{autorizar, frenos, frenos_sobre, review, validar, Recibo, Revision};
 use serde_json::{json, Value};
 
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -79,82 +77,119 @@ fn solo_el_pm_dueno_o_el_po_revisan() {
 }
 
 #[test]
-fn op_review_valida_autoriza_y_devuelve_la_revision() {
-    let base = || {
-        json!({"id": "P-1", "veredicto": "ok", "motivo": "", "por": "PM-x",
-               "dueno": "PM-x", "po_buzon": "PO", "es_pm": true,
-               "tiene_recibo": true, "commit": SHA, "ticket": "T-1"})
-    };
-    let salida = op_review(&base()).unwrap();
-    assert!(salida.get("error").is_none());
+fn review_valida_autoriza_y_devuelve_la_revision() {
+    let salida = review(
+        "P-1",
+        "ok",
+        "",
+        "PM-x",
+        Some("PM-x"),
+        "PO",
+        true,
+        true,
+        Some(SHA),
+        Some("T-1"),
+    )
+    .unwrap();
     assert_eq!(
-        salida.get("revision").unwrap(),
-        &json!({"veredicto": "ok", "commit": SHA, "por": "PM-x", "motivo": ""})
+        salida.revision,
+        json!({"veredicto": "ok", "commit": SHA, "por": "PM-x", "motivo": ""})
     );
-    let mut dev = base();
-    dev["veredicto"] = json!("devuelve");
-    dev["motivo"] = json!("faltó evidencia");
-    let salida = op_review(&dev).unwrap();
+    let salida = review(
+        "P-1",
+        "devuelve",
+        "faltó evidencia",
+        "PM-x",
+        Some("PM-x"),
+        "PO",
+        true,
+        true,
+        Some(SHA),
+        Some("T-1"),
+    )
+    .unwrap();
     assert_eq!(
-        salida
-            .get("revision")
-            .unwrap()
-            .get("motivo")
-            .and_then(Value::as_str),
+        salida.revision.get("motivo").and_then(Value::as_str),
         Some("faltó evidencia")
     );
-    assert_eq!(salida.get("ticket").and_then(Value::as_str), Some("T-1"));
-    let mut sin_permiso = base();
-    sin_permiso["por"] = json!("dev-1");
-    sin_permiso["es_pm"] = json!(false);
-    let salida = op_review(&sin_permiso).unwrap();
-    assert!(salida
-        .get("error")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .contains("no puede revisar"));
-    let mut sin_recibo = base();
-    sin_recibo["tiene_recibo"] = json!(false);
-    let salida = op_review(&sin_recibo).unwrap();
-    assert!(salida
-        .get("error")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .contains("sin entrega registrada"));
+    assert_eq!(salida.ticket.as_deref(), Some("T-1"));
+    let sin_permiso = review(
+        "P-1",
+        "ok",
+        "",
+        "dev-1",
+        Some("PM-x"),
+        "PO",
+        false,
+        true,
+        Some(SHA),
+        Some("T-1"),
+    )
+    .unwrap_err();
+    assert!(sin_permiso.contains("no puede revisar"), "{sin_permiso}");
+    let sin_recibo = review(
+        "P-1",
+        "ok",
+        "",
+        "PM-x",
+        Some("PM-x"),
+        "PO",
+        true,
+        false,
+        Some(SHA),
+        Some("T-1"),
+    )
+    .unwrap_err();
+    assert!(
+        sin_recibo.contains("sin entrega registrada"),
+        "{sin_recibo}"
+    );
 }
 
 #[test]
-fn op_review_brakes_nombra_pedido_y_motivo() {
-    let salida = op_review_brakes(&json!({"recibos": [
-        {"id": "P-1", "commit": SHA,
-         "revision": {"veredicto": "devuelve", "commit": SHA, "motivo": "m"}},
-        {"id": "P-2", "commit": SHA, "revision": {"veredicto": "ok", "commit": SHA}},
-    ]}))
-    .unwrap();
-    assert_eq!(
-        salida.get("frenos").unwrap(),
-        &json!(["el PM devolvió el pedido P-1: m"])
-    );
+fn frenos_sobre_nombra_pedido_y_motivo() {
+    let salida = frenos_sobre(&[
+        json!({"id": "P-1", "commit": SHA,
+         "revision": {"veredicto": "devuelve", "commit": SHA, "motivo": "m"}}),
+        json!({"id": "P-2", "commit": SHA, "revision": {"veredicto": "ok", "commit": SHA}}),
+    ]);
+    assert_eq!(salida, vec!["el PM devolvió el pedido P-1: m".to_string()]);
 }
 
 #[test]
 fn revision_parity_con_python() {
-    // Criterion 2: the binary reproduces the Python `revisar` output on a
-    // fixture (captured from `worktree.review.revisar` before the bridge:
-    // revision {"veredicto","commit","por","motivo"} verbatim, `fecha` added
-    // caller-side, `devuelve` prints the `status.py marcar` line).
-    let base = || {
-        json!({"id": "P-1", "veredicto": "ok", "motivo": "", "por": "PM-x",
-               "dueno": "PM-x", "po_buzon": "PO", "es_pm": true,
-               "tiene_recibo": true,
-               "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-               "ticket": "T-1"})
-    };
-    let ok = serde_json::to_string(&op_review(&base()).unwrap()).unwrap();
-    insta::assert_snapshot!(ok, @r###"{"revision":{"commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","motivo":"","por":"PM-x","veredicto":"ok"}}"###);
-    let mut dev = base();
-    dev["veredicto"] = json!("devuelve");
-    dev["motivo"] = json!("faltó evidencia");
-    let dev = serde_json::to_string(&op_review(&dev).unwrap()).unwrap();
-    insta::assert_snapshot!(dev, @r###"{"revision":{"commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","motivo":"faltó evidencia","por":"PM-x","veredicto":"devuelve"},"ticket":"T-1"}"###);
+    // Criterion 2: the typed review reproduces the Python `revisar` output
+    // (revision {"veredicto","commit","por","motivo"} verbatim, `fecha`
+    // added caller-side, `devuelve` prints the `status.py marcar` line).
+    let ok = review(
+        "P-1",
+        "ok",
+        "",
+        "PM-x",
+        Some("PM-x"),
+        "PO",
+        true,
+        true,
+        Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        Some("T-1"),
+    )
+    .unwrap();
+    let ok = serde_json::to_string(&ok.revision).unwrap();
+    insta::assert_snapshot!(ok, @r###"{"commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","motivo":"","por":"PM-x","veredicto":"ok"}"###);
+    let dev = review(
+        "P-1",
+        "devuelve",
+        "faltó evidencia",
+        "PM-x",
+        Some("PM-x"),
+        "PO",
+        true,
+        true,
+        Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        Some("T-1"),
+    )
+    .unwrap();
+    assert_eq!(dev.ticket.as_deref(), Some("T-1"));
+    let dev = serde_json::to_string(&dev.revision).unwrap();
+    insta::assert_snapshot!(dev, @r###"{"commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","motivo":"faltó evidencia","por":"PM-x","veredicto":"devuelve"}"###);
 }

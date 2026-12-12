@@ -460,15 +460,12 @@ fn real_git_fetch_and_ancestry_without_network() {
 // the Python polling: budget and backoff now live behind the binary.
 #[test]
 fn watch_merged_with_nothing_watched_does_not_query() {
-    let output = relay_engine::puente::atender(
-        &serde_json::json!({"op": "pr.watch_merged", "repo": "/missing", "watched": []}),
-    )
-    .expect("empty watch");
-    assert_eq!(output.get("queries"), Some(&serde_json::Value::from(0)));
-    assert_eq!(
-        output.get("merged"),
-        Some(&serde_json::Value::Array(vec![]))
-    );
+    let mut forge = FakeForge::default();
+    let git = FalsoGit::default();
+    let mut watcher = Watcher::new(QUERY_BUDGET, TRANSIENT_BACKOFF);
+    let output = watcher.tick(1, &[], &mut forge, &git, "main");
+    assert_eq!(output.queries, 0);
+    assert!(output.merged.is_empty());
 }
 
 #[test]

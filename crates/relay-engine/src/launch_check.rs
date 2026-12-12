@@ -8,7 +8,6 @@
 use crate::lanzables::deps_crudos;
 use crate::proyeccion::rutas::glob_simple;
 use crate::proyeccion::{estado_escrito, filas_status};
-use crate::puente_plan::plan_oportunidades;
 use relay_git::arbol::Git;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -227,21 +226,17 @@ pub fn refusal(gestion: &Path, ticket: &str, linea: Option<&str>, retry: bool) -
     if !own.is_empty() && !own.iter().any(|c| cites_exception(&c.join(" "))) {
         // Closed rows, archived tickets and predecessors integrated in the
         // request's open line (`plan.oportunidades`, the launchables' view).
-        let closed: BTreeSet<String> = plan_oportunidades(&json!({
-            "filas": filas.iter().map(|(e, t, c)| json!([e, t, c])).collect::<Vec<_>>(),
-            "gestion": gestion.to_string_lossy(),
-            "entry": {"linea": linea},
-        }))
-        .ok()
-        .and_then(|v| {
-            v.get("cerrados").and_then(Value::as_array).map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-        })
-        .unwrap_or_default();
+        let lineas: Vec<String> = linea
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .into_iter()
+            .collect();
+        let closed: BTreeSet<String> = crate::proyeccion::cerrados_oportunidades(
+            &filas,
+            &lineas,
+            Some(&gestion.join("inbox")),
+            Some(gestion),
+        );
         let deps: BTreeSet<String> = own
             .iter()
             .flat_map(|c| deps_crudos(cell(c, 2), ticket))
@@ -337,14 +332,6 @@ pub fn live_refusal(ticket: &str, pedido: Option<&str>, sesion: Option<&str>) ->
     Some(format!(
         "en cola, no reintentes, mira inbox/.lanzar/log (ticket {ticket} abierto: {detalle})"
     ))
-}
-
-/// `request.check_duplicado`: `{ticket, pedido_abierto?, sesion_viva?}` → `{error}` (null when free).
-pub fn op_check_duplicado(payload: &Value) -> Result<Value, String> {
-    let ticket = payload.get("ticket").and_then(Value::as_str).unwrap_or("");
-    let pedido = payload.get("pedido_abierto").and_then(Value::as_str);
-    let sesion = payload.get("sesion_viva").and_then(Value::as_str);
-    Ok(json!({"error": live_refusal(ticket, pedido, sesion)}))
 }
 
 /// Mother of a ticket: the id whose route its file declares in
@@ -559,29 +546,20 @@ fn titulo_ticket(gestion: &Path, ticket: &str) -> String {
     }
 }
 
-/// `request.check_launch`: `{gestion, id, ticket?, linea?, retry?}` → `{error}` (null when it may launch).
-pub fn op_check_launch(payload: &Value) -> Result<Value, String> {
-    let gestion = payload
-        .get("gestion")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "request.check_launch: missing `gestion`".to_string())?;
-    let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
-    let ticket = ticket_of(id, payload.get("ticket").and_then(Value::as_str));
+/// `request.check_launch` as a direct call: the refusal, or `None` when
+/// the request may launch (or its ticket cannot be read).
+pub fn check_launch(
+    gestion: &Path,
+    id: &str,
+    ticket: Option<&str>,
+    linea: Option<&str>,
+    retry: bool,
+) -> Option<String> {
+    let ticket = ticket_of(id, ticket);
     if ticket.is_empty() {
-        return Ok(json!({"error": null, "sin_fila": null}));
+        return None;
     }
-    let retry = payload
-        .get("retry")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let linea = payload
-        .get("linea")
-        .and_then(Value::as_str)
-        .filter(|l| !l.is_empty());
-    let raiz = Path::new(gestion);
-    Ok(
-        json!({"error": refusal(raiz, &ticket, linea, retry), "sin_fila": falta_fila(raiz, &ticket)}),
-    )
+    refusal(gestion, &ticket, linea, retry)
 }
 
 /// Gate row inputs of the mechanical check, read inside the op from
@@ -676,36 +654,6 @@ pub fn rechazo_mecanico(
         "el intento {intento} solo falla en fase mecánica ({fase}): retoque mecánico: \
          `relay dev_worktree retocar {root} --pedido {intento}`"
     ))
-}
-
-/// `request.check_mecanico`: `{root, ticket, intento, proyecto}` →
-/// `{"rechazo": str|null}`.
-///
-/// Reads the receipts, the gate rows and the `[retoque]` phases itself;
-/// the Python caller is a 2-3 line bridge (Python is frozen).
-pub fn op_check_mecanico(payload: &Value) -> Result<Value, String> {
-    let texto = |k: &str| {
-        payload
-            .get(k)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    };
-    let root = texto("root");
-    let intento = texto("intento");
-    let proyecto = texto("proyecto");
-    if intento.is_empty() {
-        return Ok(json!({ "rechazo": Value::Null }));
-    }
-    let (cabeza, entregado) = cabeza_y_entrega(&root, &intento, &proyecto);
-    if cabeza.is_empty() {
-        return Ok(json!({ "rechazo": Value::Null }));
-    }
-    let filas = filas_mecanicas(&root, &proyecto, &cabeza);
-    let mecanicas = fases_retoque(&proyecto);
-    Ok(json!({
-        "rechazo": rechazo_mecanico(&root, &intento, &cabeza, entregado, &filas, &mecanicas),
-    }))
 }
 
 /// Delivered head of the attempt and whether it was delivered: the receipt
@@ -923,4 +871,22 @@ fn fase_roja_de(fila: &Value) -> Option<String> {
     }
     let contenido = std::fs::read_to_string(ruta).ok()?;
     relay_gate::verdict::fase_roja(&contenido).map(str::to_string)
+}
+
+/// `request.check_mecanico` as a direct call: the mechanical refusal of a
+/// relaunch, or `None` when it may proceed. Reads the receipts, the gate
+/// rows and the `[retoque]` phases itself.
+#[must_use]
+pub fn check_mecanico(root: &str, ticket: &str, intento: &str, proyecto: &str) -> Option<String> {
+    let _ = ticket;
+    if intento.is_empty() {
+        return None;
+    }
+    let (cabeza, entregado) = cabeza_y_entrega(root, intento, proyecto);
+    if cabeza.is_empty() {
+        return None;
+    }
+    let filas = filas_mecanicas(root, proyecto, &cabeza);
+    let mecanicas = fases_retoque(proyecto);
+    rechazo_mecanico(root, intento, &cabeza, entregado, &filas, &mecanicas)
 }

@@ -394,31 +394,21 @@ fn holds_slot(gestion: &Path, d: &Value, ocupado: &dyn Fn(&str) -> bool) -> bool
 
 fn read_state(gestion: &Path) -> State {
     let inbox = gestion.join("inbox");
-    let open = relay_engine::puente_ficha::plan_entregas_abiertas(
-        &json!({"root": inbox.to_string_lossy()}),
-    )
-    .ok()
-    .and_then(|v| v.get("abiertas").cloned())
-    .unwrap_or_else(|| json!([]));
+    let open = relay_engine::proyeccion::entregas_abiertas(&inbox);
     // A dev holds a slot while its gate runs or its session runs a turn
     // (the store finds it by the `[request id]` in its title); a store that
     // cannot answer counts it, fail closed.
     let store = relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema);
     let live_devs = open
-        .as_array()
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|r| r.get(2))
-                .filter(|d| {
-                    holds_slot(gestion, d, &|id| {
-                        store
-                            .as_ref()
-                            .is_none_or(|o| o.pedido_ocupado(id).unwrap_or(true))
-                    })
-                })
-                .count() as u64
+        .iter()
+        .filter(|e| {
+            holds_slot(gestion, &e.datos, &|id| {
+                store
+                    .as_ref()
+                    .is_none_or(|o| o.pedido_ocupado(id).unwrap_or(true))
+            })
         })
-        .unwrap_or(0);
+        .count() as u64;
     let (requests, gates_blind) = match relay_gate::cola_io::leer(gestion) {
         Ok(rows) => (
             serde_json::to_value(rows).unwrap_or_else(|_| json!([])),
@@ -442,7 +432,10 @@ fn read_state(gestion: &Path) -> State {
         })
         .count() as u64;
     State {
-        open,
+        open: json!(open
+            .iter()
+            .map(|e| json!([e.pid, e.ruta.to_string_lossy(), e.datos, e.pm, e.ticket]))
+            .collect::<Vec<_>>()),
         requests,
         gates_blind,
         running,

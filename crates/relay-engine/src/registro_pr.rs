@@ -212,15 +212,16 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
         crate::capacidades_harness::exigir_capacidades_harness(r.git, project, &main, &head)?;
     }
     if let Some(motivo) = no_vacio(r.candados_ok) {
-        let sello = crate::firma_ops::op_candados_stamp(&json!({
-            "motivo": motivo, "sha": head, "pr_head": data.get("pr_head"),
-            "firma": r.firma.map(firma_json),
-        }))?;
-        if let Some(e) = sello.get("error").and_then(Value::as_str) {
-            return Err(e.to_string());
-        }
-        if let Some(c) = sello.get("cambios").and_then(Value::as_object) {
-            data = escribir(root, id, c.clone())?;
+        let firma_val = r.firma.map(firma_json);
+        let fijado = Some(head.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| data.get("pr_head").and_then(Value::as_str));
+        if let Some(c) = crate::firma_ops::candados_stamp(
+            motivo,
+            fijado,
+            firma_val.as_ref().and_then(Value::as_object),
+        ) {
+            data = escribir(root, id, c)?;
         }
     }
     if let Some(motivo) = no_vacio(r.estado_ok) {

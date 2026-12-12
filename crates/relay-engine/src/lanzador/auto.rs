@@ -253,7 +253,7 @@ pub fn lanzar_auto(
         };
         let prompt = match primero(&gestion, "prompts", &format!("{ticket}-dev.md")) {
             Some(propio) => propio,
-            None => match crate::puente_ficha::prompt_dev(&gestion, ticket) {
+            None => match crate::proyeccion::tickets::prompt_dev(&gestion, ticket) {
                 Some(dev) => {
                     let dir = qdir(root).join("prompts-auto");
                     let ruta = dir.join(format!("{ticket}-dev.md"));

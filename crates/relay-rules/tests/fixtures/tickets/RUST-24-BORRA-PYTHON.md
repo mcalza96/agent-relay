@@ -42,4 +42,4 @@ B) Puesta al día en la misma PR: borrar el Python y los tests de lo ya migrado 
 - `scripts/worktree/register.py` (modificar: chequeo en `register_pr` + mensaje con qué borrar)
 - `scripts/tests/unit/worktree/test_registrar_borra_o_puente.py` (crear: PR que toca legado sin borrar → rechazo con rutas; con borrado → pasa; con `queda como puente` → pasa; PR de otra épica que toca legado → pasa sin borrar, M-175)
 - `scripts/tests/test_rust24_borra_python.py` (crear: delgado, ~12 líneas; el chequeo existe y la tabla es dato)
-- Borrados de la puesta al día (los lista el dev contra la tabla; nunca `transition.py`/`state_store.py` ni `rust_puente.py` sin su ticket dueño)
+- Borrados de la puesta al día (los lista el dev contra la tabla; nunca `transition.py`/`state_store.py` ni `puente.py` sin su ticket dueño)

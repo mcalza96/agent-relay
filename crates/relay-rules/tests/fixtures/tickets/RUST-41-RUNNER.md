@@ -17,7 +17,7 @@ todo ya en inglés):
   y se borra el Python que reemplazan (M-218 a+b).
 - En la misma PR, mover los usos de veredicto/libro en `scripts/gate/queue.py`,
   `scripts/gate/runner.py` y `scripts/gate/register.py` al puente
-  (`relay gate --payload-json`, mismo contrato que RUST-22). `queue.py` sigue vivo
+  (`relay gate payload JSON`, mismo contrato que RUST-22). `queue.py` sigue vivo
   (su porte es RUST-42); solo su uso de veredicto/libro pasa por el puente.
 - Borrar el Python que `verdict`/`book` reemplazan. El dev lo inventaría contra el
   §Qué se hizo del reporte `epic-rust/reports/RUST-40-VEREDICTO-LIBRO.md` (R1) y la regla
@@ -44,7 +44,7 @@ compartían salida (GATE-SALIDA-POR-HILO) y una instantánea de la skill (INSTAN
 - Cada crate empieza con `#![forbid(unsafe_code)]`. Ningún archivo `.rs` pasa de 400 líneas.
 - Errores con `thiserror` dentro de las bibliotecas; `anyhow` solo en `relay-cli`.
 - Nada de `std::env`, `$HOME` ni reloj real fuera de `relay-core::entorno`. Reloj, git, gh, procesos y entorno son traits inyectados, con un solo doble común en `relay-core::testkit`.
-- Python borrado en la **misma PR**. Si un módulo Python lo sigue importando código Python vivo, queda como **puente**: misma API pública, cuerpo que llama al binario (`core/rust_puente.py::llamar(subcomando, payload) -> dict`). No lleva lógica.
+- Python borrado en la **misma PR**. Si un módulo Python lo sigue importando código Python vivo, queda como **puente**: misma API pública, cuerpo que llama al binario (`core/puente.py::llamar(subcomando, payload) -> dict`). No lleva lógica.
 - Paridad de conducta: **antes** de borrar el Python, el dev captura su salida (CLI, archivos derivados, transiciones) sobre fixtures y la guarda como snapshot `insta`. El Rust debe reproducirla. Las diferencias intencionales se listan en la PR.
 - Prohibido en tests y en la sesión: correr la suite completa, `gate_cola drenar/avanzar`, `barrido --fondo/--kick` o `launchctl kickstart`, y tocar datos reales. Las fixtures se copian a `tempdir`.
 

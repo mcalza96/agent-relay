@@ -1,8 +1,7 @@
 //! `relay focus` (RUST-70-STATUS, absorbs RUST-71-FOCO): native focus files.
 //!
-//! `anchor|check|claim|archivar` with the Python flags; `--payload-json`
-//! serves the live Python readers that stay (`clase`, `errores_cabecera`,
-//! `tickets`, `avance`). IO lives here; pure transforms live in
+//! `anchor|check|claim|archivar` with the Python flags. IO lives here;
+//! pure transforms live in
 //! `relay-board::focus` / `foco_mantener`.
 
 use std::path::{Path, PathBuf};
@@ -295,9 +294,6 @@ fn cmd_anchor(args: &[String]) -> i32 {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--payload-json") {
-        return super::focus_escrituras::puente(args);
-    }
     let Some(sub) = args.first().map(String::as_str) else {
         return uso();
     };

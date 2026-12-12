@@ -274,10 +274,8 @@ impl relay_engine::merge_cadena::Mundo for MundoFusion {
 
 /// Best-effort cohort event for a merge verdict (`gate.veredicto_merge`).
 fn veredicto_cohorte(root: &Path, pr: u64, head: &str, verde: bool) -> usize {
-    match relay_engine::alarma_merge::op_veredicto(&json!({
-        "root": root, "pr": pr, "head": head, "verde": verde,
-    })) {
-        Ok(salida) => salida.get("cohorte").and_then(Value::as_u64).unwrap_or(0) as usize,
+    match relay_engine::alarma_merge::veredicto(root, pr, head, verde) {
+        Ok(n) => n,
         Err(e) => {
             eprintln!("aviso: veredicto {pr}/{head}: {e}");
             0

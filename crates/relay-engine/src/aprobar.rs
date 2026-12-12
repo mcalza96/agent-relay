@@ -6,7 +6,7 @@
 
 use crate::avisos_real::{buzon_de_rol, EntornoReal};
 use crate::firma_nativa::{self, Juicio};
-use crate::firma_ops::{op_approve, op_candados_stamp};
+use crate::firma_ops::{approve, candados_stamp};
 use crate::firmante::{sesion_registrada, Firmante};
 use crate::merge_auto::{merge_si_cumple, Auto, Resultado};
 use crate::proyeccion::recibos::leer_registro;
@@ -96,14 +96,20 @@ fn sellar_candados(
 ) -> Result<(), String> {
     for pedido in recibos::pedidos_de_pr(a.root, a.pr) {
         let datos = recibo(a.root, &pedido);
-        let respuesta = op_candados_stamp(&json!({
-            "motivo": motivo, "sha": a.sha, "pr_head": datos.get("pr_head"),
-            "firma": firma.map(|(h, s)| json!({"buzon": a.buzon, "harness": h, "sesion": s})),
-        }))?;
-        if let Some(e) = respuesta.get("error").and_then(Value::as_str) {
-            return Err(e.to_string());
+        let mut firma_map = Map::new();
+        if let Some((h, s)) = firma {
+            firma_map.insert("buzon".into(), json!(a.buzon));
+            firma_map.insert("harness".into(), json!(h));
+            firma_map.insert("sesion".into(), json!(s));
         }
-        if let Some(cambios) = respuesta.get("cambios").and_then(Value::as_object) {
+        let fijado = Some(a.sha)
+            .filter(|s| !s.is_empty())
+            .or_else(|| datos.get("pr_head").and_then(Value::as_str));
+        if let Some(cambios) = candados_stamp(
+            motivo,
+            fijado,
+            (!firma_map.is_empty()).then_some(&firma_map),
+        ) {
             let cambio = Cambio {
                 datos: cambios.clone(),
                 ..Cambio::default()
@@ -208,19 +214,17 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     let cfg = proyecto::leer(project).map_err(|e| e.to_string())?;
     let firmas_config = (ui && !cfg.merge_autoriza.is_empty()).then_some(&cfg.merge_autoriza);
     let gestion = relay_config::gestion_declarada(project);
-    let filas: Vec<Value> = recibos::firmas_de_pr(&gestion, a.pr)
-        .into_iter()
-        .map(Value::Object)
-        .collect();
-    let respuesta = op_approve(&json!({
-        "pr": a.pr, "sha": a.sha, "ui": ui, "firmas_config": firmas_config,
-        "ocupados": ocupados, "filas": filas,
-        "firma": firma.as_ref().map(|(h, s)| json!({"harness": h, "sesion": s})),
-    }))?;
-    if let Some(e) = respuesta.get("error").and_then(Value::as_str) {
-        return Err(e.to_string());
-    }
-    let por = respuesta.get("por").cloned().unwrap_or(Value::Null);
+    let filas: Vec<Map<String, Value>> = recibos::firmas_de_pr(&gestion, a.pr);
+    let por_texto = approve(
+        a.pr,
+        a.sha,
+        ui,
+        firmas_config.map(|f| f.as_slice()),
+        &ocupados,
+        &filas,
+        firma.as_ref().map(|(h, s)| (h.as_str(), s.as_str())),
+    )?;
+    let por = json!(por_texto);
     if let Some(motivo) = a.candados_ok.map(str::trim).filter(|m| !m.is_empty()) {
         sellar_candados(a, motivo, firma.as_ref())?;
     }

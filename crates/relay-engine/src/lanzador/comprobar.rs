@@ -6,7 +6,7 @@
 use super::preparar::{sembrar, Comprobaciones};
 use relay_dist::canonicas::{errores, validar_auto_hospedada, validar_consumidor, Instalacion};
 use relay_git::arbol::Git;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const MAIN: &str = "refs/remotes/origin/main^{commit}";
@@ -100,12 +100,16 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
     }
 
     fn lanzable(&self, gestion: &Path, entry: &Value) -> Result<(), String> {
-        let r = crate::launch_check::op_check_launch(&json!({
-            "gestion": gestion, "id": entry.get("id"), "ticket": entry.get("ticket"),
-            "linea": entry.get("linea"), "retry": entry.get("retry").is_some_and(|r| r.as_bool() == Some(true)),
-        }))?;
-        match r.get("error").and_then(Value::as_str) {
-            Some(e) => Err(e.to_string()),
+        match crate::launch_check::check_launch(
+            gestion,
+            entry.get("id").and_then(Value::as_str).unwrap_or(""),
+            entry.get("ticket").and_then(Value::as_str),
+            entry.get("linea").and_then(Value::as_str),
+            entry
+                .get("retry")
+                .is_some_and(|r| r.as_bool() == Some(true)),
+        ) {
+            Some(e) => Err(e),
             None => Ok(()),
         }
     }

@@ -1,6 +1,5 @@
 ---
 source: crates/relay-rules/tests/snapshots.rs
-assertion_line: 52
 expression: "resumen(\"RUST-IDIOMA.md\")"
 ---
 id=RUST-IDIOMA clase=mejora depende=RUST-22-CORTE-ESCRITOR
@@ -9,7 +8,7 @@ archivos(42):
 - crates/relay-*/Cargo.toml
 - crates/relay-cli/src/main.rs
 - crates/relay-cli/src/cmd/*.rs
-- scripts/core/rust_puente.py
+- scripts/core/puente.py
 - scripts/tests/test_rust_idioma_presente.py
 - scripts/tests/unit/test_idioma_ingles.py
 - Cargo.lock

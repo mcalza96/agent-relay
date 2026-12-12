@@ -489,8 +489,8 @@ function poBuzon(root) {
   _poBuzon = null;
   try {
     const relay = fileURLToPath(new URL("../../bin/relay", import.meta.url));
-    const carga = JSON.stringify({ op: "board_gate.valores", proyecto: root || "" });
-    const salida = execFileSync(relay, ["config", "--payload-json", carga],
+    const argv = root ? ["config", "gate-values", root] : ["config", "gate-values"];
+    const salida = execFileSync(relay, argv,
       { encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "pipe"] }).trim();
     const po = JSON.parse(salida).po;
     if (typeof po === "string" && po) _poBuzon = po;

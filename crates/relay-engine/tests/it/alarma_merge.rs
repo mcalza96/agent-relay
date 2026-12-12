@@ -94,9 +94,9 @@ fn a_wait_returns_only_when_the_book_no_longer_fails_its_test_on_main() {
     };
     let id = cola_io::enqueue(&g, n, "t0").unwrap().fila.id;
     cola_io::wait(&g, &id, "viejo", vec!["t::a".into()], "t1").unwrap();
-    let pedir = || relay_engine::alarma_merge::op_reencolar_espera(&json!({"gestion": g})).unwrap();
-    assert_eq!(pedir(), json!({"ids": []}));
+    let pedir = || relay_engine::alarma_merge::reencolar_espera(&g, None).unwrap();
+    assert_eq!(pedir(), Vec::<String>::new());
     std::fs::write(g.join(".sesiones/gates.jsonl"), "").unwrap();
-    assert_eq!(pedir(), json!({"ids": [id]}));
+    assert_eq!(pedir(), vec![id.clone()]);
     assert_eq!(cola_io::leer(&g).unwrap()[0].estado, "encolado");
 }

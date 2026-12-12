@@ -15,7 +15,7 @@ El dueño aprobó (2026-11-27) que la superficie pública vaya en inglés (crate
   `relay pedido transicionar|ver→relay request transition|show`, `relay log importar|verificar→relay log import|verify`, `relay config mostrar→relay config show`.
 - `cargo rename`-equivalente a mano (Cargo no renombra dirs): mover dirs, `name` en cada `Cargo.toml`, `use`/`mod` en todo `crates/`, `[workspace.members]`.
 - Alias en español de SOLO LECTURA y con deprecación en la CLI: los comandos viejos siguen resolviendo al mismo nativo pero imprimen aviso de deprecación a stderr (los puentes Python y costos los llaman; se retiran en RUST-94).
-- Actualiza los puentes (`core/rust_puente.py::llamar`) y `test_cli_baseline` a los nombres nuevos (los alias viejos quedan solo como fallback con aviso).
+- Actualiza los puentes (`core/puente.py::llamar`) y `test_cli_baseline` a los nombres nuevos (los alias viejos quedan solo como fallback con aviso).
 - Candado nuevo: test que falla si un crate, módulo o subcomando nuevo no está en inglés (lista permitida = tabla + excepciones documentadas), con la tabla de equivalencias como fixture.
 - Sin cambio de conducta: paridad `insta` igual (misma salida, distinto nombre de comando).
 
@@ -38,7 +38,7 @@ El dueño aprobó (2026-11-27) que la superficie pública vaya en inglés (crate
 - `crates/relay-*/Cargo.toml` (renombrar dirs + name)
 - `crates/relay-cli/src/main.rs` (modificar: subcomandos nuevos + alias con aviso)
 - `crates/relay-cli/src/cmd/*.rs` (renombrar: `pedido*.rs`, `log*.rs`, `config.rs`)
-- `scripts/core/rust_puente.py` (modificar: nombres nuevos, fallback viejo con aviso)
+- `scripts/core/puente.py` (modificar: nombres nuevos, fallback viejo con aviso)
 - `scripts/tests/test_rust_idioma_presente.py` (crear: delgado, 12 líneas; patrón RUST-10-R3)
 - `scripts/tests/unit/test_idioma_ingles.py` (crear: candado + tabla de equivalencias)
 

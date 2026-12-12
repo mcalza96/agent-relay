@@ -560,30 +560,6 @@ pub fn plan_sweep(
     rows
 }
 
-/// Bridge op `recursos.delivered`: `{root, id}` → `{freed, kept[, pids]}`.
-pub fn op_delivered(payload: &Value) -> Result<Value, String> {
-    let root = payload.get("root").and_then(Value::as_str).unwrap_or("");
-    let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
-    if root.is_empty() || id.is_empty() {
-        return Err("recursos.delivered: falta root o id".to_string());
-    }
-    Ok(on_delivered(Path::new(root), id, &relay_git::arbol::GitCli))
-}
-
-/// Bridge op `recursos.superseded`: `{root, id}` → `{freed, kept}`.
-pub fn op_superseded(payload: &Value) -> Result<Value, String> {
-    let root = payload.get("root").and_then(Value::as_str).unwrap_or("");
-    let id = payload.get("id").and_then(Value::as_str).unwrap_or("");
-    if root.is_empty() || id.is_empty() {
-        return Err("recursos.superseded: falta root o id".to_string());
-    }
-    Ok(on_superseded(
-        Path::new(root),
-        id,
-        &relay_git::arbol::GitCli,
-    ))
-}
-
 /// Terminal receipts whose worktree outlived its transition effect.
 ///
 /// The effect runs on the transition, but fails closed while the dev's

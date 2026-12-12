@@ -2,8 +2,7 @@
 //!
 //! `relay lanzables --json [--gestion DIR] [--casa DIR] [--memo-dir DIR]`
 //! gathers the gestion projection and prints `{"filas": [...]}` with the
-//! shape of `board/launchable.py::lanzables`. `--payload-json` serves the
-//! Python bridges (same decoder as `motor --payload-json`).
+//! shape of `board/launchable.py::lanzables`.
 //!
 //! Defaults mirror the Python entry (`relay.py` + `launchable`): the gestion
 //! resolves from `--gestion`, `AGENT_RELAY_GESTION` or the cwd; the casa from
@@ -69,46 +68,8 @@ fn ahora_epoch() -> Option<f64> {
         .ok()
 }
 
-/// Serves one Python bridge call; prints the JSON answer.
-fn puente(args: &[String]) -> i32 {
-    let Some(indice) = args.iter().position(|a| a == "--payload-json") else {
-        eprintln!("uso: relay lanzables --payload-json {{\"op\":OP, ...}}");
-        return 2;
-    };
-    let Some(crudo) = args.get(indice + 1) else {
-        eprintln!("uso: relay lanzables --payload-json {{\"op\":OP, ...}}");
-        return 2;
-    };
-    let payload: Value = match serde_json::from_str(crudo) {
-        Ok(valor) => valor,
-        Err(e) => {
-            eprintln!("relay lanzables: --payload-json no es JSON ({e})");
-            return 1;
-        }
-    };
-    match relay_engine::puente::atender(&payload) {
-        Ok(respuesta) => match serde_json::to_string(&respuesta) {
-            Ok(texto) => {
-                println!("{texto}");
-                0
-            }
-            Err(e) => {
-                eprintln!("relay lanzables: no serializa ({e})");
-                1
-            }
-        },
-        Err(e) => {
-            eprintln!("relay lanzables: {e}");
-            1
-        }
-    }
-}
-
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--payload-json") {
-        return puente(args);
-    }
     if !args.iter().any(|a| a == "--json") {
         return uso();
     }
@@ -143,17 +104,15 @@ pub fn run(args: &[String]) -> i32 {
 
 /// The launch query over a gestion: `{"filas": [...]}` (also `relay mandate next`).
 pub fn filas(gestion: &Path, casa: &Path, memo: &Path) -> Result<Value, String> {
-    let mut carga = serde_json::json!({
-        "op": "plan.lanzables",
-        "gestion": gestion.to_string_lossy(),
-        "casa": casa.to_string_lossy(),
-        "memo_dir": memo.to_string_lossy(),
-    });
-    if let Some(min) = ahora_min() {
-        carga["ahora_min"] = min.into();
-    }
-    if let Some(epoch) = ahora_epoch() {
-        carga["ahora_epoch"] = epoch.into();
-    }
-    relay_engine::puente::atender(&carga).map_err(|e| e.to_string())
+    let entrada = relay_engine::proyeccion::Entrada {
+        gestion,
+        casa: Some(casa),
+        ahora_min: ahora_min(),
+        ahora_epoch: ahora_epoch(),
+        memo_dir: memo,
+        registros_linea: None,
+        estados: None,
+    };
+    let filas = relay_engine::proyeccion::lanzables(&entrada);
+    Ok(serde_json::json!({"filas": filas}))
 }
