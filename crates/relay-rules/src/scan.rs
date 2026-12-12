@@ -5,19 +5,14 @@
 //! from one small tokenizer (Python-grammar subset, no external parser:
 //! tickets may not touch the workspace manifest).
 
-/// Is this a word character (`\w` without unicode: `[A-Za-z0-9_]`)?
-fn es_palabra(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
 /// Left boundary: start or non-word char before `i`.
 fn borde_izq(bytes: &[u8], i: usize) -> bool {
-    i == 0 || !es_palabra(bytes[i - 1])
+    i == 0 || !relay_core::texto::es_palabra_ascii(bytes[i - 1])
 }
 
 /// Right boundary at `i` (first char after the match).
 fn borde_der(bytes: &[u8], i: usize) -> bool {
-    i >= bytes.len() || !es_palabra(bytes[i])
+    i >= bytes.len() || !relay_core::texto::es_palabra_ascii(bytes[i])
 }
 
 /// Mirror of `ASSERTION = \b(assert\w*|expect)\s*[.(]|\.should\b|\bassert\s`.
@@ -37,7 +32,7 @@ pub fn es_afirmacion(linea: &str) -> bool {
             }
             // `\b(assert\w*|expect)\s*[.(]`
             let mut j = i + 6;
-            while j < b.len() && es_palabra(b[j]) {
+            while j < b.len() && relay_core::texto::es_palabra_ascii(b[j]) {
                 j += 1;
             }
             let mut k = j;
@@ -50,7 +45,7 @@ pub fn es_afirmacion(linea: &str) -> bool {
         }
         if b[i..].starts_with(b"expect") && borde_izq(b, i) {
             let mut j = i + 6;
-            while j < b.len() && es_palabra(b[j]) {
+            while j < b.len() && relay_core::texto::es_palabra_ascii(b[j]) {
                 j += 1;
             }
             let mut k = j;
@@ -75,7 +70,7 @@ pub fn accesos_en_linea(linea: &str) -> Vec<(String, String)> {
     while i + 3 < b.len() {
         if b[i] == b'.' && b[i + 1] == b'_' && b[i + 2].is_ascii_lowercase() {
             let mut a = i;
-            while a > 0 && es_palabra(b[a - 1]) {
+            while a > 0 && relay_core::texto::es_palabra_ascii(b[a - 1]) {
                 a -= 1;
             }
             let nombre = &linea[a..i];
@@ -84,7 +79,7 @@ pub fn accesos_en_linea(linea: &str) -> Vec<(String, String)> {
                 && borde_izq(b, a)
             {
                 let mut j = i + 2;
-                while j < b.len() && es_palabra(b[j]) {
+                while j < b.len() && relay_core::texto::es_palabra_ascii(b[j]) {
                     j += 1;
                 }
                 out.push((nombre.to_string(), linea[a..j].to_string()));
@@ -112,7 +107,7 @@ pub fn cola_import(linea: &str) -> Option<String> {
                 j += 1;
             }
             let k = j;
-            while j < b.len() && (es_palabra(b[j]) || b[j] == b'.') {
+            while j < b.len() && (relay_core::texto::es_palabra_ascii(b[j]) || b[j] == b'.') {
                 j += 1;
             }
             if j == k {

@@ -3,10 +3,11 @@
 //! A ticket that only its PM can unstick used to produce, at best, one
 //! informational notice: once read (or missed) nothing reminded anyone and the
 //! ticket waited forever (RUST-92-DIST: launch blocked 12-07 21:55, read
-//! 12-08 15:05, five tickets idle ~20 h). Each pass now opens one `[encargo]`
-//! with object `ticket:<ID>` to the PM for every stuck ticket it can act on, so
-//! the commitment ladder reminds and escalates it while nobody works on the
-//! ticket, and only the ticket's outcome (integrated, dropped) closes it.
+//! 12-08 15:05, five tickets idle ~20 h). Each pass now ensures the
+//! `ticket:<ID>` commitment of the owning PM for every stuck ticket it can
+//! act on and merges the stuck fact into its row (COMPROMISO C4), so the
+//! commitment ladder pushes the action `siguiente` derives while nobody
+//! works on the ticket, and only its outcome (integrated, dropped) closes it.
 //!
 //! Motives that only wait on other work (dependencies, overlap, quota, freeze)
 //! open nothing.
@@ -15,7 +16,7 @@
 
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::Connection;
 
 use relay_notify::mailbox::{Mailbox, SendRequest};
 
@@ -32,7 +33,7 @@ pub struct Fila {
     pub motivo: Option<String>,
 }
 
-/// A stuck ticket the PM can act on, with what to do.
+/// A stuck ticket the PM can act on, with the fact `siguiente` reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trabado {
     pub ticket: String,
@@ -40,7 +41,7 @@ pub struct Trabado {
     pub para: String,
     /// Short kind, part of the delivery key.
     pub clase: &'static str,
-    pub accion: String,
+    pub stuck: crate::siguiente::Stuck,
 }
 
 /// Rows whose motive needs an action of their PM; `tecnica` takes rows without one.
@@ -48,14 +49,11 @@ pub struct Trabado {
 pub fn de_lanzables(filas: &[Fila], tecnica: &str) -> Vec<Trabado> {
     let mut out = Vec::new();
     for f in filas {
-        let (clase, accion) = match f.motivo.as_deref() {
-            None => ("lanzable", "está lanzable y nadie lo lanzó: lánzalo, o responde por qué espera".to_string()),
-            Some("sin archivos declarados") => (
-                "sin-files",
-                "no se puede lanzar: le falta `## Files` con rutas completas entre backticks (- `crates/...`)".to_string(),
-            ),
+        let (clase, stuck) = match f.motivo.as_deref() {
+            None => ("lanzable", crate::siguiente::Stuck::Launchable),
+            Some("sin archivos declarados") => ("sin-files", crate::siguiente::Stuck::MissingFiles),
             Some(m) if m.starts_with("sin PM dueño") => {
-                ("sin-pm", "no tiene PM dueño de su lane: asígnalo con `relay status reasignar`".to_string())
+                ("sin-pm", crate::siguiente::Stuck::NoPmOwner)
             }
             _ => continue,
         };
@@ -67,7 +65,7 @@ pub fn de_lanzables(filas: &[Fila], tecnica: &str) -> Vec<Trabado> {
             ticket: f.ticket.clone(),
             para,
             clase,
-            accion,
+            stuck,
         });
     }
     out
@@ -106,34 +104,25 @@ pub fn bloqueados(base: &Connection, tecnica: &str) -> Result<Vec<Trabado>, Erro
         let corto: String = error.chars().take(160).collect();
         out.push(Trabado {
             ticket: ticket.to_string(),
-            para: if pm.starts_with("PM-") { pm } else { tecnica.to_string() },
+            para: if pm.starts_with("PM-") {
+                pm
+            } else {
+                tecnica.to_string()
+            },
             clase: "bloqueado",
-            accion: format!(
-                "su lanzamiento {id} quedó bloqueado ({corto}): corrige la causa y relánzalo, o descártalo con motivo"
-            ),
+            stuck: crate::siguiente::Stuck::BlockedLaunch(format!("{id} ({corto})")),
         });
     }
     Ok(out)
 }
 
-/// Whether `t`'s holder already owes the ticket: one commitment per holder,
-/// closed only by the ticket's outcome.
-fn cubierto(base: &Connection, t: &Trabado) -> Result<bool, Error> {
-    let objeto = format!("ticket:{}", t.ticket);
-    let abierta: Option<i64> = base
-        .query_row(
-            "SELECT 1 FROM encargos WHERE para = ?1 AND objeto = ?2 AND cerrada_ts IS NULL LIMIT 1",
-            params![t.para, objeto],
-            |f| f.get(0),
-        )
-        .optional()?;
-    Ok(abierta.is_some())
-}
-
-/// Opens one obligation per uncovered stuck ticket; returns a line per new one.
+/// Ensures one commitment per stuck ticket and merges its fact; sends the
+/// notice only when the commitment is new, and returns a line per new one.
 ///
 /// `de` is who the PM answers to (the technical role): replies and the
-/// escalation both reach it.
+/// escalation both reach it. When another producer already ensured the
+/// ticket commitment, this pass only merges the stuck fact — the pass
+/// later pushes the single action `siguiente` derives (COMPROMISO C4).
 pub fn abrir(
     base: &Connection,
     raiz: &Path,
@@ -143,10 +132,29 @@ pub fn abrir(
 ) -> Result<Vec<String>, Error> {
     let mut lineas = Vec::new();
     for t in trabados {
-        if cubierto(base, t)? {
+        let objeto = format!("ticket:{}", t.ticket);
+        let hechos = crate::siguiente::Hechos {
+            stuck: Some(t.stuck.clone()),
+            ..Default::default()
+        };
+        if relay_log::encargos::abierta_en(base, &t.para, &objeto)?.is_some() {
+            crate::encargos::asegurar_compromiso(
+                base,
+                &crate::encargos::EnsureRequest {
+                    holder: &t.para,
+                    message_id: "",
+                    sender: de,
+                    when: cuando,
+                    object: &objeto,
+                    origin: "",
+                    facts: &hechos,
+                },
+            )?;
             continue;
         }
-        let texto = format!("[encargo] {}: {}.", t.ticket, t.accion);
+        let accion = crate::siguiente::siguiente(Some(&objeto), &hechos);
+        let sintetica = crate::siguiente::fila_sintetica(&t.para, de, cuando, Some(&objeto));
+        let texto = crate::siguiente::texto(&accion, &sintetica, &raiz.to_string_lossy(), "");
         let clave = format!(
             "trabado:{}:{}:{}",
             t.ticket,
@@ -161,15 +169,22 @@ pub fn abrir(
             ticket: "",
             event: Some(&clave),
         })?;
-        if resultado.duplicated {
+        let origen = format!("trabado:{}", t.clase);
+        let asegurado = crate::encargos::asegurar_compromiso(
+            base,
+            &crate::encargos::EnsureRequest {
+                holder: &t.para,
+                message_id: &resultado.id,
+                sender: de,
+                when: cuando,
+                object: &objeto,
+                origin: &origen,
+                facts: &hechos,
+            },
+        )?;
+        if resultado.duplicated || !asegurado.is_new {
             continue;
         }
-        let objeto = format!("ticket:{}", t.ticket);
-        relay_log::encargos::abrir(base, &t.para, &resultado.id, de, cuando, Some(&objeto))?;
-        base.execute(
-            "UPDATE encargos SET origen = ?3 WHERE para = ?1 AND id = ?2",
-            params![t.para, resultado.id, format!("trabado:{}", t.clase)],
-        )?;
         lineas.push(format!(
             "{PREFIJO}{} ({}) → {}: {}",
             t.ticket, t.clase, t.para, resultado.id

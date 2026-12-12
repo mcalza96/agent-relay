@@ -4,7 +4,6 @@
 //! `dev/<id>` branch (or the retry's PR branch), in the main checkout of
 //! the application whose inbox is this one.
 
-use crate::avisos_real::config_de;
 use crate::proyeccion::recibos::leer_registro;
 use relay_core::ids::PedidoId;
 use relay_git::arbol::Git;
@@ -22,10 +21,6 @@ pub fn ubicacion(project: &Path, id: &str) -> (PathBuf, String) {
     )
 }
 
-fn casa() -> PathBuf {
-    relay_core::entorno::casa().unwrap_or_else(|| PathBuf::from("/"))
-}
-
 fn real(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
@@ -37,35 +32,30 @@ pub fn es_copia_de_skill(ruta: &Path) -> bool {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map_or_else(
-            || casa().join(".agents/skills/scrum-kanban-agents"),
+            || {
+                relay_core::entorno::casa()
+                    .unwrap_or_else(|| PathBuf::from("/"))
+                    .join(".agents/skills/scrum-kanban-agents")
+            },
             PathBuf::from,
         );
     let base = std::env::var("AGENT_RELAY_DIR")
         .ok()
         .filter(|s| !s.is_empty())
-        .map_or_else(|| casa().join(".agent-relay"), PathBuf::from);
+        .map_or_else(
+            || {
+                relay_core::entorno::casa()
+                    .unwrap_or_else(|| PathBuf::from("/"))
+                    .join(".agent-relay")
+            },
+            PathBuf::from,
+        );
     let objetivo = real(ruta);
     objetivo == real(&skill) || objetivo.starts_with(real(&base.join("skill")))
 }
 
-/// The management folder of `project` (`raiz_gestion`): the declared
-/// one (`SCRUM_GESTION`, `GESTION` or the config's `gestion`), or itself.
-#[must_use]
-pub fn gestion_de(project: &Path) -> PathBuf {
-    let declarada = std::env::var("SCRUM_GESTION")
-        .ok()
-        .or_else(|| std::env::var("GESTION").ok())
-        .filter(|g| !g.trim().is_empty())
-        .or_else(|| config_de(project).gestion);
-    match declarada.as_deref() {
-        None | Some("" | "." | "./") => project.to_path_buf(),
-        Some(g) if Path::new(g).is_absolute() => PathBuf::from(g),
-        Some(g) => project.join(g),
-    }
-}
-
 fn inbox_de(project: &Path) -> PathBuf {
-    gestion_de(project).join("inbox")
+    relay_config::gestion_declarada(project).join("inbox")
 }
 
 /// `project` must be the application's main checkout and own this inbox.

@@ -3,7 +3,7 @@
 //! `core/records.py` (`pedidos_de_pr`, `vivos_en`), `core/lecturas.py`
 //! (`indice_recibos_de`, `finales_recibos`) y `core/recibos_indice.py` releian
 //! todos los recibos del `.lanzar` en cada pasada
-//! (RECIBOS-SIN-BARRIDO-CUADRATICO). Estas tres consultas leen la tabla
+//! (RECIBOS-SIN-BARRIDO-CUADRATICO). Estas consultas leen la tabla
 //! `recibos` que mantiene `proyectar_recibo` y tocan como maximo O(resultado)
 //! filas: cada una usa un indice de expresion (los crea el DDL de
 //! `esquema.rs`) y los tests lo comprueban con `EXPLAIN QUERY PLAN`.
@@ -17,6 +17,10 @@
 //! projections win over imports), so an archived-only receipt answers here;
 //! archived files never emit events (the live file or the native projection
 //! owns the chain).
+//!
+//! `cause_counts_by_day` (RELANZAR-MOTIVO) is not parity: it counts retired
+//! receipts carrying a `causa` under any live suffix (`.delivery` and
+//! `.json.discarded`).
 //!
 //! `lector_recibos_de` (muerta, `MODULOS.md` 1.5) ni la segunda copia de
 //! `parse_deuda` no se portan, segun el ticket.
@@ -140,6 +144,44 @@ pub fn por_linea(base: &Connection) -> Result<BTreeMap<String, Vec<String>>, Err
     for fila in filas {
         let (linea, id) = fila.map_err(Error::Sql)?;
         grupos.entry(linea).or_default().push(id);
+    }
+    Ok(grupos)
+}
+
+/// Causes per day over the projected receipts (RELANZAR-MOTIVO).
+///
+/// Day (`YYYY-MM-DD` of the receipt `ts`) to cause to retired-request count.
+/// Only the closed [`crate::relaunch_cause::RELAUNCH_CAUSES`] list counts:
+/// rows without a cause (or with anything else) never appear here. Both
+/// superseded receipts (from `lanzar --retry`) and discarded ones (from
+/// `descartar`) carry `causa`, so one relaunch counts once, on the day the
+/// old request retired.
+///
+/// Reads the `recibos` projection (one row per live id), not the append-only
+/// `eventos` log, so an idempotent rewrite of the same discard still counts
+/// once.
+pub fn cause_counts_by_day(
+    base: &Connection,
+) -> Result<BTreeMap<String, BTreeMap<String, i64>>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT substr(ts, 1, 10), json_extract(datos, '$.causa'), COUNT(*) FROM recibos
+          WHERE json_extract(datos, '$.causa') IN (?1, ?2, ?3, ?4, ?5)
+          GROUP BY 1, 2 ORDER BY 1, 2",
+    )?;
+    let causas = crate::relaunch_cause::RELAUNCH_CAUSES;
+    let filas = consulta.query_map(
+        rusqlite::params![causas[0], causas[1], causas[2], causas[3], causas[4]],
+        |fila| {
+            let dia: String = fila.get(0)?;
+            let causa: String = fila.get(1)?;
+            let total: i64 = fila.get(2)?;
+            Ok((dia, causa, total))
+        },
+    )?;
+    let mut grupos: BTreeMap<String, BTreeMap<String, i64>> = BTreeMap::new();
+    for fila in filas {
+        let (dia, causa, total) = fila.map_err(Error::Sql)?;
+        grupos.entry(dia).or_default().insert(causa, total);
     }
     Ok(grupos)
 }
@@ -413,17 +455,16 @@ pub fn resumen_ticket(base: &Connection, ticket: &str, limite: i64) -> Result<Va
     Ok(json!({"ticket": ticket, "intentos": intentos}))
 }
 
-/// La PR: pedidos, firmas (`Firmada`) y obligaciones abiertas.
+/// La PR: pedidos y firmas (`Firmada`).
 pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Error> {
     let filas = todas(
         base,
-        "SELECT pedido, tipo, actor, ts, origen, dueno, nominal, abierta_ts
+        "SELECT pedido, tipo, actor, ts, origen
          FROM v_pr WHERE pr = ?1 ORDER BY ts LIMIT ?2",
         rusqlite::params![pr, limite],
     )?;
     let mut pedidos: Vec<String> = Vec::new();
     let mut firmas: Vec<Value> = Vec::new();
-    let mut obligaciones: Vec<Value> = Vec::new();
     for fila in &filas {
         let pedido = fila
             .get("pedido")
@@ -441,19 +482,8 @@ pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Erro
                 "origen": fila.get("origen").cloned().unwrap_or(Value::Null),
             }));
         }
-        if fila.get("dueno").is_some_and(|v| !v.is_null()) {
-            let obligacion = json!({
-                "pedido": pedido,
-                "dueno": fila.get("dueno").cloned().unwrap_or(Value::Null),
-                "nominal": fila.get("nominal").cloned().unwrap_or(Value::Null),
-                "abierta_ts": fila.get("abierta_ts").cloned().unwrap_or(Value::Null),
-            });
-            if !obligaciones.contains(&obligacion) {
-                obligaciones.push(obligacion);
-            }
-        }
     }
-    Ok(json!({"pr": pr, "pedidos": pedidos, "firmas": firmas, "obligaciones": obligaciones}))
+    Ok(json!({"pr": pr, "pedidos": pedidos, "firmas": firmas}))
 }
 
 /// Encargos abiertos del buzón con su objeto (misma que usará turn-end).

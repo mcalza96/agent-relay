@@ -5,6 +5,7 @@
 //! typed authorization that cites it. `--regate` is accepted for the old CLI;
 //! registration runs no suite, so it has no effect.
 
+use crate::args::flag;
 use relay_config::roles;
 use relay_engine::avanzar::FINAL;
 use relay_engine::avisos_real::{config_de, EntornoReal};
@@ -27,12 +28,6 @@ const CON_VALOR: [&str; 8] = [
     "--estado-ok",
     "--regate",
 ];
-
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
-}
 
 fn falla(e: &str) -> i32 {
     eprintln!(

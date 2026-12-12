@@ -16,7 +16,7 @@
 use relay_avisos::envio::Envio;
 use relay_engine::avisos_real::EntornoReal;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Value flags of this subcommand.
 const VALUE_FLAGS: &[&str] = &[
@@ -61,15 +61,6 @@ fn parse_args(args: &[String]) -> (Vec<String>, HashMap<String, String>) {
     (pos, flags)
 }
 
-/// The relay waking a mailbox: the installed binary, never a wake under the
-/// suite (same rule as `inbox send`: `SCRUM_TEST_REPO` launches nothing).
-fn relay_para_despertar() -> Option<PathBuf> {
-    if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
-        return None;
-    }
-    std::env::current_exe().ok()
-}
-
 /// Native subcommand entry point.
 pub fn run(args: &[String]) -> i32 {
     let (pos, flags) = parse_args(args);
@@ -96,7 +87,7 @@ pub fn run(args: &[String]) -> i32 {
     let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
     let entorno = EntornoReal {
         root: resolved.clone(),
-        relay: relay_para_despertar(),
+        relay: crate::alarma::relay_para_despertar(),
     };
     let envio = Envio {
         clase,

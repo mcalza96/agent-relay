@@ -45,7 +45,7 @@ pub(crate) fn raiz_gestion(sistema: &impl Entorno, proyecto: &Path) -> Result<Pa
             Err(motivo) => return Err(motivo),
         }
     }
-    Ok(relay_engine::lanzamiento::gestion_de(proyecto))
+    Ok(relay_config::gestion_declarada(proyecto))
 }
 
 /// The three generated files, like `arbol_generado::ARCHIVOS_GENERADOS`.

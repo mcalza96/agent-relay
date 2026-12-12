@@ -6,7 +6,7 @@
 #![forbid(unsafe_code)]
 
 use relay_engine::delivery::{self};
-use relay_engine::lanzamiento::{entrada, gestion_de};
+use relay_engine::lanzamiento::entrada;
 use relay_engine::recursos::{on_delivered, on_superseded};
 use relay_git::arbol::{Git, GitCli};
 use relay_request::lineas_descarte::candado_lanzar;
@@ -203,7 +203,7 @@ pub(crate) fn rojo_de_base(
     fallos: &[String],
 ) -> Result<Option<Value>, String> {
     let project = PathBuf::from(texto(entry, "project"));
-    let gestion = gestion_de(&project);
+    let gestion = relay_config::gestion_declarada(&project);
     let base = {
         let b = texto(entry, "base");
         (!b.is_empty()).then_some(b)

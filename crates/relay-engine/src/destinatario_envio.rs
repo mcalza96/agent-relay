@@ -68,6 +68,49 @@ fn sesion_ocupada(sesion: &str) -> bool {
         .is_some_and(|estado| estado == Estado::Ocupada)
 }
 
+/// Whether the harness sees `sesion` alive but idle (its turn ended). An
+/// unreadable store is not idle: the caller fails closed.
+#[must_use]
+pub fn sesion_inactiva(sesion: &str) -> bool {
+    use relay_core::entorno::Sistema;
+    use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
+    Opencode::del_entorno(&Sistema)
+        .as_ref()
+        .and_then(|puerto| puerto.estado(sesion).ok())
+        .is_some_and(|estado| estado == Estado::Inactiva)
+}
+
+/// Raw `status` of the receipt of `pid` (`.delivery`, live or archived);
+/// `None` when no readable receipt carries one.
+#[must_use]
+pub fn estado_recibo(inbox: &Path, pid: &str) -> Option<String> {
+    let nombre = format!("{pid}.delivery");
+    let mut pila = vec![inbox.join(".lanzar/archivo")];
+    if inbox.join(".lanzar").join(&nombre).is_file() {
+        pila.push(inbox.join(".lanzar"));
+    }
+    while let Some(dir) = pila.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entrada in rd.flatten() {
+            let camino = entrada.path();
+            if camino.is_dir() {
+                pila.push(camino);
+            } else if camino.file_name().is_some_and(|n| n == nombre.as_str()) {
+                if let Some(status) = std::fs::read_to_string(&camino)
+                    .ok()
+                    .and_then(|texto| serde_json::from_str::<Value>(&texto).ok())
+                    .and_then(|v| v.get("status").and_then(Value::as_str).map(str::to_string))
+                {
+                    return Some(status);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// A `dev-` mailbox nobody can answer: the same predicate that refuses the
 /// send below (OBLIGACION-DEV-TERMINADO). The motor and the `--re` shortcut
 /// close the obligation on it instead of reminding or delivering.

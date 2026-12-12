@@ -74,7 +74,7 @@ pub fn exigir(project: &Path, git: &dyn Git, c: &Contexto<'_>) -> Result<(), Str
     .collect();
     let setup = Setup {
         project: project.to_path_buf(),
-        gestion: crate::lanzamiento::gestion_de(project),
+        gestion: relay_config::gestion_declarada(project),
         tool: project.to_path_buf(),
         tip: c.head.to_string(),
         phases: checks.clone(),

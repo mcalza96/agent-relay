@@ -1,0 +1,367 @@
+//! The next action of a commitment, from facts (COMPROMISO C4).
+//!
+//! One pure function, [`siguiente`], replaces the per-producer texts and
+//! closing rules of `trabados`, `terminados`, `pr_quieta` and the merge
+//! alarms: each producer only ensures the object's commitment and merges
+//! its fact into [`Hechos`]; the commitments pass (and `turn_end`) renders
+//! the action [`siguiente`] derives. Rows carry the merged facts as JSON in
+//! `encargos.hechos`, so the pass needs no producer state.
+//!
+//! Priority is fixed: a dev-idle push first (the dev rung sets it), then an
+//! alarm's own text, then the stuck facts a PM can act on, then a finished
+//! dev with no delivery, then a quiet PR, then a launchable ticket, and
+//! finally the generic debt of the object (a ticket still owed, a PR still
+//! open, or a plain question).
+
+use relay_log::encargos::Encargo;
+
+use crate::ruteo::es_sistema;
+
+/// Facts about one commitment's object, as producers observe them.
+///
+/// Stored as JSON on the row and merged by [`crate::encargos::asegurar_compromiso`]
+/// whenever another producer ensures the same commitment.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct Hechos {
+    /// The ticket is stuck in a way its holder can act on.
+    pub stuck: Option<Stuck>,
+    /// A dev session ended without delivering its ticket.
+    pub finished_dev: Option<FinishedDev>,
+    /// An open PR has been quiet past its window with this next step.
+    pub quiet_pr: Option<QuietPr>,
+    /// A merge alarm already worded its notice; the action is that text.
+    pub alarm: Option<String>,
+    /// Set only by the pass for the dev rung (push `done` of `of`); never
+    /// stored by producers.
+    pub dev_idle_push: Option<DevIdlePush>,
+}
+
+/// How a ticket is stuck, and who can unstick it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Stuck {
+    /// No `## Files` declared: it cannot launch.
+    MissingFiles,
+    /// No PM owns the lane: the technical role assigns one.
+    NoPmOwner,
+    /// Launchable and nobody launched it.
+    Launchable,
+    /// The last launch was blocked; detail is `"{request} ({error})"`.
+    BlockedLaunch(String),
+}
+
+impl Stuck {
+    /// Short kind used in delivery keys and origin tags.
+    #[must_use]
+    pub fn clave(&self) -> &'static str {
+        match self {
+            Stuck::MissingFiles => "sin-files",
+            Stuck::NoPmOwner => "sin-pm",
+            Stuck::Launchable => "lanzable",
+            Stuck::BlockedLaunch(_) => "bloqueado",
+        }
+    }
+}
+
+/// A dev that ended without delivering: the evidence the launcher read,
+/// already classified (the sentence is assembled here, in one place).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FinishedDev {
+    /// Ticket (or request) name the notice opens with.
+    pub name: String,
+    /// «terminó sin entregar», «terminó con trabajo sin `entregar`», …
+    pub phrase: String,
+    /// «sin commits (causa)» or «commits abc1234 …».
+    pub evidence: String,
+    /// Harness session id.
+    pub session: String,
+    /// A reported board row exists for the ticket.
+    pub reported: bool,
+    /// Last session message, as read by the evidence reader.
+    pub last_message: String,
+    /// Hanging-job note (« Job … sin cierre …»), empty when none.
+    pub hanging_note: String,
+}
+
+/// One quiet-PR step: which PR, on which head, waiting on whom.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct QuietPr {
+    pub pr: u64,
+    pub head: String,
+    /// Ticket of the request that registered the PR.
+    pub ticket: String,
+    /// Request id that registered the PR.
+    pub request_id: String,
+    /// Step key (`gate-rojo`, `firma-pedida`, `lista-para-merge`, …).
+    pub step: String,
+    /// Configured quiet window in minutes.
+    pub quiet_minutes: f64,
+}
+
+/// The dev rung asking for push number `done` of `of` (pass-computed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DevIdlePush {
+    pub done: i64,
+    pub of: u64,
+}
+
+impl Hechos {
+    /// Whether no producer fact is present.
+    #[must_use]
+    pub fn vacio(&self) -> bool {
+        self.stuck.is_none()
+            && self.finished_dev.is_none()
+            && self.quiet_pr.is_none()
+            && self.alarm.is_none()
+            && self.dev_idle_push.is_none()
+    }
+
+    /// Merge another producer's facts: each present field wins.
+    /// `dev_idle_push` is pass state and is never merged into storage.
+    pub fn merge(&mut self, other: &Hechos) {
+        if other.stuck.is_some() {
+            self.stuck.clone_from(&other.stuck);
+        }
+        if other.finished_dev.is_some() {
+            self.finished_dev.clone_from(&other.finished_dev);
+        }
+        if other.quiet_pr.is_some() {
+            self.quiet_pr.clone_from(&other.quiet_pr);
+        }
+        if other.alarm.is_some() {
+            self.alarm.clone_from(&other.alarm);
+        }
+    }
+}
+
+/// Facts stored on a row, or the empty set for rows no producer ensured.
+#[must_use]
+pub fn hechos_de(e: &Encargo) -> Hechos {
+    e.hechos
+        .as_deref()
+        .and_then(|j| serde_json::from_str(j).ok())
+        .unwrap_or_default()
+}
+
+/// The next action a commitment owes its holder.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Accion {
+    /// Dev rung: push the idle dev (its `done`-th of `of` pushes).
+    DevIdlePush { ticket: String, done: i64, of: u64 },
+    /// A merge alarm already worded the next step.
+    Alarm(String),
+    /// A blocked launch: fix the cause and relaunch, or discard.
+    BlockedLaunch { ticket: String, detail: String },
+    /// Add the missing `## Files`.
+    MissingFiles { ticket: String },
+    /// Assign a PM owner to the lane.
+    NoPmOwner { ticket: String },
+    /// A dev ended without delivering: verify and close or send back.
+    DevFinished { finished: FinishedDev },
+    /// A quiet PR: register, sign or merge, per its step.
+    QuietPr(QuietPr),
+    /// Launchable and nobody launched it.
+    Launchable { ticket: String },
+    /// A ticket nobody is working on: launch, rescope or drop.
+    TicketOwed { ticket: String },
+    /// A PR object with no producer fact: its outcome closes it.
+    PrOwed,
+    /// A plain question: owed an answer.
+    Question,
+}
+
+/// The ticket of a `ticket:` object, if any.
+fn ticket_de(objeto: Option<&str>) -> String {
+    objeto
+        .and_then(|o| o.strip_prefix("ticket:"))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Pure: the next action of `objeto` given the merged producer `hechos`.
+#[must_use]
+pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
+    if let Some(push) = &hechos.dev_idle_push {
+        return Accion::DevIdlePush {
+            ticket: ticket_de(objeto),
+            done: push.done,
+            of: push.of,
+        };
+    }
+    if let Some(alarm) = &hechos.alarm {
+        return Accion::Alarm(alarm.clone());
+    }
+    match &hechos.stuck {
+        Some(Stuck::BlockedLaunch(detail)) => {
+            return Accion::BlockedLaunch {
+                ticket: ticket_de(objeto),
+                detail: detail.clone(),
+            };
+        }
+        Some(Stuck::MissingFiles) => {
+            return Accion::MissingFiles {
+                ticket: ticket_de(objeto),
+            };
+        }
+        Some(Stuck::NoPmOwner) => {
+            return Accion::NoPmOwner {
+                ticket: ticket_de(objeto),
+            };
+        }
+        Some(Stuck::Launchable) | None => {}
+    }
+    if let Some(finished) = &hechos.finished_dev {
+        return Accion::DevFinished {
+            finished: finished.clone(),
+        };
+    }
+    if let Some(quiet) = &hechos.quiet_pr {
+        return Accion::QuietPr(quiet.clone());
+    }
+    if matches!(hechos.stuck, Some(Stuck::Launchable)) {
+        return Accion::Launchable {
+            ticket: ticket_de(objeto),
+        };
+    }
+    let ticket = ticket_de(objeto);
+    if !ticket.is_empty() {
+        return Accion::TicketOwed { ticket };
+    }
+    if objeto.is_some_and(|o| o.starts_with("pr:")) {
+        return Accion::PrOwed;
+    }
+    Accion::Question
+}
+
+/// A row carrying only the fields producer texts read (holder, sender,
+/// opening stamp, object): lets a producer render its action before the
+/// commitment row exists.
+#[must_use]
+pub fn fila_sintetica(para: &str, de: &str, cuando: &str, objeto: Option<&str>) -> Encargo {
+    Encargo {
+        para: para.to_string(),
+        id: String::new(),
+        de: de.to_string(),
+        abierta_ts: cuando.to_string(),
+        objeto: objeto.map(str::to_string),
+        desde: 0,
+        head: None,
+        progreso_ts: None,
+        empujes: 0,
+        hechos: None,
+        huella: None,
+        huella_n: 0,
+        huella_ts: None,
+    }
+}
+
+/// Fingerprint of one push: object + action + state (COMPROMISO C4).
+/// `estado` is the caller's state snapshot (watermark + quiet origin), so
+/// progress — which moves both — changes the fingerprint by construction.
+#[must_use]
+pub fn huella(objeto: Option<&str>, accion: &Accion, estado: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    objeto.hash(&mut h);
+    format!("{accion:?}").hash(&mut h);
+    estado.hash(&mut h);
+    format!("{:x}", h.finish())
+}
+
+/// The step of a quiet PR, worded once (moved from `pr_quieta::Paso::texto`).
+fn texto_paso(step: &str) -> &'static str {
+    match step {
+        "gate-rojo" => "gate en rojo: rework/relanzar",
+        "firma-pedida" => "firma pedida sin firmar",
+        "lista-para-merge" => "verde + firmada sin encolar: mergear",
+        "cierre-vacio" => "diff vacío contra main con recibo closed: cerrar la PR en GitHub",
+        _ => "esperando el próximo paso",
+    }
+}
+
+/// Render one push of `accion` for the holder of row `e`.
+///
+/// `[bloqueo]` instructions name the resolved PO mailbox `po`; answers name
+/// the original sender, which a system sender never takes.
+#[must_use]
+pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
+    let bloqueo = format!(
+        "`relay inbox send {inbox} --to {po} --from {para} --re {id} \"[bloqueo] ...\"`",
+        para = e.para,
+        id = e.id,
+    );
+    match accion {
+        Accion::DevIdlePush { ticket, done, of } => format!(
+            "[encargo] Tu turno terminó sin entregar {ticket}. Si el trabajo está listo, \
+             entrégalo ahora con `dev_worktree entregar` como dice tu prompt. Si algo \
+             te traba, escríbelo en el reporte y entrega lo que tengas. \
+             Reanudación {done} de {of}."
+        ),
+        Accion::Alarm(alarm) => alarm.clone(),
+        Accion::BlockedLaunch { ticket, detail } => format!(
+            "[encargo] {ticket}: su lanzamiento {detail} quedó bloqueado: \
+             corrige la causa y relánzalo, o descártalo con motivo."
+        ),
+        Accion::MissingFiles { ticket } => format!(
+            "[encargo] {ticket}: no se puede lanzar: le falta `## Files` con rutas \
+             completas entre backticks (- `crates/...`)."
+        ),
+        Accion::NoPmOwner { ticket } => format!(
+            "[encargo] {ticket}: no tiene PM dueño de su lane: asígnalo con \
+             `relay status reasignar`."
+        ),
+        Accion::DevFinished { finished } => format!(
+            "[encargo] {name} {phrase}: {evidence} | session {session} | reported: {reported} \
+             | último mensaje: {last}. Verifica y cierra o devuelve.{hanging}",
+            name = finished.name,
+            phrase = finished.phrase,
+            evidence = finished.evidence,
+            session = finished.session,
+            reported = if finished.reported { "sí" } else { "no" },
+            last = finished.last_message,
+            hanging = finished.hanging_note,
+        ),
+        Accion::QuietPr(q) => {
+            let corto = q.head.get(..12).unwrap_or(&q.head);
+            format!(
+                "[encargo] {ticket}: PR #{pr} quieta sin hecho nuevo en {mins:.0} min \
+                 ({req} sobre {corto}); próximo paso: {step}. (--objeto pr:{pr})",
+                ticket = q.ticket,
+                pr = q.pr,
+                mins = q.quiet_minutes,
+                req = q.request_id,
+                step = texto_paso(&q.step),
+            )
+        }
+        Accion::Launchable { ticket } => format!(
+            "[encargo] {ticket}: está lanzable y nadie lo lanzó: lánzalo, \
+             o responde por qué espera."
+        ),
+        Accion::TicketOwed { ticket } => format!(
+            "[encargo] {id}: el ticket {ticket} sigue sin integrarse y nadie lo está trabajando \
+             (lo debes desde {ts}, sin avance desde {quieto}). Lánzalo, recórtalo, o márcalo \
+             dropped con motivo (`relay status marcar`). Se cierra solo cuando entre a main o \
+             quede dropped; responder no lo cierra. Si te traba otro, avisa al PO: {bloqueo}.",
+            id = e.id,
+            ts = e.abierta_ts,
+            quieto = e.quieto_desde(),
+        ),
+        Accion::PrOwed if es_sistema(&e.de) => format!(
+            "[encargo] {id} de {de} sigue abierto desde {ts}. No se cierra respondiendo: \
+             se cierra cuando la PR registre un head nuevo, se mergee o se cierre. \
+             Si te traba, avisa al PO: {bloqueo}. El ack no lo cierra; escribirlo en tu turno \
+             tampoco.",
+            id = e.id,
+            de = e.de,
+            ts = e.abierta_ts,
+        ),
+        Accion::PrOwed | Accion::Question => format!(
+            "[encargo] {id} de {de} sigue abierto desde {ts}. Hazlo y responde, o di qué te \
+             traba: `relay inbox send {inbox} --to {de} --from {para} --re {id} \"[respuesta] ...\"` \
+             (o \"[bloqueo] ...\"). El ack no lo cierra; escribirlo en tu turno tampoco.",
+            id = e.id,
+            de = e.de,
+            ts = e.abierta_ts,
+            para = e.para,
+        ),
+    }
+}

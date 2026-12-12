@@ -9,21 +9,6 @@ use crate::registro_preview::commit;
 use relay_git::arbol::Git;
 use std::path::Path;
 
-/// Whether `older` is an ancestor of `newer`; an unknown commit is an error.
-pub fn ancestro(git: &dyn Git, project: &Path, older: &str, newer: &str) -> Result<bool, String> {
-    if git
-        .correr(project, &["merge-base", "--is-ancestor", older, newer])
-        .is_ok()
-    {
-        return Ok(true);
-    }
-    for c in [older, newer] {
-        git.correr(project, &["cat-file", "-e", &format!("{c}^{{commit}}")])
-            .map_err(|_| "no se pudo comprobar la ascendencia".to_string())?;
-    }
-    Ok(false)
-}
-
 /// `(clean, conflicted files)` of merging `head` onto `main`, untouched tree.
 pub fn previa_fusion(
     git: &dyn Git,

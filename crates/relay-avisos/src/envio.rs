@@ -40,7 +40,7 @@ pub trait Entorno {
     /// UN-AVISO-POR-ESTADO window, seconds.
     fn ventana_s(&self) -> f64;
     /// Epoch seconds.
-    fn ahora(&self) -> f64;
+    fn epoch(&self) -> f64;
     /// Mailbox timestamp.
     fn cuando(&self) -> String;
     /// Wake the mailbox's session (detached).
@@ -269,7 +269,7 @@ pub fn enviar(root: &Path, envio: &Envio<'_>, e: &dyn Entorno) -> Result<Option<
     let llano = plano(&texto);
     let mut ahora = 0.0;
     if let (Some(objeto), Some(head)) = (envio.objeto, envio.head) {
-        ahora = e.ahora();
+        ahora = e.epoch();
         let hechos = leer_hechos(root);
         if envio.hecho.is_none() {
             let ya = |b: &str| {

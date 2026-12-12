@@ -235,3 +235,168 @@ pub fn atender_estado(payload: &Value) -> Result<Value, String> {
         "desconocido": !visto && !preguntado.get(),
     }))
 }
+
+/// Python truthiness of a JSON value (`None`/false/0/""/[]/{} are false),
+/// the `or`-chain semantics the retired `nacio_muerta` decided with.
+fn python_truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x != 0.0),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+    }
+}
+
+/// Whether the value counts as Python `0` for the message count: absent or
+/// null counts 0, a number counts itself, anything else never counts.
+fn counts_as_zero(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => true,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x == 0.0),
+        _ => false,
+    }
+}
+
+/// The stamp as text, like Python `str(texto)` before `fromisoformat`.
+fn stamp_text(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// An ISO stamp accepting the shapes Python `fromisoformat` accepted:
+/// `T` or space separator, date-only as midnight.
+fn normalize_stamp(texto: &str) -> String {
+    let texto = texto.trim();
+    if texto.contains('T') {
+        texto.to_string()
+    } else if let Some((fecha, hora)) = texto.split_once(' ') {
+        format!("{fecha}T{hora}")
+    } else if texto.is_empty() {
+        texto.to_string()
+    } else {
+        format!("{texto}T00:00:00")
+    }
+}
+
+/// The UTC offset a stamp names (`Z` or `±HH:MM` after the time);
+/// `None` when the stamp is naive.
+fn stamp_offset(normalized: &str) -> Option<f64> {
+    let (_, resto) = normalized.split_once('T')?;
+    if resto.ends_with('Z') {
+        return Some(0.0);
+    }
+    let idx = resto.rfind(['+', '-'])?;
+    let signo = if resto.as_bytes()[idx] == b'-' {
+        -1.0
+    } else {
+        1.0
+    };
+    let cuerpo = &resto[idx + 1..];
+    let (oh, om) = match cuerpo.split_once(':') {
+        Some((h, m)) => (h.parse::<f64>().ok()?, m.parse::<f64>().ok()?),
+        None if cuerpo.len() == 4 => (
+            cuerpo[..2].parse::<f64>().ok()?,
+            cuerpo[2..].parse::<f64>().ok()?,
+        ),
+        None => (cuerpo.parse::<f64>().ok()?, 0.0),
+    };
+    Some(signo * (oh * 3600.0 + om * 60.0))
+}
+
+/// Epoch seconds of a stamp; a naive one is read in `naive_offset_s`
+/// (Python attached `now`'s zone to a naive stamp before subtracting).
+fn stamp_epoch(texto: &str, naive_offset_s: f64) -> Option<f64> {
+    let normalized = normalize_stamp(texto);
+    let bruto = crate::launch_check::epoch_segundos(&normalized)?;
+    if stamp_offset(&normalized).is_some() {
+        Some(bruto)
+    } else {
+        Some(bruto - naive_offset_s)
+    }
+}
+
+/// Born-dead decision (`vida.born_dead`): the pure half of the retired
+/// Python `worktree.state.nacio_muerta`, over one harness observation.
+/// `visto` is the port's `estado(sid)`; `turno` is its `ultimo_turno(sid)`,
+/// present only when `visto` carried no `wait`. Every unobservable or
+/// malformed shape answers `false` (fail-closed: the session keeps
+/// blocking), exactly like the Python `try` around the whole check.
+#[must_use]
+pub fn born_dead(visto: &Value, turno: Option<&Value>, umbral_s: f64, ahora_iso: &str) -> bool {
+    let Value::Object(_) = visto else {
+        return false;
+    };
+    let mut texto = ["actividad", "desde"]
+        .iter()
+        .find_map(|k| visto.get(*k).filter(|v| python_truthy(Some(v))))
+        .and_then(stamp_text);
+    let zero_messages = match visto.get("wait") {
+        None | Some(Value::Null) => {
+            let Some(turno) = turno.filter(|t| t.is_object()) else {
+                return false;
+            };
+            if python_truthy(turno.get("outcome"))
+                || python_truthy(turno.get("herramientas"))
+                || python_truthy(turno.get("shell"))
+            {
+                return false;
+            }
+            if python_truthy(turno.get("cuando")) {
+                texto = turno.get("cuando").and_then(stamp_text);
+            }
+            counts_as_zero(turno.get("mensajes"))
+        }
+        Some(wait) => {
+            // A bool is not a number here (JSON types already tell them apart).
+            let Some(w) = wait.as_f64() else { return false };
+            if w < 400.0 {
+                return false;
+            }
+            counts_as_zero(visto.get("mensajes"))
+        }
+    };
+    if !zero_messages {
+        return false;
+    }
+    let Some(texto) = texto.filter(|t| !t.is_empty()) else {
+        return false;
+    };
+    let ahora_norm = normalize_stamp(ahora_iso);
+    let Some(ahora) = stamp_epoch(&ahora_norm, 0.0) else {
+        return false;
+    };
+    let naive_offset = stamp_offset(&ahora_norm).unwrap_or(0.0);
+    let Some(cuando) = stamp_epoch(&texto, naive_offset) else {
+        return false;
+    };
+    ahora - cuando >= umbral_s
+}
+
+/// Bridge `vida.born_dead`: the busy-freshness threshold comes from
+/// `worktree.topes` over `root` (900 s default; `0` also falls back, like
+/// the Python `or`), the decision is [`born_dead`]. Total: a malformed
+/// payload answers `{"born_dead":false}`, never an error.
+#[must_use]
+pub fn atender_born_dead(payload: &Value) -> Value {
+    let root = payload.get("root").and_then(Value::as_str).unwrap_or("");
+    let topes = crate::ops_worktree::topes_op(&serde_json::json!({"base": root}));
+    let umbral = topes
+        .pointer("/topes/ocupada_frescura_s")
+        .and_then(Value::as_f64)
+        .filter(|x| *x != 0.0)
+        .unwrap_or(900.0);
+    let visto = payload.get("visto").cloned().unwrap_or(Value::Null);
+    let turno = payload.get("turno").cloned().unwrap_or(Value::Null);
+    let ahora = payload
+        .get("ahora_iso")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let muerto = born_dead(&visto, Some(&turno), umbral, ahora);
+    serde_json::json!({"born_dead": muerto})
+}

@@ -8,10 +8,6 @@ fn es_hex(b: u8) -> bool {
     b.is_ascii_hexdigit()
 }
 
-fn es_palabra(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
 /// Quita un UUID `8-4-4-4-12` con frontera de palabra, como `\b…\b`.
 fn sin_uuid(texto: &str) -> String {
     let b = texto.as_bytes();
@@ -29,8 +25,8 @@ fn sin_uuid(texto: &str) -> String {
             && resto[19..23].iter().all(|c| es_hex(*c))
             && resto[23] == b'-'
             && resto[24..36].iter().all(|c| es_hex(*c))
-            && (i == 0 || !es_palabra(b[i - 1]))
-            && (i + 36 >= b.len() || !es_palabra(b[i + 36]));
+            && (i == 0 || !relay_core::texto::es_palabra_ascii(b[i - 1]))
+            && (i + 36 >= b.len() || !relay_core::texto::es_palabra_ascii(b[i + 36]));
         if es_uuid {
             i += 36;
         } else {
@@ -50,8 +46,9 @@ fn sin_sesion(texto: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         let resto = &b[i..];
-        let marca =
-            resto.len() > 4 && resto.starts_with(b"ses_") && (i == 0 || !es_palabra(b[i - 1]));
+        let marca = resto.len() > 4
+            && resto.starts_with(b"ses_")
+            && (i == 0 || !relay_core::texto::es_palabra_ascii(b[i - 1]));
         if marca {
             let mut j = i + 4;
             while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_' || b[j] == b'-') {

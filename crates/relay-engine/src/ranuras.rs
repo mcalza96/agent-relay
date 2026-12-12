@@ -60,7 +60,7 @@ pub struct Ranura {
 
 /// Takes the first free slot of `limite` in `dir`; while all are taken it
 /// calls `esperando` once and retries every `pausa`.
-pub fn tomar(
+pub fn take_slot(
     dir: &Path,
     limite: usize,
     pausa: Duration,

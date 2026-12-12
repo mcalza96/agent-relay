@@ -3,12 +3,13 @@
 //! Kept apart so each file stays under 400 lines: pure CLI glue over
 //! [`relay_board`] writes, no derivation here.
 
+use crate::args::tomar;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use relay_board::{escribir, filas, mando, reunir};
 
-use crate::status::{diferencias, gestion_de, sellos, tablero_de};
+use crate::status::{diferencias, gestion_raiz, sellos, tablero_de};
 
 fn escribe_decision(
     gestion: &Path,
@@ -51,17 +52,6 @@ fn escribe_decision(
         texto.split_whitespace().next().unwrap_or(texto),
         ruta.display()
     ))
-}
-
-fn tomar(args: &[String], flag: &str) -> Option<String> {
-    let mut i = 0;
-    while i + 1 < args.len() {
-        if args[i] == flag {
-            return Some(args[i + 1].clone());
-        }
-        i += 1;
-    }
-    None
 }
 
 pub(super) fn cmd_marcar(gestion: &Path, args: &[String]) -> i32 {
@@ -389,7 +379,7 @@ pub(super) fn cmd_sin_retroceso(args: &[String]) -> i32 {
     let gestion = if root.ends_with("inbox") {
         PathBuf::from(root.trim_end_matches("/inbox"))
     } else {
-        gestion_de(root)
+        gestion_raiz(root)
     };
     let tablero = tablero_de(&gestion);
     let tickets: BTreeSet<String> = tablero

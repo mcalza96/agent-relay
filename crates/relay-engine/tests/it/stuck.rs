@@ -661,3 +661,53 @@ fn every_transitory_state_has_a_deadline_in_one_place() {
         assert_eq!(stuck::timeout_for(state), None, "{state}");
     }
 }
+
+/// DESCARTE-LIBERA-TARGET: the stuck sweep frees the same `<worktree>/target`
+/// the manual discard frees, keeping worktree and code, and reports the
+/// bytes on the terminal receipt. Without `target` nothing fails.
+#[test]
+fn a_stuck_sweep_frees_target_and_keeps_the_code() {
+    let wt = tempfile::tempdir().unwrap();
+    let dir = wt.path().join("wt");
+    std::fs::create_dir_all(dir.join("target")).unwrap();
+    std::fs::write(dir.join("target").join("blob.o"), vec![7u8; 512]).unwrap();
+    std::fs::write(dir.join("codigo.rs"), b"fn main() {}").unwrap();
+    let age = stuck::STUCK_TIMEOUT_S + 100.0;
+    let (_, effects) = run(
+        Fake::default(),
+        one("r1", receipt("r1", "lanzado", age)),
+        vec![(
+            "r1".into(),
+            entry("r1", "T-9", json!({"directory": dir.to_string_lossy()})),
+        )],
+        NOW,
+        Effects::default(),
+    );
+    let swept = &effects.receipts["r1"];
+    assert_eq!(swept["status"], stuck::DISCARDED_STATUS);
+    assert!(
+        swept["target_liberado"].as_u64().is_some_and(|n| n >= 512),
+        "{swept}"
+    );
+    assert!(!dir.join("target").exists(), "target goes");
+    assert!(dir.join("codigo.rs").is_file(), "code stays");
+    assert!(dir.is_dir(), "the worktree stays");
+
+    // Without `target` the sweep still lands terminal with zero reported.
+    let wt2 = tempfile::tempdir().unwrap();
+    let dir2 = wt2.path().join("wt");
+    std::fs::create_dir_all(&dir2).unwrap();
+    let (_, effects) = run(
+        Fake::default(),
+        one("r2", receipt("r2", "lanzado", age)),
+        vec![(
+            "r2".into(),
+            entry("r2", "T-9", json!({"directory": dir2.to_string_lossy()})),
+        )],
+        NOW,
+        Effects::default(),
+    );
+    assert_eq!(effects.receipts["r2"]["status"], stuck::DISCARDED_STATUS);
+    assert_eq!(effects.receipts["r2"]["target_liberado"], json!(0));
+    assert!(dir2.is_dir(), "no target, no failure");
+}

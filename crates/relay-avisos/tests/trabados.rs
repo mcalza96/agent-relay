@@ -5,8 +5,8 @@
 
 use relay_avisos::drenar::{pasar, Ejecutor};
 use relay_avisos::encargos::PLAZO_SECS;
-use relay_avisos::obligaciones::epoch_of;
 use relay_avisos::trabados::{abrir, bloqueados, de_lanzables, Fila};
+use relay_core::epoch_of;
 use relay_notify::mailbox::Mailbox;
 
 const CUANDO: &str = "2026-12-08 15:04 +0000";
@@ -159,5 +159,6 @@ fn only_the_last_blocked_launch_of_a_ticket_is_stuck() {
         (trabados[0].ticket.as_str(), trabados[0].clase),
         ("R", "bloqueado")
     );
-    assert!(trabados[0].accion.contains("R--PM-x--1"));
+    assert!(matches!(&trabados[0].stuck,
+            relay_avisos::siguiente::Stuck::BlockedLaunch(detalle) if detalle.contains("R--PM-x--1")));
 }

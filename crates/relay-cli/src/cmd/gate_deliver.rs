@@ -196,7 +196,7 @@ pub fn inherited(args: &[String]) -> i32 {
     };
     let project = PathBuf::from(project);
     let tests = options(args, "--test");
-    let gestion = relay_engine::lanzamiento::gestion_de(&project);
+    let gestion = relay_config::gestion_declarada(&project);
     let tool = crate::raiz::raiz_repo().unwrap_or_else(|| project.clone());
     let p = pedido(&project, &gestion, &tool, &base, &tests);
     let en_base = p.ok().and_then(|p| fallan_en_base(&p, &GitCli));

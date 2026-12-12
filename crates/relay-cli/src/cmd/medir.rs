@@ -13,15 +13,6 @@ use relay_core::entorno::{Reloj, Sistema};
 use relay_observe::metricas::{fecha::Ts, medir};
 use std::path::Path;
 
-/// Primera palabra que no es valor de `--rol/--buzon/--desde/--hasta`.
-fn gestion_de(args: &[String]) -> Option<String> {
-    const VALOR: &[&str] = &["--rol", "--buzon", "--desde", "--hasta"];
-    args.iter().enumerate().find_map(|(i, a)| {
-        let es_valor = i > 0 && VALOR.contains(&args[i - 1].as_str());
-        (!a.starts_with("--") && !es_valor).then(|| a.clone())
-    })
-}
-
 fn uso() -> i32 {
     eprintln!(
         "uso: relay medir buzon <gestion> (--rol R | --buzon B) --desde AAAA-MM-DD [--hasta AAAA-MM-DD] [--json]"
@@ -85,7 +76,8 @@ pub fn run(args: &[String]) -> i32 {
         Some("buzon") | Some("rojos-post-merge") => (args[0].clone(), &args[1..]),
         _ => return uso(),
     };
-    let Some(gestion) = gestion_de(resto) else {
+    let Some(gestion) = crate::args::posicional(resto, &["--rol", "--buzon", "--desde", "--hasta"])
+    else {
         return uso();
     };
     let Some(gestion) = Path::new(&gestion)

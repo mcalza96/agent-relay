@@ -5,13 +5,14 @@
 //! worktree and its branch, and moves the receipt `verified` then `closed`.
 //! No suites (the gate ran at merge).
 
+use crate::args::flag;
 use crate::dev_worktree_cerrar_pasos::{
     borrar_rama_si_libre, cabeza_o_huerfano, leer_recibo, manual, preview_extra, releer_ya_cerrado,
     retirar_worktree, texto, transicionar, ya_cerrado,
 };
 use crate::dev_worktree_integrar::{exigir_idle, harness_propio};
 use relay_engine::cierre_git::{esperados, integrado, marker_coincide};
-use relay_engine::cierre_main::{en_main, fusion_vacia, sincronizar};
+use relay_engine::cierre_main::{fusion_vacia, sincronizar};
 use relay_engine::delivery::{dirty, resolve};
 use relay_engine::lanzamiento::{entrada, ubicacion, vinculo};
 use relay_git::arbol::{Git, GitCli};
@@ -44,7 +45,7 @@ fn mergeada_por_forja(data: &Value, tip: &str, sha: &str) -> bool {
 fn ya_en_main(git: &dyn Git, project: &Path, head: &str, tip: &str, tip_en_main: bool) -> bool {
     let rango = format!("{tip}..{head}");
     tip_en_main
-        && (en_main(git, project, head)
+        && (relay_git::en_main(git, project, head)
             || git
                 .correr(
                     project,
@@ -65,6 +66,16 @@ fn rama_actual(git: &dyn Git, project: &Path, branch: &str) -> Option<String> {
     )
     .ok()
     .map(|s| s.trim().to_string())
+}
+
+/// An already-closed close keeps the worktree: it still sheds `target/`
+/// (DESCARTE-LIBERA-TARGET), reported on the returned value only — the
+/// stored closed receipt is never rewritten.
+fn anotar_target_liberado(hecho: &mut Value, dir: &Path) {
+    let n = relay_engine::recursos::liberar_target(dir);
+    if n > 0 {
+        hecho["target_liberado"] = n.into();
+    }
 }
 
 /// Close of request `id` at the integrated `integrado` (any SHA of main
@@ -100,14 +111,16 @@ pub fn cerrar(
     let directory = PathBuf::from(texto(&entry, "directory"));
     if texto(&data, "status") == "closed" {
         let sha = resolve(&git, &project, integrado_sha)?;
-        return ya_cerrado(&git, &project, data, &sha);
+        let mut hecho = ya_cerrado(&git, &project, data, &sha)?;
+        anotar_target_liberado(&mut hecho, &directory);
+        return Ok(hecho);
     }
     exigir_idle(root, &entry, Some(&data), &harness_propio(&project))?;
     let sha = resolve(&git, &project, integrado_sha)?;
     let reanudado = texto(&data, "status") == "verified";
     let verificado = Some(texto(&data, "verified")).filter(|v| !v.is_empty());
-    if !en_main(&git, &project, &sha)
-        || (reanudado && !en_main(&git, &project, verificado.unwrap_or(&sha)))
+    if !relay_git::en_main(&git, &project, &sha)
+        || (reanudado && !relay_git::en_main(&git, &project, verificado.unwrap_or(&sha)))
     {
         return Err(
             verificar_cierre(Some(verificado.unwrap_or(&sha)), &sha, false)
@@ -125,13 +138,14 @@ pub fn cerrar(
     } else {
         None
     };
-    let por_forja = !en_main(&git, &project, &tip) && mergeada_por_forja(&data, &tip, &sha);
+    let por_forja =
+        !relay_git::en_main(&git, &project, &tip) && mergeada_por_forja(&data, &tip, &sha);
     // A delivery whose content already landed under another commit (a
     // squash, a reubicar onto main) needs no PR nor preview to close: the
     // board derives it in main by the same empty-merge rule (2026-12-09,
     // GUARD-SESION-RELEVADA and RUST-91A could not close).
     let tip_en_main =
-        por_forja || en_main(&git, &project, &tip) || fusion_vacia(&git, &project, &tip);
+        por_forja || relay_git::en_main(&git, &project, &tip) || fusion_vacia(&git, &project, &tip);
     if data.get("preview").is_none() && !tip_en_main {
         return Err("falta registrar preview o --sin-preview; no se retira la entrega".into());
     }
@@ -169,7 +183,7 @@ pub fn cerrar(
     let branch = texto(&entry, "branch");
     let actual = rama_actual(&git, &project, branch);
     if let Some(a) = actual.as_deref() {
-        if reanudado && !en_main(&git, &project, a) {
+        if reanudado && !relay_git::en_main(&git, &project, a) {
             return Err(format!(
                 "la rama {branch} apunta a {}, fuera de origin/main: falta integrar ese commit; \
                  el recibo sigue verified",
@@ -206,7 +220,8 @@ pub fn cerrar(
     if let Some(sello) = sello_cierre(&cuadro) {
         cambios.insert("cerrado-por".into(), json!(sello));
     }
-    if let Some(c) = releer_ya_cerrado(&git, root, id, &project, &sha)? {
+    if let Some(mut c) = releer_ya_cerrado(&git, root, id, &project, &sha)? {
+        anotar_target_liberado(&mut c, &directory);
         return Ok(c);
     }
     let pr_para_cierre = data.get("pr").and_then(Value::as_u64).filter(|n| *n > 0);
@@ -233,7 +248,7 @@ pub fn cerrar(
     }
     // Content that reached main under another commit leaves the PR open with
     // an empty diff: retire it too, best-effort, with a comment.
-    let tip_ancestro = en_main(&git, &project, &tip);
+    let tip_ancestro = relay_git::en_main(&git, &project, &tip);
     if integrada_por_otro(tip_en_main, por_forja, tip_ancestro) {
         if let Some(n) = pr_para_cierre {
             let mut gh = GhCli;
@@ -242,7 +257,8 @@ pub fn cerrar(
             }
         }
     }
-    if let Some(c) = releer_ya_cerrado(&git, root, id, &project, &sha)? {
+    if let Some(mut c) = releer_ya_cerrado(&git, root, id, &project, &sha)? {
+        anotar_target_liberado(&mut c, &directory);
         return Ok(c);
     }
     let cerrado = transicionar(root, id, "closed", cierre, None)?;
@@ -287,7 +303,7 @@ fn cerrar_manual(
     } else {
         None
     };
-    if !en_main(&git, &project, &sha) {
+    if !relay_git::en_main(&git, &project, &sha) {
         return Err(format!(
             "--integrado {} no está en main: usa un SHA de main que contenga la entrega (el tip \
              actual o un ancestro posterior a su integración) y repite el cierre",
@@ -295,7 +311,7 @@ fn cerrar_manual(
         ));
     }
     let _candado = candado_lanzar(root)?;
-    if !en_main(&git, &project, &sha) {
+    if !relay_git::en_main(&git, &project, &sha) {
         return Err(
             "main cambió y --integrado ya no está en main; repite con el SHA actual".into(),
         );
@@ -319,12 +335,6 @@ fn cerrar_manual(
         fuera["sin-sincronizar"] = json!(a);
     }
     Ok(fuera)
-}
-
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
 }
 
 /// `args` start at `cerrar`.

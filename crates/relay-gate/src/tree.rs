@@ -223,7 +223,7 @@ struct Warm {
 /// for a few ms under parallel load, and failing over would needlessly move
 /// the run to another tree. A slot held for real (bien ocupado) still fails
 /// over after ~60 ms.
-fn tomar(lock: &std::fs::File) -> bool {
+fn lock_with_retries(lock: &std::fs::File) -> bool {
     for _ in 0..4 {
         if lock.try_lock().is_ok() {
             return true;
@@ -250,7 +250,7 @@ fn take_warm(project: &Path, tip: &str, deps: &[String]) -> Option<Warm> {
         else {
             continue;
         };
-        if !tomar(&lock) {
+        if !lock_with_retries(&lock) {
             continue;
         }
         let wt = base.join(i.to_string());

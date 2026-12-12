@@ -19,11 +19,6 @@ pub trait Mundo {
     fn sesion_viva(&self, datos: &Value) -> bool;
     /// `detenido_min` of the project, in seconds.
     fn tope_detenido_s(&self, proyecto: &str) -> f64;
-    /// Resumes a dev's harness session with `texto` (DEV-TURN-END); false
-    /// when it cannot (no harness session, refused prompt).
-    fn reanudar(&mut self, _sesion: &str, _texto: &str) -> bool {
-        false
-    }
     /// `gate_tope_s` of the project.
     fn tope_gate_s(&self, proyecto: &str) -> f64;
     /// The line record (`.lineas/<name>.json`), if any.
@@ -250,81 +245,24 @@ impl Regla for Integrar<'_> {
 pub struct Reanudar<'a> {
     pub mundo: &'a RefCell<dyn Mundo + 'a>,
     decision: Option<crate::reacciones::Resume>,
-    sesion: Option<String>,
 }
-
-/// Times a dev whose turn ended without delivering is resumed before its
-/// request is `sin_entrega` (DEV-TURN-END, owner 2026-12-09).
-pub const TOPE_REANUDAS: u64 = 2;
-/// Resumes sent so far, on the receipt.
-pub const MARCA_REANUDAS: &str = "reanudas";
-/// When the last resume went out: the stopped clock restarts there.
-pub const MARCA_REANUDADO: &str = "reanudado_ts";
 
 impl<'a> Reanudar<'a> {
     pub fn new(mundo: &'a RefCell<dyn Mundo + 'a>) -> Self {
         Self {
             mundo,
             decision: None,
-            sesion: None,
         }
-    }
-
-    /// A harness dev stopped without a commit nor an open dependency: its
-    /// turn ended without delivering. Resume it up to [`TOPE_REANUDAS`]
-    /// times; past that the request is `sin_entrega` and the PM is told.
-    /// False when the session is not a harness one or the resume failed:
-    /// the caller then writes the plain `sin-causa` wait.
-    fn turno_sin_entrega(
-        &mut self,
-        ctx: &mut Contexto,
-        datos: &mut Value,
-        pm: &str,
-        ticket: &str,
-        id: &str,
-    ) -> bool {
-        let Some(sesion) = self.sesion.clone().filter(|s| s.starts_with("ses_")) else {
-            return false;
-        };
-        let hechas = datos
-            .get(MARCA_REANUDAS)
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        if hechas >= TOPE_REANUDAS {
-            *datos = ctx.proyectar(datos, json!({"status": "sin_entrega"}), &[]);
-            let texto = format!(
-                "[bloqueo] {ticket}: el dev {sesion} terminó su turno sin entregar {id} \
-                 tras {hechas} reanudaciones; quedó sin_entrega. Relánzalo con \
-                 `relay inbox lanzar … --retry` o retíralo con `descartar --motivo`."
-            );
-            ctx.efectos
-                .avisar(pm, ticket, Some("resume:sin-entrega"), &texto);
-            return true;
-        }
-        let texto = format!(
-            "[relay] Tu turno terminó sin entregar {ticket}. Si el trabajo está listo, \
-             entrégalo ahora con `dev_worktree entregar` como dice tu prompt. Si algo \
-             te traba, escríbelo en el reporte y entrega lo que tengas. Reanudación {} de {}.",
-            hechas + 1,
-            TOPE_REANUDAS
-        );
-        if !self.mundo.borrow_mut().reanudar(&sesion, &texto) {
-            return false;
-        }
-        *datos = ctx.proyectar(
-            datos,
-            json!({MARCA_REANUDAS: hechas + 1, MARCA_REANUDADO: ctx.ahora}),
-            &[],
-        );
-        true
     }
 }
 
 fn salidas(inbox: &Path, entry: &Value, pid: &str, ticket: &str, motivo: &str) -> String {
     let pm = texto(entry, "pm").unwrap_or("");
     format!(
-        "relanza con `relay inbox lanzar {i} --pm {pm} --ticket {ticket} --retry` \
-         o descarta con `relay dev_worktree descartar {i} --pedido {pid} --motivo \"{motivo}\"`",
+        "relanza con `relay inbox lanzar {i} --pm {pm} --ticket {ticket} --retry --causa CAUSA` \
+         o descarta con `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
+         (CAUSA de la lista cerrada: rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa; \
+         contexto: {motivo})",
         i = inbox.display()
     )
 }
@@ -363,28 +301,19 @@ impl Regla for Reanudar<'_> {
         // First stamp that parses: an unreadable one never stops the clock
         // (2026-12-10: the log's `-03:00` stamp read as None, so no dev
         // was ever resumed).
-        let inicio = [
-            datos.get(MARCA_REANUDADO),
-            entry.get("ts"),
-            datos.get("created"),
-            datos.get("ts"),
-        ]
-        .into_iter()
-        .flatten()
-        .find_map(|v| {
-            v.as_f64().or_else(|| {
-                v.as_str()
-                    .and_then(relay_avisos::obligaciones::epoch_of)
-                    .map(|e| e as f64)
-            })
-        });
+        let inicio = [entry.get("ts"), datos.get("created"), datos.get("ts")]
+            .into_iter()
+            .flatten()
+            .find_map(|v| {
+                v.as_f64()
+                    .or_else(|| v.as_str().and_then(relay_core::epoch_of).map(|e| e as f64))
+            });
         let sesion = datos
             .get("session")
             .filter(|s| !s.is_null())
             .or_else(|| entry.get("session"))
             .cloned()
             .unwrap_or(Value::Null);
-        self.sesion = sesion.as_str().map(str::to_string);
         let datos_min = json!({
             "status": datos.get("status"), "commit": datos.get("commit"),
             "resume_enviado": datos.get("resume_enviado"), "espera": datos.get("espera"),
@@ -425,8 +354,10 @@ impl Regla for Reanudar<'_> {
                 ctx.efectos
                     .avisar(&pm, &ticket, Some("resume:retomar"), &texto);
             }
-            Some(crate::reacciones::Resume::Esperar { de: None })
-                if self.turno_sin_entrega(ctx, datos, &pm, &ticket, &id) => {}
+            // COMPROMISO C3: a dev whose turn ended without delivering is
+            // no longer resumed here; the dev rung of the commitments
+            // ladder pushes its mailbox (and escalates to the PM). This
+            // rule only declares the wait, for harness devs too.
             Some(crate::reacciones::Resume::Esperar { de }) => {
                 let tipo = if de.is_some() { "ticket" } else { "sin-causa" };
                 let espera = json!({"regla": crate::reacciones::RESUME, "tipo": tipo,
@@ -571,6 +502,18 @@ impl Regla for Stuck<'_> {
         let pm = pm_de(entry, datos, ctx.po).to_string();
         let mut campos = crate::stuck::discard_fields(&motivo);
         campos.insert("avisado_ts".into(), ctx.ahora.into());
+        // DESCARTE-LIBERA-TARGET: the sweep frees the same `<worktree>/target/`
+        // the manual discard frees, keeping worktree and code for rescue. Only
+        // without a live session (fail closed); without a worktree nothing is
+        // freed and the sweep never fails.
+        let viva = self.mundo.borrow().sesion_viva(datos);
+        let dir = texto(entry, "directory").unwrap_or("");
+        let liberado = if !viva && !dir.is_empty() {
+            crate::recursos::liberar_target(Path::new(dir))
+        } else {
+            0
+        };
+        campos.insert("target_liberado".into(), liberado.into());
         *datos = ctx.proyectar(datos, json!(campos), &["espera"]);
         ctx.efectos.avisar(
             &pm,
@@ -747,12 +690,52 @@ impl Regla for PrQuieta<'_> {
                     crate::pr_quieta::Dueno::Pm => pm_de(entry, datos, ctx.po).to_string(),
                     crate::pr_quieta::Dueno::Po => ctx.po.to_string(),
                 };
-                ctx.efectos.avisar(
+                // COMPROMISO C4: `siguiente` words the notice from the
+                // quiet step fact (no per-rule text), and the rule
+                // ensures the PR commitment the pass later pushes.
+                let objeto = format!("pr:{pr}@{head}");
+                let facts = relay_avisos::siguiente::Hechos {
+                    quiet_pr: Some(relay_avisos::siguiente::QuietPr {
+                        pr,
+                        head: head.clone(),
+                        ticket: ticket.clone(),
+                        request_id: id.clone(),
+                        step: paso.clave().to_string(),
+                        quiet_minutes: tope / 60.0,
+                    }),
+                    ..Default::default()
+                };
+                let accion = relay_avisos::siguiente::siguiente(Some(&objeto), &facts);
+                let cuando = relay_core::fmt_cuando(ctx.ahora as i64);
+                let sintetica = relay_avisos::siguiente::fila_sintetica(
                     &buzon,
-                    &ticket,
-                    Some("pr-quieta"),
-                    &crate::pr_quieta::texto_obligacion(&ticket, &id, pr, &head, paso, tope / 60.0),
+                    "motor",
+                    &cuando,
+                    Some(&objeto),
                 );
+                let texto_aviso = relay_avisos::siguiente::texto(
+                    &accion,
+                    &sintetica,
+                    &ctx.inbox.to_string_lossy(),
+                    ctx.po,
+                );
+                ctx.efectos
+                    .avisar(&buzon, &ticket, Some("pr-quieta"), &texto_aviso);
+                if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(ctx.inbox)) {
+                    let synthetic_id = format!("{id}:pr{pr}@{head}");
+                    let _ = relay_avisos::encargos::asegurar_compromiso(
+                        &base,
+                        &relay_avisos::encargos::EnsureRequest {
+                            holder: &buzon,
+                            message_id: &synthetic_id,
+                            sender: "motor",
+                            when: &cuando,
+                            object: &objeto,
+                            origin: "pr-quieta",
+                            facts: &facts,
+                        },
+                    );
+                }
                 let mut aviso = marca.clone();
                 if let Some(m) = aviso.as_object_mut() {
                     m.insert("avisado".into(), json!(true));
@@ -869,11 +852,8 @@ pub const PREFIJO_LOTE: &str = "lote-";
 /// Seconds since the epoch of a number or an ISO-8601 text.
 pub fn epoch(valor: Option<&Value>) -> Option<f64> {
     let v = valor?;
-    v.as_f64().or_else(|| {
-        v.as_str()
-            .and_then(relay_avisos::obligaciones::epoch_of)
-            .map(|e| e as f64)
-    })
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(relay_core::epoch_of).map(|e| e as f64))
 }
 
 /// The owner's `/merge` bound to the PR's last commit: its https URL.
@@ -892,7 +872,7 @@ pub fn merge_del_dueno(comentarios: &Value, commits: &Value, dueno: &str) -> Opt
         .last()?
         .pointer("/commit/committer/date")
         .and_then(Value::as_str)
-        .and_then(relay_avisos::obligaciones::epoch_of)?;
+        .and_then(relay_core::epoch_of)?;
     for c in comentarios.as_array()? {
         if !c.is_object() {
             return None; // doubt: fail closed
@@ -911,7 +891,7 @@ pub fn merge_del_dueno(comentarios: &Value, commits: &Value, dueno: &str) -> Opt
         let creado = c
             .get("created_at")
             .and_then(Value::as_str)
-            .and_then(relay_avisos::obligaciones::epoch_of);
+            .and_then(relay_core::epoch_of);
         let url = c.get("html_url").and_then(Value::as_str).unwrap_or("");
         if creado.is_some_and(|t| t > cabeza) && url.starts_with("https://") {
             return Some(url.to_string());
@@ -1111,7 +1091,8 @@ impl<'a> Registrar<'a> {
                 "[encargo] {ticket}: entregado sin PR y sin salida automática en registrar: {motivo}. \
                  Resuélvelo con `relay dev_worktree registrar-pr {i} --pedido {pid} --pr <N> --sha <SHA>`, \
                  `relay dev_worktree integrar {i} {pid}` o \
-                 `relay dev_worktree descartar {i} --pedido {pid} --motivo \"{motivo}\"`"
+                 `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
+                 (CAUSA de la lista cerrada: rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa)"
             );
             let pm = pm_de(entry, datos, ctx.po).to_string();
             ctx.efectos.avisar(&pm, &ticket, None, &texto);

@@ -1,6 +1,7 @@
 //! `relay lanzar` (RUST-91A-LANZADOR): the launcher consumer (`launch.main`)
 //! and `relay lanzar vigia`, the watcher of one dev (`dev_drainer.Vigia`).
 
+use crate::args::flag;
 use relay_avisos::envio::{enviar, Envio};
 use relay_core::entorno::Sistema;
 use relay_engine::avisos_real::{asistente, config_de, EntornoReal};
@@ -15,13 +16,6 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-fn flag<'a>(args: &'a [String], f: &str) -> Option<&'a str> {
-    args.iter()
-        .position(|a| a == f)
-        .and_then(|i| args.get(i + 1))
-        .map(String::as_str)
-}
 
 fn relay() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"))

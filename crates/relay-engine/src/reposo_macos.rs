@@ -34,16 +34,6 @@ impl FuenteReposo for FuenteMac {
 }
 
 /// Days since civil 1970-01-01 (Howard Hinnant's algorithm, no clock crate).
-fn dias_desde_civil(anyo: i64, mes: i64, dia: i64) -> i64 {
-    let y = if mes <= 2 { anyo - 1 } else { anyo };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (mes + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + dia - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
 /// `YYYY-MM-DD HH:MM:SS ±ZZZZ` to epoch seconds; `None` on bad shape.
 fn epoch(fecha: &str, hora: &str, zona: &str) -> Option<f64> {
     let (a, m, d) = (
@@ -65,8 +55,8 @@ fn epoch(fecha: &str, hora: &str, zona: &str) -> Option<f64> {
     let zm: i64 = zona.get(3..)?.parse().ok()?;
     let (a, m, d): (i64, i64, i64) = (a, m, d);
     Some(
-        (dias_desde_civil(a, m, d) * 86400 + h * 3600 + mi * 60 + s - signo * (zh * 3600 + zm * 60))
-            as f64,
+        (relay_core::entorno::dias_desde_civil(a, m, d) * 86400 + h * 3600 + mi * 60 + s
+            - signo * (zh * 3600 + zm * 60)) as f64,
     )
 }
 

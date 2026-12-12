@@ -3,6 +3,7 @@
 //! is native (`relay_engine::registro_preview`). `--linea` records it for
 //! every live request already integrated into the line, as the Python CLI did.
 
+use crate::args::flag;
 use relay_engine::registro_preview::registrar_sin_preview;
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
@@ -11,12 +12,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const FINAL: [&str; 4] = ["closed", "discarded", "superseded", "dropped"];
-
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
-}
 
 fn integrada(d: &Value) -> bool {
     match d.get("linea_integrada") {

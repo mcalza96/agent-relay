@@ -83,13 +83,14 @@ pub fn avance_plan(
     estados: &HashMap<String, String>,
     motivos: &HashMap<String, String>,
 ) -> Avance {
-    let en_main = |t: &str| {
-        estados
-            .get(t)
-            .is_some_and(|e| e.trim().to_lowercase().starts_with("closed"))
-    };
-    let main = tickets.iter().filter(|t| en_main(t)).count();
-    let sigue = tickets.iter().find(|t| !en_main(t)).cloned();
+    let main = tickets
+        .iter()
+        .filter(|t| crate::pendientes::is_closed(estados.get(*t).map_or("", String::as_str)))
+        .count();
+    let sigue = tickets
+        .iter()
+        .find(|t| !crate::pendientes::is_closed(estados.get(*t).map_or("", String::as_str)))
+        .cloned();
     let motivo = sigue
         .as_ref()
         .map(|t| {

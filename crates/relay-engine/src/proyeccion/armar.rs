@@ -15,7 +15,7 @@ use super::recibos::{
     estados_cola, leer_cola, leer_recibos, leer_registro, pedido_para_ticket, pedidos_vivos,
     prs_mergeadas, recibos_por_ticket,
 };
-use super::rutas::repo_de;
+use super::rutas::repo_registrado;
 use super::status::{celda, estado_escrito, filas_status, tickets_de_status};
 use super::tickets::{
     datos_ticket, derivacion, es_sin_entrega, linea_integrada, siguiente_parte, ticket_de_pedido,
@@ -112,7 +112,7 @@ pub fn leer<D: Diffs>(entrada: &Entrada, diffs: &D) -> Proyeccion {
     let vivos = pedidos_vivos(&registros, &estados);
     let merges = prs_mergeadas(&recibos);
     let decisiones = crate::contexto::decisiones_tomadas(gestion);
-    let repo = repo_de(gestion, entrada.casa);
+    let repo = repo_registrado(gestion, entrada.casa);
     let registros_linea = entrada
         .registros_linea
         .clone()
@@ -263,10 +263,10 @@ mod tests {
         fn revision(&self, _: &str, _: &str) -> Option<String> {
             None
         }
-        fn en_main(&self, _: &str, _: &str) -> bool {
+        fn is_on_main(&self, _: &str, _: &str) -> bool {
             false
         }
-        fn ancestro(&self, _: &str, _: &str, _: &str) -> bool {
+        fn is_ancestor(&self, _: &str, _: &str, _: &str) -> bool {
             false
         }
         fn principal(&self, _: &str) -> Option<String> {

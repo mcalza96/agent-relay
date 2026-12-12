@@ -43,32 +43,10 @@ fn parse_fecha(s: &str) -> Option<f64> {
         resto.get(..2)?.parse::<i64>().ok()?,
         resto.get(3..5)?.parse::<i64>().ok()?,
     );
-    let (y, m) = if m <= 2 { (y - 1, m + 12) } else { (y, m) };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m - 3) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let dias = era * 146097 + doe - 719468;
+    let dias = relay_core::entorno::dias_desde_civil(y, m, d);
     let zona: i64 = resto.get(6..11).and_then(|z| z.parse().ok()).unwrap_or(0);
     let zona_s = (zona / 100) * 3600 + (zona % 100) * 60;
     Some((dias * 86400 + hh * 3600 + mm * 60 - zona_s) as f64)
-}
-
-/// Gestion of a repo path: the dir itself when it carries `inbox/`, else the
-/// current dir (like `gestion.raiz_gestion` for fixtures).
-fn gestion_de(repo: &Path) -> PathBuf {
-    if repo.join("inbox").is_dir() {
-        return repo.to_path_buf();
-    }
-    // Climb to a dir with `inbox/` (gestion layout).
-    let mut base: Option<&Path> = Some(repo);
-    while let Some(dir) = base {
-        if dir.join("inbox").is_dir() {
-            return dir.to_path_buf();
-        }
-        base = dir.parent();
-    }
-    repo.to_path_buf()
 }
 
 /// `mailboxes`: rows already read, not the newest, older than 48 h.
@@ -210,7 +188,7 @@ pub fn run(args: &[String]) -> i32 {
             return uso();
         }
     }
-    let gestion = gestion_de(&repo);
+    let gestion = relay_config::gestion_hasta(&repo);
     let ahora = ahora_epoch();
     let mut hechos = Vec::new();
     hechos.extend(buzones(&gestion, ahora, seco));

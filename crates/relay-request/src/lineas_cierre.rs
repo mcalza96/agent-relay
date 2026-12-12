@@ -14,7 +14,7 @@ use std::path::Path;
 use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
 
-use crate::lineas_sync::{ancestro, en_linea};
+use crate::lineas_sync::en_linea;
 
 const MAIN: &str = "refs/remotes/origin/main";
 
@@ -72,7 +72,7 @@ pub(crate) fn pendientes(root: &Path, nombre: &str) -> Vec<Value> {
 /// `_integrado_en`: ancestry, or (only for a merge commit) an identical tree.
 /// A squash also leaves the tree identical and stays refused.
 fn integrado_en(repo: &Path, commit: &str, sha: &str) -> Result<bool, String> {
-    if ancestro(repo, commit, sha)? {
+    if relay_git::ancestro_cli(repo, commit, sha)? {
         return Ok(true);
     }
     let padres = correr(repo, &["rev-list", "--parents", "-n", "1", sha])?;
@@ -144,7 +144,7 @@ pub fn decidir_cierre(
     let repo = Path::new(texto(&ln, "project"));
     let en_main = correr(repo, &["rev-parse", MAIN])
         .ok()
-        .map(|m| ancestro(repo, sha, &m).unwrap_or(false))
+        .map(|m| relay_git::ancestro_cli(repo, sha, &m).unwrap_or(false))
         .unwrap_or(false);
     if !en_main {
         return Err(format!(
@@ -161,7 +161,7 @@ pub fn decidir_cierre(
             .and_then(Value::as_str)
             .filter(|i| !i.is_empty())
         {
-            Some(i) => ancestro(repo, i, p),
+            Some(i) => relay_git::ancestro_cli(repo, i, p),
             // Un merge web-directo nunca escribe `linea_integrada`: el commit
             // o `pr_head` del recibo ancestro del merge vale como integrado.
             None => match d
@@ -170,7 +170,7 @@ pub fn decidir_cierre(
                 .and_then(Value::as_str)
                 .filter(|c| !c.is_empty())
             {
-                Some(c) => ancestro(repo, c, sha),
+                Some(c) => relay_git::ancestro_cli(repo, c, sha),
                 None => Ok(false),
             },
         }
@@ -201,7 +201,7 @@ pub fn decidir_cierre(
         }
     }
     let fuera = match head {
-        Some(h) => !ancestro(repo, h, sha)?,
+        Some(h) => !relay_git::ancestro_cli(repo, h, sha)?,
         None => false,
     };
     let sin_retiro = !vivos_tras.is_empty() || fuera;

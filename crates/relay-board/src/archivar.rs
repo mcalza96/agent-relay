@@ -203,12 +203,7 @@ fn dias_de(fecha: &str) -> Option<i64> {
     if fecha.as_bytes().get(4) != Some(&b'-') || fecha.as_bytes().get(7) != Some(&b'-') {
         return None;
     }
-    let (y, m) = if m <= 2 { (y - 1, m + 12) } else { (y, m) };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m - 3) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146097 + doe - 719468)
+    Some(relay_core::entorno::dias_desde_civil(y, m, d))
 }
 
 /// Month of an epoch in the local zone of the run (`records.mes`).

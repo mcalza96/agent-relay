@@ -2,18 +2,13 @@
 //! [--sin-rojo M] [--head SHA] [--merge-auto] [--completo]`: queues the
 //! merge, native (was `approvals._mergear_encolado`).
 
+use crate::args::flag;
 use relay_engine::decision_dueno::{exigir_decision_dueno, Exigencia};
 use relay_engine::merge_cli::{mergear, Mergear};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-
-fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.windows(2)
-        .find(|w| w[0] == name)
-        .map(|w| w[1].as_str())
-}
 
 /// `args` start at `mergear`.
 pub fn run(args: &[String]) -> i32 {

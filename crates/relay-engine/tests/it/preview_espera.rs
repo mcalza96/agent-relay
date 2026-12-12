@@ -82,6 +82,9 @@ impl GitHub for Cuenta {
     fn cerrar_pr(&mut self, repo: &str, numero: u64, comentario: &str) -> Result<(), String> {
         self.inner.cerrar_pr(repo, numero, comentario)
     }
+    fn pr_view(&self, repo: &str, number: u64) -> Result<String, String> {
+        self.inner.pr_view(repo, number)
+    }
     fn comentar(&self, repo: &str, numero: u64, texto: &str) -> Result<(), String> {
         self.inner.comentar(repo, numero, texto)
     }
@@ -267,7 +270,7 @@ impl relay_avisos::envio::Entorno for Mundo {
     fn ventana_s(&self) -> f64 {
         60.0
     }
-    fn ahora(&self) -> f64 {
+    fn epoch(&self) -> f64 {
         1000.0
     }
     fn cuando(&self) -> String {

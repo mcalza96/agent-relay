@@ -71,6 +71,61 @@ pub fn casa() -> Option<std::path::PathBuf> {
         .filter(|h| !h.as_os_str().is_empty())
 }
 
+/// The machine registry dir: `AGENT_RELAY_DIR` when set and non-blank, else
+/// `~/.agent-relay` under [`casa`]. The single definition every caller that
+/// used to copy this resolution now shares (CONS-PRIMITIVAS).
+#[must_use]
+pub fn agent_relay_dir() -> Option<std::path::PathBuf> {
+    if let Some(dir) = std::env::var_os("AGENT_RELAY_DIR") {
+        if !dir.to_string_lossy().trim().is_empty() {
+            return Some(std::path::PathBuf::from(dir));
+        }
+    }
+    casa()
+        .filter(|h| !h.to_string_lossy().trim().is_empty())
+        .map(|h| h.join(".agent-relay"))
+}
+
+/// Current epoch seconds (the wall clock as `f64`, `0.0` when the system
+/// clock is unavailable). The free-standing epoch clock every crate used to
+/// copy; the typed clock is [`Reloj::ahora`].
+#[must_use]
+pub fn epoch_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// Current instant as its RFC 3339 text (`Sistema.ahora()`), for callers
+/// that stamp text records rather than [`Instante`] values.
+#[must_use]
+pub fn now_stamp() -> String {
+    Sistema.ahora().as_str().to_string()
+}
+
+/// Days from the civil epoch (1970-01-01) to a civil date (Hinnant's
+/// algorithm): the single date primitive replacing the per-crate copies.
+#[must_use]
+pub fn dias_desde_civil(anyo: i64, mes: i64, dia: i64) -> i64 {
+    let y = if mes <= 2 { anyo - 1 } else { anyo };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (mes + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + dia - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// [`dias_desde_civil`] with the month/day range check the launch path
+/// applies before trusting a parsed date (`None` outside `1..=12`/`1..=31`).
+#[must_use]
+pub fn dias_desde_civil_checked(anyo: i64, mes: i64, dia: i64) -> Option<i64> {
+    if !(1..=12).contains(&mes) || !(1..=31).contains(&dia) {
+        return None;
+    }
+    Some(dias_desde_civil(anyo, mes, dia))
+}
+
 impl Reloj for Sistema {
     fn ahora(&self) -> Instante {
         let secs = std::time::SystemTime::now()
@@ -139,6 +194,10 @@ pub trait GitHub {
     fn nombre_forja(&self, repo: &str) -> Result<String, String>;
     /// Raw body of `gh api <ruta>` on `repo`.
     fn api(&self, repo: &str, ruta: &str) -> Result<String, String>;
+    /// Raw body of `gh pr view <number> --json state,mergeCommit` on
+    /// `repo`: `state` (`MERGED` closes a merge row) and `mergeCommit`
+    /// (the merge commit the forge recorded, if any), unparsed.
+    fn pr_view(&self, repo: &str, number: u64) -> Result<String, String>;
     /// Every page of a listing route as one JSON array of pages
     /// (`gh api --paginate --slurp <ruta>`). The default asks `api` for the
     /// same route, so a double stores the already-slurped body.

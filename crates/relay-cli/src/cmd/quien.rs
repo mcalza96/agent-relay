@@ -11,6 +11,7 @@
 //!   `.pm-sessions.json`, in that order; the managed-mailbox veto
 //!   (`despertar_nucleo.ficha`) lived in deleted Python and is skipped.
 
+use crate::args::tomar;
 use relay_core::entorno::{Entorno, Sistema};
 use serde_json::json;
 use std::path::Path;
@@ -18,17 +19,6 @@ use std::path::Path;
 fn uso() -> i32 {
     eprintln!("uso: relay quien [cwd] [--sesion SID]");
     2
-}
-
-fn tomar(args: &[String], flag: &str) -> Option<String> {
-    let mut i = 0;
-    while i + 1 < args.len() {
-        if args[i] == flag {
-            return Some(args[i + 1].clone());
-        }
-        i += 1;
-    }
-    None
 }
 
 /// Git top level of `cwd`; `None` when it is not a repo checkout.

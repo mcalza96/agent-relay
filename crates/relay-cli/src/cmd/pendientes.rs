@@ -10,6 +10,7 @@
 //! and the wake notice); the deadline thread is gone — the caller bounds
 //! the call itself.
 
+use crate::args::tomar;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -23,24 +24,13 @@ pub(crate) fn uso() -> i32 {
     2
 }
 
-pub(crate) fn tomar(args: &[String], flag: &str) -> Option<String> {
-    let mut i = 0;
-    while i + 1 < args.len() {
-        if args[i] == flag {
-            return Some(args[i + 1].clone());
-        }
-        i += 1;
-    }
-    None
-}
-
-pub(crate) fn gestion_de(args: &[String], proyecto: Option<&str>) -> PathBuf {
+pub(crate) fn gestion_arg(args: &[String], proyecto: Option<&str>) -> PathBuf {
     if let Some(g) = tomar(args, "--gestion") {
         return PathBuf::from(g);
     }
     match proyecto {
-        Some(pr) => crate::status::gestion_de(pr),
-        None => crate::status::gestion_de("."),
+        Some(pr) => crate::status::gestion_raiz(pr),
+        None => crate::status::gestion_raiz("."),
     }
 }
 
@@ -84,22 +74,10 @@ pub(crate) fn parse_fecha_minutos(texto: &str) -> Option<f64> {
         resto.get(..2)?.parse::<i64>().ok()?,
         resto.get(3..5)?.parse::<i64>().ok()?,
     );
-    let dias = dias_desde_epoch(y, m, d)?;
+    let dias = relay_core::entorno::dias_desde_civil_checked(y, m, d)?;
     let zona: i64 = resto.get(6..11).and_then(|z| z.parse().ok()).unwrap_or(0);
     let zona_s = (zona / 100) * 3600 + (zona % 100) * 60;
     Some((dias * 86400 + hh * 3600 + mm * 60 - zona_s) as f64)
-}
-
-pub(crate) fn dias_desde_epoch(y: i64, m: i64, d: i64) -> Option<i64> {
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
-        return None;
-    }
-    let (y, m) = if m <= 2 { (y - 1, m + 12) } else { (y, m) };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m - 3) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146097 + doe - 719468)
 }
 
 /// Minutes since the row's Updated (or the date inside State).
@@ -340,7 +318,7 @@ pub fn run(args: &[String]) -> i32 {
                 .filter(|s| !s.trim().is_empty())
         })
         .unwrap_or_else(|| "PO".to_string());
-    let gestion = gestion_de(args, proyecto.as_deref());
+    let gestion = gestion_arg(args, proyecto.as_deref());
     let root = gestion.join("inbox");
     let hoy = hoy_texto();
     let ahora = ahora_epoch();
@@ -382,7 +360,7 @@ pub fn estado(args: &[String]) -> i32 {
     let gestion = if ruta.file_name().is_some_and(|n| n == "inbox") {
         ruta.parent().unwrap_or(ruta).to_path_buf()
     } else {
-        crate::status::gestion_de(&ruta.to_string_lossy())
+        crate::status::gestion_raiz(&ruta.to_string_lossy())
     };
     let roles = relay_engine::avisos_real::config_de(Path::new(".")).roles_vigentes();
     let buzon =

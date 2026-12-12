@@ -59,7 +59,7 @@ pub enum Efecto {
 /// Evidence the decision reads; the test double answers from tables.
 pub trait Vista {
     /// Canonical SHA of `valor` when it is an ancestor of [`MAIN`].
-    fn en_main(&self, proyecto: &str, valor: &str) -> Option<String>;
+    fn sha_on_main(&self, proyecto: &str, valor: &str) -> Option<String>;
     /// The receipt's PR when it was closed without merge: `(number, head)`.
     fn pr_cerrada(&self, datos: &Value) -> Option<(u64, String)>;
     /// Another open PR of the same repo with that head.
@@ -76,7 +76,7 @@ pub trait Vista {
     }
     /// The merge commit in [`MAIN`] of the receipt's PR when the forge says
     /// it merged that exact head: a squash or rebase merge leaves the
-    /// delivered commit out of main's ancestry, so [`Vista::en_main`] misses it.
+    /// delivered commit out of main's ancestry, so [`Vista::sha_on_main`] misses it.
     fn pr_mergeada(&self, _datos: &Value) -> Option<String> {
         None
     }
@@ -281,7 +281,7 @@ fn en_gracia(datos: &Value, ahora: f64, gracia_s: f64) -> bool {
     let mergeado = texto(datos, "merged_at")
         .or_else(|| datos.get("observado").and_then(|o| texto(o, "merged_at")));
     mergeado
-        .and_then(relay_avisos::obligaciones::epoch_of)
+        .and_then(relay_core::epoch_of)
         .is_some_and(|cuando| ahora - (cuando as f64) < gracia_s)
 }
 
@@ -329,7 +329,7 @@ pub fn decidir(
         let Some(sha) = CANDIDATOS
             .iter()
             .filter_map(|clave| texto(datos, clave))
-            .find_map(|valor| vista.en_main(proyecto, valor))
+            .find_map(|valor| vista.sha_on_main(proyecto, valor))
             .or_else(|| vista.pr_mergeada(datos))
         else {
             continue;
@@ -649,7 +649,7 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
 }
 
 impl<G: GitHub> Vista for VistaReal<'_, G> {
-    fn en_main(&self, proyecto: &str, valor: &str) -> Option<String> {
+    fn sha_on_main(&self, proyecto: &str, valor: &str) -> Option<String> {
         if proyecto.is_empty()
             || valor.len() < 7
             || valor.len() > 40
@@ -661,9 +661,9 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         let sha = GitCli
             .correr(repo, &["rev-parse", &format!("{valor}^{{commit}}")])
             .ok()?;
-        GitCli
-            .correr(repo, &["merge-base", "--is-ancestor", &sha, MAIN])
+        relay_git::ancestro(&GitCli, repo, &sha, MAIN)
             .ok()
+            .filter(|es| *es)
             .map(|_| sha.trim().to_string())
     }
 
@@ -685,7 +685,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
             .filter_map(|k| texto(datos, k))
             .find_map(|tip| {
                 let merge = merge_de_forja(&pr, tip)?;
-                self.en_main(proyecto, &merge)
+                self.sha_on_main(proyecto, &merge)
             })
     }
 
@@ -838,9 +838,11 @@ impl Ejecutor for EjecutorReal<'_> {
             Efecto::CerrarLinea { linea, sha } => {
                 self.correr(&["cerrar", "--linea", linea, "--integrado", sha])
             }
-            Efecto::Descartar { id, pr } => {
-                let motivo = format!("PR #{pr} cerrada sin merge");
-                self.correr(&["descartar", "--pedido", id, "--motivo", &motivo])
+            Efecto::Descartar { id, .. } => {
+                // A PR closed without merge is a flow collision, not a dev
+                // failure: the single closed cause the sweeps use too
+                // (RELANZAR-MOTIVO).
+                self.correr(&["descartar", "--pedido", id, "--causa", "choque-pr"])
             }
             Efecto::Superseder { id, motivo } => {
                 self.proyectar(id, datos, json!({"status": "superseded", "motivo": motivo}))

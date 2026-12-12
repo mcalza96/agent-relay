@@ -13,16 +13,15 @@ use std::path::{Path, PathBuf};
 const SIN_ENTREGAR: [&str; 4] = ["encolado", "lanzado", "blocked", "sin_entrega"];
 const FINAL: [&str; 4] = ["closed", "discarded", "superseded", "dropped"];
 
-/// Retires every undelivered request of `ticket`; idempotent.
+/// Retires every undelivered request of `ticket` with a closed `cause`; idempotent.
 pub fn retirar_ticket(
     root: &Path,
     ticket: &str,
-    motivo: &str,
+    cause: &str,
     git: &dyn Git,
 ) -> Result<Value, String> {
-    if motivo.trim().is_empty() {
-        return Err("retirar los pedidos de un ticket exige un motivo".into());
-    }
+    let cause =
+        relay_log::parse_relaunch_cause(cause.trim()).ok_or_else(relay_log::discard_usage)?;
     let estado = |id: &str| {
         relay_request::recibos::recibos_con_ruta(root)
             .into_iter()
@@ -44,7 +43,7 @@ pub fn retirar_ticket(
                 conservados.push(id.into())
             }
             _ => {
-                descartar(root, id, motivo, git)?;
+                descartar(root, id, cause, git)?;
                 retirados.push(id.into());
             }
         }
@@ -71,14 +70,20 @@ pub fn retirar_dir(root: &Path, dir: &Path, git: &dyn Git) -> Result<Value, Stri
 }
 
 pub fn run(args: &[String]) -> i32 {
-    let f = |n: &str| crate::dev_worktree_descartar::flag(args, n);
+    let f = |n: &str| crate::args::flag(args, n);
     let root = args
         .get(1)
         .map(|r| std::path::absolute(r).unwrap_or_else(|_| PathBuf::from(r)));
-    let hecho = match (&root, f("--ticket"), f("--motivo"), f("--directorio")) {
-        (Some(r), Some(t), Some(m), _) => retirar_ticket(r, t, m, &GitCli),
+    let hecho = match (&root, f("--ticket"), f("--causa"), f("--directorio")) {
+        (Some(r), Some(t), Some(c), _) => match relay_log::parse_relaunch_cause(c) {
+            Some(_) => retirar_ticket(r, t, c, &GitCli),
+            None => Err(relay_log::discard_usage()),
+        },
         (Some(r), _, _, Some(d)) => retirar_dir(r, Path::new(d), &GitCli),
-        _ => Err("uso: retirar_ticket <root> --ticket T --motivo M | retirar_restos <root> --directorio DIR".into()),
+        _ => Err(format!(
+            "usage: retirar_ticket <root> --ticket T --causa {} | retirar_restos <root> --directorio DIR",
+            relay_log::choice_syntax()
+        )),
     };
     match hecho {
         Ok(v) => {

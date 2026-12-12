@@ -10,6 +10,7 @@ pub mod pesado;
 pub mod proyecto;
 pub mod registro;
 pub mod roles;
+pub mod rutas;
 pub mod topes;
 
 pub use proyecto::{
@@ -17,6 +18,10 @@ pub use proyecto::{
 };
 pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};
 pub use roles::{exigir, harness, modelo, puede, RolEntrada, ACCIONES};
+pub use rutas::{
+    gestion_de, gestion_de_args, gestion_declarada, gestion_hasta, po_con_accion, po_de, po_de_en,
+    po_de_upper, repo_de, repo_de_registro,
+};
 pub use topes::{Topes, CLAVES as TOPES_CLAVES};
 
 use schemars::JsonSchema;

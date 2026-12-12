@@ -39,30 +39,6 @@ fn real(p: &Path) -> PathBuf {
 
 /// The repo under `raiz/*` whose config declares `gestion`, or `gestion`.
 #[must_use]
-pub fn repo_de(gestion: &Path, raiz: &Path) -> PathBuf {
-    let mut repos: Vec<PathBuf> = std::fs::read_dir(raiz)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.join(".agent-relay/proyecto.toml").is_file()
-                || p.join(".agent-relay/local.toml").is_file()
-                || p.join(".scrum.toml").is_file()
-        })
-        .collect();
-    repos.sort();
-    for repo in repos {
-        let Some(g) = proyecto::leer(&repo).ok().and_then(|c| c.gestion) else {
-            continue;
-        };
-        if real(&repo.join(g)) == real(gestion) {
-            return real(&repo);
-        }
-    }
-    gestion.to_path_buf()
-}
-
 /// Roles that rule `autoriza:*`: the call's config, else the repo that
 /// declares this gestion.
 fn roles_autoriza(base: &Path) -> HashMap<String, RolEntrada> {
@@ -75,7 +51,7 @@ fn roles_autoriza(base: &Path) -> HashMap<String, RolEntrada> {
     } else {
         base
     };
-    let repo = repo_de(gestion, gestion.parent().unwrap_or(gestion));
+    let repo = relay_config::repo_de(gestion, gestion.parent().unwrap_or(gestion));
     if real(&repo) != real(gestion) {
         let otros = roles_de(config_con_ruta(&repo).ok().flatten().as_ref());
         if declara_autoriza(&otros) {

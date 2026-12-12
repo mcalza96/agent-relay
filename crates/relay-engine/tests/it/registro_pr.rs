@@ -25,7 +25,7 @@ impl Entorno for Mundo {
     fn ventana_s(&self) -> f64 {
         60.0
     }
-    fn ahora(&self) -> f64 {
+    fn epoch(&self) -> f64 {
         1000.0
     }
     fn cuando(&self) -> String {

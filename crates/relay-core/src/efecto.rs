@@ -1,8 +1,8 @@
 //! Efectos de una transicion: lo que el motor debe hacer fuera del pedido.
 //!
 //! `aplicar` es pura y solo devuelve estos efectos; ejecutarlos (enviar el
-//! aviso, abrir la obligacion, pedir el gate, lanzar o detener la sesion) es
-//! trabajo del motor (RUST-65), nunca de quien pide la transicion.
+//! aviso, pedir el gate, lanzar o detener la sesion) es trabajo del motor
+//! (RUST-65), nunca de quien pide la transicion.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -22,14 +22,6 @@ pub enum Efecto {
         destinatario: String,
         /// Clave idempotente del aviso, derivada del evento.
         clave: String,
-    },
-    /// Abre una obligacion con vencimiento para el duenyo del estado.
-    Obligacion {
-        /// Quien debe cumplirla (`pm`, `po`, `pm-urgencias`).
-        dueno: String,
-        /// Plazo nominal (`revision_min`, `firma`, `arreglar_main`): el motor
-        /// lo convierte a instante con el `Reloj` inyectado (RUST-50).
-        vence: String,
     },
     /// Pide una corrida del gate sobre este arbol (RUST-40/41 la ejecutan).
     PedirGate { arbol: ArbolId },
@@ -51,15 +43,6 @@ impl Efecto {
         Self::Avisar {
             destinatario: destinatario.to_string(),
             clave,
-        }
-    }
-
-    /// Obligacion con plazo nominal; el motor la fecha con su reloj.
-    #[must_use]
-    pub fn obligacion(dueno: &str, vence: &str) -> Self {
-        Self::Obligacion {
-            dueno: dueno.to_string(),
-            vence: vence.to_string(),
         }
     }
 

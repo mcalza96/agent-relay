@@ -69,18 +69,11 @@ fn vigentes(cfg: &ProyectoConfig) -> HashMap<String, roles::RolEntrada> {
     cfg.roles_vigentes()
 }
 
-/// Buzón del rol PO (sin buzon declarado rige el histórico).
-pub fn po_de(cfg: &ProyectoConfig) -> String {
-    roles::buzon_de_rol(&vigentes(cfg), "po")
-        .unwrap_or(PO_HISTORICO)
-        .to_string()
-}
-
 /// ¿Es un buzón con sesión propia: el PO o una línea `PM-<línea>`?
 ///
 /// Espejo de `roles.es_pm`: un buzón técnico propio NO es PM.
 pub fn es_pm(buzon: &str, cfg: &ProyectoConfig) -> bool {
-    !buzon.is_empty() && (buzon == po_de(cfg) || buzon.starts_with("PM-"))
+    !buzon.is_empty() && (buzon == relay_config::po_de(cfg) || buzon.starts_with("PM-"))
 }
 
 /// ¿Tiene `buzon` sesión gestionada? Espejo de `es_buzon_gestionado`.
@@ -134,7 +127,7 @@ pub fn ficha_json(base: Option<&Path>, buzon: &str) -> Result<Value, String> {
         None => (None, None),
     };
     Ok(json!({
-        "po": po_de(&cfg),
+        "po": relay_config::po_de(&cfg),
         "es_pm": es_pm(buzon, &cfg),
         "gestionada": gestionada(buzon, &cfg),
         "roles": roles_de_buzon(buzon, &cfg),

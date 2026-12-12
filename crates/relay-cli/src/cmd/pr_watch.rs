@@ -7,7 +7,6 @@
 use relay_avisos::envio::{enviar, Envio};
 use relay_config::roles::PO_POR_DEFECTO;
 use relay_engine::avisos_real::{buzon_de_rol, EntornoReal};
-use relay_engine::lanzamiento::gestion_de;
 use relay_git::{abiertas, GhCli};
 use relay_notify::mailbox::token_delivered;
 use serde_json::Value;
@@ -29,7 +28,7 @@ pub fn run(args: &[String]) -> i32 {
 
 /// The sweep notices; a failure is one retryable line, not an error.
 fn escanear(repo: &Path) -> Vec<String> {
-    let root = gestion_de(repo).join("inbox");
+    let root = relay_config::gestion_declarada(repo).join("inbox");
     if !root.is_dir() {
         return vec![format!("PRs: buzón ausente: {}", root.display())];
     }

@@ -33,7 +33,7 @@ prompt points to, the dev does not know it.
    owning PM and never blocks on them. Before it, the dev runs `entregar --revisar` until it answers `listo-para-entregar` (every
    delivery rule at once: clean tree, report cites the SHA, boundary, prefirma), and once,
    as closing verification, the gate's own selection over its commit
-   (`adapters/gate/python_unittest.py afectados --base origin/main --head HEAD --junit <scratch>/junit.xml`): it runs the
+   (`relay gate python-unittest afectados --base origin/main --head HEAD --junit <scratch>/junit.xml`): it runs the
    callers of what changed, not only the touched modules. Ask for the logbook (`traceability.md`).
    Why (2026-12-05): four devs finished and stopped on the first rule `entregar` rejected, and two
    more broke 14 and 20 tests of callers they never ran; each cost a relaunch.

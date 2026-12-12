@@ -9,7 +9,7 @@ use crate::lanzamiento::entrada;
 use crate::motor_real::Objetivo;
 use crate::pr_unica::exigir_unica_cabeza;
 use crate::registro_completar::{ajenos, completar, Completar};
-use crate::registro_git::{ancestro, previa_fusion, traer_revision};
+use crate::registro_git::{previa_fusion, traer_revision};
 use crate::registro_preview::{commit, observar};
 use relay_avisos::envio::Entorno;
 use relay_core::GitHub;
@@ -240,7 +240,7 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
     };
     checks_registro::exigir(project, r.git, &contexto)
         .map_err(|e| format!("registrar-pr no registra el PR #{pr}: {e}"))?;
-    if !ancestro(r.git, project, &main, &head)? {
+    if !relay_git::ancestro_verified(r.git, project, &main, &head)? {
         let (limpia, conflicto) = previa_fusion(r.git, project, &main, &head)?;
         if !limpia {
             let lista = if conflicto.is_empty() {

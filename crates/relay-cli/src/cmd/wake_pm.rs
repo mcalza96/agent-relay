@@ -10,6 +10,7 @@
 //! PM-rust and two costos PMs stopped waking for hours).
 #![forbid(unsafe_code)]
 
+use crate::args::tomar_validado;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read as _;
@@ -27,7 +28,6 @@ use relay_notify::mailbox::Mailbox;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
 
-use crate::despertar::ahora;
 use crate::inbox_relevada::{comandos, expandir, firmas, texto_usuario};
 
 const USO: &str =
@@ -353,7 +353,13 @@ fn configurar(
         )
         .map_err(error)?;
         if let Some(viejo) = replace {
-            let _ = registrar(root, pm, &format!("relevo {viejo} -> {sid}"), ahora(), 0);
+            let _ = registrar(
+                root,
+                pm,
+                &format!("relevo {viejo} -> {sid}"),
+                relay_core::entorno::epoch_now(),
+                0,
+            );
         }
         Ok(())
     };
@@ -406,19 +412,7 @@ fn vigente(puerto: &Puerto, root: &Path, pm: &str, entrada: &Value) -> bool {
     }
 }
 
-fn tomar(args: &[String], flag: &str) -> Result<Option<String>, String> {
-    match args.iter().position(|a| a == flag) {
-        None => Ok(None),
-        Some(i) => args
-            .get(i + 1)
-            .filter(|v| !v.starts_with('-'))
-            .cloned()
-            .map(Some)
-            .ok_or_else(|| format!("{flag} requiere un valor")),
-    }
-}
-
-fn repo_de(arg: &str, root: &Path) -> Result<PathBuf, String> {
+fn repo_validado(arg: &str, root: &Path) -> Result<PathBuf, String> {
     let repo = std::path::absolute(arg).unwrap_or_else(|_| PathBuf::from(arg));
     if !repo.join(".git").exists() {
         return Err(format!(
@@ -437,9 +431,9 @@ fn repo_de(arg: &str, root: &Path) -> Result<PathBuf, String> {
 }
 
 fn ejecutar(args: &[String]) -> Result<(), String> {
-    let adoptar = tomar(args, "--adoptar")?;
-    let repo_arg = tomar(args, "--repo")?;
-    let reemplazar = tomar(args, "--reemplazar")?;
+    let adoptar = tomar_validado(args, "--adoptar")?;
+    let repo_arg = tomar_validado(args, "--repo")?;
+    let reemplazar = tomar_validado(args, "--reemplazar")?;
     let mut posicionales = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -508,7 +502,10 @@ fn ejecutar(args: &[String]) -> Result<(), String> {
         }
         return Ok(());
     }
-    let repo = repo_arg.as_deref().map(|r| repo_de(r, &root)).transpose()?;
+    let repo = repo_arg
+        .as_deref()
+        .map(|r| repo_validado(r, &root))
+        .transpose()?;
     let sid = configurar(
         &root,
         &pm,
@@ -559,7 +556,7 @@ mod tests {
             "--repo".to_string(),
         ];
         assert_eq!(
-            tomar(&args, "--repo").unwrap_err(),
+            tomar_validado(&args, "--repo").unwrap_err(),
             "--repo requiere un valor"
         );
     }

@@ -29,7 +29,7 @@ impl Entorno for Env {
     fn ventana_s(&self) -> f64 {
         60.0
     }
-    fn ahora(&self) -> f64 {
+    fn epoch(&self) -> f64 {
         1000.0
     }
     fn cuando(&self) -> String {
@@ -61,7 +61,7 @@ impl Mundo for Prueba {
     fn despertar_cola(&self, _: &Path) {
         *self.despertadas.borrow_mut() += 1;
     }
-    fn ahora(&self) -> (f64, String) {
+    fn epoch_and_stamp(&self) -> (f64, String) {
         (2000.0, "t2".into())
     }
 }
@@ -113,7 +113,7 @@ fn recibo(root: &Path, pedido: &str, datos: &str) {
     .expect("event");
 }
 
-fn obligaciones(root: &Path) -> Vec<relay_log::encargos::Encargo> {
+fn encargos_abiertos(root: &Path) -> Vec<relay_log::encargos::Encargo> {
     let base = relay_log::conectar(&relay_log::ruta_db(root)).expect("db");
     relay_log::encargos::abiertos(&base).expect("rows")
 }
@@ -317,12 +317,20 @@ fn a_red_pr_opens_a_pr_obligation_that_ack_does_not_close() {
     assert!(t.contains("merge rojo"), "{t}");
     assert_eq!(sin_leer(&root, "PM-x").len(), 1);
 
-    let filas = obligaciones(&root);
+    let filas = encargos_abiertos(&root);
     assert_eq!(filas.len(), 1, "{filas:?}");
     let e = filas.into_iter().next().unwrap();
     assert_eq!(e.para, "PM-x");
     assert_eq!(e.objeto.as_deref(), Some("pr:owner/app#7@abc"));
     assert_eq!(e.de, "mergear");
+    // COMPROMISO C4: the alarm text is the merged fact `siguiente` replays.
+    assert!(
+        e.hechos
+            .as_deref()
+            .is_some_and(|h| h.contains("merge rojo")),
+        "{:?}",
+        e.hechos
+    );
 
     // The ack only marks the message read: the obligation stays open.
     let buzon = Mailbox::new(&root, "PM-x").expect("mailbox");
@@ -362,7 +370,7 @@ fn a_rejected_pr_opens_a_pr_obligation_on_the_pm() {
         .unwrap()
         .unwrap();
     assert!(t.contains("Pide autorización"), "{t}");
-    let filas = obligaciones(&root);
+    let filas = encargos_abiertos(&root);
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].para, "PM-x");
     assert_eq!(filas[0].objeto.as_deref(), Some("pr:7@abc"));
@@ -389,7 +397,7 @@ fn a_main_red_without_requeue_notices_the_pm_and_opens_an_obligation() {
         "{}",
         pm[0]
     );
-    let filas = obligaciones(&root);
+    let filas = encargos_abiertos(&root);
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].para, "PM-x");
     assert_eq!(filas[0].objeto.as_deref(), Some("pr:7@abc"));

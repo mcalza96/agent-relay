@@ -34,13 +34,13 @@ pub(crate) fn uso() -> i32 {
 
 /// Gestion of `raiz`: the dir itself when it carries the board, else the
 /// declared one (`SCRUM_GESTION`, `GESTION` or the project config's
-/// `gestion`, as `lanzamiento::gestion_de` resolves it), else the dir itself.
-pub(crate) fn gestion_de(raiz: &str) -> PathBuf {
+/// `gestion`, as `relay_config::gestion_declarada` resolves it), else the dir itself.
+pub(crate) fn gestion_raiz(raiz: &str) -> PathBuf {
     let base = PathBuf::from(raiz);
     if base.join("inbox").is_dir() || !filas::tableros(&base, "STATUS.md").is_empty() {
         return base;
     }
-    relay_engine::lanzamiento::gestion_de(&base)
+    relay_config::gestion_declarada(&base)
 }
 
 /// `ahora` stamps: `RELAY_AHORA` (tests) or the system clock, `store.FMT` shape.
@@ -64,7 +64,7 @@ struct Main {
 }
 
 impl Main {
-    fn en_main(&self, sha: &str) -> bool {
+    fn is_on_main(&self, sha: &str) -> bool {
         if !relay_rules::trailer::sha_valido(sha) {
             return false;
         }
@@ -75,12 +75,7 @@ impl Main {
             }
             return c.contains(&sha.to_lowercase());
         }
-        relay_git::GitCli
-            .correr(
-                Path::new(&self.repo),
-                &["merge-base", "--is-ancestor", sha, "origin/main"],
-            )
-            .is_ok()
+        relay_git::en_main(&relay_git::GitCli, Path::new(&self.repo), sha)
     }
 }
 
@@ -106,29 +101,11 @@ fn fusion_vacia(repo: &str, sha: &str) -> bool {
         && relay_engine::cierre_main::fusion_vacia(&relay_git::GitCli, Path::new(repo), sha)
 }
 
-/// App repo of a gestion through the projects registry, if registered.
-fn repo_de(gestion: &Path) -> Option<String> {
-    let casa = Sistema
-        .var("AGENT_RELAY_DIR")
-        .filter(|s| !s.trim().is_empty())
-        .map_or_else(
-            || {
-                let home = Sistema.var("HOME").unwrap_or_default();
-                Path::new(&home).join(".agent-relay")
-            },
-            PathBuf::from,
-        );
-    let registro = relay_config::leer_registro(&casa.join("proyectos.toml")).ok()?;
-    let real = std::fs::canonicalize(gestion).unwrap_or_else(|_| gestion.to_path_buf());
-    registro.lista().into_iter().find_map(|e| {
-        let g = std::fs::canonicalize(&e.gestion).unwrap_or_else(|_| PathBuf::from(&e.gestion));
-        (g == real && !e.repo.is_empty()).then(|| e.repo.clone())
-    })
-}
-
 /// `Cierra:` tickets in `origin/main` of the app repo (local, no fetch).
 fn trailers_de(gestion: &Path) -> BTreeSet<String> {
-    let Some(repo) = repo_de(gestion) else {
+    let casa =
+        relay_core::entorno::agent_relay_dir().unwrap_or_else(|| PathBuf::from(".agent-relay"));
+    let Some(repo) = relay_config::repo_de_registro(gestion, &casa) else {
         return BTreeSet::new();
     };
     let log = relay_git::GitCli
@@ -196,7 +173,7 @@ pub(crate) fn tablero_de(gestion: &Path) -> reunir::Tablero {
         let m = mains
             .entry(project.to_string())
             .or_insert_with(|| main_de(project));
-        m.en_main(sha) || fusion_vacia(project, sha)
+        m.is_on_main(sha) || fusion_vacia(project, sha)
     };
     let mut recibos = BTreeMap::new();
     for (id, datos) in crudos {
@@ -287,23 +264,23 @@ pub fn run(args: &[String]) -> i32 {
     match sub {
         "revisar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            cmd_revisar(&gestion_de(raiz))
+            cmd_revisar(&gestion_raiz(raiz))
         }
         "migrar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            cmd_migrar(&gestion_de(raiz))
+            cmd_migrar(&gestion_raiz(raiz))
         }
         "sincronizar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_sincronizar(&gestion_de(raiz))
+            crate::status_escrituras::cmd_sincronizar(&gestion_raiz(raiz))
         }
         "marcar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_marcar(&gestion_de(raiz), resto(2))
+            crate::status_escrituras::cmd_marcar(&gestion_raiz(raiz), resto(2))
         }
         "reactivar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_reactivar(&gestion_de(raiz), resto(2))
+            crate::status_escrituras::cmd_reactivar(&gestion_raiz(raiz), resto(2))
         }
         "alta" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
@@ -312,15 +289,15 @@ pub fn run(args: &[String]) -> i32 {
                 resto.push(t.clone());
             }
             resto.extend(args.get(3..).unwrap_or(&[]).to_vec());
-            crate::status_escrituras::cmd_alta(&gestion_de(raiz), &resto)
+            crate::status_escrituras::cmd_alta(&gestion_raiz(raiz), &resto)
         }
         "depende" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_depende(&gestion_de(raiz), resto(2))
+            crate::status_escrituras::cmd_depende(&gestion_raiz(raiz), resto(2))
         }
         "reasignar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_reasignar(&gestion_de(raiz), resto(2))
+            crate::status_escrituras::cmd_reasignar(&gestion_raiz(raiz), resto(2))
         }
         "sin-retroceso" => crate::status_escrituras::cmd_sin_retroceso(args),
         _ => uso(),

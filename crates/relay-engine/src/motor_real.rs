@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use relay_core::entorno::Sistema;
 use relay_core::GitHub;
 use relay_git::{Git, GitCli};
-use relay_harness::harness_opencode::{CliApi, OpencodeHarness};
+// COMPROMISO C3: no direct harness resume here any more (the dev rung of
+// the commitments ladder pushes the dev mailbox instead).
 use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
-use relay_harness::Harness;
 use serde_json::{json, Value};
 
 use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
@@ -366,15 +366,6 @@ impl Mundo for MundoReal<'_> {
         crate::reacciones::sesion_viva(datos.get("session"), crate::daemon::vivo)
     }
 
-    fn reanudar(&mut self, sesion: &str, texto: &str) -> bool {
-        let Some(o) = Opencode::del_entorno(&Sistema) else {
-            return false;
-        };
-        OpencodeHarness::en(o.ruta())
-            .con_api(CliApi::del_sistema())
-            .entregar(sesion, texto)
-    }
-
     fn tope_detenido_s(&self, proyecto: &str) -> f64 {
         Self::topes(proyecto).detenido_min * 60.0
     }
@@ -719,7 +710,7 @@ impl Mundo for MundoReal<'_> {
         let ruta = gestion.clone();
         std::thread::spawn(move || {
             let log = ruta.join(".sesiones").join("gate-paso.log");
-            let _ = std::fs::create_dir_all(log.parent().unwrap_or(&ruta));
+            let _ = relay_config::rutas::sesiones_de(&ruta);
             let salida = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -820,7 +811,7 @@ impl Efectos for EfectosReal {
             .parent()
             .map_or_else(|| self.inbox.clone(), Path::to_path_buf);
         let ruta = gestion.join(".sesiones").join("estado-avisos.jsonl");
-        let _ = std::fs::create_dir_all(gestion.join(".sesiones"));
+        let _ = relay_config::rutas::sesiones_de(&gestion);
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -873,7 +864,7 @@ impl Paso for PasoMotor<'_> {
         if !cfg.as_ref().is_some_and(|c| c.motor == Some(true)) {
             return SalidaPaso::default();
         }
-        let po = crate::daemon::po_de(repo);
+        let po = relay_config::po_de_upper(repo);
         let recibos: Vec<(String, Value)> = crate::proyeccion::recibos::recibos_con_ruta(inbox)
             .into_iter()
             .filter(|(_, _, d)| texto(d, "project").is_some_and(|p| mismo_repo(p, repo)))

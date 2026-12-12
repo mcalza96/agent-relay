@@ -38,7 +38,7 @@ impl Entorno for Mundo {
     fn ventana_s(&self) -> f64 {
         self.ventana
     }
-    fn ahora(&self) -> f64 {
+    fn epoch(&self) -> f64 {
         self.ahora.get()
     }
     fn cuando(&self) -> String {

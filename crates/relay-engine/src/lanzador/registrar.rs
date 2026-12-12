@@ -74,7 +74,7 @@ fn registrar_sesion(
     }
     texto.push_str(&serde_json::to_string(&fila).map_err(|e| e.to_string())?);
     texto.push('\n');
-    std::fs::create_dir_all(gestion.join(".sesiones")).map_err(|e| e.to_string())?;
+    relay_config::rutas::sesiones_de(gestion)?;
     let tmp = ruta.with_extension("jsonl.tmp");
     let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
     f.write_all(texto.as_bytes())

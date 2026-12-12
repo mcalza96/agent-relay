@@ -6,7 +6,6 @@
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
@@ -44,21 +43,6 @@ fn correr(dir: &Path, args: &[&str]) -> Result<String, String> {
         .correr(dir, args)
         .map(|s| s.trim().to_string())
         .map_err(|e| e.to_string())
-}
-
-/// `git merge-base --is-ancestor`: rc 0 yes, rc 1 no, anything else fails.
-pub(crate) fn ancestro(repo: &Path, a: &str, b: &str) -> Result<bool, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["merge-base", "--is-ancestor", a, b])
-        .output()
-        .map_err(|e| e.to_string())?;
-    match out.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
-    }
 }
 
 /// `_on_line`: the line's worktree is the cycle's, on its branch, with no
@@ -130,7 +114,7 @@ pub fn sincronizar_linea(root: &Path, nombre: &str, abortar: bool) -> Result<Val
     let (repo, dir) = (Path::new(&project), Path::new(&directory));
     let main = correr(repo, &["rev-parse", MAIN])?;
     let head = correr(dir, &["rev-parse", "HEAD"])?;
-    if !ancestro(repo, &main, &head)? {
+    if !relay_git::ancestro_cli(repo, &main, &head)? {
         let mensaje = format!(
             "Sincroniza {branch} con main {}",
             &main[..12.min(main.len())]

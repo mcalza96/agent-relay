@@ -3,8 +3,7 @@
 //! `relay-log` es el unico escritor de `<raiz de inbox>/.relay/eventos.db`
 //! (SQLite WAL). `registrar` abre `BEGIN IMMEDIATE`, lee la proyeccion, llama
 //! a `relay_core::aplicar` y en la misma transaccion inserta el evento,
-//! actualiza la proyeccion y deja los avisos en `outbox` (`INSERT OR IGNORE`)
-//! y las obligaciones en `obligaciones`.
+//! actualiza la proyeccion y deja los avisos en `outbox` (`INSERT OR IGNORE`).
 //! Un rechazo revierte todo: no queda ninguna fila nueva.
 //!
 //! Reserva M-26/M-95: el latido del check tiene su tipo propio
@@ -25,11 +24,12 @@ pub mod mandato;
 pub mod proyeccion;
 pub mod proyectar_recibo;
 pub mod registrar;
+pub mod relaunch_cause;
 
 pub use consultas::{
-    delivery_rows, ids_eventos, ids_recibos, linea_pedido, pedidos_de_pr, pendientes_de, por_linea,
-    queue_rows, recibos_de_linea, resumen_pr, resumen_ticket, row_suffix, row_ts, vivos, QueueRow,
-    ReciboLinea,
+    cause_counts_by_day, delivery_rows, ids_eventos, ids_recibos, linea_pedido, pedidos_de_pr,
+    pendientes_de, por_linea, queue_rows, recibos_de_linea, resumen_pr, resumen_ticket, row_suffix,
+    row_ts, vivos, QueueRow, ReciboLinea,
 };
 pub use esquema::{conectar, connect_if_present, ruta_db};
 pub use importar::{importar, importar_seco, Informe, SinMapear};
@@ -40,6 +40,9 @@ pub use proyectar_recibo::{
     Informe as InformeVerificacion, QueueEntry, TIPO_ESCRITURA,
 };
 pub use registrar::{registrar, registrar_latido};
+pub use relaunch_cause::{
+    choice_syntax, discard_usage, launch_usage, parse_relaunch_cause, RELAUNCH_CAUSES,
+};
 
 /// Tipo reservado al latido del check (M-26/M-95, BUGS.md).
 ///
