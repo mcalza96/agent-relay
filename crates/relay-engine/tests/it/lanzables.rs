@@ -108,6 +108,7 @@ fn candidato(ticket: &str) -> Candidato {
     Candidato {
         ticket: ticket.to_string(),
         lane: "pm/linea-0".to_string(),
+        declarada: Vec::new(),
         depende: String::new(),
         celdas: String::new(),
         pedido_abierto: None,
