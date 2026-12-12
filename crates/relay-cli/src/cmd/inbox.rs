@@ -28,6 +28,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--por",
     "--pide",
     "--head",
+    "--comando",
 ];
 const BOOL_FLAGS: &[&str] = &["--todos", "--closers"];
 
