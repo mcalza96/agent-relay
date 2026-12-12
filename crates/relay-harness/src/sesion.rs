@@ -458,3 +458,26 @@ pub fn exigir_terminada(
         )),
     }
 }
+
+impl Opencode {
+    /// The model `sesion` runs on, as `<provider>/<id>`; `None` when the
+    /// store does not see the session or it records no model.
+    #[must_use]
+    pub fn modelo(&self, sesion: &str) -> Option<String> {
+        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let _ = db.busy_timeout(std::time::Duration::from_secs(60));
+        let crudo: Option<String> = db
+            .query_row(
+                "select model from session_v2 where id = ?1",
+                [sesion],
+                |f| f.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()?;
+        let valor: serde_json::Value = serde_json::from_str(&crudo?).ok()?;
+        let proveedor = valor.get("providerID")?.as_str()?;
+        let id = valor.get("id")?.as_str()?;
+        Some(format!("{proveedor}/{id}"))
+    }
+}

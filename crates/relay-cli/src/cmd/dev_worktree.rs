@@ -3,6 +3,7 @@
 //! `scripts/cli/dev_worktree.py`: `linea <op> <root> [--linea N] [--completo]`.
 //! Every other action still routes to Python with argv intact.
 
+use relay_core::ids::PedidoId;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::{lineas_remotas, lineas_sync};
 use serde_json::{Map, Value};
@@ -163,8 +164,12 @@ pub(crate) fn resumir(valor: Value, root: &Path) -> Value {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
-        let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
-        corto.insert("recibo".into(), Value::String(ruta.display().to_string()));
+        // The display path through the single receipt-path constructor: the
+        // same live path as before, no `.lanzar` literal left in the reader.
+        if let Ok(pid) = PedidoId::nuevo(id) {
+            let ruta = recibo_escritor::ruta_recibo(root, &pid);
+            corto.insert("recibo".into(), Value::String(ruta.display().to_string()));
+        }
     }
     for (alias, de) in [("estado", "status"), ("head", "pr_head")] {
         if !corto.contains_key(alias) {

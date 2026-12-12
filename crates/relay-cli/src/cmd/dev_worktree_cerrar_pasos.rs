@@ -24,6 +24,16 @@ pub(crate) fn leer(ruta: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(ruta).ok()?).ok()
 }
 
+/// One receipt through the table first (FUENTE-UNICA-R2): the `recibos`
+/// table answers when the inbox has an event base, the live `.delivery`
+/// file (then the archived one) only fills the gaps. The callers below used
+/// to build `<root>/.lanzar/<id>.delivery` and read it straight from disk;
+/// the path construction and the direct read both move here, behind the
+/// single R1 reader.
+pub(crate) fn leer_recibo(root: &Path, id: &str) -> Option<Value> {
+    relay_request::recibo_escritor::leer_recibo(root, id)
+}
+
 /// A `closed` receipt: success untouched when its `verified` is in `sha`.
 pub(crate) fn ya_cerrado(
     git: &dyn Git,
@@ -43,11 +53,12 @@ pub(crate) fn ya_cerrado(
 /// Re-read before each final transition: another close that won returns its receipt.
 pub(crate) fn releer_ya_cerrado(
     git: &dyn Git,
-    ruta: &Path,
+    root: &Path,
+    id: &str,
     project: &Path,
     sha: &str,
 ) -> Result<Option<Value>, String> {
-    match leer(ruta) {
+    match leer_recibo(root, id) {
         Some(actual) if texto(&actual, "status") == "closed" => {
             ya_cerrado(git, project, actual, sha).map(Some)
         }
@@ -172,19 +183,27 @@ pub(crate) fn borrar_rama_si_libre(
 }
 
 /// Projects this inbox already knows: launches, receipts, queue and lines.
+/// Receipts come from the table first (`recibos_con_ruta`, live file or
+/// archived only when the row is missing) and the queue stubs from the
+/// relay-log walk; only the line files stay a local read (step 8 owns the
+/// lines, like the launch log).
 fn proyectos(root: &Path) -> Vec<String> {
     let mut vistos: Vec<String> = Vec::new();
-    let mut agrega = |v: &Value| {
-        let p = texto(v, "project");
-        if !p.is_empty() && !vistos.iter().any(|x| x == p) {
-            vistos.push(p.to_string());
+    let agrega = |vistos: &mut Vec<String>, proyecto: &str| {
+        if !proyecto.is_empty() && !vistos.iter().any(|x| x == proyecto) {
+            vistos.push(proyecto.to_string());
         }
     };
-    leer_registro(root).iter().for_each(&mut agrega);
-    for (carpeta, sufijos) in [
-        (".lanzar", &[".delivery", ".json"][..]),
-        (".lineas", &[".json"][..]),
-    ] {
+    for v in leer_registro(root) {
+        agrega(&mut vistos, texto(&v, "project"));
+    }
+    for (_, _, datos) in relay_request::recibos::recibos_con_ruta(root) {
+        agrega(&mut vistos, texto(&datos, "project"));
+    }
+    for proyecto in relay_log::proyectos_cola(root) {
+        agrega(&mut vistos, &proyecto);
+    }
+    for (carpeta, sufijos) in [(".lineas", &[".json"][..])] {
         let Ok(dir) = std::fs::read_dir(root.join(carpeta)) else {
             continue;
         };
@@ -194,7 +213,7 @@ fn proyectos(root: &Path) -> Vec<String> {
             let nombre = ruta.to_string_lossy();
             if sufijos.iter().any(|s| nombre.ends_with(s)) {
                 if let Some(v) = leer(&ruta) {
-                    agrega(&v);
+                    agrega(&mut vistos, texto(&v, "project"));
                 }
             }
         }
@@ -320,18 +339,20 @@ mod tests {
     #[test]
     fn a_close_that_lost_the_race_returns_the_winner_receipt() -> Result<(), String> {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let ruta = dir.path().join("p.delivery");
+        let lanzar = dir.path().join(".lanzar");
+        std::fs::create_dir(&lanzar).map_err(|e| e.to_string())?;
+        let ruta = lanzar.join("p.delivery");
         let git = FalsoGit::default().con("merge-base --is-ancestor v1 s1", Ok(""));
         std::fs::write(&ruta, r#"{"status": "verified", "verified": "v1"}"#)
             .map_err(|e| e.to_string())?;
         assert_eq!(
-            releer_ya_cerrado(&git, &ruta, Path::new("/p"), "s1"),
+            releer_ya_cerrado(&git, dir.path(), "p", Path::new("/p"), "s1"),
             Ok(None)
         );
         let ganador = serde_json::json!({"status": "closed", "verified": "v1"});
         std::fs::write(&ruta, ganador.to_string()).map_err(|e| e.to_string())?;
         assert_eq!(
-            releer_ya_cerrado(&git, &ruta, Path::new("/p"), "s1"),
+            releer_ya_cerrado(&git, dir.path(), "p", Path::new("/p"), "s1"),
             Ok(Some(ganador))
         );
         Ok(())
@@ -347,5 +368,51 @@ mod tests {
             preview_extra(&git, &entry, &serde_json::json!({})),
             Ok(None)
         );
+    }
+
+    /// FUENTE-UNICA-R2: known projects come from the table first, files
+    /// fill the gaps. A row without any file still names its project; the
+    /// archived receipt answers like the live one (the old local walk only
+    /// saw live files).
+    #[test]
+    fn known_projects_come_from_the_table_first() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = dir.path();
+        let lanzar = root.join(".lanzar");
+        std::fs::create_dir(&lanzar).map_err(|e| e.to_string())?;
+        std::fs::write(
+            lanzar.join("a.delivery"),
+            r#"{"id": "a", "project": "/pa"}"#,
+        )
+        .map_err(|e| e.to_string())?;
+        let archivo = lanzar.join("archivo").join("2026");
+        std::fs::create_dir_all(&archivo).map_err(|e| e.to_string())?;
+        std::fs::write(
+            archivo.join("b.delivery"),
+            r#"{"id": "b", "project": "/pb"}"#,
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(lanzar.join("c.json"), r#"{"id": "c", "project": "/pc"}"#)
+            .map_err(|e| e.to_string())?;
+        let lineas = root.join(".lineas");
+        std::fs::create_dir(&lineas).map_err(|e| e.to_string())?;
+        std::fs::write(lineas.join("x.json"), r#"{"project": "/pl"}"#)
+            .map_err(|e| e.to_string())?;
+        let mut vistos = proyectos(root);
+        vistos.sort();
+        assert_eq!(vistos, ["/pa", "/pb", "/pc", "/pl"]);
+        // A table row without any file still names its project.
+        let db = relay_log::ruta_db(root);
+        let base = relay_log::conectar(&db).map_err(|e| e.to_string())?;
+        base.execute(
+            "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('d', '{\"id\": \"d\", \"project\": \"/pd\"}', 'h', '.delivery', '2026-12-01T00:00:00Z')",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        drop(base);
+        let mut vistos = proyectos(root);
+        vistos.sort();
+        assert_eq!(vistos, ["/pa", "/pb", "/pc", "/pd", "/pl"]);
+        Ok(())
     }
 }

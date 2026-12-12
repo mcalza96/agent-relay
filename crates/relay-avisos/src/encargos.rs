@@ -1,20 +1,35 @@
-//! EVENTOS-T1e: which messages open an `[encargo]` obligation and what an
-//! open one triggers (pure; rows live in `relay_log::encargos`).
+//! Commitments (COMPROMISO C1): which messages open an `[encargo]`
+//! obligation and what an open one triggers (pure; rows live in
+//! `relay_log::encargos`).
 //!
 //! Every message that asks for action opens one (`abre`); system senders
 //! never do unless they declare the object (their notices say "no se
-//! responde"). An answer with `--re M-NNN` or an event on the object closes
-//! it, never the ack. One term after opening the PM
-//! gets a reminder; one more term and it escalates to the technical role,
-//! each once (idempotency keys, like `obligaciones`).
+//! responde"). An answer with `--re M-NNN` or the object's outcome closes
+//! it, never the ack. The quiet clock runs from the last progress on the
+//! object: one term of silence reminds the holder, two escalate to the
+//! technical role, four to the owner, each once per quiet stretch
+//! (idempotency keys carry the stretch). A `ticket:` commitment is quiet
+//! only while nobody works on the ticket: a live attempt holds the clock.
 
 use relay_log::encargos::Encargo;
 
 use crate::ruteo::{es_sistema, etiqueta};
 
-/// Term before the reminder, and again before the escalation (30 min, the
-/// same as an unanswered review in `obligaciones::plazo_secs`).
+/// Term before the reminder; the escalations come at two and four terms.
 pub const PLAZO_SECS: i64 = 30 * 60;
+
+/// Where a ticket stands, as the engine reads it (board, receipts, main).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Situacion {
+    /// Integrated or dropped: the commitment is done, with this note.
+    Hecho(String),
+    /// Out of the holder's hands: an attempt is live (queued, launched, in
+    /// gate, PR in review) or a decision parked it (`deferred`). The
+    /// holder's clock waits.
+    Fuera,
+    /// Nothing moves it: the holder owes the next step.
+    Espera,
+}
 
 /// Whether delivering `texto` from `de` to `para` opens an obligation
 /// (OBLIGATIONS-ONE-STORE: every message that asks for action is a row in
@@ -40,8 +55,7 @@ pub fn abre(texto: &str, de: &str, para: &str, con_objeto: bool) -> bool {
 
 /// The object a sender implies when it declares none: a dev session is named
 /// `dev-<TICKET>` (a rework may add `-R<n>`) or after the whole request,
-/// `dev-<TICKET>--<PM>--<stamp>`, so what it asks for is about that ticket and ends when the ticket's request moves (relaunched,
-/// delivered, discarded).
+/// `dev-<TICKET>--<PM>--<stamp>`, so what it asks for is about that ticket.
 #[must_use]
 pub fn objeto_implicito(de: &str) -> Option<String> {
     let ticket = de.strip_prefix("dev-")?;
@@ -54,22 +68,26 @@ pub fn objeto_implicito(de: &str) -> Option<String> {
     relay_log::encargos::objeto_valido(&objeto).then_some(objeto)
 }
 
-/// What an open `[encargo]` owes at `ahora` (epoch seconds).
+/// What a quiet commitment owes at `ahora` (epoch seconds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Paso {
     /// Still inside its term.
     Nada,
-    /// Remind the PM.
+    /// Remind the holder.
     Recordar,
-    /// Remind the PM and escalate to the technical role.
+    /// Remind and escalate to the technical role.
     Escalar,
+    /// Remind, escalate, and tell the owner.
+    AlDueno,
 }
 
-/// Pure: the step for an obligation opened at `abierta` (epoch seconds).
+/// Pure: the step for a commitment quiet since `quieto` (epoch seconds).
 #[must_use]
-pub fn paso(abierta: i64, ahora: i64) -> Paso {
-    let edad = ahora.saturating_sub(abierta);
-    if edad >= 2 * PLAZO_SECS {
+pub fn paso(quieto: i64, ahora: i64) -> Paso {
+    let edad = ahora.saturating_sub(quieto);
+    if edad >= 4 * PLAZO_SECS {
+        Paso::AlDueno
+    } else if edad >= 2 * PLAZO_SECS {
         Paso::Escalar
     } else if edad >= PLAZO_SECS {
         Paso::Recordar
@@ -78,10 +96,15 @@ pub fn paso(abierta: i64, ahora: i64) -> Paso {
     }
 }
 
-/// Idempotency key of the reminder (`sufijo` empty) or the escalation.
+/// Idempotency key of one push (`sufijo` empty: the reminder) in the current
+/// quiet stretch: progress opens a new stretch, so the ladder runs again.
+/// Before any progress the key is the opening one, as it always was.
 #[must_use]
 pub fn clave(e: &Encargo, sufijo: &str) -> String {
-    let base = format!("encargo:{}:{}", e.para, e.id);
+    let mut base = format!("encargo:{}:{}", e.para, e.id);
+    if let Some(p) = e.progreso_ts.as_deref() {
+        base = format!("{base}@{p}");
+    }
     if sufijo.is_empty() {
         base
     } else {
@@ -89,26 +112,48 @@ pub fn clave(e: &Encargo, sufijo: &str) -> String {
     }
 }
 
-/// Reminder to the PM: names the id and what closes it.
+/// The ticket a commitment is owed on by outcome
+/// (`relay_log::encargos::por_resultado`).
+#[must_use]
+pub fn ticket_de(e: &Encargo) -> Option<&str> {
+    relay_log::encargos::por_resultado(&e.de, e.objeto.as_deref())
+}
+
+/// Reminder to the holder: names the id and what closes it.
 ///
-/// A person sender is answered with `--re M-NNN`. A system sender takes no
-/// reply (`inbox send --to <sistema>` is refused), so its reminder names the
-/// fact that closes the obligation instead — a new head registered on the
-/// PR, the merge, or the closed PR — and the blocker path (`[bloqueo]` to
-/// the resolved PO mailbox citing the id, never a literal `PO.md` nobody
-/// reads).
+/// A `ticket:` commitment closes only when the ticket is integrated or
+/// dropped, so the reminder names the next step instead of an answer. A
+/// person sender is otherwise answered with `--re M-NNN`. A system sender
+/// takes no reply (`inbox send --to <sistema>` is refused), so its reminder
+/// names the fact that closes the obligation instead and the blocker path
+/// (`[bloqueo]` to the resolved PO mailbox citing the id).
 #[must_use]
 pub fn recordatorio(e: &Encargo, inbox: &str, po: &str) -> String {
+    let bloqueo = format!(
+        "`relay inbox send {inbox} --to {po} --from {para} --re {id} \"[bloqueo] ...\"`",
+        id = e.id,
+        para = e.para,
+    );
+    if let Some(ticket) = ticket_de(e) {
+        return format!(
+            "[encargo] {id}: el ticket {ticket} sigue sin integrarse y nadie lo está trabajando \
+             (lo debes desde {ts}, sin avance desde {quieto}). Lánzalo, recórtalo, o márcalo \
+             dropped con motivo (`relay status marcar`). Se cierra solo cuando entre a main o \
+             quede dropped; responder no lo cierra. Si te traba otro, avisa al PO: {bloqueo}.",
+            id = e.id,
+            ts = e.abierta_ts,
+            quieto = e.quieto_desde(),
+        );
+    }
     if es_sistema(&e.de) {
         return format!(
             "[encargo] {id} de {de} sigue abierto desde {ts}. No se cierra respondiendo: \
              se cierra cuando la PR registre un head nuevo, se mergee o se cierre. \
-             Si te traba, avisa al PO: `relay inbox send {inbox} --to {po} --from {para} --re {id} \
-             \"[bloqueo] ...\"`. El ack no lo cierra; escribirlo en tu turno tampoco.",
+             Si te traba, avisa al PO: {bloqueo}. El ack no lo cierra; escribirlo en tu turno \
+             tampoco.",
             id = e.id,
             de = e.de,
             ts = e.abierta_ts,
-            para = e.para,
         );
     }
     format!(
@@ -122,29 +167,37 @@ pub fn recordatorio(e: &Encargo, inbox: &str, po: &str) -> String {
     )
 }
 
-/// Escalation of an obligation the technical role itself owes: it goes to
-/// the owner, never back to the same mailbox as a `[bloqueo]`.
+/// What the holder failed to do, for an escalation line.
+fn falta(e: &Encargo) -> String {
+    match ticket_de(e) {
+        Some(ticket) => format!(
+            "no mueve el ticket {ticket} desde {} ({}, abierto {})",
+            e.quieto_desde(),
+            e.id,
+            e.abierta_ts
+        ),
+        None => format!(
+            "no respondió {} de {} (abierto desde {})",
+            e.id, e.de, e.abierta_ts
+        ),
+    }
+}
+
+/// Escalation to the owner: the technical role's own obligation, or anyone's
+/// after four quiet terms.
 #[must_use]
 pub fn escalamiento_al_dueno(e: &Encargo) -> String {
-    format!(
-        "[al-dueño] obligación vencida: {para} no respondió {id} de {de} (abierto desde {ts}).",
-        para = e.para,
-        id = e.id,
-        de = e.de,
-        ts = e.abierta_ts,
-    )
+    format!("[al-dueño] obligación vencida: {} {}.", e.para, falta(e))
 }
 
 /// Escalation to the technical role.
 #[must_use]
 pub fn escalamiento(e: &Encargo) -> String {
     format!(
-        "[bloqueo] {para} no respondió {id} de {de} (abierto desde {ts}, recordado a los {min} \
-         min). Revisa su sesión.",
-        para = e.para,
-        id = e.id,
-        de = e.de,
-        ts = e.abierta_ts,
-        min = PLAZO_SECS / 60,
+        "[bloqueo] {} {} (recordado a los {} min). Revisa su sesión y decide: \
+         relanzar, recortar, reasignar o retirar.",
+        e.para,
+        falta(e),
+        PLAZO_SECS / 60,
     )
 }

@@ -8,7 +8,7 @@
 //! CLI through `relay-git` (D4) and return typed errors the bridge raises.
 #![forbid(unsafe_code)]
 
-use relay_gate::{cola, cola_estado, cola_io, drenar, evidencia};
+use relay_gate::{cola, cola_estado, cola_io, cola_reintento, drenar, evidencia};
 use serde_json::{json, Value};
 
 fn uso() -> i32 {
@@ -120,6 +120,20 @@ fn en_archivo(op: &str, gestion: &std::path::Path, payload: &Value) -> Option<i3
             let ts = payload.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
             cola_io::record_verdict(gestion, &id, &estado, &detalle, ts)
                 .map(|hecho| json!({"anotado": hecho}))
+        }
+        "cola.reintentar" => {
+            let pedido: cola::Entrada =
+                match serde_json::from_value(payload.get("pedido").cloned().unwrap_or(Value::Null))
+                {
+                    Ok(p) => p,
+                    Err(e) => return Some(fallar(format!("pedido: {e}"))),
+                };
+            let ahora_ts = payload
+                .get("ahora_ts")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            cola_reintento::reintentar(gestion, &pedido, ahora_ts, &ahora)
+                .map(|fila| json!({"fila": fila}))
         }
         "cola.cosechar" => cola_io::cosechar(gestion).map(|hechos| json!({"cosechados": hechos})),
         _ => return None,

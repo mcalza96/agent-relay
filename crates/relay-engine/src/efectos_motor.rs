@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use relay_avisos::drenar::Ejecutor;
+use relay_avisos::encargos::Situacion;
 
 /// Effects runner over the inbox root `raiz`.
 pub struct EfectosMotor<'a> {
@@ -27,6 +28,10 @@ impl Ejecutor for EfectosMotor<'_> {
         relay_git::github::estado::publicar(Path::new(proyecto), head, verde)
     }
 
+    fn situacion_ticket(&self, ticket: &str) -> Situacion {
+        situacion_ticket(self.raiz, ticket)
+    }
+
     fn libre_gb(&self, raiz: &std::path::Path) -> f64 {
         relay_avisos::disco::libre_gb(raiz)
     }
@@ -34,5 +39,60 @@ impl Ejecutor for EfectosMotor<'_> {
         if let Ok(exe) = std::env::current_exe() {
             crate::avisos_real::despertar_buzon(&exe, self.raiz, buzon);
         }
+    }
+}
+
+/// Receipt states where an attempt holds the ticket (queued, launching,
+/// launched, in gate), in either spelling.
+const EN_CURSO: [&str; 7] = [
+    "queued",
+    "encolado",
+    "launching",
+    "launched",
+    "lanzado",
+    "in_gate",
+    "en_gate",
+];
+
+/// COMPROMISO C1: where `ticket` stands, from the board, its receipts and
+/// main. Done means integrated (the derivation the launch check uses) or
+/// every board row `dropped`; out of the holder's hands means a live attempt,
+/// a delivered PR in review, or a `deferred` row.
+#[must_use]
+pub fn situacion_ticket(raiz: &Path, ticket: &str) -> Situacion {
+    let gestion = raiz.parent().unwrap_or(raiz);
+    let estados: Vec<Option<String>> = crate::proyeccion::filas_status(gestion)
+        .into_iter()
+        .filter(|(_, id, _)| id == ticket)
+        .map(|(_, _, c)| crate::proyeccion::estado_escrito(c.get(3).map_or("", String::as_str)))
+        .collect();
+    if !estados.is_empty() && estados.iter().all(|e| e.as_deref() == Some("dropped")) {
+        return Situacion::Hecho("dropped".to_string());
+    }
+    let recibos = crate::proyeccion::leer_recibos(raiz);
+    let derivada = crate::proyeccion::tickets::derivacion(
+        ticket,
+        &recibos,
+        &crate::proyeccion::CliDiffs,
+        gestion,
+    );
+    if derivada == crate::proyeccion::tickets::Derivacion::Cerrada {
+        return Situacion::Hecho("integrado".to_string());
+    }
+    if estados.iter().any(|e| e.as_deref() == Some("deferred")) {
+        return Situacion::Fuera;
+    }
+    let vivo = recibos
+        .values()
+        .filter(|d| d.get("ticket").and_then(|v| v.as_str()) == Some(ticket))
+        .any(|d| {
+            let estado = d.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            EN_CURSO.contains(&estado)
+                || (estado == "delivered" && d.get("pr").is_some_and(|p| !p.is_null()))
+        });
+    if vivo {
+        Situacion::Fuera
+    } else {
+        Situacion::Espera
     }
 }

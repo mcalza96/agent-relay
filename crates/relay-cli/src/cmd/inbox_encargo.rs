@@ -4,7 +4,8 @@
 //! Before writing, `--re M-NNN` must name an `[encargo]` still open for the
 //! sender and `--objeto` must be `pr:[<repo>#]<N>[@<head>]|ticket:ID` on a
 //! message that opens one (fail-closed). After delivery the answered row
-//! closes and a new obligation opens its own, with its object (declared, or
+//! closes (a `ticket:` commitment only records progress: its outcome closes
+//! it) and a new obligation opens its own, with its object (declared, or
 //! implied by a `dev-<TICKET>` sender) and watermark.
 
 use relay_notify::mailbox::{SendRequest, SendResult};
@@ -59,10 +60,16 @@ pub fn validar(
         ));
     };
     if relay_avisos::ruteo::etiqueta(req.text) == "respuesta" && !to.starts_with("PM-") {
-        if let Some(objeto) = fila.objeto.as_deref() {
+        // A dev's question about its own ticket is answered like any question.
+        let solo = fila.objeto.as_deref().filter(|o| {
+            relay_log::encargos::pr_de_objeto(o).is_some()
+                || relay_log::encargos::por_resultado(&fila.de, Some(o)).is_some()
+        });
+        if let Some(objeto) = solo {
             return Err(format!(
-                "--re {id}: se cierra solo cuando el pedido se lanza o se entrega; \
-                 no respondas (tiene objeto {objeto})"
+                "--re {id}: se cierra solo cuando su objeto llega a su fin (un ticket integrado \
+                 o dropped, una PR con head nuevo, mergeada o cerrada); no respondas \
+                 (tiene objeto {objeto})"
             ));
         }
     }
@@ -129,7 +136,7 @@ pub fn registrar(
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
     if let Some(id) = e.re {
         let cierre = format!("respuesta {} en {to}", result.id);
-        relay_log::encargos::cerrar(&base, req.sender, id, &cierre, req.when)
+        relay_log::encargos::responder(&base, req.sender, id, &cierre, req.when)
             .map_err(|e| e.to_string())?;
         // M-2924: la respuesta que cita la copia cierra el original y
         // viceversa: el grupo enlazado por `(orig <buzon> <M-NNN>)` cierra
@@ -139,7 +146,7 @@ pub fn registrar(
                 continue;
             }
             let cierre_grupo = format!("respuesta {} en {to} (grupo {id})", result.id);
-            relay_log::encargos::cerrar(&base, &b, &i, &cierre_grupo, req.when)
+            relay_log::encargos::responder(&base, &b, &i, &cierre_grupo, req.when)
                 .map_err(|e| e.to_string())?;
         }
     }
@@ -174,7 +181,8 @@ pub fn cerrar_para_terminado(
         return Ok(None);
     }
     let cierre = format!("solicitante terminado: --re {re} sin entrega a {to}");
-    relay_log::encargos::cerrar(&base, sender, re, &cierre, cuando).map_err(|e| e.to_string())?;
+    relay_log::encargos::responder(&base, sender, re, &cierre, cuando)
+        .map_err(|e| e.to_string())?;
     Ok(Some(format!(
         "{re}: obligación cerrada (solicitante terminado, sin entrega a {to})"
     )))

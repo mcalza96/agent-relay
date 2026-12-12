@@ -173,7 +173,10 @@ fn una_devolucion_abre_obligacion_con_objeto_que_solo_cierra_el_hecho() {
         .ack(&ids, "2026-12-07T12:01:00-03:00", "PM-x")
         .expect("ack");
     assert_eq!(relay_log::encargos::abiertos(&base).expect("rows").len(), 1);
-    assert_eq!(relay_log::encargos::cumplido(&base, &e).expect("q"), None);
+    assert_eq!(
+        relay_log::encargos::movimiento(&base, &e).expect("q"),
+        relay_log::encargos::Movimiento::Quieto
+    );
 }
 
 #[test]
