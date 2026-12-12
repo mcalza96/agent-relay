@@ -37,8 +37,17 @@
     },
     "CompromisoCfg": {
       "additionalProperties": false,
-      "description": "`[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3).\nAbsent table or absent key, today's values rule (30 min, 2 dev pushes).",
+      "description": "`[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3/C4).\nAbsent table or absent key, today's values rule (30 min, 2 dev pushes,\n3 identical fingerprint pushes before climbing a rung).",
       "properties": {
+        "n_arriba": {
+          "description": "Identical fingerprint pushes (object + action + state) with no\nprogress before the pass climbs one rung (COMPROMISO C4).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "n_dev": {
           "description": "Pushes the dev rung sends before the PM's commitment takes over.",
           "format": "uint64",

@@ -182,8 +182,9 @@ pub struct Regla {
     pub ruta: String,
 }
 
-/// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3).
-/// Absent table or absent key, today's values rule (30 min, 2 dev pushes).
+/// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3/C4).
+/// Absent table or absent key, today's values rule (30 min, 2 dev pushes,
+/// 3 identical fingerprint pushes before climbing a rung).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompromisoCfg {
@@ -193,16 +194,24 @@ pub struct CompromisoCfg {
     /// Pushes the dev rung sends before the PM's commitment takes over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n_dev: Option<u64>,
+    /// Identical fingerprint pushes (object + action + state) with no
+    /// progress before the pass climbs one rung (COMPROMISO C4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n_arriba: Option<u64>,
 }
 
 impl CompromisoCfg {
-    /// Effective `(plazo_secs, n_dev)` with the historical defaults.
+    /// Effective `(plazo_secs, n_dev, n_arriba)` with the historical defaults.
     #[must_use]
-    pub fn valores(&self) -> (i64, u64) {
+    pub fn valores(&self) -> (i64, u64, u64) {
         let plazo_secs = self.plazo_min.filter(|m| *m > 0).map_or(30 * 60, |m| {
             i64::try_from(m.saturating_mul(60)).unwrap_or(30 * 60)
         });
-        (plazo_secs, self.n_dev.unwrap_or(2))
+        (
+            plazo_secs,
+            self.n_dev.unwrap_or(2),
+            self.n_arriba.unwrap_or(3),
+        )
     }
 }
 

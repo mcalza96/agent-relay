@@ -491,6 +491,22 @@ pub fn rechazo_objeto(gestion: &Path, ticket: &str) -> Option<String> {
     None
 }
 
+/// Whether `ticket` exists in the gestion: a STATUS row or a ticket file
+/// under `epic-*/tickets/` (COMPROMISO C4, for the `[bloqueo]` object rule).
+#[must_use]
+pub fn existe_ticket(gestion: &Path, ticket: &str) -> bool {
+    if ticket.is_empty() {
+        return false;
+    }
+    if filas_status(gestion).iter().any(|(_, id, _)| id == ticket) {
+        return true;
+    }
+    glob_simple(&gestion.join("epic-*"))
+        .unwrap_or_default()
+        .iter()
+        .any(|ruta| ruta.join("tickets").join(format!("{ticket}.md")).is_file())
+}
+
 /// Row-creation data when the ticket has no STATUS row: the `status.py alta`
 /// inputs, so the caller creates it instead of refusing. `None` with a row
 /// (never duplicates) or without any STATUS table (fixtures skip the check,

@@ -379,6 +379,10 @@ fn encargo(de: &str) -> relay_log::encargos::Encargo {
         head: Some("abc".to_string()),
         progreso_ts: None,
         empujes: 0,
+        hechos: None,
+        huella: None,
+        huella_n: 0,
+        huella_ts: None,
     }
 }
 
@@ -424,6 +428,65 @@ fn the_pass_lines_name_the_mailbox_to_wake() {
         Some("PM-x")
     );
     assert_eq!(terminados::avisado("PM-x ses_1 dev T-1: otra cosa"), None);
+}
+
+/// Executor with `n_arriba = 1`: the first counted push already climbs.
+struct ArribaUnaVez;
+
+impl Ejecutor for ArribaUnaVez {
+    fn buzon_de_rol(&self, rol: &str) -> Option<String> {
+        matches!(rol, "tecnica" | "po").then(|| "claude".to_string())
+    }
+    fn publicar_estado(&self, _: &str, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn libre_gb(&self, _: &std::path::Path) -> f64 {
+        f64::INFINITY
+    }
+    fn despertar(&self, _: &str) {}
+    fn compromiso(&self) -> relay_avisos::encargos::Compromiso {
+        relay_avisos::encargos::Compromiso {
+            plazo_secs: PLAZO_SECS,
+            n_dev: 2,
+            n_arriba: 1,
+        }
+    }
+}
+
+/// Criterion 3: the same fingerprint (object + action + state) pushed
+/// `n_arriba` times with no progress climbs one rung — once. With
+/// `n_arriba = 1` the climb fires at the first term, where the time
+/// ladder alone would only remind.
+#[test]
+fn same_fingerprint_n_arriba_times_climbs_once() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    relay_log::encargos::abrir(&base, "PM-x", "M-7", "claude", ABIERTA, None).expect("open");
+    let t0 = epoch_of(ABIERTA).expect("epoch");
+    let pasa = |t: i64| pasar(&base, inbox, t, &ArribaUnaVez, &|_: &str| false).expect("pass");
+
+    pasa(t0 + PLAZO_SECS);
+    assert_eq!(textos(inbox, "PM-x").len(), 1, "the holder was pushed");
+    assert_eq!(
+        textos(inbox, "claude").len(),
+        1,
+        "the fingerprint climbed to the technical role at the first term"
+    );
+    let fila = &relay_log::encargos::abiertos(&base).expect("rows")[0];
+    assert_eq!(fila.huella_n, 0, "the count restarted after climbing");
+    assert!(fila.huella.is_none(), "the fingerprint restarted");
+
+    // Later terms repeat the same fingerprint: the climb already fired
+    // once per stretch (its rung key dedups), so nothing new arrives.
+    pasa(t0 + 2 * PLAZO_SECS);
+    pasa(t0 + 3 * PLAZO_SECS);
+    assert_eq!(textos(inbox, "PM-x").len(), 1, "the holder was re-pushed");
+    assert_eq!(
+        textos(inbox, "claude").len(),
+        1,
+        "the same fingerprint did not climb twice"
+    );
 }
 
 #[test]

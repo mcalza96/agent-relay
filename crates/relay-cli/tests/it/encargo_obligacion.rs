@@ -684,6 +684,98 @@ fn pr_object_passes_unchanged() {
     assert_eq!(filas[0].objeto.as_deref(), Some("pr:42@abc123"));
 }
 
+/// Criterion 4: a `[bloqueo]` naming `#NNNN` without `--objeto` is
+/// refused before writing, with the fix text; declaring `--objeto pr:N`
+/// goes through and closes on the PR outcome.
+#[test]
+fn bloqueo_naming_a_pr_without_objeto_is_refused_with_the_fix() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+
+    let out = send(
+        inbox,
+        "claude",
+        "PM-x",
+        "[bloqueo] el merge de #1555 está roto",
+        None,
+    );
+    assert!(
+        !out.status.success(),
+        "a #NNNN bloqueo without --objeto was accepted"
+    );
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(err.contains("--objeto pr:1555"), "missing fix text: {err}");
+    assert_eq!(mensajes(inbox, "PM-x"), 0, "the refusal wrote a message");
+    assert!(
+        abiertos(inbox).is_empty(),
+        "the refusal opened an obligation"
+    );
+
+    let root = inbox.to_string_lossy().into_owned();
+    let id = id_of(&relay(
+        inbox,
+        &[
+            "inbox",
+            "send",
+            root.as_str(),
+            "--to",
+            "PM-x",
+            "--from",
+            "claude",
+            "--objeto",
+            "pr:1555",
+            "[bloqueo] el merge de #1555 está roto",
+        ],
+    ));
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let filas = relay_log::encargos::abiertos(&base).expect("rows");
+    assert_eq!(filas.len(), 1);
+    assert_eq!(filas[0].id, id);
+    assert_eq!(filas[0].objeto.as_deref(), Some("pr:1555"));
+}
+
+/// A `[bloqueo]` naming an existing ticket must declare `--objeto
+/// ticket:<ID>`; naming an unknown ticket is not evidence and passes.
+#[test]
+fn bloqueo_naming_an_existing_ticket_without_objeto_is_refused_with_the_fix() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let gestion = prepare_gestion(tmp.path(), &[("COMPROMISO-C4", "pending")], &[]);
+    let buzon = gestion.join("inbox");
+
+    let out = send(
+        &buzon,
+        "claude",
+        "PM-x",
+        "[bloqueo] COMPROMISO-C4 no avanza",
+        None,
+    );
+    assert!(
+        !out.status.success(),
+        "an existing-ticket bloqueo without --objeto was accepted"
+    );
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        err.contains("--objeto ticket:COMPROMISO-C4"),
+        "missing fix text: {err}"
+    );
+    assert_eq!(mensajes(&buzon, "PM-x"), 0, "the refusal wrote a message");
+    assert!(
+        abiertos(&buzon).is_empty(),
+        "the refusal opened an obligation"
+    );
+
+    // An unknown name is not an existing ticket: the bloqueo goes through
+    // as a plain question (no object).
+    id_of(&send(
+        &buzon,
+        "claude",
+        "PM-x",
+        "[bloqueo] NOEXISTE-9 no avanza",
+        None,
+    ));
+    assert_eq!(mensajes(&buzon, "PM-x"), 1);
+}
+
 // OBLIGACION-DEV-TERMINADO (R4): `--re` to a terminated dev closes the
 // obligation without delivering; to a live dev it delivers like before.
 // Moved here from `obligacion_dev_terminado.rs` (one binary per crate).

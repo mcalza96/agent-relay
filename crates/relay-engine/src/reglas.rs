@@ -678,12 +678,52 @@ impl Regla for PrQuieta<'_> {
                     crate::pr_quieta::Dueno::Pm => pm_de(entry, datos, ctx.po).to_string(),
                     crate::pr_quieta::Dueno::Po => ctx.po.to_string(),
                 };
-                ctx.efectos.avisar(
+                // COMPROMISO C4: `siguiente` words the notice from the
+                // quiet step fact (no per-rule text), and the rule
+                // ensures the PR commitment the pass later pushes.
+                let objeto = format!("pr:{pr}@{head}");
+                let facts = relay_avisos::siguiente::Hechos {
+                    quiet_pr: Some(relay_avisos::siguiente::QuietPr {
+                        pr,
+                        head: head.clone(),
+                        ticket: ticket.clone(),
+                        request_id: id.clone(),
+                        step: paso.clave().to_string(),
+                        quiet_minutes: tope / 60.0,
+                    }),
+                    ..Default::default()
+                };
+                let accion = relay_avisos::siguiente::siguiente(Some(&objeto), &facts);
+                let cuando = relay_core::fmt_cuando(ctx.ahora as i64);
+                let sintetica = relay_avisos::siguiente::fila_sintetica(
                     &buzon,
-                    &ticket,
-                    Some("pr-quieta"),
-                    &crate::pr_quieta::texto_obligacion(&ticket, &id, pr, &head, paso, tope / 60.0),
+                    "motor",
+                    &cuando,
+                    Some(&objeto),
                 );
+                let texto_aviso = relay_avisos::siguiente::texto(
+                    &accion,
+                    &sintetica,
+                    &ctx.inbox.to_string_lossy(),
+                    ctx.po,
+                );
+                ctx.efectos
+                    .avisar(&buzon, &ticket, Some("pr-quieta"), &texto_aviso);
+                if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(ctx.inbox)) {
+                    let synthetic_id = format!("{id}:pr{pr}@{head}");
+                    let _ = relay_avisos::encargos::asegurar_compromiso(
+                        &base,
+                        &relay_avisos::encargos::EnsureRequest {
+                            holder: &buzon,
+                            message_id: &synthetic_id,
+                            sender: "motor",
+                            when: &cuando,
+                            object: &objeto,
+                            origin: "pr-quieta",
+                            facts: &facts,
+                        },
+                    );
+                }
                 let mut aviso = marca.clone();
                 if let Some(m) = aviso.as_object_mut() {
                     m.insert("avisado".into(), json!(true));

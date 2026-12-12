@@ -159,5 +159,6 @@ fn only_the_last_blocked_launch_of_a_ticket_is_stuck() {
         (trabados[0].ticket.as_str(), trabados[0].clase),
         ("R", "bloqueado")
     );
-    assert!(trabados[0].accion.contains("R--PM-x--1"));
+    assert!(matches!(&trabados[0].stuck,
+            relay_avisos::siguiente::Stuck::BlockedLaunch(detalle) if detalle.contains("R--PM-x--1")));
 }

@@ -18,6 +18,7 @@ pub mod identidad;
 pub mod limpieza;
 pub mod resuelto;
 pub mod ruteo;
+pub mod siguiente;
 pub mod terminados;
 pub mod trabados;
 pub mod traza;

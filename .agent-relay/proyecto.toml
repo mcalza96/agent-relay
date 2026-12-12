@@ -134,6 +134,9 @@ acciones = ["sin-rojo", "candados-ok"]
 [compromiso]
 plazo_min = 30
 n_dev = 2
+# COMPROMISO C4: identical fingerprint pushes (object + action + state)
+# with no progress before the pass climbs one rung.
+n_arriba = 3
 
 # LOTE-CHICOS: umbrales de la línea-lote del PM. Con la tabla ausente el lote
 # está apagado y cada pedido sigue con su PR; un valor que falte cae al default.

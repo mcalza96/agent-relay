@@ -334,8 +334,7 @@ fn pasar_encargos(
     reporte: &mut Reporte,
 ) -> Result<(), Error> {
     use crate::encargos::{
-        clave, empuje_dev, escalamiento, escalamiento_al_dueno, paso, recordatorio, ticket_de,
-        Paso, Situacion, Titular,
+        clave, escalamiento, escalamiento_al_dueno, paso, ticket_de, Paso, Situacion, Titular,
     };
     use crate::ruteo::es_sistema;
     use relay_log::encargos::Movimiento;
@@ -346,6 +345,9 @@ fn pasar_encargos(
     } else {
         crate::encargos::PLAZO_SECS
     };
+    // The PO mailbox is the one the project declares for the `po`
+    // role (same resolver as `inbox send` and `al-dueño`).
+    let po = buzon_de("po", "", ejecutor);
     for e in relay_log::encargos::abiertos(base)? {
         match relay_log::encargos::movimiento(base, &e)? {
             Movimiento::Hecho(cierre) => {
@@ -421,7 +423,13 @@ fn pasar_encargos(
                     continue;
                 }
                 let antes = reporte.lineas.len();
-                let texto = empuje_dev(ticket, e.empujes + 1, cfg.n_dev);
+                let mut hechos_dev = crate::siguiente::hechos_de(&e);
+                hechos_dev.dev_idle_push = Some(crate::siguiente::DevIdlePush {
+                    done: e.empujes + 1,
+                    of: cfg.n_dev,
+                });
+                let accion_dev = crate::siguiente::siguiente(e.objeto.as_deref(), &hechos_dev);
+                let texto = crate::siguiente::texto(&accion_dev, &e, &inbox, &po);
                 let clave_dev = format!("{}:dev{}", clave(&e, ""), e.empujes + 1);
                 enviar(raiz, &e.para, &texto, cuando, ticket, &clave_dev, reporte)?;
                 relay_log::encargos::empujar(base, &e, cuando)?;
@@ -454,11 +462,56 @@ fn pasar_encargos(
             continue;
         }
         let antes = reporte.lineas.len();
-        // The PO mailbox is the one the project declares for the `po`
-        // role (same resolver as `inbox send` and `al-dueño`).
-        let po = buzon_de("po", "", ejecutor);
-        let texto = recordatorio(&e, &inbox, &po);
+        // COMPROMISO C4: the pass pushes the action `siguiente` derives
+        // from the merged producer facts, never a per-producer text.
+        let hechos = crate::siguiente::hechos_de(&e);
+        let accion = crate::siguiente::siguiente(e.objeto.as_deref(), &hechos);
+        let texto = crate::siguiente::texto(&accion, &e, &inbox, &po);
         enviar(raiz, &e.para, &texto, cuando, "", &clave(&e, ""), reporte)?;
+        // Fingerprint climb (COMPROMISO C4): the same fingerprint
+        // (object + action + state) counted `n_arriba` times with no
+        // progress climbs one rung instead of repeating. One count per
+        // term; the rung's own idempotency key keeps the climb to once
+        // per quiet stretch even when the time ladder below also fires.
+        let estado = format!("{}|{}", e.desde, e.quieto_desde());
+        let hu = crate::siguiente::huella(e.objeto.as_deref(), &accion, &estado);
+        let ultimo = e.huella_ts.as_deref().and_then(relay_core::epoch_of);
+        let toca_contar = e.huella.as_deref() != Some(hu.as_str())
+            || ultimo.is_none_or(|ts| ahora.saturating_sub(ts) >= plazo);
+        let n_huella = if toca_contar {
+            relay_log::encargos::registrar_huella(base, &e, &hu, cuando)?
+        } else {
+            e.huella_n
+        };
+        let sube =
+            cfg.n_arriba > 0 && u64::try_from(n_huella.max(0)).unwrap_or(u64::MAX) >= cfg.n_arriba;
+        if sube {
+            let tecnica = buzon_de("tecnica", "", ejecutor);
+            if e.para == tecnica {
+                let texto_dueno = escalamiento_al_dueno(&e);
+                enviar(
+                    raiz,
+                    &tecnica,
+                    &texto_dueno,
+                    cuando,
+                    "",
+                    &clave(&e, "dueno"),
+                    reporte,
+                )?;
+            } else {
+                let texto_tec = escalamiento(&e, plazo, &texto);
+                enviar(
+                    raiz,
+                    &tecnica,
+                    &texto_tec,
+                    cuando,
+                    "",
+                    &clave(&e, "tecnica"),
+                    reporte,
+                )?;
+            }
+            relay_log::encargos::reiniciar_huella(base, &e)?;
+        }
         if paso != Paso::Recordar {
             let tecnica = buzon_de("tecnica", "", ejecutor);
             if e.para == tecnica {
@@ -474,7 +527,7 @@ fn pasar_encargos(
                     reporte,
                 )?;
             } else {
-                let texto = escalamiento(&e, plazo);
+                let texto = escalamiento(&e, plazo, &texto);
                 enviar(
                     raiz,
                     &tecnica,
@@ -532,13 +585,26 @@ fn asegurar_pm(
         REMITENTE.to_string()
     };
     let id = format!("{}:{}", e.id, e.para);
-    relay_log::encargos::abrir(base, &pm, &id, &de, cuando, Some(&objeto))?;
+    // COMPROMISO C4: through the single ensure point — if the PM already
+    // owes the ticket (a producer ensured it), its facts merge instead of
+    // opening a second row.
+    let hechos = crate::siguiente::hechos_de(e);
+    let asegurado = crate::encargos::asegurar_compromiso(
+        base,
+        &crate::encargos::EnsureRequest {
+            holder: &pm,
+            message_id: &id,
+            sender: &de,
+            when: cuando,
+            object: &objeto,
+            origin: "asegurar-pm",
+            facts: &hechos,
+        },
+    )?;
     if progreso {
-        if let Some(fila) = relay_log::encargos::abierta_en(base, &pm, &objeto)? {
-            let maximo: i64 =
-                base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
-            relay_log::encargos::avanzar(base, &fila, maximo, cuando)?;
-        }
+        let maximo: i64 =
+            base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
+        relay_log::encargos::avanzar(base, &asegurado.encargo, maximo, cuando)?;
     }
     Ok(())
 }

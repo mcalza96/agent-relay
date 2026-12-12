@@ -160,19 +160,38 @@ fn repo_de_pr(root: &Path, pr: u64) -> Option<String> {
     .filter(|s| !s.is_empty())
 }
 
-/// Open the `[encargo]` row the notice owes its PM (PR-AVISO-OBLIGACION).
+/// Ensure the PR commitment the notice owes its PM (PR-AVISO-OBLIGACION,
+/// COMPROMISO C4): through the single ensure point, with the alarm text
+/// as its fact — `siguiente` returns it verbatim on every later push.
 /// The ack never closes it; only a new registered head, the merge or the
 /// close of the PR does, via the object.
-fn abrir_obligacion(
+fn asegurar_obligacion(
     root: &Path,
     para: &str,
     id: &str,
     cuando: &str,
     objeto: &str,
+    alarm: &str,
 ) -> Result<(), String> {
     let base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
-    relay_log::encargos::abrir(&base, para, id, "mergear", cuando, Some(objeto))
-        .map_err(|e| e.to_string())
+    let facts = relay_avisos::siguiente::Hechos {
+        alarm: Some(alarm.to_string()),
+        ..Default::default()
+    };
+    relay_avisos::encargos::asegurar_compromiso(
+        &base,
+        &relay_avisos::encargos::EnsureRequest {
+            holder: para,
+            message_id: id,
+            sender: "mergear",
+            when: cuando,
+            object: objeto,
+            origin: "alarma",
+            facts: &facts,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// One notice per mailbox, keyless (no grouping: the caller replaces the
@@ -366,7 +385,7 @@ pub fn alarma_merge_rojo(
                 let objeto_abierto = objeto_pr(root, p.pr, &head);
                 for (buzon, mid) in enviar_uno(root, e, "tecnico", &texto_pm, ticket, p.pr, pm)? {
                     if let Some(objeto) = objeto_abierto.as_deref() {
-                        abrir_obligacion(root, &buzon, &mid, &cuando, objeto)?;
+                        asegurar_obligacion(root, &buzon, &mid, &cuando, objeto, &texto_pm)?;
                     }
                 }
             }
@@ -461,7 +480,7 @@ pub fn alarma_merge_rojo(
         // obligation on the PR object (PR-AVISO-OBLIGACION). The ack never
         // closes it; a new registered head, the merge or the close does.
         if let Some(objeto) = objeto_abierto.as_deref() {
-            abrir_obligacion(root, &buzon, &mid, &cuando, objeto)?;
+            asegurar_obligacion(root, &buzon, &mid, &cuando, objeto, &texto_tec)?;
         }
     }
     // The newer red replaces the unread previous ones (any mailbox).
