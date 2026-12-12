@@ -211,35 +211,19 @@ impl Mundo {
     }
 }
 
-/// Criterion 1: `delivery.py` is deleted, `dev_worktree.py` lost the
-/// `entregar` branch, and no live Python importer of the delivery remains.
+/// Criterion 1: `delivery.py` is deleted, the Python `dev_worktree` CLI
+/// itself is gone (PY-RESIDUO-WORKTREE: every action is native), and no
+/// live Python importer of the delivery remains.
 #[test]
 fn python_delivery_is_gone_without_live_importers() -> Result<(), String> {
     let raiz = repo_root();
     for muerto in [
         "scripts/worktree/delivery.py",
         "scripts/worktree/base_red.py",
+        "scripts/cli/dev_worktree.py",
     ] {
         if raiz.join(muerto).is_file() {
             return Err(format!("{muerto} sigue en el árbol"));
-        }
-    }
-    let cli = std::fs::read_to_string(raiz.join("scripts/cli/dev_worktree.py"))
-        .map_err(|e| e.to_string())?;
-    let codigo: Vec<&str> = cli
-        .lines()
-        .map(|l| l.split('#').next().unwrap_or(""))
-        .collect();
-    for resto in [
-        "entregar",
-        "worktree.delivery",
-        "delivery.deliver",
-        "delivery.completar",
-    ] {
-        if codigo.iter().any(|l| l.contains(resto)) {
-            return Err(format!(
-                "dev_worktree.py aún nombra {resto} fuera de comentarios"
-            ));
         }
     }
     let patrones = [
@@ -403,21 +387,24 @@ fn native_entregar_completes_on_green_evidence() -> Result<(), String> {
 }
 
 /// Criterion 4: the ticket deletes Python code (single net criterion).
+/// PY-RESIDUO-WORKTREE extends it to the whole residual worktree group.
 #[test]
 fn neto_python_is_negative() -> Result<(), String> {
     let raiz = repo_root();
     for muerto in [
         "scripts/worktree/delivery.py",
         "scripts/worktree/base_red.py",
+        "scripts/worktree/approvals.py",
+        "scripts/worktree/state.py",
+        "scripts/worktree/evidence.py",
+        "scripts/worktree/origin.py",
+        "scripts/worktree/close.py",
+        "scripts/worktree/register.py",
+        "scripts/cli/dev_worktree.py",
     ] {
         if raiz.join(muerto).exists() {
             return Err(format!("{muerto} sigue en el árbol"));
         }
-    }
-    let cli = std::fs::read_to_string(raiz.join("scripts/cli/dev_worktree.py"))
-        .map_err(|e| e.to_string())?;
-    if cli.lines().count() >= 121 {
-        return Err("dev_worktree.py no se achicó tras perder la rama entregar".to_string());
     }
     Ok(())
 }

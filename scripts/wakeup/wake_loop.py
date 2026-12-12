@@ -31,9 +31,8 @@ import procesos  # noqa: E402
 from core import main as refmain  # noqa: E402
 from core.lecturas import _tabla_cwd  # noqa: E402  CORTE-CAPAS-MAILBOX: capa 0
 from core import bridge as _bridge  # noqa: E402
-from worktree import state as dw_nucleo  # noqa: E402
 from messaging.launch_queue import age_hours as _edad_horas, write_request as _escribir_cola  # noqa: E402
-from core.records import launch_records as _lanzamientos, launch_lock as _candado_cola  # noqa: E402
+from core.records import LANZAR_DIR, launch_records as _lanzamientos, launch_lock as _candado_cola  # noqa: E402
 from core.receipt_contract import avisar as _avisar_hub, asistente as _asistente, plano as _plano  # noqa: E402
 from core import rust_puente as _puente  # noqa: E402  RUST-54: las decisiones viven en el binario
 
@@ -191,7 +190,9 @@ def _registrar_vigilante(root: str, sid: str, sin_s: float, accion: str, detalle
 def _git_common_dir(repo: str) -> str:
     """The git dir shared by the repo and all its worktrees."""
     try:
-        d = dw_nucleo.git(repo, "rev-parse", "--git-common-dir")
+        r = subprocess.run(["git", "-C", repo, "rev-parse", "--git-common-dir"],
+                           capture_output=True, text=True)
+        d = r.stdout.strip() if r.returncode == 0 else ""
         if not d:
             return os.path.join(repo, ".git")
         return d if os.path.isabs(d) else os.path.normpath(os.path.join(repo, d))
@@ -680,7 +681,7 @@ def contexto(root=None) -> dict:
     extra = {"gestion": gestion, "inbox": _Buzon, "pm_sessions": pm_sessions,
              "roles": nucleo.RolesAdapters, "umbrales": nucleo.UmbralesAdapters,
              "nucleo": None,
-             "dw_nucleo": dw_nucleo, "archivo": archivo_sesiones,
+             "archivo": archivo_sesiones,
              "registrar": log, "enviar_con_cuota": enviar_con_cuota,
              "pid_vivo": pid_vivo.pid_vivo}
     for nombre in ("proyectos", "focus", "vigilar",
@@ -876,7 +877,7 @@ def reanudar_cuota(root: str, harness: str, ahora=None) -> list[str]:
                                                  for e in _lanzamientos(root)]})
         reencolados = respuesta.get("reencolados", [])
         os.remove(ruta)
-        qdir = os.path.join(root, dw_nucleo.LANZAR_DIR)
+        qdir = os.path.join(root, LANZAR_DIR)
         stamp = ahora.strftime("%Y%m%d%H%M%S")
         salidos: list[str] = []
         vistos: set[str] = set()

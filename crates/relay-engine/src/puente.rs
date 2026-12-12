@@ -45,6 +45,7 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
         .ok_or_else(|| "motor: la carga trae {\"op\": …}".to_string())?;
     match op {
         "vida.estado" => crate::vida_lecturas::atender_estado(payload),
+        "vida.born_dead" => Ok(crate::vida_lecturas::atender_born_dead(payload)),
         "reloj.minutos" => {
             let desde = payload.get("desde").and_then(Value::as_f64).unwrap_or(0.0);
             let hasta = payload.get("hasta").and_then(Value::as_f64).unwrap_or(0.0);

@@ -305,6 +305,27 @@ def _recibo_de(root: str, pid, ticket, ruta=None, lector=None) -> dict | None:
     return None
 
 
+def _nacio_muerta(root: str, entry: dict, puerto) -> bool:
+    """Born-dead check: gather the harness observation here (`estado`, and
+    `ultimo_turno` only when there is no `wait`), decide in the binary
+    (`vida.born_dead`). Any failure answers False (fail-closed: an
+    unobservable session keeps blocking)."""
+    sid = entry.get("session") if isinstance(entry, dict) else None
+    if not sid:
+        return False
+    try:
+        from datetime import datetime, timezone
+        from core import rust_puente  # perezoso: ver arriba
+        visto = puerto.estado(sid)
+        turno = puerto.ultimo_turno(sid) if visto.get("wait") is None else None
+        respuesta = rust_puente.llamar("motor", {
+            "op": "vida.born_dead", "root": root, "visto": visto, "turno": turno,
+            "ahora_iso": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+        return bool(respuesta.get("born_dead"))
+    except Exception:
+        return False
+
+
 def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
            db_path=None, desconocidos=None, lector=None) -> str:
     """Uno de ESTADOS: decide `relay motor` (`vida.estado`).
@@ -313,7 +334,6 @@ def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
     cuando la decisión llega a él, y entonces `activas`/`nacio_muerta` deciden.
     """
     from core import rust_puente  # perezoso: ver arriba
-    from worktree import state as nucleo  # perezoso: el núcleo no importa este módulo al cargar
     entry = _entrada_recibo(root, pedido, lector)
     carga = {"op": "vida.estado", "root": root, "entry": entry,
              "recibo": _recibo_de(root, entry.get("id"), entry.get("ticket"), recibo, lector)}
@@ -334,6 +354,6 @@ def estado_recibo(root: str, pedido, *, recibo=None, puerto=None, pedidos=None,
             desconocidos.append(entry.get("id"))
         return "lanzado"  # fail-closed: sin puerto no se inventa vida ni muerte
     # SESION-NACE-MUERTA: único punto de decisión.
-    if corriendo and nucleo.nacio_muerta(root, entry):
+    if corriendo and _nacio_muerta(root, entry, puerto):
         return "sin_entrega"
     return "lanzado" if corriendo else "sin_entrega"
