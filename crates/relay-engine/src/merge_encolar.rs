@@ -1,9 +1,7 @@
-//! MERGE-EN-COLA (RUST-66 B): ports `approvals.encolar_merge`,
-//! `candados_ok_vigente`, `merge_precheck.rechazo`, `clase_del_pedido`
-//! (`focus.clase_ticket`) and `gate_cola.encolar` for a merge row. The
-//! precheck runs before the queue; a refusal notices once per fact and
-//! never takes a gate turn. Whoever queues runs no suite: the drainer is
-//! woken through the consumer event.
+//! Queued merges with their precheck (`clase_del_pedido` and the merge
+//! queue). The precheck runs before the queue; a refusal notices once per
+//! fact and never takes a gate turn. Whoever queues runs no suite: the
+//! drainer is woken through the consumer event.
 
 use crate::alarma_merge::MundoAlarma;
 use crate::avisos_real::buzon_de_rol;
@@ -26,7 +24,7 @@ pub struct Encargo<'a> {
     pub relay: &'a Path,
 }
 
-/// Outcome, as Python's `estado`.
+/// Outcome of a queued merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Salida {
     /// `merge-encolado` with the gate row id.
@@ -91,25 +89,13 @@ pub fn clase_ticket(texto: Option<&str>, firmantes: &[String]) -> &'static str {
     }
 }
 
-/// `<gestion>/*/tickets/<ticket>.md`, the first in path order.
-pub(crate) fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
-    let mut hallados: Vec<PathBuf> = std::fs::read_dir(gestion)
-        .ok()?
-        .flatten()
-        .map(|e| e.path().join("tickets").join(format!("{ticket}.md")))
-        .filter(|p| p.is_file())
-        .collect();
-    hallados.sort();
-    hallados.into_iter().next()
-}
-
 pub(crate) fn clase_del_pedido(root: &Path, gestion: &Path, ticket: Option<&str>) -> &'static str {
     let firmantes: Vec<String> = ["po", "tecnica"]
         .iter()
         .filter_map(|r| buzon_de_rol(root, r))
         .collect();
     let texto = ticket
-        .and_then(|t| ruta_ticket(gestion, t))
+        .and_then(|t| relay_config::ruta_ticket(gestion, t))
         .and_then(|p| std::fs::read_to_string(p).ok());
     clase_ticket(texto.as_deref(), &firmantes)
 }

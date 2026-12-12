@@ -3,28 +3,13 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::diffs::Diffs;
-use super::rutas::glob_simple;
-
-/// Ticket file (`epic-*/tickets/<T>.md`), sorted first match, if any.
-pub(crate) fn ruta_ticket(gestion: &Path, ticket: &str) -> Option<PathBuf> {
-    let patron = gestion.join("epic-*");
-    let mut rutas: Vec<PathBuf> = Vec::new();
-    for epica in glob_simple(&patron).unwrap_or_default() {
-        let p = epica.join("tickets").join(format!("{ticket}.md"));
-        if p.is_file() {
-            rutas.push(p);
-        }
-    }
-    rutas.sort();
-    rutas.into_iter().next()
-}
 
 /// `**Línea:**` of a ticket header.
 pub fn linea_de(gestion: &Path, ticket: &str) -> Option<String> {
-    let ruta = ruta_ticket(gestion, ticket)?;
+    let ruta = relay_config::ruta_ticket(gestion, ticket)?;
     let texto = std::fs::read_to_string(&ruta).ok()?;
     for linea in texto.lines() {
         if let Some(l) = linea_declarada(linea) {
@@ -53,7 +38,7 @@ pub(crate) fn linea_integrada(datos: &serde_json::Value) -> bool {
 /// `ninguno` name none, and prose after the first id (`en main`, `porque…`)
 /// is not a dependency. The segment ends at the next bold field.
 pub fn depende_declarada(gestion: &Path, ticket: &str) -> Vec<String> {
-    let Some(ruta) = ruta_ticket(gestion, ticket) else {
+    let Some(ruta) = relay_config::ruta_ticket(gestion, ticket) else {
         return Vec::new();
     };
     let Ok(texto) = std::fs::read_to_string(&ruta) else {
@@ -223,7 +208,7 @@ pub(crate) fn siguiente_parte<D: Diffs>(
 
 /// `## Partes` items: `(nombre, dependencias)`.
 pub(crate) fn partes_de(gestion: &Path, ticket: &str) -> Vec<(String, Vec<String>)> {
-    let Some(ruta) = ruta_ticket(gestion, ticket) else {
+    let Some(ruta) = relay_config::ruta_ticket(gestion, ticket) else {
         return Vec::new();
     };
     let texto = match std::fs::read_to_string(ruta) {
@@ -330,7 +315,7 @@ fn ids_dep(texto: &str) -> Vec<String> {
 /// one more non-blank line makes it self-contained (prompts.md, regla 5).
 #[must_use]
 pub fn prompt_dev(gestion: &Path, ticket: &str) -> Option<String> {
-    let ruta = ruta_ticket(gestion, ticket)?;
+    let ruta = relay_config::ruta_ticket(gestion, ticket)?;
     let texto = std::fs::read_to_string(&ruta).ok()?;
     let mut dentro = false;
     let mut cuerpo: Vec<String> = Vec::new();

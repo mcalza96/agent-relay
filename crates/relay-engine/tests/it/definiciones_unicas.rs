@@ -51,6 +51,12 @@ const TABLE: &[(&str, &[&str])] = &[
     ("ruta_dia", &[]),
     ("fin_efectivo", &[]),
     ("ok_dueno", &[]),
+    ("ruta_ticket", &["relay-config/src/rutas.rs"]),
+    ("raiz_inbox", &["relay-config/src/rutas.rs"]),
+    ("inbox_de", &["relay-config/src/rutas.rs"]),
+    ("dir_gestion", &["relay-config/src/rutas.rs"]),
+    ("resolver_base", &["relay-config/src/rutas.rs"]),
+    ("rutas_de_gestion", &["relay-config/src/rutas.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {

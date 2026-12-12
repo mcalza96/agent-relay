@@ -2,7 +2,7 @@
 //! every failure is reported at once (ENTREGAR-REVISAR). Messages keep
 //! their wording: devs and PMs read them, and the tests pin them.
 
-use crate::proyeccion::tickets::ruta_ticket;
+use relay_config::ruta_ticket;
 use relay_git::arbol::{Git, GitCli};
 use serde_json::Value;
 use std::collections::BTreeMap;

@@ -1,8 +1,6 @@
-//! The verified launch of a request (RUST-66 B): ports `state._entry`,
-//! `_location`, `_binding` and `projects.es_copia_de_skill`. A request
-//! counts only with one launch record, its managed worktree, a base and a
-//! `dev/<id>` branch (or the retry's PR branch), in the main checkout of
-//! the application whose inbox is this one.
+//! The verified launch of a request: one launch record, its managed
+//! worktree, a base and a `dev/<id>` branch (or the retry's PR branch),
+//! in the main checkout of the application whose inbox is this one.
 
 use crate::proyeccion::recibos::leer_registro;
 use relay_core::ids::PedidoId;
@@ -54,10 +52,6 @@ pub fn es_copia_de_skill(ruta: &Path) -> bool {
     objetivo == real(&skill) || objetivo.starts_with(real(&base.join("skill")))
 }
 
-fn inbox_de(project: &Path) -> PathBuf {
-    relay_config::gestion_declarada(project).join("inbox")
-}
-
 /// `project` must be the application's main checkout and own this inbox.
 ///
 /// A config that cannot be read fails closed naming the broken file: an
@@ -88,7 +82,7 @@ pub fn vinculo(root: &Path, project: &Path, git: &dyn Git) -> Result<PathBuf, St
     if real(Path::new(top.trim())) != project || real(Path::new(primero)) != project {
         return Err("project debe ser el checkout principal de la aplicación".to_string());
     }
-    if real(&inbox_de(&project)) != real(root) {
+    if real(&relay_config::inbox_de(&project)) != real(root) {
         return Err("el buzón no corresponde al proyecto explícito".to_string());
     }
     Ok(project)
