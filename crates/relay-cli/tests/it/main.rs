@@ -24,6 +24,7 @@ mod encargo_obligacion;
 mod entregar_cli;
 mod estado_cli;
 mod fusionar_cli;
+mod gate_rojo_recibo;
 mod inbox_avisar;
 mod inbox_ayuda;
 mod inbox_listo_cli;

@@ -24,6 +24,8 @@ pub const REVISION_MERGE_S: f64 = 600.0;
 pub const MARCAS_AVISO: [&str; 3] = ["avisado_ts", "recordado_ts", "escalado_ts"];
 /// Final receipt states: the motor never touches them.
 pub const FINAL: [&str; 4] = ["closed", "discarded", "superseded", "dropped"];
+/// Receipt mark of the no-project notice: present once the PO was told.
+pub const MARCA_SIN_PROJECT: &str = "sin_project";
 
 /// Why a rule did not finish.
 #[derive(Debug, Clone, PartialEq)]
@@ -384,6 +386,64 @@ pub fn vencer_lanzamientos(root: &Path, ahora: f64, tope_s: f64) -> Vec<String> 
     vencidos
 }
 
+/// A `delivered` receipt without `project` belongs to no project tick, so
+/// the pass used to skip it with a mute `continue` and the delivery waited
+/// forever (RECIBO-STUB-GATE: a red delivery gate once stripped the launch
+/// identity that way). It now opens ONE commitment to the PO — worded by
+/// `siguiente` like every motor notice — and marks the receipt so later
+/// ticks stay silent. Returns true when the notice went out.
+fn aviso_sin_project(ctx: &mut Contexto, id: &str, datos: &mut Value) -> bool {
+    if datos.get(MARCA_SIN_PROJECT).is_some_and(|m| !m.is_null()) {
+        return false;
+    }
+    let ticket = texto(datos, "ticket").unwrap_or(id).to_string();
+    let objeto = format!("ticket:{ticket}");
+    if !relay_log::encargos::objeto_valido(&objeto) {
+        return false;
+    }
+    let texto_aviso = format!(
+        "[encargo] {ticket}: el recibo delivered {id} no nombra su proyecto \
+         (sin `project`): el motor no puede integrarlo. Repáralo o \
+         descártalo con motivo; mientras tanto nadie lo registra."
+    );
+    // COMPROMISO C4: `siguiente` words the notice from the alarm fact, and
+    // the PO commitment is ensured through the single point, once.
+    let facts = relay_avisos::siguiente::Hechos {
+        alarm: Some(texto_aviso),
+        ..Default::default()
+    };
+    let accion = relay_avisos::siguiente::siguiente(Some(&objeto), &facts);
+    let cuando = relay_core::fmt_cuando(ctx.ahora as i64);
+    let sintetica =
+        relay_avisos::siguiente::fila_sintetica(ctx.po, "motor", &cuando, Some(&objeto));
+    let texto =
+        relay_avisos::siguiente::texto(&accion, &sintetica, &ctx.inbox.to_string_lossy(), ctx.po);
+    let po = ctx.po.to_string();
+    ctx.efectos
+        .avisar(&po, &ticket, Some("sin-project"), &texto);
+    if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(ctx.inbox)) {
+        let synthetic_id = format!("motor-sin-project:{id}");
+        let _ = relay_avisos::encargos::asegurar_compromiso(
+            &base,
+            &relay_avisos::encargos::EnsureRequest {
+                holder: &po,
+                message_id: &synthetic_id,
+                sender: "motor",
+                when: &cuando,
+                object: &objeto,
+                origin: "sin-project",
+                facts: &facts,
+            },
+        );
+    }
+    *datos = ctx.proyectar(
+        datos,
+        json!({MARCA_SIN_PROJECT: {"avisado_ts": ctx.ahora}}),
+        &[],
+    );
+    true
+}
+
 /// One pass over `recibos`: true when some receipt changed.
 pub fn pasar(
     ctx: &mut Contexto,
@@ -400,6 +460,12 @@ pub fn pasar(
     for (id, original) in recibos {
         let mut datos = original.clone();
         let Some(dir) = texto(&datos, "project").map(str::to_string) else {
+            // RECIBO-STUB-GATE: never skip a delivered receipt silently.
+            if texto(&datos, "status") == Some("delivered")
+                && aviso_sin_project(ctx, id, &mut datos)
+            {
+                avance = true;
+            }
             continue;
         };
         if texto(&datos, "status")
@@ -507,4 +573,135 @@ pub fn pasar(
         }
     }
     avance
+}
+
+#[cfg(test)]
+mod tests {
+    //! RECIBO-STUB-GATE: a `delivered` receipt without `project` gets one
+    //! PO commitment, never a mute skip; later ticks stay silent.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct Efe {
+        recibo: Value,
+        avisos: Vec<(String, String)>,
+    }
+
+    impl Efectos for Efe {
+        fn proyectar(
+            &mut self,
+            datos: &Value,
+            campos: Value,
+            quitar: &[&str],
+        ) -> Result<Value, String> {
+            let mut d = datos.clone();
+            for (k, v) in campos.as_object().unwrap() {
+                d[k] = v.clone();
+            }
+            for k in quitar {
+                d.as_object_mut().unwrap().remove(*k);
+            }
+            self.recibo = d.clone();
+            Ok(d)
+        }
+
+        fn avisar(&mut self, buzon: &str, _ticket: &str, _hecho: Option<&str>, texto: &str) {
+            self.avisos.push((buzon.to_string(), texto.to_string()));
+        }
+
+        fn estado(&mut self, _ticket: &str, _texto: &str) {}
+    }
+
+    #[test]
+    fn delivered_sin_project_avisa_una_vez_al_po() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+        let id = "T-9--PM-x--001";
+        let mut efe = Efe {
+            recibo: json!({"id": id, "ticket": "T-9", "status": "delivered",
+                           "commit": "abc123"}),
+            ..Efe::default()
+        };
+        let entradas: BTreeMap<String, Value> = BTreeMap::new();
+        for _ in 0..2 {
+            let recibos = vec![(id.to_string(), efe.recibo.clone())];
+            let mut reglas: [&mut dyn Regla; 0] = [];
+            let mut ctx = Contexto {
+                inbox: &inbox,
+                ahora: 1_700_000_100.0,
+                po: "po",
+                efectos: &mut efe,
+            };
+            let cambio = pasar(
+                &mut ctx,
+                &recibos,
+                &entradas,
+                &|_| Proyecto {
+                    encendido: true,
+                    tope_s: 900.0,
+                },
+                &mut reglas,
+            );
+            assert!(cambio || !efe.avisos.is_empty());
+        }
+        assert_eq!(
+            efe.avisos.len(),
+            1,
+            "exactly one PO notice: {:?}",
+            efe.avisos
+        );
+        assert_eq!(efe.avisos[0].0, "po");
+        assert!(
+            efe.avisos[0].1.contains(id),
+            "the notice names the receipt: {}",
+            efe.avisos[0].1
+        );
+        assert!(
+            efe.recibo.get(MARCA_SIN_PROJECT).is_some(),
+            "the receipt carries the one-time mark: {}",
+            efe.recibo
+        );
+        // The commitment is open for the PO on the ticket object.
+        let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+        let abierto = relay_log::encargos::abierta_en(&base, "po", "ticket:T-9")
+            .unwrap()
+            .expect("the PO commitment stays open");
+        assert_eq!(abierto.para, "po");
+    }
+
+    #[test]
+    fn sin_project_no_delivered_no_avisa() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        std::fs::create_dir_all(inbox.join(".lanzar")).unwrap();
+        let id = "T-10--PM-x--001";
+        let mut efe = Efe {
+            recibo: json!({"id": id, "ticket": "T-10", "status": "lanzado"}),
+            ..Efe::default()
+        };
+        let entradas: BTreeMap<String, Value> = BTreeMap::new();
+        let recibos = vec![(id.to_string(), efe.recibo.clone())];
+        let mut reglas: [&mut dyn Regla; 0] = [];
+        let mut ctx = Contexto {
+            inbox: &inbox,
+            ahora: 1_700_000_100.0,
+            po: "po",
+            efectos: &mut efe,
+        };
+        pasar(
+            &mut ctx,
+            &recibos,
+            &entradas,
+            &|_| Proyecto {
+                encendido: true,
+                tope_s: 900.0,
+            },
+            &mut reglas,
+        );
+        assert!(efe.avisos.is_empty(), "only delivered orphans are noticed");
+    }
 }
