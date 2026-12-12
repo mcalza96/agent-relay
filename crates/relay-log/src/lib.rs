@@ -24,10 +24,11 @@ pub mod mandato;
 pub mod proyeccion;
 pub mod proyectar_recibo;
 pub mod registrar;
+pub mod relaunch_cause;
 
 pub use consultas::{
-    ids_eventos, ids_recibos, linea_pedido, pedidos_de_pr, pendientes_de, por_linea,
-    recibos_de_linea, resumen_pr, resumen_ticket, vivos, ReciboLinea,
+    cause_counts_by_day, ids_eventos, ids_recibos, linea_pedido, pedidos_de_pr, pendientes_de,
+    por_linea, recibos_de_linea, resumen_pr, resumen_ticket, vivos, ReciboLinea,
 };
 pub use esquema::{conectar, ruta_db};
 pub use importar::{importar, importar_seco, Informe, SinMapear};
@@ -37,6 +38,9 @@ pub use proyectar_recibo::{
     recibos_con_ruta, verificar, Informe as InformeVerificacion, TIPO_ESCRITURA,
 };
 pub use registrar::{registrar, registrar_latido};
+pub use relaunch_cause::{
+    choice_syntax, discard_usage, launch_usage, parse_relaunch_cause, RELAUNCH_CAUSES,
+};
 
 /// Tipo reservado al latido del check (M-26/M-95, BUGS.md).
 ///

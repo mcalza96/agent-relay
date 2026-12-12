@@ -34,6 +34,7 @@ const CLAVES: &[&str] = &[
     "gate_pedido",
     "merge_auto",
     "motivo",
+    "causa",
     "aviso",
     "avisos",
     "despliegue",

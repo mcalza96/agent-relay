@@ -295,7 +295,8 @@ impl<'a> Reanudar<'a> {
             let texto = format!(
                 "[bloqueo] {ticket}: el dev {sesion} terminó su turno sin entregar {id} \
                  tras {hechas} reanudaciones; quedó sin_entrega. Relánzalo con \
-                 `relay inbox lanzar … --retry` o retíralo con `descartar --motivo`."
+                 `relay inbox lanzar … --retry --causa CAUSA` o retíralo con `descartar --causa CAUSA` \
+                 (CAUSA de la lista cerrada: rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa)."
             );
             ctx.efectos
                 .avisar(pm, ticket, Some("resume:sin-entrega"), &texto);
@@ -323,8 +324,10 @@ impl<'a> Reanudar<'a> {
 fn salidas(inbox: &Path, entry: &Value, pid: &str, ticket: &str, motivo: &str) -> String {
     let pm = texto(entry, "pm").unwrap_or("");
     format!(
-        "relanza con `relay inbox lanzar {i} --pm {pm} --ticket {ticket} --retry` \
-         o descarta con `relay dev_worktree descartar {i} --pedido {pid} --motivo \"{motivo}\"`",
+        "relanza con `relay inbox lanzar {i} --pm {pm} --ticket {ticket} --retry --causa CAUSA` \
+         o descarta con `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
+         (CAUSA de la lista cerrada: rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa; \
+         contexto: {motivo})",
         i = inbox.display()
     )
 }
@@ -1105,7 +1108,8 @@ impl<'a> Registrar<'a> {
                 "[encargo] {ticket}: entregado sin PR y sin salida automática en registrar: {motivo}. \
                  Resuélvelo con `relay dev_worktree registrar-pr {i} --pedido {pid} --pr <N> --sha <SHA>`, \
                  `relay dev_worktree integrar {i} {pid}` o \
-                 `relay dev_worktree descartar {i} --pedido {pid} --motivo \"{motivo}\"`"
+                 `relay dev_worktree descartar {i} --pedido {pid} --causa CAUSA` \
+                 (CAUSA de la lista cerrada: rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa)"
             );
             let pm = pm_de(entry, datos, ctx.po).to_string();
             ctx.efectos.avisar(&pm, &ticket, None, &texto);

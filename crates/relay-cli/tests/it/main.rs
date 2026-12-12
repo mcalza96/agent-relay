@@ -30,6 +30,7 @@ mod inbox_listo_cli;
 mod inbox_messages;
 mod inbox_po_alias;
 mod lanzables_cli;
+mod lanzar_retry_cli;
 mod linea_cerrar_cli;
 mod linea_descartar_cli;
 mod log_consultas;
