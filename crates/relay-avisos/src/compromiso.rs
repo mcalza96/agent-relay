@@ -330,36 +330,6 @@ pub fn ticket_de(e: &Encargo) -> Option<&str> {
     relay_log::compromiso::por_resultado(&e.para, &e.de, e.objeto.as_deref())
 }
 
-/// Push of the dev rung (COMPROMISO C3), rendered by
-/// [`crate::siguiente`] (COMPROMISO C4). `hechas` is the push number about
-/// to go out (1-based) of `n_dev`.
-#[must_use]
-pub fn empuje_dev(ticket: &str, hechas: i64, n_dev: u64) -> String {
-    let accion = crate::siguiente::Accion::DevIdlePush {
-        ticket: ticket.to_string(),
-        done: hechas,
-        of: n_dev,
-    };
-    // The dev-push text reads only the action, never the row.
-    let fila = Encargo {
-        para: String::new(),
-        id: String::new(),
-        de: String::new(),
-        abierta_ts: String::new(),
-        objeto: Some(format!("ticket:{ticket}")),
-        desde: 0,
-        head: None,
-        progreso_ts: None,
-        empujes: 0,
-        hechos: None,
-        huella: None,
-        huella_n: 0,
-        huella_ts: None,
-        raiz: None,
-    };
-    crate::siguiente::texto(&accion, &fila, "", "")
-}
-
 /// Reminder to the holder: the next action [`crate::siguiente`] derives
 /// from the row's merged producer facts (COMPROMISO C4). A `ticket:`
 /// commitment closes only on its outcome, so its action names the next

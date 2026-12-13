@@ -17,9 +17,6 @@ use relay_git::Git;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-/// Interpreter line of the packaged entry point (parity with `build.py`).
-pub const INTERPRETE: &str = "/usr/bin/env python3";
-
 /// `__main__.py` of the packaged app (byte parity with `build.py`).
 pub const MAIN_SHIM: &str = "import sys as _sys\nimport relay as _relay\nif __name__ == \"__main__\":\n    _sys.exit(_relay.main())\n";
 

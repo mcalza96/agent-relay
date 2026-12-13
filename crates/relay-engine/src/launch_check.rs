@@ -150,19 +150,6 @@ pub fn mapa_orden(gestion: &Path) -> (BTreeSet<String>, BTreeMap<String, (usize,
     (semillas, lugares)
 }
 
-/// Whether `ticket` is a seed (`estado: semilla` in its header).
-#[must_use]
-pub fn es_semilla(gestion: &Path, ticket: &str) -> bool {
-    mapa_orden(gestion).0.contains(ticket)
-}
-
-/// `(position, mother route)` of `ticket` among the ids sharing its
-/// `**Madre:**` mother id; `None` when the ticket declares no mother.
-#[must_use]
-pub fn lugar_entre_hermanos(gestion: &Path, ticket: &str) -> Option<(usize, String)> {
-    mapa_orden(gestion).1.remove(ticket)
-}
-
 /// The seed/out-of-order refusal for `ticket` (`None` when it may launch):
 /// a seed header, or a non-first sibling with an empty `Depende` cell.
 /// `retry` never skips either rule.

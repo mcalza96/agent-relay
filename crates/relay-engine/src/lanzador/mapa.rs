@@ -20,11 +20,6 @@ use std::time::{Duration, Instant};
 
 use relay_config::proyecto::{MapaCfg, StrOLista};
 
-/// Longest map body kept in the prompt, in chars, when the table omits it.
-pub const MAX_CHARS: u64 = 4000;
-/// Hardest wait for the whole attempt, in seconds, when the table omits it.
-pub const TIMEOUT_S: u64 = 15;
-
 /// What one map attempt measured: the provider, the chars kept (or why the
 /// map was omitted) and how long it took. Every launch logs one.
 #[derive(Debug, Clone, PartialEq, Eq)]

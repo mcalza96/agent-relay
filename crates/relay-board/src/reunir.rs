@@ -154,18 +154,6 @@ pub fn diferencias(
     diff
 }
 
-/// The written state that governs a ticket: its latest hand decision
-/// when one exists, else the State cell of the (generated) board — the
-/// legacy fallback until `sincronizar` seeds the cell decisions as
-/// events.
-#[must_use]
-pub fn escrito_efectivo(tablero: &Tablero, ticket: &str, celda: &str) -> Option<String> {
-    match tablero.decisiones.get(ticket) {
-        Some(decision) => estado_de(&decision.estado),
-        None => estado_de(celda),
-    }
-}
-
 /// The State cell a decision renders as (`<estado> <fecha> (<nota>)`),
 /// the same text shape `marcar` has always written, so the derivation
 /// (sticky manual states, the `returned FECHA` mark) reads it exactly

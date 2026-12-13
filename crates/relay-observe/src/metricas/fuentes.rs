@@ -12,8 +12,6 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-/// Directory of the delivery receipts inside `inbox/`.
-pub const QUEUE_DIRNAME: &str = ".lanzar";
 const REPO_POR_DEFECTO: &str = "agent-relay";
 
 /// A merge commit of a pull request (sync merges are not counted).

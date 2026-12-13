@@ -8,12 +8,6 @@
 
 use std::collections::HashMap;
 
-/// Budget of one machine pass, in seconds (owner decision, 2026-11-24).
-pub const BUDGET_SECS: f64 = 300.0;
-
-/// Floor per project with work: nobody with work gets zero.
-pub const MIN_QUOTA_SECS: f64 = 60.0;
-
 /// `remaining / pending`, never below `minimum` (mirrors `cuota_para`).
 #[must_use]
 pub fn quota_for(remaining: f64, pending: usize, minimum: f64) -> f64 {

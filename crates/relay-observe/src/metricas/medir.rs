@@ -10,7 +10,6 @@
 
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 
 pub const SIN_CLASE: &str = "sin clase";
@@ -308,53 +307,6 @@ pub fn metricas(ms: &[Mensaje]) -> Metricas {
     }
 }
 
-/// Parte por `|` no escapado (`\|` no parte, y la barra se conserva).
-fn parte_celda(linea: &str) -> Vec<String> {
-    let mut celdas = Vec::new();
-    let mut trozo = String::new();
-    let mut prev_barra = false;
-    for c in linea.chars() {
-        if c == '|' && !prev_barra {
-            celdas.push(std::mem::take(&mut trozo));
-        } else {
-            trozo.push(c);
-        }
-        prev_barra = c == '\\';
-    }
-    celdas.push(trozo);
-    celdas
-}
-
-/// Una fila `| M-N | emisor | sello | texto | lectura |` (+ huella opcional).
-pub fn parse_fila(linea: &str) -> Option<Mensaje> {
-    let r = linea.strip_prefix('|')?.trim_start();
-    let r = r.strip_prefix("M-")?;
-    let n = r.bytes().take_while(|c| c.is_ascii_digit()).count();
-    if n == 0 {
-        return None;
-    }
-    let id = format!("M-{}", &r[..n]);
-    let resto = r[n..].trim_start().strip_prefix('|')?;
-    let fin = resto.rfind('|')?;
-    if !resto[fin + 1..].trim().is_empty() {
-        return None;
-    }
-    let celdas: Vec<String> = parte_celda(&resto[..fin])
-        .into_iter()
-        .map(|c| c.trim().to_string())
-        .collect();
-    if celdas.len() != 4 && celdas.len() != 5 {
-        return None;
-    }
-    Some(Mensaje {
-        id,
-        sender: celdas[0].clone(),
-        sent: celdas[1].clone(),
-        text: celdas[2].clone(),
-        read: celdas[3].clone(),
-    })
-}
-
 /// Nombre de buzón válido (`NAME` de `store.py`): sin rutas ni `..`.
 pub fn nombre_valido(buzon: &str) -> bool {
     let b = buzon.as_bytes();
@@ -648,18 +600,6 @@ fn json_metricas(m: &Metricas) -> Value {
     })
 }
 
-/// Filas dict de un jsonl; archivo ausente o roto = sin datos (solo lectura).
-pub fn lee_jsonl(ruta: &Path) -> Vec<Value> {
-    fs::read_to_string(ruta)
-        .map(|t| {
-            t.lines()
-                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-                .filter(Value::is_object)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 fn texto_o_vacio(v: Option<&Value>) -> String {
     match v {
         Some(Value::String(s)) => s.clone(),
@@ -853,6 +793,7 @@ fn json_dia(m: &DiaRojos) -> Value {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    use std::fs;
 
     fn mensaje(id: &str, sender: &str, sent: &str, text: &str, read: &str) -> Mensaje {
         Mensaje {

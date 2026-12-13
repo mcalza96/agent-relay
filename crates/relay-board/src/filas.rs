@@ -30,38 +30,6 @@ pub fn es_ticket(texto: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
 }
 
-/// Ticket id inside the first cell (`mailbox.TICKET_RE`, prefix match).
-pub fn id_primera(primera: &str) -> Option<String> {
-    let bytes = primera.as_bytes();
-    let mut j = 0;
-    while j < bytes.len() && bytes[j].is_ascii_alphanumeric() {
-        j += 1;
-    }
-    if j == 0 {
-        return None;
-    }
-    loop {
-        if bytes.get(j) != Some(&b'-') {
-            break;
-        }
-        let mut k = j + 1;
-        let mut len = 0;
-        while k < bytes.len() && bytes[k].is_ascii_alphanumeric() {
-            k += 1;
-            len += 1;
-        }
-        if len == 0 {
-            break;
-        }
-        j = k;
-    }
-    if j == 0 {
-        None
-    } else {
-        Some(primera[..j].to_string())
-    }
-}
-
 /// Split a STATUS row on unescaped pipes (`auto_close._celdas`).
 pub fn celdas(linea: &str) -> Option<Vec<String>> {
     let texto = linea.trim();
@@ -170,20 +138,6 @@ pub fn filas(
         }
     }
     salida
-}
-
-/// Live rows, or the archived STATUS when the ticket already left the board.
-///
-/// The archived board is history, not gone for the derivation: a freshly
-/// archived row would flip `closed` to `pending` while its receipts are
-/// intact. The live row wins when the ticket is in both.
-pub fn filas_derivadas_fuente(gestion: &Path, ticket: &str) -> Vec<(PathBuf, usize, Vec<String>)> {
-    let vivas = filas(gestion, Some(ticket), "STATUS.md");
-    if vivas.is_empty() {
-        filas(gestion, Some(ticket), "STATUS-archivo.md")
-    } else {
-        vivas
-    }
 }
 
 /// Any `epic-*/STATUS.md` at all (`status.hay_status`).
