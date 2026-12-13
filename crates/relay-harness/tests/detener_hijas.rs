@@ -92,17 +92,151 @@ fn detener_arbol_interrupts_descendants_without_any_run_process() {
             "ses-nieta".to_string()
         ]
     );
-    assert_eq!(llamadas.borrow().clone(), fuera);
+    // Leaves first: the reverse of the tree order the caller gets back.
+    assert_eq!(
+        llamadas.borrow().clone(),
+        vec![
+            "ses-nieta".to_string(),
+            "ses-hija".to_string(),
+            "ses-dev".to_string()
+        ]
+    );
+}
+
+/// Interrupting a child hands its tool result to the parent awaiting it,
+/// which resumes its turn. Root-first leaves the resumed parent (and the
+/// child the grandchild's result resumes) running; leaves-first interrupts
+/// each parent after the child that resumes it, in a single pass.
+#[test]
+fn a_child_interrupt_that_reactivates_its_parent_still_stops_in_one_pass() {
+    let (_dir, oc) = store();
+    let llamadas = RefCell::new(Vec::new());
+    let en_turno = RefCell::new(HashSet::from([
+        "ses-dev".to_string(),
+        "ses-hija".to_string(),
+        "ses-nieta".to_string(),
+        "ses-otra".to_string(),
+    ]));
+    let fuera = detener_arbol(
+        &oc,
+        "ses-dev",
+        &|s| {
+            llamadas.borrow_mut().push(s.to_string());
+            // The double stops the interrupted turn, and the result landing
+            // in its parent resumes the parent's turn.
+            en_turno.borrow_mut().remove(s);
+            match s {
+                "ses-nieta" => {
+                    en_turno.borrow_mut().insert("ses-hija".to_string());
+                }
+                "ses-hija" => {
+                    en_turno.borrow_mut().insert("ses-dev".to_string());
+                }
+                _ => {}
+            }
+            Ok(())
+        },
+        &|s| en_turno.borrow().contains(s),
+    )
+    .unwrap();
+    assert_eq!(
+        fuera,
+        vec![
+            "ses-dev".to_string(),
+            "ses-hija".to_string(),
+            "ses-nieta".to_string()
+        ]
+    );
+    assert_eq!(
+        llamadas.borrow().clone(),
+        vec![
+            "ses-nieta".to_string(),
+            "ses-hija".to_string(),
+            "ses-dev".to_string()
+        ]
+    );
+    assert!(en_turno.borrow().contains("ses-otra"));
+}
+
+/// A settle still in flight after the first pass gets bounded retries that
+/// re-interrupt only the sessions still busy, leaves first each time: the
+/// second hija interrupt resumes the dev, so the dev is interrupted again
+/// on the third pass.
+#[test]
+fn retry_passes_reinterrupt_only_the_still_busy_leaves_first() {
+    let (_dir, oc) = store();
+    let llamadas = RefCell::new(Vec::new());
+    let en_turno = RefCell::new(HashSet::from([
+        "ses-dev".to_string(),
+        "ses-hija".to_string(),
+        "ses-nieta".to_string(),
+    ]));
+    let fuera = detener_arbol(
+        &oc,
+        "ses-dev",
+        &|s| {
+            let mut llamadas = llamadas.borrow_mut();
+            llamadas.push(s.to_string());
+            // The first hija interrupt has not settled yet: hija stays busy.
+            // The second lands, and its result resumes the dev.
+            let veces_hija = llamadas.iter().filter(|l| l.as_str() == "ses-hija").count();
+            if s == "ses-hija" && veces_hija >= 2 {
+                en_turno.borrow_mut().remove(s);
+                en_turno.borrow_mut().insert("ses-dev".to_string());
+            } else if s != "ses-hija" {
+                en_turno.borrow_mut().remove(s);
+            }
+            Ok(())
+        },
+        &|s| en_turno.borrow().contains(s),
+    )
+    .unwrap();
+    assert_eq!(
+        fuera,
+        vec![
+            "ses-dev".to_string(),
+            "ses-hija".to_string(),
+            "ses-nieta".to_string()
+        ]
+    );
+    assert_eq!(
+        llamadas.borrow().clone(),
+        vec![
+            "ses-nieta".to_string(),
+            "ses-hija".to_string(),
+            "ses-dev".to_string(),
+            "ses-hija".to_string(),
+            "ses-dev".to_string()
+        ]
+    );
 }
 
 #[test]
 fn a_session_still_busy_after_interrupt_fails_with_repite() {
     let (_dir, oc) = store();
-    let err = detener_arbol(&oc, "ses-dev", &|_| Ok(()), &|_| true).unwrap_err();
+    let llamadas = RefCell::new(Vec::new());
+    let err = detener_arbol(
+        &oc,
+        "ses-dev",
+        &|s| {
+            llamadas.borrow_mut().push(s.to_string());
+            Ok(())
+        },
+        &|_| true,
+    )
+    .unwrap_err();
     assert!(err.contains("ses-hija"), "{err}");
     assert!(err.contains("ses-nieta"), "{err}");
     assert!(err.contains("repite"), "{err}");
     assert!(!err.contains("ses-otra"), "{err}");
+    // Exactly 3 leaves-first passes over the whole tree before giving up.
+    let una_pasada = ["ses-nieta", "ses-hija", "ses-dev"];
+    let esperadas: Vec<String> = una_pasada
+        .repeat(3)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(llamadas.borrow().clone(), esperadas);
 }
 
 #[test]

@@ -394,6 +394,13 @@ pub fn arbol_sesiones(tienda: &Opencode, raiz: &str) -> Vec<String> {
     fuera
 }
 
+/// Passes [`detener_arbol`] allows itself before giving up: the first
+/// leaves-first sweep plus up to two retries over whatever still runs.
+const PASADAS_DETENER: usize = 3;
+/// Short pause between passes, so a still-settling turn (or a parent
+/// resuming on a child's result) can land before the next sweep judges it.
+const PAUSA_ENTRE_PASADAS: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Interrupts `raiz` and every live descendant, then verifies none still
 /// runs a turn. `interrumpir` is the harness interrupt driver
 /// ([`interrumpir_opencode`]); `ocupada` reads the harness (`true` while the
@@ -401,12 +408,19 @@ pub fn arbol_sesiones(tienda: &Opencode, raiz: &str) -> Vec<String> {
 ///
 /// One primitive for every `--detener`: service devs leave no `opencode run`
 /// process of their own, so the receipt's session (not the process table) is
-/// what stops them, children included. A failed interrupt is not fatal on
-/// its own: what refuses is a session that still runs afterwards, named with
-/// «repite» like the PID error the callers keep.
+/// what stops them, children included. Leaves first (the reverse of
+/// [`arbol_sesiones`]): interrupting a child hands its tool result to the
+/// parent awaiting it, which resumes its turn, so the parent is interrupted
+/// last and the resumed turn is the one that gets stopped. After each pass
+/// the still-running sessions are re-interrupted the same way, up to
+/// [`PASADAS_DETENER`] passes with a short pause between them, so a settle
+/// still in flight gets a bounded retry here instead of a manual «repite».
+/// A failed interrupt is not fatal on its own: what refuses is a session
+/// that still runs after the last pass, named with «repite» like the PID
+/// error the callers keep.
 ///
 /// # Errors
-/// The sessions still running a turn after the interrupt, when any.
+/// The sessions still running a turn after the last pass, when any.
 pub fn detener_arbol(
     tienda: &Opencode,
     raiz: &str,
@@ -414,16 +428,24 @@ pub fn detener_arbol(
     ocupada: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<String>, String> {
     let objetivos = arbol_sesiones(tienda, raiz);
-    for s in &objetivos {
-        let _ = interrumpir(s);
-    }
-    let vivas: Vec<String> = objetivos.iter().filter(|s| ocupada(s)).cloned().collect();
-    if vivas.is_empty() {
-        Ok(objetivos)
-    } else {
-        Err(format!(
-            "no se pudo detener la sesión {raiz}: siguen {vivas:?}; repite"
-        ))
+    let mut pendientes: Vec<String> = objetivos.iter().rev().cloned().collect();
+    let mut pasada = 0;
+    loop {
+        for s in &pendientes {
+            let _ = interrumpir(s);
+        }
+        let vivas: Vec<String> = objetivos.iter().filter(|s| ocupada(s)).cloned().collect();
+        if vivas.is_empty() {
+            return Ok(objetivos);
+        }
+        if pasada + 1 >= PASADAS_DETENER {
+            return Err(format!(
+                "no se pudo detener la sesión {raiz}: siguen {vivas:?}; repite"
+            ));
+        }
+        pasada += 1;
+        std::thread::sleep(PAUSA_ENTRE_PASADAS);
+        pendientes = vivas.iter().rev().cloned().collect();
     }
 }
 

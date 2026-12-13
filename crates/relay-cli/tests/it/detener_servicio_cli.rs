@@ -7,7 +7,10 @@
 //! The fake `opencode` on `PATH` is the service double: it logs every call,
 //! answers `session.interrupt` by recording the session as stopped, and
 //! answers `session.active` with the busy list minus the stopped ones (or
-//! the full list when `OPENCODE_FAKE_FLIP=0`).
+//! the full list when `OPENCODE_FAKE_FLIP=0`). With
+//! `OPENCODE_FAKE_FLIP=reactiva` the double also reactivates the parent of
+//! every interrupted session, as a real parent resumes when the interrupted
+//! child's tool result lands in it.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_harness::sesion::pids_corrida;
@@ -47,7 +50,23 @@ if [ "$1/$2" = "api/session.interrupt" ]; then
   if [ "${OPENCODE_FAKE_FLIP:-1}" != "0" ]; then
     for a in "$@"; do
       case "$a" in
-        sessionID=*) printf '%s\n' "${a#sessionID=}" >> "${OPENCODE_FAKE_LOG}/interrumpidas" ;;
+        sessionID=*)
+          sid="${a#sessionID=}"
+          printf '%s\n' "$sid" >> "${OPENCODE_FAKE_LOG}/interrumpidas"
+          # reactiva: interrupting a session lands its tool result in the
+          # parent, which resumes its turn (no longer stopped).
+          if [ "${OPENCODE_FAKE_FLIP:-1}" = "reactiva" ]; then
+            padre=""
+            case "$sid" in
+              ses-hija-bbbb) padre="ses-dev-aaaa" ;;
+              ses-nieta-cccc) padre="ses-hija-bbbb" ;;
+            esac
+            if [ -n "$padre" ]; then
+              grep -vxF "$padre" "${OPENCODE_FAKE_LOG}/interrumpidas" > "${OPENCODE_FAKE_LOG}/interrumpidas.tmp" || true
+              mv "${OPENCODE_FAKE_LOG}/interrumpidas.tmp" "${OPENCODE_FAKE_LOG}/interrumpidas"
+            fi
+          fi
+          ;;
       esac
     done
   fi
@@ -263,6 +282,52 @@ fn descartar_detener_interrupts_the_service_session_tree_without_run_processes()
             "the service was told to interrupt {ses}:\n{llamadas}"
         );
     }
+    let recibo: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(recibo["status"], json!("descartado"), "{recibo}");
+}
+
+/// Leaves first: with the `reactiva` double, interrupting a child reactivates
+/// its parent (the child's tool result resumes the parent's turn). Root-first
+/// order ends with parent and child running again and the discard refuses;
+/// leaves-first interrupts each parent after the child that resumes it, so a
+/// single `descartar --detener` succeeds.
+#[test]
+fn descartar_detener_stops_the_tree_when_a_child_interrupt_reactivates_its_parent() {
+    let m = Mundo::nuevo("TK-9f--PM-a--001");
+    assert!(pids_corrida(&m.id).is_empty());
+    let env = m.entorno(&format!("{SES_DEV} {SES_HIJA} {SES_NIETA}"), "reactiva");
+    let (code, out, err) = m.relay(
+        &[
+            "dev_worktree",
+            "descartar",
+            &m.root.to_string_lossy(),
+            "--pedido",
+            &m.id.clone(),
+            "--causa",
+            "rojo-dev",
+            "--detener",
+            "--completo",
+        ],
+        &m.app,
+        &env,
+    );
+    assert_eq!(code, 0, "{out}{err}\nllamadas:\n{}", m.llamadas());
+    let orden: Vec<String> = m
+        .llamadas()
+        .lines()
+        .filter(|l| l.contains("session.interrupt"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        orden,
+        vec![
+            format!("api session.interrupt --param sessionID={SES_NIETA}"),
+            format!("api session.interrupt --param sessionID={SES_HIJA}"),
+            format!("api session.interrupt --param sessionID={SES_DEV}"),
+        ],
+        "llamadas:\n{}",
+        m.llamadas()
+    );
     let recibo: Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(recibo["status"], json!("descartado"), "{recibo}");
 }
