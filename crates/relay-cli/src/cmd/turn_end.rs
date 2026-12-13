@@ -150,8 +150,22 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
     let abiertas = relay_log::compromiso::abiertas_de(&base, para).ok()?;
     let gestion = inbox.parent().unwrap_or(inbox);
+    let po =
+        relay_engine::avisos_real::buzon_de_rol(inbox, "po").unwrap_or_else(|| "PO".to_string());
     for e in abiertas.into_iter().filter(|e| e.objeto.is_some()) {
         let objeto = e.objeto.as_deref().unwrap_or("");
+        // EMPUJE-ESPERA-PO: a ticket whose registered PR awaits the PO's
+        // signature or merge, or whose holder already sent the PO an open
+        // `[bloqueo]` on it, holds no turn (like a dependency wait): the
+        // commitment stays in `compromiso mios`, and the wait escalates to
+        // the PO exactly once, as its own commitment on the same object.
+        if let Some(detalle) = relay_avisos::siguiente::espera_po_vivo(&base, para, objeto, &po) {
+            let cuando = relay_core::fmt_cuando(relay_core::entorno::epoch_now() as i64);
+            let _ = relay_avisos::siguiente::escalar_espera_po(
+                &base, inbox, &po, &e, &cuando, &detalle,
+            );
+            continue;
+        }
         // COMPROMISO-C2 criterion 5: a ticket waiting on an open
         // dependency holds no turn — `siguiente` says `espera Y` and the
         // commitment stays quiet (`compromiso mios` still lists it).
@@ -159,6 +173,7 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
         if matches!(
             relay_avisos::siguiente::siguiente(e.objeto.as_deref(), &hechos),
             relay_avisos::siguiente::Accion::WaitingDependency { .. }
+                | relay_avisos::siguiente::Accion::WaitingPo { .. }
         ) {
             continue;
         }

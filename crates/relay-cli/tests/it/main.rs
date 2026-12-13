@@ -60,6 +60,7 @@ mod status_alta_mapa;
 mod status_decision_cli;
 mod status_marcar_cli;
 mod status_reactivar;
+mod turn_end_compromiso;
 mod turn_end_encargo;
 mod turn_end_progreso;
 mod wake_cli;
