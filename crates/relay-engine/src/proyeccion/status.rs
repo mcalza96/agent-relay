@@ -198,41 +198,10 @@ pub fn tickets_de_status(gestion: &Path) -> (BTreeSet<String>, BTreeSet<String>)
     (archivados, vivos)
 }
 
-/// Strict archive id (`^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+`).
+/// Strict archive id: hyphenated ticket-id prefix of the first token.
 fn id_archivo(primera: &str) -> Option<String> {
     let token = primera.split_whitespace().next().unwrap_or("");
-    let bytes = token.as_bytes();
-    if bytes.is_empty() || !(bytes[0] as char).is_ascii_uppercase() {
-        return None;
-    }
-    let mut j = 0;
-    while j < bytes.len() && (bytes[j] as char).is_ascii_uppercase() {
-        j += 1;
-    }
-    while j < bytes.len() && (bytes[j] as char).is_ascii_digit() {
-        j += 1;
-    }
-    let mut grupos = 0;
-    loop {
-        if bytes.get(j) != Some(&b'-') {
-            break;
-        }
-        let mut k = j + 1;
-        let mut len = 0;
-        while k < bytes.len()
-            && ((bytes[k] as char).is_ascii_uppercase() || (bytes[k] as char).is_ascii_digit())
-        {
-            k += 1;
-            len += 1;
-        }
-        if len == 0 {
-            break;
-        }
-        j = k;
-        grupos += 1;
-    }
-    if grupos == 0 {
-        return None;
-    }
-    Some(token[..j].to_string())
+    let len = relay_core::ticket_id::largo_id(token.as_bytes())?;
+    let id = &token[..len];
+    id.contains('-').then(|| id.to_string())
 }

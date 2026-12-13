@@ -1,9 +1,5 @@
 //! Manual board writes: validation and cell text, no IO.
-//!
-//! Ports the pure half of `board/status.py::marcar`, `reactivar`, `alta`,
-//! `depende` and `reasignar` (`_texto_auto`, `_deps_de_argumento`, the
-//! `DERIVADOS`/`MANUALES`/`CON_NOTA` rules and the `MAX_CELDA` cap). IO
-//! stays in [`crate::escribir`] and the CLI layer.
+//! IO stays in [`crate::escribir`] and the CLI layer.
 #![forbid(unsafe_code)]
 
 use thiserror::Error;
@@ -14,7 +10,7 @@ use crate::filas::es_ticket;
 /// Longest cell the board keeps (`status.MAX_CELDA`; history goes to the ticket report).
 pub const MAX_CELDA: usize = 200;
 
-/// A refused manual write, with the recipe (`ValueError` in Python).
+/// A refused manual write, with the recipe.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MandoError {
     /// The write is refused; the message tells how to do it right.
@@ -204,7 +200,7 @@ pub fn deps_de_argumento(ticket: &str, deps: &str) -> Result<Vec<String>, MandoE
         if tok.is_empty() {
             continue;
         }
-        if !es_id_dep(tok) {
+        if !relay_core::ticket_id::es_id(tok) {
             return Err(receta(format!(
                 "{ticket}: «{tok}» no es un ID de ticket válido"
             )));
@@ -219,40 +215,6 @@ pub fn deps_de_argumento(ticket: &str, deps: &str) -> Result<Vec<String>, MandoE
         )));
     }
     Ok(ids)
-}
-
-/// `DEP_ID_RE`: `\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b`.
-fn es_id_dep(texto: &str) -> bool {
-    let b = texto.as_bytes();
-    let mut j = 0;
-    if !b.first().is_some_and(|c| c.is_ascii_uppercase()) {
-        return false;
-    }
-    j += 1;
-    while j < b.len() && b[j].is_ascii_uppercase() {
-        j += 1;
-    }
-    while j < b.len() && b[j].is_ascii_digit() {
-        j += 1;
-    }
-    let mut grupos = 0;
-    loop {
-        if b.get(j) != Some(&b'-') {
-            break;
-        }
-        let mut k = j + 1;
-        let mut len = 0;
-        while k < b.len() && (b[k].is_ascii_uppercase() || b[k].is_ascii_digit()) {
-            k += 1;
-            len += 1;
-        }
-        if len == 0 {
-            return false;
-        }
-        j = k;
-        grupos += 1;
-    }
-    grupos > 0 && j == b.len()
 }
 
 /// An unescaped pipe (`auto_close.CELDA`): splits the STATUS row.
