@@ -186,8 +186,8 @@ pub struct Regla {
     pub ruta: String,
 }
 
-/// `[mapa]`: external commands that map the code (launch map and the
-/// delivery duplicate warning).
+/// `[mapa]`: external commands that map the code (launch map, the
+/// delivery duplicate warning and the ticket-registration map).
 ///
 /// The core names no tool: `comando` carries the program plus its
 /// placeholders (`{titulo}`, `{worktree}`, `{files}`), each substituted as a
@@ -200,17 +200,26 @@ pub struct Regla {
 pub struct MapaCfg {
     /// Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.
     pub comando: String,
+    /// `[mapa] alta`: command template run by `relay status alta` over the
+    /// ticket's `## Files` (`{proyecto}`, `{worktree}` — the proyecto
+    /// checkout itself here —, `{titulo}`, `{files}` and, one run per
+    /// existing file, `{file}` placeholders); its stdout is printed for
+    /// whoever registers the ticket. Absent changes nothing but the
+    /// `sin-config` measurement line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alta: Option<String>,
     /// `[mapa] duplicados`: command template with `{worktree}` and `{base}`
     /// placeholders; its stdout lines feed the delivery report's
     /// `## Posibles duplicados` section. Absent changes nothing but the
     /// `sin-config` note in that report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicados: Option<String>,
-    /// Longest map body kept in the prompt, in chars (4000 when absent).
+    /// Longest map body kept (in the prompt, or printed at alta in total),
+    /// in chars (4000 when absent).
     #[serde(default = "mapa_max_chars")]
     pub max_chars: u64,
-    /// Hardest wait for the whole attempt (index probe plus command),
-    /// in seconds (15 when absent).
+    /// Hardest wait for the whole attempt (index probe plus command, or
+    /// every alta run together), in seconds (15 when absent).
     #[serde(default = "mapa_timeout_s")]
     pub timeout_s: u64,
 }

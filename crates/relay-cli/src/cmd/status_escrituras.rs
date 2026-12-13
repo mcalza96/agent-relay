@@ -182,6 +182,34 @@ pub(super) fn cmd_reactivar(gestion: &Path, args: &[String]) -> i32 {
     }
 }
 
+/// `[mapa] alta` over the new ticket's `## Files`, printed for whoever
+/// wrote them (ALTA-MAPA): fail-open, so a missing config, a failed or
+/// timed-out command or a ticket without Files leaves the alta exactly as
+/// already printed, with only the measurement line in the tick log. The
+/// project is the one `repo_de` resolves for this gestion, the same
+/// checkout the launcher's `{proyecto}` names.
+fn mapa_del_alta(gestion: &Path, ticket_ruta: &Path, titulo: &str) {
+    let Ok(texto) = std::fs::read_to_string(ticket_ruta) else {
+        return;
+    };
+    if relay_engine::lanzador::mapa::archivos_de(&texto).is_empty() {
+        return;
+    }
+    let proyecto = relay_config::repo_de(gestion, gestion.parent().unwrap_or(gestion));
+    let cfg = relay_config::proyecto::leer(&proyecto)
+        .ok()
+        .and_then(|c| c.mapa);
+    let proyecto = proyecto.to_string_lossy().into_owned();
+    let (cuerpo, medicion) =
+        relay_engine::lanzador::mapa::generar_alta(cfg.as_ref(), titulo, &proyecto, &texto);
+    relay_engine::lanzador::mapa::registrar_alta(&gestion.join("inbox"), &medicion);
+    if let Some(cuerpo) = cuerpo {
+        println!();
+        println!("Mapa de los Files: revisa quién los usa fuera de Files y sus gemelos");
+        println!("{cuerpo}");
+    }
+}
+
 pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
     let Some(ticket) = args.first().cloned() else {
         eprintln!("uso: relay status alta RAIZ TICKET --titulo T --pm PM [--depende|--deps D]");
@@ -347,6 +375,7 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
                 }
             }
             println!("{ticket}: alta en {} (pending {hoy})", ruta.display());
+            mapa_del_alta(gestion, &candidatas[0], &titulo);
             0
         }
         Err(e) => {
