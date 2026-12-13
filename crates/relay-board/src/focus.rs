@@ -8,7 +8,6 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 
 /// End of the anchor: everything from here on is history (`## Archived`/`## Log`).
 pub fn es_fin_ancla(linea: &str) -> bool {
@@ -108,20 +107,6 @@ pub fn avance_plan(
         sigue,
         motivo,
     }
-}
-
-/// Ticket class from its file text (`mejora` default).
-pub fn clase_de_texto(texto: &str) -> String {
-    for linea in texto.lines() {
-        let t = linea.trim().to_lowercase();
-        if let Some(resto) = t.strip_prefix("clase:") {
-            let v = resto.trim();
-            if !v.is_empty() {
-                return v.to_string();
-            }
-        }
-    }
-    "mejora".to_string()
 }
 
 /// `clase_ticket`: only a header-valid ticket with a validated `bug` class
@@ -331,9 +316,4 @@ pub fn check_texto(nombre: &str, texto: &str) -> Vec<String> {
         .into_iter()
         .map(|f| format!("{nombre}: {f}"))
         .collect()
-}
-
-/// Focus dir of a path: the path itself when it holds `PROJECT.md`.
-pub fn focus_dir_es(path: &Path) -> PathBuf {
-    path.to_path_buf()
 }

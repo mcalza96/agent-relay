@@ -66,12 +66,6 @@ pub struct Lanzamiento {
     pub vivo: bool,
 }
 
-/// The `AAAA-MM-DD` head of a launch `ts` (`status._fecha_iso`).
-#[must_use]
-pub fn fecha_iso(valor: &serde_json::Value) -> Option<String> {
-    fecha_iso_texto(valor.as_str()?)
-}
-
 /// Same, over plain text (the regex only checks the shape, not the range).
 fn fecha_iso_texto(texto: &str) -> Option<String> {
     let t = texto.trim();

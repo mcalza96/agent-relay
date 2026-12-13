@@ -18,16 +18,6 @@ pub mod tokens;
 
 use serde_json::Value;
 
-/// Every gate stage the gate can write (single vocabulary).
-pub const ETAPAS: &[&str] = &[
-    "fusionado",
-    "entrega",
-    "incremental",
-    "mergear-total",
-    "rojo-sin-fix",
-];
-/// The stage written today for deliveries.
-pub const ETAPA_ENTREGA_HOY: &str = "incremental";
 /// Open-request urgency, least to most urgent (shared with the view).
 pub const ETAPAS_EN_CURSO: &[&str] = &[
     "devuelta",
@@ -43,9 +33,6 @@ pub const ETAPAS_EN_CURSO: &[&str] = &[
 pub const CAUSA_DEV: &str = "rojo-dev";
 pub const CAUSA_INFRA: &str = "rojo-infra";
 pub const CAUSAS: &[&str] = &["rojo-dev", "sin-rojo", "rojo-infra", "reemplazada"];
-pub const CAUSAS_FLUJO: &[&str] = &["rojo-dev", "sin-rojo"];
-pub const CAUSAS_GATE: &[&str] = &["rojo-infra"];
-pub const CLASES_GATE: &[&str] = &["completa", "incremental", "cache"];
 pub const TRAMOS_CICLO: &[&str] = &[
     "lanzar_entrega",
     "entrega_aprobada",

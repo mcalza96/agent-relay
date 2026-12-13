@@ -104,27 +104,6 @@ fn pregunta_fuera(texto: &str) -> bool {
     texto.to_lowercase().contains("dime cual") || texto.to_lowercase().contains("dime cuál")
 }
 
-/// Assistant instruction: carry every unread `[al-dueño]` to the owner now.
-#[must_use]
-pub fn instruccion(asistente: &str, pm: &str, noleidos: &[(String, String)]) -> Option<String> {
-    if pm != asistente {
-        return None;
-    }
-    let preguntas: Vec<String> = noleidos
-        .iter()
-        .filter(|(_, texto)| es_al_dueno(texto))
-        .map(|(id, texto)| format!("{id}: {texto}"))
-        .collect();
-    if preguntas.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "asistente: lleva esta pregunta al dueño ahora por el canal directo de tu harness \
-         (notificación al teléfono), con el M-NNN y las opciones: {}",
-        preguntas.join("; ")
-    ))
-}
-
 /// Case-insensitive `[al-dueño]` mark.
 #[must_use]
 pub fn es_al_dueno(texto: &str) -> bool {

@@ -3,13 +3,12 @@
 //! While the launcher is Python, capacity is rebuilt from the session
 //! registry: the registry decides, an environment claim alone never
 //! accredits. `desde_sesion` returns the mailbox and session so the launcher
-//! (or its bridge) can emit the [`Capacidad`]; the port fallback for harness
+//! (or its bridge) can emit the [`relay_core::Capacidad`]; the port fallback for harness
 //! transcripts stays in the Python harness layer.
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use relay_core::Capacidad;
 use serde_json::Value;
 
 use crate::Error;
@@ -33,12 +32,6 @@ pub struct Entrada {
 }
 
 impl Registro {
-    /// Builds a registry from mailbox entries (bridge payloads).
-    #[must_use]
-    pub fn desde_mapa(entries: HashMap<String, Entrada>) -> Self {
-        Self { entradas: entries }
-    }
-
     /// Reads the registry; a missing file is an empty registry (fail-closed).
     pub fn leer(raiz_inbox: &Path) -> Result<Self, Error> {
         let ruta = raiz_inbox.join(REGISTRO_SESIONES);
@@ -238,19 +231,6 @@ fn quita_prefijo_insensible<'a>(texto: &'a str, prefijo: &str) -> Option<&'a str
 
 fn termina(siguiente: Option<char>) -> bool {
     siguiente.is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '-' || c == '.'))
-}
-
-/// Builds the capacity the launcher hands out; only from a live resolution.
-#[must_use]
-pub fn capacidad_de(resolucion: &Resolucion, rol: relay_core::Rol) -> Option<Capacidad> {
-    match resolucion {
-        Resolucion::Vigente { buzon, sesion } => Some(Capacidad::nueva(
-            rol,
-            relay_core::Alcance::Buzon(buzon.parse().ok()?),
-            sesion.parse().ok()?,
-        )),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

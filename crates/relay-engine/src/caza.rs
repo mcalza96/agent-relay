@@ -9,12 +9,6 @@
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// Daily hunt tag in the report line.
-pub const CAZA: &str = "caza";
-
-/// Day file under `<gestion>/.sesiones/`.
-pub const ARCHIVO_DIA: &str = "caza-{dia}.json";
-
 /// Where the model writes its verdict.
 pub const SALIDA: &str = ".caza";
 

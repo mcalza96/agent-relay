@@ -17,9 +17,6 @@ pub const INFRA: &[&str] = &[
     "tope",
     "conteo-ambiguo",
 ];
-/// Row size cap of the book (LIBRO-GATE-INDEXADO).
-pub const TOPE_FILA_BYTES: usize = 64 * 1024;
-
 /// A judge row, as read from the book (only the keys this module reads).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FilaJuez {
@@ -228,31 +225,6 @@ pub fn fila_para_libro(fila: &Value, tope_avisos: usize) -> Value {
         }
     }
     out
-}
-
-/// `[(sha, arbol, asunto)]` of `ref` commits with no full green on its tree.
-#[must_use]
-pub fn sin_evidencia(
-    commits: &[(String, String, String)],
-    filas: &[FilaJuez],
-) -> Vec<(String, String, String)> {
-    commits
-        .iter()
-        .filter(|(_, arbol, _)| !tiene_evidencia(filas, arbol))
-        .cloned()
-        .collect()
-}
-
-/// Parse one `git log --format=%H<TAB>%T<TAB>%s` line.
-#[must_use]
-pub fn parse_log_linea(linea: &str) -> Option<(String, String, String)> {
-    let mut partes = linea.splitn(3, '\t');
-    match (partes.next(), partes.next(), partes.next()) {
-        (Some(sha), Some(arbol), Some(asunto)) if !sha.is_empty() => {
-            Some((sha.to_string(), arbol.to_string(), asunto.to_string()))
-        }
-        _ => None,
-    }
 }
 
 #[cfg(test)]

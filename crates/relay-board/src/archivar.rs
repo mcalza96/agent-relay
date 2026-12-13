@@ -128,8 +128,6 @@ pub fn ruta_archivo(vivo: &Path, nombre: &str, mes: &str) -> PathBuf {
 pub const RETENCION_DIAS: f64 = 7.0;
 /// Terminal receipts that never deliver (`records.FINAL`).
 pub const FINALES: [&str; 4] = ["descartado", "superseded", "dropped", "closed"];
-/// Days a `.blocked` receipt without an archived ticket stays live.
-pub const BLOCKED_DIAS: f64 = 7.0;
 /// Durations kept per test (`frontera.VENTANA_TEST`).
 pub const VENTANA_TEST: usize = 5;
 
@@ -304,53 +302,6 @@ pub fn viejas_por_mes(
     }
     let _ = (nombre, ahora);
     (quedan, por_mes.into_iter().collect())
-}
-
-/// Tickets archived (in `STATUS-archivo.md`) minus live ones: the receipts
-/// eligible to leave the queue (`_tickets_de_status`).
-pub fn objetivo_recibos(gestion: &Path) -> std::collections::HashSet<String> {
-    let mut archivados = std::collections::HashSet::new();
-    let mut vivos = std::collections::HashSet::new();
-    let Ok(rd) = std::fs::read_dir(gestion) else {
-        return Default::default();
-    };
-    for e in rd.filter_map(|e| e.ok()) {
-        let nombre = e.file_name().to_string_lossy().into_owned();
-        if !nombre.starts_with("epic-") || !e.path().is_dir() {
-            continue;
-        }
-        let Ok(rd2) = std::fs::read_dir(e.path()) else {
-            continue;
-        };
-        for f in rd2.filter_map(|f| f.ok()) {
-            let n = f.file_name().to_string_lossy().into_owned();
-            let destino = if n.ends_with("-archivo.md") {
-                &mut archivados
-            } else if n == "STATUS.md" {
-                &mut vivos
-            } else {
-                continue;
-            };
-            if let Ok(texto) = std::fs::read_to_string(f.path()) {
-                for linea in texto.lines() {
-                    let t = linea.trim();
-                    if !t.starts_with('|') {
-                        continue;
-                    }
-                    let celdas = crate::filas::celdas(linea);
-                    let primero = celdas
-                        .as_ref()
-                        .and_then(|c| c.first())
-                        .map_or("", String::as_str);
-                    let ticket = primero.split_whitespace().next().unwrap_or("");
-                    if crate::filas::es_ticket(ticket) {
-                        destino.insert(ticket.to_string());
-                    }
-                }
-            }
-        }
-    }
-    archivados.difference(&vivos).cloned().collect()
 }
 
 /// Stamp for the launch-log backup name (`%Y%m%d-%H%M%S`, UTC).
