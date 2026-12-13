@@ -22,6 +22,7 @@ mod dev_worktree_cli;
 mod dist_cli;
 mod encargo_obligacion;
 mod entregar_cli;
+mod entregar_duplicados;
 mod estado_cli;
 mod flag_sin_valor;
 mod fusionar_cli;

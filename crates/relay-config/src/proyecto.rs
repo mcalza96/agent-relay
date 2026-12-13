@@ -182,17 +182,26 @@ pub struct Regla {
     pub ruta: String,
 }
 
-/// `[mapa]`: external command that builds one short code map per launch.
+/// `[mapa]`: external commands that map the code (launch map and the
+/// delivery duplicate warning).
 ///
 /// The core names no tool: `comando` carries the program plus its
 /// placeholders (`{titulo}`, `{worktree}`, `{files}`), each substituted as a
 /// whole argument, never through a shell. Without this table the launcher
-/// adds nothing to the prompt.
+/// adds nothing to the prompt. `duplicados` is the delivery-time twin
+/// (`{worktree}`, `{base}` placeholders); absent, the delivery notes
+/// `sin-config` and warns about nothing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MapaCfg {
     /// Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.
     pub comando: String,
+    /// `[mapa] duplicados`: command template with `{worktree}` and `{base}`
+    /// placeholders; its stdout lines feed the delivery report's
+    /// `## Posibles duplicados` section. Absent changes nothing but the
+    /// `sin-config` note in that report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicados: Option<String>,
     /// Longest map body kept in the prompt, in chars (4000 when absent).
     #[serde(default = "mapa_max_chars")]
     pub max_chars: u64,

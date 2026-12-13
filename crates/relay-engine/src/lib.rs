@@ -50,6 +50,7 @@ pub mod lanzamiento;
 pub mod launch_check;
 pub mod legacy_pass;
 pub mod mantencion;
+pub mod mapa;
 pub mod merge_auto;
 pub mod merge_cadena;
 pub mod merge_cli;

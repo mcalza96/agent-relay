@@ -207,6 +207,16 @@ commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "c
 comandos = ["cargo fmt", "cargo clippy --fix --allow-dirty -- -D warnings"]
 fases = ["cargo fmt --check", "cargo clippy"]
 
+# MAPA-DUPLICADOS-ENTREGA: aviso de posibles duplicados al entregar. Sin
+# activar (comentado) hasta que PO-mcview cierre T-RUST-04I (copias
+# semánticas) y T-RUST-04Q2 (DEAD falsos); luego se descomenta y se activa
+# con `relay generar .`. El comando exacto del proveedor, probado a mano:
+# `mcview --diff {base}` (con mcview.toml presente; sin él sale 1 pidiendo
+# declarar las raíces).
+# [mapa]
+# comando = "codegraph context {titulo} -p {worktree} --no-code -n 40"
+# duplicados = "mcview --diff {base}"
+
 [resources.cache]
 dir = "~/.cache/agent-relay/agent-relay/build-cache"
 requires = "sccache"
