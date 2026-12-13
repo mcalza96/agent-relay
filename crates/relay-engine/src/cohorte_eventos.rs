@@ -27,7 +27,14 @@ pub fn registrar_firmada_y_encolada(
     en: &str,
     nota: Option<&str>,
 ) -> Result<usize, String> {
-    registrar_firmada_y_encolada_pedidos(root, &recibos::pedidos_de_pr(root, pr), head, actor, en, nota)
+    registrar_firmada_y_encolada_pedidos(
+        root,
+        &recibos::pedidos_de_pr(root, pr),
+        head,
+        actor,
+        en,
+        nota,
+    )
 }
 
 /// The shared walk over an explicit order list: `Firmada{head}` when

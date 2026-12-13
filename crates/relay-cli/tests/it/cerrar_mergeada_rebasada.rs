@@ -274,8 +274,7 @@ fn merged_con_head_rebasado_cierra_y_registra_mergeada_y_cerrado() -> Result<(),
     // Nobody signed the rebased head: the forge merged it with no
     // signature, so the rebuilt Firmada carries the honest note under the
     // `cerrar` actor instead of passing as a real signature.
-    let base =
-        relay_log::connect_if_present(&relay_log::ruta_db(&m.root)).expect("event base");
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(&m.root)).expect("event base");
     let firmas = relay_log::firmas(&base).expect("firmas");
     let firmada = firmas
         .iter()
