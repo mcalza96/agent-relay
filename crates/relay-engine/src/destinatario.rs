@@ -202,6 +202,17 @@ pub fn alias_de_rol(destino: &str, po: &str) -> bool {
         .any(|rol| destino.starts_with(&format!("{rol}-")))
 }
 
+/// Whether `nombre` can name the mailbox file a reply is written to
+/// (`<inbox>/<nombre>.md`): a valid mailbox name that is not a system
+/// sender (system senders never receive). One criterion, both ways: a
+/// `--re` reply may be written to a sender without a registered session
+/// only when this holds, and an obligation opens only for a sender where
+/// this holds — otherwise nobody could close it.
+#[must_use]
+pub fn tiene_buzon_posible(nombre: &str, es_sistema: bool) -> bool {
+    relay_notify::format::is_valid_name(nombre) && !es_sistema
+}
+
 /// `store.send` gate: a role alias without a real mailbox refuses.
 pub fn validar(destino: &str, po: &str, validos: &HashSet<String>) -> Result<(), String> {
     if alias_de_rol(destino, po) && !validos.contains(destino) {
