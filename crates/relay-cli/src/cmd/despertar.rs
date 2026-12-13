@@ -23,8 +23,8 @@ use relay_core::entorno::Sistema;
 use relay_engine::despertar::{bucle, NoLeido, Puerta};
 use relay_engine::despertar::{cola_log, ids_anunciados, registrar, ruta_log};
 use relay_engine::despertar_ancla::{
-    anclas_entregadas, anotar_ancla, debe_traer_ancla, diferencia, filas_ancla, huella,
-    motivo_ancla, MotivoAncla,
+    anclas_entregadas, anotar_ancla, anotar_mapa, debe_traer_ancla, diferencia, filas_ancla,
+    huella, motivo_ancla, MotivoAncla,
 };
 use relay_harness::harness_opencode::{CliApi, OpencodeHarness};
 use relay_harness::sesion::Opencode;
@@ -131,6 +131,53 @@ fn no_leidos(inbox: &Path, buzon: &str) -> Vec<Message> {
         .unwrap_or_default()
 }
 
+/// The PM's in-flight request worktree for the post-compaction map
+/// (MAPA-COMPACTACION): the first `.lanzar/*.json.claim` naming `buzon`
+/// as PM, resolved to its managed worktree with the marker's base.
+/// Fail-open: no claim, no worktree or no marker means no map.
+fn pedido_en_curso(inbox: &Path, buzon: &str) -> Option<(PathBuf, PathBuf, String)> {
+    let dir = inbox.join(".lanzar");
+    let mut entradas: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().ends_with(".json.claim"))
+        })
+        .collect();
+    entradas.sort();
+    for ruta in entradas {
+        let Ok(texto) = std::fs::read_to_string(&ruta) else {
+            continue;
+        };
+        let Ok(datos) = serde_json::from_str::<Value>(&texto) else {
+            continue;
+        };
+        if datos.get("pm").and_then(Value::as_str) != Some(buzon) {
+            continue;
+        }
+        let (Some(id), Some(proyecto)) = (
+            datos.get("id").and_then(Value::as_str),
+            datos.get("project").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let (wt, _) = relay_engine::lanzamiento::ubicacion(Path::new(proyecto), id);
+        let Ok(Some(marcador)) = relay_engine::delivery::marker(&wt) else {
+            continue;
+        };
+        let base = marcador
+            .get("base")
+            .and_then(Value::as_str)
+            .filter(|b| !b.trim().is_empty());
+        if let Some(base) = base {
+            return Some((wt, PathBuf::from(proyecto), base.to_string()));
+        }
+    }
+    None
+}
+
 /// Records one `aviso.despertado` fact per woken id (fail-open).
 fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
     let Ok(base) = relay_log::conectar(&relay_log::ruta_db(inbox)) else {
@@ -220,6 +267,7 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
     let inbox_txt = inbox.to_string_lossy().to_string();
     let ids_vigentes = RefCell::new(Vec::<String>::new());
     let pendiente_ancla: RefCell<Option<(String, BTreeMap<String, String>)>> = RefCell::new(None);
+    let pendiente_mapa: RefCell<bool> = RefCell::new(false);
     let mut harness = Confirmando {
         h: base,
         inbox,
@@ -256,6 +304,7 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
         let (cuerpo, ids) = aviso(&inbox_txt, buzon, &mensajes, &anun, &cola, &topes);
         *ids_vigentes.borrow_mut() = ids.clone();
         *pendiente_ancla.borrow_mut() = None;
+        *pendiente_mapa.borrow_mut() = false;
         // The static anchor (project + line), without the pending block.
         let ancla = relay_board::ancla::buzon_po(&gestion).ok().and_then(|po| {
             relay_board::ancla::texto_turno(&Sistema, &gestion, buzon, linea.as_deref(), &po)
@@ -280,7 +329,39 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
         };
         *pendiente_ancla.borrow_mut() = Some((h, filas_ancla(&ancla)));
         let bloque = crate::ancla::bloque(&Sistema, &gestion, buzon);
-        (format!("{entregada}\n\n{bloque}\n\n{cuerpo}"), ids)
+        // MAPA-COMPACTACION: on a compaction motive the anchor carries
+        // the code map of the PM's in-flight request, once (the anchor
+        // timestamp moves with this delivery, so the next wake probes
+        // `compacto_desde` false). Fail-open: no request or no
+        // `[mapa] compactacion` adds nothing.
+        let compactado = forzar_ancla
+            || matches!(
+                motivo_ancla(&registro, buzon, &sid_reg, &huella(&ancla), compacto),
+                Some(MotivoAncla::Compacto)
+            );
+        let seccion_mapa = if compactado {
+            pedido_en_curso(inbox, buzon).and_then(|(wt, py, base)| {
+                crate::mapa_compactacion::consultar(
+                    inbox,
+                    &sid_reg,
+                    &wt,
+                    &py,
+                    &base,
+                    Some(true),
+                    false,
+                )
+            })
+        } else {
+            None
+        };
+        if seccion_mapa.is_some() {
+            *pendiente_mapa.borrow_mut() = true;
+        }
+        let mapa_txt = seccion_mapa.map_or_else(String::new, |s| format!("\n\n{s}"));
+        (
+            format!("{entregada}\n\n{bloque}{mapa_txt}\n\n{cuerpo}"),
+            ids,
+        )
     };
     let mut decidir = |que: &str| {
         let _ = registrar(inbox, buzon, que, relay_core::entorno::epoch_now(), 0);
@@ -293,6 +374,9 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
                 .split_whitespace()
                 .collect();
             anotar_despertados(inbox, buzon, sid, &ids);
+            if *pendiente_mapa.borrow_mut() {
+                anotar_mapa(inbox, sid, relay_core::entorno::epoch_now() * 1000.0);
+            }
             if let Some((h, filas)) = pendiente_ancla.borrow_mut().take() {
                 anotar_ancla(
                     inbox,

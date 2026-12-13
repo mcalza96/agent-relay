@@ -21,6 +21,11 @@ use relay_config::proyecto::MapaCfg;
 
 use crate::lanzador::mapa::{correr, partir};
 
+/// Post-compaction map (MAPA-COMPACTACION): the primitive lives with
+/// the launch map's spawn/wait machinery; see
+/// [`crate::lanzador::mapa::tras_compactar`].
+pub use crate::lanzador::mapa::tras_compactar;
+
 /// What one duplicate-warning run measured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resultado {

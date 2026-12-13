@@ -199,6 +199,13 @@
           "description": "Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.",
           "type": "string"
         },
+        "compactacion": {
+          "description": "`[mapa] compactacion` (MAPA-COMPACTACION): command template with\n`{files}`, `{worktree}` and `{proyecto}` placeholders; its stdout,\ncut to `max_chars`, becomes the `## Mapa de lo que ya cambiaste`\nsection injected once after a compaction. Absent changes nothing:\nthe anchor reinjection proceeds exactly as without it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "duplicados": {
           "description": "`[mapa] duplicados`: command template with `{worktree}` and `{base}`\nplaceholders; its stdout lines feed the delivery report's\n`## Posibles duplicados` section. Absent changes nothing but the\n`sin-config` note in that report.",
           "type": [

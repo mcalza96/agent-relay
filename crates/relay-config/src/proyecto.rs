@@ -206,6 +206,13 @@ pub struct MapaCfg {
     /// `sin-config` note in that report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicados: Option<String>,
+    /// `[mapa] compactacion` (MAPA-COMPACTACION): command template with
+    /// `{files}`, `{worktree}` and `{proyecto}` placeholders; its stdout,
+    /// cut to `max_chars`, becomes the `## Mapa de lo que ya cambiaste`
+    /// section injected once after a compaction. Absent changes nothing:
+    /// the anchor reinjection proceeds exactly as without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compactacion: Option<String>,
     /// Longest map body kept in the prompt, in chars (4000 when absent).
     #[serde(default = "mapa_max_chars")]
     pub max_chars: u64,

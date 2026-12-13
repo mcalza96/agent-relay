@@ -46,6 +46,7 @@ mod lanzador_vigia;
 mod launch_check;
 mod legacy_pass;
 mod mantencion;
+mod mapa_compactacion;
 mod mecanico;
 mod merge_auto;
 mod merge_cadena;

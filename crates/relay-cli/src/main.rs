@@ -134,6 +134,8 @@ mod lanzar;
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/mapa_compactacion.rs"]
+mod mapa_compactacion;
 #[path = "cmd/maquina.rs"]
 mod maquina;
 #[path = "cmd/medir.rs"]
@@ -293,6 +295,23 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // MAPA-COMPACTACION: post-compaction code map, asked by the opencode
+    // adapter on its context hook for dev sessions.
+    toplevel = toplevel.subcommand(
+        Command::new("mapa-compactacion")
+            .about("post-compaction code map (native, MAPA-COMPACTACION): <inbox> --sesion <sid> --worktree <dir>")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // COMPROMISO-C2: the holder's open commitments, read by the stop hook
+    // and the opencode idle plugin.
     toplevel = toplevel.subcommand(
         Command::new("compromiso")
             .about("open commitments (native): mios <inbox> --buzon B")
@@ -797,6 +816,9 @@ fn main() {
         "db" => tiempos::salir(db::run(&remaining(&matches, subcommand))),
         "turn-end" => tiempos::salir(turn_end::run(&remaining(&matches, subcommand))),
         "compromiso" => tiempos::salir(compromiso::run(&remaining(&matches, subcommand))),
+        "mapa-compactacion" => {
+            tiempos::salir(mapa_compactacion::run(&remaining(&matches, subcommand)))
+        }
         "mandate" => tiempos::salir(mandate::run(&remaining(&matches, subcommand))),
         "pr_watch" => tiempos::salir(pr_watch::run(&remaining(&matches, subcommand))),
         "control" => tiempos::salir(control::run(&remaining(&matches, subcommand))),
