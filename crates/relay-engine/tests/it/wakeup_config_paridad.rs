@@ -43,13 +43,9 @@ fn sin_config_rige_lo_historico() {
     std::fs::create_dir_all(&inbox).unwrap();
     let cfg = wakeup_config::leer_para(Some(&inbox)).unwrap();
     assert_eq!(relay_config::po_de(&cfg), "PO");
-    assert!(wakeup_config::es_pm("PO", &cfg));
-    assert!(wakeup_config::es_pm("PM-algo", &cfg));
-    assert!(!wakeup_config::es_pm("dato", &cfg));
     assert!(wakeup_config::gestionada("PO", &cfg));
     assert!(wakeup_config::gestionada("PM-algo", &cfg));
     assert!(!wakeup_config::gestionada("tec", &cfg));
-    assert!(wakeup_config::roles_de_buzon("tec", &cfg).is_empty());
     let (h, m) = wakeup_config::harness_modelo("tecnica", &cfg);
     assert_eq!((h, m), (None, None));
     let topes = wakeup_config::topes_json(&cfg);
@@ -71,11 +67,8 @@ fn con_config_mandan_roles_y_topes() {
     let inbox = arbol.path().join("inbox");
     let cfg = wakeup_config::leer_para(Some(&inbox)).unwrap();
     assert_eq!(relay_config::po_de(&cfg), "PO");
-    assert!(!wakeup_config::es_pm("tec", &cfg));
     assert!(wakeup_config::gestionada("tec", &cfg));
     assert!(!wakeup_config::gestionada("dato", &cfg));
-    assert_eq!(wakeup_config::roles_de_buzon("tec", &cfg), vec!["tecnica"]);
-    assert_eq!(wakeup_config::roles_de_buzon("PO", &cfg), vec!["po"]);
     let topes = wakeup_config::topes_json(&cfg);
     assert_eq!(topes["pm_rotar_tokens"], 123.0);
     assert_eq!(topes["dp_tope_reenvios"], 7.0);

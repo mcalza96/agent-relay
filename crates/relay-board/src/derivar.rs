@@ -6,7 +6,7 @@
 //! the receipts, the launch records with their liveness, and the `en_main`
 //! verdicts (through the `relay-git` `Git` trait outside), then calls
 //! [`derivar`]. The `returned` check reuses
-//! [`relay_engine::revisar::deriva_returned`]; the `en_main` short-circuit
+//! [`relay_request::revisar::deriva_returned`]; the `en_main` short-circuit
 //! stays here, like the Python `deriva_returned(recibo, en_main)`.
 #![forbid(unsafe_code)]
 
@@ -152,7 +152,7 @@ fn texto_opt(v: Option<&serde_json::Value>) -> &str {
 
 /// Whether the receipt's `devuelve` review derives `returned`.
 ///
-/// Reuses `relay_engine::revisar::deriva_returned` (`veredicto == devuelve`
+/// Reuses `relay_request::revisar::deriva_returned` (`veredicto == devuelve`
 /// and bound to the delivered commit); the `en_main` veto is the Python
 /// `deriva_returned(recibo, en_main)` first argument.
 #[must_use]
@@ -161,13 +161,13 @@ pub fn deriva_returned(recibo: &serde_json::Value, en_main: bool) -> bool {
         return false;
     }
     let revision = recibo.get("revision").and_then(|v| v.as_object()).map(|r| {
-        relay_engine::revisar::Revision {
+        relay_request::revisar::Revision {
             veredicto: texto_opt(r.get("veredicto")).to_string(),
             commit: r.get("commit").and_then(|v| v.as_str()).map(str::to_string),
             motivo: texto_opt(r.get("motivo")).to_string(),
         }
     });
-    relay_engine::revisar::deriva_returned(&relay_engine::revisar::Recibo {
+    relay_request::revisar::deriva_returned(&relay_request::revisar::Recibo {
         id: texto_opt(recibo.get("id")).to_string(),
         commit: recibo
             .get("commit")

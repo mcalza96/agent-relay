@@ -13,7 +13,7 @@ const BLOCK_MARK: &str = ".skill-al-dia-bloqueo";
 fn send(raiz: &str, to: &str, texto: &str) -> Option<String> {
     let base = Path::new(raiz);
     let cfg = relay_engine::wakeup_config::leer_para(Some(base)).ok()?;
-    let managed = relay_engine::wakeup_config::es_pm(to, &cfg);
+    let managed = relay_config::roles::es_pm(to, &cfg);
     let resolved = relay_core::inbox::resolve_inbox(base);
     let entorno = relay_engine::avisos_real::EntornoReal {
         root: resolved.clone(),
@@ -147,7 +147,7 @@ fn has_activity(raiz: &str, buzon: &str) -> bool {
     // mailbox only looks at its own orders.
     let base = Path::new(raiz);
     let is_pm = relay_engine::wakeup_config::leer_para(Some(base))
-        .map(|cfg| relay_engine::wakeup_config::es_pm(buzon, &cfg))
+        .map(|cfg| relay_config::roles::es_pm(buzon, &cfg))
         .unwrap_or(false);
     let base_real = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
     let gestion = relay_config::gestion_de(&base_real);

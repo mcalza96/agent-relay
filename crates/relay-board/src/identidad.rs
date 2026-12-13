@@ -142,16 +142,11 @@ pub fn valores_roles_en(
         tecnica: tecnica_de(&config),
         roles_de: buzones
             .iter()
-            .map(|b| {
-                (
-                    b.clone(),
-                    relay_engine::wakeup_config::roles_de_buzon(b, &config),
-                )
-            })
+            .map(|b| (b.clone(), relay_config::roles::roles_de_buzon(b, &config)))
             .collect(),
         es_pm: buzones
             .iter()
-            .map(|b| (b.clone(), relay_engine::wakeup_config::es_pm(b, &config)))
+            .map(|b| (b.clone(), relay_config::roles::es_pm(b, &config)))
             .collect(),
         harness: roles
             .iter()

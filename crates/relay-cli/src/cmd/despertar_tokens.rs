@@ -255,7 +255,7 @@ pub(crate) fn muestrear_tokens(inbox: &Path) {
             buzon.clone(),
             tokens::Ficha {
                 gestionada: relay_engine::wakeup_config::gestionada(buzon, &cfg),
-                es_pm: relay_engine::wakeup_config::es_pm(buzon, &cfg),
+                es_pm: relay_config::roles::es_pm(buzon, &cfg),
             },
         );
     }

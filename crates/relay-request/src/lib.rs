@@ -18,3 +18,4 @@ pub mod recibo_escritor;
 pub mod recibos;
 pub mod register_pr;
 pub mod retiro;
+pub mod revisar;
