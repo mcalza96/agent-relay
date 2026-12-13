@@ -15,7 +15,9 @@
 // live dev, `en_gate` with no live row and no green verdict (a dead gate
 // without a verdict, or a red one with no new row). Legitimate waits — quota,
 // dependencies, a green gate awaiting register/signature — keep their
-// receipt however old.
+// receipt however old. Exception (DEV-MUERTO-PRONTO): a `lanzado` whose dev
+// is already dead only waits the short [`DEAD_DEV_GRACE_S`] grace, and one
+// with work on disk is kept with one `[encargo]` to the PM instead.
 #![forbid(unsafe_code)]
 
 use std::path::Path;
@@ -24,6 +26,20 @@ use serde_json::Value;
 
 /// Seconds a transitory receipt may sit without progress (6 h).
 pub const STUCK_TIMEOUT_S: f64 = 21_600.0;
+
+/// Grace for a `lanzado` whose dev session is already dead (10 min).
+///
+/// The 6 h deadline makes sense for `encolado` (quota, dependencies) and
+/// `en_gate`, but a dead dev is a fact already known (`session_alive`):
+/// past this short grace from the start the receipt leaves limbo instead
+/// of waiting hours. The grace covers a session still starting or still
+/// being reported alive.
+pub const DEAD_DEV_GRACE_S: f64 = 600.0;
+
+/// Mark on a `lanzado` receipt whose dead dev left work on disk: its one
+/// `[encargo]` to the PM already went out (DEV-MUERTO-PRONTO), so later
+/// sweeps stay silent.
+pub const MARCA_DEV_MUERTO: &str = "dev_muerto";
 
 /// Terminal status every discard path writes in the same step.
 ///
@@ -85,9 +101,15 @@ pub fn timeout_for(state: &str) -> Option<f64> {
 }
 
 /// Reason written into the discarded receipt: `atascado: <state> <timeout>s`.
+/// A `lanzado` is only ever discarded with its dev dead, so its reason
+/// names that case: `atascado: lanzado sin dev <grace>s` (DEV-MUERTO-PRONTO),
+/// still under the `atascado:` prefix [`already_swept`] recognises.
 #[must_use]
 pub fn reason_for(state: &str) -> Option<String> {
-    canonical(state).map(|name| format!("atascado: {name} {}s", STUCK_TIMEOUT_S as u64))
+    canonical(state).map(|name| match name {
+        "lanzado" => format!("atascado: lanzado sin dev {}s", DEAD_DEV_GRACE_S as u64),
+        _ => format!("atascado: {name} {}s", STUCK_TIMEOUT_S as u64),
+    })
 }
 
 /// Whether the receipt was already swept: its reason names a stuck discard.
@@ -116,6 +138,11 @@ pub struct Input<'a> {
     pub state: &'a str,
     /// Whether the dev session still runs (only gates `lanzado`).
     pub session_alive: bool,
+    /// Whether the request's worktree holds work on disk — commits past
+    /// its base neither pushed nor integrated, or uncommitted changes
+    /// (only gates a dead `lanzado` past the grace: such a receipt is
+    /// kept for rescue, never discarded over its work).
+    pub work_on_disk: bool,
     /// Whether a queue file still sustains the pedido (only gates
     /// `encolado`): `.json`, `.json.claim` or `.json.blocked`. Waiting for
     /// quota or a dependency is legitimate, however old.
@@ -150,12 +177,22 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     if input.now <= started {
         return None;
     }
-    if input.now - started <= STUCK_TIMEOUT_S {
+    // A `lanzado` with a dead session only gets the short grace
+    // (DEV-MUERTO-PRONTO); every other case keeps the owner-wide 6 h.
+    // A live `lanzado` still never goes, however old.
+    let sin_dev = name == "lanzado" && !input.session_alive;
+    let deadline = if sin_dev {
+        DEAD_DEV_GRACE_S
+    } else {
+        STUCK_TIMEOUT_S
+    };
+    if input.now - started <= deadline {
         return None;
     }
     match name {
         "encolado" if input.queue_held => None,
         "lanzado" if input.session_alive => None,
+        "lanzado" if input.work_on_disk => None,
         "en_gate" if input.gate_live || input.gate_verdict == Some(GateVerdict::Green) => None,
         _ => reason_for(name),
     }
@@ -229,9 +266,26 @@ pub fn started_of(entry: &Value, receipt: &Value) -> Option<f64> {
 /// its reason.
 #[must_use]
 pub fn notice(ticket: &str, id: &str, state: &str, reason: &str) -> String {
+    let plazo = if state == "lanzado" {
+        DEAD_DEV_GRACE_S
+    } else {
+        STUCK_TIMEOUT_S
+    };
     format!(
         "[stuck] {ticket}: {id} stuck in {state} past {}s with no progress; discarded ({reason}). \
          Relaunch with `relay inbox lanzar --ticket {ticket} --retry` if still wanted.",
-        STUCK_TIMEOUT_S as u64
+        plazo as u64
+    )
+}
+
+/// One `[encargo]` to the PM for a `lanzado` whose dev died with work on
+/// disk (DEV-MUERTO-PRONTO): the receipt is kept so the PM can rescue the
+/// worktree; this notice is sent once per receipt ([`MARCA_DEV_MUERTO`]).
+#[must_use]
+pub fn dead_dev_notice(ticket: &str, id: &str) -> String {
+    format!(
+        "[encargo] {ticket}: {id} quedó lanzado sin dev vivo y con trabajo en disco \
+         (commits tras la base o cambios sin commit): rescata el worktree antes de \
+         descartarlo; no se barrió para no perder ese trabajo."
     )
 }
