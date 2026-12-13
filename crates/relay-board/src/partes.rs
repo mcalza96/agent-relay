@@ -7,37 +7,6 @@ use std::path::Path;
 
 use crate::filas::celdas;
 
-/// Uppercase hyphenated ids in prose.
-pub fn ids_dep(texto: &str) -> Vec<String> {
-    let bytes = texto.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(len) = relay_core::ticket_id::largo_id(&bytes[i..]) {
-            let ini = i;
-            let j = i + len;
-            if texto[ini..j].contains('-') {
-                let antes = ini > 0 && {
-                    let c = bytes[ini - 1];
-                    c == b'_' || c.is_ascii_alphanumeric()
-                };
-                let despues = j < bytes.len() && {
-                    let c = bytes[j];
-                    c == b'_' || c.is_ascii_alphanumeric()
-                };
-                if !antes && !despues && !out.contains(&texto[ini..j].to_string()) {
-                    out.push(texto[ini..j].to_string());
-                }
-            }
-            i = j.max(ini + 1);
-        } else {
-            i += 1;
-        }
-    }
-    out.sort();
-    out
-}
-
 fn es_titulo_partes(linea: &str) -> bool {
     let t = linea.trim_start();
     if !t.starts_with("##") {
@@ -121,7 +90,10 @@ pub fn partes(gestion: &Path, ticket: &str) -> Vec<(String, Vec<String>)> {
         if let Some(resto) = t.strip_prefix('-').or_else(|| t.strip_prefix('*')) {
             let resto = resto.trim_start();
             if let Some((nombre, cola)) = nombre_vineta(resto) {
-                salida.push((nombre.to_string(), ids_dep(cola)));
+                salida.push((
+                    nombre.to_string(),
+                    relay_core::ticket_id::ids_en_prosa(cola),
+                ));
                 continue;
             }
         }
@@ -136,7 +108,10 @@ pub fn partes(gestion: &Path, ticket: &str) -> Vec<(String, Vec<String>)> {
                     .next()
                     .is_some_and(|c| c.is_ascii_alphanumeric())
             {
-                salida.push((cs[0].clone(), ids_dep(&cs[1..].join(" "))));
+                salida.push((
+                    cs[0].clone(),
+                    relay_core::ticket_id::ids_en_prosa(&cs[1..].join(" ")),
+                ));
             }
         }
     }

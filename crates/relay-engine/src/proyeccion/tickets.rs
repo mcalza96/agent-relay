@@ -244,42 +244,11 @@ pub(crate) fn partes_de(gestion: &Path, ticket: &str) -> Vec<(String, Vec<String
                 continue;
             }
             let nombre = resto[..fin].to_string();
-            let deps = ids_dep(&resto[fin..]);
+            let deps = relay_core::ticket_id::ids_en_prosa(&resto[fin..]);
             salida.push((nombre, deps));
         }
     }
     salida
-}
-
-/// Uppercase hyphenated ids in prose.
-fn ids_dep(texto: &str) -> Vec<String> {
-    let bytes = texto.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(len) = relay_core::ticket_id::largo_id(&bytes[i..]) {
-            let ini = i;
-            let j = i + len;
-            if texto[ini..j].contains('-') {
-                let antes = ini > 0 && {
-                    let c = bytes[ini - 1] as char;
-                    c == '_' || c.is_alphanumeric()
-                };
-                let despues = j < bytes.len() && {
-                    let c = bytes[j] as char;
-                    c == '_' || c.is_alphanumeric()
-                };
-                if !antes && !despues && !out.contains(&texto[ini..j].to_string()) {
-                    out.push(texto[ini..j].to_string());
-                }
-            }
-            i = j.max(ini + 1);
-        } else {
-            i += 1;
-        }
-    }
-    out.sort();
-    out
 }
 
 /// `## Prompt dev` body with its `TO:`; `None` when unusable.
