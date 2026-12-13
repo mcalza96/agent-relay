@@ -225,6 +225,9 @@ fn entregar(
     if let Some(previo) = delivery::prior(root, id, &sha)? {
         return Ok(previo);
     }
+    // MAPA-DUPLICADOS-ENTREGA: warning only, before enqueue/complete so
+    // both lanes carry it; never in `--revisar` (handled above).
+    pasos::avisar_duplicados(root, &entry, &gestion, id);
     let tree = git
         .correr(&project, &["rev-parse", &format!("{sha}^{{tree}}")])
         .map_err(|e| e.to_string())?
