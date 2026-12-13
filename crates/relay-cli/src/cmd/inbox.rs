@@ -28,7 +28,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--head",
     "--comando",
 ];
-const BOOL_FLAGS: &[&str] = &["--todos", "--closers"];
+const BOOL_FLAGS: &[&str] = &["--todos", "--closers", "--silenciosos"];
 const USO: &str = "usage: relay inbox <send|leer|ack|check|retract|avisar|messages|mailboxes|reemplazar> [root ...]";
 
 type Args = crate::args::Parseados;
@@ -292,6 +292,9 @@ fn read(args: &Args, resolved: PathBuf) -> i32 {
     if args.booleans.contains("--closers") {
         return closers(&resolved, pm);
     }
+    if args.booleans.contains("--silenciosos") {
+        return silenciosos(&resolved, pm);
+    }
     match Mailbox::new(&resolved, pm).and_then(|b| b.read(args.booleans.contains("--todos"))) {
         Ok(text) => {
             crate::inbox_traza::marcar_vistos(&resolved, pm, &crate::salida::ahora_sello());
@@ -328,7 +331,23 @@ fn closers(inbox: &Path, pm: &str) -> i32 {
     0
 }
 
-/// `messages`: every row of a mailbox as JSON.
+/// `read --silenciosos`: unread ids of system senders whose class does not
+/// wake by mode (`relay_avisos::ruteo::es_silencioso`). A wake-up hook skips
+/// them: they stay unread and ride with the next message that does wake.
+fn silenciosos(inbox: &Path, pm: &str) -> i32 {
+    let mensajes = match Mailbox::new(inbox, pm).and_then(|b| b.messages()) {
+        Ok(m) => m,
+        Err(e) => return crate::salida::falla("relay inbox", &e.to_string()),
+    };
+    for m in mensajes {
+        if m.unread() && relay_avisos::ruteo::es_silencioso(&m.text, &m.sender) {
+            println!("{}", m.id);
+        }
+    }
+    0
+}
+
+/// `messages`: every row of a mailbox as JSON (RUST-93B2-HUBS-OPS B4).
 ///
 /// `relay inbox messages <root> <mailbox>` prints
 /// `{"messages":[{id,sender,sent,text,unread,epoch}]}`. `epoch` is the

@@ -6,8 +6,7 @@
 //! [`decision::plan`]; this module only gathers the store evidence, creates
 //! the session through the opencode service and binds it with
 //! [`decision::finish`]. A creation that fails during a replacement puts
-//! the previous card back: a mailbox never stays at `creating` (2026-12-10,
-//! PM-rust and two costos PMs stopped waking for hours).
+//! the previous card back: a mailbox never stays at `creating`.
 #![forbid(unsafe_code)]
 
 use crate::args::tomar_validado;
@@ -28,7 +27,8 @@ use relay_notify::mailbox::Mailbox;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
 
-use crate::inbox_relevada::{comandos, expandir, firmas, texto_usuario};
+use crate::inbox_relevada::{comandos, firmas};
+use relay_avisos::evidencia::texto_usuario;
 
 const USO: &str =
     "uso: relay wake --pm <inbox> [<buzon> [--adoptar ID | --repo R] [--reemplazar ID]]";
@@ -178,7 +178,13 @@ impl Puerto {
             let lee = comandos(&data).iter().any(|cmd| {
                 lectura.captures_iter(cmd).any(|c| {
                     let crudo = c[1].trim_matches(['"', '\'']);
-                    let ruta = Path::new(&cwd).join(expandir(crudo));
+                    let expandida = match crudo.strip_prefix("~/") {
+                        Some(resto) if let Some(casa) = relay_core::entorno::casa() => {
+                            casa.join(resto)
+                        }
+                        _ => PathBuf::from(crudo),
+                    };
+                    let ruta = Path::new(&cwd).join(expandida);
                     let nombrada = relay_core::inbox::resolve_inbox(&ruta);
                     canon(&ruta) == real || canon(&nombrada) == real
                 })
@@ -508,7 +514,7 @@ fn ejecutar(args: &[String]) -> Result<(), String> {
         reemplazar.as_deref(),
         repo.as_deref(),
     )?;
-    // The pending mail reaches the new session at once (RELEVO-SIN-WAKE).
+    // The pending mail reaches the new session at once.
     let pendiente = Mailbox::new(&root, &pm)
         .and_then(|b| b.messages())
         .is_ok_and(|ms| ms.iter().any(|m| m.unread()));

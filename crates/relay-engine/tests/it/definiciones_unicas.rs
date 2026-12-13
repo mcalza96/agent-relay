@@ -121,7 +121,6 @@ const TABLE: &[(&str, &[&str])] = &[
         "text",
         &[
             "relay-core/src/json.rs",
-            "relay-cli/src/cmd/recursos.rs",
             "relay-cli/src/cmd/stale_worktrees/ordenes.rs",
             "relay-engine/src/delivery.rs",
             "relay-engine/src/recursos.rs",
@@ -129,6 +128,14 @@ const TABLE: &[(&str, &[&str])] = &[
         ],
     ),
     ("texto_string", &[]),
+    // NR-CLI-TEXTO: the relay-cli JSON readers delegate to
+    // `relay_core::json::texto`; `texto_usuario` lives in relay-avisos and
+    // `texto_ancla` in relay-board.
+    ("texto_marcado", &[]),
+    ("text_field", &[]),
+    ("expandir", &[]),
+    ("texto_usuario", &["relay-avisos/src/evidencia.rs"]),
+    ("texto_ancla", &["relay-board/src/ancla.rs"]),
     ("es_id_dep", &[]),
     // NR-CLI-SALIDA: one output plumbing in relay-cli (`cmd/args.rs` +
     // `salida.rs`); the two `fail` copies of other domains keep their
@@ -146,6 +153,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("epoch_now", &["relay-core/src/entorno.rs"]),
     ("stamp", &[]),
     ("tz_offset_s", &[]),
+    ("_texto_para_prueba", &[]),
 ];
 
 fn workspace_root() -> PathBuf {

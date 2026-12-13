@@ -31,7 +31,11 @@ pub fn no_junit(origen: &str) -> String {
 /// the checkout of main. The legacy `.scrum.toml` of the tree rules when
 /// the versioned file is absent there; a tree with neither falls back to
 /// the checkout config (local-only projects keep today's behaviour).
-/// Returns the config and where it was read from.
+/// Returns the config and where it was read from. The tree's text parses
+/// tolerantly: keys this binary does not know yet are ignored at any depth,
+/// so a new key and the field that reads it can land in one commit
+/// (GATE-CONFIG-HEAD; the strict validation lives in a `relay-config` test
+/// over this repo's own `proyecto.toml`, run with the head's code).
 pub fn config_del_arbol(
     git: &dyn relay_git::arbol::Git,
     project: &Path,
@@ -43,8 +47,8 @@ pub fn config_del_arbol(
     ] {
         if let Ok(texto) = git.correr(project, &["show", &format!("{rev}:{ruta}")]) {
             let origen = format!("{rev}:{ruta}");
-            let config =
-                relay_config::proyecto::desde_texto(&texto, Path::new(&origen)).map_err(fail)?;
+            let config = relay_config::proyecto::desde_texto_tolerante(&texto, Path::new(&origen))
+                .map_err(fail)?;
             return Ok((config, origen));
         }
     }
