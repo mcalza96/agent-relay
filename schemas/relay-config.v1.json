@@ -191,6 +191,34 @@
       },
       "type": "object"
     },
+    "MapaCfg": {
+      "additionalProperties": false,
+      "description": "`[mapa]`: external command that builds one short code map per launch.\n\nThe core names no tool: `comando` carries the program plus its\nplaceholders (`{titulo}`, `{worktree}`, `{files}`), each substituted as a\nwhole argument, never through a shell. Without this table the launcher\nadds nothing to the prompt.",
+      "properties": {
+        "comando": {
+          "description": "Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.",
+          "type": "string"
+        },
+        "max_chars": {
+          "default": 4000,
+          "description": "Longest map body kept in the prompt, in chars (4000 when absent).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeout_s": {
+          "default": 15,
+          "description": "Hardest wait for the whole attempt (index probe plus command),\nin seconds (15 when absent).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "comando"
+      ],
+      "type": "object"
+    },
     "ProyectoConfig": {
       "additionalProperties": false,
       "description": "Config del proyecto: cada clave de hoy, estricta (M-56).\n\n`ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`\ntrae valores efectivos (defaults + declarado, aviso y caída al default\nante lo inválido, igual que `thresholds.leer`).",
@@ -330,6 +358,17 @@
               "type": "null"
             }
           ]
+        },
+        "mapa": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MapaCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[mapa]`: command that builds one code map per launch; absent\nchanges nothing (no section in the prompt)."
         },
         "maquina_transiciones": {
           "description": "MAQUINA-CONTRATO-C: the project opts in to `registrar-pr` and the\ngate requiring a valid `## Transiciones` section in delivery\nreports (`maquina_transiciones = true` in `proyecto.toml`).\nAbsent or `false` (the default) neither governs the project's\ndeliveries with the internal machine contract; only agent-relay\nitself turns it on.",

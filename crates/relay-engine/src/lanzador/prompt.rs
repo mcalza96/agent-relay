@@ -18,6 +18,8 @@ pub struct Contexto<'a> {
     pub aviso_pm: &'a str,
     /// The `dev_worktree` helper invocation.
     pub helper: &'a str,
+    /// Ready-made `## Mapa del código` body; `None` (or blank) adds nothing.
+    pub mapa: Option<&'a str>,
     /// `Some(close command)` for a read-only ticket.
     pub solo_lectura: Option<&'a str>,
 }
@@ -71,6 +73,10 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
     };
     texto = al_worktree(&texto, c.root, c.project, c.directorio);
     texto = relay_config::rutas_de_gestion(&texto, c.gestion, c.directorio);
+    if let Some(mapa) = c.mapa.map(str::trim).filter(|m| !m.is_empty()) {
+        texto.push_str("\n\n## Mapa del código\n");
+        texto.push_str(mapa);
+    }
     let (id, dir, base) = (c.id, c.directorio, c.base);
     match c.solo_lectura {
         Some(cerrar) => texto.push_str(&format!(
@@ -122,6 +128,7 @@ mod pruebas {
             base: "main",
             aviso_pm: "/s/bin/relay inbox send",
             helper: "/s/bin/relay dev_worktree",
+            mapa: None,
             solo_lectura: None,
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);

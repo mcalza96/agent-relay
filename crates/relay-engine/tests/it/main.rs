@@ -39,6 +39,7 @@ mod lanzador;
 mod lanzador_arbol;
 mod lanzador_efectos;
 mod lanzador_encolar;
+mod lanzador_mapa;
 mod lanzador_tick;
 mod lanzador_vigia;
 mod launch_check;

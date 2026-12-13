@@ -182,6 +182,36 @@ pub struct Regla {
     pub ruta: String,
 }
 
+/// `[mapa]`: external command that builds one short code map per launch.
+///
+/// The core names no tool: `comando` carries the program plus its
+/// placeholders (`{titulo}`, `{worktree}`, `{files}`), each substituted as a
+/// whole argument, never through a shell. Without this table the launcher
+/// adds nothing to the prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MapaCfg {
+    /// Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.
+    pub comando: String,
+    /// Longest map body kept in the prompt, in chars (4000 when absent).
+    #[serde(default = "mapa_max_chars")]
+    pub max_chars: u64,
+    /// Hardest wait for the whole attempt (index probe plus command),
+    /// in seconds (15 when absent).
+    #[serde(default = "mapa_timeout_s")]
+    pub timeout_s: u64,
+}
+
+/// Default `max_chars` of `[mapa]`: the ticket's example value.
+fn mapa_max_chars() -> u64 {
+    4000
+}
+
+/// Default `timeout_s` of `[mapa]`: the ticket's example value.
+fn mapa_timeout_s() -> u64 {
+    15
+}
+
 /// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3/C4).
 /// Absent table or absent key, today's values rule (30 min, 2 dev pushes,
 /// 3 identical fingerprint pushes before climbing a rung).
@@ -360,6 +390,10 @@ pub struct ProyectoConfig {
     /// C3); absent changes nothing (defaults rule).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compromiso: Option<CompromisoCfg>,
+    /// `[mapa]`: command that builds one code map per launch; absent
+    /// changes nothing (no section in the prompt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapa: Option<MapaCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -403,6 +437,7 @@ impl Default for ProyectoConfig {
             retoque: None,
             suite_dev: None,
             compromiso: None,
+            mapa: None,
             entorno_dev: BTreeMap::new(),
         }
     }
