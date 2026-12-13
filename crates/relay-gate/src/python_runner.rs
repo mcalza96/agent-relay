@@ -370,17 +370,20 @@ pub fn resolve_workers(spec: &str, env: &BTreeMap<String, String>) -> usize {
 
 /// The JUnit path declared by the project config (`junit[0]` when the
 /// project declares one report per phase). Fail-open: an unreadable
-/// config declares nothing, like the deleted adapter's reader.
+/// config declares nothing, like the deleted adapter's reader. Read
+/// tolerantly: the gate runs inside the judged tree, whose newest keys an
+/// older binary must ignore (GATE-CONFIG-HEAD).
 #[must_use]
 pub fn project_junit(project: &Path) -> Option<PathBuf> {
-    let config = relay_config::proyecto::leer(project).ok()?;
+    let config = relay_config::proyecto::leer_tolerante(project).ok()?;
     config.junit.into_iter().next().map(PathBuf::from)
 }
 
-/// The `gate_siempre` paths declared by the project config.
+/// The `gate_siempre` paths declared by the project config (tolerant read,
+/// like [`project_junit`]).
 #[must_use]
 pub fn project_always(project: &Path) -> Vec<String> {
-    match relay_config::proyecto::leer(project) {
+    match relay_config::proyecto::leer_tolerante(project) {
         Ok(config) => config.gate_siempre,
         Err(_) => Vec::new(),
     }

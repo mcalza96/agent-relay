@@ -1,7 +1,7 @@
-//! Evidence for the finished-dev notice (RUST-95): last turn, shell
-//! commands, commits and pending jobs from the opencode store (the SQL the
-//! Python driver reads), the `reported` STATUS cell, the expected artifact
-//! and the fresh-job wait. Pure reads; the pass in `terminados` decides.
+//! Evidence for the finished-dev notice: last turn, shell commands,
+//! commits and pending jobs from the opencode store, the `reported` STATUS
+//! cell, the expected artifact and the fresh-job wait. Pure reads; the pass
+//! in `terminados` decides.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -34,7 +34,7 @@ pub trait Sesiones {
 }
 
 /// The opencode store: states through `relay_harness`, turns and jobs
-/// through the same SQL the Python driver reads.
+/// through the store SQL.
 pub struct Tienda {
     db: PathBuf,
     observador: Opencode,
@@ -233,8 +233,10 @@ fn comandos(base: &Connection, sid: &str) -> Vec<(String, String)> {
     out
 }
 
-/// The user text of a stored message, accents decoded.
-fn texto_usuario(datos: &str) -> String {
+/// The user text of a stored message: a non-empty `text` wins, an empty one
+/// falls back to the `content` parts, and non-JSON reads as the raw row.
+#[must_use]
+pub fn texto_usuario(datos: &str) -> String {
     if datos.is_empty() {
         return String::new();
     }
@@ -242,7 +244,9 @@ fn texto_usuario(datos: &str) -> String {
         return datos.to_string();
     };
     if let Some(t) = v.get("text").and_then(|t| t.as_str()) {
-        return t.to_string();
+        if !t.is_empty() {
+            return t.to_string();
+        }
     }
     v.get("content")
         .and_then(|c| c.as_array())
@@ -555,4 +559,24 @@ pub fn artefacto(ticket: Option<&str>, gestion: &Path, expected: Option<&str>) -
     })
     .exists()
         || existe_glob(gestion, exp)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::texto_usuario;
+
+    #[test]
+    fn stored_user_text_reads_text_then_content_parts() {
+        assert_eq!(
+            texto_usuario(r#"{"text":"hola","content":[{"text":"x"}]}"#),
+            "hola"
+        );
+        assert_eq!(
+            texto_usuario(r#"{"text":"","content":[{"text":"a"},{"text":"b"},7]}"#),
+            "ab"
+        );
+        assert_eq!(texto_usuario("plain prompt"), "plain prompt");
+        assert_eq!(texto_usuario("[1,2]"), "");
+        assert_eq!(texto_usuario("{}"), "");
+    }
 }

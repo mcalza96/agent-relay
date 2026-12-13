@@ -489,6 +489,54 @@ fn only_an_unread_answer_that_closed_an_obligation_is_a_closer() {
     assert_eq!(closers(inbox), "");
 }
 
+#[test]
+fn silenciosos_lists_only_an_unread_system_notice_whose_class_does_not_wake() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    let root = inbox.to_string_lossy().into_owned();
+
+    let silencioso = id_of(&send(
+        inbox,
+        "motor",
+        "claude",
+        "[aviso] pedido X: PrAbierta para po {clase:resultado}",
+        None,
+    ));
+    id_of(&send(
+        inbox,
+        "motor",
+        "claude",
+        "[encargo] firma el pedido {clase:firma}",
+        None,
+    ));
+    id_of(&send(
+        inbox,
+        "PM-x",
+        "claude",
+        "[aviso] pedido X: PrAbierta para po {clase:resultado}",
+        None,
+    ));
+
+    let silenciosos = |inbox: &Path| {
+        let out = relay(
+            inbox,
+            &["inbox", "read", root.as_str(), "claude", "--silenciosos"],
+        );
+        id_of(&out)
+    };
+    // Only the system notice whose class does not wake is silent; a PM
+    // message never is, even with the same class mark.
+    assert_eq!(silenciosos(inbox), silencioso);
+
+    // Once acked it is no longer silent either: it is simply read.
+    let ack = relay(
+        inbox,
+        &["inbox", "ack", root.as_str(), "claude", silencioso.as_str()],
+    );
+    assert!(ack.status.success());
+    assert_eq!(silenciosos(inbox), "");
+}
+
 /// ENCARGO-OBJETO-CERRABLE: a gestion whose `epic-*/STATUS.md` holds the
 /// given `(ticket, state)` rows, with ticket files under
 /// `epic-test/tickets/`; `mothers` declares `(child, mother)` links through
