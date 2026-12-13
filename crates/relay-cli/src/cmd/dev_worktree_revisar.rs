@@ -1,8 +1,7 @@
 //! `relay dev_worktree revisar <id> ok|devuelve [--motivo M] [--root R]
-//! [--completo]` (MOTOR-REVISAR): the PM/PO verdict, native. Was
-//! `worktree/review.py`.
+//! [--completo]`: the PM/PO verdict, native.
 
-use crate::args::flag;
+use crate::args::{flag, flag_present};
 use relay_engine::revisar_aplicar::{revisar, Revision};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
@@ -54,7 +53,7 @@ pub fn run(args: &[String]) -> i32 {
             if let Some(m) = h.marcar {
                 println!("{m}");
             }
-            if args.iter().any(|a| a == "--completo") {
+            if flag_present(args, "--completo") {
                 println!("{}", h.fila);
             } else {
                 println!("{}", crate::dev_worktree::resumir(h.fila, Path::new(&root)));

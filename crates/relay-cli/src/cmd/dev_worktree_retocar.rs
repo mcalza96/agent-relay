@@ -1,32 +1,26 @@
-//! `relay dev_worktree retocar <root> --pedido ID` (PM-MECHANICAL-BY-CODE 3):
-//! the PM's mechanical fix-up in the request's worktree. The fix-up itself
-//! (`relay_engine::retoque::aplicar`: `[retoque] comandos`, commit with the
-//! `Retoque: <pedido>` trailer) runs here; the new head is delivered again
-//! through the request's own `dev_worktree entregar`.
+//! `relay dev_worktree retocar <root> --pedido ID`: the PM's mechanical
+//! fix-up in the request's worktree (`relay_engine::retoque::aplicar`:
+//! `[retoque] comandos`, commit with the `Retoque: <pedido>` trailer). The
+//! new head is delivered again through the request's own `dev_worktree entregar`.
 
+use crate::args::{flag, posicional};
+use relay_core::json::texto;
 use relay_engine::retoque;
 use relay_git::arbol::GitCli;
 use std::path::PathBuf;
 
 /// CLI entry: `args` start at `retocar`.
 pub fn run(args: &[String]) -> i32 {
-    let root = args
-        .iter()
-        .enumerate()
-        .skip(1)
-        .find_map(|(i, a)| (!a.starts_with("--") && args[i - 1] != "--pedido").then_some(a));
-    let pedido = args
-        .windows(2)
-        .find(|w| w[0] == "--pedido")
-        .map(|w| w[1].as_str());
+    let root = posicional(&args[1..], &["--pedido"]);
+    let pedido = flag(args, "--pedido");
     let (Some(root), Some(id)) = (root, pedido) else {
         eprintln!("uso: relay dev_worktree retocar <root> --pedido ID");
         return 2;
     };
-    let root = std::path::absolute(root).unwrap_or_else(|_| PathBuf::from(root));
+    let root = std::path::absolute(&root).unwrap_or_else(|_| PathBuf::from(&root));
     match retoque::aplicar(&root, id, &GitCli) {
         Ok(v) => {
-            let head = v.get("commit").and_then(|c| c.as_str()).unwrap_or("");
+            let head = texto(&v, "commit");
             let dir = v
                 .get("directory")
                 .and_then(|d| d.as_str())
