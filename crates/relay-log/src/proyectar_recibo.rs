@@ -21,6 +21,11 @@ use crate::{Error, TIPO_LATIDO_CHECK};
 /// File suffix of a delivered receipt (the live stage of the queue).
 pub const DELIVERY_SUFFIX: &str = ".delivery";
 
+/// File suffix of a claimed queue entry (launched, not yet delivered):
+/// the stage readers that only take claims compare the resolved
+/// `QueueEntry::suffix` against this instead of spelling it out.
+pub const CLAIM_SUFFIX: &str = ".json.claim";
+
 /// Sufijos que hoy leen los módulos Python de la cola.
 pub const SUFIJOS: [&str; 5] = [
     ".json",
@@ -401,7 +406,7 @@ pub fn recibos_con_ruta(
 
 /// Queue suffixes the launch queue readers enumerate (FUENTE-UNICA-R3),
 /// longest first so suffix stripping reads the stage, not a prefix of it.
-const QUEUE_SUFFIXES: [&str; 4] = [".json.discarded", ".json.blocked", ".json.claim", ".json"];
+const QUEUE_SUFFIXES: [&str; 4] = [".json.discarded", ".json.blocked", CLAIM_SUFFIX, ".json"];
 
 /// One launch-queue entry as [`show_queue`] answers it: name and path,
 /// plus the table `ts` of a base-backed row (or the file mtime in ISO

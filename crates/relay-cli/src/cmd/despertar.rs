@@ -132,28 +132,17 @@ fn no_leidos(inbox: &Path, buzon: &str) -> Vec<Message> {
 }
 
 /// The PM's in-flight request worktree for the post-compaction map
-/// (MAPA-COMPACTACION): the first `.lanzar/*.json.claim` naming `buzon`
-/// as PM, resolved to its managed worktree with the marker's base.
+/// (MAPA-COMPACTACION): the first claim naming `buzon` as PM, resolved
+/// to its managed worktree with the marker's base. The queue is read
+/// through `relay_log::queue_at` — the reader the engine uses for
+/// claims — never by walking `.lanzar` here.
 /// Fail-open: no claim, no worktree or no marker means no map.
 fn pedido_en_curso(inbox: &Path, buzon: &str) -> Option<(PathBuf, PathBuf, String)> {
-    let dir = inbox.join(".lanzar");
-    let mut entradas: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().ends_with(".json.claim"))
-        })
-        .collect();
-    entradas.sort();
-    for ruta in entradas {
-        let Ok(texto) = std::fs::read_to_string(&ruta) else {
+    for entrada in relay_log::queue_at(inbox) {
+        if entrada.suffix != relay_log::CLAIM_SUFFIX {
             continue;
-        };
-        let Ok(datos) = serde_json::from_str::<Value>(&texto) else {
-            continue;
-        };
+        }
+        let datos = &entrada.data;
         if datos.get("pm").and_then(Value::as_str) != Some(buzon) {
             continue;
         }
