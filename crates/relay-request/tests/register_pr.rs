@@ -222,6 +222,23 @@ fn v(
     mismo: Option<bool>,
     contiene: Option<bool>,
 ) -> Result<Option<u64>, String> {
+    vm(
+        repo, rama, dado, resuelto, pr_dato, vieja, mismo, contiene, false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn vm(
+    repo: Option<&str>,
+    rama: Option<&str>,
+    dado: Option<&str>,
+    resuelto: Option<&str>,
+    pr_dato: Option<u64>,
+    vieja: Option<bool>,
+    mismo: Option<bool>,
+    contiene: Option<bool>,
+    mergeada: bool,
+) -> Result<Option<u64>, String> {
     validar_registro(
         "delivered",
         pr_dato,
@@ -236,6 +253,7 @@ fn v(
         vieja,
         mismo,
         contiene,
+        mergeada,
         "pid",
         None,
     )
@@ -263,6 +281,28 @@ fn relevo_con_mismo_head_conserva_la_pr() {
 #[test]
 fn vieja_cerrada_sin_mergear_se_reemplaza() {
     assert_eq!(v(None, None, None, None, S7, TT, FF, TT), Ok(Some(7)));
+}
+
+// CERRAR-MERGEADA-REBASADA: una PR ya mergeada integró su head juzgado
+// como padre del merge; el head rebasado no debe contener la entrega.
+#[test]
+fn mergeada_con_head_rebasado_no_exige_linaje() {
+    assert_eq!(
+        vm(None, None, None, None, None, None, None, FF, true),
+        Ok(None)
+    );
+}
+
+// CERRAR-MERGEADA-REBASADA: una PR abierta sigue exigiendo linaje.
+#[test]
+fn abierta_sin_contener_la_entrega_se_rechaza() {
+    let Err(err) = vm(None, None, None, None, None, None, None, FF, false) else {
+        panic!("abierta sin contener se rechaza");
+    };
+    assert!(
+        err.contains("el head del PR no contiene la entrega"),
+        "{err}"
+    );
 }
 
 // Otro repositorio registrado: no se sobrescribe.

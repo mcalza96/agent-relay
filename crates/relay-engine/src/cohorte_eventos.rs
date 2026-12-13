@@ -52,6 +52,58 @@ pub fn registrar_firmada_y_encolada(
     Ok(n + m)
 }
 
+/// Records `Mergeada` for each listed order that lacks it, walking the
+/// same steps `fusionar` records for its merge (`Firmada{head}` when
+/// uncovered, `EncoladaMerge`, then `Mergeada`) through
+/// [`registrar_pedidos`]: the close of a forge-merged PR whose head was
+/// rebased owes the machine that step before `Cerrado`, and an order
+/// already `Mergeada` records nothing.
+pub fn registrar_mergeada_si_falta(
+    root: &Path,
+    pedidos: &[String],
+    head: &str,
+    actor: &str,
+    en: &str,
+) -> Result<usize, String> {
+    let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
+    let faltan: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
+        Some(base) => pedidos
+            .iter()
+            .filter(|id| !relay_log::mergeada_registrada(&base, id).unwrap_or(false))
+            .cloned()
+            .collect(),
+        None => pedidos.to_vec(),
+    };
+    if faltan.is_empty() {
+        return Ok(0);
+    }
+    let sin_firmada: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
+        Some(base) => faltan
+            .iter()
+            .filter(|id| !relay_log::firmada_cubre(&base, id, head).unwrap_or(false))
+            .cloned()
+            .collect(),
+        None => faltan.clone(),
+    };
+    registrar_pedidos(root, &sin_firmada, actor, en, |pedido, actor, en| {
+        Evento::Firmada {
+            pedido,
+            head: head_sha.clone(),
+            actor,
+            en,
+            harness: None,
+            sesion: None,
+            nota: None,
+        }
+    })?;
+    registrar_pedidos(root, &faltan, actor, en, |pedido, actor, en| {
+        Evento::EncoladaMerge { pedido, actor, en }
+    })?;
+    registrar_pedidos(root, &faltan, actor, en, |pedido, actor, en| {
+        Evento::Mergeada { pedido, actor, en }
+    })
+}
+
 /// Builds and records one event per order of PR `pr`; a step the table
 /// refuses for an order is returned as an error.
 pub fn registrar(

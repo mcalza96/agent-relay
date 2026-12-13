@@ -10,6 +10,7 @@ mod away;
 mod baseline;
 mod bases_sueltas_cli;
 mod cerrar_cli;
+mod cerrar_mergeada_rebasada;
 mod cerrar_sin_merge_cli;
 mod cerrar_tras_merge_cli;
 mod compromiso_cli;
