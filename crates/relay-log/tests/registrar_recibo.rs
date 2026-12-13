@@ -3,7 +3,8 @@
 use relay_core::ids::PedidoId;
 use relay_log::{
     conectar, mostrar_recibo, mostrar_recibos, mostrar_todos, proyectos_cola, queue_sustains,
-    registrar_latido, registrar_recibo, ruta_db, show_deliveries, show_queue, verificar,
+    recibos_con_ruta, registrar_latido, registrar_recibo, ruta_db, show_deliveries, show_queue,
+    verificar, Error,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -610,6 +611,52 @@ fn mostrar_todos_without_base_answers_files() {
             .and_then(|v| v.get("status"))
             .and_then(Value::as_str),
         Some("closed")
+    );
+}
+
+/// `1e999` passes the generated columns; `serde_json` rejects it.
+fn insertar_recibo_roto(base: &rusqlite::Connection) {
+    valor(base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('C-3', '{\"id\":\"C-3\",\"status\":1e999}', 'h', '.delivery', '2026-12-05T00:00:00Z')",
+        [],
+    ));
+}
+
+/// The table row answers; a non-JSON row stays `Error::Json`.
+#[test]
+fn mostrar_todos_invalid_json_row_is_json_error() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-roto");
+    assert!(valor(mostrar_todos(Some(&base), &raiz)).contains_key(ID));
+    insertar_recibo_roto(&base);
+    assert!(
+        matches!(mostrar_todos(Some(&base), &raiz), Err(Error::Json { .. })),
+        "invalid JSON row must stay Error::Json"
+    );
+}
+
+/// Valid rows answer sorted by path; a non-JSON row stays `Error::Json`.
+#[test]
+fn recibos_con_ruta_invalid_json_row_is_json_error() {
+    let (_temporal, raiz, base) = proyecto("delivered", COMMIT, "origen-rutas");
+    valor(base.execute(
+        "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES('A-0', '{\"id\":\"A-0\",\"status\":\"closed\"}', 'h', '.delivery', '2026-12-05T00:00:00Z')",
+        [],
+    ));
+    let filas = valor(recibos_con_ruta(Some(&base), &raiz));
+    assert_eq!(
+        filas
+            .iter()
+            .map(|(id, _, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["A-0", ID]
+    );
+    insertar_recibo_roto(&base);
+    assert!(
+        matches!(
+            recibos_con_ruta(Some(&base), &raiz),
+            Err(Error::Json { .. })
+        ),
+        "invalid JSON row must stay Error::Json"
     );
 }
 

@@ -51,6 +51,36 @@ fn a_sent_message_folds_back_verbatim() {
     assert_eq!(pr, None);
 }
 
+/// A non-JSON fact row stays `Error::Json`.
+#[test]
+fn invalid_json_fact_row_is_json_error() {
+    let (_dir, base) = mundo();
+    assert!(buzon::record_sent(
+        &base,
+        "PM-x",
+        "M-1",
+        "dev-A",
+        "uno",
+        "2026-12-08 10:00 +0000",
+        0
+    )
+    .expect("record"));
+    // `1e999`: accepted by SQLite's generated columns, rejected by `serde_json`.
+    base.execute(
+        "INSERT INTO eventos(pedido, tipo, datos, actor, ts, origen)
+         VALUES('buzon:PM-x', 'mensaje.enviado', '{\"id\":\"M-3\",\"sender\":\"dev-A\",\"text\":1e999,\"sent\":\"2026-12-08 11:00 +0000\"}', 'dev-A', '2026-12-08 11:00 +0000', 'broken:1')",
+        [],
+    )
+    .expect("seed broken row");
+    assert!(
+        matches!(
+            buzon::live(&base, "PM-x"),
+            Err(relay_log::Error::Json { .. })
+        ),
+        "invalid JSON row must stay Error::Json"
+    );
+}
+
 #[test]
 fn resend_with_same_key_records_nothing() {
     let (_dir, base) = mundo();

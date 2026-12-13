@@ -1,19 +1,18 @@
-//! Mailbox messages as events (FUENTE-UNICA-S3, plan step 3).
+//! Mailbox messages as events.
 //!
-//! Sends, acks, text annotations and archive moves are facts in the `eventos`
-//! table, keyed by mailbox in the `pedido` column. Like the `aviso`,
-//! `mandato` and `gate` facts, they never pass through the request state
-//! machine and never touch a projection: `registrar` never sees them. This
-//! module is the only writer; readers go through the fold doors below, and
-//! `relay-notify` renders the `<mailbox>.md` view from them (nobody reads the
-//! file by hand anymore).
+//! Sends, acks, text annotations and archive moves are facts in the
+//! `eventos` table, keyed by mailbox in the `pedido` column. Like the
+//! `aviso`, `mandato` and `gate` facts, they never pass through the
+//! request state machine and never touch a projection: `registrar`
+//! never sees them. This module is the only writer; readers go through
+//! the fold doors below.
 //!
 //! Event types (all under `pedido = "buzon:<mailbox>"`):
 //! - `mensaje.enviado`: one row, with sender, cell text and stamp. `vez`
 //!   disambiguates legacy duplicate ids (a pre-cut file may hold two `M-1`
 //!   rows, which `check` flags); live sends always use `vez = 0`.
-//! - `mensaje.ack`: the read stamp and actor; the first one wins, like the
-//!   old cell rewrite (re-acking a read row was a no-op).
+//! - `mensaje.ack`: the read stamp and actor; the first one wins
+//!   (re-acking a read row is a no-op).
 //! - `mensaje.anotado`: a full replacement cell text (the `reemplazar` note
 //!   and the grouped-fact suffix); the last one wins.
 //! - `mensaje.archivado`: the archive month; the row leaves the live view.
@@ -237,22 +236,15 @@ struct Fact {
 }
 
 fn facts(base: &Connection, mailbox: &str) -> Result<Vec<Fact>, Error> {
-    let mut query =
-        base.prepare("SELECT tipo, datos FROM eventos WHERE pedido = ?1 ORDER BY id")?;
-    let rows = query.query_map([key(mailbox)], |row| {
-        let kind: String = row.get(0)?;
-        let text: String = row.get(1)?;
-        Ok((kind, text))
-    })?;
-    let mut out = Vec::new();
-    for row in rows {
-        let (kind, text) = row.map_err(Error::Sql)?;
-        let data: Value = serde_json::from_str(&text).map_err(|e| Error::Json {
-            motivo: e.to_string(),
-        })?;
-        out.push(Fact { kind, data });
-    }
-    Ok(out)
+    let rows = crate::consultas::json_rows(
+        base,
+        "SELECT tipo, datos FROM eventos WHERE pedido = ?1 ORDER BY id",
+        [key(mailbox)],
+    )?;
+    Ok(rows
+        .into_iter()
+        .map(|(kind, data)| Fact { kind, data })
+        .collect())
 }
 
 /// Folds every fact of `mailbox` into rows, in numeric id order (arrival
