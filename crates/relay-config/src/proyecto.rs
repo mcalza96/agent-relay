@@ -4,7 +4,11 @@
 //! el versionado manda, `local.toml` sigue y el legacy solo rellena (con
 //! aviso cuando es la única config, igual que Python). `[project]` se aplana
 //! por archivo antes de fusionar. Un `.toml` desconocido en `.agent-relay/`
-//! es error explícito; un campo desconocido también (M-56).
+//! es error explícito; un campo desconocido también (M-56). La lectura
+//! tolerante ([`desde_texto_tolerante`], [`leer_tolerante`]) poda las claves
+//! desconocidas a cualquier profundidad antes de deserializar: es la que usa
+//! el gate sobre el árbol juzgado; la estricta sigue rigiendo `generar`, el
+//! registro y la config de la propia máquina.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -566,18 +570,209 @@ fn tabla_desde_texto(
     Ok(mapa)
 }
 
+/// The JSON Schema of [`ProyectoConfig`], generated once per process: the
+/// single source of truth for which keys the strict structs know.
+fn project_schema() -> &'static serde_json::Value {
+    static SCHEMA: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(|| {
+        serde_json::to_value(schemars::schema_for!(ProyectoConfig))
+            .unwrap_or(serde_json::Value::Null)
+    })
+}
+
+/// Follows `$ref` chains into `root`'s `$defs` (depth-bounded: a cyclic or
+/// unresolvable schema resolves to itself and pruning stops there).
+fn resolve_ref<'a>(
+    schema: &'a serde_json::Value,
+    root: &'a serde_json::Value,
+    depth: u32,
+) -> &'a serde_json::Value {
+    if depth > 32 {
+        return schema;
+    }
+    let Some(reference) = schema.get("$ref").and_then(serde_json::Value::as_str) else {
+        return schema;
+    };
+    let Some(name) = reference.strip_prefix("#/$defs/") else {
+        return schema;
+    };
+    match root.get("$defs").and_then(|defs| defs.get(name)) {
+        Some(target) => resolve_ref(target, root, depth + 1),
+        None => schema,
+    }
+}
+
+/// Flattens `anyOf`/`oneOf` branches into leaf schemas (refs resolved):
+/// `Option<T>` wraps `T` in one more `anyOf` level, so the union and the
+/// array-`items` lookup must see through nested branches.
+fn flatten_branches<'a>(
+    branches: &'a [serde_json::Value],
+    root: &'a serde_json::Value,
+    depth: u32,
+    out: &mut Vec<&'a serde_json::Value>,
+) {
+    if depth > 32 {
+        return;
+    }
+    for branch in branches {
+        let branch = resolve_ref(branch, root, 0);
+        if let Some(inner) = branch
+            .get("anyOf")
+            .or_else(|| branch.get("oneOf"))
+            .and_then(serde_json::Value::as_array)
+        {
+            flatten_branches(inner, root, depth + 1, out);
+        } else {
+            out.push(branch);
+        }
+    }
+}
+
+/// Whether an `anyOf`/`oneOf` branch keeps `key`: it declares the key, is an
+/// open map (`additionalProperties` schema or `true`), or is a schema-less
+/// catch-all. A typed scalar branch (`{"type": "string"}`) keeps nothing.
+fn branch_keeps(branch: &serde_json::Value, key: &str) -> bool {
+    if branch
+        .get("properties")
+        .and_then(|properties| properties.get(key))
+        .is_some()
+    {
+        return true;
+    }
+    match branch.get("additionalProperties") {
+        Some(additional) => additional.as_bool().unwrap_or(false) || additional.is_object(),
+        None => branch.get("properties").is_none() && branch.get("type").is_none(),
+    }
+}
+
+/// Prunes a table against the union of `anyOf`/`oneOf` branches: a key known
+/// to any object branch survives (pruned by that branch's subschema); a key
+/// no branch knows is dropped.
+fn prune_table_any_of(
+    table: &mut toml::map::Map<String, toml::Value>,
+    branches: &[&serde_json::Value],
+    root: &serde_json::Value,
+) {
+    table.retain(|key, _| branches.iter().any(|branch| branch_keeps(branch, key)));
+    for (key, value) in table.iter_mut() {
+        if let Some(sub) = branches
+            .iter()
+            .find_map(|branch| branch.get("properties").and_then(|p| p.get(key)))
+        {
+            prune_unknown_keys(value, sub, root);
+        } else if let Some(additional) = branches.iter().find_map(|branch| {
+            branch
+                .get("additionalProperties")
+                .filter(|additional| additional.is_object())
+        }) {
+            prune_unknown_keys(value, additional, root);
+        }
+    }
+}
+
+/// Prunes a table against one object schema: declared keys survive (each
+/// pruned by its subschema); under a schema-valued `additionalProperties`
+/// every other key survives too (free-form maps: role names, prices).
+fn prune_table(
+    table: &mut toml::map::Map<String, toml::Value>,
+    schema: &serde_json::Value,
+    root: &serde_json::Value,
+) {
+    let additional_schema = schema
+        .get("additionalProperties")
+        .filter(|additional| additional.is_object());
+    match (schema.get("properties"), additional_schema) {
+        (Some(properties), Some(additional)) => {
+            for (key, value) in table.iter_mut() {
+                let sub = properties.get(key).unwrap_or(additional);
+                prune_unknown_keys(value, sub, root);
+            }
+        }
+        (Some(properties), None) => {
+            table.retain(|key, _| properties.get(key).is_some());
+            for (key, value) in table.iter_mut() {
+                if let Some(sub) = properties.get(key) {
+                    prune_unknown_keys(value, sub, root);
+                }
+            }
+        }
+        (None, Some(additional)) => {
+            for (_, value) in table.iter_mut() {
+                prune_unknown_keys(value, additional, root);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Drops every key `schema` does not know, at any depth, in place. Scalars
+/// and free-form values (no `properties`, no schema `additionalProperties`)
+/// pass through untouched.
+fn prune_unknown_keys(
+    value: &mut toml::Value,
+    schema: &serde_json::Value,
+    root: &serde_json::Value,
+) {
+    let schema = resolve_ref(schema, root, 0);
+    if let Some(branches) = schema
+        .get("anyOf")
+        .or_else(|| schema.get("oneOf"))
+        .and_then(serde_json::Value::as_array)
+    {
+        let mut resolved: Vec<&serde_json::Value> = Vec::new();
+        flatten_branches(branches, root, 0, &mut resolved);
+        match value {
+            toml::Value::Table(table) => prune_table_any_of(table, &resolved, root),
+            toml::Value::Array(items) => {
+                if let Some(item_schema) = resolved.iter().find_map(|b| b.get("items")) {
+                    for item in items.iter_mut() {
+                        prune_unknown_keys(item, item_schema, root);
+                    }
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+    if let Some(all_of) = schema.get("allOf").and_then(serde_json::Value::as_array) {
+        for branch in all_of {
+            prune_unknown_keys(value, branch, root);
+        }
+        return;
+    }
+    match value {
+        toml::Value::Table(table) => prune_table(table, schema, root),
+        toml::Value::Array(items) => {
+            if let Some(item_schema) = schema.get("items") {
+                for item in items.iter_mut() {
+                    prune_unknown_keys(item, item_schema, root);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// A merged table as a config: empty is the empty config, roles are
-/// validated against `origen` and `ruta` names the file it came from.
+/// validated against `origen` and `ruta` names the file it came from. In
+/// tolerant mode unknown keys are pruned first (see [`prune_unknown_keys`]);
+/// every other failure is the strict one.
 fn config_desde_tabla(
     mapa: toml::map::Map<String, toml::Value>,
     ruta: Option<PathBuf>,
     origen: &str,
+    tolerant: bool,
 ) -> Result<ProyectoConfig, Error> {
-    if mapa.is_empty() {
+    let mut value = toml::Value::Table(mapa);
+    if tolerant {
+        let schema = project_schema();
+        prune_unknown_keys(&mut value, schema, schema);
+    }
+    if matches!(&value, toml::Value::Table(table) if table.is_empty()) {
         return Ok(ProyectoConfig::vacia());
     }
     let mut config: ProyectoConfig =
-        toml::Value::Table(mapa)
+        value
             .try_into()
             .map_err(|e: toml::de::Error| Error::TomlRoto {
                 ruta: origen.to_string(),
@@ -602,6 +797,21 @@ pub fn desde_texto(texto: &str, origen: &Path) -> Result<ProyectoConfig, Error> 
         mapa,
         Some(origen.to_path_buf()),
         &origen.display().to_string(),
+        false,
+    )
+}
+
+/// Tolerant twin of [`desde_texto`]: unknown keys are pruned at any depth
+/// before the same strict structs parse, so a judged tree that adds a key
+/// (and the field that reads it) in one commit never rejects on an older
+/// installed binary. Known keys arrive intact; type errors still fail.
+pub fn desde_texto_tolerante(texto: &str, origen: &Path) -> Result<ProyectoConfig, Error> {
+    let mapa = tabla_desde_texto(texto, origen)?;
+    config_desde_tabla(
+        mapa,
+        Some(origen.to_path_buf()),
+        &origen.display().to_string(),
+        true,
     )
 }
 
@@ -622,6 +832,18 @@ fn leer_archivo(camino: &Path) -> Result<Option<toml::map::Map<String, toml::Val
 
 /// Lector único: el versionado manda, el local sigue, el legacy rellena.
 pub fn leer(proyecto: &Path) -> Result<ProyectoConfig, Error> {
+    read_project(proyecto, false)
+}
+
+/// Tolerant twin of [`leer`]: same files and merge order, unknown keys
+/// pruned at any depth. For readers of a judged tree on disk (the gate
+/// phases run inside it); `relay generar`, registration and the machine's
+/// own checkout keep [`leer`].
+pub fn leer_tolerante(proyecto: &Path) -> Result<ProyectoConfig, Error> {
+    read_project(proyecto, true)
+}
+
+fn read_project(proyecto: &Path, tolerant: bool) -> Result<ProyectoConfig, Error> {
     let carpeta = proyecto.join(".agent-relay");
     if let Ok(entradas) = std::fs::read_dir(&carpeta) {
         let mut huerfanos = Vec::new();
@@ -667,7 +889,7 @@ pub fn leer(proyecto: &Path) -> Result<ProyectoConfig, Error> {
         .unwrap_or_else(|| proyecto.join(RUTA_CONFIG))
         .display()
         .to_string();
-    config_desde_tabla(fusionado, ruta, &origen)
+    config_desde_tabla(fusionado, ruta, &origen, tolerant)
 }
 
 /// A leading `~` expands to the home directory; anything else is literal.
