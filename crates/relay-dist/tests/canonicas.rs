@@ -22,7 +22,11 @@ fn adapters() -> tempfile::TempDir {
 #[test]
 fn only_marked_adapters_ship_hooks() {
     let d = adapters();
-    let mapa = canonicas::entradas(false, d.path());
+    let mapa = canonicas::entradas(d.path());
+    assert!(
+        !mapa.keys().any(|k| k.starts_with("scripts/")),
+        "freshness never requires Python shortcuts: {mapa:?}"
+    );
     assert!(mapa.contains_key(".opencode/plugin/guard.js"), "{mapa:?}");
     assert!(
         !mapa.keys().any(|k| k.starts_with(".mudo/")),

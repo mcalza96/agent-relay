@@ -19,10 +19,6 @@ fn adapters_vacios() -> tempfile::TempDir {
     tempfile::tempdir().expect("tempdir")
 }
 
-fn modulos() -> Vec<&'static str> {
-    entradas::ENTRADAS.to_vec()
-}
-
 fn parametros<'a>(
     project: &'a Path,
     gestion: &'a Path,
@@ -37,9 +33,7 @@ fn parametros<'a>(
         modo,
         check: false,
         replace: false,
-        auto: false,
         pyz: None,
-        modulos: &["inbox", "focus", "archivar", "gestion"],
     }
 }
 
@@ -81,50 +75,15 @@ fn ruta_binario_solo_vive_en_modo_binario() {
 }
 
 #[test]
-fn auto_solo_lo_autoriza_la_ruta_listada() {
-    let project = Path::new("/proj");
-    assert!(instalar::modo_auto_hospedado(project, "/proj"));
-    assert!(instalar::modo_auto_hospedado(project, "otro, /proj "));
-    assert!(!instalar::modo_auto_hospedado(project, "true"));
-    assert!(!instalar::modo_auto_hospedado(project, ""));
-    assert!(!instalar::modo_auto_hospedado(project, "/otro"));
-    // E4 D-8: la letra de unidad no parte la ruta.
-    assert!(instalar::modo_auto_hospedado(
-        Path::new("C:/proj"),
-        "C:/proj"
-    ));
-}
-
-#[test]
-fn stubs_de_codigo_cargan_la_skill_y_los_de_binario_ejecutan_el_pyz() {
-    let adapters = adapters_vacios();
-    let codigo = entradas::entries(Modo::Codigo, adapters.path(), adapters.path(), &modulos());
-    let binario = entradas::entries(Modo::Binario, adapters.path(), adapters.path(), &modulos());
-    let stub = &codigo["scripts/inbox.py"];
-    assert!(stub.contains("runpy"), "{stub}");
-    assert!(!stub.contains("{name}"), "{stub}");
-    assert!(!stub.contains("scripts/inbox.py"));
-    let pyz = &binario["scripts/inbox.py"];
-    assert!(pyz.contains("relay.pyz"), "{pyz}");
-    assert!(pyz.contains("relay init"), "{pyz}");
-    for nombre in ["inbox", "focus", "archivar", "gestion"] {
-        let clave = format!("scripts/{nombre}.py");
-        assert!(codigo.contains_key(&clave), "{clave}");
-        assert!(binario.contains_key(&clave), "{clave}");
-    }
-    assert_eq!(codigo["AGENTS.md"], entradas::PUNTERO);
-    assert!(codigo[".opencode/plugin/agent-relay.js"].contains("export default"));
-}
-
-#[test]
 fn plugins_son_solo_lo_de_opencode() {
     let adapters = adapters_vacios();
-    let plugins =
-        entradas::entradas_plugins(Modo::Codigo, adapters.path(), adapters.path(), &modulos());
+    let plugins = entradas::entries(adapters.path(), adapters.path());
     assert!(!plugins.keys().any(|k| k.starts_with("scripts/")));
     assert!(plugins.contains_key(".opencode/lib/scrum.js"));
     assert!(plugins.contains_key(".opencode/plugin/guard.js"));
     assert!(plugins.contains_key(".opencode/plugin/inbox.js"));
+    assert_eq!(plugins["AGENTS.md"], entradas::PUNTERO);
+    assert!(plugins[".opencode/plugin/agent-relay.js"].contains("export default"));
 }
 
 #[test]
@@ -162,7 +121,7 @@ fn instalar_escribe_y_verifica_en_dos_pasadas() {
     let hecho = instalar::instalar(&p).expect("instala");
     assert!(hecho.errores.is_empty(), "{:?}", hecho.errores);
     assert!(!hecho.escritos.is_empty());
-    assert!(project.join("scripts/inbox.py").is_file());
+    assert!(!project.join("scripts/inbox.py").exists());
     assert!(project.join(".opencode/lib/scrum.js").is_file());
     p.check = true;
     let re = instalar::instalar(&p).expect("verifica");
@@ -199,18 +158,29 @@ fn tocado_sin_replace_es_error_y_con_replace_se_reescribe() {
     let adapters = adapters_vacios();
     let mut p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
     instalar::instalar(&p).expect("instala");
-    std::fs::write(tmp.path().join("scripts/inbox.py"), "ajeno\n").expect("toca");
+    let tocado = tmp.path().join(".opencode/plugin/guard.js");
+    std::fs::write(&tocado, "ajeno\n").expect("toca");
     p.check = true;
     let marcado = instalar::instalar(&p).expect("check");
-    assert_eq!(marcado.errores, vec!["scripts/inbox.py".to_string()]);
+    assert_eq!(
+        marcado.errores,
+        vec![".opencode/plugin/guard.js".to_string()]
+    );
     p.check = false;
     let sin_reemplazo = instalar::instalar(&p).expect("sin replace");
-    assert_eq!(sin_reemplazo.errores, vec!["scripts/inbox.py".to_string()]);
+    assert_eq!(
+        sin_reemplazo.errores,
+        vec![".opencode/plugin/guard.js".to_string()]
+    );
     p.replace = true;
     let reescrito = instalar::instalar(&p).expect("replace");
     assert!(reescrito.errores.is_empty());
-    let texto = std::fs::read_to_string(tmp.path().join("scripts/inbox.py")).expect("lee");
-    assert!(texto.contains("runpy"), "{texto}");
+    let texto = std::fs::read_to_string(&tocado).expect("lee");
+    assert!(
+        texto.contains("load(") || texto.contains("Generado por relay install"),
+        "{texto}"
+    );
+    assert!(!tmp.path().join("scripts/inbox.py").exists());
 }
 
 #[test]
@@ -244,8 +214,7 @@ fn binario_exige_el_pyz() {
     p.pyz = Some(&pyz);
     let con_pyz = instalar::instalar(&p).expect("instala");
     assert!(!con_pyz.errores.iter().any(|e| e.contains("relay.pyz")));
-    let stub = std::fs::read_to_string(tmp.path().join("scripts/inbox.py")).expect("lee");
-    assert!(stub.contains("relay.pyz"), "{stub}");
+    assert!(!tmp.path().join("scripts/inbox.py").exists());
 }
 
 #[test]
@@ -290,18 +259,6 @@ fn replicas_en_la_gestion_son_error() {
         "{:?}",
         hecho.errores
     );
-}
-
-#[test]
-fn auto_no_exige_las_fuentes() {
-    let tmp = proyecto();
-    let adapters = adapters_vacios();
-    let mut p = parametros(tmp.path(), tmp.path(), adapters.path(), Modo::Codigo);
-    p.auto = true;
-    let hecho = instalar::instalar(&p).expect("instala");
-    assert!(hecho.errores.is_empty(), "{:?}", hecho.errores);
-    assert!(!tmp.path().join("scripts/inbox.py").exists());
-    assert!(tmp.path().join(".opencode/lib/scrum.js").is_file());
 }
 
 #[test]
@@ -380,10 +337,11 @@ fn atender_sirve_las_cuatro_ops() {
         "modulos": ["inbox"],
     });
     let respuesta = instalar::atender(&carga).expect("entries");
-    assert!(respuesta["entries"]["scripts/inbox.py"]
+    assert!(respuesta["entries"].get("scripts/inbox.py").is_none());
+    assert!(respuesta["entries"]["AGENTS.md"]
         .as_str()
-        .expect("stub")
-        .contains("runpy"));
+        .expect("pointer")
+        .contains("agent-relay"));
     let carga = serde_json::json!({
         "op": "dist.install",
         "project": tmp.path().to_string_lossy(),
@@ -394,7 +352,7 @@ fn atender_sirve_las_cuatro_ops() {
         "modulos": ["inbox"],
     });
     let respuesta = instalar::atender(&carga).expect("install");
-    assert!(respuesta["errores"]
+    assert!(!respuesta["errores"]
         .as_array()
         .expect("errores")
         .iter()
@@ -426,17 +384,4 @@ fn atender_lee_claves_nuevas_y_viejas() {
         instalar::atender(&nueva).expect("claves nuevas"),
         instalar::atender(&vieja).expect("claves viejas")
     );
-}
-
-#[test]
-fn entradas_codigo_y_binario_fijan_la_paridad() {
-    // Nombre fijo: el prefijo del módulo sale de la carpeta de adapters y el
-    // snapshot debe ser determinista.
-    let base = proyecto();
-    let adapters = base.path().join("adapters");
-    std::fs::create_dir_all(&adapters).expect("mkdir");
-    let mapa = entradas::entries(Modo::Codigo, &adapters, &adapters, &modulos());
-    insta::assert_debug_snapshot!("entradas_codigo", mapa);
-    let mapa = entradas::entries(Modo::Binario, &adapters, &adapters, &modulos());
-    insta::assert_debug_snapshot!("entradas_binario", mapa);
 }

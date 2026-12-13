@@ -30,10 +30,6 @@ pub const PUNTERO: &str =
 /// `core.installation._ENTRADAS_DEL_PROYECTO`).
 pub const ENTRADAS_DE_PROYECTO: &[&str] = &["AGENTS.md", "CLAUDE.md"];
 
-/// Entry names `install` writes under `scripts/` (parity with
-/// `core.layout.ENTRADAS`).
-pub const ENTRADAS: &[&str] = &["inbox", "focus", "archivar", "gestion"];
-
 /// JS loader every harness plugin shares (parity with `dist.install`).
 pub const JS_LOADER: &str = r#"// Generado por relay install. Lógica en la skill.
 import { homedir } from "node:os";
@@ -41,29 +37,6 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 const skill = process.env.SCRUM_SKILL || join(homedir(), ".agents/skills/scrum-kanban-agents");
 export const load = (file) => import(pathToFileURL(join(skill, file)).href);
-"#;
-
-/// Stub of one project entry running from source (parity with
-/// `dist.install.PY_ENTRY`; `{name}` is the entry name).
-pub const PY_ENTRY: &str = r#"#!/usr/bin/env python3
-# Generado por relay install. Lógica en la skill.
-import os as _os
-import runpy as _runpy
-import sys as _sys
-_skill = _os.environ.get("SCRUM_SKILL", _os.path.expanduser("~/.agents/skills/scrum-kanban-agents"))
-_sys.path.insert(0, _os.path.join(_skill, "scripts"))
-from core import paths as _paths
-globals().update(_runpy.run_path(str(_paths.script("{name}")), run_name=__name__))
-"#;
-
-/// Stub of one project entry running the project binary (parity with
-/// `dist.install.PY_BINARIO`, DIST-MODO).
-pub const PY_BINARIO: &str = r#"#!/usr/bin/env python3
-# Generado por relay init en modo binario. Ejecuta el binario del proyecto.
-import os as _os
-import sys as _sys
-_pyz = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "relay.pyz")
-_os.execv(_sys.executable, [_sys.executable, _pyz, "{name}", *_sys.argv[1:]])
 "#;
 
 /// Single-line entries: the pointer plus the OpenCode plugin (parity with
@@ -202,12 +175,15 @@ pub fn atender(payload: &Value) -> Result<Value, String> {
     }
 }
 
-/// How the project runs (parity with `core.config.modo_relay`).
+/// How the project runs (parity with `core.config.modo_relay`). Kept after
+/// INSTALL-SIN-ATAJOS-PY: it no longer selects a shortcut template, but it
+/// still gates the project `relay.pyz` (`ruta_binario`, binary mode) that
+/// the JS harness hooks read from the same `relay` config key at runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Modo {
-    /// Stubs load the skill sources.
+    /// The project runs from the skill sources / native binary.
     Codigo,
-    /// Stubs exec the project `relay.pyz` (DIST-MODO).
+    /// The project runs its `relay.pyz` (DIST-MODO).
     Binario,
 }
 
@@ -253,43 +229,14 @@ pub fn ruta_binario(repo: &Path, crudo: Option<&str>) -> Option<std::path::PathB
     Some(repo.join("relay.pyz"))
 }
 
-/// The full entry set: hooks plus one-liners plus per-name stubs (parity
-/// with `dist.install.entries`).
+/// The full entry set: hooks plus one-liners. No `scripts/*.py` shortcuts:
+/// the native `relay` binary offers `inbox`, `focus`, `archivar` and
+/// `gestion` itself (INSTALL-SIN-ATAJOS-PY).
 #[must_use]
-pub fn entries(
-    modo: Modo,
-    adapters_dir: &Path,
-    base: &Path,
-    modulos: &[&str],
-) -> BTreeMap<String, String> {
+pub fn entries(adapters_dir: &Path, base: &Path) -> BTreeMap<String, String> {
     let mut files = entradas_enganches(adapters_dir, base);
     files.extend(una_linea());
-    let plantilla = match modo {
-        Modo::Codigo => PY_ENTRY,
-        Modo::Binario => PY_BINARIO,
-    };
-    for name in modulos {
-        files.insert(
-            format!("scripts/{name}.py"),
-            plantilla.replace("{name}", name),
-        );
-    }
     files
-}
-
-/// Only the OpenCode entries: the JS loader plus the two plugins (parity
-/// with `dist.install.entradas_plugins`).
-#[must_use]
-pub fn entradas_plugins(
-    modo: Modo,
-    adapters_dir: &Path,
-    base: &Path,
-    modulos: &[&str],
-) -> BTreeMap<String, String> {
-    entries(modo, adapters_dir, base, modulos)
-        .into_iter()
-        .filter(|(rel, _)| !rel.starts_with("scripts/"))
-        .collect()
 }
 
 /// Project local config holding install data (parity with
