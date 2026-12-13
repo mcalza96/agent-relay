@@ -2,7 +2,10 @@
 //!
 //! Espejo de `core/config.py`, `core/roles.py`, `core/projects.py` y
 //! `core/thresholds.py`: el humano escribe el TOML, aquí solo se lee.
-//! Todo tipo que se lee de disco niega campos desconocidos (M-56).
+//! Todo tipo que se lee de disco niega campos desconocidos (M-56); the one
+//! exception is the tolerant judged-tree reader
+//! (`proyecto::desde_texto_tolerante`, `proyecto::leer_tolerante`), which
+//! prunes unknown keys at any depth before the same structs parse.
 #![forbid(unsafe_code)]
 
 pub mod cache_arbol;
@@ -14,8 +17,8 @@ pub mod rutas;
 pub mod topes;
 
 pub use proyecto::{
-    leer, project_requires_transitions, HeavyResources, LoteCfg, MapaCfg, ProyectoConfig, Regla,
-    ResourcesCfg, StrOLista, UiValor,
+    leer, leer_tolerante, project_requires_transitions, HeavyResources, LoteCfg, MapaCfg,
+    ProyectoConfig, Regla, ResourcesCfg, StrOLista, UiValor,
 };
 pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};
 pub use roles::{exigir, harness, modelo, puede, RolEntrada, ACCIONES};
