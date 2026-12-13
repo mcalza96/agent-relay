@@ -8,6 +8,9 @@
 use relay_observe::observar::indicadores::*;
 use serde_json::{json, Value};
 
+// rustfmt would expand every assertion around its long expected text
+// (117 -> ~300 lines) and break the net-negative budget (D-332).
+#[rustfmt::skip]
 fn contexto() -> Value {
     json!({
         "bloq": {
@@ -58,6 +61,7 @@ fn contexto() -> Value {
 }
 
 #[test]
+#[rustfmt::skip]
 fn indicator_outputs_match_characterization() {
     let c = contexto();
     assert_eq!(c_segundo_plano(&c), (json!(3), json!(3),
