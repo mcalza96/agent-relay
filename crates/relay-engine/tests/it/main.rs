@@ -71,6 +71,7 @@ mod ranuras;
 mod reacciones;
 mod reconciliar;
 mod recursos;
+mod recursos_build_dirs;
 mod recursos_cache;
 mod registro_completar;
 mod registro_git;
