@@ -1,10 +1,7 @@
-//! `relay` binary (RUST-94): all Python is gone, no router remains.
+//! `relay` binary.
 //!
-//! `relay --help` lists the native commands; an unknown subcommand answers
-//! the native help error (clap) and never delegates to Python.
-//!
-//! RUST-IDIOMA (RUST-44): the native surface is English only. The legacy
-//! Spanish aliases were removed; every caller uses the English names.
+//! Unknown subcommand answers native help error (clap). English surface
+//! only; no alias names route anywhere.
 #![forbid(unsafe_code)]
 use clap::{Arg, ArgAction, Command};
 
@@ -190,9 +187,8 @@ mod wake;
 #[path = "cmd/wake_pm.rs"]
 mod wake_pm;
 
-/// Local plumbing exempt from the skill freshness gate (RUST-94): the old
-/// PROPIOS never passed it, and these commands stay local and offline-safe
-/// (the commit hook, the merge driver, editor plugins).
+/// Local plumbing exempt from the skill freshness gate: these stay local
+/// and offline-safe (commit hook, merge driver, editor plugins).
 const EXENTOS_PUERTA: &[&str] = &[
     "config",
     "gate",
@@ -205,7 +201,7 @@ const EXENTOS_PUERTA: &[&str] = &[
 fn cli() -> Command {
     let mut toplevel = Command::new("relay")
         .version(env!("CARGO_PKG_VERSION"))
-        .about("Single entry point: every command runs natively (RUST-94)")
+        .about("Single entry point: every command runs natively")
         .arg_required_else_help(true);
     toplevel = toplevel.subcommand(
         Command::new("log")
@@ -222,7 +218,7 @@ fn cli() -> Command {
     );
     toplevel = toplevel.subcommand(
         Command::new("request")
-            .about("request state (native, RUST-20): transition | show | reconcile")
+            .about("request state (native): transition | show | reconcile")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -235,7 +231,7 @@ fn cli() -> Command {
     );
     toplevel = toplevel.subcommand(
         Command::new("inbox")
-            .about("buzones (nativo, RUST-30): send|leer|ack|check")
+            .about("buzones (native): send|leer|ack|check")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -246,10 +242,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // TURN-END: the Stop hook of the PO reads stdin and answers in JSON.
     toplevel = toplevel.subcommand(
         Command::new("turn-end")
-            .about("Stop hook (native, TURN-END): keep a turn that closes on a promise or with a live mandate and nothing running")
+            .about("Stop hook (native): keep a turn that closes on a promise or with a live mandate and nothing running")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -260,10 +255,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-66-PR-WATCH-SCAN: the sweep tells the PO about open PRs.
     toplevel = toplevel.subcommand(
         Command::new("pr_watch")
-            .about("tell the PO about open PRs once per head (native, RUST-66): <repo>")
+            .about("tell the PO about open PRs once per head (native): <repo>")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -274,11 +268,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // PY-CUT-OPENCODE: the auditor's read-only check of the last N minutes
-    // (native port of `adapters/opencode/control.sh`).
     toplevel = toplevel.subcommand(
         Command::new("control")
-            .about("auditor's check of the last N minutes, read-only (native, PY-CUT-OPENCODE): <repo> [minutes]")
+            .about("auditor's check of the last N minutes, read-only (native): <repo> [minutes]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -289,11 +281,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // COMPROMISO-C2: the holder's open commitments, read by the stop hook
-    // and the opencode idle plugin.
     toplevel = toplevel.subcommand(
         Command::new("compromiso")
-            .about("open commitments (native, COMPROMISO-C2): mios <inbox> --buzon B")
+            .about("open commitments (native): mios <inbox> --buzon B")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -304,10 +294,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // MANDATE-CORE: standing orders as facts of the event log.
     toplevel = toplevel.subcommand(
         Command::new("mandate")
-            .about("mandates (native, MANDATE-CORE): open|close|show --inbox DIR")
+            .about("mandates (native): open|close|show --inbox DIR")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -318,11 +307,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RESOURCES-LIFECYCLE: `recursos barrer` is native; the sweep frees the
-    // worktrees of terminal requests and of requests without a receipt.
     toplevel = toplevel.subcommand(
         Command::new("recursos")
-            .about("request resources (native, RESOURCES-LIFECYCLE): barrer [--dry-run] [--json]")
+            .about("request resources (native): barrer [--dry-run] [--json]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -333,11 +320,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-32: `avisos pasar` drains the notice outbox and expires
-    // obligations (native; the sweep calls it once per pass).
     toplevel = toplevel.subcommand(
         Command::new("avisos")
-            .about("notices from transitions (native, RUST-32): pasar")
+            .about("notices from transitions (native): pasar")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -348,10 +333,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-93B2-HUBS-OPS B3: `alarma` is native (production alarms).
     toplevel = toplevel.subcommand(
         Command::new("alarma")
-            .about("production alarms (native, RUST-93B2-HUBS-OPS): infra-interrumpida")
+            .about("production alarms (native): infra-interrumpida")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -362,11 +346,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-50: `motor` is the sleep-discounted deadline daemon (native);
-    // `tick` runs one pass, `instalar --seco` prints the single plist.
     toplevel = toplevel.subcommand(
         Command::new("motor")
-            .about("deadline daemon (native, RUST-50): [run] tick | instalar [--retirar-fondo] [--seco]")
+            .about("deadline daemon (native): [run] tick | instalar [--retirar-fondo] [--seco]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -377,9 +359,6 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-80: `panel` was native text from a photo; PANEL-SOLO-GLOBAL:
-    // the live panel is native (gathering, photo and drawing; no Python
-    // left) and draws only the global view.
     toplevel = toplevel.subcommand(
         Command::new("panel")
             .about("panel: live global view (native)")
@@ -393,11 +372,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-ANCLA: `ancla` prints the session-start anchor natively (focus
-    // text plus the pending block, same bytes as the Python command).
     toplevel = toplevel.subcommand(
         Command::new("ancla")
-            .about("session anchor (native, RUST-ANCLA): [<proyecto>]")
+            .about("session anchor (native): [<proyecto>]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -408,10 +385,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-97: `medir` es nativo (buzon y rojos-post-merge, solo lectura).
     toplevel = toplevel.subcommand(
         Command::new("maquina")
-            .about("machine contract (native, MAQUINA-CONTRATO-B): render docs/MAQUINA.md from the table")
+            .about("machine contract (native): render docs/MAQUINA.md from the table")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -422,10 +398,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-97: `medir` es nativo (buzon y rojos-post-merge, solo lectura).
     toplevel = toplevel.subcommand(
         Command::new("medir")
-            .about("mailbox and post-merge red metrics (native, RUST-97): buzon|rojos-post-merge <gestion> [...]")
+            .about("mailbox and post-merge red metrics (native): buzon|rojos-post-merge <gestion> [...]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -436,11 +411,23 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-82: `metricas` is native (read-only report of a management).
     toplevel = toplevel.subcommand(
         Command::new("metricas")
+            .about("honest metrics of a management (native): <gestion> [--dias N] [--json]")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    toplevel = toplevel.subcommand(
+        Command::new("check_report")
             .about(
-                "honest metrics of a management (native, RUST-82): <gestion> [--dias N] [--json]",
+                "report evidence blocks (native): <report> [--run] [--only N...] [--mask REGEX...]",
             )
             .disable_help_flag(true)
             .disable_version_flag(true)
@@ -452,25 +439,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-84A-1: `check_report` checks the evidence blocks of a report
-    // (native; `scripts/observe/check_report.py` deleted).
-    toplevel = toplevel.subcommand(
-        Command::new("check_report")
-            .about("report evidence blocks (native, RUST-84A-1): <report> [--run] [--only N...] [--mask REGEX...]")
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                Arg::new("resto")
-                    .num_args(0..)
-                    .allow_hyphen_values(true)
-                    .trailing_var_arg(true)
-                    .action(ArgAction::Append),
-            ),
-    );
-    // RUST-92-DIST: `dist build|publish|update` is native (part A).
     toplevel = toplevel.subcommand(
         Command::new("dist")
-            .about("distribution (native, RUST-92-DIST): build|publish|update")
+            .about("distribution (native): build|publish|update")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -483,7 +454,7 @@ fn cli() -> Command {
     );
     toplevel = toplevel.subcommand(
         Command::new("db")
-            .about("read-only event database (native, DB-CONSULTAS): pedido|ticket|pr|pendientes|esquema")
+            .about("read-only event database (native): pedido|ticket|pr|pendientes|esquema")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -494,10 +465,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // `lanzar` is native (RUST-91A-LANZADOR owns the tick loop).
     toplevel = toplevel.subcommand(
         Command::new("lanzables")
-            .about("launchables (native, RUST-52): --json [--gestion DIR]")
+            .about("launchables (native): --json [--gestion DIR]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -508,10 +478,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-55: `sesiones` is the native session registry (show|migrate).
     toplevel = toplevel.subcommand(
         Command::new("sesiones")
-            .about("session registry (native, RUST-55): show|migrate <inbox> [--json]")
+            .about("session registry (native): show|migrate <inbox> [--json]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -522,10 +491,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-55: `wake` is native: the manual wake (two args) and `--pm`.
     toplevel = toplevel.subcommand(
         Command::new("wake")
-            .about("manual wake (native, RUST-55): <inbox> <buzon> | --pm")
+            .about("manual wake (native): <inbox> <buzon> | --pm")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -536,12 +504,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // PY-CUT-SWEEP-R2: `stale_worktrees` lists or reaps the worktrees a
-    // finished request left behind (native; `scripts/sweep/stale_worktrees.py`
-    // deleted).
     toplevel = toplevel.subcommand(
         Command::new("stale_worktrees")
-            .about("stale worktree sweep (native, PY-CUT-SWEEP-R2): [repo] [--reap] [--older-than H] [--pg-root DIR] [--dry-run] [--solo-postgres]")
+            .about("stale worktree sweep (native): [repo] [--reap] [--older-than H] [--pg-root DIR] [--dry-run] [--solo-postgres]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -552,11 +517,9 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // PY-CUT-SWEEP-R2: `skill_al_dia` brings the installed skill to
-    // `origin/main` (native; `scripts/sweep/skill_sync.py` deleted).
     toplevel = toplevel.subcommand(
         Command::new("skill_al_dia")
-            .about("installed skill freshness (native, PY-CUT-SWEEP-R2): <buzon> [--forzar]")
+            .about("installed skill freshness (native): <buzon> [--forzar]")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -567,10 +530,8 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
-    // RUST-94: Python is gone, so the routed stubs are gone too. The
-    // partially-native commands without an explicit registration keep a
-    // catch-all stub; every other name answers the native clap error.
-    // (Fully explicit commands register above; `inbox` has its own.)
+    // Commands without explicit registration keep a catch-all stub; every
+    // other name answers the native clap error.
     for name in [
         "archivar",
         "away",
@@ -596,30 +557,28 @@ fn cli() -> Command {
         "verificar",
     ] {
         let texto = match name {
-            "archivar" => "archive (native, RUST-70)",
+            "archivar" => "archive (native)",
             "away" => "away mode (native)",
-            "build" => "dist alias (native, RUST-92)",
-            "config" => "project config (native, RUST-12): show|env-cache|cache-arbol",
+            "build" => "dist alias (native)",
+            "config" => "project config (native): show|env-cache|cache-arbol",
             "costo_fondo" => "background cost ledger (native)",
-            "despertar" => "wake core (native, RUST-54)",
-            "despliegue" => "deploy (native, RUST-66)",
-            "dev_worktree" => "native actions plus the native help (RUST-66, RUST-68)",
-            "estado" => {
-                "board readout (native, ESTADO-NATIVO): [INBOX|GESTION|PROYECTO] [--rol R] [--json]"
-            }
-            "focus" => "focus (native, RUST-71)",
-            "gate" => "native gate (RUST-40, RUST-41): deliver|tree-run|full|inherited",
-            "gate_cola" => "merge queue (native, RUST-42): paso|ejecutar",
-            "lanzar" => "launcher (native, RUST-91A)",
-            "pendientes" => "pending projection (native, RUST-70)",
-            "publicar" => "dist alias (native, RUST-92)",
-            "status" => "board (native, RUST-70)",
+            "despertar" => "wake core (native)",
+            "despliegue" => "deploy (native)",
+            "dev_worktree" => "native actions plus the native help",
+            "estado" => "board readout (native): [INBOX|GESTION|PROYECTO] [--rol R] [--json]",
+            "focus" => "focus (native)",
+            "gate" => "native gate: deliver|tree-run|full|inherited",
+            "gate_cola" => "merge queue (native): paso|ejecutar",
+            "lanzar" => "launcher (native)",
+            "pendientes" => "pending projection (native)",
+            "publicar" => "dist alias (native)",
+            "status" => "board (native)",
             "trinquete" => "ratchet (native)",
-            "update" => "dist alias (native, RUST-92)",
-            "generar" => "generated tree (native, RUST-94): [proyecto]",
-            "fusionar-registro" => "git merge driver (native, RUST-94): BASE OURS THEIRS [PATH]",
-            "quien" => "session mailbox (native, RUST-94): [cwd] [--sesion SID]",
-            "verificar" => "session gate (native, RUST-94): [proyecto]",
+            "update" => "dist alias (native)",
+            "generar" => "generated tree (native): [proyecto]",
+            "fusionar-registro" => "git merge driver (native): BASE OURS THEIRS [PATH]",
+            "quien" => "session mailbox (native): [cwd] [--sesion SID]",
+            "verificar" => "session gate (native): [proyecto]",
             _ => "native",
         };
         toplevel = toplevel.subcommand(
@@ -666,13 +625,9 @@ fn main() {
             .map_or(String::new(), |p| format!(" {p}"));
         format!("{canonical}{primero}")
     });
-    // PY-CUT-SWEEP-R2: layer-2 skill gate (SKILL-AL-DIA-2). The installed
-    // skill is verified before acting; a rejection stops the action with
-    // the same `relay: …` line. RUST-94 keeps the old PROPIOS exemptions
-    // for the local plumbing (`config`, `gate`, `generar`,
-    // `fusionar-registro`, `verificar`, `quien` never delegated), and the
-    // gate child (`gate_cola ejecutar`) runs from a snapshot, not the
-    // live skill.
+    // Skill freshness gate before acting, except EXENTOS_PUERTA above.
+    // Rejection stops the action with the same `relay: …` line. Gate child
+    // (`gate_cola ejecutar`) runs from a snapshot, not the live skill.
     if !EXENTOS_PUERTA.contains(&canonical) {
         let primero = matches
             .subcommand_matches(subcommand)
@@ -691,19 +646,17 @@ fn main() {
     }
 
     match canonical {
-        // RUST-21: `log import [--seco]` is native; any other `log ...` is misuse.
         "log" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(log::run(&args));
         }
-        // RUST-20: `request transition|show` is native.
         "request" => {
             let args = remaining(&matches, subcommand);
             match args.first().map(String::as_str) {
                 Some("transition") => tiempos::salir(request::transition(&args[1..])),
                 Some("show") => tiempos::salir(request::show(&args[1..])),
-                // REQUEST-STATES-CLEAN C7: `reconcile --dry-run` lists, without
-                // it projects the event state (the PO reviews the dry run first).
+                // `reconcile --dry-run` lists; without it projects event state
+                // (PO reviews the dry run first).
                 Some("reconcile") => tiempos::salir(request::reconcile(&args[1..])),
                 _ => {
                     eprintln!("usage: relay request <transition|show|reconcile> ...");
@@ -713,8 +666,7 @@ fn main() {
         }
         "gate" => {
             let args = remaining(&matches, subcommand);
-            // PY-RESIDUO-GATE-ADAPTERS: native Python unittest runner
-            // as a gate phase (`relay gate python-unittest ...`).
+            // Python unittest runner as a gate phase.
             if args.first().map(String::as_str) == Some("python-unittest") {
                 tiempos::salir(gate::python_unittest(&args[1..]));
             }
@@ -732,63 +684,50 @@ fn main() {
             }
         }
 
-        // RUST-42: `gate_cola paso|ejecutar` is native (no bridge).
         "gate_cola" => {
             let args = remaining(&matches, subcommand);
-            // GATE-PASO: the queue moves by one native step, no drainer waits.
+            // One queue step per call; no drainer waits.
             if args.first().is_some_and(|a| a == "paso") {
                 tiempos::salir(gate_paso::run(&args[1..]));
             }
-            // PY-CUT-R1A: the worker is native (dispatch over the native
-            // callees); the Python shim only execs this same binary.
             if args.first().is_some_and(|a| a == "ejecutar") {
                 tiempos::salir(gate_ejecutar::run(&args));
             }
         }
-        // RUST-55: `sesiones` is native (registry verbs).
         "sesiones" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(sesiones::run(&args));
         }
 
-        // RUST-55: `wake` is fully native; no shape routes to Python.
         "wake" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(wake::run(&args));
         }
 
-        // PANEL-SOLO-GLOBAL: `panel` is the native live global view.
         "panel" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(panel_live::run(&args));
         }
 
-        // RUST-84A-1: `check_report` is native end to end.
         "check_report" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(check_report::run(&args));
         }
-        // RESOURCES-LIFECYCLE: `recursos barrer` is native (one-time sweep).
         "recursos" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(recursos::run(&args));
         }
-        // RUST-ANCLA: `ancla` is native end to end (anchor plus block).
         "ancla" => tiempos::salir(ancla::run(&remaining(&matches, subcommand))),
-        // RUST-97: `medir` is native end to end.
         "medir" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(medir::run(&args));
         }
-        // MAQUINA-CONTRATO-B: `maquina` renders the contract doc natively.
         "maquina" => tiempos::salir(maquina::run(&remaining(&matches, subcommand))),
-        // RUST-82: `metricas` is native end to end.
         "metricas" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(metricas::run(&args));
         }
 
-        // RUST-12: `config show` is native; `gate-values` serves the shell guard.
         "config" => {
             let args = remaining(&matches, subcommand);
             if args.first().is_some_and(|a| a == "gate-values") {
@@ -804,82 +743,52 @@ fn main() {
                 tiempos::salir(config::cache_arbol(&args[1..]));
             }
         }
-        // RUST-32: `avisos pasar` is native (single call point for the sweep).
         "avisos" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(avisos::run(&args));
         }
-        // RUST-93B2-HUBS-OPS B3: `alarma` is native (no Python logic).
         "alarma" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(alarma::run(&args));
         }
-        // RUST-52: `lanzables --json` is native.
         "lanzables" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(lanzables::run(&args));
         }
-        // PY-CUT-LAUNCHER-BOARD: the background cost ledger is native
-        // (`resumen` aggregates, `anotar` appends).
         "costo_fondo" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(costo_fondo::run(&args));
         }
-        // RUST-91A-LANZADOR: the launcher consumer and its dev watcher.
         "lanzar" => tiempos::salir(lanzar::run(&remaining(&matches, subcommand))),
-        // RUST-92-DIST: `dist build|publish|update` is native (part A).
         "dist" => tiempos::salir(dist::run(&remaining(&matches, subcommand))),
-        // RUST-DIST-AWAY: `publicar|update|build` are direct aliases of the
-        // native `dist` subcommands (same flags, no logic rewritten).
         "publicar" | "update" | "build" => {
             tiempos::salir(dist::alias(canonical, &remaining(&matches, subcommand)))
         }
-        // RUST-DIST-AWAY: `away on|off|status|merge` is native (no bridge).
         "away" => tiempos::salir(away::run(&remaining(&matches, subcommand))),
-        // RUST-DIST-AWAY: `trinquete list|suite` is native (no bridge).
         "trinquete" => tiempos::salir(trinquete::run(&remaining(&matches, subcommand))),
-        // RUST-50: `motor` is native (daemon, tick, install preview).
-        // The Python background keeps running until RUST-53A retires it;
-        // both daemons own disjoint data.
         "motor" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(motor::run(&args));
         }
-        // RUST-30: `inbox send|leer|ack|check` es nativo y es el único escritor
-        // de `inbox/*.md`.
-        // Other actions (`hook`, `pending`, `registrar`, `relevada`)
-        // still live in Python and fall through to the router.
-        // `inbox lanzar` is native (RUST-91A-LANZADOR).
-        // RUST-66: `despliegue` is native (deploy.py deleted).
-        // RUST-70-STATUS: the board is native end to end.
         "status" => tiempos::salir(status::run(&remaining(&matches, subcommand))),
-        // RUST-70-STATUS: the pending projection is native (read-only).
         "pendientes" => tiempos::salir(pendientes::run(&remaining(&matches, subcommand))),
-        // ESTADO-NATIVO: the Python `estado` is gone; it maps onto `pendientes`.
         "estado" => tiempos::salir(pendientes::estado(&remaining(&matches, subcommand))),
-        // RUST-70-STATUS (RUST-71-FOCO): focus files are native.
         "focus" => tiempos::salir(focus::run(&remaining(&matches, subcommand))),
-        // RUST-70-STATUS (RUST-72-ARCHIVO): the archive is native.
         "archivar" => tiempos::salir(archivar::run(&remaining(&matches, subcommand))),
         "despliegue" => tiempos::salir(deploy::cli(&remaining(&matches, subcommand))),
-        // DB-CONSULTAS-B: `db` is native end to end (read-only queries).
         "db" => tiempos::salir(db::run(&remaining(&matches, subcommand))),
         "turn-end" => tiempos::salir(turn_end::run(&remaining(&matches, subcommand))),
         "compromiso" => tiempos::salir(compromiso::run(&remaining(&matches, subcommand))),
         "mandate" => tiempos::salir(mandate::run(&remaining(&matches, subcommand))),
         "pr_watch" => tiempos::salir(pr_watch::run(&remaining(&matches, subcommand))),
-        // PY-CUT-OPENCODE: `control` is native (control.sh deleted).
         "control" => tiempos::salir(control::run(&remaining(&matches, subcommand))),
-        // RUST-66 paso 2 (A2): `dev_worktree linea podar-remotas|sincronizar`
-        // are native; every other action routes to Python.
         "dev_worktree" => {
             let args = remaining(&matches, subcommand);
             if dev_worktree::is_native(&args) {
                 tiempos::salir(dev_worktree::run(&args));
             }
-            // DW-AYUDA-NATIVOS: a missing or unknown action answers here with
-            // the native help (every live action, one per line). Known actions
-            // still routed to Python fall through to the router below.
+            // Missing or unknown action answers with native help (every live
+            // action, one per line); known actions fall through below.
             if args.is_empty() || !dev_worktree_help::is_known(&args) {
                 let wants_help = args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h");
                 if !wants_help {
@@ -905,21 +814,15 @@ fn main() {
                 tiempos::salir(inbox::run(&args));
             }
         }
-        // PY-CUT-SWEEP-R2: `stale_worktrees` is native end to end (the sweep
-        // ports `scripts/sweep/stale_worktrees.py` whole, no Python left).
         "stale_worktrees" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(stale_worktrees::run(&args));
         }
-        // PY-CUT-SWEEP-R2: `skill_al_dia` is native end to end (fetch plus
-        // gate, then one line out). `--forzar` still advances the owning
-        // checkout first (CHECKOUT-TRAS-MERGE-MANO), best-effort.
         "skill_al_dia" => {
             let args = remaining(&matches, subcommand);
             skill_al_dia::avanzar_si_forzar(&args);
             tiempos::salir(skill_al_dia::run(&args));
         }
-        // RUST-94: the last Python commands go native with the cut.
         "generar" => {
             tiempos::salir(generar::run(&remaining(&matches, subcommand)));
         }
