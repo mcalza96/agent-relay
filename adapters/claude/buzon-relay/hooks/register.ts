@@ -162,15 +162,7 @@ export const register: Register = on => {
           cwd: e.cwd, timeoutMs: 15_000, env: entorno(sesion, buzon),
         })
         const cierran = c.exitCode === 0 ? c.stdout.split('\n').map(l => l.trim()) : []
-        // A silent system notice does not wake either: the core decides by
-        // class mode (`--silenciosos`); it stays unread for the next wake.
-        const s = await $.process.run([...argv, 'inbox', 'read', root, buzon, '--silenciosos'], {
-          cwd: e.cwd, timeoutMs: 15_000, env: entorno(sesion, buzon),
-        })
-        const silenciosos = s.exitCode === 0 ? s.stdout.split('\n').map(l => l.trim()) : []
-        const nuevos = ids.filter(
-          id => !vistos.includes(id) && !cierran.includes(id) && !silenciosos.includes(id),
-        )
+        const nuevos = ids.filter(id => !vistos.includes(id) && !cierran.includes(id))
         if (!nuevos.length || enTurno) return
         // Marca antes de submit: un prompt droppado no se repite.
         await update($, avisados, previos => ({

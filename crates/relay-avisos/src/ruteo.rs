@@ -312,14 +312,6 @@ pub fn marcado(texto: &str) -> String {
     format!("{texto} {{clase:{}}}", clase_de_aviso(texto).nombre())
 }
 
-/// Whether a message stays silent for wake-up purposes: a system sender
-/// whose class does not wake by mode (`despierta_por_modo`, fail-closed).
-/// A person or PM message is never silent by this rule.
-#[must_use]
-pub fn es_silencioso(texto: &str, sender: &str) -> bool {
-    es_sistema(sender) && !despierta_por_modo(clase_de(texto).as_deref())
-}
-
 /// `messaging.store.despierta`: does a message to a mailbox wake it?
 /// System senders follow the class mode; people and the PO, the label.
 #[must_use]
@@ -374,23 +366,5 @@ mod tests_despierta {
     #[test]
     fn system_senders_follow_the_class_mode_and_fail_closed() {
         assert!(!despierta("[encargo] sin clase", "gate-cola"));
-    }
-
-    #[test]
-    fn only_a_system_notice_whose_class_does_not_wake_is_silent() {
-        use super::es_silencioso;
-
-        assert!(es_silencioso(
-            "[aviso] pedido X: PrAbierta para po {clase:resultado}",
-            "motor",
-        ));
-        assert!(!es_silencioso(
-            "[encargo] firma el pedido {clase:firma}",
-            "motor",
-        ));
-        assert!(!es_silencioso(
-            "[aviso] pedido X: PrAbierta para po {clase:resultado}",
-            "PM-x",
-        ));
     }
 }

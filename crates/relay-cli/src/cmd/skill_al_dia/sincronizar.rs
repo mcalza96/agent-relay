@@ -12,7 +12,7 @@ const CLONE_LOCK: &str = "skill_al_dia.lock";
 /// HEAD the binary was published from (lives in the git dir, never in status).
 const BINARY_MARK: &str = "relay-bin-head";
 
-/// Lock wait bound for the blocking consumer.
+/// Lock wait bound for the blocking consumer (`_corre` timeout in Python).
 const LOCK_WAIT_SECS: u64 = 120;
 
 /// Suite marker: no real processes under the suite.
@@ -47,7 +47,7 @@ pub(crate) fn try_lock(skill: &str) -> Option<std::fs::File> {
     Some(file)
 }
 
-/// Blocking clone lock, bounded.
+/// Blocking clone lock, bounded like the Python fetch timeout.
 fn take_lock(skill: &str) -> Option<std::fs::File> {
     let deadline = SystemTime::now() + std::time::Duration::from_secs(LOCK_WAIT_SECS);
     loop {
@@ -88,7 +88,7 @@ fn note_binary(skill: &str, sha: &str) {
 /// Publish the compiled, signed binary; roll back to `viejo` on failure.
 ///
 /// In-process, so no bridge timeout can roll a slow compile back: the mark
-/// only moves after a successful publish.
+/// only moves after a successful publish, like the Python rollback.
 fn publish(skill: &str, viejo: &str) -> Result<String, String> {
     if std::env::var(SUITE_ENV).is_ok_and(|v| !v.trim().is_empty()) {
         // SUITE-SIN-HIJOS: no real processes under the suite; the mark still
@@ -101,7 +101,11 @@ fn publish(skill: &str, viejo: &str) -> Result<String, String> {
         "op": "skill.publish_binary", "skill": skill,
     })) {
         Ok(answer) => {
-            let notice = relay_core::json::texto(&answer, "notice").trim();
+            let notice = answer
+                .get("notice")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .trim();
             if !notice.is_empty() {
                 eprintln!("skill publish: {notice}");
             }
@@ -120,7 +124,7 @@ fn publish(skill: &str, viejo: &str) -> Result<String, String> {
 /// (no `build.rs`, no `include_str!` reaching out of `crates/`).
 const ENTRADAS_BINARIO: &[&str] = &["crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"];
 
-/// The new `HEAD` when the installed binary was built
+/// SKILL-AL-DIA-LIVIANO: the new `HEAD` when the installed binary was built
 /// from `viejo` and `viejo..HEAD` touches none of its inputs, so the binary
 /// is already the one this head would build. `None` means compile.
 fn sin_cambio_de_binario(skill: &str, viejo: &str) -> Option<String> {
@@ -148,8 +152,8 @@ fn real_or_ancestor(path: &Path) -> Option<PathBuf> {
 }
 
 /// Repoints `entry` to `<skill>/bin/relay` when it is a link into the skill
-/// that names anything else (an update deleted the script it named and left
-/// the entry dangling). Atomic: a sibling link renamed over it. A
+/// that names anything else (an update deleted `scripts/relay.py` and left
+/// the entry dangling, 12-11). Atomic: a sibling link renamed over it. A
 /// missing entry, a link outside the skill or a regular file is left alone.
 pub(crate) fn repoint_entry(skill: &Path, entry: &Path) -> Option<PathBuf> {
     let target = std::fs::read_link(entry).ok()?;
@@ -321,7 +325,7 @@ fn merge_omitted(path: &Path, row: &serde_json::Value) -> bool {
     true
 }
 
-/// Keep the cost log bounded.
+/// Keep the cost log bounded (same tope as the Python writer).
 fn trim_cost(path: &Path) {
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
@@ -399,7 +403,7 @@ fn verdict_line(verdict: Verdict) -> String {
     }
 }
 
-/// Post-merge advance of the installed skill, in-process:
+/// Post-merge advance of the installed skill, in-process (SKILL-TRAS-MERGE):
 /// fetch plus gate against `root` (the gestion inbox), exactly like the
 /// `skill_al_dia` command without a subprocess. Consumer mode writes the
 /// `tarea=skill` cost row because `root` is present. Best-effort: a held,
@@ -424,7 +428,7 @@ pub fn run(args: &[String]) -> i32 {
         return 0;
     }
     if let Some(bad) = args.iter().find(|a| a.starts_with('-') && *a != "--forzar") {
-        // An unknown flag is rejected, never taken as the mailbox path.
+        // `--forzar.` once passed as a mailbox path and held the skill.
         eprintln!("skill_al_dia: opción desconocida {bad:?} (solo --forzar)");
         return 2;
     }
@@ -444,9 +448,9 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     let verdict = synchronize(None, Some(&root), force, true, now_ms());
-    // Installer side: fuse the buzon-relay plugin settings into the owning
-    // project, adding the relay argv when missing. The startup check
-    // (puerta) already repaired a broken argv.
+    // BUZON-RELAY-NATIVO step 1 (installer side): fuse the buzon-relay
+    // plugin settings into the owning project, adding the relay argv when
+    // missing. The startup check (puerta) already repaired a broken argv.
     super::plugin_claude::install_for_mailbox(&root);
     println!("{}", verdict_line(verdict));
     0

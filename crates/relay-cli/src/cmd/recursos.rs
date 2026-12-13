@@ -1,4 +1,4 @@
-//! `relay recursos barrer <root> [--dry-run] [--json]`.
+//! `relay recursos barrer <root> [--dry-run] [--json]` (RESOURCES-LIFECYCLE).
 //!
 //! One-time sweep: lists every worktree with its request state and frees
 //! those whose request is terminal or has no receipt and no live process.
@@ -9,7 +9,6 @@
 #![forbid(unsafe_code)]
 
 use crate::args::flag_present;
-use relay_core::json::texto;
 use relay_engine::recursos::{
     self, live_pids_under, on_pr_registered, plan_sweep, receipt_status, receipts_by_id,
     remove_temp_dirs, request_of_worktree, terminate_under, Candidate,
@@ -20,10 +19,10 @@ use std::path::{Path, PathBuf};
 
 /// Inbox roots already known here: launches, receipts, queue and lines.
 ///
-/// The launch log stays file-side; receipts come from the
+/// The launch log stays file-side (step 6 owns it); receipts come from the
 /// table when it exists ([`relay_log::consultas::vivos`] plus one batch
 /// read), from the files otherwise through `relay_log` (no traversal and no
-/// SQL here). Queue-only (`.json`) projects without a base
+/// SQL here, FUENTE-UNICA-R1). Queue-only (`.json`) projects without a base
 /// come from [`relay_log::proyectos_cola`], the queue-side walk.
 fn projects(root: &Path) -> Vec<String> {
     let mut seen: Vec<String> = Vec::new();
@@ -54,7 +53,8 @@ fn projects(root: &Path) -> Vec<String> {
         }
     }
     for (_, ruta, v) in relay_log::receipts_with_path_at(root) {
-        // Live files only: archived receipts never counted as projects.
+        // Live files only, like the old walk: archived receipts never
+        // counted projects here.
         if ruta.parent().is_some_and(|p| p == root.join(".lanzar")) {
             add(&v);
         }
@@ -82,6 +82,10 @@ fn marker_of(dir: &Path) -> Option<Value> {
     relay_engine::delivery::marker(dir).ok()?
 }
 
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
 /// `true` unless proven pushed and integrated (fail closed). The launch
 /// entry may be gone for old requests; the receipt carries the same fields.
 fn unpushed(root: &Path, receipts: &std::collections::BTreeMap<String, Value>, id: &str) -> bool {
@@ -98,7 +102,7 @@ fn unpushed(root: &Path, receipts: &std::collections::BTreeMap<String, Value>, i
             .unwrap_or("")
     };
     let (project, branch) = (PathBuf::from(field("project")), field("branch"));
-    let base = texto(receipt, "base");
+    let base = text(receipt, "base");
     if branch.is_empty() || base.is_empty() || project.as_os_str().is_empty() {
         return true;
     }
@@ -123,12 +127,12 @@ fn apply_free_all(root: &Path, dir: &Path, id: Option<&str>) -> (String, Option<
 fn free_by_marker(dir: &Path, keep_branch: bool) -> (String, Option<String>) {
     terminate_under(dir);
     if let Some(m) = marker_of(dir) {
-        let project = PathBuf::from(texto(&m, "project"));
+        let project = PathBuf::from(text(&m, "project"));
         on_pr_registered(&project, dir);
         if let Some(id) = m.get("id").and_then(Value::as_str) {
             remove_temp_dirs(id);
         }
-        let branch = texto(&m, "branch").to_string();
+        let branch = text(&m, "branch").to_string();
         let dir_s = dir.to_string_lossy().to_string();
         let _ = GitCli.correr(&project, &["worktree", "unlock", &dir_s]);
         if GitCli
@@ -256,7 +260,7 @@ pub fn run(args: &[String]) -> i32 {
     0
 }
 
-/// `relay recursos slot <prefijos> -- <programa> [args…]`:
+/// `relay recursos slot <prefijos> -- <programa> [args…]` (RESOURCES-SLOTS):
 /// the shim's entry. A heavy call takes a machine slot, runs the program and
 /// keeps the slot until it exits; anything else runs straight through.
 fn slot(args: &[String]) -> i32 {

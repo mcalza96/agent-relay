@@ -123,13 +123,24 @@ fn covering_signature_sha(
         .map(|s| (*s).to_string())
 }
 
-/// Whether the `[estado]` line for (clase, objeto, head) already went out.
-///
-/// The consultable `estado` class keys its table by (clase, objeto, head),
-/// so the mailbox token check in `avisar` cannot see it: this is the token
-/// idempotence for it (FUENTE-UNICA-S7: no text scan of the retired file).
-fn status_notice_sent(root: &Path, objeto: &str, head: &str) -> bool {
-    relay_log::notice::state_notice_sent(root, "estado", objeto, head)
+/// Whether the `[estado]` line for `token` already went out. The
+/// consultable `estado` class writes only the constancy JSONL under
+/// the gestion, never a mailbox, so the mailbox token check in
+/// `avisar` cannot see it: this is the token idempotence for it.
+fn status_notice_sent(root: &Path, token: &str) -> bool {
+    let ruta = root
+        .parent()
+        .unwrap_or(root)
+        .join(".sesiones")
+        .join("estado-avisos.jsonl");
+    std::fs::read_to_string(ruta).is_ok_and(|t| {
+        t.lines().any(|l| {
+            serde_json::from_str::<Value>(l)
+                .ok()
+                .and_then(|v| v.get("texto").and_then(Value::as_str).map(str::to_string))
+                .is_some_and(|texto| texto.contains(token) && texto.starts_with("[estado]"))
+        })
+    })
 }
 
 /// What `avisar` touched (the first mailbox row it wrote, if any).
@@ -206,7 +217,7 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let covering = covering_signature_sha(a.root, gestion, project, pr, head, con_ui, a.git);
     let mut mid = None;
     if let Some(covering_sha) = &covering {
-        if !status_notice_sent(a.root, &objeto, head) {
+        if !status_notice_sent(a.root, &token) {
             let text = format!(
                 "[estado] signature of {} covers {}: only combines main {token}",
                 covering_sha.get(..12).unwrap_or(covering_sha),
@@ -218,8 +229,6 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
                 texto: &texto_con(&text, &prefirma),
                 ticket,
                 pr: Some(pr),
-                objeto: Some(&objeto),
-                head: Some(head),
                 ..Envio::default()
             };
             enviar(a.root, &envio, a.entorno)?;
@@ -285,8 +294,6 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
             remitente: "registrar-pr",
             texto: &texto_con(&texto, &prefirma),
             pr: Some(pr),
-            objeto: Some(&objeto),
-            head: Some(head),
             ..Envio::default()
         };
         enviar(a.root, &envio, a.entorno)?;

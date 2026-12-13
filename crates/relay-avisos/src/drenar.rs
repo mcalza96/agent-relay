@@ -5,9 +5,8 @@
 //! record progress, and the quiet ones climb the ladder (holder, technical
 //! role, owner), once per quiet stretch. Writes go through `relay-notify`,
 //! whose idempotency keys turn a resend into a no-op: running the pass N
-//! times still leaves exactly one message per key. Commit statuses land on
-//! their outbox row (`entregado_ts`); the pass writes the store only through
-//! the connections and helpers its caller hands it.
+//! times still leaves exactly one message per key. Nothing here writes to
+//! `eventos.db`; that base keeps its single writer (`relay-log`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -150,16 +149,17 @@ fn buzon_de(destinatario: &str, rama: &str, ejecutor: &dyn Ejecutor) -> String {
         .unwrap_or_else(|| mailbox_for(destinatario, rama))
 }
 
+/// Statuses already published, one outbox key per line (`eventos.db` keeps
+/// its single writer, so the ledger lives beside it).
+fn ledger(raiz: &Path) -> std::path::PathBuf {
+    raiz.join(".relay").join("estados_publicados")
+}
+
 /// Publish one commit status once; a failure leaves it for the next pass.
-/// Delivery lands on the outbox row itself (`entregado_ts`), so the next
-/// pass no longer selects it: no sidecar ledger beside the database.
-fn publicar(
-    base: &Connection,
-    cuando: &str,
-    aviso: &Aviso,
-    ejecutor: &dyn Ejecutor,
-    reporte: &mut Reporte,
-) {
+fn publicar(raiz: &Path, aviso: &Aviso, ejecutor: &dyn Ejecutor, reporte: &mut Reporte) {
+    use std::io::Write;
+    let ruta = ledger(raiz);
+    let hechos = std::fs::read_to_string(&ruta).unwrap_or_default();
     let head = aviso
         .cuerpo
         .get("head")
@@ -169,18 +169,21 @@ fn publicar(
         .cuerpo
         .get("verde")
         .and_then(serde_json::Value::as_bool);
-    let (Some(verde), false) = (verde, head.is_empty()) else {
+    let (Some(verde), false) = (
+        verde,
+        head.is_empty() || hechos.lines().any(|l| l == aviso.clave),
+    ) else {
         return;
     };
     let hecho = ejecutor
         .publicar_estado(&aviso.pedido, head, verde)
         .and_then(|()| {
-            base.execute(
-                "UPDATE outbox SET entregado_ts = ?1 WHERE clave = ?2",
-                rusqlite::params![cuando, aviso.clave],
-            )
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+            let abrir = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&ruta);
+            let escrito = abrir.and_then(|mut f| writeln!(f, "{}", aviso.clave));
+            escrito.map_err(|e| e.to_string())
         });
     let linea = match hecho {
         Ok(()) => {
@@ -301,7 +304,7 @@ pub fn pasar(
             continue;
         };
         if aviso.destinatario == relay_core::efecto::DESTINO_GITHUB {
-            publicar(base, &cuando, &aviso, ejecutor, &mut reporte);
+            publicar(raiz, &aviso, ejecutor, &mut reporte);
             continue;
         }
         let buzon = buzon_de(&aviso.destinatario, &rama, ejecutor);

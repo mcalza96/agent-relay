@@ -1,15 +1,21 @@
-//! `relay ancla [<proyecto>]`: session-start anchor.
+//! `relay ancla [<proyecto>]`: session-start anchor, natively (RUST-ANCLA).
 //!
-//! Anchor composed by `relay-board::ancla`; pending block reuses `relay
-//! pendientes` child (same binary). Failed child degrades to
-//! `[pendientes] no calculado`.
+//! The anchor (project/line/PM focus text plus `[ancla]` flags) is composed
+//! natively by `relay-board::ancla`. The pending block reuses the native
+//! `relay pendientes` as a child process (same binary): no twin module and
+//! no bridge (the strangler of PLAN 6.3, completed when RUST-70 absorbed
+//! `board/pending.py`). A failed child degrades to
+//! `[pendientes] no calculado`, exactly like the Python deadline path.
 
 use std::path::PathBuf;
 
-use relay_board::ancla::{buzon_po, focus_dir, leer, lineas_pm, raiz_pendientes, texto_turno};
+use relay_board::ancla::{
+    buzon_po, focus_dir, leer, lineas_pm, raiz_pendientes, texto_ancla, texto_turno,
+};
 use relay_board::ancla_check::revisar;
 use relay_core::entorno::{exe_real, Entorno, Sistema};
 
+/// `[pendientes]` block framing (`board/pending.py`, ANCLA-CON-PENDIENTES).
 pub const TOPE_BLOQUE_BYTES: usize = 2 * 1024;
 pub const ETIQUETA: &str = "[pendientes]";
 pub const NO_CALCULADO: &str = "[pendientes] no calculado";
@@ -20,7 +26,8 @@ fn uso() -> i32 {
     2
 }
 
-/// Head of `texto` trimmed to `tope` BYTES; tail names missing lines.
+/// Head of `texto` trimmed to `tope` BYTES; the tail names how many lines
+/// are missing (`board/pending.py::_recorta`, byte-exact).
 #[must_use]
 pub fn recorta(texto: &str, tope: usize) -> String {
     let lineas: Vec<&str> = texto.lines().collect();
@@ -55,7 +62,8 @@ pub fn recorta(texto: &str, tope: usize) -> String {
     }
 }
 
-/// `[ancla]` flags over the same files the anchor included.
+/// `[ancla]` flags over the same files the anchor included
+/// (`cli/relay.py::ancla_flags`).
 fn banderas(
     ent: &dyn Entorno,
     proyecto: &std::path::Path,
@@ -99,7 +107,7 @@ fn banderas(
     flags
 }
 
-/// Pending block via `relay pendientes` child.
+/// Pending block through the unmigrated `relay pendientes` child.
 pub(crate) fn bloque(ent: &dyn Entorno, proyecto: &std::path::Path, buzon: &str) -> String {
     let raiz = raiz_pendientes(ent, proyecto).unwrap_or_else(|_| proyecto.to_path_buf());
     let cuerpo = hijo_pendientes(&raiz, buzon);
@@ -109,9 +117,12 @@ pub(crate) fn bloque(ent: &dyn Entorno, proyecto: &std::path::Path, buzon: &str)
     }
 }
 
-/// Pending block via `relay pendientes` child. Same binary ([`exe_real`]:
-/// canonical path, so a symlinked `relay` spawns the real one). Failed
-/// child degrades to `NO_CALCULADO`.
+/// Pending block through the native `relay pendientes` child.
+///
+/// Same binary ([`exe_real`]: the canonical path, so a symlinked `relay`
+/// still spawns the real one), same argv shape as the deleted
+/// `board/pending.py`: the RUST-70 port absorbed the module, so the Python
+/// fallback has no file to exec. A failed child degrades to `NO_CALCULADO`.
 fn hijo_pendientes(raiz: &std::path::Path, buzon: &str) -> Option<String> {
     let binario = exe_real()?;
     let mut cmd = std::process::Command::new(binario);
@@ -126,6 +137,7 @@ fn hijo_pendientes(raiz: &std::path::Path, buzon: &str) -> Option<String> {
     String::from_utf8(salida.stdout).ok()
 }
 
+/// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     let mut proyecto: Option<&str> = None;
     for arg in args {
@@ -173,6 +185,12 @@ pub fn run(args: &[String]) -> i32 {
         println!("{flag}");
     }
     0
+}
+
+/// `core/turn.py::ancla_texto` over the native focus composition.
+/// Visible for tests: the non-UTF-8 focus path also matters.
+pub fn _texto_para_prueba(path: &std::path::Path, texto: &str) -> String {
+    texto_ancla(path, texto)
 }
 
 #[cfg(test)]

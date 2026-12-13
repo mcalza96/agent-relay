@@ -73,29 +73,6 @@ pub fn registrar(
     cuando: &str,
 ) -> Result<(), String> {
     let id = entry.get("id").and_then(Value::as_str).unwrap_or("");
-    // A relaunch never reuses another request's session: the new request
-    // opens its own session, so no later push, wake or resume drives the old
-    // session from the new receipt. The lookup below used to compare only
-    // rows of this same id, silently binding an already-live session id to a
-    // second request.
-    if !sid.is_empty() {
-        for otro in super::cuota::registros(root) {
-            let (oid, osesion) = (
-                otro.get("id").and_then(Value::as_str).unwrap_or(""),
-                otro.get("session").and_then(Value::as_str).unwrap_or(""),
-            );
-            if osesion == sid && !oid.is_empty() && oid != id {
-                let viva = relay_log::receipt_at(root, oid)
-                    .and_then(|r| r.get("status").and_then(Value::as_str).map(str::to_string))
-                    .is_none_or(|s| !relay_log::consultas::es_final(&s));
-                if viva {
-                    return Err(format!(
-                        "la sesión {sid} ya pertenece al pedido {oid}; el pedido {id} abre una sesión propia"
-                    ));
-                }
-            }
-        }
-    }
     let previa = super::cuota::registros(root)
         .into_iter()
         .find(|e| e.get("id").and_then(Value::as_str) == Some(id));

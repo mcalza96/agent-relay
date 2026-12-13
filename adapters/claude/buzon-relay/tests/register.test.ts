@@ -15,7 +15,6 @@ type Opciones = {
   mtime: () => number
   ids?: string[]
   closers?: string[]  // what `inbox read --closers` prints
-  silenciosos?: string[]  // what `inbox read --silenciosos` prints
   argv: unknown[][]
   avisos: string[]
   estados?: string[]
@@ -56,14 +55,6 @@ function preparar(on: any, o: Opciones) {
       return {
         value: {
           exitCode: 0, stdout: (o.closers ?? []).join('\n'), stderr: '',
-          isStdoutTruncated: false, isStderrTruncated: false,
-        },
-      }
-    }
-    if (e.argv.includes('--silenciosos')) {
-      return {
-        value: {
-          exitCode: 0, stdout: (o.silenciosos ?? []).join('\n'), stderr: '',
           isStdoutTruncated: false, isStderrTruncated: false,
         },
       }
@@ -153,44 +144,6 @@ test('An answer that closed an obligation does not wake; it rides with the next 
   await cambio($, reloj)
   expect(avisos).toHaveLength(1)
   expect(avisos[0]).toContain('PM-prueba (M-2)')
-  expect(avisos[0]).toContain('M-1 · from fixture')
-})
-
-test('A silent system notice alone does not wake', async ($, on) => {
-  const argv: unknown[][] = []
-  const avisos: string[] = []
-  let mtimeMs = 1000
-  const reloj = preparar(on, {
-    mtime: () => mtimeMs, argv, avisos, ids: ['M-1'], silenciosos: ['M-1'],
-  })
-  await $.session.start(origen)
-
-  mtimeMs = 2000
-  await cambio($, reloj)
-  expect(avisos).toEqual([])
-})
-
-test('With a silent notice and an encargo, the prompt names only the encargo', async ($, on) => {
-  const argv: unknown[][] = []
-  const avisos: string[] = []
-  let mtimeMs = 1000
-  let ids = ['M-1']
-  const reloj = preparar(on, {
-    mtime: () => mtimeMs, argv, avisos, silenciosos: ['M-1'],
-    get ids() { return ids },
-  } as Opciones)
-  await $.session.start(origen)
-
-  mtimeMs = 2000
-  await cambio($, reloj)
-  expect(avisos).toEqual([])
-
-  ids = ['M-1', 'M-2']
-  mtimeMs = 3000
-  await cambio($, reloj)
-  expect(avisos).toHaveLength(1)
-  expect(avisos[0]).toContain('PM-prueba (M-2)')
-  expect(avisos[0]).not.toContain('(M-1')
   expect(avisos[0]).toContain('M-1 · from fixture')
 })
 

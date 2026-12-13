@@ -139,7 +139,13 @@ pub(crate) fn tablero_de(gestion: &Path) -> reunir::Tablero {
         .iter()
         .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))
         .collect();
-    let procesados: BTreeSet<String> = relay_log::notice::devs_notified(&inbox);
+    let procesados: BTreeSet<String> =
+        std::fs::read_to_string(inbox.join(".lanzar").join(".aviso-dev"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
     let por_id: BTreeMap<&str, &Value> = lanzamientos
         .iter()
         .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(|id| (id, e)))

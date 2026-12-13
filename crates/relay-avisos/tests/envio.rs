@@ -2,7 +2,7 @@
 //! tests of `ruteo.enviar`: one fact groups emitters and wakes once, a read
 //! row opens a new message, a text already said is never resent, a new head
 //! replaces the unread row, no recipient goes to the owner's assistant and
-//! the consultable class only leaves the estado row.
+//! the consultable class only leaves the JSONL constancy.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_avisos::envio::{enviar, hecho_enviado, leer_hechos, Entorno, Envio};
@@ -195,7 +195,7 @@ fn the_explicit_pm_wins_and_duplicates_collapse() {
 }
 
 #[test]
-fn a_consultable_class_only_leaves_the_estado_row() {
+fn a_consultable_class_only_leaves_the_jsonl_constancy() {
     let g = tempfile::tempdir().unwrap();
     let root = g.path().join("inbox");
     std::fs::create_dir_all(&root).unwrap();
@@ -205,18 +205,12 @@ fn a_consultable_class_only_leaves_the_estado_row() {
         remitente: "mergear",
         texto: "[aviso] merge ok",
         pr: Some(7),
-        objeto: Some("o/r#7"),
-        head: Some("abc"),
         ..Envio::default()
     };
     assert_eq!(enviar(&root, &envio, &m).unwrap(), None);
     assert!(filas(&root, "claude").is_empty());
-    let base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
-    assert!(relay_log::notice::state_sent(&base, "estado", "o/r#7", "abc").unwrap());
-    assert!(
-        !g.path().join(".sesiones/estado-avisos.jsonl").exists(),
-        "the retired file stays untouched"
-    );
+    let jsonl = std::fs::read_to_string(g.path().join(".sesiones/estado-avisos.jsonl")).unwrap();
+    assert!(jsonl.contains("\"pr\":7") && jsonl.contains("merge ok"));
 }
 
 #[test]

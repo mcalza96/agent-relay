@@ -1,4 +1,4 @@
-//! `focus_revision`: the `relay focus check` flags over focus files and the board.
+//! `focus_revision` (RUST-70-STATUS): the `relay focus check` flags over focus files and the board.
 
 use std::path::{Path, PathBuf};
 
@@ -109,17 +109,7 @@ pub(crate) fn cmd_check(args: &[String]) -> i32 {
                         .or_else(|| Sistema.var("RELAY_AHORA"))
                         .unwrap_or_default();
                     let hoy_dia = hoy.get(..10).unwrap_or("2026-12-01");
-                    let dia_de = |f: &str| -> Option<i64> {
-                        let (y, m, d) = (
-                            f.get(..4)?.parse::<i64>().ok()?,
-                            f.get(5..7)?.parse::<i64>().ok()?,
-                            f.get(8..10)?.parse::<i64>().ok()?,
-                        );
-                        Some(relay_core::entorno::dias_desde_civil(y, m, d))
-                    };
-                    let edad = dia_de(nueva)
-                        .and_then(|desde| dia_de(hoy_dia).map(|hasta| hasta - desde))
-                        .unwrap_or(0);
+                    let edad = dias_entre(nueva, hoy_dia).unwrap_or(0);
                     if edad > stale_dias {
                         flags.push(format!(
                             "FLAG {}: active, but its newest directive is {edad} days old: ask the PO whether it is still active, paused, or closed",
@@ -252,4 +242,19 @@ pub(crate) fn decision_header(texto: &str, nombre: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn dias_entre(desde: &str, hasta: &str) -> Option<i64> {
+    let a = dias(desde)?;
+    let b = dias(hasta)?;
+    Some(b - a)
+}
+
+fn dias(fecha: &str) -> Option<i64> {
+    let (y, m, d) = (
+        fecha.get(..4)?.parse::<i64>().ok()?,
+        fecha.get(5..7)?.parse::<i64>().ok()?,
+        fecha.get(8..10)?.parse::<i64>().ok()?,
+    );
+    Some(relay_core::entorno::dias_desde_civil(y, m, d))
 }

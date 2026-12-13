@@ -114,10 +114,40 @@ fn avisar_listo(
         .map_err(|e| format!("delivery without [listo] notice to the PM: {e}"))
 }
 
-/// Interrupts the superseded dev's turn: the single `--detener` primitive
-/// (`dev_worktree_descartar::detener`), shared, not duplicated.
+/// Interrupts the superseded dev's turn through its harness, like the
+/// Python close did; nothing to stop when no run of `id` is alive.
 fn detener(root: &Path, id: &str, git: &dyn Git) -> Result<(), String> {
-    crate::dev_worktree_descartar::detener(root, id, git)
+    let entry = entrada(root, id, git)?;
+    if relay_harness::sesion::pids_corrida(id).is_empty() {
+        return Ok(());
+    }
+    let project = PathBuf::from(texto(&entry, "project"));
+    let harness = texto(&entry, "harness");
+    let harness = if harness.is_empty() {
+        crate::dev_worktree_integrar::harness_propio(&project)
+    } else {
+        harness.to_string()
+    };
+    if !(harness.is_empty() || harness == "opencode") {
+        return Err(format!(
+            "no se pudo detener el pedido {id}: el harness {harness} no soporta interrumpir"
+        ));
+    }
+    let sesion = texto(&entry, "session");
+    if !sesion.is_empty() {
+        let binario = relay_harness::lanzar_opencode::binario();
+        let _ = relay_harness::sesion::interrumpir_opencode(&binario, sesion);
+    }
+    relay_harness::sesion::pids_corrida(id)
+        .into_iter()
+        .for_each(relay_core::proceso::terminar_arbol);
+    if relay_harness::sesion::pids_corrida(id).is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "no se pudo detener el pedido {id}: sigue vivo; repite"
+        ))
+    }
 }
 
 /// The base the red attributes to: what main had, not the previous attempt.
@@ -225,76 +255,6 @@ pub(crate) fn rojo_de_base(
     )?))
 }
 
-/// Refuses a delivery when another live session works in this worktree: its
-/// uncommitted writes, or commits it lands here, would reach the receipt.
-/// The receipt's own session tree (children included) never counts. Names
-/// the foreign sessions and the files (`porcelain` plus `base..sha`), with
-/// the delivery refusal suffix. Without an observable store there is nothing
-/// to compare against: the dirty check in `validate` still guards.
-fn rechazar_sesion_ajena(
-    git: &dyn Git,
-    entry: &Value,
-    dir: &Path,
-    base: &str,
-    sha: &str,
-) -> Result<(), String> {
-    let sesion = texto(entry, "session").to_string();
-    let Some(tienda) = relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema)
-    else {
-        return Ok(());
-    };
-    let propias: std::collections::HashSet<String> = if sesion.is_empty() {
-        std::collections::HashSet::new()
-    } else {
-        relay_harness::sesion::arbol_sesiones(&tienda, &sesion)
-            .into_iter()
-            .collect()
-    };
-    let mismo = |otro: &str| {
-        let a = std::fs::canonicalize(otro).unwrap_or_else(|_| PathBuf::from(otro));
-        let b = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-        !otro.is_empty() && a == b
-    };
-    let ajenas: Vec<String> = relay_harness::tienda::vivas(&tienda)
-        .into_iter()
-        .filter(|v| !v.id.is_empty() && !propias.contains(&v.id))
-        .filter(|v| mismo(&v.directorio))
-        .map(|v| v.id)
-        .collect();
-    if ajenas.is_empty() {
-        return Ok(());
-    }
-    let mut archivos: Vec<String> = git
-        .correr(
-            dir,
-            &[
-                "status",
-                "--porcelain",
-                "--untracked-files=all",
-                ":!target/",
-            ],
-        )
-        .map(|salida| {
-            salida
-                .lines()
-                .filter_map(|l| l.trim_start().split_once(char::is_whitespace))
-                .map(|(_, ruta)| ruta.trim().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
-    if let Ok(salida) = git.correr(dir, &["diff", "--name-only", base, sha, "--"]) {
-        archivos.extend(salida.lines().map(|l| l.trim().to_string()));
-    }
-    archivos.retain(|a| !a.is_empty());
-    archivos.sort();
-    archivos.dedup();
-    Err(format!(
-        "entrega rechazada: la sesión {} trabaja en este worktree; retira sus cambios o interrúmpela y repite. Archivos: {}. {SUFIJO}",
-        ajenas.join(", "),
-        archivos.join(", ")
-    ))
-}
-
 /// Duplicate warning (MAPA-DUPLICADOS-ENTREGA): runs `[mapa] duplicados`
 /// over the diff and appends the outcome to the delivery report. Never
 /// refuses and never prints: a warning the gate does not judge, so the
@@ -347,7 +307,6 @@ pub(crate) fn completar(
     let dir = PathBuf::from(texto(&entry, "directory"));
     let base = texto(&entry, "base").to_string();
     let sha = delivery::resolve(&git, &project, sha)?;
-    rechazar_sesion_ajena(&git, &entry, &dir, &base, &sha)?;
     {
         let _guardia = candado_lanzar(root)?;
         let cabeza = git

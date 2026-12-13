@@ -1,11 +1,11 @@
-//! `pendientes_secciones`: the PM/PO projection sections over gathered launchables.
+//! `pendientes_secciones` (RUST-70-STATUS): the PM/PO projection sections over gathered launchables.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use relay_board::{focus, pendientes as p};
 
-use super::pendientes::{orden_drop, Abierta, Lanz};
+use super::pendientes::{edad_fila, orden_drop, Abierta, Lanz};
 
 pub(crate) fn seccion_pm(
     gestion: &Path,
@@ -45,6 +45,7 @@ pub(crate) fn seccion_pm(
 pub(crate) fn seccion_po(
     gestion: &Path,
     root: &Path,
+    _hoy: &str,
     ahora: f64,
     lanz: &[Lanz],
     filas_tab: &[(String, String, Vec<String>)],
@@ -149,31 +150,7 @@ pub(crate) fn seccion_po(
     }
     let mut lineas = vec!["PO:".to_string()];
     lineas.extend(p::lineas_oportunidades(&items, &[]));
-    // Cupo: quiet launchables over the threshold. Age is minutes since the
-    // row's Updated cell, or since the date inside its State cell.
-    let edad_de = |celdas: &[String]| -> Option<f64> {
-        let parse = |t: &str| {
-            relay_core::tiempo::parsear_estampa(t)
-                .or_else(|| relay_core::reloj::epoch_of(t).map(|e| e as f64))
-        };
-        let actual = celdas.get(6).map_or("", String::as_str).trim();
-        if !actual.is_empty() {
-            if let Some(e) = parse(actual) {
-                return Some((ahora - e) / 60.0);
-            }
-        }
-        let estado = celdas.get(3).map_or("", String::as_str);
-        let fecha = estado
-            .split_whitespace()
-            .find(|w| w.len() >= 10 && w.as_bytes()[4] == b'-' && w.as_bytes()[7] == b'-');
-        let f = fecha?;
-        let base = if f.len() == 10 {
-            format!("{f} 00:00 +0000")
-        } else {
-            f.to_string()
-        };
-        parse(&base).map(|e| (ahora - e) / 60.0)
-    };
+    // Cupo: quiet launchables over the threshold.
     let umbral = 10.0;
     let quietos: Vec<&Lanz> = lanz
         .iter()
@@ -182,7 +159,7 @@ pub(crate) fn seccion_po(
             por_ticket
                 .get(f.ticket.as_str())
                 .and_then(|r| r.first().map(|(_, c)| (*c).clone()))
-                .and_then(|c| edad_de(&c))
+                .and_then(|c| edad_fila(&c, ahora))
                 .is_some_and(|m| m > umbral)
         })
         .collect();
@@ -199,7 +176,7 @@ pub(crate) fn seccion_po(
                 .join(", ")
         ));
     }
-    // Gate queue: merge first, bug first, ts, seq.
+    // Gate queue (`records.gate_orden`: merge first, bug first, ts, seq).
     let pedidos = relay_gate::cola_io::leer(gestion).unwrap_or_default();
     let gp: Vec<p::GatePedido> = pedidos
         .iter()
@@ -221,8 +198,8 @@ pub(crate) fn seccion_po(
         })
         .collect();
     lineas.extend(p::cola_gates_lineas(&gp, ahora));
-    // Plans over derived states: a `pending` row with its delivery in main
-    // counts as `closed` here.
+    // Plans over derived states (`_filas_status` grafts `estado_derivado`):
+    // a `pending` row with its delivery in main counts as `closed` here.
     let mut planes: Vec<p::Plan> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(gestion.join("decisiones")) {
         let mut rutas: Vec<PathBuf> = rd

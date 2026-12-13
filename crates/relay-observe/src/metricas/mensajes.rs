@@ -1,11 +1,12 @@
 //! Owner-facing messages and rollback records, read from the management tree.
 //!
-//! One reader per source (`inbox/*.md`, `inbox/archivo/*.md`, the
-//! `estado_avisos` table in `eventos.db`); a notice broadcast to several
-//! mailboxes counts once (same class, stamp and first 200 characters).
+//! One reader per source (`inbox/*.md`, `inbox/archivo/*.md`,
+//! `.sesiones/estado-avisos.jsonl`); a notice broadcast to several mailboxes
+//! counts once (same class, stamp and first 200 characters).
 
 use super::fecha::Ts;
 use super::Ventana;
+use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,18 @@ pub fn subdirs(dir: &Path, prefijo: &str) -> Vec<PathBuf> {
         .unwrap_or_default();
     v.sort();
     v
+}
+
+/// JSON objects of a `.jsonl` file; bad lines are skipped.
+pub fn lineas_json(ruta: &Path) -> Vec<Value> {
+    fs::read_to_string(ruta)
+        .map(|t| {
+            t.lines()
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                .filter(Value::is_object)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn forma_fecha(s: &str) -> bool {
@@ -187,12 +200,16 @@ pub fn leer_mensajes(gestion: &Path) -> Vec<Mensaje> {
             }
         }
     }
-    // Estado constancy from the single store (FUENTE-UNICA-S7: the
-    // retired `.sesiones/estado-avisos.jsonl` moves into `eventos.db` once).
-    for (texto, ts) in relay_log::notice::estado_texts(&gestion.join("inbox")) {
+    let avisos = gestion.join(".sesiones").join("estado-avisos.jsonl");
+    for dato in lineas_json(&avisos) {
+        let texto = match dato.get("texto") {
+            None => String::new(),
+            Some(Value::String(s)) => s.clone(),
+            Some(otro) => otro.to_string(),
+        };
         for clase in [AL_DUENO, DECISION] {
             if texto.contains(&format!("[{clase}]")) {
-                a.anadir(clase, Ts::de_valor(&ts), &texto);
+                a.anadir(clase, dato.get("desde").and_then(Ts::de_valor), &texto);
             }
         }
     }

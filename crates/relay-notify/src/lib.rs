@@ -1,18 +1,20 @@
-//! Single-writer mailboxes: idempotent sends and monotonic IDs (RUST-30).
+//! Single-writer mailboxes: idempotent outbox and monotonic IDs (RUST-30).
 //!
 //! `relay-notify` is the only writer of `inbox/*.md` in this phase. It keeps
 //! the format read by JS plugins and harnesses; structurally, the `M-NNN` ID
-//! comes from the single `eventos.db` outbox (FUENTE-UNICA-S7) and the
-//! `(ticket, event, recipient)` key makes a resend idempotent.
+//! comes from a SQLite AUTOINCREMENT and the `(ticket, event, recipient)` key
+//! makes a resend idempotent.
 #![forbid(unsafe_code)]
 
 pub mod format;
 pub mod mailbox;
+pub mod outbox;
 pub(crate) mod semilla;
 pub mod sin_registro;
 
 pub use format::Message;
-pub use mailbox::{check, mailboxes, number, Key, Mailbox, SendRequest, SendResult};
+pub use mailbox::{check, mailboxes, number, Mailbox, SendRequest, SendResult};
+pub use outbox::{Key, Outbox, Reservation};
 
 /// Library errors (`anyhow` only lives in `relay-cli`).
 #[derive(Debug, thiserror::Error)]
@@ -47,6 +49,9 @@ pub enum Error {
     /// Date that follows neither `FMT` nor RFC 3339.
     #[error("unreadable date: {0}")]
     Date(String),
+    /// The inserted key could not be read back.
+    #[error("no ID for key {0}")]
+    MissingId(String),
     /// The owning root is not an inbox root: nothing was created.
     #[error("not an inbox root: {path}: {reason}")]
     NotInbox { path: String, reason: String },

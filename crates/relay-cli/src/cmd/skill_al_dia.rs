@@ -1,7 +1,14 @@
-//! Installed skill stays fresh: per-command gate (`verify`, no network),
-//! `synchronize` (fetch plus gate), `skill_al_dia` command. Decisions reuse
-//! [`relay_dist::skill`]; publish reuses `firma::atender`; `--forzar`
-//! checkout advance is best-effort before sync.
+//! The installed skill stays fresh (native `skill_al_dia`, PY-CUT-SWEEP-R2).
+//!
+//! Ports `scripts/sweep/skill_sync.py` whole: the per-command skill gate
+//! (`verify`, no network), the check-clock consumer (`synchronize`, fetch
+//! plus gate) and the `skill_al_dia` command. Decisions reuse
+//! [`relay_dist::skill`] (`decidir`, `destino`, `mds`, `texto`,
+//! `binario_viejo`); the publish reuses `firma::atender`; notices go
+//! through the native mailbox writer. The `--forzar` checkout advance below
+//! stays as it was (CHECKOUT-TRAS-MERGE-MANO). The gate-process snapshot
+//! (`instantanea`) had no Python caller left and already lives in
+//! `relay_dist::snapshot`, so it is not ported.
 
 #[path = "skill_al_dia/avisos.rs"]
 pub mod avisos;

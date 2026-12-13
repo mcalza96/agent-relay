@@ -1,5 +1,6 @@
-//! `relay despertar <inbox> <mailbox>`: the wake, natively.
+//! `relay despertar <inbox> <mailbox>`: the wake, natively (WAKE-NATIVE).
 //!
+//! Replaces `wakeup/wake.py`.
 //! One process per mailbox (a non-blocking flock), one notice per sleeping
 //! batch (the nucleus in `relay_engine::despertar`), delivery through the
 //! opencode service, confirmed by the session turning busy. Every woken id
@@ -73,7 +74,7 @@ fn pausa_niega(inbox: &Path, gestion: &Path, buzon: &str) -> bool {
 }
 
 /// Pending marks left by a busy wake: each mailbox not being woken right
-/// now gets its own `relay despertar` (event-driven).
+/// now gets its own `relay despertar` (DESPERTAR-PENDIENTE, event-driven).
 fn retomar_pendientes(inbox: &Path, propio: &str) {
     let Ok(entradas) = std::fs::read_dir(dir_pendiente(inbox)) else {
         return;
@@ -131,6 +132,14 @@ fn no_leidos(inbox: &Path, buzon: &str) -> Vec<Message> {
         .unwrap_or_default()
 }
 
+/// The static anchor of `buzon` (project + its line), without the pending block.
+fn texto_ancla(gestion: &Path, buzon: &str, linea: Option<&str>) -> Option<String> {
+    let po = relay_board::ancla::buzon_po(gestion).ok()?;
+    relay_board::ancla::texto_turno(&Sistema, gestion, buzon, linea, &po)
+        .ok()
+        .map(|t| t.trim_end().to_string())
+}
+
 /// Records one `aviso.despertado` fact per woken id (fail-open).
 fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
     let Ok(base) = relay_log::conectar(&relay_log::ruta_db(inbox)) else {
@@ -167,7 +176,8 @@ fn modelo_del_rol(gestion: &Path, buzon: &str) -> Option<String> {
 
 /// One wake attempt; returns the decision line.
 pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
-    // Token sampling runs on every pass, before the wake.
+    // PULSO-TOKENS nativo: la muestra va en cada pasada, antes del wake
+    // (donde estaba la llamada que #1424 borró de `wakeup/wake.py`).
     muestrear_tokens(inbox);
     let Some((_, sid_reg, creando, linea)) = entrada(inbox, buzon) else {
         return format!("skipped: no hay sesion {HARNESS} para {buzon} (hook+check)");
@@ -185,7 +195,7 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
     } else {
         base.con_registro(buzon, &sid_reg)
     };
-    // One compaction attempt per wake, never blocks the notice.
+    // COMPACTAR-PM-ANTES: one attempt per wake, never blocks the notice.
     let mut forzar_ancla = false;
     if !creando {
         if let Some(ctx) = base.contexto(&sid_reg) {
@@ -205,8 +215,8 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
     }
     if !creando {
         if let Some(modelo) = modelo_del_rol(&gestion, buzon) {
-            // The role's model in proyecto.toml rules the session; a failed
-            // switch never blocks the notice.
+            // DESPERTAR-MODELO: the role's model in proyecto.toml rules the
+            // session; a failed switch never blocks the notice.
             let linea = match base.fijar_modelo(&sid_reg, &modelo) {
                 Ok(false) => None,
                 Ok(true) => Some(format!("modelo {sid_reg} {modelo}")),
@@ -256,13 +266,7 @@ pub(crate) fn despertar(inbox: &Path, buzon: &str) -> String {
         let (cuerpo, ids) = aviso(&inbox_txt, buzon, &mensajes, &anun, &cola, &topes);
         *ids_vigentes.borrow_mut() = ids.clone();
         *pendiente_ancla.borrow_mut() = None;
-        // The static anchor (project + line), without the pending block.
-        let ancla = relay_board::ancla::buzon_po(&gestion).ok().and_then(|po| {
-            relay_board::ancla::texto_turno(&Sistema, &gestion, buzon, linea.as_deref(), &po)
-                .ok()
-                .map(|t| t.trim_end().to_string())
-        });
-        let Some(ancla) = ancla else {
+        let Some(ancla) = texto_ancla(&gestion, buzon, linea.as_deref()) else {
             return (cuerpo, ids);
         };
         let registro = anclas_entregadas(inbox);

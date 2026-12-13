@@ -30,7 +30,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--head",
     "--comando",
 ];
-const BOOL_FLAGS: &[&str] = &["--todos", "--closers", "--silenciosos"];
+const BOOL_FLAGS: &[&str] = &["--todos", "--closers"];
 
 struct Args {
     pos: Vec<String>,
@@ -346,9 +346,6 @@ fn read(args: &Args) -> i32 {
     if args.booleans.contains("--closers") {
         return closers(&resolved, pm);
     }
-    if args.booleans.contains("--silenciosos") {
-        return silenciosos(&resolved, pm);
-    }
     match Mailbox::new(&resolved, pm).and_then(|b| b.read(args.booleans.contains("--todos"))) {
         Ok(text) => {
             crate::inbox_traza::marcar_vistos(&resolved, pm, &bridge_now());
@@ -379,22 +376,6 @@ fn closers(inbox: &Path, pm: &str) -> i32 {
     };
     for m in mensajes {
         if m.unread() && m.text.starts_with("[respuesta]") && cierran.contains(&m.id) {
-            println!("{}", m.id);
-        }
-    }
-    0
-}
-
-/// `read --silenciosos`: unread ids of system senders whose class does not
-/// wake by mode (`relay_avisos::ruteo::es_silencioso`). A wake-up hook skips
-/// them: they stay unread and ride with the next message that does wake.
-fn silenciosos(inbox: &Path, pm: &str) -> i32 {
-    let mensajes = match Mailbox::new(inbox, pm).and_then(|b| b.messages()) {
-        Ok(m) => m,
-        Err(e) => return fail(&e.to_string()),
-    };
-    for m in mensajes {
-        if m.unread() && relay_avisos::ruteo::es_silencioso(&m.text, &m.sender) {
             println!("{}", m.id);
         }
     }

@@ -9,8 +9,8 @@
 //! allowlist EXACTLY:
 //!
 //! - `relay-notify/src/semilla.rs` — the one-time legacy importer (the only
-//!   production code that parses a pre-cut `<buzon>.md` and its `archivo/`
-//!   rows).
+//!   production code that parses a pre-cut `<buzon>.md`, its `.md.seq`
+//!   sidecar and its `archivo/` rows).
 //! - `relay-notify/src/mailbox.rs` — the single writer: it owns the live
 //!   view path (`<buzon>.md`) and appends the monthly archive views. Rows
 //!   still come from the events; the files are never read for rows.

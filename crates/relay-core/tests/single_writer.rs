@@ -19,7 +19,7 @@ use relay_core::{Actor, ArbolId, Estado, Evento, Instante, IntentoId, NumeroPr, 
 const WRITER_CRATES: &[&str] = &["relay-log"];
 
 /// Markers that an opened path is the event store, not some other sqlite file
-/// (harness session mirrors, ...).
+/// (each PM's `<pm>.avisos.db`, harness session mirrors, ...).
 const STORE_MARKERS: &[&str] = &["eventos.db", "NOMBRE_DB", "ruta_db"];
 
 fn workspace_root() -> PathBuf {

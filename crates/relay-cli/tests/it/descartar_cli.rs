@@ -7,7 +7,7 @@
 #[path = "descartar_mundo/mod.rs"]
 mod descartar_mundo;
 
-use descartar_mundo::{correr, desmarcar, en_cola, Mundo, ID};
+use descartar_mundo::{correr, en_cola, Mundo, ID};
 use serde_json::json;
 
 /// Was `DescartarPendienteTest`: a never-launched request leaves the queue
@@ -132,7 +132,7 @@ fn without_a_delivery_the_worktree_and_branch_go_and_the_receipt_says_discarded(
 #[test]
 fn an_unobserved_session_refuses_and_keeps_the_worktree() {
     let m = Mundo::nuevo();
-    desmarcar(&m.root);
+    std::fs::remove_file(m.root.join(".lanzar").join(".aviso-dev")).unwrap();
     let (code, _, err) = m.descartar(ID, "premisa-falsa");
     assert_eq!(code, 2);
     assert!(err.contains("terminada/idle"), "{err}");
@@ -205,7 +205,7 @@ fn a_legacy_minimal_receipt_without_a_worktree_is_discarded() {
         .unwrap();
     };
     let m = Mundo::nuevo();
-    desmarcar(&m.root);
+    std::fs::remove_file(m.root.join(".lanzar").join(".aviso-dev")).unwrap();
     let d = m.dir.to_string_lossy().to_string();
     correr(&m.app, "git", &["worktree", "remove", "--force", &d]);
     let main = format!("{}:refs/heads/main", m.tip);
@@ -239,7 +239,7 @@ fn a_legacy_minimal_receipt_without_a_worktree_is_discarded() {
     );
 
     let kept = Mundo::nuevo();
-    desmarcar(&kept.root);
+    std::fs::remove_file(kept.root.join(".lanzar").join(".aviso-dev")).unwrap();
     minimo(&kept);
     let (code, _, err) = kept.descartar(ID, "premisa-falsa");
     assert_eq!(code, 0, "{err}");
@@ -300,7 +300,7 @@ fn closed_verified_or_integrated_deliveries_are_refused() {
 #[test]
 fn a_refused_discard_still_frees_declared_build_dirs() {
     let m = Mundo::nuevo();
-    desmarcar(&m.root);
+    std::fs::remove_file(m.root.join(".lanzar").join(".aviso-dev")).unwrap();
     std::fs::create_dir_all(m.app.join(".agent-relay")).unwrap();
     std::fs::write(
         m.app.join(".agent-relay").join("proyecto.toml"),
@@ -323,7 +323,7 @@ fn a_refused_discard_still_frees_declared_build_dirs() {
     // Without `[resources]` the same refusal still frees the fixed `target/`,
     // keeping code and worktree (DESCARTE-LIBERA-TARGET).
     let intacto = Mundo::nuevo();
-    desmarcar(&intacto.root);
+    std::fs::remove_file(intacto.root.join(".lanzar").join(".aviso-dev")).unwrap();
     std::fs::create_dir_all(intacto.dir.join("target")).unwrap();
     std::fs::write(intacto.dir.join("target").join("blob.o"), b"output").unwrap();
     std::fs::write(intacto.dir.join("kept.rs"), b"tracked").unwrap();
@@ -339,7 +339,7 @@ fn a_refused_discard_still_frees_declared_build_dirs() {
     // Absolute and `..` declarations never leave the worktree; other
     // undeclared output stays, but the fixed `target/` still goes.
     let escapes = Mundo::nuevo();
-    desmarcar(&escapes.root);
+    std::fs::remove_file(escapes.root.join(".lanzar").join(".aviso-dev")).unwrap();
     std::fs::create_dir_all(escapes.app.join(".agent-relay")).unwrap();
     std::fs::write(
         escapes.app.join(".agent-relay").join("proyecto.toml"),

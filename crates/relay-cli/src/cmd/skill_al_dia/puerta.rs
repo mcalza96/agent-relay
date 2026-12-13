@@ -6,13 +6,13 @@ use super::rutas::skill_dir;
 use super::sincronizar::{advance_skill, binary_mark, recompile, try_lock};
 use relay_git::{Git, GitCli};
 
-/// Short ref the skill follows.
+/// Short ref the skill follows (`core/main.py REMOTO`).
 const REMOTE: &str = "origin/main";
 
-/// Expected local branch.
+/// Expected local branch (`core/main.py NOMBRE`).
 pub(crate) const EXPECTED_BRANCH: &str = "main";
 
-/// Stuck-skill warning.
+/// Stuck-skill warning, same text as the Python gate.
 const STUCK_TEMPLATE: &str =
     "[bloqueo] skill atrasada en {behind} commits y no se puede avanzar: {detail}";
 
@@ -33,8 +33,9 @@ pub struct Verdict {
     pub rejection: Option<String>,
     /// Cost row label (`al día`, `avanzó …`, `bloqueado: …`, …).
     pub cost: String,
-    /// Whether the cost row was recorded: only then does the command print
-    /// `cost`; otherwise it falls back to `skill al día`.
+    /// Whether the cost row was recorded (`salida["resultado"]` in Python):
+    /// only then does the command print `cost`; otherwise it falls back to
+    /// `skill al día` like `main()` (`rechazo or salida.get(...) or ...`).
     pub row_set: bool,
 }
 
@@ -111,9 +112,10 @@ pub(crate) fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> V
             return unset();
         }
     };
-    // A stored relay argv naming a file that no longer exists is fused back
-    // to the native binary here, at startup, and said on stderr. Best-effort:
-    // it never changes the verdict.
+    // BUZON-RELAY-NATIVO step 2: a stored relay argv naming a file that no
+    // longer exists (the deleted scripts/relay.py) is fused back to the
+    // native binary here, at startup, and said on stderr. Best-effort: it
+    // never changes the verdict.
     if let Some(notice) = super::plugin_claude::repair_broken(skill, mailbox) {
         eprintln!("skill_al_dia: {notice}");
     }
@@ -133,7 +135,11 @@ pub(crate) fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> V
         payload["marca"] = marca.into();
     }
     let answer = relay_dist::skill::atender(&payload).unwrap_or(serde_json::Value::Null);
-    match relay_core::json::texto(&answer, "decision") {
+    match answer
+        .get("decision")
+        .and_then(|d| d.as_str())
+        .unwrap_or("")
+    {
         "al_dia" => {
             if answer
                 .get("recompilar")
@@ -159,8 +165,12 @@ pub(crate) fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> V
         }
         "silencio" => held(None, "al día"),
         "rechazo" => {
-            let cause = relay_core::json::texto(&answer, "causa");
-            let message = relay_core::json::texto(&answer, "mensaje").to_string();
+            let cause = answer.get("causa").and_then(|c| c.as_str()).unwrap_or("");
+            let message = answer
+                .get("mensaje")
+                .and_then(|m| m.as_str())
+                .map(str::to_string)
+                .unwrap_or_default();
             warn_blocked(mailbox, &message, Some(&foto.remote));
             held(
                 if message.is_empty() {
@@ -223,7 +233,7 @@ pub fn verify(skill: Option<&str>, mailbox: Option<&str>, force: bool) -> Verdic
             return unset();
         }
     };
-    // Another process is advancing it: go.
+    // Another process is advancing it: go, like the Python gate.
     let _held = match try_lock(&skill) {
         Some(f) => f,
         None => {

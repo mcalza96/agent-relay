@@ -7,8 +7,8 @@
 //! / an artifact without it mean unhanded work, otherwise nothing was
 //! delivered. The send carries object `ticket:<T>`, so the T1e machine
 //! reminds and the T1f/S1 rules close it on relaunch, discard or delivery.
-//! Dedup lives in the `aviso_dev` table of `eventos.db` (FUENTE-UNICA-S7):
-//! a failed send stays unmarked, so the next pass retries it.
+//! Dedup reuses `.aviso-dev` (one sid per line, the file the Python reap
+//! reads); a failed send stays in `.aviso-pendiente` for the next pass.
 //! Evidence reads live in `evidencia`, worktree cleanup in `limpieza`.
 
 use std::collections::HashSet;
@@ -25,6 +25,10 @@ use crate::Error;
 
 /// Who sends the finished-dev notices.
 pub const REMITENTE: &str = "lanzador";
+/// Dedup of finished devs, one sid per line, shared with the Python reap.
+const AVISO_DEV: &str = ".aviso-dev";
+/// Sids whose send failed: retried on the next pass.
+const AVISO_PENDIENTE: &str = ".aviso-pendiente";
 
 /// One launch log row (`<inbox>/.lanzar/log`, one JSON per line).
 #[derive(Debug, Clone)]
@@ -177,9 +181,74 @@ impl Destino for Buzones<'_> {
     }
 }
 
+/// Sids in a one-per-line dedup file (a missing file reads empty).
+fn leer_marcas(ruta: &Path) -> HashSet<String> {
+    std::fs::read_to_string(ruta)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// Adds `sid` under an exclusive lock (the lock the Python writers take).
+fn anotar(ruta: &Path, sid: &str) {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    if ruta
+        .parent()
+        .is_some_and(|d| std::fs::create_dir_all(d).is_err())
+    {
+        return;
+    }
+    let Ok(mut arch) = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(ruta)
+    else {
+        return;
+    };
+    if arch.lock().is_err() {
+        return;
+    }
+    let mut viejo = String::new();
+    let _ = arch.read_to_string(&mut viejo);
+    if !viejo.lines().any(|l| l.trim() == sid) {
+        let _ = arch.seek(SeekFrom::End(0));
+        let _ = writeln!(arch, "{sid}");
+    }
+    let _ = arch.unlock();
+}
+
+/// Drops `sid` from a dedup file, locked.
+fn desanotar(ruta: &Path, sid: &str) {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let Ok(mut arch) = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(ruta)
+    else {
+        return;
+    };
+    if arch.lock().is_err() {
+        return;
+    }
+    let mut viejo = String::new();
+    let _ = arch.read_to_string(&mut viejo);
+    let quedan: Vec<&str> = viejo.lines().filter(|l| l.trim() != sid).collect();
+    let _ = arch.seek(SeekFrom::Start(0));
+    let _ = arch.set_len(0);
+    for l in quedan {
+        let _ = writeln!(arch, "{l}");
+    }
+    let _ = arch.unlock();
+}
+
 /// One pass over the finished devs: a notice per dev that ended silent.
 pub fn pasar_terminados(
-    base: &Connection,
     raiz: &Path,
     ahora_ms: i64,
     sesiones: &dyn Sesiones,
@@ -195,6 +264,7 @@ pub fn pasar_terminados(
     let tope = tope_job_ms(raiz);
     let cuando = relay_core::fmt_cuando(ahora_ms.div_euclid(1000));
     let dia = cuando.get(..10).unwrap_or(&cuando).to_string();
+    let cola = raiz.join(".lanzar");
     // FUENTE-UNICA-R3 item 14: handed over means a `.delivery` document in
     // the single relay-log enumeration (table rows plus live/archived file
     // gaps), never a hand-built `{p}.delivery` path here. The launch log
@@ -206,13 +276,7 @@ pub fn pasar_terminados(
     .into_iter()
     .map(|(id, _)| id)
     .collect();
-    // FUENTE-UNICA-S7: the retired `.aviso-dev` file moves in once; the
-    // `aviso_dev` table dedups from here on.
-    let _ = relay_log::notice::import_dev_marks(base, raiz);
-    let mut hechos: HashSet<String> = relay_log::notice::dev_marks(base)
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
+    let mut hechos: HashSet<String> = leer_marcas(&cola.join(AVISO_DEV));
     for r in &registros {
         if hechos.contains(&r.sesion) {
             continue;
@@ -250,7 +314,7 @@ pub fn pasar_terminados(
         let trabajo = !shas.is_empty() || reportada || hay_artefacto;
         if escribio_a_pm(&turno.shell, &r.pm) && (con_recibo || !trabajo) {
             limpiar(raiz, &r.pm, &r.sesion, r.directorio.as_deref(), &cuando);
-            let _ = relay_log::notice::mark_dev(base, &r.sesion, &cuando);
+            anotar(&cola.join(AVISO_DEV), &r.sesion);
             hechos.insert(r.sesion.clone());
             continue;
         }
@@ -297,15 +361,15 @@ pub fn pasar_terminados(
         });
         let accion = crate::siguiente::siguiente(objeto.as_deref(), &facts);
         let clave = format!("terminado:{}:{dia}", r.sesion);
-        // A failed send stays unmarked: the next pass retries it.
-        if destino
-            .asegurar(&r.pm, &accion, &facts, &cuando, &clave, objeto.as_deref())
-            .is_ok()
-        {
-            limpiar(raiz, &r.pm, &r.sesion, r.directorio.as_deref(), &cuando);
-            let _ = relay_log::notice::mark_dev(base, &r.sesion, &cuando);
-            hechos.insert(r.sesion.clone());
-            lineas.push(format!("{} {} {nombre}{AVISADO}", r.pm, r.sesion));
+        match destino.asegurar(&r.pm, &accion, &facts, &cuando, &clave, objeto.as_deref()) {
+            Ok(_) => {
+                limpiar(raiz, &r.pm, &r.sesion, r.directorio.as_deref(), &cuando);
+                anotar(&cola.join(AVISO_DEV), &r.sesion);
+                desanotar(&cola.join(AVISO_PENDIENTE), &r.sesion);
+                hechos.insert(r.sesion.clone());
+                lineas.push(format!("{} {} {nombre}{AVISADO}", r.pm, r.sesion));
+            }
+            Err(_) => anotar(&cola.join(AVISO_PENDIENTE), &r.sesion),
         }
     }
     lineas
@@ -333,11 +397,5 @@ pub fn pasar_si_toca(base: &Connection, raiz: &Path, ahora_s: i64) -> Vec<String
         return Vec::new();
     };
     let mut buzones = Buzones { base, raiz };
-    pasar_terminados(
-        base,
-        raiz,
-        ahora_s.saturating_mul(1000),
-        &tienda,
-        &mut buzones,
-    )
+    pasar_terminados(raiz, ahora_s.saturating_mul(1000), &tienda, &mut buzones)
 }

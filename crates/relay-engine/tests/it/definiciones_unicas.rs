@@ -122,34 +122,15 @@ const TABLE: &[(&str, &[&str])] = &[
         "text",
         &[
             "relay-core/src/json.rs",
+            "relay-cli/src/cmd/recursos.rs",
             "relay-cli/src/cmd/stale_worktrees/ordenes.rs",
             "relay-engine/src/delivery.rs",
             "relay-engine/src/recursos.rs",
-            "relay-notify/src/mailbox.rs",
+            "relay-notify/src/outbox.rs",
         ],
     ),
     ("texto_string", &[]),
-    // NR-CLI-TEXTO: the relay-cli JSON readers delegate to
-    // `relay_core::json::texto`; `texto_usuario` lives in relay-avisos and
-    // `texto_ancla` in relay-board.
-    ("texto_marcado", &[]),
-    ("text_field", &[]),
-    ("expandir", &[]),
-    ("texto_usuario", &["relay-avisos/src/evidencia.rs"]),
-    ("texto_ancla", &["relay-board/src/ancla.rs"]),
     ("es_id_dep", &[]),
-    // NR-CLI-TIEMPO: clock and civil-date copies in relay-cli are gone;
-    // the primitives live in `relay_core::tiempo` / `entorno`.
-    ("parse_fecha", &[]),
-    ("hoy_texto", &[]),
-    ("edad_fila", &[]),
-    ("dias_entre", &[]),
-    ("desfase", &[]),
-    ("fin_tras", &[]),
-    ("ahora_min", &[]),
-    ("gestion_arg", &[]),
-    ("texto_pendientes", &[]),
-    ("_texto_para_prueba", &[]),
 ];
 
 fn workspace_root() -> PathBuf {

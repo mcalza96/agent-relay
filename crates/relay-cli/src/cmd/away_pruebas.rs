@@ -1,4 +1,4 @@
-//! Parity tests for `relay away`: every refusal, the happy
+//! Parity tests for `relay away` (RUST-DIST-AWAY): every refusal, the happy
 //! path of `merge` and the window cycle, all with a scripted [`Mundo`] and a
 //! fixed clock. No `gh`, `git`, gate or network here.
 
@@ -304,25 +304,12 @@ fn iso_ida_y_vuelta_con_desfase() {
 }
 
 #[test]
-fn ventana_rueda_al_dia_siguiente() {
-    let (base, offset) = parse_iso("2026-12-08T23:00:00-03:00").expect("parse");
-    let reloj = Reloj {
-        epoch: base,
-        offset,
-    };
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let inbox = tmp.path().join("buzon").join("PO-1.md");
-    std::fs::create_dir_all(inbox.parent().expect("padre")).expect("mkdir");
-    std::fs::write(&inbox, "hola\n").expect("inbox");
-    let inbox = inbox.to_string_lossy().into_owned();
-    assert_eq!(
-        abrir_ventana(&inbox, "06:00", &reloj).expect("abre"),
-        "2026-12-09 06:00"
-    );
-    assert_eq!(
-        abrir_ventana(&inbox, "23:30", &reloj).expect("abre"),
-        "2026-12-08 23:30"
-    );
+fn fin_tras_rueda_al_dia_siguiente() {
+    let (base, _) = parse_iso("2026-12-08T23:00:00-03:00").expect("parse");
+    let (fin, _) = parse_iso("2026-12-09T06:00:00-03:00").expect("parse");
+    assert_eq!(fin_tras(base, -10_800, 6, 0), fin);
+    let (fin, _) = parse_iso("2026-12-08T23:30:00-03:00").expect("parse");
+    assert_eq!(fin_tras(base, -10_800, 23, 30), fin);
 }
 
 #[test]
@@ -334,7 +321,10 @@ fn ventana_abre_y_cierra() {
     let inbox = inbox.to_string_lossy().into_owned();
     assert!(ventana_hasta(&inbox, RELOJ.epoch).is_none());
     let fin = abrir_ventana(&inbox, "06:00", &RELOJ).expect("abre");
-    assert_eq!(fin, "2025-12-09 06:00");
+    assert_eq!(
+        fin,
+        muestra(fin_tras(RELOJ.epoch, RELOJ.offset, 6, 0), RELOJ.offset)
+    );
     assert!(ventana_hasta(&inbox, RELOJ.epoch).is_some());
     assert!(ventana_hasta(&inbox, RELOJ.epoch + 100_000).is_none());
     assert!(abrir_ventana(&inbox, "25:00", &RELOJ).is_err());

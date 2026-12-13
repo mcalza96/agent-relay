@@ -33,12 +33,6 @@ pub fn correr(dir: &Path, prog: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
-/// Forgets every finished-dev mark: the session reads as unprocessed again.
-pub fn desmarcar(root: &Path) {
-    let base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
-    base.execute("DELETE FROM aviso_dev", []).unwrap();
-}
-
 pub struct Mundo {
     _tmp: tempfile::TempDir,
     pub app: PathBuf,
@@ -94,12 +88,7 @@ impl Mundo {
         std::fs::write(gitdir.join("scrum-dev.json"), marcador.to_string()).unwrap();
         std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n")).unwrap();
         // The reap already processed the session: retiring does not wait on it.
-        relay_log::notice::mark_dev(
-            &relay_log::conectar(&relay_log::ruta_db(&root)).unwrap(),
-            "ses-1",
-            "2026-01-01 00:00 +0000",
-        )
-        .unwrap();
+        std::fs::write(root.join(".lanzar").join(".aviso-dev"), "ses-1\n").unwrap();
         Mundo {
             _tmp: tmp,
             app,

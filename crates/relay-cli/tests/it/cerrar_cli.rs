@@ -81,12 +81,8 @@ impl Mundo {
         std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n"))
             .map_err(|e| e.to_string())?;
         // The reap already processed the session: the close does not wait on it.
-        relay_log::notice::mark_dev(
-            &relay_log::conectar(&relay_log::ruta_db(&root)).map_err(|e| e.to_string())?,
-            "ses-1",
-            "2026-01-01 00:00 +0000",
-        )
-        .map_err(|e| e.to_string())?;
+        std::fs::write(root.join(".lanzar").join(".aviso-dev"), "ses-1\n")
+            .map_err(|e| e.to_string())?;
         let mut recibo = entry.clone();
         recibo["status"] = json!("delivered");
         recibo["commit"] = json!(tip);

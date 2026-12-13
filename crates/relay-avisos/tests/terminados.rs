@@ -75,7 +75,7 @@ impl Mundo {
     }
 
     fn pasa_con(&self, destino: &mut dyn Destino) -> Vec<String> {
-        pasar_terminados(&self.base, &self.raiz, AHORA_MS, &self.sesiones, destino)
+        pasar_terminados(&self.raiz, AHORA_MS, &self.sesiones, destino)
     }
 
     fn pasa(&self) -> Vec<String> {
@@ -96,10 +96,12 @@ impl Mundo {
             .collect()
     }
 
-    fn marcas(&self) -> Vec<String> {
-        relay_log::notice::dev_marks(&self.base)
+    fn marcas(&self, archivo: &str) -> Vec<String> {
+        std::fs::read_to_string(self.raiz.join(".lanzar").join(archivo))
             .unwrap_or_default()
-            .into_iter()
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
             .collect()
     }
 
@@ -143,7 +145,7 @@ fn dead_archived_session_opens_a_ticket_obligation() {
     assert_eq!(abiertos.len(), 1, "{abiertos:?}");
     assert_eq!(abiertos[0].0, "PM-x");
     assert_eq!(abiertos[0].2.as_deref(), Some("ticket:X"), "{abiertos:?}");
-    assert_eq!(mundo.marcas(), vec!["ses-1".to_string()]);
+    assert_eq!(mundo.marcas(".aviso-dev"), vec!["ses-1".to_string()]);
 }
 
 #[test]
@@ -280,11 +282,13 @@ fn failed_send_retries_on_the_next_pass() {
     };
     assert!(mundo.pasa_con(&mut destino).is_empty());
     assert!(destino.enviados.is_empty());
-    assert!(mundo.marcas().is_empty());
+    assert!(mundo.marcas(".aviso-dev").is_empty());
+    assert_eq!(mundo.marcas(".aviso-pendiente"), vec!["ses-1".to_string()]);
 
     assert_eq!(mundo.pasa_con(&mut destino).len(), 1);
     assert_eq!(destino.enviados.len(), 1);
-    assert_eq!(mundo.marcas(), vec!["ses-1".to_string()]);
+    assert_eq!(mundo.marcas(".aviso-dev"), vec!["ses-1".to_string()]);
+    assert!(mundo.marcas(".aviso-pendiente").is_empty());
 }
 
 #[test]
@@ -307,7 +311,7 @@ fn busy_or_idle_without_a_turn_sends_nothing() {
 
     assert!(mundo.pasa().is_empty());
     assert!(mundo.textos("PM-x").is_empty());
-    assert!(mundo.marcas().is_empty());
+    assert!(mundo.marcas(".aviso-dev").is_empty());
 }
 
 #[test]
@@ -347,7 +351,7 @@ fn dev_who_wrote_its_pm_is_only_marked() {
 
     assert!(mundo.pasa().is_empty());
     assert!(mundo.textos("PM-x").is_empty());
-    assert_eq!(mundo.marcas(), vec!["ses-1".to_string()]);
+    assert_eq!(mundo.marcas(".aviso-dev"), vec!["ses-1".to_string()]);
 }
 
 #[test]
@@ -401,7 +405,7 @@ fn fresh_job_waits_and_stale_job_is_noted() {
     let textos = mundo.textos("PM-x");
     assert_eq!(textos.len(), 1, "{textos:?}");
     assert!(textos[0].contains("Job job-2 sin cierre"), "{textos:?}");
-    assert_eq!(mundo.marcas(), vec!["ses-colgado".to_string()]);
+    assert_eq!(mundo.marcas(".aviso-dev"), vec!["ses-colgado".to_string()]);
 }
 
 #[test]

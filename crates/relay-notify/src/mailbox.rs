@@ -5,16 +5,15 @@
 //! annotations record `mensaje.anotado`, the archiver records
 //! `mensaje.archivado`, and every mutation regenerates the view file. The
 //! legacy files are imported once by [`crate::semilla`] and never parsed
-//! anywhere else. The file lock covers ID reservation in the single
-//! `eventos.db` outbox (FUENTE-UNICA-S7: the per-mailbox `<pm>.avisos.db`
-//! files are retired), and the `(ticket, event, recipient)` key still makes
-//! a resend idempotent.
+//! anywhere else. The file lock covers ID reservation in the outbox, and the
+//! `(ticket, event, recipient)` key still makes a resend idempotent.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
 use crate::format::{format_read, is_id, is_valid_name, normalize, render, Message};
+use crate::outbox::{Key, Outbox};
 use crate::{semilla, Error};
 
 /// Parameters of `send`. `when` fixes the timestamp (clock injection in tests).
@@ -31,25 +30,6 @@ pub struct SendRequest<'a> {
 pub struct SendResult {
     pub id: String,
     pub duplicated: bool,
-}
-
-/// Dedup key: `(ticket, event, recipient)`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Key {
-    pub ticket: String,
-    pub event: String,
-    pub recipient: String,
-}
-
-impl Key {
-    /// Canonical text, with a separator absent from ticket IDs.
-    #[must_use]
-    pub fn text(&self) -> String {
-        format!(
-            "{}\u{1f}{}\u{1f}{}",
-            self.ticket, self.event, self.recipient
-        )
-    }
 }
 
 /// A `root/<pm>.md` mailbox.
@@ -161,10 +141,15 @@ impl Mailbox {
         })
     }
 
-    /// Send a message. The ID is reserved in the single `eventos.db`
-    /// outbox; a resend with the same key adds no row and returns the
-    /// original ID. The row enters as a `mensaje.enviado` fact and the view
-    /// regenerates.
+    /// Highest id already written: the events rule (the legacy importer
+    /// aligned the outbox once, and the `.md.seq` sidecar died with the cut).
+    fn max_id(&self, base: &rusqlite::Connection) -> Result<i64, Error> {
+        Ok(relay_log::buzon::max_id(base, &self.pm)?)
+    }
+
+    /// Send a message. The ID comes from the outbox AUTOINCREMENT; a resend with
+    /// the same key adds no row and returns the original ID. The row enters
+    /// as a `mensaje.enviado` fact and the view regenerates.
     pub fn send(&self, request: &SendRequest<'_>) -> Result<SendResult, Error> {
         if !is_valid_name(request.sender) {
             return Err(Error::Sender(request.sender.to_string()));
@@ -198,23 +183,23 @@ impl Mailbox {
     }
 
     fn send_locked(&self, text: &str, request: &SendRequest<'_>) -> Result<SendResult, Error> {
+        let outbox = Outbox::open(&self.root, &self.pm)?;
         semilla::ensure(&self.root, &self.pm)?;
         let base = self.events()?;
-        // FUENTE-UNICA-S7: the retired per-mailbox `<pm>.avisos.db` moves
-        // its keys in once, then the single `eventos.db` outbox reserves.
-        let _ = relay_log::buzon::importar_claves(&base, &self.root, &self.pm);
+        outbox.ensure_min(self.max_id(&base)?)?;
         let key = Key {
             ticket: request.ticket.to_string(),
             event: request.event.unwrap_or(text).to_string(),
             recipient: self.pm.clone(),
         };
-        let (id, is_new) = relay_log::buzon::reservar(&base, &self.pm, &key.text())?;
-        if !is_new {
+        let reserva = outbox.reserve(&key)?;
+        if !reserva.is_new {
             return Ok(SendResult {
-                id,
+                id: format!("M-{}", reserva.id),
                 duplicated: true,
             });
         }
+        let id = format!("M-{}", reserva.id);
         relay_log::buzon::record_sent(&base, &self.pm, &id, request.sender, text, request.when, 0)?;
         let rendered = self.live_rows_from(&base)?;
         self.render(&rendered)?;

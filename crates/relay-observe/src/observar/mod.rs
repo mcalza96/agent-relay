@@ -7,7 +7,7 @@
 
 pub(crate) mod devs;
 pub(crate) mod formato;
-pub mod indicadores;
+pub(crate) mod indicadores;
 pub mod tokens;
 
 use serde_json::{json, Map, Value};
