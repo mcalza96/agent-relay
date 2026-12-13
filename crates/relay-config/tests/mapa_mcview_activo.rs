@@ -13,12 +13,21 @@ fn mapa_propio() -> relay_config::proyecto::MapaCfg {
     config.mapa.expect("[mapa] is declared")
 }
 
-/// Criterion: `alta`, `consulta`, `duplicados`, every `compactacion` entry
-/// that is the mcview one, and `preparar` name mcview. Removing mcview from
-/// any of those keys fails here.
+/// Criterion: `comando`, `alta`, `consulta`, `duplicados`, every
+/// `compactacion` entry that is the mcview one, and `preparar` name
+/// mcview. Removing mcview from any of those keys fails here.
 #[test]
 fn mcview_sigue_activo_en_todas_las_claves_mapa() {
     let mapa = mapa_propio();
+
+    let comando: Vec<String> = match &mapa.comando {
+        relay_config::StrOLista::Texto(t) => vec![t.clone()],
+        relay_config::StrOLista::Lista(l) => l.clone(),
+    };
+    assert!(
+        comando.iter().any(|c| c.contains("mcview")),
+        "[mapa] comando nombra mcview, tiene: {comando:?}"
+    );
 
     let alta = mapa.alta.as_deref().unwrap_or("");
     assert!(
