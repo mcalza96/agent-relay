@@ -163,6 +163,7 @@ mod raiz;
 mod recursos;
 #[path = "cmd/request.rs"]
 mod request;
+mod salida;
 #[path = "cmd/sesiones.rs"]
 mod sesiones;
 #[path = "cmd/skill_al_dia.rs"]

@@ -20,17 +20,7 @@ use relay_log::mandato::{self, Alcance, Mandato};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-fn uso() -> i32 {
-    eprintln!("usage: relay mandate open|close|show --inbox DIR ... (see `relay mandate` docs)");
-    2
-}
-
-fn todos(args: &[String], flag: &str) -> Vec<String> {
-    args.windows(2)
-        .filter(|w| w[0] == flag)
-        .map(|w| w[1].clone())
-        .collect()
-}
+const USO: &str = "usage: relay mandate open|close|show --inbox DIR ... (see `relay mandate` docs)";
 
 /// Inbox root: `--inbox`, else `RELAY_INBOX`, else the cwd. A gestion root
 /// resolves down to its inbox (`<gestion>/inbox`).
@@ -174,14 +164,11 @@ pub fn run(args: &[String]) -> i32 {
         Some("open") => abrir(&inbox, args),
         Some("close") => cerrar(&inbox, args),
         Some("show") => mostrar(&inbox, args),
-        _ => return uso(),
+        _ => return crate::salida::uso(USO),
     };
     match resultado {
         Ok(valor) => imprimir(&valor),
-        Err(e) => {
-            eprintln!("relay mandate: {e}");
-            1
-        }
+        Err(e) => crate::salida::falla("relay mandate", &e),
     }
 }
 
@@ -206,10 +193,10 @@ fn abrir(inbox: &Path, args: &[String]) -> Result<Value, String> {
         words,
         scope: Alcance {
             epic: tomar(args, "--epic"),
-            tickets: todos(args, "--ticket"),
+            tickets: crate::args::tomar_todos(args, "--ticket"),
         },
         until,
-        grants: todos(args, "--grant"),
+        grants: crate::args::tomar_todos(args, "--grant"),
         opened: relay_core::entorno::now_stamp(),
     };
     let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;

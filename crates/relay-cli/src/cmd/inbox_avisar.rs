@@ -1,11 +1,8 @@
-//! `relay inbox avisar` (RUST-93B2-HUBS-OPS B1): the production door over
+//! `relay inbox avisar`: the production door over
 //! [`relay_avisos::envio::enviar`] (routing + dedup + replacement + wake).
-//!
-//! Python callers (`sweep/skill_sync`,
-//! `cli/relay`, `board/launchable`, `worktree/delivery`,
-//! `worktree/evidence`) invoke this subcommand instead of importing
-//! `messaging.routing`: no routing logic stays in Python. The notice world
-//! is [`relay_engine::avisos_real::EntornoReal`], the same one every engine
+//! Callers invoke this subcommand for the notice instead of importing the
+//! routing. The notice world is
+//! [`relay_engine::avisos_real::EntornoReal`], the same one every engine
 //! writer shares.
 //!
 //! `relay inbox avisar <root> --clase C --remitente R --texto T
@@ -15,7 +12,6 @@
 
 use relay_avisos::envio::Envio;
 use relay_engine::avisos_real::EntornoReal;
-use std::collections::HashMap;
 use std::path::Path;
 
 /// Value flags of this subcommand.
@@ -31,57 +27,34 @@ const VALUE_FLAGS: &[&str] = &[
     "--hecho",
 ];
 
-fn usage() -> i32 {
-    eprintln!(
-        "usage: relay inbox avisar <root> --clase CLASE --remitente REMITENTE --texto TEXTO \
-         [--pm BUZON] [--ticket ID] [--pr N] [--objeto OBJETO] [--head HEAD] [--hecho HECHO]"
-    );
-    2
-}
-
-fn fail(reason: &str) -> i32 {
-    eprintln!("relay inbox avisar: {reason}");
-    1
-}
-
-fn parse_args(args: &[String]) -> (Vec<String>, HashMap<String, String>) {
-    let mut pos = Vec::new();
-    let mut flags = HashMap::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        if VALUE_FLAGS.contains(&a.as_str()) && i + 1 < args.len() {
-            flags.insert(a.clone(), args[i + 1].clone());
-            i += 2;
-        } else {
-            pos.push(a.clone());
-            i += 1;
-        }
-    }
-    (pos, flags)
-}
+const USO: &str =
+    "usage: relay inbox avisar <root> --clase CLASE --remitente REMITENTE --texto TEXTO \
+     [--pm BUZON] [--ticket ID] [--pr N] [--objeto OBJETO] [--head HEAD] [--hecho HECHO]";
 
 /// Native subcommand entry point.
 pub fn run(args: &[String]) -> i32 {
-    let (pos, flags) = parse_args(args);
+    let crate::args::Parseados { pos, flags, .. } =
+        crate::args::parsear(args, VALUE_FLAGS, &[], None, &[]);
     let Some(root) = pos.first() else {
-        return usage();
+        return crate::salida::uso(USO);
     };
     let (Some(clase), Some(remitente), Some(texto)) = (
         flags.get("--clase"),
         flags.get("--remitente"),
         flags.get("--texto"),
     ) else {
-        return usage();
+        return crate::salida::uso(USO);
     };
     if root.starts_with('-') || clase.is_empty() || remitente.is_empty() || texto.is_empty() {
-        return usage();
+        return crate::salida::uso(USO);
     }
     let pr: Option<u64> = match flags.get("--pr") {
         None => None,
         Some(raw) => match raw.parse() {
             Ok(n) => Some(n),
-            Err(_) => return fail(&format!("invalid --pr {raw:?}")),
+            Err(_) => {
+                return crate::salida::falla("relay inbox avisar", &format!("invalid --pr {raw:?}"))
+            }
         },
     };
     let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
@@ -106,6 +79,6 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         Ok(None) => 0,
-        Err(e) => fail(&e),
+        Err(e) => crate::salida::falla("relay inbox avisar", &e),
     }
 }

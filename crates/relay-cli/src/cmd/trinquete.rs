@@ -15,12 +15,6 @@ const USO: &str = "usage: relay trinquete <list|suite> ...\n\
     relay trinquete suite <log> <list> [--fail-re RE] [--summary-re RE]\n\
     relay trinquete suite --junit <report> <list>";
 
-fn opcion(args: &[String], nombre: &str) -> Option<String> {
-    args.windows(2)
-        .find(|w| w[0] == nombre)
-        .map(|w| w[1].clone())
-}
-
 fn posicionales(args: &[String]) -> Vec<&String> {
     let mut fuera = Vec::new();
     let mut resto: &[String] = args;
@@ -82,11 +76,11 @@ pub fn run(args: &[String]) -> i32 {
         }
         Some("suite") => {
             let resto = &args[1..];
-            let junit = opcion(resto, "--junit");
-            let fail_re =
-                opcion(resto, "--fail-re").unwrap_or_else(|| ratchet::NODE_FAIL.to_string());
-            let summary_re =
-                opcion(resto, "--summary-re").unwrap_or_else(|| ratchet::NODE_SUMMARY.to_string());
+            let junit = crate::args::tomar(resto, "--junit");
+            let fail_re = crate::args::tomar(resto, "--fail-re")
+                .unwrap_or_else(|| ratchet::NODE_FAIL.to_string());
+            let summary_re = crate::args::tomar(resto, "--summary-re")
+                .unwrap_or_else(|| ratchet::NODE_SUMMARY.to_string());
             if let Some(reporte) = junit {
                 let pos = posicionales(resto);
                 let Some(lista) = pos.first() else {

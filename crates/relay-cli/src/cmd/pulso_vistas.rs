@@ -1,6 +1,5 @@
-//! Pulse view helper (RUST-81): the next-interval factor over a photo,
-//! used by the live panel. The rest of the `relay pulso` views died with
-//! the bridge (PY-RESIDUO-PUENTE).
+//! Pulse view helper: the next-interval factor over a photo, used by the
+//! live panel.
 #![forbid(unsafe_code)]
 
 use serde_json::Value;

@@ -1,25 +1,15 @@
-//! `relay quien [cwd] [--sesion SID]`: session mailbox, natively (RUST-94).
+//! `relay quien [cwd] [--sesion SID]`: session mailbox, natively.
 //!
-//! Ports `cmd_quien` from the deleted `scripts/cli/relay.py`: the Claude
-//! `buzon-relay` plugin resolves `{inbox, buzon}` through this command, so
-//! it survives the cut with the same JSON shape (`buzon` is null when no
-//! mailbox resolves). `Ok` prints the JSON and exits 0; an unresolvable
-//! session exits 1; misuse exits 2.
-//!
-//! Intentional deviations from Python (listed in the R1 report):
-//! - The mailbox comes from the registry rows, `AGENT_RELAY_BUZON` or
-//!   `.pm-sessions.json`, in that order; the managed-mailbox veto
-//!   (`despertar_nucleo.ficha`) lived in deleted Python and is skipped.
+//! The Claude `buzon-relay` plugin resolves `{inbox, buzon}` through this
+//! command, so the JSON shape is fixed (`buzon` is null when no mailbox
+//! resolves). `Ok` prints the JSON and exits 0; an unresolvable session
+//! exits 1; misuse exits 2. The mailbox comes from the registry rows,
+//! `AGENT_RELAY_BUZON` or `.pm-sessions.json`, in that order.
 
 use crate::args::tomar;
 use relay_core::entorno::{Entorno, Sistema};
 use serde_json::json;
 use std::path::Path;
-
-fn uso() -> i32 {
-    eprintln!("uso: relay quien [cwd] [--sesion SID]");
-    2
-}
 
 /// Git top level of `cwd`; `None` when it is not a repo checkout.
 fn tope_git(cwd: &str) -> Option<String> {
@@ -42,7 +32,7 @@ fn tope_git(cwd: &str) -> Option<String> {
 /// Gate over `args`; `sistema` is injected for tests.
 pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        return uso();
+        return crate::salida::uso("uso: relay quien [cwd] [--sesion SID]");
     }
     let cwd = args
         .first()
@@ -55,22 +45,20 @@ pub fn ejecutar(args: &[String], sistema: &impl Entorno) -> i32 {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let Some(tope) = tope_git(&cwd) else {
-        eprintln!("relay quien: {cwd} no está en un repositorio con gestión");
-        return 1;
+        return crate::salida::falla(
+            "relay quien",
+            &format!("{cwd} no está en un repositorio con gestión"),
+        );
     };
     let raiz = match super::verificar::raiz_gestion(sistema, Path::new(&tope)) {
         Ok(raiz) => raiz.join("inbox"),
-        Err(motivo) => {
-            eprintln!("relay quien: {motivo}");
-            return 1;
-        }
+        Err(motivo) => return crate::salida::falla("relay quien", &motivo),
     };
     if !raiz.is_dir() {
-        eprintln!(
-            "relay quien: no existe la carpeta de buzones {}",
-            raiz.display()
+        return crate::salida::falla(
+            "relay quien",
+            &format!("no existe la carpeta de buzones {}", raiz.display()),
         );
-        return 1;
     }
     let mut buzon = super::verificar::registrados(raiz.parent().unwrap_or(raiz.as_path()))
         .into_iter()
