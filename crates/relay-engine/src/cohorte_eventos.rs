@@ -8,9 +8,49 @@
 //! error and writes nothing (fail-closed).
 
 use relay_core::evento::{Actor, Evento, Instante};
-use relay_core::ids::PedidoId;
+use relay_core::ids::{PedidoId, Sha};
 use relay_request::recibos;
 use std::path::Path;
+
+/// Records `Firmada{head}` for every order of PR `pr` not yet covered over
+/// `head`, then `EncoladaMerge` for all of them: the typed walk a merge
+/// stands on (`encolar_merge`, and a manual `fusionar` over a judged head).
+/// `aprobar` may have recorded the signature first; never stack a second
+/// event for a covered order. Without a stored projection this is a no-op
+/// through [`registrar_pedidos`].
+pub fn registrar_firmada_y_encolada(
+    root: &Path,
+    pr: u64,
+    head: &str,
+    actor: &str,
+    en: &str,
+) -> Result<usize, String> {
+    let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
+    let todos = recibos::pedidos_de_pr(root, pr);
+    let faltan: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
+        Some(base) => todos
+            .into_iter()
+            .filter(|id| !relay_log::firmada_cubre(&base, id, head).unwrap_or(false))
+            .collect(),
+        None => todos,
+    };
+    let n = registrar_pedidos(root, &faltan, actor, en, |pedido, actor, en| {
+        Evento::Firmada {
+            pedido,
+            head: head_sha.clone(),
+            actor,
+            en,
+            // Seeded from the approvals file: signer identity is unrecorded.
+            harness: None,
+            sesion: None,
+            nota: None,
+        }
+    })?;
+    let m = registrar(root, pr, actor, en, |pedido, actor, en| {
+        Evento::EncoladaMerge { pedido, actor, en }
+    })?;
+    Ok(n + m)
+}
 
 /// Builds and records one event per order of PR `pr`; a step the table
 /// refuses for an order is returned as an error.

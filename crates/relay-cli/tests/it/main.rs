@@ -28,6 +28,7 @@ mod estado_cli;
 mod estado_rapido;
 mod flag_sin_valor;
 mod fusionar_cli;
+mod fusionar_firma;
 mod gate_rojo_recibo;
 mod generar_estricto;
 mod inbox_avisar;
