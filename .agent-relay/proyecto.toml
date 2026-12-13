@@ -150,6 +150,13 @@ max_lineas = 60
 max_lineas_lote = 300
 espera_max_min = 45
 
+# LANZADOR-MAPA fase B: one short code map per launch. `{proyecto}` is the
+# main checkout, where the codegraph index lives; dev worktrees have none.
+[mapa]
+comando = "codegraph context {titulo} -p {proyecto} --no-code -n 40"
+max_chars = 4000
+timeout_s = 15
+
 # RESOURCES-CACHE: one shared compiled-dependency cache for this project.
 # Fail-open: while `requires` is missing from PATH no env is injected and
 # the gate warns once; builds work either way.
