@@ -7,6 +7,7 @@ use relay_engine::lanzador::{
     mapa,
     prompt::{armar, Contexto},
 };
+use std::time::{Duration, Instant};
 
 fn contexto<'a>(gestion: &'a str, directorio: &'a str, mapa: Option<&'a str>) -> Contexto<'a> {
     Contexto {
@@ -108,5 +109,33 @@ fn placeholders_travel_as_arguments_never_through_a_shell() {
     assert!(
         cuerpo.contains("[src/a b.rs src/c.rs]"),
         "files travel space-joined from ## Files: {cuerpo}"
+    );
+}
+
+#[test]
+fn a_200kb_output_finishes_before_the_timeout_cut_to_max_chars() {
+    let d = tempfile::tempdir().unwrap();
+    let linea = "MAPA-GRANDE-0123456789\n";
+    let mut todo = String::new();
+    while todo.len() <= 200 * 1024 {
+        todo.push_str(linea);
+    }
+    let grande = d.path().join("grande.txt");
+    std::fs::write(&grande, &todo).unwrap();
+    let comando = format!("cat {}", grande.to_str().unwrap());
+    let cfg = config(&comando, 4000, 10);
+    let inicio = Instant::now();
+    let (seccion, medicion) = mapa::generar(Some(&cfg), "titulo t", "", "", "# T\n");
+    let cuerpo = seccion.expect("the pipes drain, so 200KB arrives before the timeout");
+    assert_eq!(cuerpo.chars().count(), 4000, "the map is cut to max_chars");
+    assert_eq!(medicion.motivo, None);
+    assert_eq!(medicion.proveedor, "cat");
+    assert!(
+        todo.starts_with(&cuerpo),
+        "the cut keeps the head of the output"
+    );
+    assert!(
+        inicio.elapsed() < Duration::from_secs(10),
+        "200KB ends well before the timeout"
     );
 }

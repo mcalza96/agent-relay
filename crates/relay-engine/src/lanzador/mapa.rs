@@ -5,8 +5,9 @@
 //! placeholders (`{titulo}`, `{worktree}`, `{files}`) become whole argv
 //! entries, never a shell string. Fail-open: a missing table, a missing
 //! program, a failure, a timeout or an empty output all leave the prompt
-//! exactly as without a map, and the attempt never waits past `timeout_s`
-//! in total (index probe plus command share that single budget).
+//! exactly as without a map, and the attempt never waits past `timeout_s`.
+//! Output pipes drain on threads while the child runs, so a map larger
+//! than the pipe buffer still arrives instead of stalling to the timeout.
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -118,19 +119,47 @@ pub fn argv(
     Some((programa, args))
 }
 
-/// Wait for `hijo` until `tope`, polling; on expiry the child is killed.
-/// stdout and stderr stay piped for the caller to read.
+/// Wait for `hijo` until `tope`, draining both pipes on threads while the
+/// child runs: an output larger than the pipe buffer must not stall the
+/// child to the timeout. On expiry the child is killed and `timeout` is
+/// reported; the drain threads end alone when the pipes close.
 fn esperar(mut hijo: Child, tope: Duration) -> Result<std::process::Output, &'static str> {
+    use std::io::Read as _;
+    let salida_hilo = hijo.stdout.take().map(|mut tubo| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = tubo.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let error_hilo = hijo.stderr.take().map(|mut tubo| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = tubo.read_to_end(&mut buf);
+            buf
+        })
+    });
     let limite = Instant::now() + tope;
     loop {
-        let estado = hijo.try_wait();
-        match estado {
+        match hijo.try_wait() {
             Err(_) => {
                 let _ = hijo.kill();
                 let _ = hijo.wait();
                 return Err("fallo");
             }
-            Ok(Some(_)) => return hijo.wait_with_output().map_err(|_| "fallo"),
+            Ok(Some(estado)) => {
+                let stdout = salida_hilo
+                    .map(|h| h.join().unwrap_or_default())
+                    .unwrap_or_default();
+                let stderr = error_hilo
+                    .map(|h| h.join().unwrap_or_default())
+                    .unwrap_or_default();
+                return Ok(std::process::Output {
+                    status: estado,
+                    stdout,
+                    stderr,
+                });
+            }
             Ok(None) => {
                 if Instant::now() >= limite {
                     let _ = hijo.kill();
@@ -157,7 +186,7 @@ fn correr(
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     if !dir.is_empty() && Path::new(dir).is_dir() {
         mando.current_dir(dir);
     }
@@ -173,42 +202,16 @@ fn correr(
     Ok(texto)
 }
 
-/// Output markers that affirmatively report a missing index.
-const SIN_INDICE: [&str; 3] = ["not initialized", "no index", "not indexed"];
-
-/// Whether `<programa> status` in `dir` affirmatively reports no index.
-/// `None` is inconclusive (spawn failure, timeout, non-zero exit): the
-/// caller runs the command anyway, fail-open.
-fn sonda_indice(programa: &str, dir: &str, tope: Duration) -> Option<bool> {
-    let mut mando = Command::new(programa);
-    mando
-        .arg("status")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if !dir.is_empty() && Path::new(dir).is_dir() {
-        mando.current_dir(dir);
-    }
-    let hijo = mando.spawn().ok()?;
-    let salida = esperar(hijo, tope).ok()?;
-    if !salida.status.success() {
-        return None;
-    }
-    let mut texto = String::from_utf8_lossy(&salida.stdout).into_owned();
-    texto.push_str(&String::from_utf8_lossy(&salida.stderr));
-    let baja = texto.to_lowercase();
-    Some(SIN_INDICE.iter().any(|m| baja.contains(m)))
-}
-
 /// The map section body for the prompt, or `None` (prompt unchanged).
-/// Never waits past the single `timeout_s` budget in total; the returned
-/// measurement always describes the attempt.
+/// Never waits past `timeout_s`; the returned measurement always
+/// describes the attempt. A missing index needs no probe: the command
+/// itself then fails or prints nothing, and fail-open omits the map.
 #[must_use]
 pub fn generar(
     cfg: Option<&MapaCfg>,
     titulo: &str,
     worktree: &str,
-    proyecto: &str,
+    _proyecto: &str,
     ticket: &str,
 ) -> (Option<String>, Medicion) {
     let inicio = Instant::now();
@@ -225,30 +228,8 @@ pub fn generar(
         return (None, fin("-", 0, Some("vacio")));
     };
     let tope = Duration::from_secs(cfg.timeout_s.max(1));
-    let restante = || tope.checked_sub(inicio.elapsed()).unwrap_or(Duration::ZERO);
-    let mut sin_indice = false;
-    let mut con_indice = false;
-    for dir in [worktree, proyecto] {
-        if dir.is_empty() || restante().is_zero() {
-            continue;
-        }
-        match sonda_indice(&programa, dir, restante()) {
-            Some(true) => sin_indice = true,
-            Some(false) => {
-                con_indice = true;
-                break;
-            }
-            None => {}
-        }
-    }
-    if sin_indice && !con_indice {
-        return (None, fin(&programa, 0, Some("sin-indice")));
-    }
-    if restante().is_zero() {
-        return (None, fin(&programa, 0, Some("timeout")));
-    }
     let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
-    match correr(&programa, &args, worktree, restante()) {
+    match correr(&programa, &args, worktree, tope) {
         Ok(salida) => {
             let recorte: String = salida.chars().take(max).collect();
             if recorte.is_empty() {
