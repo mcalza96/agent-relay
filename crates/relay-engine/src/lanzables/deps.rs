@@ -1,4 +1,4 @@
-//! Lane, mark and `Depends on` parsers (mirror `board.launchable`).
+//! Lane, mark and `Depends on` parsers.
 
 #![forbid(unsafe_code)]
 
@@ -82,7 +82,7 @@ pub fn deps_crudos(depende: &str, ticket: &str) -> Vec<String> {
 }
 
 /// Open dependencies of a row: the explicit `depende:` field wins, otherwise
-/// the historic prose scan (`DEP_RE`). Closed tickets are filtered out.
+/// the prose scan. Closed tickets are filtered out.
 pub fn deps_fila(depende: &str, ticket: &str, cerradas: &BTreeSet<String>) -> Vec<String> {
     let texto = sin_campos(depende);
     let mut deps: Vec<String> = Vec::new();
@@ -139,87 +139,30 @@ fn campo_depende(texto: &str) -> Option<String> {
 
 /// Uppercase ticket id at the start of a list item (`depende: T1, T2`).
 ///
-/// Like the Python field parser (`([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)\b`): the
-/// hyphenated tail is optional, so `PRED` matches as well as `T-UNO`.
+/// The hyphenated tail is optional, so `PRED` matches as well as `T-UNO`.
 pub(crate) fn id_al_inicio(parte: &str) -> Option<String> {
     let t = parte.trim_start();
     let bytes = t.as_bytes();
-    if bytes.is_empty() || !(bytes[0] as char).is_ascii_uppercase() {
-        return None;
-    }
-    let mut j = 0;
-    while j < bytes.len() && (bytes[j] as char).is_ascii_uppercase() {
-        j += 1;
-    }
-    while j < bytes.len() && (bytes[j] as char).is_ascii_digit() {
-        j += 1;
-    }
-    if j == 0 {
-        return None;
-    }
-    loop {
-        if bytes.get(j) != Some(&b'-') {
-            break;
-        }
-        let mut k = j + 1;
-        let mut len = 0;
-        while k < bytes.len()
-            && ((bytes[k] as char).is_ascii_uppercase() || (bytes[k] as char).is_ascii_digit())
-        {
-            k += 1;
-            len += 1;
-        }
-        if len == 0 {
-            break;
-        }
-        j = k;
-    }
-    let cabeza = &t[..j];
+    let j = relay_core::ticket_id::largo_id(bytes)?;
     if j < bytes.len() && {
         let c = bytes[j] as char;
         c == '_' || c.is_alphanumeric()
     } {
         return None;
     }
-    Some(cabeza.to_string())
+    Some(t[..j].to_string())
 }
 
-/// Historic prose scan: uppercase `A-Z…(-…)+` ids (`DEP_RE`).
+/// Uppercase `A-Z…(-…)+` ids in prose.
 fn ids_en_prosa(texto: &str) -> Vec<String> {
     let bytes = texto.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        if (bytes[i] as char).is_ascii_uppercase() {
+        if let Some(len) = relay_core::ticket_id::largo_id(&bytes[i..]) {
             let ini = i;
-            let mut j = i;
-            while j < bytes.len() && (bytes[j] as char).is_ascii_uppercase() {
-                j += 1;
-            }
-            while j < bytes.len() && (bytes[j] as char).is_ascii_digit() {
-                j += 1;
-            }
-            let mut con_guion = false;
-            loop {
-                if bytes.get(j) != Some(&b'-') {
-                    break;
-                }
-                let mut k = j + 1;
-                let mut len = 0;
-                while k < bytes.len()
-                    && ((bytes[k] as char).is_ascii_uppercase()
-                        || (bytes[k] as char).is_ascii_digit())
-                {
-                    k += 1;
-                    len += 1;
-                }
-                if len == 0 {
-                    break;
-                }
-                j = k;
-                con_guion = true;
-            }
-            if con_guion {
+            let j = i + len;
+            if texto[ini..j].contains('-') {
                 let antes = ini > 0 && {
                     let c = bytes[ini - 1] as char;
                     c == '_' || c.is_alphanumeric()

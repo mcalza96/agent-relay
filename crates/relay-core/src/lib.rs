@@ -17,6 +17,7 @@ pub mod medida;
 pub mod proceso;
 pub mod reloj;
 pub mod texto;
+pub mod ticket_id;
 pub mod transicion;
 
 pub use avisos_tabla::{avisos_de, destinatarios, TABLA};
