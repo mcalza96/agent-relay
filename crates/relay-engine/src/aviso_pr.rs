@@ -165,6 +165,13 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
     let ui = crate::firma_nativa::ui_de_pr(a.root, pr, a.git)?;
     let project = Path::new(campo(entry, "project"));
     let cfg = relay_config::proyecto::leer(project).ok();
+    // MAPA-FIRMA-PO: the duplicate block `entregar` already left in the
+    // report (cut to `[mapa] max_chars`, or the motive line when absent);
+    // copied into the signature encargo below without re-running mcview.
+    let mapa = crate::mapa::bloque_del_reporte(
+        texto_reporte.as_deref(),
+        cfg.as_ref().and_then(|c| c.mapa.as_ref()),
+    );
     let con_ui = ui != Some(false);
     let configuradas = cfg
         .as_ref()
@@ -240,7 +247,7 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
                 margen,
                 candados: candados.as_deref(),
             });
-            let texto = texto_con(&format!("{ETIQUETA}{cuerpo}"), &prefirma);
+            let texto = texto_con(&format!("{ETIQUETA}{cuerpo}\n\n{mapa}"), &prefirma);
             let envio = Envio {
                 clase: "firma",
                 remitente: "registrar-pr",

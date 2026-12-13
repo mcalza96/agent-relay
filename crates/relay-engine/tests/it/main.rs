@@ -8,6 +8,7 @@ mod alarma_merge;
 mod aprobar;
 mod aviso_pr;
 mod aviso_pr_cubre;
+mod aviso_pr_mapa;
 mod born_dead;
 mod caza_unidad;
 mod checks_registro;

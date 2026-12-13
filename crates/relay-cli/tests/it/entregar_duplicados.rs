@@ -158,6 +158,28 @@ impl Mundo {
     fn tick_log(&self) -> String {
         std::fs::read_to_string(self.root.join(".lanzar").join("tick.log")).unwrap_or_default()
     }
+
+    fn arbol(&self, sha: &str) -> String {
+        correr(&self.dir, "git", &["rev-parse", &format!("{sha}^{{tree}}")])
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    }
+
+    /// Fila verde `completa` para `tree`, como la que deja un gate
+    /// fusionado: la entrega completa por `completar` (y su `[listo]`).
+    fn evidencia_verde(&self, tree: &str) -> Result<(), String> {
+        let fila = json!({"proyecto": "app", "tree": tree, "resultado": "ok",
+            "modo": "completa", "sha": self.tip, "inicio": "2026-01-01T00:00:00+00:00",
+            "duracion_s": 1.0, "salida_por_hilo": true});
+        relay_log::gate::record_at(&self.gestion, &fila)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    fn buzon_pm(&self) -> String {
+        std::fs::read_to_string(self.root.join("PM-x.md")).unwrap_or_default()
+    }
 }
 
 /// Criterio 1: con un proveedor doble que lista un duplicado, el reporte
@@ -225,6 +247,54 @@ fn si_el_proveedor_falla_la_entrega_pasa_y_el_reporte_trae_el_motivo() -> Result
         "el evento omitido queda en el tick log:\n{}",
         m.tick_log()
     );
+    Ok(())
+}
+
+/// MAPA-FIRMA-PO: el aviso `[listo]` al PM trae el mismo bloque de
+/// duplicados que `entregar` dejó en el reporte (sin volver a correr
+/// el comando), cuando la entrega completa por evidencia verde.
+#[test]
+fn el_aviso_listo_al_pm_trae_el_bloque_de_duplicados() -> Result<(), String> {
+    let m = Mundo::nuevo(
+        "gate_entrega = [\"exit 1\"]\n\
+         [mapa]\n\
+         comando = \"true\"\n\
+         duplicados = \"echo dup_nuevo -> crates/previo.rs:7 sim=0.91\"\n\
+         timeout_s = 5\n",
+    )?;
+    m.evidencia_verde(&m.arbol(&m.tip))?;
+    let (rc, out, err) = m.entregar();
+    assert_eq!(rc, 0, "{out}{err}");
+    let buzon = m.buzon_pm();
+    assert!(
+        buzon.contains(&format!("[listo] {TICKET} {}", m.tip)),
+        "{buzon}"
+    );
+    assert!(buzon.contains("## Posibles duplicados"), "{buzon}");
+    assert!(
+        buzon.contains("dup_nuevo -> crates/previo.rs:7 sim=0.91"),
+        "{buzon}"
+    );
+    Ok(())
+}
+
+/// MAPA-FIRMA-PO: si el proveedor falla, el `[listo]` al PM trae la
+/// línea con el motivo, nunca silencio.
+#[test]
+fn el_aviso_listo_al_pm_trae_el_motivo_sin_mapa() -> Result<(), String> {
+    let m = Mundo::nuevo(
+        "gate_entrega = [\"exit 1\"]\n\
+         [mapa]\n\
+         comando = \"true\"\n\
+         duplicados = \"false\"\n\
+         timeout_s = 5\n",
+    )?;
+    m.evidencia_verde(&m.arbol(&m.tip))?;
+    let (rc, out, err) = m.entregar();
+    assert_eq!(rc, 0, "{out}{err}");
+    let buzon = m.buzon_pm();
+    assert!(buzon.contains("sin mapa de duplicados (fallo)"), "{buzon}");
+    assert!(!buzon.contains("## Posibles duplicados"), "{buzon}");
     Ok(())
 }
 
