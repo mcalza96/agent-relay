@@ -37,7 +37,6 @@ const PATTERNS: &[(&str, &[&str])] = &[
             "crates/relay-cli/src/cmd/costo_fondo.rs",
             "crates/relay-cli/src/cmd/despertar_tokens.rs",
             "crates/relay-cli/src/cmd/panel_live.rs",
-            "crates/relay-cli/src/cmd/skill_al_dia/sincronizar.rs",
             "crates/relay-cli/src/cmd/verificar.rs",
             "crates/relay-config/src/rutas.rs",
             "crates/relay-engine/src/daemon.rs",
