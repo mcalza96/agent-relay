@@ -153,11 +153,11 @@ fn retry_enqueues_and_supersedes_the_blocked_request() {
         datos.get("expected").is_none(),
         "no epic folder, no expected: {datos}"
     );
-    let recibo = fila(&m.root, viejo).to_string();
-    assert!(
-        recibo.contains("superseded") && recibo.contains(&nuevo),
-        "{recibo}"
-    );
+    let recibo = fila(&m.root, viejo);
+    // RETRY-DESDE-TRABAJANDO: a blocked predecessor never delivered, so it
+    // lands `Descartado`, still pointing at its replacement.
+    assert_eq!(recibo["status"], "descartado", "{recibo}");
+    assert_eq!(recibo["superseded_by"], json!(nuevo), "{recibo}");
     let propio = fila(&m.root, &nuevo);
     assert_eq!(
         propio["status"], "encolado",
@@ -284,16 +284,18 @@ fn a_retry_stores_its_cause_in_the_superseded_receipt() {
     let p = m.prompt.to_str().unwrap();
     let nuevo = encolar(&pedido(&m, p, true, Some("rojo-dev")), &Caido).unwrap();
     let recibo: Value = fila(&m.root, viejo);
-    assert_eq!(recibo["status"], "superseded");
+    // RETRY-DESDE-TRABAJANDO: the blocked predecessor never delivered, so
+    // it lands `Descartado` (not `Devuelto`/`superseded`).
+    assert_eq!(recibo["status"], "descartado");
     assert_eq!(recibo["superseded_by"], json!(nuevo));
     assert_eq!(recibo["causa"], "rojo-dev");
     let base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
     // CONS-MAQUINA R2: the blocked entry was never launched (no pedido
-    // exists in the machine), so superseding it records no `Devuelto`
+    // exists in the machine), so superseding it records no `Descartado`
     // event and invents no intermediate walk; the cause lands in the
     // receipt row above, which the per-day reader accounts.
     let filas: Vec<String> = base
-        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'Devuelto'")
+        .prepare("SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'Descartado'")
         .unwrap()
         .query_map([viejo], |fila| fila.get(0))
         .unwrap()
@@ -301,7 +303,7 @@ fn a_retry_stores_its_cause_in_the_superseded_receipt() {
         .unwrap();
     assert!(
         filas.is_empty(),
-        "a never-launched entry records no Devuelto event: {filas:?}"
+        "a never-launched entry records no Descartado event: {filas:?}"
     );
 }
 

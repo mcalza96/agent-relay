@@ -85,6 +85,7 @@ mod registro_reemplazo;
 mod registro_rework_hereda;
 mod request_states_clean;
 mod resuelto_paridad;
+mod retry_desde_trabajando;
 mod revisar;
 mod revisar_aplicar;
 mod single_binary_layout;

@@ -145,7 +145,9 @@ fn relanzar_supersede_al_anterior_limpio_sin_commit() {
         let docs = relay_log::mostrar_recibos(base.as_ref(), &m.root, &[pid]).unwrap();
         docs.get(viejo).cloned().flatten().unwrap()
     };
-    assert_eq!(recibo["status"], "superseded");
+    // RETRY-DESDE-TRABAJANDO: the predecessor was only `lanzado` (never
+    // delivered), so it lands `Descartado`, still pointing at its replacement.
+    assert_eq!(recibo["status"], "descartado");
     assert_eq!(recibo["superseded_by"], nuevo);
 }
 

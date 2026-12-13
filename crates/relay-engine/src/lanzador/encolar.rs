@@ -176,16 +176,61 @@ fn cambio(a: &str, datos: Map<String, Value>) -> Cambio {
     }
 }
 
+/// Whether the predecessor already delivered (typed `Entregado` or later).
+/// The stored projection is authoritative when one exists; a legacy
+/// receipt without history falls back to its raw `status`.
+fn con_entrega(root: &Path, pid: &str, status: Option<&str>) -> bool {
+    use relay_core::estado::Estado as EstadoMaquina;
+    if let Some(base) = crate::receipt_base::base(root) {
+        if let Ok(pid_t) = relay_core::ids::PedidoId::nuevo(pid) {
+            if let Ok(Some(p)) = relay_log::proyeccion::leer(&base, &pid_t) {
+                return matches!(
+                    p.estado(),
+                    EstadoMaquina::Entregado
+                        | EstadoMaquina::EnRevision
+                        | EstadoMaquina::PrAbierta { .. }
+                        | EstadoMaquina::Firmada { .. }
+                        | EstadoMaquina::EnColaMerge
+                        | EstadoMaquina::Mergeado
+                );
+            }
+        }
+    }
+    matches!(
+        status.map(relay_log::consultas::normalizar),
+        Some(
+            "en_gate"
+                | "delivered"
+                | "entregado"
+                | "verified"
+                | "registrado"
+                | "firmado"
+                | "integrado"
+                | "mergeado"
+        )
+    )
+}
+
 /// `_superseder_bloqueado`: the `.blocked` request goes terminal with the
 /// relaunch cause (RELANZAR-MOTIVO), so the per-day reader can count it.
+///
+/// The landing state follows whether the predecessor delivered
+/// (RETRY-DESDE-TRABAJANDO): with a delivery it is returned
+/// (`Devuelto`/`superseded`, valid from `Entregado` on); without one —
+/// `Encolado`, `Trabajando`, `Detenido` or `Caido` — it is discarded
+/// (`Descartado`/`descartado`, valid from every pre-delivery state, and
+/// the truth: there was no delivery to return). The table is not loosened;
+/// the event is chosen to fit the state the predecessor is actually in.
 pub(crate) fn superseder(
     root: &Path,
     pid: &str,
     nuevo: &str,
     cause: Option<&str>,
 ) -> Result<(), String> {
-    let actual =
-        crate::receipt_base::show(root, pid).and_then(|r| s(&r, "status").map(str::to_string));
+    let doc = crate::receipt_base::show(root, pid);
+    let actual = doc
+        .as_ref()
+        .and_then(|r| s(r, "status").map(str::to_string));
     if actual
         .as_deref()
         .is_some_and(|a| FINAL.contains(&relay_log::consultas::normalizar(a)))
@@ -193,27 +238,34 @@ pub(crate) fn superseder(
         let _ = std::fs::remove_file(qdir(root).join(format!("{pid}.json.blocked")));
         return Ok(());
     }
-    match actual.as_deref() {
-        Some("en_gate") => drop(actualizar(
-            root,
-            pid,
-            &cambio("sin_entrega", Map::new()),
-            "lanzar",
-        )?),
-        None => drop(actualizar(
-            root,
-            pid,
-            &cambio("encolado", Map::new()),
-            "lanzar",
-        )?),
-        _ => {}
-    }
+    let destino = if con_entrega(root, pid, actual.as_deref()) {
+        "superseded"
+    } else {
+        "descartado"
+    };
     let mut d = Map::new();
     d.insert("superseded_by".into(), json!(nuevo));
-    if let Some(cause) = cause {
-        d.insert("causa".into(), json!(cause));
+    match cause {
+        Some(cause) => {
+            d.insert("causa".into(), json!(cause));
+        }
+        None => {
+            // The typed terminal event (`Devuelto`/`Descartado`) demands a
+            // motivo; when the caller relaunches without one (plain
+            // relaunch, PR inheritance) and the receipt carries none of
+            // motivo/causa/error, stamp the replacement itself as motivo.
+            let tiene_motivo = ["motivo", "causa", "error"].iter().any(|k| {
+                doc.as_ref()
+                    .and_then(|v| v.get(*k))
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| !t.is_empty())
+            });
+            if !tiene_motivo {
+                d.insert("motivo".into(), json!(format!("reemplazado por {nuevo}")));
+            }
+        }
     }
-    actualizar(root, pid, &cambio("superseded", d), "lanzar")?;
+    actualizar(root, pid, &cambio(destino, d), "lanzar")?;
     // The transition landed in the table: retire the blocked compat file so
     // the queue enumeration cannot resurrect the superseded stage.
     let _ = std::fs::remove_file(qdir(root).join(format!("{pid}.json.blocked")));
