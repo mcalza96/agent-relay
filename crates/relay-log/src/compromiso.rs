@@ -485,8 +485,10 @@ pub fn fijar_raiz(base: &Connection, e: &Encargo, raiz: &str) -> Result<(), Erro
 /// never the dead `recibo.escrito`.
 ///
 /// - `pr:[<repo>#]<N>[@<head>]`: a delivery at a head other than the one at
-///   opening, or an end (`closed`, `discarded`): done. When the object names
-///   a repo, deliveries recorded under another repo do not count.
+///   opening, a `Mergeada` event (the PR merged, even before any `closed`
+///   receipt lands), or an end (`closed`, `discarded`): done. When the
+///   object names a repo, deliveries recorded under another repo do not
+///   count.
 /// - `ticket:ID`: a request of ID `closed` (integrated) is done. Any other
 ///   change of a request's status (launched, delivered, discarded, ended
 ///   without delivering) is progress: the last one is returned. Whether the
@@ -499,6 +501,12 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
     if let Some((repo, num, apertura)) = e.objeto.as_deref().and_then(pr_de_objeto) {
         let valor = num.to_string();
         let apertura = apertura.or(e.head.clone());
+        // A final receipt state wins over an earlier step; the first logged
+        // `Mergeada` or new-head registration is kept aside for when no
+        // final event follows. `Mergeada` alone fulfils (ALARMA-ROJO-
+        // CIERRA): a PR merged on the forge may never land a `closed`
+        // receipt, and `mergeado` is not a final receipt state.
+        let mut candidata: Option<String> = None;
         for r in crate::objeto::hechos(base, e.desde)? {
             if r.pr.as_deref() != Some(valor.as_str()) {
                 continue;
@@ -517,10 +525,23 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
                     r.status, r.pedido
                 )));
             }
-            if r.status == "delivered" && r.head.is_some() && r.head != apertura {
-                let corto: String = r.head.unwrap_or_default().chars().take(12).collect();
-                return Ok(Movimiento::Hecho(format!("pr {num} registrada en {corto}")));
+            if candidata.is_none() {
+                if crate::consultas::normalizar(r.status.as_str()) == "mergeado" {
+                    candidata = Some(format!("pr {num} mergeado ({})", r.pedido));
+                } else if let Some(head) = r.head.as_deref() {
+                    // Any event that registers a head (`Entregado`,
+                    // `PrAbierta`, `Firmada`, `GateTerminado`) at one other
+                    // than the opening head fulfils: registering the new
+                    // head, not only delivering it, closes the red notice.
+                    if apertura.as_deref() != Some(head) {
+                        let corto: String = head.chars().take(12).collect();
+                        candidata = Some(format!("pr {num} registrada en {corto}"));
+                    }
+                }
             }
+        }
+        if let Some(cierre) = candidata {
+            return Ok(Movimiento::Hecho(cierre));
         }
         return Ok(vigente_pr(base, num, repo.as_deref(), apertura.as_deref())?
             .map_or(Movimiento::Quieto, Movimiento::Hecho));
@@ -585,7 +606,10 @@ fn cadena_termino(base: &Connection, id: &str) -> Result<bool, Error> {
         };
         match siguiente.filter(|n| !n.is_empty()) {
             Some(n) if crate::consultas::normalizar(&status) == "superseded" => actual = n,
-            _ => return Ok(FINALES.contains(&crate::consultas::normalizar(&status))),
+            _ => {
+                return Ok(FINALES.contains(&crate::consultas::normalizar(&status))
+                    || crate::consultas::normalizar(&status) == "mergeado")
+            }
         }
     }
     Ok(false)
@@ -631,7 +655,10 @@ fn vigente_pr(
     // Same ends as the event path: a superseded request (relaunch in flight)
     // still owes its PR, until the relaunch chain itself ends (12-12: #1618
     // replaced by #1642, merged, kept escalating to the owner).
-    let fin = |s: &str| FINALES.contains(&crate::consultas::normalizar(s));
+    let fin = |s: &str| {
+        FINALES.contains(&crate::consultas::normalizar(s))
+            || crate::consultas::normalizar(s) == "mergeado"
+    };
     let mut vivas = Vec::new();
     for fila in &propias {
         let (id, s, _, _) = fila;

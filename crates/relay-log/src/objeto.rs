@@ -195,6 +195,72 @@ pub fn hechos(base: &Connection, desde: i64) -> Result<Vec<Hecho>, Error> {
         }
     }
 
+    // Ticket -> PR attribution: a retry pedido's delivery events name no
+    // PR (delivery documents never carry it), so its `Entregado` at a new
+    // head stayed invisible to a `pr:` commitment until `registrar-pr`
+    // named the PR (#1673, ALARMA-ROJO-CIERRA). When every pedido of the
+    // ticket that ever named a PR agrees on one number, attribute it; a
+    // ticket whose retries named several PRs stays unattributed.
+    let mut prefijos: Vec<String> = pedidos
+        .iter()
+        .map(|p| p.split("--").next().unwrap_or(p.as_str()).to_string())
+        .collect();
+    prefijos.sort();
+    prefijos.dedup();
+    let mut por_ticket: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    if !prefijos.is_empty() {
+        let marcas_pref = marcas(prefijos.len());
+        let params_pref: Vec<&dyn rusqlite::ToSql> =
+            prefijos.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
+        let mut vistos: std::collections::HashMap<String, std::collections::BTreeSet<String>> =
+            std::collections::HashMap::new();
+        let mut anotar = |pedido: &str, pr: String| {
+            let ticket = pedido.split("--").next().unwrap_or(pedido);
+            vistos.entry(ticket.to_string()).or_default().insert(pr);
+        };
+        {
+            let sql = format!(
+                "SELECT pedido, CAST(pr AS TEXT) FROM eventos \
+                 WHERE tipo = 'PrAbierta' AND pr IS NOT NULL \
+                   AND instr(pedido, '--') > 1 \
+                   AND substr(pedido, 1, instr(pedido, '--') - 1) IN ({marcas_pref})"
+            );
+            let mut consulta = base.prepare(&sql)?;
+            let filas = consulta.query_map(params_pref.as_slice(), |f| {
+                Ok((f.get::<_, String>(0)?, f.get::<_, String>(1)?))
+            })?;
+            for fila in filas {
+                let (pedido, pr) = fila?;
+                anotar(&pedido, pr);
+            }
+        }
+        {
+            let sql = format!(
+                "SELECT id, CAST(json_extract(datos, '$.pr') AS TEXT) FROM recibos \
+                 WHERE json_extract(datos, '$.pr') IS NOT NULL \
+                   AND CAST(json_extract(datos, '$.pr') AS TEXT) NOT IN ('', '0') \
+                   AND instr(id, '--') > 1 \
+                   AND substr(id, 1, instr(id, '--') - 1) IN ({marcas_pref})"
+            );
+            let mut consulta = base.prepare(&sql)?;
+            let filas = consulta.query_map(params_pref.as_slice(), |f| {
+                Ok((f.get::<_, String>(0)?, f.get::<_, String>(1)?))
+            })?;
+            for fila in filas {
+                let (pedido, pr) = fila?;
+                anotar(&pedido, pr);
+            }
+        }
+        for (ticket, prs) in vistos {
+            if prs.len() == 1 {
+                if let Some(pr) = prs.into_iter().next() {
+                    por_ticket.insert(ticket, pr);
+                }
+            }
+        }
+    }
+
     // Legacy status at the watermark per pedido: the last typed event at or
     // below it (`None`: the pedido is born after the watermark).
     let mut previo_por_pedido: std::collections::HashMap<String, String> =
@@ -236,7 +302,12 @@ pub fn hechos(base: &Connection, desde: i64) -> Result<Vec<Hecho>, Error> {
         };
         let pr = pr_evento
             .or_else(|| pr_por_pedido.get(&pedido).cloned())
-            .or_else(|| pr_fila.get(&pedido).cloned());
+            .or_else(|| pr_fila.get(&pedido).cloned())
+            .or_else(|| {
+                por_ticket
+                    .get(pedido.split("--").next().unwrap_or(&pedido))
+                    .cloned()
+            });
         out.push(Hecho {
             evento: id,
             previo: previo_por_pedido.get(&pedido).cloned(),
