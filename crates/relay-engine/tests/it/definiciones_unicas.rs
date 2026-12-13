@@ -122,8 +122,6 @@ const TABLE: &[(&str, &[&str])] = &[
         "text",
         &[
             "relay-core/src/json.rs",
-            "relay-cli/src/cmd/recursos.rs",
-            "relay-cli/src/cmd/stale_worktrees/ordenes.rs",
             "relay-engine/src/delivery.rs",
             "relay-engine/src/recursos.rs",
             "relay-notify/src/mailbox.rs",
