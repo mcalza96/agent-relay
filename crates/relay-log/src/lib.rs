@@ -21,6 +21,7 @@ pub mod esquema;
 pub mod gate;
 pub mod importar;
 pub mod importar_chain;
+pub mod lineas;
 mod importar_derivar;
 pub mod mandato;
 pub mod notice;
@@ -33,8 +34,9 @@ pub mod sesiones;
 
 pub use consultas::{
     cause_counts_by_day, delivery_rows, firmada_cubre, firmas, firmas_de_pr, firmas_todas,
-    gate_rows, gate_rows_since, ids_eventos, ids_recibos, lanzamientos, lanzamientos_todos,
-    linea_pedido, next_event_id, pedidos_de_pr, pendientes_de, por_linea, queue_rows,
+    gate_rows, gate_rows_modo, gate_rows_since, ids_eventos, ids_recibos, lanzamientos,
+    lanzamientos_todos, linea_pedido, lineas, lineas_todas, next_event_id, pedidos_de_pr,
+    pendientes_de, por_linea, queue_rows,
     recibos_de_linea, resumen_pr, resumen_ticket, row_suffix, row_ts, sesiones, sesiones_todas,
     vivos, QueueRow, ReciboLinea,
 };

@@ -1,5 +1,6 @@
-//! PM integration lines (`.lineas/<name>.json`): record path, reader, liveness
-//! and the live destination a launch can start from.
+//! PM integration lines: the record in `eventos.db` (FUENTE-UNICA-S8;
+//! [`ruta`] still names the frozen legacy file), liveness and the live
+//! destination a launch can start from.
 //!
 //! Port of `core.records.line`/`_line_path`, `messaging.mailbox._linea_activa`
 //! and `worktree.lines.destino` (RUST-66 tramo 3a). The engine's projection
@@ -39,16 +40,21 @@ pub fn ruta(root: &Path, nombre: &str) -> Result<PathBuf, String> {
     Ok(root.join(".lineas").join(format!("{nombre}.json")))
 }
 
-/// The line record, or the error `records.line` raises.
+/// The line record, or the error `records.line` raises. The record lives
+/// in `eventos.db` (FUENTE-UNICA-S8); a frozen `.lineas/<name>.json` from
+/// before the cut still answers when the table has no such line.
 pub fn leer(root: &Path, nombre: &str) -> Result<Value, String> {
-    let path = ruta(root, nombre)?;
-    if !path.is_file() {
-        return Err(format!(
-            "la línea {nombre} no existe; ábrela con relay dev_worktree linea abrir"
-        ));
-    }
-    let texto = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&texto).map_err(|e| e.to_string())
+    ruta(root, nombre)?;
+    let todas = relay_log::lineas_todas(
+        relay_log::lineas::connection_for(root).as_ref(),
+        root,
+    );
+    todas
+        .into_iter()
+        .find(|v| v.get("linea").and_then(Value::as_str) == Some(nombre))
+        .ok_or_else(|| {
+            format!("la línea {nombre} no existe; ábrela con relay dev_worktree linea abrir")
+        })
 }
 
 /// A line with a live worktree: it exists, is not retired, and its directory is there.
@@ -115,38 +121,26 @@ pub fn registro_activo<G: GitLinea + ?Sized>(linea: &Value, git: &G) -> bool {
 /// `worktree.lines._registro_activo`: the record exists, parses and its line
 /// is still active; anything else is `false` (fail-closed).
 pub fn registro_vivo<G: GitLinea + ?Sized>(root: &Path, nombre: &str, git: &G) -> bool {
-    let Ok(ruta) = ruta(root, nombre) else {
-        return false;
-    };
-    std::fs::read_to_string(ruta)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .is_some_and(|v| registro_activo(&v, git))
+    leer(root, nombre)
+        .is_ok_and(|v| registro_activo(&v, git))
 }
 
-/// `messaging.mailbox._lineas_abiertas`: active records of `.lineas/*.json`
-/// (sorted by path; unreadable or branchless records are skipped).
+/// `messaging.mailbox._lineas_abiertas`: active line records (sorted by
+/// name; unreadable or branchless records are skipped).
 pub fn abiertas<G: GitLinea + ?Sized>(root: &Path, git: &G) -> Vec<Value> {
-    let Ok(rd) = std::fs::read_dir(root.join(".lineas")) else {
-        return Vec::new();
-    };
-    let mut rutas: Vec<PathBuf> = rd
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .collect();
-    rutas.sort();
-    rutas
-        .into_iter()
-        .filter_map(|p| std::fs::read_to_string(p).ok())
-        .filter_map(|s| serde_json::from_str::<Value>(&s).ok())
-        .filter(|v| {
-            v.is_object()
-                && v.get("branch")
-                    .and_then(Value::as_str)
-                    .is_some_and(|b| !b.is_empty())
-        })
-        .filter(|v| registro_activo(v, git))
-        .collect()
+    relay_log::lineas_todas(
+        relay_log::lineas::connection_for(root).as_ref(),
+        root,
+    )
+    .into_iter()
+    .filter(|v| {
+        v.is_object()
+            && v.get("branch")
+                .and_then(Value::as_str)
+                .is_some_and(|b| !b.is_empty())
+    })
+    .filter(|v| registro_activo(v, git))
+    .collect()
 }
 
 fn pr_de(datos: &Value) -> Option<u64> {

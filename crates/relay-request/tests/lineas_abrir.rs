@@ -104,10 +104,10 @@ fn opening_creates_the_locked_worktree_marker_and_record() {
     )
     .unwrap();
     assert_eq!(&marker, ln);
-    let registro: Value =
-        serde_json::from_str(&std::fs::read_to_string(c.root.join(".lineas/x.json")).unwrap())
-            .unwrap();
+    // FUENTE-UNICA-S8: the record lives in eventos.db, no .lineas file.
+    let registro = relay_request::lineas::leer(&c.root, "x").unwrap();
     assert_eq!(&registro, ln);
+    assert!(!c.root.join(".lineas/x.json").exists());
 }
 
 #[test]

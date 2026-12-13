@@ -46,27 +46,27 @@ pub fn borrar_rama_remota(project: &str, rama: &str) -> Result<Option<String>, S
 /// Prunes the remote branch of every line record (or only `linea`), in name
 /// order, and notes in each record why its branch was kept.
 pub fn podar_remotas(root: &Path, linea: Option<&str>) -> Result<Value, String> {
-    let dir = root.join(".lineas");
-    let mut rutas: Vec<_> = match linea {
-        Some(nombre) => vec![crate::lineas::ruta(root, nombre)?],
-        None => std::fs::read_dir(&dir)
-            .map(|it| {
-                it.filter_map(|e| e.ok().map(|e| e.path()))
-                    .filter(|p| p.extension().is_some_and(|x| x == "json"))
-                    .collect()
-            })
-            .unwrap_or_default(),
+    let mut registros: Vec<Value> = match linea {
+        Some(nombre) => vec![crate::lineas::leer(root, nombre)?],
+        None => relay_log::lineas_todas(
+            relay_log::lineas::connection_for(root).as_ref(),
+            root,
+        ),
     };
-    rutas.sort();
-    let (mut borradas, mut conservadas) = (Vec::new(), Vec::new());
-    for ruta in rutas {
-        let Some(mut ln) = std::fs::read_to_string(&ruta)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .filter(Value::is_object)
-        else {
-            continue;
+    registros.sort_by(|a, b| {
+        let campo = |v: &Value| {
+            v.get("linea")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
         };
+        campo(a).cmp(&campo(b))
+    });
+    let (mut borradas, mut conservadas) = (Vec::new(), Vec::new());
+    for mut ln in registros {
+        if !ln.is_object() {
+            continue;
+        }
         let campo = |k: &str| ln.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let (project, branch, nombre) = (campo("project"), campo("branch"), campo("linea"));
         let motivo = borrar_rama_remota(&project, &branch)?;
@@ -82,15 +82,7 @@ pub fn podar_remotas(root: &Path, linea: Option<&str>) -> Result<Value, String> 
                 }
             }
         }
-        escribir(&ruta, &ln)?;
+        relay_log::lineas::record_at(root, &ln).map_err(|e| e.to_string())?;
     }
     Ok(serde_json::json!({"borradas": borradas, "conservadas": conservadas}))
-}
-
-pub(crate) fn escribir(ruta: &Path, datos: &Value) -> Result<(), String> {
-    let mut tmp = ruta.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let texto = serde_json::to_string(datos).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, texto).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, ruta).map_err(|e| e.to_string())
 }

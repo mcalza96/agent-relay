@@ -13,13 +13,10 @@ fn campo<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-/// The line record `root/.lineas/<name>.json` (`records.line`).
+/// The line record (`records.line`): from `eventos.db` since
+/// FUENTE-UNICA-S8, with the frozen `.lineas/<name>.json` as fallback.
 pub fn linea(root: &Path, name: &str) -> Result<Value, String> {
-    let ruta = root.join(".lineas").join(format!("{name}.json"));
-    let texto = std::fs::read_to_string(&ruta).map_err(|_| {
-        format!("la línea {name} no existe; ábrela con relay dev_worktree linea abrir")
-    })?;
-    serde_json::from_str(&texto).map_err(|e| format!("{}: {e}", ruta.display()))
+    relay_request::lineas::leer(root, name)
 }
 
 /// Rejects a line whose first-parent history has a direct commit.

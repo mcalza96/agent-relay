@@ -120,10 +120,8 @@ fn a_merged_line_without_a_worktree_lock_retires_through_the_cli() {
     assert!(!l.dir.exists(), "worktree retired");
     let ramas = git(&l.repo, &["branch", "--list", "pm/x"]);
     assert!(ramas.is_empty(), "branch retired: {ramas}");
-    let registro: Value = serde_json::from_str(
-        &std::fs::read_to_string(l.root.join(".lineas/x.json")).expect("record"),
-    )
-    .expect("json");
+    // FUENTE-UNICA-S8: the record lives in eventos.db.
+    let registro = relay_request::lineas::leer(&l.root, "x").expect("record");
     assert_eq!(registro["closed"], json!(merge), "{registro}");
 }
 

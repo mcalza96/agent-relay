@@ -1,9 +1,10 @@
-//! Open line records (`.lineas/*.json`) and their git liveness.
+//! Open line records (event-store rows, FUENTE-UNICA-S8) and their git
+//! liveness.
 
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::diffs::Diffs;
 
@@ -17,24 +18,16 @@ pub struct LineaAbierta {
     pub activa: bool,
 }
 
-/// `.lineas/*.json` with the `_linea_en_main` verdict via git.
+/// Open line records with the `_linea_en_main` verdict via git.
+/// Records come from `eventos.db` (FUENTE-UNICA-S8), with frozen
+/// `.lineas/*.json` records of lines opened before the cut as fallback.
 pub fn leer_lineas<D: Diffs>(root: &Path, diffs: &D) -> Vec<LineaAbierta> {
     let mut lineas = Vec::new();
-    let dir = root.join(".lineas");
-    let entradas = match std::fs::read_dir(&dir) {
-        Ok(rd) => rd,
-        Err(_) => return lineas,
-    };
-    let mut rutas: Vec<PathBuf> = entradas.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    rutas.sort();
-    for ruta in rutas {
-        let datos: serde_json::Value = match std::fs::read_to_string(&ruta)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-        {
-            Some(v) => v,
-            None => continue,
-        };
+    let registros = relay_log::lineas_todas(
+        relay_log::lineas::connection_for(root).as_ref(),
+        root,
+    );
+    for datos in registros {
         let nombre = datos.get("linea").and_then(|v| v.as_str()).unwrap_or("");
         let proyecto = datos.get("project").and_then(|v| v.as_str()).unwrap_or("");
         let rama = datos.get("branch").and_then(|v| v.as_str()).unwrap_or("");

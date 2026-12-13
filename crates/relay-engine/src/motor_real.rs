@@ -365,8 +365,7 @@ impl Mundo for MundoReal<'_> {
     }
 
     fn linea(&self, nombre: &str) -> Option<Value> {
-        let ruta = self.inbox.join(".lineas").join(format!("{nombre}.json"));
-        serde_json::from_str(&std::fs::read_to_string(ruta).ok()?).ok()
+        relay_request::lineas::leer(&self.inbox, nombre).ok()
     }
 
     fn existe(&self, directorio: &str) -> bool {

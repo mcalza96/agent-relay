@@ -94,11 +94,15 @@ pub fn en_linea(ln: &Value) -> Result<String, String> {
 /// `origin/main` into the line when it is behind. On a conflict the merge is
 /// left for the PM to resolve, or with `abortar` aborted inside the lock.
 pub fn sincronizar_linea(root: &Path, nombre: &str, abortar: bool) -> Result<Value, String> {
-    let ruta = crate::lineas::ruta(root, nombre)?;
     let leer = || -> Result<Value, String> {
-        let texto =
-            std::fs::read_to_string(&ruta).map_err(|_| format!("la línea {nombre} no existe"))?;
-        serde_json::from_str(&texto).map_err(|e| e.to_string())
+        crate::lineas::leer(root, nombre)
+            .map_err(|e| {
+                if e.contains("no existe") {
+                    format!("la línea {nombre} no existe")
+                } else {
+                    e
+                }
+            })
     };
     let proyecto = leer()?
         .get("project")

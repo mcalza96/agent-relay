@@ -101,10 +101,8 @@ impl Linea {
         .unwrap();
     }
     fn registro(&self) -> Value {
-        serde_json::from_str(
-            &std::fs::read_to_string(self.root.join(".lineas/repost.json")).unwrap(),
-        )
-        .unwrap()
+        // FUENTE-UNICA-S8: the record lives in eventos.db.
+        relay_request::lineas::leer(&self.root, "repost").unwrap()
     }
     fn rama(&self) -> String {
         git(&self.repo, &["branch", "--list", "pm/repost"])
