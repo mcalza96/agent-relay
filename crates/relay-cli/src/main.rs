@@ -187,6 +187,11 @@ mod wake;
 #[path = "cmd/wake_pm.rs"]
 mod wake_pm;
 
+/// HEAD this binary was built from, baked at compile time by `publish`
+/// (`RELAY_BUILD_HEAD`); empty when built without it. Cargo tracks the
+/// variable in dep-info, so changing it recompiles.
+const BUILD_HEAD: Option<&str> = option_env!("RELAY_BUILD_HEAD");
+
 /// Local plumbing exempt from the skill freshness gate: these stay local
 /// and offline-safe (commit hook, merge driver, editor plugins).
 const EXENTOS_PUERTA: &[&str] = &[
@@ -202,6 +207,12 @@ fn cli() -> Command {
     let mut toplevel = Command::new("relay")
         .version(env!("CARGO_PKG_VERSION"))
         .about("Single entry point: every command runs natively")
+        .arg(
+            Arg::new("build-head")
+                .long("build-head")
+                .help("Print the HEAD this binary was built from and exit")
+                .action(ArgAction::SetTrue),
+        )
         .arg_required_else_help(true);
     toplevel = toplevel.subcommand(
         Command::new("log")
@@ -611,6 +622,12 @@ fn main() {
         Ok(m) => m,
         Err(e) => e.exit(),
     };
+    // Answered before the freshness gate: the gate itself asks the installed
+    // binary this question, and a stale binary may not be able to answer.
+    if matches.get_flag("build-head") {
+        println!("{}", BUILD_HEAD.unwrap_or(""));
+        return;
+    }
     let Some((subcommand, _)) = matches.subcommand() else {
         eprintln!("relay: missing subcommand (see `relay --help`)");
         tiempos::salir(2);

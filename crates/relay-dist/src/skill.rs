@@ -7,8 +7,9 @@
 //!
 //! Decisions live here; the Python bridge gathers the git state and performs
 //! the effects (fetch, merge, mailbox sends). Building, signing and
-//! publishing the binary run here too (`skill.publish_binary`, RUST-56 keeps
-//! the freshness mark). User-facing strings stay in Spanish, like the Python
+//! publishing the binary run here too (`skill.publish_binary`); freshness
+//! is what the installed binary declares (`--build-head`), never a file.
+//! User-facing strings stay in Spanish, like the Python
 //! they replace (PLAN 6.0: daily operation runs in Spanish, the public
 //! surface in English); the signing flow added in RUST-FIRMA-ESTABLE speaks
 //! English.
@@ -80,7 +81,8 @@ impl Causa {
 pub enum Decision {
     /// Nothing to do; `recompilar` flags a stale binary on a fresh head.
     AlDia {
-        /// The binary mark differs from `HEAD`: recompile in place.
+        /// The head the binary declares differs from `HEAD` (or it
+        /// declares none): recompile in place.
         recompilar: bool,
     },
     /// Advance to the destination the bridge resolves.
@@ -93,9 +95,9 @@ pub enum Decision {
 
 /// Classifies the gathered state (mirrors `skill_sync.verificar`).
 ///
-/// `marca` is the head the binary was published from (`None` after a manual
-/// pull): a mismatch on an otherwise current checkout recompiles in place
-/// instead of rejecting.
+/// `marca` is the head the installed binary declares (`--build-head`,
+/// `None` for an old binary or after a manual pull): a mismatch on an
+/// otherwise current checkout recompiles in place instead of rejecting.
 #[must_use]
 pub fn decidir(foto: &Foto, marca: Option<&str>) -> Decision {
     if foto.atras == 0 {

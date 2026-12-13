@@ -3,7 +3,7 @@ use std::path::Path;
 use super::avisos::{announce_updated, warn_blocked};
 use super::origen::destination;
 use super::rutas::skill_dir;
-use super::sincronizar::{advance_skill, binary_mark, recompile, try_lock};
+use super::sincronizar::{advance_skill, binary_head, recompile, try_lock};
 use relay_git::{Git, GitCli};
 
 /// Short ref the skill follows.
@@ -117,10 +117,9 @@ pub(crate) fn verify_inner(skill: &str, mailbox: Option<&str>, force: bool) -> V
     if let Some(notice) = super::plugin_claude::repair_broken(skill, mailbox) {
         eprintln!("skill_al_dia: {notice}");
     }
-    let mark = binary_mark(skill)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    // `marca` is what the installed binary itself declares (`--build-head`);
+    // absent (old binary, empty or failing) fails closed to recompiling.
+    let mark = binary_head(skill);
     let mut foto_json = serde_json::json!({
         "head": foto.head, "remoto": foto.remote, "rama": foto.branch,
         "limpio": foto.clean, "atras": foto.behind, "adelante": foto.ahead,
