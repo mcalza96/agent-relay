@@ -19,7 +19,10 @@
 //! runs the `[mapa] duplicados` command of the project config over the
 //! dev's diff and leaves its lines in the delivery report under
 //! `## Posibles duplicados`. It is a warning, never a refusal: the gate
-//! gains no new check and the PM decides.
+//! gains no new check and the PM decides. MAPA-FIRMA-PO copies that
+//! section (or the fail-open line's motive, as `sin mapa de duplicados
+//! (motivo)`) into the signature encargo and the delivery notice to the
+//! PM via [`bloque_del_reporte`], without re-running the command.
 //!
 //! The core names no tool: the command template comes from config and
 //! `{worktree}`/`{base}` become whole argv entries, never a shell string
@@ -294,12 +297,15 @@ pub fn registrar(root: &Path, resultado: &Resultado) {
     );
 }
 
+/// Heading of the duplicate section [`en_el_reporte`] writes.
+pub const SECCION_DUPLICADOS: &str = "## Posibles duplicados";
+
 /// The report block for one run: the section with the provider lines, or
 /// the single fail-open line naming the motive.
 #[must_use]
 pub fn bloque(resultado: &Resultado) -> String {
     match &resultado.cuerpo {
-        Some(cuerpo) => format!("## Posibles duplicados\n\n{}\n", cuerpo.trim()),
+        Some(cuerpo) => format!("{SECCION_DUPLICADOS}\n\n{}\n", cuerpo.trim()),
         None => format!(
             "Duplicados no revisados: motivo={}\n",
             resultado.motivo.unwrap_or("fallo")
@@ -316,7 +322,7 @@ pub fn en_el_reporte(texto: &str, resultado: &Resultado) -> String {
     let mut dentro = false;
     for linea in texto.lines() {
         let recorte = linea.trim();
-        if recorte == "## Posibles duplicados" {
+        if recorte == SECCION_DUPLICADOS {
             dentro = true;
             continue;
         }
@@ -341,6 +347,91 @@ pub fn en_el_reporte(texto: &str, resultado: &Resultado) -> String {
     } else {
         format!("{base}\n\n{}", bloque(resultado))
     }
+}
+
+/// The duplicate section `texto` carries (the one [`en_el_reporte`]
+/// wrote), heading included, or `None` without a non-empty section.
+fn seccion_de(texto: &str) -> Option<String> {
+    let mut cuerpo: Vec<&str> = Vec::new();
+    let mut dentro = false;
+    for linea in texto.lines() {
+        let recorte = linea.trim();
+        if !dentro {
+            if recorte == SECCION_DUPLICADOS {
+                dentro = true;
+            }
+            continue;
+        }
+        if recorte.starts_with("## ") {
+            break;
+        }
+        cuerpo.push(linea);
+    }
+    if !dentro {
+        return None;
+    }
+    let cuerpo = cuerpo.join("\n").trim().to_string();
+    if cuerpo.is_empty() {
+        return None;
+    }
+    Some(format!("{SECCION_DUPLICADOS}\n\n{cuerpo}"))
+}
+
+/// The motive of the fail-open line [`bloque`] wrote, or `None` when
+/// `texto` carries none.
+fn motivo_sin_revisar(texto: &str) -> Option<String> {
+    for linea in texto.lines() {
+        let Some(resto) = linea.trim_start().strip_prefix("Duplicados no revisados:") else {
+            continue;
+        };
+        if let Some((_, motivo)) = resto.split_once("motivo=") {
+            if let Some(motivo) = motivo.split_whitespace().next().filter(|m| !m.is_empty()) {
+                return Some(motivo.to_string());
+            }
+        }
+        return Some("fallo".to_string());
+    }
+    None
+}
+
+/// The duplicate block to copy into a notice (MAPA-FIRMA-PO): the
+/// section [`en_el_reporte`] left in the report, cut to `[mapa]`
+/// `max_chars` (4000 when the config omits it), or one
+/// `sin mapa de duplicados (motivo)` line when the report carries no
+/// section — the motive of its fail-open line, `sin-config` without a
+/// `duplicados` command, or `sin-seccion` otherwise. Never re-runs the
+/// command and never names the tool: it only reads what the report
+/// already says.
+#[must_use]
+pub fn bloque_del_reporte(texto: Option<&str>, cfg: Option<&MapaCfg>) -> String {
+    let max = cfg
+        .and_then(|c| (c.max_chars > 0).then_some(c.max_chars))
+        .unwrap_or(4000);
+    let max = usize::try_from(max).unwrap_or(usize::MAX);
+    if let Some(texto) = texto {
+        if let Some(seccion) = seccion_de(texto) {
+            return seccion
+                .chars()
+                .take(max)
+                .collect::<String>()
+                .trim_end()
+                .to_string();
+        }
+        if let Some(motivo) = motivo_sin_revisar(texto) {
+            return format!("sin mapa de duplicados ({motivo})");
+        }
+    }
+    let motivo = match cfg {
+        Some(c)
+            if c.duplicados
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty()) =>
+        {
+            "sin-seccion"
+        }
+        _ => "sin-config",
+    };
+    format!("sin mapa de duplicados ({motivo})")
 }
 
 /// Seconds between two tick-driven `preparar` attempts for one

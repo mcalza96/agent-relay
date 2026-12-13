@@ -84,6 +84,31 @@ pub(crate) fn destino(root: &Path, entry: &Value) -> Result<String, String> {
     }
 }
 
+/// The duplicate block of the report (MAPA-FIRMA-PO), as
+/// [`relay_engine::mapa::bloque_del_reporte`] reads it: `entregar`
+/// already ran the `[mapa] duplicados` command into the report
+/// (`avisar_duplicados`), so this only copies that section — never
+/// re-runs the command — and a missing section degrades to the single
+/// `sin mapa de duplicados (motivo)` line.
+fn bloque_mapa(entry: &Value, id: &str) -> String {
+    let project = PathBuf::from(texto(entry, "project"));
+    let cfg = relay_config::proyecto::leer(&project)
+        .ok()
+        .and_then(|c| c.mapa);
+    let gestion_entry = texto(entry, "gestion");
+    let gestion;
+    let gestion_ref: &Path = if gestion_entry.is_empty() {
+        gestion = relay_config::gestion_declarada(&project);
+        gestion.as_path()
+    } else {
+        Path::new(gestion_entry)
+    };
+    let ticket = relay_engine::launch_check::ticket_of(id, Some(texto(entry, "ticket")));
+    let texto_reporte = relay_engine::delivery_check::report_of(gestion_ref, &ticket)
+        .and_then(|r| std::fs::read_to_string(r).ok());
+    relay_engine::mapa::bloque_del_reporte(texto_reporte.as_deref(), cfg.as_ref())
+}
+
 /// The notice `[listo]` to the owning PM; a failed send stays loud.
 fn avisar_listo(
     root: &Path,
@@ -94,10 +119,11 @@ fn avisar_listo(
 ) -> Result<(), String> {
     let ticket = texto(entry, "ticket");
     let ticket = if ticket.is_empty() { id } else { ticket };
+    let mapa = bloque_mapa(entry, id);
     let envio = relay_avisos::envio::Envio {
         clase: "tecnico",
         remitente: "dev_worktree",
-        texto: &format!("[listo] {ticket} {sha} {puerta}"),
+        texto: &format!("[listo] {ticket} {sha} {puerta}\n\n{mapa}"),
         ticket: Some(id),
         pr: None,
         pm: Some(texto(entry, "pm")).filter(|s| !s.is_empty()),
