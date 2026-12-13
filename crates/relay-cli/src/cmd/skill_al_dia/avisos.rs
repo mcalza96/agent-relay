@@ -2,7 +2,6 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::puerta::git;
-use super::rutas::mailbox_root_str;
 
 /// Mail sender (`skill_sync.REMITENTE`).
 const SENDER: &str = "relay";
@@ -43,7 +42,10 @@ fn send(raiz: &str, to: &str, texto: &str) -> Option<String> {
 pub(crate) fn warn_blocked(raiz: Option<&str>, mensaje: &str, sha: Option<&str>) {
     let Some(root) = raiz
         .map(str::to_string)
-        .or_else(mailbox_root_str)
+        .or_else(|| {
+            let inbox = relay_config::inbox_de(&std::env::current_dir().ok()?);
+            inbox.is_dir().then(|| inbox.to_string_lossy().into_owned())
+        })
         .filter(|r| !r.is_empty())
     else {
         return;
@@ -147,8 +149,9 @@ fn has_activity(raiz: &str, buzon: &str) -> bool {
     let is_pm = relay_engine::wakeup_config::leer_para(Some(base))
         .map(|cfg| relay_engine::wakeup_config::es_pm(buzon, &cfg))
         .unwrap_or(false);
-    let gestion = relay_config::gestion_de(&crate::stale_worktrees::ordenes::real(base));
-    let receipts = crate::stale_worktrees::receipts(base);
+    let base_real = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    let gestion = relay_config::gestion_de(&base_real);
+    let receipts = relay_request::recibos::leer_recibos(base);
     for entry in crate::stale_worktrees::launch_records(base) {
         if is_pm && entry.get("pm").and_then(|p| p.as_str()) != Some(buzon) {
             continue;
@@ -184,7 +187,10 @@ fn epoch_of(sent: &str) -> f64 {
 
 /// Tell every managed active session the skill moved.
 pub(crate) fn announce_updated(raiz: Option<&str>, skill: &str, viejo: &str, nuevo: &str) {
-    let Some(root) = raiz.map(str::to_string).or_else(mailbox_root_str) else {
+    let Some(root) = raiz.map(str::to_string).or_else(|| {
+        let inbox = relay_config::inbox_de(&std::env::current_dir().ok()?);
+        inbox.is_dir().then(|| inbox.to_string_lossy().into_owned())
+    }) else {
         return;
     };
     let diff = match git(skill, &["diff", "--name-only", viejo, nuevo]) {

@@ -7,7 +7,6 @@ use relay_git::{Git, GitCli};
 
 use super::cierre::sweep_close;
 use super::lista::describe;
-use super::ordenes::real;
 
 /// Scratch `GIT_INDEX_FILE` outside every worktree index.
 pub(crate) fn scratch_index() -> Result<PathBuf, String> {
@@ -88,10 +87,11 @@ pub(crate) fn reap(
                 );
                 let _ = git.correr(Path::new(repo), &["worktree", "prune"]);
             }
+            let path_real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
             let still = worktree::list(&git, Path::new(repo))
                 .unwrap_or_default()
                 .iter()
-                .any(|w| real(w) == real(&path));
+                .any(|w| std::fs::canonicalize(w).unwrap_or_else(|_| w.to_path_buf()) == path_real);
             done.push(if still {
                 format!(
                     "FAILED {}: sigue registrado tras unlock/prune",

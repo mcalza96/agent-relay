@@ -55,6 +55,35 @@ pub fn gestion_declarada(project: &Path) -> PathBuf {
     }
 }
 
+/// Whether `raiz` carries a board: some `epic-*/STATUS.md` under it (the
+/// `relay_board::filas::tableros` shape for `STATUS.md`, answered here so
+/// this crate stays free of a `relay-board` dependency).
+fn tiene_tablero(raiz: &Path) -> bool {
+    let Ok(entradas) = std::fs::read_dir(raiz) else {
+        return false;
+    };
+    entradas.flatten().map(|e| e.path()).any(|p| {
+        p.is_dir()
+            && p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("epic-"))
+            && p.join("STATUS.md").is_file()
+    })
+}
+
+/// Gestion of `raiz` for board commands (`status`, `pendientes`): `raiz`
+/// itself when it already is one — it carries `inbox/` or an
+/// `epic-*/STATUS.md` board — else the declared one
+/// ([`gestion_declarada`]). The explicit root wins over `SCRUM_GESTION` /
+/// `GESTION` / the project config, so a stray exported gestion never
+/// redirects a board command away from the root it was handed.
+#[must_use]
+pub fn gestion_raiz(raiz: &Path) -> PathBuf {
+    if raiz.join("inbox").is_dir() || tiene_tablero(raiz) {
+        return raiz.to_path_buf();
+    }
+    gestion_declarada(raiz)
+}
+
 /// Gestion resolution behind a `--gestion` flag already extracted by the
 /// caller: the flag, else the launcher variables (`SCRUM_GESTION`,
 /// `GESTION`, trimmed and returned as-is), else the config's declared

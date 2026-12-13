@@ -1,26 +1,19 @@
-//! `relay verificar [proyecto]`: session gate, natively (RUST-94).
+//! `relay verificar [proyecto]`: session gate. The commit hook calls the
+//! binary straight. `Ok` exits 0; a rejection names the fix and exits 1;
+//! misuse exits 2.
 //!
-//! Ports `exigir_registro` from the deleted `scripts/cli/relay.py`: the
-//! commit hook (`scripts/hooks/pre-commit`) calls the binary straight, so
-//! the gate survives the cut. `Ok` prints the same line as Python and
-//! exits 0; a rejection names the fix and exits 1; misuse exits 2.
-//!
-//! Intentional deviations from Python (listed in the R1 report):
-//! - No auto-repair (`_reparar`/`registro.reparar` needed the motor bridge
-//!   and harness writers): a stale row is rejected, the session re-registers
+//! - No auto-repair: a stale row is rejected and the session re-registers
 //!   with `relay wake --pm`.
-//! - Identity comes from `AGENT_RELAY_SESION` only: the harness-ancestor
-//!   detection lived in the deleted `scripts/harness.py`.
+//! - Identity comes from `AGENT_RELAY_SESION` only.
 //! - The liveness probe is the archived mark plus the opencode store
-//!   (`relay-harness::tienda::muerta`), like the Python bridge call.
+//!   (`relay-harness::tienda::muerta`).
 
 use relay_core::entorno::{Entorno, Sistema};
 use std::path::{Path, PathBuf};
 
 /// Management root of `proyecto`: the dev-marker route first (a worktree
-/// answers with its owning gestion, like `raiz_gestion`), else the native
-/// `gestion_de` (env, config or itself). An inconsistent marker rejects,
-// like the Python `metadata` validation.
+/// answers with its owning gestion), else the declared gestion (env,
+/// config or itself). An inconsistent marker rejects.
 pub(crate) fn raiz_gestion(sistema: &impl Entorno, proyecto: &Path) -> Result<PathBuf, String> {
     let sin_env = sistema
         .var("SCRUM_GESTION")
@@ -64,7 +57,7 @@ fn pasos(sistema: &impl Entorno) -> String {
 }
 
 /// `.agent-relay/` of `partida` or the closest parent that has the three
-/// generated files, like the Python climb while the hash is missing.
+/// generated files.
 fn arbol_vigente(partida: &Path) -> Option<PathBuf> {
     let mut nivel = if partida.is_file() {
         partida
@@ -114,9 +107,8 @@ pub(crate) struct Fila {
 }
 
 /// Private registry rows: the `sesiones` table plus the frozen
-/// `registro.jsonl` rows, deduped ([`relay_log::sesiones_todas`],
-/// FUENTE-UNICA-S6); a broken line is skipped, like
-/// `session_archive.registrados`.
+/// `registro.jsonl` rows, deduped ([`relay_log::sesiones_todas`]); a
+/// broken line is skipped.
 pub(crate) fn registrados(raiz_gestion: &Path) -> Vec<Fila> {
     relay_log::sesiones_todas(
         relay_log::connect_if_present(&relay_log::ruta_db(&raiz_gestion.join("inbox"))).as_ref(),
@@ -174,8 +166,8 @@ fn archivadas(raiz_gestion: &Path) -> Vec<String> {
     ids
 }
 
-/// Dead by the archived mark or the store; unreadable counts as alive,
-// like the Python `_muerta` (unknown harness or store reads as alive).
+/// Dead by the archived mark or the store; unreadable counts as alive
+/// (unknown harness or store reads as alive).
 fn muerta(sistema: &impl Entorno, fila: &Fila, archivadas: &[String]) -> bool {
     let sesion_viva = fila.sesion.as_deref().unwrap_or("");
     if sesion_viva.is_empty() || archivadas.iter().any(|a| a == sesion_viva) {
@@ -190,7 +182,7 @@ fn muerta(sistema: &impl Entorno, fila: &Fila, archivadas: &[String]) -> bool {
     relay_harness::tienda::muerta(&tienda, sesion_viva)
 }
 
-/// Rejection with the context the hook needs, like `RechazoRegistro`.
+/// Rejection with the context the hook needs.
 fn rechazo(mensaje: &str) -> i32 {
     eprintln!("relay verificar: {mensaje}");
     1

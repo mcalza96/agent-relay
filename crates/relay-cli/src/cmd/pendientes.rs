@@ -184,7 +184,7 @@ pub fn run(args: &[String]) -> i32 {
         .unwrap_or_else(|| "PO".to_string());
     let gestion = match tomar(args, "--gestion") {
         Some(g) => PathBuf::from(g),
-        None => crate::status::gestion_raiz(proyecto.as_deref().unwrap_or(".")),
+        None => relay_config::gestion_raiz(Path::new(proyecto.as_deref().unwrap_or("."))),
     };
     let root = gestion.join("inbox");
     let ahora = relay_core::entorno::epoch_now_fijo();
@@ -295,7 +295,7 @@ pub fn estado(args: &[String]) -> i32 {
     let gestion = if ruta.file_name().is_some_and(|n| n == "inbox") {
         ruta.parent().unwrap_or(ruta).to_path_buf()
     } else {
-        crate::status::gestion_raiz(&ruta.to_string_lossy())
+        relay_config::gestion_raiz(ruta)
     };
     if args.iter().any(|a| a == "--json") {
         println!("{}", estado_json(&gestion));

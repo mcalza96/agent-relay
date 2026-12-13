@@ -1,14 +1,11 @@
-//! `archivar_tableros` (RUST-70-STATUS): the STATUS/focus archive legs.
-//!
-//! `closed` rows beyond the newest keep moving to `STATUS-archivo.md`;
-//! executed/superseded directives move under `## Archived`. `--dry-run`
-//! lists without writing.
+//! The STATUS/focus archive legs. `closed` rows beyond the newest move
+//! to `STATUS-archivo.md`; executed/superseded directives move under
+//! `## Archived`. `--dry-run` lists without writing.
 
 use std::path::{Path, PathBuf};
 
 pub(crate) fn estados(repo: &Path, gestion: &Path, seco: bool) -> Vec<String> {
     let mut hechos = Vec::new();
-    let patron = gestion.join("epic-*");
     let mut rutas: Vec<PathBuf> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(gestion) {
         for e in rd.filter_map(|e| e.ok()) {
@@ -41,7 +38,6 @@ pub(crate) fn estados(repo: &Path, gestion: &Path, seco: bool) -> Vec<String> {
             }
         }
     }
-    let _ = patron;
     rutas.sort();
     for ruta in rutas {
         if ruta.to_string_lossy().ends_with("-archivo.md") {

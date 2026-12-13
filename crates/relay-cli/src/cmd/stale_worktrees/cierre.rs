@@ -5,7 +5,7 @@ use relay_git::worktree::{self};
 use relay_git::GitCli;
 
 use super::barrido::{dirty, scratch_index};
-use super::ordenes::{illegible, launch_records, order_terminal, real, receipts, text};
+use super::ordenes::{illegible, launch_records, order_terminal};
 use super::REMOTE;
 
 /// Final receipts: a terminal order with no launch entry still ends here.
@@ -27,7 +27,7 @@ pub(crate) fn sweep_close(
     older: f64,
     now: f64,
 ) -> Option<String> {
-    let id = text(meta.get("id"));
+    let id = relay_core::json::texto(meta, "id");
     let root = meta
         .get("gestion")
         .and_then(serde_json::Value::as_str)
@@ -37,7 +37,7 @@ pub(crate) fn sweep_close(
     let data: BTreeMap<String, serde_json::Value> = if root.as_os_str().is_empty() {
         BTreeMap::new()
     } else {
-        receipts(&root)
+        relay_request::recibos::leer_recibos(&root)
     };
     let receipt = data.get(id);
     let entry = if root.as_os_str().is_empty() {
@@ -45,7 +45,7 @@ pub(crate) fn sweep_close(
     } else {
         launch_records(&root)
             .into_iter()
-            .find(|e| text(e.get("id")) == id)
+            .find(|e| relay_core::json::texto(e, "id") == id)
     };
     let mut terminal = match &entry {
         Some(e) => order_terminal(&root, e, receipt),
@@ -64,13 +64,13 @@ pub(crate) fn sweep_close(
         .and_then(|r| r.get("status"))
         .and_then(serde_json::Value::as_str)
         .unwrap_or("sin_recibo");
-    let commit = text(receipt.and_then(|r| r.get("commit")));
+    let commit = receipt.map_or("", |r| relay_core::json::texto(r, "commit"));
     if entry.is_none() && FINAL_STATES.contains(&relay_log::consultas::normalizar(estado)) {
         terminal = true;
     }
-    let real_path = real(path);
+    let real_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if busy.iter().any(|d| {
-        let r = real(d);
+        let r = std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
         r == real_path || r.starts_with(real_path.join(""))
     }) {
         return Some(format!("kept {}: in use", path.display()));

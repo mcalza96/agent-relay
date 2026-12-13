@@ -1,26 +1,15 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::path::Path;
 
-pub(crate) fn real(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-/// Launch records ([`relay_log::lanzamientos_todos`], FUENTE-UNICA-S6):
-/// the table row overlaid on the frozen log line per id; a broken line is
-/// skipped, like the Python reader.
+/// Launch records ([`relay_log::lanzamientos_todos`]): the table row
+/// overlaid on the frozen log line per id; a broken line is skipped.
 pub(crate) fn launch_records(root: &Path) -> Vec<serde_json::Value> {
-    let inbox = relay_config::gestion_de(&real(root)).join("inbox");
+    let root_real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let inbox = relay_config::gestion_de(&root_real).join("inbox");
     relay_log::lanzamientos_todos(
         relay_log::connect_if_present(&relay_log::ruta_db(&inbox)).as_ref(),
         &inbox,
     )
-}
-
-/// Receipts by order id (`root/.lanzar/*.delivery`, live or archived).
-pub(crate) fn receipts(root: &Path) -> BTreeMap<String, serde_json::Value> {
-    relay_engine::resuelto_io::recibos_de(root)
-        .into_iter()
-        .collect()
 }
 
 /// Ids whose `.delivery` exists but does not parse.
@@ -52,10 +41,6 @@ pub(crate) fn illegible(root: &Path) -> BTreeSet<String> {
     out
 }
 
-pub(crate) fn text(value: Option<&serde_json::Value>) -> &str {
-    value.and_then(serde_json::Value::as_str).unwrap_or("")
-}
-
 /// Whether the order session shows busy in the opencode store.
 ///
 /// `None` on an unreadable store: unknown, never a removal reason.
@@ -67,8 +52,8 @@ pub(crate) fn session_busy(session: &str) -> Option<bool> {
     // Single line by design: the single-writer ratchet (`single_writer.rs`)
     // sanctions read-only opens only when `SQLITE_OPEN_READ_ONLY` shares
     // the `open_with_flags` line, and rustfmt keeps a line under 100 cols
-    // whole — hence the short paths. This opens the external harness
-    // mirror, never the event store.
+    // whole — hence the short paths. This opens the external opencode
+    // store, never the event store.
     use rusqlite::{Connection, OpenFlags};
     let conn =
         Connection::open_with_flags(Path::new(&db), OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
@@ -84,7 +69,7 @@ pub(crate) fn session_busy(session: &str) -> Option<bool> {
     .ok()
 }
 
-/// Terminality of a launch entry, mirroring `records.estado_pedido`.
+/// Terminality of a launch entry.
 ///
 /// The native order-life reader decides; only the harness branch stays
 /// with the caller, resolved here by the opencode store with the same
@@ -107,7 +92,7 @@ pub(crate) fn order_terminal(
         // Same split as `records.vivo`: only a live order keeps the worktree.
         return !matches!(answer.estado.as_str(), "lanzado" | "en_gate");
     }
-    let session = text(entry.get("session"));
+    let session = relay_core::json::texto(entry, "session");
     if session.is_empty() {
         return true;
     }
@@ -118,8 +103,7 @@ pub(crate) fn order_terminal(
     }
 }
 
-/// Whether a launch entry counts as live for the skill notice audience,
-/// mirroring `vivo_para(estado_pedido(...), cupo=False)`.
+/// Whether a launch entry counts as live for the skill notice audience.
 ///
 /// Same reader as [`order_terminal`] with the opposite unknown polarity:
 /// an unobservable order is no activity (the notice only goes to whoever
@@ -141,7 +125,7 @@ pub(crate) fn order_alive(
     if !answer.harness {
         return matches!(answer.estado.as_str(), "lanzado" | "en_gate");
     }
-    let session = text(entry.get("session"));
+    let session = relay_core::json::texto(entry, "session");
     if session.is_empty() {
         return false;
     }

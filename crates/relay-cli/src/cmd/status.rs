@@ -1,22 +1,11 @@
-//! `relay status` (RUST-70-STATUS): the board as a native command.
+//! `relay status <sub> RAIZ ...`: board writers/readers over STATUS rows.
 //!
-//! `marcar|reactivar|alta|depende|reasignar|revisar|migrar|sincronizar|sin-retroceso`
-//! with the Python flags.
-//! readers that stay alive (`reportado`, `tiene_fila`, `hay_status`,
-//! `ticket_de_pedido`, `lane`, `filas_derivadas`, `alta`).
-//!
-//! Writes are atomic per row ([`relay_board::escribir`]); they never commit
-//! the gestion (Python `commitear` has no native port: the caller commits,
-//! like the `entregar` flow does). `sin-retroceso` derives once with this
-//! binary: a single implementation cannot drift from itself, so without two
-//! code trees the verdict is `ok` over the compared tickets.
-//!
-//! `PR closed` needs the forge and stays `false` here, like the Python
-//! without a forge port: receipts and `origin/main` decide. The clock comes
-//! from `relay-core::Sistema` only for stamps.
-//!
-//! FUENTE-UNICA-S6: `Cierra:` trailers no longer close tickets (the trailer
-//! mechanism is dead: no writer left).
+//! Writes are atomic per row ([`relay_board::escribir`]) and never commit
+//! the gestion; the caller commits. `sin-retroceso` derives once with this
+//! binary, so without two code trees the verdict is `ok` over the compared
+//! tickets. `PR closed` needs the forge and stays `false` here: receipts
+//! and `origin/main` decide. The clock stamps come from `sellos`
+//! (`RELAY_AHORA` in tests, else the system clock).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -33,17 +22,6 @@ pub(crate) fn uso() -> i32 {
         "uso: relay status <marcar|reactivar|alta|depende|reasignar|revisar|migrar|sincronizar|sin-retroceso> RAIZ ..."
     );
     2
-}
-
-/// Gestion of `raiz`: the dir itself when it carries the board, else the
-/// declared one (`SCRUM_GESTION`, `GESTION` or the project config's
-/// `gestion`, as `relay_config::gestion_declarada` resolves it), else the dir itself.
-pub(crate) fn gestion_raiz(raiz: &str) -> PathBuf {
-    let base = PathBuf::from(raiz);
-    if base.join("inbox").is_dir() || !filas::tableros(&base, "STATUS.md").is_empty() {
-        return base;
-    }
-    relay_config::gestion_declarada(&base)
 }
 
 /// `ahora` stamps: `RELAY_AHORA` (tests) or the system clock, `store.FMT` shape.
@@ -270,23 +248,29 @@ pub fn run(args: &[String]) -> i32 {
     match sub {
         "revisar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            cmd_revisar(&gestion_raiz(raiz))
+            cmd_revisar(&relay_config::gestion_raiz(Path::new(raiz)))
         }
         "migrar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            cmd_migrar(&gestion_raiz(raiz))
+            cmd_migrar(&relay_config::gestion_raiz(Path::new(raiz)))
         }
         "sincronizar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_sincronizar(&gestion_raiz(raiz))
+            crate::status_escrituras::cmd_sincronizar(&relay_config::gestion_raiz(Path::new(raiz)))
         }
         "marcar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_marcar(&gestion_raiz(raiz), resto(2))
+            crate::status_escrituras::cmd_marcar(
+                &relay_config::gestion_raiz(Path::new(raiz)),
+                resto(2),
+            )
         }
         "reactivar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_reactivar(&gestion_raiz(raiz), resto(2))
+            crate::status_escrituras::cmd_reactivar(
+                &relay_config::gestion_raiz(Path::new(raiz)),
+                resto(2),
+            )
         }
         "alta" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
@@ -295,15 +279,21 @@ pub fn run(args: &[String]) -> i32 {
                 resto.push(t.clone());
             }
             resto.extend(args.get(3..).unwrap_or(&[]).to_vec());
-            crate::status_escrituras::cmd_alta(&gestion_raiz(raiz), &resto)
+            crate::status_escrituras::cmd_alta(&relay_config::gestion_raiz(Path::new(raiz)), &resto)
         }
         "depende" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_depende(&gestion_raiz(raiz), resto(2))
+            crate::status_escrituras::cmd_depende(
+                &relay_config::gestion_raiz(Path::new(raiz)),
+                resto(2),
+            )
         }
         "reasignar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_reasignar(&gestion_raiz(raiz), resto(2))
+            crate::status_escrituras::cmd_reasignar(
+                &relay_config::gestion_raiz(Path::new(raiz)),
+                resto(2),
+            )
         }
         "sin-retroceso" => crate::status_escrituras::cmd_sin_retroceso(args),
         _ => uso(),

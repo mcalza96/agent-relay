@@ -21,4 +21,4 @@ pub(crate) const OLDER_HOURS: f64 = 24.0;
 
 pub use lista::run;
 
-pub(crate) use ordenes::{launch_records, order_alive, receipts};
+pub(crate) use ordenes::{launch_records, order_alive};

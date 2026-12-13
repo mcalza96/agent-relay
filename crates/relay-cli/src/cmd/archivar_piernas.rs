@@ -1,18 +1,13 @@
-//! Remaining archive legs (RUST-70-STATUS): records and durations.
-//!
-//! Moves what `archive.archive` moves after the board legs: old `append`
-//! records and `.wakes.log` to monthly files (`podar_registros`) and the
-//! durations window beyond `VENTANA_TEST` (discarded, owner decision). The
-//! receipt prune (`_poda_recibos`) was cut in FUENTE-UNICA-R4 with the
-//! projector write cut; the launch-log leg (`lanzar_log`) was cut in
-//! FUENTE-UNICA-S6 with the log write cut. Nothing is committed;
-//! `--dry-run` lists without writing.
+//! Archive legs: records and durations. Old `append` records and
+//! `.wakes.log` move to monthly files; the durations window beyond
+//! `VENTANA_TEST` is discarded. Nothing is committed; `--dry-run` lists
+//! without writing.
 
 use std::path::Path;
 
 use relay_board::archivar as a;
 
-/// Append lines never deduplicating (`append_new` with `dedup=False`).
+/// Append lines without deduplicating.
 pub(crate) fn anexar(destino: &Path, filas: &[String]) {
     if filas.is_empty() {
         return;
@@ -27,7 +22,7 @@ pub(crate) fn anexar(destino: &Path, filas: &[String]) {
     let _ = std::fs::write(destino, salida);
 }
 
-/// Prune old `append` records and `.wakes.log` by stamp (`podar_registros`).
+/// Prune old `append` records and `.wakes.log` by stamp.
 pub fn podar_registros(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
     let limite = ahora - a::RETENCION_DIAS * 86400.0;
     let mut hechos = Vec::new();

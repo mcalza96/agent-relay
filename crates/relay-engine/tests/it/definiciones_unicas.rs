@@ -121,12 +121,19 @@ const TABLE: &[(&str, &[&str])] = &[
         "text",
         &[
             "relay-core/src/json.rs",
-            "relay-cli/src/cmd/stale_worktrees/ordenes.rs",
             "relay-engine/src/delivery.rs",
             "relay-engine/src/recursos.rs",
             "relay-notify/src/mailbox.rs",
         ],
     ),
+    ("gestion_of", &[]),
+    ("gestion_de_buzon", &[]),
+    // NR-CLI-RUTAS R2: the single `gestion_raiz` lives in relay-config
+    // next to `gestion_declarada`; relay-cli delegates to it.
+    ("gestion_raiz", &["relay-config/src/rutas.rs"]),
+    ("gestion_de_raiz", &[]),
+    ("receipts", &[]),
+    ("mailbox_root_str", &[]),
     ("texto_string", &[]),
     // NR-CLI-TEXTO: the relay-cli JSON readers delegate to
     // `relay_core::json::texto`; `texto_usuario` lives in relay-avisos and

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use relay_board::{escribir, filas, mando, reunir};
 
-use crate::status::{cargar_decisiones, diferencias, gestion_raiz, sellos, tablero_de};
+use crate::status::{cargar_decisiones, diferencias, sellos, tablero_de};
 
 /// Records one hand decision as a `ticket.decidido` event (FUENTE-UNICA
 /// step 2): the event is the decision; the STATUS cell is regenerated
@@ -624,7 +624,7 @@ pub(super) fn cmd_sin_retroceso(args: &[String]) -> i32 {
     let gestion = if root.ends_with("inbox") {
         PathBuf::from(root.trim_end_matches("/inbox"))
     } else {
-        gestion_raiz(root)
+        relay_config::gestion_raiz(Path::new(root))
     };
     let tablero = tablero_de(&gestion);
     let tickets: BTreeSet<String> = tablero

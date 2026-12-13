@@ -63,6 +63,33 @@ fn raiz_inbox_e_inbox_de_cuelgan_de_gestion() {
 }
 
 #[test]
+fn gestion_raiz_prefiere_la_raiz_con_inbox_o_tablero() {
+    // NR-CLI-RUTAS R2 (G-3579): una raíz que ya es gestión (lleva
+    // `inbox/` o un tablero `epic-*/STATUS.md`) gana sobre la
+    // `SCRUM_GESTION` exportada; sin esa marca manda la declarada.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let otra = tmp.path().join("otra");
+    std::fs::create_dir_all(otra.join("inbox")).expect("otra inbox");
+    std::env::set_var("SCRUM_GESTION", &otra);
+    std::env::remove_var("GESTION");
+
+    let con_inbox = tmp.path().join("con-inbox");
+    std::fs::create_dir_all(con_inbox.join("inbox")).expect("inbox");
+    assert_eq!(rutas::gestion_raiz(&con_inbox), con_inbox);
+
+    let con_tablero = tmp.path().join("con-tablero");
+    let epic = con_tablero.join("epic-a");
+    std::fs::create_dir_all(&epic).expect("epic");
+    std::fs::write(epic.join("STATUS.md"), "# STATUS\n").expect("board");
+    assert_eq!(rutas::gestion_raiz(&con_tablero), con_tablero);
+
+    let pelada = tmp.path().join("pelada");
+    std::fs::create_dir_all(&pelada).expect("pelada");
+    assert_eq!(rutas::gestion_raiz(&pelada), otra);
+    sin_gestion_en_env();
+}
+
+#[test]
 fn dir_gestion_respeta_inbox_y_umbrales() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let g = tmp.path();
