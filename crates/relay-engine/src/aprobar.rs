@@ -120,6 +120,32 @@ fn sellar_candados(
     Ok(())
 }
 
+/// Refreshes `candados_ok` on queue row `id` from the seal stamped on the
+/// PR's receipts (CANDADOS-OK-A-COLA): a row queued before this signature
+/// — or the clone `reencolar_por_firma` inherited from it — carries no
+/// motive, and the chain would refuse it for candados despite the seal
+/// over this exact head. Same reader and head key as `encolar_merge`;
+/// no stamp in force leaves the row untouched.
+fn refrescar_candados_en_fila(
+    root: &Path,
+    gestion: &Path,
+    pr: u64,
+    sha: &str,
+    id: &str,
+) -> Result<(), String> {
+    let Some(motivo) = crate::merge_encolar::candados_ok_vigente(root, pr, None, Some(sha))? else {
+        return Ok(());
+    };
+    relay_gate::cola_io::con_bloqueo(gestion, || {
+        let mut filas = relay_gate::cola_io::leer(gestion)?;
+        for fila in filas.iter_mut().filter(|f| f.id == id) {
+            fila.resto.insert("candados_ok".into(), json!(motivo));
+        }
+        relay_gate::cola_io::escribir(gestion, &filas)
+    })
+    .map_err(|e| e.to_string())
+}
+
 fn aviso_falta_preview(a: &Aprobacion, pedidos: &[String]) -> Option<String> {
     let mut linea = None;
     for p in pedidos {
@@ -306,10 +332,12 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         .map_err(|e| e.to_string())?
     {
         FirmaFila::Reencolada(id) => {
+            refrescar_candados_en_fila(a.root, cola_gestion, a.pr, a.sha, &id)?;
             crate::merge_encolar::despertar_drenador(cola_gestion, a.relay);
             Some(Resultado::Encolado(id))
         }
         FirmaFila::Viva(id) => {
+            refrescar_candados_en_fila(a.root, cola_gestion, a.pr, a.sha, &id)?;
             already_queued = Some(id);
             None
         }

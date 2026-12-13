@@ -9,6 +9,7 @@ mod aprobar;
 mod aviso_pr;
 mod aviso_pr_cubre;
 mod born_dead;
+mod candados_ok_cola;
 mod caza_unidad;
 mod checks_registro;
 mod cierre_git;
