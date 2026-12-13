@@ -111,19 +111,23 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
         .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))
         .collect();
     let hechos = vida_lecturas::procesados(&root);
+    // One queue/gate/signatures read for the whole pass: the free
+    // `vida_lecturas` readers re-read all three sources per launch
+    // (ESTADO-LENTO: ~500 launches made `estado` take minutes).
+    let lecturas = vida_lecturas::Lecturas::leer(&root);
     let mut estados: BTreeMap<String, String> = BTreeMap::new();
     for e in &lanzamientos {
         let Some(pid) = e.get("id").and_then(|v| v.as_str()) else {
             continue;
         };
         let recibo = recibos.get(pid);
-        let en_cola = vida_lecturas::en_cola(&root, Some(pid), None);
-        let en_puerta = vida_lecturas::en_gate(gestion, Some(pid), None);
+        let en_cola = lecturas.en_cola(Some(pid), None);
+        let en_puerta = lecturas.en_gate(Some(pid), None);
         let en_log_aqui = en_log.contains(pid);
         let firmado = recibo
             .and_then(|r| r.get("pr"))
             .filter(|pr| !pr.is_null())
-            .is_some_and(|pr| vida_lecturas::firmado(gestion, pr));
+            .is_some_and(|pr| lecturas.firmado(pr));
         let o = vida::Observado {
             recibo,
             en_cola: &|| en_cola,
@@ -363,6 +367,20 @@ pub(crate) fn texto_pendientes(
     args: &[String],
 ) -> String {
     let lanz = gather_lanzables(gestion, args);
+    let es_po = buzon == "PO" || buzon.ends_with("/PO") || buzon == "po";
+    if !es_po {
+        // The PM section reads only launchables/open deliveries/unread
+        // mail. Building the board here cost a full `tablero_de` — one
+        // `git merge-tree` pair per receipt — for a result nobody used
+        // (ESTADO-LENTO).
+        let abiertas = abiertas_de(root);
+        let noleidos = noleidos_de(root, buzon);
+        return crate::pendientes_secciones::seccion_pm(
+            gestion, buzon, &lanz, &abiertas, &noleidos,
+        )
+        .join("\n")
+            + "\n";
+    }
     // Board rows: (epic, ticket, cells); derivados graft `estado_derivado`
     // like `mailbox._filas_status` so plans count main like Python.
     let tablero = crate::status::tablero_de(gestion);
@@ -387,9 +405,26 @@ pub(crate) fn texto_pendientes(
         }
         filas_tab.push((epic, ticket, celdas.clone()));
     }
+    // `seccion_po` only consults derivados for the tickets named in the
+    // decision plans (`gestion/decisiones/*.md` headers); deriving every
+    // board row — each with its own `partes` file scan — was most of the
+    // PO wait (ESTADO-LENTO).
+    let en_planes: BTreeSet<String> = {
+        let mut set = BTreeSet::new();
+        if let Ok(rd) = std::fs::read_dir(gestion.join("decisiones")) {
+            for entrada in rd.filter_map(Result::ok) {
+                let ruta = entrada.path();
+                if ruta.extension().is_some_and(|x| x == "md") {
+                    let texto = std::fs::read_to_string(&ruta).unwrap_or_default();
+                    set.extend(relay_board::focus::tickets_header(&texto));
+                }
+            }
+        }
+        set
+    };
     let mut derivados: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for (_, ticket, celdas) in &filas_tab {
-        if derivados.contains_key(ticket) {
+        if derivados.contains_key(ticket) || !en_planes.contains(ticket) {
             continue;
         }
         let celda = celdas.get(3).map_or("", String::as_str);
@@ -398,18 +433,9 @@ pub(crate) fn texto_pendientes(
         });
         derivados.insert(ticket.clone(), derivado);
     }
-    let es_po = buzon == "PO" || buzon.ends_with("/PO") || buzon == "po";
-    if es_po {
-        crate::pendientes_secciones::seccion_po(
-            gestion, root, hoy, ahora, &lanz, &filas_tab, &derivados,
-        )
-        .join("\n")
-            + "\n"
-    } else {
-        let abiertas = abiertas_de(root);
-        let noleidos = noleidos_de(root, buzon);
-        crate::pendientes_secciones::seccion_pm(gestion, buzon, &lanz, &abiertas, &noleidos)
-            .join("\n")
-            + "\n"
-    }
+    crate::pendientes_secciones::seccion_po(
+        gestion, root, hoy, ahora, &lanz, &filas_tab, &derivados,
+    )
+    .join("\n")
+        + "\n"
 }

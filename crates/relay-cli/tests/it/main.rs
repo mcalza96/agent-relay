@@ -25,6 +25,7 @@ mod encargo_obligacion;
 mod entregar_cli;
 mod entregar_duplicados;
 mod estado_cli;
+mod estado_rapido;
 mod flag_sin_valor;
 mod fusionar_cli;
 mod gate_rojo_recibo;
