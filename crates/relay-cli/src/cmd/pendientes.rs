@@ -27,8 +27,8 @@ pub(crate) fn gestion_arg(args: &[String], proyecto: Option<&str>) -> PathBuf {
         return PathBuf::from(g);
     }
     match proyecto {
-        Some(pr) => crate::status::gestion_raiz(pr),
-        None => crate::status::gestion_raiz("."),
+        Some(pr) => relay_config::gestion_declarada(Path::new(pr)),
+        None => relay_config::gestion_declarada(Path::new(".")),
     }
 }
 
@@ -285,7 +285,7 @@ pub fn estado(args: &[String]) -> i32 {
     let gestion = if ruta.file_name().is_some_and(|n| n == "inbox") {
         ruta.parent().unwrap_or(ruta).to_path_buf()
     } else {
-        crate::status::gestion_raiz(&ruta.to_string_lossy())
+        relay_config::gestion_declarada(ruta)
     };
     if args.iter().any(|a| a == "--json") {
         println!("{}", estado_json(&gestion));

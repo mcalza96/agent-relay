@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::origen::merge_locked;
 use super::puerta::{git, unset, verify_inner, Verdict, EXPECTED_BRANCH};
-use super::rutas::{gestion_of, mailbox_root_str, skill_dir};
+use super::rutas::skill_dir;
 
 /// Clone lock, taken inside `.merge.lock` (innermost of the two).
 const CLONE_LOCK: &str = "skill_al_dia.lock";
@@ -232,7 +232,7 @@ fn note_cost(raiz: Option<&str>, started_ms: Option<f64>, resultado: &str) {
             row["espera_ms"] = (((d - cpu).max(0.0) * 1000.0).round() / 1000.0).into();
         }
     }
-    let path = gestion_of(Path::new(root)).join(".sesiones/costo-fondo.jsonl");
+    let path = crate::costo_fondo::ruta(Path::new(root));
     if std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).is_err() {
         return;
     }
@@ -441,7 +441,10 @@ pub fn run(args: &[String]) -> i32 {
         .iter()
         .find(|a| *a != "--forzar")
         .cloned()
-        .or_else(mailbox_root_str)
+        .or_else(|| {
+            let inbox = relay_config::inbox_de(&std::env::current_dir().ok()?);
+            inbox.is_dir().then(|| inbox.to_string_lossy().into_owned())
+        })
         .filter(|r| !r.is_empty());
     let Some(root) = raiz else {
         eprintln!("skill_al_dia: falta la ruta del buzón");

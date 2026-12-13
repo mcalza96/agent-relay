@@ -3,12 +3,11 @@ use std::path::{Path, PathBuf};
 use relay_dist::checkout::{advance, Outcome};
 
 use super::puerta::{git, Snapshot};
-use super::rutas::{gestion_of, real};
 
-/// Queue dir holding `.merge.lock` (`scripts/core/paths.py QUEUE_DIRNAME`).
+/// Queue dir holding `.merge.lock`.
 const DIR_COLA: &str = ".lanzar";
 
-/// Merge lock the sweep holds while merging (`skill_sync._merge_en_curso`).
+/// Merge lock the sweep holds while merging.
 const CANDADO_MERGE: &str = ".merge.lock";
 
 /// Main checkout owning `buzon` through the projects registry, if registered.
@@ -16,15 +15,16 @@ pub(crate) fn checkout_principal(
     buzon: &Path,
     registro: &relay_config::Registro,
 ) -> Option<PathBuf> {
-    let gestion = real(&relay_config::gestion_de(buzon));
+    let gestion = relay_config::gestion_de(buzon);
+    let gestion = std::fs::canonicalize(&gestion).unwrap_or_else(|_| gestion.clone());
     registro.lista().into_iter().find_map(|e| {
-        let g = real(Path::new(&e.gestion));
+        let g = std::fs::canonicalize(&e.gestion).unwrap_or_else(|_| PathBuf::from(&e.gestion));
         (g == gestion && !e.repo.is_empty()).then(|| PathBuf::from(&e.repo))
     })
 }
 
-/// True when any registered gestion holds its merge lock
-/// (mirrors `skill_sync._merge_en_curso`): the advance waits for the merge.
+/// True when any registered gestion holds its merge lock: the advance waits
+/// for the merge.
 fn merge_en_curso(registro: &relay_config::Registro) -> bool {
     registro.lista().into_iter().any(|e| {
         let ruta = Path::new(&e.gestion).join(DIR_COLA).join(CANDADO_MERGE);
@@ -36,7 +36,7 @@ fn merge_en_curso(registro: &relay_config::Registro) -> bool {
 }
 
 /// True when any registered gestion holds its merge lock: the consumer
-/// waits for the merge (registry read is best-effort like Python).
+/// waits for the merge (registry read is best-effort).
 pub(crate) fn merge_locked() -> bool {
     let Ok(registro) = relay_config::leer_registro(
         &relay_core::entorno::agent_relay_dir()
@@ -116,7 +116,10 @@ fn source_project(skill: &str) -> Option<String> {
 
 /// Only the launcher local configuration authorizes self-hosted mode.
 fn self_hosted(project: &str, raw: &str) -> bool {
-    let expected = real(Path::new(project)).to_string_lossy().into_owned();
+    let expected = std::fs::canonicalize(project)
+        .unwrap_or_else(|_| PathBuf::from(project))
+        .to_string_lossy()
+        .into_owned();
     raw.split(':').any(|part| {
         let token = part.trim().trim_matches(|c| c == '"' || c == '\'');
         if token.is_empty()
@@ -132,7 +135,10 @@ fn self_hosted(project: &str, raw: &str) -> bool {
         } else {
             PathBuf::from(token)
         };
-        real(&expanded).to_string_lossy() == expected
+        std::fs::canonicalize(&expanded)
+            .unwrap_or_else(|_| expanded.clone())
+            .to_string_lossy()
+            == expected
     })
 }
 
@@ -142,7 +148,7 @@ fn gate_rows(project: &str) -> Vec<serde_json::Value> {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("");
-    let gestion = gestion_of(Path::new(project));
+    let gestion = relay_config::gestion_de_args(None, Path::new(project));
     relay_log::gate::rows_for(&gestion)
         .into_iter()
         .filter(|f| f.get("proyecto").and_then(|p| p.as_str()) == Some(name))
@@ -193,20 +199,12 @@ pub(crate) fn destination(
     }))
     .unwrap_or(serde_json::Value::Null);
     (
-        answer
-            .get("destino")
-            .and_then(|d| d.as_str())
-            .unwrap_or("")
-            .to_string(),
+        relay_core::json::texto(&answer, "destino").to_string(),
         answer
             .get("retenida")
             .and_then(|r| r.as_str())
             .map(str::to_string),
-        answer
-            .get("mensaje")
-            .and_then(|m| m.as_str())
-            .unwrap_or("")
-            .to_string(),
+        relay_core::json::texto(&answer, "mensaje").to_string(),
     )
 }
 

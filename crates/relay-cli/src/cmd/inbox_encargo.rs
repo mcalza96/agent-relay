@@ -1,5 +1,5 @@
-//! EVENTOS-T1e/T1f, OBLIGATIONS-ONE-STORE: the obligation around
-//! `relay inbox send` (`[encargo]`, `[bloqueo]`, a PM's `[decisión]`).
+//! The obligation around `relay inbox send` (`[encargo]`, `[bloqueo]`,
+//! a PM's `[decisión]`).
 //!
 //! Before writing, `--re M-NNN` must name an `[encargo]` still open for the
 //! sender and `--objeto` must be `pr:[<repo>#]<N>[@<head>]|ticket:ID` on a
@@ -98,9 +98,9 @@ pub fn validar(
                  ([encargo] to a PM-*, [bloqueo], or a PM's [decisión] to the PO)"
             ));
         }
-        // ENCARGO-OBJETO-CERRABLE: a ticket object that can never close is
-        // refused before writing (no message, no obligation). `pr:` objects
-        // are untouched; without a gestion (fixtures) everything passes.
+        // A ticket object that can never close is refused before writing
+        // (no message, no obligation). `pr:` objects are untouched;
+        // without a gestion (fixtures) everything passes.
         if let Some(ticket) = objeto.strip_prefix("ticket:") {
             let gestion = relay_config::gestion_de(inbox);
             if let Some(rechazo) = relay_engine::launch_check::rechazo_objeto(&gestion, ticket) {
@@ -108,14 +108,13 @@ pub fn validar(
             }
         }
     }
-    // COMPROMISO C4: a [bloqueo] that names a PR (`#NNNN`) or an existing
-    // ticket must declare --objeto, so the commitment it opens closes on
-    // that object's outcome instead of accumulating as a loose question.
-    // A dev sender naming its own ticket is exempt: `registrar` implies
-    // that object from the sender name.
-    // Only a [bloqueo] that opens a commitment owes an object: one that opens
-    // none (to its own sender) would be refused the --objeto it was told to
-    // add (2026-12-12: the turn-end hook's own self-escalation hit both).
+    // A [bloqueo] that names a PR (`#NNNN`) or an existing ticket must
+    // declare --objeto, so the commitment it opens closes on that object's
+    // outcome instead of accumulating as a loose question. A dev sender
+    // naming its own ticket is exempt: `registrar` implies that object
+    // from the sender name. Only a [bloqueo] that opens a commitment owes
+    // an object: one that opens none (to its own sender) would be refused
+    // the --objeto it was told to add.
     if e.objeto.is_none()
         && relay_avisos::ruteo::etiqueta(req.text) == "bloqueo"
         && relay_avisos::compromiso::abre(req.text, req.sender, to, true)
@@ -200,9 +199,9 @@ pub fn registrar(
         let cierre = format!("respuesta {} en {to}", result.id);
         relay_log::compromiso::responder(&base, req.sender, id, &cierre, req.when)
             .map_err(|e| e.to_string())?;
-        // M-2924: la respuesta que cita la copia cierra el original y
-        // viceversa: el grupo enlazado por `(orig <buzon> <M-NNN>)` cierra
-        // junto. El cierre principal sigue siendo por (remitente, id).
+        // La respuesta que cita la copia cierra el original y viceversa:
+        // el grupo enlazado por `(orig <buzon> <M-NNN>)` cierra junto. El
+        // cierre principal sigue siendo por (remitente, id).
         for (b, i) in grupo_copia_de(inbox, req.sender, id) {
             if b.as_str() == req.sender && i.as_str() == id {
                 continue;
@@ -219,7 +218,7 @@ pub fn registrar(
     Ok(())
 }
 
-/// OBLIGACION-DEV-TERMINADO: `--re M-N` to a terminated dev never delivers
+/// `--re M-N` to a terminated dev never delivers
 /// (nobody reads it) but closes the obligation it answers. Terminated is the
 /// same predicate that refuses the send (`dev_terminado`); without it the
 /// caller keeps the current rejection. `Ok(Some(line))` when an open

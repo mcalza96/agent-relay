@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::origen::checkout_principal;
-use super::rutas::{gestion_of, skill_dir};
+use super::rutas::skill_dir;
 
 /// Marketplace name both sides agree on (`agent-relay`).
 const MARKETPLACE: &str = "agent-relay";
@@ -203,7 +203,7 @@ fn project_of(mailbox: Option<&str>) -> Option<PathBuf> {
     .ok()?;
     let buzon = match mailbox {
         Some(m) => PathBuf::from(m),
-        None => gestion_of(&std::env::current_dir().ok()?).join("inbox"),
+        None => relay_config::inbox_de(&std::env::current_dir().ok()?),
     };
     checkout_principal(&buzon, &registro)
 }

@@ -2,8 +2,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::UNIX_EPOCH;
 
-use super::ordenes::real;
-
 /// `(pid, ppid, command)` rows of the process table.
 fn processes() -> Vec<(u32, u32, String)> {
     let out = Command::new("ps")
@@ -28,11 +26,8 @@ fn idle_postgres(pg_root: Option<&str>, older: f64, now: f64) -> Vec<(String, St
         return Vec::new();
     };
     let procs = processes();
-    let prefix = format!(
-        "{}{}",
-        real(Path::new(root)).display(),
-        std::path::MAIN_SEPARATOR
-    );
+    let root_real = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+    let prefix = format!("{}{}", root_real.display(), std::path::MAIN_SEPARATOR);
     let mut found = Vec::new();
     for (pid, _, cmd) in &procs {
         let words: Vec<&str> = cmd.split_whitespace().collect();
@@ -48,11 +43,9 @@ fn idle_postgres(pg_root: Option<&str>, older: f64, now: f64) -> Vec<(String, St
         let Some(datadir) = rest.get(at + 1) else {
             continue;
         };
-        if !real(Path::new(datadir))
-            .display()
-            .to_string()
-            .starts_with(&prefix)
-        {
+        let datadir_real =
+            std::fs::canonicalize(datadir).unwrap_or_else(|_| PathBuf::from(datadir));
+        if !datadir_real.display().to_string().starts_with(&prefix) {
             continue;
         }
         let clients = procs.iter().any(|(_, ppid, c)| {
