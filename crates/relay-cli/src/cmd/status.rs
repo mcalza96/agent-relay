@@ -248,29 +248,27 @@ pub fn run(args: &[String]) -> i32 {
     match sub {
         "revisar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            cmd_revisar(&relay_config::gestion_declarada(Path::new(raiz)))
+            cmd_revisar(&relay_config::gestion_raiz(Path::new(raiz)))
         }
         "migrar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            cmd_migrar(&relay_config::gestion_declarada(Path::new(raiz)))
+            cmd_migrar(&relay_config::gestion_raiz(Path::new(raiz)))
         }
         "sincronizar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
-            crate::status_escrituras::cmd_sincronizar(&relay_config::gestion_declarada(Path::new(
-                raiz,
-            )))
+            crate::status_escrituras::cmd_sincronizar(&relay_config::gestion_raiz(Path::new(raiz)))
         }
         "marcar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
             crate::status_escrituras::cmd_marcar(
-                &relay_config::gestion_declarada(Path::new(raiz)),
+                &relay_config::gestion_raiz(Path::new(raiz)),
                 resto(2),
             )
         }
         "reactivar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
             crate::status_escrituras::cmd_reactivar(
-                &relay_config::gestion_declarada(Path::new(raiz)),
+                &relay_config::gestion_raiz(Path::new(raiz)),
                 resto(2),
             )
         }
@@ -281,22 +279,19 @@ pub fn run(args: &[String]) -> i32 {
                 resto.push(t.clone());
             }
             resto.extend(args.get(3..).unwrap_or(&[]).to_vec());
-            crate::status_escrituras::cmd_alta(
-                &relay_config::gestion_declarada(Path::new(raiz)),
-                &resto,
-            )
+            crate::status_escrituras::cmd_alta(&relay_config::gestion_raiz(Path::new(raiz)), &resto)
         }
         "depende" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
             crate::status_escrituras::cmd_depende(
-                &relay_config::gestion_declarada(Path::new(raiz)),
+                &relay_config::gestion_raiz(Path::new(raiz)),
                 resto(2),
             )
         }
         "reasignar" => {
             let raiz = args.get(1).map(String::as_str).unwrap_or(".");
             crate::status_escrituras::cmd_reasignar(
-                &relay_config::gestion_declarada(Path::new(raiz)),
+                &relay_config::gestion_raiz(Path::new(raiz)),
                 resto(2),
             )
         }

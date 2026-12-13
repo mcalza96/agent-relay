@@ -70,3 +70,41 @@ fn gestion_roots_resolve_to_the_inbox() {
         "no outbox stray beside the inbox"
     );
 }
+
+/// NR-CLI-RUTAS R2 (G-3579): a root that already is a gestion (it carries
+/// `inbox/` or an `epic-*/STATUS.md` board) wins over a `SCRUM_GESTION`
+/// exported in the environment. Before the fix `status` resolved through
+/// `gestion_declarada` alone, so with `SCRUM_GESTION` pointing at another
+/// gestion the command read that other gestion (in the gate, a real one
+/// with a locked log) instead of the root it was given, and the suite
+/// timed out instead of failing fast.
+#[test]
+fn gestion_root_with_board_wins_over_scrum_gestion() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let gestion = tmp.path().join("gestion");
+    std::fs::create_dir_all(gestion.join("inbox")).expect("inbox");
+    let epic = gestion.join("epic-x");
+    std::fs::create_dir_all(&epic).expect("epic");
+    std::fs::write(
+        epic.join("STATUS.md"),
+        "# STATUS\n\n| Ticket | Dev | PM | Estado |\n|---|---|---|---|\n| T-9 | dev-x | PM-x | estado-raro |\n",
+    )
+    .expect("board");
+    let otra = tmp.path().join("otra");
+    std::fs::create_dir_all(otra.join("inbox")).expect("otra inbox");
+
+    let gestion_arg = gestion.to_string_lossy().into_owned();
+    let shown = Command::new(env!("CARGO_BIN_EXE_relay"))
+        .env("SCRUM_GESTION", otra.as_os_str())
+        .env_remove("GESTION")
+        .args(["status", "revisar", &gestion_arg])
+        .output()
+        .expect("relay runs");
+    let stdout = String::from_utf8_lossy(&shown.stdout);
+    assert_eq!(shown.status.code(), Some(1), "stdout: {stdout}");
+    assert!(
+        stdout.contains("FLAG") && stdout.contains("estado-raro"),
+        "the flagged row of the given root is reported, not the empty \"ok\" \
+         of the SCRUM_GESTION gestion: {stdout}"
+    );
+}

@@ -129,7 +129,9 @@ const TABLE: &[(&str, &[&str])] = &[
     ),
     ("gestion_of", &[]),
     ("gestion_de_buzon", &[]),
-    ("gestion_raiz", &[]),
+    // NR-CLI-RUTAS R2: the single `gestion_raiz` lives in relay-config
+    // next to `gestion_declarada`; relay-cli delegates to it.
+    ("gestion_raiz", &["relay-config/src/rutas.rs"]),
     ("gestion_de_raiz", &[]),
     ("receipts", &[]),
     ("mailbox_root_str", &[]),

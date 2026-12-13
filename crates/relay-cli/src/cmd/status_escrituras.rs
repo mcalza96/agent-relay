@@ -532,7 +532,7 @@ pub(super) fn cmd_sin_retroceso(args: &[String]) -> i32 {
     let gestion = if root.ends_with("inbox") {
         PathBuf::from(root.trim_end_matches("/inbox"))
     } else {
-        relay_config::gestion_declarada(Path::new(root))
+        relay_config::gestion_raiz(Path::new(root))
     };
     let tablero = tablero_de(&gestion);
     let tickets: BTreeSet<String> = tablero
