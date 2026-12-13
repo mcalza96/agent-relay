@@ -203,8 +203,16 @@
           ]
         },
         "comando": {
-          "description": "Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.",
+          "default": "",
+          "description": "Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.\nAbsent (a `[mapa]` that only declares the exploration query) leaves\none map per launch off, exactly like an empty template.",
           "type": "string"
+        },
+        "consulta": {
+          "description": "Exploration query template (MAPA-EXPLORACION) with `{q}` and\n`{worktree}` placeholders, run when a dev session's read streak\nreaches `racha`. Absent turns the streak off.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "duplicados": {
           "description": "`[mapa] duplicados`: command template with `{worktree}` and `{base}`\nplaceholders; its stdout lines feed the delivery report's\n`## Posibles duplicados` section. Absent changes nothing but the\n`sin-config` note in that report.",
@@ -220,6 +228,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "racha": {
+          "default": 6,
+          "description": "Reads without an edit that trigger `consulta` once per streak\n(6 when absent or zero).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "timeout_s": {
           "default": 15,
           "description": "Hardest wait for the whole attempt (index probe plus command, or\nevery alta run together), in seconds (15 when absent).",
@@ -228,9 +243,6 @@
           "type": "integer"
         }
       },
-      "required": [
-        "comando"
-      ],
       "type": "object"
     },
     "ProyectoConfig": {
