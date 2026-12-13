@@ -153,7 +153,7 @@ espera_max_min = 45
 # LANZADOR-MAPA fase B: one short code map per launch. `{proyecto}` is the
 # main checkout, where the codegraph index lives; dev worktrees have none.
 [mapa]
-comando = "codegraph context {titulo} -p {proyecto} --no-code -n 40"
+comando = ["codegraph context {titulo} -p {proyecto} --no-code -n 40", "mcview --orient {file} --no-twins"]
 consulta = "mcview --orient {q} --no-twins"
 alta = "mcview --orient {file}"
 duplicados = "mcview --diff {base}"
