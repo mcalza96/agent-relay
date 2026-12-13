@@ -38,7 +38,20 @@ impl Gate {
     }
 }
 
-/// Everything the six measures read.
+/// One typed `eventos` row of the request cycle (METRICAS-PERT): the
+/// request id, the event kind, its parsed instant and, for `Descartado`,
+/// the recorded reason. `reason` comes from the typed payload
+/// (`datos.<kind>.motivo`, falling back to a flat `datos.motivo`); it is
+/// `None` when the row carries none, never invented.
+#[derive(Debug, Clone)]
+pub struct TypedEvent {
+    pub request: String,
+    pub kind: String,
+    pub ts: Option<Ts>,
+    pub reason: Option<String>,
+}
+
+/// Everything all the measures read.
 #[derive(Default)]
 pub struct Fuentes {
     pub gestion: PathBuf,
@@ -53,6 +66,13 @@ pub struct Fuentes {
     pub rollback: usize,
     pub head: Option<String>,
     pub cambios: Vec<(Option<Ts>, String)>,
+    /// Typed cycle events (`Lanzado` … `Cerrado`, `Descartado`) read from
+    /// `inbox/.relay/eventos.db`; empty when the database is absent.
+    pub typed_events: Vec<TypedEvent>,
+    /// Whether `eventos.db` existed and answered the typed-events query.
+    /// Distinguishes "no database" from "database without rows", so both
+    /// measures can say exactly why they have no data.
+    pub typed_events_db: bool,
 }
 
 /// Python truthiness of an optional JSON value.
@@ -264,6 +284,81 @@ fn leer_commits(
     tiempos
 }
 
+/// Event kinds of the request cycle plus the discard fact: the only
+/// `eventos.tipo` values measures 1 (stages) and 7 (relaunches) read.
+pub const TYPED_EVENT_KINDS: [&str; 10] = [
+    "Lanzado",
+    "Arrancado",
+    "Entregado",
+    "ARevision",
+    "PrAbierta",
+    "Firmada",
+    "EncoladaMerge",
+    "GateTerminado",
+    "Cerrado",
+    "Descartado",
+];
+
+/// Reason recorded in a typed payload: `datos.<kind>.motivo` first (the
+/// shape `registrar` stores), then a flat `datos.motivo`.
+fn reason_of(datos: &Value, kind: &str) -> Option<String> {
+    datos
+        .get(kind)
+        .and_then(|inner| inner.get("motivo"))
+        .or_else(|| datos.get("motivo"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Reads the typed cycle events from `inbox/.relay/eventos.db` without
+/// ever creating the file (a metrics run is read-only). The second return
+/// value says whether a readable database answered: `false` covers both
+/// an absent file and a query failure, and the measures report it as
+/// `sin dato` with that reason. Timestamps go through [`Ts::parse`], so
+/// both stored shapes (`2026-12-13 18:30 +0000` and
+/// `2026-12-12T21:11:09Z`) parse through the one existing parser.
+fn read_typed_events(gestion: &Path) -> (Vec<TypedEvent>, bool) {
+    let inbox = gestion.join("inbox");
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&inbox)) else {
+        return (Vec::new(), false);
+    };
+    let kinds = TYPED_EVENT_KINDS
+        .iter()
+        .map(|k| format!("'{k}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql =
+        format!("SELECT pedido, tipo, datos, ts FROM eventos WHERE tipo IN ({kinds}) ORDER BY id");
+    let Ok(mut consulta) = base.prepare(&sql) else {
+        return (Vec::new(), false);
+    };
+    let filas = consulta.query_map([], |fila| {
+        let request: String = fila.get(0)?;
+        let kind: String = fila.get(1)?;
+        let datos: String = fila.get(2)?;
+        let ts: String = fila.get(3)?;
+        Ok((request, kind, datos, ts))
+    });
+    let Ok(filas) = filas else {
+        return (Vec::new(), false);
+    };
+    let mut events = Vec::new();
+    for fila in filas {
+        let Ok((request, kind, datos_text, ts_text)) = fila else {
+            return (Vec::new(), false);
+        };
+        let datos: Value = serde_json::from_str(&datos_text).unwrap_or(Value::Null);
+        events.push(TypedEvent {
+            reason: reason_of(&datos, &kind),
+            ts: Ts::parse(&ts_text),
+            request,
+            kind,
+        });
+    }
+    (events, true)
+}
+
 impl Fuentes {
     /// Reads every source once. `repo` overrides the discovered repository.
     pub fn reunir(
@@ -296,7 +391,10 @@ impl Fuentes {
             .filter_map(|l| l.split_once('|'))
             .map(|(ts, asunto)| (Ts::parse(ts), asunto.to_string()))
             .collect();
+        let (typed_events, typed_events_db) = read_typed_events(gestion);
         Fuentes {
+            typed_events,
+            typed_events_db,
             gestion: gestion.to_path_buf(),
             altas: leer_altas(git, gestion, v),
             merges: rep
