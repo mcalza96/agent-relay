@@ -47,6 +47,7 @@ mod log_consultas;
 mod mapa_compactacion_cli;
 mod mapa_preparar;
 mod mapa_racha;
+mod mapa_uso;
 mod migrar_descartes_cli;
 mod nextest_tope;
 mod pr_watch_scan_cli;
