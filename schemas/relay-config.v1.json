@@ -193,7 +193,7 @@
     },
     "MapaCfg": {
       "additionalProperties": false,
-      "description": "`[mapa]`: external command that builds one short code map per launch.\n\nThe core names no tool: `comando` carries the program plus its\nplaceholders (`{titulo}`, `{worktree}`, `{files}`), each substituted as a\nwhole argument, never through a shell. Without this table the launcher\nadds nothing to the prompt.",
+      "description": "`[mapa]`: external commands that map the code (launch map and the\ndelivery duplicate warning).\n\nThe core names no tool: `comando` carries the program plus its\nplaceholders (`{titulo}`, `{worktree}`, `{files}`), each substituted as a\nwhole argument, never through a shell. Without this table the launcher\nadds nothing to the prompt. `duplicados` is the delivery-time twin\n(`{worktree}`, `{base}` placeholders); absent, the delivery notes\n`sin-config` and warns about nothing.",
       "properties": {
         "comando": {
           "default": "",
@@ -202,6 +202,13 @@
         },
         "consulta": {
           "description": "Exploration query template (MAPA-EXPLORACION) with `{q}` and\n`{worktree}` placeholders, run when a dev session's read streak\nreaches `racha`. Absent turns the streak off.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duplicados": {
+          "description": "`[mapa] duplicados`: command template with `{worktree}` and `{base}`\nplaceholders; its stdout lines feed the delivery report's\n`## Posibles duplicados` section. Absent changes nothing but the\n`sin-config` note in that report.",
           "type": [
             "string",
             "null"

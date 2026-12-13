@@ -1,19 +1,18 @@
-//! Mailbox messages as events (FUENTE-UNICA-S3, plan step 3).
+//! Mailbox messages as events.
 //!
-//! Sends, acks, text annotations and archive moves are facts in the `eventos`
-//! table, keyed by mailbox in the `pedido` column. Like the `aviso`,
-//! `mandato` and `gate` facts, they never pass through the request state
-//! machine and never touch a projection: `registrar` never sees them. This
-//! module is the only writer; readers go through the fold doors below, and
-//! `relay-notify` renders the `<mailbox>.md` view from them (nobody reads the
-//! file by hand anymore).
+//! Sends, acks, text annotations and archive moves are facts in the
+//! `eventos` table, keyed by mailbox in the `pedido` column. Like the
+//! `aviso`, `mandato` and `gate` facts, they never pass through the
+//! request state machine and never touch a projection: `registrar`
+//! never sees them. This module is the only writer; readers go through
+//! the fold doors below.
 //!
 //! Event types (all under `pedido = "buzon:<mailbox>"`):
 //! - `mensaje.enviado`: one row, with sender, cell text and stamp. `vez`
 //!   disambiguates legacy duplicate ids (a pre-cut file may hold two `M-1`
 //!   rows, which `check` flags); live sends always use `vez = 0`.
-//! - `mensaje.ack`: the read stamp and actor; the first one wins, like the
-//!   old cell rewrite (re-acking a read row was a no-op).
+//! - `mensaje.ack`: the read stamp and actor; the first one wins
+//!   (re-acking a read row is a no-op).
 //! - `mensaje.anotado`: a full replacement cell text (the `reemplazar` note
 //!   and the grouped-fact suffix); the last one wins.
 //! - `mensaje.archivado`: the archive month; the row leaves the live view.
@@ -22,7 +21,7 @@
 //! `ticket`/`pr` columns stay out of the way (`v_pr` needs a non-null `pr`,
 //! and a `ticket` of `buzon:<name>` never matches a real ticket query).
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
 use crate::Error;
@@ -237,22 +236,15 @@ struct Fact {
 }
 
 fn facts(base: &Connection, mailbox: &str) -> Result<Vec<Fact>, Error> {
-    let mut query =
-        base.prepare("SELECT tipo, datos FROM eventos WHERE pedido = ?1 ORDER BY id")?;
-    let rows = query.query_map([key(mailbox)], |row| {
-        let kind: String = row.get(0)?;
-        let text: String = row.get(1)?;
-        Ok((kind, text))
-    })?;
-    let mut out = Vec::new();
-    for row in rows {
-        let (kind, text) = row.map_err(Error::Sql)?;
-        let data: Value = serde_json::from_str(&text).map_err(|e| Error::Json {
-            motivo: e.to_string(),
-        })?;
-        out.push(Fact { kind, data });
-    }
-    Ok(out)
+    let rows = crate::consultas::json_rows(
+        base,
+        "SELECT tipo, datos FROM eventos WHERE pedido = ?1 ORDER BY id",
+        [key(mailbox)],
+    )?;
+    Ok(rows
+        .into_iter()
+        .map(|(kind, data)| Fact { kind, data })
+        .collect())
 }
 
 /// Folds every fact of `mailbox` into rows, in numeric id order (arrival
@@ -353,4 +345,98 @@ pub fn max_id(base: &Connection, mailbox: &str) -> Result<i64, Error> {
         }
     }
     Ok(max)
+}
+
+/// Reserves the stable `M-NNN` id of one send (FUENTE-UNICA-S7: the single
+/// outbox lives in `eventos.db`; the per-mailbox `<pm>.avisos.db` files are
+/// retired). A known `clave` returns its recorded id with `false` (an
+/// idempotent resend writes no new row); a new key takes one past every id
+/// the mailbox ever held — message rows and recorded keys alike — with
+/// `true`. The caller holds the mailbox file lock, so the read-compute-write
+/// stays serial per mailbox like the old AUTOINCREMENT.
+pub fn reservar(base: &Connection, mailbox: &str, clave: &str) -> Result<(String, bool), Error> {
+    if let Some(id) = base
+        .query_row(
+            "SELECT id FROM buzon_claves WHERE clave = ?1",
+            [clave],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok((id, false));
+    }
+    let recorded: i64 = base
+        .query_row(
+            "SELECT COALESCE(MAX(CAST(substr(id, 3) AS INTEGER)), 0) FROM buzon_claves
+             WHERE buzon = ?1",
+            [mailbox],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    let id = format!("M-{}", max_id(base, mailbox)?.max(recorded) + 1);
+    let n = base.execute(
+        "INSERT OR IGNORE INTO buzon_claves(clave, buzon, id) VALUES(?1, ?2, ?3)",
+        params![clave, mailbox, id],
+    )?;
+    if n == 0 {
+        let id: String = base.query_row(
+            "SELECT id FROM buzon_claves WHERE clave = ?1",
+            [clave],
+            |row| row.get(0),
+        )?;
+        return Ok((id, false));
+    }
+    Ok((id, true))
+}
+
+/// Path of the retired per-mailbox outbox of `mailbox`.
+fn legacy_outbox_path(root: &std::path::Path, mailbox: &str) -> std::path::PathBuf {
+    root.join(".relay").join(format!("{mailbox}.avisos.db"))
+}
+
+/// Moves the retired `<mailbox>.avisos.db` idempotence keys into
+/// `buzon_claves` once (same key text, same `M-NNN` ids), then removes the
+/// file. A missing or unreadable file imports nothing and never fails the
+/// send it precedes.
+pub fn importar_claves(
+    base: &Connection,
+    root: &std::path::Path,
+    mailbox: &str,
+) -> Result<usize, Error> {
+    let path = legacy_outbox_path(root, mailbox);
+    if !path.is_file() {
+        return Ok(0);
+    }
+    // One line: the single-writer gate only sanctions a read-only open
+    // when `SQLITE_OPEN_READ_ONLY` shares the `open_with_flags` line.
+    let legacy = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY);
+    let Ok(legacy) = legacy else {
+        return Ok(0);
+    };
+    let Ok(mut stmt) = legacy.prepare("SELECT key, recipient, id FROM outbox") else {
+        return Ok(0);
+    };
+    let Ok(rows) = stmt.query_map([], |row| {
+        let clave: String = row.get(0)?;
+        let buzon: String = row.get(1)?;
+        let n: i64 = row.get(2)?;
+        Ok((clave, buzon, format!("M-{n}")))
+    }) else {
+        return Ok(0);
+    };
+    let mut n = 0;
+    for row in rows.flatten() {
+        let (clave, buzon, id) = row;
+        if base
+            .execute(
+                "INSERT OR IGNORE INTO buzon_claves(clave, buzon, id) VALUES(?1, ?2, ?3)",
+                params![clave, buzon, id],
+            )
+            .is_ok()
+        {
+            n += 1;
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+    Ok(n)
 }

@@ -1,29 +1,16 @@
-//! Consultas a la proyeccion de recibos (RUST-67).
+//! Queries over the `recibos` projection table: each reads at most
+//! O(result) rows through an expression index (created by the DDL in
+//! `esquema.rs`; tests pin it with `EXPLAIN QUERY PLAN`) instead of
+//! re-reading every receipt file on each pass.
 //!
-//! `core/records.py` (`pedidos_de_pr`, `vivos_en`), `core/lecturas.py`
-//! (`indice_recibos_de`, `finales_recibos`) y `core/recibos_indice.py` releian
-//! todos los recibos del `.lanzar` en cada pasada
-//! (RECIBOS-SIN-BARRIDO-CUADRATICO). Estas consultas leen la tabla
-//! `recibos` que mantiene `registrar_recibo` y tocan como maximo O(resultado)
-//! filas: cada una usa un indice de expresion (los crea el DDL de
-//! `esquema.rs`) y los tests lo comprueban con `EXPLAIN QUERY PLAN`.
+//! The delivery queries look only at live `.delivery` rows and exclude
+//! the final states. The importer also upserts archived `.delivery`
+//! files (live files win, native projections win over imports), so an
+//! archived-only receipt answers here; archived files never emit events.
 //!
-//! Scope (parity with `core.records`, captured before deleting the Python):
-//! the delivery queries look only at the live `.delivery`
-//! (`sufijo = '.delivery'`, the same source as `records.recibos`) and exclude
-//! the final states of `records.FINAL` (`closed`, `descartado`, `superseded`,
-//! `dropped`). Since FUENTE-UNICA-R1 the importer also upserts archived
-//! `.delivery` files into the table (live files win on conflict, native
-//! projections win over imports), so an archived-only receipt answers here;
-//! archived files never emit events (the live file or the native projection
-//! owns the chain).
-//!
-//! `cause_counts_by_day` (RELANZAR-MOTIVO) is not parity: it counts retired
+//! `cause_counts_by_day` is not a parity query: it counts retired
 //! receipts carrying a `causa` under any live suffix (`.delivery` and
-//! `.json.discarded`).
-//!
-//! `lector_recibos_de` (muerta, `MODULOS.md` 1.5) ni la segunda copia de
-//! `parse_deuda` no se portan, segun el ticket.
+//! `.json.discarded`), by `ts` day.
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
@@ -34,14 +21,11 @@ use serde_json::{json, Map, Value};
 
 use crate::Error;
 
-/// Estados finales (`core.records.FINAL`): no cuentan como vivos.
-///
-/// Jarra legacy: los recibos viejos escriben `descartado`; los nuevos,
-/// `discarded`. Ambas grafías cuentan; [`normalizar`] las unifica y los
-/// lectores comparan la forma normalizada.
+/// Estados finales: no cuentan como vivos. Ambas grafías cuentan;
+/// [`normalizar`] las unifica y los lectores comparan la forma normalizada.
 pub const FINALES: &[&str] = &["closed", "discarded", "superseded", "dropped"];
 
-/// Vocabulario canónico de la máquina de pedidos (REQUEST-STATES-CLEAN).
+/// Vocabulario canónico de la máquina de pedidos.
 ///
 /// Un solo lugar: los lectores normalizan contra [`normalizar`] y los
 /// escritores nuevos solo emiten estas grafías. `queued`/`launching`/`launched`
@@ -84,13 +68,10 @@ pub fn es_final(estado: &str) -> bool {
     FINALES_CANONICOS.contains(&normalizar(estado))
 }
 
-/// Sufijo vigente: la misma fuente que `records.recibos` (solo `.delivery`).
+/// Sufijo vigente (solo `.delivery`).
 const SUFIJO_VIGENTE: &str = ".delivery";
 
-/// Ids de las entregas `delivered` que registran la PR `pr`.
-///
-/// Paridad: `[d["id"] for _, d, _ in recibos(root) if d["pr"] == pr and
-/// d["status"] == "delivered"]`, ordenado por id.
+/// Ids de las entregas `delivered` que registran la PR `pr`, ordenado por id.
 pub fn pedidos_de_pr(base: &Connection, pr: i64) -> Result<Vec<String>, Error> {
     let mut consulta = base.prepare(
         "SELECT id FROM recibos
@@ -105,9 +86,8 @@ pub fn pedidos_de_pr(base: &Connection, pr: i64) -> Result<Vec<String>, Error> {
         .map_err(Error::Sql)
 }
 
-/// Whether the order already carries a `Firmada` event at `head`
-/// (FUENTE-UNICA-S6): signature ensures skip the orders the walk already
-/// covers instead of stacking a redundant row.
+/// Whether the order already carries a `Firmada` event at `head`:
+/// signature ensures skip covered orders instead of stacking a redundant row.
 pub fn firmada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<bool, Error> {
     let n: i64 = base.query_row(
         "SELECT COUNT(*) FROM eventos
@@ -120,10 +100,6 @@ pub fn firmada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<bool
 }
 
 /// Ids con recibo vigente no final, ordenados.
-///
-/// Paridad: `[pid for pid, d, _ in recibos(root) if d["status"] not in
-/// FINAL]`. La vida por cupo (`estado_pedido`, puerto, cola del gate) sigue
-/// en Python hasta que el motor consuma esta consulta.
 pub fn vivos(base: &Connection) -> Result<Vec<String>, Error> {
     let mut consulta = base.prepare(
         "SELECT id FROM recibos
@@ -139,8 +115,6 @@ pub fn vivos(base: &Connection) -> Result<Vec<String>, Error> {
 
 /// Vivos no finales agrupados por linea.
 ///
-/// Paridad: los recibos no finales con `linea` (el `launch_records` con motor
-/// sigue en `records.pedidos_vivos_por_linea`; esto es su mitad de recibos).
 /// `BTreeMap` para un orden estable sin ordenar en cada llamador.
 pub fn por_linea(base: &Connection) -> Result<BTreeMap<String, Vec<String>>, Error> {
     let mut consulta = base.prepare(
@@ -163,7 +137,7 @@ pub fn por_linea(base: &Connection) -> Result<BTreeMap<String, Vec<String>>, Err
     Ok(grupos)
 }
 
-/// Causes per day over the projected receipts (RELANZAR-MOTIVO).
+/// Causes per day over the projected receipts.
 ///
 /// Day (`YYYY-MM-DD` of the receipt `ts`) to cause to retired-request count.
 /// Only the closed [`crate::relaunch_cause::RELAUNCH_CAUSES`] list counts:
@@ -201,8 +175,8 @@ pub fn cause_counts_by_day(
     Ok(grupos)
 }
 
-/// `status` of the `recibos` table row for `id`, if any (C7: the table vote,
-/// read straight from the table, never through the file fallback).
+/// `status` of the `recibos` table row for `id`, if any: read straight
+/// from the table, never through the file fallback.
 pub fn estado_fila(base: &Connection, id: &str) -> Option<String> {
     let mut consulta = base
         .prepare("SELECT datos FROM recibos WHERE id = ?1")
@@ -219,9 +193,34 @@ pub fn estado_fila(base: &Connection, id: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// One queue-stage row of the `recibos` table (FUENTE-UNICA-R3): every
-/// suffix except the current `.delivery`, so the engine reads the launch
-/// queue from the table instead of walking `<inbox>/.lanzar/*.json*`.
+/// Every `(key, json)` row of `sql`, in the query's own row order: column 0
+/// as the key text, column 1 parsed as JSON. SQL failures map to
+/// [`Error::Sql`]; a document `serde_json` rejects maps to [`Error::Json`].
+/// This is the one read skeleton the receipt and mailbox enumerations share.
+pub(crate) fn json_rows(
+    base: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<(String, Value)>, Error> {
+    let mut consulta = base.prepare(sql)?;
+    let filas = consulta.query_map(params, |fila| {
+        let key: String = fila.get(0)?;
+        let text: String = fila.get(1)?;
+        Ok((key, text))
+    })?;
+    let mut salida = Vec::new();
+    for fila in filas {
+        let (key, text) = fila?;
+        let data: Value = serde_json::from_str(&text).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })?;
+        salida.push((key, data));
+    }
+    Ok(salida)
+}
+
+/// One queue-stage row of the `recibos` table: every suffix except the
+/// current `.delivery`, so the engine reads the queue from the table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueueRow {
     /// Receipt id (table key).
@@ -263,9 +262,7 @@ pub fn queue_rows(base: &Connection) -> Result<Vec<QueueRow>, Error> {
     filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
-/// Every `.delivery` row by id, ordered (FUENTE-UNICA-R3: the delivery
-/// enumeration behind `resuelto_io::recibos_de` and the finished-dev pass,
-/// moved here so no reader walks `archivo/` itself).
+/// Every `.delivery` row by id, ordered.
 pub fn delivery_rows(base: &Connection) -> Result<BTreeMap<String, Value>, Error> {
     let mut consulta = base.prepare(
         "SELECT id, datos FROM recibos
@@ -289,8 +286,8 @@ pub fn delivery_rows(base: &Connection) -> Result<BTreeMap<String, Value>, Error
         .map_err(Error::Sql)
 }
 
-/// File suffix of the `recibos` row for `id`, if any (FUENTE-UNICA-R3: the
-/// queue-stage readers judge the stage from the row, not from a file name).
+/// File suffix of the `recibos` row for `id`, if any: queue-stage
+/// readers judge the stage from the row, not from a file name.
 pub fn row_suffix(base: &Connection, id: &str) -> Option<String> {
     let mut consulta = base
         .prepare("SELECT sufijo FROM recibos WHERE id = ?1")
@@ -298,9 +295,8 @@ pub fn row_suffix(base: &Connection, id: &str) -> Option<String> {
     consulta.query_row([id], |fila| fila.get(0)).ok()
 }
 
-/// Next free `eventos.id` (FUENTE-UNICA-R5): writers number their `origen`
-/// with it to keep the UNIQUE constraint, so the `MAX(id)` stays in this
-/// crate instead of one SQL copy per writer.
+/// Next free `eventos.id`: writers number their `origen` with it to
+/// keep the UNIQUE constraint, so `MAX(id)` stays in this crate.
 pub fn next_event_id(base: &Connection) -> Result<i64, Error> {
     Ok(
         base.query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |fila| {
@@ -309,16 +305,15 @@ pub fn next_event_id(base: &Connection) -> Result<i64, Error> {
     )
 }
 
-/// Projection timestamp (`ts` column) of the `recibos` row for `id`, if any
-/// (FUENTE-UNICA-R3: the stuck clock of a receipt whose file is gone).
+/// Projection timestamp (`ts` column) of the `recibos` row for `id`, if
+/// any: the stuck clock of a receipt whose file is gone.
 pub fn row_ts(base: &Connection, id: &str) -> Option<String> {
     let mut consulta = base.prepare("SELECT ts FROM recibos WHERE id = ?1").ok()?;
     consulta.query_row([id], |fila| fila.get(0)).ok()
 }
 
-/// Every receipt id in the table, ordered. Replaces the reader-side
-/// directory walk that enumerated `.delivery` files: readers take their id
-/// set from here (FUENTE-UNICA-R1: no traversal outside relay-log).
+/// Every receipt id in the table, ordered: readers take their id set
+/// from here, so no traversal leaves relay-log.
 pub fn ids_recibos(base: &Connection) -> Result<Vec<String>, Error> {
     let mut consulta = base.prepare("SELECT id FROM recibos ORDER BY id")?;
     let filas = consulta.query_map([], |fila| fila.get(0))?;
@@ -327,8 +322,8 @@ pub fn ids_recibos(base: &Connection) -> Result<Vec<String>, Error> {
         .map_err(Error::Sql)
 }
 
-/// Every pedido with at least one event, ordered. Lives here (not in the
-/// CLI oracle) so no SQL stays outside relay-log (FUENTE-UNICA-R1).
+/// Every pedido with at least one event, ordered, so no SQL stays
+/// outside relay-log.
 pub fn ids_eventos(base: &Connection) -> Result<Vec<String>, Error> {
     let mut consulta = base.prepare("SELECT DISTINCT pedido FROM eventos ORDER BY pedido")?;
     let filas = consulta.query_map([], |fila| fila.get(0))?;
@@ -337,9 +332,8 @@ pub fn ids_eventos(base: &Connection) -> Result<Vec<String>, Error> {
         .map_err(Error::Sql)
 }
 
-/// One `.delivery` row of a line: callers filter final states in Rust, like
-/// the file walk did, and rank recency by `ts` (projection time for native
-/// rows, file mtime for imported ones, both `YYYY-MM-DDTHH:MM:SSZ`).
+/// One `.delivery` row of a line: callers filter final states in Rust
+/// and rank recency by `ts` (both `YYYY-MM-DDTHH:MM:SSZ`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReciboLinea {
     /// Receipt id (table key).
@@ -376,17 +370,15 @@ pub fn recibos_de_linea(base: &Connection, linea: &str) -> Result<Vec<ReciboLine
     filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
-/// Every gate result row (FUENTE-UNICA-S5), oldest first: the `datos` of
-/// each `gate.finished` event, in arrival order. This is the single read
-/// door that replaced the `gates.jsonl` walk; the retention criterion is
-/// [`gate_rows_since`], applied by the readers that need a window.
+/// Every gate result row, oldest first: the `datos` of each
+/// `gate.finished` event, in arrival order. Retention is
+/// [`gate_rows_since`], applied by readers that need a window.
 pub fn gate_rows(base: &Connection) -> Result<Vec<Value>, Error> {
     gate_rows_filtered(base, None)
 }
 
 /// Gate rows whose run start (`inicio`, the event `ts`) is at or after
-/// `desde` (ISO text, lexicographic): the retention window over events
-/// that replaces pruning the live book into a second archive file.
+/// `desde` (ISO text, lexicographic): the retention window over events.
 pub fn gate_rows_since(base: &Connection, desde: &str) -> Result<Vec<Value>, Error> {
     gate_rows_filtered(base, Some(desde))
 }
@@ -426,8 +418,7 @@ pub fn finales() -> &'static [&'static str] {
     FINALES
 }
 
-// DB-CONSULTAS-B: consultas con nombre para `relay db` (una sentencia
-// indexada con `LIMIT ?`; `pendientes_de` la usará turn-end: vive aquí).
+// Consultas con nombre para `relay db` (una sentencia indexada con `LIMIT ?`).
 fn a_json(celda: rusqlite::types::Value) -> Value {
     match celda {
         rusqlite::types::Value::Null => Value::Null,
@@ -536,8 +527,7 @@ pub fn resumen_pr(base: &Connection, pr: i64, limite: i64) -> Result<Value, Erro
     let mut pedidos: Vec<String> = Vec::new();
     let mut firmas: Vec<Value> = Vec::new();
     for fila in &filas {
-        // Gate facts carry `pr` in their row but are not requests of the PR
-        // (FUENTE-UNICA-S5): the PR summary lists orders, not gate keys.
+        // Gate facts carry `pr` but are not requests of the PR.
         if fila.get("tipo").and_then(Value::as_str) == Some(crate::gate::TIPO) {
             continue;
         }
@@ -597,12 +587,10 @@ pub fn marca_novedad(base: &Connection) -> Result<i64, Error> {
     )?)
 }
 /// Recorded signatures as legacy-shaped rows (`pr`, `sha`, `por`, `fecha`,
-/// plus `harness`/`sesion`/`nota` when recorded).
-///
-/// FUENTE-UNICA-S6: replaces the `.sesiones/aprobaciones.jsonl` walk. The
-/// PR comes from the receipt of the signed order — native `Firmada` events
-/// carry no PR (their generated `pr` column is NULL) — so a signature whose
-/// receipt is gone answers without `pr`, like an unmapped legacy row.
+/// plus `harness`/`sesion`/`nota` when recorded). The PR comes from the
+/// receipt of the signed order — native `Firmada` events carry no PR
+/// (their generated `pr` column is NULL) — so a signature whose receipt
+/// is gone answers without `pr`, like an unmapped legacy row.
 pub fn firmas(base: &Connection) -> Result<Vec<Value>, Error> {
     let mut consulta = base.prepare(
         "SELECT e.pedido, e.actor, e.ts,
@@ -657,8 +645,6 @@ pub fn firmas_de_pr(base: &Connection, pr: i64) -> Result<Vec<Value>, Error> {
 
 /// Session registry rows as legacy-shaped objects
 /// (`sesion`, `rol`, `hash`, `buzon`, `harness`).
-///
-/// FUENTE-UNICA-S6: replaces the `.sesiones/registro.jsonl` walk.
 pub fn sesiones(base: &Connection) -> Result<Vec<Value>, Error> {
     let mut consulta =
         base.prepare("SELECT sesion, rol, hash, buzon, harness FROM sesiones ORDER BY rowid")?;
@@ -676,12 +662,8 @@ pub fn sesiones(base: &Connection) -> Result<Vec<Value>, Error> {
     filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
-/// Launch records: receipts carrying a `session`, oldest first.
-///
-/// FUENTE-UNICA-S6: replaces the `.lanzar/log` walks (`cuota::registros`,
-/// `proyeccion::recibos::leer_registro`, `reunir::leer_lanzamientos`). The
-/// receipt carries the launch fields the log row held (`registrar` copies
-/// them over), so the table row answers the same keys.
+/// Launch records: receipts carrying a `session`, oldest first. The
+/// receipt carries the launch fields, so the table row answers the keys.
 pub fn lanzamientos(base: &Connection) -> Result<Vec<Value>, Error> {
     let mut consulta = base.prepare(
         "SELECT datos FROM recibos
@@ -701,8 +683,7 @@ pub fn lanzamientos(base: &Connection) -> Result<Vec<Value>, Error> {
         .collect()
 }
 
-/// One JSON object per line of a frozen JSONL file; broken lines are
-/// skipped, like every legacy file reader.
+/// One JSON object per line of a frozen JSONL file; broken lines skipped.
 fn filas_jsonl(ruta: &Path) -> Vec<Value> {
     std::fs::read_to_string(ruta)
         .unwrap_or_default()
@@ -718,17 +699,13 @@ fn texto_o_num(v: Option<&Value>) -> String {
     v.map(|n| n.to_string()).unwrap_or_default()
 }
 
-/// Launch records as the readers knew them (FUENTE-UNICA-S6): the `recibos`
-/// rows carrying a `session` overlaid on the frozen `.lanzar/log` lines,
-/// joined by request id, the table winning per key.
-///
-/// A writer-created base holds only the rows it projected, so file-only
-/// records would vanish under table-wins-when-nonempty (a discard would
-/// orphan a live line-mate, a re-delivery would miss the launch fields the
-/// delivery receipt never copied). The frozen log line stays the authority
-/// for the static launch fields; the table row owns the live receipt state.
-/// Order: log order (duplicates kept, so a doubled launch still errors),
-/// then table-only rows in table order.
+/// Launch records as readers knew them: `recibos` rows carrying a
+/// `session` overlaid on the frozen `.lanzar/log` lines, joined by
+/// request id, the table winning per key. File-only records must not
+/// vanish under table-wins (a discard would orphan a live line-mate):
+/// the frozen log line stays the authority for static launch fields,
+/// the table row owns live receipt state. Order: log order (duplicates
+/// kept), then table-only rows in table order.
 #[must_use]
 pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> {
     let tabla: BTreeMap<String, Value> = base
@@ -779,12 +756,10 @@ pub fn lanzamientos_todos(base: Option<&Connection>, raiz: &Path) -> Vec<Value> 
     out
 }
 
-/// Signature rows as the readers knew them (FUENTE-UNICA-S6): the `Firmada`
-/// events plus the frozen `.sesiones/aprobaciones.jsonl` rows, deduped by
-/// (pr, head, signer), the event winning. The importer backfills every file
-/// key into the event, so the event row is a superset and no merge is
-/// needed — unlike the launch records, whose receipts never copied every
-/// log key.
+/// Signature rows as the readers knew them: the `Firmada` events plus
+/// the frozen `.sesiones/aprobaciones.jsonl` rows, deduped by (pr, head,
+/// signer), the event winning. The event row is a superset (the importer
+/// backfills every file key), so no merge is needed.
 #[must_use]
 pub fn firmas_todas(base: Option<&Connection>, gestion: &Path) -> Vec<Value> {
     let tabla = base.and_then(|b| firmas(b).ok()).unwrap_or_default();
@@ -810,10 +785,9 @@ pub fn firmas_todas(base: Option<&Connection>, gestion: &Path) -> Vec<Value> {
     out
 }
 
-/// Session-registry rows as the readers knew them (FUENTE-UNICA-S6): the
-/// `sesiones` table plus the frozen `.sesiones/registro.jsonl` rows,
-/// deduped by (session, role), the table row winning. The importer
-/// backfills every file key, so no merge is needed.
+/// Session-registry rows as the readers knew them: the `sesiones`
+/// table plus frozen `.sesiones/registro.jsonl` rows, deduped by
+/// (session, role), the table row winning (no merge needed).
 #[must_use]
 pub fn sesiones_todas(base: Option<&Connection>, gestion: &Path) -> Vec<Value> {
     let tabla = base.and_then(|b| sesiones(b).ok()).unwrap_or_default();

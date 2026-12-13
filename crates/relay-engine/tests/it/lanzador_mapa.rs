@@ -32,6 +32,7 @@ fn config(comando: &str, max_chars: u64, timeout_s: u64) -> MapaCfg {
         comando: comando.to_string(),
         consulta: None,
         racha: 6,
+        duplicados: None,
         max_chars,
         timeout_s,
     }
@@ -91,12 +92,16 @@ fn a_failing_slow_or_empty_command_leaves_the_prompt_unchanged() {
 #[test]
 fn placeholders_travel_as_arguments_never_through_a_shell() {
     let ticket = "# T\n\n## Files\n\n- `src/a b.rs`\n- `src/c.rs`\n";
-    let cfg = config("echo [{titulo}] [{worktree}] [{files}]", 4000, 10);
+    let cfg = config(
+        "echo [{titulo}] [{worktree}] [{proyecto}] [{files}]",
+        4000,
+        10,
+    );
     let (seccion, _) = mapa::generar(
         Some(&cfg),
         "a; rm -rf $(x) `y`",
         "/tmp/wt con espacio",
-        "",
+        "/repo principal",
         ticket,
     );
     let cuerpo = seccion.expect("echo always prints");
@@ -107,6 +112,10 @@ fn placeholders_travel_as_arguments_never_through_a_shell() {
     assert!(
         cuerpo.contains("[/tmp/wt con espacio]"),
         "the worktree travels as one value: {cuerpo}"
+    );
+    assert!(
+        cuerpo.contains("[/repo principal]"),
+        "the project checkout travels as one value: {cuerpo}"
     );
     assert!(
         cuerpo.contains("[src/a b.rs src/c.rs]"),

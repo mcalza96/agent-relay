@@ -2,8 +2,10 @@
 //! project config, rendered as `## Mapa del código` in the dev prompt.
 //!
 //! The core names no tool: the command template comes from config and its
-//! placeholders (`{titulo}`, `{worktree}`, `{files}`) become whole argv
-//! entries, never a shell string. Fail-open: a missing table, a missing
+//! placeholders (`{titulo}`, `{worktree}`, `{proyecto}`, `{files}`) become
+//! whole argv entries, never a shell string. `{proyecto}` is the project
+//! checkout (where a checkout-wide index lives), unlike `{worktree}`, the
+//! per-request tree that usually has none. Fail-open: a missing table, a missing
 //! program, a failure, a timeout or an empty output all leave the prompt
 //! exactly as without a map, and the attempt never waits past `timeout_s`.
 //! Output pipes drain on threads while the child runs, so a map larger
@@ -97,13 +99,15 @@ pub fn partir(comando: &str) -> Vec<String> {
     partes
 }
 
-/// Program plus argv with `{titulo}`, `{worktree}` and `{files}` (joined
-/// with spaces) replaced by whole values; `None` without a program.
+/// Program plus argv with `{titulo}`, `{worktree}`, `{proyecto}` and
+/// `{files}` (joined with spaces) replaced by whole values; `None`
+/// without a program.
 #[must_use]
 pub fn argv(
     comando: &str,
     titulo: &str,
     worktree: &str,
+    proyecto: &str,
     files: &[String],
 ) -> Option<(String, Vec<String>)> {
     let mut partes = partir(comando).into_iter();
@@ -113,6 +117,7 @@ pub fn argv(
         .map(|p| {
             p.replace("{titulo}", titulo)
                 .replace("{worktree}", worktree)
+                .replace("{proyecto}", proyecto)
                 .replace("{files}", &unidos)
         })
         .collect();
@@ -213,7 +218,7 @@ pub fn generar(
     cfg: Option<&MapaCfg>,
     titulo: &str,
     worktree: &str,
-    _proyecto: &str,
+    proyecto: &str,
     ticket: &str,
 ) -> (Option<String>, Medicion) {
     let inicio = Instant::now();
@@ -226,7 +231,13 @@ pub fn generar(
     let Some(cfg) = cfg else {
         return (None, fin("-", 0, Some("sin-config")));
     };
-    let Some((programa, args)) = argv(&cfg.comando, titulo, worktree, &archivos_de(ticket)) else {
+    let Some((programa, args)) = argv(
+        &cfg.comando,
+        titulo,
+        worktree,
+        proyecto,
+        &archivos_de(ticket),
+    ) else {
         return (None, fin("-", 0, Some("vacio")));
     };
     let tope = Duration::from_secs(cfg.timeout_s.max(1));

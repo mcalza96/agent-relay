@@ -70,7 +70,6 @@ struct SyncCase {
     _repo: tempfile::TempDir,
     _gestion: tempfile::TempDir,
     root: PathBuf,
-    gestion: PathBuf,
     project: String,
     base: String,
     signed_sha: String,
@@ -151,7 +150,6 @@ fn sync_case(with_conflict: bool) -> SyncCase {
         _repo: repo,
         _gestion: gestion_dir,
         root,
-        gestion,
         project: project_string,
         base,
         signed_sha,
@@ -187,7 +185,13 @@ fn mailbox_text(root: &Path) -> String {
 }
 
 fn status_notices(case: &SyncCase) -> String {
-    std::fs::read_to_string(case.gestion.join(".sesiones/estado-avisos.jsonl")).unwrap_or_default()
+    let base = relay_log::conectar(&relay_log::ruta_db(&case.root)).unwrap();
+    relay_log::notice::state_texts(&base)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(texto, _)| texto)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]
