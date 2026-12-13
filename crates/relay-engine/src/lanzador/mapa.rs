@@ -175,7 +175,9 @@ fn esperar(mut hijo: Child, tope: Duration) -> Result<std::process::Output, &'st
 /// Spawn without a shell, stdin nulled, capped at `tope`: the trimmed
 /// stdout, or why the map is omitted. `dir` pins the child only when it is
 /// a directory; otherwise the child inherits this process's directory.
-fn correr(
+/// `pub(crate)` so the exploration query (MAPA-EXPLORACION) reuses this
+/// one drain-and-timeout path instead of duplicating it.
+pub(crate) fn correr(
     programa: &str,
     args: &[String],
     dir: &str,

@@ -137,6 +137,8 @@ mod lanzar;
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/mapa.rs"]
+mod mapa;
 #[path = "cmd/maquina.rs"]
 mod maquina;
 #[path = "cmd/medir.rs"]
@@ -197,6 +199,10 @@ const EXENTOS_PUERTA: &[&str] = &[
     "config",
     "gate",
     "generar",
+    // MAPA-EXPLORACION: the guard calls `mapa racha` on every dev read;
+    // a freshness check there would fail the map (and slow every read)
+    // whenever the skill copy lags, so it stays local plumbing.
+    "mapa",
     "fusionar-registro",
     "verificar",
     "quien",
@@ -585,6 +591,7 @@ fn cli() -> Command {
         "gate",
         "gate_cola",
         "lanzar",
+        "mapa",
         "pendientes",
         "publicar",
         "status",
@@ -611,6 +618,9 @@ fn cli() -> Command {
             "gate" => "native gate (RUST-40, RUST-41): deliver|tree-run|full|inherited",
             "gate_cola" => "merge queue (native, RUST-42): paso|ejecutar",
             "lanzar" => "launcher (native, RUST-91A)",
+            "mapa" => {
+                "exploration map query + read streak (native, MAPA-EXPLORACION): consulta|racha"
+            }
             "pendientes" => "pending projection (native, RUST-70)",
             "publicar" => "dist alias (native, RUST-92)",
             "status" => "board (native, RUST-70)",
@@ -782,6 +792,8 @@ fn main() {
         }
         // MAQUINA-CONTRATO-B: `maquina` renders the contract doc natively.
         "maquina" => tiempos::salir(maquina::run(&remaining(&matches, subcommand))),
+        // MAPA-EXPLORACION: `mapa consulta|racha` is native and fail-open.
+        "mapa" => tiempos::salir(mapa::run(&remaining(&matches, subcommand))),
         // RUST-82: `metricas` is native end to end.
         "metricas" => {
             let args = remaining(&matches, subcommand);

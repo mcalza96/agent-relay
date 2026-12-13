@@ -196,12 +196,27 @@
       "description": "`[mapa]`: external command that builds one short code map per launch.\n\nThe core names no tool: `comando` carries the program plus its\nplaceholders (`{titulo}`, `{worktree}`, `{files}`), each substituted as a\nwhole argument, never through a shell. Without this table the launcher\nadds nothing to the prompt.",
       "properties": {
         "comando": {
-          "description": "Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.",
+          "default": "",
+          "description": "Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.\nAbsent (a `[mapa]` that only declares the exploration query) leaves\none map per launch off, exactly like an empty template.",
           "type": "string"
+        },
+        "consulta": {
+          "description": "Exploration query template (MAPA-EXPLORACION) with `{q}` and\n`{worktree}` placeholders, run when a dev session's read streak\nreaches `racha`. Absent turns the streak off.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "max_chars": {
           "default": 4000,
           "description": "Longest map body kept in the prompt, in chars (4000 when absent).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "racha": {
+          "default": 6,
+          "description": "Reads without an edit that trigger `consulta` once per streak\n(6 when absent or zero).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -214,9 +229,6 @@
           "type": "integer"
         }
       },
-      "required": [
-        "comando"
-      ],
       "type": "object"
     },
     "ProyectoConfig": {
