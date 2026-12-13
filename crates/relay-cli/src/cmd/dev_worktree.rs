@@ -204,6 +204,40 @@ fn posicionales(args: &[String], desde: usize) -> Vec<&String> {
         .collect()
 }
 
+/// COMPROMISO-RETENIDO: `retener`/`soltar` are progress of the ticket's
+/// open commitments: the stored retention fact follows the receipt and the
+/// quiet clock restarts at this moment, so the next drain pass sees no
+/// transition to re-stamp. Fail-open: the receipt write already landed.
+fn marcar_retenido(root: &Path, pedido: &str, motivo: Option<&str>) {
+    let ticket = pedido.split("--").next().unwrap_or("");
+    if ticket.is_empty() {
+        return;
+    }
+    let objeto = format!("ticket:{ticket}");
+    let Ok(base) = relay_log::conectar(&relay_log::ruta_db(root)) else {
+        return;
+    };
+    let Ok(abiertas) = relay_log::compromiso::abiertas_objeto(&base, &objeto) else {
+        return;
+    };
+    if abiertas.is_empty() {
+        return;
+    }
+    let maximo: i64 = base
+        .query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))
+        .unwrap_or(0);
+    let ahora = relay_core::fmt_cuando(relay_core::entorno::epoch_now() as i64);
+    for e in abiertas {
+        let mut hechos = relay_avisos::siguiente::hechos_de(&e);
+        hechos.retenido = motivo.map(str::to_string);
+        let Ok(json) = serde_json::to_string(&hechos) else {
+            continue;
+        };
+        let _ = relay_log::compromiso::fijar_hechos(&base, &e, &json);
+        let _ = relay_log::compromiso::avanzar(&base, &e, maximo, &ahora);
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
     let accion = args.first().map_or("", String::as_str);
     if accion == "aprobar" {
@@ -290,14 +324,22 @@ pub fn run(args: &[String]) -> i32 {
                 cambio
                     .datos
                     .insert("retenido".into(), Value::String(motivo.into()));
-                recibo_escritor::actualizar(root, id, &cambio, "relay-cli")
+                let valor = recibo_escritor::actualizar(root, id, &cambio, "relay-cli");
+                valor.inspect(|_valor| {
+                    marcar_retenido(root, id, Some(motivo));
+                })
             }
-            (Some(id), _, _) => {
+            (Some(id), op, _) => {
                 let cambio = Cambio {
                     quitar: vec!["retenido".into()],
                     ..Cambio::default()
                 };
-                recibo_escritor::actualizar(root, id, &cambio, "relay-cli")
+                let valor = recibo_escritor::actualizar(root, id, &cambio, "relay-cli");
+                valor.inspect(|_valor| {
+                    if op == "soltar" {
+                        marcar_retenido(root, id, None);
+                    }
+                })
             }
         },
     };
