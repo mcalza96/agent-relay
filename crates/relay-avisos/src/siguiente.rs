@@ -34,6 +34,12 @@ pub struct Hechos {
     /// Set only by the pass for the dev rung (push `done` of `of`); never
     /// stored by producers.
     pub dev_idle_push: Option<DevIdlePush>,
+    /// The ticket's live pedido carries `retenido` with this motive: the
+    /// explicit wait the drain pass syncs from the receipts projection
+    /// (COMPROMISO-RETENIDO). While present the commitment neither reminds
+    /// nor escalates; setting or clearing it is progress.
+    #[serde(default)]
+    pub retenido: Option<String>,
 }
 
 /// How a ticket is stuck, and who can unstick it.
@@ -115,6 +121,7 @@ impl Hechos {
             && self.quiet_pr.is_none()
             && self.alarm.is_none()
             && self.dev_idle_push.is_none()
+            && self.retenido.is_none()
     }
 
     /// Merge another producer's facts: each present field wins.
@@ -132,6 +139,9 @@ impl Hechos {
         if other.alarm.is_some() {
             self.alarm.clone_from(&other.alarm);
         }
+        if other.retenido.is_some() {
+            self.retenido.clone_from(&other.retenido);
+        }
     }
 }
 
@@ -144,9 +154,43 @@ pub fn hechos_de(e: &Encargo) -> Hechos {
         .unwrap_or_default()
 }
 
+/// The `retenido` motive of `ticket`'s live pedido, if any
+/// (COMPROMISO-RETENIDO): the receipts projection row of one of the
+/// ticket's requests still stands out of the final states and carries a
+/// non-empty `retenido`. Fail-open (`None`): an unreadable store keeps
+/// today's ladder instead of silencing it.
+#[must_use]
+pub fn retenido_vivo(base: &rusqlite::Connection, ticket: &str) -> Option<String> {
+    let mut consulta = base
+        .prepare(
+            "SELECT datos FROM recibos
+              WHERE substr(id, 1, length(?1) + 2) = ?1 || '--'
+              ORDER BY id",
+        )
+        .ok()?;
+    let filas = consulta
+        .query_map([ticket], |fila| fila.get::<_, String>(0))
+        .ok()?;
+    for fila in filas {
+        let datos: serde_json::Value = fila.ok().and_then(|t| serde_json::from_str(&t).ok())?;
+        let estado = datos.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        if relay_log::consultas::es_final(estado) {
+            continue;
+        }
+        let motivo = datos.get("retenido").and_then(|v| v.as_str()).unwrap_or("");
+        if !motivo.is_empty() {
+            return Some(motivo.to_string());
+        }
+    }
+    None
+}
+
 /// The next action a commitment owes its holder.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Accion {
+    /// The ticket waits on an explicit decision: its live pedido carries
+    /// `retenido`. The commitment stays open but pushes nothing.
+    Retenido { ticket: String, motivo: String },
     /// Dev rung: push the idle dev (its `done`-th of `of` pushes).
     DevIdlePush { ticket: String, done: i64, of: u64 },
     /// A merge alarm already worded the next step.
@@ -182,6 +226,12 @@ fn ticket_de(objeto: Option<&str>) -> String {
 /// Pure: the next action of `objeto` given the merged producer `hechos`.
 #[must_use]
 pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
+    if let Some(motivo) = &hechos.retenido {
+        return Accion::Retenido {
+            ticket: ticket_de(objeto),
+            motivo: motivo.clone(),
+        };
+    }
     if let Some(push) = &hechos.dev_idle_push {
         return Accion::DevIdlePush {
             ticket: ticket_de(objeto),
@@ -294,6 +344,20 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
         id = e.id,
     );
     match accion {
+        Accion::Retenido { ticket, motivo } => {
+            let motivo = if motivo.is_empty() {
+                "retenido".to_string()
+            } else {
+                format!("retenido: {motivo}")
+            };
+            format!(
+                "[encargo] {id}: el ticket {ticket} está {motivo} (desde {quieto}). \
+                 El compromiso sigue abierto y no escala mientras dure la retención; \
+                 al soltar, el plazo corre de nuevo.",
+                id = e.id,
+                quieto = e.quieto_desde(),
+            )
+        }
         Accion::DevIdlePush { ticket, done, of } => format!(
             "[encargo] Tu turno terminó sin entregar {ticket}. Si el trabajo está listo, \
              entrégalo ahora con `dev_worktree entregar` como dice tu prompt. Si algo \

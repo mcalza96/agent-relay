@@ -496,6 +496,36 @@ fn pasar_compromisos(
             }
             Movimiento::Quieto => {}
         }
+        // COMPROMISO-RETENIDO: retention is a fact of the commitment
+        // core, not a receipt side note. A `ticket:` commitment whose live
+        // pedido carries `retenido` neither reminds nor escalates nor
+        // climbs by fingerprint; the row stays open. Setting or clearing
+        // the retention is progress (`progreso_ts`), so after `soltar` the
+        // term runs again from that moment.
+        if let Some(ticket) = ticket_de(&e) {
+            let vivo = crate::siguiente::retenido_vivo(base, ticket);
+            let mut hechos = crate::siguiente::hechos_de(&e);
+            if hechos.retenido != vivo {
+                hechos.retenido = vivo.clone();
+                let json =
+                    serde_json::to_string(&hechos).map_err(|e| Error::Drenaje(e.to_string()))?;
+                relay_log::compromiso::fijar_hechos(base, &e, &json)?;
+                let maximo: i64 =
+                    base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
+                relay_log::compromiso::avanzar(base, &e, maximo, cuando)?;
+                let nota = vivo.as_deref().unwrap_or("soltado");
+                reporte.lineas.push(format!(
+                    "compromiso {} de {}: avance, retenido {nota}",
+                    e.id, e.para
+                ));
+                // The quiet clock just restarted: nothing more to push
+                // this pass (the retained row also stays silent below).
+                continue;
+            }
+            if vivo.is_some() {
+                continue;
+            }
+        }
         // COMPROMISO-C2 criterion 5: a ticket waiting on an open
         // dependency (`siguiente` = `espera Y`) neither pushes nor
         // escalates; the row stays quiet until Y enters main, when a
