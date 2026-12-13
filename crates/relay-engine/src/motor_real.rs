@@ -403,7 +403,7 @@ impl Mundo for MundoReal<'_> {
             return Opencode::del_entorno(&Sistema)
                 .is_none_or(|o| matches!(o.estado(sid), Ok(Estado::Ocupada) | Err(_)));
         }
-        crate::reacciones::sesion_viva(datos.get("session"), crate::daemon::vivo)
+        crate::reacciones::sesion_viva(datos.get("session"), relay_core::proceso::viva)
     }
 
     fn tope_detenido_s(&self, proyecto: &str) -> f64 {

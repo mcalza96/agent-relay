@@ -458,15 +458,6 @@ fn orphan_pid(name: &str) -> Option<i32> {
     }
 }
 
-/// Whether `pid` is alive; only `ESRCH` proves death — any other answer
-/// (`EPERM` included) counts as alive, so the sweep fails closed.
-fn pid_alive(pid: i32) -> bool {
-    !matches!(
-        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
-        Err(nix::errno::Errno::ESRCH)
-    )
-}
-
 /// Bytes under `path`, without following symlinks.
 fn tree_bytes(path: &Path) -> u64 {
     let mut total: u64 = 0;
@@ -535,7 +526,7 @@ fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
             let Some(pid) = orphan_pid(&name) else {
                 continue;
             };
-            if pid_alive(pid) {
+            if relay_core::proceso::viva(pid) {
                 continue;
             }
             let bytes = tree_bytes(&path);

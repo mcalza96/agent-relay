@@ -236,13 +236,6 @@ fn arriendos_de(gestion: &str) -> Vec<Plazo> {
     vistos
 }
 
-/// Whether a pid is alive (`kill(pid, 0)` semantics).
-pub(crate) fn vivo(pid: i32) -> bool {
-    use nix::sys::signal::kill;
-    use nix::unistd::Pid;
-    kill(Pid::from_raw(pid), None).is_ok()
-}
-
 /// Cuts an expired live owner, best-effort.
 fn cortar(pid: i32) {
     use nix::sys::signal::{kill, Signal};
@@ -480,7 +473,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                 }
                 Accion::Escala(id) => {
                     if let Some(dueno) = plazos_dueno(id) {
-                        if vivo(dueno) {
+                        if relay_core::proceso::viva(dueno) {
                             cortar(dueno);
                         }
                     }

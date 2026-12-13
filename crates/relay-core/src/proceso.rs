@@ -30,12 +30,33 @@ fn senal(pid: i32, sig: Signal) {
 
 /// Whether `pid` still exists (zombies count as alive: their parent has not
 /// reaped them yet, so the tree is not gone).
+///
+/// The one rule: `pid <= 0` is never alive (`kill(0)` would signal the
+/// caller's own process group, so 0 always "exists"); `kill(pid, None)`
+/// succeeding means alive; `EPERM` also means alive (the process exists,
+/// it just belongs to another user); any other error means dead.
 #[must_use]
 pub fn viva(pid: i32) -> bool {
     if pid <= 0 {
         return false;
     }
-    kill(Pid::from_raw(pid), None).is_ok()
+    match kill(Pid::from_raw(pid), None) {
+        Ok(()) => true,
+        Err(nix::errno::Errno::EPERM) => true,
+        Err(_) => false,
+    }
+}
+
+/// [`viva`] for a `u64` pid; out of `i32` range reads as dead.
+#[must_use]
+pub fn viva_u64(pid: u64) -> bool {
+    i32::try_from(pid).is_ok_and(viva)
+}
+
+/// [`viva`] for an `i64` pid; out of `i32` range reads as dead.
+#[must_use]
+pub fn viva_i64(pid: i64) -> bool {
+    i32::try_from(pid).is_ok_and(viva)
 }
 
 /// Live descendants of `raiz` from the process table (a ppid walk, so a
@@ -154,7 +175,7 @@ pub fn soltar(cmd: &mut Command) -> io::Result<u32> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::soltar;
+    use super::{soltar, viva, viva_i64, viva_u64};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -187,6 +208,49 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn nonpositive_pids_are_never_alive() {
+        assert!(
+            !viva(0),
+            "pid 0 signals the caller's own group, not a process"
+        );
+        assert!(!viva(-1));
+    }
+
+    #[test]
+    fn own_pid_is_alive() {
+        let pid = i32::try_from(std::process::id()).expect("own pid fits i32");
+        assert!(viva(pid));
+        assert!(viva_u64(u64::try_from(pid).expect("pid fits u64")));
+        assert!(viva_i64(i64::from(pid)));
+    }
+
+    #[test]
+    fn pid_1_is_alive() {
+        // launchd/init belongs to another user: EPERM still proves existence.
+        assert!(viva(1));
+    }
+
+    #[test]
+    fn a_pid_that_just_exited_is_dead() {
+        let mut hijo = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sh");
+        let pid = i32::try_from(hijo.id()).expect("child pid fits i32");
+        hijo.wait().expect("wait sh");
+        assert!(!viva(pid), "pid {pid} just exited and was reaped");
+    }
+
+    #[test]
+    fn out_of_range_widths_are_dead() {
+        assert!(!viva_u64(u64::MAX));
+        assert!(!viva_i64(i64::MIN));
     }
 
     #[test]
