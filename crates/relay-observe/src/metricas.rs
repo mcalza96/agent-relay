@@ -189,6 +189,7 @@ pub fn medir(
     ];
     medidas.extend(despliegue::m5_despliegue(&f, &ventana, skill_root));
     medidas.push(despliegue::m6_decisiones(&f, &ventana));
+    medidas.push(medidas::m7_relaunches(&f, &ventana));
     Informe {
         gestion: gestion.to_path_buf(),
         repo: f.repo.clone(),

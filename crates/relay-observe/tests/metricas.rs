@@ -97,6 +97,37 @@ impl Esc {
         relay_log::gate::record_at(&self.gestion(), &fila).unwrap();
     }
 
+    /// Seeds typed cycle events in a fixture `eventos.db`: each row is
+    /// `(request, kind, ts, reason)`, stored with the typed payload shape
+    /// `registrar` writes (`datos.<kind>.{motivo,en}`). The timestamp text
+    /// is stored verbatim, so a row can carry either stored shape.
+    fn seed_typed_events(&self, rows: &[(&str, &str, &str, Option<&str>)]) {
+        let db = self.gestion().join("inbox/.relay/eventos.db");
+        fs::create_dir_all(db.parent().unwrap()).unwrap();
+        let base = relay_log::conectar(&db).unwrap();
+        let esc = |s: &str| s.replace('\'', "''");
+        for (i, (request, kind, ts, reason)) in rows.iter().enumerate() {
+            let motivo = reason.map_or(String::new(), |r| format!(",\"motivo\":\"{}\"", esc(r)));
+            let datos = format!(
+                "{{\"{kind}\":{{\"pedido\":\"{}\"{motivo},\"actor\":\"fixture\",\"en\":\"{}\"}}}}",
+                esc(request),
+                esc(ts)
+            );
+            base.execute(
+                &format!(
+                    "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen) \
+                     VALUES('{}', 'I-1', '{}', '{}', 'fixture', '{}', 'fixture-{i}')",
+                    esc(request),
+                    esc(kind),
+                    esc(&datos),
+                    esc(ts)
+                ),
+                [],
+            )
+            .unwrap();
+        }
+    }
+
     fn git(mut self, args: &str, salida: &str) -> Esc {
         self.git = self.git.con(args, Ok(salida));
         self
@@ -358,7 +389,160 @@ fn only_writes_the_report_under_observabilidad() {
     ] {
         assert!(texto.contains(t), "{t}");
     }
-    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 7);
+    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 8);
+}
+
+/// One full cycle, one ticket discarded and relaunched, one still open.
+/// Both stored timestamp shapes appear (`2026-11-30 10:10 -0300` and
+/// `2026-11-30T15:00:00Z`), and the open request carries a duplicate
+/// later `Arrancado` that the first occurrence must win over.
+fn pert_scenario() -> Esc {
+    let full = "FULL--PM-calidad--20261130-00001";
+    let discarded = "RELAUNCH--PM-calidad--20261130-00002";
+    let relaunched = "RELAUNCH--PM-calidad--20261130-00003";
+    let open = "OPEN--PM-calidad--20261130-00004";
+    let esc = Esc::vacio();
+    esc.seed_typed_events(&[
+        (full, "Lanzado", "2026-11-30T10:00:00-03:00", None),
+        (full, "Arrancado", "2026-11-30 10:10 -0300", None),
+        (full, "Entregado", "2026-11-30T11:10:00-03:00", None),
+        (full, "ARevision", "2026-11-30T11:20:00-03:00", None),
+        (full, "PrAbierta", "2026-11-30T11:25:00-03:00", None),
+        (full, "Firmada", "2026-11-30T11:35:00-03:00", None),
+        (full, "EncoladaMerge", "2026-11-30T11:40:00-03:00", None),
+        (full, "GateTerminado", "2026-11-30T11:55:00-03:00", None),
+        (full, "Cerrado", "2026-11-30 12:05 -0300", None),
+        (discarded, "Lanzado", "2026-11-30T09:00:00-03:00", None),
+        (discarded, "Arrancado", "2026-11-30T09:30:00-03:00", None),
+        (discarded, "Entregado", "2026-11-30T09:45:00-03:00", None),
+        (
+            discarded,
+            "Descartado",
+            "2026-11-30T15:00:00Z",
+            Some("atascado: lanzado 21600s"),
+        ),
+        (relaunched, "Lanzado", "2026-11-30 12:30 -0300", None),
+        (relaunched, "Arrancado", "2026-11-30T13:00:00-03:00", None),
+        (relaunched, "Entregado", "2026-11-30T13:30:00-03:00", None),
+        (open, "Lanzado", "2026-11-30T14:00:00-03:00", None),
+        (open, "Arrancado", "2026-11-30T14:20:00-03:00", None),
+        (open, "Entregado", "2026-11-30T15:20:00-03:00", None),
+        (open, "Arrancado", "2026-11-30T16:00:00-03:00", None),
+    ]);
+    esc
+}
+
+#[test]
+fn m1_stages_from_typed_events_ordered_by_total() {
+    let m = pert_scenario().medida("1.", &gh(None));
+    // Arrancado→Entregado: 60, 15, 30, 60 min (the duplicate Arrancado loses).
+    let dev = "Arrancado→Entregado n=4 · p50 30.00 min · p90 60.00 min · total 165.00 min";
+    // Lanzado→Arrancado: 10, 30, 30, 20 min.
+    let launch = "Lanzado→Arrancado n=4 · p50 20.00 min · p90 30.00 min · total 90.00 min";
+    for t in [
+        dev,
+        launch,
+        "EncoladaMerge→GateTerminado n=1 · p50 15.00 min · p90 15.00 min · total 15.00 min",
+        // Only the full cycle reaches the later stages: the open request
+        // adds samples only up to the stages it reached.
+        "Entregado→ARevision n=1",
+        "GateTerminado→Cerrado n=1",
+    ] {
+        assert!(m.valor.contains(t), "{t}: {}", m.valor);
+    }
+    // Critical path first: the largest total precedes the smaller one.
+    assert!(
+        m.valor.find("Arrancado→Entregado").unwrap() < m.valor.find("Lanzado→Arrancado").unwrap(),
+        "{}",
+        m.valor
+    );
+    assert!(
+        m.denominador
+            .contains("requests with stage events in the window (n=4)"),
+        "{}",
+        m.denominador
+    );
+}
+
+#[test]
+fn m7_counts_relaunches_and_normalized_discard_reasons() {
+    let m = pert_scenario().medida("7.", &gh(None));
+    for t in [
+        "1 ticket(s) with >1 request · 1 extra request(s)",
+        "top: RELAUNCH=2, FULL=1, OPEN=1",
+        "discards: atascado: lanzado Ns=1",
+    ] {
+        assert!(m.valor.contains(t), "{t}: {}", m.valor);
+    }
+    assert!(!m.valor.contains("21600"), "{}", m.valor);
+    assert!(
+        m.denominador
+            .contains("Lanzado requests in the window (n=4)")
+            && m.denominador.contains("tickets (n=3)")
+            && m.denominador.contains("Descartado events (n=1)"),
+        "{}",
+        m.denominador
+    );
+}
+
+#[test]
+fn m7_without_event_db_says_sin_dato() {
+    let m = Esc::vacio().medida("7.", &gh(None));
+    assert!(m.valor.starts_with("sin dato:"), "{}", m.valor);
+    assert!(m.valor.contains("eventos.db"), "{}", m.valor);
+}
+
+#[test]
+fn both_stored_timestamp_shapes_parse() {
+    assert_eq!(
+        Ts::parse("2026-12-13 18:30 +0000"),
+        Ts::parse("2026-12-13T18:30:00Z")
+    );
+    assert_eq!(
+        Ts::parse("2026-12-12T21:11:09Z"),
+        Ts::parse("2026-12-12T21:11:09+00:00")
+    );
+    let space = Ts::parse("2026-12-13 18:30 +0000").unwrap();
+    let zone = Ts::parse("2026-12-12T21:11:09Z").unwrap();
+    assert_eq!(space.utc - zone.utc, 21 * 3_600 + 18 * 60 + 51);
+}
+
+#[test]
+fn json_carries_the_same_numbers_as_the_table() {
+    let esc = pert_scenario();
+    let informe = esc.informe(7, &gh(None));
+    let medidas = informe.json()["medidas"].as_array().unwrap().clone();
+    let find = |prefix: &str| {
+        medidas
+            .iter()
+            .find(|m| m["nombre"].as_str().unwrap().starts_with(prefix))
+            .unwrap()
+            .clone()
+    };
+    let (m1_json, m7_json) = (find("1."), find("7."));
+    let table = informe
+        .medidas
+        .iter()
+        .find(|m| m.nombre.starts_with("1."))
+        .unwrap();
+    assert_eq!(m1_json["valor"].as_str().unwrap(), table.valor);
+    for t in ["total 165.00 min", "p50 30.00 min"] {
+        assert!(m1_json["valor"].as_str().unwrap().contains(t), "{m1_json}");
+    }
+    assert!(
+        m7_json["valor"]
+            .as_str()
+            .unwrap()
+            .contains("top: RELAUNCH=2"),
+        "{m7_json}"
+    );
+    assert!(
+        m7_json["valor"]
+            .as_str()
+            .unwrap()
+            .contains("atascado: lanzado Ns=1"),
+        "{m7_json}"
+    );
 }
 
 fn lista(dir: &Path) -> Vec<String> {
