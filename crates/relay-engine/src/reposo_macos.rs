@@ -6,8 +6,8 @@
 
 use relay_core::reloj::{recortar, FuenteReposo};
 
-/// Cache file name inside `<gestion>/.sesiones/`.
-pub const NOMBRE_CACHE: &str = "reposo.json";
+/// Residual-state key of the sleep cache in `eventos.db` (FUENTE-UNICA-S9).
+pub const CLAVE_CACHE: &str = "reposo";
 
 /// Last 48 h are kept.
 pub const VENTANA_CACHE_S: f64 = 48.0 * 3600.0;
@@ -133,11 +133,10 @@ pub fn parse_log(texto: &str) -> Vec<(f64, f64)> {
     pares
 }
 
-/// Saved pass, or `None` on missing, corrupt or shapeless file.
+/// Saved pass, or `None` on corrupt or shapeless payload.
 #[must_use]
-pub fn leer_cache(camino: &std::path::Path) -> Option<(String, Vec<(f64, f64)>)> {
-    let texto = std::fs::read_to_string(camino).ok()?;
-    let valor: serde_json::Value = serde_json::from_str(&texto).ok()?;
+pub fn cache_de(texto: &str) -> Option<(String, Vec<(f64, f64)>)> {
+    let valor: serde_json::Value = serde_json::from_str(texto).ok()?;
     let mapa = valor.as_object()?;
     let waketime = mapa.get("waketime")?.as_str()?.to_string();
     let pares = mapa
@@ -152,18 +151,11 @@ pub fn leer_cache(camino: &std::path::Path) -> Option<(String, Vec<(f64, f64)>)>
     Some((waketime, pares))
 }
 
-/// Atomic best-effort write; a failure never breaks the measurement.
-pub fn guardar_cache(camino: &std::path::Path, waketime: &str, pares: &[(f64, f64)]) {
-    if let Some(padre) = camino.parent() {
-        if std::fs::create_dir_all(padre).is_err() {
-            return;
-        }
-    }
-    let tmp = camino.with_extension("tmp");
-    let texto = serde_json::json!({"waketime": waketime, "intervalos": pares}).to_string();
-    if std::fs::write(&tmp, texto).is_ok() {
-        let _ = std::fs::rename(&tmp, camino);
-    }
+/// Cache payload for the event store; the caller persists it
+/// best-effort, so a failure never breaks the measurement.
+#[must_use]
+pub fn valor_cache(waketime: &str, pares: &[(f64, f64)]) -> String {
+    serde_json::json!({"waketime": waketime, "intervalos": pares}).to_string()
 }
 
 /// Pass intervals with the `sysctl` fast path: same waketime reuses the

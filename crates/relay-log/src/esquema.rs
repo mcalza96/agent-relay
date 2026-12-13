@@ -39,7 +39,11 @@ use crate::Error;
 /// leave `.lineas/*.json`) and the generated `modo` column on `eventos`
 /// (the gate mode is a column of the gate event row, not a loose JSON
 /// field readers dig out of `datos`).
-pub const VERSION_ESQUEMA: i64 = 5;
+/// FUENTE-UNICA-S9 raises it to 6 for the `estado_residual` table (the
+/// residual per-gestion state files — the away window, the macOS sleep
+/// cache, the token-sample baseline — leave `.sesiones/` for the event
+/// store through [`crate::estado`]).
+pub const VERSION_ESQUEMA: i64 = 6;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -174,6 +178,15 @@ pub const ESQUEMA: &[Objeto] = &[
         &[
             Columna("nombre", "line name (PK)"),
             Columna("datos", "line record in JSON"),
+            Columna("ts", "last update"),
+        ],
+    ),
+    Objeto(
+        "estado_residual",
+        "residual .sesiones state (FUENTE-UNICA-S9)",
+        &[
+            Columna("clave", "state key (PK)"),
+            Columna("datos", "state payload in JSON"),
             Columna("ts", "last update"),
         ],
     ),
@@ -320,6 +333,11 @@ CREATE TABLE IF NOT EXISTS sesiones(
 );
 CREATE TABLE IF NOT EXISTS lineas(
   nombre TEXT PRIMARY KEY,
+  datos TEXT NOT NULL,
+  ts TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS estado_residual(
+  clave TEXT PRIMARY KEY,
   datos TEXT NOT NULL,
   ts TEXT NOT NULL
 );
