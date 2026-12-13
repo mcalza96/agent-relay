@@ -923,7 +923,7 @@ fn a_waiting_ticket_closes_every_commitment_but_the_dependency_fact() {
         }],
         "claude",
     );
-    relay_avisos::trabados::abrir(&base, inbox, &dep, "claude", ABIERTA).expect("dep");
+    relay_avisos::trabados::abrir(&base, inbox, &dep, "claude", ABIERTA, "PO").expect("dep");
 
     pasar(&base, inbox, t0 + 60, &board, &|_: &str| false).expect("pass");
     assert!(relay_log::compromiso::abiertas_de(&base, "claude")

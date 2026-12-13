@@ -7,9 +7,9 @@
 use relay_core::efecto::Efecto;
 use relay_core::estado::{Estado, Pedido};
 use relay_core::evento::{Actor, Evento, Instante};
-use relay_core::ids::{ArbolId, IntentoId, PedidoId, SesionId, Ticket};
+use relay_core::ids::{ArbolId, IntentoId, PedidoId, SesionId, Sha, Ticket};
 use relay_core::transicion::Transicion;
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -206,6 +206,24 @@ fn destino_refinado(datos: &Value) -> Result<Estado, Error> {
         },
         otro => otro,
     })
+}
+
+/// Head of the last `Firmada` event recorded for `id`, if any. A queued
+/// order's state carries no head, so this is how a receipt restatement is
+/// told apart from a new head (COLA-HEAD-NUEVO).
+fn ultimo_head_firmado(tx: &rusqlite::Transaction<'_>, id: &PedidoId) -> Option<Sha> {
+    let datos: String = tx
+        .query_row(
+            "SELECT datos FROM eventos WHERE pedido = ?1 AND tipo = 'Firmada' \
+             ORDER BY id DESC LIMIT 1",
+            [id.as_str()],
+            |fila| fila.get(0),
+        )
+        .optional()
+        .ok()??;
+    let plano: Value = serde_json::from_str(&datos).ok()?;
+    let head = plano.get("Firmada")?.get("head")?.as_str()?;
+    Sha::nuevo(head.to_string()).ok()
 }
 
 /// Whether `actual` already stands for `destino`: a legacy-refined target
@@ -667,7 +685,13 @@ fn registrar_recibo_modo(
     let mut vigente = proyeccion::leer(&tx, id)?;
     // A receipt rewrite that restates the open PR at the signed head keeps
     // the signature (and a queued order stays queued): the receipt cannot
-    // say «signed» or «queued», those came as their own events. A
+    // say «signed» or «queued», those came as their own events. A queued
+    // order restating the PR at a NEW head is the head-change exit
+    // (COLA-HEAD-NUEVO): it falls through, `one_event` emits the single
+    // `PrAbierta` event and the table moves it out of the queue with the
+    // old signature dropped. `EnColaMerge` carries no head, so the signed
+    // head comes from the last `Firmada` event; unknown (legacy history
+    // without one) keeps the old restatement behavior. A
     // `launching` claim is the launcher owning the queue entry before any
     // session exists: it never moves the machine state (the session lands
     // with `lanzado`, whose `Arrancado` carries it).
@@ -678,10 +702,11 @@ fn registrar_recibo_modo(
             .map(|p| p.estado().clone())
             .unwrap_or(Estado::Encolado)
     } else {
+        let es_mismo_head_en_cola = matches!((&vigente, &destino), (Some(p), Estado::PrAbierta { head: Some(h), .. }) if matches!(p.estado(), Estado::EnColaMerge) && ultimo_head_firmado(&tx, id).is_none_or(|f| &f == h));
         match (&vigente, &destino) {
             (Some(p), Estado::PrAbierta { head: Some(h), .. })
                 if matches!(p.estado(), Estado::Firmada { head: Some(f) } if f == h)
-                    || matches!(p.estado(), Estado::EnColaMerge) =>
+                    || es_mismo_head_en_cola =>
             {
                 p.estado().clone()
             }

@@ -149,7 +149,12 @@ pub(super) fn cmd_reactivar(gestion: &Path, args: &[String]) -> i32 {
         eprintln!("error: {e}");
         return 2;
     }
-    let tablero = tablero_de(gestion);
+    let mut tablero = tablero_de(gestion);
+    // The governing `deferred` decision must not govern this derivation,
+    // or it derives `deferred` again and the event below repeats it.
+    // Drop it from the gathered board: receipts and main decide, and
+    // the decision recorded afterwards (the derived state) supersedes it.
+    tablero.decisiones.remove(&ticket);
     let (derivado, _) = reunir::derivar_ticket(&tablero, &ticket, "pending", &|t| {
         relay_board::partes::partes(gestion, t).len()
     });
@@ -177,42 +182,60 @@ pub(super) fn cmd_reactivar(gestion: &Path, args: &[String]) -> i32 {
     }
 }
 
+/// `[mapa] alta` over the new ticket's `## Files`, printed for whoever
+/// wrote them (ALTA-MAPA): fail-open, so a missing config, a failed or
+/// timed-out command or a ticket without Files leaves the alta exactly as
+/// already printed, with only the measurement line in the tick log. The
+/// project is the one `repo_de` resolves for this gestion, the same
+/// checkout the launcher's `{proyecto}` names.
+fn mapa_del_alta(gestion: &Path, ticket_ruta: &Path, titulo: &str) {
+    let Ok(texto) = std::fs::read_to_string(ticket_ruta) else {
+        return;
+    };
+    if relay_engine::lanzador::mapa::archivos_de(&texto).is_empty() {
+        return;
+    }
+    let proyecto = relay_config::repo_de(gestion, gestion.parent().unwrap_or(gestion));
+    let cfg = relay_config::proyecto::leer(&proyecto)
+        .ok()
+        .and_then(|c| c.mapa);
+    let proyecto = proyecto.to_string_lossy().into_owned();
+    let (cuerpo, medicion) =
+        relay_engine::lanzador::mapa::generar_alta(cfg.as_ref(), titulo, &proyecto, &texto);
+    relay_engine::lanzador::mapa::registrar_alta(&gestion.join("inbox"), &medicion);
+    if let Some(cuerpo) = cuerpo {
+        println!();
+        println!("Mapa de los Files: revisa quién los usa fuera de Files y sus gemelos");
+        println!("{cuerpo}");
+    }
+}
+
 pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
     let Some(ticket) = args.first().cloned() else {
-        eprintln!("uso: relay status alta RAIZ TICKET --titulo T --pm PM [--depende D]");
+        eprintln!("uso: relay status alta RAIZ TICKET --titulo T --pm PM [--depende|--deps D]");
         return 2;
     };
     let titulo = tomar(args, "--titulo").unwrap_or_default();
     let pm = tomar(args, "--pm").unwrap_or_default();
-    let depende = tomar(args, "--depende").unwrap_or_else(|| "—".to_string());
+    // `--depende` is the flag alta has always taken; `--deps` is the
+    // alias the tickets name for the same argument.
+    let argumento = tomar(args, "--depende").or_else(|| tomar(args, "--deps"));
     if let Err(e) = mando::validar_alta(&ticket, &titulo, &pm) {
         eprintln!("error: {e}");
         return 2;
     }
-    // Same block as `cmd_depende`: format, anti-cycle (`deps_de_argumento`)
-    // and existence against the derived rows, before building the row, so
-    // no writer path leaves a dep without a row (RUST-68 → RUST-60-ENTREGAR).
-    let ids = match mando::deps_de_argumento(&ticket, &depende) {
-        Ok(ids) => ids,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 2;
-        }
-    };
-    for dep in &ids {
-        if filas::filas(gestion, Some(dep), "STATUS.md").is_empty()
-            && filas::filas(gestion, Some(dep), "STATUS-archivo.md").is_empty()
-        {
-            eprintln!("error: {ticket}: dependencia inexistente {dep}");
-            return 2;
-        }
-    }
-    // Normalized exactly like `cmd_depende` (`ids.join(",")`, `—` when none),
-    // so the row matches a later `depende` write.
-    let depende = if ids.is_empty() {
-        "—".to_string()
-    } else {
-        ids.join(",")
+    // Same format/anti-cycle block as `cmd_depende` (`deps_de_argumento`);
+    // existence against the derived rows is checked below, once the
+    // final list (argument or body) is known.
+    let ids_argumento = match argumento.as_deref() {
+        None => None,
+        Some(dep) => match mando::deps_de_argumento(&ticket, dep) {
+            Ok(ids) => Some(ids),
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
+        },
     };
     let mut candidatas: Vec<PathBuf> = Vec::new();
     if let Ok(epicas) = std::fs::read_dir(gestion) {
@@ -240,6 +263,69 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
         eprintln!("error: {ticket}: ticket duplicado");
         return 2;
     }
+    // Dependencies declared in the ticket body (`**Depends on:**` /
+    // `**Deps:**` / `**Depende de:**`, read by the one ticket parser):
+    // without an argument they fill the column, with a different
+    // argument the alta is refused naming both lists.
+    let texto_ticket = std::fs::read_to_string(&candidatas[0]).unwrap_or_default();
+    let del_cuerpo = match relay_rules::ticket::Ticket::deps_declaradas(&texto_ticket) {
+        None => None,
+        Some(declaradas) => match mando::deps_de_argumento(&ticket, &declaradas.join(",")) {
+            Ok(ids) => Some(ids),
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
+        },
+    };
+    let mut copiadas_del_cuerpo: Option<Vec<String>> = None;
+    let ids = match (&del_cuerpo, &ids_argumento) {
+        (Some(cuerpo), Some(arg)) => {
+            let mut cuerpo_ord = cuerpo.clone();
+            cuerpo_ord.sort();
+            cuerpo_ord.dedup();
+            let mut arg_ord = arg.clone();
+            arg_ord.sort();
+            arg_ord.dedup();
+            if cuerpo_ord != arg_ord {
+                let fmt = |v: &Vec<String>| {
+                    if v.is_empty() {
+                        "—".to_string()
+                    } else {
+                        v.join(",")
+                    }
+                };
+                eprintln!(
+                    "error: {ticket}: --deps/--depende «{}» distinto de las dependencias del cuerpo «{}»",
+                    fmt(arg),
+                    fmt(cuerpo)
+                );
+                return 2;
+            }
+            arg.clone()
+        }
+        (Some(cuerpo), None) => {
+            copiadas_del_cuerpo = Some(cuerpo.clone());
+            cuerpo.clone()
+        }
+        (None, Some(arg)) => arg.clone(),
+        (None, None) => Vec::new(),
+    };
+    for dep in &ids {
+        if filas::filas(gestion, Some(dep), "STATUS.md").is_empty()
+            && filas::filas(gestion, Some(dep), "STATUS-archivo.md").is_empty()
+        {
+            eprintln!("error: {ticket}: dependencia inexistente {dep}");
+            return 2;
+        }
+    }
+    // Normalized exactly like `cmd_depende` (`ids.join(",")`, `—` when none),
+    // so the row matches a later `depende` write.
+    let depende = if ids.is_empty() {
+        "—".to_string()
+    } else {
+        ids.join(",")
+    };
     let ruta = candidatas[0]
         .parent()
         .and_then(|p| p.parent())
@@ -283,7 +369,13 @@ pub(super) fn cmd_alta(gestion: &Path, args: &[String]) -> i32 {
     let lineas = escribir::with_generated_header(&lineas);
     match escribir::escribir_atomico(&ruta, &antes, &lineas) {
         Ok(()) => {
+            if let Some(copias) = &copiadas_del_cuerpo {
+                if !copias.is_empty() {
+                    println!("{ticket}: dependencias del cuerpo: {}", copias.join(","));
+                }
+            }
             println!("{ticket}: alta en {} (pending {hoy})", ruta.display());
+            mapa_del_alta(gestion, &candidatas[0], &titulo);
             0
         }
         Err(e) => {

@@ -1,9 +1,9 @@
 //! `relay dev_worktree registrar-preview <root> --pedido ID | --linea L [--pr N]
-//! [--sin-preview] [--completo]` (RUST-66 paso 2a): the empty preview record
-//! is native (`relay_engine::registro_preview`). `--linea` records it for
-//! every live request already integrated into the line, as the Python CLI did.
+//! [--sin-preview] [--completo]`: the empty preview record is native
+//! (`relay_engine::registro_preview`). `--linea` records it for every live
+//! request already integrated into the line.
 
-use crate::args::flag;
+use crate::args::{flag, flag_present, posicional};
 use relay_engine::registro_preview::registrar_sin_preview;
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
@@ -37,13 +37,10 @@ pub fn pedidos_de_linea(root: &Path, nombre: &str) -> Vec<String> {
 }
 
 fn registrar(root: &Path, args: &[String]) -> Result<Value, String> {
-    let pr = match flag(args, "--pr") {
-        Some(p) => Some(
-            p.parse::<u64>()
-                .map_err(|_| "--pr debe ser entero positivo")?,
-        ),
-        None => None,
-    };
+    let pr = flag(args, "--pr")
+        .map(|p| p.parse::<u64>())
+        .transpose()
+        .map_err(|_| "--pr debe ser entero positivo")?;
     let uno = |id: &str| registrar_sin_preview(root, id, pr, &GitCli, &GhCli);
     match (flag(args, "--pedido"), flag(args, "--linea")) {
         (Some(id), None) => uno(id),
@@ -58,18 +55,15 @@ fn registrar(root: &Path, args: &[String]) -> Result<Value, String> {
 
 /// `args` start at `registrar-preview`.
 pub fn run(args: &[String]) -> i32 {
-    let con_valor = ["--pedido", "--linea", "--pr"];
-    let root = args.iter().enumerate().skip(1).find_map(|(i, a)| {
-        (!a.starts_with("--") && !con_valor.contains(&args[i - 1].as_str())).then_some(a)
-    });
+    let root = posicional(&args[1..], &["--pedido", "--linea", "--pr"]);
     let Some(root) = root else {
         eprintln!("uso: relay dev_worktree registrar-preview <root> --pedido ID | --linea L");
         return 2;
     };
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+    let root = std::fs::canonicalize(&root).unwrap_or_else(|_| PathBuf::from(&root));
     match registrar(&root, args) {
         Ok(v) => {
-            if args.iter().any(|a| a == "--completo") || v.is_array() {
+            if flag_present(args, "--completo") || v.is_array() {
                 println!("{v}");
             } else {
                 println!("{}", crate::dev_worktree::resumir(v, &root));

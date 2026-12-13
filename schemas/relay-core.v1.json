@@ -157,7 +157,7 @@
         },
         {
           "const": "EnColaMerge",
-          "description": "Esperando turno de merge con una corrida vigente o un motivo (I4).",
+          "description": "Esperando turno de merge con una corrida vigente o un motivo (I4).\nRegistrar la PR con un head nuevo sale de aqui a `PrAbierta` (la\nfirma del SHA anterior ya no vale).",
           "type": "string"
         },
         {

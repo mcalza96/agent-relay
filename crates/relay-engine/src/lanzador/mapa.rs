@@ -1,5 +1,7 @@
 //! One code map per launch (LANZADOR-MAPA): the `[mapa]` command of the
 //! project config, rendered as `## Mapa del código` in the dev prompt.
+//! The same executor also runs `[mapa] alta` (`generar_alta`) when a
+//! ticket is registered, printed for whoever wrote its `## Files`.
 //!
 //! The core names no tool: the command template comes from config and its
 //! placeholders (`{titulo}`, `{worktree}`, `{proyecto}`, `{files}`) become
@@ -31,6 +33,25 @@ pub struct Medicion {
     /// Map chars kept in the prompt (zero when omitted).
     pub chars: usize,
     /// Why the map was omitted (`None` when included).
+    pub motivo: Option<&'static str>,
+    /// Wall time of the whole attempt, in milliseconds.
+    pub ms: u128,
+}
+
+/// What one `[mapa] alta` attempt measured: the provider, the Files the
+/// map was built over, the chars kept (or why the map was omitted) and how
+/// long it took. Every registration attempt logs one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MedicionAlta {
+    /// Program the `alta` template names (`"-"` without config).
+    pub proveedor: String,
+    /// Files the map covers: the existing ones in per-file (`{file}`) mode,
+    /// every listed one in single-run mode (zero when omitted for lack of
+    /// Files or config).
+    pub archivos: usize,
+    /// Map chars kept (zero when omitted).
+    pub chars: usize,
+    /// Why the map was omitted (`None` when printed).
     pub motivo: Option<&'static str>,
     /// Wall time of the whole attempt, in milliseconds.
     pub ms: u128,
@@ -99,6 +120,36 @@ pub fn partir(comando: &str) -> Vec<String> {
     partes
 }
 
+/// Program plus argv with every placeholder replaced by whole values;
+/// `None` without a program. `{file}` is replaced only when `file` is
+/// given (the per-file alta runs); otherwise it stays literal.
+fn sustituir(
+    comando: &str,
+    titulo: &str,
+    worktree: &str,
+    proyecto: &str,
+    files: &[String],
+    file: Option<&str>,
+) -> Option<(String, Vec<String>)> {
+    let mut partes = partir(comando).into_iter();
+    let programa = partes.next().filter(|p| !p.is_empty())?;
+    let unidos = files.join(" ");
+    let args = partes
+        .map(|p| {
+            let p = p
+                .replace("{titulo}", titulo)
+                .replace("{worktree}", worktree)
+                .replace("{proyecto}", proyecto)
+                .replace("{files}", &unidos);
+            match file {
+                Some(file) => p.replace("{file}", file),
+                None => p,
+            }
+        })
+        .collect();
+    Some((programa, args))
+}
+
 /// Program plus argv with `{titulo}`, `{worktree}`, `{proyecto}` and
 /// `{files}` (joined with spaces) replaced by whole values; `None`
 /// without a program.
@@ -110,18 +161,7 @@ pub fn argv(
     proyecto: &str,
     files: &[String],
 ) -> Option<(String, Vec<String>)> {
-    let mut partes = partir(comando).into_iter();
-    let programa = partes.next().filter(|p| !p.is_empty())?;
-    let unidos = files.join(" ");
-    let args = partes
-        .map(|p| {
-            p.replace("{titulo}", titulo)
-                .replace("{worktree}", worktree)
-                .replace("{proyecto}", proyecto)
-                .replace("{files}", &unidos)
-        })
-        .collect();
-    Some((programa, args))
+    sustituir(comando, titulo, worktree, proyecto, files, None)
 }
 
 /// Wait for `hijo` until `tope`, draining both pipes on threads while the
@@ -129,21 +169,15 @@ pub fn argv(
 /// child to the timeout. On expiry the child is killed and `timeout` is
 /// reported; the drain threads end alone when the pipes close.
 fn esperar(mut hijo: Child, tope: Duration) -> Result<std::process::Output, &'static str> {
-    use std::io::Read as _;
-    let salida_hilo = hijo.stdout.take().map(|mut tubo| {
+    fn drenar<T: std::io::Read + Send + 'static>(mut tubo: T) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
             let _ = tubo.read_to_end(&mut buf);
             buf
         })
-    });
-    let error_hilo = hijo.stderr.take().map(|mut tubo| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = tubo.read_to_end(&mut buf);
-            buf
-        })
-    });
+    }
+    let salida_hilo = hijo.stdout.take().map(drenar);
+    let error_hilo = hijo.stderr.take().map(drenar);
     let limite = Instant::now() + tope;
     loop {
         match hijo.try_wait() {
@@ -255,15 +289,20 @@ pub fn generar(
     }
 }
 
+/// Provider name restricted to filename characters, so a measurement
+/// line stays a single line.
+fn nombre_proveedor(proveedor: &str) -> String {
+    proveedor
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect()
+}
+
 /// One line the launch log keeps per launch: provider, chars kept (or why
 /// the map was omitted) and wall time. Single line: the provider is
 /// restricted to filename characters.
 pub fn registrar(root: &Path, medicion: &Medicion) {
-    let proveedor: String = medicion
-        .proveedor
-        .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        .collect();
+    let proveedor = nombre_proveedor(&medicion.proveedor);
     let linea = match medicion.motivo {
         None => format!(
             "mapa proveedor={proveedor} chars={} ms={}",
@@ -275,4 +314,143 @@ pub fn registrar(root: &Path, medicion: &Medicion) {
         ),
     };
     crate::consumidor::linea(&super::tick::qdir(root).join(super::tick::TICK_LOG), &linea);
+}
+
+/// Program plus argv for one `[mapa] alta` run: the launch placeholders
+/// plus `{file}` (the current file, or empty in single-run mode), all
+/// replaced by whole values; `None` without a program. There is no
+/// per-request worktree at registration: `{worktree}` is the proyecto
+/// checkout itself, where the child also runs.
+fn argv_alta(
+    comando: &str,
+    titulo: &str,
+    proyecto: &str,
+    files: &[String],
+    file: Option<&str>,
+) -> Option<(String, Vec<String>)> {
+    sustituir(
+        comando,
+        titulo,
+        proyecto,
+        proyecto,
+        files,
+        Some(file.unwrap_or("")),
+    )
+}
+
+/// The registration map body for a ticket that already lists `## Files`,
+/// or `None` (registration unchanged). A template with `{file}` runs once
+/// per listed file that exists in `proyecto`; any other template runs
+/// once. `timeout_s` and `max_chars` cap the total across runs: a run
+/// still pending when the budget is spent is never started, and a failed
+/// or timed-out run omits the whole map. The returned measurement always
+/// describes the attempt. Children run in `proyecto`, like the launch
+/// map's `{proyecto}` checkout.
+#[must_use]
+pub fn generar_alta(
+    cfg: Option<&MapaCfg>,
+    titulo: &str,
+    proyecto: &str,
+    ticket: &str,
+) -> (Option<String>, MedicionAlta) {
+    let inicio = Instant::now();
+    let fin = |proveedor: &str,
+               archivos: usize,
+               chars: usize,
+               motivo: Option<&'static str>|
+     -> MedicionAlta {
+        MedicionAlta {
+            proveedor: proveedor.to_string(),
+            archivos,
+            chars,
+            motivo,
+            ms: inicio.elapsed().as_millis(),
+        }
+    };
+    let files = archivos_de(ticket);
+    let Some(cfg) = cfg else {
+        return (None, fin("-", 0, 0, Some("sin-config")));
+    };
+    let Some(comando) = cfg.alta.as_deref().filter(|s| !s.trim().is_empty()) else {
+        return (None, fin("-", 0, 0, Some("sin-config")));
+    };
+    if files.is_empty() {
+        return (None, fin("-", 0, 0, Some("sin-archivos")));
+    }
+    let por_archivo = comando.contains("{file}");
+    let existentes: Vec<String> = if por_archivo {
+        files
+            .iter()
+            .filter(|f| Path::new(proyecto).join(f.as_str()).is_file())
+            .cloned()
+            .collect()
+    } else {
+        files.clone()
+    };
+    if existentes.is_empty() {
+        return (None, fin("-", 0, 0, Some("sin-archivos")));
+    }
+    let Some((primero, _)) = argv_alta(comando, titulo, proyecto, &existentes, None) else {
+        return (None, fin("-", 0, 0, Some("vacio")));
+    };
+    let tope_total = Duration::from_secs(cfg.timeout_s.max(1));
+    let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
+    let archivos = existentes.len();
+    let mut proveedor = primero;
+    let mut cuerpo = String::new();
+    let invocaciones: Vec<Option<&str>> = if por_archivo {
+        existentes.iter().map(|f| Some(f.as_str())).collect()
+    } else {
+        vec![None]
+    };
+    for file in invocaciones {
+        let Some(restante) = tope_total.checked_sub(inicio.elapsed()) else {
+            break;
+        };
+        if restante.is_zero() {
+            break;
+        }
+        let Some((programa, args)) = argv_alta(comando, titulo, proyecto, &existentes, file) else {
+            return (None, fin("-", archivos, 0, Some("vacio")));
+        };
+        proveedor = programa.clone();
+        match correr(&programa, &args, proyecto, restante) {
+            Ok(salida) => {
+                if !cuerpo.is_empty() {
+                    cuerpo.push('\n');
+                }
+                cuerpo.push_str(&salida);
+                if cuerpo.chars().count() >= max {
+                    break;
+                }
+            }
+            Err(motivo) => return (None, fin(&proveedor, archivos, 0, Some(motivo))),
+        }
+    }
+    let recorte: String = cuerpo.chars().take(max).collect();
+    let recorte = recorte.trim().to_string();
+    if recorte.is_empty() {
+        return (None, fin(&proveedor, archivos, 0, Some("vacio")));
+    }
+    let chars = recorte.chars().count();
+    (Some(recorte), fin(&proveedor, archivos, chars, None))
+}
+
+/// One line the launch log keeps per registration attempt: provider,
+/// Files covered, chars kept (or why the map was omitted) and wall time.
+pub fn registrar_alta(root: &Path, medicion: &MedicionAlta) {
+    let proveedor = nombre_proveedor(&medicion.proveedor);
+    let linea = match medicion.motivo {
+        None => format!(
+            "mapa-alta proveedor={proveedor} archivos={} chars={} ms={}",
+            medicion.archivos, medicion.chars, medicion.ms
+        ),
+        Some(motivo) => format!(
+            "mapa-alta omitido proveedor={proveedor} archivos={} motivo={motivo} ms={}",
+            medicion.archivos, medicion.ms
+        ),
+    };
+    let dir = super::tick::qdir(root);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::consumidor::linea(&dir.join(super::tick::TICK_LOG), &linea);
 }
