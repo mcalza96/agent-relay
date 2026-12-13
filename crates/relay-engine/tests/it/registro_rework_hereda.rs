@@ -6,6 +6,7 @@
 use relay_avisos::envio::Entorno;
 use relay_core::testkit::github::FalsoGitHub;
 use relay_engine::lanzamiento::ubicacion;
+use relay_engine::motor_real::empujar_rama;
 use relay_engine::registro_completar::{completar, Completar};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Map, Value};
@@ -173,6 +174,107 @@ fn la_cadena_de_relanzamientos_hereda_hasta_el_ultimo() {
     let a = leer(&c, A);
     assert_eq!(a["status"], json!("superseded"), "{a}");
     assert_eq!(a["superseded_by"], json!(C), "{a}");
+}
+
+/// Divergent-heads world for point 3: `viejo` is the PR head A registered,
+/// `nuevo` is B's rebased delivered head (neither is an ancestor of the
+/// other), and `tercero` is a head the remote could have moved to instead.
+/// The local branch A registered (`rama`) points at `nuevo`.
+fn caso_remoto() -> (Caso, String, String, String, String) {
+    let c = caso(0);
+    let (_, rama) = ubicacion(&c.project, A);
+    let divergente = |rama_tmp: &str, archivo: &str| {
+        git(&c.project, &["checkout", "-qb", rama_tmp, &c.base]);
+        std::fs::write(c.project.join(archivo), "x\n").unwrap();
+        git(&c.project, &["add", "."]);
+        git(&c.project, &["commit", "-qm", rama_tmp]);
+        git(&c.project, &["rev-parse", "HEAD"])
+    };
+    let viejo = divergente("tmp-viejo", "viejo.txt");
+    let nuevo = divergente("tmp-nuevo", "nuevo.txt");
+    let tercero = divergente("tmp-tercero", "tercero.txt");
+    git(&c.project, &["checkout", "-q", "main"]);
+    git(
+        &c.project,
+        &["update-ref", &format!("refs/heads/{rama}"), &nuevo],
+    );
+    let padre = c.project.parent().unwrap().to_path_buf();
+    git(&padre, &["init", "-q", "--bare", "remoto.git"]);
+    git(
+        &c.project,
+        &[
+            "remote",
+            "add",
+            "origin",
+            padre.join("remoto.git").to_str().unwrap(),
+        ],
+    );
+    lanzar(&c, A, "T-1", false);
+    lanzar(&c, B, "T-1", true);
+    (c, rama, viejo, nuevo, tercero)
+}
+
+/// Receipts snapshot of the remote world: A registered PR 7 at `viejo`,
+/// B delivered `nuevo` not yet registered.
+fn recibos_remotos(c: &Caso, viejo: &str, nuevo: &str) -> Vec<(String, Value)> {
+    vec![
+        (A.to_string(), recibo(c, A, viejo, Some(7))),
+        (B.to_string(), recibo(c, B, nuevo, None)),
+    ]
+}
+
+fn sembrar_remoto(c: &Caso, rama: &str, sha: &str) {
+    git(
+        &c.project,
+        &["push", "-qf", "origin", &format!("{sha}:refs/heads/{rama}")],
+    );
+}
+
+fn head_remoto(c: &Caso, rama: &str) -> String {
+    git(
+        &c.project,
+        &["ls-remote", "origin", &format!("refs/heads/{rama}")],
+    )
+    .split_whitespace()
+    .next()
+    .unwrap_or_default()
+    .to_string()
+}
+
+#[test]
+fn el_rework_hereda_empuja_con_lease_al_head_entregado() {
+    let (c, rama, viejo, nuevo, _tercero) = caso_remoto();
+    let recibos = recibos_remotos(&c, &viejo, &nuevo);
+    sembrar_remoto(&c, &rama, &viejo);
+    empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &nuevo,
+        &c.root,
+        B,
+        &recibos,
+        false,
+    )
+    .unwrap();
+    assert_eq!(head_remoto(&c, &rama), nuevo);
+}
+
+#[test]
+fn el_lease_rechaza_si_la_rama_remota_se_movio_del_head_registrado() {
+    let (c, rama, viejo, nuevo, tercero) = caso_remoto();
+    let recibos = recibos_remotos(&c, &viejo, &nuevo);
+    sembrar_remoto(&c, &rama, &tercero);
+    let e = empujar_rama(
+        c.project.to_str().unwrap(),
+        &rama,
+        &nuevo,
+        &c.root,
+        B,
+        &recibos,
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(head_remoto(&c, &rama), tercero, "{e:?}");
 }
 
 #[test]

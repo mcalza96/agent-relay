@@ -282,6 +282,56 @@ pub fn abrir_o_reusar(
     Ok((pr, sha))
 }
 
+/// REWORK-HEREDA-PR (point 3): pushes `rama` to origin from `proyecto`.
+/// When the request `nombre` relaunched a predecessor that already
+/// registers a PR and that PR's registered head is not an ancestor of
+/// the delivered `sha` (a rebased rework, as #1699), the push leases
+/// exactly that registered head — never a bare `--force` — so a remote
+/// moved since then rejects it. Without inheritance the push is plain.
+pub fn empujar_rama(
+    proyecto: &str,
+    rama: &str,
+    sha: &str,
+    inbox: &Path,
+    nombre: &str,
+    recibos: &[(String, Value)],
+    es_linea: bool,
+) -> Result<String, Falla> {
+    let heredado = if es_linea {
+        None
+    } else {
+        let antecesores = crate::registro_completar::antecesores(inbox, nombre);
+        antecesores.iter().find_map(|a| {
+            let (_, d) = recibos
+                .iter()
+                .find(|(pid, d)| pid == a || texto(d, "id") == Some(a.as_str()))?;
+            let pr = d.get("pr").and_then(Value::as_u64)?;
+            let cabeza = texto(d, "pr_head").map(str::to_string)?;
+            Some(
+                crate::receipt_base::head_registrado(inbox, pr)
+                    .ok()
+                    .flatten()
+                    .unwrap_or(cabeza),
+            )
+        })
+    };
+    let correr = |args: &[&str]| -> Result<String, Falla> {
+        GitCli
+            .correr(Path::new(proyecto), args)
+            .map(|s| s.trim().to_string())
+            .map_err(|e| Falla::Error(e.to_string()))
+    };
+    match heredado {
+        Some(head)
+            if !relay_git::ancestro(&GitCli, Path::new(proyecto), &head, sha).unwrap_or(false) =>
+        {
+            let lease = format!("--force-with-lease={rama}:{head}");
+            correr(&["push", "origin", &lease, rama])
+        }
+        _ => correr(&["push", "origin", rama]),
+    }
+}
+
 pub(crate) fn recibo_lite(pid: &str, d: &Value) -> relay_request::register_pr::Recibo {
     let s = |k: &str| texto(d, k).map(str::to_string);
     relay_request::register_pr::Recibo {
@@ -477,7 +527,15 @@ impl Mundo for MundoReal<'_> {
             )));
         }
         let sha = Self::git(&directorio, &["rev-parse", "HEAD"])?;
-        Self::git(&proyecto, &["push", "origin", &rama])?;
+        empujar_rama(
+            &proyecto,
+            &rama,
+            &sha,
+            &self.inbox,
+            nombre,
+            recibos,
+            es_linea,
+        )?;
         // A line with a registered PR still open reuses it, without listing pulls.
         let registrada = if es_linea {
             recibos
