@@ -18,6 +18,7 @@ pub mod compromiso;
 pub mod consultas;
 pub mod decision;
 pub mod esquema;
+pub mod estado;
 pub mod gate;
 pub mod importar;
 pub mod importar_chain;

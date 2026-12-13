@@ -154,6 +154,29 @@ const TABLE: &[(&str, &[&str])] = &[
     ("stamp", &[]),
     ("tz_offset_s", &[]),
     ("_texto_para_prueba", &[]),
+    // NR-CLI-WORKTREE: the free dev_worktree helpers keep a single owner;
+    // `cerrar_sin_merge` names the post-flight excluded file so the later
+    // cut cannot grow a second definition.
+    (
+        "retirar_ticket",
+        &["relay-cli/src/cmd/dev_worktree_retirar_ticket.rs"],
+    ),
+    (
+        "sigue_abierta",
+        &["relay-cli/src/cmd/dev_worktree_integrar_pr.rs"],
+    ),
+    (
+        "registrar_linea",
+        &["relay-cli/src/cmd/dev_worktree_integrar_pr.rs"],
+    ),
+    (
+        "cerrar_sin_merge",
+        &["relay-cli/src/cmd/dev_worktree_sin_merge.rs"],
+    ),
+    (
+        "cerrar_linea",
+        &["relay-cli/src/cmd/dev_worktree_cerrar_linea.rs"],
+    ),
 ];
 
 fn workspace_root() -> PathBuf {

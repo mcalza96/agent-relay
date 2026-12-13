@@ -7,7 +7,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { raizGestion } from "../lib/gestion.js";
-import { aplicarReglasCompartidas, logBloqueo, rolPregunta as rolPreguntaRegla } from "../lib/shell_guard.js";
+import { aplicarMapaAResultado, aplicarReglasCompartidas, logBloqueo, rolPregunta as rolPreguntaRegla } from "../lib/shell_guard.js";
 import { isLongCommand } from "../lib/reglas_shell.js";
 
 // Lo que depende del harness es dato de la traducción, no de la regla.
@@ -92,6 +92,9 @@ return {
     // hook después de ejecutar para capturar PIDs lanzados en segundo plano
     await ctx.tool.hook("execute.after", async (event) => {
       try {
+        // MAPA-EXPLORACION: adjunta al resultado el mapa que la racha
+        // devolvió en execute.before (la cuenta no se repite aquí).
+        aplicarMapaAResultado(event);
         if (event.tool !== "shell" && event.tool !== "bash") return;
         const cmd = (event.input && event.input.command) || "";
         const sessionID = event.sessionID || "unknown";

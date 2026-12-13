@@ -1,23 +1,21 @@
 //! `relay dev_worktree migrar-descartes <root> [--seco]`: one-shot maintenance
-//! migration (DESCARTE-CIERRA-RECIBO): every `.json.discarded` queue record
-//! whose live receipt is still non-terminal gets its terminal receipt in the
-//! same step through the shared discard function, behind a verified backup.
-//!
-//! Scope is receipts only: no gate rows are touched, no worktree or branch
-//! is retired. Already-terminal or missing receipts are reported and
-//! skipped; a receipt carrying a delivery commit is skipped for a human (a
-//! commit is delivery evidence, not a stub).
+//! migration: every `.json.discarded` queue record whose live receipt is still
+//! non-terminal gets its terminal receipt in the same step through the shared
+//! discard function, behind a verified backup. Scope is receipts only: no gate
+//! rows, worktree or branch is touched. Already-terminal or missing receipts
+//! are reported and skipped; a receipt carrying a delivery commit is skipped
+//! for a human (a commit is delivery evidence, not a stub).
 
+use crate::args::{flag_present, posicional};
 use relay_core::json::texto;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// Motive when the queue record carries none.
 const MOTIVO_POR_DEFECTO: &str = "migración: pedido descartado con recibo activo";
 
-/// Verified backup of `origen` under `respaldo_dir` (the `archivar_cola`
-/// pattern): the copy is reread byte for byte and a mismatch stops the
-/// receipt before any write.
+/// Verified backup of `origen` under `respaldo_dir`: the copy is reread byte
+/// for byte and a mismatch stops the receipt before any write.
 fn respaldar(origen: &Path, respaldo_dir: &Path) -> Result<PathBuf, String> {
     let nombre = origen
         .file_name()
@@ -38,24 +36,15 @@ fn respaldar(origen: &Path, respaldo_dir: &Path) -> Result<PathBuf, String> {
 
 /// Migrates one queue-discarded request; returns the outcome row.
 fn migrar_uno(root: &Path, id: &str, queue_motivo: &str, seco: bool) -> Value {
-    // FUENTE-UNICA-S2 item 4c: the receipt comes from the single
-    // `relay_log::receipt_at` reader (table row first — a prior migration
-    // terminalized it there, so a rerun must not migrate twice — then the
-    // live legacy file for never-projected receipts). The path is only
-    // the backup input below, built by relay-log.
+    // The receipt comes from `relay_log::receipt_at` (table row first — a
+    // prior migration terminalized it there, so a rerun must not migrate
+    // twice — then the live file). `ruta` is only the backup input below.
     let ruta = relay_log::live_receipt_path(root, id);
-    let recibo: Value = match relay_log::receipt_at(root, id) {
-        Some(v) => v,
-        None => {
-            return serde_json::json!({
-                "id": id,
-                "estado": if ruta.is_file() {
-                    "omitido: recibo ilegible"
-                } else {
-                    "omitido: sin recibo"
-                }
-            })
-        }
+    let Some(recibo) = relay_log::receipt_at(root, id) else {
+        return serde_json::json!({
+            "id": id,
+            "estado": if ruta.is_file() { "omitido: recibo ilegible" } else { "omitido: sin recibo" }
+        });
     };
     if relay_log::consultas::es_final(texto(&recibo, "status")) {
         return serde_json::json!({"id": id, "estado": "omitido: recibo terminal"});
@@ -87,41 +76,37 @@ fn migrar_uno(root: &Path, id: &str, queue_motivo: &str, seco: bool) -> Value {
 
 /// Migrates every queue-discarded request with a live receipt under `root`.
 pub fn migrar(root: &Path, seco: bool) -> Value {
-    // FUENTE-UNICA-S2 item 4c: the discarded queue records enumerate in
-    // `relay-log` (`discarded_queue_at`); this command only migrates.
+    // The discarded queue records enumerate in `relay-log`
+    // (`discarded_queue_at`); this command only migrates.
     let mut filas: Vec<Value> = Vec::new();
     for (id, queue_motivo) in relay_log::discarded_queue_at(root) {
-        if relay_core::ids::PedidoId::nuevo(&id).is_err() {
-            filas.push(serde_json::json!({"id": id, "estado": "omitido: id inválido"}));
-            continue;
-        }
-        filas.push(migrar_uno(root, &id, &queue_motivo, seco));
+        filas.push(if relay_core::ids::PedidoId::nuevo(&id).is_err() {
+            serde_json::json!({"id": id, "estado": "omitido: id inválido"})
+        } else {
+            migrar_uno(root, &id, &queue_motivo, seco)
+        });
     }
     let migrados = filas
         .iter()
         .filter(|f| texto(f, "estado") == "migrado")
         .count();
-    let mut resumen = Map::new();
-    resumen.insert("migrados".into(), migrados.into());
-    resumen.insert("total".into(), filas.len().into());
-    resumen.insert("seco".into(), seco.into());
-    resumen.insert("filas".into(), Value::Array(filas));
-    Value::Object(resumen)
+    serde_json::json!({
+        "migrados": migrados,
+        "total": filas.len(),
+        "seco": seco,
+        "filas": filas,
+    })
 }
 
 /// `args` start at `migrar-descartes`.
 pub fn run(args: &[String]) -> i32 {
-    let root = args
-        .iter()
-        .enumerate()
-        .skip(1)
-        .find_map(|(i, a)| (!a.starts_with("--") && args[i - 1] != "--motivo").then_some(a));
+    let root = posicional(&args[1..], &["--motivo"]);
     let Some(root) = root else {
         eprintln!("uso: relay dev_worktree migrar-descartes <root> [--seco]");
         return 2;
     };
-    let root = std::path::absolute(root).unwrap_or_else(|_| PathBuf::from(root));
-    let seco = args.iter().any(|a| a == "--seco");
+    let root = std::path::absolute(&root).unwrap_or_else(|_| PathBuf::from(&root));
+    let seco = flag_present(args, "--seco");
     println!("{}", migrar(&root, seco));
     0
 }

@@ -152,6 +152,7 @@ pub fn abrir(
     trabados: &[Trabado],
     de: &str,
     cuando: &str,
+    po: &str,
 ) -> Result<Vec<String>, Error> {
     let mut lineas = Vec::new();
     for t in trabados {
@@ -175,6 +176,31 @@ pub fn abrir(
                     object: &objeto,
                     origin: "espera-dep",
                     facts: &hechos,
+                },
+            )?;
+            continue;
+        }
+        // EMPUJE-ESPERA-PO: a ticket already waiting on the PO (registered
+        // PR awaiting signature or merge, or this holder's open `[bloqueo]`
+        // to the PO) is not a stuck ticket of its holder: merge the facts
+        // silently, send no notice, and let the pass escalate to the PO.
+        if let Some(detalle) = crate::siguiente::espera_po_vivo(base, &t.para, &objeto, po) {
+            let hechos_po = crate::siguiente::Hechos {
+                stuck: Some(t.stuck.clone()),
+                waiting_po: Some(detalle),
+                ..Default::default()
+            };
+            let message_id = format!("espera-po:{}", t.ticket);
+            crate::compromiso::asegurar_compromiso(
+                base,
+                &crate::compromiso::EnsureRequest {
+                    holder: &t.para,
+                    message_id: &message_id,
+                    sender: de,
+                    when: cuando,
+                    object: &objeto,
+                    origin: "espera-po",
+                    facts: &hechos_po,
                 },
             )?;
             continue;

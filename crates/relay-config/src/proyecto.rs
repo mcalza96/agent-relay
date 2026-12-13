@@ -186,8 +186,8 @@ pub struct Regla {
     pub ruta: String,
 }
 
-/// `[mapa]`: external commands that map the code (launch map and the
-/// delivery duplicate warning).
+/// `[mapa]`: external commands that map the code (launch map, the
+/// delivery duplicate warning and the ticket-registration map).
 ///
 /// The core names no tool: `comando` carries the program plus its
 /// placeholders (`{titulo}`, `{worktree}`, `{files}`), each substituted as a
@@ -199,7 +199,27 @@ pub struct Regla {
 #[serde(deny_unknown_fields)]
 pub struct MapaCfg {
     /// Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.
+    /// Absent (a `[mapa]` that only declares the exploration query) leaves
+    /// one map per launch off, exactly like an empty template.
+    #[serde(default)]
     pub comando: String,
+    /// Exploration query template (MAPA-EXPLORACION) with `{q}` and
+    /// `{worktree}` placeholders, run when a dev session's read streak
+    /// reaches `racha`. Absent turns the streak off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consulta: Option<String>,
+    /// Reads without an edit that trigger `consulta` once per streak
+    /// (6 when absent or zero).
+    #[serde(default = "mapa_racha")]
+    pub racha: u64,
+    /// `[mapa] alta`: command template run by `relay status alta` over the
+    /// ticket's `## Files` (`{proyecto}`, `{worktree}` — the proyecto
+    /// checkout itself here —, `{titulo}`, `{files}` and, one run per
+    /// existing file, `{file}` placeholders); its stdout is printed for
+    /// whoever registers the ticket. Absent changes nothing but the
+    /// `sin-config` measurement line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alta: Option<String>,
     /// `[mapa] duplicados`: command template with `{worktree}` and `{base}`
     /// placeholders; its stdout lines feed the delivery report's
     /// `## Posibles duplicados` section. Absent changes nothing but the
@@ -213,11 +233,12 @@ pub struct MapaCfg {
     /// the anchor reinjection proceeds exactly as without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compactacion: Option<String>,
-    /// Longest map body kept in the prompt, in chars (4000 when absent).
+    /// Longest map body kept (in the prompt, or printed at alta in total),
+    /// in chars (4000 when absent).
     #[serde(default = "mapa_max_chars")]
     pub max_chars: u64,
-    /// Hardest wait for the whole attempt (index probe plus command),
-    /// in seconds (15 when absent).
+    /// Hardest wait for the whole attempt (index probe plus command, or
+    /// every alta run together), in seconds (15 when absent).
     #[serde(default = "mapa_timeout_s")]
     pub timeout_s: u64,
 }
@@ -230,6 +251,12 @@ fn mapa_max_chars() -> u64 {
 /// Default `timeout_s` of `[mapa]`: the ticket's example value.
 fn mapa_timeout_s() -> u64 {
     15
+}
+
+/// Default `racha` of `[mapa]`: reads without an edit before the
+/// exploration query fires (MAPA-EXPLORACION).
+fn mapa_racha() -> u64 {
+    6
 }
 
 /// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3/C4).

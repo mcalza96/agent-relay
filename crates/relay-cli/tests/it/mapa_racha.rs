@@ -1,0 +1,133 @@
+//! MAPA-EXPLORACION: `relay mapa racha` counts a dev session's reads
+//! without an edit in the core store; the read that reaches
+//! `[mapa] racha` prints the `[mapa] consulta` output once per streak,
+//! an edit restarts the count, and a missing program fails open
+//! (empty stdout, exit 0). On main the subcommand does not exist, so
+//! these fail on the exit/stdout assertions, not on an import error.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn proyecto(consulta: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let wt = dir.path().join("wt");
+    let estado = dir.path().join("estado");
+    std::fs::create_dir_all(wt.join(".agent-relay")).expect("config dir");
+    std::fs::write(
+        wt.join(".agent-relay/proyecto.toml"),
+        format!("[mapa]\nconsulta = \"{consulta}\"\nracha = 6\n"),
+    )
+    .expect("config");
+    (dir, wt, estado)
+}
+
+fn racha(
+    wt: &Path,
+    estado: &Path,
+    sesion: &str,
+    herramienta: &str,
+    objetivo: &str,
+) -> (i32, String) {
+    let out = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
+        .args([
+            "mapa",
+            "racha",
+            sesion,
+            "--herramienta",
+            herramienta,
+            "--objetivo",
+            objetivo,
+        ])
+        .current_dir(wt)
+        .env("AGENT_RELAY_MAPA_DIR", estado)
+        .output()
+        .expect("relay runs");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+    )
+}
+
+#[test]
+fn the_sixth_read_answers_once_and_an_edit_restarts_the_count() {
+    let (_dir, wt, estado) = proyecto("echo MAPA-OK {q}");
+    for i in 1..6 {
+        let (code, out) = racha(&wt, &estado, "ses-1", "read", "src/a.rs");
+        assert_eq!(code, 0);
+        assert_eq!(out, "", "read {i} of 6 prints nothing: {out}");
+    }
+    let (code, out) = racha(&wt, &estado, "ses-1", "read", "src/b.rs");
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("MAPA-OK") && out.contains("src/a.rs") && out.contains("src/b.rs"),
+        "the 6th read carries the query over the streak objectives: {out}"
+    );
+    let (code, out) = racha(&wt, &estado, "ses-1", "read", "src/c.rs");
+    assert_eq!(code, 0);
+    assert_eq!(out, "", "the 7th read does not repeat: {out}");
+
+    let (code, out) = racha(&wt, &estado, "ses-1", "edit", "src/a.rs");
+    assert_eq!(code, 0);
+    assert_eq!(out, "", "an edit prints nothing: {out}");
+    for i in 1..6 {
+        let (code, out) = racha(&wt, &estado, "ses-1", "grep", "patron");
+        assert_eq!(code, 0);
+        assert_eq!(
+            out, "",
+            "after the edit, read {i} of 6 prints nothing: {out}"
+        );
+    }
+    let (code, out) = racha(&wt, &estado, "ses-1", "grep", "patron");
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("MAPA-OK"),
+        "a fresh streak answers again: {out}"
+    );
+}
+
+#[test]
+fn a_missing_query_program_returns_empty_and_exit_zero() {
+    let (_dir, wt, estado) = proyecto("programa-que-no-existe-xyz {q}");
+    for i in 1..=7 {
+        let (code, out) = racha(&wt, &estado, "ses-2", "glob", "*.rs");
+        assert_eq!(code, 0, "call {i} exits 0 even when the query cannot run");
+        assert_eq!(out, "", "call {i} prints nothing: {out}");
+    }
+}
+
+#[test]
+fn consulta_runs_the_config_template_for_the_worktree() {
+    let (_dir, wt, estado) = proyecto("echo MAPA-C {q} {worktree}");
+    let out = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
+        .args([
+            "mapa",
+            "consulta",
+            &wt.to_string_lossy(),
+            "--q",
+            "buscar esto",
+        ])
+        .env("AGENT_RELAY_MAPA_DIR", &estado)
+        .output()
+        .expect("relay runs");
+    assert_eq!(out.status.code(), Some(0));
+    let texto = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        texto.contains("MAPA-C buscar esto") && texto.contains(&*wt.to_string_lossy()),
+        "{texto}"
+    );
+    // No config at all: still fail-open.
+    let sin = tempfile::tempdir().expect("tempdir");
+    let out = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_relay")))
+        .args([
+            "mapa",
+            "consulta",
+            &sin.path().to_string_lossy(),
+            "--q",
+            "x",
+        ])
+        .output()
+        .expect("relay runs");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+}

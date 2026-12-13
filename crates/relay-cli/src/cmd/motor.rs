@@ -158,9 +158,10 @@ pub fn run(args: &[String]) -> i32 {
 
 /// Sleep source of the pass: `sysctl` fast path, else fresh `pmset`.
 fn fuente_paso(casa: &Path) -> FuentePaso {
-    let cache = ruta_cache(casa);
+    let cache = raiz_cache(casa);
     let actual = waketime();
-    let guardado = relay_engine::reposo_macos::leer_cache(&cache);
+    let guardado = relay_log::estado::leer(&cache, relay_engine::reposo_macos::CLAVE_CACHE)
+        .and_then(|texto| relay_engine::reposo_macos::cache_de(&texto));
     if let (Some(actual), Some((wake, pares))) = (actual.clone(), &guardado) {
         if *wake == actual {
             return FuentePaso {
@@ -179,23 +180,28 @@ fn fuente_paso(casa: &Path) -> FuentePaso {
     );
     if refrescar {
         if let Some(wake) = actual {
-            relay_engine::reposo_macos::guardar_cache(&cache, &wake, &recientes);
+            let _ = relay_log::estado::guardar(
+                &cache,
+                relay_engine::reposo_macos::CLAVE_CACHE,
+                &relay_engine::reposo_macos::valor_cache(&wake, &recientes),
+            );
         }
     }
     FuentePaso { pares: recientes }
 }
 
-fn ruta_cache(casa: &Path) -> PathBuf {
-    // The cache is per machine: the first registered gestion owns the file.
-    let gestion = relay_config::leer_registro(&casa.join("proyectos.toml"))
-        .map(|r| r.lista().into_iter().next().map(|e| e.gestion.clone()))
-        .unwrap_or_default();
-    match gestion {
-        Some(g) => Path::new(&g)
-            .join(".sesiones")
-            .join(relay_engine::reposo_macos::NOMBRE_CACHE),
-        None => casa.join(relay_engine::reposo_macos::NOMBRE_CACHE),
-    }
+fn raiz_cache(casa: &Path) -> PathBuf {
+    // The cache is per machine: the first registered gestion owns the row
+    // in its `eventos.db`; without a registered gestion the casa does.
+    relay_config::leer_registro(&casa.join("proyectos.toml"))
+        .ok()
+        .and_then(|r| {
+            r.lista()
+                .into_iter()
+                .next()
+                .map(|e| PathBuf::from(&e.gestion))
+        })
+        .unwrap_or_else(|| casa.to_path_buf())
 }
 
 fn waketime() -> Option<String> {

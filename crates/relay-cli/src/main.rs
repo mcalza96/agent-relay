@@ -134,6 +134,8 @@ mod lanzar;
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/mapa.rs"]
+mod mapa;
 #[path = "cmd/mapa_compactacion.rs"]
 mod mapa_compactacion;
 #[path = "cmd/maquina.rs"]
@@ -201,6 +203,10 @@ const EXENTOS_PUERTA: &[&str] = &[
     "config",
     "gate",
     "generar",
+    // MAPA-EXPLORACION: the guard calls `mapa racha` on every dev read;
+    // a freshness check there would fail the map (and slow every read)
+    // whenever the skill copy lags, so it stays local plumbing.
+    "mapa",
     "fusionar-registro",
     "verificar",
     "quien",
@@ -577,6 +583,7 @@ fn cli() -> Command {
         "gate",
         "gate_cola",
         "lanzar",
+        "mapa",
         "pendientes",
         "publicar",
         "status",
@@ -601,6 +608,7 @@ fn cli() -> Command {
             "gate" => "native gate: deliver|tree-run|full|inherited",
             "gate_cola" => "merge queue (native): paso|ejecutar",
             "lanzar" => "launcher (native)",
+            "mapa" => "exploration map query + read streak (native): consulta|racha",
             "pendientes" => "pending projection (native)",
             "publicar" => "dist alias (native)",
             "status" => "board (native)",
@@ -760,6 +768,8 @@ fn main() {
             tiempos::salir(medir::run(&args));
         }
         "maquina" => tiempos::salir(maquina::run(&remaining(&matches, subcommand))),
+        // MAPA-EXPLORACION: `mapa consulta|racha` is native and fail-open.
+        "mapa" => tiempos::salir(mapa::run(&remaining(&matches, subcommand))),
         "metricas" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(metricas::run(&args));

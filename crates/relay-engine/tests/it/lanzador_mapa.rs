@@ -30,6 +30,9 @@ fn contexto<'a>(gestion: &'a str, directorio: &'a str, mapa: Option<&'a str>) ->
 fn config(comando: &str, max_chars: u64, timeout_s: u64) -> MapaCfg {
     MapaCfg {
         comando: comando.to_string(),
+        consulta: None,
+        racha: 6,
+        alta: None,
         duplicados: None,
         compactacion: None,
         max_chars,

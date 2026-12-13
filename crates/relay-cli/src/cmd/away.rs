@@ -146,7 +146,31 @@ pub fn fin_tras(epoch_ahora: i64, offset: i32, hh: i64, mm: i64) -> i64 {
     }
 }
 
-/// `<inbox-dir>/.sesiones/away.json`, like the Python window file.
+/// Residual-state key of the away window in `eventos.db`
+/// (FUENTE-UNICA-S9): the table is the source of truth, the frozen
+/// `away.json` file below only fills windows opened before the cut.
+const CLAVE_VENTANA: &str = "away";
+
+/// Root owning the window row: the directory whose `.sesiones/` held the
+/// legacy file (the gestion for an inbox-dir argument, the mailbox dir
+/// for a mailbox-file argument — both shapes the fixture uses).
+fn raiz_ventana(inbox: &str) -> PathBuf {
+    let archivo = archivo_ventana(inbox);
+    archivo
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Payload of the open window: the `estado_residual` row wins, the
+/// frozen legacy file answers while no row exists.
+fn texto_ventana(inbox: &str) -> Option<String> {
+    relay_log::estado::leer(&raiz_ventana(inbox), CLAVE_VENTANA)
+        .or_else(|| std::fs::read_to_string(archivo_ventana(inbox)).ok())
+}
+
+/// `<inbox-dir>/.sesiones/away.json`, the frozen pre-cut window file.
 pub fn archivo_ventana(inbox: &str) -> PathBuf {
     let crudo = PathBuf::from(inbox);
     let abs = if crudo.is_absolute() {
@@ -167,23 +191,27 @@ pub fn abrir_ventana(inbox: &str, hasta: &str, reloj: &Reloj) -> Result<String, 
         .filter(|(h, m)| (0..24).contains(h) && (0..60).contains(m))
         .ok_or_else(|| "needs --until HH:MM (24 h)".to_string())?;
     let fin = fin_tras(reloj.epoch, reloj.offset, horas, minutos);
-    let ruta = archivo_ventana(inbox);
-    if let Some(dir) = ruta.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("cannot open the window at {}: {e}", ruta.display()))?;
-    }
     let cuerpo = serde_json::json!({
         "since": iso_de(reloj.epoch, reloj.offset),
         "until": iso_de(fin, reloj.offset),
     });
-    std::fs::write(&ruta, serde_json::to_string(&cuerpo).unwrap_or_default())
-        .map_err(|e| format!("cannot open the window at {}: {e}", ruta.display()))?;
+    relay_log::estado::guardar(
+        &raiz_ventana(inbox),
+        CLAVE_VENTANA,
+        &serde_json::to_string(&cuerpo).unwrap_or_default(),
+    )
+    .map_err(|e| {
+        format!(
+            "cannot open the window at {}: {e}",
+            archivo_ventana(inbox).display()
+        )
+    })?;
     Ok(muestra(fin, reloj.offset))
 }
 
 /// End epoch of an open window, or `None` when closed or unreadable.
 pub fn ventana_hasta(inbox: &str, ahora: i64) -> Option<i64> {
-    let texto = std::fs::read_to_string(archivo_ventana(inbox)).ok()?;
+    let texto = texto_ventana(inbox)?;
     let valor: serde_json::Value = serde_json::from_str(&texto).ok()?;
     let (fin, _) = parse_iso(valor.get("until")?.as_str()?)?;
     (fin > ahora).then_some(fin)
@@ -663,6 +691,11 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
         "off" => {
+            if let Err(e) = relay_log::estado::borrar(&raiz_ventana(&inbox), CLAVE_VENTANA) {
+                eprintln!("away: cannot close the window: {e}");
+                return 1;
+            }
+            // The frozen pre-cut file must not resurrect the window.
             if let Err(e) = std::fs::remove_file(archivo_ventana(&inbox)) {
                 if e.kind() != std::io::ErrorKind::NotFound {
                     eprintln!("away: cannot close the window: {e}");
@@ -674,8 +707,7 @@ pub fn run(args: &[String]) -> i32 {
         }
         "status" => {
             let ahora = reloj_real().epoch;
-            let abierto = std::fs::read_to_string(archivo_ventana(&inbox))
-                .ok()
+            let abierto = texto_ventana(&inbox)
                 .and_then(|texto| serde_json::from_str::<serde_json::Value>(&texto).ok())
                 .and_then(|valor| valor.get("until")?.as_str().map(str::to_string))
                 .and_then(|hasta| parse_iso(&hasta))

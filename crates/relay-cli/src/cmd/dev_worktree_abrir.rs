@@ -1,6 +1,6 @@
-//! `relay dev_worktree linea abrir <root> --linea N --pm PM --repo R` (RUST-66 tramo 3e):
-//! binds the project, fetches a fresh `origin/main`, opens the line in relay-request and
-//! seeds a new worktree with the project's `[estado]`. Same argv as the Python CLI it replaces.
+//! `relay dev_worktree linea abrir <root> --linea N --pm PM --repo R`: binds
+//! the project, fetches a fresh `origin/main`, opens the line in relay-request
+//! and seeds a new worktree with the project's `[estado]`.
 
 use relay_git::arbol::{Git, GitCli};
 use serde_json::Value;
@@ -11,19 +11,14 @@ fn alta(root: &Path, pm: &str, project: &Path) -> String {
     let relay = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "relay".to_string());
-    [
-        relay.as_str(),
-        "wake",
-        "--pm",
-        &root.display().to_string(),
-        pm,
-        "--repo",
-        &project.display().to_string(),
-    ]
-    .iter()
-    .map(|a| relay_gate::runner::citar(a))
-    .collect::<Vec<_>>()
-    .join(" ")
+    let citar = relay_gate::runner::citar;
+    format!(
+        "{} wake --pm {} {} --repo {}",
+        citar(&relay),
+        citar(&root.display().to_string()),
+        citar(pm),
+        citar(&project.display().to_string())
+    )
 }
 
 /// Opens `nombre` for `pm` on `repo`; returns the line record.

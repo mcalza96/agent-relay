@@ -29,6 +29,9 @@ fn git(dir: &Path, args: &[&str]) {
 fn config(compactacion: Option<&str>) -> MapaCfg {
     MapaCfg {
         comando: "true".to_string(),
+        consulta: None,
+        racha: 6,
+        alta: None,
         duplicados: None,
         compactacion: compactacion.map(str::to_string),
         max_chars: 4000,

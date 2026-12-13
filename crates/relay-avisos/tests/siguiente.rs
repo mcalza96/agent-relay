@@ -336,7 +336,7 @@ fn stuck_and_finished_dev_ensure_one_commitment_with_one_action() {
     )
     .expect("blocked receipt");
     let vigentes = bloqueados(&base, "claude").expect("blocked");
-    let lineas = abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("trabados");
+    let lineas = abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO").expect("trabados");
     assert_eq!(lineas.len(), 1, "{lineas:?}");
     assert_eq!(textos(inbox, "PM-x").len(), 1, "the stuck notice went out");
 

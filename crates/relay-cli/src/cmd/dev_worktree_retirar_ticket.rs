@@ -1,5 +1,5 @@
-//! RUST-66 step 2: `retirar_ticket` retires a dropped/deferred ticket's undelivered
-//! requests; `retirar_restos` is the sweep's retirement of a dead worktree by marker.
+//! `retirar_ticket` retires a dropped/deferred ticket's undelivered requests;
+//! `retirar_restos` is the sweep's retirement of a dead worktree by marker.
 
 use crate::dev_worktree_descartar::{descartar, retirar_restos};
 use relay_core::json::texto;
@@ -75,10 +75,10 @@ pub fn run(args: &[String]) -> i32 {
         .get(1)
         .map(|r| std::path::absolute(r).unwrap_or_else(|_| PathBuf::from(r)));
     let hecho = match (&root, f("--ticket"), f("--causa"), f("--directorio")) {
-        (Some(r), Some(t), Some(c), _) => match relay_log::parse_relaunch_cause(c) {
-            Some(_) => retirar_ticket(r, t, c, &GitCli),
-            None => Err(relay_log::discard_usage()),
-        },
+        (Some(r), Some(t), Some(c), _) if relay_log::parse_relaunch_cause(c).is_some() => {
+            retirar_ticket(r, t, c, &GitCli)
+        }
+        (Some(_), Some(_), Some(_), _) => Err(relay_log::discard_usage()),
         (Some(r), _, _, Some(d)) => retirar_dir(r, Path::new(d), &GitCli),
         _ => Err(format!(
             "usage: retirar_ticket <root> --ticket T --causa {} | retirar_restos <root> --directorio DIR",

@@ -40,7 +40,7 @@ fn una_clave_mal_escrita_falla_en_estricto() {
         "top-level typo fails strict"
     );
     assert!(
-        relay_config::proyecto::desde_texto("[mapa]\ncomando = \"x\"\nconsulta = \"y\"\n", origen)
+        relay_config::proyecto::desde_texto("[mapa]\ncomando = \"x\"\nconsultaa = \"y\"\n", origen)
             .is_err(),
         "nested typo fails strict"
     );

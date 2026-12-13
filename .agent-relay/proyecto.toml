@@ -154,6 +154,7 @@ espera_max_min = 45
 # main checkout, where the codegraph index lives; dev worktrees have none.
 [mapa]
 comando = "codegraph context {titulo} -p {proyecto} --no-code -n 40"
+alta = "mcview --orient {file}"
 duplicados = "mcview --diff {base}"
 compactacion = "codegraph context {files} -p {proyecto} --no-code -n 30"
 max_chars = 4000

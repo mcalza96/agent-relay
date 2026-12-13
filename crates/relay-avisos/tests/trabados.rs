@@ -93,7 +93,7 @@ fn a_dependency_wait_merges_silently_with_no_notice() {
         )],
         "claude",
     );
-    let lineas = abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("ensure");
+    let lineas = abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO").expect("ensure");
     assert!(lineas.is_empty(), "{lineas:?}");
     assert!(
         textos(inbox, "PM-rust").is_empty(),
@@ -119,10 +119,10 @@ fn a_stuck_ticket_opens_one_commitment_that_reminds_and_outlives_the_condition()
     let t0 = epoch_of(CUANDO).expect("epoch");
     let vigentes = de_lanzables(&[fila("B", Some("PM-x"), None)], "claude");
 
-    let abiertas = abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("open");
+    let abiertas = abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO").expect("open");
     assert_eq!(abiertas.len(), 1, "{abiertas:?}");
     // A second pass with the same condition opens nothing more.
-    assert!(abrir(&base, inbox, &vigentes, "claude", CUANDO)
+    assert!(abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO")
         .expect("again")
         .is_empty());
     let recibidos = textos(inbox, "PM-x");
@@ -138,7 +138,7 @@ fn a_stuck_ticket_opens_one_commitment_that_reminds_and_outlives_the_condition()
 
     // No longer stuck, but the ticket is still owed until its
     // outcome; nothing but the outcome closes it.
-    assert!(abrir(&base, inbox, &[], "claude", CUANDO)
+    assert!(abrir(&base, inbox, &[], "claude", CUANDO, "PO")
         .expect("unstuck")
         .is_empty());
     assert_eq!(
@@ -153,7 +153,7 @@ fn an_answer_records_progress_and_never_closes_the_ticket() {
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let vigentes = de_lanzables(&[fila("A", Some("PM-x"), None)], "claude");
-    abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("open");
+    abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO").expect("open");
     let id = relay_log::compromiso::abiertos(&base).expect("rows")[0]
         .id
         .clone();
@@ -170,7 +170,7 @@ fn an_answer_records_progress_and_never_closes_the_ticket() {
     assert_eq!(filas.len(), 1, "an answer closed a ticket commitment");
     assert_eq!(filas[0].progreso_ts.as_deref(), Some(CUANDO));
     assert!(
-        abrir(&base, inbox, &vigentes, "claude", CUANDO)
+        abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO")
             .expect("again")
             .is_empty(),
         "a second commitment opened for the same holder and ticket"
@@ -218,7 +218,7 @@ fn a_ticket_no_longer_stuck_drops_its_stale_fact() {
     let inbox = tmp.path();
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
     let vigentes = de_lanzables(&[fila("A", Some("PM-x"), None)], "claude");
-    abrir(&base, inbox, &vigentes, "claude", CUANDO).expect("open");
+    abrir(&base, inbox, &vigentes, "claude", CUANDO, "PO").expect("open");
     assert_eq!(soltar(&base, &vigentes).expect("still stuck"), 0);
 
     assert_eq!(soltar(&base, &[]).expect("unstuck"), 1);
