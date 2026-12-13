@@ -10,8 +10,6 @@ use std::path::Path;
 
 pub const PUNTERO: &str =
     "Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO).\n";
-/// `core.layout.ENTRADAS`.
-pub const ENTRADAS: [&str; 4] = ["inbox", "focus", "archivar", "gestion"];
 const DEL_PROYECTO: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
 const JS_LOADER: &str = "// Generado por relay install. Lógica en la skill.
@@ -20,25 +18,6 @@ import { join } from \"node:path\";
 import { pathToFileURL } from \"node:url\";
 const skill = process.env.SCRUM_SKILL || join(homedir(), \".agents/skills/scrum-kanban-agents\");
 export const load = (file) => import(pathToFileURL(join(skill, file)).href);
-";
-
-const PY_ENTRY: &str = "#!/usr/bin/env python3
-# Generado por relay install. Lógica en la skill.
-import os as _os
-import runpy as _runpy
-import sys as _sys
-_skill = _os.environ.get(\"SCRUM_SKILL\", _os.path.expanduser(\"~/.agents/skills/scrum-kanban-agents\"))
-_sys.path.insert(0, _os.path.join(_skill, \"scripts\"))
-from core import paths as _paths
-globals().update(_runpy.run_path(str(_paths.script(\"{name}\")), run_name=__name__))
-";
-
-const PY_BINARIO: &str = "#!/usr/bin/env python3
-# Generado por relay init en modo binario. Ejecuta el binario del proyecto.
-import os as _os
-import sys as _sys
-_pyz = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), \"..\", \"relay.pyz\")
-_os.execv(_sys.executable, [_sys.executable, _pyz, \"{name}\", *_sys.argv[1:]])
 ";
 
 fn stub(modulo: &str) -> String {
@@ -105,9 +84,11 @@ fn enganches(adapters: &Path) -> BTreeMap<String, String> {
     salida
 }
 
-/// `entries(modo, adapters_dir)`: relative path → canonical content.
+/// `entries(adapters_dir)`: relative path → canonical content. No
+/// `scripts/*.py` shortcuts (INSTALL-SIN-ATAJOS-PY): freshness never
+/// requires them, so a project without them is already canonical here.
 #[must_use]
-pub fn entradas(binario: bool, adapters: &Path) -> BTreeMap<String, String> {
+pub fn entradas(adapters: &Path) -> BTreeMap<String, String> {
     let mut files = enganches(adapters);
     for r in DEL_PROYECTO {
         files.insert(r.into(), PUNTERO.into());
@@ -116,10 +97,6 @@ pub fn entradas(binario: bool, adapters: &Path) -> BTreeMap<String, String> {
         ".opencode/plugin/agent-relay.js".into(),
         format!("export default {{}}; // {PUNTERO}"),
     );
-    let plantilla = if binario { PY_BINARIO } else { PY_ENTRY };
-    for n in ENTRADAS {
-        files.insert(format!("scripts/{n}.py"), plantilla.replace("{name}", n));
-    }
     files
 }
 
@@ -129,7 +106,6 @@ pub struct Instalacion<'a> {
     /// `Some(path)` in binary mode (`ruta_binario`).
     pub pyz: Option<&'a Path>,
     pub binario: bool,
-    pub auto_hospedado: bool,
     pub gestion: &'a Path,
 }
 
@@ -137,7 +113,7 @@ pub struct Instalacion<'a> {
 #[must_use]
 pub fn errores(project: &Path, i: &Instalacion) -> Vec<String> {
     let mut errores = Vec::new();
-    for (rel, contenido) in entradas(i.binario, i.adapters) {
+    for (rel, contenido) in entradas(i.adapters) {
         let viejo = std::fs::read_to_string(project.join(&rel)).ok();
         if entrada_vigente(
             viejo.as_deref(),
@@ -145,12 +121,6 @@ pub fn errores(project: &Path, i: &Instalacion) -> Vec<String> {
             DEL_PROYECTO.contains(&rel.as_str()),
             PUNTERO,
         ) {
-            continue;
-        }
-        let fuente = rel
-            .strip_prefix("scripts/")
-            .and_then(|r| r.strip_suffix(".py"));
-        if i.auto_hospedado && fuente.is_some_and(|f| ENTRADAS.contains(&f)) {
             continue;
         }
         errores.push(rel);
@@ -203,13 +173,8 @@ fn commiteada(rel: &str) -> String {
 }
 
 /// `_validar_base_consumidor`: every canonical entry committed in `main`.
-pub fn validar_consumidor(
-    project: &Path,
-    main: &str,
-    binario: bool,
-    adapters: &Path,
-) -> Result<(), String> {
-    for (rel, contenido) in entradas(binario, adapters) {
+pub fn validar_consumidor(project: &Path, main: &str, adapters: &Path) -> Result<(), String> {
+    for (rel, contenido) in entradas(adapters) {
         let texto = en_commit(project, main, &rel).ok_or_else(|| commiteada(&rel))?;
         if !entrada_vigente(
             Some(&texto),
@@ -233,10 +198,7 @@ pub fn validar_auto_hospedada(
     adapters: &Path,
     skill: &Path,
 ) -> Result<(), String> {
-    for (rel, contenido) in entradas(false, adapters)
-        .into_iter()
-        .filter(|(r, _)| !r.starts_with("scripts/"))
-    {
+    for (rel, contenido) in entradas(adapters) {
         let texto = en_commit(project, base, &rel);
         if !entrada_vigente(
             texto.as_deref(),

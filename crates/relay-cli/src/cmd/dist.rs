@@ -5,11 +5,11 @@
 //! criterion 1); `publish` builds and creates the release behind the
 //! owner gate; `update` downloads, verifies and swaps atomically, with
 //! offline `--rollback`; `install` writes the project entries (pointer,
-//! plugins, harness hooks, binary-mode stubs).
+//! plugins, harness hooks).
 //!
 //! `install` resolves what Python resolved: `--repo` (or the checkout in
-//! view), `relay` mode from the flag or the project config, `SCRUM_SELF_HOSTED`
-//! for self-hosted checkouts, and the adapters checkout behind the hooks.
+//! view), `relay` mode from the flag or the project config, and the
+//! adapters checkout behind the hooks.
 
 use relay_core::entorno::{exe_real, Entorno, Sistema};
 use relay_dist::{build, instalar, publish, respaldo, update};
@@ -253,8 +253,6 @@ fn install_cli(args: &[String]) -> i32 {
         }
         relay_dist::entradas::Modo::Codigo => None,
     };
-    let auto =
-        instalar::modo_auto_hospedado(&repo, &Sistema.var("SCRUM_SELF_HOSTED").unwrap_or_default());
     let gestion = relay_config::gestion_de_args(valor(args, "--gestion"), &repo);
     let adapters_dir = adapters_de(args, &repo);
     // El prefijo sale del checkout en vista, como el puerto Python.
@@ -270,9 +268,7 @@ fn install_cli(args: &[String]) -> i32 {
         modo,
         check: tiene(args, "--check"),
         replace: tiene(args, "--replace"),
-        auto,
         pyz: pyz.as_deref(),
-        modulos: relay_dist::entradas::ENTRADAS,
     };
     match instalar::instalar(&p) {
         Ok(hecho) => {

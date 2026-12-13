@@ -18,59 +18,6 @@ use thiserror::Error;
 
 use super::entradas::Modo;
 
-/// Splits the self-hosted value without breaking a drive letter (parity with
-/// `core.installation._separar_rutas`, E4 D-8).
-fn separar_rutas(crudo: &str) -> Vec<String> {
-    let mut partes = Vec::new();
-    let mut actual = String::new();
-    let letras: Vec<char> = crudo.chars().collect();
-    for (i, c) in letras.iter().enumerate() {
-        if *c == ',' || *c == ';' || *c == '\n' {
-            partes.push(std::mem::take(&mut actual));
-        } else if *c == ':' {
-            let nucleo = actual.trim_start_matches([' ', '\t', '"', '\'']);
-            let es_unidad = nucleo.len() == 1
-                && nucleo
-                    .chars()
-                    .next()
-                    .is_some_and(|l| l.is_ascii_alphabetic())
-                && matches!(letras.get(i + 1), Some(s) if *s == '\\' || *s == '/');
-            if es_unidad {
-                actual.push(*c);
-            } else {
-                partes.push(std::mem::take(&mut actual));
-            }
-        } else {
-            actual.push(*c);
-        }
-    }
-    partes.push(actual);
-    partes
-}
-
-/// Whether the launcher marks this project self-hosted (parity with
-/// `core.installation.modo_auto_hospedado`).
-///
-/// `crudo_env` is the `SCRUM_SELF_HOSTED` value the bridge gathers; only a
-/// listed path enables the mode, never a bare boolean.
-#[must_use]
-pub fn modo_auto_hospedado(project: &Path, crudo_env: &str) -> bool {
-    let esperado = project.to_string_lossy().into_owned();
-    for parte in separar_rutas(crudo_env) {
-        let token = parte.trim().trim_matches(['"', '\'']).trim().to_string();
-        if token.is_empty() || VALORES_BOOLEANOS.contains(&token.to_lowercase().as_str()) {
-            continue;
-        }
-        if token == esperado {
-            return true;
-        }
-    }
-    false
-}
-
-/// Values that never authorize the self-hosted mode on their own (parity).
-const VALORES_BOOLEANOS: &[&str] = &["1", "true", "sí", "si", "yes", "on"];
-
 /// What can fail while installing entries.
 #[derive(Debug, Error)]
 pub enum Error {
@@ -100,12 +47,8 @@ pub struct Parametros<'a> {
     pub check: bool,
     /// Replace reviewed old implementations.
     pub replace: bool,
-    /// Self-hosted checkout: its sources are not required.
-    pub auto: bool,
     /// Project binary (binary mode only, resolved via `ruta_binario`).
     pub pyz: Option<&'a Path>,
-    /// Source module names (`MODULOS_FUENTE`, today `layout.ENTRADAS`).
-    pub modulos: &'a [&'a str],
 }
 
 /// What the install decided: written entries plus blocking ones.
@@ -115,6 +58,8 @@ pub struct Hecho {
     pub escritos: Vec<String>,
     /// Entries missing or shadowing live code.
     pub errores: Vec<String>,
+    /// Non-blocking notices, one per affected file (INSTALL-SIN-ATAJOS-PY).
+    pub warnings: Vec<String>,
 }
 
 /// Old mark composed so removing the root stops matching it (parity: the
@@ -123,6 +68,70 @@ const MARCA_VIEJA: &str = "Generado por scrum-kanban-agents/scripts/install.py";
 
 /// Stale helper only the plugin copies used (parity).
 const LEGADO: &str = ".opencode/lib/gestion.js";
+
+/// Names of the Python shortcuts `install` used to write under `scripts/`.
+/// Kept only so a reinstall can recognize its own leftover files.
+const LEGACY_SHORTCUT_NAMES: [&str; 4] = ["inbox", "focus", "archivar", "gestion"];
+
+/// Byte content of the old source-mode shortcut template (`{name}` slot),
+/// retained solely for the legacy cleanup comparison below.
+const LEGACY_PY_ENTRY: &str = r#"#!/usr/bin/env python3
+# Generado por relay install. Lógica en la skill.
+import os as _os
+import runpy as _runpy
+import sys as _sys
+_skill = _os.environ.get("SCRUM_SKILL", _os.path.expanduser("~/.agents/skills/scrum-kanban-agents"))
+_sys.path.insert(0, _os.path.join(_skill, "scripts"))
+from core import paths as _paths
+globals().update(_runpy.run_path(str(_paths.script("{name}")), run_name=__name__))
+"#;
+
+/// Byte content of the old binary-mode shortcut template (`{name}` slot),
+/// retained solely for the legacy cleanup comparison below.
+const LEGACY_PY_BINARIO: &str = r#"#!/usr/bin/env python3
+# Generado por relay init en modo binario. Ejecuta el binario del proyecto.
+import os as _os
+import sys as _sys
+_pyz = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "relay.pyz")
+_os.execv(_sys.executable, [_sys.executable, _pyz, "{name}", *_sys.argv[1:]])
+"#;
+
+/// Removes leftover Python shortcuts from previous installs.
+///
+/// A `scripts/<name>.py` byte-identical to an old generated template is
+/// install-owned: a real reinstall deletes it (reported in `escritos`),
+/// while `check` only reports it as stale. Any other content is the
+/// user's own file: it is never touched, not even with `replace`, and
+/// warns exactly once per file. External hooks in installed projects may
+/// still point at these paths; only the modified case is safe to keep,
+/// which is why the warning names the native replacement command.
+fn cleanup_legacy_shortcuts(p: &Parametros<'_>, hecho: &mut Hecho) -> Result<(), Error> {
+    for name in LEGACY_SHORTCUT_NAMES {
+        let rel = format!("scripts/{name}.py");
+        let path = p.project.join(&rel);
+        let Some(texto) = leer_viejo(&path)? else {
+            continue;
+        };
+        let generated = LEGACY_PY_ENTRY.replace("{name}", name);
+        let generated_binary = LEGACY_PY_BINARIO.replace("{name}", name);
+        if texto == generated || texto == generated_binary {
+            if p.check {
+                hecho.errores.push(rel);
+            } else {
+                std::fs::remove_file(&path).map_err(|e| Error::Falla {
+                    paso: "escribir",
+                    detalle: format!("no se puede escribir {} ({e})", path.display()),
+                })?;
+                hecho.escritos.push(rel);
+            }
+        } else {
+            hecho.warnings.push(format!(
+                "{rel} tiene contenido propio y no se tocó; usa `relay {name}`"
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// Reads one entry, `None` when absent; any other IO error fails closed.
 fn leer_viejo(path: &Path) -> Result<Option<String>, Error> {
@@ -150,9 +159,7 @@ pub fn instalar(p: &Parametros<'_>) -> Result<Hecho, Error> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    for (relative, content) in
-        super::entradas::entries(p.modo, p.adapters_dir, p.adapters_base, p.modulos)
-    {
+    for (relative, content) in super::entradas::entries(p.adapters_dir, p.adapters_base) {
         let path = p.project.join(&relative);
         let viejo = leer_viejo(&path)?;
         let es_proyecto = super::entradas::ENTRADAS_DE_PROYECTO.contains(&relative.as_str());
@@ -162,14 +169,6 @@ pub fn instalar(p: &Parametros<'_>) -> Result<Hecho, Error> {
             es_proyecto,
             super::entradas::PUNTERO,
         ) {
-            continue;
-        }
-        if p.auto
-            && relative.starts_with("scripts/")
-            && relative[8..]
-                .strip_suffix(".py")
-                .is_some_and(|n| p.modulos.contains(&n))
-        {
             continue;
         }
         if es_proyecto && viejo.is_some() && !p.check {
@@ -206,6 +205,7 @@ pub fn instalar(p: &Parametros<'_>) -> Result<Hecho, Error> {
         })?;
         hecho.escritos.push(relative);
     }
+    cleanup_legacy_shortcuts(p, &mut hecho)?;
     if p.modo == Modo::Binario {
         let falta = match p.pyz {
             Some(pyz) if pyz.is_file() => None,
@@ -257,7 +257,7 @@ pub fn instalar(p: &Parametros<'_>) -> Result<Hecho, Error> {
 /// The `relay dist install` report lines (parity with `install.main`).
 #[must_use]
 pub fn informe(hecho: &Hecho, check: bool) -> String {
-    if hecho.errores.is_empty() {
+    let mut salida = if hecho.errores.is_empty() {
         format!(
             "OK: entradas canónicas {}\n",
             if check { "verificadas" } else { "instaladas" }
@@ -267,16 +267,11 @@ pub fn informe(hecho: &Hecho, check: bool) -> String {
             "Entradas ausentes o replicadas: {}\n",
             hecho.errores.join(", ")
         )
+    };
+    for aviso in &hecho.warnings {
+        salida.push_str(&format!("Aviso: {aviso}\n"));
     }
-}
-
-/// Reads the `modulos` list out of a bridge payload.
-fn modulos_de(payload: &serde_json::Value) -> Vec<&str> {
-    payload
-        .get("modulos")
-        .and_then(serde_json::Value::as_array)
-        .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
-        .unwrap_or_default()
+    salida
 }
 
 /// Serves the `dist install` bridge calls; `Err` is a usage error.
@@ -318,13 +313,14 @@ pub fn atender(payload: &serde_json::Value) -> Result<serde_json::Value, String>
             } else {
                 Path::new(base_txt)
             };
-            let mapa = super::entradas::entries(modo()?, dir, base, &modulos_de(payload));
+            // Legacy `modo`/`modulos` payload keys are ignored: entries no
+            // longer carry Python shortcuts in either mode.
+            let mapa = super::entradas::entries(dir, base);
             Ok(serde_json::json!({ "entries": mapa }))
         }
         "dist.install" => {
             let pyz_txt = texto("pyz");
             let pyz = (!pyz_txt.is_empty()).then(|| PathBuf::from(pyz_txt));
-            let modulos = modulos_de(payload);
             let check = payload
                 .get("check")
                 .and_then(serde_json::Value::as_bool)
@@ -346,17 +342,13 @@ pub fn atender(payload: &serde_json::Value) -> Result<serde_json::Value, String>
                     .get("replace")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
-                auto: payload
-                    .get("auto")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false),
                 pyz: pyz.as_deref(),
-                modulos: &modulos,
             };
             let hecho = instalar(&p).map_err(|e| e.to_string())?;
             Ok(serde_json::json!({
                 "escritos": hecho.escritos,
                 "errores": hecho.errores,
+                "warnings": hecho.warnings,
                 "informe": informe(&hecho, check),
             }))
         }

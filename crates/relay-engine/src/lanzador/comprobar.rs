@@ -142,7 +142,6 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
             adapters: &adapters,
             pyz: pyz.as_deref(),
             binario: pyz.is_some(),
-            auto_hospedado: auto,
             gestion: &gestion,
         };
         let faltan = errores(project, &i);
@@ -155,7 +154,7 @@ impl<G: Git> Comprobaciones for Reales<'_, G> {
         if auto {
             validar_auto_hospedada(project, base, main, &adapters, &skill())
         } else {
-            validar_consumidor(project, main, pyz.is_some(), &adapters)
+            validar_consumidor(project, main, &adapters)
         }
         .map_err(|e| format!("{e}{}", self.sin_push(project)))
     }

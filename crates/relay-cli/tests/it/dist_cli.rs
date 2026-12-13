@@ -195,7 +195,7 @@ fn install_en_home_temporal_deja_entradas_y_verifica() {
     );
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("instaladas"), "{out}");
-    assert!(repo.join("scripts/inbox.py").is_file());
+    assert!(!repo.join("scripts/inbox.py").exists());
     assert!(repo.join("AGENTS.md").is_file());
     let (code, out, err) = relay(&["dist", "install", "--repo", &arg, "--check"], &env);
     assert_eq!(code, 0, "{err}");
