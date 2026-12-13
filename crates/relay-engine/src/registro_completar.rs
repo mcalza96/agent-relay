@@ -77,8 +77,11 @@ pub fn antecesores(root: &Path, id: &str) -> Vec<String> {
         }
     }
     // Reverse `superseded_by`: successor -> predecessors it superseded.
+    // Every receipt answers, not only `.delivery` ones: a predecessor that
+    // never delivered lands as `Descartado` on its queue stage
+    // (RETRY-DESDE-TRABAJANDO) and its pointer must still be followed.
     let mut por_sucesor: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (pid, doc) in crate::receipt_base::deliveries(root) {
+    for (pid, doc) in crate::receipt_base::todos(root) {
         if let Some(sucesor) = texto(&doc, "superseded_by") {
             por_sucesor
                 .entry(sucesor.to_string())
