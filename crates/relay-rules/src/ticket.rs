@@ -25,7 +25,7 @@ impl Ticket {
         let mut ticket = Self {
             id: None,
             clase: None,
-            depende_de: vec![],
+            depende_de: Self::deps_declaradas(texto).unwrap_or_default(),
         };
         for linea in texto.lines() {
             let recortada = linea.trim();
@@ -42,13 +42,23 @@ impl Ticket {
                     ticket.clase = Some(valor);
                 }
             }
-            if ticket.depende_de.is_empty() {
-                if let Some(valor) = campo_en(linea, "depende de") {
-                    ticket.depende_de = depende_lista(&valor);
+        }
+        Ok(ticket)
+    }
+
+    /// Dependencies declared in the body (`**Depende de:**`,
+    /// `**Depends on:**` or `**Deps:**`), first declaration wins.
+    /// `Some(vec![])` is an explicit «none» (`—`); `None` is no line.
+    #[must_use]
+    pub fn deps_declaradas(texto: &str) -> Option<Vec<String>> {
+        for linea in texto.lines() {
+            for nombre in ["depende de", "depends on", "deps"] {
+                if let Some(valor) = campo_en(linea, nombre) {
+                    return Some(depende_lista(&valor));
                 }
             }
         }
-        Ok(ticket)
+        None
     }
 
     /// `True` for a `bug` class ticket (`_clase_bug`).
@@ -79,15 +89,27 @@ fn campo_en(linea: &str, nombre: &str) -> Option<String> {
     campo(linea, nombre).or_else(|| linea.split('·').find_map(|s| campo(s, nombre)))
 }
 
-/// Comma-separated ticket list; an em-dash means none.
+/// Comma-separated ticket list; an em-dash (or «ninguno»/«nada»/«none»)
+/// means none. The segment ends at the next bold field or packed `·`
+/// field, and only the leading id of each item counts (trailing prose
+/// such as «en main» is not a dependency).
 fn depende_lista(valor: &str) -> Vec<String> {
     let valor = valor.trim();
-    if valor.starts_with('—') {
+    let valor = valor.split("**").next().unwrap_or("").trim();
+    let valor = valor.split('·').next().unwrap_or("").trim();
+    let primero = valor.split_whitespace().next().unwrap_or("");
+    if valor.starts_with('—')
+        || valor.starts_with('-')
+        || ["ninguno", "nada", "none"]
+            .iter()
+            .any(|n| primero.eq_ignore_ascii_case(n))
+    {
         return vec![];
     }
     valor
-        .split(',')
-        .map(|parte| parte.trim().trim_matches(['*', '·']).trim().to_string())
+        .split([',', ';'])
+        .filter_map(|parte| parte.split_whitespace().next())
+        .map(|parte| parte.trim_matches(['*', '·', '`']).to_string())
         .filter(|parte| !parte.is_empty())
         .collect()
 }
@@ -121,6 +143,33 @@ mod pruebas {
         assert_eq!(ticket.clase.as_deref(), Some("mejora"));
         assert_eq!(ticket.depende_de, vec!["RUST-10", "RUST-11"]);
         assert!(!ticket.es_bug());
+    }
+
+    #[test]
+    fn deps_declaradas_acepta_depends_on_y_deps() {
+        for (texto, esperado) in [
+            (
+                "# T-1\n\n**Depends on:** RUST-10, RUST-11\n",
+                vec!["RUST-10", "RUST-11"],
+            ),
+            ("# T-1\n\n**Deps:** RUST-10\n", vec!["RUST-10"]),
+            (
+                "**Depends on:** RUST-10 en main, RUST-11\n",
+                vec!["RUST-10", "RUST-11"],
+            ),
+        ] {
+            let esperado: Vec<String> = esperado.iter().map(|s| s.to_string()).collect();
+            assert_eq!(Ticket::deps_declaradas(texto), Some(esperado));
+            assert_eq!(
+                Ticket::parsear(texto).expect("parsea").depende_de,
+                Ticket::deps_declaradas(texto).expect("declara")
+            );
+        }
+        assert_eq!(
+            Ticket::deps_declaradas("# T-1\n\n**Depends on:** —\n"),
+            Some(vec![])
+        );
+        assert_eq!(Ticket::deps_declaradas("# T-1\n\nsin línea\n"), None);
     }
 
     #[test]
