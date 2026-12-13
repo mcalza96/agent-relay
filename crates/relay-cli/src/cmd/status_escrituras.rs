@@ -149,7 +149,12 @@ pub(super) fn cmd_reactivar(gestion: &Path, args: &[String]) -> i32 {
         eprintln!("error: {e}");
         return 2;
     }
-    let tablero = tablero_de(gestion);
+    let mut tablero = tablero_de(gestion);
+    // The governing `deferred` decision must not govern this derivation,
+    // or it derives `deferred` again and the event below repeats it.
+    // Drop it from the gathered board: receipts and main decide, and
+    // the decision recorded afterwards (the derived state) supersedes it.
+    tablero.decisiones.remove(&ticket);
     let (derivado, _) = reunir::derivar_ticket(&tablero, &ticket, "pending", &|t| {
         relay_board::partes::partes(gestion, t).len()
     });
