@@ -189,7 +189,23 @@ pub fn run(args: &[String]) -> i32 {
     let root = gestion.join("inbox");
     let ahora = relay_core::entorno::epoch_now_fijo();
     let buzon = buzon.trim();
+    let es_po = buzon == "PO" || buzon.ends_with("/PO") || buzon == "po";
     let lanz = gather_lanzables(&gestion, args);
+    if !es_po {
+        // The PM section reads only launchables/open deliveries/unread
+        // mail. Building the board here cost a full `tablero_de` — one
+        // `git merge-tree` pair per receipt — for a result nobody used
+        // (ESTADO-LENTO).
+        let abiertas = abiertas_de(&root);
+        let noleidos = noleidos_de(&root, buzon);
+        print!(
+            "{}",
+            crate::pendientes_secciones::seccion_pm(&gestion, buzon, &lanz, &abiertas, &noleidos)
+                .join("\n")
+                + "\n"
+        );
+        return 0;
+    }
     // Board rows: (epic, ticket, cells); derivados graft `estado_derivado`
     // like `mailbox._filas_status` so plans count main like Python.
     let tablero = crate::status::tablero_de(&gestion);
@@ -214,9 +230,26 @@ pub fn run(args: &[String]) -> i32 {
         }
         filas_tab.push((epic, ticket, celdas.clone()));
     }
+    // `seccion_po` only consults derivados for the tickets named in the
+    // decision plans (`gestion/decisiones/*.md` headers); deriving every
+    // board row — each with its own `partes` file scan — was most of the
+    // PO wait (ESTADO-LENTO). The PM section never consults derivados.
+    let en_planes: BTreeSet<String> = {
+        let mut set = BTreeSet::new();
+        if let Ok(rd) = std::fs::read_dir(gestion.join("decisiones")) {
+            for entrada in rd.filter_map(Result::ok) {
+                let ruta = entrada.path();
+                if ruta.extension().is_some_and(|x| x == "md") {
+                    let texto = std::fs::read_to_string(&ruta).unwrap_or_default();
+                    set.extend(relay_board::focus::tickets_header(&texto));
+                }
+            }
+        }
+        set
+    };
     let mut derivados: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for (_, ticket, celdas) in &filas_tab {
-        if derivados.contains_key(ticket) {
+        if derivados.contains_key(ticket) || !en_planes.contains(ticket) {
             continue;
         }
         let celda = celdas.get(3).map_or("", String::as_str);
@@ -225,22 +258,13 @@ pub fn run(args: &[String]) -> i32 {
         });
         derivados.insert(ticket.clone(), derivado);
     }
-    let es_po = buzon == "PO" || buzon.ends_with("/PO") || buzon == "po";
     print!(
         "{}",
-        if es_po {
-            crate::pendientes_secciones::seccion_po(
-                &gestion, &root, ahora, &lanz, &filas_tab, &derivados,
-            )
-            .join("\n")
-                + "\n"
-        } else {
-            let abiertas = abiertas_de(&root);
-            let noleidos = noleidos_de(&root, buzon);
-            crate::pendientes_secciones::seccion_pm(&gestion, buzon, &lanz, &abiertas, &noleidos)
-                .join("\n")
-                + "\n"
-        }
+        crate::pendientes_secciones::seccion_po(
+            &gestion, &root, ahora, &lanz, &filas_tab, &derivados
+        )
+        .join("\n")
+            + "\n"
     );
     0
 }
