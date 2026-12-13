@@ -1,15 +1,11 @@
-//! Receipt readers (RUST-22 read side; write side in `registrar`).
+//! Receipt readers; writes live in `registrar`.
 //!
-//! `relay-log` is the single writer of the `recibos` table. Since the R4
-//! write cut no compat files are written under `inbox/.lanzar/` (no new
-//! `.delivery` or queue-stage files land there in normal operation); the
+//! `relay-log` is the single writer of the `recibos` table. No compat
+//! files are written under `inbox/.lanzar/` in normal operation; the
 //! stored row, with its `huella`, is the projection. The importer still
-//! backfills legacy files into the table, and `verificar` still compares
-//! any legacy file a foreign writer may have left against the row
-//! fingerprint. Receipt writes go through `registrar_recibo`
-//! (CONS-MAQUINA): typed domain events plus this row in one transaction;
-//! the historical `recibo.escrito` events stay readable but are no longer
-//! emitted.
+//! backfills legacy files, and `verificar` compares any legacy file a
+//! foreign writer left against the row fingerprint. Receipt writes go
+//! through `registrar_recibo`: typed events plus this row, one transaction.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -81,7 +77,6 @@ pub(crate) fn huella(bytes: &[u8]) -> String {
 /// Traduce el `status` legado del puente al estado de la tabla pura.
 pub(crate) fn destino(datos: &Value) -> Result<Estado, Error> {
     let estado = datos.get("status").and_then(Value::as_str).unwrap_or("");
-    // `pending` es el estado con el que la cola nace en Python.
     let estado = if estado == "pending" {
         "encolado"
     } else {
@@ -99,13 +94,10 @@ pub(crate) fn ruta_recibo(raiz: &Path, id: &str, sufijo: &str) -> PathBuf {
     raiz.join(".lanzar").join(format!("{id}{sufijo}"))
 }
 
-/// Reads one receipt from the `recibos` table only (FUENTE-UNICA-R4).
-///
-/// The file fallback died with the write cut: the projector no longer
-/// writes compat files, and the importer backfills every legacy file into
-/// the table, so a missing row means a missing receipt, never a file to
-/// consult. `raiz` is kept for call-site compatibility and is not read.
-/// Read-only: it never writes the base nor any file.
+/// Reads one receipt from the `recibos` table only: the importer
+/// backfills legacy files, so a missing row means a missing receipt,
+/// never a file to consult. `raiz` is kept for call-site compatibility
+/// and is not read. Read-only: never writes the base nor any file.
 pub fn mostrar_recibo(
     base: &Connection,
     _raiz: &Path,
@@ -144,14 +136,12 @@ fn fila_recibo(base: &Connection, id: &PedidoId) -> Result<Option<Value>, Error>
         })
 }
 
-/// Many receipts in one pass (PANEL-RECIBOS-LOTE): the table row for
-/// every id, exactly what the per-id [`mostrar_recibo`] answers (one
-/// semantic since FUENTE-UNICA-S2 item 4b: the `recibos` table, with the
-/// importer run once backfilling any legacy file). Unknown ids map to
-/// `None`. Without `base` (no event DB yet) every id maps to `None`: a
-/// reader never creates the DB and the files no longer answer here — the
-/// fleet enumerations ([`mostrar_todos`], [`recibos_con_ruta`]) keep
-/// their legacy gap-fill for not-yet-imported files.
+/// Many receipts in one pass: the table row for every id, exactly what
+/// the per-id [`mostrar_recibo`] answers. Unknown ids map to `None`.
+/// Without `base` (no event DB yet) every id maps to `None`: a reader
+/// never creates the DB and the files do not answer here — the fleet
+/// enumerations ([`mostrar_todos`], [`recibos_con_ruta`]) keep their
+/// gap-fill for not-yet-imported files.
 pub fn mostrar_recibos(
     base: Option<&Connection>,
     _raiz: &Path,
@@ -182,8 +172,7 @@ pub fn mostrar_recibos(
 }
 
 /// Grafts the ticket of the id prefix when the document carries none
-/// (`relay-request` applied this over its wrapper: every reader matches
-/// by `ticket`, and many receipts carry none).
+/// (every reader matches by `ticket`, and many receipts carry none).
 fn graft_ticket(id: &str, datos: &mut Value) {
     if datos.get("ticket").and_then(Value::as_str).is_some() {
         return;
@@ -204,11 +193,9 @@ fn graft_ticket(id: &str, datos: &mut Value) {
 /// The receipt of `id` under the inbox root `root`: the `recibos` table
 /// row first, the live `.delivery` file only for gap ids (no row yet —
 /// a legacy file the importer has not backfilled, or a fresh inbox
-/// without a base). This is the root-based reader that absorbed the old
-/// `recibo_escritor::leer_recibo` wrapper, gap-fill included, so its
-/// callers keep their exact answer; the strict pair [`mostrar_recibo`]/
-/// [`mostrar_recibos`] is table-only since FUENTE-UNICA-S2 item 4b and
-/// agrees for every id. Read-only: never creates the base.
+/// without a base). The strict pair [`mostrar_recibo`]/
+/// [`mostrar_recibos`] is table-only and agrees for every id with a row.
+/// Read-only: never creates the base.
 #[must_use]
 pub fn receipt_at(root: &Path, id: &str) -> Option<Value> {
     let pid = PedidoId::nuevo(id).ok()?;
@@ -229,8 +216,7 @@ pub fn live_receipt_path(root: &Path, id: &str) -> PathBuf {
 }
 
 /// Every receipt with its path, sorted by path, documents verbatim (no
-/// ticket graft): the enumeration the preview/reconcile readers consume
-/// exactly as stored. Root-based twin of [`receipts_with_path_at`].
+/// ticket graft): the enumeration the preview/reconcile readers consume.
 pub fn receipts_with_paths(
     base: Option<&Connection>,
     raiz: &Path,
@@ -240,8 +226,7 @@ pub fn receipts_with_paths(
 
 /// Every receipt with its path under the inbox root `root`, sorted by
 /// path, ticket graft included: the root-based form of
-/// [`recibos_con_ruta`] for callers that hold only the root (the answer
-/// the deleted `relay-request` wrapper gave).
+/// [`recibos_con_ruta`] for callers that hold only the root.
 #[must_use]
 pub fn receipts_with_path_at(root: &Path) -> Vec<(String, PathBuf, Value)> {
     let base = crate::connect_if_present(&crate::ruta_db(root));
@@ -274,8 +259,7 @@ pub fn queue_entry_at(root: &Path, id: &str) -> Option<QueueEntry> {
 
 /// Ids with a terminal certificate under the inbox root `root`: a FINAL
 /// `.delivery` (live or archived) or a discarded queue record (live or
-/// archived). The walk lives here (FUENTE-UNICA-S2 item 4c) so the
-/// launch-log archiver never scans the queue directory itself.
+/// archived), so the launch-log archiver never scans the queue itself.
 #[must_use]
 pub fn terminal_ids_at(root: &Path) -> std::collections::HashSet<String> {
     let qdir = root.join(".lanzar");
@@ -323,10 +307,8 @@ fn nota_final(p: PathBuf, finales: &mut std::collections::HashSet<String>) {
 }
 
 /// The discarded queue records of the inbox root `root`, as
-/// `(request id, queue note)` sorted by file name. The legacy migration
-/// (`dev_worktree migrar-descartes`) reads these files by definition;
-/// the enumeration lives here so no caller walks `.lanzar` itself
-/// (FUENTE-UNICA-S2 item 4c).
+/// `(request id, queue note)` sorted by file name, so no caller walks
+/// `.lanzar` itself.
 #[must_use]
 pub fn discarded_queue_at(root: &Path) -> Vec<(String, String)> {
     let qdir = root.join(".lanzar");
@@ -349,15 +331,14 @@ pub fn discarded_queue_at(root: &Path) -> Vec<(String, String)> {
     out
 }
 
-/// Every receipt document by id: the single enumeration behind the readers
-/// (FUENTE-UNICA-R1). With a base, the id set is the table plus the walked
-/// files (so a receipt written after the last import still answers, exactly
-/// like the old file walk) and each document is the table row first, then
-/// the live file, then the archived one; without a base, the live
-/// `.delivery` files plus the archived ones, last write wins, exactly like
-/// the old reader-side walk (archived files sort after live ones, so an id
-/// present in both answers the archived document). No traversal ever leaves
-/// relay-log: readers call this instead of walking `.lanzar`.
+/// Every receipt document by id: the single enumeration behind the readers.
+/// With a base, the id set is the table plus the walked files (so a receipt
+/// written after the last import still answers) and each document is the
+/// table row first, then the live file, then the archived one; without a
+/// base, the live `.delivery` files plus the archived ones, last write
+/// wins (archived files sort after live ones, so an id present in both
+/// answers the archived document). No traversal ever leaves relay-log:
+/// readers call this instead of walking `.lanzar`.
 pub fn mostrar_todos(
     base: Option<&Connection>,
     raiz: &Path,
@@ -372,20 +353,8 @@ pub fn mostrar_todos(
     let Some(base) = base else {
         return Ok(por_archivo);
     };
-    let mut consulta = base.prepare("SELECT id, datos FROM recibos ORDER BY id")?;
-    let filas = consulta.query_map([], |fila| {
-        let id: String = fila.get(0)?;
-        let texto: String = fila.get(1)?;
-        Ok((id, texto))
-    })?;
-    let mut out = BTreeMap::new();
-    for fila in filas {
-        let (id, texto) = fila?;
-        let datos: Value = serde_json::from_str(&texto).map_err(|e| Error::Json {
-            motivo: e.to_string(),
-        })?;
-        out.insert(id, datos);
-    }
+    let filas = crate::consultas::json_rows(base, "SELECT id, datos FROM recibos ORDER BY id", [])?;
+    let mut out: BTreeMap<String, Value> = filas.into_iter().collect();
     // Receipts without a row fill the gaps; rows always win.
     for (id, datos) in por_archivo {
         out.entry(id).or_insert(datos);
@@ -394,9 +363,8 @@ pub fn mostrar_todos(
 }
 
 /// `(id, path, data)` over the same enumeration as [`mostrar_todos`]: the
-/// single path-aware reader (FUENTE-UNICA-R1). The path is the live file
-/// when it exists, else the archived one, else the canonical live path.
-/// Sorted by path, like the old walk.
+/// single path-aware reader. The path is the live file when it exists,
+/// else the archived one, else the canonical live path. Sorted by path.
 pub fn recibos_con_ruta(
     base: Option<&Connection>,
     raiz: &Path,
@@ -410,19 +378,9 @@ pub fn recibos_con_ruta(
     }
     let mut filas: BTreeMap<String, Value> = BTreeMap::new();
     if let Some(base) = base {
-        let mut consulta = base.prepare("SELECT id, datos FROM recibos ORDER BY id")?;
-        let leidas = consulta.query_map([], |fila| {
-            let id: String = fila.get(0)?;
-            let texto: String = fila.get(1)?;
-            Ok((id, texto))
-        })?;
-        for fila in leidas {
-            let (id, texto) = fila?;
-            let datos: Value = serde_json::from_str(&texto).map_err(|e| Error::Json {
-                motivo: e.to_string(),
-            })?;
-            filas.insert(id, datos);
-        }
+        filas = crate::consultas::json_rows(base, "SELECT id, datos FROM recibos ORDER BY id", [])?
+            .into_iter()
+            .collect();
     }
     let mut out = Vec::new();
     for (id, datos) in &filas {
@@ -445,17 +403,16 @@ pub fn recibos_con_ruta(
 /// longest first so suffix stripping reads the stage, not a prefix of it.
 const QUEUE_SUFFIXES: [&str; 4] = [".json.discarded", ".json.blocked", ".json.claim", ".json"];
 
-/// One launch-queue entry as [`show_queue`] answers it (FUENTE-UNICA-R3):
-/// the name and path the old file walk produced, plus the table `ts` of a
-/// base-backed row (or the file mtime, in the native ISO shape, for a file
-/// that only exists on disk).
+/// One launch-queue entry as [`show_queue`] answers it: name and path,
+/// plus the table `ts` of a base-backed row (or the file mtime in ISO
+/// shape for an on-disk-only file).
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueueEntry {
-    /// File name (`<id><suffix>`), the sort key of the old walk.
+    /// File name (`<id><suffix>`), the sort key.
     pub name: String,
     /// Queue suffix of the entry (`.json`, `.json.claim`, `.json.blocked`,
     /// `.json.discarded`): the live stage, read here so no engine reader
-    /// re-derives it from the file name (FUENTE-UNICA-R5).
+    /// re-derives it from the file name.
     pub suffix: String,
     /// Live file path when the file exists, else the canonical queue path.
     pub path: PathBuf,
@@ -477,17 +434,16 @@ fn mtime_iso(ruta: &Path) -> String {
     crate::importar::iso_mtime(secs)
 }
 
-/// Every launch-queue entry (`*.json` and its stage suffixes, top level of
-/// `.lanzar`): the single queue enumeration (FUENTE-UNICA-R3), moved here so
-/// no engine reader walks the queue directory itself.
+/// Every launch-queue entry (`*.json` and its stage suffixes, top level
+/// of `.lanzar`): the single queue enumeration, so no engine reader
+/// walks the queue directory itself.
 ///
 /// The set is the union of the table queue rows and the live queue files,
 /// keyed by request id: an id with a live file keeps the file's name and
 /// path (the file's suffix is the current stage; a rename after projection
 /// lags the row suffix by construction), and takes the row document only
 /// when the row tracks that exact file. An id with only a row (file gone)
-/// answers the row. Without a base the files alone answer, exactly like the
-/// old walk. Sorted by name.
+/// answers the row. Without a base the files alone answer. Sorted by name.
 pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
     let mut rows: BTreeMap<String, crate::consultas::QueueRow> = BTreeMap::new();
     if let Some(base) = base {
@@ -551,14 +507,12 @@ pub fn show_queue(base: Option<&Connection>, raiz: &Path) -> Vec<QueueEntry> {
     entries
 }
 
-/// Every `.delivery` document by id (FUENTE-UNICA-R3): the table
-/// `.delivery` rows plus the legacy files that fill the gaps (live first,
-/// then archived), deduplicated by id with the row winning. Without a base
-/// the files alone answer. Sorted by id. This is the enumeration behind
-/// `resuelto_io::recibos_de` and the finished-dev pass; no reader walks
-/// `.lanzar/archivo` itself any more. (Per-id [`mostrar_recibo`] reads the
-/// table only since FUENTE-UNICA-R4; this enumeration keeps its gap-fill
-/// for legacy files the importer has not backfilled yet.)
+/// Every `.delivery` document by id: the table `.delivery` rows plus
+/// the legacy files that fill the gaps (live first, then archived),
+/// deduplicated by id with the row winning. Without a base the files
+/// alone answer. Sorted by id; no reader walks `.lanzar/archivo` itself.
+/// (Per-id [`mostrar_recibo`] reads the table only; this enumeration
+/// keeps its gap-fill for not-yet-imported files.)
 pub fn show_deliveries(base: Option<&Connection>, raiz: &Path) -> Vec<(String, Value)> {
     let mut out: BTreeMap<String, Value> = BTreeMap::new();
     for ruta in rutas_recibos(raiz) {
@@ -574,8 +528,8 @@ pub fn show_deliveries(base: Option<&Connection>, raiz: &Path) -> Vec<(String, V
     out.into_iter().collect()
 }
 
-/// Whether a live queue stage still sustains `id` (FUENTE-UNICA-R3): the
-/// table row sits at `.json`, `.json.claim` or `.json.blocked`, or such a
+/// Whether a live queue stage still sustains `id`: the table row sits
+/// at `.json`, `.json.claim` or `.json.blocked`, or such a
 /// file exists in `.lanzar` (existence, not parseability, decides — an
 /// unreadable queue file still names a wait the stuck sweeper must not
 /// invent away). A discarded stage sustains nothing. The two sources are
@@ -594,8 +548,8 @@ pub fn queue_sustains(base: Option<&Connection>, raiz: &Path, id: &str) -> bool 
 }
 
 /// Live files' project names from the launch queue (`<inbox>/.lanzar/*.json`,
-/// top level only): the single queue-side walk behind `recursos projects`
-/// (FUENTE-UNICA-R1 moved it here from the reader). Sorted and deduplicated.
+/// top level only): the single queue-side walk behind `recursos projects`.
+/// Sorted and deduplicated.
 /// Queue entries are not receipts, so the receipt importer does not cover
 /// them; without an event base this is how the file answer is built.
 pub fn proyectos_cola(raiz: &Path) -> Vec<String> {
@@ -622,8 +576,8 @@ pub fn proyectos_cola(raiz: &Path) -> Vec<String> {
     proyectos
 }
 
-/// Live `*.delivery` plus `archivo/**`, sorted and deduplicated: the only
-/// file walk left (FUENTE-UNICA-R1 moved it here from the readers).
+/// Live `*.delivery` plus `archivo/**`, sorted and deduplicated: the
+/// only receipt file walk, kept inside relay-log.
 fn rutas_recibos(raiz: &Path) -> Vec<PathBuf> {
     let dir = raiz.join(".lanzar");
     let mut rutas = Vec::new();
@@ -652,7 +606,7 @@ fn rutas_recibos(raiz: &Path) -> Vec<PathBuf> {
     rutas
 }
 
-/// Receipt id: `datos.id`, else the file stem (like the old readers).
+/// Receipt id: `datos.id`, else the file stem.
 fn id_de(ruta: &Path, datos: &Value) -> String {
     datos.get("id").and_then(|v| v.as_str()).map_or_else(
         || {
