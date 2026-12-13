@@ -51,6 +51,38 @@ pub fn integrado(
     Ok(!lineas.is_empty() && lineas.iter().all(|l| l.starts_with("- ")))
 }
 
+/// Whether the forge reports PR `numero` merged with its merge commit in
+/// `origin/main` carrying `head` as a parent: the rebased-head merge,
+/// whose judged head integrated without descending from the delivery.
+/// Any doubt reads as not merged (the lineage check then applies).
+fn forja_mergeada(
+    git: &dyn Git,
+    project: &Path,
+    forja: &dyn GitHub,
+    proyecto: &str,
+    nombre: &str,
+    numero: u64,
+    head: &str,
+) -> bool {
+    let Ok(crudo) = forja.api(proyecto, &format!("repos/{nombre}/pulls/{numero}")) else {
+        return false;
+    };
+    let Ok(pr) = serde_json::from_str::<Value>(&crudo) else {
+        return false;
+    };
+    let fundida = pr
+        .get("merged_at")
+        .is_some_and(|m| m.as_str().is_some_and(|s| !s.is_empty()));
+    let merge = pr.get("merge_commit_sha").and_then(Value::as_str);
+    let (true, Some(merge)) = (fundida, merge) else {
+        return false;
+    };
+    if !relay_git::en_main(git, project, merge) {
+        return false;
+    }
+    relay_git::padres(git, project, merge).is_some_and(|padres| padres.iter().any(|p| p == head))
+}
+
 /// The PR fields observed for `data` (`pr`, `pr_repo`, `pr_branch`,
 /// `pr_head`, `pr_title`, maybe `pr_reemplazado`).
 pub fn observar(
@@ -96,6 +128,16 @@ pub fn observar(
     } else {
         None
     };
+    let mergeada = contiene == Some(false)
+        && forja_mergeada(
+            git,
+            project,
+            forja,
+            &repo,
+            &observada.repo,
+            pr,
+            observada.head.as_str(),
+        );
     let reemplazo = validar_registro(
         estado,
         pr_dato,
@@ -116,6 +158,7 @@ pub fn observar(
         vieja_cerrada,
         mismo_head,
         contiene,
+        mergeada,
         texto(entry, "id").unwrap_or_default(),
         texto(entry, "linea"),
     )?;

@@ -99,6 +99,17 @@ pub fn firmada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<bool
     Ok(n > 0)
 }
 
+/// Whether the order already carries a `Mergeada` event (the close of a
+/// forge-merged PR records it when missing, before `Cerrado`).
+pub fn mergeada_registrada(base: &Connection, pedido: &str) -> Result<bool, Error> {
+    let n: i64 = base.query_row(
+        "SELECT COUNT(*) FROM eventos WHERE tipo = 'Mergeada' AND pedido = ?1",
+        rusqlite::params![pedido],
+        |fila| fila.get(0),
+    )?;
+    Ok(n > 0)
+}
+
 /// Ids con recibo vigente no final, ordenados.
 pub fn vivos(base: &Connection) -> Result<Vec<String>, Error> {
     let mut consulta = base.prepare(

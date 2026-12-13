@@ -10,7 +10,7 @@ pub mod fusion;
 pub mod github;
 pub mod worktree;
 
-pub use ancestro::{ancestro, ancestro_cli, ancestro_verified, en_main, MAIN_REF};
+pub use ancestro::{ancestro, ancestro_cli, ancestro_verified, en_main, padres, MAIN_REF};
 pub use arbol::{arbol_de, arbol_fusion, base, Git, GitCli};
 pub use fusion::{
     confirm_merged, confirmar_estado, empujar, fusion, fusion_temporal, mensaje_fusion,

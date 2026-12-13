@@ -32,10 +32,43 @@ const SIN_LANZAMIENTO: &str = "pedido sin lanzamiento único registrado";
 /// GitHub says the receipt's PR merged `tip` as its head and `sha` is that
 /// merge: a squash or rebase merge never puts `tip` in main's ancestry, so
 /// the forge is the only witness that the delivery reached main.
-fn mergeada_por_forja(data: &Value, tip: &str, sha: &str) -> bool {
-    relay_engine::reconciliar::pr_de_forja(&GhCli, data)
-        .and_then(|pr| relay_engine::reconciliar::merge_de_forja(&pr, tip))
-        .is_some_and(|merge| merge == sha)
+///
+/// The rebased variant returns the PR head instead: GitHub reports the PR
+/// merged, `sha` is its merge commit in `origin/main`, and that merge has
+/// the (rebased, not descending from `tip`) head as a parent — what
+/// integrated is the judged head, so no lineage tip→head is owed. An open
+/// or unmerged PR matches neither.
+fn merge_por_forja(
+    git: &dyn Git,
+    project: &Path,
+    data: &Value,
+    tip: &str,
+    sha: &str,
+) -> (bool, Option<String>) {
+    let Some(pr) = relay_engine::reconciliar::pr_de_forja(&GhCli, data) else {
+        return (false, None);
+    };
+    if relay_engine::reconciliar::merge_de_forja(&pr, tip).is_some_and(|merge| merge == sha) {
+        return (true, None);
+    }
+    let fundida = pr
+        .get("merged_at")
+        .is_some_and(|m| m.as_str().is_some_and(|s| !s.is_empty()));
+    let merge = pr.get("merge_commit_sha").and_then(Value::as_str);
+    let head = pr.pointer("/head/sha").and_then(Value::as_str);
+    let (true, Some(merge), Some(head)) = (fundida, merge, head) else {
+        return (false, None);
+    };
+    if merge != sha
+        || head == tip
+        || !relay_git::en_main(git, project, sha)
+        || !relay_git::padres(git, project, sha)
+            .is_some_and(|padres| padres.iter().any(|p| p == head))
+        || relay_git::ancestro(git, project, tip, head).unwrap_or(false)
+    {
+        return (false, None);
+    }
+    (true, Some(head.to_string()))
 }
 
 /// A head past the delivered `tip` that loses no work once `tip` is in main:
@@ -135,8 +168,8 @@ pub fn cerrar(
     let aviso = sincroniza
         .then(|| sincronizar(&git, &project))
         .transpose()?;
-    let por_forja =
-        !relay_git::en_main(&git, &project, &tip) && mergeada_por_forja(&data, &tip, &sha);
+    let (merge_forja, head_rebasado) = merge_por_forja(&git, &project, &data, &tip, &sha);
+    let por_forja = !relay_git::en_main(&git, &project, &tip) && merge_forja;
     // A delivery whose content already landed under another commit (a
     // squash, a reubicar onto main) needs no PR nor preview to close: the
     // board derives it in main by the same empty-merge rule.
@@ -256,6 +289,20 @@ pub fn cerrar(
     if let Some(mut c) = releer_ya_cerrado(&git, root, id, &project, &sha)? {
         anotar_target_liberado(&mut c, &directory);
         return Ok(c);
+    }
+    // A rebased-head forge merge bypassed `fusionar`: the machine owes
+    // `Mergeada` on that head before `Cerrado` (recorded through the same
+    // cohort walk `fusionar` uses, only when missing).
+    if por_forja {
+        if let Some(head) = &head_rebasado {
+            relay_engine::cohorte_eventos::registrar_mergeada_si_falta(
+                root,
+                &[id.to_string()],
+                head,
+                "cerrar",
+                &relay_engine::consumidor::ahora_iso(),
+            )?;
+        }
     }
     let cerrado = transicionar(root, id, "closed", cierre, None)?;
     if let Some(texto) = deploy::aviso(cerrado.get("despliegue").unwrap_or(&Value::Null)) {

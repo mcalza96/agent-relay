@@ -29,6 +29,19 @@ pub fn en_main(git: &dyn Git, repo: &Path, commit: &str) -> bool {
         .is_some_and(|main| ancestro(git, repo, commit, main.trim()).unwrap_or(false))
 }
 
+/// Direct parents of `commit`, in git's order (empty for a root); a git
+/// failure is `None`, never a partial answer.
+#[must_use]
+pub fn padres(git: &dyn Git, repo: &Path, commit: &str) -> Option<Vec<String>> {
+    let salida = git
+        .correr(repo, &["rev-list", "--parents", "-n", "1", commit])
+        .ok()?;
+    let mut tokens = salida.split_whitespace();
+    // The first token is the commit itself; the rest are its parents.
+    tokens.next()?;
+    Some(tokens.map(str::to_string).collect())
+}
+
 /// [`ancestro`] variant that verifies both commits exist before answering
 /// "no": an unknown commit is an error, not a plain `false`.
 pub fn ancestro_verified(

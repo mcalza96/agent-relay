@@ -150,7 +150,10 @@ pub struct Vieja {
 /// `git` (`pull_identity`, `check-ref-format`, `_commit`) and the old-PR
 /// state stay caller-side: `vieja_cerrada` is the already observed
 /// `closed`-without-merge of the old PR, `mismo_head` whether the new
-/// identity shares its head. Returns the replaced PR, if any.
+/// identity shares its head. `mergeada` is caller-checked too (the forge
+/// reports the PR merged and the merge commit in `origin/main` has the
+/// observed head as a parent): it exempts the `contiene` lineage check.
+/// Returns the replaced PR, if any.
 #[allow(clippy::too_many_arguments)]
 pub fn validar_registro(
     estado: &str,
@@ -166,6 +169,7 @@ pub fn validar_registro(
     vieja_cerrada: Option<bool>,
     mismo_head: Option<bool>,
     contiene: Option<bool>,
+    mergeada: bool,
     pid: &str,
     linea: Option<&str>,
 ) -> Result<Option<u64>, String> {
@@ -198,7 +202,11 @@ pub fn validar_registro(
             "reubicación en curso; termina con reubicar --continuar o --abortar".to_string(),
         );
     }
+    // A forge-merged PR integrated its judged head as the merge's parent
+    // (already checked caller-side): the head need not descend from the
+    // delivery for the registration to stand.
     match (contiene, linea) {
+        (_, _) if mergeada => Ok(reemplazo),
         (Some(false), Some(nombre)) => Err(format!(
             "el head del PR no contiene la entrega {pid}; intégrala a la línea {nombre} \
              con `relay dev_worktree integrar` y registra el PR por línea con \

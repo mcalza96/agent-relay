@@ -143,6 +143,57 @@ fn the_empty_preview_is_recorded_with_the_observed_pr() {
     assert_eq!(r["pr_branch"], json!("dev/T-1"));
 }
 
+/// CERRAR-MERGEADA-REBASADA: a merged PR whose rebased head does not
+/// descend from the delivery still records the empty preview: the merge
+/// commit in `origin/main` carries that head as a parent.
+#[test]
+fn a_merged_rebased_pr_records_the_empty_preview() {
+    let c = caso();
+    let base = c.project.parent().unwrap().to_path_buf();
+    git(&c.project, &["checkout", "-q", "main"]);
+    std::fs::write(c.project.join("a.txt"), "main\n").unwrap();
+    git(&c.project, &["commit", "-qam", "main2"]);
+    git(&c.project, &["checkout", "-qb", "pr-reb"]);
+    std::fs::write(c.project.join("a.txt"), "dos-rebasada\n").unwrap();
+    git(&c.project, &["commit", "-qam", "rebasada"]);
+    let head_rebasado = git(&c.project, &["rev-parse", "HEAD"]);
+    git(&c.project, &["checkout", "-q", "main"]);
+    git(
+        &c.project,
+        &["merge", "-q", "--no-ff", "-m", "merge", "pr-reb"],
+    );
+    let merge_sha = git(&c.project, &["rev-parse", "HEAD"]);
+    git(&base, &["init", "-q", "--bare", "origin.git"]);
+    git(
+        &c.project,
+        &[
+            "remote",
+            "add",
+            "origin",
+            &base.join("origin.git").to_string_lossy(),
+        ],
+    );
+    git(&c.project, &["push", "-q", "origin", "main"]);
+    git(&c.project, &["fetch", "-q", "origin"]);
+    let mut r = recibo(&c);
+    r["pr_head"] = json!(head_rebasado);
+    std::fs::write(c.root.join(".lanzar/T-1.delivery"), r.to_string()).unwrap();
+    let pr = json!({"number": 7, "state": "closed", "merged": true,
+        "merged_at": "2026-12-13T00:00:00Z", "merge_commit_sha": merge_sha,
+        "title": "T-1", "html_url": "https://github.com/o/app/pull/7",
+        "base": {"ref": "main", "repo": {"full_name": "o/app"}},
+        "head": {"ref": "dev/T-1", "sha": head_rebasado,
+                 "repo": {"full_name": "o/app"}}});
+    let f = FalsoGitHub::default()
+        .con("repo visto", Ok("o/app"))
+        .con("repo view", Ok("o/app"))
+        .con("api repos/o/app/pulls/7", Ok(&pr.to_string()));
+    registrar_sin_preview(&c.root, "T-1", Some(7), &GitCli, &f).unwrap();
+    let r = recibo(&c);
+    assert_eq!(r["preview"], Value::Null);
+    assert_eq!(r["pr_head"], json!(head_rebasado));
+}
+
 #[test]
 fn a_real_preview_is_never_overwritten() {
     let c = caso();

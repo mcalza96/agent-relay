@@ -228,7 +228,7 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     // verified above from the approvals): record it if the typed walk has
     // not got it yet — idempotent when `aprobar` recorded it first, and
     // FUENTE-UNICA-S6 (one signature, one event) inside the helper.
-    crate::cohorte_eventos::registrar_firmada_y_encolada(p.root, p.pr, head, quien, &ahora)?;
+    crate::cohorte_eventos::registrar_firmada_y_encolada(p.root, p.pr, head, quien, &ahora, None)?;
     let salida =
         relay_gate::cola_io::enqueue(p.gestion, nuevo, &ahora).map_err(|x| x.to_string())?;
     if let Some(pid) = salida.dueno_reemplazado.filter(|p| *p > 0) {

@@ -187,7 +187,7 @@ fn registrar_eventos(root: &Path, numero: u64, head: &str, mergeada: bool) -> Re
         )?;
     } else {
         relay_engine::cohorte_eventos::registrar_firmada_y_encolada(
-            root, numero, head, "fusionar", &en,
+            root, numero, head, "fusionar", &en, None,
         )?;
     }
     Ok(())
