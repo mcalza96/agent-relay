@@ -1,0 +1,355 @@
+//! CANDADOS-OK-A-COLA: the `--candados-ok` motive stamped by `aprobar`
+//! reaches the automatic merge queue row (and its chain), over the same
+//! head and the same pedidos. A PR that deletes assertions queues only
+//! with the motive; without it the auto-merge refuses as always.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use relay_core::testkit::github::FalsoGitHub;
+use relay_engine::aprobar::{aprobar, Aprobacion};
+use relay_engine::firmante::{Firmante, Sistema};
+use relay_engine::merge_encolar::{candados_ok_vigente, encolar_merge, Encargo, Salida};
+use relay_engine::merge_previo::Previo;
+use relay_gate::cola::Entrada;
+use relay_git::arbol::{Git, GitCli};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const MOTIVO: &str = "M-17844: asserts movidos a test_y";
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+struct Nadie;
+
+impl Sistema for Nadie {
+    fn var(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn yo(&self) -> i64 {
+        1
+    }
+    fn tabla(&self) -> Option<HashMap<String, (i64, String)>> {
+        None
+    }
+    fn inicio(&self, _: i64) -> Option<String> {
+        None
+    }
+}
+
+struct Caso {
+    _d: tempfile::TempDir,
+    gestion: PathBuf,
+    root: PathBuf,
+    project: PathBuf,
+    head: String,
+}
+
+fn caso() -> Caso {
+    let d = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(d.path()).unwrap();
+    let gestion = base.join("gestion");
+    let root = gestion.join("inbox");
+    let project = base.join("app");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(gestion.join(".sesiones")).unwrap();
+    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(project.join("tests")).unwrap();
+    git(&project, &["init", "-q", "-b", "main"]);
+    git(&project, &["config", "user.email", "t@t"]);
+    git(&project, &["config", "user.name", "t"]);
+    // Sin UI pero con zona protegida: la firma tecnica es exigible y el
+    // juicio es determinista (mismo fixture que merge_encolar::caso_firma).
+    std::fs::write(
+        project.join(".agent-relay/proyecto.toml"),
+        format!(
+            "gestion = \"{}\"\nui = false\n[firma]\nzonas = [\"a.txt\"]\n",
+            gestion.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(project.join("a.txt"), "uno\n").unwrap();
+    std::fs::write(
+        project.join("tests/test_x.py"),
+        "def test_x():\n    assert uno\n    assert dos\n    assert tres\n",
+    )
+    .unwrap();
+    git(&project, &["add", "."]);
+    git(&project, &["commit", "-qm", "base"]);
+    let main = git(&project, &["rev-parse", "HEAD"]);
+    git(&project, &["update-ref", "refs/remotes/origin/main", &main]);
+    // El PR: toca la zona firmada y borra los tres asserts.
+    std::fs::write(project.join("a.txt"), "dos\n").unwrap();
+    std::fs::write(project.join("tests/test_x.py"), "def test_x():\n    pass\n").unwrap();
+    git(&project, &["commit", "-qam", "pr"]);
+    let head = git(&project, &["rev-parse", "HEAD"]);
+    std::fs::write(
+        root.join(".agent-relay/proyecto.toml"),
+        "[roles.po]\nbuzon = \"claude\"\n[roles.tecnica]\nbuzon = \"claude\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".lanzar/log"),
+        format!("{}\n", json!({"id": "T-1", "project": project})),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".lanzar/T-1.delivery"),
+        json!({"id": "T-1", "pr": 7, "status": "delivered",
+               "pr_head": head, "project": project, "commit": "c1"})
+        .to_string(),
+    )
+    .unwrap();
+    Caso {
+        _d: d,
+        gestion,
+        root,
+        project,
+        head,
+    }
+}
+
+fn firmar(c: &Caso, candados_ok: Option<&str>) -> Value {
+    let s = Nadie;
+    let f = Firmante {
+        root: &c.root,
+        adapters: &[],
+        propio: "opencode",
+        sistema: &s,
+    };
+    let forja = FalsoGitHub::default();
+    aprobar(&Aprobacion {
+        root: &c.root,
+        pr: 7,
+        sha: &c.head,
+        nota: None,
+        candados_ok,
+        sin_preview: false,
+        buzon: "claude",
+        firmante: &f,
+        git: &GitCli,
+        forja: &forja,
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+    .unwrap()
+}
+
+fn filas(c: &Caso) -> Vec<Entrada> {
+    relay_gate::cola_io::leer(&c.gestion).unwrap()
+}
+
+fn fila(c: &Caso, id: &str) -> Entrada {
+    filas(c).into_iter().find(|f| f.id == id).unwrap()
+}
+
+/// The encolar path a second `mergear` (no flag) travels: same resolution,
+/// no explicit motive.
+fn encolar_sin_flag(c: &Caso, f: &FalsoGitHub) -> Salida {
+    encolar_merge(&Encargo {
+        previo: Previo {
+            project: &c.project,
+            root: &c.root,
+            gestion: &c.gestion,
+            pr: 7,
+            head: Some(&c.head),
+            candados_ok: None,
+            merge_auto: false,
+            linea: None,
+            git: &GitCli,
+            forja: f,
+        },
+        ticket: Some("T-1"),
+        pm: Some("PM-x"),
+        request_id: Some("T-1"),
+        sin_rojo: None,
+        relay: Path::new("/no/existe/bin/relay"),
+    })
+    .unwrap()
+}
+
+#[test]
+fn aprobar_con_candados_ok_encola_el_merge_automatico_con_el_motivo() {
+    let c = caso();
+    // El PR realmente borra asserts contra origin/main.
+    let sin_motivo =
+        relay_gate::borrados::revisar(&GitCli, &c.project, &c.head, None, "tests/*").unwrap();
+    assert!(
+        matches!(sin_motivo, relay_gate::borrados::Salida::Rechazo(_)),
+        "{sin_motivo:?}"
+    );
+
+    let fila_firma = firmar(&c, Some(MOTIVO));
+    assert_eq!(
+        fila_firma["merge_auto"]["estado"], "merge-encolado",
+        "{fila_firma}"
+    );
+    let id = fila_firma["merge_auto"]["gate_pedido"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let encolada = fila(&c, &id);
+    assert_eq!(encolada.estado, "encolado");
+    assert_eq!(
+        encolada.resto.get("candados_ok").and_then(Value::as_str),
+        Some(MOTIVO),
+        "{encolada:?}"
+    );
+    // La lectura del sello vigente encuentra el motivo sellado por aprobar.
+    assert_eq!(
+        candados_ok_vigente(&c.root, 7, None, Some(&c.head))
+            .unwrap()
+            .as_deref(),
+        Some(MOTIVO)
+    );
+    // La cadena no rechaza por candados con el motivo de la fila.
+    let con_motivo = relay_gate::borrados::revisar(
+        &GitCli,
+        &c.project,
+        &c.head,
+        encolada.resto.get("candados_ok").and_then(Value::as_str),
+        "tests/*",
+    )
+    .unwrap();
+    assert!(
+        matches!(con_motivo, relay_gate::borrados::Salida::Pasa(Some(_))),
+        "{con_motivo:?}"
+    );
+    // Un segundo mergear sin el flag no rechaza: el sello llega a la cola.
+    let f = FalsoGitHub::default();
+    match encolar_sin_flag(&c, &f) {
+        Salida::Encolado(otra) => assert_eq!(otra, id),
+        Salida::Rechazado(m) => panic!("el segundo encolar rechazo por candados: {m}"),
+    }
+    assert_eq!(filas(&c).len(), 1);
+}
+
+#[test]
+fn aprobar_con_candados_ok_sobre_base_preexistente_encola_con_el_motivo() {
+    let c = caso();
+    // Produccion: la base ya existe con el recibo proyectado antes de firmar.
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    relay_log::importar(&mut base, &c.root).unwrap();
+    drop(base);
+
+    let fila_firma = firmar(&c, Some(MOTIVO));
+    assert_eq!(
+        fila_firma["merge_auto"]["estado"], "merge-encolado",
+        "{fila_firma}"
+    );
+    let id = fila_firma["merge_auto"]["gate_pedido"].as_str().unwrap();
+    assert_eq!(
+        fila(&c, id)
+            .resto
+            .get("candados_ok")
+            .and_then(Value::as_str),
+        Some(MOTIVO)
+    );
+    assert_eq!(
+        candados_ok_vigente(&c.root, 7, None, Some(&c.head))
+            .unwrap()
+            .as_deref(),
+        Some(MOTIVO)
+    );
+}
+
+#[test]
+fn aprobar_sin_candados_ok_rechaza_el_merge_automatico_por_borrados() {
+    let c = caso();
+    let fila_firma = firmar(&c, None);
+    assert_eq!(
+        fila_firma["merge_auto"]["estado"], "merge-rechazado",
+        "{fila_firma}"
+    );
+    let motivo = fila_firma["merge_auto"]["motivo"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(motivo.contains("candados: el PR borra"), "{motivo}");
+    assert!(filas(&c).is_empty(), "{:?}", filas(&c));
+    // Sin sello, la lectura vigente no inventa autorizacion.
+    assert_eq!(
+        candados_ok_vigente(&c.root, 7, None, Some(&c.head)).unwrap(),
+        None
+    );
+    let _ = GitCli.correr(&c.project, &["rev-parse", "HEAD"]).unwrap();
+}
+
+#[test]
+fn la_fila_viva_en_cola_recibe_el_motivo_sellado_al_firmar() {
+    let c = caso();
+    // Una fila viva ya encolada sin motivo: la firma con --candados-ok
+    // reporta en-cola (sin fila nueva) y la fila que correra lleva el sello.
+    let previa: Entrada = serde_json::from_value(json!({
+        "id": "G-1", "seq": 1, "proyecto": "app", "project": c.project,
+        "sha": c.head, "head": c.head, "pr": 7, "tipo": "merge",
+        "etapa": "merge", "clase": "mejora", "ticket": "T-1",
+        "quien": "PM-x", "estado": "encolado", "encolado_ts": 1_700_000_000.0,
+        "reintentos": 0, "veredicto": null, "candados_ok": null,
+    }))
+    .unwrap();
+    relay_gate::cola_io::escribir(&c.gestion, &[previa]).unwrap();
+
+    let fila_firma = firmar(&c, Some(MOTIVO));
+    assert_eq!(
+        fila_firma["merge_auto"],
+        json!({"estado": "en-cola", "gate_pedido": "G-1"}),
+        "{fila_firma}"
+    );
+    assert_eq!(filas(&c).len(), 1);
+    assert_eq!(
+        fila(&c, "G-1")
+            .resto
+            .get("candados_ok")
+            .and_then(Value::as_str),
+        Some(MOTIVO)
+    );
+}
+
+#[test]
+fn la_fila_reencolada_tras_la_firma_lleva_el_motivo_sellado() {
+    let c = caso();
+    // Una fila previa esperando la firma, encolada sin motivo (el sello
+    // aun no existia): al firmar con --candados-ok, la fila que sigue a
+    // la cola debe llevar el motivo sellado en este mismo paso.
+    let receta = format!(
+        "faltan aprobaciones tecnica para PR #7 sobre HEAD {}; registra con: \
+         relay dev_worktree aprobar {} --pr 7 --sha {}",
+        &c.head[..12],
+        c.root.display(),
+        c.head
+    );
+    let previa: Entrada = serde_json::from_value(json!({
+        "id": "G-1", "seq": 1, "proyecto": "app", "project": c.project,
+        "sha": c.head, "head": c.head, "pr": 7, "tipo": "merge",
+        "etapa": "merge", "clase": "mejora", "ticket": "T-1",
+        "quien": "PM-x", "estado": "espera", "encolado_ts": 1_700_000_000.0,
+        "reintentos": 0, "veredicto": null,
+        "espera": "firma", "motivo": "espera: firma", "detalle": receta,
+        "candados_ok": null,
+    }))
+    .unwrap();
+    relay_gate::cola_io::escribir(&c.gestion, &[previa]).unwrap();
+
+    let fila_firma = firmar(&c, Some(MOTIVO));
+    assert_eq!(
+        fila_firma["merge_auto"]["estado"], "merge-encolado",
+        "{fila_firma}"
+    );
+    let id = fila_firma["merge_auto"]["gate_pedido"].as_str().unwrap();
+    let reencolada = fila(&c, id);
+    assert_eq!(reencolada.estado, "encolado");
+    assert_eq!(
+        reencolada.resto.get("candados_ok").and_then(Value::as_str),
+        Some(MOTIVO),
+        "{reencolada:?}"
+    );
+}
