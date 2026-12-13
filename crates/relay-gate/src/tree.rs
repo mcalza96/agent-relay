@@ -554,10 +554,10 @@ fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
         }
     }
     let _ = git.correr(project, &["worktree", "prune"]);
-    eprintln!(
+    crate::runner::anotar_en_vivo(&format!(
         "[gate] barrido de árboles huérfanos: retiró {removed}, liberó {:.1} MB",
         freed as f64 / 1_048_576.0
-    );
+    ));
 }
 
 /// Run `setup.phases` in a clean tree of `setup.tip` and retire it.
