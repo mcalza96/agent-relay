@@ -1,9 +1,13 @@
 //! One board evaluation: rows, receipts, launches, verdicts.
 //!
 //! The CLI gathers the files (STATUS rows, `.delivery` receipts, the launch
-//! log, the gate queue) and the git verdicts (`en_main`, `Cierra:` trailers);
-//! this module joins them and runs [`crate::derivar::derivar`] once per
-//! ticket. No `std::env`, no clock, no git here: everything arrives as data.
+//! records, the gate queue) and the git verdicts (`en_main`); this module
+//! joins them and runs [`crate::derivar::derivar`] once per ticket. No
+//! `std::env`, no clock, no git here: everything arrives as data.
+//!
+//! FUENTE-UNICA-S6: `Cierra:` trailers no longer close tickets (the trailer
+//! mechanism is dead: no writer left). Closure comes from the receipts, the
+//! hand decisions and the forge `pr_closed` verdict only.
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,24 +52,20 @@ pub struct Tablero {
     pub decisiones: BTreeMap<String, Decision>,
     /// Receipts by request id.
     pub recibos: BTreeMap<String, Recibo>,
-    /// Launch-log entries (raw).
+    /// Launch records (raw receipts carrying a session).
     pub lanzamientos: Vec<serde_json::Value>,
     /// Ids of live launches (`records.vivo`, outside).
     pub vivos: BTreeSet<String>,
-    /// Tickets named by a `Cierra:` trailer in `origin/main`.
-    pub trailers: BTreeSet<String>,
 }
 
-/// Read the launch log (`inbox/.lanzar/log`): one JSON object per line.
+/// Launch records ([`relay_log::lanzamientos_todos`], FUENTE-UNICA-S6):
+/// the table row overlaid on the frozen log line per id, so a writer-created
+/// base missing the legacy rows still sees the file's launch fields.
 pub fn leer_lanzamientos(inbox: &Path) -> Vec<serde_json::Value> {
-    let Ok(texto) = std::fs::read_to_string(inbox.join(".lanzar").join("log")) else {
-        return Vec::new();
-    };
-    texto
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect()
+    relay_log::lanzamientos_todos(
+        relay_log::connect_if_present(&relay_log::ruta_db(inbox)).as_ref(),
+        inbox,
+    )
 }
 
 /// Read every receipt: the table answers when it exists, the files
@@ -238,16 +238,7 @@ pub fn derivar_ticket(
                 .is_some_and(|id| tablero.vivos.contains(id)),
         })
         .collect();
-    let trailer = tablero.trailers.contains(ticket);
-    derivar(
-        ticket,
-        celda,
-        &entregas,
-        &lanz,
-        partes(ticket),
-        trailer,
-        false,
-    )
+    derivar(ticket, celda, &entregas, &lanz, partes(ticket), false)
 }
 
 /// `migrar` line: `epic/TICKET: escrito → derivado: motivo`.

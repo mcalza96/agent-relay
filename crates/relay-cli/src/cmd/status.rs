@@ -12,8 +12,11 @@
 //! code trees the verdict is `ok` over the compared tickets.
 //!
 //! `PR closed` needs the forge and stays `false` here, like the Python
-//! without a forge port: receipts, `Cierra:` trailers and `origin/main`
-//! decide. The clock comes from `relay-core::Sistema` only for stamps.
+//! without a forge port: receipts and `origin/main` decide. The clock comes
+//! from `relay-core::Sistema` only for stamps.
+//!
+//! FUENTE-UNICA-S6: `Cierra:` trailers no longer close tickets (the trailer
+//! mechanism is dead: no writer left).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -126,19 +129,6 @@ fn fusion_vacia(repo: &str, sha: &str) -> bool {
         && relay_engine::cierre_main::fusion_vacia(&relay_git::GitCli, Path::new(repo), sha)
 }
 
-/// `Cierra:` tickets in `origin/main` of the app repo (local, no fetch).
-fn trailers_de(gestion: &Path) -> BTreeSet<String> {
-    let casa =
-        relay_core::entorno::agent_relay_dir().unwrap_or_else(|| PathBuf::from(".agent-relay"));
-    let Some(repo) = relay_config::repo_de_registro(gestion, &casa) else {
-        return BTreeSet::new();
-    };
-    let log = relay_git::GitCli
-        .correr(Path::new(&repo), &["log", "origin/main", "--format=%x00%B"])
-        .unwrap_or_default();
-    relay_rules::trailer::tickets_con_cierra(&log)
-}
-
 /// Gather the board once: rows, receipts with `en_main`, launch liveness.
 pub(crate) fn tablero_de(gestion: &Path) -> reunir::Tablero {
     let inbox = gestion.join("inbox");
@@ -234,7 +224,6 @@ pub(crate) fn tablero_de(gestion: &Path) -> reunir::Tablero {
         recibos,
         lanzamientos,
         vivos,
-        trailers: trailers_de(gestion),
     }
 }
 

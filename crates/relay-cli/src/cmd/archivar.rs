@@ -119,8 +119,9 @@ pub fn run(args: &[String]) -> i32 {
         hechos.extend(super::archivar_tableros::directivas(&gestion, seco));
     }
     // FUENTE-UNICA-R4: the receipt prune (`poda_recibos`) is cut with the
-    // projector write cut; the log and durations legs remain.
-    hechos.extend(super::archivar_cola::lanzar_log(&gestion, ahora, seco));
+    // projector write cut; FUENTE-UNICA-S6: the launch-log leg
+    // (`lanzar_log`) is cut with the log write cut. The durations leg
+    // remains.
     hechos.extend(super::archivar_cola::duraciones(&gestion, seco));
     println!(
         "{}",

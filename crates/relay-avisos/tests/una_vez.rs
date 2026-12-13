@@ -302,6 +302,9 @@ fn cadena_roja(mundo: &mut Mundo) {
             head: h,
             actor: a,
             en: e,
+            harness: None,
+            sesion: None,
+            nota: None,
         },
         Evento::EncoladaMerge {
             pedido: id.clone(),

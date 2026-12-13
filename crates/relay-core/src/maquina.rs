@@ -220,6 +220,9 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
             head: head.clone(),
             actor: actor.clone(),
             en: en.clone(),
+            harness: None,
+            sesion: None,
+            nota: None,
         },
         Evento::EncoladaMerge {
             pedido: pedido.clone(),

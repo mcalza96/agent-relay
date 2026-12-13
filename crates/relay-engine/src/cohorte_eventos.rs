@@ -21,7 +21,18 @@ pub fn registrar(
     en: &str,
     hecho: impl Fn(PedidoId, Actor, Instante) -> Evento,
 ) -> Result<usize, String> {
-    let pedidos = recibos::pedidos_de_pr(root, pr);
+    registrar_pedidos(root, &recibos::pedidos_de_pr(root, pr), actor, en, hecho)
+}
+
+/// Builds and records one event per listed order; a step the table
+/// refuses for an order is returned as an error.
+pub fn registrar_pedidos(
+    root: &Path,
+    pedidos: &[String],
+    actor: &str,
+    en: &str,
+    hecho: impl Fn(PedidoId, Actor, Instante) -> Evento,
+) -> Result<usize, String> {
     let ruta = relay_log::ruta_db(root);
     if pedidos.is_empty() || !ruta.is_file() {
         return Ok(0);

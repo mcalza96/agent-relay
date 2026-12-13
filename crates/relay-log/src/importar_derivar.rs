@@ -150,6 +150,11 @@ fn candidates(
             head: head.clone(),
             actor: a(),
             en: t(),
+            // Derived backfill: signer identity is unknown, so it stays
+            // unrecorded (same as `importar_chain.rs`).
+            harness: None,
+            sesion: None,
+            nota: None,
         },
         Evento::EncoladaMerge {
             pedido: p(),

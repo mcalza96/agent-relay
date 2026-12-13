@@ -18,6 +18,7 @@ use std::fmt::Display;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use relay_core::entorno::{Reloj, Sistema};
 use relay_core::estado::{Estado, Pedido};
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{NumeroPr, PedidoId, Sha};
@@ -88,6 +89,10 @@ pub(crate) struct Plan {
     /// (`INSERT OR IGNORE`); archived files never emit events (the live file
     /// or the native projection owns the chain).
     pub(crate) recibos_docs: Vec<ReciboDoc>,
+    /// Session-registry rows backfilled into the `sesiones` table
+    /// (FUENTE-UNICA-S6): the legacy file carries no timestamp, so the
+    /// import time owns `ts`.
+    pub(crate) sesiones: Vec<SesionImportada>,
 }
 
 /// One receipt document for the `recibos` table.
@@ -99,6 +104,16 @@ pub(crate) struct ReciboDoc {
     pub(crate) sufijo: &'static str,
     /// File mtime as `YYYY-MM-DDTHH:MM:SSZ`, the native `ts` shape.
     pub(crate) ts: String,
+}
+
+/// One session-registry row for the `sesiones` table (FUENTE-UNICA-S6).
+#[derive(Debug, Clone)]
+pub(crate) struct SesionImportada {
+    pub(crate) sesion: String,
+    pub(crate) rol: String,
+    pub(crate) hash: Option<String>,
+    pub(crate) buzon: Option<String>,
+    pub(crate) harness: Option<String>,
 }
 
 /// File mtime as `YYYY-MM-DDTHH:MM:SSZ` (same civil-date algorithm as
@@ -237,6 +252,36 @@ pub(crate) fn firma_valida(fila: &Value) -> bool {
         .is_some_and(|rol| rol == "po" || rol == "tecnica")
 }
 
+/// Session-registry lines become `sesiones` rows, upserted by
+/// (`sesion`, `rol`) like the live writer. A row without both keys is
+/// reported, never guessed.
+fn add_sesiones(plan: &mut Plan, registro: &[Linea]) -> Result<(), Error> {
+    for linea in registro {
+        let sesion = texto(&linea.fila, "sesion")
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let rol = texto(&linea.fila, "rol")
+            .map(str::trim)
+            .filter(|r| !r.is_empty());
+        let (Some(sesion), Some(rol)) = (sesion, rol) else {
+            plan.informe.sin_mapear.push(SinMapear {
+                origen: linea.origen.clone(),
+                motivo: "sesión sin sesion o rol".to_string(),
+            });
+            continue;
+        };
+        plan.sesiones.push(SesionImportada {
+            sesion: sesion.to_string(),
+            rol: rol.to_lowercase(),
+            hash: texto(&linea.fila, "hash").map(str::to_string),
+            buzon: texto(&linea.fila, "buzon").map(str::to_string),
+            harness: texto(&linea.fila, "harness").map(str::to_string),
+        });
+        plan.informe.lineas += 1;
+    }
+    Ok(())
+}
+
 /// Signature lines become `Firmada` events over the receipt of their PR.
 fn add_firmas(
     plan: &mut Plan,
@@ -278,6 +323,9 @@ fn add_firmas(
             head: sha,
             actor: actor_de(&linea.fila)?,
             en: instante_de(&linea.fila)?,
+            harness: texto(&linea.fila, "harness").map(str::to_string),
+            sesion: texto(&linea.fila, "sesion").map(str::to_string),
+            nota: texto(&linea.fila, "nota").map(str::to_string),
         };
         plan.lineas.push(Importada {
             origen: linea.origen.clone(),
@@ -383,6 +431,7 @@ fn planificar(raiz_inbox: &Path) -> Result<Plan, Error> {
         &sesiones.join("aprobaciones.jsonl"),
         ".sesiones/aprobaciones.jsonl",
     )?;
+    let registro = lineas(&sesiones.join("registro.jsonl"), ".sesiones/registro.jsonl")?;
     let en_log = ids_en_log(&lanzar.join("log"));
     let mut plan = Plan::default();
     let mut recibos: BTreeMap<String, (Value, String)> = BTreeMap::new();
@@ -474,6 +523,7 @@ fn planificar(raiz_inbox: &Path) -> Result<Plan, Error> {
     }
 
     add_firmas(&mut plan, &firmas, &por_pr)?;
+    add_sesiones(&mut plan, &registro)?;
 
     // Archived receipts: documents only, never events (FUENTE-UNICA-R1).
     // The walk is recursive; the origin names the archive path so reruns
@@ -610,6 +660,21 @@ pub fn importar(base: &mut Connection, raiz_inbox: &Path) -> Result<Informe, Err
         tx.execute(
             "INSERT OR IGNORE INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)",
             params![doc.id, doc.texto, huella, doc.sufijo, doc.ts],
+        )?;
+    }
+    // Backfill the session registry (FUENTE-UNICA-S6): the legacy file
+    // carries no timestamp, so the import owns `ts`; the writer upserts by
+    // (`sesion`, `rol`), so reruns converge.
+    let ahora = Sistema.ahora().as_str().to_string();
+    for sesion in &plan.sesiones {
+        crate::sesiones::registrar(
+            &tx,
+            &sesion.rol,
+            sesion.hash.as_deref().unwrap_or(""),
+            sesion.buzon.as_deref(),
+            sesion.harness.as_deref().unwrap_or(""),
+            &sesion.sesion,
+            &ahora,
         )?;
     }
     tx.commit()?;

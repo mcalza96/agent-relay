@@ -94,13 +94,17 @@ pub fn head_registrado(root: &Path, pr: u64) -> Result<Option<String>, String> {
     crate::register_pr::validacion::head_de_pr(pr, &cabezas)
 }
 
-/// Every signature row of PR `pr` in `<gestion>/.sesiones/aprobaciones.jsonl`.
+/// Every signature row of PR `pr`: the `Firmada` events plus the frozen
+/// file rows, deduped ([`relay_log::firmas_todas`], FUENTE-UNICA-S6).
 #[must_use]
 pub fn firmas_de_pr(gestion: &Path, pr: u64) -> Vec<serde_json::Map<String, serde_json::Value>> {
-    std::fs::read_to_string(gestion.join(".sesiones").join("aprobaciones.jsonl"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(l).ok())
-        .filter(|f| f.get("pr").and_then(serde_json::Value::as_u64) == Some(pr))
+    relay_log::firmas_todas(base_si_hay(&gestion.join("inbox")).as_ref(), gestion)
+        .into_iter()
+        .filter(|f| {
+            f.get("pr")
+                .and_then(|n| n.as_u64().or_else(|| n.as_i64().map(|i| i as u64)))
+                == Some(pr)
+        })
+        .filter_map(|f| f.as_object().cloned())
         .collect()
 }

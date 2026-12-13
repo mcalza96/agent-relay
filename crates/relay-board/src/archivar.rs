@@ -128,8 +128,6 @@ pub fn ruta_archivo(vivo: &Path, nombre: &str, mes: &str) -> PathBuf {
 pub const RETENCION_DIAS: f64 = 7.0;
 /// Terminal receipts that never deliver (`records.FINAL`).
 pub const FINALES: [&str; 4] = ["descartado", "superseded", "dropped", "closed"];
-/// Hours a terminal launch-log line stays live (`LANZAR_LOG_HORAS`).
-pub const LANZAR_LOG_HORAS: f64 = 48.0;
 /// Days a `.blocked` receipt without an archived ticket stays live.
 pub const BLOCKED_DIAS: f64 = 7.0;
 /// Durations kept per test (`frontera.VENTANA_TEST`).
@@ -264,12 +262,14 @@ pub fn epoch_valor(v: &serde_json::Value) -> Option<f64> {
 /// Gate results left the catalog in FUENTE-UNICA-S5: they are events in
 /// `eventos.db`, retained in full, with the window as a query criterion
 /// (`relay_log::gate_rows_since`) instead of a pruned second copy.
-pub const REGISTROS: [(&str, &str, &str); 10] = [
+/// Signatures left it in FUENTE-UNICA-S6 for the same reason: `Firmada`
+/// events in `eventos.db` answer the window (`medir_rojos` takes
+/// `desde`/`hasta`), so the write-dead file is never pruned.
+pub const REGISTROS: [(&str, &str, &str); 9] = [
     ("gate-cola", ".sesiones/gate-cola.jsonl", "encolado_ts"),
     ("metricas", ".sesiones/metricas.jsonl", "fin"),
     ("tokens", ".sesiones/tokens.jsonl", "ts"),
     ("reap", ".sesiones/reap.jsonl", "ts"),
-    ("aprobaciones", ".sesiones/aprobaciones.jsonl", "fecha"),
     ("bloqueos", "inbox/.bloqueos.log", ""),
     ("wake-bloqueos", "inbox/.wake-bloqueos.log", ""),
     ("zombis", "inbox/.zombis-pty.log", ""),

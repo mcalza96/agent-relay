@@ -241,7 +241,7 @@ pub fn ruta_registro(nombre: &str) -> &'static str {
     match nombre {
         "gates" => "eventos.db (gate.finished)",
         "reap" => ".sesiones/reap.jsonl",
-        "aprobaciones" => ".sesiones/aprobaciones.jsonl",
+        "aprobaciones" => "eventos.db (Firmada)",
         "wakes" => "inbox/.wakes.log",
         "bloqueos" => "inbox/.bloqueos.log",
         "wake-bloqueos" => "inbox/.wake-bloqueos.log",

@@ -134,6 +134,18 @@ fn build_event(
             })?,
             actor,
             en: at,
+            harness: data
+                .get("harness")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            sesion: data
+                .get("sesion")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            nota: data
+                .get("nota")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
         }),
         "EncoladaMerge" => Ok(Evento::EncoladaMerge {
             pedido,

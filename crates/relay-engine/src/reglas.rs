@@ -42,7 +42,8 @@ pub trait Mundo {
     }
     /// Head of the open PR (what the motor registers, never the receipt commit).
     fn head_real(&self, proyecto: &str, pr: u64) -> Result<String, Falla>;
-    /// Rows of `.sesiones/aprobaciones.jsonl`.
+    /// Rows of the `Firmada` events (FUENTE-UNICA-S6; the legacy
+    /// `.sesiones/aprobaciones.jsonl` rows as fallback).
     fn firmas(&self) -> Vec<Value>;
     /// Rows of the project's gate book (the recorded gate events); `None` when unreadable.
     fn filas_gate(&self, proyecto: &str) -> Option<Vec<Value>>;
@@ -1163,7 +1164,15 @@ impl<'a> Registrar<'a> {
         }
     }
 
-    /// Closes the open PR of the requests this one superseded.
+    /// Closes the open PR of the requests this one superseded (FUENTE-UNICA-S6,
+    /// M-4733 option A: the single closer, by world transition). Candidates
+    /// come from the pass snapshot, but the mark is re-read fresh: the
+    /// `registrar-pr` relay of this same pass may have marked seconds ago.
+    /// A receipt that only carries the pointer (`superseded_by`) under an
+    /// already-terminal word also qualifies: an order that cannot move
+    /// again is marked by pointer alone, and the open PR check below still
+    /// guards every close. Failures land in `cierre_pr_fallido`, never back
+    /// into the opening.
     fn cerrar_superseded(
         &mut self,
         ctx: &mut Contexto,
@@ -1185,16 +1194,23 @@ impl<'a> Registrar<'a> {
         };
         let mut objetivos = Vec::new();
         for (pid, otro) in self.recibos {
-            if texto(otro, "status") != Some("superseded")
-                || texto(otro, "superseded_by") != Some(id.as_str())
-                || ticket_de_recibo(pid, otro).as_deref() != Some(ticket.as_str())
-            {
+            if ticket_de_recibo(pid, otro).as_deref() != Some(ticket.as_str()) {
                 continue;
             }
             let Some(anterior) = entero(otro, "pr").or_else(|| entero(otro, "pr_abierta")) else {
                 continue;
             };
             if anterior == pr_nueva {
+                continue;
+            }
+            let fresca = crate::receipt_base::show(ctx.inbox, pid);
+            let vista = fresca.as_ref().unwrap_or(otro);
+            if texto(vista, "superseded_by") != Some(id.as_str()) {
+                continue;
+            }
+            let estado = texto(vista, "status").unwrap_or("");
+            if estado != "superseded" && !FINAL.contains(&relay_log::consultas::normalizar(estado))
+            {
                 continue;
             }
             let proyecto = texto(otro, "project")

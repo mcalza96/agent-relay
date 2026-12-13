@@ -11,44 +11,6 @@ use serde_json::Value;
 
 use super::tick::qdir;
 
-/// Last log entries, reading at most the tail of `tope` bytes.
-///
-/// Only recent sessions matter (the notice sentinel dedups by sid), so
-/// cutting at the tail loses nothing operational and bounds the parse loop
-/// that fed the incident. A split first line drops; an overlong line skips.
-fn cola(texto: &str, tope: usize) -> Vec<Value> {
-    let bytes = texto.as_bytes();
-    let crudo: &[u8] = if bytes.len() > tope {
-        let corte = bytes.len() - tope;
-        let inicio = bytes[corte..]
-            .iter()
-            .position(|b| *b == b'\n')
-            .map(|p| corte + p + 1)
-            .unwrap_or(bytes.len());
-        &bytes[inicio.min(bytes.len())..]
-    } else {
-        bytes
-    };
-    let texto = String::from_utf8_lossy(crudo);
-    texto
-        .split('\n')
-        .filter_map(|linea| {
-            let linea = linea.trim();
-            if linea.is_empty() || linea.len() > tope {
-                return None;
-            }
-            let valor: Value = serde_json::from_str(linea).ok()?;
-            if valor.is_object() {
-                Some(valor)
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
-/// The launch log is read from its tail only (TICK-PLAZO).
-const LOG_MAX_BYTES: usize = 256 * 1024;
 /// Sessions already reaped, one per line.
 pub const FALLIDAS: &str = ".failed";
 
@@ -80,13 +42,21 @@ fn texto(e: &Value, k: &str) -> String {
         .to_string()
 }
 
-/// Sessions of the launch log whose last turn failed and were not reaped yet.
+/// Sessions of the launch records whose last turn failed and were not
+/// reaped yet.
 ///
-/// `fallida` is the harness question. Every reaped session is added to
-/// `.failed`, so a death is reported once.
+/// FUENTE-UNICA-S6: the records come from [`relay_log::lanzamientos_todos`]
+/// (table row overlaid on the frozen log line per id), so launches the
+/// retired log append never saw still surface. The 256 KB tail cap died
+/// with the frozen log: it bounded the parse of a file that no longer
+/// grows. `fallida` is the harness question. Every reaped session is added
+/// to `.failed`, so a death is reported once.
 pub fn muertos(root: &Path, fallida: &dyn Fn(&str) -> Option<String>) -> Vec<Muerto> {
     let q = qdir(root);
-    let log = std::fs::read_to_string(q.join("log")).unwrap_or_default();
+    let registros = relay_log::lanzamientos_todos(
+        relay_log::connect_if_present(&relay_log::ruta_db(root)).as_ref(),
+        root,
+    );
     let marca = q.join(FALLIDAS);
     let mut vistas: BTreeSet<String> = std::fs::read_to_string(&marca)
         .unwrap_or_default()
@@ -94,7 +64,7 @@ pub fn muertos(root: &Path, fallida: &dyn Fn(&str) -> Option<String>) -> Vec<Mue
         .map(|l| l.trim().to_string())
         .collect();
     let mut out = Vec::new();
-    for e in cola(&log, LOG_MAX_BYTES) {
+    for e in registros {
         let Some(sesion) = e
             .get("session")
             .and_then(Value::as_str)
@@ -121,24 +91,4 @@ pub fn muertos(root: &Path, fallida: &dyn Fn(&str) -> Option<String>) -> Vec<Mue
         let _ = std::fs::write(&marca, cuerpo);
     }
     out
-}
-
-#[cfg(test)]
-mod pruebas_cola {
-    use super::*;
-
-    #[test]
-    fn tail_reads_only_the_last_objects_within_the_cap() {
-        let texto = "{\"a\":1}\nno-json\n[1,2]\n{\"b\":2}\n";
-        let valores = cola(texto, 4096);
-        assert_eq!(valores.len(), 2);
-        assert_eq!(valores[0]["a"], 1);
-        assert_eq!(valores[1]["b"], 2);
-        // Over the cap only the tail survives; the split first line drops.
-        let largo = format!("{}\n{texto}", "x".repeat(100));
-        let valores = cola(&largo, 40);
-        assert!(valores.iter().all(|v| v.is_object()));
-        assert_eq!(valores.len(), 2);
-        assert!(cola("", 4096).is_empty());
-    }
 }

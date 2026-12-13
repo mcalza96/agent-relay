@@ -12,22 +12,14 @@ use super::tickets::es_sin_entrega;
 /// Raw queue entries come from `relay_log::queue_at` (FUENTE-UNICA-S2
 /// item 4c deleted the `leer_cola` wrapper here): table queue rows
 /// unioned with the live files by id, inside `relay-log`.
-/// Launch log records (`inbox/.lanzar/log`, one JSON per line).
+/// Launch records come from [`relay_log::lanzamientos_todos`] (FUENTE-UNICA-S6):
+/// the table row overlaid on the frozen log line per id, so a writer-created
+/// base missing the legacy rows still sees the file's launch fields.
 pub fn leer_registro(root: &Path) -> Vec<serde_json::Value> {
-    let mut out = Vec::new();
-    let texto = match std::fs::read_to_string(root.join(".lanzar").join("log")) {
-        Ok(t) => t,
-        Err(_) => return out,
-    };
-    for linea in texto.lines() {
-        if linea.trim().is_empty() {
-            continue;
-        }
-        if let Ok(serde_json::Value::Object(_)) = serde_json::from_str::<serde_json::Value>(linea) {
-            out.push(serde_json::from_str(linea).unwrap_or(serde_json::Value::Null));
-        }
-    }
-    out
+    relay_log::lanzamientos_todos(
+        relay_log::connect_if_present(&relay_log::ruta_db(root)).as_ref(),
+        root,
+    )
 }
 
 // RUST-66 (3a/2): the receipt walk lives in relay-request::recibos so the

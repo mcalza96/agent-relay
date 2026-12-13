@@ -139,11 +139,12 @@ pub fn procesados(root: &Path) -> BTreeSet<String> {
 }
 
 fn firmas(gestion: &Path) -> Vec<Value> {
-    std::fs::read_to_string(gestion.join(".sesiones/aprobaciones.jsonl"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .collect()
+    // FUENTE-UNICA-S6: the `Firmada` events plus the frozen file rows,
+    // deduped ([`relay_log::firmas_todas`]).
+    relay_log::firmas_todas(
+        relay_log::connect_if_present(&relay_log::ruta_db(&gestion.join("inbox"))).as_ref(),
+        gestion,
+    )
 }
 
 fn firmado_de(firmas: &[Value], pr: &Value) -> bool {
@@ -153,7 +154,8 @@ fn firmado_de(firmas: &[Value], pr: &Value) -> bool {
     })
 }
 
-/// The PR carries the role signature in `gestion/.sesiones/aprobaciones.jsonl`.
+/// The PR carries the role signature: the `Firmada` events first, the
+/// legacy `gestion/.sesiones/aprobaciones.jsonl` rows as fallback.
 #[must_use]
 pub fn firmado(gestion: &Path, pr: &Value) -> bool {
     firmado_de(&firmas(gestion), pr)

@@ -186,6 +186,9 @@ fn construir(sut: &Pedido, paso: &Paso, f: &Fijos) -> Evento {
             head: head_actual,
             actor,
             en,
+            harness: None,
+            sesion: None,
+            nota: None,
         },
         Paso::Encolar => Evento::EncoladaMerge { pedido, actor, en },
         Paso::Mergar => Evento::Mergeada { pedido, actor, en },
@@ -242,6 +245,9 @@ fn construir(sut: &Pedido, paso: &Paso, f: &Fijos) -> Evento {
             head: f.head_b.clone(),
             actor,
             en,
+            harness: None,
+            sesion: None,
+            nota: None,
         },
     }
 }

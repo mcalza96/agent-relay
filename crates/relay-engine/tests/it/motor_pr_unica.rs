@@ -1,8 +1,15 @@
 //! PR-UNICA-POR-CABEZA in the motor's `asegurar` (RUST-65): at most one open PR per
 //! ticket or head. The forge is `relay_core::testkit::FalsoGitHub`: no network, no git.
+//!
+//! FUENTE-UNICA-S6 (M-4733, option A, record-then-execute): opening never
+//! closes. The superseded attempt is marked (`superseded_by` on its
+//! receipt) and the single closer (`Registrar::cerrar_superseded`, by world
+//! transition) closes its PR later. A dead forge on this path is
+//! impossible: there is no forge call to fail.
 #![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use relay_core::testkit::github::FalsoGitHub;
 use relay_engine::avanzar::Falla;
@@ -60,7 +67,47 @@ fn recibo(pid: &str, ticket: &str, estado: &str) -> (String, Value) {
     )
 }
 
+/// A throwaway inbox with the given receipts staged as native rows, so the
+/// mark has a document to land on.
+struct Caja {
+    _d: tempfile::TempDir,
+    root: PathBuf,
+}
+
+fn caja(entradas: &[(&str, &str, &str)]) -> Caja {
+    let d = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(d.path()).unwrap();
+    let root = base.join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    for &(id, ticket, estado) in entradas {
+        let pid = relay_core::ids::PedidoId::nuevo(id).unwrap();
+        let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
+        let datos = json!({
+            "id": id, "status": estado, "ticket": ticket,
+            "branch": rama(id),
+            "_sufijo": ".delivery", "_ruta": ruta.to_string_lossy(),
+        });
+        let mut base_db = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+        relay_log::importar_recibo(
+            &mut base_db,
+            &root,
+            &pid,
+            &datos,
+            "2026-12-10T00:00:00Z",
+            "dev-test",
+            &format!("pr-unica/{id}#1"),
+        )
+        .unwrap();
+    }
+    Caja { _d: d, root }
+}
+
+fn marca(root: &Path, id: &str) -> Value {
+    relay_log::receipt_at(root, id).unwrap()
+}
+
 fn abrir(
+    root: &Path,
     gh: &mut FalsoGitHub,
     recibos: &[(String, Value)],
     entradas: &BTreeMap<String, Value>,
@@ -75,7 +122,7 @@ fn abrir(
         pedidos: &pedidos,
         es_linea: false,
     };
-    abrir_o_reusar(gh, &o, None, recibos, entradas)
+    abrir_o_reusar(gh, root, &o, None, recibos, entradas)
 }
 
 fn error(r: Result<(u64, String), Falla>) -> String {
@@ -86,7 +133,10 @@ fn error(r: Result<(u64, String), Falla>) -> String {
 }
 
 #[test]
-fn relanzamiento_cierra_la_pr_del_superseded_y_abre_una() {
+fn relanzamiento_marca_al_superseded_y_abre_sin_cerrar() {
+    // M-4733 option A: the old PR stays open here; the attempt is marked and
+    // the single closer retires 625 later, by world transition.
+    let c = caja(&[(A, TICKET, "superseded"), (B, TICKET, "delivered")]);
     let mut gh = forja(&[pull(625, &rama(A), HEAD_A)]);
     let ent = entradas(&[(A, TICKET), (B, TICKET)]);
     let recibos = [
@@ -94,19 +144,22 @@ fn relanzamiento_cierra_la_pr_del_superseded_y_abre_una() {
         recibo(B, TICKET, "delivered"),
     ];
     assert_eq!(
-        abrir(&mut gh, &recibos, &ent).unwrap(),
+        abrir(&c.root, &mut gh, &recibos, &ent).unwrap(),
         (631, HEAD_B.into())
     );
-    assert_eq!(gh.cerradas, vec![625]);
+    assert!(gh.cerradas.is_empty());
     assert_eq!(gh.creadas, vec![("main".into(), rama(B))]);
+    let d = marca(&c.root, A);
+    assert_eq!(d["superseded_by"], json!(B));
 }
 
 #[test]
 fn misma_rama_se_reutiliza_sin_crear_ni_cerrar() {
+    let c = caja(&[(B, TICKET, "delivered")]);
     let mut gh = forja(&[pull(631, &rama(B), HEAD_B)]);
     let ent = entradas(&[(B, TICKET)]);
     assert_eq!(
-        abrir(&mut gh, &[recibo(B, TICKET, "delivered")], &ent).unwrap(),
+        abrir(&c.root, &mut gh, &[recibo(B, TICKET, "delivered")], &ent).unwrap(),
         (631, HEAD_B.into())
     );
     assert!(gh.creadas.is_empty() && gh.cerradas.is_empty());
@@ -114,51 +167,69 @@ fn misma_rama_se_reutiliza_sin_crear_ni_cerrar() {
 
 #[test]
 fn otro_pedido_vivo_o_lanzado_sin_recibo_rechaza_y_no_crea() {
-    for recibos in [vec![recibo(A, TICKET, "delivered")], vec![]] {
+    for (ids, recibos) in [
+        (
+            vec![(A, TICKET, "delivered")],
+            vec![recibo(A, TICKET, "delivered")],
+        ),
+        (vec![], vec![]),
+    ] {
+        let c = caja(&ids);
         let mut gh = forja(&[pull(625, &rama(A), HEAD_A)]);
         let ent = entradas(&[(A, TICKET), (B, TICKET)]);
-        let texto = error(abrir(&mut gh, &recibos, &ent));
+        let texto = error(abrir(&c.root, &mut gh, &recibos, &ent));
         assert!(texto.contains("#625") && texto.contains(A), "{texto}");
         assert!(gh.creadas.is_empty() && gh.cerradas.is_empty());
     }
 }
 
 #[test]
-fn fallo_al_cerrar_no_abre_la_nueva() {
+fn forja_caida_no_bloquea_la_apertura() {
+    // M-4733 option A rationale: opening marks, it never closes, so a dead
+    // forge cannot stop the new PR. The scripted close failure below is
+    // never even attempted.
+    let c = caja(&[(A, TICKET, "superseded")]);
     let mut gh = forja(&[pull(625, &rama(A), HEAD_A)]).con("pr close 625", Err("gh: red caída"));
     let ent = entradas(&[(A, TICKET), (B, TICKET)]);
-    let texto = error(abrir(&mut gh, &[recibo(A, TICKET, "superseded")], &ent));
-    assert!(texto.contains("no se abre otra PR"), "{texto}");
-    assert!(gh.creadas.is_empty());
+    assert_eq!(
+        abrir(&c.root, &mut gh, &[recibo(A, TICKET, "superseded")], &ent).unwrap(),
+        (631, HEAD_B.into())
+    );
+    assert!(gh.cerradas.is_empty());
+    assert_eq!(marca(&c.root, A)["superseded_by"], json!(B));
 }
 
 #[test]
-fn rechazo_con_dos_ajenas_no_cierra_ninguna() {
+fn rechazo_con_dos_ajenas_no_marca_ninguna() {
+    let c = caja(&[(A, TICKET, "superseded"), (C, TICKET, "delivered")]);
     let mut gh = forja(&[pull(625, &rama(A), HEAD_A), pull(627, &rama(C), HEAD_A)]);
     let ent = entradas(&[(A, TICKET), (B, TICKET), (C, TICKET)]);
     let recibos = [
         recibo(A, TICKET, "superseded"),
         recibo(C, TICKET, "delivered"),
     ];
-    let texto = error(abrir(&mut gh, &recibos, &ent));
+    let texto = error(abrir(&c.root, &mut gh, &recibos, &ent));
     assert!(texto.contains("#627"), "{texto}");
     assert!(gh.cerradas.is_empty() && gh.creadas.is_empty());
+    assert!(marca(&c.root, A).get("superseded_by").is_none());
 }
 
 #[test]
 fn misma_cabeza_de_rama_desconocida_rechaza() {
+    let c = caja(&[]);
     let mut gh = forja(&[pull(700, "feature/ajena", HEAD_B)]);
-    let texto = error(abrir(&mut gh, &[], &entradas(&[(B, TICKET)])));
+    let texto = error(abrir(&c.root, &mut gh, &[], &entradas(&[(B, TICKET)])));
     assert!(texto.contains("ya tiene la cabeza"), "{texto}");
     assert!(gh.creadas.is_empty());
 }
 
 #[test]
 fn otro_ticket_no_se_toca() {
+    let c = caja(&[(D, "OTRO", "delivered")]);
     let mut gh = forja(&[pull(625, &rama(D), HEAD_D)]);
     let ent = entradas(&[(B, TICKET), (D, "OTRO")]);
     assert_eq!(
-        abrir(&mut gh, &[recibo(D, "OTRO", "delivered")], &ent)
+        abrir(&c.root, &mut gh, &[recibo(D, "OTRO", "delivered")], &ent)
             .unwrap()
             .0,
         631
@@ -169,6 +240,7 @@ fn otro_ticket_no_se_toca() {
 #[test]
 fn linea_con_pr_registrada_no_consulta_la_forja() {
     // No pulls answer scripted: any listing would fail closed.
+    let c = caja(&[]);
     let mut gh = FalsoGitHub::default();
     let pedidos = vec![(B.to_string(), TICKET.to_string(), HEAD_B.to_string())];
     let o = Objetivo {
@@ -181,6 +253,7 @@ fn linea_con_pr_registrada_no_consulta_la_forja() {
     };
     let r = abrir_o_reusar(
         &mut gh,
+        &c.root,
         &o,
         Some((17, HEAD_B.into())),
         &[],
@@ -191,23 +264,32 @@ fn linea_con_pr_registrada_no_consulta_la_forja() {
 }
 
 #[test]
-fn descartado_tambien_se_retira() {
+fn descartado_solo_gana_el_puntero_y_abre() {
+    // M-4733 option A: an already-discarded attempt cannot move again, but
+    // its open PR must still retire — so it gains the pointer alone, and
+    // the single closer finds it by `superseded_by`.
+    let c = caja(&[(A, TICKET, "descartado")]);
     let mut gh = forja(&[pull(625, &rama(A), HEAD_A)]);
     let ent = entradas(&[(A, TICKET), (B, TICKET)]);
     let recibos = [recibo(A, TICKET, "descartado")];
-    assert_eq!(abrir(&mut gh, &recibos, &ent).unwrap().0, 631);
-    assert_eq!(gh.cerradas, vec![625]);
+    assert_eq!(abrir(&c.root, &mut gh, &recibos, &ent).unwrap().0, 631);
+    assert!(gh.cerradas.is_empty());
+    let d = marca(&c.root, A);
+    assert_eq!(d["status"], json!("descartado"));
+    assert_eq!(d["superseded_by"], json!(B));
 }
 
 #[test]
-fn pr_propia_existente_tambien_retira_la_anterior() {
+fn pr_propia_existente_reutiliza_y_marca_la_anterior() {
+    let c = caja(&[(A, TICKET, "superseded")]);
     let mut gh = forja(&[pull(625, &rama(A), HEAD_A), pull(631, &rama(B), HEAD_B)]);
     let ent = entradas(&[(A, TICKET), (B, TICKET)]);
     let recibos = [recibo(A, TICKET, "superseded")];
     assert_eq!(
-        abrir(&mut gh, &recibos, &ent).unwrap(),
+        abrir(&c.root, &mut gh, &recibos, &ent).unwrap(),
         (631, HEAD_B.into())
     );
-    assert_eq!(gh.cerradas, vec![625]);
+    assert!(gh.cerradas.is_empty());
     assert!(gh.creadas.is_empty());
+    assert_eq!(marca(&c.root, A)["superseded_by"], json!(B));
 }

@@ -1,16 +1,67 @@
 //! PR-UNICA-POR-CABEZA (port of `open_pr.exigir_unica`), shared by the
 //! motor (`motor_real::abrir_o_reusar`) and `registrar-pr` (`registro_pr`).
+//!
+//! FUENTE-UNICA-S6 (M-4733, option A, record-then-execute): no close lives
+//! here. `exigir_unica` only names the superseded attempts; each one's
+//! receipt is marked `superseded` by a machine transition (like
+//! `encolar::superseder`), and the single closer —
+//! `Registrar::cerrar_superseded`, by world transition — closes their PRs
+//! later. A close failure lands in `cierre_pr_fallido`; opening never waits
+//! on a dead forge because no forge call happens on this path.
 
 use crate::avanzar::{texto, Falla};
 use crate::motor_real::{recibo_lite, tickets_por_id, Objetivo};
-use relay_core::GitHub;
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Marks the superseded attempt so the single closer finds it
+/// (`Registrar::cerrar_superseded` matches `superseded_by`): a machine
+/// transition to `superseded` naming the superseding order. An order
+/// already terminal under another word cannot move again, so it only
+/// gains the pointer (both shapes feed the closer); either way the mark
+/// lands and opening never fails because of it.
+fn marcar_superado(root: &Path, pedido: &str, nombre: &str) -> Result<(), String> {
+    let causa = format!("reemplazado por el pedido {nombre} (PR-UNICA-POR-CABEZA)");
+    let pid = relay_core::ids::PedidoId::nuevo(pedido).map_err(|e| e.to_string())?;
+    // Terminal by either witness: the stored projection or the receipt
+    // status itself (the writer guards on the status word, so a discarded
+    // attempt with no projection row yet is still final). A terminal order
+    // cannot move again: it only gains the pointer, which is exactly what
+    // the single closer matches on.
+    let terminal = relay_log::connect_if_present(&relay_log::ruta_db(root))
+        .and_then(|base| relay_log::proyeccion::leer(&base, &pid).ok().flatten())
+        .is_some_and(|p| {
+            matches!(
+                p.estado(),
+                relay_core::estado::Estado::Descartado
+                    | relay_core::estado::Estado::Caido
+                    | relay_core::estado::Estado::Detenido
+                    | relay_core::estado::Estado::Cerrado
+                    | relay_core::estado::Estado::Mergeado
+            )
+        })
+        || relay_log::receipt_at(root, pedido)
+            .and_then(|d| d.get("status").and_then(Value::as_str).map(str::to_string))
+            .is_some_and(|e| relay_request::recibo_escritor::rechazar(Some(&e), None).is_some());
+    let mut datos = Map::new();
+    datos.insert("superseded_by".into(), json!(nombre));
+    datos.insert("causa".into(), json!(causa));
+    let cambio = relay_request::recibo_escritor::Cambio {
+        a: (!terminal).then(|| "superseded".to_string()),
+        datos,
+        ..Default::default()
+    };
+    relay_request::recibo_escritor::actualizar(root, pedido, &cambio, "pr-unica")?;
+    Ok(())
+}
 
 /// PR-UNICA-POR-CABEZA (port of `open_pr.exigir_unica`): the other open PRs
-/// of the same ticket and head are closed; a failed close stops here.
+/// of the same ticket and head are marked superseded; the single closer
+/// executes the close later, so a failed mark or a dead forge never stops
+/// the opening here.
 pub fn exigir_unica_cabeza(
-    gh: &mut (impl GitHub + ?Sized),
+    root: &Path,
     o: &Objetivo,
     pulls: &[relay_git::PullResumida],
     recibos: &[(String, Value)],
@@ -53,20 +104,8 @@ pub fn exigir_unica_cabeza(
     );
     let cierres = relay_request::register_pr::exigir_unica(&ajenas, &ticket, o.sha, propia)
         .map_err(Falla::Error)?;
-    for relay_request::register_pr::DecisionAjenas::Cerrar { pr, pedido } in cierres {
-        gh.cerrar_pr(
-            o.proyecto,
-            pr,
-            &format!(
-                "reemplazada por el pedido {} (PR-UNICA-POR-CABEZA)",
-                o.nombre
-            ),
-        )
-        .map_err(|e| {
-            Falla::Error(format!(
-                "no se pudo cerrar la PR #{pr} del pedido {pedido}: {e}; no se abre otra PR"
-            ))
-        })?;
+    for relay_request::register_pr::DecisionAjenas::Supersede { pr: _, pedido } in cierres {
+        marcar_superado(root, &pedido, o.nombre).map_err(Falla::Error)?;
     }
     Ok(())
 }

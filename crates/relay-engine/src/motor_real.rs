@@ -47,15 +47,6 @@ pub fn falla_forja(detalle: String) -> Falla {
     }
 }
 
-fn leer_jsonl(ruta: &Path) -> Vec<Value> {
-    std::fs::read_to_string(ruta)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(Value::is_object)
-        .collect()
-}
-
 fn mismo_repo(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
@@ -73,7 +64,9 @@ pub struct MundoReal<'a> {
     abiertas: RefCell<BTreeMap<String, Option<BTreeSet<u64>>>>,
     /// Gate event rows per project, read once per tick.
     gates: RefCell<BTreeMap<String, Option<Vec<Value>>>>,
-    /// `aprobaciones.jsonl` rows, read once per tick.
+    /// Signature rows: the `Firmada` events first
+    /// (FUENTE-UNICA-S6; backfilled from the file on import), the legacy
+    /// file rows as fallback. Read once per tick.
     firmas_cache: RefCell<Option<Vec<Value>>>,
     /// Quiet-PR tope per project, in seconds.
     tope_quieta: RefCell<BTreeMap<String, f64>>,
@@ -230,6 +223,7 @@ pub struct Objetivo<'a> {
 /// a failed close opens nothing), else create the PR. One pull listing at most.
 pub fn abrir_o_reusar(
     gh: &mut impl GitHub,
+    inbox: &Path,
     o: &Objetivo,
     registrada: Option<(u64, String)>,
     recibos: &[(String, Value)],
@@ -249,7 +243,7 @@ pub fn abrir_o_reusar(
     };
     if !o.es_linea {
         crate::pr_unica::exigir_unica_cabeza(
-            gh,
+            inbox,
             o,
             &pulls,
             recibos,
@@ -438,7 +432,13 @@ impl Mundo for MundoReal<'_> {
         if let Some(filas) = self.firmas_cache.borrow().clone() {
             return filas;
         }
-        let filas = leer_jsonl(&self.gestion().join(".sesiones").join("aprobaciones.jsonl"));
+        // FUENTE-UNICA-S6: the `Firmada` events plus the frozen file rows,
+        // deduped ([`relay_log::firmas_todas`]).
+        let gestion = self.gestion();
+        let filas = relay_log::firmas_todas(
+            relay_log::connect_if_present(&relay_log::ruta_db(&gestion.join("inbox"))).as_ref(),
+            &gestion,
+        );
         *self.firmas_cache.borrow_mut() = Some(filas.clone());
         filas
     }
@@ -504,6 +504,7 @@ impl Mundo for MundoReal<'_> {
         };
         let (pr, sha) = abrir_o_reusar(
             &mut relay_git::GhCli,
+            &self.inbox,
             &objetivo,
             registrada,
             recibos,

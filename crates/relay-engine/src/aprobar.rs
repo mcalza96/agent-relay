@@ -20,7 +20,6 @@ use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::recibos;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
-use std::io::Write;
 use std::path::Path;
 
 /// One `aprobar` call.
@@ -193,6 +192,16 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     {
         return Err("--sha debe ser un SHA completo de 40 caracteres hexadecimales".to_string());
     }
+    // FUENTE-UNICA-S6: the signature event is the only record (the
+    // `.sesiones/aprobaciones.jsonl` append is cut). Import the legacy files
+    // first, before anything below creates the base: otherwise the writers
+    // below (`sellar_candados`, the registrar) land on an empty base and a
+    // file-only checkout would lose the signature instead of recording it.
+    let ruta_db = relay_log::ruta_db(a.root);
+    if !ruta_db.is_file() {
+        let mut base = relay_log::conectar(&ruta_db).map_err(|e| e.to_string())?;
+        relay_log::importar(&mut base, a.root).map_err(|e| e.to_string())?;
+    }
     if a.sin_preview {
         sin_preview_de_pr(a)?;
     }
@@ -251,24 +260,40 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         .and_then(Value::as_str)
         .unwrap_or("po")
         .to_string();
-    crate::cohorte_eventos::registrar(a.root, a.pr, &actor, &fecha, |pedido, actor, en| {
-        relay_core::evento::Evento::Firmada {
-            pedido,
-            head: head.clone(),
-            actor,
-            en,
+    // The cohort gate (`cohorte_eventos::registrar`) no longer applies: its
+    // "untouched legacy path" WAS the file. The signature records natively
+    // for every projected order of the PR, fail-closed on machine rejection.
+    {
+        let mut base = relay_log::conectar(&ruta_db).map_err(|e| e.to_string())?;
+        for id in recibos::pedidos_de_pr(a.root, a.pr) {
+            let pid = relay_core::ids::PedidoId::nuevo(&id).map_err(|e| e.to_string())?;
+            // Idempotent re-sign: an order already queued past the signature
+            // for this head keeps its coverage. Recording again would fail
+            // closed (`Firmada` only walks from `PrAbierta`/`Firmada`), while
+            // the requeue step below still reports the live row. Past the
+            // signature the policy is necessarily complete (the merge only
+            // queued on a satisfied policy), so skipping loses no signer.
+            let cubierta = relay_log::proyeccion::leer(&base, &pid)
+                .map_err(|e| e.to_string())?
+                .is_some_and(|p| *p.estado() == relay_core::estado::Estado::EnColaMerge)
+                && relay_log::firmada_cubre(&base, &id, a.sha).map_err(|e| e.to_string())?;
+            if cubierta {
+                continue;
+            }
+            let evento = relay_core::evento::Evento::Firmada {
+                pedido: pid,
+                head: head.clone(),
+                actor: relay_core::evento::Actor::nuevo(&actor).map_err(|e| e.to_string())?,
+                en: relay_core::evento::Instante::nuevo(&fecha).map_err(|e| e.to_string())?,
+                harness: firma.as_ref().map(|(h, _)| h.clone()),
+                sesion: firma.as_ref().map(|(_, s)| s.clone()),
+                nota: a.nota.filter(|n| !n.is_empty()).map(str::to_string),
+            };
+            let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
+            relay_log::registrar(&mut base, &evento, &format!("aprobar:{id}#{n}"), None)
+                .map_err(|e| format!("{id}: {e}"))?;
         }
-    })?;
-    let ruta = gestion.join(".sesiones/aprobaciones.jsonl");
-    if let Some(dir) = ruta.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&ruta)
-        .map_err(|e| format!("{}: {e}", ruta.display()))?;
-    writeln!(f, "{}", Value::Object(fila.clone())).map_err(|e| e.to_string())?;
     // FIRMA-REENCOLA-MERGE: the signature may land after the merge already
     // failed for lack of it. The queue row of this PR and head decides in
     // the same step: a wait or red for lack of signature goes back to the

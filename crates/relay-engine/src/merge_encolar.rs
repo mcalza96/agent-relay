@@ -228,14 +228,35 @@ pub fn encolar_merge(e: &Encargo) -> Result<Salida, String> {
     // verified above from the approvals): record it if the typed walk has
     // not got it yet — idempotent when `aprobar` recorded it first.
     let head_sha = relay_core::ids::Sha::nuevo(head).map_err(|e| e.to_string())?;
-    crate::cohorte_eventos::registrar(p.root, p.pr, quien, &ahora, |pedido, actor, en| {
-        relay_core::evento::Evento::Firmada {
-            pedido,
-            head: head_sha.clone(),
-            actor,
-            en,
-        }
-    })?;
+    // FUENTE-UNICA-S6: one signature, one event. `aprobar` already covers
+    // the walk when it signed first, so ensuring again would only stack a
+    // redundant row; the uncovered orders still get their event below.
+    let todos = relay_request::recibos::pedidos_de_pr(p.root, p.pr);
+    let faltan: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(p.root)) {
+        Some(base) => todos
+            .into_iter()
+            .filter(|id| !relay_log::firmada_cubre(&base, id, head).unwrap_or(false))
+            .collect(),
+        None => todos,
+    };
+    crate::cohorte_eventos::registrar_pedidos(
+        p.root,
+        &faltan,
+        quien,
+        &ahora,
+        |pedido, actor, en| {
+            relay_core::evento::Evento::Firmada {
+                pedido,
+                head: head_sha.clone(),
+                actor,
+                en,
+                // Seeded from the approvals file: signer identity is unrecorded.
+                harness: None,
+                sesion: None,
+                nota: None,
+            }
+        },
+    )?;
     crate::cohorte_eventos::registrar(p.root, p.pr, quien, &ahora, |pedido, actor, en| {
         relay_core::evento::Evento::EncoladaMerge { pedido, actor, en }
     })?;

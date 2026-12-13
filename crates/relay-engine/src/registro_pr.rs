@@ -96,10 +96,8 @@ fn unica(r: &mut Registro<'_>, entry: &Value) -> Result<(), String> {
         pedidos: &pedidos,
         es_linea: false,
     };
-    exigir_unica_cabeza(&mut *r.forja, &o, &pulls, &recibos, &entradas, Some(r.pr)).map_err(|f| {
-        match f {
-            crate::avanzar::Falla::Error(m) | crate::avanzar::Falla::Espera { motivo: m, .. } => m,
-        }
+    exigir_unica_cabeza(r.root, &o, &pulls, &recibos, &entradas, Some(r.pr)).map_err(|f| match f {
+        crate::avanzar::Falla::Error(m) | crate::avanzar::Falla::Espera { motivo: m, .. } => m,
     })
 }
 

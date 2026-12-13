@@ -14,18 +14,15 @@ use super::destinatario::dev_vivo;
 use super::destinatario::{
     alias_de_rol, error, es_terminal, nombres_validos, registro, Lanzamiento,
 };
-/// Launch records of `inbox/.lanzar/log`; broken lines are skipped.
+/// Launch records ([`relay_log::lanzamientos_todos`], FUENTE-UNICA-S6):
+/// the table row overlaid on the frozen log line per id; broken lines are
+/// skipped, like Python.
 pub fn lanzamientos_de(inbox: &Path) -> Vec<Lanzamiento> {
     let mut salida = Vec::new();
-    let texto = std::fs::read_to_string(inbox.join(".lanzar/log")).unwrap_or_default();
-    for linea in texto.lines() {
-        let linea = linea.trim();
-        if linea.is_empty() {
-            continue;
-        }
-        let Ok(valor): Result<Value, _> = serde_json::from_str(linea) else {
-            continue;
-        };
+    for valor in relay_log::lanzamientos_todos(
+        relay_log::connect_if_present(&relay_log::ruta_db(inbox)).as_ref(),
+        inbox,
+    ) {
         if !valor.is_object() {
             continue;
         }

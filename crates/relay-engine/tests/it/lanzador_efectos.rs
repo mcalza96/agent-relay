@@ -183,15 +183,13 @@ fn recording_a_session_logs_it_once_takes_the_receipt_and_refuses_a_second_sessi
     .unwrap();
     let e = serde_json::json!({"id": "P1", "ticket": "T", "pm": "PM-a", "_path": claim.to_str().unwrap(), "branch": "dev/P1", "base": "b".repeat(40)});
     registrar(&root, &e, "ses_1", "opencode", "2026-12-08T10:00:00-03:00").unwrap();
-    let log = std::fs::read_to_string(q.join("log")).unwrap();
-    assert_eq!(log.lines().count(), 1);
-    assert!(
-        log.contains("\"session\":\"ses_1\"")
-            && log.contains("\"harness\":\"opencode\"")
-            && !log.contains("_path")
-    );
+    // FUENTE-UNICA-S6: the log append is cut; the receipt carries the
+    // session, so the launch record lives in the `recibos` table. (The
+    // `sesiones` registry row needs a project tree hash; this fixture has
+    // none, so only the receipt row is asserted here — the registry row is
+    // covered in `fuente_unica_s6`.)
+    assert!(!q.join("log").exists());
     assert!(!claim.exists());
-    // FUENTE-UNICA-R4: registrar projects the row only.
     let base = relay_log::connect_if_present(&relay_log::ruta_db(&root)).unwrap();
     let pid_ef = relay_core::ids::PedidoId::nuevo("P1").unwrap();
     let docs_ef = relay_log::mostrar_recibos(Some(&base), &root, &[pid_ef]).unwrap();
