@@ -11,6 +11,7 @@ use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 /// Fields that change what was checked (`_CAMPOS_GATEADOS`).
@@ -48,7 +49,93 @@ fn corto(s: &str) -> &str {
     s.get(..12).unwrap_or(s)
 }
 
-/// Foreign requests that already register `pr` (same line is not foreign).
+fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v.get(k).and_then(Value::as_str).filter(|t| !t.is_empty())
+}
+
+/// The ticket of a launch record: its `ticket` field, else the id prefix
+/// (`<ticket>--<pm>--<stamp>`).
+fn ticket_de(v: &Value) -> Option<String> {
+    texto(v, "ticket")
+        .map(str::to_string)
+        .or_else(|| texto(v, "id").map(|i| i.split("--").next().unwrap_or(i).to_string()))
+}
+
+/// Requests `id` relaunched, transitively, through what the launcher
+/// already writes: the `superseded_by` pointer a superseded predecessor
+/// carries, and the same-ticket requests launched before a `--retry`
+/// (those are the `previos` the relaunch superseded or kept). Fail-closed:
+/// a request with no such link has no ancestors.
+pub fn antecesores(root: &Path, id: &str) -> Vec<String> {
+    let registros = crate::proyeccion::recibos::leer_registro(root);
+    let mut orden: Vec<Value> = Vec::new();
+    let mut posicion: BTreeMap<String, usize> = BTreeMap::new();
+    for e in registros {
+        let Some(pid) = texto(&e, "id").map(str::to_string) else {
+            continue;
+        };
+        if let std::collections::btree_map::Entry::Vacant(v) = posicion.entry(pid) {
+            v.insert(orden.len());
+            orden.push(e);
+        }
+    }
+    // Reverse `superseded_by`: successor -> predecessors it superseded.
+    let mut por_sucesor: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (pid, doc) in crate::receipt_base::deliveries(root) {
+        if let Some(sucesor) = texto(&doc, "superseded_by") {
+            por_sucesor
+                .entry(sucesor.to_string())
+                .or_default()
+                .push(pid);
+        }
+    }
+    let mut vistos: BTreeSet<String> = [id.to_string()].into_iter().collect();
+    let mut cola: VecDeque<String> = [id.to_string()].into_iter().collect();
+    while let Some(actual) = cola.pop_front() {
+        for previo in por_sucesor.get(&actual).cloned().unwrap_or_default() {
+            if vistos.insert(previo.clone()) {
+                cola.push_back(previo);
+            }
+        }
+        let Some(&pos) = posicion.get(&actual) else {
+            continue;
+        };
+        let registro = &orden[pos];
+        if registro.get("retry").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        let Some(ticket) = ticket_de(registro) else {
+            continue;
+        };
+        for previo in &orden[..pos] {
+            if ticket_de(previo).as_deref() != Some(ticket.as_str()) {
+                continue;
+            }
+            if let Some(pid) = texto(previo, "id").map(str::to_string) {
+                if vistos.insert(pid.clone()) {
+                    cola.push_back(pid);
+                }
+            }
+        }
+    }
+    vistos.remove(id);
+    // Launch order first (only records the launcher wrote).
+    let en_orden: Vec<String> = orden
+        .iter()
+        .filter_map(|e| texto(e, "id").map(str::to_string))
+        .filter(|pid| vistos.contains(pid))
+        .collect();
+    let mut fuera = en_orden.clone();
+    for pid in &vistos {
+        if !en_orden.contains(pid) {
+            fuera.push(pid.clone());
+        }
+    }
+    fuera
+}
+
+/// Foreign requests that already register `pr` (same line is not foreign;
+/// neither is a predecessor relaunched by `id`, REWORK-HEREDA-PR).
 pub fn ajenos(
     root: &Path,
     id: &str,
@@ -56,9 +143,10 @@ pub fn ajenos(
     actual: &Value,
     git: &dyn Git,
 ) -> Result<Vec<String>, String> {
+    let antecesores = antecesores(root, id);
     let mut out = Vec::new();
     for otro in crate::receipt_base::pedidos_de_pr(root, pr) {
-        if otro == id {
+        if otro == id || antecesores.contains(&otro) {
             continue;
         }
         if linea(actual).is_none() || linea(&entrada(root, &otro, git)?) != linea(actual) {
@@ -186,6 +274,14 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
             c.pr
         ));
     }
+    // REWORK-HEREDA-PR: relaunched predecessors registering this PR are
+    // inherited, not foreign; once this registration lands they are
+    // superseded by it below (no manual discard).
+    let registrantes = crate::receipt_base::pedidos_de_pr(c.root, c.pr);
+    let heredados: Vec<String> = antecesores(c.root, c.request_id)
+        .into_iter()
+        .filter(|a| registrantes.contains(a))
+        .collect();
     let head = c
         .observado
         .get("pr_head")
@@ -235,6 +331,9 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
         ..Cambio::default()
     };
     let escrito = recibo_escritor::actualizar(c.root, c.request_id, &cambio, "registrar-pr")?;
+    for pid in &heredados {
+        crate::lanzador::encolar::superseder(c.root, pid, c.request_id, None)?;
+    }
     // RESOURCES-LIFECYCLE (criterion 2): the declared build output goes now;
     // the merge gate builds in its own tree. Best-effort, never unregisters.
     let proyecto = actual.get("project").and_then(Value::as_str).unwrap_or("");

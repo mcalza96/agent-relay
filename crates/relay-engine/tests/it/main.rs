@@ -82,6 +82,7 @@ mod registro_git;
 mod registro_pr;
 mod registro_preview;
 mod registro_reemplazo;
+mod registro_rework_hereda;
 mod request_states_clean;
 mod resuelto_paridad;
 mod revisar;

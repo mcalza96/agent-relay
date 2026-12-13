@@ -178,7 +178,12 @@ fn cambio(a: &str, datos: Map<String, Value>) -> Cambio {
 
 /// `_superseder_bloqueado`: the `.blocked` request goes terminal with the
 /// relaunch cause (RELANZAR-MOTIVO), so the per-day reader can count it.
-fn superseder(root: &Path, pid: &str, nuevo: &str, cause: Option<&str>) -> Result<(), String> {
+pub(crate) fn superseder(
+    root: &Path,
+    pid: &str,
+    nuevo: &str,
+    cause: Option<&str>,
+) -> Result<(), String> {
     let actual =
         crate::receipt_base::show(root, pid).and_then(|r| s(&r, "status").map(str::to_string));
     if actual
