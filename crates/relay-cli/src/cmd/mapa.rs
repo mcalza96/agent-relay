@@ -29,7 +29,7 @@
 //! never blocks or delays a read over a map. The streak store lives in
 //! `AGENT_RELAY_MAPA_DIR` when set, else `~/.agent-relay/mapa-racha`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::args::tomar_o_igual as valor;
@@ -214,19 +214,6 @@ fn desplazamiento_local_s() -> i64 {
     };
     let signo = if signo == "-" { -1 } else { 1 };
     signo * (h * 3600 + m * 60)
-}
-
-/// Opencode store: `$OPENCODE_DB`, else `~/.local/share/opencode/opencode.db`.
-fn ruta_opencode() -> Option<PathBuf> {
-    if let Ok(db) = std::env::var("OPENCODE_DB") {
-        if !db.trim().is_empty() {
-            return Some(PathBuf::from(db.trim()));
-        }
-    }
-    std::env::var("HOME")
-        .ok()
-        .filter(|c| !c.trim().is_empty())
-        .map(|casa| Path::new(&casa).join(".local/share/opencode/opencode.db"))
 }
 
 /// Program name a shell call ran: first token of the command, without
@@ -438,7 +425,11 @@ pub(crate) fn resumen_uso(
     let raiz = relay_config::raiz_inbox(gestion);
     let mut roles = std::collections::BTreeMap::new();
     let mut llamadas = Vec::new();
-    if let Some(db_path) = ruta_opencode().filter(|p| p.is_file()) {
+    if let Some(db_path) =
+        relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema)
+            .map(|o| o.ruta().to_path_buf())
+            .filter(|p| p.is_file())
+    {
         if let Ok(db) = rusqlite::Connection::open_with_flags(
             &db_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
