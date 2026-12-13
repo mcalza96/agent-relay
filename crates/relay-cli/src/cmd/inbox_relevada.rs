@@ -1,16 +1,16 @@
-//! `relay inbox relevada <root> --sesion <id>` (SESSION-REPLACED, native).
+//! `relay inbox relevada <root> --sesion <id>`.
 //!
 //! Whether a PM/PO session was replaced: prints `relevada <mailbox>
 //! <current>`, `vigente <mailbox>` or `ajena`. The registry decides
 //! (`relay_avisos::identidad::desde_sesion`); this only gathers the claims:
 //! the environment, the session title and the last own mailbox read. The
 //! opencode guard runs it before every mutating command of a PM, so it must
-//! stay a single short process (the Python version spawned the binary once
-//! per name it normalized and cost ~4 s of CPU per call).
+//! stay a single short process.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 
+use relay_avisos::evidencia::texto_usuario;
 use relay_avisos::identidad::{desde_sesion, destinatario_de, plain, Registro, Resolucion};
 use relay_core::entorno::Entorno;
 use relay_harness::reclamo::Contexto;
@@ -78,28 +78,6 @@ pub(crate) fn comandos(data: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Text the person wrote in one stored user message.
-pub(crate) fn texto_usuario(data: &str) -> String {
-    let Ok(valor) = serde_json::from_str::<Value>(data) else {
-        return data.to_string();
-    };
-    if let Some(t) = valor.get("text").and_then(Value::as_str) {
-        if !t.is_empty() {
-            return t.to_string();
-        }
-    }
-    valor
-        .get("content")
-        .and_then(Value::as_array)
-        .map(|partes| {
-            partes
-                .iter()
-                .filter_map(|c| c.get("text").and_then(Value::as_str))
-                .collect::<String>()
-        })
-        .unwrap_or_default()
-}
-
 /// Next shell token after `s` (quoted or bare) and the rest.
 fn ficha(s: &str) -> Option<(&str, &str)> {
     let s = s.trim_start();
@@ -117,8 +95,8 @@ fn ficha(s: &str) -> Option<(&str, &str)> {
 }
 
 /// `resto` after `inbox` when it is the native `relay inbox` shape: the
-/// previous word is `relay` (bare or as a path), so older `inbox.py` forms
-/// and bare inbox paths never match.
+/// previous word is `relay` (bare or as a path), so a bare inbox path
+/// never matches.
 fn tras_relay(cmd: &str, i: usize) -> Option<&str> {
     let previo = cmd[..i].trim_end();
     let token = previo.split_whitespace().next_back()?;
@@ -195,13 +173,6 @@ pub(crate) fn firmas(cmd: &str) -> Vec<String> {
     out
 }
 
-pub(crate) fn expandir(ruta: &str) -> PathBuf {
-    match (ruta.strip_prefix("~/"), relay_core::entorno::casa()) {
-        (Some(resto), Some(casa)) => Path::new(&casa).join(resto),
-        _ => PathBuf::from(ruta),
-    }
-}
-
 /// The last own mailbox the session read (`_buzon_por_sesion`): a read of
 /// someone else's mailbox does not count once the session has an identity.
 fn ultima_lectura(root: &Path, ctx: &Contexto) -> Option<String> {
@@ -243,7 +214,12 @@ fn ultima_lectura(root: &Path, ctx: &Contexto) -> Option<String> {
             if !permitidos.is_empty() && !permitidos.contains(&pm) {
                 continue;
             }
-            let ruta = Path::new(&ctx.directorio).join(expandir(raiz.trim_matches(['"', '\''])));
+            let raiz = raiz.trim_matches(['"', '\'']);
+            let expandida = match raiz.strip_prefix("~/") {
+                Some(resto) if let Some(casa) = relay_core::entorno::casa() => casa.join(resto),
+                _ => PathBuf::from(raiz),
+            };
+            let ruta = Path::new(&ctx.directorio).join(expandida);
             let ruta = std::fs::canonicalize(&ruta).unwrap_or(ruta);
             let nombrada = relay_core::inbox::resolve_inbox(&ruta);
             let nombrada = std::fs::canonicalize(&nombrada).unwrap_or(nombrada);
@@ -255,7 +231,7 @@ fn ultima_lectura(root: &Path, ctx: &Contexto) -> Option<String> {
     None
 }
 
-/// Claims in the Python order: environment, title, last own read.
+/// Claims in order: environment, title, last own read.
 fn reclamos(root: &Path, sesion: &str, entorno: &dyn Entorno) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut suma = |b: String| {
@@ -313,7 +289,7 @@ pub fn run(root: &str, sesion: &str) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{comandos, firmas, lecturas, texto_usuario};
+    use super::{comandos, firmas, lecturas};
 
     #[test]
     fn reads_and_signatures_parse_the_native_shape_only() {
@@ -329,27 +305,9 @@ mod tests {
         assert!(firmas("relay inbox sender --from PM-x").is_empty());
     }
 
-    /// Characterization of the Python readers in the deleted
-    /// `scripts/wakeup/sessions.py` (`_texto_usuario`, `_commands`):
-    /// stored user-message text and the shell commands it ran.
+    /// Only string tool-input commands of content parts are collected.
     #[test]
-    fn stored_message_text_and_commands_match_the_python_readers() {
-        // `text` wins; an empty `text` falls back to the content parts.
-        assert_eq!(
-            texto_usuario(r#"{"text":"hola","content":[{"text":"x"}]}"#),
-            "hola"
-        );
-        assert_eq!(
-            texto_usuario(r#"{"text":"","content":[{"text":"a"},{"text":"b"},7]}"#),
-            "ab"
-        );
-        // Not JSON: the raw row text, like the Python fallback.
-        assert_eq!(texto_usuario("plain prompt"), "plain prompt");
-        // JSON that is not an object reads as empty.
-        assert_eq!(texto_usuario("[1,2]"), "");
-        assert_eq!(texto_usuario("{}"), "");
-
-        // Only string tool-input commands of content parts are collected.
+    fn stored_message_commands_are_collected() {
         assert_eq!(
             comandos(
                 r#"{"content":[{"state":{"input":{"command":"ls"}}},{"state":{}},"x",{"state":{"input":{"command":3}}}]}"#
