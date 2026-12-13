@@ -21,6 +21,7 @@ fn the_dev_prompt_points_to_the_worktree_and_gestion_and_closes_with_the_pm() {
         base: "abc",
         aviso_pm: "relay inbox send --to PM-a x",
         helper: "dw.py",
+        mapa: None,
         solo_lectura: None,
     };
     let p = armar(

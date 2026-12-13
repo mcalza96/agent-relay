@@ -112,15 +112,16 @@ acciones = ["aprobar:tecnica", "mergear", "cerrar",
             "autoriza:tope"]
 
 # Dueño 2026-12-12: PMs y devs con muse ember 1.1 free; su cuota se agotó el
-# mismo día y pasaron a spark 1.3. El despertar fija este modelo en la sesión del PM.
+# mismo día y pasaron a spark 1.3; vuelven a ember el 2026-12-12 22:09 -03 (cuota repuesta).
+# El despertar fija este modelo en la sesión del PM.
 [roles.pm]
 harness = "opencode"
-modelo = "opencode-go/muse-spark-1.3-contributor"
+modelo = "opencode-go/muse-ember-1.1-free"
 acciones = ["asignar"]
 
 [roles.dev]
 harness = "opencode"
-modelo = "opencode-go/muse-spark-1.3-contributor"
+modelo = "opencode-go/muse-ember-1.1-free"
 
 # CAZA-BUGS-MUSE: sesión efímera de solo lectura que caza bugs del flujo.
 # Ningún nombre de harness o modelo vive en el código: se resuelve aquí.
@@ -148,6 +149,13 @@ n_arriba = 3
 max_lineas = 60
 max_lineas_lote = 300
 espera_max_min = 45
+
+# LANZADOR-MAPA fase B: one short code map per launch. `{proyecto}` is the
+# main checkout, where the codegraph index lives; dev worktrees have none.
+[mapa]
+comando = "codegraph context {titulo} -p {proyecto} --no-code -n 40"
+max_chars = 4000
+timeout_s = 15
 
 # RESOURCES-CACHE: one shared compiled-dependency cache for this project.
 # Fail-open: while `requires` is missing from PATH no env is injected and
@@ -198,6 +206,16 @@ commands = ["cargo build", "cargo test", "cargo nextest run", "cargo clippy", "c
 [retoque]
 comandos = ["cargo fmt", "cargo clippy --fix --allow-dirty -- -D warnings"]
 fases = ["cargo fmt --check", "cargo clippy"]
+
+# MAPA-DUPLICADOS-ENTREGA: aviso de posibles duplicados al entregar. Sin
+# activar (comentado) hasta que PO-mcview cierre T-RUST-04I (copias
+# semánticas) y T-RUST-04Q2 (DEAD falsos); luego se descomenta y se activa
+# con `relay generar .`. El comando exacto del proveedor, probado a mano:
+# `mcview --diff {base}` (con mcview.toml presente; sin él sale 1 pidiendo
+# declarar las raíces).
+# [mapa]
+# comando = "codegraph context {titulo} -p {worktree} --no-code -n 40"
+# duplicados = "mcview --diff {base}"
 
 [resources.cache]
 dir = "~/.cache/agent-relay/agent-relay/build-cache"

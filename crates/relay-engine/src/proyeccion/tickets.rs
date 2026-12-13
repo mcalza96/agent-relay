@@ -257,36 +257,10 @@ fn ids_dep(texto: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        if (bytes[i] as char).is_ascii_uppercase() {
+        if let Some(len) = relay_core::ticket_id::largo_id(&bytes[i..]) {
             let ini = i;
-            let mut j = i;
-            while j < bytes.len() && (bytes[j] as char).is_ascii_uppercase() {
-                j += 1;
-            }
-            while j < bytes.len() && (bytes[j] as char).is_ascii_digit() {
-                j += 1;
-            }
-            let mut grupos = 0;
-            loop {
-                if bytes.get(j) != Some(&b'-') {
-                    break;
-                }
-                let mut k = j + 1;
-                let mut len = 0;
-                while k < bytes.len()
-                    && ((bytes[k] as char).is_ascii_uppercase()
-                        || (bytes[k] as char).is_ascii_digit())
-                {
-                    k += 1;
-                    len += 1;
-                }
-                if len == 0 {
-                    break;
-                }
-                j = k;
-                grupos += 1;
-            }
-            if grupos > 0 {
+            let j = i + len;
+            if texto[ini..j].contains('-') {
                 let antes = ini > 0 && {
                     let c = bytes[ini - 1] as char;
                     c == '_' || c.is_alphanumeric()
