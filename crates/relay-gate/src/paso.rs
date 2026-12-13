@@ -11,6 +11,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use relay_core::proceso::viva;
+
 use crate::cola::Entrada;
 use crate::cola_io;
 use crate::Error;
@@ -125,24 +127,14 @@ pub fn paso(
     Ok(hecho)
 }
 
-/// Whether a pid is alive (`kill(pid, 0)` semantics).
-fn vivo(pid: i64) -> bool {
-    let Ok(pid) = i32::try_from(pid) else {
-        return false;
-    };
-    if pid <= 0 {
-        return false;
-    }
-    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
-}
-
 /// Whether a running row still has an owner: the child (`dueno`) or the
 /// step that claimed it (`drenador`). A missing or dead pid counts as gone.
 fn dueno_vivo(fila: &Entrada) -> bool {
     ["dueno", "drenador"]
         .iter()
         .filter_map(|k| fila.resto.get(*k).and_then(Value::as_i64))
-        .any(vivo)
+        .filter_map(|pid| i32::try_from(pid).ok())
+        .any(viva)
 }
 
 /// Orphan rescue (SWEEP-OFF): `corriendo` rows with no live owner.
