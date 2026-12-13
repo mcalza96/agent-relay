@@ -379,10 +379,11 @@ fn asegurar_tablero(
         // [bloqueo] «S7 waits on S6» kept the PO owing S7); the silent
         // dependency fact keeps its own row (COMPROMISO-C2 criterion 5).
         let en_espera = |e: &relay_log::compromiso::Encargo| {
+            let hechos = crate::siguiente::hechos_de(e);
             !matches!(
-                crate::siguiente::hechos_de(e).stuck,
+                hechos.stuck,
                 Some(crate::siguiente::Stuck::WaitingDependency(_))
-            )
+            ) && hechos.waiting_po.is_none()
         };
         let board_open: Vec<_> = abiertas
             .into_iter()
@@ -523,6 +524,51 @@ fn pasar_compromisos(
                 continue;
             }
         }
+        // EMPUJE-ESPERA-PO: a ticket whose registered PR awaits the PO's
+        // signature or merge, or whose holder already sent the PO an open
+        // `[bloqueo]` on it, waits on the PO — not on its holder. The fact
+        // syncs like `retenido` (setting or clearing it is progress); while
+        // it stands the row neither reminds its holder nor climbs the
+        // ladder, and the wait escalates to the PO exactly once, as the
+        // PO's own commitment on the same object.
+        if let Some(objeto) = e.objeto.as_deref() {
+            let vivo = crate::siguiente::espera_po_vivo(base, &e.para, objeto, &po);
+            let mut hechos = crate::siguiente::hechos_de(&e);
+            if hechos.waiting_po != vivo {
+                hechos.waiting_po = vivo.clone();
+                let json =
+                    serde_json::to_string(&hechos).map_err(|x| Error::Drenaje(x.to_string()))?;
+                relay_log::compromiso::fijar_hechos(base, &e, &json)?;
+                let maximo: i64 =
+                    base.query_row("SELECT COALESCE(MAX(id), 0) FROM eventos", [], |f| f.get(0))?;
+                relay_log::compromiso::avanzar(base, &e, maximo, cuando)?;
+                let nota = vivo.as_deref().unwrap_or("soltado");
+                reporte.lineas.push(format!(
+                    "compromiso {} de {}: avance, espera-po {nota}",
+                    e.id, e.para
+                ));
+                if let Some(detalle) = &vivo {
+                    if let Some(id) =
+                        crate::siguiente::escalar_espera_po(base, raiz, &po, &e, cuando, detalle)?
+                    {
+                        reporte.lineas.push(format!("{po}: {id}"));
+                        reporte.despertar.insert(po.clone());
+                        reporte.escalados += 1;
+                    }
+                }
+                continue;
+            }
+            if let Some(detalle) = &vivo {
+                if let Some(id) =
+                    crate::siguiente::escalar_espera_po(base, raiz, &po, &e, cuando, detalle)?
+                {
+                    reporte.lineas.push(format!("{po}: {id}"));
+                    reporte.despertar.insert(po.clone());
+                    reporte.escalados += 1;
+                }
+                continue;
+            }
+        }
         // COMPROMISO-C2 criterion 5: a ticket waiting on an open
         // dependency (`siguiente` = `espera Y`) neither pushes nor
         // escalates; the row stays quiet until Y enters main, when a
@@ -532,6 +578,7 @@ fn pasar_compromisos(
             if matches!(
                 crate::siguiente::siguiente(e.objeto.as_deref(), &hechos),
                 crate::siguiente::Accion::WaitingDependency { .. }
+                    | crate::siguiente::Accion::WaitingPo { .. }
             ) {
                 continue;
             }

@@ -40,6 +40,13 @@ pub struct Hechos {
     /// nor escalates; setting or clearing it is progress.
     #[serde(default)]
     pub retenido: Option<String>,
+    /// The object waits on the PO (EMPUJE-ESPERA-PO): a registered PR still
+    /// awaiting signature or merge, or the holder's open `[bloqueo]` to the
+    /// PO on this object. The drain pass syncs it from
+    /// [`espera_po_vivo`]; while present the commitment stays open in
+    /// `compromiso mios` but pushes nothing to its holder.
+    #[serde(default)]
+    pub waiting_po: Option<String>,
 }
 
 /// How a ticket is stuck, and who can unstick it.
@@ -122,6 +129,7 @@ impl Hechos {
             && self.alarm.is_none()
             && self.dev_idle_push.is_none()
             && self.retenido.is_none()
+            && self.waiting_po.is_none()
     }
 
     /// Merge another producer's facts: each present field wins.
@@ -141,6 +149,9 @@ impl Hechos {
         }
         if other.retenido.is_some() {
             self.retenido.clone_from(&other.retenido);
+        }
+        if other.waiting_po.is_some() {
+            self.waiting_po.clone_from(&other.waiting_po);
         }
     }
 }
@@ -185,6 +196,136 @@ pub fn retenido_vivo(base: &rusqlite::Connection, ticket: &str) -> Option<String
     None
 }
 
+/// Why `objeto` (a `ticket:`) waits on the PO from `titular`'s side, if it
+/// does (EMPUJE-ESPERA-PO): the holder already sent the PO an open
+/// `[bloqueo]` on this object (a compromiso row owed by `po`, asked by
+/// `titular`, still without its `--re` answer), or a receipt of the ticket
+/// registered a PR that still awaits signature or merge (`pr` present on a
+/// `delivered`/`verified`/`blocked` receipt). Fail-open (`None`): an
+/// unreadable store keeps today's pushing instead of silencing it. The PO
+/// itself never waits on itself through another holder's wait only: a row
+/// owed by `po` reports the wait of any other open holder of the object.
+#[must_use]
+pub fn espera_po_vivo(
+    base: &rusqlite::Connection,
+    titular: &str,
+    objeto: &str,
+    po: &str,
+) -> Option<String> {
+    if titular == po {
+        let abiertas = relay_log::compromiso::abiertas_objeto(base, objeto).ok()?;
+        for fila in &abiertas {
+            if fila.para != po {
+                if let Some(detalle) = espera_po_vivo(base, &fila.para, objeto, po) {
+                    return Some(detalle);
+                }
+            }
+        }
+        return None;
+    }
+    let ticket = objeto.strip_prefix("ticket:")?;
+    if ticket.is_empty() {
+        return None;
+    }
+    if let Ok(abiertas) = relay_log::compromiso::abiertas_objeto(base, objeto) {
+        if abiertas.iter().any(|f| f.para == po && f.de == titular) {
+            return Some("bloqueo al PO abierto".to_string());
+        }
+    }
+    pr_viva_del_ticket(base, ticket)
+}
+
+/// The registered PR of `ticket` still awaiting signature or merge, worded
+/// as the wait detail, if a live receipt names one.
+fn pr_viva_del_ticket(base: &rusqlite::Connection, ticket: &str) -> Option<String> {
+    let mut consulta = base
+        .prepare(
+            "SELECT datos FROM recibos
+              WHERE sufijo = '.delivery'
+                AND (substr(id, 1, length(?1) + 2) = ?1 || '--'
+                     OR json_extract(datos, '$.ticket') = ?1)
+              ORDER BY id",
+        )
+        .ok()?;
+    let filas = consulta
+        .query_map([ticket], |fila| fila.get::<_, String>(0))
+        .ok()?;
+    for fila in filas {
+        let Ok(texto) = fila else { continue };
+        let Ok(datos) = serde_json::from_str::<serde_json::Value>(&texto) else {
+            continue;
+        };
+        let estado = datos.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        if !matches!(
+            relay_log::consultas::normalizar(estado),
+            "delivered" | "verified" | "blocked"
+        ) {
+            continue;
+        }
+        let pr = datos.get("pr").and_then(|v| v.as_u64()).unwrap_or(0);
+        if pr > 0 {
+            return Some(format!("PR #{pr} registrada esperando firma o merge"));
+        }
+    }
+    None
+}
+
+/// Escalate `e`'s wait to the PO exactly once (EMPUJE-ESPERA-PO): send the
+/// `[encargo]` with `e`'s object to `po` and ensure the PO's own commitment
+/// on that same object, which the engine closes only when the object
+/// advances. A PO row already open on the object (the holder's `[bloqueo]`,
+/// or this escalation from an earlier pass or turn-end) sends nothing.
+/// Returns the new message id when one went out.
+pub fn escalar_espera_po(
+    base: &rusqlite::Connection,
+    raiz: &std::path::Path,
+    po: &str,
+    e: &Encargo,
+    cuando: &str,
+    detalle: &str,
+) -> Result<Option<String>, crate::Error> {
+    let Some(objeto) = e.objeto.as_deref() else {
+        return Ok(None);
+    };
+    if e.para == po || relay_log::compromiso::abierta_en(base, po, objeto)?.is_some() {
+        return Ok(None);
+    }
+    let accion = Accion::WaitingPo {
+        detalle: detalle.to_string(),
+    };
+    let texto = texto(&accion, e, &raiz.to_string_lossy(), po);
+    let clave = format!("espera-po:{}:{}", e.para, e.id);
+    let resultado = relay_notify::mailbox::Mailbox::new(raiz, po)?.send(
+        &relay_notify::mailbox::SendRequest {
+            sender: "motor",
+            text: &crate::ruteo::marcado(&texto),
+            when: cuando,
+            ticket: "",
+            event: Some(&clave),
+        },
+    )?;
+    if resultado.duplicated {
+        return Ok(None);
+    }
+    let facts = Hechos {
+        waiting_po: Some(detalle.to_string()),
+        ..Default::default()
+    };
+    crate::compromiso::asegurar_compromiso(
+        base,
+        &crate::compromiso::EnsureRequest {
+            holder: po,
+            message_id: &resultado.id,
+            sender: "motor",
+            when: cuando,
+            object: objeto,
+            origin: "espera-po",
+            facts: &facts,
+        },
+    )?;
+    Ok(Some(resultado.id))
+}
+
 /// The next action a commitment owes its holder.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Accion {
@@ -195,6 +336,10 @@ pub enum Accion {
     DevIdlePush { ticket: String, done: i64, of: u64 },
     /// A merge alarm already worded the next step.
     Alarm(String),
+    /// The object waits on the PO (signature, merge, or the holder's open
+    /// `[bloqueo]` to the PO): the commitment stays in `compromiso mios`
+    /// but pushes nothing to its holder.
+    WaitingPo { detalle: String },
     /// A blocked launch: fix the cause and relaunch, or discard.
     BlockedLaunch { ticket: String, detail: String },
     /// Assign a PM owner to the lane.
@@ -241,6 +386,11 @@ pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
     }
     if let Some(alarm) = &hechos.alarm {
         return Accion::Alarm(alarm.clone());
+    }
+    if let Some(detalle) = &hechos.waiting_po {
+        return Accion::WaitingPo {
+            detalle: detalle.clone(),
+        };
     }
     match &hechos.stuck {
         Some(Stuck::BlockedLaunch(detail)) => {
@@ -365,6 +515,13 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
              Reanudación {done} de {of}."
         ),
         Accion::Alarm(alarm) => alarm.clone(),
+        Accion::WaitingPo { detalle } => format!(
+            "[encargo] {objeto}: espera al PO ({detalle}); el compromiso sigue \
+             abierto en {para} y no empuja mientras el PO actúa. Se cierra solo \
+             cuando el objeto avanza. (--objeto {objeto})",
+            objeto = e.objeto.as_deref().unwrap_or(&e.id),
+            para = e.para,
+        ),
         Accion::BlockedLaunch { ticket, detail } => format!(
             "[encargo] {ticket}: su lanzamiento {detail} quedó bloqueado: \
              corrige la causa y relánzalo, o descártalo con motivo."

@@ -52,6 +52,9 @@ pub fn pasar(
     let tecnica = ejecutor
         .buzon_de_rol("tecnica")
         .unwrap_or_else(|| "claude".to_string());
+    let po = ejecutor
+        .buzon_de_rol("po")
+        .unwrap_or_else(|| "PO".to_string());
     let Some(filas) = filas(raiz, casa, ahora) else {
         return vec!["trabados: lanzables no respondió; sin cambios".to_string()];
     };
@@ -64,7 +67,7 @@ pub fn pasar(
     if let Err(e) = soltar(base, &vigentes) {
         lineas.push(format!("trabados: {e}"));
     }
-    match abrir(base, raiz, &vigentes, &tecnica, cuando) {
+    match abrir(base, raiz, &vigentes, &tecnica, cuando, &po) {
         Ok(l) => {
             // A new [encargo] that nobody wakes waits for the next message.
             for buzon in l.iter().filter_map(|x| relay_avisos::trabados::avisado(x)) {
