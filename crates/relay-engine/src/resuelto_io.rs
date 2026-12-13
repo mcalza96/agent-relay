@@ -222,7 +222,7 @@ pub fn devoluciones(root: &Path, sha: &str, ahora_epoch: f64) -> Vec<(String, St
 
 /// `deriva_returned(recibo, False)`.
 fn devuelve(datos: &Value) -> bool {
-    use crate::revisar::{deriva_returned, Recibo, Revision};
+    use relay_request::revisar::{deriva_returned, Recibo, Revision};
     let revision = datos.get("revision").and_then(|r| {
         r.as_object().map(|rev| Revision {
             veredicto: rev

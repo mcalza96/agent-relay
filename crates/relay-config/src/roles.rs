@@ -9,6 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use crate::proyecto::ProyectoConfig;
 use crate::Error;
 
 /// Lista cerrada del ticket: una acción fuera de aquí es error de config.
@@ -138,6 +139,29 @@ pub fn buzon_de_rol<'a>(roles: &'a HashMap<String, RolEntrada>, rol: &str) -> Op
         ),
         otro => roles.get(otro).and_then(|e| e.buzon.as_deref()),
     }
+}
+
+/// ¿Es un buzón con sesión propia: el PO o una línea `PM-<línea>`?
+///
+/// Un buzón técnico propio NO es PM.
+#[must_use]
+pub fn es_pm(buzon: &str, cfg: &ProyectoConfig) -> bool {
+    !buzon.is_empty() && (buzon == crate::po_de(cfg) || buzon.starts_with("PM-"))
+}
+
+/// Roles que ocupa hoy `buzon`, ordenados.
+#[must_use]
+pub fn roles_de_buzon(buzon: &str, cfg: &ProyectoConfig) -> Vec<String> {
+    let v = cfg.roles_vigentes();
+    let mut roles: Vec<String> = v
+        .keys()
+        .chain(["po".to_string(), "tecnica".to_string()].iter())
+        .filter(|rol| buzon_de_rol(&v, rol.as_str()).is_some_and(|b| b == buzon))
+        .cloned()
+        .collect();
+    roles.sort();
+    roles.dedup();
+    roles
 }
 
 /// Buzón del único rol que declara `accion`; `None` si ninguno o varios la

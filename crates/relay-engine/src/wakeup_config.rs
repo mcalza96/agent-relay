@@ -5,7 +5,7 @@
 //! Nada de `std::env`: la base entra por valor.
 
 use relay_config::proyecto::{self, ProyectoConfig};
-use relay_config::roles;
+use relay_config::roles::{self, es_pm, roles_de_buzon};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -59,13 +59,6 @@ pub fn leer_para(base: Option<&Path>) -> Result<ProyectoConfig, String> {
     }
 }
 
-/// ¿Es un buzón con sesión propia: el PO o una línea `PM-<línea>`?
-///
-/// Un buzón técnico propio NO es PM.
-pub fn es_pm(buzon: &str, cfg: &ProyectoConfig) -> bool {
-    !buzon.is_empty() && (buzon == relay_config::po_de(cfg) || buzon.starts_with("PM-"))
-}
-
 /// ¿Tiene `buzon` sesión gestionada?
 pub fn gestionada(buzon: &str, cfg: &ProyectoConfig) -> bool {
     if buzon.is_empty() {
@@ -78,20 +71,6 @@ pub fn gestionada(buzon: &str, cfg: &ProyectoConfig) -> bool {
     ["po", "tecnica"]
         .iter()
         .any(|rol| v.get(*rol).and_then(|e| e.buzon.as_deref()) == Some(buzon))
-}
-
-/// Roles que ocupa hoy `buzon`, ordenados.
-pub fn roles_de_buzon(buzon: &str, cfg: &ProyectoConfig) -> Vec<String> {
-    let v = cfg.roles_vigentes();
-    let mut roles: Vec<String> = v
-        .keys()
-        .chain(["po".to_string(), "tecnica".to_string()].iter())
-        .filter(|rol| roles::buzon_de_rol(&v, rol.as_str()).is_some_and(|b| b == buzon))
-        .cloned()
-        .collect();
-    roles.sort();
-    roles.dedup();
-    roles
 }
 
 /// `(harness, modelo)` del `rol` para el lanzador y el despertar.

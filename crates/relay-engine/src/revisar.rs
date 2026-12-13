@@ -4,6 +4,7 @@
 //! verdict on the receipt; only `devuelve` brakes the merge). The one-shot
 //! reviewer A/B was retired (owner, 2026-12-07).
 
+use relay_request::revisar::{deriva_returned, Recibo, Revision};
 use serde_json::Value;
 
 /// Review verdicts (`_VEREDICTOS`).
@@ -51,28 +52,6 @@ pub fn autorizar(
     Ok(())
 }
 
-/// A receipt view: what the brakes read.
-#[derive(Debug, Clone, Default)]
-pub struct Recibo {
-    /// Request id.
-    pub id: String,
-    /// The delivered commit, if the receipt has one.
-    pub commit: Option<String>,
-    /// The recorded review, if any.
-    pub revision: Option<Revision>,
-}
-
-/// A recorded review.
-#[derive(Debug, Clone, Default)]
-pub struct Revision {
-    /// `ok` or `devuelve`.
-    pub veredicto: String,
-    /// The commit the review binds to.
-    pub commit: Option<String>,
-    /// Why it was returned.
-    pub motivo: String,
-}
-
 fn recibo_de(valor: &Value) -> Recibo {
     let revision = valor.get("revision").and_then(Value::as_object).map(|r| {
         let texto = |k: &str| {
@@ -99,24 +78,6 @@ fn recibo_de(valor: &Value) -> Recibo {
             .map(str::to_string),
         revision,
     }
-}
-
-/// Whether the review binds the delivered commit (`vigente`).
-#[must_use]
-pub fn vigente(recibo: &Recibo) -> bool {
-    recibo
-        .revision
-        .as_ref()
-        .is_some_and(|r| recibo.commit.is_some() && r.commit == recibo.commit)
-}
-
-/// Whether the receipt derives a `returned` brake (`deriva_returned`).
-#[must_use]
-pub fn deriva_returned(recibo: &Recibo) -> bool {
-    recibo
-        .revision
-        .as_ref()
-        .is_some_and(|r| r.veredicto == "devuelve" && vigente(recibo))
 }
 
 /// The PM brakes (`devueltas`): a live `devuelve` names the request and
