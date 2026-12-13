@@ -248,18 +248,36 @@ fn prueba(d: &Path, veredicto: &'static str, main_hoy: &'static str) -> Prueba {
 const DETALLE: &str = "rojo · tests fallidos: a.B > t1";
 const INFRA: &str = "sin-resultados: junit vacío";
 
+/// Stamp the claimed-row start the run log derives from: with the
+/// fixture sha (`abc`), the derived name is `abc-20261213023934.log`.
+fn con_inicio(mut fila: Entrada) -> Entrada {
+    fila.resto.insert(
+        "inicio".into(),
+        serde_json::json!("2026-12-13T02:39:34-03:00"),
+    );
+    fila
+}
+
+/// The run-log path derived for a `con_inicio` fixture row.
+fn ruta_log_esperada(gestion: &Path) -> String {
+    gestion
+        .join(".sesiones")
+        .join("gate-logs")
+        .join("abc-20261213023934.log")
+        .display()
+        .to_string()
+}
+
 #[test]
 fn a_red_main_already_has_waits_without_asking_the_pm() {
     let (d, root, fila) = gestion();
+    let fila = con_inicio(fila);
     let m = prueba(d.path(), "main-rojo", "m1");
     let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
         .unwrap()
         .unwrap();
     assert!(t.starts_with("[bloqueo] #7 main rojo, en espera"), "{t}");
-    assert!(
-        t.contains(&format!("relay gate_cola estado {}", fila.id)),
-        "{t}"
-    );
+    assert!(t.contains(&ruta_log_esperada(d.path())), "{t}");
     let p = cola_io::leer(d.path()).unwrap().remove(0);
     assert_eq!(p.estado, "espera");
     assert_eq!(p.espera_main_sha.as_deref(), Some("m1"));
@@ -273,15 +291,13 @@ fn a_red_main_already_has_waits_without_asking_the_pm() {
 #[test]
 fn an_infra_red_main_that_moved_requeues_the_pr() {
     let (d, root, fila) = gestion();
+    let fila = con_inicio(fila);
     let m = prueba(d.path(), "main-rojo", "m2");
     let t = alarma_merge_rojo(&root, &fila, "rojo", INFRA, &m)
         .unwrap()
         .unwrap();
     assert!(t.contains("main rojo, reencolado"), "{t}");
-    assert!(
-        t.contains(&format!("relay gate_cola estado {}", fila.id)),
-        "{t}"
-    );
+    assert!(t.contains(&ruta_log_esperada(d.path())), "{t}");
     let p = cola_io::leer(d.path()).unwrap().remove(0);
     assert_eq!(p.estado, "encolado");
     assert_eq!(p.resto["reencolado_main_sha"], "m2");
@@ -295,10 +311,7 @@ fn a_test_red_main_does_not_requeue_on_main_move() {
         .unwrap()
         .unwrap();
     assert!(t.contains("main rojo, sin reencola"), "{t}");
-    assert!(
-        t.contains(&format!("relay gate_cola estado {}", fila.id)),
-        "{t}"
-    );
+    assert!(t.contains(fila.id.as_str()), "{t}");
     let p = cola_io::leer(d.path()).unwrap().remove(0);
     assert!(p.resto.get("reencolado_main_sha").is_none());
     assert_eq!(*m.despertadas.borrow(), 0);
@@ -316,10 +329,7 @@ fn a_pr_red_reaches_only_the_pm_once() {
         .unwrap();
     assert_eq!(
         t,
-        format!(
-            "[bloqueo] #7 merge rojo · 1 tests · relay gate_cola estado {}",
-            fila.id
-        )
+        format!("[bloqueo] #7 merge rojo · 1 tests · {}", fila.id)
     );
     assert_eq!(sin_leer(&root, "PM-x").len(), 1);
     // AVISO-MERGE-CORTO: one send per fact, no `estado` duplicate.
@@ -360,10 +370,7 @@ fn a_precheck_refusal_names_the_rejecting_rule_verbatim() {
     assert!(!t.contains("merge rojo"), "{t}");
     assert!(!t.contains('\n'), "{t}");
     assert!(t.len() <= 160, "{t}");
-    assert!(
-        t.contains(&format!("relay gate_cola estado {}", fila.id)),
-        "{t}"
-    );
+    assert!(t.contains(fila.id.as_str()), "{t}");
     assert_eq!(sin_leer(&root, "PM-x").len(), 1);
     // Idempotent: the same refusal notices once.
     assert!(alarma_merge_rojo(&root, &fila, "rechazado", motivo, &m)
@@ -510,11 +517,7 @@ fn a_main_red_without_requeue_notices_the_pm_and_opens_an_obligation() {
     assert!(pm[0].starts_with("[bloqueo]"), "{}", pm[0]);
     assert!(!pm[0].contains('\n'), "{}", pm[0]);
     assert!(pm[0].len() <= 160, "{}", pm[0]);
-    assert!(
-        pm[0].contains(&format!("relay gate_cola estado {}", fila.id)),
-        "{}",
-        pm[0]
-    );
+    assert!(pm[0].contains(fila.id.as_str()), "{}", pm[0]);
     let filas = compromisos_abiertos(&root);
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].para, "PM-x");
@@ -545,10 +548,7 @@ fn an_inconclusive_attribution_reaches_the_pm_short() {
         .unwrap();
     assert_eq!(
         t,
-        format!(
-            "[bloqueo] #7 merge rojo · 1 tests · relay gate_cola estado {}",
-            fila.id
-        )
+        format!("[bloqueo] #7 merge rojo · 1 tests · {}", fila.id)
     );
     assert!(!t.contains("falla solo con tu PR"), "{t}");
     assert_eq!(sin_leer(&root, "PM-x").len(), 1);
@@ -690,7 +690,123 @@ fn every_red_notice_is_one_short_line_naming_its_gate_row() {
         assert!(t.starts_with("[bloqueo]"), "{t}");
         assert!(!t.contains('\n'), "{t}");
         assert!(t.len() <= 160, "{t}");
-        assert!(t.contains(&format!("relay gate_cola estado {id}")), "{t}");
+        assert!(t.contains(id.as_str()), "{t}");
+    }
+}
+
+/// AVISO-ROJO-COMANDO: no alarm text names a `relay <sub>` the binary
+/// does not have. The binary's own list is read from its registration
+/// in `relay-cli/src/main.rs` (the `Command::new` names plus the
+/// catch-all loop), and `gate_cola`'s subcommands from its help text.
+#[test]
+fn ningun_aviso_nombra_un_subcomando_que_no_existe() {
+    let ruta_main = concat!(env!("CARGO_MANIFEST_DIR"), "/../relay-cli/src/main.rs");
+    let fuente = std::fs::read_to_string(ruta_main).expect("main.rs del binario");
+    let mut subs: Vec<String> = Vec::new();
+    for trozo in fuente.split("Command::new(\"").skip(1) {
+        let nombre = trozo.split('"').next().unwrap_or_default();
+        if !nombre.is_empty() && nombre != "relay" {
+            subs.push(nombre.to_string());
+        }
+    }
+    let bucle = fuente
+        .split("for name in [")
+        .nth(1)
+        .and_then(|resto| resto.split("] {").next())
+        .expect("la lista catch-all del binario");
+    for trozo in bucle.split('"').skip(1).step_by(2) {
+        if !trozo.is_empty() {
+            subs.push(trozo.to_string());
+        }
+    }
+    assert!(subs.contains(&"gate_cola".to_string()), "{subs:?}");
+    let ayuda_gate_cola = fuente
+        .split("\"gate_cola\" => \"")
+        .nth(1)
+        .and_then(|resto| resto.split('"').next())
+        .expect("la ayuda de gate_cola");
+    let subs_gate_cola: Vec<String> = ayuda_gate_cola
+        .split("): ")
+        .nth(1)
+        .map(|resto| resto.split('|').map(str::to_string).collect())
+        .expect("los subcomandos de gate_cola en la ayuda");
+    assert_eq!(subs_gate_cola, ["paso", "ejecutar"]);
+
+    // Every `relay <sub>` an alarm names, with the token after it.
+    fn limpia(t: &str) -> &str {
+        t.trim_matches(|c| "`.,;:()".contains(c))
+    }
+    fn relays(texto: &str) -> Vec<(String, String)> {
+        let tokens: Vec<&str> = texto.split_whitespace().collect();
+        let mut vistos = Vec::new();
+        for (i, t) in tokens.iter().enumerate() {
+            if limpia(t) == "relay" {
+                let sub = tokens.get(i + 1).map_or("", |s| limpia(s)).to_string();
+                let tras = tokens.get(i + 2).map_or("", |s| limpia(s)).to_string();
+                vistos.push((sub, tras));
+            }
+        }
+        vistos
+    }
+
+    let mut textos: Vec<String> = Vec::new();
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "main-rojo", "m1");
+    textos.push(
+        alarma_merge_rojo(&root, &con_inicio(fila.clone()), "rojo", DETALLE, &m)
+            .unwrap()
+            .unwrap(),
+    );
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "main-rojo", "m2");
+    textos.push(
+        alarma_merge_rojo(&root, &con_inicio(fila.clone()), "rojo", INFRA, &m)
+            .unwrap()
+            .unwrap(),
+    );
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "main-rojo", "m2");
+    textos.push(
+        alarma_merge_rojo(&root, &con_inicio(fila.clone()), "rojo", DETALLE, &m)
+            .unwrap()
+            .unwrap(),
+    );
+    textos.extend(sin_leer(&root, "PM-x"));
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "pr-rojo", "m1");
+    textos.push(
+        alarma_merge_rojo(&root, &con_inicio(fila.clone()), "rojo", DETALLE, &m)
+            .unwrap()
+            .unwrap(),
+    );
+    let (d, root, fila) = gestion();
+    let m = prueba(d.path(), "pr-rojo", "m1");
+    textos.push(
+        alarma_merge_rojo(
+            &root,
+            &con_inicio(fila),
+            "rechazado",
+            "Candados: 2 assert borrados",
+            &m,
+        )
+        .unwrap()
+        .unwrap(),
+    );
+
+    assert_eq!(textos.len(), 6, "{textos:?}");
+    for texto in &textos {
+        for (sub, tras) in relays(texto) {
+            assert!(
+                subs.contains(&sub),
+                "el aviso nombra un subcomando que el binario no tiene: {sub} en {texto}"
+            );
+            if sub == "gate_cola" {
+                assert!(
+                    subs_gate_cola.contains(&tras),
+                    "el aviso nombra un sub de gate_cola que no existe: {tras} en {texto}"
+                );
+            }
+        }
     }
 }
 

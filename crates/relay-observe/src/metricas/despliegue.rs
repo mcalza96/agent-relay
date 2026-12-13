@@ -133,7 +133,7 @@ pub fn m6_decisiones(f: &Fuentes, v: &Ventana) -> Medida {
     Medida::nueva(
         "6. Decisiones del dueño",
         valor,
-        "inbox/*.md + .sesiones/estado-avisos.jsonl (fecha del mensaje, no mtime; un aviso difundido cuenta una vez)",
+        "inbox/*.md + avisos de estado en eventos.db (fecha del mensaje, no mtime; un aviso difundido cuenta una vez)",
         format!("fechas calendario de la ventana (n={cal}; con mensajes {})", por_dia.len()),
         v,
     )

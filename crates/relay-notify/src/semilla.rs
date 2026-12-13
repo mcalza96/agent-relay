@@ -5,16 +5,15 @@
 //! `mensaje.*` facts in `eventos.db` are. The first touch of a mailbox
 //! (`send`, `read`, `ack`, …) imports its legacy rows once — live rows from
 //! `<buzon>.md` plus archived rows from `archivo/<buzon>-*.md` — as idempotent
-//! events, then aligns the outbox counter so the next id exceeds every
-//! legacy one (the `.md.seq` sidecar dies with the cut: the atomic write
-//! order guaranteed it never exceeded the rows, so the row maximum rules).
+//! events. The next id exceeds every legacy one by construction: ids come
+//! from the row maximum in the events (FUENTE-UNICA-S7; the retired
+//! per-mailbox `<pm>.avisos.db` counter and the `.md.seq` sidecar are gone).
 //! Mailboxes without legacy files seed nothing and create nothing.
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use crate::format::is_valid_name;
-use crate::outbox::Outbox;
 use crate::Error;
 
 /// `<pm>-YYYY-MM.md` or `<pm>-rescate-YYYY-MM-DD.md` holds rows of `pm`.
@@ -66,15 +65,6 @@ fn archive_files(root: &Path, buzon: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Last id recorded in the `.md.seq` sidecar (0 when absent).
-fn seq_value(root: &Path, buzon: &str) -> i64 {
-    std::fs::read_to_string(root.join(format!("{buzon}.md.seq")))
-        .unwrap_or_default()
-        .trim()
-        .parse::<i64>()
-        .unwrap_or(0)
-}
-
 /// Imports the legacy rows of `buzon` once; a no-op when already seeded or
 /// when no legacy rows exist (no database and no outbox file are created
 /// then, so a pure read of an absent mailbox — or of a non-mailbox `.md`
@@ -123,9 +113,6 @@ pub(crate) fn ensure(root: &Path, buzon: &str) -> Result<(), Error> {
     for (text, mes) in &legacy_archived {
         import(text, Some(mes))?;
     }
-    let outbox = Outbox::open(root, buzon)?;
-    let top = relay_log::buzon::max_id(&base, buzon)?.max(seq_value(root, buzon));
-    outbox.ensure_min(top)?;
     Ok(())
 }
 

@@ -88,7 +88,6 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-avisos/src/siguiente.rs",
             "relay-avisos/src/terminados.rs",
             "relay-cli/src/cmd/gate_ejecutar.rs",
-            "relay-cli/src/cmd/panel_muestra.rs",
             "relay-engine/src/avanzar.rs",
             "relay-engine/src/empujon.rs",
             "relay-engine/src/firma_ops.rs",
@@ -122,15 +121,73 @@ const TABLE: &[(&str, &[&str])] = &[
         "text",
         &[
             "relay-core/src/json.rs",
-            "relay-cli/src/cmd/recursos.rs",
             "relay-cli/src/cmd/stale_worktrees/ordenes.rs",
             "relay-engine/src/delivery.rs",
             "relay-engine/src/recursos.rs",
-            "relay-notify/src/outbox.rs",
+            "relay-notify/src/mailbox.rs",
         ],
     ),
     ("texto_string", &[]),
+    // NR-CLI-TEXTO: the relay-cli JSON readers delegate to
+    // `relay_core::json::texto`; `texto_usuario` lives in relay-avisos and
+    // `texto_ancla` in relay-board.
+    ("texto_marcado", &[]),
+    ("text_field", &[]),
+    ("expandir", &[]),
+    ("texto_usuario", &["relay-avisos/src/evidencia.rs"]),
+    ("texto_ancla", &["relay-board/src/ancla.rs"]),
     ("es_id_dep", &[]),
+    // NR-CLI-TIEMPO: clock and civil-date copies in relay-cli are gone;
+    // the primitives live in `relay_core::tiempo` / `entorno`.
+    ("parse_fecha", &[]),
+    ("hoy_texto", &[]),
+    ("edad_fila", &[]),
+    ("dias_entre", &[]),
+    ("desfase", &[]),
+    ("fin_tras", &[]),
+    ("ahora_min", &[]),
+    ("gestion_arg", &[]),
+    ("texto_pendientes", &[]),
+    // NR-CLI-SALIDA: one output plumbing in relay-cli (`cmd/args.rs` +
+    // `salida.rs`); the two `fail` copies of other domains keep their
+    // owners. Clocks live in relay-core (`epoch_now` in entorno;
+    // `civil_from_days` was renamed `civil_desde_dias` in tiempo, already
+    // tabled above, so the old name must not exist anywhere).
+    ("parse_args", &[]),
+    ("opcion", &[]),
+    ("bridge_now", &[]),
+    (
+        "fail",
+        &["relay-gate/src/delivery.rs", "relay-engine/src/rotar.rs"],
+    ),
+    ("civil_from_days", &[]),
+    ("epoch_now", &["relay-core/src/entorno.rs"]),
+    ("stamp", &[]),
+    ("tz_offset_s", &[]),
+    ("_texto_para_prueba", &[]),
+    // NR-CLI-WORKTREE: the free dev_worktree helpers keep a single owner;
+    // `cerrar_sin_merge` names the post-flight excluded file so the later
+    // cut cannot grow a second definition.
+    (
+        "retirar_ticket",
+        &["relay-cli/src/cmd/dev_worktree_retirar_ticket.rs"],
+    ),
+    (
+        "sigue_abierta",
+        &["relay-cli/src/cmd/dev_worktree_integrar_pr.rs"],
+    ),
+    (
+        "registrar_linea",
+        &["relay-cli/src/cmd/dev_worktree_integrar_pr.rs"],
+    ),
+    (
+        "cerrar_sin_merge",
+        &["relay-cli/src/cmd/dev_worktree_sin_merge.rs"],
+    ),
+    (
+        "cerrar_linea",
+        &["relay-cli/src/cmd/dev_worktree_cerrar_linea.rs"],
+    ),
 ];
 
 fn workspace_root() -> PathBuf {

@@ -18,11 +18,14 @@ pub mod compromiso;
 pub mod consultas;
 pub mod decision;
 pub mod esquema;
+pub mod estado;
 pub mod gate;
 pub mod importar;
 pub mod importar_chain;
 mod importar_derivar;
+pub mod lineas;
 pub mod mandato;
+pub mod notice;
 pub mod objeto;
 pub mod proyeccion;
 pub mod proyectar_recibo;
@@ -32,10 +35,10 @@ pub mod sesiones;
 
 pub use consultas::{
     cause_counts_by_day, delivery_rows, firmada_cubre, firmas, firmas_de_pr, firmas_todas,
-    gate_rows, gate_rows_since, ids_eventos, ids_recibos, lanzamientos, lanzamientos_todos,
-    linea_pedido, next_event_id, pedidos_de_pr, pendientes_de, por_linea, queue_rows,
-    recibos_de_linea, resumen_pr, resumen_ticket, row_suffix, row_ts, sesiones, sesiones_todas,
-    vivos, QueueRow, ReciboLinea,
+    gate_rows, gate_rows_modo, gate_rows_since, ids_eventos, ids_recibos, lanzamientos,
+    lanzamientos_todos, linea_pedido, lineas, lineas_todas, next_event_id, pedidos_de_pr,
+    pendientes_de, por_linea, queue_rows, recibos_de_linea, resumen_pr, resumen_ticket, row_suffix,
+    row_ts, sesiones, sesiones_todas, vivos, QueueRow, ReciboLinea,
 };
 pub use decision::{latest_ticket_decisions, record_ticket_decision, TicketDecision};
 pub use esquema::{conectar, connect_if_present, ruta_db};

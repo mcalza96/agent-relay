@@ -4,8 +4,8 @@
 //! script path sits in the dev worktree are ended (TERM, then KILL), minus
 //! this process tree. Every step is logged to `.wakes.log`. Which sessions
 //! the reap may then archive and delete is decided natively in
-//! `relay_engine::watch_sweep` (PY-RESIDUO-SWEEP), which reads `.aviso-dev`
-//! right after this pass marks it.
+//! `relay_engine::watch_sweep` (PY-RESIDUO-SWEEP), which reads the
+//! `aviso_dev` table right after this pass marks it.
 
 use std::collections::{HashMap, HashSet};
 

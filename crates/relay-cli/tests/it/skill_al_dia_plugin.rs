@@ -189,6 +189,96 @@ fn a_missing_relay_key_is_added_by_the_installer_path() {
     assert_eq!(after["hooks"], serde_json::json!({"SessionStart": []}));
 }
 
+fn cabeza(skill: &Path) -> String {
+    let salida = Command::new("git")
+        .arg("-C")
+        .arg(skill)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .expect("git runs");
+    String::from_utf8_lossy(&salida.stdout).trim().to_string()
+}
+
+/// Installed-binary double at `<skill>/bin/relay` running `guion`.
+fn instalar_doble(skill: &Path, guion: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let binario = skill.join("bin/relay");
+    std::fs::write(&binario, guion).unwrap();
+    std::fs::set_permissions(&binario, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The blocked-skill warning mark (`warn_blocked`, once per sha).
+fn bloqueado(inbox: &Path) -> bool {
+    inbox.join(".skill-al-dia-bloqueo").exists()
+}
+
+#[test]
+fn build_head_answers_without_the_gate() {
+    let salida = Command::new(binario())
+        .arg("--build-head")
+        .env_remove("SCRUM_SKILL")
+        .env_remove("SCRUM_TEST_REPO")
+        .env_remove("SCRUM_GESTION")
+        .env_remove("GESTION")
+        .output()
+        .unwrap();
+    assert!(
+        salida.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&salida.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&salida.stdout).trim(),
+        option_env!("RELAY_BUILD_HEAD").unwrap_or(""),
+        "prints the head baked at compile time (empty when built without it)"
+    );
+}
+
+#[test]
+fn a_binary_declaring_head_is_not_recompiled() {
+    let base = tempfile::tempdir().unwrap();
+    let skill = skill_clone(base.path());
+    let (project, inbox, casa) = proyecto(base.path());
+    let head = cabeza(&skill);
+    instalar_doble(&skill, &format!("#!/bin/sh\necho {head}\n"));
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        !bloqueado(&inbox),
+        "matching --build-head: no recompile attempt"
+    );
+}
+
+#[test]
+fn a_binary_declaring_another_head_is_recompiled() {
+    let base = tempfile::tempdir().unwrap();
+    let skill = skill_clone(base.path());
+    let (project, inbox, casa) = proyecto(base.path());
+    instalar_doble(&skill, "#!/bin/sh\necho viejo0000\n");
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        bloqueado(&inbox),
+        "stale --build-head: the dummy skill has no manifest, so the \
+         recompile fails and the PO warning mark lands"
+    );
+}
+
+#[test]
+fn an_old_binary_without_build_head_is_recompiled() {
+    let base = tempfile::tempdir().unwrap();
+    let skill = skill_clone(base.path());
+    let (project, inbox, casa) = proyecto(base.path());
+    // An old binary answers the unknown flag with a clap error (exit 2).
+    instalar_doble(&skill, "#!/bin/sh\nexit 2\n");
+    let (rc, stdout, stderr) = corre(&skill, &casa, &inbox, base.path(), &project);
+    assert_eq!(rc, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        bloqueado(&inbox),
+        "no --build-head answer: recompiles (and fails on the dummy skill)"
+    );
+}
+
 /// Plugin version lock (BUZON-RELAY-NATIVO step 3): the marketplace only
 /// refreshes the installed cache when the version moves, so `hooks/`
 /// changes must land with a bump. Changing `hooks/` without touching
@@ -208,7 +298,7 @@ fn plugin_version_moves_with_hooks() {
         &std::fs::read_to_string(root.join(".claude-plugin/marketplace.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(plugin["version"], "0.3.0");
+    assert_eq!(plugin["version"], "0.3.1");
     assert_eq!(
         marketplace["plugins"][0]["version"], plugin["version"],
         "marketplace and plugin versions move together"
@@ -231,7 +321,7 @@ fn plugin_version_moves_with_hooks() {
         }
     }
     assert_eq!(
-        hash, 0xafa3_bf02_ffa5_18aa,
-        "hooks/ changed since 0.3.0: bump plugin.json + marketplace.json and re-pin this digest"
+        hash, 0xfebb_02b1_feb9_9247,
+        "hooks/ changed since 0.3.1: bump plugin.json + marketplace.json and re-pin this digest"
     );
 }

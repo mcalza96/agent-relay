@@ -1,4 +1,4 @@
-//! `relay motor` (RUST-50): the sleep-discounted deadline daemon.
+//! `relay motor`: the sleep-discounted deadline daemon.
 //!
 //! `motor` runs the loop under launchd; `motor tick` runs one pass;
 //! `motor instalar --seco` prints the single per-machine plist without
@@ -24,7 +24,8 @@ impl Avisar for Buzon {
         texto: &str,
         cuando: &str,
     ) {
-        let texto = texto_marcado(texto);
+        // A system sender wakes only through the class mark.
+        let texto = relay_avisos::ruteo::marcado(texto);
         let request = SendRequest {
             sender: REMITENTE,
             text: &texto,
@@ -47,15 +48,6 @@ impl Avisar for Buzon {
 
 /// Sender of every engine notice (a system sender: it wakes by class).
 const REMITENTE: &str = "motor";
-
-/// MOTOR-ENCARGO-DESPIERTA: a system sender wakes only through the class
-/// mark (`ruteo::despierta` is fail-closed without it). The sink used to
-/// write the bare text and never wake, so an engine `[encargo]` («el motor
-/// no pudo aplicar registrar…») sat unread until the PM woke for something
-/// else (2026-12-11, #1555). `[aviso]` stays `resultado`: silent.
-fn texto_marcado(texto: &str) -> String {
-    relay_avisos::ruteo::marcado(texto)
-}
 
 fn casa_de(args: &[String]) -> PathBuf {
     let mut i = 0;
@@ -166,9 +158,10 @@ pub fn run(args: &[String]) -> i32 {
 
 /// Sleep source of the pass: `sysctl` fast path, else fresh `pmset`.
 fn fuente_paso(casa: &Path) -> FuentePaso {
-    let cache = ruta_cache(casa);
+    let cache = raiz_cache(casa);
     let actual = waketime();
-    let guardado = relay_engine::reposo_macos::leer_cache(&cache);
+    let guardado = relay_log::estado::leer(&cache, relay_engine::reposo_macos::CLAVE_CACHE)
+        .and_then(|texto| relay_engine::reposo_macos::cache_de(&texto));
     if let (Some(actual), Some((wake, pares))) = (actual.clone(), &guardado) {
         if *wake == actual {
             return FuentePaso {
@@ -187,23 +180,28 @@ fn fuente_paso(casa: &Path) -> FuentePaso {
     );
     if refrescar {
         if let Some(wake) = actual {
-            relay_engine::reposo_macos::guardar_cache(&cache, &wake, &recientes);
+            let _ = relay_log::estado::guardar(
+                &cache,
+                relay_engine::reposo_macos::CLAVE_CACHE,
+                &relay_engine::reposo_macos::valor_cache(&wake, &recientes),
+            );
         }
     }
     FuentePaso { pares: recientes }
 }
 
-fn ruta_cache(casa: &Path) -> PathBuf {
-    // The cache is per machine: the first registered gestion owns the file.
-    let gestion = relay_config::leer_registro(&casa.join("proyectos.toml"))
-        .map(|r| r.lista().into_iter().next().map(|e| e.gestion.clone()))
-        .unwrap_or_default();
-    match gestion {
-        Some(g) => Path::new(&g)
-            .join(".sesiones")
-            .join(relay_engine::reposo_macos::NOMBRE_CACHE),
-        None => casa.join(relay_engine::reposo_macos::NOMBRE_CACHE),
-    }
+fn raiz_cache(casa: &Path) -> PathBuf {
+    // The cache is per machine: the first registered gestion owns the row
+    // in its `eventos.db`; without a registered gestion the casa does.
+    relay_config::leer_registro(&casa.join("proyectos.toml"))
+        .ok()
+        .and_then(|r| {
+            r.lista()
+                .into_iter()
+                .next()
+                .map(|e| PathBuf::from(&e.gestion))
+        })
+        .unwrap_or_else(|| casa.to_path_buf())
 }
 
 fn waketime() -> Option<String> {
@@ -361,16 +359,21 @@ mod pruebas_marca {
 
     #[test]
     fn an_engine_encargo_wakes_and_an_aviso_stays_silent() {
-        let encargo =
-            texto_marcado("[encargo] X: el motor no pudo aplicar registrar a X--PM-a--1: rojo");
+        let encargo = relay_avisos::ruteo::marcado(
+            "[encargo] X: el motor no pudo aplicar registrar a X--PM-a--1: rojo",
+        );
         assert!(encargo.ends_with("{clase:tecnico}"), "{encargo}");
         assert!(relay_avisos::ruteo::despierta(&encargo, REMITENTE));
-        let aviso = texto_marcado("[aviso] revisa el motor: el plazo L-1 vencio");
+        let aviso = relay_avisos::ruteo::marcado("[aviso] revisa el motor: el plazo L-1 vencio");
         assert!(
             !relay_avisos::ruteo::despierta(&aviso, REMITENTE),
             "{aviso}"
         );
         let ya = "[bloqueo] X {clase:bloqueo}";
-        assert_eq!(texto_marcado(ya), ya, "a marked text is kept");
+        assert_eq!(
+            relay_avisos::ruteo::marcado(ya),
+            ya,
+            "a marked text is kept"
+        );
     }
 }

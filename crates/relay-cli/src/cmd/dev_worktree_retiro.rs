@@ -1,7 +1,6 @@
-//! Worktree retirement with process cleanup (RUST-66): processes with cwd
-//! under the worktree die (SIGTERM, short grace, SIGKILL) before
-//! `git worktree unlock/remove`. Best-effort: failures go to stderr and
-//! never block the retirement.
+//! Worktree retirement with process cleanup: processes with cwd under the
+//! worktree die (SIGTERM, short grace, SIGKILL) before `git worktree
+//! unlock/remove`. Best-effort: failures go to stderr and never block it.
 
 use relay_git::arbol::Git;
 use std::path::{Path, PathBuf};

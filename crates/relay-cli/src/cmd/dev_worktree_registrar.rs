@@ -1,12 +1,13 @@
 //! `relay dev_worktree registrar-pr <root> (--pedido ID | --linea L) --pr N
 //! --sha SHA [--sin-rojo MOTIVO] [--candados-ok MOTIVO] [--estado-ok MOTIVO]
-//! [--regate MOTIVO] [--completo]` (RUST-66 B): registration is native.
-//! `--sin-rojo` and `--candados-ok` are the owner's: each needs a decision or
-//! typed authorization that cites it. `--regate` is accepted for the old CLI;
-//! registration runs no suite, so it has no effect.
+//! [--regate MOTIVO] [--completo]`: registration is native. `--sin-rojo` and
+//! `--candados-ok` are the owner's: each needs a decision or typed
+//! authorization that cites it. `--regate` is accepted but has no effect:
+//! registration runs no suite.
 
-use crate::args::flag;
+use crate::args::{flag, flag_present, posicional};
 use relay_config::roles;
+use relay_core::json::texto;
 use relay_engine::avanzar::FINAL;
 use relay_engine::avisos_real::{config_de, EntornoReal};
 use relay_engine::decision_dueno::{exigir_decision_dueno, Exigencia};
@@ -57,84 +58,78 @@ fn de_linea(root: &Path, linea: &str) -> Vec<String> {
 
 /// `args` start at `registrar-pr`.
 pub fn run(args: &[String]) -> i32 {
-    let root = args.iter().enumerate().skip(1).find_map(|(i, a)| {
-        (!a.starts_with("--") && !CON_VALOR.contains(&args[i - 1].as_str())).then_some(a)
-    });
+    let root = posicional(&args[1..], &CON_VALOR);
     let Some(root) = root else {
         eprintln!("uso: relay dev_worktree registrar-pr <root> (--pedido ID | --linea L) --pr N --sha SHA");
         return 2;
     };
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+    let root = std::fs::canonicalize(&root).unwrap_or_else(|_| PathBuf::from(&root));
+    match ejecutar(args, &root) {
+        Ok(salida) => {
+            if flag_present(args, "--completo") {
+                println!("{salida}");
+            } else {
+                println!("{}", crate::dev_worktree::resumir(salida, &root));
+            }
+            0
+        }
+        Err(e) => falla(&e),
+    }
+}
+
+fn ejecutar(args: &[String], root: &Path) -> Result<Value, String> {
     let (pedido, linea) = (flag(args, "--pedido"), flag(args, "--linea"));
     if pedido.is_some() == linea.is_some() {
-        return falla("registrar-pr exige --pedido o --linea, uno solo");
+        return Err("registrar-pr exige --pedido o --linea, uno solo".to_string());
     }
-    let Some(pr) = flag(args, "--pr").and_then(|p| p.parse::<u64>().ok()) else {
-        return falla("--pr debe ser entero positivo");
-    };
-    let Some(sha) = flag(args, "--sha") else {
-        return falla("--sha es obligatorio");
-    };
+    let pr = flag(args, "--pr")
+        .and_then(|p| p.parse::<u64>().ok())
+        .ok_or("--pr debe ser entero positivo")?;
+    let sha = flag(args, "--sha").ok_or("--sha es obligatorio")?;
     let buzon = std::env::var("AGENT_RELAY_BUZON").unwrap_or_default();
     let buzon = buzon.trim();
     let (sin_rojo, candados) = (flag(args, "--sin-rojo"), flag(args, "--candados-ok"));
     for (accion, motivo) in [("sin-rojo", sin_rojo), ("candados-ok", candados)] {
         if let Some(motivo) = motivo.filter(|m| !m.trim().is_empty()) {
-            let e = Exigencia {
+            exigir_decision_dueno(&Exigencia {
                 buzon,
                 accion,
                 motivo,
-                root: &root,
-                base: &root,
+                root,
+                base: root,
                 tipo: Some(accion),
                 ticket: pedido,
-            };
-            if let Err(e) = exigir_decision_dueno(&e) {
-                return falla(&e);
-            }
+            })?;
         }
     }
-    let Some(repo) = crate::raiz::raiz_repo() else {
-        return falla(crate::raiz::ROOT_NOT_FOUND);
-    };
+    let repo = crate::raiz::raiz_repo().ok_or(crate::raiz::ROOT_NOT_FOUND)?;
     let lista = adapters(&dir_adapters(&repo));
     let propio = roles::harness(&config_de(&repo).roles_vigentes(), "dev")
         .unwrap_or_default()
         .to_string();
-    let sistema = SistemaReal;
     let firmante = Firmante {
-        root: &root,
+        root,
         adapters: &lista,
         propio: &propio,
-        sistema: &sistema,
+        sistema: &SistemaReal,
     };
-    let firma = match sesion_registrada(&firmante, buzon) {
-        Ok(f) => f,
-        Err(e) => return falla(&e),
-    };
+    let firma = sesion_registrada(&firmante, buzon)?;
     let relay = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
     let entorno = EntornoReal {
-        root: root.clone(),
+        root: root.to_path_buf(),
         relay: Some(relay.clone()),
     };
     let ids: Vec<String> = match (pedido, linea) {
         (Some(p), _) => vec![p.to_string()],
-        (None, Some(l)) => de_linea(&root, l),
+        (None, Some(l)) => de_linea(root, l),
         (None, None) => Vec::new(),
     };
     let mut forja = GhCli;
     let mut filas = Vec::new();
     for id in &ids {
-        let project = match entrada(&root, id, &GitCli) {
-            Ok(e) => e
-                .get("project")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            Err(e) => return falla(&e),
-        };
+        let project = texto(&entrada(root, id, &GitCli)?, "project").to_string();
         let mut r = Registro {
-            root: &root,
+            root,
             request_id: id,
             pr,
             sha,
@@ -150,20 +145,11 @@ pub fn run(args: &[String]) -> i32 {
             relay: &relay,
             entorno: &entorno,
         };
-        match registrar(&mut r) {
-            Ok(fila) => filas.push(fila),
-            Err(e) => return falla(&e),
-        }
+        filas.push(registrar(&mut r)?);
     }
-    let salida = if linea.is_some() {
+    Ok(if linea.is_some() {
         Value::Array(filas)
     } else {
         filas.pop().unwrap_or(Value::Null)
-    };
-    if args.iter().any(|a| a == "--completo") {
-        println!("{salida}");
-    } else {
-        println!("{}", crate::dev_worktree::resumir(salida, &root));
-    }
-    0
+    })
 }

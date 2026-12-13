@@ -1,5 +1,5 @@
-//! `relay control <repo> [minutes]` (PY-CUT-OPENCODE): the auditor's
-//! read-only check of the last N minutes, natively.
+//! `relay control <repo> [minutes]`: the auditor's read-only check of
+//! the last N minutes, natively.
 //!
 //! Ports `adapters/opencode/control.sh`: the repo's recent commits, the
 //! opencode store in the window (active sessions, duplicate devs, forbidden
@@ -16,18 +16,11 @@ use std::path::{Path, PathBuf};
 use relay_core::entorno::{Entorno, Sistema};
 use relay_notify::mailbox::Mailbox;
 
-fn uso() -> i32 {
-    eprintln!("uso: relay control <repo> [minutes]");
-    2
-}
-
-fn fail(reason: &str) -> i32 {
-    eprintln!("relay control: {reason}");
-    1
-}
+const USO: &str = "uso: relay control <repo> [minutes]";
 
 /// Opencode store: `$OPENCODE_DB`, else `~/.local/share/opencode/opencode.db`.
-fn ruta_db(sistema: &dyn Entorno) -> Option<PathBuf> {
+/// (Not the relay log database: the opencode session store lives apart.)
+fn ruta_opencode(sistema: &dyn Entorno) -> Option<PathBuf> {
     if let Some(db) = sistema.var("OPENCODE_DB").filter(|v| !v.trim().is_empty()) {
         return Some(PathBuf::from(db.trim()));
     }
@@ -245,30 +238,36 @@ pub fn run(args: &[String]) -> i32 {
         return 0;
     }
     let Some(repo) = args.first() else {
-        return uso();
+        return crate::salida::uso(USO);
     };
     if repo.starts_with('-') {
-        return uso();
+        return crate::salida::uso(USO);
     }
     let resto = &args[1..];
     let minutos: f64 = match resto.first() {
         None => 10.0,
         Some(m) => match m.parse() {
             Ok(m) if m > 0.0 => m,
-            _ => return uso(),
+            _ => return crate::salida::uso(USO),
         },
     };
     if resto.len() > 1 {
-        return uso();
+        return crate::salida::uso(USO);
     }
     let repo = PathBuf::from(repo);
     if !repo.is_dir() {
-        return fail(&format!("{}: no existe el repo", repo.display()));
+        return crate::salida::falla(
+            "relay control",
+            &format!("{}: no existe el repo", repo.display()),
+        );
     }
     let sistema = Sistema;
-    let db = ruta_db(&sistema).filter(|p| p.is_file()).and_then(|p| {
-        rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
-    });
+    let db = ruta_opencode(&sistema)
+        .filter(|p| p.is_file())
+        .and_then(|p| {
+            rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .ok()
+        });
     if db.is_none() {
         eprintln!("relay control: sin base de opencode, esas secciones salen vacías");
     }

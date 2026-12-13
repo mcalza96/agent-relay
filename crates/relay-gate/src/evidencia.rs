@@ -17,8 +17,6 @@ pub const INFRA: &[&str] = &[
     "tope",
     "conteo-ambiguo",
 ];
-/// One line: the main sha already notified to the owner.
-pub const AVISADO: &str = "main-rojo-avisado";
 /// Row size cap of the book (LIBRO-GATE-INDEXADO).
 pub const TOPE_FILA_BYTES: usize = 64 * 1024;
 

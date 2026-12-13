@@ -11,7 +11,7 @@ use std::path::Path;
 use relay_git::{Git, GitCli};
 use serde_json::Value;
 
-use crate::lineas_remotas::{borrar_rama_remota, escribir};
+use crate::lineas_remotas::borrar_rama_remota;
 
 /// Retires the line `ln` and writes it back merged with `estado`.
 ///
@@ -76,8 +76,7 @@ pub fn retirar_linea(
         Some(m) => mapa.insert("rama-remota".into(), Value::String(m)),
         None => mapa.remove("rama-remota"),
     };
-    let ruta = crate::lineas::ruta(root, &campo("linea"))?;
-    escribir(&ruta, &ln)?;
+    relay_log::lineas::record_at(root, &ln).map_err(|e| e.to_string())?;
     Ok(ln)
 }
 

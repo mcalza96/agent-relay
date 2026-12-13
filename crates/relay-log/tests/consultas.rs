@@ -276,7 +276,7 @@ fn migracion_agrega_generadas_y_es_idempotente() {
         [],
         |f| f.get(0),
     ));
-    assert_eq!(cuantos, 4);
+    assert_eq!(cuantos, 5);
     // RELANZAR-MOTIVO: migrating also creates the `causa` index (schema
     // version 2 covers already-created bases).
     let causa: i64 = valor(base.query_row(

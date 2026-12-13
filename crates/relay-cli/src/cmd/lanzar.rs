@@ -1,5 +1,5 @@
-//! `relay lanzar` (RUST-91A-LANZADOR): the launcher consumer (`launch.main`)
-//! and `relay lanzar vigia`, the watcher of one dev (`dev_drainer.Vigia`).
+//! `relay lanzar`: the launcher consumer and `relay lanzar vigia`, the
+//! watcher of one dev.
 
 use crate::args::flag;
 use relay_avisos::envio::{enviar, Envio};
@@ -154,9 +154,7 @@ impl Ojos for OjosReales {
         }
     }
     fn ahora_ms(&self) -> i64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
+        relay_core::entorno::epoch_now_millis()
     }
     fn dormir(&mut self, d: Duration) {
         std::thread::sleep(d);

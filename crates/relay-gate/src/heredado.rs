@@ -36,9 +36,11 @@ pub fn pedido(
 
 /// Failures of the full rows of tree `arbol` in the book, or `None` without one.
 pub fn fallos_del_libro(gestion: &Path, arbol: &str) -> Option<BTreeSet<String>> {
-    let filas: Vec<Value> = relay_log::gate::rows_for(gestion)
+    // FUENTE-UNICA-S8: `modo` is the generated column of the gate event
+    // row; the query filters by it in the store.
+    let filas: Vec<Value> = relay_log::gate::rows_for_modo(gestion, "completa")
         .into_iter()
-        .filter(|f| f["tree"] == arbol && f["modo"] == "completa" && f["fallos"].is_array())
+        .filter(|f| f["tree"] == arbol && f["fallos"].is_array())
         .collect();
     (!filas.is_empty()).then(|| {
         let nombres = filas

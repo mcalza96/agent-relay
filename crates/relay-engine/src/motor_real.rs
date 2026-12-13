@@ -365,8 +365,7 @@ impl Mundo for MundoReal<'_> {
     }
 
     fn linea(&self, nombre: &str) -> Option<Value> {
-        let ruta = self.inbox.join(".lineas").join(format!("{nombre}.json"));
-        serde_json::from_str(&std::fs::read_to_string(ruta).ok()?).ok()
+        relay_request::lineas::leer(&self.inbox, nombre).ok()
     }
 
     fn existe(&self, directorio: &str) -> bool {
@@ -803,22 +802,22 @@ impl Efectos for EfectosReal {
     }
 
     fn estado(&mut self, ticket: &str, texto: &str) {
-        use std::io::Write;
-        let gestion = self
-            .inbox
-            .parent()
-            .map_or_else(|| self.inbox.clone(), Path::to_path_buf);
-        let ruta = gestion.join(".sesiones").join("estado-avisos.jsonl");
-        let _ = relay_config::rutas::sesiones_de(&gestion);
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(ruta)
-        {
-            let _ = writeln!(
-                f,
-                "{}",
-                json!({"texto": texto, "ticket": ticket, "pr": Value::Null})
+        // FUENTE-UNICA-S7: the consultable constancy lives in the
+        // `estado_avisos` table keyed by (clase, objeto, head), never in
+        // the retired `.sesiones/estado-avisos.jsonl`.
+        if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(&self.inbox)) {
+            let _ = relay_log::notice::import_state_notices(&base, &self.inbox);
+            let _ = relay_log::notice::record_state(
+                &base,
+                &relay_log::notice::StateNotice {
+                    clase: "estado",
+                    objeto: ticket,
+                    head: "",
+                    texto,
+                    ticket: Some(ticket).filter(|t| !t.is_empty()),
+                    pr: None,
+                    ts: &self.cuando,
+                },
             );
         }
     }

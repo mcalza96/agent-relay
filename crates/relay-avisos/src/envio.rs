@@ -206,18 +206,23 @@ fn mandar(
 pub fn enviar(root: &Path, envio: &Envio<'_>, e: &dyn Entorno) -> Result<Option<String>, String> {
     let modo = ruteo::modo_de(envio.clase).map_err(|x| x.to_string())?;
     if modo == Modo::Consultable {
-        // RUST-32: state notices only leave the JSONL constancy for the PO hook.
-        let destino = root
-            .parent()
-            .unwrap_or(root)
-            .join(".sesiones")
-            .join("estado-avisos.jsonl");
-        if let Some(dir) = destino.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&destino) {
-            let fila = json!({"texto": envio.texto, "ticket": envio.ticket, "pr": envio.pr});
-            let _ = writeln!(f, "{fila}");
+        // FUENTE-UNICA-S7: the consultable `estado` constancy lives in the
+        // `estado_avisos` table keyed by (clase, objeto, head); the retired
+        // `.sesiones/estado-avisos.jsonl` moves in once.
+        if let Ok(base) = relay_log::conectar(&relay_log::ruta_db(root)) {
+            let _ = relay_log::notice::import_state_notices(&base, root);
+            let _ = relay_log::notice::record_state(
+                &base,
+                &relay_log::notice::StateNotice {
+                    clase: envio.clase,
+                    objeto: envio.objeto.unwrap_or(""),
+                    head: envio.head.unwrap_or(""),
+                    texto: envio.texto,
+                    ticket: envio.ticket.filter(|t| !t.is_empty()),
+                    pr: envio.pr.map(|p| p as i64),
+                    ts: &e.cuando(),
+                },
+            );
         }
         return Ok(None);
     }

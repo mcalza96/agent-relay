@@ -95,7 +95,7 @@ fn ahead_without_behind_runs_quiet() {
 }
 
 #[test]
-fn stale_binary_mark_recompiles_in_place() {
+fn stale_binary_head_recompiles_in_place() {
     let mut f = foto();
     f.atras = 0;
     f.head = f.remoto.clone();
@@ -106,7 +106,7 @@ fn stale_binary_mark_recompiles_in_place() {
 }
 
 #[test]
-fn missing_mark_recompiles_in_place() {
+fn missing_binary_head_recompiles_in_place() {
     let mut f = foto();
     f.atras = 0;
     f.head = f.remoto.clone();

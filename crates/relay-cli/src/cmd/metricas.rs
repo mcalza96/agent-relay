@@ -1,4 +1,4 @@
-//! `relay metricas <gestion> [--dias N] [--ahora RFC3339] [--json]` (RUST-82).
+//! `relay metricas <gestion> [--dias N] [--ahora RFC3339] [--json]`.
 //!
 //! Honest metrics of a management, read-only; the only write is
 //! `observabilidad/METRICAS-<date>.md`. Git and `gh` are the real CLIs here
@@ -16,7 +16,7 @@ use std::time::Duration;
 
 const RELEASES_REPO: &str = "mcalza96/agent-relay-releases";
 
-/// `gh release list` with the same short timeout as the Python.
+/// `gh release list` with a short timeout.
 struct GhCli;
 
 impl Gh for GhCli {
@@ -52,8 +52,9 @@ impl Gh for GhCli {
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     let Some(gestion) = crate::args::posicional(args, &["--dias", "--ahora"]) else {
-        eprintln!("uso: relay metricas <gestion> [--dias N] [--ahora RFC3339] [--json]");
-        return 2;
+        return crate::salida::uso(
+            "uso: relay metricas <gestion> [--dias N] [--ahora RFC3339] [--json]",
+        );
     };
     let Some(gestion) = Path::new(&gestion)
         .canonicalize()

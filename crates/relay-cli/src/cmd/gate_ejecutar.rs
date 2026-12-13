@@ -376,8 +376,10 @@ fn proyectar_entregado(fila: &Entrada, sha: &str) -> Result<(), String> {
 }
 
 /// Whether the project motor integrates the delivery (MOTOR-ENCENDER).
+/// Tolerant read: the gate must not reject a checkout that already carries
+/// the judged head's newest keys (GATE-CONFIG-HEAD).
 fn motor_integra(project: &Path) -> bool {
-    relay_config::proyecto::leer(project)
+    relay_config::proyecto::leer_tolerante(project)
         .ok()
         .and_then(|c| c.motor)
         .unwrap_or(false)

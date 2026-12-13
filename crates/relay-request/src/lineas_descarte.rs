@@ -43,11 +43,8 @@ pub fn descartar_linea_con(
     if motivo.is_empty() {
         return Err("linea descartar exige --motivo no vacío".to_string());
     }
-    let ruta = crate::lineas::ruta(root, nombre)?;
-    if !ruta.is_file() {
-        return Err(format!("la línea {nombre} no existe"));
-    }
-    let ln = leer(&ruta)?;
+    let ln =
+        crate::lineas::leer(root, nombre).map_err(|_| format!("la línea {nombre} no existe"))?;
     let devueltos: Vec<String> = devueltos_de(root, nombre);
     let campo = |k: &str| ln.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let (project, branch) = (campo("project"), campo("branch"));
@@ -67,7 +64,7 @@ pub fn descartar_linea_con(
     if head.is_some() && tip() != head {
         return Err("la línea cambió durante el descarte; no se retiró localmente".to_string());
     }
-    let actual = leer(&ruta)?;
+    let actual = crate::lineas::leer(root, nombre)?;
     let estado = json!({"motivo": motivo, "fecha": fecha, "devueltos": devueltos});
     let linea = retirar_linea(root, &actual, &estado, true, head.as_deref())?;
     Ok(json!({"linea": linea, "devueltos": devueltos}))
@@ -107,11 +104,6 @@ fn devueltos_de(root: &Path, nombre: &str) -> Vec<String> {
 
 fn verdadero(v: &Value) -> bool {
     !matches!(v, Value::Null | Value::Bool(false)) && v != &json!("") && v != &json!(0)
-}
-
-fn leer(ruta: &Path) -> Result<Value, String> {
-    let texto = std::fs::read_to_string(ruta).map_err(|e| e.to_string())?;
-    serde_json::from_str(&texto).map_err(|e| e.to_string())
 }
 
 /// Closes the PR only while it is open and unmerged.

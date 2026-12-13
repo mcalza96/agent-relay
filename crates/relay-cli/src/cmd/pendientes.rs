@@ -1,13 +1,12 @@
-//! `relay pendientes` (RUST-70-STATUS): read-only projection of the pending work.
+//! `relay pendientes`: read-only projection of the pending work.
 //!
 //! `relay pendientes [PROYECTO] [--buzon BUZON]` prints what the code already
 //! derives, for the PO or one PM, without writing anything.
 //!
-//! Intentional differences with `board/pending.py`: the `[pendientes]`
-//! drop hint now reads `relay status marcar` (native); line-quiet rows and
-//! watchlist late rows are not projected (they stay in `relay pr_watch`
-//! and the wake notice); the deadline thread is gone — the caller bounds
-//! the call itself.
+//! The `[pendientes]` drop hint reads `relay status marcar`; line-quiet
+//! rows and watchlist late rows are not projected (they stay in
+//! `relay pr_watch` and the wake notice); the caller bounds the call
+//! itself.
 
 use crate::args::tomar;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,73 +21,6 @@ pub(crate) fn uso() -> i32 {
     2
 }
 
-pub(crate) fn gestion_arg(args: &[String], proyecto: Option<&str>) -> PathBuf {
-    if let Some(g) = tomar(args, "--gestion") {
-        return PathBuf::from(g);
-    }
-    match proyecto {
-        Some(pr) => crate::status::gestion_raiz(pr),
-        None => crate::status::gestion_raiz("."),
-    }
-}
-
-/// `RELAY_AHORA` (tests, `store.FMT`) or the system clock.
-pub(crate) fn hoy_texto() -> String {
-    if let Some(fijo) = Sistema.var("RELAY_AHORA").filter(|s| !s.trim().is_empty()) {
-        return fijo.trim().to_string();
-    }
-    let iso = Sistema.ahora().as_str().to_string();
-    iso.get(..16)
-        .map_or(iso.clone(), |m| format!("{} +0000", m.replace('T', " ")))
-}
-
-pub(crate) fn parse_fecha_minutos(texto: &str) -> Option<f64> {
-    // `AAAA-MM-DD HH:MM +ZZZZ` → epoch seconds, best effort (UTC base).
-    let t = texto.trim();
-    if t.len() < 16 {
-        return None;
-    }
-    let (fecha, resto) = (t.get(..10)?, t.get(11..)?);
-    let (y, m, d) = (
-        fecha.get(..4)?.parse::<i64>().ok()?,
-        fecha.get(5..7)?.parse::<i64>().ok()?,
-        fecha.get(8..10)?.parse::<i64>().ok()?,
-    );
-    let (hh, mm) = (
-        resto.get(..2)?.parse::<i64>().ok()?,
-        resto.get(3..5)?.parse::<i64>().ok()?,
-    );
-    let dias = relay_core::entorno::dias_desde_civil_checked(y, m, d)?;
-    let zona: i64 = resto.get(6..11).and_then(|z| z.parse().ok()).unwrap_or(0);
-    let zona_s = (zona / 100) * 3600 + (zona % 100) * 60;
-    Some((dias * 86400 + hh * 3600 + mm * 60 - zona_s) as f64)
-}
-
-/// Minutes since the row's Updated (or the date inside State).
-pub(crate) fn edad_fila(celdas: &[String], ahora: f64) -> Option<f64> {
-    let actual = celdas.get(6).map_or("", String::as_str).trim().to_string();
-    let mut minutos = if !actual.is_empty() {
-        parse_fecha_minutos(&actual).map(|e| (ahora - e) / 60.0)
-    } else {
-        None
-    };
-    if minutos.is_none() {
-        let estado = celdas.get(3).map_or("", String::as_str);
-        let fecha = estado
-            .split_whitespace()
-            .find(|w| w.len() >= 10 && w.as_bytes()[4] == b'-' && w.as_bytes()[7] == b'-');
-        if let Some(f) = fecha {
-            let base = if f.len() == 10 {
-                format!("{f} 00:00 +0000")
-            } else {
-                f.to_string()
-            };
-            minutos = parse_fecha_minutos(&base).map(|e| (ahora - e) / 60.0);
-        }
-    }
-    minutos
-}
-
 pub(crate) struct Lanz {
     pub(crate) ticket: String,
     pub(crate) pm: String,
@@ -97,11 +29,10 @@ pub(crate) struct Lanz {
     pub(crate) epic: String,
 }
 
-/// Same base as `launchable._base` + `_estados_pedido`: casa/memo/clock from
-/// the edge, liveness resolved here through the single reader (the engine
-/// never resolves the port by itself). Without `estados` the file-visible
-/// subset keeps live tickets as candidates (`en_vuelo` never fires), which
-/// is why the native CLI must hand them over like Python does.
+/// Casa/memo/clock from the edge, liveness resolved here through the single
+/// reader (the engine never resolves the port by itself). Without
+/// `estados` the file-visible subset keeps live tickets as candidates
+/// (`en_vuelo` never fires), which is why the CLI must hand them over.
 pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
     let root = gestion.join("inbox");
     let recibos = reunir::leer_recibos(&root);
@@ -111,19 +42,23 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
         .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(str::to_string))
         .collect();
     let hechos = vida_lecturas::procesados(&root);
+    // One queue/gate/signatures read for the whole pass: the free
+    // `vida_lecturas` readers re-read all three sources per launch
+    // (ESTADO-LENTO: ~500 launches made `estado` take minutes).
+    let lecturas = vida_lecturas::Lecturas::leer(&root);
     let mut estados: BTreeMap<String, String> = BTreeMap::new();
     for e in &lanzamientos {
         let Some(pid) = e.get("id").and_then(|v| v.as_str()) else {
             continue;
         };
         let recibo = recibos.get(pid);
-        let en_cola = vida_lecturas::en_cola(&root, Some(pid), None);
-        let en_puerta = vida_lecturas::en_gate(gestion, Some(pid), None);
+        let en_cola = lecturas.en_cola(Some(pid), None);
+        let en_puerta = lecturas.en_gate(Some(pid), None);
         let en_log_aqui = en_log.contains(pid);
         let firmado = recibo
             .and_then(|r| r.get("pr"))
             .filter(|pr| !pr.is_null())
-            .is_some_and(|pr| vida_lecturas::firmado(gestion, pr));
+            .is_some_and(|pr| lecturas.firmado(pr));
         let o = vida::Observado {
             recibo,
             en_cola: &|| en_cola,
@@ -137,7 +72,10 @@ pub(crate) fn gather_lanzables(gestion: &Path, args: &[String]) -> Vec<Lanz> {
         let (estado, _) = vida::estado(e, &o);
         estados.insert(pid.to_string(), estado.nombre().to_string());
     }
-    let casa = crate::lanzables::casa_de(args);
+    let casa = tomar(args, "--casa")
+        .map(PathBuf::from)
+        .or_else(relay_core::entorno::agent_relay_dir)
+        .unwrap_or_else(|| PathBuf::from(".agent-relay"));
     let memo = crate::lanzables::memo_de(args);
     let entrada = relay_engine::proyeccion::Entrada {
         gestion,
@@ -244,27 +182,75 @@ pub fn run(args: &[String]) -> i32 {
                 .filter(|s| !s.trim().is_empty())
         })
         .unwrap_or_else(|| "PO".to_string());
-    let gestion = gestion_arg(args, proyecto.as_deref());
+    let gestion = match tomar(args, "--gestion") {
+        Some(g) => PathBuf::from(g),
+        None => crate::status::gestion_raiz(proyecto.as_deref().unwrap_or(".")),
+    };
     let root = gestion.join("inbox");
-    let hoy = hoy_texto();
     let ahora = relay_core::entorno::epoch_now_fijo();
+    let buzon = buzon.trim();
+    let lanz = gather_lanzables(&gestion, args);
+    // Board rows: (epic, ticket, cells); derivados graft `estado_derivado`
+    // like `mailbox._filas_status` so plans count main like Python.
+    let tablero = crate::status::tablero_de(&gestion);
+    let mut filas_tab: Vec<(String, String, Vec<String>)> = Vec::new();
+    for (ruta, _, celdas) in &tablero.filas {
+        let epic = ruta
+            .parent()
+            .and_then(|q| q.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let ticket = celdas.first().cloned().unwrap_or_default();
+        let ticket = ticket.split_whitespace().next().unwrap_or("").to_string();
+        // Header and separator rows carry no ticket (old `TICKET_RE.match`).
+        if ticket.is_empty()
+            || ticket.to_lowercase() == "ticket"
+            || !ticket
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphanumeric())
+        {
+            continue;
+        }
+        filas_tab.push((epic, ticket, celdas.clone()));
+    }
+    let mut derivados: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for (_, ticket, celdas) in &filas_tab {
+        if derivados.contains_key(ticket) {
+            continue;
+        }
+        let celda = celdas.get(3).map_or("", String::as_str);
+        let (derivado, _) = reunir::derivar_ticket(&tablero, ticket, celda, &|t| {
+            relay_board::partes::partes(&gestion, t).len()
+        });
+        derivados.insert(ticket.clone(), derivado);
+    }
+    let es_po = buzon == "PO" || buzon.ends_with("/PO") || buzon == "po";
     print!(
         "{}",
-        texto_pendientes(&root, &gestion, buzon.trim(), &hoy, ahora, args)
+        if es_po {
+            crate::pendientes_secciones::seccion_po(
+                &gestion, &root, ahora, &lanz, &filas_tab, &derivados,
+            )
+            .join("\n")
+                + "\n"
+        } else {
+            let abiertas = abiertas_de(&root);
+            let noleidos = noleidos_de(&root, buzon);
+            crate::pendientes_secciones::seccion_pm(&gestion, buzon, &lanz, &abiertas, &noleidos)
+                .join("\n")
+                + "\n"
+        }
     );
     0
 }
 
-/// `relay estado [INBOX|GESTION|PROYECTO] [--rol R] [--json]`
-/// (ESTADO-NATIVO): the pending work of one role's mailbox, as
-/// `pendientes` projects it. The Python `estado` died with
-/// `scripts/observe` (PY-CUT-OBSERVE) and nothing replaced it; this maps
-/// its arguments onto `pendientes`. `--rol` resolves through the
-/// project's `[roles]` (`po` by default). `--json` prints the board
-/// rows (FUENTE-UNICA step 2: the machine-readable replacement for
-/// readers that used to parse `STATUS.md`): one object per ticket with
-/// its derived `state`, the written state governing it and the static
-/// row cells.
+/// `relay estado [INBOX|GESTION|PROYECTO] [--rol R] [--json]`: the
+/// pending work of one role's mailbox, as `pendientes` projects it.
+/// `--rol` resolves through the project's `[roles]` (`po` by default).
+/// `--json` prints the board rows: one object per ticket with its
+/// derived `state`, the written state governing it and the static row
+/// cells.
 pub fn estado(args: &[String]) -> i32 {
     let mut ruta: Option<&str> = None;
     let mut i = 0;
@@ -351,65 +337,4 @@ fn estado_json(gestion: &Path) -> String {
         }));
     }
     serde_json::json!({"tickets": tickets}).to_string()
-}
-
-/// The read-only pending-work text for one mailbox (PO or one PM).
-pub(crate) fn texto_pendientes(
-    root: &Path,
-    gestion: &Path,
-    buzon: &str,
-    hoy: &str,
-    ahora: f64,
-    args: &[String],
-) -> String {
-    let lanz = gather_lanzables(gestion, args);
-    // Board rows: (epic, ticket, cells); derivados graft `estado_derivado`
-    // like `mailbox._filas_status` so plans count main like Python.
-    let tablero = crate::status::tablero_de(gestion);
-    let mut filas_tab: Vec<(String, String, Vec<String>)> = Vec::new();
-    for (ruta, _, celdas) in &tablero.filas {
-        let epic = ruta
-            .parent()
-            .and_then(|q| q.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let ticket = celdas.first().cloned().unwrap_or_default();
-        let ticket = ticket.split_whitespace().next().unwrap_or("").to_string();
-        // Header and separator rows carry no ticket (old `TICKET_RE.match`).
-        if ticket.is_empty()
-            || ticket.to_lowercase() == "ticket"
-            || !ticket
-                .bytes()
-                .next()
-                .is_some_and(|b| b.is_ascii_alphanumeric())
-        {
-            continue;
-        }
-        filas_tab.push((epic, ticket, celdas.clone()));
-    }
-    let mut derivados: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    for (_, ticket, celdas) in &filas_tab {
-        if derivados.contains_key(ticket) {
-            continue;
-        }
-        let celda = celdas.get(3).map_or("", String::as_str);
-        let (derivado, _) = reunir::derivar_ticket(&tablero, ticket, celda, &|t| {
-            relay_board::partes::partes(gestion, t).len()
-        });
-        derivados.insert(ticket.clone(), derivado);
-    }
-    let es_po = buzon == "PO" || buzon.ends_with("/PO") || buzon == "po";
-    if es_po {
-        crate::pendientes_secciones::seccion_po(
-            gestion, root, hoy, ahora, &lanz, &filas_tab, &derivados,
-        )
-        .join("\n")
-            + "\n"
-    } else {
-        let abiertas = abiertas_de(root);
-        let noleidos = noleidos_de(root, buzon);
-        crate::pendientes_secciones::seccion_pm(gestion, buzon, &lanz, &abiertas, &noleidos)
-            .join("\n")
-            + "\n"
-    }
 }

@@ -1,5 +1,5 @@
 //! Opening a PM integration line: its worktree on `pm/<name>`, the cycle's
-//! marker and the `.lineas/<name>.json` record.
+//! marker and the line record in `eventos.db`.
 //!
 //! Port of `worktree.lines.open_line` (RUST-66 tramo 3e). The caller binds
 //! the project and fetches origin/main outside the launch lock
@@ -65,11 +65,8 @@ pub fn abrir(
     alta: &str,
 ) -> Result<Value, String> {
     let _candado = candado_lanzar(root)?;
-    let path = ruta(root, nombre)?;
-    if path.is_file() {
-        let actual: Value = std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))?;
+    ruta(root, nombre)?;
+    if let Ok(actual) = crate::lineas::leer(root, nombre) {
         if registro_activo(&actual, &GitCliLinea) {
             if texto(&actual, "pm") != pm || texto(&actual, "project") != project {
                 return Err(format!(
@@ -145,9 +142,8 @@ pub fn abrir(
     let datos = Value::Object(datos);
     let gd = gitdir(&directory).ok_or("el worktree de la línea no tiene gitdir")?;
     escribir(&gd.join(MARKER), &datos, true)?;
-    if let Some(padre) = path.parent() {
-        std::fs::create_dir_all(padre).map_err(|e| e.to_string())?;
-    }
-    escribir(&path, &datos, false)?;
+    // The record lives in eventos.db (FUENTE-UNICA-S8); the marker above
+    // stays, it is the worktree's own identity, not the line store.
+    relay_log::lineas::record_at(root, &datos).map_err(|e| e.to_string())?;
     Ok(json!({"linea": datos, "nueva": true}))
 }

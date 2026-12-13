@@ -141,16 +141,10 @@ fn estado_de_recibo(recibo: &serde_json::Value) -> String {
     "entregado".to_string()
 }
 
-/// Sessions the reap already processed (`.aviso-dev`, one id per line).
+/// Sessions the reap already processed (FUENTE-UNICA-S7: the `aviso_dev`
+/// table in `eventos.db`; the retired `.aviso-dev` file moves in once).
 pub fn devs_procesados(root: &Path) -> BTreeSet<String> {
-    match std::fs::read_to_string(root.join(".lanzar").join(".aviso-dev")) {
-        Ok(t) => t
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect(),
-        Err(_) => BTreeSet::new(),
-    }
+    relay_log::notice::devs_notified(root)
 }
 
 /// Queue entries and log records with their resolved states, in scan order.

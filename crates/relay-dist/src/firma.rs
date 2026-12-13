@@ -34,15 +34,11 @@ pub const AD_HOC_IDENTITY: &str = "-";
 /// Bound of one `cargo build --release` (parity with the Python it replaces).
 pub const BUILD_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// HEAD the binary was published from, in the skill's git dir (mirrors
-/// `skill_sync._MARCA_BINARIO`: never inside the worktree, so `status`
-/// stays clean).
-const MARCA_BINARIO: &str = "relay-bin-head";
-
-/// Burst coalescing lock, next to the binary mark: a second `publish_binary`
+/// Burst coalescing lock, in the skill's git dir: a second `publish_binary`
 /// arriving mid-build waits here instead of compiling in parallel; when the
-/// running build finishes it reuses the binary when the mark already matches
-/// `HEAD`, or compiles exactly once at the latest head.
+/// running build finishes it reuses the binary when the installed binary
+/// already declares `HEAD` (`--build-head`), or compiles exactly once at
+/// the latest head.
 const BLOQUEO_BUILD: &str = "relay-bin-build.lock";
 
 /// Niceness of the build process: low priority, fail-open (without `nice` on
@@ -191,10 +187,19 @@ pub fn compile_in(skill: &Path, cargo: &Path, timeout: Duration) -> Result<PathB
             detail: format!("not a skill checkout: {}", skill.display()),
         });
     }
-    let (env, avisos) = entorno_recursos(skill);
+    let (mut env, avisos) = entorno_recursos(skill);
     for aviso in &avisos {
         eprintln!("warning: {aviso}");
     }
+    // The binary declares the HEAD it was built from (`relay --build-head`):
+    // a separate mark file could advance without the binary changing, so
+    // the only truth is baked in here. Without a resolvable HEAD the empty
+    // value still overrides any inherited one (fail closed: `--build-head`
+    // prints nothing and the next freshness check recompiles).
+    env.insert(
+        "RELAY_BUILD_HEAD".to_string(),
+        cabeza(skill).unwrap_or_default(),
+    );
     let log = std::env::temp_dir().join(format!(
         "relay-build-{}-{}.log",
         std::process::id(),
@@ -369,10 +374,10 @@ fn find_codesign() -> Option<PathBuf> {
 /// ad-hoc); the binary is signed after the install, so the file macOS
 /// remembers is exactly `bin/relay`.
 ///
-/// One build per burst: concurrent calls serialize on a lock next to the
-/// binary mark, in the skill's git dir. A waiter reuses the installed
-/// binary when the mark already matches `HEAD`, or compiles exactly once
-/// at the latest head; without a git dir (or an unusable lock) it builds
+/// One build per burst: concurrent calls serialize on a lock in the
+/// skill's git dir. A waiter reuses the installed binary when it already
+/// declares `HEAD` (`--build-head`), or compiles exactly once at the
+/// latest head; without a git dir (or an unusable lock) it builds
 /// directly, as today.
 pub fn publish(skill: &Path, identity: Option<&str>) -> Result<Published, Error> {
     publish_in(skill, identity, Path::new("cargo"), BUILD_TIMEOUT)
@@ -402,9 +407,7 @@ pub fn publish_in(
             signature,
         });
     }
-    let hecho = publicar(skill, identity, cargo, timeout)?;
-    marcar_binario(&gitdir, skill);
-    Ok(hecho)
+    publicar(skill, identity, cargo, timeout)
 }
 
 /// Compiles, installs and signs: the single build path every publish uses.
@@ -420,8 +423,8 @@ fn publicar(
     Ok(Published { binary, signature })
 }
 
-/// Git dir of the skill checkout (mirrors `skill_sync._ruta_marca_binario`):
-/// `.git` itself, or the linked dir a worktree `.git` file points at.
+/// Git dir of the skill checkout: `.git` itself, or the linked dir a
+/// worktree `.git` file points at.
 fn git_dir(skill: &Path) -> Option<PathBuf> {
     let entrada = skill.join(".git");
     if entrada.is_dir() {
@@ -451,39 +454,29 @@ fn cabeza(skill: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&salida.stdout).trim().to_string())
 }
 
-/// HEAD the binary was published from (`None` after a manual pull).
-fn marca_binario(skill: &Path) -> Option<String> {
-    let marca = std::fs::read_to_string(git_dir(skill)?.join(MARCA_BINARIO)).ok()?;
-    let marca = marca.trim().to_string();
-    if marca.is_empty() {
-        None
-    } else {
-        Some(marca)
+/// HEAD the installed `<skill>/bin/relay` declares (`--build-head`):
+/// `None` when it fails, prints nothing, or is not runnable (an old binary
+/// without the flag) — every caller fails closed towards recompiling.
+pub fn build_head(skill: &Path) -> Option<String> {
+    let binario = skill.join("bin").join("relay");
+    let salida = Command::new(&binario).arg("--build-head").output().ok()?;
+    if !salida.status.success() {
+        return None;
     }
+    let texto = String::from_utf8_lossy(&salida.stdout).trim().to_string();
+    (!texto.is_empty()).then_some(texto)
 }
 
-/// Notes the HEAD the binary was published from; best-effort like the
-/// bridge, which rewrites the same value after the op returns.
-fn marcar_binario(gitdir: &Path, skill: &Path) {
-    if let Some(head) = cabeza(skill) {
-        let _ = std::fs::write(gitdir.join(MARCA_BINARIO), head);
-    }
-}
-
-/// Installed `<skill>/bin/relay` when the mark matches `HEAD`: a publish
+/// Installed `<skill>/bin/relay` when it declares `HEAD`: a publish
 /// arriving right after a finished build reuses it instead of compiling
 /// the same head twice.
 fn binario_vigente(skill: &Path) -> Option<PathBuf> {
     let head = cabeza(skill)?;
-    if marca_binario(skill).as_deref() != Some(head.as_str()) {
+    if build_head(skill).as_deref() != Some(head.as_str()) {
         return None;
     }
     let binario = skill.join("bin").join("relay");
-    if binario.is_file() {
-        Some(binario)
-    } else {
-        None
-    }
+    binario.is_file().then_some(binario)
 }
 
 /// Reads an optional string field from a bridge payload.

@@ -150,10 +150,15 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::PrAbierta { pr, head, .. } => match p.estado() {
-            Estado::EnRevision | Estado::PrAbierta { .. } => pr::abrir_pr(p, *pr, head),
-            Estado::Firmada { .. } => pr::abrir_pr(p, *pr, head),
+            // `EnColaMerge` too (COLA-HEAD-NUEVO): registering the PR with a
+            // new head is the head-change exit — out of the merge queue, the
+            // signature of the old SHA falls, back to `PrAbierta`.
+            Estado::EnRevision
+            | Estado::PrAbierta { .. }
+            | Estado::Firmada { .. }
+            | Estado::EnColaMerge => pr::abrir_pr(p, *pr, head),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
-            Estado::Entregado | Estado::EnColaMerge | Estado::Mergeado => Err(invalida(p, e)),
+            Estado::Entregado | Estado::Mergeado => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
         },

@@ -81,6 +81,68 @@ pub fn flag_validado<'a>(args: &'a [String], name: &str) -> Result<Option<&'a st
     valor_validado(args, name)
 }
 
+/// Every value after `flag` in `args`, in order (the repeated
+/// `--ticket`/`--grant` shape of `mandate`).
+#[must_use]
+pub fn tomar_todos(args: &[String], flag: &str) -> Vec<String> {
+    args.windows(2)
+        .filter(|w| w[0] == flag)
+        .map(|w| w[1].clone())
+        .collect()
+}
+
+/// One pass over `args` splitting positionals, value flags, boolean flags
+/// and one repeated multi-value flag: the single `parse_args` every
+/// subcommand used to copy. A value flag (or the multi flag) consumes the
+/// next token only when one exists; a trailing bare flag lands in
+/// `pos`, exactly as the copied loops left it. An optional-value flag
+/// (`opcionales_flags`, the `--retry [SHA]` shape) consumes the next
+/// token only when it exists and does not start with `--`; the key lands
+/// in `opcionales` either way, with `None` when it took no value.
+#[derive(Default)]
+pub struct Parseados {
+    pub pos: Vec<String>,
+    pub flags: std::collections::HashMap<String, String>,
+    pub booleans: std::collections::HashSet<String>,
+    /// Values of the multi flag, in order.
+    pub multiples: Vec<String>,
+    /// Optional-value flags present, with their value when they took one.
+    pub opcionales: std::collections::HashMap<String, Option<String>>,
+}
+
+#[must_use]
+pub fn parsear(
+    args: &[String],
+    valor_flags: &[&str],
+    bool_flags: &[&str],
+    multi: Option<&str>,
+    opcionales_flags: &[&str],
+) -> Parseados {
+    let mut out = Parseados::default();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if multi == Some(a.as_str()) && i + 1 < args.len() {
+            out.multiples.push(args[i + 1].clone());
+            i += 2;
+        } else if valor_flags.contains(&a.as_str()) && i + 1 < args.len() {
+            out.flags.insert(a.clone(), args[i + 1].clone());
+            i += 2;
+        } else if opcionales_flags.contains(&a.as_str()) {
+            let valor = args.get(i + 1).filter(|v| !v.starts_with("--")).cloned();
+            i += usize::from(valor.is_some()) + 1;
+            out.opcionales.insert(a.clone(), valor);
+        } else if bool_flags.contains(&a.as_str()) {
+            out.booleans.insert(a.clone());
+            i += 1;
+        } else {
+            out.pos.push(a.clone());
+            i += 1;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::{flag_validado, tomar_validado};

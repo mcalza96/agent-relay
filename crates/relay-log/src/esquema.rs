@@ -32,7 +32,18 @@ use crate::Error;
 /// reader needs the index on already-created bases too).
 /// FUENTE-UNICA-S6 raised it to 3 for the `sesiones` table (the session
 /// registry leaves `.sesiones/registro.jsonl` for the event store).
-pub const VERSION_ESQUEMA: i64 = 3;
+/// FUENTE-UNICA-S7 raises it to 4 for `buzon_claves`, `aviso_dev` and
+/// `estado_avisos` (the single notice outbox leaves `<pm>.avisos.db`,
+/// `.lanzar/.aviso-dev` and `.sesiones/estado-avisos.jsonl` for the store).
+/// FUENTE-UNICA-S8 raises it to 5 for the `lineas` table (opened PM lines
+/// leave `.lineas/*.json`) and the generated `modo` column on `eventos`
+/// (the gate mode is a column of the gate event row, not a loose JSON
+/// field readers dig out of `datos`).
+/// FUENTE-UNICA-S9 raises it to 6 for the `estado_residual` table (the
+/// residual per-gestion state files — the away window, the macOS sleep
+/// cache, the token-sample baseline — leave `.sesiones/` for the event
+/// store through [`crate::estado`]).
+pub const VERSION_ESQUEMA: i64 = 6;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -60,6 +71,7 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("origen", "origen unico"),
             Columna("ticket", "generada ($.ticket o pedido)"),
             Columna("pr", "generada ($.pr)"),
+            Columna("modo", "generada ($.modo, gate rows)"),
         ],
     ),
     Objeto(
@@ -79,6 +91,36 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("destinatario", "destino"),
             Columna("cuerpo", "aviso en JSON"),
             Columna("entregado_ts", "NULL si pendiente"),
+        ],
+    ),
+    Objeto(
+        "buzon_claves",
+        "mailbox idempotence keys (FUENTE-UNICA-S7: single outbox)",
+        &[
+            Columna("clave", "idempotencia (PK)"),
+            Columna("buzon", "mailbox holding the id"),
+            Columna("id", "stable M-NNN row"),
+        ],
+    ),
+    Objeto(
+        "aviso_dev",
+        "finished devs already notified (FUENTE-UNICA-S7)",
+        &[
+            Columna("sesion", "session id (PK)"),
+            Columna("ts", "when it was marked"),
+        ],
+    ),
+    Objeto(
+        "estado_avisos",
+        "consultable estado notices (FUENTE-UNICA-S7: keyed by clase/objeto/head)",
+        &[
+            Columna("clase", "notice class (PK with objeto, head)"),
+            Columna("objeto", "notified object (PK with clase, head)"),
+            Columna("head", "notified head (PK with clase, objeto)"),
+            Columna("texto", "notice text"),
+            Columna("ticket", "ticket or NULL"),
+            Columna("pr", "PR number or NULL"),
+            Columna("ts", "when it was recorded"),
         ],
     ),
     Objeto(
@@ -128,6 +170,24 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("buzon", "mailbox, NULL for dev launches"),
             Columna("harness", "launching harness"),
             Columna("ts", "launch time"),
+        ],
+    ),
+    Objeto(
+        "lineas",
+        "open PM lines (FUENTE-UNICA-S8: replaces .lineas/*.json)",
+        &[
+            Columna("nombre", "line name (PK)"),
+            Columna("datos", "line record in JSON"),
+            Columna("ts", "last update"),
+        ],
+    ),
+    Objeto(
+        "estado_residual",
+        "residual .sesiones state (FUENTE-UNICA-S9)",
+        &[
+            Columna("clave", "state key (PK)"),
+            Columna("datos", "state payload in JSON"),
+            Columna("ts", "last update"),
         ],
     ),
     Objeto(
@@ -202,7 +262,8 @@ CREATE TABLE IF NOT EXISTS eventos(
   ts TEXT NOT NULL,
   origen TEXT NOT NULL UNIQUE,
   ticket TEXT GENERATED ALWAYS AS (COALESCE(json_extract(datos, '$.ticket'), CASE WHEN instr(pedido, '--') > 0 THEN substr(pedido, 1, instr(pedido, '--') - 1) ELSE pedido END)) STORED,
-  pr INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(datos, '$.pr') AS INTEGER), CAST(json_extract(datos, '$.PrAbierta.pr') AS INTEGER))) STORED
+  pr INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(datos, '$.pr') AS INTEGER), CAST(json_extract(datos, '$.PrAbierta.pr') AS INTEGER))) STORED,
+  modo TEXT GENERATED ALWAYS AS (json_extract(datos, '$.modo')) STORED
 );
 CREATE TABLE IF NOT EXISTS pedidos(
   id TEXT PRIMARY KEY,
@@ -214,6 +275,25 @@ CREATE TABLE IF NOT EXISTS outbox(
   destinatario TEXT NOT NULL,
   cuerpo TEXT NOT NULL,
   entregado_ts TEXT
+);
+CREATE TABLE IF NOT EXISTS buzon_claves(
+  clave TEXT PRIMARY KEY,
+  buzon TEXT NOT NULL,
+  id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS aviso_dev(
+  sesion TEXT PRIMARY KEY,
+  ts TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS estado_avisos(
+  clase TEXT NOT NULL,
+  objeto TEXT NOT NULL,
+  head TEXT NOT NULL,
+  texto TEXT NOT NULL,
+  ticket TEXT,
+  pr INTEGER,
+  ts TEXT NOT NULL,
+  PRIMARY KEY(clase, objeto, head)
 );
 CREATE TABLE IF NOT EXISTS compromiso(
   para TEXT NOT NULL,
@@ -251,6 +331,16 @@ CREATE TABLE IF NOT EXISTS sesiones(
   ts TEXT NOT NULL,
   PRIMARY KEY(sesion, rol)
 );
+CREATE TABLE IF NOT EXISTS lineas(
+  nombre TEXT PRIMARY KEY,
+  datos TEXT NOT NULL,
+  ts TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS estado_residual(
+  clave TEXT PRIMARY KEY,
+  datos TEXT NOT NULL,
+  ts TEXT NOT NULL
+);
 ";
 
 /// Indices nuevos (`ticket`/`pr` generadas, `(pedido, ts)`, `(tipo, ts)`)
@@ -260,6 +350,7 @@ CREATE INDEX IF NOT EXISTS idx_eventos_pedido_ts ON eventos(pedido, ts);
 CREATE INDEX IF NOT EXISTS idx_eventos_tipo_ts ON eventos(tipo, ts);
 CREATE INDEX IF NOT EXISTS idx_eventos_ticket ON eventos(ticket);
 CREATE INDEX IF NOT EXISTS idx_eventos_pr ON eventos(pr);
+CREATE INDEX IF NOT EXISTS idx_eventos_modo ON eventos(tipo, modo, ts);
 DROP INDEX IF EXISTS idx_eventos_pedido;
 -- RUST-67: las consultas leen la proyeccion sin barrerla. Cada indice cubre
 -- una consulta (`EXPLAIN QUERY PLAN` en `tests/consultas.rs`): igualdad de
@@ -301,7 +392,8 @@ const DDL_EVENTOS_NUEVA: &str = "CREATE TABLE eventos_nueva(
   ts TEXT NOT NULL,
   origen TEXT NOT NULL UNIQUE,
   ticket TEXT GENERATED ALWAYS AS (COALESCE(json_extract(datos, '$.ticket'), CASE WHEN instr(pedido, '--') > 0 THEN substr(pedido, 1, instr(pedido, '--') - 1) ELSE pedido END)) STORED,
-  pr INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(datos, '$.pr') AS INTEGER), CAST(json_extract(datos, '$.PrAbierta.pr') AS INTEGER))) STORED
+  pr INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(datos, '$.pr') AS INTEGER), CAST(json_extract(datos, '$.PrAbierta.pr') AS INTEGER))) STORED,
+  modo TEXT GENERATED ALWAYS AS (json_extract(datos, '$.modo')) STORED
 );";
 
 /// Columnas actuales de `tabla`, generadas incluidas (`table_xinfo`).
@@ -320,7 +412,9 @@ fn columnas(base: &Connection, tabla: &str) -> Result<Vec<String>, Error> {
 /// `conectar` no escribe.
 pub(crate) fn migrar(base: &mut Connection) -> Result<(), Error> {
     let cols = columnas(base, "eventos")?;
-    let completa = ["ticket", "pr"].iter().all(|c| cols.iter().any(|x| x == c));
+    let completa = ["ticket", "pr", "modo"]
+        .iter()
+        .all(|c| cols.iter().any(|x| x == c));
     let existe: i64 = base.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'eventos'",
         [],

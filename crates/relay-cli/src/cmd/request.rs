@@ -1,14 +1,14 @@
-//! `relay request transition|show` (RUST-20): client of the event log.
+//! `relay request transition|show`: client of the event log.
 //!
 //! `transition --id ID --a EVENT [--data JSON] [--expected JSON]` builds the
-//! `Evento`, records it and prints the new projection. `--expected` keeps the
-//! semantics of Python's `_esperado`: if the projection changed, it fails with
-//! the same message and writes nothing.
+//! `Evento`, records it and prints the new projection. `--expected`: if the
+//! projection changed, it fails with the same message and writes nothing.
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_core::estado::Pedido;
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
+use relay_core::json::texto;
 use std::path::{Path, PathBuf};
 
 fn usage() -> i32 {
@@ -40,21 +40,18 @@ fn inbox_root(args: &[String]) -> PathBuf {
     )
 }
 
-fn text_field(
-    data: &serde_json::Map<String, serde_json::Value>,
-    field: &str,
-) -> Result<String, String> {
-    data.get(field)
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
-        .ok_or_else(|| format!("--data is missing {field:?} (event {field} is required)"))
-}
-
+/// A required `--data` field: `texto` reads a missing or non-string field
+/// as `""`, which fails here with the missing-field message.
 fn convert<T>(
     text: &str,
     field: &str,
     f: impl Fn(String) -> Result<T, String>,
 ) -> Result<T, String> {
+    if text.is_empty() {
+        return Err(format!(
+            "--data is missing {field:?} (event {field} is required)"
+        ));
+    }
     f(text.to_string()).map_err(|e| format!("{field} invalid: {e}"))
 }
 
@@ -62,7 +59,7 @@ fn convert<T>(
 fn build_event(
     name: &str,
     id: &PedidoId,
-    data: &serde_json::Map<String, serde_json::Value>,
+    data: &serde_json::Value,
     actor: &Actor,
     at: &Instante,
 ) -> Result<Evento, String> {
@@ -72,22 +69,22 @@ fn build_event(
     match name {
         "Lanzado" => Ok(Evento::Lanzado {
             pedido,
-            intento: convert(text_field(data, "intento")?.as_str(), "intento", |v| {
+            intento: convert(texto(data, "intento"), "intento", |v| {
                 IntentoId::nuevo(v).map_err(|e| e.to_string())
             })?,
-            base: convert(text_field(data, "base")?.as_str(), "base", |v| {
+            base: convert(texto(data, "base"), "base", |v| {
                 Sha::nuevo(v).map_err(|e| e.to_string())
             })?,
-            rama: text_field(data, "rama")?,
+            rama: convert(texto(data, "rama"), "rama", Ok)?,
             actor,
             en: at,
         }),
         "Arrancado" => Ok(Evento::Arrancado {
             pedido,
-            intento: convert(text_field(data, "intento")?.as_str(), "intento", |v| {
+            intento: convert(texto(data, "intento"), "intento", |v| {
                 IntentoId::nuevo(v).map_err(|e| e.to_string())
             })?,
-            sesion: convert(text_field(data, "sesion")?.as_str(), "sesion", |v| {
+            sesion: convert(texto(data, "sesion"), "sesion", |v| {
                 SesionId::nuevo(v).map_err(|e| e.to_string())
             })?,
             actor,
@@ -95,10 +92,10 @@ fn build_event(
         }),
         "Entregado" => Ok(Evento::Entregado {
             pedido,
-            intento: convert(text_field(data, "intento")?.as_str(), "intento", |v| {
+            intento: convert(texto(data, "intento"), "intento", |v| {
                 IntentoId::nuevo(v).map_err(|e| e.to_string())
             })?,
-            head: convert(text_field(data, "head")?.as_str(), "head", |v| {
+            head: convert(texto(data, "head"), "head", |v| {
                 Sha::nuevo(v).map_err(|e| e.to_string())
             })?,
             actor,
@@ -106,7 +103,7 @@ fn build_event(
         }),
         "ARevision" => Ok(Evento::ARevision {
             pedido,
-            arbol: convert(text_field(data, "arbol")?.as_str(), "arbol", |v| {
+            arbol: convert(texto(data, "arbol"), "arbol", |v| {
                 ArbolId::nuevo(v).map_err(|e| e.to_string())
             })?,
             actor,
@@ -120,7 +117,7 @@ fn build_event(
             Ok(Evento::PrAbierta {
                 pedido,
                 pr: NumeroPr::nuevo(crudo).map_err(|e| format!("pr invalid: {e}"))?,
-                head: convert(text_field(data, "head")?.as_str(), "head", |v| {
+                head: convert(texto(data, "head"), "head", |v| {
                     Sha::nuevo(v).map_err(|e| e.to_string())
                 })?,
                 actor,
@@ -129,7 +126,7 @@ fn build_event(
         }
         "Firmada" => Ok(Evento::Firmada {
             pedido,
-            head: convert(text_field(data, "head")?.as_str(), "head", |v| {
+            head: convert(texto(data, "head"), "head", |v| {
                 Sha::nuevo(v).map_err(|e| e.to_string())
             })?,
             actor,
@@ -164,37 +161,37 @@ fn build_event(
         }),
         "Detenido" => Ok(Evento::Detenido {
             pedido,
-            motivo: text_field(data, "motivo")?,
+            motivo: convert(texto(data, "motivo"), "motivo", Ok)?,
             actor,
             en: at,
         }),
         "Caido" => Ok(Evento::Caido {
             pedido,
-            intento: convert(text_field(data, "intento")?.as_str(), "intento", |v| {
+            intento: convert(texto(data, "intento"), "intento", |v| {
                 IntentoId::nuevo(v).map_err(|e| e.to_string())
             })?,
-            motivo: text_field(data, "motivo")?,
+            motivo: convert(texto(data, "motivo"), "motivo", Ok)?,
             actor,
             en: at,
         }),
         "Devuelto" => Ok(Evento::Devuelto {
             pedido,
-            motivo: text_field(data, "motivo")?,
+            motivo: convert(texto(data, "motivo"), "motivo", Ok)?,
             actor,
             en: at,
         }),
         "Descartado" => Ok(Evento::Descartado {
             pedido,
-            motivo: text_field(data, "motivo")?,
+            motivo: convert(texto(data, "motivo"), "motivo", Ok)?,
             actor,
             en: at,
         }),
         "Reintentado" => Ok(Evento::Reintentado {
             pedido,
-            intento: convert(text_field(data, "intento")?.as_str(), "intento", |v| {
+            intento: convert(texto(data, "intento"), "intento", |v| {
                 IntentoId::nuevo(v).map_err(|e| e.to_string())
             })?,
-            base: convert(text_field(data, "base")?.as_str(), "base", |v| {
+            base: convert(texto(data, "base"), "base", |v| {
                 Sha::nuevo(v).map_err(|e| e.to_string())
             })?,
             actor,
@@ -274,7 +271,7 @@ pub fn transition(args: &[String]) -> i32 {
         }
     };
     let at = sistema.ahora();
-    let evento = match build_event(&name, &id, &map, &actor, &at) {
+    let evento = match build_event(&name, &id, &data, &actor, &at) {
         Ok(evento) => evento,
         Err(e) => {
             eprintln!("relay request transition: {e}");
@@ -409,11 +406,8 @@ pub fn show(args: &[String]) -> i32 {
     }
 }
 
-/// One request whose two table sources disagree (C7, recycled in
-/// FUENTE-UNICA-R4): the `recibos` row and the event projection, as
-/// observed. The file and launch-queue votes died with the projector
-/// write cut: no compat files are written any more, so comparing them
-/// would only flag stale legacy drift no writer can reconcile.
+/// One request whose two table sources disagree: the `recibos` row and the
+/// event projection, as observed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Desacuerdo {
     pub id: String,
@@ -458,16 +452,15 @@ fn estado_a_recibo(nombre: &str) -> Option<&'static str> {
 }
 
 /// Every request whose `recibos` row and event projection disagree
-/// (FUENTE-UNICA-R4 recycle: table-only check, zero file votes). A missing
-/// source never votes: without an event row a request simply has nothing
-/// to project against.
+/// (table-only check). A missing source never votes: without an event row a
+/// request simply has nothing to project against.
 pub fn comparar(inbox: &Path) -> Result<Vec<Desacuerdo>, String> {
     let ruta = relay_log::ruta_db(inbox);
     let base = relay_log::conectar(&ruta).map_err(|e| format!("no database ({e})"))?;
     let mut ids = std::collections::BTreeSet::new();
-    // No SQL outside relay-log (FUENTE-UNICA-R1): the oracle takes both id
-    // sets from `consultas`. No file walk any more (R4): the id set is the
-    // table plus the event rows, so a file-only id cannot vote.
+    // No SQL outside relay-log: the oracle takes both id sets from
+    // `consultas`. The id set is the table plus the event rows, so a
+    // file-only id cannot vote.
     if let Ok(ids_tabla) = relay_log::ids_recibos(&base) {
         ids.extend(ids_tabla);
     }
@@ -496,8 +489,8 @@ pub fn comparar(inbox: &Path) -> Result<Vec<Desacuerdo>, String> {
     Ok(desacuerdos)
 }
 
-/// `relay request reconcile [--dry-run] [--inbox DIR]`: C7, recycled in
-/// FUENTE-UNICA-R4 as a table-only check. The dry run lists every request
+/// `relay request reconcile [--dry-run] [--inbox DIR]`: a table-only check.
+/// The dry run lists every request
 /// whose `recibos` row and event projection disagree (the PO reviews it
 /// first); without it, each disagreement with an event row projects the
 /// event state into the row. Never reconciles without `--dry-run` by
@@ -541,8 +534,8 @@ pub fn reconcile(args: &[String]) -> i32 {
             println!("reconcile: {} sin evento; no se proyecta", d.id);
             continue;
         };
-        // The receipt comes only from `mostrar_recibo` (FUENTE-UNICA-R1/R4):
-        // the table row or an empty document; `_sufijo` below tells the
+        // The receipt comes only from `mostrar_recibo`: the table row or an
+        // empty document; `_sufijo` below tells the
         // projector which suffix the reconciled row keeps.
         let mut datos = relay_log::mostrar_recibo(&base, &inbox, &pid)
             .ok()
@@ -590,6 +583,8 @@ pub fn reconcile(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod pruebas_reconcile {
+    #![allow(clippy::expect_used)]
+
     use super::*;
 
     fn d(tabla: Option<&str>, evento: Option<&str>) -> Desacuerdo {
@@ -614,6 +609,26 @@ mod pruebas_reconcile {
         assert!(!en_desacuerdo(&d(Some("bloqueado"), Some("blocked"))));
         assert!(!en_desacuerdo(&d(Some("cerrado"), Some("closed"))));
         assert!(!en_desacuerdo(&d(Some("dropped"), Some("discarded"))));
+    }
+
+    #[test]
+    fn missing_required_data_fields_keep_the_missing_message() {
+        let id = PedidoId::nuevo("pedido-1").expect("id");
+        let actor = Actor::nuevo("test").expect("actor");
+        let at = Sistema.ahora();
+        let base = "a".repeat(40);
+        let sin_intento = serde_json::json!({"base": base, "rama": "main"});
+        assert_eq!(
+            build_event("Lanzado", &id, &sin_intento, &actor, &at).err(),
+            Some("--data is missing \"intento\" (event intento is required)".to_string())
+        );
+        let sin_rama = serde_json::json!({"intento": "i-1", "base": base, "rama": ""});
+        assert_eq!(
+            build_event("Lanzado", &id, &sin_rama, &actor, &at).err(),
+            Some("--data is missing \"rama\" (event rama is required)".to_string())
+        );
+        let completo = serde_json::json!({"intento": "i-1", "base": base, "rama": "main"});
+        assert!(build_event("Lanzado", &id, &completo, &actor, &at).is_ok());
     }
 
     #[test]

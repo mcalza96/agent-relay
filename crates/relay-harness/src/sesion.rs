@@ -353,6 +353,132 @@ pub fn pids_corrida(marca: &str) -> Vec<i32> {
         .collect()
 }
 
+/// Live children of `sesion`: `session_v2` rows whose `parent_id` is it and
+/// are not archived (subagents). Empty when `sesion` is empty or the store
+/// cannot answer (missing file, table or column: fail-closed).
+#[must_use]
+pub fn hijas(tienda: &Opencode, sesion: &str) -> Vec<String> {
+    if sesion.is_empty() {
+        return Vec::new();
+    }
+    let Ok(db) = Connection::open_with_flags(tienda.ruta(), OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return Vec::new();
+    };
+    let Ok(mut q) =
+        db.prepare("select id from session_v2 where parent_id = ?1 and time_archived is null")
+    else {
+        return Vec::new();
+    };
+    q.query_map([sesion], |f| f.get(0))
+        .map(|filas| filas.flatten().collect())
+        .unwrap_or_default()
+}
+
+/// `raiz` plus every live descendant (children, grandchildren, …), oldest
+/// first, cycle-safe. An unreadable store answers just `raiz`.
+#[must_use]
+pub fn arbol_sesiones(tienda: &Opencode, raiz: &str) -> Vec<String> {
+    let mut vistos = std::collections::HashSet::new();
+    let mut cola = std::collections::VecDeque::from([raiz.to_string()]);
+    vistos.insert(raiz.to_string());
+    let mut fuera = vec![raiz.to_string()];
+    while let Some(actual) = cola.pop_front() {
+        for hija in hijas(tienda, &actual) {
+            if vistos.insert(hija.clone()) {
+                cola.push_back(hija.clone());
+                fuera.push(hija);
+            }
+        }
+    }
+    fuera
+}
+
+/// Pause between a pass's interrupts and its verification, and between
+/// retry passes: long enough for a delayed resumption (a child interrupt's
+/// result landing on the waiting parent) to become visible to `ocupada`.
+pub const PAUSA_ENTRE_PASADAS: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Bounded retry passes inside [`detener_arbol`].
+const PASADAS_MAXIMAS: usize = 3;
+
+/// Interrupts `raiz` and every live descendant leaves-first, then verifies
+/// none still runs a turn. `interrumpir` is the harness interrupt driver
+/// ([`interrumpir_opencode`]); `ocupada` reads the harness (`true` while the
+/// session still runs, e.g. [`Estado::Ocupada`] or the service active list).
+///
+/// One primitive for every `--detener`: service devs leave no `opencode run`
+/// process of their own, so the receipt's session (not the process table) is
+/// what stops them, children included. A failed interrupt is not fatal on
+/// its own: what refuses is a session that still runs afterwards, named with
+/// «repite» like the PID error the callers keep.
+///
+/// Order and passes (M-3759): each pass interrupts from the leaves to the
+/// root (reverse of [`arbol_sesiones`]), so a parent is interrupted after
+/// the child whose result would resume it. The primitive then sleeps
+/// [`PAUSA_ENTRE_PASADAS`] and only then verifies, so a delayed resumption
+/// lands inside the pass that caused it. While any session is still busy it
+/// re-interrupts only those, leaves-first, up to `PASADAS_MAXIMAS` passes
+/// with the pause between passes; only a session still busy after the last
+/// pass refuses, with «repite».
+///
+/// # Errors
+/// The sessions still running a turn after the last pass, when any.
+pub fn detener_arbol(
+    tienda: &Opencode,
+    raiz: &str,
+    interrumpir: &dyn Fn(&str) -> Result<(), String>,
+    ocupada: &dyn Fn(&str) -> bool,
+) -> Result<Vec<String>, String> {
+    let objetivos = arbol_sesiones(tienda, raiz);
+    let mut por_interrumpir: Vec<String> = objetivos.iter().rev().cloned().collect();
+    let mut pasada = 0usize;
+    loop {
+        pasada += 1;
+        for s in &por_interrumpir {
+            let _ = interrumpir(s);
+        }
+        std::thread::sleep(PAUSA_ENTRE_PASADAS);
+        let vivas: Vec<String> = por_interrumpir
+            .iter()
+            .filter(|s| ocupada(s))
+            .cloned()
+            .collect();
+        if vivas.is_empty() {
+            return Ok(objetivos);
+        }
+        if pasada >= PASADAS_MAXIMAS {
+            return Err(format!(
+                "no se pudo detener la sesión {raiz}: siguen {vivas:?}; repite"
+            ));
+        }
+        por_interrumpir = vivas;
+    }
+}
+
+/// Sessions the opencode service reports running right now (`session.active`,
+/// the same call `wake --pm` reads): map keys or array items of `data`.
+/// `None` when the service cannot answer (then the store is the only judge).
+#[must_use]
+pub fn activas_opencode(binario: &str) -> Option<Vec<String>> {
+    let out = std::process::Command::new(binario)
+        .args(["api", "session.active"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let cuerpo: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    Some(match cuerpo.get("data") {
+        Some(serde_json::Value::Object(m)) => m.keys().cloned().collect(),
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
 /// Command lines of the live `opencode run` processes; `None` when `ps`
 /// cannot answer (then no busy session is judged orphaned).
 fn corridas_vivas() -> Option<Vec<String>> {

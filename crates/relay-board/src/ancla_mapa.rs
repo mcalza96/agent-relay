@@ -215,16 +215,11 @@ pub fn mapa_lineas(ent: &dyn Entorno, raiz: &Path, foco: &Path) -> Result<String
             poner(&linea, 3, &ticket);
         }
     }
-    if let Ok(entradas) = std::fs::read_dir(gd.join("inbox").join(".lineas")) {
-        let mut rutas: Vec<PathBuf> = entradas.flatten().map(|e| e.path()).collect();
-        rutas.sort();
-        for ruta in rutas {
-            let Ok(contenido) = std::fs::read_to_string(&ruta) else {
-                break;
-            };
-            let Ok(d) = serde_json::from_str::<serde_json::Value>(&contenido) else {
-                break;
-            };
+    {
+        let inbox = gd.join("inbox");
+        let registros =
+            relay_log::lineas_todas(relay_log::lineas::connection_for(&inbox).as_ref(), &inbox);
+        for d in &registros {
             let abierto = d.get("status").and_then(|v| v.as_str()) == Some("open");
             let pr = d
                 .get("pr")

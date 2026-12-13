@@ -43,14 +43,12 @@ pub fn lanzamientos_de(inbox: &Path) -> Vec<Lanzamiento> {
     salida
 }
 
-/// Devs the reap already processed (`.aviso-dev`): they never run again.
+/// Devs the reap already processed (FUENTE-UNICA-S7: the `aviso_dev`
+/// table in `eventos.db`; the retired `.lanzar/.aviso-dev` file moves in
+/// once): they never run again.
 pub fn procesados_de(inbox: &Path) -> HashSet<String> {
-    std::fs::read_to_string(inbox.join(".lanzar/.aviso-dev"))
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
+    relay_log::notice::devs_notified(inbox)
+        .into_iter()
         .collect()
 }
 
