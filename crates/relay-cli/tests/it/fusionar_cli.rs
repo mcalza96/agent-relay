@@ -140,6 +140,16 @@ impl Mundo {
     fn cabezas(&self, pares: &[(&str, &str)]) {
         for (n, sha) in pares {
             std::fs::write(self.gh.join(format!("head_{n}")), sha).unwrap();
+            // `fusionar` judges the head before merging (FUSIONAR-FIRMA-HEAD):
+            // this world has no config signature policy beyond the default
+            // (no receipts, no zones), which wants the `po` signature.
+            let ruta = self.gestion.join(".sesiones").join("aprobaciones.jsonl");
+            std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+            let pr: u64 = n.parse().unwrap();
+            let linea = json!({"pr": pr, "sha": sha, "por": "po"}).to_string() + "\n";
+            let mut previo = std::fs::read_to_string(&ruta).unwrap_or_default();
+            previo.push_str(&linea);
+            std::fs::write(&ruta, previo).unwrap();
         }
     }
     fn fila(&self, id: &str, seq: u64, pr: u64, head: &str) {

@@ -144,6 +144,17 @@ const TABLE: &[(&str, &[&str])] = &[
     ("texto_usuario", &["relay-avisos/src/evidencia.rs"]),
     ("texto_ancla", &["relay-board/src/ancla.rs"]),
     ("es_id_dep", &[]),
+    // NR-CLI-TIEMPO: clock and civil-date copies in relay-cli are gone;
+    // the primitives live in `relay_core::tiempo` / `entorno`.
+    ("parse_fecha", &[]),
+    ("hoy_texto", &[]),
+    ("edad_fila", &[]),
+    ("dias_entre", &[]),
+    ("desfase", &[]),
+    ("fin_tras", &[]),
+    ("ahora_min", &[]),
+    ("gestion_arg", &[]),
+    ("texto_pendientes", &[]),
     // NR-CLI-SALIDA: one output plumbing in relay-cli (`cmd/args.rs` +
     // `salida.rs`); the two `fail` copies of other domains keep their
     // owners. Clocks live in relay-core (`epoch_now` in entorno;

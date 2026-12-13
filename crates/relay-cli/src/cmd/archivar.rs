@@ -1,4 +1,4 @@
-//! `relay archivar` (RUST-70-STATUS, RUST-72-ARCHIVO): native archive.
+//! `relay archivar`: native archive.
 //!
 //! `archivar REPO [--dry-run] [--tableros]` moves what is done out of the
 //! files agents read every turn (mailboxes, STATUS, focus directives).
@@ -12,33 +12,11 @@ fn uso() -> i32 {
     2
 }
 
-fn parse_fecha(s: &str) -> Option<f64> {
-    // `AAAA-MM-DD HH:MM +ZZZZ` → epoch, best effort.
-    let t = s.trim();
-    if t.len() < 16 {
-        return None;
-    }
-    let (fecha, resto) = (t.get(..10)?, t.get(11..)?);
-    let (y, m, d) = (
-        fecha.get(..4)?.parse::<i64>().ok()?,
-        fecha.get(5..7)?.parse::<i64>().ok()?,
-        fecha.get(8..10)?.parse::<i64>().ok()?,
-    );
-    let (hh, mm) = (
-        resto.get(..2)?.parse::<i64>().ok()?,
-        resto.get(3..5)?.parse::<i64>().ok()?,
-    );
-    let dias = relay_core::entorno::dias_desde_civil(y, m, d);
-    let zona: i64 = resto.get(6..11).and_then(|z| z.parse().ok()).unwrap_or(0);
-    let zona_s = (zona / 100) * 3600 + (zona % 100) * 60;
-    Some((dias * 86400 + hh * 3600 + mm * 60 - zona_s) as f64)
-}
-
 /// `mailboxes`: rows already read, not the newest, older than 48 h.
 ///
-/// Since FUENTE-UNICA-S3 the rows come from the `mensaje.*` facts and the
-/// move goes through `Mailbox::archive` (facts + view regeneration); no
-/// mailbox file is opened here.
+/// Rows come from the `mensaje.*` facts and the move goes through
+/// `Mailbox::archive` (facts + view regeneration); no mailbox file is
+/// opened here.
 fn buzones(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
     let root = gestion.join("inbox");
     let mut nombres = relay_notify::mailbox::mailboxes(&root).unwrap_or_default();
@@ -71,7 +49,7 @@ fn buzones(gestion: &Path, ahora: f64, seco: bool) -> Vec<String> {
             } else {
                 m.read.clone()
             };
-            let Some(t) = parse_fecha(&sello) else {
+            let Some(t) = relay_core::tiempo::parsear_estampa(&sello) else {
                 continue;
             };
             if (ahora - t) / 3600.0 <= 48.0 {
@@ -118,10 +96,6 @@ pub fn run(args: &[String]) -> i32 {
         hechos.extend(super::archivar_tableros::estados(&repo, &gestion, seco));
         hechos.extend(super::archivar_tableros::directivas(&gestion, seco));
     }
-    // FUENTE-UNICA-R4: the receipt prune (`poda_recibos`) is cut with the
-    // projector write cut; FUENTE-UNICA-S6: the launch-log leg
-    // (`lanzar_log`) is cut with the log write cut. The durations leg
-    // remains.
     hechos.extend(super::archivar_cola::duraciones(&gestion, seco));
     println!(
         "{}",

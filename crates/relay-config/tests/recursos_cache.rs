@@ -1,4 +1,5 @@
 //! RESOURCES-CACHE reader: `[resources.cache]` parses strict (`deny_unknown_fields`)
+//! in `leer_estricto` (`leer` is the tolerant default, CONFIG-DESFASE-BINARIO)
 //! and resolves fail-open (missing `requires` or unusable `dir` → no env, one warning).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -63,7 +64,7 @@ fn unknown_key_in_resources_fails() {
         "[resources]\ntienda = 1\n",
     )
     .expect("fixture");
-    let error = relay_config::leer(tmp.path()).expect_err("unknown fields fail");
+    let error = relay_config::leer_estricto(tmp.path()).expect_err("unknown fields fail");
     assert!(error.to_string().contains("tienda"), "{error}");
 }
 
@@ -76,7 +77,7 @@ fn unknown_key_in_cache_fails() {
         "[resources.cache]\ndir = \"/tmp/x\"\ncommutador = 1\n",
     )
     .expect("fixture");
-    let error = relay_config::leer(tmp.path()).expect_err("unknown fields fail");
+    let error = relay_config::leer_estricto(tmp.path()).expect_err("unknown fields fail");
     assert!(error.to_string().contains("commutador"), "{error}");
 }
 
