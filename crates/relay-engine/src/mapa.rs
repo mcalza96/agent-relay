@@ -40,9 +40,12 @@ use serde::{Deserialize, Serialize};
 use crate::lanzador::mapa;
 use crate::lanzador::mapa::{correr, partir};
 
-/// Post-compaction map (MAPA-COMPACTACION): the primitive lives with
-/// the launch map's spawn/wait machinery; see
-/// [`crate::lanzador::mapa::tras_compactar`].
+/// Post-compaction map (MAPA-COMPACTACION, MAPA-COMPACTACION-MCVIEW):
+/// `[mapa] compactacion` may be one command or a list (each stdout its
+/// own block, fail-open per command, one shared `max_chars`/`timeout_s`
+/// total, `{principal}` = the changed file with the most changed
+/// lines); the primitive lives with the launch map's spawn/wait
+/// machinery; see [`crate::lanzador::mapa::tras_compactar`].
 pub use crate::lanzador::mapa::tras_compactar;
 /// Reads without an edit that fire the query when `[mapa] racha` is
 /// absent or zero.
