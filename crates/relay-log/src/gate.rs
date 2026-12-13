@@ -93,6 +93,16 @@ pub fn rows_for(root: &Path) -> Vec<Value> {
     crate::consultas::gate_rows(&base).unwrap_or_default()
 }
 
+/// Gate rows of one mode under `root`, oldest first; an absent database
+/// reads as an empty book. `modo` is decided by the generated column.
+#[must_use]
+pub fn rows_for_modo(root: &Path, modo: &str) -> Vec<Value> {
+    let Some(base) = connection_for(root) else {
+        return Vec::new();
+    };
+    crate::consultas::gate_rows_modo(&base, modo).unwrap_or_default()
+}
+
 /// Records one gate row in the database of `root` (creating it through the
 /// single schema owner when absent): the delivery writer's only door.
 pub fn record_at(root: &Path, row: &Value) -> Result<i64, Error> {

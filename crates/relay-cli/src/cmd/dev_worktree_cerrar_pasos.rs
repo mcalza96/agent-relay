@@ -16,10 +16,6 @@ use relay_request::retiro::guardia_porcelana;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
-pub(crate) fn leer(ruta: &Path) -> Option<Value> {
-    serde_json::from_str(&std::fs::read_to_string(ruta).ok()?).ok()
-}
-
 /// One receipt through the table first (FUENTE-UNICA-R2): the `recibos`
 /// table answers when the inbox has an event base, the live `.delivery`
 /// file (then the archived one) only fills the gaps. The callers below used
@@ -199,20 +195,10 @@ fn proyectos(root: &Path) -> Vec<String> {
     for proyecto in relay_log::proyectos_cola(root) {
         agrega(&mut vistos, &proyecto);
     }
-    for (carpeta, sufijos) in [(".lineas", &[".json"][..])] {
-        let Ok(dir) = std::fs::read_dir(root.join(carpeta)) else {
-            continue;
-        };
-        let mut rutas: Vec<PathBuf> = dir.flatten().map(|e| e.path()).collect();
-        rutas.sort();
-        for ruta in rutas {
-            let nombre = ruta.to_string_lossy();
-            if sufijos.iter().any(|s| nombre.ends_with(s)) {
-                if let Some(v) = leer(&ruta) {
-                    agrega(&mut vistos, texto(&v, "project"));
-                }
-            }
-        }
+    // FUENTE-UNICA-S8: line records live in eventos.db (frozen legacy
+    // `.lineas/*.json` records still answer through the same reader).
+    for v in relay_log::lineas_todas(relay_log::lineas::connection_for(root).as_ref(), root) {
+        agrega(&mut vistos, texto(&v, "project"));
     }
     vistos
 }

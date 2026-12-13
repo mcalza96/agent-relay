@@ -88,7 +88,6 @@ const TABLE: &[(&str, &[&str])] = &[
             "relay-avisos/src/siguiente.rs",
             "relay-avisos/src/terminados.rs",
             "relay-cli/src/cmd/gate_ejecutar.rs",
-            "relay-cli/src/cmd/panel_muestra.rs",
             "relay-engine/src/avanzar.rs",
             "relay-engine/src/empujon.rs",
             "relay-engine/src/firma_ops.rs",
@@ -145,7 +144,46 @@ const TABLE: &[(&str, &[&str])] = &[
     ("texto_usuario", &["relay-avisos/src/evidencia.rs"]),
     ("texto_ancla", &["relay-board/src/ancla.rs"]),
     ("es_id_dep", &[]),
+    // NR-CLI-SALIDA: one output plumbing in relay-cli (`cmd/args.rs` +
+    // `salida.rs`); the two `fail` copies of other domains keep their
+    // owners. Clocks live in relay-core (`epoch_now` in entorno;
+    // `civil_from_days` was renamed `civil_desde_dias` in tiempo, already
+    // tabled above, so the old name must not exist anywhere).
+    ("parse_args", &[]),
+    ("opcion", &[]),
+    ("bridge_now", &[]),
+    (
+        "fail",
+        &["relay-gate/src/delivery.rs", "relay-engine/src/rotar.rs"],
+    ),
+    ("civil_from_days", &[]),
+    ("epoch_now", &["relay-core/src/entorno.rs"]),
+    ("stamp", &[]),
+    ("tz_offset_s", &[]),
     ("_texto_para_prueba", &[]),
+    // NR-CLI-WORKTREE: the free dev_worktree helpers keep a single owner;
+    // `cerrar_sin_merge` names the post-flight excluded file so the later
+    // cut cannot grow a second definition.
+    (
+        "retirar_ticket",
+        &["relay-cli/src/cmd/dev_worktree_retirar_ticket.rs"],
+    ),
+    (
+        "sigue_abierta",
+        &["relay-cli/src/cmd/dev_worktree_integrar_pr.rs"],
+    ),
+    (
+        "registrar_linea",
+        &["relay-cli/src/cmd/dev_worktree_integrar_pr.rs"],
+    ),
+    (
+        "cerrar_sin_merge",
+        &["relay-cli/src/cmd/dev_worktree_sin_merge.rs"],
+    ),
+    (
+        "cerrar_linea",
+        &["relay-cli/src/cmd/dev_worktree_cerrar_linea.rs"],
+    ),
 ];
 
 fn workspace_root() -> PathBuf {

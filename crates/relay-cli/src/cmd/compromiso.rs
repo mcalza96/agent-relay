@@ -38,7 +38,28 @@ pub fn line_for(inbox: &Path, e: &Encargo) -> String {
 pub fn mios_lines(inbox: &Path, buzon: &str) -> Result<Vec<String>, String> {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
     let rows = relay_log::compromiso::abiertas_de(&base, buzon).map_err(|e| e.to_string())?;
-    Ok(rows.iter().map(|e| line_for(inbox, e)).collect())
+    let po =
+        relay_engine::avisos_real::buzon_de_rol(inbox, "po").unwrap_or_else(|| "PO".to_string());
+    Ok(rows
+        .iter()
+        .map(|e| {
+            // EMPUJE-ESPERA-PO: the live wait shows in `mios` at once, not
+            // only after the drain pass syncs the fact onto the row.
+            let mut fila = e.clone();
+            if let Some(objeto) = e.objeto.as_deref() {
+                if let Some(detalle) =
+                    relay_avisos::siguiente::espera_po_vivo(&base, buzon, objeto, &po)
+                {
+                    let mut hechos = relay_avisos::siguiente::hechos_de(e);
+                    hechos.waiting_po = Some(detalle);
+                    if let Ok(json) = serde_json::to_string(&hechos) {
+                        fila.hechos = Some(json);
+                    }
+                }
+            }
+            line_for(inbox, &fila)
+        })
+        .collect())
 }
 
 /// Inbox root for `mios`: the positional argument, else `--inbox`, else

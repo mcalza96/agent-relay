@@ -1,9 +1,8 @@
 //! `relay dev_worktree cerrar <root> --linea X --integrado SHA [--sincronizar]
 //! [--pr-head H]`: close what a line PR integrated and retire the branch when
-//! its tip is on main (RUST-66 tramo 3c). Native replacement of
-//! `worktree.lines.close_line` and `_retirar_linea`: the checks and the
-//! decision live in `relay_request::lineas_cierre`, each request closes through
-//! the native per-request close, and the retire in `lineas_retiro`.
+//! its tip is on main. The checks and decision live in
+//! `relay_request::lineas_cierre`, each request closes through the per-request
+//! close, and the retire in `lineas_retiro`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -21,9 +20,8 @@ use relay_request::recibos::leer_recibos;
 use serde_json::{json, Value};
 
 /// Requests of the line launched with a session the files cannot settle
-/// (no receipt, or a `lanzado` one) whose session the harness sees gone:
-/// they are `sin_entrega`, as Python's `estado_recibo` decided through the
-/// port. A session the harness cannot observe stays open (fail-closed).
+/// (no receipt, or a `lanzado` one) whose session the harness sees gone are
+/// `sin_entrega`. A session the harness cannot observe stays open (fail-closed).
 fn muertos_del_harness(root: &Path, nombre: &str, project: &Path) -> BTreeMap<String, String> {
     let recibos = leer_recibos(root);
     let procesados = devs_procesados(root);
@@ -51,12 +49,9 @@ fn muertos_del_harness(root: &Path, nombre: &str, project: &Path) -> BTreeMap<St
     muertos
 }
 
-fn escribir(ruta: &Path, datos: &Value) -> Result<(), String> {
-    let mut tmp = ruta.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let texto = serde_json::to_string(datos).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, texto).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, ruta).map_err(|e| e.to_string())
+fn escribir(root: &Path, datos: &Value) -> Result<(), String> {
+    // FUENTE-UNICA-S8: the line record lives in eventos.db.
+    relay_log::lineas::record_at(root, datos).map_err(|e| e.to_string())
 }
 
 /// Closes line `nombre` at the integrated `integrado`. Returns the line record
@@ -68,8 +63,8 @@ pub fn cerrar_linea(
     sincroniza: bool,
     pr_head: Option<&str>,
 ) -> Result<Value, String> {
-    let ruta = relay_request::lineas::ruta(root, nombre)?;
-    if !ruta.is_file() {
+    relay_request::lineas::ruta(root, nombre)?;
+    if relay_request::lineas::leer(root, nombre).is_err() {
         return Err(format!("la línea {nombre} no existe"));
     }
     let previo = verificar_integrada(root, nombre, integrado, pr_head)?;
@@ -84,11 +79,9 @@ pub fn cerrar_linea(
         .map(str::to_string);
     let ln = relay_request::lineas::leer(root, nombre)?;
     let project = PathBuf::from(texto(&ln, "project"));
-    let aviso = if sincroniza {
-        sincronizar(&GitCli, &project)?
-    } else {
-        None
-    };
+    let aviso = sincroniza
+        .then(|| sincronizar(&GitCli, &project))
+        .transpose()?;
     let vivos = if prh.is_some() {
         let muertos = muertos_del_harness(root, nombre, &project);
         vivos_por_linea(root, Some(&muertos))
@@ -120,7 +113,7 @@ pub fn cerrar_linea(
             m.insert("sin_integrar".into(), quedan);
             m.insert("vivos".into(), vivos_tras);
         }
-        escribir(&ruta, &actual)?;
+        escribir(root, &actual)?;
         actual
     } else {
         let estado = json!({"closed": sha, "cerrados": cerrados, "sin_integrar": quedan});

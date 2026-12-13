@@ -133,10 +133,7 @@ fn a_tip_outside_main_is_kept_and_noted_in_the_record() {
     let r = podar_remotas(&f.root, None).unwrap();
     assert_eq!(r["conservadas"], json!(["outside"]));
     assert!(f.exists_remote("outside"));
-    let guardado: Value = serde_json::from_str(
-        &std::fs::read_to_string(f.root.join(".lineas/outside.json")).unwrap(),
-    )
-    .unwrap();
+    let guardado = relay_request::lineas::leer(&f.root, "outside").unwrap();
     assert_eq!(guardado["rama-remota"], json!(FUERA_DE_MAIN));
 }
 
@@ -185,9 +182,8 @@ mod retiro {
         assert!(!rama_local(&f, "x"));
         assert_eq!(r["estado"], json!("cerrada"));
         assert_eq!(r["sha_final"].as_str().map(str::len), Some(40));
-        let guardado: Value =
-            serde_json::from_str(&std::fs::read_to_string(f.root.join(".lineas/x.json")).unwrap())
-                .unwrap();
+        // FUENTE-UNICA-S8: the record lives in eventos.db.
+        let guardado = relay_request::lineas::leer(&f.root, "x").unwrap();
         assert_eq!(guardado, r);
         let again = retirar_linea(&f.root, &r, &json!({}), false, None).unwrap();
         assert_eq!(again["sha_final"], r["sha_final"]);

@@ -262,11 +262,21 @@ pub(crate) fn muestrear_tokens(inbox: &Path) {
     if sesiones.is_empty() {
         return;
     }
-    let ruta_estado = gestion.join(".sesiones").join("tokens-muestras.json");
-    let mut estado: Map<String, Value> = std::fs::read_to_string(&ruta_estado)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+    // FUENTE-UNICA-S9: the sample baseline lives in `eventos.db` under
+    // this key; the frozen `tokens-muestras.json` file only fills
+    // baselines recorded before the cut.
+    let mut estado: Map<String, Value> = match relay_log::estado::leer(inbox, "tokens-muestras")
+        .and_then(|t| serde_json::from_str::<Map<String, Value>>(&t).ok())
+    {
+        Some(mapa) => mapa,
+        None => {
+            let ruta_estado = gestion.join(".sesiones").join("tokens-muestras.json");
+            std::fs::read_to_string(&ruta_estado)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default()
+        }
+    };
     let ts = relay_core::entorno::epoch_now();
     let ctx = tokens::Contexto {
         ts,
@@ -290,13 +300,11 @@ pub(crate) fn muestrear_tokens(inbox: &Path) {
     };
     let (filas, toco_estado) = tokens::pasada(&sesiones, &fichas, &mut estado, &ctx, &mut puerto);
     if toco_estado {
-        let dir = gestion.join(".sesiones");
-        if std::fs::create_dir_all(&dir).is_ok() {
-            let tmp = dir.join(format!("tokens-muestras.json.{}.tmp", std::process::id()));
-            if std::fs::write(&tmp, serde_json::to_string(&estado).unwrap_or_default()).is_ok() {
-                let _ = std::fs::rename(&tmp, &ruta_estado);
-            }
-        }
+        let _ = relay_log::estado::guardar(
+            inbox,
+            "tokens-muestras",
+            &serde_json::to_string(&estado).unwrap_or_default(),
+        );
     }
     if !filas.is_empty() {
         let dir = gestion.join(".sesiones");

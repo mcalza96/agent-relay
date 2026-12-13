@@ -17,3 +17,5 @@ scripts/inbox/
 /bin/
 # BUILD-COMPARTIDO: target compartido que escribe el alta del worktree.
 /.cargo/config.toml
+# MAPA-MCVIEW-ACTIVO: caché local de mcview.
+.mcview/

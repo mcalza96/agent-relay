@@ -1,11 +1,10 @@
 //! `relay dev_worktree fusionar <root> --project P --pr N --head H [--base B]
 //! [--fila G] [--ticket T] [--vista JSON] [--candados-ok M]`: the merge chain
-//! of one PR, native (was `worktree/cadena.py`). It refuses deleted assertions
-//! without a reason first. Prints `{"fusion": F}` (exit 0); a red exits 1, a gate past its
-//! timeout 3, a text conflict 4, anything else 2, reason on stderr.
-//! After the push it polls GitHub until the PR reads MERGED (like
-//! `merge_row.confirmar`); unconfirmed exits 2.
-//! Without `--base` the start is the F of the queue row ahead, else main.
+//! of one PR, native. It refuses deleted assertions without a reason first.
+//! Prints `{"fusion": F}` (exit 0); a red exits 1, a gate past its timeout 3,
+//! a text conflict 4, anything else 2, reason on stderr. After the push it
+//! polls GitHub until the PR reads MERGED; unconfirmed exits 2. Without
+//! `--base` the start is the F of the queue row ahead, else main.
 
 use crate::args::tomar;
 use relay_engine::merge_cadena::{
@@ -135,21 +134,18 @@ impl Mundo for Real {
 /// `args` start at `fusionar`.
 pub fn run(args: &[String]) -> i32 {
     match ejecutar(args) {
-        Ok(Fin::Empujado(f)) => {
-            println!("{}", json!({"fusion": f}));
-            0
-        }
-        Ok(Fin::Rojo(d)) => {
+        Ok(fin) => {
+            let (d, code) = match fin {
+                Fin::Empujado(f) => {
+                    println!("{}", json!({"fusion": f}));
+                    return 0;
+                }
+                Fin::Rojo(d) => (d, 1),
+                Fin::Tope(d) => (d, 3),
+                Fin::Conflicto(d) => (d, 4),
+            };
             eprintln!("error: {d}");
-            1
-        }
-        Ok(Fin::Tope(d)) => {
-            eprintln!("error: {d}");
-            3
-        }
-        Ok(Fin::Conflicto(d)) => {
-            eprintln!("error: {d}");
-            4
+            code
         }
         Err((code, e)) => {
             eprintln!("error: {e}");

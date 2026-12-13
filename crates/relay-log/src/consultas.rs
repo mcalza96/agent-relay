@@ -383,33 +383,58 @@ pub fn gate_rows_since(base: &Connection, desde: &str) -> Result<Vec<Value>, Err
     gate_rows_filtered(base, Some(desde))
 }
 
+/// One gate row: its `datos` payload with `modo` sourced from the
+/// generated `modo` column (FUENTE-UNICA-S8), never dug out of the JSON:
+/// a row whose column is NULL carries no `modo` key here either.
 fn gate_row(fila: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let texto: String = fila.get(0)?;
-    serde_json::from_str::<Value>(&texto).map_err(|_| {
+    let modo: Option<String> = fila.get(1)?;
+    let mut valor: Value = serde_json::from_str(&texto).map_err(|_| {
         rusqlite::Error::FromSqlConversionFailure(
             0,
             rusqlite::types::Type::Text,
             "gate event datos is not JSON".into(),
         )
-    })
+    })?;
+    if let Some(mapa) = valor.as_object_mut() {
+        match modo {
+            Some(m) => {
+                mapa.insert("modo".to_string(), Value::String(m));
+            }
+            None => {
+                mapa.remove("modo");
+            }
+        }
+    }
+    Ok(valor)
 }
 
 fn gate_rows_filtered(base: &Connection, desde: Option<&str>) -> Result<Vec<Value>, Error> {
     match desde {
         Some(desde) => {
-            let mut consulta =
-                base.prepare("SELECT datos FROM eventos WHERE tipo = ?1 AND ts >= ?2 ORDER BY id")?;
+            let mut consulta = base.prepare(
+                "SELECT datos, modo FROM eventos WHERE tipo = ?1 AND ts >= ?2 ORDER BY id",
+            )?;
             let filas =
                 consulta.query_map(rusqlite::params![crate::gate::TIPO, desde], gate_row)?;
             filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
         }
         None => {
             let mut consulta =
-                base.prepare("SELECT datos FROM eventos WHERE tipo = ?1 ORDER BY id")?;
+                base.prepare("SELECT datos, modo FROM eventos WHERE tipo = ?1 ORDER BY id")?;
             let filas = consulta.query_map([crate::gate::TIPO], gate_row)?;
             filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
         }
     }
+}
+
+/// Gate rows of one mode (`completa`, `incremental`, …), oldest first:
+/// the `modo` column decides, through `idx_eventos_modo`.
+pub fn gate_rows_modo(base: &Connection, modo: &str) -> Result<Vec<Value>, Error> {
+    let mut consulta =
+        base.prepare("SELECT datos, modo FROM eventos WHERE tipo = ?1 AND modo = ?2 ORDER BY id")?;
+    let filas = consulta.query_map(rusqlite::params![crate::gate::TIPO, modo], gate_row)?;
+    filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
 /// ¿Cuantos estados finales cubre la consulta? (los tests clavan la lista).
@@ -809,4 +834,74 @@ pub fn sesiones_todas(base: Option<&Connection>, gestion: &Path) -> Vec<Value> {
         }
     }
     out
+}
+
+/// Line records in the `lineas` table, oldest update first, as the
+/// record objects readers knew them.
+pub fn lineas(base: &Connection) -> Result<Vec<Value>, Error> {
+    let mut consulta = base.prepare("SELECT datos FROM lineas ORDER BY ts, nombre")?;
+    let textos: Vec<String> = consulta
+        .query_map([], |fila| fila.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    textos
+        .iter()
+        .map(|t| {
+            serde_json::from_str::<Value>(t).map_err(|e| Error::Json {
+                motivo: format!("line record is not JSON: {e}"),
+            })
+        })
+        .collect()
+}
+
+/// Line records as the readers knew them: the `lineas` table plus the
+/// frozen `.lineas/*.json` records of lines opened before the cut,
+/// deduped by name, the table row winning. Sorted by name.
+#[must_use]
+pub fn lineas_todas(base: Option<&Connection>, raiz: &Path) -> Vec<Value> {
+    let tabla: BTreeMap<String, Value> = base
+        .and_then(|b| lineas(b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|fila| {
+            let nombre = fila
+                .get("linea")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            nombre.map(|n| (n, fila))
+        })
+        .collect();
+    let mut out: BTreeMap<String, Value> = BTreeMap::new();
+    let dir = raiz.join(".lineas");
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        let mut rutas: Vec<std::path::PathBuf> = rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        rutas.sort();
+        for ruta in rutas {
+            if let Some(valor) = std::fs::read_to_string(&ruta)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .filter(Value::is_object)
+            {
+                // Key by the record's name, falling back to the file stem
+                // for legacy records that carry no `linea` field.
+                let nombre = valor
+                    .get("linea")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        ruta.file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    });
+                if !nombre.is_empty() {
+                    out.entry(nombre).or_insert(valor);
+                }
+            }
+        }
+    }
+    out.extend(tabla);
+    out.into_values().collect()
 }

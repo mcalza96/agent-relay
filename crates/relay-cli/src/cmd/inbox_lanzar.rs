@@ -1,11 +1,10 @@
-//! `relay inbox lanzar` (RUST-91A-LANZADOR): enqueues one dev request and
-//! fires the `lanzar` event so the launcher consumer runs now.
+//! `relay inbox lanzar`: enqueues one dev request and fires the
+//! `lanzar` event so the launcher consumer runs now.
 
 use relay_core::entorno::Sistema;
 use relay_engine::consumidor::{asegurar, Evento, MaquinaReal};
 use relay_engine::lanzador::encolar::{encolar, Pedido, PuertoOpencode};
 use relay_harness::sesion::Opencode;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const VALORES: [&str; 8] = [
@@ -60,58 +59,29 @@ pub fn evento_lanzar(root: &Path) {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    let mut pos = Vec::new();
-    let mut flags: HashMap<&str, &str> = HashMap::new();
-    let mut retry = false;
-    let mut retry_sha: Option<&str> = None;
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if VALORES.contains(&a) && i + 1 < args.len() {
-            flags.insert(a, &args[i + 1]);
-            i += 2;
-            continue;
-        }
-        if a == "--retry" {
-            retry = true;
-            if i + 1 < args.len() && !args[i + 1].starts_with("--") {
-                retry_sha = Some(&args[i + 1]);
-                i += 2;
-                continue;
-            }
-        } else {
-            pos.push(a);
-        }
-        i += 1;
-    }
+    let parsed = crate::args::parsear(args, &VALORES, &[], None, &["--retry"]);
+    let (pos, flags) = (&parsed.pos, &parsed.flags);
+    let retry_sha: Option<&str> = parsed.opcionales.get("--retry").and_then(|v| v.as_deref());
+    let retry = parsed.opcionales.contains_key("--retry");
     let (Some(root), Some(pm), Some(ticket), Some(prompt)) = (
         pos.first(),
         flags.get("--pm"),
         flags.get("--ticket"),
         flags.get("--prompt"),
     ) else {
-        eprintln!("{}", relay_log::launch_usage());
-        return 2;
+        return crate::salida::uso(&relay_log::launch_usage());
     };
     // A retry relaunches with a cause from the closed list only (no free
     // text): without it the superseded event could not be counted per day.
-    let cause = match (retry, flags.get("--causa").copied()) {
+    let cause = match (retry, flags.get("--causa")) {
         (true, Some(raw)) => match relay_log::parse_relaunch_cause(raw) {
             Some(cause) => Some(cause),
-            None => {
-                eprintln!("{}", relay_log::launch_usage());
-                return 2;
-            }
+            None => return crate::salida::uso(&relay_log::launch_usage()),
         },
-        (true, None) => {
-            eprintln!("{}", relay_log::launch_usage());
-            return 2;
+        (true, None) | (false, Some(_)) => {
+            return crate::salida::uso(&relay_log::launch_usage());
         }
         (false, None) => None,
-        (false, Some(_)) => {
-            eprintln!("{}", relay_log::launch_usage());
-            return 2;
-        }
     };
     let root = Path::new(root);
     let q = Pedido {
@@ -119,13 +89,13 @@ pub fn run(args: &[String]) -> i32 {
         pm,
         ticket,
         prompt,
-        sender: flags.get("--from").copied(),
+        sender: flags.get("--from").map(String::as_str),
         retry,
         cause,
         retry_sha,
-        project: flags.get("--repo").copied(),
-        linea: flags.get("--linea").copied(),
-        harness: flags.get("--harness").copied(),
+        project: flags.get("--repo").map(String::as_str),
+        linea: flags.get("--linea").map(String::as_str),
+        harness: flags.get("--harness").map(String::as_str),
     };
     let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let puerto = PuertoOpencode {

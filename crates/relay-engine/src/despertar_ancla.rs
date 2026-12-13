@@ -122,6 +122,45 @@ pub fn anotar_ancla(
     }
 }
 
+/// File with the last post-compaction map delivery per session
+/// (MAPA-COMPACTACION): `{sid: ts}` epoch seconds.
+pub const MAPA_ESTADO: &str = ".mapa-compactacion.json";
+
+/// Reads `.mapa-compactacion.json`; corrupt or shapeless means empty.
+#[must_use]
+pub fn mapas_entregados(root: &Path) -> HashMap<String, f64> {
+    std::fs::read_to_string(root.join(MAPA_ESTADO))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Whether a post-compaction map section goes out for `sid`: only on a
+/// compaction since the last recorded map delivery (the caller probes
+/// with `Harness::compacto_desde(sid, ts)` and records through
+/// [`anotar_mapa`] after injecting, so a second pass without a new
+/// compaction never repeats it).
+#[must_use]
+pub fn debe_traer_mapa(compacto: Option<bool>) -> bool {
+    compacto == Some(true)
+}
+
+/// Records a post-compaction map delivery atomically; never blocks the
+/// wake on failure.
+pub fn anotar_mapa(root: &Path, sid: &str, ts: f64) {
+    let mut datos = mapas_entregados(root);
+    datos.insert(sid.to_string(), ts);
+    let ruta = root.join(MAPA_ESTADO);
+    let tmp = ruta.with_extension("json.tmp");
+    if serde_json::to_string(&datos)
+        .ok()
+        .and_then(|t| std::fs::write(&tmp, t).ok())
+        .is_some()
+    {
+        let _ = std::fs::rename(&tmp, &ruta);
+    }
+}
+
 /// Row ids and statuses carried by the anchor text (never owner prose).
 #[must_use]
 pub fn filas_ancla(texto: &str) -> BTreeMap<String, String> {

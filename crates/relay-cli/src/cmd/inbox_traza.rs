@@ -64,9 +64,9 @@ pub fn marcar_vistos(inbox: &Path, buzon: &str, cuando: &str) {
 }
 
 /// `traza`: prints each step and the verdict; exit 0 only when delivered.
-pub fn run(root: &str, buzon: &str, id: &str) -> i32 {
-    let inbox = relay_core::inbox::resolve_inbox(Path::new(root));
-    let mensajes = match Mailbox::new(&inbox, buzon).and_then(|b| b.messages()) {
+/// `inbox` arrives resolved by the caller (`run` of `inbox`).
+pub fn run(inbox: &Path, buzon: &str, id: &str) -> i32 {
+    let mensajes = match Mailbox::new(inbox, buzon).and_then(|b| b.messages()) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("relay inbox traza: {e}");
@@ -74,7 +74,7 @@ pub fn run(root: &str, buzon: &str, id: &str) -> i32 {
         }
     };
     let log = std::fs::read_to_string(inbox.join(".wakes.log")).unwrap_or_default();
-    let hechos = relay_log::conectar(&relay_log::ruta_db(&inbox))
+    let hechos = relay_log::conectar(&relay_log::ruta_db(inbox))
         .and_then(|b| relay_log::aviso::hechos(&b, buzon, id))
         .unwrap_or_default();
     let pasos = relay_avisos::traza::pasos(

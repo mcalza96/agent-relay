@@ -7,12 +7,7 @@ use std::path::{Path, PathBuf};
 use relay_core::entorno::{Entorno, Sistema};
 use rusqlite::{Connection, OpenFlags};
 
-pub(crate) fn uso() -> i32 {
-    eprintln!(
-        "uso: relay db (pedido <id> | ticket <T> | pr <N> | pendientes --de <BUZON> | esquema) [--limite N] [--inbox DIR]"
-    );
-    2
-}
+const USO: &str = "uso: relay db (pedido <id> | ticket <T> | pr <N> | pendientes --de <BUZON> | esquema) [--limite N] [--inbox DIR]";
 
 /// Raíz del inbox (`--inbox`, `RELAY_INBOX` o el cwd; la gestión resuelve sola).
 fn raiz(args: &[String]) -> PathBuf {
@@ -35,19 +30,8 @@ fn limite(args: &[String]) -> Result<i64, i32> {
 }
 
 /// Primer posicional (salta `--flag valor` y flags sueltas).
-fn primero(args: &[String]) -> Option<&str> {
-    let mut i = 0;
-    while i < args.len() {
-        if ["--limite", "--inbox", "--de"].contains(&args[i].as_str()) {
-            i += 2;
-            continue;
-        }
-        if !args[i].starts_with('-') {
-            return Some(&args[i]);
-        }
-        i += 1;
-    }
-    None
+fn primero(args: &[String]) -> Option<String> {
+    crate::args::posicional(args, &["--limite", "--inbox", "--de"])
 }
 
 /// La base en solo lectura (`mode=ro` más `query_only`: nunca escribe ni migra).
@@ -83,41 +67,35 @@ pub fn run(args: &[String]) -> i32 {
     };
     let base = match abrir(&raiz(args)) {
         Ok(b) => b,
-        Err(motivo) => {
-            eprintln!("relay db: {motivo}");
-            return 1;
-        }
+        Err(motivo) => return crate::salida::falla("relay db", &motivo),
     };
     let resto = &args[1..];
     let resultado = match sub {
         "pedido" | "ticket" => {
             let Some(id) = primero(resto) else {
-                return uso();
+                return crate::salida::uso(USO);
             };
             if sub == "pedido" {
-                relay_log::linea_pedido(&base, id, tope)
+                relay_log::linea_pedido(&base, &id, tope)
             } else {
-                relay_log::resumen_ticket(&base, id, tope)
+                relay_log::resumen_ticket(&base, &id, tope)
             }
         }
         "pr" => match primero(resto).and_then(|n| n.parse::<i64>().ok()) {
             Some(n) => relay_log::resumen_pr(&base, n, tope),
-            None => return uso(),
+            None => return crate::salida::uso(USO),
         },
         "pendientes" => match tomar(resto, "--de") {
             Some(buzon) => relay_log::pendientes_de(&base, &buzon, tope),
-            None => return uso(),
+            None => return crate::salida::uso(USO),
         },
-        _ => return uso(),
+        _ => return crate::salida::uso(USO),
     };
     match resultado {
         Ok(valor) => {
             println!("{valor}");
             0
         }
-        Err(e) => {
-            eprintln!("relay db {sub}: {e}");
-            1
-        }
+        Err(e) => crate::salida::falla(&format!("relay db {sub}"), &e.to_string()),
     }
 }

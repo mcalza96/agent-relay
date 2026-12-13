@@ -9,9 +9,6 @@ use super::rutas::skill_dir;
 /// Clone lock, taken inside `.merge.lock` (innermost of the two).
 const CLONE_LOCK: &str = "skill_al_dia.lock";
 
-/// HEAD the binary was published from (lives in the git dir, never in status).
-const BINARY_MARK: &str = "relay-bin-head";
-
 /// Lock wait bound for the blocking consumer.
 const LOCK_WAIT_SECS: u64 = 120;
 
@@ -62,39 +59,23 @@ fn take_lock(skill: &str) -> Option<std::fs::File> {
     }
 }
 
-/// Note the HEAD the binary was published from (best-effort, like the lock).
-pub(crate) fn binary_mark(skill: &str) -> Option<PathBuf> {
-    let dot = Path::new(skill).join(".git");
-    if dot.is_dir() {
-        return Some(dot.join(BINARY_MARK));
-    }
-    let text = std::fs::read_to_string(&dot).ok()?;
-    let gitdir = text.strip_prefix("gitdir: ")?.trim();
-    let dir = Path::new(gitdir);
-    let abs = if dir.is_absolute() {
-        dir.to_path_buf()
-    } else {
-        Path::new(skill).join(dir)
-    };
-    Some(abs.join(BINARY_MARK))
-}
-
-fn note_binary(skill: &str, sha: &str) {
-    if let Some(path) = binary_mark(skill) {
-        let _ = std::fs::write(path, sha);
-    }
+/// HEAD the installed binary declares (`<skill>/bin/relay --build-head`);
+/// `None` when it fails, prints nothing, or is an old binary without the
+/// flag. The binary itself is the only freshness truth: no mark file can
+/// advance without it changing.
+pub(crate) fn binary_head(skill: &str) -> Option<String> {
+    relay_dist::firma::build_head(Path::new(skill))
 }
 
 /// Publish the compiled, signed binary; roll back to `viejo` on failure.
 ///
-/// In-process, so no bridge timeout can roll a slow compile back: the mark
-/// only moves after a successful publish.
+/// In-process, so no bridge timeout can roll a slow compile back.
 fn publish(skill: &str, viejo: &str) -> Result<String, String> {
     if std::env::var(SUITE_ENV).is_ok_and(|v| !v.trim().is_empty()) {
-        // SUITE-SIN-HIJOS: no real processes under the suite; the mark still
-        // moves so the freshness check sees this head as published.
+        // SUITE-SIN-HIJOS: no real processes under the suite and nothing
+        // written anywhere; a test that needs a fresh binary uses a double
+        // whose `--build-head` prints the head.
         let head = git(skill, &["rev-parse", "HEAD"])?;
-        note_binary(skill, &head);
         return Ok(head);
     }
     match relay_dist::firma::atender(&serde_json::json!({
@@ -112,7 +93,6 @@ fn publish(skill: &str, viejo: &str) -> Result<String, String> {
         }
     }
     let head = git(skill, &["rev-parse", "HEAD"])?;
-    note_binary(skill, &head);
     Ok(head)
 }
 
@@ -124,8 +104,7 @@ const ENTRADAS_BINARIO: &[&str] = &["crates", "Cargo.toml", "Cargo.lock", "rust-
 /// from `viejo` and `viejo..HEAD` touches none of its inputs, so the binary
 /// is already the one this head would build. `None` means compile.
 fn sin_cambio_de_binario(skill: &str, viejo: &str) -> Option<String> {
-    let marca = std::fs::read_to_string(binary_mark(skill)?).ok()?;
-    if marca.trim() != viejo {
+    if binary_head(skill).as_deref() != Some(viejo) {
         return None;
     }
     let head = git(skill, &["rev-parse", "HEAD"]).ok()?;
@@ -188,7 +167,6 @@ pub(crate) fn advance_skill(
     let viejo = git(skill, &["rev-parse", "HEAD"])?;
     git(skill, &["merge", "--ff-only", destino.unwrap_or(remoto)])?;
     if let Some(head) = sin_cambio_de_binario(skill, &viejo) {
-        note_binary(skill, &head);
         keep_entry(skill);
         return Ok(head);
     }
@@ -483,16 +461,32 @@ mod pruebas {
         git(repo, &["rev-parse", "HEAD"]).unwrap()
     }
 
+    /// Double binary at `<repo>/bin/relay` declaring `head` on
+    /// `--build-head` (an old binary would fail or print nothing).
+    #[cfg(unix)]
+    fn doble_binario(repo: &str, head: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = Path::new(repo).join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = bin.join("relay");
+        if !script.exists() {
+            std::fs::write(&script, "#!/bin/sh\ncat \"$(dirname \"$0\")/head.txt\"\n").unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(bin.join("head.txt"), format!("{head}\n")).unwrap();
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_merge_without_rust_inputs_reuses_the_binary() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().to_str().unwrap();
         git(repo, &["init", "-q"]).unwrap();
         let base = commit(repo, "crates/a/src/lib.rs");
-        note_binary(repo, &base);
+        doble_binario(repo, &base);
         let docs = commit(repo, "references/x.md");
         assert_eq!(sin_cambio_de_binario(repo, &base), Some(docs.clone()));
-        note_binary(repo, &docs);
+        doble_binario(repo, &docs);
         commit(repo, "crates/a/src/b.rs");
         assert_eq!(
             sin_cambio_de_binario(repo, &docs),
@@ -503,8 +497,66 @@ mod pruebas {
         assert_eq!(
             sin_cambio_de_binario(repo, &base),
             None,
-            "mark is not viejo: compile"
+            "declared head is not viejo: compile"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_binary_without_build_head_compiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().to_str().unwrap();
+        git(repo, &["init", "-q"]).unwrap();
+        let base = commit(repo, "references/x.md");
+        // Old binary: no `--build-head` answer (empty, exit 0).
+        doble_binario(repo, "");
+        assert_eq!(binary_head(repo), None);
+        assert_eq!(sin_cambio_de_binario(repo, &base), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn publish_under_suite_writes_nothing_in_git() {
+        fn archivos_git(ruta: &Path, base: &Path, salida: &mut Vec<String>) {
+            for entrada in std::fs::read_dir(ruta).unwrap() {
+                let entrada = entrada.unwrap();
+                let path = entrada.path();
+                if path.is_dir() {
+                    archivos_git(&path, base, salida);
+                } else {
+                    salida.push(
+                        path.strip_prefix(base)
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().to_str().unwrap();
+        git(repo, &["init", "-q"]).unwrap();
+        let base = commit(repo, "references/x.md");
+        let gitdir = Path::new(repo).join(".git");
+        let mut antes = Vec::new();
+        archivos_git(&gitdir, &gitdir, &mut antes);
+        antes.sort();
+        let previo = std::env::var(SUITE_ENV).ok();
+        std::env::set_var(SUITE_ENV, "1");
+        let publicado = publish(repo, &base);
+        match previo {
+            Some(valor) => std::env::set_var(SUITE_ENV, valor),
+            None => std::env::remove_var(SUITE_ENV),
+        }
+        assert_eq!(publicado, Ok(base));
+        assert!(
+            !gitdir.join("relay-bin-head").exists(),
+            "no binary mark under the suite"
+        );
+        let mut despues = Vec::new();
+        archivos_git(&gitdir, &gitdir, &mut despues);
+        despues.sort();
+        assert_eq!(despues, antes, "publish under SUITE_ENV writes nothing");
     }
 
     #[test]

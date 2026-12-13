@@ -86,7 +86,7 @@ fn replace_previous(raiz: &str, buzon: &str, mid: Option<&str>) {
     let Ok(messages) = mailbox.messages() else {
         return;
     };
-    let now = crate::inbox::bridge_now();
+    let now = crate::salida::ahora_sello();
     for anterior in messages
         .iter()
         .filter(|m| m.unread() && m.id != mid && m.text.starts_with("[aviso] skill actualizada"))

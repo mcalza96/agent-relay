@@ -134,6 +134,10 @@ mod lanzar;
 mod log;
 #[path = "cmd/mandate.rs"]
 mod mandate;
+#[path = "cmd/mapa.rs"]
+mod mapa;
+#[path = "cmd/mapa_compactacion.rs"]
+mod mapa_compactacion;
 #[path = "cmd/maquina.rs"]
 mod maquina;
 #[path = "cmd/medir.rs"]
@@ -163,6 +167,7 @@ mod raiz;
 mod recursos;
 #[path = "cmd/request.rs"]
 mod request;
+mod salida;
 #[path = "cmd/sesiones.rs"]
 mod sesiones;
 #[path = "cmd/skill_al_dia.rs"]
@@ -187,12 +192,21 @@ mod wake;
 #[path = "cmd/wake_pm.rs"]
 mod wake_pm;
 
+/// HEAD this binary was built from, baked at compile time by `publish`
+/// (`RELAY_BUILD_HEAD`); empty when built without it. Cargo tracks the
+/// variable in dep-info, so changing it recompiles.
+const BUILD_HEAD: Option<&str> = option_env!("RELAY_BUILD_HEAD");
+
 /// Local plumbing exempt from the skill freshness gate: these stay local
 /// and offline-safe (commit hook, merge driver, editor plugins).
 const EXENTOS_PUERTA: &[&str] = &[
     "config",
     "gate",
     "generar",
+    // MAPA-EXPLORACION: the guard calls `mapa racha` on every dev read;
+    // a freshness check there would fail the map (and slow every read)
+    // whenever the skill copy lags, so it stays local plumbing.
+    "mapa",
     "fusionar-registro",
     "verificar",
     "quien",
@@ -202,6 +216,12 @@ fn cli() -> Command {
     let mut toplevel = Command::new("relay")
         .version(env!("CARGO_PKG_VERSION"))
         .about("Single entry point: every command runs natively")
+        .arg(
+            Arg::new("build-head")
+                .long("build-head")
+                .help("Print the HEAD this binary was built from and exit")
+                .action(ArgAction::SetTrue),
+        )
         .arg_required_else_help(true);
     toplevel = toplevel.subcommand(
         Command::new("log")
@@ -281,6 +301,23 @@ fn cli() -> Command {
                     .action(ArgAction::Append),
             ),
     );
+    // MAPA-COMPACTACION: post-compaction code map, asked by the opencode
+    // adapter on its context hook for dev sessions.
+    toplevel = toplevel.subcommand(
+        Command::new("mapa-compactacion")
+            .about("post-compaction code map (native, MAPA-COMPACTACION): <inbox> --sesion <sid> --worktree <dir>")
+            .disable_help_flag(true)
+            .disable_version_flag(true)
+            .arg(
+                Arg::new("resto")
+                    .num_args(0..)
+                    .allow_hyphen_values(true)
+                    .trailing_var_arg(true)
+                    .action(ArgAction::Append),
+            ),
+    );
+    // COMPROMISO-C2: the holder's open commitments, read by the stop hook
+    // and the opencode idle plugin.
     toplevel = toplevel.subcommand(
         Command::new("compromiso")
             .about("open commitments (native): mios <inbox> --buzon B")
@@ -546,6 +583,7 @@ fn cli() -> Command {
         "gate",
         "gate_cola",
         "lanzar",
+        "mapa",
         "pendientes",
         "publicar",
         "status",
@@ -570,6 +608,7 @@ fn cli() -> Command {
             "gate" => "native gate: deliver|tree-run|full|inherited",
             "gate_cola" => "merge queue (native): paso|ejecutar",
             "lanzar" => "launcher (native)",
+            "mapa" => "exploration map query + read streak (native): consulta|racha",
             "pendientes" => "pending projection (native)",
             "publicar" => "dist alias (native)",
             "status" => "board (native)",
@@ -611,6 +650,12 @@ fn main() {
         Ok(m) => m,
         Err(e) => e.exit(),
     };
+    // Answered before the freshness gate: the gate itself asks the installed
+    // binary this question, and a stale binary may not be able to answer.
+    if matches.get_flag("build-head") {
+        println!("{}", BUILD_HEAD.unwrap_or(""));
+        return;
+    }
     let Some((subcommand, _)) = matches.subcommand() else {
         eprintln!("relay: missing subcommand (see `relay --help`)");
         tiempos::salir(2);
@@ -723,6 +768,8 @@ fn main() {
             tiempos::salir(medir::run(&args));
         }
         "maquina" => tiempos::salir(maquina::run(&remaining(&matches, subcommand))),
+        // MAPA-EXPLORACION: `mapa consulta|racha` is native and fail-open.
+        "mapa" => tiempos::salir(mapa::run(&remaining(&matches, subcommand))),
         "metricas" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(metricas::run(&args));
@@ -779,6 +826,9 @@ fn main() {
         "db" => tiempos::salir(db::run(&remaining(&matches, subcommand))),
         "turn-end" => tiempos::salir(turn_end::run(&remaining(&matches, subcommand))),
         "compromiso" => tiempos::salir(compromiso::run(&remaining(&matches, subcommand))),
+        "mapa-compactacion" => {
+            tiempos::salir(mapa_compactacion::run(&remaining(&matches, subcommand)))
+        }
         "mandate" => tiempos::salir(mandate::run(&remaining(&matches, subcommand))),
         "pr_watch" => tiempos::salir(pr_watch::run(&remaining(&matches, subcommand))),
         "control" => tiempos::salir(control::run(&remaining(&matches, subcommand))),

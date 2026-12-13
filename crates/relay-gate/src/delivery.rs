@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::junit::Summary;
 use crate::runner::{self, Corrida};
@@ -408,6 +408,15 @@ pub fn iso_utc(secs: u64) -> String {
     )
 }
 
+/// Path of a gate run log: `<gestion>/.sesiones/gate-logs/<nombre>`.
+/// The single place that joins the gate-logs directory, for the writers
+/// ([`save_log`], the queue step's child) and for whoever names the log
+/// afterwards (the red-merge alarm).
+#[must_use]
+pub fn ruta_log(gestion: &Path, nombre: &str) -> PathBuf {
+    gestion.join(".sesiones").join("gate-logs").join(nombre)
+}
+
 /// Log stem `<sha12>-<YYYYmmddHHMMSS>` from the row start (`inicio`).
 #[must_use]
 pub fn log_stem(sha: &str, start_iso: &str) -> String {
@@ -773,13 +782,13 @@ fn save_log(gestion: &Path, row: &mut Map<String, Value>, output: &str) {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let dir = gestion.join(".sesiones").join("gate-logs");
-    if std::fs::create_dir_all(&dir).is_err() {
+    let stem = log_stem(&sha, &start);
+    let log = ruta_log(gestion, &format!("{stem}.log"));
+    let failures_txt = ruta_log(gestion, &format!("{stem}.fallos.txt"));
+    let dir = log.parent().unwrap_or(gestion);
+    if std::fs::create_dir_all(dir).is_err() {
         return;
     }
-    let stem = log_stem(&sha, &start);
-    let log = dir.join(format!("{stem}.log"));
-    let failures_txt = dir.join(format!("{stem}.fallos.txt"));
     if !output.is_empty() {
         let _ = std::fs::write(&log, output);
     }

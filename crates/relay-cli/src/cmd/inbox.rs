@@ -1,16 +1,14 @@
-//! Native `relay inbox send|leer|ack|check|retract` (RUST-30): the only writer of mailboxes.
-//!
-//! Same flags as `inbox.py`.
-//! The clock is injected via `RELAY_INBOX_CUANDO` (tests) or `relay-core::Sistema`.
+//! Native `relay inbox send|leer|ack|check|retract`: the only writer of
+//! mailboxes. The stamp clock is injected via `RELAY_INBOX_CUANDO`
+//! (tests) or `relay-core::Sistema` (see `crate::salida::ahora_sello`).
 
 use crate::inbox_encargo::{self as encargo, Encargo};
-use relay_core::entorno::{exe_real, Entorno, Reloj, Sistema};
+use relay_core::entorno::exe_real;
 use relay_notify::mailbox::{check, mailboxes, Mailbox, SendRequest};
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Value flags and boolean flags of `inbox.py`.
+/// Value flags and boolean flags of `relay inbox`.
 const VALUE_FLAGS: &[&str] = &[
     "--to",
     "--from",
@@ -31,69 +29,16 @@ const VALUE_FLAGS: &[&str] = &[
     "--comando",
 ];
 const BOOL_FLAGS: &[&str] = &["--todos", "--closers", "--silenciosos"];
+const USO: &str = "usage: relay inbox <send|leer|ack|check|retract|avisar|messages|mailboxes|reemplazar> [root ...]";
 
-struct Args {
-    pos: Vec<String>,
-    flags: HashMap<String, String>,
-    booleans: HashSet<String>,
-    /// Every `--reemplazo` value, in order (`send --pide` only).
-    reemplazos: Vec<String>,
-}
+type Args = crate::args::Parseados;
 
-fn parse_args(args: &[String]) -> Args {
-    let mut out = Args {
-        pos: Vec::new(),
-        flags: HashMap::new(),
-        booleans: HashSet::new(),
-        reemplazos: Vec::new(),
-    };
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        if a == "--reemplazo" && i + 1 < args.len() {
-            out.reemplazos.push(args[i + 1].clone());
-            i += 2;
-        } else if VALUE_FLAGS.contains(&a.as_str()) && i + 1 < args.len() {
-            out.flags.insert(a.clone(), args[i + 1].clone());
-            i += 2;
-        } else if BOOL_FLAGS.contains(&a.as_str()) {
-            out.booleans.insert(a.clone());
-            i += 1;
-        } else {
-            out.pos.push(a.clone());
-            i += 1;
-        }
-    }
-    out
-}
-
-/// Timestamp in `store.py::FMT` format so the `Sent` cell never changes.
-pub fn bridge_now() -> String {
-    let sistema = Sistema;
-    if let Some(fixed) = sistema.var("RELAY_INBOX_CUANDO") {
-        return fixed;
-    }
-    let iso = sistema.ahora().as_str().to_string();
-    match iso.get(..16) {
-        Some(minutes) => format!("{} +0000", minutes.replace('T', " ")),
-        None => iso,
-    }
+fn parsear(args: &[String]) -> Args {
+    crate::args::parsear(args, VALUE_FLAGS, BOOL_FLAGS, Some("--reemplazo"), &[])
 }
 
 fn root_of(args: &Args) -> Option<&str> {
     args.pos.first().map(String::as_str)
-}
-
-fn usage() -> i32 {
-    eprintln!(
-        "usage: relay inbox <send|leer|ack|check|retract|avisar|messages|mailboxes|reemplazar> [root ...]"
-    );
-    2
-}
-
-fn fail(reason: &str) -> i32 {
-    eprintln!("relay inbox: {reason}");
-    1
 }
 
 /// `--to PO` is the role, not a mailbox name: it goes to the mailbox the
@@ -116,12 +61,12 @@ fn po_alias(root: &Path, to: &str) -> String {
 /// goes to the owner's assistant (`al-dueno`, fail-closed), never assumed
 /// authorized. The fixed mark carries type, ticket, head, sender and
 /// motive, plus the replacements when declared.
-fn send_pide(args: &Args, root: &str) -> i32 {
+fn send_pide(args: &Args, resolved: PathBuf) -> i32 {
     let Some(pide) = args.flags.get("--pide") else {
-        return usage();
+        return crate::salida::uso(USO);
     };
     let Some(sender) = args.flags.get("--from") else {
-        return usage();
+        return crate::salida::uso(USO);
     };
     // The motive is the positional text (every remaining word, so the form
     // `registrar-pr` prints runs as-is) or `--msg`, never both.
@@ -129,7 +74,7 @@ fn send_pide(args: &Args, root: &str) -> i32 {
         (Some(msg), None) => Some(msg.clone()),
         (None, Some(_)) => Some(args.pos[1..].join(" ")),
         (None, None) => None,
-        (Some(_), Some(_)) => return usage(),
+        (Some(_), Some(_)) => return crate::salida::uso(USO),
     };
     let ticket = args
         .flags
@@ -144,12 +89,11 @@ fn send_pide(args: &Args, root: &str) -> i32 {
                 return 2;
             }
         };
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
     let con_autoriza = relay_engine::decision_dueno::roles_con_autoriza(
         &format!("autoriza:{}", tipo.nombre()),
         &resolved,
     );
-    let reemplazos: Vec<&str> = args.reemplazos.iter().map(String::as_str).collect();
+    let reemplazos: Vec<&str> = args.multiples.iter().map(String::as_str).collect();
     let destino =
         relay_avisos::autorizacion::destino(tipo, &reemplazos, &con_autoriza).map(str::to_string);
     let head = args.flags.get("--head").map_or("-", String::as_str);
@@ -162,14 +106,14 @@ fn send_pide(args: &Args, root: &str) -> i32 {
         sender,
         motivo_plano
     );
-    if !args.reemplazos.is_empty() {
-        fija.push_str(&format!(" · reemplazos: {}", args.reemplazos.join("; ")));
+    if !args.multiples.is_empty() {
+        fija.push_str(&format!(" · reemplazos: {}", args.multiples.join("; ")));
     }
     let (clase, texto, pm) = match destino {
         Some(destino) => ("autorizacion", format!("[encargo] {fija}"), Some(destino)),
         None => {
             let mut texto = format!("[al-dueño] {fija}");
-            if tipo == relay_avisos::autorizacion::Tipo::CandadosOk && args.reemplazos.is_empty() {
+            if tipo == relay_avisos::autorizacion::Tipo::CandadosOk && args.multiples.is_empty() {
                 texto.push_str(" (sin reemplazo por assert borrado)");
             }
             if tipo == relay_avisos::autorizacion::Tipo::Tope {
@@ -202,28 +146,28 @@ fn send_pide(args: &Args, root: &str) -> i32 {
             0
         }
         Ok(None) => 0,
-        Err(e) => fail(&e),
+        Err(e) => crate::salida::falla("relay inbox", &e),
     }
 }
 
 /// `send`: positional text or `--msg` (not both), plus `--to` and `--from`.
-fn send(args: &Args) -> i32 {
-    let Some(root) = root_of(args) else {
-        return usage();
-    };
+fn send(args: &Args, resolved: PathBuf) -> i32 {
+    if root_of(args).is_none() {
+        return crate::salida::uso(USO);
+    }
     if args.flags.contains_key("--pide") {
-        return send_pide(args, root);
+        return send_pide(args, resolved);
     }
     let Some(to) = args.flags.get("--to") else {
-        return usage();
+        return crate::salida::uso(USO);
     };
     let Some(sender) = args.flags.get("--from") else {
-        return usage();
+        return crate::salida::uso(USO);
     };
     let text = match (args.flags.get("--msg"), args.pos.get(1)) {
         (Some(msg), None) => msg,
         (None, Some(text)) => text,
-        _ => return usage(),
+        _ => return crate::salida::uso(USO),
     };
     let ticket = args
         .flags
@@ -233,11 +177,10 @@ fn send(args: &Args) -> i32 {
     let request = SendRequest {
         sender,
         text,
-        when: &bridge_now(),
+        when: &crate::salida::ahora_sello(),
         ticket,
         event: args.flags.get("--event").map(String::as_str),
     };
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
     let to = &po_alias(&resolved, to);
     let obl = Encargo {
         re: args.flags.get("--re").map(String::as_str),
@@ -253,13 +196,13 @@ fn send(args: &Args) -> i32 {
                     return 0;
                 }
                 Ok(None) => {}
-                Err(db) => return fail(&db),
+                Err(db) => return crate::salida::falla("relay inbox", &db),
             }
         }
-        return fail(&e);
+        return crate::salida::falla("relay inbox", &e);
     }
     if let Err(e) = encargo::validar(&resolved, to, &request, &obl) {
-        return fail(&e);
+        return crate::salida::falla("relay inbox", &e);
     }
     match Mailbox::new(&resolved, to).and_then(|b| b.send(&request)) {
         Ok(result) => {
@@ -272,14 +215,12 @@ fn send(args: &Args) -> i32 {
             println!("{}", result.id);
             0
         }
-        Err(e) => fail(&e.to_string()),
+        Err(e) => crate::salida::falla("relay inbox", &e.to_string()),
     }
 }
 
-/// DESPERTAR-POR-EVENTO: the native send wakes the addressee like
-/// `messaging.store.send` did (`relay despertar <root> <to>`, detached).
-/// The Python path still owns the waiting and the per-mailbox lock; under
-/// the suite (`SCRUM_TEST_REPO`) nothing is launched.
+/// The native send wakes the addressee (`relay despertar <root> <to>`,
+/// detached); under the suite (`SCRUM_TEST_REPO`) nothing is launched.
 fn despertar(root: &str, to: &str) {
     if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
         return;
@@ -305,12 +246,12 @@ fn despertar(root: &str, to: &str) {
 /// `relay inbox retract <root> <M-NNN> --from <sender> <reason>`: only an
 /// open `[encargo]` sent by `sender` closes, with
 /// `cierre = "retirado: <reason>"`. Nothing is written to any mailbox.
-fn retract(args: &Args) -> i32 {
-    let (Some(root), Some(id)) = (args.pos.first(), args.pos.get(1)) else {
-        return usage();
+fn retract(args: &Args, resolved: PathBuf) -> i32 {
+    let (Some(_root), Some(id)) = (args.pos.first(), args.pos.get(1)) else {
+        return crate::salida::uso(USO);
     };
     let Some(sender) = args.flags.get("--from") else {
-        return usage();
+        return crate::salida::uso(USO);
     };
     let motivo = args
         .flags
@@ -318,31 +259,36 @@ fn retract(args: &Args) -> i32 {
         .cloned()
         .unwrap_or_else(|| args.pos[2..].join(" "));
     if id.trim().is_empty() || sender.trim().is_empty() || motivo.trim().is_empty() {
-        return usage();
+        return crate::salida::uso(USO);
     }
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
     let base = match relay_log::conectar(&relay_log::ruta_db(&resolved)) {
         Ok(b) => b,
-        Err(e) => return fail(&e.to_string()),
+        Err(e) => return crate::salida::falla("relay inbox", &e.to_string()),
     };
-    match relay_log::compromiso::retirar(&base, sender, id, motivo.trim(), &bridge_now()) {
+    match relay_log::compromiso::retirar(
+        &base,
+        sender,
+        id,
+        motivo.trim(),
+        &crate::salida::ahora_sello(),
+    ) {
         Ok(true) => {
             println!("{id}");
             0
         }
-        Ok(false) => fail(&format!(
-            "retract {id}: no open obligation {id} sent by {sender}"
-        )),
-        Err(e) => fail(&e.to_string()),
+        Ok(false) => crate::salida::falla(
+            "relay inbox",
+            &format!("retract {id}: no open obligation {id} sent by {sender}"),
+        ),
+        Err(e) => crate::salida::falla("relay inbox", &e.to_string()),
     }
 }
 
 /// `leer` (alias `read`): unread rows, or all of them with `--todos`.
-fn read(args: &Args) -> i32 {
-    let (Some(root), Some(pm)) = (root_of(args), args.pos.get(1)) else {
-        return usage();
+fn read(args: &Args, resolved: PathBuf) -> i32 {
+    let (Some(_root), Some(pm)) = (root_of(args), args.pos.get(1)) else {
+        return crate::salida::uso(USO);
     };
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
     if args.booleans.contains("--closers") {
         return closers(&resolved, pm);
     }
@@ -351,11 +297,11 @@ fn read(args: &Args) -> i32 {
     }
     match Mailbox::new(&resolved, pm).and_then(|b| b.read(args.booleans.contains("--todos"))) {
         Ok(text) => {
-            crate::inbox_traza::marcar_vistos(&resolved, pm, &bridge_now());
+            crate::inbox_traza::marcar_vistos(&resolved, pm, &crate::salida::ahora_sello());
             println!("{text}");
             0
         }
-        Err(e) => fail(&e.to_string()),
+        Err(e) => crate::salida::falla("relay inbox", &e.to_string()),
     }
 }
 
@@ -365,7 +311,7 @@ fn read(args: &Args) -> i32 {
 fn closers(inbox: &Path, pm: &str) -> i32 {
     let mensajes = match Mailbox::new(inbox, pm).and_then(|b| b.messages()) {
         Ok(m) => m,
-        Err(e) => return fail(&e.to_string()),
+        Err(e) => return crate::salida::falla("relay inbox", &e.to_string()),
     };
     let ruta = relay_log::ruta_db(inbox);
     if !ruta.exists() {
@@ -375,7 +321,7 @@ fn closers(inbox: &Path, pm: &str) -> i32 {
         .and_then(|base| relay_log::compromiso::respuestas_que_cierran(&base, pm))
     {
         Ok(ids) => ids,
-        Err(e) => return fail(&e.to_string()),
+        Err(e) => return crate::salida::falla("relay inbox", &e.to_string()),
     };
     for m in mensajes {
         if m.unread() && m.text.starts_with("[respuesta]") && cierran.contains(&m.id) {
@@ -391,7 +337,7 @@ fn closers(inbox: &Path, pm: &str) -> i32 {
 fn silenciosos(inbox: &Path, pm: &str) -> i32 {
     let mensajes = match Mailbox::new(inbox, pm).and_then(|b| b.messages()) {
         Ok(m) => m,
-        Err(e) => return fail(&e.to_string()),
+        Err(e) => return crate::salida::falla("relay inbox", &e.to_string()),
     };
     for m in mensajes {
         if m.unread() && relay_avisos::ruteo::es_silencioso(&m.text, &m.sender) {
@@ -404,15 +350,13 @@ fn silenciosos(inbox: &Path, pm: &str) -> i32 {
 /// `messages`: every row of a mailbox as JSON (RUST-93B2-HUBS-OPS B4).
 ///
 /// `relay inbox messages <root> <mailbox>` prints
-/// `{"messages":[{id,sender,sent,text,unread,epoch}]}`: the live case of
-/// `sweep/skill_sync`, which stops importing `messaging.mailbox` for it.
-/// `epoch` is the `FMT` timestamp in seconds (null when the cell has no
-/// parsable date), so no caller parses dates in Python anymore.
-fn messages(args: &Args) -> i32 {
-    let (Some(root), Some(pm)) = (root_of(args), args.pos.get(1)) else {
-        return usage();
+/// `{"messages":[{id,sender,sent,text,unread,epoch}]}`. `epoch` is the
+/// stamp in seconds (null when the cell has no parsable date), so no
+/// caller parses dates itself.
+fn messages(args: &Args, resolved: PathBuf) -> i32 {
+    let (Some(_root), Some(pm)) = (root_of(args), args.pos.get(1)) else {
+        return crate::salida::uso(USO);
     };
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
     match Mailbox::new(&resolved, pm).and_then(|b| b.messages()) {
         Ok(rows) => {
             let out: Vec<Value> = rows
@@ -431,68 +375,65 @@ fn messages(args: &Args) -> i32 {
             println!("{}", json!({ "messages": out }));
             0
         }
-        Err(e) => fail(&e.to_string()),
+        Err(e) => crate::salida::falla("relay inbox", &e.to_string()),
     }
 }
 
-/// `mailboxes`: every mailbox of an inbox as JSON (RUST-93B2-HUBS-OPS B4).
+/// `mailboxes`: every mailbox of an inbox as JSON.
 ///
-/// `relay inbox mailboxes <root>` prints `{"mailboxes":[...]}`: the live
-/// case of `sweep/skill_sync`, without `messaging.mailbox` in Python.
-fn mailboxes_cli(args: &Args) -> i32 {
-    let Some(root) = root_of(args) else {
-        return usage();
+/// `relay inbox mailboxes <root>` prints `{"mailboxes":[...]}`.
+fn mailboxes_cli(args: &Args, resolved: PathBuf) -> i32 {
+    let Some(_root) = root_of(args) else {
+        return crate::salida::uso(USO);
     };
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
     match mailboxes(&resolved) {
         Ok(names) => {
             println!("{}", json!({ "mailboxes": names }));
             0
         }
-        Err(e) => fail(&e.to_string()),
+        Err(e) => crate::salida::falla("relay inbox", &e.to_string()),
     }
 }
 
 /// `reemplazar`: mark the previous skill row read and note the new one.
 ///
-/// `relay inbox reemplazar <root> --buzon B --mid M --por N`: the live case
-/// of `sweep/skill_sync` (`ruteo.reemplazar`), served by
-/// [`relay_avisos::envio::reemplazar`] without `messaging.routing` in Python.
-fn reemplazar(args: &Args) -> i32 {
-    let (Some(root), Some(buzon), Some(mid), Some(por)) = (
+/// `relay inbox reemplazar <root> --buzon B --mid M --por N`, served by
+/// [`relay_avisos::envio::reemplazar`].
+fn reemplazar(args: &Args, resolved: PathBuf) -> i32 {
+    let (Some(_root), Some(buzon), Some(mid), Some(por)) = (
         root_of(args),
         args.flags.get("--buzon"),
         args.flags.get("--mid"),
         args.flags.get("--por"),
     ) else {
-        return usage();
+        return crate::salida::uso(USO);
     };
     if buzon.is_empty() || mid.is_empty() || por.is_empty() {
-        return usage();
+        return crate::salida::uso(USO);
     }
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
     let mut anterior = Map::new();
     anterior.insert("buzon".into(), Value::String(buzon.clone()));
     anterior.insert("mid".into(), Value::String(mid.clone()));
-    relay_avisos::envio::reemplazar(&resolved, &anterior, por, &bridge_now());
+    relay_avisos::envio::reemplazar(&resolved, &anterior, por, &crate::salida::ahora_sello());
     println!("ok");
     0
 }
-fn ack(args: &Args) -> i32 {
-    let (Some(root), Some(pm)) = (root_of(args), args.pos.get(1)) else {
-        return usage();
+fn ack(args: &Args, resolved: PathBuf) -> i32 {
+    let (Some(_root), Some(pm)) = (root_of(args), args.pos.get(1)) else {
+        return crate::salida::uso(USO);
     };
     let ids: Vec<String> = args.pos[2..].to_vec();
     if ids.is_empty() {
-        return usage();
+        return crate::salida::uso(USO);
     }
     let actor = args
         .flags
         .get("--actor")
         .cloned()
         .unwrap_or_else(|| args.flags.get("--sesion").cloned().unwrap_or_default());
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
-    match Mailbox::new(&resolved, pm).and_then(|b| b.ack(&ids, &bridge_now(), &actor)) {
+    match Mailbox::new(&resolved, pm)
+        .and_then(|b| b.ack(&ids, &crate::salida::ahora_sello(), &actor))
+    {
         Ok(missing) => {
             if missing.is_empty() {
                 println!("ok");
@@ -502,25 +443,24 @@ fn ack(args: &Args) -> i32 {
                 2
             }
         }
-        Err(e) => fail(&e.to_string()),
+        Err(e) => crate::salida::falla("relay inbox", &e.to_string()),
     }
 }
 
 /// `check`: duplicates, unreadable dates and notices older than the threshold.
-fn check_cli(args: &Args) -> i32 {
-    let Some(root) = root_of(args) else {
-        return usage();
+fn check_cli(args: &Args, resolved: PathBuf) -> i32 {
+    let Some(_root) = root_of(args) else {
+        return crate::salida::uso(USO);
     };
     let max_hours = args
         .flags
         .get("--max-hours")
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(4.0);
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
     match check(
         &resolved,
         max_hours,
-        &bridge_now(),
+        &crate::salida::ahora_sello(),
         relay_core::entorno::agent_relay_dir().as_deref(),
     ) {
         Ok(flags) => {
@@ -534,15 +474,13 @@ fn check_cli(args: &Args) -> i32 {
                 1
             }
         }
-        Err(e) => fail(&e.to_string()),
+        Err(e) => crate::salida::falla("relay inbox", &e.to_string()),
     }
 }
 
-/// Native subcommand entry point.
-/// True when `relay inbox <args>` is served natively; anything else is routed
-/// to Python with argv intact.
-/// `relay inbox` with no action or `--help`: the native usage (the Python
-/// help it fell to listed neither `lanzar` nor `retract`).
+/// Native subcommand entry point. True when `relay inbox <args>` is
+/// served natively; `relay inbox` with no action or `--help` prints the
+/// usage below.
 pub const AYUDA: &str = "usage: relay inbox <action> <inbox> ...
 
 One mailbox per PM so they can tell each other what they need to know
@@ -575,7 +513,7 @@ fn es_ayuda(args: &[String]) -> bool {
 }
 
 pub fn is_native(args: &[String]) -> bool {
-    let parsed = parse_args(args);
+    let parsed = parsear(args);
     es_ayuda(args)
         || matches!(
             parsed.pos.first().map(String::as_str),
@@ -609,27 +547,34 @@ pub fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("avisar") {
         return crate::inbox_avisar::run(&args[1..]);
     }
-    let mut args = parse_args(args);
+    let mut args = parsear(args);
     let action = args.pos.first().cloned();
     if !args.pos.is_empty() {
         args.pos.remove(0);
     }
+    // One resolve for every action of this command (the root was resolved
+    // again inside each subcommand before).
+    let resolved = args
+        .pos
+        .first()
+        .map(|r| relay_core::inbox::resolve_inbox(Path::new(r)))
+        .unwrap_or_default();
     match action.as_deref() {
-        Some("send") => send(&args),
-        Some("leer") | Some("read") => read(&args),
-        Some("messages") => messages(&args),
-        Some("mailboxes") => mailboxes_cli(&args),
-        Some("reemplazar") => reemplazar(&args),
-        Some("ack") => ack(&args),
-        Some("check") => check_cli(&args),
-        Some("retract") => retract(&args),
+        Some("send") => send(&args, resolved),
+        Some("leer") | Some("read") => read(&args, resolved),
+        Some("messages") => messages(&args, resolved),
+        Some("mailboxes") => mailboxes_cli(&args, resolved),
+        Some("reemplazar") => reemplazar(&args, resolved),
+        Some("ack") => ack(&args, resolved),
+        Some("check") => check_cli(&args, resolved),
+        Some("retract") => retract(&args, resolved),
         Some("traza") => match (args.pos.first(), args.pos.get(1), args.pos.get(2)) {
-            (Some(root), Some(buzon), Some(id)) => crate::inbox_traza::run(root, buzon, id),
-            _ => usage(),
+            (Some(_root), Some(buzon), Some(id)) => crate::inbox_traza::run(&resolved, buzon, id),
+            _ => crate::salida::uso(USO),
         },
         Some("relevada") => match (args.pos.first(), args.flags.get("--sesion")) {
             (Some(root), Some(sesion)) => crate::inbox_relevada::run(root, sesion),
-            _ => usage(),
+            _ => crate::salida::uso(USO),
         },
         Some("sondeo") => match (
             args.pos.first(),
@@ -637,9 +582,9 @@ pub fn run(args: &[String]) -> i32 {
             args.flags.get("--comando"),
         ) {
             (Some(root), Some(sesion), Some(cmd)) => sondeo(root, sesion, cmd),
-            _ => usage(),
+            _ => crate::salida::uso(USO),
         },
-        _ => usage(),
+        _ => crate::salida::uso(USO),
     }
 }
 

@@ -1,39 +1,23 @@
-//! `focus_escrituras` (RUST-70-STATUS): the `relay focus claim|archivar` writes plus the bridge ops.
+//! `focus_escrituras`: the `relay focus claim|archivar` writes.
 
 use std::path::{Path, PathBuf};
 
 use super::focus::{dir_foco, leer};
 
 pub(crate) fn cmd_claim(args: &[String]) -> i32 {
-    let mut prefijo: Option<String> = None;
-    let mut quien: Option<String> = None;
-    let mut repo = ".".to_string();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--by" => {
-                quien = args.get(i + 1).cloned();
-                i += 2;
-            }
-            "--repo" => {
-                repo = args.get(i + 1).cloned().unwrap_or_default();
-                i += 2;
-            }
-            "--files" => {
-                i += 2;
-            }
-            a if !a.starts_with('-') && prefijo.is_none() => {
-                prefijo = Some(a.to_string());
-                i += 1;
-            }
-            _ => {
-                i += 1;
-            }
+    let prefijo = crate::args::posicional(args, &["--by", "--repo", "--files"]);
+    let quien = crate::args::tomar(args, "--by");
+    let repo = crate::args::tomar(args, "--repo").unwrap_or_else(|| {
+        if crate::args::flag_present(args, "--repo") {
+            String::new()
+        } else {
+            ".".to_string()
         }
-    }
+    });
     let (Some(p), Some(_q)) = (prefijo, quien) else {
-        eprintln!("uso: relay focus claim PREFIX --by QUIEN [--repo REPO] [--files GLOB]");
-        return 2;
+        return crate::salida::uso(
+            "uso: relay focus claim PREFIX --by QUIEN [--repo REPO] [--files GLOB]",
+        );
     };
     // Collect existing numbers from focus texts under the repo.
     let foco = dir_foco(Path::new(&repo));
@@ -58,16 +42,9 @@ pub(crate) fn cmd_claim(args: &[String]) -> i32 {
 }
 
 pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
-    let mut path: Option<String> = None;
     let seco = args.iter().any(|a| a == "--dry-run");
-    for a in args {
-        if !a.starts_with('-') && path.is_none() {
-            path = Some(a.clone());
-        }
-    }
-    let Some(p) = path else {
-        eprintln!("uso: relay focus archivar PATH [--dry-run]");
-        return 2;
+    let Some(p) = crate::args::posicional(args, &[]) else {
+        return crate::salida::uso("uso: relay focus archivar PATH [--dry-run]");
     };
     let root = PathBuf::from(&p);
     let foco = if root.join("PROJECT.md").is_file() {
@@ -90,8 +67,10 @@ pub(crate) fn cmd_archivar(args: &[String]) -> i32 {
             continue;
         }
         if !seco && std::fs::write(&ruta, nuevo).is_err() {
-            eprintln!("error: no se pudo escribir {}", ruta.display());
-            return 1;
+            return crate::salida::falla(
+                "error",
+                &format!("no se pudo escribir {}", ruta.display()),
+            );
         }
         let rel = ruta
             .strip_prefix(&foco)

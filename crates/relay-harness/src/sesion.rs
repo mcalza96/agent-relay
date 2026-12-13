@@ -394,8 +394,16 @@ pub fn arbol_sesiones(tienda: &Opencode, raiz: &str) -> Vec<String> {
     fuera
 }
 
-/// Interrupts `raiz` and every live descendant, then verifies none still
-/// runs a turn. `interrumpir` is the harness interrupt driver
+/// Pause between a pass's interrupts and its verification, and between
+/// retry passes: long enough for a delayed resumption (a child interrupt's
+/// result landing on the waiting parent) to become visible to `ocupada`.
+pub const PAUSA_ENTRE_PASADAS: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Bounded retry passes inside [`detener_arbol`].
+const PASADAS_MAXIMAS: usize = 3;
+
+/// Interrupts `raiz` and every live descendant leaves-first, then verifies
+/// none still runs a turn. `interrumpir` is the harness interrupt driver
 /// ([`interrumpir_opencode`]); `ocupada` reads the harness (`true` while the
 /// session still runs, e.g. [`Estado::Ocupada`] or the service active list).
 ///
@@ -405,8 +413,17 @@ pub fn arbol_sesiones(tienda: &Opencode, raiz: &str) -> Vec<String> {
 /// its own: what refuses is a session that still runs afterwards, named with
 /// «repite» like the PID error the callers keep.
 ///
+/// Order and passes (M-3759): each pass interrupts from the leaves to the
+/// root (reverse of [`arbol_sesiones`]), so a parent is interrupted after
+/// the child whose result would resume it. The primitive then sleeps
+/// [`PAUSA_ENTRE_PASADAS`] and only then verifies, so a delayed resumption
+/// lands inside the pass that caused it. While any session is still busy it
+/// re-interrupts only those, leaves-first, up to `PASADAS_MAXIMAS` passes
+/// with the pause between passes; only a session still busy after the last
+/// pass refuses, with «repite».
+///
 /// # Errors
-/// The sessions still running a turn after the interrupt, when any.
+/// The sessions still running a turn after the last pass, when any.
 pub fn detener_arbol(
     tienda: &Opencode,
     raiz: &str,
@@ -414,16 +431,28 @@ pub fn detener_arbol(
     ocupada: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<String>, String> {
     let objetivos = arbol_sesiones(tienda, raiz);
-    for s in &objetivos {
-        let _ = interrumpir(s);
-    }
-    let vivas: Vec<String> = objetivos.iter().filter(|s| ocupada(s)).cloned().collect();
-    if vivas.is_empty() {
-        Ok(objetivos)
-    } else {
-        Err(format!(
-            "no se pudo detener la sesión {raiz}: siguen {vivas:?}; repite"
-        ))
+    let mut por_interrumpir: Vec<String> = objetivos.iter().rev().cloned().collect();
+    let mut pasada = 0usize;
+    loop {
+        pasada += 1;
+        for s in &por_interrumpir {
+            let _ = interrumpir(s);
+        }
+        std::thread::sleep(PAUSA_ENTRE_PASADAS);
+        let vivas: Vec<String> = por_interrumpir
+            .iter()
+            .filter(|s| ocupada(s))
+            .cloned()
+            .collect();
+        if vivas.is_empty() {
+            return Ok(objetivos);
+        }
+        if pasada >= PASADAS_MAXIMAS {
+            return Err(format!(
+                "no se pudo detener la sesión {raiz}: siguen {vivas:?}; repite"
+            ));
+        }
+        por_interrumpir = vivas;
     }
 }
 

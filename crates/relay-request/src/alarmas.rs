@@ -108,14 +108,47 @@ fn dichos(root: &Path, objeto: &str, head: &str) -> Vec<String> {
         .collect()
 }
 
+/// Where a red notice points the reader: the log of the run when the
+/// row carries one (`log`), else the log the gate book row cites, else
+/// the path derived from the row's sha and start under
+/// `<gestion>/.sesiones/gate-logs/` (the one shared join,
+/// [`relay_gate::delivery::ruta_log`]), else just the row id. Never a
+/// command the binary does not have (AVISO-ROJO-COMANDO).
+fn sufijo_log(m: &dyn Mundo, p: &Entrada) -> String {
+    if let Some(log) = resto(p, "log") {
+        return log.to_string();
+    }
+    let gestion = m.gestion(p);
+    let libro = relay_log::gate::rows_for(&gestion);
+    if let Some(log) = relay_gate::cola_linea::fila_resultado(&libro, p)
+        .and_then(|f| f.get("log"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        return log.to_string();
+    }
+    let sha = p
+        .sha
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or_else(|| p.head.as_deref().filter(|s| !s.is_empty()));
+    if let (Some(sha), Some(inicio)) = (sha, resto(p, "inicio")) {
+        let nombre = format!("{}.log", relay_gate::delivery::log_stem(sha, inicio));
+        return relay_gate::delivery::ruta_log(&gestion, &nombre)
+            .display()
+            .to_string();
+    }
+    p.id.clone()
+}
+
 /// Short precheck-refusal notice naming the rejecting rule verbatim: one
 /// line within 160 chars pointing at the gate row. `reserva` budgets the
 /// authorization hint appended later to the technical copy.
-fn base_rechazo(pr_txt: &str, id: &str, detalle: &str, reserva: usize) -> String {
+fn base_rechazo(pr_txt: &str, sufijo: &str, detalle: &str, reserva: usize) -> String {
     const MAX: usize = 160;
     let mut motivo = llano(&primera(detalle, "rechazado sin detalle"));
     let prefijo = format!("[bloqueo] #{pr_txt} merge rechazado · ");
-    let sufijo = format!(" · relay gate_cola estado {id}");
+    let sufijo = format!(" · {sufijo}");
     let cupo = MAX.saturating_sub(prefijo.len() + sufijo.len() + reserva);
     while motivo.len() > cupo {
         motivo.pop();
@@ -309,6 +342,7 @@ pub fn alarma_merge_rojo(
     let (_, objeto, hclave) = clave(p.pr, &head);
     let ticket = Some(p.id.as_str());
     let cuando = e.cuando();
+    let sufijo = sufijo_log(m, p);
     if estado == "rojo" {
         let tests = atribucion::tests_del_detalle(detalle);
         let (veredicto, _, main) = if cola_reintento::proyecto(p).is_empty() {
@@ -345,10 +379,7 @@ pub fn alarma_merge_rojo(
             } else {
                 "en espera"
             };
-            let texto = format!(
-                "[bloqueo] #{pr_txt} main rojo, {fase} · relay gate_cola estado {}",
-                p.id
-            );
+            let texto = format!("[bloqueo] #{pr_txt} main rojo, {fase} · {sufijo}");
             let plano = llano(&texto);
             if dichos(root, &objeto, &hclave).iter().any(|t| t == &plano) {
                 return Ok(None);
@@ -376,10 +407,8 @@ pub fn alarma_merge_rojo(
                     .as_deref()
                     .filter(|q| !q.is_empty())
                     .or_else(|| resto(p, "pm"));
-                let texto_pm = format!(
-                    "[bloqueo] #{pr_txt} main rojo sin reencola, actúa: relay gate_cola estado {}",
-                    p.id
-                );
+                let texto_pm =
+                    format!("[bloqueo] #{pr_txt} main rojo sin reencola, actúa: {sufijo}");
                 let objeto_abierto = objeto_pr(root, p.pr, &head);
                 for (buzon, mid) in enviar_uno(root, e, "tecnico", &texto_pm, ticket, p.pr, pm)? {
                     if let Some(objeto) = objeto_abierto.as_deref() {
@@ -413,12 +442,9 @@ pub fn alarma_merge_rojo(
     // never a `0 tests` count.
     let base = if estado == "rojo" {
         let n_tests = atribucion::tests_del_detalle(detalle).len();
-        format!(
-            "[bloqueo] #{pr_txt} merge rojo · {n_tests} tests · relay gate_cola estado {}",
-            p.id
-        )
+        format!("[bloqueo] #{pr_txt} merge rojo · {n_tests} tests · {sufijo}")
     } else {
-        base_rechazo(&pr_txt, &p.id, detalle, 0)
+        base_rechazo(&pr_txt, &sufijo, detalle, 0)
     };
     let plano_base = llano(&base);
     if dichos(root, &objeto, &hclave)
@@ -459,7 +485,7 @@ pub fn alarma_merge_rojo(
             let base_corta = if estado == "rojo" {
                 base.clone()
             } else {
-                base_rechazo(&pr_txt, &p.id, detalle, resto.len())
+                base_rechazo(&pr_txt, &sufijo, detalle, resto.len())
             };
             format!("{base_corta}{resto}")
         }

@@ -1,19 +1,13 @@
-//! `relay focus` (RUST-70-STATUS, absorbs RUST-71-FOCO): native focus files.
+//! `relay focus`: native focus files.
 //!
-//! `anchor|check|claim|archivar` with the Python flags. IO lives here;
-//! pure transforms live in
+//! `anchor|check|claim|archivar`. IO lives here; pure transforms live in
 //! `relay-board::focus` / `foco_mantener`.
 
 use std::path::{Path, PathBuf};
 
 use relay_core::entorno::{Entorno, Sistema};
 
-pub(crate) fn uso() -> i32 {
-    eprintln!(
-        "uso: relay focus <anchor|check|claim|archivar> PATH [--line LINE] [--max-anchor-lines N] [--max-anchor-bytes N] [--stale-days N] [--by QUIEN] [--repo REPO] [--files GLOB] [--dry-run]"
-    );
-    2
-}
+const USO: &str = "uso: relay focus <anchor|check|claim|archivar> PATH [--line LINE] [--max-anchor-lines N] [--max-anchor-bytes N] [--stale-days N] [--by QUIEN] [--repo REPO] [--files GLOB] [--dry-run]";
 
 /// Read a file, `None` when missing.
 pub(crate) fn leer(ruta: &Path) -> Option<String> {
@@ -108,7 +102,7 @@ pub(crate) fn ancla_archivo(ruta: &Path, texto: &str) -> String {
 }
 
 /// `anchor(root, line)`: project plus the given line(s), with `[focus]`
-/// warnings (never fails, like Python).
+/// warnings (never fails).
 pub(crate) fn ancla(root: &Path, linea: Option<&str>) -> String {
     if root.is_file() {
         let Some(texto) = leer(root) else {
@@ -251,17 +245,13 @@ fn cmd_anchor(args: &[String]) -> i32 {
                 path = Some(a.to_string());
                 i += 1;
             }
-            _ => {
-                eprintln!("uso: relay focus anchor PATH [--line LINE]");
-                return 2;
-            }
+            _ => return crate::salida::uso("uso: relay focus anchor PATH [--line LINE]"),
         }
     }
     let Some(p) = path else {
-        eprintln!("uso: relay focus anchor PATH [--line LINE]");
-        return 2;
+        return crate::salida::uso("uso: relay focus anchor PATH [--line LINE]");
     };
-    // `--line ui,otra` behaves like the Python list form.
+    // `--line ui,otra` accepts a comma list.
     let root = PathBuf::from(&p);
     if let Some(l) = linea {
         let primeras: Vec<&str> = l
@@ -295,13 +285,13 @@ fn cmd_anchor(args: &[String]) -> i32 {
 
 pub fn run(args: &[String]) -> i32 {
     let Some(sub) = args.first().map(String::as_str) else {
-        return uso();
+        return crate::salida::uso(USO);
     };
     match sub {
         "anchor" => cmd_anchor(&args[1..]),
         "check" => super::focus_revision::cmd_check(&args[1..]),
         "claim" => super::focus_escrituras::cmd_claim(&args[1..]),
         "archivar" => super::focus_escrituras::cmd_archivar(&args[1..]),
-        _ => uso(),
+        _ => crate::salida::uso(USO),
     }
 }
