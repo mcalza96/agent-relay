@@ -161,8 +161,7 @@ fn uso(args: &[String]) -> i32 {
 
 /// `Mapa: <rol> exploró a ciegas N veces sin mapa hoy` lines for
 /// `relay estado --rol tecnica` (MAPA-USO-MEDIDO): empty without
-/// `[mapa] alerta_ciegas`. `gestion` is the management dir (or its
-/// `inbox`).
+/// `[mapa] alerta_ciegas`. `gestion` is the management dir.
 pub(crate) fn lineas_alerta_hoy(
     gestion: &std::path::Path,
     cfg: Option<&relay_config::proyecto::MapaCfg>,
@@ -178,15 +177,6 @@ pub(crate) fn lineas_alerta_hoy(
 /// Today as `YYYY-MM-DD` in local time.
 fn hoy() -> String {
     relay_engine::consumidor::ahora_iso()[..10].to_string()
-}
-
-/// Inbox root of a management dir (or of an `inbox` dir itself).
-fn raiz_inbox(gestion: &std::path::Path) -> PathBuf {
-    if gestion.file_name().is_some_and(|n| n == "inbox") {
-        gestion.to_path_buf()
-    } else {
-        gestion.join("inbox")
-    }
 }
 
 /// Epoch ms of local midnight of `dia` (`YYYY-MM-DD`); `0` on bad shape
@@ -445,7 +435,7 @@ pub(crate) fn resumen_uso(
     cfg: Option<&relay_config::proyecto::MapaCfg>,
     desde: &str,
 ) -> Vec<relay_engine::mapa::ResumenUso> {
-    let raiz = raiz_inbox(gestion);
+    let raiz = relay_config::raiz_inbox(gestion);
     let mut roles = std::collections::BTreeMap::new();
     let mut llamadas = Vec::new();
     if let Some(db_path) = ruta_opencode().filter(|p| p.is_file()) {
