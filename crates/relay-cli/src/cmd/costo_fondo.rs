@@ -1,15 +1,13 @@
-//! `relay costo_fondo resumen|anotar` (PY-CUT-LAUNCHER-BOARD): the background cost ledger, native.
+//! `relay costo_fondo resumen|anotar`: the background cost ledger, native.
 //!
-//! Ports `scripts/launcher/background_cost.py` (same file, same merge and
-//! trim rules): every background task appends one row per pass to
-//! `<gestion>/.sesiones/costo-fondo.jsonl`; `resumen` aggregates per task
-//! (calls/min, p50/p95 ms, total CPU s, done/skipped/error counts).
+//! Every background task appends one row per pass to
+//! `<gestion>/.sesiones/costo-fondo.jsonl` (same file, same merge and trim
+//! rules); `resumen` aggregates per task (calls/min, p50/p95 ms, total CPU
+//! s, done/skipped/error counts).
 //!
 //! The caller measures its own CPU/RSS and passes the numbers: a fresh
 //! `relay` process cannot see the caller's `getrusage`. Absent numbers
-//! write the row without them, like the Python resource-failure path.
-//! `medir` (the 20-pass Python benchmark harness) has no native port: it
-//! measured the deleted Python wake/sweep paths and has no callers.
+//! write the row without them.
 
 #![forbid(unsafe_code)]
 
@@ -17,9 +15,9 @@ use crate::args::{posicional, tomar};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
-/// Tasks the summary aggregates (same order as the Python table).
+/// Tasks the summary aggregates.
 pub const TAREAS: [&str; 2] = ["sweep", "despertar"];
-/// Rows kept per file (the reused `carga.jsonl` cap, like the Python trim).
+/// Rows kept per file (the `carga.jsonl` cap).
 pub const MAX_LINEAS: usize = 11_000;
 const NOMBRE: &str = "costo-fondo.jsonl";
 const DIR: &str = ".sesiones";
@@ -36,7 +34,7 @@ pub fn ruta(root: &Path) -> PathBuf {
     relay_config::gestion_de(root).join(DIR).join(NOMBRE)
 }
 
-/// `hizo`/`omitido…` from the wake decision line (ports `clasificar`).
+/// `hizo`/`omitido…` from the wake decision line.
 pub fn clasificar(linea: Option<&str>) -> String {
     match linea {
         Some(texto) if texto.contains("woke ") => "hizo".to_string(),
@@ -300,11 +298,6 @@ pub fn resumen(root: &str) -> String {
     formato(&filas_resumen(Path::new(root)))
 }
 
-/// Minute bucket of `inicio_s` (the count key).
-fn minuto(inicio_s: f64) -> i64 {
-    (inicio_s / 60.0).floor() as i64
-}
-
 /// True when `fila` is the count row of this same-minute skip.
 fn misma_omision(
     fila: &Map<String, Value>,
@@ -319,10 +312,10 @@ fn misma_omision(
         && fila
             .get("inicio_s")
             .and_then(Value::as_f64)
-            .is_some_and(|s| self::minuto(s) == minuto)
+            .is_some_and(|s| (s / 60.0).floor() as i64 == minuto)
 }
 
-/// Fold the new resources into a count row (ports `_fusiona_recursos`).
+/// Fold the new resources into a count row.
 fn fusiona_recursos(ultima: &mut Map<String, Value>, fila: &Map<String, Value>) {
     let Some(cpu) = fila.get("cpu_ms").and_then(Value::as_f64) else {
         return;
@@ -347,7 +340,7 @@ fn fusiona_recursos(ultima: &mut Map<String, Value>, fila: &Map<String, Value>) 
     );
 }
 
-/// Keep the last rows (ports the `carga.jsonl` trim the Python shares).
+/// Keep the last rows (the `carga.jsonl` trim).
 fn recortar(lineas: &[String]) -> String {
     let desde = lineas.len().saturating_sub(MAX_LINEAS);
     let mut salida = lineas[desde..].join("\n");
@@ -355,7 +348,7 @@ fn recortar(lineas: &[String]) -> String {
     salida
 }
 
-/// Merge a skip into the same-minute count row, else append (ports `anotar`).
+/// Merge a skip into the same-minute count row, else append.
 pub fn mezclar(texto: &str, fila: &Map<String, Value>) -> String {
     let resultado = fila.get("resultado").and_then(Value::as_str).unwrap_or("");
     let tarea = fila.get("tarea").and_then(Value::as_str).unwrap_or("");
@@ -363,7 +356,7 @@ pub fn mezclar(texto: &str, fila: &Map<String, Value>) -> String {
     let minuto_fila = fila
         .get("inicio_s")
         .and_then(Value::as_f64)
-        .map(minuto)
+        .map(|s| (s / 60.0).floor() as i64)
         .unwrap_or(0);
     let mut lineas: Vec<String> = texto.lines().map(str::to_string).collect();
     let fusiona = resultado.starts_with("omitido")
@@ -411,7 +404,7 @@ pub struct Anotacion {
     pub ahora_ms: f64,
 }
 
-/// Append the pass row, best-effort (ports `anotar`; never fails the caller).
+/// Append the pass row, best-effort (never fails the caller).
 pub fn anotar(a: &Anotacion) -> String {
     let mut fila = Map::new();
     fila.insert("tarea".to_string(), json!(a.tarea));
@@ -503,7 +496,7 @@ fn anotacion_de(payload: &Map<String, Value>) -> Result<Anotacion, String> {
             .map(str::to_string),
         cpu_ms: numero_de(payload, "cpu_ms"),
         rss_max_mb: numero_de(payload, "rss_max_mb"),
-        ahora_ms: relay_core::entorno::epoch_now() * 1000.0,
+        ahora_ms: relay_core::entorno::epoch_now_millis() as f64,
     })
 }
 

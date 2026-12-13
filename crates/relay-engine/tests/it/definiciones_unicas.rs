@@ -131,6 +131,17 @@ const TABLE: &[(&str, &[&str])] = &[
     ),
     ("texto_string", &[]),
     ("es_id_dep", &[]),
+    // NR-CLI-TIEMPO: clock and civil-date copies in relay-cli are gone;
+    // the primitives live in `relay_core::tiempo` / `entorno`.
+    ("parse_fecha", &[]),
+    ("hoy_texto", &[]),
+    ("edad_fila", &[]),
+    ("dias_entre", &[]),
+    ("desfase", &[]),
+    ("fin_tras", &[]),
+    ("ahora_min", &[]),
+    ("gestion_arg", &[]),
+    ("texto_pendientes", &[]),
 ];
 
 fn workspace_root() -> PathBuf {

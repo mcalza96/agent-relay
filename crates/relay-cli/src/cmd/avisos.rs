@@ -64,7 +64,8 @@ pub fn run(args: &[String]) -> i32 {
                 println!("{linea}");
             }
             // EVENTOS-TRABADOS: stuck tickets become obligations.
-            let casa = crate::lanzables::casa_de(&[]);
+            let casa = relay_core::entorno::agent_relay_dir()
+                .unwrap_or_else(|| std::path::PathBuf::from(".agent-relay"));
             let cuando = relay_core::fmt_cuando(ahora);
             for linea in relay_engine::trabados_pase::pasar_si_toca(
                 &base,
