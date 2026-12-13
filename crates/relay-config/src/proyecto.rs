@@ -4,11 +4,15 @@
 //! el versionado manda, `local.toml` sigue y el legacy solo rellena (con
 //! aviso cuando es la única config, igual que Python). `[project]` se aplana
 //! por archivo antes de fusionar. Un `.toml` desconocido en `.agent-relay/`
-//! es error explícito; un campo desconocido también (M-56). La lectura
-//! tolerante ([`desde_texto_tolerante`], [`leer_tolerante`]) poda las claves
-//! desconocidas a cualquier profundidad antes de deserializar: es la que usa
-//! el gate sobre el árbol juzgado; la estricta sigue rigiendo `generar`, el
-//! registro y la config de la propia máquina.
+//! es error explícito. Un campo desconocido es lo que separa los dos modos
+//! del lector único (CONFIG-DESFASE-BINARIO): el estricto ([`leer_estricto`],
+//! [`desde_texto`]) lo rechaza —lo usan `relay generar`, el chequeo de config
+//! del gate y los tests de config, para atrapar errores de tipeo— y el
+//! tolerante ([`leer`], [`leer_tolerante`], [`desde_texto_tolerante`]) poda
+//! las claves desconocidas a cualquier profundidad, deja un aviso en stderr
+//! una vez por proceso y entrega las conocidas: es el modo de todos los
+//! demás lectores, para que una clave nueva en `main` no tumbe al binario
+//! instalado anterior mientras no se reinstala.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -661,27 +665,44 @@ fn branch_keeps(branch: &serde_json::Value, key: &str) -> bool {
     }
 }
 
+/// Dotted path of `clave` under `ruta` (the root path is empty).
+fn ruta_clave(ruta: &str, clave: &str) -> String {
+    if ruta.is_empty() {
+        clave.to_string()
+    } else {
+        format!("{ruta}.{clave}")
+    }
+}
+
 /// Prunes a table against the union of `anyOf`/`oneOf` branches: a key known
 /// to any object branch survives (pruned by that branch's subschema); a key
-/// no branch knows is dropped.
+/// no branch knows is dropped and named in `desconocidas`.
 fn prune_table_any_of(
     table: &mut toml::map::Map<String, toml::Value>,
     branches: &[&serde_json::Value],
     root: &serde_json::Value,
+    ruta: &str,
+    desconocidas: &mut Vec<String>,
 ) {
+    for key in table.keys() {
+        if !branches.iter().any(|branch| branch_keeps(branch, key)) {
+            desconocidas.push(ruta_clave(ruta, key));
+        }
+    }
     table.retain(|key, _| branches.iter().any(|branch| branch_keeps(branch, key)));
     for (key, value) in table.iter_mut() {
+        let ruta = ruta_clave(ruta, key);
         if let Some(sub) = branches
             .iter()
             .find_map(|branch| branch.get("properties").and_then(|p| p.get(key)))
         {
-            prune_unknown_keys(value, sub, root);
+            prune_unknown_keys(value, sub, root, &ruta, desconocidas);
         } else if let Some(additional) = branches.iter().find_map(|branch| {
             branch
                 .get("additionalProperties")
                 .filter(|additional| additional.is_object())
         }) {
-            prune_unknown_keys(value, additional, root);
+            prune_unknown_keys(value, additional, root, &ruta, desconocidas);
         }
     }
 }
@@ -693,6 +714,8 @@ fn prune_table(
     table: &mut toml::map::Map<String, toml::Value>,
     schema: &serde_json::Value,
     root: &serde_json::Value,
+    ruta: &str,
+    desconocidas: &mut Vec<String>,
 ) {
     let additional_schema = schema
         .get("additionalProperties")
@@ -701,33 +724,44 @@ fn prune_table(
         (Some(properties), Some(additional)) => {
             for (key, value) in table.iter_mut() {
                 let sub = properties.get(key).unwrap_or(additional);
-                prune_unknown_keys(value, sub, root);
+                let ruta = ruta_clave(ruta, key);
+                prune_unknown_keys(value, sub, root, &ruta, desconocidas);
             }
         }
         (Some(properties), None) => {
+            for key in table.keys() {
+                if properties.get(key).is_none() {
+                    desconocidas.push(ruta_clave(ruta, key));
+                }
+            }
             table.retain(|key, _| properties.get(key).is_some());
             for (key, value) in table.iter_mut() {
                 if let Some(sub) = properties.get(key) {
-                    prune_unknown_keys(value, sub, root);
+                    let ruta = ruta_clave(ruta, key);
+                    prune_unknown_keys(value, sub, root, &ruta, desconocidas);
                 }
             }
         }
         (None, Some(additional)) => {
-            for (_, value) in table.iter_mut() {
-                prune_unknown_keys(value, additional, root);
+            for (key, value) in table.iter_mut() {
+                let ruta = ruta_clave(ruta, key);
+                prune_unknown_keys(value, additional, root, &ruta, desconocidas);
             }
         }
         _ => {}
     }
 }
 
-/// Drops every key `schema` does not know, at any depth, in place. Scalars
+/// Drops every key `schema` does not know, at any depth, in place, naming
+/// each dropped key in `desconocidas` (dotted path under `ruta`). Scalars
 /// and free-form values (no `properties`, no schema `additionalProperties`)
 /// pass through untouched.
 fn prune_unknown_keys(
     value: &mut toml::Value,
     schema: &serde_json::Value,
     root: &serde_json::Value,
+    ruta: &str,
+    desconocidas: &mut Vec<String>,
 ) {
     let schema = resolve_ref(schema, root, 0);
     if let Some(branches) = schema
@@ -738,11 +772,13 @@ fn prune_unknown_keys(
         let mut resolved: Vec<&serde_json::Value> = Vec::new();
         flatten_branches(branches, root, 0, &mut resolved);
         match value {
-            toml::Value::Table(table) => prune_table_any_of(table, &resolved, root),
+            toml::Value::Table(table) => {
+                prune_table_any_of(table, &resolved, root, ruta, desconocidas)
+            }
             toml::Value::Array(items) => {
                 if let Some(item_schema) = resolved.iter().find_map(|b| b.get("items")) {
                     for item in items.iter_mut() {
-                        prune_unknown_keys(item, item_schema, root);
+                        prune_unknown_keys(item, item_schema, root, ruta, desconocidas);
                     }
                 }
             }
@@ -752,21 +788,38 @@ fn prune_unknown_keys(
     }
     if let Some(all_of) = schema.get("allOf").and_then(serde_json::Value::as_array) {
         for branch in all_of {
-            prune_unknown_keys(value, branch, root);
+            prune_unknown_keys(value, branch, root, ruta, desconocidas);
         }
         return;
     }
     match value {
-        toml::Value::Table(table) => prune_table(table, schema, root),
+        toml::Value::Table(table) => prune_table(table, schema, root, ruta, desconocidas),
         toml::Value::Array(items) => {
             if let Some(item_schema) = schema.get("items") {
                 for item in items.iter_mut() {
-                    prune_unknown_keys(item, item_schema, root);
+                    prune_unknown_keys(item, item_schema, root, ruta, desconocidas);
                 }
             }
         }
         _ => {}
     }
+}
+
+/// One stderr line per process naming the pruned keys: the installed binary
+/// is older than the config on disk (CONFIG-DESFASE-BINARIO).
+fn avisar_claves_desconocidas(claves: &[String], origen: &str) {
+    if claves.is_empty() {
+        return;
+    }
+    static AVISO: std::sync::Once = std::sync::Once::new();
+    AVISO.call_once(|| {
+        eprintln!(
+            "[aviso] {origen}: claves desconocidas para este binario \
+             (binario anterior a la config): {}; se ignoran hasta reinstalar \
+             el binario.",
+            claves.join(", ")
+        );
+    });
 }
 
 /// A merged table as a config: empty is the empty config, roles are
@@ -782,7 +835,9 @@ fn config_desde_tabla(
     let mut value = toml::Value::Table(mapa);
     if tolerant {
         let schema = project_schema();
-        prune_unknown_keys(&mut value, schema, schema);
+        let mut desconocidas = Vec::new();
+        prune_unknown_keys(&mut value, schema, schema, "", &mut desconocidas);
+        avisar_claves_desconocidas(&desconocidas, origen);
     }
     if matches!(&value, toml::Value::Table(table) if table.is_empty()) {
         return Ok(ProyectoConfig::vacia());
@@ -805,8 +860,10 @@ fn config_desde_tabla(
 }
 
 /// Parse one versioned config text — the `proyecto.toml` of a judged tree
-/// read out of a commit (`<rev>:.agent-relay/proyecto.toml`): same strict
-/// rules as [`leer`], but only what the text declares (no local overlay).
+/// read out of a commit (`<rev>:.agent-relay/proyecto.toml`): strict rules
+/// (an unknown key fails naming it), but only what the text declares (no
+/// local overlay). The strict twin of [`desde_texto_tolerante`]; used by the
+/// gate's config check and the config tests.
 pub fn desde_texto(texto: &str, origen: &Path) -> Result<ProyectoConfig, Error> {
     let mapa = tabla_desde_texto(texto, origen)?;
     config_desde_tabla(
@@ -818,9 +875,10 @@ pub fn desde_texto(texto: &str, origen: &Path) -> Result<ProyectoConfig, Error> 
 }
 
 /// Tolerant twin of [`desde_texto`]: unknown keys are pruned at any depth
-/// before the same strict structs parse, so a judged tree that adds a key
-/// (and the field that reads it) in one commit never rejects on an older
-/// installed binary. Known keys arrive intact; type errors still fail.
+/// before the same strict structs parse, with one stderr aviso per process
+/// naming them, so a tree that adds a key (and the field that reads it) in
+/// one commit never rejects on an older installed binary. Known keys arrive
+/// intact; type errors still fail.
 pub fn desde_texto_tolerante(texto: &str, origen: &Path) -> Result<ProyectoConfig, Error> {
     let mapa = tabla_desde_texto(texto, origen)?;
     config_desde_tabla(
@@ -846,15 +904,24 @@ fn leer_archivo(camino: &Path) -> Result<Option<toml::map::Map<String, toml::Val
     Ok(Some(tabla_desde_texto(&texto, camino)?))
 }
 
-/// Lector único: el versionado manda, el local sigue, el legacy rellena.
+/// Lector único, modo tolerante (el de todos los lectores salvo `relay
+/// generar`, el chequeo de config del gate y los tests de config): el
+/// versionado manda, el local sigue, el legacy rellena, y las claves que
+/// este binario no conoce se podan con un aviso en stderr una vez por
+/// proceso en vez de tumbar la lectura (CONFIG-DESFASE-BINARIO).
 pub fn leer(proyecto: &Path) -> Result<ProyectoConfig, Error> {
+    read_project(proyecto, true)
+}
+
+/// Strict twin of [`leer`]: same files and merge order, but an unknown key
+/// at any depth fails naming it. Used by `relay generar` and the config
+/// tests so a typo still fails close to whoever wrote it.
+pub fn leer_estricto(proyecto: &Path) -> Result<ProyectoConfig, Error> {
     read_project(proyecto, false)
 }
 
-/// Tolerant twin of [`leer`]: same files and merge order, unknown keys
-/// pruned at any depth. For readers of a judged tree on disk (the gate
-/// phases run inside it); `relay generar`, registration and the machine's
-/// own checkout keep [`leer`].
+/// Explicit name of [`leer`]'s tolerant mode for readers that want to say
+/// so (the gate phases run inside a judged tree on disk).
 pub fn leer_tolerante(proyecto: &Path) -> Result<ProyectoConfig, Error> {
     read_project(proyecto, true)
 }
