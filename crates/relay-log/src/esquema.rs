@@ -32,7 +32,10 @@ use crate::Error;
 /// reader needs the index on already-created bases too).
 /// FUENTE-UNICA-S6 raised it to 3 for the `sesiones` table (the session
 /// registry leaves `.sesiones/registro.jsonl` for the event store).
-pub const VERSION_ESQUEMA: i64 = 3;
+/// FUENTE-UNICA-S7 raises it to 4 for `buzon_claves`, `aviso_dev` and
+/// `estado_avisos` (the single notice outbox leaves `<pm>.avisos.db`,
+/// `.lanzar/.aviso-dev` and `.sesiones/estado-avisos.jsonl` for the store).
+pub const VERSION_ESQUEMA: i64 = 4;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -79,6 +82,36 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("destinatario", "destino"),
             Columna("cuerpo", "aviso en JSON"),
             Columna("entregado_ts", "NULL si pendiente"),
+        ],
+    ),
+    Objeto(
+        "buzon_claves",
+        "mailbox idempotence keys (FUENTE-UNICA-S7: single outbox)",
+        &[
+            Columna("clave", "idempotencia (PK)"),
+            Columna("buzon", "mailbox holding the id"),
+            Columna("id", "stable M-NNN row"),
+        ],
+    ),
+    Objeto(
+        "aviso_dev",
+        "finished devs already notified (FUENTE-UNICA-S7)",
+        &[
+            Columna("sesion", "session id (PK)"),
+            Columna("ts", "when it was marked"),
+        ],
+    ),
+    Objeto(
+        "estado_avisos",
+        "consultable estado notices (FUENTE-UNICA-S7: keyed by clase/objeto/head)",
+        &[
+            Columna("clase", "notice class (PK with objeto, head)"),
+            Columna("objeto", "notified object (PK with clase, head)"),
+            Columna("head", "notified head (PK with clase, objeto)"),
+            Columna("texto", "notice text"),
+            Columna("ticket", "ticket or NULL"),
+            Columna("pr", "PR number or NULL"),
+            Columna("ts", "when it was recorded"),
         ],
     ),
     Objeto(
@@ -214,6 +247,25 @@ CREATE TABLE IF NOT EXISTS outbox(
   destinatario TEXT NOT NULL,
   cuerpo TEXT NOT NULL,
   entregado_ts TEXT
+);
+CREATE TABLE IF NOT EXISTS buzon_claves(
+  clave TEXT PRIMARY KEY,
+  buzon TEXT NOT NULL,
+  id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS aviso_dev(
+  sesion TEXT PRIMARY KEY,
+  ts TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS estado_avisos(
+  clase TEXT NOT NULL,
+  objeto TEXT NOT NULL,
+  head TEXT NOT NULL,
+  texto TEXT NOT NULL,
+  ticket TEXT,
+  pr INTEGER,
+  ts TEXT NOT NULL,
+  PRIMARY KEY(clase, objeto, head)
 );
 CREATE TABLE IF NOT EXISTS compromiso(
   para TEXT NOT NULL,

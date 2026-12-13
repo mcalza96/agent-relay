@@ -4,7 +4,7 @@
 
 use relay_notify::format::normalize;
 use relay_notify::mailbox::token_delivered;
-use relay_notify::{check, number, Mailbox, SendRequest};
+use relay_notify::{check, number, Key, Mailbox, SendRequest};
 use std::collections::HashSet;
 use std::env;
 use std::path::Path;
@@ -112,7 +112,18 @@ fn parity_check() {
 #[test]
 fn resend_same_key_keeps_one_row() {
     let dir = tempdir("avisos-dedup-");
-    let mailbox = Mailbox::new(dir.path(), "PM-rust").expect("mailbox");
+    let root = dir.path();
+    // FUENTE-UNICA-S7: a pre-cut inbox (its legacy `.md` row plus its
+    // `<pm>.avisos.db` key) keeps the stable id after the cut: the first
+    // send below resolves the imported key instead of writing a new row.
+    std::fs::write(
+        root.join("PM-rust.md"),
+        "# Inbox of PM-rust\n\n| Id | From | Sent | Message | Read |\n|---|---|---|---|---|\n\
+         | M-1 | dev-A | 2026-12-04 10:00 +0000 | [aviso] informe listo | unread |\n",
+    )
+    .expect("legacy mailbox");
+    seed_legacy_outbox(root);
+    let mailbox = Mailbox::new(root, "PM-rust").expect("mailbox");
     let request = SendRequest {
         sender: "dev-A",
         text: "[aviso] informe listo",
@@ -120,18 +131,48 @@ fn resend_same_key_keeps_one_row() {
         ticket: "RUST-30",
         event: None,
     };
-    let first = mailbox.send(&request).expect("first send");
-    let second = mailbox.send(&request).expect("resend");
-    assert!(!first.duplicated && second.duplicated);
-    assert_eq!(first.id, second.id);
+    let legacy = mailbox.send(&request).expect("legacy resend");
+    assert!(legacy.duplicated);
+    assert_eq!(legacy.id, "M-1");
     assert_eq!(mailbox.messages().expect("messages").len(), 1);
+    assert!(!root.join(".relay").join("PM-rust.avisos.db").exists());
     let other = SendRequest {
         sender: "dev-A",
         text: "[aviso] other informe",
         ..request
     };
-    assert_ne!(mailbox.send(&other).expect("other").id, first.id);
+    let second = mailbox.send(&other).expect("other");
+    assert!(!second.duplicated);
+    assert_eq!(second.id, "M-2");
     assert_eq!(mailbox.messages().expect("messages").len(), 2);
+}
+
+/// A pre-cut `<pm>.avisos.db` holding the idempotence key of the legacy
+/// row above (FUENTE-UNICA-S7 migration: the file moves into `eventos.db`
+/// on first send, then is cut).
+fn seed_legacy_outbox(root: &Path) {
+    let relay = root.join(".relay");
+    std::fs::create_dir_all(&relay).expect("relay dir");
+    let legacy =
+        rusqlite::Connection::open(relay.join("PM-rust.avisos.db")).expect("legacy db");
+    legacy
+        .execute_batch(
+            "CREATE TABLE outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,
+               key TEXT NOT NULL UNIQUE, ticket TEXT NOT NULL,
+               event TEXT NOT NULL, recipient TEXT NOT NULL);",
+        )
+        .expect("legacy schema");
+    let key = Key {
+        ticket: "RUST-30".to_string(),
+        event: "[aviso] informe listo".to_string(),
+        recipient: "PM-rust".to_string(),
+    };
+    legacy
+        .execute(
+            "INSERT INTO outbox(key, ticket, event, recipient) VALUES(?1, ?2, ?3, ?4)",
+            rusqlite::params![key.text(), key.ticket, key.event, key.recipient],
+        )
+        .expect("legacy key");
 }
 
 /// Regression: each mailbox keeps its own M-NNN sequence, as Python did.

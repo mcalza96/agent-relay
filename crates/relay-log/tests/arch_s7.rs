@@ -1,0 +1,202 @@
+//! Architecture ratchet (FUENTE-UNICA-S7, plan step 7): no production code
+//! outside the single-store migration touches the retired notice files.
+//!
+//! Scanned: every `crates/*/src/**/*.rs`, production code only (`//` and
+//! `/* */` comments stripped, `#[cfg(test)]` items skipped — tests stage
+//! legacy files freely). A file hits a pattern when its production code
+//! names the retired literal:
+//!
+//! - `.avisos.db` (the per-mailbox outbox): only the one-time importer in
+//!   `relay-log` names it.
+//! - `.aviso-dev` (the finished-dev marks): only the table migration in
+//!   `relay-log` names it.
+//! - `estado-avisos` (the consultable constancy): only the table migration
+//!   in `relay-log` names it.
+//! - `.aviso-pendiente`, `.md.seq` (retired with no migration): no file
+//!   names them at all.
+//!
+//! Every pattern hit set must equal its allowlist EXACTLY.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// (retired literal, files allowed to name it in production code).
+const PATTERNS: &[(&str, &[&str])] = &[
+    (".avisos.db", &["crates/relay-log/src/buzon.rs"]),
+    (".aviso-dev", &["crates/relay-log/src/notice.rs"]),
+    ("estado-avisos", &["crates/relay-log/src/notice.rs"]),
+    (".aviso-pendiente", &[]),
+    (".md.seq", &[]),
+];
+
+/// Strips `//` and `/* */` comments, string-aware (double-quoted only).
+fn strip_comments(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_block = false;
+    for raw in text.lines() {
+        let mut line = String::new();
+        let mut in_string = false;
+        let mut escape = false;
+        let bytes: Vec<char> = raw.chars().collect();
+        let mut i = 0;
+        while i < bytes.len() {
+            if in_block {
+                if bytes[i] == '*' && bytes.get(i + 1) == Some(&'/') {
+                    in_block = false;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if in_string {
+                line.push(bytes[i]);
+                if escape {
+                    escape = false;
+                } else if bytes[i] == '\\' {
+                    escape = true;
+                } else if bytes[i] == '"' {
+                    in_string = false;
+                }
+                i += 1;
+                continue;
+            }
+            if bytes[i] == '/' && bytes.get(i + 1) == Some(&'*') {
+                in_block = true;
+                i += 2;
+                continue;
+            }
+            if bytes[i] == '/' && bytes.get(i + 1) == Some(&'/') {
+                break;
+            }
+            line.push(bytes[i]);
+            if bytes[i] == '"' {
+                in_string = true;
+            }
+            i += 1;
+        }
+        out.push(line);
+    }
+    out
+}
+
+fn brace_delta(line: &str) -> i32 {
+    let mut delta = 0;
+    let mut in_string = false;
+    let mut escape = false;
+    for c in line.chars() {
+        if in_string {
+            if escape {
+                escape = false;
+            } else if c == '\\' {
+                escape = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '{' => delta += 1,
+            '}' => delta -= 1,
+            _ => {}
+        }
+    }
+    delta
+}
+
+/// Production lines: comment-stripped, `#[cfg(test)]` items skipped by
+/// brace balance (a `;`-terminated item without braces ends the skip).
+fn production_lines(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut skipping = false;
+    let mut depth = 0;
+    let mut saw_open = false;
+    for line in strip_comments(text) {
+        if skipping {
+            let d = brace_delta(&line);
+            if d > 0 {
+                saw_open = true;
+            }
+            depth += d;
+            if saw_open && depth <= 0 {
+                skipping = false;
+                depth = 0;
+                saw_open = false;
+            } else if !saw_open && line.trim().ends_with(';') {
+                skipping = false;
+            }
+            continue;
+        }
+        if line.contains("#[cfg(test)]") {
+            skipping = true;
+            depth = 0;
+            saw_open = false;
+            let d = brace_delta(&line);
+            depth += d;
+            if d > 0 {
+                saw_open = true;
+            }
+            continue;
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// Files under `src` whose production code names `pattern`.
+fn hits(root: &Path, pattern: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut stack = vec![root.join("crates")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|x| x == "rs")
+                && path.components().any(|c| c.as_os_str() == "src")
+                && production_lines(
+                    &std::fs::read_to_string(&path).unwrap_or_default(),
+                )
+                .iter()
+                .any(|l| l.contains(pattern))
+            {
+                found.insert(
+                    path.strip_prefix(root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn no_production_writer_touches_the_retired_notice_stores() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root above crates/relay-log")
+        .to_path_buf();
+    for (pattern, allowed) in PATTERNS {
+        let found = hits(&root, pattern);
+        let want: BTreeSet<String> =
+            allowed.iter().map(|s| (*s).to_string()).collect();
+        if found == want {
+            continue;
+        }
+        let extra: Vec<&String> = found.difference(&want).collect();
+        let missing: Vec<&String> = want.difference(&found).collect();
+        panic!(
+            "retired literal {pattern:?}: unexpected hits {extra:?}, \
+             missing allowlist hits {missing:?}"
+        );
+    }
+}
