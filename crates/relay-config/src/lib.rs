@@ -14,7 +14,7 @@ pub mod rutas;
 pub mod topes;
 
 pub use proyecto::{
-    leer, project_requires_transitions, HeavyResources, LoteCfg, ProyectoConfig, Regla,
+    leer, project_requires_transitions, HeavyResources, LoteCfg, MapaCfg, ProyectoConfig, Regla,
     ResourcesCfg, StrOLista, UiValor,
 };
 pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};

@@ -10,6 +10,7 @@ pub mod elegir;
 pub mod encolar;
 pub mod encolar_reglas;
 pub mod lanzar;
+pub mod mapa;
 pub mod pausa;
 pub mod preparar;
 pub mod prompt;

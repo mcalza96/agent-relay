@@ -301,6 +301,25 @@ impl<G: Git> Mundo for Real<'_, G> {
         let solo = crate::proyeccion::status::lane(Path::new(s(entry, "gestion")), ticket)
             .as_deref()
             == Some(crate::proyeccion::status::SOLO_LECTURA);
+        let mapa_cfg = if project.is_empty() {
+            None
+        } else {
+            relay_config::proyecto::leer(Path::new(project))
+                .ok()
+                .and_then(|c| c.mapa)
+        };
+        let titulo = match s(entry, "title") {
+            "" => ticket,
+            t => t,
+        };
+        let (mapa, medicion) = super::mapa::generar(
+            mapa_cfg.as_ref(),
+            titulo,
+            s(entry, "directory"),
+            project,
+            s(entry, "_prompt_text"),
+        );
+        super::mapa::registrar(self.root, &medicion);
         armar(
             s(entry, "_prompt_text"),
             &Contexto {
@@ -315,6 +334,7 @@ impl<G: Git> Mundo for Real<'_, G> {
                 base: s(entry, "base"),
                 aviso_pm: &aviso_pm,
                 helper: &helper,
+                mapa: mapa.as_deref(),
                 solo_lectura: solo.then_some(cerrar.as_str()),
             },
         )
