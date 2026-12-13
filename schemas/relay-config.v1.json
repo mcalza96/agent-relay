@@ -193,7 +193,7 @@
     },
     "MapaCfg": {
       "additionalProperties": false,
-      "description": "`[mapa]`: external commands that map the code (launch map, the\ndelivery duplicate warning and the ticket-registration map).\n\nThe core names no tool: `comando` carries the program plus its\nplaceholders (`{titulo}`, `{worktree}`, `{files}`), each substituted as a\nwhole argument, never through a shell. Without this table the launcher\nadds nothing to the prompt. `duplicados` is the delivery-time twin\n(`{worktree}`, `{base}` placeholders); absent, the delivery notes\n`sin-config` and warns about nothing.",
+      "description": "`[mapa]`: external commands that map the code (launch map, the\ndelivery duplicate warning and the ticket-registration map).\n\nThe core names no tool: `comando` carries the program plus its\nplaceholders (`{titulo}`, `{worktree}`, `{proyecto}`, `{files}`,\n`{file}`), each substituted as a whole argument, never through a\nshell. Without this table the launcher\nadds nothing to the prompt. `duplicados` is the delivery-time twin\n(`{worktree}`, `{base}` placeholders); absent, the delivery notes\n`sin-config` and warns about nothing.",
       "properties": {
         "alta": {
           "description": "`[mapa] alta`: command template run by `relay status alta` over the\nticket's `## Files` (`{proyecto}`, `{worktree}` — the proyecto\ncheckout itself here —, `{titulo}`, `{files}` and, one run per\nexisting file, `{file}` placeholders); its stdout is printed for\nwhoever registers the ticket. Absent changes nothing but the\n`sin-config` measurement line.",
@@ -203,9 +203,9 @@
           ]
         },
         "comando": {
+          "$ref": "#/$defs/StrOLista",
           "default": "",
-          "description": "Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.\nAbsent (a `[mapa]` that only declares the exploration query) leaves\none map per launch off, exactly like an empty template.",
-          "type": "string"
+          "description": "Command template(s) with `{titulo}`, `{worktree}`, `{proyecto}`,\n`{files}` and `{file}` placeholders. A single string keeps the\noriginal behaviour; a list runs every command in order, fail-open\nper command, under one shared `max_chars`/`timeout_s` budget for\nthe total, each stdout becoming a block of the launch map. A\ncommand with `{file}` runs once per listed file that exists in\nthe worktree (`{files}` is then that existing subset); a listed\nfile that does not exist is omitted (`sin-archivos`). Absent (a\n`[mapa]` that only declares the exploration query) leaves one map\nper launch off, exactly like an empty template."
         },
         "compactacion": {
           "anyOf": [

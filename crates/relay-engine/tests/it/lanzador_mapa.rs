@@ -7,6 +7,7 @@ use relay_engine::lanzador::{
     mapa,
     prompt::{armar, Contexto},
 };
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn contexto<'a>(gestion: &'a str, directorio: &'a str, mapa: Option<&'a str>) -> Contexto<'a> {
@@ -27,18 +28,25 @@ fn contexto<'a>(gestion: &'a str, directorio: &'a str, mapa: Option<&'a str>) ->
     }
 }
 
+/// `[mapa]` from TOML text, `None` when it does not parse (on `main` a
+/// list `comando` does not parse, so the list tests below fail by
+/// assertion on the missing map, not by a compile/import error). A
+/// single string is the pre-list shape, so `config` compiles on `main`
+/// too.
+fn config_toml_texto(linea: &str, max_chars: u64, timeout_s: u64) -> Option<MapaCfg> {
+    let texto = format!("[mapa]\n{linea}max_chars = {max_chars}\ntimeout_s = {timeout_s}\n");
+    relay_config::proyecto::desde_texto(&texto, Path::new("proyecto.toml"))
+        .ok()
+        .and_then(|c| c.mapa)
+}
+
 fn config(comando: &str, max_chars: u64, timeout_s: u64) -> MapaCfg {
-    MapaCfg {
-        comando: comando.to_string(),
-        consulta: None,
-        racha: 6,
-        alta: None,
-        duplicados: None,
-        preparar: Vec::new(),
-        compactacion: None,
-        max_chars,
-        timeout_s,
-    }
+    config_toml_texto(&format!("comando = \"{comando}\"\n"), max_chars, timeout_s)
+        .expect("la config de prueba parsea")
+}
+
+fn config_lista(comando: &str, max_chars: u64, timeout_s: u64) -> Option<MapaCfg> {
+    config_toml_texto(&format!("comando = {comando}\n"), max_chars, timeout_s)
 }
 
 #[test]
@@ -152,4 +160,96 @@ fn a_200kb_output_finishes_before_the_timeout_cut_to_max_chars() {
         inicio.elapsed() < Duration::from_secs(10),
         "200KB ends well before the timeout"
     );
+}
+
+#[test]
+fn lista_con_file_corre_una_vez_por_archivo_existente_en_orden_y_omite_el_inexistente_con_motivo() {
+    let d = tempfile::tempdir().unwrap();
+    let wt = d.path().join("wt");
+    std::fs::create_dir_all(wt.join("src")).unwrap();
+    std::fs::write(wt.join("src/a.rs"), "a\n").unwrap();
+    std::fs::write(wt.join("src/b.rs"), "b\n").unwrap();
+    let ticket = "# T\n\n## Files\n\n- `src/a.rs`\n- `src/no-existe.rs`\n- `src/b.rs`\n";
+    let cfg = config_lista("[\"echo BLOQUE {file}\"]", 4000, 10);
+    let wt = wt.to_str().unwrap();
+    let (seccion, medicion) = mapa::generar(cfg.as_ref(), "titulo t", wt, "", ticket);
+    assert!(
+        seccion.is_some(),
+        "con dos Files existentes el mapa de la lista existe: {seccion:?}"
+    );
+    let cuerpo = seccion.unwrap_or_default();
+    assert_eq!(
+        cuerpo, "BLOQUE src/a.rs\n\nBLOQUE src/b.rs",
+        "un bloque por archivo existente, en orden de Files: {cuerpo}"
+    );
+    assert_eq!(
+        medicion.motivo,
+        Some("sin-archivos"),
+        "el archivo inexistente se omite con motivo"
+    );
+    assert_eq!(medicion.proveedor, "echo");
+    assert_eq!(medicion.chars, cuerpo.chars().count());
+}
+
+#[test]
+fn lista_de_dos_comandos_respeta_el_tope_total_de_max_chars() {
+    let cfg = config_lista(
+        "[\"echo AAAAAAAAAAAAAAAAAAAA\", \"echo BBBBBBBBBBBBBBBBBBBB\"]",
+        10,
+        10,
+    );
+    let (seccion, medicion) = mapa::generar(cfg.as_ref(), "titulo t", "", "", "# T\n");
+    assert!(seccion.is_some(), "la lista existe: {seccion:?}");
+    let cuerpo = seccion.unwrap_or_default();
+    assert_eq!(
+        cuerpo.chars().count(),
+        10,
+        "max_chars cubre el total: {cuerpo}"
+    );
+    assert_eq!(medicion.chars, 10);
+}
+
+#[test]
+fn si_el_primer_comando_de_la_lista_falla_el_segundo_igual_aparece() {
+    let cfg = config_lista(
+        "[\"relay-no-existe-xyz {titulo}\", \"echo SEGUNDO {titulo}\"]",
+        4000,
+        10,
+    );
+    let (seccion, medicion) = mapa::generar(cfg.as_ref(), "titulo t", "", "", "# T\n");
+    assert!(
+        seccion.is_some(),
+        "fail-open por comando: el segundo aparece pese al primero roto: {seccion:?}"
+    );
+    let cuerpo = seccion.unwrap_or_default();
+    assert!(cuerpo.contains("SEGUNDO titulo t"), "{cuerpo}");
+    assert_eq!(medicion.motivo, Some("sin-programa"));
+    assert_eq!(medicion.proveedor, "relay-no-existe-xyz,echo");
+}
+
+#[test]
+fn timeout_es_total_en_la_lista_el_segundo_se_omite_con_motivo() {
+    let cfg = config_lista("[\"echo PRIMERO\", \"sleep 3\"]", 4000, 1);
+    let (seccion, medicion) = mapa::generar(cfg.as_ref(), "titulo t", "", "", "# T\n");
+    assert!(
+        seccion.as_deref().is_some_and(|c| c.contains("PRIMERO")),
+        "el primer bloque aparece: {seccion:?}"
+    );
+    assert_eq!(medicion.motivo, Some("timeout"));
+    assert!(
+        medicion.ms < 2500,
+        "el segundo comando no pasa el tope total: {} ms",
+        medicion.ms
+    );
+}
+
+#[test]
+fn un_string_solo_conserva_la_salida_identica_a_hoy() {
+    let cfg = config("echo MAPA-UNICO-12345 resto", 4000, 10);
+    let (seccion, medicion) = mapa::generar(Some(&cfg), "titulo t", "", "", "# T\n");
+    let cuerpo = seccion.expect("un string solo se comporta como hoy");
+    assert_eq!(cuerpo, "MAPA-UNICO-12345 resto", "{cuerpo}");
+    assert_eq!(medicion.chars, cuerpo.chars().count());
+    assert_eq!(medicion.motivo, None);
+    assert_eq!(medicion.proveedor, "echo");
 }
