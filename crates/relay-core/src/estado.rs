@@ -35,6 +35,8 @@ pub enum Estado {
         head: Option<Sha>,
     },
     /// Esperando turno de merge con una corrida vigente o un motivo (I4).
+    /// Registrar la PR con un head nuevo sale de aqui a `PrAbierta` (la
+    /// firma del SHA anterior ya no vale).
     EnColaMerge,
     /// Fusionada a main.
     Mergeado,
