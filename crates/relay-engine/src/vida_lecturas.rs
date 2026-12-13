@@ -7,7 +7,6 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::lanzador::tick::qdir;
 use crate::vida::Estado;
 
 /// Queue suffixes in the Python order (`store._SUFIJOS_COLA`).
@@ -126,16 +125,11 @@ pub fn en_gate(gestion: &Path, pid: Option<&str>, ticket: Option<&str>) -> bool 
     relay_gate::cola_io::leer(gestion).is_ok_and(|filas| en_gate_de(&filas, pid, ticket))
 }
 
-/// Sessions the reap already processed (`.lanzar/.aviso-dev`).
+/// Sessions the reap already processed (FUENTE-UNICA-S7: the `aviso_dev`
+/// table in `eventos.db`; the retired `.aviso-dev` file moves in once).
 #[must_use]
 pub fn procesados(root: &Path) -> BTreeSet<String> {
-    std::fs::read_to_string(qdir(root).join(".aviso-dev"))
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
-        .collect()
+    relay_log::notice::devs_notified(root)
 }
 
 fn firmas(gestion: &Path) -> Vec<Value> {

@@ -149,29 +149,16 @@ impl Mundo {
         .expect("pasar")
     }
 
-    /// Escalation + notice rows per mailbox, counted in the notify outboxes.
+    /// Escalation + notice rows per mailbox, counted in the single outbox.
     fn mensajes_por_clave(&self) -> HashMap<String, usize> {
         let mut mapa = HashMap::new();
-        let Ok(buzones) = std::fs::read_dir(self.raiz.join(".relay")) else {
-            return mapa;
-        };
-        for entrada in buzones.flatten() {
-            let nombre = entrada.file_name().to_string_lossy().into_owned();
-            if !nombre.ends_with(".avisos.db") {
-                continue;
-            }
-            let Ok(db) = Connection::open(entrada.path()) else {
-                continue;
-            };
-            let Ok(mut stmt) = db.prepare("SELECT event FROM outbox") else {
-                continue;
-            };
-            let Ok(filas) = stmt.query_map([], |f| f.get::<_, String>(0)) else {
-                continue;
-            };
-            for clave in filas.flatten() {
-                *mapa.entry(clave).or_insert(0) += 1;
-            }
+        let mut stmt = self
+            .base
+            .prepare("SELECT clave FROM buzon_claves")
+            .expect("claves");
+        let filas = stmt.query_map([], |f| f.get::<_, String>(0)).expect("rows");
+        for clave in filas.flatten() {
+            *mapa.entry(clave).or_insert(0) += 1;
         }
         mapa
     }
