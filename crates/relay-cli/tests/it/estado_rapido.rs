@@ -4,6 +4,11 @@
 //! `merge-tree`/`rev-parse` pair per receipt whose commit is not on
 //! `origin/main`. A counting `git` double on `PATH` pins the number of
 //! processes: it must stay constant when the ticket count grows.
+//!
+//! The double counts only `git` calls directed at the fixture repo
+//! (`RELAY_GIT_SOLO_REPO`): every `relay` command first runs the skill
+//! freshness gate, whose `git` calls target the skill checkout and vary
+//! with its state — counting those made this test flaky (G-3593).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -101,7 +106,13 @@ fn shim_git(base: &Path) -> PathBuf {
     let ruta = dir.join("git");
     std::fs::write(
         &ruta,
-        "#!/bin/sh\nprintf 'x\\n' >> \"$RELAY_GIT_COUNT\"\nexec /usr/bin/git \"$@\"\n",
+        "#!/bin/sh\n\
+         contar=0\n\
+         [ -z \"$RELAY_GIT_SOLO_REPO\" ] && contar=1\n\
+         case \"$*\" in *\"$RELAY_GIT_SOLO_REPO\"*) contar=1 ;; esac\n\
+         case \"$PWD\" in \"$RELAY_GIT_SOLO_REPO\"|\"$RELAY_GIT_SOLO_REPO\"/*) contar=1 ;; esac\n\
+         [ \"$contar\" = 1 ] && printf 'x\\n' >> \"$RELAY_GIT_COUNT\"\n\
+         exec /usr/bin/git \"$@\"\n",
     )
     .unwrap();
     #[cfg(unix)]
@@ -112,11 +123,17 @@ fn shim_git(base: &Path) -> PathBuf {
     dir
 }
 
-fn correr_estado(gestion: &Path, shim: &Path, conteo: &Path) -> usize {
-    correr_estado_rol(gestion, shim, conteo, "PM-a").1
+fn correr_estado(gestion: &Path, shim: &Path, conteo: &Path, repo: &Path) -> usize {
+    correr_estado_rol(gestion, shim, conteo, "PM-a", repo).1
 }
 
-fn correr_estado_rol(gestion: &Path, shim: &Path, conteo: &Path, rol: &str) -> (Vec<u8>, usize) {
+fn correr_estado_rol(
+    gestion: &Path,
+    shim: &Path,
+    conteo: &Path,
+    rol: &str,
+    repo: &Path,
+) -> (Vec<u8>, usize) {
     let _ = std::fs::remove_file(conteo);
     let path_antes = std::env::var("PATH").unwrap_or_default();
     let salida = Command::new(env!("CARGO_BIN_EXE_relay"))
@@ -124,6 +141,7 @@ fn correr_estado_rol(gestion: &Path, shim: &Path, conteo: &Path, rol: &str) -> (
         .current_dir(gestion)
         .env("PATH", format!("{}:{path_antes}", shim.display()))
         .env("RELAY_GIT_COUNT", conteo)
+        .env("RELAY_GIT_SOLO_REPO", repo)
         .env("RELAY_DESDE_RUST", "1")
         .output()
         .unwrap();
@@ -144,8 +162,8 @@ fn estado_pm_no_lanza_un_git_por_ticket() {
     let shim = shim_git(base);
     let pocas = gestion_fixture(base, "g2", 2, &repo, &sha);
     let muchas = gestion_fixture(base, "g8", 8, &repo, &sha);
-    let con_dos = correr_estado(&pocas, &shim, &base.join("conteo2"));
-    let con_ocho = correr_estado(&muchas, &shim, &base.join("conteo8"));
+    let con_dos = correr_estado(&pocas, &shim, &base.join("conteo2"), &repo);
+    let con_ocho = correr_estado(&muchas, &shim, &base.join("conteo8"), &repo);
     assert_eq!(
         con_dos, con_ocho,
         "los procesos git de `estado` crecieron con los tickets: 2 tickets = {con_dos}, \
@@ -172,7 +190,15 @@ fn estado_po_sigue_derivando_los_tickets_de_sus_planes() {
         "# Plan\n\ntickets: T-1\n",
     )
     .unwrap();
-    let (stdout, _) = correr_estado_rol(&gestion, &shim, &base.join("conteopo"), "po");
+    let (stdout, n_fixture) =
+        correr_estado_rol(&gestion, &shim, &base.join("conteopo"), "po", &repo);
+    // The filtered count must see the PO board's own git (`rev-list` /
+    // `merge-tree -C <repo>`): a filter that counts nothing would pass
+    // the PM test vacuously.
+    assert!(
+        n_fixture > 0,
+        "el doble debio contar el git de la fixture en la ruta PO, conto {n_fixture}"
+    );
     let texto = String::from_utf8_lossy(&stdout);
     assert!(texto.starts_with("PO:"), "{texto}");
     assert!(
