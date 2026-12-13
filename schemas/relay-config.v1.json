@@ -208,11 +208,15 @@
           "type": "string"
         },
         "compactacion": {
-          "description": "`[mapa] compactacion` (MAPA-COMPACTACION): command template with\n`{files}`, `{worktree}` and `{proyecto}` placeholders; its stdout,\ncut to `max_chars`, becomes the `## Mapa de lo que ya cambiaste`\nsection injected once after a compaction. Absent changes nothing:\nthe anchor reinjection proceeds exactly as without it.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrOLista"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[mapa] compactacion` (MAPA-COMPACTACION): command template(s) with\n`{files}`, `{worktree}`, `{proyecto}` and `{principal}` (the changed\nfile with the most changed lines, ties alphabetical) placeholders.\nA single string keeps the original behaviour; a list runs every\ncommand in order, fail-open per command, under one shared\n`max_chars`/`timeout_s` budget for the total, each stdout cut to\nthat budget becoming a block of the `## Mapa de lo que ya cambiaste`\nsection injected once after a compaction. Absent (or every entry\nblank) changes nothing: the anchor reinjection proceeds exactly as\nwithout it."
         },
         "consulta": {
           "description": "Exploration query template (MAPA-EXPLORACION) with `{q}` and\n`{worktree}` placeholders, run when a dev session's read streak\nreaches `racha`. Absent turns the streak off.",
