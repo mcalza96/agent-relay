@@ -123,24 +123,15 @@ fn candidatos(top: &str) -> Vec<i64> {
     lista
 }
 
-/// Whether `pid` is still alive (`kill 0` answers, permission counts alive).
-fn vive(pid: i64) -> bool {
-    use nix::sys::signal::kill;
-    !matches!(
-        kill(nix::unistd::Pid::from_raw(pid as i32), None),
-        Err(nix::errno::Errno::ESRCH)
-    )
-}
-
 /// Polls `pid` up to `veces`, 100 ms apart; true once it is gone.
 fn espero(pid: i64, veces: u32) -> bool {
     for _ in 0..veces {
-        if !vive(pid) {
+        if !relay_core::proceso::viva_i64(pid) {
             return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    !vive(pid)
+    !relay_core::proceso::viva_i64(pid)
 }
 
 /// Ends the worktree processes of a finished dev; every step hits `.wakes.log`.

@@ -131,14 +131,8 @@ pub fn reconciliar(r: &mut impl Reconcilio, root: &Path, ahora: f64) {
     }
 }
 
-/// `pid_vivo`: signal 0 answers (EPERM is alive, someone else's process).
+/// `pid_vivo`: test seam delegating to the one liveness rule.
 #[must_use]
 pub fn pid_vivo(pid: u64) -> bool {
-    let Ok(raw) = i32::try_from(pid) else {
-        return false;
-    };
-    matches!(
-        nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw), None),
-        Ok(()) | Err(nix::errno::Errno::EPERM)
-    )
+    relay_core::proceso::viva_u64(pid)
 }

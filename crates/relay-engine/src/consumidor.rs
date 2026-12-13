@@ -129,12 +129,7 @@ impl Maquina for MaquinaReal {
         relay_core::entorno::epoch_now()
     }
     fn vivo(&self, pid: i32) -> bool {
-        pid > 0
-            && Command::new("kill")
-                .args(["-0", &pid.to_string()])
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
+        relay_core::proceso::viva(pid)
     }
     fn matar(&self, pid: i32) {
         let _ = Command::new("kill")

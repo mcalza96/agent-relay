@@ -83,7 +83,7 @@ pub fn tick(
     let actual = Arriendo::leer(&plazo);
     let vivo = actual
         .as_ref()
-        .is_some_and(|a| super::reconciliar::pid_vivo(u64::try_from(a.pid).unwrap_or(0)));
+        .is_some_and(|a| relay_core::proceso::viva_i64(i64::from(a.pid)));
     let yo = i32::try_from(std::process::id()).unwrap_or(0);
     match decidir(actual.as_ref(), relay_core::entorno::epoch_now(), vivo) {
         Decision::Vigente => {
@@ -154,4 +154,31 @@ pub fn tick(
         linea(&log, "tope");
     }
     Some(avance)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn tick_lease_with_negative_pid_reads_as_not_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let qd = qdir(root);
+        std::fs::create_dir_all(&qd).unwrap();
+        let fin = relay_core::entorno::epoch_now() + 10_000.0;
+        std::fs::write(
+            qd.join(TICK_PLAZO),
+            serde_json::json!({"pid": -1, "inicio": 0.0, "fin": fin}).to_string(),
+        )
+        .unwrap();
+        let avance = tick(root, |_| true, || {});
+        assert_eq!(
+            avance,
+            Some(true),
+            "a lease whose pid is negative is not held"
+        );
+    }
 }
