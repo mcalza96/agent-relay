@@ -1,26 +1,24 @@
 //! `relay dev_worktree mergear <root> (--pedido ID | --pr N) [--candados-ok M]
-//! [--sin-rojo M] [--head SHA] [--merge-auto] [--completo]`: queues the
-//! merge, native (was `approvals._mergear_encolado`).
+//! [--sin-rojo M] [--head SHA] [--merge-auto] [--completo]`: queues the merge,
+//! native. A queued merge resolves without touching the launcher: the motor's
+//! `lanzar` rule launches from its own tick; a refusal changes nothing.
 
-use crate::args::flag;
+use crate::args::{flag, flag_present, posicional};
 use relay_engine::decision_dueno::{exigir_decision_dueno, Exigencia};
 use relay_engine::merge_cli::{mergear, Mergear};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
-use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// `args` start at `mergear`.
 pub fn run(args: &[String]) -> i32 {
     let con_valor = ["--pedido", "--pr", "--candados-ok", "--sin-rojo", "--head"];
-    let root = args.iter().enumerate().skip(1).find_map(|(i, a)| {
-        (!a.starts_with("--") && !con_valor.contains(&args[i - 1].as_str())).then_some(a)
-    });
+    let root = posicional(&args[1..], &con_valor);
     let Some(root) = root else {
         eprintln!("uso: relay dev_worktree mergear <root> (--pedido ID | --pr N)");
         return 2;
     };
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+    let root = std::fs::canonicalize(&root).unwrap_or_else(|_| PathBuf::from(&root));
     let pr = match flag(args, "--pr").map(str::parse::<u64>) {
         None => None,
         Some(Ok(n)) => Some(n),
@@ -29,8 +27,8 @@ pub fn run(args: &[String]) -> i32 {
     if flag(args, "--pedido").is_some() == pr.is_some() {
         return falla("indica --pedido o --pr (uno solo)");
     }
-    // ROLES-CONFIG: `--sin-rojo` and `--candados-ok` are the owner's: each
-    // needs a recorded decision that cites it.
+    // `--sin-rojo` and `--candados-ok` are the owner's: each needs a recorded
+    // decision that cites it.
     let buzon = std::env::var("AGENT_RELAY_BUZON").unwrap_or_default();
     for accion in ["sin-rojo", "candados-ok"] {
         let Some(motivo) = flag(args, &format!("--{accion}")).filter(|m| !m.trim().is_empty())
@@ -58,26 +56,18 @@ pub fn run(args: &[String]) -> i32 {
         candados_ok: flag(args, "--candados-ok"),
         sin_rojo: flag(args, "--sin-rojo"),
         head: flag(args, "--head"),
-        merge_auto: args.iter().any(|a| a == "--merge-auto"),
+        merge_auto: flag_present(args, "--merge-auto"),
         git: &GitCli,
         forja: &GhCli,
         relay: &relay,
     });
-    concluir(hecho, |v| {
-        if args.iter().any(|a| a == "--completo") {
-            println!("{v}");
-        } else {
-            println!("{}", crate::dev_worktree::resumir(v, Path::new(&root)));
-        }
-    })
-}
-
-/// A queued merge resolves without touching the launcher: the motor's
-/// `lanzar` rule launches from its own tick; a refusal changes nothing.
-fn concluir(hecho: Result<Value, String>, imprimir: impl FnOnce(Value)) -> i32 {
     match hecho {
         Ok(v) => {
-            imprimir(v);
+            if flag_present(args, "--completo") {
+                println!("{v}");
+            } else {
+                println!("{}", crate::dev_worktree::resumir(v, Path::new(&root)));
+            }
             0
         }
         Err(e) => falla(&e),

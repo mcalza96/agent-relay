@@ -1,11 +1,9 @@
 //! `relay dev_worktree cerrar <root> --pedido ID --integrado SHA
-//! [--sincronizar] [--completo]` (RUST-66 step 2, MD-4): closes an
-//! integrated delivery. Port of `worktree/close.py::close` and
-//! `close_manual`: checks, retires the preview worktree, the request
-//! worktree and its branch, and moves the receipt `verified` then `closed`.
-//! No suites (the gate ran at merge).
+//! [--sincronizar] [--completo]`: closes an integrated delivery — checks,
+//! retires the preview and request worktrees and branch, and moves the
+//! receipt `verified` then `closed`. No suites (the gate ran at merge).
 
-use crate::args::flag;
+use crate::args::{flag, flag_present, posicional};
 use crate::dev_worktree_cerrar_pasos::{
     borrar_rama_si_libre, cabeza_o_huerfano, leer_recibo, manual, preview_extra, releer_ya_cerrado,
     retirar_worktree, transicionar, ya_cerrado,
@@ -69,9 +67,8 @@ fn rama_actual(git: &dyn Git, project: &Path, branch: &str) -> Option<String> {
     .map(|s| s.trim().to_string())
 }
 
-/// An already-closed close keeps the worktree: it still sheds `target/`
-/// (DESCARTE-LIBERA-TARGET), reported on the returned value only — the
-/// stored closed receipt is never rewritten.
+/// An already-closed close keeps the worktree: it still sheds `target/`,
+/// reported on the returned value only — the stored receipt is not rewritten.
 fn anotar_target_liberado(hecho: &mut Value, dir: &Path) {
     let n = relay_engine::recursos::liberar_target(dir);
     if n > 0 {
@@ -100,12 +97,13 @@ pub fn cerrar(
         return Err("la entrega no corresponde al lanzamiento".into());
     }
     if texto(&data, "status") == "superseded" {
+        let por = match texto(&data, "superseded_by") {
+            "" => "None",
+            s => s,
+        };
         return Err(format!(
-            "entrega superada por {}; no se cierra: retírala con descartar --pedido {id} \
-             --motivo \"<texto>\"",
-            data.get("superseded_by")
-                .and_then(Value::as_str)
-                .unwrap_or("None")
+            "entrega superada por {por}; no se cierra: retírala con descartar --pedido {id} \
+             --motivo \"<texto>\""
         ));
     }
     let project = PathBuf::from(texto(&entry, "project"));
@@ -134,17 +132,14 @@ pub fn cerrar(
     }
     let tip = resolve(&git, &project, texto(&data, "commit"))?;
     let validos = esperados(&git, &project, &tip, &data)?;
-    let aviso = if sincroniza {
-        sincronizar(&git, &project)?
-    } else {
-        None
-    };
+    let aviso = sincroniza
+        .then(|| sincronizar(&git, &project))
+        .transpose()?;
     let por_forja =
         !relay_git::en_main(&git, &project, &tip) && mergeada_por_forja(&data, &tip, &sha);
     // A delivery whose content already landed under another commit (a
     // squash, a reubicar onto main) needs no PR nor preview to close: the
-    // board derives it in main by the same empty-merge rule (2026-12-09,
-    // GUARD-SESION-RELEVADA and RUST-91A could not close).
+    // board derives it in main by the same empty-merge rule.
     let tip_en_main =
         por_forja || relay_git::en_main(&git, &project, &tip) || fusion_vacia(&git, &project, &tip);
     if data.get("preview").is_none() && !tip_en_main {
@@ -269,8 +264,8 @@ pub fn cerrar(
     Ok(cerrado)
 }
 
-/// Post-merge retire with no receipt (DREAM-R1, D-12): same checks and
-/// final state as `cerrar`, no session nor preview; writes no receipt.
+/// Post-merge retire with no receipt: same checks and final state as
+/// `cerrar`, no session nor preview; writes no receipt.
 fn cerrar_manual(
     root: &Path,
     id: &str,
@@ -299,11 +294,9 @@ fn cerrar_manual(
     };
     sigue("después de entregar")?;
     integrado(&git, &project, &sha, &tip, texto(&entry, "base"))?;
-    let aviso = if sincroniza {
-        sincronizar(&git, &project)?
-    } else {
-        None
-    };
+    let aviso = sincroniza
+        .then(|| sincronizar(&git, &project))
+        .transpose()?;
     if !relay_git::en_main(&git, &project, &sha) {
         return Err(format!(
             "--integrado {} no está en main: usa un SHA de main que contenga la entrega (el tip \
@@ -347,11 +340,9 @@ pub fn run(args: &[String]) -> i32 {
         "--pr-head",
         "--reporte",
     ];
-    let root = args.iter().enumerate().skip(1).find_map(|(i, a)| {
-        (!a.starts_with("--") && !con_valor.contains(&args[i - 1].as_str())).then_some(a)
-    });
+    let root = posicional(&args[1..], &con_valor);
     let objetivo = flag(args, "--pedido").or(flag(args, "--linea"));
-    if args.iter().any(|a| a == "--sin-merge") {
+    if flag_present(args, "--sin-merge") {
         let (Some(root), Some(id), Some(reporte), None, None) = (
             root,
             flag(args, "--pedido"),
@@ -362,7 +353,7 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("error: --sin-merge exige --pedido y --reporte, y no lleva --integrado");
             return 2;
         };
-        let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+        let root = std::fs::canonicalize(&root).unwrap_or_else(|_| PathBuf::from(&root));
         let r = crate::dev_worktree_sin_merge::cerrar_sin_merge(&root, id, reporte, &GitCli);
         return terminar(args, &root, r);
     }
@@ -373,8 +364,8 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 2;
     };
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
-    let sincroniza = args.iter().any(|a| a == "--sincronizar");
+    let root = std::fs::canonicalize(&root).unwrap_or_else(|_| PathBuf::from(&root));
+    let sincroniza = flag_present(args, "--sincronizar");
     let resultado = if flag(args, "--linea").is_some() {
         crate::dev_worktree_cerrar_linea::cerrar_linea(
             &root,
@@ -392,7 +383,7 @@ pub fn run(args: &[String]) -> i32 {
 fn terminar(args: &[String], root: &Path, resultado: Result<Value, String>) -> i32 {
     match resultado {
         Ok(v) => {
-            if args.iter().any(|a| a == "--completo") {
+            if flag_present(args, "--completo") {
                 println!("{v}");
             } else {
                 println!("{}", crate::dev_worktree::resumir(v, root));

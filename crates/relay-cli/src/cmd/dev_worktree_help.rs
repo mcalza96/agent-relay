@@ -1,16 +1,9 @@
-//! Native help for `relay dev_worktree` (DW-AYUDA-NATIVOS): every live action
-//! on its own line, served by the native router for a missing or unknown
-//! action instead of the Python usage.
-//!
-//! Live set verified with `git grep` on `is_native`/`run` in
-//! `crates/relay-cli/src/cmd/dev_worktree*.rs`; every action is native
-//! since PY-RESIDUO-WORKTREE deleted `scripts/cli/dev_worktree.py`
-//! (`entregar` went native in RUST-ENTREGAR-NATIVO).
+//! Native help for `relay dev_worktree`: every live action on its own line,
+//! served by the router for a missing or unknown action.
 
 use crate::dev_worktree::NATIVAS;
 
-/// Live top-level actions: the native ones plus none still in Python
-/// (`entregar` went native in RUST-ENTREGAR-NATIVO).
+/// Live top-level actions, all native.
 const KNOWN: &[&str] = &[
     "aprobar",
     "cerrar",
@@ -59,8 +52,8 @@ live actions, one per line:
   soltar <root> --pedido ID: release a held delivery
 ";
 
-/// True when `args` names a live action (native or still routed to Python).
-/// The router prints the native help for anything else.
+/// True when `args` names a live action. The router prints the native help
+/// for anything else.
 pub fn is_known(args: &[String]) -> bool {
     match args.first().map(String::as_str) {
         None => false,
