@@ -192,6 +192,27 @@ return {
         const last = req.messages?.at(-1);
         if (last?.role !== "user" || !Array.isArray(last.content)) return; // once per turn
         turnEndPushed.delete(req.sessionID); // a new turn may be pushed again
+        // MAPA-COMPACTACION: a dev session (subagent: parentID) that
+        // compacted gets the code map of what it already changed, once,
+        // injected as a synthetic turn. The adapter only forwards this
+        // turn event; the core probes the harness store for the
+        // compaction, runs `[mapa] compactacion` over the worktree diff,
+        // records the delivery and prints the section (nothing when
+        // owed nothing). PM sessions get theirs through the wake anchor.
+        // Fail-silent: a failed consulta never blocks the turn.
+        const sesion = await api.session.get({ sessionID: req.sessionID }).catch(() => null);
+        if (sesion?.parentID) {
+          try {
+            const [cmd, ...args] = relayCmdPara(
+              PROJECT, RELAY, "mapa-compactacion", root(), "--sesion", req.sessionID, "--worktree", PROJECT,
+            );
+            const out = execFileSync(cmd, args, { encoding: "utf8", timeout: 20000 }).trim();
+            if (out) {
+              const via = await injectTurnEnd(api, req.sessionID, out);
+              if (via) measure(root(), req.sessionID, "push", `mapa-compactacion:${via}`);
+            }
+          } catch {}
+        }
       } catch {}
     });
     await api.session.hook("experimental.idle", async (req) => {
