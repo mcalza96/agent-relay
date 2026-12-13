@@ -186,7 +186,13 @@ fn send(args: &Args, resolved: PathBuf) -> i32 {
         re: args.flags.get("--re").map(String::as_str),
         objeto: args.flags.get("--objeto").map(String::as_str),
     };
-    if let Err(e) = relay_engine::destinatario_envio::validar_para_envio(&resolved, to) {
+    // `--re` to the sender of an open obligation is accepted even without a
+    // registered session (RESPONDER-REMITENTE-SIN-SESION); the terminated-dev
+    // refusal below still closes without delivering.
+    let respuesta_re = obl.re.map(|id| (sender.as_str(), id));
+    if let Err(e) =
+        relay_engine::destinatario_envio::validar_para_envio_con_re(&resolved, to, respuesta_re)
+    {
         // OBLIGACION-DEV-TERMINADO: a `--re` reply to a terminated dev never
         // delivers, but it closes the obligation it answers.
         if let Some(re) = obl.re {

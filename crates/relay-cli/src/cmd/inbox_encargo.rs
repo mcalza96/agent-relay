@@ -168,7 +168,10 @@ fn grupo_copia_de(inbox: &Path, de: &str, id: &str) -> Vec<(String, String)> {
 }
 
 /// After a delivery, close the answered `[encargo]` and open the obligation
-/// of a new one (`relay_avisos::compromiso::abre`).
+/// of a new one (`relay_avisos::compromiso::abre`). An obligation opens
+/// only when the sender has a mailbox a reply can be written to
+/// (`tiene_buzon_posible`): without one nobody could close it
+/// (RESPONDER-REMITENTE-SIN-SESION).
 pub fn registrar(
     inbox: &Path,
     to: &str,
@@ -179,7 +182,8 @@ pub fn registrar(
     let implicito = relay_avisos::compromiso::objeto_implicito(req.sender);
     let objeto = e.objeto.or(implicito.as_deref());
     let abre = !result.duplicated
-        && relay_avisos::compromiso::abre(req.text, req.sender, to, objeto.is_some());
+        && relay_avisos::compromiso::abre(req.text, req.sender, to, objeto.is_some())
+        && relay_engine::destinatario_envio::tiene_buzon_posible(req.sender);
     if e.re.is_none() && !abre {
         return Ok(());
     }

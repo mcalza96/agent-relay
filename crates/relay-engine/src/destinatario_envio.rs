@@ -12,7 +12,8 @@ use serde_json::Value;
 
 use super::destinatario::dev_vivo;
 use super::destinatario::{
-    alias_de_rol, error, es_terminal, nombres_validos, registro, Lanzamiento,
+    alias_de_rol, error, es_terminal, nombres_validos, registro,
+    tiene_buzon_posible as buzon_posible, Lanzamiento,
 };
 /// Launch records ([`relay_log::lanzamientos_todos`], FUENTE-UNICA-S6):
 /// the table row overlaid on the frozen log line per id; broken lines are
@@ -148,4 +149,46 @@ pub fn validar_para_envio(inbox: &Path, destino: &str) -> Result<(), String> {
         return Ok(());
     }
     Err(error(destino, &validos))
+}
+
+/// Whether a reply can be written to `nombre`'s mailbox: a valid mailbox
+/// name that is not a system sender (see
+/// [`super::destinatario::tiene_buzon_posible`]).
+#[must_use]
+pub fn tiene_buzon_posible(nombre: &str) -> bool {
+    buzon_posible(nombre, SISTEMA.contains(&nombre))
+}
+
+/// [`validar_para_envio`] with the `--re` exception
+/// (RESPONDER-REMITENTE-SIN-SESION): a reply naming (`quien`, `id`) of an
+/// open obligation whose sender is `destino` is accepted even when
+/// `destino` has no registered session, as long as a reply can be written
+/// to its mailbox. Fail-closed otherwise: the refusal is the one
+/// [`validar_para_envio`] gave today (no session, system sender, a
+/// terminated dev — the caller still closes those without delivering);
+/// without `--re`, or with an id that names no such obligation, nothing
+/// changes.
+pub fn validar_para_envio_con_re(
+    inbox: &Path,
+    destino: &str,
+    respuesta_re: Option<(&str, &str)>,
+) -> Result<(), String> {
+    match validar_para_envio(inbox, destino) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let Some((quien, id)) = respuesta_re else {
+                return Err(e);
+            };
+            if destino.starts_with("dev-") || !tiene_buzon_posible(destino) {
+                return Err(e);
+            }
+            let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(inbox)) else {
+                return Err(e);
+            };
+            match relay_log::compromiso::obtener(&base, quien, id) {
+                Ok(Some(fila)) if fila.de == destino => Ok(()),
+                _ => Err(e),
+            }
+        }
+    }
 }
