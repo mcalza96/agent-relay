@@ -195,6 +195,14 @@
       "additionalProperties": false,
       "description": "`[mapa]`: external commands that map the code (launch map, the\ndelivery duplicate warning and the ticket-registration map).\n\nThe core names no tool: `comando` carries the program plus its\nplaceholders (`{titulo}`, `{worktree}`, `{proyecto}`, `{files}`,\n`{file}`), each substituted as a whole argument, never through a\nshell. Without this table the launcher\nadds nothing to the prompt. `duplicados` is the delivery-time twin\n(`{worktree}`, `{base}` placeholders); absent, the delivery notes\n`sin-config` and warns about nothing.",
       "properties": {
+        "alerta_ciegas": {
+          "description": "`[mapa] alerta_ciegas` (MAPA-USO-MEDIDO): blind proportion\n(blind calls over own plus blind calls, per role and day) above\nwhich `relay estado --rol tecnica` warns. No default: absent\nmeans no alert, whatever the measured use is.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "alta": {
           "description": "`[mapa] alta`: command template run by `relay status alta` over the\nticket's `## Files` (`{proyecto}`, `{worktree}` — the proyecto\ncheckout itself here —, `{titulo}`, `{files}` and, one run per\nexisting file, `{file}` placeholders); its stdout is printed for\nwhoever registers the ticket. Absent changes nothing but the\n`sin-config` measurement line.",
           "type": [
@@ -231,6 +239,13 @@
             "string",
             "null"
           ]
+        },
+        "herramientas": {
+          "description": "`[mapa] herramientas` (MAPA-USO-MEDIDO): case-insensitive\nsubstrings that mark a tool call delivered by a harness adapter\nas an own map call (by MCP or CLI). The core names no tool: the\npattern lives here. Absent or empty, no call counts as own.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "max_chars": {
           "default": 4000,

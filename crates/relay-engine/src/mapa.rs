@@ -688,6 +688,258 @@ pub fn lineas_falta(cfg: Option<&MapaCfg>, proyecto: &Path, dir: &Path) -> Vec<S
     lineas
 }
 
+/// One tool call delivered by a harness adapter (MAPA-USO-MEDIDO):
+/// role, tool name as delivered and timestamp (`YYYY-MM-DD...` or epoch
+/// text). The core never reads a harness store: classification happens
+/// here, over rows, against the `[mapa] herramientas` pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LlamadaUso {
+    pub rol: String,
+    pub herramienta: String,
+    pub ts: String,
+}
+
+/// One injected-or-omitted map measurement (MAPA-USO-MEDIDO), already
+/// attributed to a role by whoever parsed the existing measurements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InyeccionUso {
+    pub rol: String,
+    pub dia: String,
+    pub omitida: bool,
+}
+
+/// Measured map use of one role on one day.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ResumenUso {
+    pub rol: String,
+    pub dia: String,
+    pub inyectados: u64,
+    pub omitidos: u64,
+    pub propias: u64,
+    pub ciegas: u64,
+}
+
+impl ResumenUso {
+    /// Omitted over every injection attempt (`0.0` with none).
+    #[must_use]
+    pub fn tasa_omision(&self) -> f64 {
+        let total = self.inyectados + self.omitidos;
+        if total == 0 {
+            0.0
+        } else {
+            self.omitidos as f64 / total as f64
+        }
+    }
+
+    /// Blind calls over own plus blind calls (`0.0` with none).
+    #[must_use]
+    pub fn prop_ciegas(&self) -> f64 {
+        let total = self.propias + self.ciegas;
+        if total == 0 {
+            0.0
+        } else {
+            self.ciegas as f64 / total as f64
+        }
+    }
+}
+
+/// `YYYY-MM-DD` prefix of an ISO timestamp text, `None` on other shapes.
+fn dia_de(ts: &str) -> Option<String> {
+    let bytes = ts.as_bytes();
+    if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    if !ts[..10]
+        .bytes()
+        .enumerate()
+        .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(ts[..10].to_string())
+}
+
+/// Whether `herramienta` is an own map call under the config pattern:
+/// any non-blank `[mapa] herramientas` entry contained in the name,
+/// case-insensitively. The core names no tool; the pattern is config.
+#[must_use]
+pub fn es_propia(herramienta: &str, patrones: &[String]) -> bool {
+    let nombre = herramienta.trim().to_lowercase();
+    patrones
+        .iter()
+        .map(|p| p.trim().to_lowercase())
+        .filter(|p| !p.is_empty())
+        .any(|p| nombre.contains(&p))
+}
+
+/// Whether `herramienta` is blind exploration: the generic read/search
+/// verbs the adapters deliver under those canonical names.
+#[must_use]
+pub fn es_ciega(herramienta: &str) -> bool {
+    matches!(
+        herramienta.trim().to_lowercase().as_str(),
+        "grep" | "glob" | "read"
+    )
+}
+
+fn rango_rol(rol: &str) -> u8 {
+    match rol {
+        "dev" => 0,
+        "PM" => 1,
+        "PO" => 2,
+        _ => 3,
+    }
+}
+
+/// Aggregate delivered calls and injections per role and day, from
+/// `desde` (`YYYY-MM-DD`, inclusive; empty keeps every day). Calls the
+/// pattern does not claim and that are not blind (edits, shells, ...)
+/// count nowhere; rows with no counted call and no injection do not
+/// appear.
+#[must_use]
+pub fn resumir(
+    cfg: Option<&MapaCfg>,
+    llamadas: &[LlamadaUso],
+    inyecciones: &[InyeccionUso],
+    desde: &str,
+) -> Vec<ResumenUso> {
+    let patrones: &[String] = cfg.map_or(&[], |c| &c.herramientas);
+    let mut mapa: std::collections::BTreeMap<(String, String), ResumenUso> =
+        std::collections::BTreeMap::new();
+    fn fila<'a>(
+        mapa: &'a mut std::collections::BTreeMap<(String, String), ResumenUso>,
+        rol: &str,
+        dia: &str,
+    ) -> &'a mut ResumenUso {
+        mapa.entry((dia.to_string(), rol.to_string()))
+            .or_insert_with(|| ResumenUso {
+                rol: rol.to_string(),
+                dia: dia.to_string(),
+                ..ResumenUso::default()
+            })
+    }
+    for llamada in llamadas {
+        let Some(dia) = dia_de(&llamada.ts) else {
+            continue;
+        };
+        if !desde.is_empty() && dia.as_str() < desde {
+            continue;
+        }
+        if es_propia(&llamada.herramienta, patrones) {
+            fila(&mut mapa, &llamada.rol, &dia).propias += 1;
+        } else if es_ciega(&llamada.herramienta) {
+            fila(&mut mapa, &llamada.rol, &dia).ciegas += 1;
+        }
+    }
+    for inyeccion in inyecciones {
+        if dia_de(&inyeccion.dia).is_none() || (!desde.is_empty() && inyeccion.dia.as_str() < desde)
+        {
+            continue;
+        }
+        let fila = fila(&mut mapa, &inyeccion.rol, &inyeccion.dia);
+        if inyeccion.omitida {
+            fila.omitidos += 1;
+        } else {
+            fila.inyectados += 1;
+        }
+    }
+    let mut resumenes: Vec<ResumenUso> = mapa.into_values().collect();
+    resumenes.sort_by(|a, b| {
+        (a.dia.as_str(), rango_rol(&a.rol), a.rol.as_str()).cmp(&(
+            b.dia.as_str(),
+            rango_rol(&b.rol),
+            b.rol.as_str(),
+        ))
+    });
+    resumenes
+}
+
+/// One line per role-day: injections with their omission rate, own map
+/// calls against blind exploration with the blind share.
+#[must_use]
+pub fn formatear_uso(resumenes: &[ResumenUso]) -> String {
+    if resumenes.is_empty() {
+        return "sin datos".to_string();
+    }
+    resumenes
+        .iter()
+        .map(|r| {
+            format!(
+                "rol={} dia={} inyectados={} omitidos={} omision={:.1}% propias={} ciegas={} ciegas_pct={:.1}%",
+                r.rol,
+                r.dia,
+                r.inyectados,
+                r.omitidos,
+                r.tasa_omision() * 100.0,
+                r.propias,
+                r.ciegas,
+                r.prop_ciegas() * 100.0,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `relay estado --rol tecnica` alert lines (MAPA-USO-MEDIDO): one
+/// `Mapa: <rol> exploró a ciegas N veces sin mapa hoy` per role whose
+/// blind share today exceeds `[mapa] alerta_ciegas`. Without the key
+/// (or without config) there is no alert, whatever the use was.
+#[must_use]
+pub fn lineas_alerta(cfg: Option<&MapaCfg>, resumenes: &[ResumenUso], hoy: &str) -> Vec<String> {
+    let Some(umbral) = cfg.and_then(|c| c.alerta_ciegas) else {
+        return Vec::new();
+    };
+    resumenes
+        .iter()
+        .filter(|r| r.dia == hoy && r.prop_ciegas() > umbral)
+        .map(|r| {
+            format!(
+                "Mapa: {} exploró a ciegas {} veces sin mapa hoy",
+                r.rol, r.ciegas
+            )
+        })
+        .collect()
+}
+
+/// Parse the existing tick-log measurements into injections
+/// (MAPA-USO-MEDIDO). Only the injected-map kinds count: launch maps
+/// (`mapa`, the dev prompt) and registration maps (`mapa-alta`, who
+/// registers the ticket) carry no session, so they attribute to `dev`
+/// and `PM` by construction; post-compaction maps carry `sesion=` and
+/// attribute through `rol_sesion` (unknown sessions are skipped). The
+/// duplicate warning and preparar attempts are not injected maps.
+#[must_use]
+pub fn inyecciones_desde_log(
+    texto: &str,
+    rol_sesion: &std::collections::BTreeMap<String, String>,
+) -> Vec<InyeccionUso> {
+    let mut salida = Vec::new();
+    for linea in texto.lines() {
+        let mut tokens = linea.split_whitespace();
+        let (Some(ts), Some(kind)) = (tokens.next(), tokens.next()) else {
+            continue;
+        };
+        let Some(dia) = dia_de(ts) else {
+            continue;
+        };
+        let resto: Vec<&str> = tokens.collect();
+        let omitida = resto.first() == Some(&"omitido");
+        let rol = match kind {
+            "mapa" => Some("dev".to_string()),
+            "mapa-alta" => Some("PM".to_string()),
+            "mapa-compactacion" => resto
+                .iter()
+                .find_map(|t| t.strip_prefix("sesion="))
+                .and_then(|sesion| rol_sesion.get(sesion).cloned()),
+            _ => None,
+        };
+        if let Some(rol) = rol {
+            salida.push(InyeccionUso { rol, dia, omitida });
+        }
+    }
+    salida
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
@@ -719,5 +971,123 @@ mod pruebas {
             "{tres}"
         );
         assert_eq!(en_el_reporte(&tres, &fallo), tres, "{tres}");
+    }
+
+    fn llamada(rol: &str, herramienta: &str, ts: &str) -> LlamadaUso {
+        LlamadaUso {
+            rol: rol.to_string(),
+            herramienta: herramienta.to_string(),
+            ts: ts.to_string(),
+        }
+    }
+
+    #[test]
+    fn el_resumen_clasifica_por_patron_y_la_alerta_solo_sobre_el_umbral() {
+        // Built from TOML: compiles without naming the new fields.
+        let cfg = relay_config::proyecto::desde_texto(
+            "[mapa]\nherramientas = [\"mcview\", \"codegraph\"]\nalerta_ciegas = 0.5\n",
+            std::path::Path::new("proyecto.toml"),
+        )
+        .ok()
+        .and_then(|c| c.mapa);
+        let cfg = cfg.as_ref();
+        let hoy = "2026-12-13T09:00:00-03:00";
+        let llamadas = vec![
+            llamada("dev", "mcview", hoy),
+            llamada("dev", "codegraph_context", hoy),
+            llamada("dev", "read", hoy),
+            llamada("dev", "grep", hoy),
+            llamada("dev", "read", hoy),
+            llamada("dev", "edit", hoy),
+            llamada("PM", "mcview_orient", hoy),
+            llamada("PM", "glob", hoy),
+            llamada("PM", "mcview", "2026-12-12T09:00:00-03:00"),
+        ];
+        let inyecciones = vec![
+            InyeccionUso {
+                rol: "dev".to_string(),
+                dia: "2026-12-13".to_string(),
+                omitida: false,
+            },
+            InyeccionUso {
+                rol: "dev".to_string(),
+                dia: "2026-12-13".to_string(),
+                omitida: true,
+            },
+        ];
+        let resumenes = resumir(cfg, &llamadas, &inyecciones, "2026-12-13");
+        assert_eq!(resumenes.len(), 2, "{resumenes:?}");
+        let dev = &resumenes[0];
+        assert_eq!(
+            (
+                dev.rol.as_str(),
+                dev.propias,
+                dev.ciegas,
+                dev.inyectados,
+                dev.omitidos
+            ),
+            ("dev", 2, 3, 1, 1)
+        );
+        assert!((dev.prop_ciegas() - 0.6).abs() < f64::EPSILON);
+        assert!((dev.tasa_omision() - 0.5).abs() < f64::EPSILON);
+        let texto = formatear_uso(&resumenes);
+        assert!(
+            texto.contains("rol=dev dia=2026-12-13 inyectados=1 omitidos=1")
+                && texto.contains("propias=2 ciegas=3 ciegas_pct=60.0%"),
+            "{texto}"
+        );
+        // dev is over 0.5 today; PM sits exactly at 0.5 (not over).
+        let alertas = lineas_alerta(cfg, &resumenes, "2026-12-13");
+        assert_eq!(
+            alertas,
+            vec!["Mapa: dev exploró a ciegas 3 veces sin mapa hoy".to_string()]
+        );
+        // Without the key there is no alert, and without the pattern no
+        // own calls are claimed.
+        let sin_claves = relay_config::proyecto::desde_texto(
+            "[mapa]\ncomando = \"true\"\n",
+            std::path::Path::new("proyecto.toml"),
+        )
+        .ok()
+        .and_then(|c| c.mapa);
+        assert!(lineas_alerta(sin_claves.as_ref(), &resumenes, "2026-12-13").is_empty());
+        let sin_propias = resumir(sin_claves.as_ref(), &llamadas, &[], "2026-12-13");
+        assert!(
+            sin_propias.iter().all(|r| r.propias == 0),
+            "{sin_propias:?}"
+        );
+    }
+
+    #[test]
+    fn las_mediciones_del_log_se_atribuyen_por_tipo_y_sesion() {
+        let mut rol_sesion = std::collections::BTreeMap::new();
+        rol_sesion.insert("ses-po".to_string(), "PO".to_string());
+        let texto = "\
+2026-12-13T08:00:00-03:00 mapa proveedor=codegraph chars=10 ms=1\n\
+2026-12-13T08:01:00-03:00 mapa omitido proveedor=codegraph motivo=fallo ms=1\n\
+2026-12-13T08:02:00-03:00 mapa-alta proveedor=mcview archivos=2 chars=3 ms=1\n\
+2026-12-13T08:03:00-03:00 mapa-compactacion sesion=ses-po proveedor=mcview archivos=a.rs chars=4 ms=1\n\
+2026-12-13T08:04:00-03:00 mapa-compactacion omitido sesion=ses-x proveedor=mcview archivos=a.rs motivo=vacio ms=1\n\
+2026-12-13T08:05:00-03:00 mapa-duplicados proveedor=mcview candidatos=1 chars=2 ms=1\n\
+2026-12-13T08:06:00-03:00 tick omitido: cupo lleno\n";
+        let inyecciones = inyecciones_desde_log(texto, &rol_sesion);
+        let resumenes = resumir(None, &[], &inyecciones, "");
+        assert_eq!(resumenes.len(), 3, "{resumenes:?}");
+        assert_eq!(
+            (
+                resumenes[0].rol.as_str(),
+                resumenes[0].inyectados,
+                resumenes[0].omitidos
+            ),
+            ("dev", 1, 1)
+        );
+        assert_eq!(
+            (resumenes[1].rol.as_str(), resumenes[1].inyectados),
+            ("PM", 1)
+        );
+        assert_eq!(
+            (resumenes[2].rol.as_str(), resumenes[2].inyectados),
+            ("PO", 1)
+        );
     }
 }

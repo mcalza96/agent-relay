@@ -329,6 +329,11 @@ pub fn estado(args: &[String]) -> i32 {
             ) {
                 println!("{linea}");
             }
+            // MAPA-USO-MEDIDO: blind exploration over the alert
+            // proportion today, per role (only with the key set).
+            for linea in crate::mapa::lineas_alerta_hoy(&gestion, mapa.mapa.as_ref()) {
+                println!("{linea}");
+            }
         }
     }
     0
