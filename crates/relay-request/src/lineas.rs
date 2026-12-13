@@ -45,10 +45,7 @@ pub fn ruta(root: &Path, nombre: &str) -> Result<PathBuf, String> {
 /// before the cut still answers when the table has no such line.
 pub fn leer(root: &Path, nombre: &str) -> Result<Value, String> {
     ruta(root, nombre)?;
-    let todas = relay_log::lineas_todas(
-        relay_log::lineas::connection_for(root).as_ref(),
-        root,
-    );
+    let todas = relay_log::lineas_todas(relay_log::lineas::connection_for(root).as_ref(), root);
     todas
         .into_iter()
         .find(|v| v.get("linea").and_then(Value::as_str) == Some(nombre))
@@ -121,26 +118,22 @@ pub fn registro_activo<G: GitLinea + ?Sized>(linea: &Value, git: &G) -> bool {
 /// `worktree.lines._registro_activo`: the record exists, parses and its line
 /// is still active; anything else is `false` (fail-closed).
 pub fn registro_vivo<G: GitLinea + ?Sized>(root: &Path, nombre: &str, git: &G) -> bool {
-    leer(root, nombre)
-        .is_ok_and(|v| registro_activo(&v, git))
+    leer(root, nombre).is_ok_and(|v| registro_activo(&v, git))
 }
 
 /// `messaging.mailbox._lineas_abiertas`: active line records (sorted by
 /// name; unreadable or branchless records are skipped).
 pub fn abiertas<G: GitLinea + ?Sized>(root: &Path, git: &G) -> Vec<Value> {
-    relay_log::lineas_todas(
-        relay_log::lineas::connection_for(root).as_ref(),
-        root,
-    )
-    .into_iter()
-    .filter(|v| {
-        v.is_object()
-            && v.get("branch")
-                .and_then(Value::as_str)
-                .is_some_and(|b| !b.is_empty())
-    })
-    .filter(|v| registro_activo(v, git))
-    .collect()
+    relay_log::lineas_todas(relay_log::lineas::connection_for(root).as_ref(), root)
+        .into_iter()
+        .filter(|v| {
+            v.is_object()
+                && v.get("branch")
+                    .and_then(Value::as_str)
+                    .is_some_and(|b| !b.is_empty())
+        })
+        .filter(|v| registro_activo(v, git))
+        .collect()
 }
 
 fn pr_de(datos: &Value) -> Option<u64> {

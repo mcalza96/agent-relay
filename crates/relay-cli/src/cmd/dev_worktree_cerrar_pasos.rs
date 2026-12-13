@@ -197,10 +197,7 @@ fn proyectos(root: &Path) -> Vec<String> {
     }
     // FUENTE-UNICA-S8: line records live in eventos.db (frozen legacy
     // `.lineas/*.json` records still answer through the same reader).
-    for v in relay_log::lineas_todas(
-        relay_log::lineas::connection_for(root).as_ref(),
-        root,
-    ) {
+    for v in relay_log::lineas_todas(relay_log::lineas::connection_for(root).as_ref(), root) {
         agrega(&mut vistos, texto(&v, "project"));
     }
     vistos

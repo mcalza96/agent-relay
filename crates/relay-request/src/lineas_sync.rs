@@ -95,14 +95,13 @@ pub fn en_linea(ln: &Value) -> Result<String, String> {
 /// left for the PM to resolve, or with `abortar` aborted inside the lock.
 pub fn sincronizar_linea(root: &Path, nombre: &str, abortar: bool) -> Result<Value, String> {
     let leer = || -> Result<Value, String> {
-        crate::lineas::leer(root, nombre)
-            .map_err(|e| {
-                if e.contains("no existe") {
-                    format!("la línea {nombre} no existe")
-                } else {
-                    e
-                }
-            })
+        crate::lineas::leer(root, nombre).map_err(|e| {
+            if e.contains("no existe") {
+                format!("la línea {nombre} no existe")
+            } else {
+                e
+            }
+        })
     };
     let proyecto = leer()?
         .get("project")

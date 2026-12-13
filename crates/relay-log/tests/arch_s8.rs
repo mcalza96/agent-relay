@@ -20,10 +20,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// (retired literal, files allowed to name it in production code).
-const PATTERNS: &[(&str, &[&str])] = &[("\".lineas\"", &[
-    "crates/relay-log/src/consultas.rs",
-    "crates/relay-request/src/lineas.rs",
-])];
+const PATTERNS: &[(&str, &[&str])] = &[(
+    "\".lineas\"",
+    &[
+        "crates/relay-log/src/consultas.rs",
+        "crates/relay-request/src/lineas.rs",
+    ],
+)];
 
 /// Strips `//` and `/* */` comments, string-aware (double-quoted only).
 fn strip_comments(text: &str) -> Vec<String> {

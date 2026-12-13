@@ -43,8 +43,8 @@ pub fn descartar_linea_con(
     if motivo.is_empty() {
         return Err("linea descartar exige --motivo no vacío".to_string());
     }
-    let ln = crate::lineas::leer(root, nombre)
-        .map_err(|_| format!("la línea {nombre} no existe"))?;
+    let ln =
+        crate::lineas::leer(root, nombre).map_err(|_| format!("la línea {nombre} no existe"))?;
     let devueltos: Vec<String> = devueltos_de(root, nombre);
     let campo = |k: &str| ln.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let (project, branch) = (campo("project"), campo("branch"));

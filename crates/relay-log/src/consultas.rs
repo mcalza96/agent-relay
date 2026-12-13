@@ -433,8 +433,7 @@ fn gate_rows_filtered(base: &Connection, desde: Option<&str>) -> Result<Vec<Valu
 pub fn gate_rows_modo(base: &Connection, modo: &str) -> Result<Vec<Value>, Error> {
     let mut consulta =
         base.prepare("SELECT datos, modo FROM eventos WHERE tipo = ?1 AND modo = ?2 ORDER BY id")?;
-    let filas =
-        consulta.query_map(rusqlite::params![crate::gate::TIPO, modo], gate_row)?;
+    let filas = consulta.query_map(rusqlite::params![crate::gate::TIPO, modo], gate_row)?;
     filas.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
@@ -864,7 +863,10 @@ pub fn lineas_todas(base: Option<&Connection>, raiz: &Path) -> Vec<Value> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|fila| {
-            let nombre = fila.get("linea").and_then(Value::as_str).map(str::to_string);
+            let nombre = fila
+                .get("linea")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             nombre.map(|n| (n, fila))
         })
         .collect();

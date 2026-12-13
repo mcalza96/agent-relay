@@ -48,10 +48,7 @@ pub fn borrar_rama_remota(project: &str, rama: &str) -> Result<Option<String>, S
 pub fn podar_remotas(root: &Path, linea: Option<&str>) -> Result<Value, String> {
     let mut registros: Vec<Value> = match linea {
         Some(nombre) => vec![crate::lineas::leer(root, nombre)?],
-        None => relay_log::lineas_todas(
-            relay_log::lineas::connection_for(root).as_ref(),
-            root,
-        ),
+        None => relay_log::lineas_todas(relay_log::lineas::connection_for(root).as_ref(), root),
     };
     registros.sort_by(|a, b| {
         let campo = |v: &Value| {
