@@ -271,6 +271,26 @@ fn merged_con_head_rebasado_cierra_y_registra_mergeada_y_cerrado() -> Result<(),
         mergeada < cerrado,
         "Mergeada lands before Cerrado: {eventos:?}"
     );
+    // Nobody signed the rebased head: the forge merged it with no
+    // signature, so the rebuilt Firmada carries the honest note under the
+    // `cerrar` actor instead of passing as a real signature.
+    let base =
+        relay_log::connect_if_present(&relay_log::ruta_db(&m.root)).expect("event base");
+    let firmas = relay_log::firmas(&base).expect("firmas");
+    let firmada = firmas
+        .iter()
+        .find(|f| f.get("pedido").and_then(Value::as_str) == Some(ID))
+        .expect("rebuilt Firmada");
+    assert_eq!(
+        firmada.get("nota").and_then(Value::as_str),
+        Some("reconstruida por cerrar: merge por forja sin firma del head"),
+        "honest note: {firmada:?}"
+    );
+    assert_eq!(
+        firmada.get("por").and_then(Value::as_str),
+        Some("cerrar"),
+        "rebuilt by cerrar: {firmada:?}"
+    );
     // A second close changes nothing and stacks no second Mergeada.
     let (rc, salida) = m.cerrar(&m.merge_sha);
     assert_eq!(rc, 0, "{salida}");

@@ -16,7 +16,8 @@ use std::path::Path;
 /// `head`, then `EncoladaMerge` for all of them: the typed walk a merge
 /// stands on (`encolar_merge`, and a manual `fusionar` over a judged head).
 /// `aprobar` may have recorded the signature first; never stack a second
-/// event for a covered order. Without a stored projection this is a no-op
+/// event for a covered order. `nota` binds the signature to its provenance
+/// (None for a real signature); without a stored projection this is a no-op
 /// through [`registrar_pedidos`].
 pub fn registrar_firmada_y_encolada(
     root: &Path,
@@ -24,17 +25,32 @@ pub fn registrar_firmada_y_encolada(
     head: &str,
     actor: &str,
     en: &str,
+    nota: Option<&str>,
+) -> Result<usize, String> {
+    registrar_firmada_y_encolada_pedidos(root, &recibos::pedidos_de_pr(root, pr), head, actor, en, nota)
+}
+
+/// The shared walk over an explicit order list: `Firmada{head}` when
+/// uncovered, then `EncoladaMerge`.
+fn registrar_firmada_y_encolada_pedidos(
+    root: &Path,
+    pedidos: &[String],
+    head: &str,
+    actor: &str,
+    en: &str,
+    nota: Option<&str>,
 ) -> Result<usize, String> {
     let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
-    let todos = recibos::pedidos_de_pr(root, pr);
-    let faltan: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
-        Some(base) => todos
-            .into_iter()
+    let nota = nota.map(str::to_string);
+    let sin_firmada: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
+        Some(base) => pedidos
+            .iter()
             .filter(|id| !relay_log::firmada_cubre(&base, id, head).unwrap_or(false))
+            .cloned()
             .collect(),
-        None => todos,
+        None => pedidos.to_vec(),
     };
-    let n = registrar_pedidos(root, &faltan, actor, en, |pedido, actor, en| {
+    let n = registrar_pedidos(root, &sin_firmada, actor, en, |pedido, actor, en| {
         Evento::Firmada {
             pedido,
             head: head_sha.clone(),
@@ -43,21 +59,21 @@ pub fn registrar_firmada_y_encolada(
             // Seeded from the approvals file: signer identity is unrecorded.
             harness: None,
             sesion: None,
-            nota: None,
+            nota: nota.clone(),
         }
     })?;
-    let m = registrar(root, pr, actor, en, |pedido, actor, en| {
+    let m = registrar_pedidos(root, pedidos, actor, en, |pedido, actor, en| {
         Evento::EncoladaMerge { pedido, actor, en }
     })?;
     Ok(n + m)
 }
 
 /// Records `Mergeada` for each listed order that lacks it, walking the
-/// same steps `fusionar` records for its merge (`Firmada{head}` when
-/// uncovered, `EncoladaMerge`, then `Mergeada`) through
-/// [`registrar_pedidos`]: the close of a forge-merged PR whose head was
-/// rebased owes the machine that step before `Cerrado`, and an order
-/// already `Mergeada` records nothing.
+/// same steps `fusionar` records for its merge through the shared walk
+/// above (only over the missing ones, with the rebuilt-signature note)
+/// then `Mergeada`: the close of a forge-merged PR whose head was rebased
+/// owes the machine that step before `Cerrado`, and an order already
+/// `Mergeada` records nothing.
 pub fn registrar_mergeada_si_falta(
     root: &Path,
     pedidos: &[String],
@@ -65,7 +81,6 @@ pub fn registrar_mergeada_si_falta(
     actor: &str,
     en: &str,
 ) -> Result<usize, String> {
-    let head_sha = Sha::nuevo(head).map_err(|e| e.to_string())?;
     let faltan: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
         Some(base) => pedidos
             .iter()
@@ -77,28 +92,17 @@ pub fn registrar_mergeada_si_falta(
     if faltan.is_empty() {
         return Ok(0);
     }
-    let sin_firmada: Vec<String> = match relay_log::connect_if_present(&relay_log::ruta_db(root)) {
-        Some(base) => faltan
-            .iter()
-            .filter(|id| !relay_log::firmada_cubre(&base, id, head).unwrap_or(false))
-            .cloned()
-            .collect(),
-        None => faltan.clone(),
-    };
-    registrar_pedidos(root, &sin_firmada, actor, en, |pedido, actor, en| {
-        Evento::Firmada {
-            pedido,
-            head: head_sha.clone(),
-            actor,
-            en,
-            harness: None,
-            sesion: None,
-            nota: None,
-        }
-    })?;
-    registrar_pedidos(root, &faltan, actor, en, |pedido, actor, en| {
-        Evento::EncoladaMerge { pedido, actor, en }
-    })?;
+    // Nobody signed this head: the forge merged it with no signature
+    // (#1672, #1685, #1679), so the rebuilt signature says so instead of
+    // passing as a real one.
+    registrar_firmada_y_encolada_pedidos(
+        root,
+        &faltan,
+        head,
+        actor,
+        en,
+        Some("reconstruida por cerrar: merge por forja sin firma del head"),
+    )?;
     registrar_pedidos(root, &faltan, actor, en, |pedido, actor, en| {
         Evento::Mergeada { pedido, actor, en }
     })
