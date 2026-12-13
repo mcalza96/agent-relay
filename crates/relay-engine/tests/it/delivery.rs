@@ -155,10 +155,57 @@ fn the_base_a_foreign_cwd_or_a_non_sha_is_refused_at_once() {
     );
 }
 
-// DELIVER-NATIVE-UNBLOCK C2: a `--retry <sha>` lane delivers the rescued
-// commit itself; a plain request with HEAD == base is still refused.
+// RETRY-ENTREGA-HEAD-NUEVO: a `--retry <sha>` lane delivers a new HEAD over
+// the rescued commit; a HEAD equal to `base` or one that does not descend
+// from it is still refused.
 #[test]
-fn a_retry_lane_delivers_its_rescued_commit_while_a_plain_base_is_refused() {
+fn a_retry_lane_delivers_a_new_head_over_the_rescued_commit() {
+    let nuevo_msg = "el commit entregado debe ser el HEAD nuevo del worktree";
+    // Nuevo HEAD encima del rescatado: antes rechazado, ahora entrega.
+    let f = fixture();
+    let rescatado = commit(&f);
+    std::fs::write(f.dir.join("c.txt"), "c\n").unwrap();
+    git(&f.dir, &["add", "c.txt"]);
+    git(&f.dir, &["commit", "-q", "-m", "fix"]);
+    let nuevo = git(&f.dir, &["rev-parse", "HEAD"]);
+    assert_ne!(nuevo, rescatado);
+    let mut retry = f.entry.clone();
+    retry["retry_sha"] = json!(rescatado);
+    let (entry, got, _, _) = validate(&GitCli, retry, &nuevo, &f.dir, None).unwrap();
+    assert_eq!(got, nuevo);
+    assert_eq!(entry["retry_sha"], json!(rescatado));
+    // HEAD igual a `base` sigue rechazado en lane retry.
+    let g = fixture();
+    let rescatado_g = commit(&g);
+    git(&g.dir, &["reset", "-q", "--hard", &g.base]);
+    let mut retry_base = g.entry.clone();
+    retry_base["retry_sha"] = json!(rescatado_g);
+    assert_eq!(
+        validate(&GitCli, retry_base, &g.base, &g.dir, None).unwrap_err(),
+        nuevo_msg
+    );
+    // HEAD que no desciende de `base` sigue rechazado en lane retry.
+    let h = fixture();
+    git(&h.dir, &["checkout", "-q", "--orphan", "huerfana"]);
+    std::fs::write(h.dir.join("z.txt"), "z\n").unwrap();
+    git(&h.dir, &["add", "z.txt"]);
+    git(&h.dir, &["commit", "-q", "-m", "huerfano"]);
+    let huerfano = git(&h.dir, &["rev-parse", "HEAD"]);
+    let mut retry_huerfano = h.entry.clone();
+    retry_huerfano["retry_sha"] = json!(h.base);
+    assert_eq!(
+        validate(&GitCli, retry_huerfano, &huerfano, &h.dir, None).unwrap_err(),
+        "el commit entregado no desciende de la base del pedido"
+    );
+}
+
+// DELIVER-NATIVE-UNBLOCK C2, ampliado por RETRY-ENTREGA-HEAD-NUEVO: a
+// `--retry <sha>` lane delivers the rescued commit itself; a foreign
+// `retry_sha` no longer blocks a plain-valid head (it delivers); a plain
+// request with HEAD == base is still refused (see
+// `the_base_a_foreign_cwd_or_a_non_sha_is_refused_at_once`).
+#[test]
+fn a_retry_lane_delivers_its_rescued_commit_and_a_plain_valid_head() {
     let f = fixture();
     let sha = commit(&f);
     let mut retry = f.entry.clone();
@@ -168,10 +215,8 @@ fn a_retry_lane_delivers_its_rescued_commit_while_a_plain_base_is_refused() {
     assert_eq!(entry["retry_sha"], json!(sha));
     let mut ajeno = f.entry.clone();
     ajeno["retry_sha"] = json!(f.base);
-    assert_eq!(
-        validate(&GitCli, ajeno, &sha, &f.dir, None).unwrap_err(),
-        "el commit entregado debe ser el HEAD nuevo del worktree"
-    );
+    let (_, got_ajeno, _, _) = validate(&GitCli, ajeno, &sha, &f.dir, None).unwrap();
+    assert_eq!(got_ajeno, sha);
 }
 
 #[test]
