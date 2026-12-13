@@ -156,6 +156,7 @@ espera_max_min = 45
 comando = "codegraph context {titulo} -p {proyecto} --no-code -n 40"
 alta = "mcview --orient {file}"
 duplicados = "mcview --diff {base}"
+preparar = [{ listo = "mcview.toml", comando = "mcview --init" }, { listo = ".codegraph", comando = "codegraph init -i" }]
 compactacion = "codegraph context {files} -p {proyecto} --no-code -n 30"
 max_chars = 4000
 timeout_s = 15

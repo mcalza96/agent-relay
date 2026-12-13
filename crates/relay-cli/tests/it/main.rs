@@ -44,6 +44,7 @@ mod linea_cerrar_cli;
 mod linea_descartar_cli;
 mod log_consultas;
 mod mapa_compactacion_cli;
+mod mapa_preparar;
 mod mapa_racha;
 mod migrar_descartes_cli;
 mod nextest_tope;

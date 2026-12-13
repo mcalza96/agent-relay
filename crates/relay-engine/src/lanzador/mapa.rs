@@ -277,6 +277,31 @@ pub(crate) fn correr(
     Ok(texto)
 }
 
+/// Spawn like [`correr`] but keep the exit code and accept empty
+/// output (MAPA-PREPARAR initialization commands may print nothing):
+/// `Ok(rc)`, or why it never finished (`sin-programa`, `timeout`,
+/// `fallo`). Output is drained and discarded, so a chatty child
+/// cannot stall on a full pipe.
+pub(crate) fn correr_rc(
+    programa: &str,
+    args: &[String],
+    dir: &str,
+    tope: Duration,
+) -> Result<i32, &'static str> {
+    let mut mando = Command::new(programa);
+    mando
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if !dir.is_empty() && Path::new(dir).is_dir() {
+        mando.current_dir(dir);
+    }
+    let hijo = mando.spawn().map_err(|_| "sin-programa")?;
+    let salida = esperar(hijo, tope)?;
+    Ok(salida.status.code().unwrap_or(-1))
+}
+
 /// The map section body for the prompt, or `None` (prompt unchanged).
 /// Never waits past `timeout_s`; the returned measurement always
 /// describes the attempt. A missing index needs no probe: the command

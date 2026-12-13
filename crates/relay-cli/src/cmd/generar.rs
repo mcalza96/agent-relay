@@ -111,5 +111,8 @@ pub fn run(args: &[String]) -> i32 {
         cambios.join(", ")
     };
     println!("OK: .agent-relay/ generado ({detalle})");
+    // MAPA-PREPARAR §3: a freshly generated project gets its map
+    // tools initialized at the end (no-op when every `listo` exists).
+    crate::mapa::preparar_proyecto(&proyecto);
     0
 }

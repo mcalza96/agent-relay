@@ -79,6 +79,32 @@ fn cada_s(args: &[String]) -> u64 {
     60
 }
 
+/// MAPA-PREPARAR §3: hourly review of every registered project's
+/// `[mapa] preparar` entries — a stat per entry on each tick, the
+/// initialization command only when one is missing and the last
+/// attempt is over an hour old (the engine's `preparar_si_toca`).
+/// Fail-open: an unreadable project or config is skipped silently.
+fn preparar_mapa(casa: &Path) {
+    let dir = crate::mapa::dir_estado();
+    let ahora = relay_core::entorno::epoch_now() as u64;
+    for entrada in instalacion::proyectos_de(casa) {
+        let Some(repo) = entrada.get("repo") else {
+            continue;
+        };
+        let proyecto = Path::new(repo);
+        let Ok(cfg) = relay_config::proyecto::leer(proyecto) else {
+            continue;
+        };
+        let Some(mapa) = cfg.mapa.as_ref() else {
+            continue;
+        };
+        if mapa.preparar.is_empty() {
+            continue;
+        }
+        let _ = relay_engine::mapa::preparar_si_toca(Some(mapa), proyecto, &dir, ahora);
+    }
+}
+
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
@@ -115,6 +141,7 @@ pub fn run(args: &[String]) -> i32 {
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
             });
+            preparar_mapa(&casa);
             println!(
                 "tick: {} proyectos, {} latidos, {} alarmas",
                 reporte.proyectos.len(),
@@ -329,6 +356,7 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 reconciliar: Some(&mut paso),
                 motor: Some(&mut reglas),
             });
+            preparar_mapa(casa);
             let linea = serde_json::json!({
                 "ts": relay_core::tiempo::instante_de(ahora),
                 "dur_ms": inicio.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
