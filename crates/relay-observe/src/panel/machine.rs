@@ -11,8 +11,9 @@ pub const DEFAULT_CAPACITY: f64 = 12.0;
 pub fn project_rows(resumenes: &[Value], width: usize, mode: Option<Mode>) -> Vec<String> {
     let con_cola = resumenes.iter().any(|r| {
         let g = &r["gates"];
-        g.get("encolados").and_then(Value::as_u64).unwrap_or(0) > 0
-            || g.get("ciego").and_then(Value::as_bool).unwrap_or(false)
+        !r.get("pausado").and_then(Value::as_bool).unwrap_or(false)
+            && (g.get("encolados").and_then(Value::as_u64).unwrap_or(0) > 0
+                || g.get("ciego").and_then(Value::as_bool).unwrap_or(false))
     });
     let mut cols = vec![
         Column {
@@ -70,11 +71,14 @@ pub fn project_rows(resumenes: &[Value], width: usize, mode: Option<Mode>) -> Ve
         .map(|c| (c.key.to_string(), c.key.to_string()))
         .collect()];
     for r in resumenes.iter() {
+        let pausado = r.get("pausado").and_then(Value::as_bool).unwrap_or(false);
         let g = &r["gates"];
         let n = g.get("encolados").and_then(Value::as_u64).unwrap_or(0);
         let txt = format!("{n}·{}m", format_num(&g["antiguo_min"]));
         let tope = r.get("tope").and_then(Value::as_f64);
-        let cola = if g.get("ciego").and_then(Value::as_bool).unwrap_or(false) {
+        let cola = if pausado {
+            "—".to_string()
+        } else if g.get("ciego").and_then(Value::as_bool).unwrap_or(false) {
             "CIEGO:gates".to_string()
         } else if n == 0 {
             "0".to_string()
@@ -113,14 +117,22 @@ pub fn project_rows(resumenes: &[Value], width: usize, mode: Option<Mode>) -> Ve
         let mut vals = vec![
             nombre,
             format_num(&r["devs"]),
-            celda_sesiones(&r["sesiones"], mode),
+            if pausado {
+                "pausado".to_string()
+            } else {
+                celda_sesiones(&r["sesiones"], mode)
+            },
             datum(&r["suites"], format_num, "CIEGO:carga"),
         ];
         if con_cola {
             vals.push(cola);
         }
         vals.extend([
-            format_num(&r["atascos"]),
+            if pausado {
+                "—".to_string()
+            } else {
+                format_num(&r["atascos"])
+            },
             format_num(&r["prs_espera"]),
             format_num(&r["merges_hoy"]),
             barra,

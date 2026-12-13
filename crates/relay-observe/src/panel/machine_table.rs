@@ -204,6 +204,14 @@ pub fn block_machine_table(
     } else {
         let (c, t, e) = (c.unwrap_or(0), t.unwrap_or(0), e.unwrap_or(0));
         let mut s = format!("{c}/{t} corriendo · {e} en cola");
+        let huerfanos = g.get("huérfanos").and_then(Value::as_u64).unwrap_or(0);
+        if huerfanos > 0 {
+            s.push_str(&format!(" · {huerfanos} huérfanos"));
+        }
+        let en_pausados = g.get("en_pausados").and_then(Value::as_u64).unwrap_or(0);
+        if en_pausados > 0 {
+            s.push_str(&format!(" · {en_pausados} en proyectos pausados"));
+        }
         if let Some(min) = g.get("mas_antiguo_min").and_then(Value::as_f64) {
             s.push_str(&format!(
                 " · más antiguo {} min",

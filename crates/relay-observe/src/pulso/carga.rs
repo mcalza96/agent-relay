@@ -1,6 +1,8 @@
 //! Current load, stuck queues and source coverage (RUST-81).
 #![forbid(unsafe_code)]
 
+use relay_core::proceso::viva;
+
 use super::sellos::{epocho, hora_hm};
 use super::{num, redondea1};
 use serde_json::{json, Value};
@@ -86,6 +88,23 @@ pub fn atascos(payload: &Value, ahora: f64) -> Value {
     json!({"buzones": buzones, "lineas_quietas": quietas, "pedidos_varados": varados})
 }
 
+/// A `corriendo` row whose recorded owners (`dueno`, `drenador`) are all
+/// dead. Same liveness criterion as the gate step's rescue
+/// (`relay_core::proceso::viva`): any live pid keeps the row running. A row
+/// with no recorded pid carries no owner evidence, so it stays `corriendo`
+/// rather than being reported orphaned on absence alone.
+fn es_huerfano(p: &Value) -> bool {
+    if p.get("estado").and_then(Value::as_str) != Some("corriendo") {
+        return false;
+    }
+    let pids: Vec<i32> = ["dueno", "drenador"]
+        .iter()
+        .filter_map(|k| p.get(*k).and_then(Value::as_i64))
+        .filter_map(|pid| i32::try_from(pid).ok())
+        .collect();
+    !pids.is_empty() && pids.iter().all(|pid| !viva(*pid))
+}
+
 /// Current load: live devs, suites, queue snapshot.
 pub fn carga(payload: &Value, ahora: f64, tz_off: f64) -> Value {
     let pedidos = payload
@@ -94,10 +113,17 @@ pub fn carga(payload: &Value, ahora: f64, tz_off: f64) -> Value {
         .cloned()
         .unwrap_or_default();
     let mut corriendo = 0;
+    let mut huerfanos = 0;
     let mut encolados: Vec<&Value> = Vec::new();
     for p in &pedidos {
         match p.get("estado").and_then(Value::as_str) {
-            Some("corriendo") => corriendo += 1,
+            Some("corriendo") => {
+                if es_huerfano(p) {
+                    huerfanos += 1;
+                } else {
+                    corriendo += 1;
+                }
+            }
             Some("encolado") => encolados.push(p),
             _ => {}
         }
@@ -112,7 +138,7 @@ pub fn carga(payload: &Value, ahora: f64, tz_off: f64) -> Value {
         matches!(
             p.get("estado").and_then(Value::as_str),
             Some("encolado" | "corriendo")
-        )
+        ) && !es_huerfano(p)
     }) {
         let en_curso = p.get("estado").and_then(Value::as_str) == Some("corriendo");
         let ts = if en_curso {
@@ -128,6 +154,7 @@ pub fn carga(payload: &Value, ahora: f64, tz_off: f64) -> Value {
     }
     let gates = json!({
         "corriendo": corriendo,
+        "huérfanos": huerfanos,
         "encolados": encolados.len(),
         "ciego": payload.get("gates_ciego").and_then(Value::as_bool).unwrap_or(false),
         "antiguo_min": edades.iter().fold(None::<f64>, |a, b| Some(a.map_or(*b, |x: f64| x.max(*b)))).map(redondea1).map(Value::from).unwrap_or(Value::Null),

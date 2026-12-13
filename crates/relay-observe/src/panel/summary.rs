@@ -5,7 +5,8 @@
 //! of every per-project gate queue into the machine row (`puertas`), and the
 //! live-load merge the single view paints (`ahora_vivo`). Gathering stays
 //! in Python (`pulso` builds the photos until RUST-81); these functions only
-//! reshape photo JSON, read no files and keep no state.
+//! reshape photo JSON and keep no state. The one file read is the project
+//! registry `foto_maquina` consults once per photo for paused gestiones.
 #![forbid(unsafe_code)]
 
 use serde_json::{json, Value};
@@ -76,6 +77,10 @@ pub fn resumen(detalle: &Value, tope: &Value, prs: u64) -> Value {
     json!({
         "nombre": detalle.get("nombre").unwrap_or(&Value::Null),
         "gestion": detalle.get("gestion").unwrap_or(&Value::Null),
+        "pausado": detalle
+            .get("pausado")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         "devs": carga.get("devs").unwrap_or(&Value::Null),
         "suites": suites,
         "atascos": atascos,
@@ -137,15 +142,26 @@ pub fn rol(detalle: &Value) -> Value {
 
 /// Merged machine gate row over every per-project queue, mirroring the
 /// `PanelMaquina.refresco` merge: running and queued add up once per
-/// project, the oldest wait wins, any blind project blinds the row.
+/// project, the oldest wait wins, any blind project blinds the row. A queue
+/// marked `"pausado": true` is frozen: none of its counts enter the machine
+/// row and they only add up under `"en_pausados"`.
 pub fn puertas(puertas: &[Value], tope: &Value) -> Value {
     let tope_n = numero(tope).unwrap_or(0.0);
     let mut corriendo = 0_u64;
+    let mut huerfanos = 0_u64;
+    let mut en_pausados = 0_u64;
     let mut encolados = 0_u64;
     let mut antigua: Option<f64> = None;
     let mut ciego = puertas.is_empty();
     for g in puertas {
+        if g.get("pausado").and_then(Value::as_bool).unwrap_or(false) {
+            en_pausados += entero(g.get("corriendo").unwrap_or(&Value::Null))
+                + entero(g.get("huérfanos").unwrap_or(&Value::Null))
+                + entero(g.get("encolados").unwrap_or(&Value::Null));
+            continue;
+        }
         corriendo += entero(g.get("corriendo").unwrap_or(&Value::Null));
+        huerfanos += entero(g.get("huérfanos").unwrap_or(&Value::Null));
         encolados += entero(g.get("encolados").unwrap_or(&Value::Null));
         if let Some(min) = numero(g.get("antiguo_min").unwrap_or(&Value::Null)) {
             antigua = Some(antigua.map_or(min, |a: f64| a.max(min)));
@@ -157,12 +173,24 @@ pub fn puertas(puertas: &[Value], tope: &Value) -> Value {
     let alerta = encolados > 0 && (corriendo as f64) < tope_n;
     json!({
         "corriendo": corriendo,
+        "huérfanos": huerfanos,
         "tope": tope,
         "encolados": encolados,
+        "en_pausados": en_pausados,
         "mas_antiguo_min": antigua.map_or(Value::Null, Value::from),
         "alerta": alerta,
         "ciego": ciego,
     })
+}
+
+/// The machine project registry (`proyectos.toml`), read once per photo so
+/// a paused gestion (`Registro::pausada`) can keep its frozen queues out of
+/// the machine row. No file (or no machine dir) reads as an empty registry:
+/// nothing paused, fail open like the rest of the panel's blind defaults.
+fn registro_actual() -> relay_config::Registro {
+    relay_core::entorno::agent_relay_dir()
+        .map(|dir| relay_config::leer_registro(&dir.join("proyectos.toml")).unwrap_or_default())
+        .unwrap_or_default()
 }
 
 /// Whole machine photo from per-project photos, mirroring the
@@ -170,21 +198,38 @@ pub fn puertas(puertas: &[Value], tope: &Value) -> Value {
 /// side keeps that measurement): summaries, role entries, the merged gate
 /// row, the month flags and the concatenated today lines.
 pub fn foto_maquina(detalles: &[Value], tope: &Value) -> Value {
+    let registro = registro_actual();
+    let pausada_de = |d: &Value| {
+        d.get("pausado").and_then(Value::as_bool).unwrap_or(false)
+            || registro.pausada(d.get("gestion").and_then(Value::as_str).unwrap_or(""))
+    };
     let proyectos: Vec<Value> = detalles
         .iter()
         .map(|d| {
             let prs = d.get("prs").and_then(Value::as_u64).unwrap_or(0);
-            resumen(d, tope, prs)
+            if pausada_de(d) {
+                let mut con_pausa = d.clone();
+                con_pausa["pausado"] = json!(true);
+                resumen(&con_pausa, tope, prs)
+            } else {
+                resumen(d, tope, prs)
+            }
         })
         .collect();
     let roles: Vec<Value> = detalles.iter().map(rol).collect();
     let filas: Vec<Value> = detalles
         .iter()
         .map(|d| {
-            d["foto"]["ahora"]["carga"]
+            let mut fila = d["foto"]["ahora"]["carga"]
                 .get("gates")
                 .unwrap_or(&Value::Null)
-                .clone()
+                .clone();
+            if pausada_de(d) {
+                if let Some(mapa) = fila.as_object_mut() {
+                    mapa.insert("pausado".to_string(), json!(true));
+                }
+            }
+            fila
         })
         .collect();
     let meses: Vec<Value> = detalles
@@ -324,7 +369,8 @@ mod tests {
         );
         assert_eq!(
             g,
-            json!({"corriendo": 1, "tope": 3, "encolados": 3,
+            json!({"corriendo": 1, "huérfanos": 0, "tope": 3, "encolados": 3,
+                   "en_pausados": 0,
                    "mas_antiguo_min": 12.0, "alerta": true, "ciego": false})
         );
     }
