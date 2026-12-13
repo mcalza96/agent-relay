@@ -15,6 +15,8 @@ mod integrar;
 mod pr_quieta;
 mod reanudar;
 mod registrar;
+// El ticket pide el archivo `reglas/reglas.rs`; el lint se permite solo aquí.
+#[allow(clippy::module_inception)]
 mod reglas;
 mod stuck;
 
