@@ -51,9 +51,44 @@ pub fn es_id(texto: &str) -> bool {
     escaneo(texto.as_bytes()).is_some_and(|(j, grupos)| grupos > 0 && j == texto.len())
 }
 
+/// Whether byte `b` glues to a word: `_`, an ASCII alphanumeric, or any
+/// byte ≥ 0x80 (part of a non-ASCII character).
+fn es_vecino_palabra(b: u8) -> bool {
+    b == b'_' || b.is_ascii_alphanumeric() || b >= 0x80
+}
+
+/// Uppercase hyphenated ids in prose, deduplicated and sorted.
+///
+/// An id counts only with a `-` and not glued to a word byte
+/// (`es_vecino_palabra`) on either side.
+#[must_use]
+pub fn ids_en_prosa(texto: &str) -> Vec<String> {
+    let bytes = texto.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(len) = largo_id(&bytes[i..]) {
+            let ini = i;
+            let j = i + len;
+            if texto[ini..j].contains('-') {
+                let antes = ini > 0 && es_vecino_palabra(bytes[ini - 1]);
+                let despues = j < bytes.len() && es_vecino_palabra(bytes[j]);
+                if !antes && !despues && !out.contains(&texto[ini..j].to_string()) {
+                    out.push(texto[ini..j].to_string());
+                }
+            }
+            i = j.max(ini + 1);
+        } else {
+            i += 1;
+        }
+    }
+    out.sort();
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{es_id, largo_id};
+    use super::{es_id, ids_en_prosa, largo_id};
 
     #[test]
     fn ticket_id_table() {
@@ -75,5 +110,48 @@ mod tests {
             assert_eq!(largo_id(texto.as_bytes()), *largo, "{texto}");
             assert_eq!(es_id(texto), *valido, "{texto}");
         }
+    }
+
+    #[test]
+    fn ids_en_prosa_planos_y_ordenados() {
+        assert_eq!(
+            ids_en_prosa("Depende de FOO-1, BAR-2."),
+            vec!["BAR-2".to_string(), "FOO-1".to_string()]
+        );
+        assert_eq!(
+            ids_en_prosa("ZZZ-9 AAA-1 MMM-5"),
+            vec![
+                "AAA-1".to_string(),
+                "MMM-5".to_string(),
+                "ZZZ-9".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn ids_en_prosa_repetido_una_sola_vez() {
+        assert_eq!(ids_en_prosa("FOO-1 y otra vez FOO-1"), vec!["FOO-1"]);
+    }
+
+    #[test]
+    fn ids_en_prosa_pegado_a_palabra_ascii_rechazado() {
+        for texto in ["_FOO-1", "FOO-1_", "xFOO-1", "9FOO-1", "FOO-1x", "FOO-1_2"] {
+            assert!(ids_en_prosa(texto).is_empty(), "{texto}");
+        }
+    }
+
+    #[test]
+    fn ids_en_prosa_pegado_a_no_ascii_rechazado() {
+        for texto in ["éFOO-1", "FOO-1é", "ÁRBOL FOO-1é"] {
+            assert!(ids_en_prosa(texto).is_empty(), "{texto}");
+        }
+        // Separado por un espacio, el mismo id sí cuenta.
+        assert_eq!(ids_en_prosa("é FOO-1"), vec!["FOO-1"]);
+    }
+
+    #[test]
+    fn ids_en_prosa_sin_guion_ignorado() {
+        assert!(ids_en_prosa("Depende de PRED y FOO").is_empty());
+        assert!(ids_en_prosa("").is_empty());
     }
 }

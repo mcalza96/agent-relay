@@ -96,13 +96,10 @@ pub fn deps_fila(depende: &str, ticket: &str, cerradas: &BTreeSet<String>) -> Ve
         }
         deps.sort();
     } else {
-        let mut vistos = BTreeSet::new();
-        for id in ids_en_prosa(&texto) {
-            if id != ticket {
-                vistos.insert(id);
-            }
-        }
-        deps = vistos.into_iter().collect();
+        deps = relay_core::ticket_id::ids_en_prosa(&texto)
+            .into_iter()
+            .filter(|id| id != ticket)
+            .collect();
     }
     deps.into_iter().filter(|d| !cerradas.contains(d)).collect()
 }
@@ -151,36 +148,6 @@ pub(crate) fn id_al_inicio(parte: &str) -> Option<String> {
         return None;
     }
     Some(t[..j].to_string())
-}
-
-/// Uppercase `A-Z…(-…)+` ids in prose.
-fn ids_en_prosa(texto: &str) -> Vec<String> {
-    let bytes = texto.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(len) = relay_core::ticket_id::largo_id(&bytes[i..]) {
-            let ini = i;
-            let j = i + len;
-            if texto[ini..j].contains('-') {
-                let antes = ini > 0 && {
-                    let c = bytes[ini - 1] as char;
-                    c == '_' || c.is_alphanumeric()
-                };
-                let despues = j < bytes.len() && {
-                    let c = bytes[j] as char;
-                    c == '_' || c.is_alphanumeric()
-                };
-                if !antes && !despues {
-                    out.push(texto[ini..j].to_string());
-                }
-            }
-            i = j.max(ini + 1);
-        } else {
-            i += 1;
-        }
-    }
-    out
 }
 
 /// Drops the new `espera:`/`al-cumplirse:` fields: `depende:` reads deps only.
