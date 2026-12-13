@@ -1,4 +1,4 @@
-//! `relay away on|off|status|merge` (RUST-DIST-AWAY): the owner-away window.
+//! `relay away on|off|status|merge`: the owner-away window.
 //!
 //! While the window is open the PO lands an urgent fix alone: `on <inbox>
 //! --until HH:MM` opens it (owner only; the shell guard keeps blocking
@@ -9,23 +9,21 @@
 //!
 //! The production-Python net reuses the canonical measurement
 //! (`relay_rules::files::neto_python`, the same one the registrar enforces);
-//! only the tests half is parsed here, mirroring `away.python_net`, as no
-//! canonical Rust equivalent exists. Times are local wall clock gathered
-//! once from `date` (no datetime dependency); every pure piece takes the
-//! clock as a parameter, so tests inject it. `merge` runs behind the
-//! [`Mundo`] seam: production shells out to `gh`/`git` and the delivery
-//! gate, tests script a double.
+//! only the tests half is parsed here, as no canonical Rust equivalent
+//! exists. Times are local wall clock gathered once from `date`; every
+//! pure piece takes the clock as a parameter, so tests inject it.
+//! `merge` runs behind the [`Mundo`] seam: production shells out to
+//! `gh`/`git` and the delivery gate, tests script a double.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use crate::args::tomar;
 use relay_core::entorno::{Entorno, Sistema};
 use relay_git::arbol::Git;
 
 const USO: &str =
     "usage: relay away on|off|status|merge <inbox> [--until HH:MM] [--pr N] [--project PATH]";
-
-use crate::args::tomar as opcion;
 
 /// Local clock reading: epoch seconds plus the local UTC offset in seconds.
 #[derive(Debug, Clone, Copy)]
@@ -36,92 +34,42 @@ pub struct Reloj {
 
 /// The real local clock, gathered once from `date` (UTC fallback).
 fn reloj_real() -> Reloj {
-    let salida = std::process::Command::new("date")
-        .arg("+%s %z")
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .unwrap_or_default();
-    let mut partes = salida.split_whitespace();
-    if let (Some(epoch), Some(zona)) = (partes.next(), partes.next()) {
-        if let (Ok(epoch), Some(offset)) = (epoch.parse::<i64>(), desfase(zona)) {
-            return Reloj { epoch, offset };
-        }
+    if let Some((epoch, offset)) = parse_iso(&relay_core::tiempo::ahora_iso()) {
+        return Reloj { epoch, offset };
     }
-    let epoch = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    Reloj { epoch, offset: 0 }
-}
-
-/// `+HHMM`/`-HHMM` to seconds east of UTC.
-fn desfase(zona: &str) -> Option<i32> {
-    let (signo, resto) = match zona.strip_prefix('+') {
-        Some(resto) => (1, resto),
-        None => (-1, zona.strip_prefix('-')?),
-    };
-    if resto.len() != 4 {
-        return None;
+    Reloj {
+        epoch: relay_core::entorno::epoch_now() as i64,
+        offset: 0,
     }
-    let (horas, minutos) = resto.split_at(2);
-    let (horas, minutos) = (horas.parse::<i32>().ok()?, minutos.parse::<i32>().ok()?);
-    (horas <= 14 && minutos <= 59).then_some(signo * (horas * 3600 + minutos * 60))
 }
 
 /// `(epoch, offset)` of `YYYY-MM-DDTHH:MM:SS+HH:MM` (or `Z`); `None` is junk.
 pub fn parse_iso(texto: &str) -> Option<(i64, i32)> {
-    let (fecha, resto) = texto.split_once('T')?;
-    let fecha: Vec<&str> = fecha.split('-').collect();
-    let (y, m, d) = match fecha.as_slice() {
-        [y, m, d] => (
-            y.parse::<i64>().ok()?,
-            m.parse::<i64>().ok()?,
-            d.parse::<i64>().ok()?,
-        ),
-        _ => return None,
-    };
-    let (hora, offset) = if let Some(hora) = resto.strip_suffix('Z') {
-        (hora, 0)
-    } else if resto.len() > 6 {
-        let (hora, zona) = resto.split_at(resto.len() - 6);
+    let epoch = relay_core::reloj::epoch_of(texto)?;
+    let offset = if texto.ends_with('Z') {
+        0
+    } else {
+        let zona = texto.get(texto.len().checked_sub(6)?..)?;
         let signo = match zona.as_bytes().first() {
             Some(b'+') => 1,
             Some(b'-') => -1,
             _ => return None,
         };
         let (horas, minutos) = zona[1..].split_once(':')?;
-        (
-            hora,
-            signo * (horas.parse::<i32>().ok()? * 3600 + minutos.parse::<i32>().ok()? * 60),
-        )
-    } else {
-        return None;
+        signo * (horas.parse::<i32>().ok()? * 3600 + minutos.parse::<i32>().ok()? * 60)
     };
-    let hora: Vec<&str> = hora.split(':').collect();
-    let (hh, mm, ss) = match hora.as_slice() {
-        [hh, mm, ss] => (
-            hh.parse::<i64>().ok()?,
-            mm.parse::<i64>().ok()?,
-            ss.parse::<i64>().ok()?,
-        ),
-        _ => return None,
-    };
-    let dias = relay_core::entorno::dias_desde_civil(y, m, d);
-    Some((
-        dias * 86_400 + hh * 3600 + mm * 60 + ss - i64::from(offset),
-        offset,
-    ))
+    Some((epoch as i64, offset))
 }
 
 /// `YYYY-MM-DDTHH:MM:SS+HH:MM` of an epoch rendered at its opening offset.
 pub fn iso_de(epoch: i64, offset: i32) -> String {
-    let mut base = relay_gate::delivery::iso_utc((epoch + i64::from(offset)).max(0) as u64);
-    base.truncate(base.len() - 6);
+    let local = (epoch + i64::from(offset)).max(0);
+    let base = relay_core::tiempo::instante_de(local as f64);
     let signo = if offset < 0 { '-' } else { '+' };
     let magnitud = offset.abs();
     format!(
-        "{base}{signo}{:02}:{:02}",
+        "{}{signo}{:02}:{:02}",
+        base.strip_suffix('Z').unwrap_or(&base),
         magnitud / 3600,
         (magnitud % 3600) / 60
     )
@@ -133,17 +81,6 @@ pub fn muestra(epoch: i64, offset: i32) -> String {
         .get(..16)
         .unwrap_or("")
         .replace('T', " ")
-}
-
-/// Next local `HH:MM` as an epoch: today, or tomorrow when already past.
-pub fn fin_tras(epoch_ahora: i64, offset: i32, hh: i64, mm: i64) -> i64 {
-    let pared = epoch_ahora + i64::from(offset);
-    let cand = pared.div_euclid(86_400) * 86_400 + hh * 3600 + mm * 60 - i64::from(offset);
-    if cand <= epoch_ahora {
-        cand + 86_400
-    } else {
-        cand
-    }
 }
 
 /// Residual-state key of the away window in `eventos.db`
@@ -190,7 +127,12 @@ pub fn abrir_ventana(inbox: &str, hasta: &str, reloj: &Reloj) -> Result<String, 
         .and_then(|(h, m)| Some((h.parse::<i64>().ok()?, m.parse::<i64>().ok()?)))
         .filter(|(h, m)| (0..24).contains(h) && (0..60).contains(m))
         .ok_or_else(|| "needs --until HH:MM (24 h)".to_string())?;
-    let fin = fin_tras(reloj.epoch, reloj.offset, horas, minutos);
+    let pared = reloj.epoch + i64::from(reloj.offset);
+    let mut fin =
+        pared.div_euclid(86_400) * 86_400 + horas * 3600 + minutos * 60 - i64::from(reloj.offset);
+    if fin <= reloj.epoch {
+        fin += 86_400;
+    }
     let cuerpo = serde_json::json!({
         "since": iso_de(reloj.epoch, reloj.offset),
         "until": iso_de(fin, reloj.offset),
@@ -251,8 +193,8 @@ pub fn parte_ref(refer: &str) -> (String, String) {
 
 /// `(code, tests)` Python net of a `--numstat` diff. The production half is
 /// the canonical measurement (`relay_rules::files::neto_python`, the one the
-/// registrar enforces); only the tests half is parsed here, mirroring
-/// `away.python_net`, as no canonical Rust equivalent exists.
+/// registrar enforces); only the tests half is parsed here, as no canonical
+/// Rust equivalent exists.
 pub fn red_neto(numstat: &str) -> (i64, i64) {
     (
         relay_rules::files::neto_python(numstat),
@@ -282,7 +224,7 @@ fn neto_pruebas(numstat: &str) -> i64 {
     neto
 }
 
-/// Diff paths the contract treats as tests (mirrors `pruebas_en_diff`).
+/// Diff paths the contract treats as tests.
 fn pruebas_en_diff(diff: &str, globs: &str) -> BTreeSet<String> {
     diff.lines()
         .filter(|linea| linea.starts_with("diff --git "))
@@ -674,7 +616,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     match accion {
         "on" => {
-            let Some(hasta) = opcion(args, "--until") else {
+            let Some(hasta) = tomar(args, "--until") else {
                 eprintln!("{USO}");
                 return 2;
             };
@@ -723,7 +665,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         _ => {
-            let Some(pr) = opcion(args, "--pr") else {
+            let Some(pr) = tomar(args, "--pr") else {
                 eprintln!("{USO}");
                 return 2;
             };
@@ -734,7 +676,7 @@ pub fn run(args: &[String]) -> i32 {
                     return 2;
                 }
             };
-            let proyecto = opcion(args, "--project")
+            let proyecto = tomar(args, "--project")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             merge_con(&MundoReal, &inbox, numero, &proyecto)

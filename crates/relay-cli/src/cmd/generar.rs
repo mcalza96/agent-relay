@@ -9,6 +9,11 @@
 //! Intentional deviations from Python (listed in the R1 report):
 //! - No post-generation row repair (`_reparar_tras_generar` needed the motor
 //!   bridge): rows re-register with `relay wake --pm`.
+//!
+//! The config is validated with the strict reader
+//! (`relay_config::proyecto::leer_estricto`) before anything is written: a
+//! misspelled key fails here naming it (CONFIG-DESFASE-BINARIO), while every
+//! other reader tolerates keys this binary does not know yet.
 
 use std::path::{Path, PathBuf};
 
@@ -78,6 +83,10 @@ pub fn run(args: &[String]) -> i32 {
     if propio.is_none() {
         println!("sin config que migrar: {}", proyecto.display());
         return 0;
+    }
+    if let Err(e) = relay_config::proyecto::leer_estricto(&proyecto) {
+        eprintln!("relay generar: {e}");
+        return 1;
     }
     let valor =
         match relay_gate::arbol_config::fusionar_config(propio.as_deref(), None, legacy.as_deref())

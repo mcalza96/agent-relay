@@ -40,6 +40,10 @@ use serde::{Deserialize, Serialize};
 use crate::lanzador::mapa;
 use crate::lanzador::mapa::{correr, correr_rc, partir};
 
+/// Post-compaction map (MAPA-COMPACTACION): the primitive lives with
+/// the launch map's spawn/wait machinery; see
+/// [`crate::lanzador::mapa::tras_compactar`].
+pub use crate::lanzador::mapa::tras_compactar;
 /// Reads without an edit that fire the query when `[mapa] racha` is
 /// absent or zero.
 pub const RACHA_POR_DEFECTO: u64 = 6;

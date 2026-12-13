@@ -5,6 +5,7 @@
 //! adding a file instead of hand-editing).
 
 mod arbol_generado_gate;
+mod arbol_huerfano;
 mod atribucion;
 mod borrados;
 mod carril;

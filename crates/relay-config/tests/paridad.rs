@@ -49,7 +49,7 @@ fn campo_desconocido_falla_al_leer() {
     let dir = tmp.path().join(".agent-relay");
     std::fs::create_dir_all(&dir).expect("carpeta .agent-relay");
     std::fs::write(dir.join("proyecto.toml"), "campo_raro = 1\n").expect("fixture");
-    let error = relay_config::leer(tmp.path()).expect_err("lo desconocido falla");
+    let error = relay_config::leer_estricto(tmp.path()).expect_err("lo desconocido falla");
     assert!(error.to_string().contains("campo_raro"), "{error}");
 }
 

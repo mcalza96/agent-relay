@@ -207,6 +207,13 @@
           "description": "Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.\nAbsent (a `[mapa]` that only declares the exploration query) leaves\none map per launch off, exactly like an empty template.",
           "type": "string"
         },
+        "compactacion": {
+          "description": "`[mapa] compactacion` (MAPA-COMPACTACION): command template with\n`{files}`, `{worktree}` and `{proyecto}` placeholders; its stdout,\ncut to `max_chars`, becomes the `## Mapa de lo que ya cambiaste`\nsection injected once after a compaction. Absent changes nothing:\nthe anchor reinjection proceeds exactly as without it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "consulta": {
           "description": "Exploration query template (MAPA-EXPLORACION) with `{q}` and\n`{worktree}` placeholders, run when a dev session's read streak\nreaches `racha`. Absent turns the streak off.",
           "type": [
