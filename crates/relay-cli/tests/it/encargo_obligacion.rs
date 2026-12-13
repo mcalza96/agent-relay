@@ -305,7 +305,7 @@ fn objeto_is_checked_before_writing_and_kept_on_the_obligation() {
 }
 
 #[test]
-fn respuesta_al_po_sobre_encargo_con_objeto_se_rechaza() {
+fn respuesta_al_po_sobre_encargo_con_objeto_se_acepta() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
     let root = inbox.to_string_lossy().into_owned();
@@ -336,28 +336,23 @@ fn respuesta_al_po_sobre_encargo_con_objeto_se_rechaza() {
     ));
     let antes = mensajes(inbox, "claude");
 
-    // Con objeto: la máquina de estados lo cierra sola; no se responde.
-    let out = send(
+    // Con objeto: el destinatario responde con --re igual que sin objeto
+    // (RE-ENCARGO-CON-OBJETO); la respuesta cierra ese mensaje.
+    id_of(&send(
         inbox,
         "PM-x",
         "claude",
         "[respuesta] registrada",
         Some(&con),
-    );
-    assert!(
-        !out.status.success(),
-        "respuesta a encargo con objeto aceptada"
-    );
-    assert!(String::from_utf8_lossy(&out.stderr)
-        .contains("se cierra solo cuando su objeto llega a su fin"));
+    ));
     assert_eq!(
         mensajes(inbox, "claude"),
-        antes,
-        "el rechazo escribió un mensaje"
+        antes + 1,
+        "la respuesta no llegó"
     );
-    assert_eq!(abiertos(inbox).len(), 2);
+    assert_eq!(abiertos(inbox), vec![("PM-x".to_string(), sin.clone())]);
 
-    // Sin objeto: la respuesta sí cierra.
+    // Sin objeto: la respuesta también cierra.
     id_of(&send(
         inbox,
         "PM-x",
@@ -365,7 +360,7 @@ fn respuesta_al_po_sobre_encargo_con_objeto_se_rechaza() {
         "[respuesta] revisado",
         Some(&sin),
     ));
-    assert_eq!(abiertos(inbox).len(), 1);
+    assert!(abiertos(inbox).is_empty());
 }
 
 #[test]

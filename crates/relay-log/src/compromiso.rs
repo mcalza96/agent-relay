@@ -11,7 +11,9 @@
 //! integrated or dropped: a launch, a delivery, a discard or a dev that ended
 //! without delivering is progress ([`Movimiento::Avance`]), which moves the
 //! watermark and restarts the quiet clock, never an end (owner 2026-12-12:
-//! «para que no se rindan»). One open `ticket:` commitment per holder.
+//! «para que no se rindan»). One open `ticket:` commitment per holder: a
+//! further `[encargo]` on the same object opens only its own object-less
+//! message row, which `--re` closes (RE-ENCARGO-CON-OBJETO).
 //! `relay avisos pasar` closes the done rows and reminds and escalates the
 //! quiet ones (`relay_avisos::compromiso`). No message text is parsed beyond
 //! the label the sender command already validates.
@@ -181,8 +183,11 @@ pub fn por_resultado<'a>(para: &str, de: &str, objeto: Option<&'a str>) -> Optio
     objeto?.strip_prefix("ticket:")
 }
 
-/// Open the obligation for a delivered `[encargo]`; a resend is a no-op, and
-/// so is a second `ticket:` commitment for a holder that already owes it.
+/// Open the obligation for a delivered `[encargo]`; a resend is a no-op.
+/// A holder owes one `ticket:` commitment per object: when it already owes
+/// the object, the new message still gets its own object-less row (its own
+/// obligation), so `--re` can close that message without touching the
+/// per-object commitment, which only the object's outcome closes.
 pub fn abrir(
     base: &Connection,
     para: &str,
@@ -200,6 +205,7 @@ pub fn abrir(
         Some(Some((_, n, None))) => lookup_head(base, &n.to_string())?,
         Some(None) | None => None,
     };
+    let mut objeto_fila = objeto;
     if por_resultado(para, de, objeto).is_some() {
         let ya: bool = base.query_row(
             "SELECT EXISTS(SELECT 1 FROM compromiso
@@ -208,13 +214,14 @@ pub fn abrir(
             |f| f.get(0),
         )?;
         if ya {
-            return Ok(());
+            objeto_fila = None;
         }
     }
+    let head_fila = if objeto_fila.is_some() { head } else { None };
     base.execute(
         "INSERT OR IGNORE INTO compromiso(para, id, de, abierta_ts, objeto, desde, head)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![para, id, de, ts, objeto, desde, head],
+        params![para, id, de, ts, objeto_fila, desde, head_fila],
     )?;
     Ok(())
 }

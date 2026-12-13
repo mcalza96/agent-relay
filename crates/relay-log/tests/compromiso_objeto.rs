@@ -494,13 +494,32 @@ fn one_ticket_commitment_per_holder_and_an_answer_never_closes_it() {
         .into_iter()
         .map(|e| e.id)
         .collect();
-    assert_eq!(ids, ["M-1", "M-3"]);
+    // RE-ENCARGO-CON-OBJETO: one per-object commitment per holder (only
+    // M-1 carries the object for PM-r), but the deduped message still gets
+    // its own object-less row so `--re` can close that message alone.
+    assert_eq!(ids, ["M-1", "M-2", "M-3"]);
+    assert_eq!(uno(&db, "M-2").objeto, None);
 
     assert!(
         relay_log::compromiso::responder(&db, "PM-r", "M-1", "respuesta M-9 en x", TS)
             .expect("answer")
     );
     assert_eq!(uno(&db, "M-1").progreso_ts.as_deref(), Some(TS));
+
+    // Answering the deduped message closes only that message row; the
+    // per-object commitment (M-1) stays open until the object's outcome.
+    assert!(
+        relay_log::compromiso::responder(&db, "PM-r", "M-2", "respuesta M-10 en x", TS)
+            .expect("answer")
+    );
+    assert_eq!(
+        abiertos(&db)
+            .expect("rows")
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect::<Vec<_>>(),
+        ["M-1", "M-3"]
+    );
 
     abrir(&db, "PM-r", "M-4", "claude", TS, None).expect("question");
     assert!(

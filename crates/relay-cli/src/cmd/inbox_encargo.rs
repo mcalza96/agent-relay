@@ -3,10 +3,13 @@
 //!
 //! Before writing, `--re M-NNN` must name an `[encargo]` still open for the
 //! sender and `--objeto` must be `pr:[<repo>#]<N>[@<head>]|ticket:ID` on a
-//! message that opens one (fail-closed). After delivery the answered row
-//! closes (a `ticket:` commitment only records progress: its outcome closes
-//! it) and a new obligation opens its own, with its object (declared, or
-//! implied by a `dev-<TICKET>` sender) and watermark.
+//! message that opens one (fail-closed). There is one resolution route for
+//! every `--re`, with or without an object: after delivery
+//! `compromiso::responder` closes the answered message row (a `ticket:`
+//! per-object commitment only records progress: its outcome closes it, and
+//! a further encargo on the same object carries its own object-less row).
+//! A new obligation opens its own, with its object (declared, or implied
+//! by a `dev-<TICKET>` sender) and watermark.
 
 use relay_notify::mailbox::{SendRequest, SendResult};
 use std::path::Path;
@@ -127,25 +130,11 @@ pub fn validar(
     };
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).map_err(|e| e.to_string())?;
     let fila = relay_log::compromiso::obtener(&base, req.sender, id).map_err(|e| e.to_string())?;
-    let Some(fila) = fila else {
+    if fila.is_none() {
         return Err(format!(
             "--re {id}: no open obligation {id} owed by {}",
             req.sender
         ));
-    };
-    if relay_avisos::ruteo::etiqueta(req.text) == "respuesta" && !to.starts_with("PM-") {
-        // A dev's question about its own ticket is answered like any question.
-        let solo = fila.objeto.as_deref().filter(|o| {
-            relay_log::compromiso::pr_de_objeto(o).is_some()
-                || relay_log::compromiso::por_resultado(&fila.para, &fila.de, Some(o)).is_some()
-        });
-        if let Some(objeto) = solo {
-            return Err(format!(
-                "--re {id}: se cierra solo cuando su objeto llega a su fin (un ticket integrado \
-                 o dropped, una PR con head nuevo, mergeada o cerrada); no respondas \
-                 (tiene objeto {objeto})"
-            ));
-        }
     }
     Ok(())
 }
