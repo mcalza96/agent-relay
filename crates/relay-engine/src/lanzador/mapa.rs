@@ -4,7 +4,8 @@
 //! ticket is registered, printed for whoever wrote its `## Files`.
 //!
 //! The core names no tool: the command template comes from config and its
-//! placeholders (`{titulo}`, `{worktree}`, `{proyecto}`, `{files}`) become
+//! placeholders (`{titulo}`, `{worktree}`, `{proyecto}`, `{files}` and,
+//! for the post-compaction map, `{principal}`) become
 //! whole argv entries, never a shell string. `{proyecto}` is the project
 //! checkout (where a checkout-wide index lives), unlike `{worktree}`, the
 //! per-request tree that usually has none. Fail-open: a missing table, a missing
@@ -17,7 +18,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use relay_config::proyecto::MapaCfg;
+use relay_config::proyecto::{MapaCfg, StrOLista};
 
 /// Longest map body kept in the prompt, in chars, when the table omits it.
 pub const MAX_CHARS: u64 = 4000;
@@ -32,7 +33,9 @@ pub struct Medicion {
     pub proveedor: String,
     /// Map chars kept in the prompt (zero when omitted).
     pub chars: usize,
-    /// Why the map was omitted (`None` when included).
+    /// Why the map (or, for a partly delivered post-compaction map,
+    /// its first omitted command) was omitted (`None` when everything
+    /// asked for was included).
     pub motivo: Option<&'static str>,
     /// Wall time of the whole attempt, in milliseconds.
     pub ms: u128,
@@ -125,7 +128,8 @@ pub fn partir(comando: &str) -> Vec<String> {
 
 /// Program plus argv with every placeholder replaced by whole values;
 /// `None` without a program. `{file}` is replaced only when `file` is
-/// given (the per-file alta runs); otherwise it stays literal.
+/// given (the per-file alta runs) and `{principal}` only when `principal`
+/// is given (the post-compaction runs); otherwise each stays literal.
 fn sustituir(
     comando: &str,
     titulo: &str,
@@ -133,6 +137,7 @@ fn sustituir(
     proyecto: &str,
     files: &[String],
     file: Option<&str>,
+    principal: Option<&str>,
 ) -> Option<(String, Vec<String>)> {
     let mut partes = partir(comando).into_iter();
     let programa = partes.next().filter(|p| !p.is_empty())?;
@@ -144,8 +149,12 @@ fn sustituir(
                 .replace("{worktree}", worktree)
                 .replace("{proyecto}", proyecto)
                 .replace("{files}", &unidos);
-            match file {
+            let p = match file {
                 Some(file) => p.replace("{file}", file),
+                None => p,
+            };
+            match principal {
+                Some(principal) => p.replace("{principal}", principal),
                 None => p,
             }
         })
@@ -164,7 +173,29 @@ pub fn argv(
     proyecto: &str,
     files: &[String],
 ) -> Option<(String, Vec<String>)> {
-    sustituir(comando, titulo, worktree, proyecto, files, None)
+    sustituir(comando, titulo, worktree, proyecto, files, None, None)
+}
+
+/// Program plus argv for one post-compaction run: the launch
+/// placeholders plus `{principal}` (the changed file with the most
+/// changed lines), all replaced by whole values; `None` without a
+/// program.
+fn argv_compactacion(
+    comando: &str,
+    worktree: &str,
+    proyecto: &str,
+    files: &[String],
+    principal: &str,
+) -> Option<(String, Vec<String>)> {
+    sustituir(
+        comando,
+        "",
+        worktree,
+        proyecto,
+        files,
+        None,
+        Some(principal),
+    )
 }
 
 /// Wait for `hijo` until `tope`, draining both pipes on threads while the
@@ -385,14 +416,109 @@ pub fn archivos_cambiados(worktree: &Path, base: &str) -> Vec<String> {
     archivos
 }
 
+/// Changed-line counts (added + deleted) per file over one git range
+/// (`git diff --numstat <args>`); a binary file counts 0, a git failure
+/// yields nothing (fail-open is the caller's job).
+fn conteos_numstat(worktree: &Path, args: &[&str]) -> Vec<(String, u64)> {
+    let salida = Command::new("git")
+        .args(["-C", &worktree.to_string_lossy()])
+        .args(args)
+        .stdin(Stdio::null())
+        .output();
+    let Ok(salida) = salida else {
+        return Vec::new();
+    };
+    if !salida.status.success() {
+        return Vec::new();
+    }
+    let numero = |campo: &str| -> u64 { campo.trim().parse().unwrap_or(0) };
+    let mut conteos = Vec::new();
+    for linea in String::from_utf8_lossy(&salida.stdout).lines() {
+        let mut campos = linea.splitn(3, '\t');
+        let (Some(agregadas), Some(borradas), Some(ruta)) =
+            (campos.next(), campos.next(), campos.next())
+        else {
+            continue;
+        };
+        let ruta = ruta.trim().to_string();
+        if !ruta.is_empty() {
+            conteos.push((ruta, numero(agregadas) + numero(borradas)));
+        }
+    }
+    conteos
+}
+
+/// Untracked (not ignored) file names in `worktree`; empty on any git
+/// failure (fail-open is the caller's job).
+fn nombres_sin_seguir(worktree: &Path) -> Vec<String> {
+    let salida = Command::new("git")
+        .args(["-C", &worktree.to_string_lossy()])
+        .args(["ls-files", "--others", "--exclude-standard"])
+        .stdin(Stdio::null())
+        .output();
+    let Ok(salida) = salida else {
+        return Vec::new();
+    };
+    if !salida.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&salida.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// The changed file with the most changed lines against `base`
+/// (MAPA-COMPACTACION-MCVIEW `{principal}`): the same sources
+/// [`archivos_cambiados`] unions — committed diff (`{base}...HEAD`),
+/// then uncommitted tracked changes (`HEAD`), then untracked files
+/// counted by their line count — summed per file; ties break
+/// alphabetically. Empty when nothing changed.
+fn archivo_principal(worktree: &Path, base: &str, archivos: &[String]) -> String {
+    let mut conteos: std::collections::BTreeMap<String, u64> =
+        archivos.iter().map(|a| (a.clone(), 0)).collect();
+    for args in [
+        vec!["diff", "--numstat", &format!("{base}...HEAD")],
+        vec!["diff", "--numstat", "HEAD"],
+    ] {
+        for (ruta, lineas) in conteos_numstat(worktree, &args) {
+            if let Some(total) = conteos.get_mut(&ruta) {
+                *total += lineas;
+            }
+        }
+    }
+    for ruta in nombres_sin_seguir(worktree) {
+        if conteos.contains_key(&ruta) {
+            let lineas = std::fs::read(worktree.join(&ruta))
+                .map(|bytes| String::from_utf8_lossy(&bytes).lines().count() as u64)
+                .unwrap_or(0);
+            if let Some(total) = conteos.get_mut(&ruta) {
+                *total += lineas;
+            }
+        }
+    }
+    let mut mejor: Option<(&String, u64)> = None;
+    for (ruta, lineas) in &conteos {
+        if mejor.is_none_or(|(_, mejor_lineas)| *lineas > mejor_lineas) {
+            mejor = Some((ruta, *lineas));
+        }
+    }
+    mejor.map_or_else(String::new, |(ruta, _)| ruta.clone())
+}
+
 /// The post-compaction map section body (MAPA-COMPACTACION): the
-/// `[mapa] compactacion` command over the worktree's changed files,
-/// cut to `max_chars`, under `## Mapa de lo que ya cambiaste`. Fail-open
-/// like [`generar`]: no config, no `compactacion` key, no changed
-/// files, a missing program, a failure, a timeout or an empty output
-/// all return `None` with the motive in the measurement, and the
-/// anchor reinjection proceeds exactly as without it. Never waits past
-/// `timeout_s`.
+/// `[mapa] compactacion` command(s) over the worktree's changed files,
+/// cut to a shared `max_chars`/`timeout_s` total, under
+/// `## Mapa de lo que ya cambiaste`. One command (a single string) keeps
+/// the original behaviour; a list runs every command in order, each
+/// stdout in its own block, fail-open per command (a failure omits only
+/// that block). Fail-open like [`generar`]: no config, no
+/// `compactacion` key, no changed files, a missing program, a failure,
+/// a timeout or an empty output all return `None` with the motive in
+/// the measurement (a partly delivered map names the first omitted
+/// command's motive there too), and the anchor reinjection proceeds
+/// exactly as without it. Never waits past the shared `timeout_s`.
 #[must_use]
 pub fn tras_compactar(
     cfg: Option<&MapaCfg>,
@@ -415,31 +541,86 @@ pub fn tras_compactar(
     let Some(cfg) = cfg else {
         return (None, fin("-", 0, Some("sin-config"), Vec::new()));
     };
-    let Some(comando) = cfg.compactacion.as_deref().filter(|s| !s.trim().is_empty()) else {
+    let comandos: Vec<String> = match &cfg.compactacion {
+        Some(StrOLista::Texto(texto)) => vec![texto.clone()],
+        Some(StrOLista::Lista(lista)) => lista.clone(),
+        None => Vec::new(),
+    }
+    .into_iter()
+    .filter(|s| !s.trim().is_empty())
+    .collect();
+    if comandos.is_empty() {
         return (None, fin("-", 0, Some("sin-config"), Vec::new()));
-    };
+    }
     let archivos = archivos_cambiados(worktree, base);
     if archivos.is_empty() {
         return (None, fin("-", 0, Some("sin-diff"), archivos));
     }
-    let Some((programa, args)) = argv(comando, "", &wt, &proyecto.to_string_lossy(), &archivos)
-    else {
-        return (None, fin("-", 0, Some("vacio"), archivos));
-    };
-    let tope = Duration::from_secs(cfg.timeout_s.max(1));
+    let principal = archivo_principal(worktree, base, &archivos);
+    let proyecto_txt = proyecto.to_string_lossy().to_string();
+    let tope_total = Duration::from_secs(cfg.timeout_s.max(1));
     let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
-    match correr(&programa, &args, &wt, tope) {
-        Ok(salida) => {
-            let recorte: String = salida.chars().take(max).collect();
-            if recorte.trim().is_empty() {
-                return (None, fin(&programa, 0, Some("vacio"), archivos));
+    let mut cuerpo = String::new();
+    let mut proveedores: Vec<String> = Vec::new();
+    let mut motivo_omision: Option<&'static str> = None;
+    let mut exitos = 0_usize;
+    for comando in &comandos {
+        let restante = tope_total.checked_sub(inicio.elapsed());
+        let Some(restante) = restante.filter(|d| !d.is_zero()) else {
+            if motivo_omision.is_none() {
+                motivo_omision = Some("timeout");
             }
-            let chars = recorte.chars().count();
-            let seccion = format!("## Mapa de lo que ya cambiaste\n\n{recorte}");
-            (Some(seccion), fin(&programa, chars, None, archivos))
+            break;
+        };
+        let Some((programa, args)) =
+            argv_compactacion(comando, &wt, &proyecto_txt, &archivos, &principal)
+        else {
+            if motivo_omision.is_none() {
+                motivo_omision = Some("vacio");
+            }
+            continue;
+        };
+        proveedores.push(programa.clone());
+        match correr(&programa, &args, &wt, restante) {
+            Ok(salida) => {
+                let bloque = salida.trim();
+                if bloque.is_empty() {
+                    if motivo_omision.is_none() {
+                        motivo_omision = Some("vacio");
+                    }
+                    continue;
+                }
+                exitos += 1;
+                let separador = if cuerpo.is_empty() { "" } else { "\n\n" };
+                let disponible = max.saturating_sub(cuerpo.chars().count());
+                let trozo: String = format!("{separador}{bloque}")
+                    .chars()
+                    .take(disponible)
+                    .collect();
+                cuerpo.push_str(&trozo);
+            }
+            Err(motivo) => {
+                if motivo_omision.is_none() {
+                    motivo_omision = Some(motivo);
+                }
+            }
         }
-        Err(motivo) => (None, fin(&programa, 0, Some(motivo), archivos)),
     }
+    let proveedor = if proveedores.is_empty() {
+        "-".to_string()
+    } else {
+        proveedores.join(",")
+    };
+    if exitos == 0 || cuerpo.trim().is_empty() {
+        let motivo = motivo_omision.unwrap_or("vacio");
+        return (None, fin(&proveedor, 0, Some(motivo), archivos));
+    }
+    let chars = cuerpo.chars().count();
+    let seccion = format!("## Mapa de lo que ya cambiaste\n\n{cuerpo}");
+    (
+        Some(seccion),
+        fin(&proveedor, chars, motivo_omision, archivos),
+    )
 }
 
 /// One line per post-compaction attempt in the tick log: session,
@@ -449,6 +630,7 @@ pub fn tras_compactar(
 pub fn registrar_compactacion(root: &Path, sesion: &str, medicion: &Medicion) {
     let proveedor: String = medicion
         .proveedor
+        .replace(',', "-")
         .chars()
         .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
         .collect();
@@ -467,14 +649,20 @@ pub fn registrar_compactacion(root: &Path, sesion: &str, medicion: &Medicion) {
                 .replace(',', "-")
         })
         .collect();
-    let linea = match medicion.motivo {
-        None => format!(
+    let linea = match (medicion.motivo, medicion.chars > 0) {
+        (None, _) => format!(
             "mapa-compactacion sesion={sesion} proveedor={proveedor} archivos={} chars={} ms={}",
             archivos.join(","),
             medicion.chars,
             medicion.ms
         ),
-        Some(motivo) => format!(
+        (Some(motivo), true) => format!(
+            "mapa-compactacion sesion={sesion} proveedor={proveedor} archivos={} chars={} motivo={motivo} ms={}",
+            archivos.join(","),
+            medicion.chars,
+            medicion.ms
+        ),
+        (Some(motivo), false) => format!(
             "mapa-compactacion omitido sesion={sesion} proveedor={proveedor} archivos={} motivo={motivo} ms={}",
             archivos.join(","),
             medicion.ms
@@ -502,6 +690,7 @@ fn argv_alta(
         proyecto,
         files,
         Some(file.unwrap_or("")),
+        None,
     )
 }
 

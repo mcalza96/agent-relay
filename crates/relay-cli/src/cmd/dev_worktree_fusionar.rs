@@ -10,11 +10,11 @@ use crate::args::tomar;
 use relay_engine::merge_cadena::{
     base_inicial, fusionar, puerta_completa, turno, Fin, Mundo, Paso, Puerta, PuertaMerge, Turno,
 };
-use relay_git::arbol::GitCli;
+use relay_git::arbol::{Git, GitCli};
 use relay_git::fusion::{traer_main, VistaPr};
 use relay_git::github::{pulls, GhCli};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 struct Real {
@@ -154,6 +154,45 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
+/// Whether `a` and `b` name the same commit (an abbreviated `--head`
+/// resolves to the row's full sha, never the other way round silently).
+fn mismo_head(project: &Path, a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let resuelve = |x: &str| {
+        GitCli
+            .correr(
+                project,
+                &["rev-parse", "--verify", &format!("{x}^{{commit}}")],
+            )
+            .map(|s| s.trim().to_string())
+    };
+    matches!((resuelve(a), resuelve(b)), (Ok(x), Ok(y)) if x == y)
+}
+
+/// The typed walk of a manual merge over its judged head: `Firmada{head}`
+/// (when uncovered) + `EncoladaMerge` before the push, `Mergeada` after
+/// GitHub confirms it, so the recorded merge names the fused head — the
+/// same walk `encolar_merge` records. Without an event store it is a no-op.
+fn registrar_eventos(root: &Path, numero: u64, head: &str, mergeada: bool) -> Result<(), String> {
+    let en = relay_engine::consumidor::ahora_iso();
+    if mergeada {
+        relay_engine::cohorte_eventos::registrar(
+            root,
+            numero,
+            "fusionar",
+            &en,
+            |pedido, actor, en| relay_core::evento::Evento::Mergeada { pedido, actor, en },
+        )?;
+    } else {
+        relay_engine::cohorte_eventos::registrar_firmada_y_encolada(
+            root, numero, head, "fusionar", &en,
+        )?;
+    }
+    Ok(())
+}
+
 fn ejecutar(args: &[String]) -> Result<Fin, (i32, String)> {
     let need = |n: &str| tomar(args, n).ok_or((2, format!("falta {n}")));
     let dos = |e: String| (2, e);
@@ -175,12 +214,49 @@ fn ejecutar(args: &[String]) -> Result<Fin, (i32, String)> {
         Ok(relay_gate::borrados::Salida::Rechazo(t)) | Err(t) => return Err((2, t)),
     }
     let gestion = relay_config::gestion_declarada(&project);
+    let fila = tomar(args, "--fila");
+    // The row's head is the head that was judged and queued: a manual
+    // `--head` over another commit is not that merge, however it is signed.
+    if let Some(id) = fila.as_deref() {
+        let filas = relay_gate::cola_io::leer(&gestion).unwrap_or_default();
+        if let Some(f) = filas
+            .iter()
+            .find(|f| f.id == id)
+            .and_then(|f| f.head.clone().or_else(|| f.sha.clone()))
+            .filter(|h| !h.is_empty())
+        {
+            if !mismo_head(&project, &f, &head) {
+                return Err((
+                    2,
+                    format!(
+                        "--fila {id} tiene head {f} y --head pide {head}: \
+                         no se fusiona un head distinto al de la fila"
+                    ),
+                ));
+            }
+        }
+    }
+    // Judge the head to be merged with the same `juzgar` as `mergear`, over
+    // `--head` itself: a queue row already judged is no excuse for merging
+    // an unsigned head by hand. The refusal is the exact recipe, exit 2.
+    let root = gestion.join("inbox");
+    relay_engine::firma_nativa::juzgar(&relay_engine::firma_nativa::Juicio {
+        project: &project,
+        root: &root,
+        gestion: &gestion,
+        pr: numero,
+        sha: &head,
+        ui: None,
+        git: &GitCli,
+    })
+    .map_err(dos)?;
+    registrar_eventos(&root, numero, &head, false).map_err(dos)?;
     let real = Real {
         tool: crate::raiz::raiz_repo().unwrap_or_else(|| project.clone()),
         project: project.clone(),
         gestion: gestion.clone(),
         numero,
-        fila: tomar(args, "--fila"),
+        fila,
         ticket: tomar(args, "--ticket"),
         tope: Duration::from_secs_f64(config.topes.gate_tope_s.max(0.0)),
         candados_ok: motivo,
@@ -199,6 +275,7 @@ fn ejecutar(args: &[String]) -> Result<Fin, (i32, String)> {
     let fin = fusionar(&GitCli, &paso, base, &real).map_err(dos)?;
     if let Fin::Empujado(_) = fin {
         relay_git::confirm_merged(&GhCli, &project, numero).map_err(dos)?;
+        registrar_eventos(&root, numero, &head, true).map_err(dos)?;
     }
     Ok(fin)
 }

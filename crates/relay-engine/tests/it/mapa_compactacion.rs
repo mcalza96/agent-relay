@@ -27,17 +27,33 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 fn config(compactacion: Option<&str>) -> MapaCfg {
-    MapaCfg {
-        comando: "true".to_string(),
-        consulta: None,
-        racha: 6,
-        alta: None,
-        duplicados: None,
-        preparar: Vec::new(),
-        compactacion: compactacion.map(str::to_string),
-        max_chars: 4000,
-        timeout_s: 10,
-    }
+    // Built from TOML like `config_toml` below (a single string is the
+    // pre-list shape): this file compiles on `main`, where the list
+    // tests fail by assertion on the result instead of not compiling.
+    let linea = compactacion
+        .map(|s| format!("compactacion = \"{s}\"\n"))
+        .unwrap_or_default();
+    config_toml_texto(&linea, 4000, 10).expect("la config de prueba parsea")
+}
+
+/// `[mapa]` from TOML text, `None` when it does not parse (on `main` a
+/// list `compactacion` does not parse, so the new tests below fail by
+/// assertion on the missing section, not by a compile/import error).
+fn config_toml(compactacion: &str, max_chars: u64, timeout_s: u64) -> Option<MapaCfg> {
+    config_toml_texto(
+        &format!("compactacion = {compactacion}\n"),
+        max_chars,
+        timeout_s,
+    )
+}
+
+fn config_toml_texto(linea: &str, max_chars: u64, timeout_s: u64) -> Option<MapaCfg> {
+    let texto = format!(
+        "[mapa]\ncomando = \"true\"\n{linea}max_chars = {max_chars}\ntimeout_s = {timeout_s}\n"
+    );
+    relay_config::proyecto::desde_texto(&texto, Path::new("proyecto.toml"))
+        .ok()
+        .and_then(|c| c.mapa)
 }
 
 /// A repo whose base commit holds `a.rs`/`b.rs`, then `a.rs` committed on
@@ -142,4 +158,140 @@ fn without_compactacion_or_program_nothing_is_added_and_anchor_stands() {
         Some(false)
     ));
     assert!(!debe_traer_ancla(&registro, "PM-x", "ses-1", &h, None));
+}
+
+#[test]
+fn lista_de_dos_comandos_trae_los_dos_bloques_en_orden() {
+    let d = tempfile::tempdir().unwrap();
+    let (wt, base) = repo(d.path());
+    let cfg = config_toml(
+        "[\"echo PRIMERO {files}\", \"echo SEGUNDO {principal}\"]",
+        4000,
+        10,
+    );
+    let (seccion, medicion) = mapa::tras_compactar(cfg.as_ref(), &wt, &wt, &base);
+    assert!(
+        seccion.is_some(),
+        "con dos comandos la seccion existe: {seccion:?}"
+    );
+    let cuerpo = seccion.unwrap_or_default();
+    assert!(
+        cuerpo.starts_with("## Mapa de lo que ya cambiaste"),
+        "{cuerpo}"
+    );
+    assert!(cuerpo.contains("PRIMERO a.rs b.rs"), "{cuerpo}");
+    // {principal} en empate (2 lineas cada uno) desempata alfabetico.
+    assert!(cuerpo.contains("SEGUNDO a.rs"), "{cuerpo}");
+    let primero = cuerpo.find("PRIMERO").unwrap_or(usize::MAX);
+    let segundo = cuerpo.find("SEGUNDO").unwrap_or(usize::MAX);
+    assert!(
+        primero < segundo,
+        "los bloques van en el orden de la lista: {cuerpo}"
+    );
+    assert_eq!(medicion.motivo, None);
+    assert_eq!(
+        medicion.archivos,
+        vec!["a.rs".to_string(), "b.rs".to_string()]
+    );
+}
+
+#[test]
+fn si_el_primer_comando_falla_el_segundo_igual_aparece() {
+    let d = tempfile::tempdir().unwrap();
+    let (wt, base) = repo(d.path());
+    let cfg = config_toml(
+        "[\"relay-no-existe-xyz {files}\", \"echo SEGUNDO {files}\"]",
+        4000,
+        10,
+    );
+    let (seccion, medicion) = mapa::tras_compactar(cfg.as_ref(), &wt, &wt, &base);
+    assert!(
+        seccion.is_some(),
+        "fail-open por comando: el segundo aparece pese al primero roto: {seccion:?}"
+    );
+    let cuerpo = seccion.unwrap_or_default();
+    assert!(cuerpo.contains("SEGUNDO a.rs b.rs"), "{cuerpo}");
+    assert_eq!(medicion.motivo, Some("sin-programa"));
+    assert_eq!(medicion.proveedor, "relay-no-existe-xyz,echo");
+}
+
+#[test]
+fn principal_elige_mas_lineas_cambiadas_y_desempata_alfabetico() {
+    let d = tempfile::tempdir().unwrap();
+    let (wt, base) = repo(d.path());
+    let cfg = config_toml("\"echo PRINCIPAL {principal}\"", 4000, 10);
+    // repo(): a.rs committed (+1/-1) y b.rs sin commitear (+1/-1):
+    // empate a 2 lineas cambiadas -> orden alfabetico, a.rs.
+    let (seccion, _) = mapa::tras_compactar(cfg.as_ref(), &wt, &wt, &base);
+    assert!(
+        seccion
+            .as_deref()
+            .is_some_and(|c| c.contains("PRINCIPAL a.rs")),
+        "en empate manda el alfabetico: {seccion:?}"
+    );
+    // b.rs pasa a 5 lineas en el worktree (+4/-0 sobre HEAD): gana.
+    std::fs::write(wt.join("b.rs"), "b1\nb2\nb3\nb4\nb5\n").unwrap();
+    let (seccion, _) = mapa::tras_compactar(cfg.as_ref(), &wt, &wt, &base);
+    assert!(
+        seccion
+            .as_deref()
+            .is_some_and(|c| c.contains("PRINCIPAL b.rs")),
+        "el archivo con mas lineas cambiadas es el principal: {seccion:?}"
+    );
+}
+
+#[test]
+fn timeout_es_total_un_comando_sin_tiempo_se_omite_con_motivo() {
+    let d = tempfile::tempdir().unwrap();
+    let (wt, base) = repo(d.path());
+    // El primero consume todo el presupuesto (1 s): el segundo nunca
+    // corre, sin pasar el tope total.
+    let cfg = config_toml("[\"sleep 3\", \"echo SEGUNDO {files}\"]", 4000, 1);
+    let (seccion, medicion) = mapa::tras_compactar(cfg.as_ref(), &wt, &wt, &base);
+    assert_eq!(seccion, None, "sin presupuesto el segundo se omite");
+    assert_eq!(medicion.motivo, Some("timeout"));
+    assert!(
+        medicion.ms < 2500,
+        "el tope es total, no por comando: {} ms",
+        medicion.ms
+    );
+    // El primero termina al tiro y el segundo no cabe en el resto: su
+    // bloque se omite con motivo timeout y el primero igual aparece.
+    let cfg = config_toml("[\"echo PRIMERO {files}\", \"sleep 3\"]", 4000, 1);
+    let (seccion, medicion) = mapa::tras_compactar(cfg.as_ref(), &wt, &wt, &base);
+    assert!(
+        seccion
+            .as_deref()
+            .is_some_and(|c| c.contains("PRIMERO a.rs b.rs")),
+        "el primer bloque aparece: {seccion:?}"
+    );
+    assert_eq!(medicion.motivo, Some("timeout"));
+    assert!(
+        medicion.ms < 2500,
+        "el segundo comando no pasa el tope total: {} ms",
+        medicion.ms
+    );
+}
+
+#[test]
+fn max_chars_cubre_el_total_no_cada_comando() {
+    let d = tempfile::tempdir().unwrap();
+    let (wt, base) = repo(d.path());
+    let cfg = config_toml(
+        "[\"echo AAAAAAAAAAAAAAAAAAAA\", \"echo BBBBBBBBBBBBBBBBBBBB\"]",
+        10,
+        10,
+    );
+    let (seccion, medicion) = mapa::tras_compactar(cfg.as_ref(), &wt, &wt, &base);
+    assert!(seccion.is_some(), "la seccion existe: {seccion:?}");
+    let cuerpo = seccion.unwrap_or_default();
+    let bloque = cuerpo
+        .strip_prefix("## Mapa de lo que ya cambiaste\n\n")
+        .unwrap_or(&cuerpo);
+    assert_eq!(
+        bloque.chars().count(),
+        10,
+        "max_chars cubre el total: {cuerpo}"
+    );
+    assert_eq!(medicion.chars, 10);
 }

@@ -250,13 +250,18 @@ pub struct MapaCfg {
     /// lazily in the project checkout. Absent, nothing is prepared.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preparar: Vec<PrepararCfg>,
-    /// `[mapa] compactacion` (MAPA-COMPACTACION): command template with
-    /// `{files}`, `{worktree}` and `{proyecto}` placeholders; its stdout,
-    /// cut to `max_chars`, becomes the `## Mapa de lo que ya cambiaste`
-    /// section injected once after a compaction. Absent changes nothing:
-    /// the anchor reinjection proceeds exactly as without it.
+    /// `[mapa] compactacion` (MAPA-COMPACTACION): command template(s) with
+    /// `{files}`, `{worktree}`, `{proyecto}` and `{principal}` (the changed
+    /// file with the most changed lines, ties alphabetical) placeholders.
+    /// A single string keeps the original behaviour; a list runs every
+    /// command in order, fail-open per command, under one shared
+    /// `max_chars`/`timeout_s` budget for the total, each stdout cut to
+    /// that budget becoming a block of the `## Mapa de lo que ya cambiaste`
+    /// section injected once after a compaction. Absent (or every entry
+    /// blank) changes nothing: the anchor reinjection proceeds exactly as
+    /// without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compactacion: Option<String>,
+    pub compactacion: Option<StrOLista>,
     /// Longest map body kept (in the prompt, or printed at alta in total),
     /// in chars (4000 when absent).
     #[serde(default = "mapa_max_chars")]
