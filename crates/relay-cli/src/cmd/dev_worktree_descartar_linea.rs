@@ -29,15 +29,11 @@ fn integrado(v: &Value) -> bool {
 
 /// Discards `nombre`. Returns the retired line record.
 pub fn descartar(root: &Path, nombre: &str, motivo: &str) -> Result<Value, String> {
-    let ruta = relay_request::lineas::ruta(root, nombre)?;
-    if !ruta.is_file() {
-        return Err(format!("la línea {nombre} no existe"));
-    }
+    relay_request::lineas::ruta(root, nombre)?;
+    let primera = relay_request::lineas::leer(root, nombre)
+        .map_err(|_| format!("la línea {nombre} no existe"))?;
     if !motivo.trim().is_empty() {
-        let ln: Value = std::fs::read_to_string(&ruta)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .ok_or_else(|| format!("registro de la línea {nombre} ilegible"))?;
+        let ln = primera;
         if PathBuf::from(texto(&ln, "directory")).exists() {
             en_linea(&ln)?;
         }

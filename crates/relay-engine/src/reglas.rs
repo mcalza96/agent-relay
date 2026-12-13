@@ -21,7 +21,7 @@ pub trait Mundo {
     fn tope_detenido_s(&self, proyecto: &str) -> f64;
     /// `gate_tope_s` of the project.
     fn tope_gate_s(&self, proyecto: &str) -> f64;
-    /// The line record (`.lineas/<name>.json`), if any.
+    /// The line record (event-store row since FUENTE-UNICA-S8), if any.
     fn linea(&self, nombre: &str) -> Option<Value>;
     /// Does `directorio` exist?
     fn existe(&self, directorio: &str) -> bool;

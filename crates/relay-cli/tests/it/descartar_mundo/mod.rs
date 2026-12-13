@@ -216,6 +216,6 @@ pub fn con_linea(m: &mut Mundo, otros: &[Value]) {
 }
 
 pub fn linea(m: &Mundo) -> Value {
-    let t = std::fs::read_to_string(m.root.join(".lineas").join("x.json")).unwrap();
-    serde_json::from_str(&t).unwrap()
+    // FUENTE-UNICA-S8: the record lives in eventos.db.
+    relay_request::lineas::leer(&m.root, "x").unwrap()
 }

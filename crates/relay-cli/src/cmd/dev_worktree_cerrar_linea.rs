@@ -51,12 +51,9 @@ fn muertos_del_harness(root: &Path, nombre: &str, project: &Path) -> BTreeMap<St
     muertos
 }
 
-fn escribir(ruta: &Path, datos: &Value) -> Result<(), String> {
-    let mut tmp = ruta.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let texto = serde_json::to_string(datos).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, texto).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, ruta).map_err(|e| e.to_string())
+fn escribir(root: &Path, datos: &Value) -> Result<(), String> {
+    // FUENTE-UNICA-S8: the line record lives in eventos.db.
+    relay_log::lineas::record_at(root, datos).map_err(|e| e.to_string())
 }
 
 /// Closes line `nombre` at the integrated `integrado`. Returns the line record
@@ -68,8 +65,8 @@ pub fn cerrar_linea(
     sincroniza: bool,
     pr_head: Option<&str>,
 ) -> Result<Value, String> {
-    let ruta = relay_request::lineas::ruta(root, nombre)?;
-    if !ruta.is_file() {
+    relay_request::lineas::ruta(root, nombre)?;
+    if relay_request::lineas::leer(root, nombre).is_err() {
         return Err(format!("la línea {nombre} no existe"));
     }
     let previo = verificar_integrada(root, nombre, integrado, pr_head)?;
@@ -120,7 +117,7 @@ pub fn cerrar_linea(
             m.insert("sin_integrar".into(), quedan);
             m.insert("vivos".into(), vivos_tras);
         }
-        escribir(&ruta, &actual)?;
+        escribir(root, &actual)?;
         actual
     } else {
         let estado = json!({"closed": sha, "cerrados": cerrados, "sin_integrar": quedan});

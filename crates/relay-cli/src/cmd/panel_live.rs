@@ -357,7 +357,6 @@ fn signature(gestion: &Path) -> Vec<(PathBuf, u128, u64)> {
     add(queue, &|n: &str| {
         n.ends_with(".delivery") || n == "log" || n.ends_with(".json") || n.ends_with(".json.claim")
     });
-    add(gestion.join(".lineas"), &|n: &str| n.ends_with(".json"));
     add(gestion.join(".sesiones"), &|n: &str| n == "gate-cola.jsonl");
     out
 }

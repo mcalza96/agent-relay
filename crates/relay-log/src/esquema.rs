@@ -35,7 +35,11 @@ use crate::Error;
 /// FUENTE-UNICA-S7 raises it to 4 for `buzon_claves`, `aviso_dev` and
 /// `estado_avisos` (the single notice outbox leaves `<pm>.avisos.db`,
 /// `.lanzar/.aviso-dev` and `.sesiones/estado-avisos.jsonl` for the store).
-pub const VERSION_ESQUEMA: i64 = 4;
+/// FUENTE-UNICA-S8 raises it to 5 for the `lineas` table (opened PM lines
+/// leave `.lineas/*.json`) and the generated `modo` column on `eventos`
+/// (the gate mode is a column of the gate event row, not a loose JSON
+/// field readers dig out of `datos`).
+pub const VERSION_ESQUEMA: i64 = 5;
 
 /// Nombre del archivo bajo `<raiz de inbox>/.relay/`.
 pub const NOMBRE_DB: &str = "eventos.db";
@@ -63,6 +67,7 @@ pub const ESQUEMA: &[Objeto] = &[
             Columna("origen", "origen unico"),
             Columna("ticket", "generada ($.ticket o pedido)"),
             Columna("pr", "generada ($.pr)"),
+            Columna("modo", "generada ($.modo, gate rows)"),
         ],
     ),
     Objeto(
@@ -164,6 +169,15 @@ pub const ESQUEMA: &[Objeto] = &[
         ],
     ),
     Objeto(
+        "lineas",
+        "open PM lines (FUENTE-UNICA-S8: replaces .lineas/*.json)",
+        &[
+            Columna("nombre", "line name (PK)"),
+            Columna("datos", "line record in JSON"),
+            Columna("ts", "last update"),
+        ],
+    ),
+    Objeto(
         "v_pedido",
         "linea del pedido",
         &[
@@ -235,7 +249,8 @@ CREATE TABLE IF NOT EXISTS eventos(
   ts TEXT NOT NULL,
   origen TEXT NOT NULL UNIQUE,
   ticket TEXT GENERATED ALWAYS AS (COALESCE(json_extract(datos, '$.ticket'), CASE WHEN instr(pedido, '--') > 0 THEN substr(pedido, 1, instr(pedido, '--') - 1) ELSE pedido END)) STORED,
-  pr INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(datos, '$.pr') AS INTEGER), CAST(json_extract(datos, '$.PrAbierta.pr') AS INTEGER))) STORED
+  pr INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(datos, '$.pr') AS INTEGER), CAST(json_extract(datos, '$.PrAbierta.pr') AS INTEGER))) STORED,
+  modo TEXT GENERATED ALWAYS AS (json_extract(datos, '$.modo')) STORED
 );
 CREATE TABLE IF NOT EXISTS pedidos(
   id TEXT PRIMARY KEY,
@@ -303,6 +318,11 @@ CREATE TABLE IF NOT EXISTS sesiones(
   ts TEXT NOT NULL,
   PRIMARY KEY(sesion, rol)
 );
+CREATE TABLE IF NOT EXISTS lineas(
+  nombre TEXT PRIMARY KEY,
+  datos TEXT NOT NULL,
+  ts TEXT NOT NULL
+);
 ";
 
 /// Indices nuevos (`ticket`/`pr` generadas, `(pedido, ts)`, `(tipo, ts)`)
@@ -312,6 +332,7 @@ CREATE INDEX IF NOT EXISTS idx_eventos_pedido_ts ON eventos(pedido, ts);
 CREATE INDEX IF NOT EXISTS idx_eventos_tipo_ts ON eventos(tipo, ts);
 CREATE INDEX IF NOT EXISTS idx_eventos_ticket ON eventos(ticket);
 CREATE INDEX IF NOT EXISTS idx_eventos_pr ON eventos(pr);
+CREATE INDEX IF NOT EXISTS idx_eventos_modo ON eventos(tipo, modo, ts);
 DROP INDEX IF EXISTS idx_eventos_pedido;
 -- RUST-67: las consultas leen la proyeccion sin barrerla. Cada indice cubre
 -- una consulta (`EXPLAIN QUERY PLAN` en `tests/consultas.rs`): igualdad de
@@ -353,7 +374,8 @@ const DDL_EVENTOS_NUEVA: &str = "CREATE TABLE eventos_nueva(
   ts TEXT NOT NULL,
   origen TEXT NOT NULL UNIQUE,
   ticket TEXT GENERATED ALWAYS AS (COALESCE(json_extract(datos, '$.ticket'), CASE WHEN instr(pedido, '--') > 0 THEN substr(pedido, 1, instr(pedido, '--') - 1) ELSE pedido END)) STORED,
-  pr INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(datos, '$.pr') AS INTEGER), CAST(json_extract(datos, '$.PrAbierta.pr') AS INTEGER))) STORED
+  pr INTEGER GENERATED ALWAYS AS (COALESCE(CAST(json_extract(datos, '$.pr') AS INTEGER), CAST(json_extract(datos, '$.PrAbierta.pr') AS INTEGER))) STORED,
+  modo TEXT GENERATED ALWAYS AS (json_extract(datos, '$.modo')) STORED
 );";
 
 /// Columnas actuales de `tabla`, generadas incluidas (`table_xinfo`).
@@ -372,7 +394,9 @@ fn columnas(base: &Connection, tabla: &str) -> Result<Vec<String>, Error> {
 /// `conectar` no escribe.
 pub(crate) fn migrar(base: &mut Connection) -> Result<(), Error> {
     let cols = columnas(base, "eventos")?;
-    let completa = ["ticket", "pr"].iter().all(|c| cols.iter().any(|x| x == c));
+    let completa = ["ticket", "pr", "modo"]
+        .iter()
+        .all(|c| cols.iter().any(|x| x == c));
     let existe: i64 = base.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'eventos'",
         [],
