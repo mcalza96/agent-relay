@@ -21,7 +21,7 @@
 //!
 //! 1. THE documented exception: `panel_live.rs` — the mtime watcher
 //!    signature (a file *name* changing tells the panel to redraw; it
-//!    never reads receipt state). `reglas.rs` sits in the same group: its
+//!    never reads receipt state). `reglas/stuck.rs` sits in the same group: its
 //!    `.delivery` path is read for mtime only (the clock preference),
 //!    never for content.
 //! 2. Suffix vocabulary and DB-suffix comparisons: `relay-core::legacy`
@@ -65,7 +65,7 @@ const PATTERNS: [&str; 8] = [
 const ALLOWLIST: &[&str] = &[
     // 1. mtime signatures (the documented panel_live exception first).
     "crates/relay-cli/src/cmd/panel_live.rs",
-    "crates/relay-engine/src/reglas.rs",
+    "crates/relay-engine/src/reglas/stuck.rs",
     // 2. Suffix vocabulary and DB-suffix comparisons.
     "crates/relay-core/src/legacy.rs",
     "crates/relay-engine/src/efectos_motor.rs",
