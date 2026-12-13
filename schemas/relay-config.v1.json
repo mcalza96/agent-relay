@@ -228,6 +228,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "preparar": {
+          "description": "`[mapa] preparar` entries (MAPA-PREPARAR): tools to initialize\nlazily in the project checkout. Absent, nothing is prepared.",
+          "items": {
+            "$ref": "#/$defs/PrepararCfg"
+          },
+          "type": "array"
+        },
         "racha": {
           "default": 6,
           "description": "Reads without an edit that trigger `consulta` once per streak\n(6 when absent or zero).",
@@ -241,6 +248,23 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "PrepararCfg": {
+      "additionalProperties": false,
+      "description": "One `[mapa] preparar` entry (MAPA-PREPARAR): `listo` is a path\nrelative to the project whose existence means the tool is\ninitialized; `comando` (program plus argv, never a shell string)\nruns in the project only while `listo` is missing. The core names\nno tool: both strings come from config.",
+      "properties": {
+        "comando": {
+          "default": "",
+          "description": "Initialization command template (program plus arguments).",
+          "type": "string"
+        },
+        "listo": {
+          "default": "",
+          "description": "Relative path whose existence marks the tool ready.",
+          "type": "string"
         }
       },
       "type": "object"

@@ -1,5 +1,7 @@
-//! `relay mapa consulta|racha` (MAPA-EXPLORACION): the exploration map
-//! the shell guard asks for when a dev explores blind.
+//! `relay mapa consulta|racha|preparar` (MAPA-EXPLORACION,
+//! MAPA-PREPARAR): the exploration map
+//! the shell guard asks for when a dev explores blind, and the
+//! on-demand initialization of the project's map tools.
 //!
 //! * `consulta <worktree> --q "<texto>"` runs `[mapa] consulta` of that
 //!   worktree's project config (placeholders `{q}`, `{worktree}`), cuts
@@ -20,13 +22,46 @@ use std::time::Instant;
 
 use crate::args::tomar_o_igual as valor;
 
-/// `relay mapa consulta|racha ...`: always 0 (fail-open, see above).
+/// `relay mapa consulta|racha|preparar ...`: always 0 (fail-open, see above).
 pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("consulta") => consulta(&args[1..]),
         Some("racha") => racha(&args[1..]),
+        Some("preparar") => preparar(&args[1..]),
         _ => 0,
     }
+}
+
+/// Run `[mapa] preparar` for `proyecto` now (MAPA-PREPARAR), printing
+/// one line per attempted entry. Shared by `relay mapa preparar`,
+/// `relay generar` (at the end) — the motor tick uses the hourly
+/// [`relay_engine::mapa::preparar_si_toca`] directly. Always settles:
+/// a missing program or a failed command only narrows the line to
+/// its motive, never the exit code.
+pub(crate) fn preparar_proyecto(proyecto: &std::path::Path) {
+    let cfg = config_mapa(proyecto);
+    let dir = dir_estado();
+    for r in relay_engine::mapa::preparar(cfg.as_ref(), proyecto, &dir) {
+        match &r.motivo {
+            None => println!(
+                "mapa-preparar listo={} proveedor={} ms={}",
+                r.listo, r.proveedor, r.ms
+            ),
+            Some(motivo) => println!(
+                "Mapa: {} falta ({motivo}) proveedor={} ms={}",
+                r.listo, r.proveedor, r.ms
+            ),
+        }
+    }
+}
+
+fn preparar(args: &[String]) -> i32 {
+    let proyecto = args
+        .iter()
+        .find(|a| !a.starts_with('-'))
+        .map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
+    preparar_proyecto(&proyecto);
+    0
 }
 
 /// `[mapa]` of the project at `raiz`; `None` (no config, broken config,
@@ -51,7 +86,7 @@ fn consulta(args: &[String]) -> i32 {
 
 /// State directory of the streaks: `AGENT_RELAY_MAPA_DIR` wins (the
 /// tests pin it), else `~/.agent-relay/mapa-racha`, else the temp dir.
-fn dir_estado() -> PathBuf {
+pub(crate) fn dir_estado() -> PathBuf {
     if let Ok(dir) = std::env::var("AGENT_RELAY_MAPA_DIR") {
         if !dir.trim().is_empty() {
             return PathBuf::from(dir);

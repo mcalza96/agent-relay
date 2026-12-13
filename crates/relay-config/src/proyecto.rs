@@ -186,6 +186,22 @@ pub struct Regla {
     pub ruta: String,
 }
 
+/// One `[mapa] preparar` entry (MAPA-PREPARAR): `listo` is a path
+/// relative to the project whose existence means the tool is
+/// initialized; `comando` (program plus argv, never a shell string)
+/// runs in the project only while `listo` is missing. The core names
+/// no tool: both strings come from config.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PrepararCfg {
+    /// Relative path whose existence marks the tool ready.
+    #[serde(default)]
+    pub listo: String,
+    /// Initialization command template (program plus arguments).
+    #[serde(default)]
+    pub comando: String,
+}
+
 /// `[mapa]`: external commands that map the code (launch map, the
 /// delivery duplicate warning and the ticket-registration map).
 ///
@@ -226,6 +242,10 @@ pub struct MapaCfg {
     /// `sin-config` note in that report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicados: Option<String>,
+    /// `[mapa] preparar` entries (MAPA-PREPARAR): tools to initialize
+    /// lazily in the project checkout. Absent, nothing is prepared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preparar: Vec<PrepararCfg>,
     /// Longest map body kept (in the prompt, or printed at alta in total),
     /// in chars (4000 when absent).
     #[serde(default = "mapa_max_chars")]

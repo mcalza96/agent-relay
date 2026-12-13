@@ -303,7 +303,29 @@ pub fn estado(args: &[String]) -> i32 {
         gestion.to_string_lossy().into_owned(),
         "--buzon".to_string(),
         buzon,
-    ])
+    ]);
+    // MAPA-PREPARAR §4: the technical role sees, after its section,
+    // one `Mapa: <listo> falta (<motivo>)` line per map tool still
+    // missing after the last attempt. The project is the one named
+    // by the route when it carries config, else the cwd — the same
+    // project `preparar` and the motor tick record state against.
+    if rol == "tecnica" {
+        let proyecto = if relay_config::proyecto::leer(ruta).is_ok_and(|c| c.mapa.is_some()) {
+            ruta.to_path_buf()
+        } else {
+            std::path::PathBuf::from(".")
+        };
+        if let Ok(mapa) = relay_config::proyecto::leer(&proyecto) {
+            for linea in relay_engine::mapa::lineas_falta(
+                mapa.mapa.as_ref(),
+                &proyecto,
+                &crate::mapa::dir_estado(),
+            ) {
+                println!("{linea}");
+            }
+        }
+    }
+    0
 }
 
 fn uso_estado() -> i32 {

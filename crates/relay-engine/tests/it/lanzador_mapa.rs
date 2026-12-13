@@ -34,6 +34,7 @@ fn config(comando: &str, max_chars: u64, timeout_s: u64) -> MapaCfg {
         racha: 6,
         alta: None,
         duplicados: None,
+        preparar: Vec::new(),
         max_chars,
         timeout_s,
     }
