@@ -302,10 +302,40 @@ pub(crate) fn correr_rc(
     Ok(salida.status.code().unwrap_or(-1))
 }
 
+/// Per-file expansion shared by the launch map ([`generar`]) and the
+/// registration map ([`generar_alta`]): a template containing `{file}`
+/// runs once per listed file that exists under `raiz`; any other
+/// template runs once. Returns the file list to substitute for
+/// `{files}` (the existing subset in per-file mode, every listed file
+/// otherwise) and one run per invocation (`None` file for the single
+/// run).
+fn expansiones(comando: &str, files: &[String], raiz: &Path) -> (Vec<String>, Vec<Option<String>>) {
+    if comando.contains("{file}") {
+        let existentes: Vec<String> = files
+            .iter()
+            .filter(|f| raiz.join(f.as_str()).is_file())
+            .cloned()
+            .collect();
+        let invocaciones = existentes.iter().map(|f| Some(f.clone())).collect();
+        (existentes, invocaciones)
+    } else {
+        (files.to_vec(), vec![None])
+    }
+}
+
 /// The map section body for the prompt, or `None` (prompt unchanged).
-/// Never waits past `timeout_s`; the returned measurement always
-/// describes the attempt. A missing index needs no probe: the command
-/// itself then fails or prints nothing, and fail-open omits the map.
+/// The `[mapa] comando` template(s): one command (a single string)
+/// keeps the original behaviour; a list runs every command in order,
+/// each stdout in its own block, fail-open per command (a failure
+/// omits only that block, like post-compaction). A command with
+/// `{file}` runs once per file of the ticket's `## Files` that exists
+/// in the worktree (see [`expansiones`]); a file that does not exist
+/// is omitted and the measurement names `sin-archivos`. `max_chars`
+/// and `timeout_s` cap the total across every run. Never waits past
+/// `timeout_s`; the returned measurement always describes the attempt
+/// (a partly delivered map names the first omitted command's motive).
+/// A missing index needs no probe: the command itself then fails or
+/// prints nothing, and fail-open omits the map.
 #[must_use]
 pub fn generar(
     cfg: Option<&MapaCfg>,
@@ -325,28 +355,95 @@ pub fn generar(
     let Some(cfg) = cfg else {
         return (None, fin("-", 0, Some("sin-config")));
     };
-    let Some((programa, args)) = argv(
-        &cfg.comando,
-        titulo,
-        worktree,
-        proyecto,
-        &archivos_de(ticket),
-    ) else {
-        return (None, fin("-", 0, Some("vacio")));
-    };
-    let tope = Duration::from_secs(cfg.timeout_s.max(1));
-    let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
-    match correr(&programa, &args, worktree, tope) {
-        Ok(salida) => {
-            let recorte: String = salida.chars().take(max).collect();
-            if recorte.is_empty() {
-                return (None, fin(&programa, 0, Some("vacio")));
-            }
-            let chars = recorte.chars().count();
-            (Some(recorte), fin(&programa, chars, None))
-        }
-        Err(motivo) => (None, fin(&programa, 0, Some(motivo))),
+    let comandos: Vec<String> = match &cfg.comando {
+        StrOLista::Texto(texto) => vec![texto.clone()],
+        StrOLista::Lista(lista) => lista.clone(),
     }
+    .into_iter()
+    .filter(|s| !s.trim().is_empty())
+    .collect();
+    if comandos.is_empty() {
+        return (None, fin("-", 0, Some("vacio")));
+    }
+    let files = archivos_de(ticket);
+    let tope_total = Duration::from_secs(cfg.timeout_s.max(1));
+    let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
+    let mut cuerpo = String::new();
+    let mut proveedores: Vec<String> = Vec::new();
+    let mut motivo_omision: Option<&'static str> = None;
+    let mut exitos = 0_usize;
+    'comandos: for comando in &comandos {
+        let (files_para_args, invocaciones) = expansiones(comando, &files, Path::new(worktree));
+        if comando.contains("{file}")
+            && (invocaciones.is_empty() || files_para_args.len() != files.len())
+            && motivo_omision.is_none()
+        {
+            motivo_omision = Some("sin-archivos");
+        }
+        let mut proveedor_comando: Option<String> = None;
+        for file in &invocaciones {
+            let restante = tope_total.checked_sub(inicio.elapsed());
+            let Some(restante) = restante.filter(|d| !d.is_zero()) else {
+                if motivo_omision.is_none() {
+                    motivo_omision = Some("timeout");
+                }
+                break 'comandos;
+            };
+            let Some((programa, args)) = sustituir(
+                comando,
+                titulo,
+                worktree,
+                proyecto,
+                &files_para_args,
+                file.as_deref(),
+                None,
+            ) else {
+                if motivo_omision.is_none() {
+                    motivo_omision = Some("vacio");
+                }
+                continue;
+            };
+            if proveedor_comando.is_none() {
+                proveedores.push(programa.clone());
+                proveedor_comando = Some(programa.clone());
+            }
+            match correr(&programa, &args, worktree, restante) {
+                Ok(salida) => {
+                    let bloque = salida.trim();
+                    if bloque.is_empty() {
+                        if motivo_omision.is_none() {
+                            motivo_omision = Some("vacio");
+                        }
+                        continue;
+                    }
+                    exitos += 1;
+                    let separador = if cuerpo.is_empty() { "" } else { "\n\n" };
+                    let disponible = max.saturating_sub(cuerpo.chars().count());
+                    let trozo: String = format!("{separador}{bloque}")
+                        .chars()
+                        .take(disponible)
+                        .collect();
+                    cuerpo.push_str(&trozo);
+                }
+                Err(motivo) => {
+                    if motivo_omision.is_none() {
+                        motivo_omision = Some(motivo);
+                    }
+                }
+            }
+        }
+    }
+    let proveedor = if proveedores.is_empty() {
+        "-".to_string()
+    } else {
+        proveedores.join(",")
+    };
+    if exitos == 0 || cuerpo.trim().is_empty() {
+        let motivo = motivo_omision.unwrap_or("vacio");
+        return (None, fin(&proveedor, 0, Some(motivo)));
+    }
+    let chars = cuerpo.chars().count();
+    (Some(cuerpo), fin(&proveedor, chars, motivo_omision))
 }
 
 /// Provider name restricted to filename characters, so a measurement
@@ -362,13 +459,19 @@ fn nombre_proveedor(proveedor: &str) -> String {
 /// the map was omitted) and wall time. Single line: the provider is
 /// restricted to filename characters.
 pub fn registrar(root: &Path, medicion: &Medicion) {
-    let proveedor = nombre_proveedor(&medicion.proveedor);
-    let linea = match medicion.motivo {
-        None => format!(
+    // A list joins its providers with commas; keep them readable as
+    // one token like the post-compaction registrar does.
+    let proveedor = nombre_proveedor(&medicion.proveedor.replace(',', "-"));
+    let linea = match (medicion.motivo, medicion.chars > 0) {
+        (None, _) => format!(
             "mapa proveedor={proveedor} chars={} ms={}",
             medicion.chars, medicion.ms
         ),
-        Some(motivo) => format!(
+        (Some(motivo), true) => format!(
+            "mapa proveedor={proveedor} chars={} motivo={motivo} ms={}",
+            medicion.chars, medicion.ms
+        ),
+        (Some(motivo), false) => format!(
             "mapa omitido proveedor={proveedor} motivo={motivo} ms={}",
             medicion.ms
         ),
@@ -733,16 +836,7 @@ pub fn generar_alta(
     if files.is_empty() {
         return (None, fin("-", 0, 0, Some("sin-archivos")));
     }
-    let por_archivo = comando.contains("{file}");
-    let existentes: Vec<String> = if por_archivo {
-        files
-            .iter()
-            .filter(|f| Path::new(proyecto).join(f.as_str()).is_file())
-            .cloned()
-            .collect()
-    } else {
-        files.clone()
-    };
+    let (existentes, invocaciones) = expansiones(comando, &files, Path::new(proyecto));
     if existentes.is_empty() {
         return (None, fin("-", 0, 0, Some("sin-archivos")));
     }
@@ -754,19 +848,16 @@ pub fn generar_alta(
     let archivos = existentes.len();
     let mut proveedor = primero;
     let mut cuerpo = String::new();
-    let invocaciones: Vec<Option<&str>> = if por_archivo {
-        existentes.iter().map(|f| Some(f.as_str())).collect()
-    } else {
-        vec![None]
-    };
-    for file in invocaciones {
+    for file in &invocaciones {
         let Some(restante) = tope_total.checked_sub(inicio.elapsed()) else {
             break;
         };
         if restante.is_zero() {
             break;
         }
-        let Some((programa, args)) = argv_alta(comando, titulo, proyecto, &existentes, file) else {
+        let Some((programa, args)) =
+            argv_alta(comando, titulo, proyecto, &existentes, file.as_deref())
+        else {
             return (None, fin("-", archivos, 0, Some("vacio")));
         };
         proveedor = programa.clone();

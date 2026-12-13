@@ -37,6 +37,13 @@ pub enum StrOLista {
     Lista(Vec<String>),
 }
 
+impl Default for StrOLista {
+    /// Sin declarar: el texto vacío (como el `String` de serie anterior).
+    fn default() -> Self {
+        StrOLista::Texto(String::new())
+    }
+}
+
 /// Una fase de `gate_entrega`: el comando más si corre antes de encolar.
 ///
 /// Una cadena es una fase lenta (como antes); una tabla
@@ -210,19 +217,27 @@ pub struct PrepararCfg {
 /// delivery duplicate warning and the ticket-registration map).
 ///
 /// The core names no tool: `comando` carries the program plus its
-/// placeholders (`{titulo}`, `{worktree}`, `{files}`), each substituted as a
-/// whole argument, never through a shell. Without this table the launcher
+/// placeholders (`{titulo}`, `{worktree}`, `{proyecto}`, `{files}`,
+/// `{file}`), each substituted as a whole argument, never through a
+/// shell. Without this table the launcher
 /// adds nothing to the prompt. `duplicados` is the delivery-time twin
 /// (`{worktree}`, `{base}` placeholders); absent, the delivery notes
 /// `sin-config` and warns about nothing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MapaCfg {
-    /// Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.
-    /// Absent (a `[mapa]` that only declares the exploration query) leaves
-    /// one map per launch off, exactly like an empty template.
+    /// Command template(s) with `{titulo}`, `{worktree}`, `{proyecto}`,
+    /// `{files}` and `{file}` placeholders. A single string keeps the
+    /// original behaviour; a list runs every command in order, fail-open
+    /// per command, under one shared `max_chars`/`timeout_s` budget for
+    /// the total, each stdout becoming a block of the launch map. A
+    /// command with `{file}` runs once per listed file that exists in
+    /// the worktree (`{files}` is then that existing subset); a listed
+    /// file that does not exist is omitted (`sin-archivos`). Absent (a
+    /// `[mapa]` that only declares the exploration query) leaves one map
+    /// per launch off, exactly like an empty template.
     #[serde(default)]
-    pub comando: String,
+    pub comando: StrOLista,
     /// Exploration query template (MAPA-EXPLORACION) with `{q}` and
     /// `{worktree}` placeholders, run when a dev session's read streak
     /// reaches `racha`. Absent turns the streak off.

@@ -100,7 +100,11 @@ fn la_tolerante_ignora_desconocidas_y_entrega_conocidas() {
         "the phase table's known fields survive its unknown one"
     );
     let mapa = config.mapa.expect("[mapa] is known");
-    assert_eq!(mapa.comando, "mapa-cmd");
+    // Through JSON so this also compiles where `comando` is a plain String.
+    assert_eq!(
+        serde_json::to_value(&mapa.comando).expect("comando serializes"),
+        serde_json::json!("mapa-cmd")
+    );
     assert_eq!(mapa.timeout_s, 9);
     assert_eq!(config.topes.gate_tope_s, 123.0);
     assert_eq!(
@@ -123,7 +127,11 @@ fn la_clave_nueva_no_rompe_al_gate_y_el_estricto_la_acepta_con_su_campo() {
         origen,
     )
     .expect("the tolerant gate read accepts the new nested key");
-    assert_eq!(config.mapa.expect("known table").comando, "x");
+    let mapa = config.mapa.expect("known table");
+    assert_eq!(
+        serde_json::to_value(&mapa.comando).expect("comando serializes"),
+        serde_json::json!("x")
+    );
     // The strict half: with the field in the struct, the head's own config
     // (which carries today's keys and fields together) parses strict.
     let ruta = ruta_propio();
