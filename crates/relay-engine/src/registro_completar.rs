@@ -3,6 +3,7 @@
 //! taken before the checks, writes the receipt through the one writer, then
 //! sends the «PR listo» notice and tries the automatic merge.
 
+use crate::avanzar::texto;
 use crate::aviso_pr::{avisar, Aviso};
 use crate::lanzamiento::entrada;
 use crate::merge_auto::{merge_si_cumple, Auto, Resultado};
@@ -47,10 +48,6 @@ fn linea(v: &Value) -> Option<&str> {
 
 fn corto(s: &str) -> &str {
     s.get(..12).unwrap_or(s)
-}
-
-fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
-    v.get(k).and_then(Value::as_str).filter(|t| !t.is_empty())
 }
 
 /// The ticket of a launch record: its `ticket` field, else the id prefix
