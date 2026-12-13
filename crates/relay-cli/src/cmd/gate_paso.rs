@@ -36,9 +36,10 @@ struct Hijo {
 
 impl Lanzador for Hijo {
     fn lanzar(&mut self, gestion: &Path, fila: &Entrada) -> Result<u32, String> {
-        let logs = gestion.join(".sesiones").join("gate-logs");
-        std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
-        let ruta = logs.join(paso::nombre_log(fila));
+        let ruta = relay_gate::delivery::ruta_log(gestion, &paso::nombre_log(fila));
+        if let Some(logs) = ruta.parent() {
+            std::fs::create_dir_all(logs).map_err(|e| e.to_string())?;
+        }
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
