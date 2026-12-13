@@ -199,7 +199,19 @@ pub struct Regla {
 #[serde(deny_unknown_fields)]
 pub struct MapaCfg {
     /// Command template with `{titulo}`, `{worktree}` and `{files}` placeholders.
+    /// Absent (a `[mapa]` that only declares the exploration query) leaves
+    /// one map per launch off, exactly like an empty template.
+    #[serde(default)]
     pub comando: String,
+    /// Exploration query template (MAPA-EXPLORACION) with `{q}` and
+    /// `{worktree}` placeholders, run when a dev session's read streak
+    /// reaches `racha`. Absent turns the streak off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consulta: Option<String>,
+    /// Reads without an edit that trigger `consulta` once per streak
+    /// (6 when absent or zero).
+    #[serde(default = "mapa_racha")]
+    pub racha: u64,
     /// `[mapa] duplicados`: command template with `{worktree}` and `{base}`
     /// placeholders; its stdout lines feed the delivery report's
     /// `## Posibles duplicados` section. Absent changes nothing but the
@@ -223,6 +235,12 @@ fn mapa_max_chars() -> u64 {
 /// Default `timeout_s` of `[mapa]`: the ticket's example value.
 fn mapa_timeout_s() -> u64 {
     15
+}
+
+/// Default `racha` of `[mapa]`: reads without an edit before the
+/// exploration query fires (MAPA-EXPLORACION).
+fn mapa_racha() -> u64 {
+    6
 }
 
 /// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO C3/C4).

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -621,6 +621,89 @@ export function acotarLectura(event) {
   event.input = { ...event.input, limit: LECTURA_LIMITE };
 }
 
+// MAPA-EXPLORACION: el adapter solo reenvía. Clasifica el evento (lectura
+// u edición), llama a `relay mapa racha` —la cuenta vive en el núcleo— y,
+// si devuelve texto, lo adjunta al resultado de la herramienta. Nunca
+// bloquea ni lanza: cualquier fallo del núcleo deja la lectura intacta.
+// Solo sesiones dev (worktree de dev, como `rolPregunta`): PM y PO fuera.
+const LECTURA_SHELL = /^\s*(?:cat|head|tail|grep|rg|find|ls)\b|^\s*sed\s+-n\b/;
+
+export function clasificarLectura(event) {
+  const tool = event?.tool;
+  const input = event?.input || {};
+  if (tool === "write" || tool === "edit")
+    return { herramienta: "edit", objetivo: String(input.filePath || input.path || "") };
+  if (tool === "read")
+    return { herramienta: "read", objetivo: String(input.filePath || input.path || "") };
+  if (tool === "grep")
+    return { herramienta: "grep", objetivo: [input.pattern, input.path].filter(Boolean).join(" ") };
+  if (tool === "glob")
+    return { herramienta: "glob", objetivo: String(input.pattern || "") };
+  if (tool === "shell" || tool === "bash") {
+    const cmd = String(input.command || "");
+    if (!LECTURA_SHELL.test(cmd)) return null;
+    return { herramienta: "shell-lectura", objetivo: cmd.trim().slice(0, 300) };
+  }
+  return null;
+}
+
+function adjuntarTextoAResultado(resultado, nota) {
+  if (typeof resultado === "string") return resultado ? `${resultado}\n${nota}` : nota;
+  if (!resultado || typeof resultado !== "object") return resultado;
+  if (Array.isArray(resultado.content)) {
+    resultado.content.push({ type: "text", text: nota });
+    return resultado;
+  }
+  if (typeof resultado.output === "string") {
+    resultado.output = resultado.output ? `${resultado.output}\n${nota}` : nota;
+    return resultado;
+  }
+  if (typeof resultado.content === "string") {
+    resultado.content = resultado.content ? `${resultado.content}\n${nota}` : nota;
+    return resultado;
+  }
+  if (resultado.content === undefined) resultado.content = [{ type: "text", text: nota }];
+  return resultado;
+}
+
+// En el hook posterior (execute.after) el resultado ya existe: ahí se
+// adjunta lo que el hook previo dejó en `event.mapaContexto`.
+export function aplicarMapaAResultado(event) {
+  try {
+    const nota = event?.mapaContexto;
+    if (!nota || event.result === undefined) return;
+    event.result = adjuntarTextoAResultado(event.result, nota);
+    delete event.mapaContexto;
+  } catch {}
+}
+
+function ejecutarRelayMapa(projectDir, args) {
+  try {
+    const ancla = fileURLToPath(new URL("../../bin/relay", import.meta.url));
+    const cmd = relayCmdPara(projectDir, ancla, ...args);
+    const res = spawnSync(cmd[0], cmd.slice(1), {
+      encoding: "utf8", timeout: 20000, cwd: projectDir, maxBuffer: 1024 * 1024,
+    });
+    return res.status === 0 ? String(res.stdout || "") : "";
+  } catch { return ""; }
+}
+
+export function adjuntarMapa(event, projectDir, ejecutar = null) {
+  try {
+    if (!devWorktree(projectDir)) return;
+    const clase = clasificarLectura(event);
+    if (!clase) return;
+    const correr = ejecutar || ((args) => ejecutarRelayMapa(projectDir, args));
+    const texto = String(correr([
+      "mapa", "racha", event.sessionID || "unknown",
+      "--herramienta", clase.herramienta, "--objetivo", clase.objetivo,
+    ]) || "").trim();
+    if (!texto) return;
+    event.mapaContexto = `mapa de lo que estás buscando: ${texto}`;
+    if (event.result !== undefined) aplicarMapaAResultado(event);
+  } catch { /* fail-open: un mapa nunca bloquea una lectura */ }
+}
+
 export function aplicarReglasCompartidas(root, event, projectDir = "", binario = "", adaptacion = {}) {
   const dir = projectDir || event?.input?.workdir || process.cwd();
   const herramienta = adaptacion.herramientaSubagente || "";
@@ -628,6 +711,7 @@ export function aplicarReglasCompartidas(root, event, projectDir = "", binario =
   enforceSubagenteRol(root, event, herramienta);
   enforceQuestion(root, event, dir);
   acotarLectura(event);
+  adjuntarMapa(event, dir);
   if (event?.tool === "write" || event?.tool === "edit") {
     enforceEscrituraPrincipal(root, event, dir);
     enforceSesionRelevada(root, event, dir);
