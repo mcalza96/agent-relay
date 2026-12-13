@@ -186,6 +186,37 @@ fn no_junit_names_the_judged_tree() {
     assert!(err.contains(".agent-relay/proyecto.toml"), "{err}");
 }
 
+/// GATE-CONFIG-HEAD regression (G-3529 `unknown field mapa`, G-3539
+/// `unknown field consulta in mapa`): a head that adds a new top-level key
+/// and a new nested `[mapa]` key in the same commit as the code that reads
+/// them is judged tolerantly — delivery passes and reads the known junit.
+#[test]
+fn a_head_with_new_unknown_config_keys_still_delivers() {
+    let (r, g, p, main) = repo("gate_entrega = \"true\"\n");
+    git(&p, &["update-ref", "refs/remotes/origin/main", &main]);
+    git(&p, &["checkout", "-q", "-b", "dev"]);
+    std::fs::write(
+        p.join(".agent-relay/proyecto.toml"),
+        "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\nclave_nueva = 1\n[mapa]\ncomando = \"x\"\nconsulta = \"y\"\n",
+    )
+    .unwrap();
+    relay_gate::arbol_generado::escribir_vigente(&p).unwrap();
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-q", "-m", "pr"]);
+    let tip = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["checkout", "-q", "main"]);
+    let req = Request {
+        project: p.clone(),
+        gestion: g.path().to_path_buf(),
+        head: tip,
+        class: "mejora".to_string(),
+        ..Request::default()
+    };
+    let report = deliver(&req, &GitCli, r.path()).unwrap();
+    assert_eq!(report.outcome, Outcome::Ok, "{}", report.output);
+    assert_eq!(book(g.path())[0]["resultado"], "ok-incremental");
+}
+
 /// The pure lock rule: changed keys are named, a seal covers them, and
 /// equal gate config refuses nothing.
 #[test]
