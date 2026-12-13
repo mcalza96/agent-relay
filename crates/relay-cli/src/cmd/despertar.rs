@@ -145,7 +145,7 @@ fn anotar_despertados(inbox: &Path, buzon: &str, sid: &str, ids: &[&str]) {
     let Ok(base) = relay_log::conectar(&relay_log::ruta_db(inbox)) else {
         return;
     };
-    let cuando = crate::inbox::bridge_now();
+    let cuando = crate::salida::ahora_sello();
     for id in ids {
         let _ = relay_log::aviso::registrar(
             &base,

@@ -40,10 +40,9 @@ const PULSE_CAP_FRACTION: f64 = 0.10;
 const GATE_CONCURRENCY_DEFAULT: i64 = 2;
 const DAY_S: f64 = 86_400.0;
 
-/// One log of the catalog (`core/records.py::REGISTROS`): only the sources
-/// the global view draws (session and model counts from `metricas`,
-/// token costs from `tokens`). Gate results are no longer a tailed log:
-/// they are events in `eventos.db`, read per photo (see `gate_events`).
+/// One tailed log: only the sources the global view draws (session and
+/// model counts from `metricas`, token costs from `tokens`). Gate results
+/// are events in `eventos.db`, read per photo (see `gate_events`).
 ///
 /// `keep` lists the only row fields the photo reads (`pulso::foto`,
 /// `pulso::tokens`, `pulso::enriquece`): everything else (tool histograms,
@@ -110,7 +109,7 @@ const SOURCES: [Spec; 2] = [
     },
 ];
 
-/// Sources whose coverage the photo reports (`Pulso.FUENTES`).
+/// Sources whose coverage the photo reports.
 const COVERED: [&str; 3] = ["gates", "metricas", "tokens"];
 
 /// Gate events of the gestion at or after `floor`, as the old tail shaped
@@ -165,21 +164,6 @@ struct Clock {
     prev_month: f64,
 }
 
-/// Local UTC offset in seconds (`date +%z`; the binary has no tz database).
-fn tz_offset_s() -> f64 {
-    let out = Command::new("date").arg("+%z").output().ok();
-    let text = out
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    if text.len() != 5 {
-        return 0.0;
-    }
-    let sign = if text.starts_with('-') { -1.0 } else { 1.0 };
-    let h: f64 = text[1..3].parse().unwrap_or(0.0);
-    let m: f64 = text[3..5].parse().unwrap_or(0.0);
-    sign * (h * 3600.0 + m * 60.0)
-}
-
 impl Clock {
     fn at(now: f64, tz: f64) -> Clock {
         let local = now + tz;
@@ -213,29 +197,21 @@ impl Clock {
 
 // ---------------------------------------------------------------- logs
 
-/// Epoch of a local stamp `YYYY-MM-DD HH:MM[:SS] ±HHMM` (mailboxes); any
-/// other text goes to the shared parser.
-fn stamp(text: &str) -> Option<f64> {
-    let parts: Vec<&str> = text.split_whitespace().collect();
-    if let [date, time, zone] = parts.as_slice() {
-        let d: Vec<i64> = date.split('-').filter_map(|x| x.parse().ok()).collect();
-        let t: Vec<i64> = time.split(':').filter_map(|x| x.parse().ok()).collect();
-        let sign = match zone.as_bytes().first() {
-            Some(b'+') => 1,
-            Some(b'-') => -1,
-            _ => 0,
-        };
-        if d.len() == 3 && (2..=3).contains(&t.len()) && sign != 0 && zone.len() == 5 {
-            let zh: i64 = zone[1..3].parse().ok()?;
-            let zm: i64 = zone[3..5].parse().ok()?;
-            let secs = relay_core::entorno::dias_desde_civil(d[0], d[1], d[2]) * 86_400
-                + t[0] * 3600
-                + t[1] * 60
-                + t.get(2).copied().unwrap_or(0);
-            return Some((secs - sign * (zh * 3600 + zm * 60)) as f64);
+/// Epoch of a stamp text: the core parser owns the no-seconds mailbox
+/// stamp and RFC 3339; a stamp with seconds (`... HH:MM:SS ±HHMM`) is
+/// reshaped for the shared observer parser, which owns the rest.
+fn epoca_de(text: &str) -> Option<f64> {
+    relay_core::epoch_of(text).map(|s| s as f64).or_else(|| {
+        let parts: Vec<&str> = text.split_whitespace().collect();
+        match parts.as_slice() {
+            [date, time, zone]
+                if zone.len() == 5 && matches!(zone.as_bytes().first(), Some(b'+' | b'-')) =>
+            {
+                epocho(&Value::String(format!("{date}T{time}{zone}")))
+            }
+            _ => epocho(&Value::String(text.to_string())),
         }
-    }
-    epocho(&Value::String(text.to_string()))
+    })
 }
 
 /// Event of one complete jsonl line: `(event, broken)`. The row is
@@ -513,7 +489,7 @@ fn mailbox_ages(
                 .messages()
                 .map(|msgs| {
                     msgs.iter()
-                        .filter_map(|m| Some((stamp(&m.sent)?, m.unread())))
+                        .filter_map(|m| Some((epoca_de(&m.sent)?, m.unread())))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -620,9 +596,9 @@ impl Pulse {
             .map_or(&[], |t| t.events.as_slice())
     }
 
-    /// The `claude agents --json` list, cached: the claude port read. A
-    /// missing binary or unparsable output is `Null`, which blinds any
-    /// claude session (fail-closed, like the Python port raising).
+    /// The `claude agents --json` list, cached. A missing binary or
+    /// unparsable output is `Null`, which blinds any claude session
+    /// (fail-closed).
     fn agentes_claude(&mut self) -> Value {
         let stale = self
             .claude
@@ -681,8 +657,8 @@ impl Pulse {
             self.sig = sig;
         }
         let (ages, idle) = mailbox_ages(&self.gestion, clock, self.stuck_min, &mut self.mailboxes);
-        // PO/PM session state, sampled in Rust (no Python bridge): the
-        // registry, the harness ports and the mailboxes read above.
+        // PO/PM session state, sampled in Rust: the registry, the harness
+        // ports and the mailboxes read above.
         let mins: HashMap<String, Vec<(f64, bool)>> = self
             .mailboxes
             .iter()
@@ -1253,7 +1229,24 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let is_tty = stdout_is_tty();
-    let tz = tz_offset_s();
+    // Local UTC offset from the core local stamp (`...±HH:MM`); `0.0`
+    // when it carries no numeric offset.
+    let tz = {
+        let iso = relay_core::tiempo::ahora_iso();
+        let t = iso.as_str();
+        if t.len() >= 6 && t.as_bytes()[t.len() - 3] == b':' {
+            let (sign, off) = match t.as_bytes()[t.len() - 6] {
+                b'-' => (-1.0, &t[t.len() - 5..]),
+                b'+' => (1.0, &t[t.len() - 5..]),
+                _ => (1.0, ""),
+            };
+            let h: f64 = off.get(..2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+            let m: f64 = off.get(3..).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+            sign * (h * 3600.0 + m * 60.0)
+        } else {
+            0.0
+        }
+    };
     let home = home();
     let style = mode(is_tty, a.json);
     let limit = if a.refreshes > 0 {
@@ -1341,9 +1334,9 @@ mod tests {
 
     #[test]
     fn tail_reads_only_appended_lines_and_restarts_when_trimmed() {
-        // The generic tail behavior, over a metricas-shaped log (the gates
-        // source left the catalog in FUENTE-UNICA-S5; its events are read
-        // per photo by `gate_events`, covered in relay-log's gate tests).
+        // The generic tail behavior, over a metricas-shaped log (gate
+        // events are read per photo by `gate_events`, covered in
+        // relay-log's gate tests).
         let dir = tempfile::tempdir().expect("tempdir");
         let ses = dir.path().join(".sesiones");
         std::fs::create_dir_all(&ses).expect("mkdir");
@@ -1377,7 +1370,7 @@ mod tests {
 
     #[test]
     fn local_stamps_with_offset_parse() {
-        assert_eq!(stamp("2026-12-08 20:30 -0300"), Some(1_796_772_600.0));
-        assert_eq!(stamp("2026-12-08 20:30:05 -0300"), Some(1_796_772_605.0));
+        assert_eq!(epoca_de("2026-12-08 20:30 -0300"), Some(1_796_772_600.0));
+        assert_eq!(epoca_de("2026-12-08 20:30:05 -0300"), Some(1_796_772_605.0));
     }
 }

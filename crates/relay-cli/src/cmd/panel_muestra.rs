@@ -1,20 +1,18 @@
-//! PO/PM session sample for `relay panel` (PANEL-DATOS-VIVOS).
+//! PO/PM session sample for `relay panel`.
 //!
-//! The live pulse never spawns Python (D-329): this module samples the
-//! registry (`inbox/.pm-sessions.json`), the harness ports and the already
-//! read mailboxes once per refresh, and the photo carries it in `muestra`;
-//! `relay-observe::pulso::roles` only normalizes it. It ports
-//! `pulse.Pulso._muestrear_sesiones`: the same fail-closed rule (a missing,
-//! corrupt or blind registry/port means a blind sample, never invented
-//! states) and the same `lanzables: false` (availability stays out of this
-//! sample, like before).
+//! The live pulse samples the registry (`inbox/.pm-sessions.json`), the
+//! harness ports and the already read mailboxes once per refresh, and the
+//! photo carries it in `muestra`; `relay-observe::pulso::roles` only
+//! normalizes it. Fail-closed: a missing, corrupt or blind registry/port
+//! means a blind sample, never invented states; `lanzables: false`
+//! (availability stays out of this sample).
 #![forbid(unsafe_code)]
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Session state the sample understands (the port vocabulary, in Spanish).
+/// Session state the sample understands (in Spanish).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Estado {
     Trabajando,
@@ -23,7 +21,7 @@ pub enum Estado {
 }
 
 impl Estado {
-    fn texto(self) -> &'static str {
+    fn nombre(self) -> &'static str {
         match self {
             Estado::Trabajando => "trabajando",
             Estado::Ocioso => "ocioso",
@@ -32,28 +30,27 @@ impl Estado {
     }
 }
 
-/// Session state over a `claude agents --json` list (read-only). It ports
-/// the Python claude port rule: the agent whose `sessionId` is `sid` works
-/// unless its `status` (or `state`) is missing, `idle`, `done` or `stopped`;
-/// an unknown session is unobservable (`None`, like the Python `KeyError`,
-/// which blinds the sample instead of inventing a state).
+/// Session state over a `claude agents --json` list (read-only): the agent
+/// whose `sessionId` is `sid` works unless its `status` (or `state`) is
+/// missing, `idle`, `done` or `stopped`; an unknown session is
+/// unobservable (`None`, which blinds the sample instead of inventing a
+/// state).
 pub fn estado_claude(sid: &str, agentes: &Value) -> Option<Estado> {
     let fila = agentes
         .as_array()?
         .iter()
         .find(|a| a.get("sessionId").and_then(Value::as_str) == Some(sid))?;
-    let estado = fila
-        .get("status")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            fila.get("state")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-        });
+    let estado = {
+        let status = relay_core::json::texto(fila, "status");
+        if status.is_empty() {
+            relay_core::json::texto(fila, "state")
+        } else {
+            status
+        }
+    };
     match estado {
-        Some("idle") | Some("done") | Some("stopped") | None => Some(Estado::Ocioso),
-        Some(_) => Some(Estado::Trabajando),
+        "" | "idle" | "done" | "stopped" => Some(Estado::Ocioso),
+        _ => Some(Estado::Trabajando),
     }
 }
 
@@ -62,8 +59,7 @@ fn ciega() -> Value {
     json!({"ciego": true})
 }
 
-/// Session id of a registry entry; `creating` never counts (like
-/// `messaging.recipient.sesion_de`).
+/// Session id of a registry entry; `creating` never counts.
 fn sesion_de(entrada: &Value) -> Option<String> {
     match entrada {
         Value::String(s) => {
@@ -83,13 +79,13 @@ fn sesion_de(entrada: &Value) -> Option<String> {
     }
 }
 
-/// Harness that owns `entrada`; empty means the project's own (opencode on
-/// this installation, like the Python bridge `lanzar.propio()` fallback).
+/// Harness that owns `entrada`; empty means the project's own (opencode
+/// on this installation).
 fn harness_de(entrada: &Value) -> &str {
-    entrada.get("harness").and_then(Value::as_str).unwrap_or("")
+    relay_core::json::texto(entrada, "harness")
 }
 
-/// `pm/<linea>` owner of each open receipt, like `_lineas_abiertas`.
+/// `pm/<linea>` owner of each open receipt.
 fn mapa_lineas(abiertas: &Value) -> HashMap<String, String> {
     let mut lineas = HashMap::new();
     for fila in abiertas.as_array().cloned().unwrap_or_default() {
@@ -97,9 +93,7 @@ fn mapa_lineas(abiertas: &Value) -> HashMap<String, String> {
         let pm = celdas.get(3).and_then(Value::as_str).unwrap_or("");
         let linea = celdas
             .get(2)
-            .and_then(|d| d.get("linea"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
+            .map_or("", |d| relay_core::json::texto(d, "linea"));
         if !pm.is_empty() && !linea.is_empty() {
             lineas.insert(pm.to_string(), format!("pm/{linea}"));
         }
@@ -107,8 +101,8 @@ fn mapa_lineas(abiertas: &Value) -> HashMap<String, String> {
     lineas
 }
 
-/// Minutes since the newest already-read message, like `minuto()`: only
-/// what this refresh already read, never opened or parsed here.
+/// Minutes since the newest already-read message: only what this refresh
+/// already read, never opened or parsed here.
 fn minutos(ahora: f64, filas: Option<&Vec<(f64, bool)>>) -> Value {
     let ultima = filas.and_then(|f| f.iter().map(|(t, _)| *t).reduce(f64::max));
     match ultima {
@@ -119,7 +113,7 @@ fn minutos(ahora: f64, filas: Option<&Vec<(f64, bool)>>) -> Value {
 
 /// PO/PM session state over the registry, the ports and the mailboxes read
 /// this refresh. `observar(harness, sid)` answers the port; `None` blinds
-/// the whole sample (fail-closed, like the Python bridge).
+/// the whole sample (fail-closed).
 pub fn muestra(
     gestion: &Path,
     ahora: f64,
@@ -149,7 +143,7 @@ pub fn muestra(
     let mut estado_po = "sin sesión".to_string();
     if let Some(sid) = po_dato.and_then(sesion_de) {
         match observar(harness_de(po_dato.unwrap_or(&Value::Null)), &sid) {
-            Some(e) => estado_po = e.texto().to_string(),
+            Some(e) => estado_po = e.nombre().to_string(),
             None => return ciega(),
         }
     }
@@ -169,7 +163,7 @@ pub fn muestra(
         };
         pms.push(json!({
             "buzon": buzon,
-            "estado": estado.texto(),
+            "estado": estado.nombre(),
             "linea": lineas.get(buzon.as_str()).cloned().unwrap_or_default(),
             "min": minutos(ahora, buzones.get(buzon.as_str())),
         }));
@@ -249,8 +243,7 @@ mod pruebas {
         )
         .expect("write");
         // The production observer reads the opencode store and the claude
-        // agent list: any other harness is unobservable, like the Python
-        // port raising.
+        // agent list: any other harness is unobservable.
         let v = muestra(
             dir.path(),
             100.0,
@@ -268,7 +261,7 @@ mod pruebas {
     }
 
     #[test]
-    fn estado_claude_sigue_la_regla_del_puerto_python() {
+    fn estado_claude_sigue_la_regla_del_puerto() {
         let agentes = json!([
             {"sessionId": "a1", "status": "busy"},
             {"sessionId": "a2", "state": "blocked"},

@@ -1,4 +1,4 @@
-//! `relay sesiones` (RUST-55): the session registry, natively.
+//! `relay sesiones`: the session registry, natively.
 //!
 //! Direct verbs read the projection (`show`) or normalize it (`migrate`).
 #![forbid(unsafe_code)]
@@ -27,7 +27,7 @@ fn stem_harness(nombre: &str) -> Option<String> {
     sesiones::valid_harness(&stem).then_some(stem)
 }
 
-/// Legacy rows plus the paths to delete, mirroring `_entradas_legado`.
+/// Legacy rows plus the paths to delete.
 fn legacy_rows(root: &Path, own: &str) -> (Vec<LegacyRow>, Vec<String>) {
     let mut rows = Vec::new();
     let mut delete = Vec::new();
@@ -100,10 +100,7 @@ fn show(root: &Path) -> i32 {
             );
             0
         }
-        Err(e) => {
-            eprintln!("relay sesiones show: {e}");
-            1
-        }
+        Err(e) => crate::salida::falla("relay sesiones show", &e.to_string()),
     }
 }
 
@@ -111,22 +108,19 @@ fn migrate(root: &Path) -> i32 {
     let own = match propio(root) {
         Ok(h) => h,
         Err(e) => {
-            eprintln!("relay sesiones migrate: {e}");
-            return 1;
+            return crate::salida::falla("relay sesiones migrate", &e.to_string());
         }
     };
     let (rows, delete) = legacy_rows(root, &own);
     let mut records = match sesiones::load(root) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("relay sesiones migrate: {e}");
-            return 1;
+            return crate::salida::falla("relay sesiones migrate", &e.to_string());
         }
     };
     if sesiones::merge_legacy(&mut records, &own, &rows) || !delete.is_empty() {
         if let Err(e) = sesiones::save(root, &records) {
-            eprintln!("relay sesiones migrate: {e}");
-            return 1;
+            return crate::salida::falla("relay sesiones migrate", &e.to_string());
         }
         for path in &delete {
             std::fs::remove_file(path).ok();

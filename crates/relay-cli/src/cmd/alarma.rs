@@ -1,5 +1,4 @@
-//! `relay alarma` (RUST-93B2-HUBS-OPS B3): production alarms over
-//! [`relay_request::alarmas`].
+//! `relay alarma`: production alarms over [`relay_request::alarmas`].
 //!
 //! `relay alarma infra-interrumpida <root> --id ID [--pr N] [--head H]
 //! [--sha S] [--detalle D]`: the live case is `gate_ejecutar`, which
@@ -18,36 +17,8 @@ use std::path::Path;
 
 /// Value flags of this subcommand.
 const VALUE_FLAGS: &[&str] = &["--id", "--pr", "--head", "--sha", "--tipo", "--detalle"];
-
-fn usage() -> i32 {
-    eprintln!(
-        "usage: relay alarma infra-interrumpida <root> --id ID [--pr N] \
-         [--head HEAD] [--sha SHA] [--tipo TIPO] [--detalle TEXTO]"
-    );
-    2
-}
-
-fn fail(reason: &str) -> i32 {
-    eprintln!("relay alarma infra-interrumpida: {reason}");
-    1
-}
-
-fn parse_args(args: &[String]) -> (Vec<String>, HashMap<String, String>) {
-    let mut pos = Vec::new();
-    let mut flags = HashMap::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        if VALUE_FLAGS.contains(&a.as_str()) && i + 1 < args.len() {
-            flags.insert(a.clone(), args[i + 1].clone());
-            i += 2;
-        } else {
-            pos.push(a.clone());
-            i += 1;
-        }
-    }
-    (pos, flags)
-}
+const USO: &str = "usage: relay alarma infra-interrumpida <root> --id ID [--pr N] \
+     [--head HEAD] [--sha SHA] [--tipo TIPO] [--detalle TEXTO]";
 
 /// The relay waking a mailbox: nothing under the suite (same rule as
 /// `inbox send`: `SCRUM_TEST_REPO` launches nothing).
@@ -79,9 +50,10 @@ fn fila(flags: &HashMap<String, String>) -> Result<Entrada, String> {
 }
 
 fn infra_interrumpida(args: &[String]) -> i32 {
-    let (pos, flags) = parse_args(args);
+    let crate::args::Parseados { pos, flags, .. } =
+        crate::args::parsear(args, VALUE_FLAGS, &[], None, &[]);
     let Some(root) = pos.first().filter(|r| !r.starts_with('-')) else {
-        return usage();
+        return crate::salida::uso(USO);
     };
     let detalle = flags.get("--detalle").cloned().unwrap_or_else(|| {
         pos[1..]
@@ -93,8 +65,8 @@ fn infra_interrumpida(args: &[String]) -> i32 {
     });
     let fila = match fila(&flags) {
         Ok(fila) => fila,
-        Err(e) if e == "missing --id" => return usage(),
-        Err(e) => return fail(&e),
+        Err(e) if e == "missing --id" => return crate::salida::uso(USO),
+        Err(e) => return crate::salida::falla("relay alarma infra-interrumpida", &e),
     };
     let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
     let entorno = relay_engine::avisos_real::EntornoReal {
@@ -107,7 +79,7 @@ fn infra_interrumpida(args: &[String]) -> i32 {
             0
         }
         Ok(None) => 0,
-        Err(e) => fail(&e),
+        Err(e) => crate::salida::falla("relay alarma infra-interrumpida", &e),
     }
 }
 
@@ -115,9 +87,6 @@ fn infra_interrumpida(args: &[String]) -> i32 {
 pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("infra-interrumpida") => infra_interrumpida(&args[1..]),
-        _ => {
-            eprintln!("usage: relay alarma <infra-interrumpida> ...");
-            2
-        }
+        _ => crate::salida::uso("usage: relay alarma <infra-interrumpida> ..."),
     }
 }

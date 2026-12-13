@@ -1,9 +1,7 @@
-//! `relay medir buzon|rojos-post-merge` (RUST-97): nativo, solo lectura.
+//! `relay medir buzon|rojos-post-merge`: nativo, solo lectura.
 //!
-//! Espejo de `scripts/observe/measure.py` (borrado en el mismo PR). `--rol`
-//! se resuelve con `relay-config` (como `roles.buzon_de_rol`); el alias `PO`
-//! solo cambia el vivo (como `path_of`). `--hasta` por defecto es
-//! hoy (UTC, sin zona local en std); la ventana se valida como Python.
+//! `--rol` se resuelve con `relay-config` (`roles.buzon_de_rol`); el alias
+//! `PO` solo cambia el vivo. `--hasta` por defecto es hoy (UTC).
 
 #![forbid(unsafe_code)]
 
@@ -13,15 +11,7 @@ use relay_core::entorno::{Reloj, Sistema};
 use relay_observe::metricas::{fecha::Ts, medir};
 use std::path::Path;
 
-fn uso() -> i32 {
-    eprintln!(
-        "uso: relay medir buzon <gestion> (--rol R | --buzon B) --desde AAAA-MM-DD [--hasta AAAA-MM-DD] [--json]"
-    );
-    eprintln!(
-        "     relay medir rojos-post-merge <gestion> --desde AAAA-MM-DD [--hasta AAAA-MM-DD] [--json]"
-    );
-    2
-}
+const USO: &str = "uso: relay medir buzon <gestion> (--rol R | --buzon B) --desde AAAA-MM-DD [--hasta AAAA-MM-DD] [--json]\n     relay medir rojos-post-merge <gestion> --desde AAAA-MM-DD [--hasta AAAA-MM-DD] [--json]";
 
 fn hoy() -> String {
     Ts::parse(Sistema.ahora().as_str())
@@ -35,7 +25,7 @@ fn buzon_de(gestion: &Path, args: &[String]) -> Result<String, i32> {
     let rol = valor(args, "--rol");
     let buzon = valor(args, "--buzon");
     match (rol, buzon) {
-        (Some(_), Some(_)) | (None, None) => Err(uso()),
+        (Some(_), Some(_)) | (None, None) => Err(crate::salida::uso(USO)),
         (Some(r), None) => {
             let config = leer_config(gestion)?;
             let vigentes = config.roles_vigentes();
@@ -65,7 +55,7 @@ fn leer_config(gestion: &Path) -> Result<relay_config::proyecto::ProyectoConfig,
 
 fn ventana(args: &[String]) -> Result<(String, String), i32> {
     let Some(desde) = valor(args, "--desde") else {
-        return Err(uso());
+        return Err(crate::salida::uso(USO));
     };
     Ok((desde, valor(args, "--hasta").unwrap_or_else(hoy)))
 }
@@ -74,11 +64,11 @@ fn ventana(args: &[String]) -> Result<(String, String), i32> {
 pub fn run(args: &[String]) -> i32 {
     let (sub, resto) = match args.first().map(String::as_str) {
         Some("buzon") | Some("rojos-post-merge") => (args[0].clone(), &args[1..]),
-        _ => return uso(),
+        _ => return crate::salida::uso(USO),
     };
     let Some(gestion) = crate::args::posicional(resto, &["--rol", "--buzon", "--desde", "--hasta"])
     else {
-        return uso();
+        return crate::salida::uso(USO);
     };
     let Some(gestion) = Path::new(&gestion)
         .canonicalize()

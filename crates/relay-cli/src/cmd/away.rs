@@ -25,11 +25,7 @@ use relay_git::arbol::Git;
 const USO: &str =
     "usage: relay away on|off|status|merge <inbox> [--until HH:MM] [--pr N] [--project PATH]";
 
-fn opcion(args: &[String], nombre: &str) -> Option<String> {
-    args.windows(2)
-        .find(|w| w[0] == nombre)
-        .map(|w| w[1].clone())
-}
+use crate::args::tomar as opcion;
 
 /// Local clock reading: epoch seconds plus the local UTC offset in seconds.
 #[derive(Debug, Clone, Copy)]
