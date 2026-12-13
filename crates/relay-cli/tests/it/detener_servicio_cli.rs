@@ -39,6 +39,13 @@ fn correr(dir: &Path, prog: &str, args: &[&str]) -> String {
 }
 
 /// Fake `opencode` service double on `PATH`, logging to `log` dir.
+///
+/// With `OPENCODE_FAKE_REACTIVA=1` the double models the delayed resumption
+/// without wall-clock races: interrupting `SES_HIJA` reactivates `SES_DEV`
+/// only when the post-pause `session.active` read materializes it, and only
+/// if the recorded interrupt order put the parent before the child (the
+/// child's late result restarting an already-interrupted parent). The ids
+/// below mirror the `SES_DEV`/`SES_HIJA` constants of this file.
 fn doble_servicio(bin: &Path, log: &Path) {
     let guion = r#"#!/bin/sh
 log="${OPENCODE_FAKE_LOG:?}/llamadas.log"
@@ -54,6 +61,16 @@ if [ "$1/$2" = "api/session.interrupt" ]; then
   exit 0
 fi
 if [ "$1/$2" = "api/session.active" ]; then
+  if [ "${OPENCODE_FAKE_REACTIVA:-0}" = "1" ]; then
+    f="${OPENCODE_FAKE_LOG}/interrumpidas"
+    if [ -f "$f" ]; then
+      dl=$(grep -n -xF 'ses-dev-aaaa' "$f" | head -n 1 | cut -d: -f1)
+      hl=$(grep -n -xF 'ses-hija-bbbb' "$f" | head -n 1 | cut -d: -f1)
+      if [ -n "$dl" ] && [ -n "$hl" ] && [ "$dl" -lt "$hl" ]; then
+        grep -vxF 'ses-dev-aaaa' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+      fi
+    fi
+  fi
   pares=""
   for s in ${OPENCODE_FAKE_BUSY:-}; do
     if ! grep -qxF "$s" "${OPENCODE_FAKE_LOG}/interrumpidas" 2>/dev/null; then
@@ -188,11 +205,18 @@ impl Mundo {
             ),
             ("OPENCODE_FAKE_BUSY".to_string(), busy.to_string()),
             ("OPENCODE_FAKE_FLIP".to_string(), flip.to_string()),
+            ("OPENCODE_FAKE_REACTIVA".to_string(), "0".to_string()),
             (
                 "SCRUM_GESTION".to_string(),
                 self.root.parent().unwrap().to_string_lossy().to_string(),
             ),
         ])
+    }
+
+    fn entorno_reactiva(&self, busy: &str) -> HashMap<String, String> {
+        let mut env = self.entorno(busy, "1");
+        env.insert("OPENCODE_FAKE_REACTIVA".to_string(), "1".to_string());
+        env
     }
 
     fn relay(
@@ -263,6 +287,43 @@ fn descartar_detener_interrupts_the_service_session_tree_without_run_processes()
             "the service was told to interrupt {ses}:\n{llamadas}"
         );
     }
+    let recibo: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(recibo["status"], json!("descartado"), "{recibo}");
+}
+
+/// A child interrupt that reactivates its parent with a delay is stopped by
+/// a single `descartar --detener`: leaves-first, the parent's interrupt is
+/// the last word, so the post-pause service read sees the whole tree down.
+#[test]
+fn descartar_detener_stops_the_tree_when_a_child_interrupt_reactivates_its_parent() {
+    let m = Mundo::nuevo("TK-9f--PM-a--001");
+    let env = m.entorno_reactiva(&format!("{SES_DEV} {SES_HIJA} {SES_NIETA}"));
+    let (code, out, err) = m.relay(
+        &[
+            "dev_worktree",
+            "descartar",
+            &m.root.to_string_lossy(),
+            "--pedido",
+            &m.id.clone(),
+            "--causa",
+            "rojo-dev",
+            "--detener",
+            "--completo",
+        ],
+        &m.app,
+        &env,
+    );
+    assert_eq!(code, 0, "{out}{err}\nllamadas:\n{}", m.llamadas());
+    let llamadas = m.llamadas();
+    let pos = |ses: &str| {
+        llamadas
+            .find(&format!("session.interrupt --param sessionID={ses}"))
+            .unwrap_or(usize::MAX)
+    };
+    assert!(
+        pos(SES_NIETA) < pos(SES_HIJA) && pos(SES_HIJA) < pos(SES_DEV),
+        "interrupts go leaves-first:\n{llamadas}"
+    );
     let recibo: Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(recibo["status"], json!("descartado"), "{recibo}");
 }
