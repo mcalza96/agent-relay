@@ -40,11 +40,12 @@ pub struct Hechos {
     /// nor escalates; setting or clearing it is progress.
     #[serde(default)]
     pub retenido: Option<String>,
-    /// The object waits on the PO (EMPUJE-ESPERA-PO): a registered PR still
-    /// awaiting signature or merge, or the holder's open `[bloqueo]` to the
-    /// PO on this object. The drain pass syncs it from
-    /// [`espera_po_vivo`]; while present the commitment stays open in
-    /// `compromiso mios` but pushes nothing to its holder.
+    /// The object waits on the PO (EMPUJE-ESPERA-PO): its pedido stands in
+    /// `PrAbierta`/`Firmada`/`EnColaMerge` with no open red merge to the
+    /// holder, or the holder sent the PO an open `[bloqueo]` on it. The
+    /// drain pass syncs it from [`espera_po_vivo`]; while present the
+    /// commitment stays open in `compromiso mios` but pushes nothing to
+    /// its holder.
     #[serde(default)]
     pub waiting_po: Option<String>,
 }
@@ -199,12 +200,14 @@ pub fn retenido_vivo(base: &rusqlite::Connection, ticket: &str) -> Option<String
 /// Why `objeto` (a `ticket:`) waits on the PO from `titular`'s side, if it
 /// does (EMPUJE-ESPERA-PO): the holder already sent the PO an open
 /// `[bloqueo]` on this object (a compromiso row owed by `po`, asked by
-/// `titular`, still without its `--re` answer), or a receipt of the ticket
-/// registered a PR that still awaits signature or merge (`pr` present on a
-/// `delivered`/`verified`/`blocked` receipt). Fail-open (`None`): an
-/// unreadable store keeps today's pushing instead of silencing it. The PO
-/// itself never waits on itself through another holder's wait only: a row
-/// owed by `po` reports the wait of any other open holder of the object.
+/// `titular`, still without its `--re` answer), or the ticket's pedido
+/// stands in a machine state that waits on the PO (`PrAbierta`, `Firmada`
+/// or `EnColaMerge`, the states whose transition notices the PO) with no
+/// open red-merge `[bloqueo]` to the holder on this object. Fail-open
+/// (`None`): an unreadable store keeps today's pushing instead of
+/// silencing it. The PO itself never waits on itself through another
+/// holder's wait only: a row owed by `po` reports the wait of any other
+/// open holder of the object.
 #[must_use]
 pub fn espera_po_vivo(
     base: &rusqlite::Connection,
@@ -232,18 +235,53 @@ pub fn espera_po_vivo(
             return Some("bloqueo al PO abierto".to_string());
         }
     }
-    pr_viva_del_ticket(base, ticket)
+    pr_viva_del_ticket(base, titular, objeto, ticket)
 }
 
-/// The registered PR of `ticket` still awaiting signature or merge, worded
-/// as the wait detail, if a live receipt names one.
-fn pr_viva_del_ticket(base: &rusqlite::Connection, ticket: &str) -> Option<String> {
+/// Whether an open red-merge notice already stands owed by `titular` on
+/// `objeto`: the merge alarm fact (`[bloqueo] #N merge rojo …`) or the
+/// quiet-PR `gate-rojo` step a producer merged into its row. A red merge
+/// is the holder's rework, never a wait on the PO, even while the pedido
+/// projection still stands in a PO state.
+fn merge_rojo_al_titular(base: &rusqlite::Connection, titular: &str, objeto: &str) -> bool {
+    relay_log::compromiso::abiertas_objeto(base, objeto)
+        .map(|abiertas| {
+            abiertas.iter().filter(|f| f.para == titular).any(|f| {
+                let hechos = hechos_de(f);
+                hechos
+                    .alarm
+                    .as_deref()
+                    .is_some_and(|a| a.contains("merge rojo"))
+                    || hechos
+                        .quiet_pr
+                        .as_ref()
+                        .is_some_and(|q| q.step == "gate-rojo")
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// The ticket's pedido waiting on the PO, worded as the wait detail, if
+/// one stands in `PrAbierta`, `Firmada` or `EnColaMerge` (M-4870: the
+/// machine state, read through the pedidos projection the motor writes —
+/// never the receipt's legacy `status`, whose `delivered` also covers
+/// `Entregado` and orders already returned by a red merge gate).
+/// `Devuelto`, `Detenido`, `Entregado` and the rest never count, and
+/// neither does a counting state with an open red merge to the holder.
+fn pr_viva_del_ticket(
+    base: &rusqlite::Connection,
+    titular: &str,
+    objeto: &str,
+    ticket: &str,
+) -> Option<String> {
+    if merge_rojo_al_titular(base, titular, objeto) {
+        return None;
+    }
     let mut consulta = base
         .prepare(
-            "SELECT datos FROM recibos
-              WHERE sufijo = '.delivery'
-                AND (substr(id, 1, length(?1) + 2) = ?1 || '--'
-                     OR json_extract(datos, '$.ticket') = ?1)
+            "SELECT id FROM pedidos
+              WHERE substr(id, 1, length(?1) + 2) = ?1 || '--'
+                 OR json_extract(datos, '$.ticket') = ?1
               ORDER BY id",
         )
         .ok()?;
@@ -252,19 +290,22 @@ fn pr_viva_del_ticket(base: &rusqlite::Connection, ticket: &str) -> Option<Strin
         .ok()?;
     for fila in filas {
         let Ok(texto) = fila else { continue };
-        let Ok(datos) = serde_json::from_str::<serde_json::Value>(&texto) else {
+        let Ok(id) = relay_core::ids::PedidoId::nuevo(texto) else {
             continue;
         };
-        let estado = datos.get("status").and_then(|v| v.as_str()).unwrap_or("");
-        if !matches!(
-            relay_log::consultas::normalizar(estado),
-            "delivered" | "verified" | "blocked"
-        ) {
+        let Ok(Some(pedido)) = relay_log::proyeccion::leer(base, &id) else {
             continue;
-        }
-        let pr = datos.get("pr").and_then(|v| v.as_u64()).unwrap_or(0);
-        if pr > 0 {
-            return Some(format!("PR #{pr} registrada esperando firma o merge"));
+        };
+        use relay_core::estado::Fase;
+        if matches!(
+            pedido.estado().fase(),
+            Fase::PrAbierta | Fase::Firmada | Fase::EnColaMerge
+        ) {
+            let estado = pedido.estado().nombre();
+            return Some(match pedido.pr() {
+                Some(pr) => format!("PR #{pr} en {estado} esperando firma o merge"),
+                None => format!("pedido en {estado} esperando firma o merge"),
+            });
         }
     }
     None

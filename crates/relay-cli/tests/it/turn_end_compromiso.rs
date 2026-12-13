@@ -2,11 +2,14 @@
 //! turn for its holder.
 //!
 //! End to end over the built binary: a holder's open `[bloqueo]` to the PO
-//! on the same object, or a registered PR still awaiting the PO's signature
-//! or merge, closes the holder's turn (`por_compromiso` = None) while the
-//! commitment stays listed in `compromiso mios`; the PR wait escalates to
-//! the PO exactly once, as an `[encargo]` carrying the commitment's object.
-//! A `blocked` receipt with neither wait keeps today's push.
+//! on the same object, or a pedido standing in `PrAbierta` (the machine
+//! state, projected through `registrar_recibo` — its receipt row still
+//! reads legacy `delivered`), closes the holder's turn
+//! (`por_compromiso` = None) while the commitment stays listed in
+//! `compromiso mios`; the PO wait escalates to the PO exactly once, as an
+//! `[encargo]` carrying the commitment's object. A `blocked` receipt with
+//! neither wait, and a counting state with an open red-merge `[bloqueo]`
+//! to the holder, keep today's push to the holder.
 #![allow(clippy::expect_used)]
 
 use std::io::Write;
@@ -105,6 +108,83 @@ fn recibo(inbox: &Path, datos: serde_json::Value) {
     .expect("recibo");
 }
 
+const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// The pedido `T-1--PM-x--1` projected through `registrar_recibo` up to a
+/// real `PrAbierta` state (M-4870): pending → lanzado → delivered →
+/// verified → the PR document. The stored receipt row keeps the legacy
+/// `delivered` status, exactly like the real cases the legacy-status
+/// reading mistook for a PO wait; only the pedidos projection tells the
+/// machine state apart.
+fn pedido_pr_abierta(inbox: &Path) {
+    let pedido = "T-1--PM-x--1";
+    let mut base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let id = relay_core::ids::PedidoId::nuevo(pedido).expect("pedido id");
+    let ruta = inbox
+        .join(".lanzar")
+        .join(format!("{pedido}.delivery"))
+        .to_string_lossy()
+        .into_owned();
+    let pasos = [
+        serde_json::json!({"status": "pending"}),
+        serde_json::json!({"status": "lanzado"}),
+        serde_json::json!({"status": "delivered"}),
+        serde_json::json!({"status": "verified"}),
+        serde_json::json!({"status": "delivered", "pr": 1288, "pr_head": HEAD}),
+    ];
+    for (n, mut doc) in pasos.into_iter().enumerate() {
+        doc["ticket"] = serde_json::json!("T-1");
+        doc["branch"] = serde_json::json!(format!("dev/{pedido}"));
+        doc["base"] = serde_json::json!(COMMIT);
+        doc["intento"] = serde_json::json!("I-1");
+        doc["session"] = serde_json::json!("ses-1");
+        doc["commit"] = serde_json::json!(COMMIT);
+        doc["por"] = serde_json::json!("test");
+        doc["_ruta"] = serde_json::json!(ruta);
+        relay_log::registrar_recibo(
+            &mut base,
+            inbox,
+            &id,
+            &doc,
+            "2026-12-12T00:00:00Z",
+            "test",
+            &format!("r-{n}"),
+        )
+        .expect("receipt write");
+    }
+    let proyectado = relay_log::proyeccion::leer(&base, &id)
+        .expect("read projection")
+        .expect("projection exists");
+    assert_eq!(proyectado.estado().nombre(), "PrAbierta");
+}
+
+/// The red-merge alarm owed by the holder on `ticket:T-1`, merged into its
+/// open row the way `alarma_merge_rojo` ensures it (`origin: alarma`).
+fn merge_rojo_al_titular(inbox: &Path, mid: &str) {
+    let base = relay_log::conectar(&relay_log::ruta_db(inbox)).expect("db");
+    let hechos = relay_avisos::siguiente::Hechos {
+        alarm: Some(
+            "[bloqueo] #1288 merge rojo · 1 tests · relay gate_cola estado T-1--PM-x--1"
+                .to_string(),
+        ),
+        ..Default::default()
+    };
+    relay_avisos::compromiso::asegurar_compromiso(
+        &base,
+        &relay_avisos::compromiso::EnsureRequest {
+            holder: "PM-x",
+            message_id: mid,
+            sender: "mergear",
+            when: CUANDO,
+            object: "ticket:T-1",
+            origin: "alarma",
+            facts: &hechos,
+        },
+    )
+    .expect("merge alarm");
+}
+
 fn textos_en(inbox: &Path, buzon: &str, prefijo: &str) -> Vec<String> {
     relay_notify::Mailbox::new(inbox, buzon)
         .and_then(|b| b.messages())
@@ -163,10 +243,7 @@ fn una_pr_registrada_esperando_firma_escala_una_sola_vez_al_po() {
         "ticket:T-1",
         "[encargo] registra la T-1",
     );
-    recibo(
-        &inbox,
-        serde_json::json!({"id": "T-1--PM-x--1", "ticket": "T-1", "pr": 1288, "status": "delivered"}),
-    );
+    pedido_pr_abierta(&inbox);
 
     assert_eq!(parar(&inbox, &repo), serde_json::Value::Null);
     let encargos = textos_en(&inbox, "PO", "[encargo]");
@@ -204,6 +281,34 @@ fn un_blocked_sin_espera_al_po_empuja_como_hoy() {
         &inbox,
         serde_json::json!({"id": "T-1--PM-x--1", "ticket": "T-1", "status": "blocked"}),
     );
+
+    let r = parar(&inbox, &repo);
+    assert_eq!(r["decision"], "block", "{r}");
+    assert!(
+        r["reason"]
+            .as_str()
+            .is_some_and(|s| s.contains("[compromiso abierto]")),
+        "{r}"
+    );
+    assert!(textos_en(&inbox, "PO", "[encargo]").is_empty());
+}
+
+#[test]
+fn un_merge_rojo_abierto_al_titular_empuja_al_pm_aunque_la_maquina_cuente() {
+    let dir = temporal("espera-po-merge-rojo");
+    let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
+    let mid = enviar(
+        &inbox,
+        "PM-x",
+        "claude",
+        "ticket:T-1",
+        "[encargo] registra la T-1",
+    );
+    // The machine state counts (`PrAbierta`) …
+    pedido_pr_abierta(&inbox);
+    // … but the red merge already stands open to the holder on this
+    // object: the rework is the PM's, never a wait on the PO (M-4870).
+    merge_rojo_al_titular(&inbox, &mid);
 
     let r = parar(&inbox, &repo);
     assert_eq!(r["decision"], "block", "{r}");
