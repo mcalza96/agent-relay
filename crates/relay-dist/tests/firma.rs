@@ -37,7 +37,9 @@ fn recorded_args(script: &Path) -> String {
 
 /// Fake `cargo`: records its environment in `<script>.env`, counts its
 /// calls in `<script>.count`, waits `espera` seconds (burst overlap), then
-/// leaves `target/skill/relay` as a successful build would.
+/// leaves `target/skill/relay` as a successful build would: an executable
+/// double whose `--build-head` prints the `RELAY_BUILD_HEAD` it was built
+/// with.
 #[cfg(unix)]
 fn fake_cargo_env(dir: &Path, espera: u64) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -52,7 +54,9 @@ fn fake_cargo_env(dir: &Path, espera: u64) -> PathBuf {
              echo $((n + 1)) > \"$conteo\"\n\
              sleep {espera}\n\
              mkdir -p target/skill\n\
-             printf 'falso-binario' > target/skill/relay\n\
+             printf '#!/bin/sh\\n' > target/skill/relay\n\
+             printf 'echo %s\\n' \"$RELAY_BUILD_HEAD\" >> target/skill/relay\n\
+             chmod +x target/skill/relay\n\
              exit 0\n"
         ),
     )
@@ -420,5 +424,105 @@ fn publishes_concurrentes_compilan_una_sola_vez() {
         conteo.trim(),
         "1",
         "dos publish concurrentes compilan una sola vez"
+    );
+}
+
+#[cfg(unix)]
+fn git_en(dir: &Path, args: &[&str]) -> String {
+    let salida = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        salida.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&salida.stderr)
+    );
+    String::from_utf8_lossy(&salida.stdout).trim().to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn compile_inyecta_el_head_de_la_skill() {
+    let tmp = skill_dir();
+    relay_core::testkit::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("init");
+    let head = git_en(tmp.path(), &["rev-parse", "HEAD"]);
+    let doble = tmp.path().join("doble");
+    std::fs::create_dir_all(&doble).expect("doble dir");
+    let cargo = fake_cargo_env(&doble, 0);
+    firma::compile_in(tmp.path(), &cargo, std::time::Duration::from_secs(60))
+        .expect("compile con doble");
+    let entorno = recorded_env(&cargo);
+    assert_eq!(
+        entorno.get("RELAY_BUILD_HEAD").map(String::as_str),
+        Some(head.as_str()),
+        "el build recibe el HEAD de la skill"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn publish_reusa_si_el_binario_declara_el_head_y_recompila_si_cambia() {
+    let tmp = skill_dir();
+    relay_core::testkit::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("init");
+    let skill = tmp.path();
+    let doble = skill.join("doble");
+    std::fs::create_dir_all(&doble).expect("doble dir");
+    let cargo = fake_cargo_env(&doble, 0);
+    let conteo = |doble: &Path| {
+        std::fs::read_to_string(doble.join("cargo.count"))
+            .expect("count")
+            .trim()
+            .to_string()
+    };
+    firma::publish_in(skill, None, &cargo, std::time::Duration::from_secs(60))
+        .expect("publish uno");
+    assert_eq!(conteo(&doble), "1");
+    assert_eq!(
+        firma::build_head(skill),
+        Some(git_en(skill, &["rev-parse", "HEAD"])),
+        "el binario publicado declara su head"
+    );
+    firma::publish_in(skill, None, &cargo, std::time::Duration::from_secs(60))
+        .expect("publish dos");
+    assert_eq!(conteo(&doble), "1", "mismo head declarado: reusa");
+    std::fs::write(skill.join("otro.rs"), "fn otro() {}\n").expect("otro");
+    git_en(skill, &["add", "-A"]);
+    git_en(skill, &["commit", "-qm", "otro"]);
+    firma::publish_in(skill, None, &cargo, std::time::Duration::from_secs(60))
+        .expect("publish tres");
+    assert_eq!(conteo(&doble), "2", "el head cambió: recompila");
+}
+
+#[cfg(unix)]
+#[test]
+fn publish_recompila_un_binario_viejo_sin_build_head() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = skill_dir();
+    relay_core::testkit::git::init(tmp.path(), "relay.rs", "fn main() {}\n").expect("init");
+    let skill = tmp.path();
+    let bin = skill.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    let viejo = bin.join("relay");
+    std::fs::write(&viejo, "#!/bin/sh\nexit 2\n").expect("binario viejo");
+    std::fs::set_permissions(&viejo, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert_eq!(
+        firma::build_head(skill),
+        None,
+        "sin --build-head no declara"
+    );
+    let doble = skill.join("doble");
+    std::fs::create_dir_all(&doble).expect("doble dir");
+    let cargo = fake_cargo_env(&doble, 0);
+    firma::publish_in(skill, None, &cargo, std::time::Duration::from_secs(60))
+        .expect("publish recompila");
+    let conteo = std::fs::read_to_string(doble.join("cargo.count")).expect("count");
+    assert_eq!(conteo.trim(), "1", "el binario viejo no se reusa");
+    assert_eq!(
+        firma::build_head(skill),
+        Some(git_en(skill, &["rev-parse", "HEAD"]))
     );
 }
