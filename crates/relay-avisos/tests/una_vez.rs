@@ -156,9 +156,7 @@ impl Mundo {
             .base
             .prepare("SELECT clave FROM buzon_claves")
             .expect("claves");
-        let filas = stmt
-            .query_map([], |f| f.get::<_, String>(0))
-            .expect("rows");
+        let filas = stmt.query_map([], |f| f.get::<_, String>(0)).expect("rows");
         for clave in filas.flatten() {
             *mapa.entry(clave).or_insert(0) += 1;
         }

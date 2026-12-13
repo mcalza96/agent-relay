@@ -172,14 +172,16 @@ fn publicar(
     let (Some(verde), false) = (verde, head.is_empty()) else {
         return;
     };
-    let hecho = ejecutor.publicar_estado(&aviso.pedido, head, verde).and_then(|()| {
-        base.execute(
-            "UPDATE outbox SET entregado_ts = ?1 WHERE clave = ?2",
-            rusqlite::params![cuando, aviso.clave],
-        )
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-    });
+    let hecho = ejecutor
+        .publicar_estado(&aviso.pedido, head, verde)
+        .and_then(|()| {
+            base.execute(
+                "UPDATE outbox SET entregado_ts = ?1 WHERE clave = ?2",
+                rusqlite::params![cuando, aviso.clave],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        });
     let linea = match hecho {
         Ok(()) => {
             reporte.entregados += 1;

@@ -153,8 +153,7 @@ fn resend_same_key_keeps_one_row() {
 fn seed_legacy_outbox(root: &Path) {
     let relay = root.join(".relay");
     std::fs::create_dir_all(&relay).expect("relay dir");
-    let legacy =
-        rusqlite::Connection::open(relay.join("PM-rust.avisos.db")).expect("legacy db");
+    let legacy = rusqlite::Connection::open(relay.join("PM-rust.avisos.db")).expect("legacy db");
     legacy
         .execute_batch(
             "CREATE TABLE outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,

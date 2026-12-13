@@ -37,8 +37,7 @@ fn legacy_state_file(inbox: &Path) -> PathBuf {
 pub fn dev_marks(base: &Connection) -> Result<BTreeSet<String>, Error> {
     let mut stmt = base.prepare("SELECT sesion FROM aviso_dev ORDER BY rowid")?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-    rows.collect::<Result<BTreeSet<_>, _>>()
-        .map_err(Error::Sql)
+    rows.collect::<Result<BTreeSet<_>, _>>().map_err(Error::Sql)
 }
 
 /// Records `sesion` as notified; false when it already was.
@@ -113,12 +112,7 @@ pub fn record_state(base: &Connection, aviso: &StateNotice<'_>) -> Result<bool, 
 }
 
 /// Whether (clase, objeto, head) already went out.
-pub fn state_sent(
-    base: &Connection,
-    clase: &str,
-    objeto: &str,
-    head: &str,
-) -> Result<bool, Error> {
+pub fn state_sent(base: &Connection, clase: &str, objeto: &str, head: &str) -> Result<bool, Error> {
     let found: Option<String> = base
         .query_row(
             "SELECT clase FROM estado_avisos WHERE clase = ?1 AND objeto = ?2 AND head = ?3",
@@ -137,8 +131,7 @@ pub fn state_texts(base: &Connection) -> Result<Vec<(String, String)>, Error> {
         let ts: String = row.get(1)?;
         Ok((texto, ts))
     })?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(Error::Sql)
+    rows.collect::<Result<Vec<_>, _>>().map_err(Error::Sql)
 }
 
 /// The `[pr:repo#N@head]` token of a legacy estado line, if it names one.
@@ -171,10 +164,7 @@ pub fn import_state_notices(base: &Connection, inbox: &Path) -> Result<usize, Er
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
-        let texto = value
-            .get("texto")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let texto = value.get("texto").and_then(|v| v.as_str()).unwrap_or("");
         if texto.trim().is_empty() {
             continue;
         }
@@ -183,16 +173,9 @@ pub fn import_state_notices(base: &Connection, inbox: &Path) -> Result<usize, Er
             .and_then(|v| v.as_str())
             .filter(|t| !t.is_empty());
         let pr = value.get("pr").and_then(|v| v.as_i64());
-        let ts = value
-            .get("desde")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let (objeto, head) = token_key(texto).unwrap_or_else(|| {
-            (
-                ticket.unwrap_or("").to_string(),
-                format!("legacy-{i}"),
-            )
-        });
+        let ts = value.get("desde").and_then(|v| v.as_str()).unwrap_or("");
+        let (objeto, head) = token_key(texto)
+            .unwrap_or_else(|| (ticket.unwrap_or("").to_string(), format!("legacy-{i}")));
         let _ = record_state(
             base,
             &StateNotice {

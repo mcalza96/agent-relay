@@ -362,11 +362,7 @@ pub fn max_id(base: &Connection, mailbox: &str) -> Result<i64, Error> {
 /// the mailbox ever held — message rows and recorded keys alike — with
 /// `true`. The caller holds the mailbox file lock, so the read-compute-write
 /// stays serial per mailbox like the old AUTOINCREMENT.
-pub fn reservar(
-    base: &Connection,
-    mailbox: &str,
-    clave: &str,
-) -> Result<(String, bool), Error> {
+pub fn reservar(base: &Connection, mailbox: &str, clave: &str) -> Result<(String, bool), Error> {
     if let Some(id) = base
         .query_row(
             "SELECT id FROM buzon_claves WHERE clave = ?1",

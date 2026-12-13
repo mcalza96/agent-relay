@@ -160,11 +160,9 @@ fn hits(root: &Path, pattern: &str) -> BTreeSet<String> {
                 stack.push(path);
             } else if path.extension().is_some_and(|x| x == "rs")
                 && path.components().any(|c| c.as_os_str() == "src")
-                && production_lines(
-                    &std::fs::read_to_string(&path).unwrap_or_default(),
-                )
-                .iter()
-                .any(|l| l.contains(pattern))
+                && production_lines(&std::fs::read_to_string(&path).unwrap_or_default())
+                    .iter()
+                    .any(|l| l.contains(pattern))
             {
                 found.insert(
                     path.strip_prefix(root)
@@ -187,8 +185,7 @@ fn no_production_writer_touches_the_retired_notice_stores() {
         .to_path_buf();
     for (pattern, allowed) in PATTERNS {
         let found = hits(&root, pattern);
-        let want: BTreeSet<String> =
-            allowed.iter().map(|s| (*s).to_string()).collect();
+        let want: BTreeSet<String> = allowed.iter().map(|s| (*s).to_string()).collect();
         if found == want {
             continue;
         }

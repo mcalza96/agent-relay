@@ -210,7 +210,10 @@ impl Mailbox {
         };
         let (id, is_new) = relay_log::buzon::reservar(&base, &self.pm, &key.text())?;
         if !is_new {
-            return Ok(SendResult { id, duplicated: true });
+            return Ok(SendResult {
+                id,
+                duplicated: true,
+            });
         }
         relay_log::buzon::record_sent(&base, &self.pm, &id, request.sender, text, request.when, 0)?;
         let rendered = self.live_rows_from(&base)?;

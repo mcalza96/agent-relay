@@ -333,5 +333,11 @@ pub fn pasar_si_toca(base: &Connection, raiz: &Path, ahora_s: i64) -> Vec<String
         return Vec::new();
     };
     let mut buzones = Buzones { base, raiz };
-    pasar_terminados(base, raiz, ahora_s.saturating_mul(1000), &tienda, &mut buzones)
+    pasar_terminados(
+        base,
+        raiz,
+        ahora_s.saturating_mul(1000),
+        &tienda,
+        &mut buzones,
+    )
 }
