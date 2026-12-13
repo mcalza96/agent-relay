@@ -131,6 +131,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ),
     ("texto_string", &[]),
     ("es_id_dep", &[]),
+    ("_texto_para_prueba", &[]),
 ];
 
 fn workspace_root() -> PathBuf {
