@@ -57,10 +57,8 @@ fn dir_estado() -> PathBuf {
             return PathBuf::from(dir);
         }
     }
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.trim().is_empty() {
-            return PathBuf::from(home).join(".agent-relay").join("mapa-racha");
-        }
+    if let Some(home) = relay_core::entorno::casa() {
+        return home.join(".agent-relay").join("mapa-racha");
     }
     std::env::temp_dir().join("agent-relay-mapa-racha")
 }
