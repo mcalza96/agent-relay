@@ -277,6 +277,18 @@ pub struct MapaCfg {
     /// without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compactacion: Option<StrOLista>,
+    /// `[mapa] herramientas` (MAPA-USO-MEDIDO): case-insensitive
+    /// substrings that mark a tool call delivered by a harness adapter
+    /// as an own map call (by MCP or CLI). The core names no tool: the
+    /// pattern lives here. Absent or empty, no call counts as own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub herramientas: Vec<String>,
+    /// `[mapa] alerta_ciegas` (MAPA-USO-MEDIDO): blind proportion
+    /// (blind calls over own plus blind calls, per role and day) above
+    /// which `relay estado --rol tecnica` warns. No default: absent
+    /// means no alert, whatever the measured use is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alerta_ciegas: Option<f64>,
     /// Longest map body kept (in the prompt, or printed at alta in total),
     /// in chars (4000 when absent).
     #[serde(default = "mapa_max_chars")]
