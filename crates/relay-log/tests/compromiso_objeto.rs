@@ -608,6 +608,127 @@ fn an_answer_hands_the_ticket_back_to_a_sender_that_still_owes_it() {
     assert_eq!(ids, ["M-1", "M-3"]);
 }
 
+/// Register `pedido` as PR 7 at `head` through the live receipt path
+/// (the walk `registrar-pr` writes).
+fn registrar_pr(base: &mut Connection, raiz: &Path, pedido: &str, head: &str, repo: &str) {
+    for status in ["pending", "lanzado", "en_gate", "verified"] {
+        let mut d = doc("T", pedido, status);
+        d["commit"] = json!(head);
+        escribir(base, raiz, pedido, &d);
+    }
+    let mut d = doc("T", pedido, "registrado");
+    d["commit"] = json!(head);
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(head);
+    d["pr_repo"] = json!(repo);
+    escribir(base, raiz, pedido, &d);
+}
+
+/// ALARMA-ROJO-CIERRA: the red-merge obligation opens on
+/// `pr:<repo>#7@<head A>` (as `alarma_merge_rojo` ensures it). A retry of
+/// the same ticket delivering at head B — its delivery documents name no
+/// PR yet, exactly like the live `entregar` — fulfils it, with no `--re`
+/// and before the PR is re-registered (#1673: the retry's `Entregado` at
+/// the new head left M-4967 open until `registrar-pr` named the PR).
+#[test]
+fn a_retry_delivery_at_a_new_head_closes_the_red_obligation() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    registrar_pr(&mut db, tmp.path(), "T--PM-x--1", H1, "owner/app");
+    abrir(
+        &db,
+        "PM-x",
+        "M-red",
+        "mergear",
+        TS,
+        Some(&format!("pr:owner/app#7@{H1}")),
+    )
+    .expect("open");
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-red")).expect("q"),
+        Movimiento::Quieto,
+        "no movement yet"
+    );
+
+    // The retry delivers at a new head; the delivery walk carries no PR.
+    for status in ["pending", "lanzado"] {
+        escribir(
+            &mut db,
+            tmp.path(),
+            "T--PM-x--2",
+            &doc("T", "T--PM-x--2", status),
+        );
+    }
+    let mut d = doc("T", "T--PM-x--2", "en_gate");
+    d["commit"] = json!(H2);
+    escribir(&mut db, tmp.path(), "T--PM-x--2", &d);
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-red")).expect("q"),
+        Movimiento::Hecho(format!("pr 7 registrada en {}", &H2[..12]))
+    );
+    sin_escrito(&db);
+}
+
+/// ALARMA-ROJO-CIERRA: a PR that merges fulfils the red obligation on the
+/// `Mergeada` typed event itself, without waiting for a later `closed`
+/// receipt (#1685 stayed open in `delivered`: merged on the forge, its
+/// pedido never reached a final receipt state).
+#[test]
+fn a_merged_pr_closes_the_red_obligation_without_a_closed_receipt() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    registrar_pr(&mut db, tmp.path(), "T--PM-x--1", H1, "owner/app");
+    abrir(
+        &db,
+        "PM-x",
+        "M-red",
+        "mergear",
+        TS,
+        Some(&format!("pr:owner/app#7@{H1}")),
+    )
+    .expect("open");
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-red")).expect("q"),
+        Movimiento::Quieto,
+        "no movement yet"
+    );
+    let mut d = doc("T", "T--PM-x--1", "firmado");
+    d["commit"] = json!(H1);
+    d["pr"] = json!(7);
+    d["pr_head"] = json!(H1);
+    d["pr_repo"] = json!("owner/app");
+    escribir(&mut db, tmp.path(), "T--PM-x--1", &d);
+    merge_queue(&mut db, "T--PM-x--1");
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-red")).expect("q"),
+        Movimiento::Hecho("pr 7 mergeado (T--PM-x--1)".to_string())
+    );
+    sin_escrito(&db);
+}
+
+/// ALARMA-ROJO-CIERRA: with no movement the red obligation stays open
+/// (and escalates on the usual ladder).
+#[test]
+fn a_red_obligation_without_movement_stays_open() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut db = base(tmp.path());
+    registrar_pr(&mut db, tmp.path(), "T--PM-x--1", H1, "owner/app");
+    abrir(
+        &db,
+        "PM-x",
+        "M-red",
+        "mergear",
+        TS,
+        Some(&format!("pr:owner/app#7@{H1}")),
+    )
+    .expect("open");
+    assert_eq!(
+        movimiento(&db, &uno(&db, "M-red")).expect("q"),
+        Movimiento::Quieto
+    );
+    assert_eq!(abiertos(&db).expect("rows").len(), 1, "still owed");
+}
+
 /// A superseded request owes its PR while the relaunch is in flight, and
 /// stops owing it once the relaunch chain ends (12-12: #1618 replaced by
 /// #1642, merged, kept escalating to the owner).
