@@ -74,6 +74,29 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+/// Regression guard (M-4942): the old helper ran `git config` without `-C`
+/// under an inherited `GIT_DIR`, stamping `user.name=t` / `user.email=t@t`
+/// into the REAL repo's `.git/config`. If the harness left a `GIT_DIR`
+/// pointing outside the fixture, snapshot its `config`; the sweep must
+/// leave it byte-identical.
+fn snapshot_inherited_git_config() -> Option<(PathBuf, String)> {
+    let dir = std::env::var_os("GIT_DIR").map(PathBuf::from)?;
+    let cfg = Path::new(&dir).join("config");
+    std::fs::read_to_string(&cfg).ok().map(|antes| (cfg, antes))
+}
+
+fn assert_inherited_git_config_untouched(testigo: &Option<(PathBuf, String)>) {
+    if let Some((cfg, antes)) = testigo {
+        let ahora = std::fs::read_to_string(cfg).unwrap_or_default();
+        assert_eq!(
+            ahora,
+            *antes,
+            "inherited GIT_DIR config {} changed (M-4942)",
+            cfg.display()
+        );
+    }
+}
+
 fn repo() -> (tempfile::TempDir, tempfile::TempDir, PathBuf, String) {
     let root = tempfile::tempdir().unwrap();
     let gestion = tempfile::tempdir().unwrap();
@@ -127,6 +150,7 @@ fn tag() -> String {
 
 #[test]
 fn dead_pid_registered_worktree_disappears_on_next_run() {
+    let testigo = snapshot_inherited_git_config();
     let (_root, gestion, project, head) = repo();
     let mut holder = live_child();
     let orphan = std::env::temp_dir().join(format!("g-{}-{}", holder.id(), tag()));
@@ -158,6 +182,7 @@ fn dead_pid_registered_worktree_disappears_on_next_run() {
         !git(&project, &["worktree", "list"]).contains(&name),
         "and so is its git worktree list entry"
     );
+    assert_inherited_git_config_untouched(&testigo);
 }
 
 #[test]
