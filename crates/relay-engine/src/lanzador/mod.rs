@@ -20,6 +20,7 @@ pub mod real;
 pub mod reap;
 pub mod reconciliar;
 pub mod registrar;
+pub mod reintento;
 pub mod reserva;
 pub mod tick;
 pub mod tick_real;

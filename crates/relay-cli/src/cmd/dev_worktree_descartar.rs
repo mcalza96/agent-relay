@@ -133,11 +133,13 @@ fn descartar_pendiente(root: &Path, id: &str, motivo: &str, cause: &str) -> Resu
         return Err("el pedido en cola no corresponde".into());
     }
     // Writers spell the stopped state «bloqueado» or «blocked»: compare
-    // the normalized state (12-12: NR-ENGINE-DESPERTAR stuck in queue).
+    // the normalized state (12-12: NR-ENGINE-DESPERTAR stuck in queue). An
+    // «encolado» request never launched either: only its queue row is
+    // retired, like pending or blocked.
     let estado = relay_log::consultas::normalizar(texto(&data, "status"));
-    if !matches!(estado, "pending" | "blocked") {
+    if !matches!(estado, "pending" | "blocked" | "encolado") {
         return Err(format!(
-            "el pedido en cola está en «{estado}»; solo pending o blocked se descarta sin lanzar"
+            "el pedido en cola está en «{estado}»; solo pending, blocked o encolado se descarta sin lanzar"
         ));
     }
     let mut datos: Map<String, Value> = data.as_object().cloned().unwrap_or_default();
@@ -702,5 +704,51 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
             2
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn buzon() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join(".lanzar")).expect("cola");
+        dir
+    }
+
+    fn encolar(dir: &std::path::Path, id: &str, estado: &str) {
+        let datos = serde_json::json!({
+            "id": id,
+            "ticket": "T-1",
+            "pm": "PM-x",
+            "status": estado,
+            "project": "/repo",
+            "prompt": "/tmp/p.md",
+        });
+        std::fs::write(
+            dir.join(".lanzar").join(format!("{id}.json")),
+            datos.to_string(),
+        )
+        .expect("pedido");
+    }
+
+    /// Un pedido «encolado» nunca lanzó: se descarta igual que pending o
+    /// blocked y no deja fila en la cola.
+    #[test]
+    fn descartar_encolado_retira_solo_la_fila() {
+        let dir = buzon();
+        let root = dir.path();
+        encolar(root, "P-1", "encolado");
+        descartar_pendiente(root, "P-1", "ya no va", "duplicado").expect("descarta");
+        assert!(
+            !root.join(".lanzar").join("P-1.json").exists(),
+            "la fila encolada se retira"
+        );
+        let entrada = relay_log::queue_entry_at(root, "P-1");
+        assert!(
+            entrada.is_none_or(|e| e.suffix == ".json.discarded"),
+            "no queda fila viva en la cola"
+        );
     }
 }
