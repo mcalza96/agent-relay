@@ -159,7 +159,7 @@ pub fn plantilla(ticket: &str, corto: &str) -> String {
 /// (ENTREGA-REPORTE-DE-UNA). Every problem is reported at once: the single
 /// check lives in [`relay_gate::cola::report_problems`] and this only joins
 /// its verdict so `--revisar` lists one problem per line.
-pub fn report_cites(d: &Delivery) -> Result<(), String> {
+pub fn report_cites(git: &dyn Git, d: &Delivery) -> Result<(), String> {
     let Some(report) = d.ticket.and_then(|t| report_of(d.gestion, t)) else {
         return Ok(());
     };
@@ -169,11 +169,13 @@ pub fn report_cites(d: &Delivery) -> Result<(), String> {
     let text = bytes
         .as_ref()
         .map(|raw| String::from_utf8_lossy(raw).into_owned());
+    let maquina = relay_git::arbol::maquina_del_commit(git, d.project, d.sha);
     let problems = relay_gate::cola::report_problems(
         text.as_deref(),
         &shown,
         Some(&short),
         relay_config::project_requires_transitions(d.project),
+        maquina.as_deref(),
     );
     if problems.is_empty() {
         Ok(())
@@ -208,7 +210,7 @@ pub fn named(text: &str) -> Vec<String> {
 /// failure.
 pub fn rules(git: &dyn Git, d: &Delivery) -> Vec<String> {
     let changed = changed(git, d);
-    [no_gestion_copies(git, d, &changed), report_cites(d)]
+    [no_gestion_copies(git, d, &changed), report_cites(git, d)]
         .into_iter()
         .filter_map(Result::err)
         .collect()

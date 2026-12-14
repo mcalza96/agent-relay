@@ -161,7 +161,20 @@ fn require_transitions(gestion: &Path, nuevo: &Nuevo) -> Result<(), Error> {
         .sha
         .as_deref()
         .map(|sha| sha.chars().take(8).collect());
-    let problems = cola::report_problems(text.as_deref(), &shown, corto.as_deref(), true);
+    let maquina = nuevo.sha.as_deref().and_then(|sha| {
+        relay_git::arbol::maquina_del_commit(
+            &relay_git::arbol::GitCli,
+            Path::new(&nuevo.proyecto),
+            sha,
+        )
+    });
+    let problems = cola::report_problems(
+        text.as_deref(),
+        &shown,
+        corto.as_deref(),
+        true,
+        maquina.as_deref(),
+    );
     if problems.is_empty() {
         Ok(())
     } else {

@@ -530,16 +530,16 @@ fn report_transitions_accepts_catalog_mappings_until_the_next_section() {
         maquina::report_transitions(texto),
         Ok(vec![
             maquina::NamedTransition {
-                state: "EnRevision",
-                event: "PrAbierta",
+                state: "EnRevision".to_string(),
+                event: "PrAbierta".to_string(),
             },
             maquina::NamedTransition {
-                state: "Entregado",
-                event: "ARevision",
+                state: "Entregado".to_string(),
+                event: "ARevision".to_string(),
             },
             maquina::NamedTransition {
-                state: "Firmada",
-                event: "EncoladaMerge",
+                state: "Firmada".to_string(),
+                event: "EncoladaMerge".to_string(),
             },
         ])
     );
@@ -600,5 +600,85 @@ fn transitions_error_renders_the_one_spanish_refusal() {
         .render_refusal_es(shown),
         "la sección `## Transiciones` del reporte epic/reports/T-1.md nombra la \
          transición Alta -> PrAbierta, que la máquina no permite (`docs/MAQUINA.md`)"
+    );
+}
+
+// TRANSICIONES-DEL-COMMIT: el reporte se valida contra la máquina del commit
+// entregado, no contra el catálogo compilado. El catálogo sale del texto de
+// `docs/MAQUINA.md` (matriz `| state | <Evento>… |` con `x` / `-`) y la
+// validación es la misma función con un catálogo dado.
+
+const COMMIT_MAQUINA: &str = "\
+# MAQUINA - order state-machine contract\n\
+\n\
+| state | Lanzado | CierreHistorico |\n\
+| --- | --- | --- |\n\
+| Alta | x | x |\n\
+| EnRevision | - | x |\n";
+
+#[test]
+fn report_against_the_commit_catalog_passes_with_a_commit_only_event() {
+    let texto = "# T-1\n\n## Transiciones\n\n- entrega -> Alta -> CierreHistorico\n";
+    assert_eq!(
+        maquina::report_transitions_with_maquina(texto, COMMIT_MAQUINA),
+        Ok(vec![maquina::NamedTransition {
+            state: "Alta".to_string(),
+            event: "CierreHistorico".to_string(),
+        }])
+    );
+}
+
+#[test]
+fn the_same_report_against_the_compiled_catalog_is_unknown() {
+    let texto = "# T-1\n\n## Transiciones\n\n- entrega -> Alta -> CierreHistorico\n";
+    assert_eq!(
+        maquina::report_transitions(texto),
+        Err(maquina::TransitionsError::UnknownTransition(
+            "CierreHistorico".to_string()
+        ))
+    );
+}
+
+#[test]
+fn a_dash_cell_of_the_commit_matrix_is_not_allowed() {
+    let texto = "# T-1\n\n## Transiciones\n\n- cambio -> EnRevision -> Lanzado\n";
+    assert_eq!(
+        maquina::report_transitions_with_maquina(texto, COMMIT_MAQUINA),
+        Err(maquina::TransitionsError::NotAllowedTransition {
+            state: "EnRevision".to_string(),
+            event: "Lanzado".to_string(),
+        })
+    );
+}
+
+#[test]
+fn an_unparseable_commit_maquina_fails_closed_saying_why() {
+    let texto = "# T-1\n\n## Transiciones\n\n- entrega -> Alta -> CierreHistorico\n";
+    let sin_matriz = "# MAQUINA\n\nsin tabla\n";
+    let Err(maquina::TransitionsError::BadCatalog(motivo)) =
+        maquina::report_transitions_with_maquina(texto, sin_matriz)
+    else {
+        panic!("sin matriz se rechaza");
+    };
+    assert!(motivo.contains("matriz"), "{motivo}");
+    assert!(
+        maquina::TransitionsError::BadCatalog(motivo.clone())
+            .render_refusal_es(None)
+            .contains(&motivo),
+        "el rechazo cita el porqué"
+    );
+    let mala_celda = "\
+| state | Lanzado |\n\
+| --- | --- |\n\
+| Alta | ? |\n";
+    let Err(maquina::TransitionsError::BadCatalog(motivo)) =
+        maquina::report_transitions_with_maquina(texto, mala_celda)
+    else {
+        panic!("celda inválida se rechaza");
+    };
+    assert!(motivo.contains("Alta"), "{motivo}");
+    assert!(
+        motivo.contains('?') || motivo.contains("usa `x` o `-`"),
+        "{motivo}"
     );
 }

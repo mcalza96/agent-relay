@@ -176,14 +176,21 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
                      no se corre el gate"
                 )
             })?;
-            relay_request::register_pr::validacion::require_report_transitions(&text).map_err(
-                |e| {
-                    format!(
-                        "registrar-pr no registra el PR #{pr}: el reporte {shown} del \
-                         pedido {id}: {e}; no se corre el gate"
-                    )
-                },
-            )?;
+            // La verdad para este commit es su propio `docs/MAQUINA.md`:
+            // si el árbol validado lo trae, el reporte se valida contra él;
+            // si no lo trae, contra el catálogo compilado. Un `MAQUINA.md`
+            // imposible de parsear falla cerrado en la validación.
+            let maquina = relay_git::arbol::maquina_del_commit(r.git, project, &head);
+            relay_request::register_pr::validacion::require_report_transitions(
+                &text,
+                maquina.as_deref(),
+            )
+            .map_err(|e| {
+                format!(
+                    "registrar-pr no registra el PR #{pr}: el reporte {shown} del \
+                     pedido {id}: {e}; no se corre el gate"
+                )
+            })?;
         }
     }
     r.git

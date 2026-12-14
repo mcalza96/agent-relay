@@ -579,7 +579,7 @@ fn identidad_sale_del_doble_sin_red() {
 #[test]
 fn report_transitions_are_required_in_spanish() {
     let sin = "# T-1\n\n## Decisiones fuera del ticket\n\nNinguna.\n";
-    let Err(err) = require_report_transitions(sin) else {
+    let Err(err) = require_report_transitions(sin, None) else {
         panic!("sin sección se rechaza");
     };
     assert!(
@@ -588,13 +588,13 @@ fn report_transitions_are_required_in_spanish() {
     );
 
     let vacia = "# T-1\n\n## Transiciones\n\n- sin mapeos\n";
-    let Err(err) = require_report_transitions(vacia) else {
+    let Err(err) = require_report_transitions(vacia, None) else {
         panic!("sección vacía se rechaza");
     };
     assert!(err.contains("no trae ningún mapeo"), "{err}");
 
     let desconocida = "# T-1\n\n## Transiciones\n\n- cambio -> Nope -> PrAbierta\n";
-    let Err(err) = require_report_transitions(desconocida) else {
+    let Err(err) = require_report_transitions(desconocida, None) else {
         panic!("transición desconocida se rechaza");
     };
     assert!(err.contains("no está en el catálogo"), "{err}");
@@ -602,10 +602,10 @@ fn report_transitions_are_required_in_spanish() {
 
     let valida = "# T-1\n\n## Transiciones\n\n- registrar-pr -> EnRevision -> PrAbierta\n";
     assert_eq!(
-        require_report_transitions(valida),
+        require_report_transitions(valida, None),
         Ok(vec![relay_core::maquina::NamedTransition {
-            state: "EnRevision",
-            event: "PrAbierta",
+            state: "EnRevision".to_string(),
+            event: "PrAbierta".to_string(),
         }])
     );
 }
