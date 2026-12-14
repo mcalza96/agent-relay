@@ -26,6 +26,7 @@ use relay_core::GitHub;
 use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
 
+use crate::forja_memo::ForjaMemo;
 use crate::legacy_pass::ChildRunner;
 
 /// The only main ref that is read (the background fetch keeps it fresh).
@@ -633,6 +634,11 @@ pub struct VistaReal<'a, G: GitHub> {
     /// Gestion dir: the rework checks read its launch log, gate book and
     /// gate queue. Empty in tests (fail closed); production sets it.
     gestion: Option<PathBuf>,
+    /// Disk memo of closed/merged PRs of the gestion of this pass.
+    forja: RefCell<ForjaMemo>,
+    /// Open-PR listing per project per tick: `relevo` shares the one
+    /// listing instead of asking the forge per receipt.
+    abiertas: RefCell<BTreeMap<String, Option<Vec<relay_git::PullResumida>>>>,
 }
 
 impl<'a, G: GitHub> VistaReal<'a, G> {
@@ -642,13 +648,30 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
             gh,
             prs: RefCell::new(BTreeMap::new()),
             gestion: None,
+            forja: RefCell::new(ForjaMemo::vacio()),
+            abiertas: RefCell::new(BTreeMap::new()),
         }
     }
 
     /// Point the rework checks at the gestion of this pass.
     pub fn con_gestion(mut self, gestion: &Path) -> Self {
         self.gestion = Some(gestion.to_path_buf());
+        *self.forja.borrow_mut() = ForjaMemo::cargar(gestion);
         self
+    }
+
+    /// Open-PR listing of the project, read once per tick.
+    fn abiertas_de(&self, proyecto: &str) -> Option<Vec<relay_git::PullResumida>> {
+        if let Some(v) = self.abiertas.borrow().get(proyecto) {
+            return v.clone();
+        }
+        let lista = relay_git::abiertas(self.gh, proyecto)
+            .ok()
+            .map(|(_, pulls)| pulls);
+        self.abiertas
+            .borrow_mut()
+            .insert(proyecto.to_string(), lista.clone());
+        lista
     }
 
     fn pr(&self, datos: &Value) -> Option<Value> {
@@ -657,7 +680,18 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
         if let Some(pr) = self.prs.borrow().get(&clave) {
             return pr.clone();
         }
+        // Una PR que ya no está abierta se consultó una sola vez: su
+        // estado final sale del memo sin tocar la forja.
+        if let Some(recordada) = self.forja.borrow().final_pr(&clave.0, numero) {
+            self.prs.borrow_mut().insert(clave, Some(recordada.clone()));
+            return Some(recordada);
+        }
         let pr = pr_de_forja(self.gh, datos);
+        if let Some(cuerpo) = pr.as_ref().filter(|c| ForjaMemo::es_final(c)) {
+            self.forja
+                .borrow_mut()
+                .record_final(&clave.0, numero, cuerpo.clone());
+        }
         self.prs.borrow_mut().insert(clave, pr.clone());
         pr
     }
@@ -706,9 +740,9 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
 
     fn relevo(&self, datos: &Value, pr: u64, head: &str) -> Option<u64> {
         let proyecto = texto(datos, "project")?;
-        let (_, abiertas) = relay_git::abiertas(self.gh, proyecto).ok()?;
-        abiertas
-            .iter()
+        self.abiertas_de(proyecto)
+            .into_iter()
+            .flatten()
             .find(|p| p.numero != pr && p.head.as_str() == head)
             .map(|p| p.numero)
     }
