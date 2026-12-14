@@ -58,7 +58,7 @@ pub fn pasar(
                 .is_some_and(|epoch| epoch >= since)
         })
         .collect();
-    if !owned.iter().any(|row| informe::has_junit(row)) {
+    if !owned.iter().any(informe::has_junit) {
         return Vec::new();
     }
     let refs: Vec<&serde_json::Value> = owned.iter().collect();
