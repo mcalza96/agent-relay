@@ -56,6 +56,10 @@ In `reports/<ID>.md`:
 - `## Decisiones fuera del ticket`: cada dependencia, compatibilidad o cambio de alcance que el
   ticket no pidió, y cada ruta tocada que el ticket no pidió con su línea de porqué, o «Ninguna». Sin esta
   sección `entregar` rechaza la entrega.
+- `## Criterios`: una fila por cada punto numerado de la tarea y por cada viñeta del criterio de
+  cierre, con `punto | qué lo hace (archivo::símbolo) | test que lo cubre (archivo::nombre)`;
+  un punto fuera a propósito va con `fuera: <motivo>`, nunca se omite. Sin la fila de un punto
+  `entregar` rechaza la entrega nombrando ese punto.
 - `## Qué mirar con sesión`: rutas, viewport, tema y qué debe verse. No captures: el PO lo
   muestra al dueño en su localhost (`references/evidence.md`).
 

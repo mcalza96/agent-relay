@@ -71,7 +71,13 @@ conseguirlas, los devs forjaron la cookie del dueño contra producción.
    with `## Decisiones fuera del ticket` (every path the ticket did not ask
    for must be named there with a why), then check the files of other
    lanes, the frozen inputs (use their hashes), and the gates. The ticket's
-   criteria decide scope.
+   criteria decide scope. The report's `## Criterios` table names one row per
+   ticket point (`Qué hacer` / `What to do` items, `Criterio de cierre` /
+   `Close` / `Done when` bullets) with the
+   `file::symbol` that implements it and the `file::name` test that covers
+   it, or `fuera: <reason>`. The `registrar-pr` notice to the PO carries
+   that table (`fuera:` rows first): review it before any other evidence,
+   and sign the work with `revisar ok` against it.
 6. **Re-run the suites yourself** with the canonical command from `EPIC.md`. If there are new red
    tests, check whether they come from another ticket in progress (look at mtimes) before blaming
    this one.
