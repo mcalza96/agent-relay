@@ -392,26 +392,10 @@ impl Mundo for MundoReal<'_> {
     }
 
     fn sesion_viva(&self, datos: &Value) -> bool {
-        // The one liveness question, shared with `recursos`: the harness
-        // runs this session right now (`Puerto::estado`, never the shape
-        // of the datum). Only `ocupada` on the entry's own harness is
-        // alive; `inactiva`/`muerta` are not. An unanswerable harness
-        // stays alive (fail closed: a working dev is never declared
-        // stopped — a claude/codex sid never reads dead through the
-        // opencode port).
-        let puerto = crate::lanzador::encolar::PuertoOpencode {
-            root: self.inbox.clone(),
-            opencode: Opencode::del_entorno(&Sistema),
-        };
-        !matches!(
-            crate::reacciones::viveza(
-                datos.get("session"),
-                datos.get("harness").and_then(Value::as_str),
-                Some(&puerto),
-                relay_core::proceso::viva
-            ),
-            crate::reacciones::Viveza::Muerta
-        )
+        // The one liveness question, shared with `recursos` and the
+        // commitments ladder (COMPROMISO-DEV-VIVO): see
+        // `efectos_motor::sesion_viva`.
+        crate::efectos_motor::sesion_viva(&self.inbox, datos)
     }
 
     fn trabajo_en_disco(&self, entry: &Value, datos: &Value) -> bool {
@@ -1056,6 +1040,7 @@ impl Paso for PasoMotor<'_> {
             git: &git,
             opencode: Opencode::del_entorno(&Sistema),
             candado: None,
+            candado_maquina: None,
         };
         let pendiente = !crate::lanzador::elegir::cola_pendiente(inbox).is_empty();
         let lanzo = matches!(

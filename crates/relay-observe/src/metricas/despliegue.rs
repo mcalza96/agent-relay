@@ -229,7 +229,7 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
     // their tariff can be added; unattributable rows (no model) never list.
     let sin_tarifa: Vec<String> = vistos
         .iter()
-        .filter(|m| !f.tarifas.contains(m.as_str()))
+        .filter(|m| !super::fuentes::tarifa_conocida(&f.tarifas, m.as_str()))
         .cloned()
         .collect();
     if !sin_tarifa.is_empty() {

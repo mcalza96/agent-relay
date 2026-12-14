@@ -52,6 +52,19 @@ prompt points to, the dev does not know it.
 
 Template: `templates/PROMPT.md`.
 
+## Canonical one-liners (LECTURA-ACOTADA)
+
+The wording below is canonical: the launcher (`relay-engine` close block)
+renders it verbatim, and no prompt, template, or doc copies it. The code
+enforces what the line says (`relay lectura decidir` in every harness's
+pre-tool hook).
+
+- Bounded read:
+
+```
+Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).
+```
+
 ## Lanzamiento vía servicio (CAL-25, D-278) — reemplaza `subagent` para devs
 
 El PM no espera al dev en la herramienta `subagent` (33 % del tiempo de PM bloqueado, 2026-11-03).

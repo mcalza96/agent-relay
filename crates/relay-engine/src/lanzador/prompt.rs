@@ -111,8 +111,7 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
              evidencia» antes de entregar: `entregar` corre la selección afectada sobre tu commit y su fila del \
              gate es la evidencia. Antes de entregar corre `{helper} entregar {root} --pedido {id} --commit <SHA> \
              --revisar`: lista todas las reglas del reporte que fallan de una vez. \
-             Ubica símbolos con codegraph o mcview (o `grep -n`) y lee solo el rango que necesitas \
-             (`offset`/`limit`): un archivo entero leído queda en tu contexto todo el encargo.\n",
+             Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n",
             rama = c.rama,
             helper = c.helper,
             root = c.root,
@@ -150,5 +149,35 @@ mod pruebas {
             "{texto}"
         );
         assert!(!texto.contains("python3"), "{texto}");
+    }
+
+    /// The read guidance is one line, verbatim from
+    /// `references/prompts.md` (LECTURA-ACOTADA): search first, then read
+    /// the range. The nucleus enforces it in every harness.
+    #[test]
+    fn the_launch_prompt_guides_bounded_reads_in_one_line() {
+        let c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            mapa: None,
+            solo_lectura: None,
+            devoluciones: &[],
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(
+            texto.contains(
+                "Busca primero con `grep -n`, mcview o codegraph, \
+                 y lee solo el rango que necesites (`offset`/`limit`)."
+            ),
+            "{texto}"
+        );
     }
 }

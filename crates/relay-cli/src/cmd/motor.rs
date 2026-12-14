@@ -305,14 +305,15 @@ fn correr(casa: &Path, cada: u64) -> i32 {
     };
     rt.block_on(async move {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("relay"));
-        let huella = casa.join(instalacion::DIR_ESTADO).join("huella.json");
+        let propio = relay_engine::autoexec::hash_de(&exe).unwrap_or_default();
         let mut memoria = relay_engine::reconciliar::MemoriaFallos::nuevo();
         loop {
-            if relay_engine::autoexec::debe_autoexec(&exe, &huella) {
+            if relay_engine::autoexec::debe_autoexec(&exe, &propio) {
                 #[cfg(unix)]
                 {
                     use std::os::unix::process::CommandExt;
                     let e = std::process::Command::new(&exe)
+                        .arg("motor")
                         .arg("run")
                         .arg("--casa")
                         .arg(casa)

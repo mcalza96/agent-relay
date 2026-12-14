@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::origen::merge_locked;
-use super::puerta::{git, unset, verify_inner, Verdict, EXPECTED_BRANCH};
+use super::puerta::{dir_git, git, unset, verify_inner, Verdict, EXPECTED_BRANCH};
 use super::rutas::skill_dir;
 
 /// Clone lock, taken inside `.merge.lock` (innermost of the two).
@@ -15,19 +15,11 @@ const LOCK_WAIT_SECS: u64 = 120;
 /// Suite marker: no real processes under the suite.
 const SUITE_ENV: &str = "SCRUM_TEST_REPO";
 
-/// `<git-dir>/skill_al_dia.lock`; `None` when the git dir won't resolve.
+/// `<git-dir>/skill_al_dia.lock`, resolved from the filesystem (no git call);
+/// `None` when the skill is not a checkout. Same file the gate held through
+/// `rev-parse --git-dir` before.
 fn lock_path(skill: &str) -> Option<PathBuf> {
-    let gitdir = git(skill, &["rev-parse", "--git-dir"]).ok()?;
-    if gitdir.is_empty() {
-        return None;
-    }
-    let dir = Path::new(&gitdir);
-    let abs = if dir.is_absolute() {
-        dir.to_path_buf()
-    } else {
-        Path::new(skill).join(dir)
-    };
-    Some(abs.join(CLONE_LOCK))
+    dir_git(skill).map(|gitdir| gitdir.join(CLONE_LOCK))
 }
 
 /// Non-blocking clone lock; `Some` means the caller holds it.

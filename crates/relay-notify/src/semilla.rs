@@ -73,6 +73,15 @@ pub(crate) fn ensure(root: &Path, buzon: &str) -> Result<(), Error> {
     if !is_valid_name(buzon) {
         return Err(Error::InvalidMailbox(buzon.to_string()));
     }
+    // A seeded mailbox is the common case on every send and ack: one cheap
+    // query answers it before the view and every archive file are parsed.
+    let db_path = relay_log::ruta_db(root);
+    if db_path.is_file() {
+        let probe = relay_log::conectar(&db_path)?;
+        if relay_log::buzon::seeded(&probe, buzon)? {
+            return Ok(());
+        }
+    }
     let legacy_live = std::fs::read_to_string(root.join(format!("{buzon}.md"))).unwrap_or_default();
     let legacy_archived = archive_files(root, buzon);
     let rows: usize = crate::format::parse(&legacy_live).len()
@@ -82,13 +91,6 @@ pub(crate) fn ensure(root: &Path, buzon: &str) -> Result<(), Error> {
             .sum::<usize>();
     if rows == 0 {
         return Ok(());
-    }
-    let db_path = relay_log::ruta_db(root);
-    if db_path.is_file() {
-        let probe = relay_log::conectar(&db_path)?;
-        if relay_log::buzon::seeded(&probe, buzon)? {
-            return Ok(());
-        }
     }
     let base = relay_log::conectar(&db_path)?;
     if relay_log::buzon::seeded(&base, buzon)? {

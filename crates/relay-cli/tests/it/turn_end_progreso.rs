@@ -117,16 +117,17 @@ fn parar_con(
     }
 }
 
-/// One launched receipt row in `eventos.db`: running work for T-1.
+/// One launched receipt row in `eventos.db`: running work for T-1
+/// (COMPROMISO-DEV-VIVO: con sesión viva, la misma liveness del lanzador).
 fn lanzar(inbox: &Path) {
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).unwrap();
+    let vivo = std::process::id();
+    let datos =
+        serde_json::json!({"id":"T-1--PO--1","ticket":"T-1","status":"lanzado","session": vivo})
+            .to_string();
     base.execute(
         "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, 'h', '.delivery', ?3)",
-        rusqlite::params![
-            "T-1--PO--1",
-            r#"{"id":"T-1--PO--1","ticket":"T-1","status":"lanzado"}"#,
-            "2026-12-01 12:00 +0000"
-        ],
+        rusqlite::params!["T-1--PO--1", datos, "2026-12-01 12:00 +0000"],
     )
     .unwrap();
 }

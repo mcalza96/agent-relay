@@ -379,6 +379,14 @@ pub fn run(args: &[String]) -> i32 {
             } else {
                 println!("{}", crate::dev_worktree::resumir(valor, &root));
             }
+            // A finished dev may free a machine slot: the projects refused
+            // for quota wake at once instead of waiting for their deadline.
+            // `--revisar` ends nothing, so it wakes nobody.
+            if !args.iter().any(|a| a == "--revisar") {
+                relay_engine::lanzador::reintento::despertar_rechazados(
+                    relay_core::entorno::agent_relay_dir().as_deref(),
+                );
+            }
             0
         }
         Err(e) => falla(&e),

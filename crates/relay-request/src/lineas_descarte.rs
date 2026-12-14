@@ -176,7 +176,23 @@ fn llave(ruta: &Path) -> PathBuf {
 pub fn candado_lanzar(root: &Path) -> Result<Guardia, String> {
     let dir = root.join(".lanzar");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let ruta = dir.join(".lanzar.lock");
+    candado_en(dir.join(".lanzar.lock"))
+}
+
+/// The machine-wide launch lock (`<agent-relay>/.lanzar-maquina.lock`): the
+/// count, the quota decision and the claim of one slot happen under it, so
+/// two gestiones ticking at once cannot pass the same free slot (2026-12-14:
+/// `sin cupo de máquina (14/12)` — the per-gestion `candado_lanzar` above
+/// does not exclude another gestion). Keep the per-gestion lock for the
+/// rest of the tick. Without a machine dir (tests without `AGENT_RELAY_DIR`)
+/// it falls back to the inbox queue dir, like before.
+pub fn candado_maquina(root: &Path) -> Result<Guardia, String> {
+    let base = relay_core::entorno::agent_relay_dir().unwrap_or_else(|| root.join(".lanzar"));
+    std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+    candado_en(base.join(".lanzar-maquina.lock"))
+}
+
+fn candado_en(ruta: PathBuf) -> Result<Guardia, String> {
     let archivo = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -197,4 +213,85 @@ pub fn candado_lanzar(root: &Path) -> Result<Guardia, String> {
         return Err(e);
     }
     Ok(Guardia { archivo, llave })
+}
+
+#[cfg(test)]
+mod pruebas {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+    use super::*;
+
+    struct Casa {
+        anterior: Option<std::ffi::OsString>,
+    }
+
+    impl Casa {
+        fn fijar(dir: &Path) -> Self {
+            let anterior = std::env::var_os("AGENT_RELAY_DIR");
+            std::env::set_var("AGENT_RELAY_DIR", dir);
+            Self { anterior }
+        }
+    }
+
+    impl Drop for Casa {
+        fn drop(&mut self) {
+            match &self.anterior {
+                Some(v) => std::env::set_var("AGENT_RELAY_DIR", v),
+                None => std::env::remove_var("AGENT_RELAY_DIR"),
+            }
+        }
+    }
+
+    fn tomas(dir: &Path) -> usize {
+        std::fs::read_dir(dir).map(|rd| rd.count()).unwrap_or(0)
+    }
+
+    /// El candado de máquina vive en el dir agent-relay (uno solo por
+    /// máquina) y no se puede retomar en el mismo proceso.
+    #[test]
+    fn maquina_usa_un_solo_archivo() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let _casa = Casa::fijar(&tmp.path().join("casa"));
+        let raiz = tmp.path().to_path_buf();
+        let guardia = candado_maquina(&raiz).expect("candado");
+        assert!(tmp
+            .path()
+            .join("casa")
+            .join(".lanzar-maquina.lock")
+            .is_file());
+        assert!(
+            candado_maquina(&raiz).is_err(),
+            "retomar en el proceso falla"
+        );
+        drop(guardia);
+        assert!(candado_maquina(&raiz).is_ok(), "liberado se retoma");
+    }
+
+    /// La causa del 14/12: con un candado por gestión (el `candado_lanzar`
+    /// de antes) dos ticks a la vez cuentan antes de que el otro tome, y
+    /// ambos pasan el mismo cupo libre.
+    #[test]
+    fn candados_por_gestion_no_se_excluyen() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cuenta = tmp.path().join("tomas");
+        std::fs::create_dir_all(&cuenta).expect("dir");
+        let barrera = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let hilos: Vec<_> = (0..2)
+            .map(|i| {
+                let (b, c) = (barrera.clone(), cuenta.clone());
+                let ruta = tmp.path().join(format!("gestion-{i}.lock"));
+                std::thread::spawn(move || {
+                    let _guardia = candado_en(ruta).expect("candado");
+                    let vistos = tomas(&c);
+                    b.wait();
+                    if vistos < 1 {
+                        std::fs::write(c.join(format!("toma-{i}")), "").expect("toma");
+                    }
+                })
+            })
+            .collect();
+        for h in hilos {
+            h.join().expect("hilo");
+        }
+        assert_eq!(tomas(&cuenta), 2, "ambos pasaron el mismo cupo");
+    }
 }

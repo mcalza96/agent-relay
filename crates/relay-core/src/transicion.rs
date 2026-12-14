@@ -84,6 +84,15 @@ fn mismo_pedido(p: &Pedido, e: &Evento) -> Result<(), Rechazo> {
     }
 }
 
+/// Estado final del recibo (`closed`/`discarded`/`superseded`): el único
+/// destino que acepta el cierre histórico.
+fn es_final(estado: &Estado) -> bool {
+    matches!(
+        estado,
+        Estado::Cerrado | Estado::Devuelto | Estado::Descartado
+    )
+}
+
 fn intento_nuevo(p: &Pedido, id: &IntentoId) -> Result<(), Rechazo> {
     if p.intentos().iter().any(|i| i.id() == id) {
         Err(Rechazo::IntentoDuplicado)
@@ -251,6 +260,26 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
             Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
             Estado::EnColaMerge | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
+        },
+        Evento::CierreHistorico { estado, .. } => match (p.estado(), estado) {
+            // Cierre histórico del reconcile: una proyección que avanzó y
+            // nunca se cerró converge al final que el recibo ya dice. Nunca
+            // desde `Alta` (sin proyección no hay qué cerrar) ni desde un
+            // final (un final no se reescribe), y solo hacia un final.
+            (
+                Estado::Encolado
+                | Estado::Trabajando
+                | Estado::Entregado
+                | Estado::EnRevision
+                | Estado::PrAbierta { .. }
+                | Estado::Firmada { .. }
+                | Estado::EnColaMerge
+                | Estado::Mergeado
+                | Estado::Detenido
+                | Estado::Caido,
+                destino,
+            ) if es_final(destino) => Ok(mover(p, destino.clone(), vec![])),
+            _ => Err(invalida(p, e)),
         },
         Evento::GateTerminado { head, verde, .. } => match p.estado() {
             Estado::EnColaMerge => pr::terminar_gate(p, head, *verde),

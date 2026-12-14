@@ -15,6 +15,15 @@ const ADAPTACION = { herramientaSubagente: "", campoBackground: "" };
 
 function eventoDesdePayload(payload) {
   const nombre = String(payload?.tool_name || "").toLowerCase();
+  // LECTURA-ACOTADA: translate `read` like the other harnesses so the
+  // shared guard applies the nucleus verdict (the codex guard is pending,
+  // GUARD-CODEX, but the translation is already the common one).
+  if (nombre === "read") {
+    const input = Object.assign({}, payload.tool_input || {});
+    if (input.file_path && !input.filePath) input.filePath = input.file_path;
+    if (payload.cwd && !input.workdir) input.workdir = payload.cwd;
+    return { tool: "read", input, sessionID: payload.session_id || "unknown" };
+  }
   if (nombre !== "bash" && nombre !== "shell") return null;
   const input = Object.assign({}, payload.tool_input || {});
   if (payload.cwd && !input.workdir) input.workdir = payload.cwd;
@@ -52,13 +61,40 @@ function _segundoPlano(payload) {
   } };
 }
 
+// FILTERED-TESTS (devolución): `aplicarReglasCompartidas` reescribe el
+// comando en el evento mutado, pero el hook solo transmitía throws y su
+// propio segundo plano: el comando filtrado se perdía. Si el comando
+// cambió, viaja en `hookSpecificOutput.updatedInput.command`; con segundo
+// plano se combinan (el fondo envuelve el comando ya filtrado).
+export function salidaTrasReglas(payload, e) {
+  const original = payload?.tool_input?.command;
+  const filtrado = e?.input?.command;
+  const reescrito = e?.tool === "bash" &&
+    typeof filtrado === "string" && filtrado !== original ? filtrado : null;
+  const efectivo = reescrito === null ? payload
+    : { ...payload, tool_input: { ...(payload.tool_input || {}), command: reescrito } };
+  const fondo = _segundoPlano(efectivo);
+  if (fondo) return fondo;
+  if (reescrito === null) return null;
+  return { hookSpecificOutput: {
+    hookEventName: "PreToolUse", permissionDecision: "allow",
+    updatedInput: { command: reescrito },
+  } };
+}
+
+// Tubería completa sin E/S: traduce, aplica las reglas compartidas sobre el
+// evento y combina la salida (lo que el guard imprime por stdout).
+export function procesar(payload) {
+  const e = eventoDesdePayload(payload);
+  if (!e) return null;
+  const dir = e.input.workdir || "";
+  aplicarReglasCompartidas(inboxRoot(dir), e, dir, BINARIO_PM, ADAPTACION);
+  return salidaTrasReglas(payload, e);
+}
+
 export function crear() {
   const guard = () => leerPayload(payload => {
-    const e = eventoDesdePayload(payload);
-    if (!e) return;
-    const dir = e.input.workdir || "";
-    aplicarReglasCompartidas(inboxRoot(dir), e, dir, BINARIO_PM, ADAPTACION);
-    const salida = _segundoPlano(payload);
+    const salida = procesar(payload);
     if (salida) console.log(JSON.stringify(salida));
   });
   return { id: "scrum-kanban-agents.codex.hook", traducir: eventoDesdePayload, guard, segundoPlano: _segundoPlano };

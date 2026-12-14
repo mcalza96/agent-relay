@@ -6,6 +6,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::estado::Estado;
 use crate::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha};
 
 /// Quien emite el hecho: un rol o la sesion que ejecuta.
@@ -190,6 +191,18 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
+    /// Cierre histórico del reconcile: la proyección viva converge al
+    /// final que el recibo ya dice. Solo `reconcile` lo emite (con el
+    /// recibo final como testigo y su motivo); los caminos vivos
+    /// (`one_event`, `request transition`) nunca lo construyen, así que
+    /// el supersede en cola sigue rechazado.
+    CierreHistorico {
+        pedido: PedidoId,
+        estado: Estado,
+        motivo: String,
+        actor: Actor,
+        en: Instante,
+    },
     /// The merge gate finished over `head`: green keeps the queue, red
     /// returns the order to its PM (MD-7: a red verdict is a transition).
     GateTerminado {
@@ -220,6 +233,7 @@ impl Evento {
             | Self::Devuelto { pedido, .. }
             | Self::Descartado { pedido, .. }
             | Self::Reintentado { pedido, .. }
+            | Self::CierreHistorico { pedido, .. }
             | Self::GateTerminado { pedido, .. } => pedido,
         }
     }
@@ -242,6 +256,7 @@ impl Evento {
             Self::Devuelto { .. } => "Devuelto",
             Self::Descartado { .. } => "Descartado",
             Self::Reintentado { .. } => "Reintentado",
+            Self::CierreHistorico { .. } => "CierreHistorico",
             Self::GateTerminado { .. } => "GateTerminado",
         }
     }

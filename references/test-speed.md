@@ -49,6 +49,17 @@ $ grep -n "FAIL\|ERROR" /tmp/suite.txt
 - Don't re-run the suite to see a different part of its output.
 - Paste the filtering commands as evidence, as `evidence.md` requires.
 
+### Filtered test output (LECTURA-ACOTADA)
+
+A bare test command in a dev worktree never returns its whole log: the
+shared pre-tool guard rewrites it before the harness runs it, so the full
+output lands in a file and only failures plus the summary line come back —
+the same "run once, then filter" pattern above, with the cargo markers
+spelled out (`FAILED`, `panicked at`, `failures:`, `test result:`,
+`error`). The exit code stays the test runner's, so red still looks red.
+Commands that already manage their output (redirects, pipes) are left
+alone.
+
 ## Don't repeat, don't poll
 
 - The full suite runs once per tree, in the gate. The dev runs only the affected files
