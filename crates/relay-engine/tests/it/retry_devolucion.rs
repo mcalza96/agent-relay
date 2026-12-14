@@ -1,10 +1,11 @@
-//! RETRY-TRAE-DEVOLUCION: el relanzamiento tras una devolución le pasa al
-//! dev el motivo.
+//! LANZAR-TRAE-DEVOLUCION (+ RETRY-TRAE-DEVOLUCION): todo lanzamiento de
+//! un ticket trae las devoluciones vigentes, sea `--retry` o no; lo ya
+//! integrado (posterior `Mergeada`) no vuelve a aparecer.
 //!
-//! Los cuatro criterios del ticket, a través de las API que ya existen (así
+//! Los criterios del ticket, a través de las API que ya existen (así
 //! en `main` fallan por aserción sobre el prompt, no por compilación):
-//! `Real::prompt` (el prompt tal como lo recibe el dev) con y sin retry y
-//! con y sin devolución previa.
+//! `Real::prompt` (el prompt tal como lo recibe el dev) con y sin retry,
+//! con y sin devolución previa y con y sin merge posterior.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -154,12 +155,57 @@ fn el_retry_sin_devolucion_previa_no_trae_la_seccion() {
     assert!(!p.contains("Devolución que corriges"), "{p}");
 }
 
-/// Criterio 3: un pedido normal no trae la sección aunque el ticket tenga
-/// una devolución previa.
+/// LANZAR-TRAE-DEVOLUCION criterio 1: un pedido nuevo, sin `--retry`, de
+/// un ticket con un pedido `Devuelto` trae la sección con el motivo literal.
 #[test]
-fn el_pedido_normal_no_trae_la_seccion() {
+fn el_pedido_nuevo_sin_retry_trae_la_seccion_con_el_motivo_literal() {
     let m = montaje();
     devuelve(&m.root, "T-9--PM-x--viejo", MOTIVO, SHA_VIEJO);
     let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--otro", false));
-    assert!(!p.contains("Devolución que corriges"), "{p}");
+    assert!(p.contains("## Devolución que corriges"), "{p}");
+    assert!(
+        p.contains(MOTIVO),
+        "el motivo va literal, sin recortar: {p}"
+    );
+    assert!(p.contains(SHA_VIEJO), "{p}");
+    assert!(p.contains(POR), "{p}");
+    assert!(p.contains(CAUSA), "{p}");
+    assert!(p.contains(FECHA), "{p}");
+    assert!(p.contains("T-9--PM-x--viejo"), "{p}");
+    assert!(
+        p.contains(
+            "Si al terminar tu HEAD es el SHA devuelto, no entregues: escribe [bloqueo] a tu PM."
+        ),
+        "{p}"
+    );
+}
+
+/// Un pedido `Mergeada` posterior, como lo deja un merge: recibo con
+/// `status` `mergeado` posterior a la devolución (ordena después por
+/// `created` y, a igualdad, por id).
+fn mergea(root: &Path, pid: &str) {
+    std::fs::write(
+        root.join(".lanzar").join(format!("{pid}.delivery")),
+        json!({"id": pid, "ticket": TICKET, "status": "mergeado",
+               "commit": SHA_VIEJO_2, "created": "2026-12-14T11:00:00+00:00"})
+        .to_string(),
+    )
+    .unwrap();
+}
+
+/// LANZAR-TRAE-DEVOLUCION criterio 2: la devolución anterior a un pedido
+/// `Mergeada` posterior del mismo ticket no se trae.
+#[test]
+fn la_devolucion_superada_por_un_merge_posterior_no_se_trae() {
+    let m = montaje();
+    devuelve(&m.root, "T-9--PM-x--a1", MOTIVO, SHA_VIEJO);
+    mergea(&m.root, "T-9--PM-x--a2");
+    for retry in [true, false] {
+        let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--nuevo", retry));
+        assert!(
+            !p.contains("Devolución que corriges"),
+            "lo integrado no vuelve (retry={retry}): {p}"
+        );
+        assert!(!p.contains(MOTIVO), "retry={retry}: {p}");
+    }
 }
