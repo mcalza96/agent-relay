@@ -166,13 +166,14 @@ impl<'a> Registrar<'a> {
         else {
             return Ok(None);
         };
+        // Only an open PR can carry a live `/merge`: the open list is one
+        // cached call per project, the conversation two calls per PR, so a
+        // closed or merged PR is never fetched again pass after pass.
+        if self.mundo.borrow().pr_abierta(proyecto, pr) != Some(true) {
+            return Ok(None);
+        }
         match self.mundo.borrow().conversacion(proyecto, nombre, pr) {
-            Ok((comentarios, commits)) => match merge_del_dueno(&comentarios, &commits, dueno) {
-                Some(url) if self.mundo.borrow().pr_abierta(proyecto, pr) == Some(true) => {
-                    Ok(Some(url))
-                }
-                _ => Ok(None),
-            },
+            Ok((comentarios, commits)) => Ok(merge_del_dueno(&comentarios, &commits, dueno)),
             Err(Falla::Error(_)) => Ok(None),
             Err(espera) => Err(espera),
         }
