@@ -462,10 +462,23 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                 reporte.alarmas += 1;
             }
         }
-        // 4. Sleep-discounted deadlines: warn once, cut once.
+        // 4. Sleep-discounted deadlines: warn once, cut once. A fired
+        // launcher-retry deadline wakes that inbox's launcher instead of
+        // alarming: the tick records a fresh deadline when it refuses again
+        // or clears it when the launch goes through.
         let marca_plazos = Instant::now();
         plazos.registrar(arriendos_de(&entrada.gestion));
         for accion in plazos.tick(ahora) {
+            let id = match &accion {
+                Accion::Vence(id) | Accion::Escala(id) => id.clone(),
+            };
+            if id.ends_with(crate::lanzador::reintento::REINTENTO_PLAZO) {
+                if matches!(accion, Accion::Vence(_)) {
+                    crate::lanzador::reintento::al_vencer(&id);
+                }
+                reporte.acciones.push((id, accion));
+                continue;
+            }
             match &accion {
                 Accion::Vence(id) => {
                     avisos.avisar(

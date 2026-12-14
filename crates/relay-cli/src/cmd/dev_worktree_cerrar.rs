@@ -453,6 +453,11 @@ fn terminar(args: &[String], root: &Path, resultado: Result<Value, String>) -> i
             } else {
                 println!("{}", crate::dev_worktree::resumir(v, root));
             }
+            // A finished dev may free a machine slot: the projects refused
+            // for quota wake at once instead of waiting for their deadline.
+            relay_engine::lanzador::reintento::despertar_rechazados(
+                relay_core::entorno::agent_relay_dir().as_deref(),
+            );
             0
         }
         Err(e) => {

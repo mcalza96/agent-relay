@@ -1040,6 +1040,7 @@ impl Paso for PasoMotor<'_> {
             git: &git,
             opencode: Opencode::del_entorno(&Sistema),
             candado: None,
+            candado_maquina: None,
         };
         let pendiente = !crate::lanzador::elegir::cola_pendiente(inbox).is_empty();
         let lanzo = matches!(
