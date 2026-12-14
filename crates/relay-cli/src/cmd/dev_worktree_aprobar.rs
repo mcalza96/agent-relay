@@ -61,40 +61,6 @@ fn codigo_salida(fila: &Value) -> i32 {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::codigo_salida;
-    use relay_engine::merge_auto::NoEncolado;
-    use serde_json::json;
-
-    #[test]
-    fn el_codigo_es_distinto_de_cero_solo_sin_pr_registrada() {
-        assert_eq!(codigo_salida(&json!({})), 0);
-        assert_eq!(
-            codigo_salida(&json!({"merge_auto": {"estado": "merge-encolado"}})),
-            0
-        );
-        assert_eq!(
-            codigo_salida(
-                &json!({"merge_auto": {"estado": "no-encolado", "codigo": NoEncolado::ROJA_OTRA}})
-            ),
-            0
-        );
-        assert_eq!(
-            codigo_salida(
-                &json!({"merge_auto": {"estado": "no-encolado", "codigo": NoEncolado::SIN_PR}})
-            ),
-            1
-        );
-        assert_eq!(
-            codigo_salida(
-                &json!({"merge_auto": {"estado": "no-encolado", "codigo": NoEncolado::SIN_PEDIDOS}})
-            ),
-            1
-        );
-    }
-}
-
 fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
     // Every flag with a value goes through the validated primitive, so a
     // present-but-valueless flag is an error here — before anything is
@@ -143,4 +109,38 @@ fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
         forja: &GhCli,
         relay: &relay,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::codigo_salida;
+    use relay_engine::merge_auto::NoEncolado;
+    use serde_json::json;
+
+    #[test]
+    fn el_codigo_es_distinto_de_cero_solo_sin_pr_registrada() {
+        assert_eq!(codigo_salida(&json!({})), 0);
+        assert_eq!(
+            codigo_salida(&json!({"merge_auto": {"estado": "merge-encolado"}})),
+            0
+        );
+        assert_eq!(
+            codigo_salida(
+                &json!({"merge_auto": {"estado": "no-encolado", "codigo": NoEncolado::ROJA_OTRA}})
+            ),
+            0
+        );
+        assert_eq!(
+            codigo_salida(
+                &json!({"merge_auto": {"estado": "no-encolado", "codigo": NoEncolado::SIN_PR}})
+            ),
+            1
+        );
+        assert_eq!(
+            codigo_salida(
+                &json!({"merge_auto": {"estado": "no-encolado", "codigo": NoEncolado::SIN_PEDIDOS}})
+            ),
+            1
+        );
+    }
 }
