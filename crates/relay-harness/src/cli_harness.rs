@@ -42,6 +42,16 @@ pub enum Sabor {
 /// Default codex model (`MODELO_POR_DEFECTO`).
 pub const MODELO_CODEX: &str = "gpt-6-luna";
 
+/// Auto-compact window of a claude dev session (TURNOS-AGRUPADOS): the
+/// conversation compacts automatically at this size (the least the
+/// `--autocompact` flag accepts), so a dev session stays usable around 100k.
+pub const AUTOCOMPACT_CLAUDE: &str = "100k";
+
+/// Token threshold of automatic history compaction of a codex dev session
+/// (TURNOS-AGRUPADOS): codex takes the lower of this and 90 % of the window,
+/// so it only ever brings compaction earlier, around 100k.
+pub const LIMITE_AUTOCOMPACT_CODEX: u32 = 100_000;
+
 /// Sandbox flags shared by codex launch and wake (`_sandbox_flags`).
 pub const SANDBOX_CODEX: &[&str] = &["--dangerously-bypass-approvals-and-sandbox"];
 
@@ -214,6 +224,7 @@ pub fn comando_claude(
         .map(str::to_string)
         .to_vec();
     cmd.push(ajustes.to_string());
+    cmd.extend(["--autocompact".to_string(), AUTOCOMPACT_CLAUDE.to_string()]);
     if let Some(m) = modelo.filter(|m| !m.is_empty()) {
         cmd.extend(["--model".to_string(), m.to_string()]);
     }
@@ -232,6 +243,10 @@ pub fn comando_codex(binario: &str, modelo: Option<&str>) -> Vec<String> {
     .map(str::to_string)
     .to_vec();
     cmd.extend(SANDBOX_CODEX.iter().map(|f| (*f).to_string()));
+    cmd.extend([
+        "-c".to_string(),
+        format!("model_auto_compact_token_limit={LIMITE_AUTOCOMPACT_CODEX}"),
+    ]);
     cmd
 }
 

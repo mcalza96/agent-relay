@@ -6,7 +6,7 @@
 use relay_git::arbol::FalsoGit;
 use relay_observe::metricas::despliegue::LectorTokens;
 use relay_observe::metricas::{escribir, fecha::Ts, medir, Gh, Informe, Medida};
-use relay_observe::observar::tokens::{FilaMensaje, Puerto, Totales};
+use relay_observe::observar::tokens::{FilaMensaje, Puerto, ResumenTurnos, Totales};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
@@ -219,6 +219,7 @@ const PR10: &str =
 /// from message rows, like the panel's single source.
 struct FalsoPuerto {
     filas: HashMap<String, Vec<FilaMensaje>>,
+    turnos: HashMap<String, ResumenTurnos>,
 }
 
 impl Puerto for FalsoPuerto {
@@ -239,6 +240,10 @@ impl Puerto for FalsoPuerto {
             .filter(|m| desde_s.is_none_or(|d| m.ts >= d))
             .collect()
     }
+
+    fn resumen_turnos(&self, sid: &str) -> Option<ResumenTurnos> {
+        self.turnos.get(sid).copied()
+    }
 }
 
 fn falso_puerto(pares: &[(&str, Vec<FilaMensaje>)]) -> FalsoPuerto {
@@ -247,6 +252,16 @@ fn falso_puerto(pares: &[(&str, Vec<FilaMensaje>)]) -> FalsoPuerto {
             .iter()
             .map(|(s, f)| (s.to_string(), f.clone()))
             .collect(),
+        turnos: HashMap::new(),
+    }
+}
+
+/// Map-backed turn port for measure 8 (TURNOS-AGRUPADOS): turn summaries
+/// come precomputed, like the CLI reads them from the opencode store.
+fn falso_puerto_turnos(pares: &[(&str, ResumenTurnos)]) -> FalsoPuerto {
+    FalsoPuerto {
+        filas: HashMap::new(),
+        turnos: pares.iter().map(|(s, r)| (s.to_string(), *r)).collect(),
     }
 }
 
@@ -822,6 +837,134 @@ fn m4_names_tariff_less_models_from_totals_without_rows() {
     assert_eq!(*puerto.filas_pedidas.borrow(), 0);
 }
 
+/// Measure 8 of an `Informe`, asserting it exists (on a tree without the
+/// measure this fails as an assertion on the expected report, never as an
+/// unwrap on `None`).
+fn medida_8(informe: &Informe) -> &Medida {
+    let ochos: Vec<&Medida> = informe
+        .medidas
+        .iter()
+        .filter(|m| m.nombre.starts_with("8."))
+        .collect();
+    assert_eq!(
+        ochos.len(),
+        1,
+        "measure 8 carries the per-session turn medians, got: {:?}",
+        informe
+            .medidas
+            .iter()
+            .map(|m| m.nombre.as_str())
+            .collect::<Vec<_>>()
+    );
+    ochos[0]
+}
+
+#[test]
+fn m8_median_turns_context_and_calls_per_turn() {
+    let merges = format!(
+        "{PR10}\nm2|2026-11-30T12:30:00-03:00|Merge pull request #11 from mcalza96/dev/T2--PM-x--1"
+    );
+    let esc = Esc::vacio().git(MERGES, &merges);
+    semilla_costo(&esc);
+    // ses-a: 60 turns, 16k→98k, 120 calls (2.0/turn); ses-b: 30 turns,
+    // 8k→40k, 30 calls (1.0/turn); ses-c: 145 turns, 32k→177k, 435 calls
+    // (3.0/turn). Nearest-rank medians over the three sessions.
+    let puerto = falso_puerto_turnos(&[
+        (
+            "ses-a",
+            ResumenTurnos {
+                turnos: 60,
+                contexto_inicial: Some(16_000),
+                contexto_final: Some(98_000),
+                llamadas: 120,
+            },
+        ),
+        (
+            "ses-b",
+            ResumenTurnos {
+                turnos: 30,
+                contexto_inicial: Some(8_000),
+                contexto_final: Some(40_000),
+                llamadas: 30,
+            },
+        ),
+        (
+            "ses-c",
+            ResumenTurnos {
+                turnos: 145,
+                contexto_inicial: Some(32_000),
+                contexto_final: Some(177_000),
+                llamadas: 435,
+            },
+        ),
+    ]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let informe = esc.informe_con_lector(7, &gh(None), Some(lector));
+    let m = medida_8(&informe);
+    for t in [
+        "turnos p50 60 p90 145 (n=3)",
+        "ctx inicial p50 16000 p90 32000",
+        "ctx final p50 98000 p90 177000",
+        "llamadas/turno p50 2.0 p90 3.0",
+    ] {
+        assert!(m.valor.contains(t), "{t}: {}", m.valor);
+    }
+    assert!(m.denominador.contains("n=2"), "{}", m.denominador);
+    assert!(m.denominador.contains("3/3"), "{}", m.denominador);
+}
+
+#[test]
+fn m8_without_a_reader_is_sin_dato() {
+    let informe = Esc::vacio().git(MERGES, PR10).informe(7, &gh(None));
+    let m = medida_8(&informe);
+    assert!(m.valor.starts_with("sin dato:"), "{}", m.valor);
+    assert!(m.valor.contains("sin lector"), "{}", m.valor);
+}
+
+#[test]
+fn m8_other_harness_without_a_reader_is_sin_dato_naming_it() {
+    let esc = Esc::vacio().git(MERGES, PR10);
+    semilla_costo(&esc);
+    // One dev session lives in another harness: the whole measure answers
+    // `sin dato` naming it, never a partial median.
+    esc.seed_sesion("ses-a", "claude");
+    let puerto = falso_puerto_turnos(&[(
+        "ses-a",
+        ResumenTurnos {
+            turnos: 10,
+            contexto_inicial: Some(1_000),
+            contexto_final: Some(2_000),
+            llamadas: 10,
+        },
+    )]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let informe = esc.informe_con_lector(7, &gh(None), Some(lector));
+    let m = medida_8(&informe);
+    assert!(m.valor.starts_with("sin dato:"), "{}", m.valor);
+    assert!(m.valor.contains("claude"), "{}", m.valor);
+}
+
+#[test]
+fn m8_sessions_without_turn_rows_stay_sin_dato() {
+    let esc = Esc::vacio().git(MERGES, PR10);
+    semilla_costo(&esc);
+    let puerto = falso_puerto(&[]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let informe = esc.informe_con_lector(7, &gh(None), Some(lector));
+    let m = medida_8(&informe);
+    assert!(m.valor.starts_with("sin dato:"), "{}", m.valor);
+    assert!(m.valor.contains("sin lectura"), "{}", m.valor);
+}
+
 #[test]
 fn m5_two_levels_and_gh_failure_is_sin_dato() {
     let esc = Esc::vacio()
@@ -921,7 +1064,7 @@ fn only_writes_the_report_under_observabilidad() {
     for t in ["Comando: `relay metricas", "Ventana:", "4. Costo por PR"] {
         assert!(texto.contains(t), "{t}");
     }
-    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 8);
+    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 9);
 }
 
 /// One full cycle, one ticket discarded and relaunched, one still open.
