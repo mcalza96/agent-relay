@@ -5,7 +5,7 @@
 //! matrix (14 states x 15 events x gate green/red = 420 pairs): the probe
 //! order built here is independent from the one inside `maquina`, so a
 //! mismatch means the probe lost a valid pair (or admits an invalid one).
-//! The allowed-pair counts (52 green, 51 red) pin the known contract, and
+//! The allowed-pair counts (54 green, 53 red) pin the known contract, and
 //! the reachability tests pin it further: every state is reachable from
 //! `Alta`, and every non-terminal state reaches a terminal
 //! (`Cerrado`/`Descartado`).
@@ -258,8 +258,9 @@ fn is_allowed_matches_aplicar_on_the_full_matrix() {
         }
         // Known contract: green gate opens Mergeado, red does not; the rest
         // of the table is identical. DEVUELVE-CANCELA-MERGE adds the
-        // `Devuelto` → `Mergeada` repair to both.
-        assert_eq!(allowed, if verde { 53 } else { 52 }, "gate verde={verde}");
+        // `Devuelto` → `Mergeada` repair to both; MERGE-REENCOLAR-MISMO-HEAD
+        // adds the `Devuelto` → `EncoladaMerge` requeue to both.
+        assert_eq!(allowed, if verde { 54 } else { 53 }, "gate verde={verde}");
     }
     assert_eq!(pairs, 420, "14 states x 15 events x green/red");
 }
@@ -283,6 +284,30 @@ fn every_state_is_reachable_from_alta() {
             maquina::state_name(&state)
         );
     }
+}
+
+// MERGE-REENCOLAR-MISMO-HEAD: un `Devuelto` reencola el mismo head
+// (`EncoladaMerge` → `EnColaMerge`); la revisión sigue sin vía de vuelta
+// (`Devuelto` en `Devuelto` se rechaza) y la firma no revive (`Firmada`
+// en `Devuelto` se rechaza: el head ya está firmado).
+#[test]
+fn devuelto_reencola_el_mismo_head_y_nada_mas() {
+    let devuelto = probe(&Estado::Devuelto, &all_events(false)[6]);
+    let reencolada = all_events(false)[6].clone();
+    let hecho = relay_core::aplicar(&devuelto, &reencolada).expect("reencola");
+    assert_eq!(hecho.nuevo_pedido().estado(), &Estado::EnColaMerge);
+    assert!(maquina::is_allowed(&Estado::Devuelto, &reencolada));
+
+    let devuelve = all_events(false)[11].clone();
+    assert!(
+        relay_core::aplicar(&devuelto, &devuelve).is_err(),
+        "revisar devuelve sigue devolviendo como hoy: sin vía de vuelta"
+    );
+    let firma = all_events(false)[5].clone();
+    assert!(
+        relay_core::aplicar(&devuelto, &firma).is_err(),
+        "sin firma nueva sobre un Devuelto"
+    );
 }
 
 #[test]

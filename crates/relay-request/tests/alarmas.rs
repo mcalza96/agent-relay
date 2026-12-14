@@ -822,3 +822,54 @@ fn a_pr_merged_outside_the_queue_notifies_nobody() {
     assert!(sin_leer(&root, "PM-x").is_empty());
     assert_eq!(*m.despertadas.borrow(), 0);
 }
+
+/// MERGE-REENCOLAR-MISMO-HEAD: un rojo ajeno a la PR (solo falla fuera de
+/// la selección verde de entrega sobre el head) no relanza dev: el aviso
+/// pide reencolar el mismo head.
+#[test]
+fn a_foreign_red_asks_to_requeue_the_same_head() {
+    let (d, root, fila) = gestion();
+    relay_log::gate::record_at(
+        d.path(),
+        &serde_json::json!({
+            "inicio": "2026-12-07T12:00:00-03:00", "proyecto": "app", "ticket": "T-7",
+            "pr": 7, "clase": "mejora", "sha": "abc", "tree": "t", "etapa": "entrega",
+            "modo": "incremental", "resultado": "ok-incremental",
+            "tests": ["otro.Modulo.test_rompe"], "fallos": [],
+        }),
+    )
+    .unwrap();
+    let m = prueba(d.path(), "pr-rojo", "m1");
+    let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+        .unwrap()
+        .unwrap();
+    assert!(t.contains("tests ajenos a la PR"), "{t}");
+    assert!(t.contains("reencola con `mergear --pr 7`"), "{t}");
+    assert!(t.contains("sin lanzar dev"), "{t}");
+    assert_eq!(sin_leer(&root, "PM-x").len(), 1);
+}
+
+/// MERGE-REENCOLAR-MISMO-HEAD: un rojo en un test que la PR sí toca avisa
+/// como hoy, sin pedir reencola.
+#[test]
+fn a_touched_red_notices_as_before() {
+    let (d, root, fila) = gestion();
+    relay_log::gate::record_at(
+        d.path(),
+        &serde_json::json!({
+            "inicio": "2026-12-07T12:00:00-03:00", "proyecto": "app", "ticket": "T-7",
+            "pr": 7, "clase": "mejora", "sha": "abc", "tree": "t", "etapa": "entrega",
+            "modo": "incremental", "resultado": "ok-incremental",
+            "tests": ["a.B.t1"], "fallos": [],
+        }),
+    )
+    .unwrap();
+    let m = prueba(d.path(), "pr-rojo", "m1");
+    let t = alarma_merge_rojo(&root, &fila, "rojo", DETALLE, &m)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        t,
+        format!("[bloqueo] #7 merge rojo · 1 tests · {}", fila.id)
+    );
+}

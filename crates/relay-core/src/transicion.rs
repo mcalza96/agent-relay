@@ -172,10 +172,17 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
         },
         Evento::EncoladaMerge { .. } => match p.estado() {
             Estado::Firmada { .. } | Estado::EnColaMerge => pr::encolar(p),
+            // MERGE-REENCOLAR-MISMO-HEAD: el rojo del gate de merge devuelve
+            // el pedido, pero el head sigue firmado y verde en entrega; el PM
+            // o el PO lo reencolan sobre el mismo head por el camino
+            // existente (`mergear --pr N`, o `revisar ok` de nuevo). La tabla
+            // abre la puerta; las condiciones (mismo head firmado, entrega
+            // verde, origen merge, actor y tope) las exige `encolar_merge`.
+            Estado::Devuelto => pr::reencolar(p),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
             Estado::PrAbierta { .. } | Estado::Mergeado | Estado::Cerrado => Err(invalida(p, e)),
-            Estado::Detenido | Estado::Caido | Estado::Devuelto => Err(invalida(p, e)),
+            Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
             Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::Mergeada { .. } => match p.estado() {

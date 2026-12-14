@@ -73,6 +73,7 @@ pub mod reacciones;
 pub(crate) mod receipt_base;
 pub mod reconciliar;
 pub mod recursos;
+pub mod reencolar;
 pub mod registro_completar;
 pub mod registro_git;
 pub mod registro_linea;
