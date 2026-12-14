@@ -711,6 +711,23 @@ pub fn opencode_lote(
     out
 }
 
+/// Why the opencode store at `db` cannot be read, or `None` when it reads
+/// (or is simply absent: a missing file is the coverage-level blind, never
+/// a per-row one). A present-but-garbage file fails the `sqlite_master`
+/// probe, while a valid store — even an empty one — passes it.
+pub(crate) fn unreadable_reason(db: &Path) -> Option<String> {
+    if !db.is_file() {
+        return None;
+    }
+    let base = match Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Ok(base) => base,
+        Err(e) => return Some(e.to_string()),
+    };
+    base.prepare("SELECT name FROM sqlite_master LIMIT 1")
+        .err()
+        .map(|e| e.to_string())
+}
+
 /// Write counter of the opencode store: SQLite bumps it on every committed
 /// write transaction, so an unchanged counter means no session grew since
 /// the last refresh and the per-session probes can be skipped (sessions

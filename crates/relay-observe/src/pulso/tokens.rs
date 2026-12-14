@@ -121,8 +121,37 @@ pub fn seccion_tokens(payload: &Value) -> Value {
         std::collections::HashMap::new();
     let mut harness_de: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
+    // Blind sentinels from the store (see `Tienda::pares`): a registered
+    // session whose harness has no reader, or whose store is unreadable,
+    // never yields trios, so it arrives flagging `ciego` with its `razon`.
+    // The rows below transcribe that reason verbatim; they never invent
+    // one, and a quiet window of a readable source never lands here (it
+    // stays a `0` cell on its data row).
+    let mut blind: std::collections::BTreeMap<String, (Value, Value, Value, Value, Value)> =
+        std::collections::BTreeMap::new();
     let clave_rol = |rol: &str, modelo: &str, buzon: &str| format!("{rol}|{modelo}|{buzon}");
     for (t, ev) in &filas_fuente {
+        if ev.get("ciego").and_then(Value::as_bool).unwrap_or(false) {
+            let rol = ev
+                .get("rol")
+                .and_then(Value::as_str)
+                .map_or_else(|| "dev".to_string(), |r| r.to_lowercase());
+            let modelo = ev.get("modelo").cloned().unwrap_or(Value::Null);
+            let buzon = ev.get("buzon").cloned().unwrap_or(Value::Null);
+            let harness = ev.get("harness").cloned().unwrap_or(Value::Null);
+            let razon = ev.get("razon").cloned().unwrap_or(Value::Null);
+            let clave = format!(
+                "{rol}|{}|{}|{}|{}",
+                modelo.as_str().unwrap_or("None"),
+                buzon.as_str().unwrap_or("None"),
+                harness.as_str().unwrap_or(""),
+                razon.as_str().unwrap_or(""),
+            );
+            blind
+                .entry(clave)
+                .or_insert((json!(rol), buzon, harness, modelo, razon));
+            continue;
+        }
         let Some(f) = fila_unica(ev) else {
             continue;
         };
@@ -217,10 +246,8 @@ pub fn seccion_tokens(payload: &Value) -> Value {
             "harness": if harness.is_empty() { Value::Null } else { Value::from(harness.as_str()) },
             "modelo": if modelo == "None" { Value::Null } else { Value::from(modelo) },
             "n": if h_n > 0 { n(1) } else { n(0) },
-            // Read off the store, so never blind: a harness without a
-            // reader (or an illegible store) never yields rows here. The
-            // bridge appends those as `ciego: true` rows naming the reason
-            // in `razon` («harness X sin lector», «almacén ilegible: …»).
+            // Read off the store, so never blind: a data row only exists
+            // where the reader delivered trios.
             "ciego": false,
             "razon": Value::Null,
             "1h": {"tokens": tok(0), "cache_pct": pct(0), "costo_usd": usd(0)},
@@ -229,6 +256,25 @@ pub fn seccion_tokens(payload: &Value) -> Value {
                     "ciego_tokens": if tar.is_none() { Value::from(ciega(&res[2])) } else { Value::from(0) }},
             "anterior": {"tokens": tok(3), "costo_usd": usd(3),
                          "ciego_tokens": if tar.is_none() { Value::from(ciega(&res[3])) } else { Value::from(0) }},
+        }));
+    }
+    // One row per blind sentinel, after the data rows (deterministic: the
+    // map iterates in key order). Every window reads null — the panel shows
+    // `ciego` with the transcribed reason — and the tariff-less counters
+    // stay zero: a blind row is missing data, never untariffed tokens.
+    for (rol, buzon, harness, modelo, razon) in blind.into_values() {
+        filas.push(json!({
+            "rol": rol,
+            "buzon": buzon,
+            "harness": harness,
+            "modelo": modelo,
+            "n": 1,
+            "ciego": true,
+            "razon": razon,
+            "1h": {"tokens": Value::Null, "cache_pct": Value::Null, "costo_usd": Value::Null},
+            "hoy": {"tokens": Value::Null, "cache_pct": Value::Null, "costo_usd": Value::Null},
+            "mes": {"tokens": Value::Null, "cache_pct": Value::Null, "costo_usd": Value::Null, "ciego_tokens": 0},
+            "anterior": {"tokens": Value::Null, "costo_usd": Value::Null, "ciego_tokens": 0},
         }));
     }
     let desde_tok = payload.get("tokens_desde").and_then(num);
