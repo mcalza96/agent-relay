@@ -272,3 +272,73 @@ fn retry_sobre_pr_abierta() {
     );
     correr(&m, PID, &PuertoFijo(None), "superseded");
 }
+
+/// ENTREGA-LIBERA-TARGET: a `--retry` relaunch over a delivered predecessor
+/// frees its declared `target/` in the same effect (`on_superseded` is the
+/// terminal effect, so the worktree retirement itself stays covered by the
+/// `on_terminal` guards).
+#[test]
+fn retry_sobre_entregado_libera_target() {
+    let m = mundo();
+    let gestion = m.root.parent().unwrap().to_path_buf();
+    std::fs::write(
+        m.project.join(".agent-relay").join("proyecto.toml"),
+        format!(
+            "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"target\"]\n",
+            gestion.display()
+        ),
+    )
+    .unwrap();
+    // A real registered worktree at the managed location, clean except for
+    // untracked build output; its branch sits at the launch base.
+    let dir = m
+        .project
+        .parent()
+        .unwrap()
+        .join(".scrum-worktrees")
+        .join("app")
+        .join(PID);
+    std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    git(
+        &m.project,
+        &[
+            "worktree",
+            "add",
+            dir.to_str().unwrap(),
+            "-b",
+            &format!("dev/{PID}"),
+        ],
+    );
+    std::fs::create_dir_all(dir.join("target")).unwrap();
+    std::fs::write(dir.join("target").join("blob.o"), b"output").unwrap();
+    // A delivered receipt with no session anywhere (neither the row nor the
+    // log line carries one): the dev is dead, so the effect must act.
+    let doc = json!({
+        "id": PID, "ticket": "T-1", "pm": "PM-x", "project": m.project,
+        "branch": format!("dev/{PID}"), "base": m.base, "status": "entregado",
+    });
+    let pid_t = relay_core::ids::PedidoId::nuevo(PID).unwrap();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&m.root)).unwrap();
+    relay_log::importar_recibo(
+        &mut base,
+        &m.root,
+        &pid_t,
+        &doc,
+        "2026-12-01T12:00:00-03:00",
+        "lanzar",
+        "test.libera-target/sin-sesion",
+    )
+    .unwrap();
+    // A dead dev: the launch record carries no session.
+    anotar_log(
+        &m,
+        json!({"id": PID, "ticket": "T-1", "pm": "PM-x", "project": m.project,
+               "branch": format!("dev/{PID}"), "base": m.base,
+               "directory": dir}),
+    );
+    let nuevo = encolar(&pedido(&m), &PuertoFijo(None)).unwrap();
+    let recibo = fila(&m.root, PID);
+    assert_eq!(recibo["status"], "superseded", "{recibo}");
+    assert_eq!(recibo["superseded_by"], json!(nuevo), "{recibo}");
+    assert!(!dir.join("target").exists(), "declared build output goes");
+}

@@ -425,3 +425,140 @@ fn liberar_target_removes_only_target_and_reports_its_bytes() {
         assert!(fuera.path().join("afuera.o").is_file(), "outside stays");
     }
 }
+
+// ENTREGA-LIBERA-TARGET: a delivered request whose worktree is a real git
+// repo with declared build output. The session decides the effect.
+struct MundoEntregado {
+    _base: tempfile::TempDir,
+    project: PathBuf,
+    root: PathBuf,
+    id: String,
+    dir: PathBuf,
+    head: String,
+}
+
+fn git_en(dir: &std::path::Path, args: &[&str]) -> String {
+    let salida = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(salida.status.success(), "git {args:?} en {}", dir.display());
+    String::from_utf8_lossy(&salida.stdout).trim().to_string()
+}
+
+fn mundo_entregado(sesion: Option<serde_json::Value>) -> MundoEntregado {
+    let base = tempfile::tempdir().unwrap();
+    let base_path = std::fs::canonicalize(base.path()).unwrap();
+    let project = base_path.join("app");
+    let gestion = base_path.join("gestion");
+    let root = gestion.join("inbox");
+    std::fs::create_dir_all(project.join(".agent-relay")).unwrap();
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::write(
+        project.join(".agent-relay").join("proyecto.toml"),
+        format!(
+            "gestion = \"{}\"\n[resources]\nbuild_dirs = [\"target\"]\n",
+            gestion.display()
+        ),
+    )
+    .unwrap();
+    let id = "T-9--PM-a--001".to_string();
+    let dir = base_path.join(".scrum-worktrees").join("app").join(&id);
+    std::fs::create_dir_all(&dir).unwrap();
+    git_en(&dir, &["init", "-q"]);
+    git_en(&dir, &["config", "user.email", "t@t.t"]);
+    git_en(&dir, &["config", "user.name", "t"]);
+    std::fs::write(dir.join("kept.rs"), b"tracked").unwrap();
+    git_en(&dir, &["add", "kept.rs"]);
+    git_en(&dir, &["commit", "-qm", "base"]);
+    // Untracked build output, the usual shape of `target/`.
+    std::fs::create_dir_all(dir.join("target")).unwrap();
+    std::fs::write(dir.join("target").join("blob.o"), b"output").unwrap();
+    let head = git_en(&dir, &["rev-parse", "HEAD"]);
+    let mut entry = json!({"id": id, "project": project.to_string_lossy(),
+        "branch": format!("dev/{id}"), "base": "abc123",
+        "gestion": gestion.to_string_lossy(), "directory": dir.to_string_lossy(),
+        "ticket": "T-9", "pm": "PM-a"});
+    if let Some(sesion) = sesion {
+        entry["session"] = sesion;
+    }
+    std::fs::write(root.join(".lanzar").join("log"), format!("{entry}\n")).unwrap();
+    let receipt = json!({"id": id, "status": "delivered", "base": "abc123",
+        "branch": format!("dev/{id}")});
+    std::fs::write(
+        root.join(".lanzar").join(format!("{id}.delivery")),
+        receipt.to_string(),
+    )
+    .unwrap();
+    MundoEntregado {
+        _base: base,
+        project,
+        root,
+        id,
+        dir,
+        head,
+    }
+}
+
+fn falso_git_para(project: &std::path::Path) -> (String, String) {
+    let top = project.to_string_lossy().to_string();
+    let porcelain = format!("worktree {top}\n");
+    (top, porcelain)
+}
+
+// ENTREGA-LIBERA-TARGET 1: delivered with a dead session frees the declared
+// `target/` and keeps the worktree, its tracked files and its commits.
+#[test]
+fn delivered_con_sesion_muerta_libera_target_y_conserva_commits() {
+    use relay_engine::recursos::on_delivered;
+    use relay_git::arbol::FalsoGit;
+    let m = mundo_entregado(None);
+    let (top, porcelain) = falso_git_para(&m.project);
+    let git = FalsoGit::default()
+        .con("rev-parse --show-toplevel", Ok(top.as_str()))
+        .con("worktree list --porcelain", Ok(porcelain.as_str()));
+    let out = on_delivered(&m.root, &m.id, &git);
+    assert!(
+        out["freed"]
+            .as_array()
+            .is_some_and(|f| f.iter().any(|v| v == "build_dirs")),
+        "{out}"
+    );
+    assert!(
+        !m.dir.join("target").exists(),
+        "declared build output goes: {out}"
+    );
+    assert!(m.dir.join("kept.rs").is_file(), "tracked files stay");
+    assert!(m.dir.is_dir(), "the worktree stays");
+    assert_eq!(
+        git_en(&m.dir, &["rev-parse", "HEAD"]),
+        m.head,
+        "commits stay"
+    );
+}
+
+// ENTREGA-LIBERA-TARGET 2: delivered with a live session keeps everything,
+// `target/` included.
+#[test]
+fn delivered_con_sesion_viva_conserva_target() {
+    use relay_engine::recursos::on_delivered;
+    use relay_git::arbol::FalsoGit;
+    let m = mundo_entregado(Some(json!("ses_viva")));
+    let (top, porcelain) = falso_git_para(&m.project);
+    let git = FalsoGit::default()
+        .con("rev-parse --show-toplevel", Ok(top.as_str()))
+        .con("worktree list --porcelain", Ok(porcelain.as_str()));
+    let out = on_delivered(&m.root, &m.id, &git);
+    assert_eq!(out["kept"], json!("live session in the worktree"), "{out}");
+    assert!(
+        out["freed"].as_array().is_some_and(|f| f.is_empty()),
+        "{out}"
+    );
+    assert!(
+        m.dir.join("target").join("blob.o").is_file(),
+        "build output stays"
+    );
+    assert!(m.dir.join("kept.rs").is_file(), "tracked files stay");
+}
