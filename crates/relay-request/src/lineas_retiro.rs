@@ -48,11 +48,15 @@ pub fn retirar_linea(
             .map(|s| s.trim().to_string())
     };
     let mut sha_final = leer(&referencia);
+    let mut rescatada: Option<String> = None;
     match (&sha_final, head) {
         (Some(tip), Some(h)) if tip != h => {
             return Err("la rama avanzó durante el retiro".to_string());
         }
-        (Some(tip), _) => borrar_rama_si_libre(&git, repo, &referencia, tip, &directory)?,
+        (Some(tip), _) => match borrar_rama_si_libre(&git, repo, &referencia, tip, &directory, &branch)? {
+            SuerteRama::Rescatada(rescate) => rescatada = Some(rescate),
+            _ => {}
+        },
         (None, Some(h)) => sha_final = Some(h.to_string()),
         (None, None) => {}
     }
@@ -68,6 +72,9 @@ pub fn retirar_linea(
     if let Some(tip) = &sha_final {
         mapa.insert("sha_final".into(), Value::String(tip.clone()));
     }
+    if let Some(rescate) = rescatada {
+        mapa.insert("rama-rescatada".into(), Value::String(rescate));
+    }
     match sha_remoto.filter(|r| Some(r) != sha_final.as_ref()) {
         Some(r) => mapa.insert("sha_remoto".into(), Value::String(r)),
         None => mapa.remove("sha_remoto"),
@@ -81,31 +88,53 @@ pub fn retirar_linea(
 }
 
 /// `branch_guard.delete_branch_if_free` without the receipt guard (lines
-/// never passed one): another checkout keeps the branch, and a tip that
-/// lives only locally (outside `origin/main` and every other remote ref)
-/// is never deleted.
+/// never passed one): another checkout keeps the branch in place, and a tip
+/// that lives only locally (outside `origin/main` and every other remote
+/// ref) moves aside under `refs/respaldo` instead of being deleted
+/// (RETIRO-SIN-PERDER-COMMITS). The name goes free — a reopen reuses it —
+/// but every commit keeps a ref, like the PO's hand rescue.
+enum SuerteRama {
+    Borrada,
+    EnCheckout,
+    Rescatada(String),
+}
+
 fn borrar_rama_si_libre(
     git: &GitCli,
     repo: &Path,
     referencia: &str,
     tip: &str,
     excluir: &str,
-) -> Result<(), String> {
+    branch: &str,
+) -> Result<SuerteRama, String> {
     let porcelana = git
         .correr(repo, &["worktree", "list", "--porcelain"])
         .map_err(|e| e.to_string())?;
     if let Some(ajeno) = crate::retiro::guardia_porcelana(&porcelana, referencia, Some(excluir)) {
         eprintln!("no se borra {referencia}: sigue en checkout en {ajeno}");
-        return Ok(());
+        return Ok(SuerteRama::EnCheckout);
     }
-    if !relay_git::punta_a_salvo(git, repo, tip) {
-        eprintln!(
-            "no se borra {referencia} (tip {tip}): el tip no está en origin/main ni en \
-             ninguna rama remota; se conserva la rama"
-        );
-        return Ok(());
+    if relay_git::punta_a_salvo(git, repo, tip) {
+        git.correr(repo, &["update-ref", "-d", referencia, tip])
+            .map(|_| ())
+            .map_err(|e| e.to_string())?;
+        return Ok(SuerteRama::Borrada);
     }
+    let corto = tip.get(..12).unwrap_or(tip);
+    let rescate = format!("refs/respaldo/lineas/{branch}-{corto}");
+    if let Ok(existe) = git.correr(repo, &["rev-parse", "--verify", &rescate]) {
+        if existe.trim() != tip {
+            return Err(format!("{rescate} ya existe con otro tip; no se toca {referencia}"));
+        }
+    }
+    eprintln!(
+        "no se borra {referencia} (tip {tip}): el tip no está en origin/main ni en \
+         ninguna rama remota; se rescata en {rescate}"
+    );
+    git.correr(repo, &["update-ref", &rescate, tip])
+        .map_err(|e| e.to_string())?;
     git.correr(repo, &["update-ref", "-d", referencia, tip])
         .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(SuerteRama::Rescatada(rescate))
 }

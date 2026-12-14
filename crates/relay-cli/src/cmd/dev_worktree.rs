@@ -66,6 +66,7 @@ const CLAVES: &[&str] = &[
     "borradas",
     "conservadas",
     "ramas_conservadas",
+    "rama-rescatada",
 ];
 
 /// Dropped in this order while the summary exceeds 2 KB.
