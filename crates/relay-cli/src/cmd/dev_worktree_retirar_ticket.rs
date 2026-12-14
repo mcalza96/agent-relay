@@ -7,7 +7,7 @@ use relay_engine::proyeccion::recibos::leer_registro;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::lineas_sync::metadata;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Not a delivery yet: retired with the ticket. Any other non-final state stays.
 const SIN_ENTREGAR: [&str; 4] = ["encolado", "lanzado", "blocked", "sin_entrega"];
@@ -71,9 +71,16 @@ pub fn retirar_dir(root: &Path, dir: &Path, git: &dyn Git) -> Result<Value, Stri
 
 pub fn run(args: &[String]) -> i32 {
     let f = |n: &str| crate::args::flag(args, n);
-    let root = args
-        .get(1)
-        .map(|r| std::path::absolute(r).unwrap_or_else(|_| PathBuf::from(r)));
+    let root = match args.get(1) {
+        Some(r) => match relay_config::raiz_buzon(std::path::Path::new(r)) {
+            Ok(buzon) => Some(buzon),
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
+        },
+        None => None,
+    };
     let hecho = match (&root, f("--ticket"), f("--causa"), f("--directorio")) {
         (Some(r), Some(t), Some(c), _) if relay_log::parse_relaunch_cause(c).is_some() => {
             retirar_ticket(r, t, c, &GitCli)

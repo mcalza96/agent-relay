@@ -24,6 +24,8 @@ fn prune_with_no_lines_answers_empty_lists() {
     let Ok(dir) = dir else {
         panic!("tempdir");
     };
+    // Buzón válido con registro vacío: la lectura vacía responde como hoy.
+    assert!(std::fs::create_dir_all(dir.path().join(".lanzar")).is_ok());
     let root = dir.path().to_string_lossy().to_string();
     let (code, out, err) = relay(&["dev_worktree", "linea", "podar-remotas", &root]);
     assert_eq!(code, 0, "{err}");
@@ -38,6 +40,7 @@ fn prune_passes_the_line_name() {
     let Ok(dir) = tempfile::tempdir() else {
         panic!("tempdir");
     };
+    assert!(std::fs::create_dir_all(dir.path().join(".lanzar")).is_ok());
     let root = dir.path().to_string_lossy().to_string();
     let (code, _, err) = relay(&[
         "dev_worktree",
@@ -56,6 +59,7 @@ fn sync_requires_a_line() {
     let Ok(dir) = tempfile::tempdir() else {
         panic!("tempdir");
     };
+    assert!(std::fs::create_dir_all(dir.path().join(".lanzar")).is_ok());
     let root = dir.path().to_string_lossy().to_string();
     let (code, _, err) = relay(&["dev_worktree", "linea", "sincronizar", &root]);
     assert_eq!(code, 2);
@@ -122,6 +126,8 @@ fn hold_refuses_a_missing_or_final_receipt() {
     let Ok(dir) = tempfile::tempdir() else {
         panic!("tempdir");
     };
+    // Buzón válido: el primer caso lee un registro vacío (falta la entrega).
+    assert!(std::fs::create_dir_all(dir.path().join(".lanzar")).is_ok());
     let root = dir.path();
     let r = root.to_string_lossy().to_string();
     let args = [

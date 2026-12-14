@@ -18,7 +18,10 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("uso: relay dev_worktree mergear <root> (--pedido ID | --pr N)");
         return 2;
     };
-    let root = std::fs::canonicalize(&root).unwrap_or_else(|_| PathBuf::from(&root));
+    let root = match relay_config::raiz_buzon(Path::new(&root)) {
+        Ok(buzon) => buzon,
+        Err(e) => return falla(&e),
+    };
     let pr = match flag(args, "--pr").map(str::parse::<u64>) {
         None => None,
         Some(Ok(n)) => Some(n),

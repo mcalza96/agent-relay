@@ -9,7 +9,7 @@ use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
 use relay_request::recibos::leer_recibos;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const FINAL: [&str; 4] = ["closed", "discarded", "superseded", "dropped"];
 
@@ -60,7 +60,13 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("uso: relay dev_worktree registrar-preview <root> --pedido ID | --linea L");
         return 2;
     };
-    let root = std::fs::canonicalize(&root).unwrap_or_else(|_| PathBuf::from(&root));
+    let root = match relay_config::raiz_buzon(Path::new(&root)) {
+        Ok(buzon) => buzon,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 2;
+        }
+    };
     match registrar(&root, args) {
         Ok(v) => {
             if flag_present(args, "--completo") || v.is_array() {

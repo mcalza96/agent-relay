@@ -105,7 +105,13 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("uso: relay dev_worktree migrar-descartes <root> [--seco]");
         return 2;
     };
-    let root = std::path::absolute(&root).unwrap_or_else(|_| PathBuf::from(&root));
+    let root = match relay_config::raiz_buzon(Path::new(&root)) {
+        Ok(buzon) => buzon,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 2;
+        }
+    };
     let seco = flag_present(args, "--seco");
     println!("{}", migrar(&root, seco));
     0

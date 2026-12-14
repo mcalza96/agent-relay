@@ -34,6 +34,9 @@ fn relay(root: &Path, args: &[&str]) -> (i32, String, String) {
 fn fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("inbox");
+    // Buzón válido (ROOT-INBOX-UNICO): con solo `.agent-relay/` el root ya
+    // no llega a la validación de flags.
+    std::fs::create_dir_all(root.join(".lanzar")).expect("buzon");
     std::fs::create_dir_all(root.join(".agent-relay")).expect("fixture dir");
     std::fs::write(
         root.join(".agent-relay/proyecto.toml"),

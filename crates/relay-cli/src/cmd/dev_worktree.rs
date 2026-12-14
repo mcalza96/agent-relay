@@ -297,7 +297,17 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("uso: relay dev_worktree {accion} <root> ...");
         return 2;
     };
-    let root = Path::new(root.as_str());
+    let buzon = match relay_config::raiz_buzon(Path::new(root.as_str())) {
+        Ok(buzon) => buzon,
+        Err(e) => {
+            eprintln!(
+                "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
+                 conserva el error completo (sin ocultarlo con tail)."
+            );
+            return 2;
+        }
+    };
+    let root: &Path = &buzon;
     let linea = flag(args, "--linea");
     let pedido = flag(args, "--pedido");
     let resultado = match op {

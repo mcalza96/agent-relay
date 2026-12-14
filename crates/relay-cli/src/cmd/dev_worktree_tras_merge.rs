@@ -11,7 +11,7 @@ use relay_git::arbol::GitCli;
 use relay_request::alarmas::retirar_rojos_mergeados;
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{json, Map, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The merge being closed.
 pub struct Merge<'a> {
@@ -260,11 +260,20 @@ fn pendiente(
 /// `relay dev_worktree cerrar_tras_merge <root> [--linea X [--pr-head H]] --pedido ID --pr N --sha SHA [--candados-ok M]`.
 pub fn run(args: &[String]) -> i32 {
     let f = |n: &str| args.windows(2).find(|w| w[0] == n).map(|w| w[1].as_str());
-    let root = args
-        .get(1)
-        .map(|r| std::path::absolute(r).unwrap_or_else(|_| PathBuf::from(r)));
-    let (Some(root), Some(id), Some(pr), Some(sha)) = (
-        root,
+    let root = match args.get(1) {
+        Some(r) => match relay_config::raiz_buzon(Path::new(r)) {
+            Ok(buzon) => buzon,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
+        },
+        None => {
+            eprintln!("uso: relay dev_worktree cerrar_tras_merge <root> --pedido ID --pr N --sha SHA [--candados-ok M]");
+            return 2;
+        }
+    };
+    let (Some(id), Some(pr), Some(sha)) = (
         f("--pedido"),
         f("--pr").and_then(|p| p.parse().ok()),
         f("--sha"),

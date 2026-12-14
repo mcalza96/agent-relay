@@ -400,7 +400,16 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("error: --sin-merge exige --pedido y --reporte, y no lleva --integrado");
             return 2;
         };
-        let root = std::fs::canonicalize(&root).unwrap_or_else(|_| PathBuf::from(&root));
+        let root = match relay_config::raiz_buzon(Path::new(&root)) {
+            Ok(buzon) => buzon,
+            Err(e) => {
+                eprintln!(
+                    "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
+                     conserva el error completo (sin ocultarlo con tail)."
+                );
+                return 2;
+            }
+        };
         let r = crate::dev_worktree_sin_merge::cerrar_sin_merge(&root, id, reporte, &GitCli);
         return terminar(args, &root, r);
     }
@@ -411,7 +420,16 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 2;
     };
-    let root = std::fs::canonicalize(&root).unwrap_or_else(|_| PathBuf::from(&root));
+    let root = match relay_config::raiz_buzon(Path::new(&root)) {
+        Ok(buzon) => buzon,
+        Err(e) => {
+            eprintln!(
+                "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
+                 conserva el error completo (sin ocultarlo con tail)."
+            );
+            return 2;
+        }
+    };
     let sincroniza = flag_present(args, "--sincronizar");
     let resultado = if flag(args, "--linea").is_some() {
         crate::dev_worktree_cerrar_linea::cerrar_linea(

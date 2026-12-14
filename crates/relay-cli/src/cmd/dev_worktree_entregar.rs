@@ -354,7 +354,10 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 2;
     }
-    let root = relay_core::inbox::resolve_inbox(Path::new(root));
+    let root = match relay_config::raiz_buzon(Path::new(root)) {
+        Ok(buzon) => buzon,
+        Err(e) => return falla(&e),
+    };
     match entregar(
         &root,
         id,

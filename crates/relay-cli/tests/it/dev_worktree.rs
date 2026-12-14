@@ -54,10 +54,14 @@ live actions, one per line:
 ";
 
 fn inbox() -> tempfile::TempDir {
-    match tempfile::tempdir() {
+    let d = match tempfile::tempdir() {
         Ok(d) => d,
         Err(e) => panic!("tempdir: {e}"),
-    }
+    };
+    // Los errores de uso se responden sobre un buzón válido: un dir pelado
+    // ya no llega a la validación de flags (`raiz_buzon` falla antes).
+    assert!(std::fs::create_dir_all(d.path().join(".lanzar")).is_ok());
+    d
 }
 
 #[test]

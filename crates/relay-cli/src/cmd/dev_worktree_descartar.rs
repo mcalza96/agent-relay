@@ -646,7 +646,16 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("{}", relay_log::discard_usage());
         return 2;
     }
-    let root = std::path::absolute(root).unwrap_or_else(|_| PathBuf::from(root));
+    let root = match relay_config::raiz_buzon(std::path::Path::new(root)) {
+        Ok(buzon) => buzon,
+        Err(e) => {
+            eprintln!(
+                "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
+                 conserva el error completo (sin ocultarlo con tail)."
+            );
+            return 2;
+        }
+    };
     if args.iter().any(|a| a == "--detener") {
         if let Err(e) = detener(&root, id, &GitCli) {
             eprintln!("error: {e}");

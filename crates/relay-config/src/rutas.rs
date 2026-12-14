@@ -245,6 +245,30 @@ pub fn raiz_inbox(gestion: &Path) -> PathBuf {
     gestion.join("inbox")
 }
 
+/// Mailbox root behind a user-given root (ROOT-INBOX-UNICO): a directory
+/// that already is a mailbox (it holds `.relay/` or `.lanzar/`) stays as it
+/// is; a gestion whose `inbox/` is a mailbox resolves to `<gestion>/inbox`;
+/// anything else fails naming the path, so a wrong root never reads an
+/// empty registry and blames the PM.
+pub fn raiz_buzon(raiz: &Path) -> Result<PathBuf, String> {
+    let base = std::fs::canonicalize(raiz)
+        .or_else(|_| std::path::absolute(raiz))
+        .unwrap_or_else(|_| raiz.to_path_buf());
+    if es_buzon(&base) {
+        return Ok(base);
+    }
+    let inbox = base.join("inbox");
+    if es_buzon(&inbox) {
+        return Ok(inbox);
+    }
+    Err(format!("{} no es un buzón de agent-relay", raiz.display()))
+}
+
+/// A mailbox holds the event store (`.relay/`) or the launch log (`.lanzar/`).
+fn es_buzon(raiz: &Path) -> bool {
+    raiz.join(".relay").is_dir() || raiz.join(".lanzar").is_dir()
+}
+
 /// Inbox of the declared gestion of `project`.
 #[must_use]
 pub fn inbox_de(project: &Path) -> PathBuf {

@@ -32,7 +32,13 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     }
     let root = match raiz {
-        Some(r) => std::fs::canonicalize(r).unwrap_or_else(|_| PathBuf::from(r)),
+        Some(r) => match relay_config::raiz_buzon(Path::new(r)) {
+            Ok(buzon) => buzon,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
+        },
         None => relay_config::gestion_declarada(&std::env::current_dir().unwrap_or_default())
             .join("inbox"),
     };

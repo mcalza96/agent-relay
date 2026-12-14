@@ -17,7 +17,16 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("uso: relay dev_worktree retocar <root> --pedido ID");
         return 2;
     };
-    let root = std::path::absolute(&root).unwrap_or_else(|_| PathBuf::from(&root));
+    let root = match relay_config::raiz_buzon(std::path::Path::new(&root)) {
+        Ok(buzon) => buzon,
+        Err(e) => {
+            eprintln!(
+                "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
+                 conserva el error completo (sin ocultarlo con tail)."
+            );
+            return 2;
+        }
+    };
     match retoque::aplicar(&root, id, &GitCli) {
         Ok(v) => {
             let head = texto(&v, "commit");
