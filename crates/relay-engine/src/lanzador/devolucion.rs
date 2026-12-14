@@ -63,20 +63,77 @@ fn evento_devuelto(root: &Path, pid: &str) -> Option<(String, String, String)> {
     ))
 }
 
+/// Pedidos del `ticket` que ya llegaron a `Mergeada` o `Cerrado`: lo ya
+/// integrado no vuelve a aparecer, así que marcan el corte de vigencia.
+/// Lee el `status` del recibo (`mergeado`/`closed`) y, cuando la base de
+/// eventos existe, los tipos `Mergeada`/`Cerrado` (un merge forjado puede
+/// constar en eventos sin que el recibo diga `mergeado`).
+fn corte_integrado(root: &Path, ticket: &str) -> Option<(String, String)> {
+    let mut corte: Option<(String, String)> = None;
+    let mut mejor = |creado: &str, id: &str| {
+        let clave = (creado.to_string(), id.to_string());
+        if corte.as_ref().is_none_or(|c| clave > *c) {
+            corte = Some(clave);
+        }
+    };
+    let todos = crate::receipt_base::todos(root);
+    for (id, doc) in &todos {
+        if doc.get("ticket").and_then(Value::as_str) != Some(ticket) {
+            continue;
+        }
+        if matches!(
+            doc.get("status").and_then(Value::as_str),
+            Some("mergeado" | "cerrado" | "closed")
+        ) {
+            mejor(texto(doc, "created"), id);
+        }
+    }
+    if let Some(base) = crate::receipt_base::base(root) {
+        let mut consulta = base
+            .prepare(
+                "SELECT DISTINCT pedido FROM eventos \
+                 WHERE ticket = ?1 AND tipo IN ('Mergeada', 'Cerrado')",
+            )
+            .ok()?;
+        let pedidos: Vec<String> = consulta
+            .query_map([ticket], |f| f.get(0))
+            .ok()?
+            .filter_map(|r| r.ok())
+            .collect();
+        for pid in pedidos {
+            match todos.get(&pid) {
+                Some(doc) => mejor(texto(doc, "created"), &pid),
+                None => mejor("", &pid),
+            }
+        }
+    }
+    corte
+}
+
 /// Devoluciones del `ticket`, de la más reciente a la más antigua, sin el
-/// pedido `excluir` (el que se relanza). Vacío sin ticket o sin `devuelve`.
+/// pedido `excluir` (el que se lanza). Vacío sin ticket o sin `devuelve`.
+/// Solo las vigentes: posteriores al último pedido del ticket que llegó a
+/// `Mergeada` o `Cerrado` (LANZAR-TRAE-DEVOLUCION: un lanzamiento nuevo
+/// también trae la devolución, y lo ya integrado no vuelve a aparecer).
 #[must_use]
 pub fn previas(root: &Path, ticket: &str, excluir: Option<&str>) -> Vec<Devolucion> {
     if ticket.is_empty() {
         return Vec::new();
     }
     let mut salida: Vec<(String, String, Devolucion)> = Vec::new();
+    let corte = corte_integrado(root, ticket);
     for (id, doc) in crate::receipt_base::todos(root) {
         if excluir == Some(id.as_str()) {
             continue;
         }
         if doc.get("ticket").and_then(Value::as_str) != Some(ticket) {
             continue;
+        }
+        let creado = texto(&doc, "created").to_string();
+        if let Some((ref corte_creado, ref corte_id)) = corte {
+            if (creado.clone(), id.clone()) <= (corte_creado.clone(), corte_id.clone()) {
+                continue;
+            }
         }
         let revision = match doc.get("revision") {
             Some(r) if r.get("veredicto").and_then(Value::as_str) == Some("devuelve") => r,
@@ -108,7 +165,6 @@ pub fn previas(root: &Path, ticket: &str, excluir: Option<&str>) -> Vec<Devoluci
             sha
         }
         .to_string();
-        let creado = texto(&doc, "created").to_string();
         let causa_rev = texto(revision, "causa");
         let causa = if causa_rev.is_empty() {
             texto(&doc, "causa")
