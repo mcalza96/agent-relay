@@ -924,6 +924,7 @@ dependencies = [
  "relay-harness",
  "relay-log",
  "relay-notify",
+ "rusqlite",
  "serde_json",
  "sha1",
  "tempfile",

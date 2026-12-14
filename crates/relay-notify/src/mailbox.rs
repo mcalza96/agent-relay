@@ -119,6 +119,19 @@ impl Mailbox {
             .collect())
     }
 
+    /// Live rows from the events without touching the legacy files: a pure
+    /// read for paths that never write (the panel). Mailboxes whose legacy
+    /// rows were never imported read empty here until a writer imports them.
+    fn live_rows_frias(&self) -> Result<Vec<Message>, Error> {
+        let Some(base) = self.events_if_present() else {
+            return Ok(Vec::new());
+        };
+        Ok(relay_log::buzon::live(&base, &self.pm)?
+            .iter()
+            .map(Self::view_row)
+            .collect())
+    }
+
     /// Every row, live and archived (imports the legacy files once).
     fn every_row(&self) -> Result<Vec<Message>, Error> {
         semilla::ensure(&self.root, &self.pm)?;
@@ -134,6 +147,13 @@ impl Mailbox {
     /// Read the live rows; a missing mailbox is empty.
     pub fn messages(&self) -> Result<Vec<Message>, Error> {
         self.live_rows()
+    }
+
+    /// Read the live rows without importing the legacy files: a pure read
+    /// for paths that never write (the panel). Mailboxes whose legacy rows
+    /// were never imported read empty here until a writer imports them.
+    pub fn messages_frias(&self) -> Result<Vec<Message>, Error> {
+        self.live_rows_frias()
     }
 
     /// Archived rows; a missing mailbox is empty.
@@ -484,11 +504,11 @@ pub fn token_delivered(
 }
 
 /// Mailboxes present in `<root>`: every legacy view file plus every mailbox
-/// with `mensaje.*` facts, ordered like Python's `mailboxes()`. Importing
-/// everything first keeps archive-only mailboxes visible. Listing a
+/// with `mensaje.*` facts, ordered like Python's `mailboxes()`. Listing a
 /// directory is not reading a mailbox: the rows still come from the events.
+/// A pure read: legacy rows are imported by whoever writes (or touches) the
+/// mailbox, never by the listing, so the panel lists without writing.
 pub fn mailboxes(root: &Path) -> Result<Vec<String>, Error> {
-    semilla::ensure_all(root)?;
     let mut names = HashSet::new();
     if let Ok(entries) = std::fs::read_dir(root) {
         for entrada in entries.flatten() {
@@ -497,6 +517,9 @@ pub fn mailboxes(root: &Path) -> Result<Vec<String>, Error> {
                 names.insert(name.trim_end_matches(".md").to_string());
             }
         }
+    }
+    for buzon in semilla::nombres_legado(root) {
+        names.insert(buzon);
     }
     if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(root)) {
         for buzon in relay_log::buzon::mailboxes(&base)? {

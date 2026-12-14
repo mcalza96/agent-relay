@@ -338,41 +338,15 @@ pub fn trabajo_por_rescatar(root: &Path, entry: &Value) -> bool {
         .is_some_and(|n| n > 0)
 }
 
-/// Cause of the previous request's `Devuelto` for `ticket`, when its last
-/// typed event is `Devuelto` and the receipt carries a closed review cause.
-/// `None` means no inheritance: the retry is refused with the exact usage.
+/// Causa del `Devuelto` vigente del `ticket`: la causa de la devolución
+/// vigente más reciente (`devolucion::previas`, LANZAR-TRAE-DEVOLUCION).
+/// `None` significa sin herencia: el retry se rechaza con el uso exacto.
 #[must_use]
 pub fn causa_heredada(root: &Path, ticket: &str) -> Option<String> {
-    // The latest request of the ticket in launch order (receipt `created`,
-    // then id). It may already be terminal, so the open-only `previos`
-    // enumeration inside `encolar` cannot serve here; the launch log only
-    // lists requests that already ran under a session.
-    let mut previos: Vec<(String, Value)> = crate::receipt_base::todos(root)
+    super::devolucion::previas(root, ticket, None)
         .into_iter()
-        .filter(|(_, d)| d.get("ticket").and_then(Value::as_str) == Some(ticket))
-        .collect();
-    previos.sort_by(|a, b| {
-        fn created(d: &Value) -> &str {
-            d.get("created").and_then(Value::as_str).unwrap_or("")
-        }
-        created(&a.1).cmp(created(&b.1)).then_with(|| a.0.cmp(&b.0))
-    });
-    let pid: &str = previos.last().map(|(id, _)| id.as_str())?;
-    let base = relay_log::connect_if_present(&relay_log::ruta_db(root))?;
-    let tipo: String = base
-        .query_row(
-            "SELECT tipo FROM eventos WHERE pedido = ?1 ORDER BY id DESC LIMIT 1",
-            [pid],
-            |fila| fila.get(0),
-        )
-        .ok()?;
-    if tipo != "Devuelto" {
-        return None;
-    }
-    let recibo = crate::receipt_base::show(root, pid)?;
-    let causa =
-        s(&recibo, "causa").or_else(|| recibo.get("revision").and_then(|r| s(r, "causa")))?;
-    relay_log::parse_revision_cause(causa).map(str::to_string)
+        .next()
+        .and_then(|d| relay_log::parse_revision_cause(&d.causa).map(str::to_string))
 }
 
 /// Enqueues the request and returns its id, or the refusal text.

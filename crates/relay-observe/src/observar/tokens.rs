@@ -12,7 +12,7 @@
 
 use super::formato::{entero, iso_con_offset, offset_minutos};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const CLAVES: [&str; 3] = ["entrada", "cache", "salida"];
 
@@ -145,6 +145,47 @@ pub trait Puerto {
     fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
         let _ = (sid, desde_s);
         Vec::new()
+    }
+
+    /// `(input, cache, output)` of `sid` inside `[desde_s, hasta_s]` for one
+    /// window (m4 reads per-session totals, never the rows). `None` without
+    /// a single window row (blind, never zero). The default sums
+    /// [`Self::mensajes`], so fake ports keep their numbers; store-backed
+    /// ports answer from their totals instead of re-reading the rows.
+    fn totales_ventana(&self, sid: &str, desde_s: f64, hasta_s: f64) -> Option<(i64, i64, i64)> {
+        let mut trio = (0i64, 0i64, 0i64);
+        let mut filas = 0u32;
+        for m in self.mensajes(sid, Some(desde_s)) {
+            if m.ts > hasta_s {
+                continue;
+            }
+            trio.0 += m.entrada;
+            trio.1 += m.cache;
+            trio.2 += m.salida;
+            filas += 1;
+        }
+        (filas > 0).then_some(trio)
+    }
+
+    /// Distinct model names of `sid` inside `[desde_s, hasta_s]` for one
+    /// window (m4 names tariff-less models, never anonymous blind counts).
+    /// Empty without a single named window row (model-less rows name
+    /// nothing). The default reads the bounded window rows, so fake ports
+    /// keep their names; store-backed ports answer with one `DISTINCT`
+    /// aggregate instead of the rows.
+    fn modelos_ventana(&self, sid: &str, desde_s: f64, hasta_s: f64) -> Vec<String> {
+        let mut vistos = BTreeSet::new();
+        for m in self.mensajes(sid, Some(desde_s)) {
+            if m.ts > hasta_s {
+                continue;
+            }
+            if let Some(modelo) = m.modelo.as_deref() {
+                if !modelo.is_empty() {
+                    vistos.insert(modelo.to_string());
+                }
+            }
+        }
+        vistos.into_iter().collect()
     }
 }
 

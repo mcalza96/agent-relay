@@ -60,6 +60,9 @@ fn esperada(fase: Fase, paso: &Paso) -> Option<Fase> {
         (Fase::EnColaMerge, Paso::Encolar) => va(Fase::EnColaMerge),
         (Fase::EnColaMerge, Paso::Mergar) => va(Fase::Mergeado),
         (Fase::Mergeado, Paso::Mergar) => va(Fase::Mergeado),
+        // DEVUELVE-CANCELA-MERGE: reparación de un `Devuelto` cuyo head
+        // igual llegó a main.
+        (Fase::Devuelto, Paso::Mergar) => va(Fase::Mergeado),
         (
             Fase::Entregado
             | Fase::EnRevision
@@ -191,7 +194,12 @@ fn construir(sut: &Pedido, paso: &Paso, f: &Fijos) -> Evento {
             nota: None,
         },
         Paso::Encolar => Evento::EncoladaMerge { pedido, actor, en },
-        Paso::Mergar => Evento::Mergeada { pedido, actor, en },
+        Paso::Mergar => Evento::Mergeada {
+            pedido,
+            actor,
+            en,
+            nota: None,
+        },
         Paso::Cerrar => Evento::Cerrado { pedido, actor, en },
         Paso::Detener => Evento::Detenido {
             pedido,

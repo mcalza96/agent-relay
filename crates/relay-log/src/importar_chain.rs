@@ -143,6 +143,7 @@ pub(crate) fn cadena(
                             pedido: id.clone(),
                             actor: actor.clone(),
                             en: en.clone(),
+                            nota: None,
                         });
                         if matches!(destino_estado, Estado::Cerrado) {
                             v.push(Evento::Cerrado {

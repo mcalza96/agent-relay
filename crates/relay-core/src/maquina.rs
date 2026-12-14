@@ -234,6 +234,7 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
             pedido: pedido.clone(),
             actor: actor.clone(),
             en: en.clone(),
+            nota: None,
         },
         Evento::Cerrado {
             pedido: pedido.clone(),

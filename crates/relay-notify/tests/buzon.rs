@@ -80,6 +80,43 @@ fn parity_send_read_ack() {
     );
 }
 
+/// The panel's mailbox read creates no files: listing plus the cold live
+/// rows neither imports the legacy files nor creates the database.
+#[test]
+fn la_lectura_del_panel_no_crea_archivos() {
+    let dir = tempdir("avisos-panel-frio-");
+    let root = dir.path();
+    // Legacy rows on disk, never imported: the listing still names the
+    // mailbox, and the cold read stays empty without touching the store.
+    std::fs::write(
+        root.join("PM-rust.md"),
+        "# Inbox of PM-rust\n\n| Id | From | Sent | Message | Read |\n|---|---|---|---|---|\n\
+         | M-1 | dev-A | 2026-12-04 10:00 +0000 | [aviso] viejo | unread |\n",
+    )
+    .expect("fixture");
+    let antes: Vec<String> = std::fs::read_dir(root)
+        .expect("read dir")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    let nombres = relay_notify::mailbox::mailboxes(root).expect("mailboxes");
+    assert!(nombres.contains(&"PM-rust".to_string()), "{nombres:?}");
+    let buzon = Mailbox::new(root, "PM-rust").expect("mailbox");
+    assert!(buzon.messages_frias().expect("cold rows").is_empty());
+    let despues: Vec<String> = std::fs::read_dir(root)
+        .expect("read dir")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(antes, despues, "the panel read created files");
+    assert!(
+        !root.join(".relay").exists() && !root.join("eventos.db").exists(),
+        "no database was created"
+    );
+    // The importing read still picks the legacy row up on first touch.
+    assert_eq!(buzon.messages().expect("rows").len(), 1);
+}
+
 /// Capture of `messaging.mailbox.check` on a mailbox with a duplicate, an
 /// unreadable date and an old notice.
 #[test]

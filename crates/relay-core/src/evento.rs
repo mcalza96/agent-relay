@@ -135,11 +135,17 @@ pub enum Evento {
         actor: Actor,
         en: Instante,
     },
-    /// Fusionada a main.
+    /// Fusionada a main. La reparación de un `Devuelto` cuyo head igual
+    /// llegó a main la registra con `nota` (`integrado tras devolución`):
+    /// la devolución queda en la historia y no se vuelve un camino normal.
+    /// `None` en el camino normal (cola o forja).
     Mergeada {
         pedido: PedidoId,
         actor: Actor,
         en: Instante,
+        /// Nota de reparación, si la hay.
+        #[serde(default)]
+        nota: Option<String>,
     },
     /// Cierre idempotente (I2).
     Cerrado {

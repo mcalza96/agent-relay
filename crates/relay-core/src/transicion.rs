@@ -180,11 +180,17 @@ pub fn aplicar(p: &Pedido, e: &Evento) -> Result<Transicion, Rechazo> {
         },
         Evento::Mergeada { .. } => match p.estado() {
             Estado::EnColaMerge | Estado::Mergeado => pr::mergear(p),
+            // DEVUELVE-CANCELA-MERGE: el head de un pedido `Devuelto` que
+            // igual llegó a main (carrera previa al veto, o merge manual del
+            // dueño) se registra `Mergeado` con la nota `integrado tras
+            // devolución`. Sirve para repararlo de una vez; la devolución
+            // queda en la historia y las medidas la siguen contando.
+            Estado::Devuelto => pr::mergear(p),
             Estado::Alta | Estado::Encolado | Estado::Trabajando => Err(invalida(p, e)),
             Estado::Entregado | Estado::EnRevision => Err(invalida(p, e)),
             Estado::PrAbierta { .. } | Estado::Firmada { .. } => Err(invalida(p, e)),
             Estado::Cerrado | Estado::Detenido | Estado::Caido => Err(invalida(p, e)),
-            Estado::Devuelto | Estado::Descartado => Err(invalida(p, e)),
+            Estado::Descartado => Err(invalida(p, e)),
         },
         Evento::Cerrado { .. } => match p.estado() {
             // Delivered onward too: the integrated-elsewhere and manual

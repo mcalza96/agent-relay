@@ -20,9 +20,9 @@ pub struct Contexto<'a> {
     pub mapa: Option<&'a str>,
     /// `Some(close command)` for a read-only ticket.
     pub solo_lectura: Option<&'a str>,
-    /// Devoluciones previas del ticket que este retry corrige, de la más
-    /// reciente a la más antigua; vacío no agrega nada. El llamador solo la
-    /// llena en un `--retry` (un pedido normal nunca la trae).
+    /// Devoluciones vigentes del ticket que este lanzamiento corrige, de la
+    /// más reciente a la más antigua; vacío no agrega nada. Todo lanzamiento
+    /// las trae, sea `--retry` o no.
     pub devoluciones: &'a [Devolucion<'a>],
 }
 

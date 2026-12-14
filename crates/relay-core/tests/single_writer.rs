@@ -210,6 +210,7 @@ fn all_events(verde: bool) -> Vec<Evento> {
             pedido: p.clone(),
             actor: a.clone(),
             en: t.clone(),
+            nota: None,
         },
         Evento::Cerrado {
             pedido: p.clone(),

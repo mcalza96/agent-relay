@@ -7,9 +7,12 @@
 //! assertion, never on a missing import.
 #![forbid(unsafe_code)]
 
+use relay_harness::totales_disco::{SesionRef, Tienda};
 use relay_observe::panel::roles::block_roles;
+use relay_observe::pulso::tokens::seccion_tokens;
 use relay_observe::style::Mode;
 use serde_json::{json, Value};
+use std::path::Path;
 
 fn plain() -> Option<Mode> {
     Some(Mode::plain())
@@ -257,22 +260,160 @@ fn celda_sin_actividad_da_cero_no_ciego() {
 
 #[test]
 fn harness_sin_lector_da_ciego_con_razon() {
-    let foto = json!({"roles": [{"nombre": "proy-h", "filas": [
-        fila_rol("pm", "PM-uno", "sonnet", 100, 200),
-        {"rol": "po", "buzon": null, "harness": "otro", "modelo": "m-z",
-         "n": 1, "ciego": true, "razon": "harness otro sin lector",
-         "1h": {"tokens": null, "cache_pct": null, "costo_usd": null},
-         "hoy": {"tokens": null, "cache_pct": null, "costo_usd": null},
-         "mes": {"tokens": null, "cache_pct": null, "costo_usd": null, "ciego_tokens": 0},
-         "anterior": {"tokens": null, "costo_usd": null, "ciego_tokens": 0}},
-    ]}]});
-    assert_eq!(
-        foto["roles"][0]["filas"][1]["razon"],
-        json!("harness otro sin lector")
-    );
-    let texto = block_roles(&foto, 120, plain()).join("\n");
+    // Production path (Tienda -> pares -> seccion_tokens): no hand-built
+    // row. A registered harness with no reader ("otro") yields one blind
+    // row carrying its reason, while the readable session keeps its data
+    // row — and the month-only session still reads `0`, never blind, in
+    // the quiet windows.
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("opencode.db");
+    seed_opencode(&db, "ses-pm", &[(ts_ms(MONTH_ROW_TS), 10, 90, 5)]);
+    let claude_root = dir.path().join("projects");
+    let sesiones = vec![
+        sesion_ref("ses-pm", "pm", Some("PM-uno"), "opencode"),
+        sesion_ref("ses-po", "po", None, "otro"),
+    ];
+    let mut tienda = Tienda::abrir(dir.path().join("totales.json"));
+    tienda.refrescar(&db, &claude_root, &sesiones, TODAY, 0.0);
+    let section = seccion_tokens(&photo_payload(&db, &claude_root, &tienda));
+    let filas = section["roles"].as_array().unwrap();
+    assert_eq!(filas.len(), 2, "{filas:?}");
+    let ciega = filas
+        .iter()
+        .find(|f| f["harness"] == json!("otro"))
+        .expect("the reader-less harness leaves a blind row");
+    assert_eq!(ciega["ciego"], json!(true));
+    assert_eq!(ciega["razon"], json!("harness otro sin lector"));
+    let texto = block_roles(&roles_photo(filas), 120, plain()).join("\n");
     assert!(!texto.contains("no token data"), "{texto}");
-    let po = texto.lines().find(|l| l.contains("PO+"));
-    assert!(po.is_some(), "{texto}");
-    assert!(po.unwrap().contains("ciego"), "{texto}");
+    let po = texto.lines().find(|l| l.contains("PO+")).expect("{texto}");
+    assert!(po.contains("ciego"), "{texto}");
+    // The month-only data row idles in 1h/hoy: `0`, never blind.
+    let pm = texto.lines().find(|l| l.contains("PM+")).expect("{texto}");
+    assert!(pm.contains('0'), "{texto}");
+    assert!(!pm.contains("ciego"), "{texto}");
+}
+
+#[test]
+fn almacen_ilegible_da_ciego_con_razon() {
+    // Production path with a corrupt opencode store: the registered
+    // opencode session yields one blind row naming the unreadable store,
+    // while the healthy claude session keeps the project on screen.
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("opencode.db");
+    std::fs::write(&db, b"not a sqlite store").unwrap();
+    let claude_root = dir.path().join("projects");
+    seed_claude(&claude_root, "ses-dev", "2024-10-02T10:00:00.000Z", "m-c");
+    let sesiones = vec![
+        sesion_ref("ses-pm", "pm", Some("PM-uno"), "opencode"),
+        sesion_ref("ses-dev", "dev", None, "claude"),
+    ];
+    let mut tienda = Tienda::abrir(dir.path().join("totales.json"));
+    tienda.refrescar(&db, &claude_root, &sesiones, TODAY, 0.0);
+    let section = seccion_tokens(&photo_payload(&db, &claude_root, &tienda));
+    let filas = section["roles"].as_array().unwrap();
+    assert_eq!(filas.len(), 2, "{filas:?}");
+    let ciega = filas
+        .iter()
+        .find(|f| f["harness"] == json!("opencode"))
+        .expect("the unreadable store leaves a blind row");
+    assert_eq!(ciega["ciego"], json!(true));
+    let razon = ciega["razon"].as_str().expect("a string reason");
+    assert!(
+        razon.starts_with("almacén ilegible: "),
+        "reason names the store, got {razon:?}"
+    );
+    let texto = block_roles(&roles_photo(filas), 120, plain()).join("\n");
+    assert!(!texto.contains("no token data"), "{texto}");
+    let pm = texto.lines().find(|l| l.contains("PM+")).expect("{texto}");
+    assert!(pm.contains("ciego"), "{texto}");
+}
+
+// Production-path fixtures: a fixed October 2024 clock (`tz = 0` keeps
+// day math exact) with one month-only row, so the quiet windows idle.
+
+/// A UTC midnight; the tests refresh against it with `tz = 0`.
+const TODAY: f64 = 1_728_000_000.0;
+const DAY_S: f64 = 86_400.0;
+/// October 2nd at 10:00 UTC: inside the month window, outside today and
+/// outside the previous month, so the quiet windows idle on it.
+const MONTH_ROW_TS: f64 = TODAY - 2.0 * DAY_S + 10.0 * 3_600.0;
+/// 2024-10-01 and 2024-09-01 at midnight UTC.
+const MONTH_START: f64 = 1_727_740_800.0;
+const PREV_START: f64 = 1_725_148_800.0;
+
+fn ts_ms(ts_s: f64) -> i64 {
+    #[allow(clippy::cast_possible_truncation)]
+    let ms = (ts_s * 1000.0) as i64;
+    ms
+}
+
+fn sesion_ref(sesion: &str, rol: &str, buzon: Option<&str>, harness: &str) -> SesionRef {
+    SesionRef {
+        sesion: sesion.to_string(),
+        rol: rol.to_string(),
+        buzon: buzon.map(str::to_string),
+        harness: harness.to_string(),
+    }
+}
+
+/// One-message opencode store in the legacy `session_message` family:
+/// `(time_created_ms, input, cache_read, output)` per assistant row.
+fn seed_opencode(db: &Path, sid: &str, filas: &[(i64, i64, i64, i64)]) {
+    let base = rusqlite::Connection::open(db).unwrap();
+    base.execute_batch(
+        "CREATE TABLE session_message (id INTEGER PRIMARY KEY, session_id TEXT, type TEXT, \
+          time_created INTEGER, time_updated INTEGER, data TEXT);",
+    )
+    .unwrap();
+    for (i, (ms, entrada, cache, salida)) in filas.iter().enumerate() {
+        base.execute(
+            "INSERT INTO session_message (id, session_id, type, time_created, time_updated, data) \
+              VALUES (?1, ?2, 'assistant', ?3, ?3, ?4)",
+            rusqlite::params![
+                i as i64 + 1,
+                sid,
+                ms,
+                format!(
+                    "{{\"model\":{{\"providerID\":\"op\",\"id\":\"m-x\"}},\
+                      \"tokens\":{{\"input\":{entrada},\"output\":{salida},\
+                      \"reasoning\":0,\"cache\":{{\"read\":{cache},\"write\":0}}}}}}"
+                ),
+            ],
+        )
+        .unwrap();
+    }
+}
+
+/// One-message claude project file for `sid`.
+fn seed_claude(raiz: &Path, sid: &str, ts: &str, modelo: &str) {
+    let dir = raiz.join("proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("sesion.jsonl"),
+        format!(
+            "{{\"type\":\"assistant\",\"uuid\":\"u1\",\"sessionId\":\"{sid}\",\
+              \"timestamp\":\"{ts}\",\"message\":{{\"model\":\"{modelo}\",\
+              \"usage\":{{\"input_tokens\":4,\"cache_read_input_tokens\":1,\
+              \"output_tokens\":2}}}}}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// The token half of the panel payload over this store's pairs, the way the
+/// live bridge builds it: same windows, same coverage flags.
+fn photo_payload(db: &Path, claude_root: &Path, tienda: &Tienda) -> Value {
+    json!({
+        "ahora_ts": TODAY + 3_600.0, "hoy_ts": TODAY, "un_hora_ts": TODAY,
+        "inicio_mes_ts": MONTH_START, "inicio_anterior_ts": PREV_START,
+        "precios": {},
+        "tokens": tienda.pares(),
+        "tokens_ausente": !(db.is_file() || claude_root.is_dir()),
+        "tokens_desde": tienda.desde_min().map_or(Value::Null, Value::from),
+    })
+}
+
+fn roles_photo(filas: &[Value]) -> Value {
+    json!({"roles": [{"nombre": "proy-h", "filas": filas}]})
 }
