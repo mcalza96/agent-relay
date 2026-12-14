@@ -5,7 +5,7 @@
 //! projection changed, it fails with the same message and writes nothing.
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
-use relay_core::estado::Pedido;
+use relay_core::estado::{Estado, Pedido};
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
 use relay_core::json::texto;
@@ -432,22 +432,64 @@ pub fn en_desacuerdo(d: &Desacuerdo) -> bool {
     vistos.len() > 1
 }
 
-/// The event state as a receipt `status` (engine spellings, the ones the
-/// readers derive from; new writers use the canonical alias when one exists).
+/// The event state as a receipt `status`: the vocabulary receipts carry,
+/// so that a converged pair reads the same on both sides and `destino`
+/// round-trips the string back to the projected state (the reconciled
+/// row then rewrites the payload, never the machine state). `EnColaMerge`
+/// keeps the old `en_gate`: no receipt spelling round-trips to the merge
+/// queue, so projecting it fails closed as before instead of inventing a
+/// merge.
 fn estado_a_recibo(nombre: &str) -> Option<&'static str> {
     match nombre {
-        "Alta" | "Encolado" | "Devuelto" => Some("encolado"),
+        "Alta" | "Encolado" => Some("encolado"),
         "Trabajando" => Some("lanzado"),
         "Entregado" => Some("delivered"),
-        "EnRevision" | "EnColaMerge" => Some("en_gate"),
+        "EnRevision" => Some("verified"),
+        "EnColaMerge" => Some("en_gate"),
         "PrAbierta" => Some("registrado"),
         "Firmada" => Some("firmado"),
         "Mergeado" => Some("mergeado"),
         "Cerrado" => Some("closed"),
         "Detenido" => Some("bloqueado"),
         "Caido" => Some("sin_entrega"),
+        "Devuelto" => Some("superseded"),
         "Descartado" => Some("discarded"),
         _ => None,
+    }
+}
+
+/// The final state a receipt `status` names, if any (old spellings count:
+/// `dropped`/`descartado` are `discarded`, `cerrado` is `closed`).
+fn final_de_recibo(tabla: &str) -> Option<Estado> {
+    match relay_log::consultas::normalizar(tabla) {
+        "closed" => Some(Estado::Cerrado),
+        "superseded" => Some(Estado::Devuelto),
+        "discarded" => Some(Estado::Descartado),
+        _ => None,
+    }
+}
+
+/// Who wins a disagreement: a final receipt over a live projection
+/// (historic close toward the receipt's final), a live receipt behind
+/// its projection (the event projects into the row, as before), or
+/// neither when both sides are final but different (manual review: a
+/// final is never rewritten).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Rumbo {
+    Cierre(Estado),
+    Evento,
+    Manual,
+}
+
+fn rumbo(tabla: &Option<String>, evento: &Option<String>) -> Rumbo {
+    let tabla_final = tabla.as_deref().and_then(final_de_recibo);
+    let evento_final = evento
+        .as_deref()
+        .is_some_and(relay_log::consultas::es_final);
+    match (tabla_final, evento_final) {
+        (Some(final_), false) => Rumbo::Cierre(final_),
+        (Some(_), true) => Rumbo::Manual,
+        (None, _) => Rumbo::Evento,
     }
 }
 
@@ -492,8 +534,13 @@ pub fn comparar(inbox: &Path) -> Result<Vec<Desacuerdo>, String> {
 /// `relay request reconcile [--dry-run] [--inbox DIR]`: a table-only check.
 /// The dry run lists every request
 /// whose `recibos` row and event projection disagree (the PO reviews it
-/// first); without it, each disagreement with an event row projects the
-/// event state into the row. Never reconciles without `--dry-run` by
+/// first); without it, a live receipt behind its projection converges to
+/// the event state as before, while a final receipt over a live projection
+/// wins: the projection converges to the receipt through one historic-close
+/// event (`CierreHistorico`, never `Reintentado`). Two different finals
+/// never rewrite each other (manual review). A failure converges nothing
+/// halfway: every id reports applied or not, and the run exits nonzero
+/// when any id did not converge. Never reconciles without `--dry-run` by
 /// accident: the flag is what separates listing from writing.
 pub fn reconcile(args: &[String]) -> i32 {
     let seco = args.iter().any(|a| a == "--dry-run");
@@ -529,56 +576,147 @@ pub fn reconcile(args: &[String]) -> i32 {
         }
     };
     let mut aplicados = 0;
+    let mut pendientes: Vec<String> = Vec::new();
     for d in &desacuerdos {
         let (Some(evento), Ok(pid)) = (d.evento.as_deref(), PedidoId::nuevo(&d.id)) else {
             println!("reconcile: {} sin evento; no se proyecta", d.id);
             continue;
         };
-        // The receipt comes only from `mostrar_recibo`: the table row or an
-        // empty document; `_sufijo` below tells the
-        // projector which suffix the reconciled row keeps.
-        let mut datos = relay_log::mostrar_recibo(&base, &inbox, &pid)
-            .ok()
-            .flatten()
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
-        datos.insert("id".into(), serde_json::Value::String(d.id.clone()));
-        datos.insert(
-            "status".into(),
-            serde_json::Value::String(evento.to_string()),
-        );
-        datos.insert(
-            "_sufijo".into(),
-            serde_json::Value::String(relay_log::DELIVERY_SUFFIX.to_string()),
-        );
-        let cuando = sistema.ahora();
-        // `origen` is UNIQUE in `eventos`: number every write (the query
-        // lives in relay-log, the single SQL home).
-        let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
-        match relay_log::registrar_recibo(
-            &mut base,
-            &inbox,
-            &pid,
-            &serde_json::Value::Object(datos),
-            cuando.as_str(),
-            "reconcile",
-            &format!("request-reconcile/{}#{n}", d.id),
-        ) {
-            Ok(_) => {
-                aplicados += 1;
-                println!("reconcile: {} -> {evento}", d.id);
+        match rumbo(&d.tabla, &d.evento) {
+            Rumbo::Manual => {
+                eprintln!(
+                    "reconcile: {} dos finales distintos (tabla={}, evento={}); revisión manual, sin cambios",
+                    d.id,
+                    mostrar(&d.tabla),
+                    mostrar(&d.evento),
+                );
+                pendientes.push(d.id.clone());
             }
-            Err(e) => {
-                eprintln!("relay request reconcile: {} no se proyecta ({e})", d.id);
-                return 1;
+            Rumbo::Cierre(final_) => {
+                match cierre_historico(&mut base, &inbox, &pid, &final_, d, &sistema) {
+                    Ok(_) => {
+                        aplicados += 1;
+                        println!(
+                            "reconcile: {} -> {} (cierre histórico)",
+                            d.id,
+                            mostrar(&d.tabla),
+                        );
+                    }
+                    Err(e) => {
+                        eprintln!("reconcile: {} no se cierra ({e})", d.id);
+                        pendientes.push(d.id.clone());
+                    }
+                }
+            }
+            Rumbo::Evento => {
+                // The receipt comes only from `mostrar_recibo`: the table row or an
+                // empty document; `_sufijo` below tells the
+                // projector which suffix the reconciled row keeps.
+                let mut datos = relay_log::mostrar_recibo(&base, &inbox, &pid)
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                datos.insert("id".into(), serde_json::Value::String(d.id.clone()));
+                datos.insert(
+                    "status".into(),
+                    serde_json::Value::String(evento.to_string()),
+                );
+                datos.insert(
+                    "_sufijo".into(),
+                    serde_json::Value::String(relay_log::DELIVERY_SUFFIX.to_string()),
+                );
+                let cuando = sistema.ahora();
+                // `origen` is UNIQUE in `eventos`: number every write (the query
+                // lives in relay-log, the single SQL home).
+                let n = relay_log::consultas::next_event_id(&base).unwrap_or(1);
+                match relay_log::registrar_recibo(
+                    &mut base,
+                    &inbox,
+                    &pid,
+                    &serde_json::Value::Object(datos),
+                    cuando.as_str(),
+                    "reconcile",
+                    &format!("request-reconcile/{}#{n}", d.id),
+                ) {
+                    Ok(_) => {
+                        aplicados += 1;
+                        println!("reconcile: {} -> {evento}", d.id);
+                    }
+                    Err(e) => {
+                        eprintln!("reconcile: {} no se proyecta ({e})", d.id);
+                        pendientes.push(d.id.clone());
+                    }
+                }
             }
         }
     }
-    println!(
-        "reconcile: {aplicados} proyectados de {} desacuerdos",
-        desacuerdos.len()
-    );
-    0
+    if pendientes.is_empty() {
+        println!(
+            "reconcile: {aplicados} aplicados de {} desacuerdos",
+            desacuerdos.len()
+        );
+        0
+    } else {
+        println!(
+            "reconcile: {aplicados} aplicados de {} desacuerdos; sin converger ({}): {}",
+            desacuerdos.len(),
+            pendientes.len(),
+            pendientes.join(", "),
+        );
+        1
+    }
+}
+
+/// Converges a live projection to the final the receipt already names:
+/// one `CierreHistorico` through the event primitive (`registrar`), so
+/// the machine re-checks inside its own transaction and the `recibos`
+/// row (already final) is never rewritten by hand. The motive comes from
+/// the stored receipt (`causa`/`motivo`/`error`); without one the run
+/// still names what it saw.
+fn cierre_historico(
+    base: &mut rusqlite::Connection,
+    inbox: &Path,
+    pid: &PedidoId,
+    final_: &Estado,
+    d: &Desacuerdo,
+    sistema: &Sistema,
+) -> Result<(), String> {
+    let fila = relay_log::mostrar_recibo(base, inbox, pid)
+        .map_err(|e| e.to_string())?
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let motivo = ["causa", "motivo", "error"]
+        .into_iter()
+        .filter_map(|campo| fila.get(campo).and_then(|v| v.as_str()))
+        .map(str::trim)
+        .find(|m| !m.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            format!(
+                "cierre histórico: el recibo ya era {} y la proyección seguía viva",
+                mostrar(&d.tabla),
+            )
+        });
+    let actor = Actor::nuevo("reconcile").map_err(|e| e.to_string())?;
+    let cuando = sistema.ahora();
+    let en = Instante::nuevo(cuando.as_str()).map_err(|e| e.to_string())?;
+    let evento = Evento::CierreHistorico {
+        pedido: pid.clone(),
+        estado: final_.clone(),
+        motivo,
+        actor,
+        en,
+    };
+    let n = relay_log::consultas::next_event_id(base).unwrap_or(1);
+    relay_log::registrar(
+        base,
+        &evento,
+        &format!("request-reconcile/{}#{n}", d.id),
+        None,
+    )
+    .map_err(|e| e.to_string())
+    .map(|_| ())
 }
 
 #[cfg(test)]
@@ -637,5 +775,63 @@ mod pruebas_reconcile {
         assert_eq!(estado_a_recibo("Cerrado"), Some("closed"));
         assert_eq!(estado_a_recibo("Trabajando"), Some("lanzado"));
         assert_eq!(estado_a_recibo("Roto"), None);
+    }
+
+    #[test]
+    fn el_final_del_recibo_manda_sobre_la_proyeccion_viva() {
+        // El par que revivió 33 pedidos: recibo final, proyección viva.
+        // El mapeo fiel converge los pares ya cerrados (superseded con
+        // Devuelto ya no lista), así que el cierre solo corre cuando la
+        // proyección de verdad sigue viva.
+        assert_eq!(estado_a_recibo("Devuelto"), Some("superseded"));
+        assert_eq!(estado_a_recibo("EnRevision"), Some("verified"));
+        assert_eq!(
+            rumbo(
+                &Some("superseded".to_string()),
+                &Some("encolado".to_string())
+            ),
+            Rumbo::Cierre(Estado::Devuelto)
+        );
+        assert_eq!(
+            rumbo(&Some("closed".to_string()), &Some("lanzado".to_string())),
+            Rumbo::Cierre(Estado::Cerrado)
+        );
+        assert_eq!(
+            rumbo(
+                &Some("descartado".to_string()),
+                &Some("delivered".to_string())
+            ),
+            Rumbo::Cierre(Estado::Descartado)
+        );
+        assert_eq!(
+            rumbo(&Some("dropped".to_string()), &Some("encolado".to_string())),
+            Rumbo::Cierre(Estado::Descartado)
+        );
+    }
+
+    #[test]
+    fn dos_finales_distintos_no_se_reescriben() {
+        assert_eq!(
+            rumbo(&Some("superseded".to_string()), &Some("closed".to_string())),
+            Rumbo::Manual
+        );
+    }
+
+    #[test]
+    fn el_recibo_vivo_atrasado_lo_proyecta_el_evento() {
+        assert_eq!(
+            rumbo(
+                &Some("encolado".to_string()),
+                &Some("discarded".to_string())
+            ),
+            Rumbo::Evento
+        );
+        assert_eq!(
+            rumbo(
+                &Some("delivered".to_string()),
+                &Some("verified".to_string())
+            ),
+            Rumbo::Evento
+        );
     }
 }

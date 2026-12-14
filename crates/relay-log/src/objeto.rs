@@ -31,6 +31,7 @@ const TIPOS: &[&str] = &[
     "Devuelto",
     "Descartado",
     "Reintentado",
+    "CierreHistorico",
     "GateTerminado",
 ];
 
@@ -85,6 +86,12 @@ fn estado_de(tipo: &str, datos: &Value) -> Option<&'static str> {
         "Devuelto" => Some("superseded"),
         "Descartado" => Some("descartado"),
         "Reintentado" => Some("encolado"),
+        "CierreHistorico" => match datos.get("CierreHistorico")?.get("estado")?.as_str()? {
+            "Cerrado" => Some("closed"),
+            "Devuelto" => Some("superseded"),
+            "Descartado" => Some("descartado"),
+            _ => None,
+        },
         "GateTerminado" => {
             let verde = datos.get("GateTerminado")?.get("verde")?.as_bool()?;
             Some(if verde { "integrado" } else { "superseded" })

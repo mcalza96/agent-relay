@@ -78,6 +78,7 @@ pub fn event_name(event: &Evento) -> &'static str {
         Evento::Devuelto { .. } => "Devuelto",
         Evento::Descartado { .. } => "Descartado",
         Evento::Reintentado { .. } => "Reintentado",
+        Evento::CierreHistorico { .. } => "CierreHistorico",
         Evento::GateTerminado { .. } => "GateTerminado",
     }
 }
@@ -268,6 +269,13 @@ fn catalog_events(verde: bool) -> Option<Vec<Evento>> {
             pedido: pedido.clone(),
             intento: intento.clone(),
             base: head.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+        Evento::CierreHistorico {
+            pedido: pedido.clone(),
+            estado: Estado::Devuelto,
+            motivo: "cierre".to_string(),
             actor: actor.clone(),
             en: en.clone(),
         },
