@@ -307,7 +307,10 @@ pub fn reglas(
         let detalle = firma.devoluciones.join("; ");
         let detalle = detalle.split("; ").take(5).collect::<Vec<_>>().join("; ");
         return Ok(Reglas::Rechazo {
-            motivo: format!("entrega rechazada: prefirma en rojo: {detalle}. {SUFIJO_REGLAS}"),
+            motivo: format!(
+                "entrega rechazada [regla:prefirma]: prefirma en rojo: {detalle}. \
+                 Corrige los archivos que nombra el detalle y repite con --revisar. {SUFIJO_REGLAS}"
+            ),
             fallos: Vec::new(),
             avisos: firma.avisos,
         });
@@ -339,7 +342,12 @@ pub fn reglas(
         Ok(c) => c,
         Err(e) => {
             return Ok(Reglas::Rechazo {
-                motivo: format!("entrega rechazada: reglas no corrieron ({e}). {SUFIJO_REGLAS}"),
+                motivo: format!(
+                    "entrega rechazada [regla:reglas]: reglas no corrieron ({e}) en {} con el comando \
+                     [gate_reglas] de .agent-relay/proyecto.toml. Revisa esa sección y el flag \
+                     --commit, corrige y repite con --revisar. {SUFIJO_REGLAS}",
+                    dir.display()
+                ),
                 fallos: Vec::new(),
                 avisos: firma.avisos,
             });
@@ -365,9 +373,23 @@ pub fn reglas(
             .cloned()
             .collect::<Vec<_>>()
             .join("\n");
+        // LA-REGLA-QUE-MAS-SE-REPITE: el rojo de `gate_reglas` era una cola
+        // de 20 líneas sin nombrar qué corregir; ahora nombra la regla, el
+        // comando y los tests fallidos para que el reintento vaya al archivo.
+        let fallos = fallos_reglas(&corrida.salida).unwrap_or_default();
+        let que = if fallos.is_empty() {
+            "sin lista de tests; mira la cola".to_string()
+        } else {
+            format!("tests fallidos: {}", fallos.join(", "))
+        };
         return Ok(Reglas::Rechazo {
-            motivo: format!("entrega rechazada: reglas en rojo: {cola}. {SUFIJO_REGLAS}"),
-            fallos: fallos_reglas(&corrida.salida).unwrap_or_default(),
+            motivo: format!(
+                "entrega rechazada [regla:reglas]: reglas en rojo (comando [gate_reglas] de \
+                 .agent-relay/proyecto.toml en {}): {cola}. {que}. Corrige esos archivos/tests \
+                 y repite con --revisar. {SUFIJO_REGLAS}",
+                dir.display()
+            ),
+            fallos,
             avisos: firma.avisos,
         });
     }

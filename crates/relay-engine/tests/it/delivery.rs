@@ -118,7 +118,8 @@ fn a_dirty_tree_is_listed_with_the_other_rules() {
     let (_, _, errors, _) = validate(&GitCli, f.entry.clone(), &sha, &f.dir, None).unwrap();
     assert!(
         errors.contains(
-            &"el worktree tiene cambios sin commit o archivos sin seguimiento: suelto.txt"
+            &"entrega rechazada [regla:limpio]: el worktree tiene cambios sin commit o archivos sin \
+              seguimiento: suelto.txt. Haz commit de esos archivos en este worktree y repite con --revisar"
                 .to_string()
         ),
         "{errors:?}"
@@ -128,7 +129,7 @@ fn a_dirty_tree_is_listed_with_the_other_rules() {
 #[test]
 fn the_base_a_foreign_cwd_or_a_non_sha_is_refused_at_once() {
     let f = fixture();
-    let new_head = "el commit entregado debe ser el HEAD nuevo del worktree";
+    let new_head = "entrega rechazada [regla:head]: el commit entregado debe ser el HEAD nuevo del worktree; haz commit en este worktree y repite con el flag --commit <nuevo-head>";
     assert_eq!(
         validate(&GitCli, f.entry.clone(), &f.base, &f.dir, None).unwrap_err(),
         new_head
@@ -147,7 +148,7 @@ fn the_base_a_foreign_cwd_or_a_non_sha_is_refused_at_once() {
     );
     assert_eq!(
         validate(&GitCli, f.entry.clone(), "HEAD", &f.dir, None).unwrap_err(),
-        "se requiere un SHA de commit"
+        "entrega rechazada [regla:sha]: se requiere un SHA de commit; repite con el flag --commit <sha> del HEAD del worktree"
     );
     assert_eq!(
         validate(&GitCli, f.entry.clone(), &f.base, &f.dir, None).unwrap_err(),
@@ -160,7 +161,7 @@ fn the_base_a_foreign_cwd_or_a_non_sha_is_refused_at_once() {
 // from it is still refused.
 #[test]
 fn a_retry_lane_delivers_a_new_head_over_the_rescued_commit() {
-    let nuevo_msg = "el commit entregado debe ser el HEAD nuevo del worktree";
+    let nuevo_msg = "entrega rechazada [regla:head]: el commit entregado debe ser el HEAD nuevo del worktree; haz commit en este worktree y repite con el flag --commit <nuevo-head>";
     // Nuevo HEAD encima del rescatado: antes rechazado, ahora entrega.
     let f = fixture();
     let rescatado = commit(&f);
@@ -195,7 +196,7 @@ fn a_retry_lane_delivers_a_new_head_over_the_rescued_commit() {
     retry_huerfano["retry_sha"] = json!(h.base);
     assert_eq!(
         validate(&GitCli, retry_huerfano, &huerfano, &h.dir, None).unwrap_err(),
-        "el commit entregado no desciende de la base del pedido"
+        "entrega rechazada [regla:base]: el commit entregado no desciende de la base del pedido; reabre tu rama sobre la base del pedido y repite con el flag --commit <nuevo-head>"
     );
 }
 
@@ -242,7 +243,7 @@ fn the_worktree_marker_must_match_the_launch_record() {
     std::fs::write(&marker, datos.to_string()).unwrap();
     assert_eq!(
         live_entry(f.entry.clone()).unwrap_err(),
-        "metadata no coincide con el lanzamiento"
+        "entrega rechazada [regla:pedido]: metadata no coincide con el lanzamiento; revisa el flag --pedido y entrega desde el directory del pedido"
     );
 }
 
@@ -271,7 +272,7 @@ fn a_launch_receipt_is_completed_the_same_commit_is_idempotent_and_another_refus
     );
     assert_eq!(
         prior(tmp.path(), "R-1", &"b".repeat(40)).unwrap_err(),
-        "el pedido ya tiene otro commit entregado"
+        "entrega rechazada [regla:recibo]: el pedido ya tiene otro commit entregado; entrega un HEAD nuevo o reclama el pedido"
     );
 }
 
@@ -352,7 +353,7 @@ fn prior_reads_the_native_receipt_when_the_retry_never_projected_the_file() {
     assert_eq!(sin_archivo["commit"], json!(sha));
     assert_eq!(
         prior(&root, "R-1", &"b".repeat(40)).unwrap_err(),
-        "el pedido ya tiene otro commit entregado"
+        "entrega rechazada [regla:recibo]: el pedido ya tiene otro commit entregado; entrega un HEAD nuevo o reclama el pedido"
     );
     std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::write(

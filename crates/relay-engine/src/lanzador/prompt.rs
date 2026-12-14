@@ -102,14 +102,14 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
             "\n\nEntrega aislada obligatoria ({id}): trabaja en {dir} sobre {rama}, base {base}. \
              El checkout principal es compartido. Haz commit de los archivos de tu ticket, escribe el reporte \
              en gestión citando ese SHA y regístralo antes de declarar reported (entregar rechaza un reporte que \
-             falte o no cite el SHA):\n{helper} entregar {root} --pedido {id} --commit <SHA>\n\
+             falte o no cite el SHA):\n{helper} entregar {root} --pedido {id} --commit $(git rev-parse HEAD)\n\
              No saques capturas ni verifiques con login: lo que necesite sesión va en `## Qué mirar con sesión` \
              del reporte y el PO lo muestra al dueño. No hagas push, PR, merge ni preview; conserva tu worktree. \
              Los stashes se comparten entre worktrees: no los uses.\n\
              Ahorro (12-12): no escribas texto entre herramientas, nadie lo lee; tu salida es el commit, el \
              reporte y el aviso. Corre los tests de lo que tocaste mientras iteras, pero no los repitas «para la \
              evidencia» antes de entregar: `entregar` corre la selección afectada sobre tu commit y su fila del \
-             gate es la evidencia. Antes de entregar corre `{helper} entregar {root} --pedido {id} --commit <SHA> \
+             gate es la evidencia. Antes de entregar corre `{helper} entregar {root} --pedido {id} --commit $(git rev-parse HEAD) \
              --revisar`: lista todas las reglas del reporte que fallan de una vez. \
              Busca primero con `grep -n`, mcview o codegraph, y lee solo el rango que necesites (`offset`/`limit`).\n",
             rama = c.rama,
@@ -149,6 +149,16 @@ mod pruebas {
             "{texto}"
         );
         assert!(!texto.contains("python3"), "{texto}");
+        // ENTREGAR-UNA-VEZ: la línea de entrega trae pedido y SHA ya
+        // rellenos (el SHA del HEAD del worktree), sin `<...>` que copiar
+        // a mano, para que no haya errores `uso:`.
+        assert!(
+            texto.contains(
+                "/s/bin/relay dev_worktree entregar /g/inbox --pedido T--PM-a--1 --commit $(git rev-parse HEAD)"
+            ),
+            "{texto}"
+        );
+        assert!(!texto.contains("<SHA>"), "{texto}");
     }
 
     /// The read guidance is one line, verbatim from

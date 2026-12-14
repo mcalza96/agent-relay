@@ -19,7 +19,7 @@ use relay_engine::delivery::{self};
 use relay_engine::delivery_check::{quick, reglas, Reglas};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::merge_encolar::despertar_drenador;
-use relay_gate::{cola_io, delivery as puerta, evidencia};
+use relay_gate::cola_io;
 use relay_git::arbol::{Git, GitCli};
 use relay_request::recibo_escritor::{self, Cambio};
 use serde_json::{json, Map, Value};
@@ -105,8 +105,10 @@ fn encolar(root: &Path, id: &str, entry: &Value, sha: &str) -> Result<Value, Str
               "gate_pedido": fila.get("id"), "siguiente": "avisa a tu PM y termina; el veredicto del gate le llega al PM"}))
 }
 
-/// The delivery itself (`deliver`): every rule at once, then the cached
-/// green, the gate record, or the queued gate.
+/// The delivery itself (`deliver`): one verdict per tree (ENTREGAR-UNA-VEZ),
+/// then the cached green, the gate record, or the queued gate. A real
+/// `entregar` on a tree `--revisar` already passed skips `quick` + `reglas`
+/// and goes straight to enqueueing; a different tree runs the rules again.
 fn entregar(
     root: &Path,
     id: &str,
@@ -140,47 +142,57 @@ fn entregar(
     {
         return Err(rechazo);
     }
-    let rapidas = quick(&project, &dir)?;
-    if !rapidas.ok {
-        let detalle = rapidas.output.trim();
-        let fase = rapidas.phase.as_deref().unwrap_or("?");
-        if rapidas.timeout {
+    // ENTREGAR-UNA-VEZ: the verdict key is the tree SHA, never the time.
+    // A real delivery on a tree `--revisar` already passed reuses it.
+    let tree_cache = pasos::tree_de(&project, &sha);
+    let veredicto_previo = tree_cache
+        .as_deref()
+        .is_some_and(|t| pasos::veredicto_guardado(root, id, t));
+    let (reglas_avisos, es_roja_timeout, tope_txt, rechazo_txt, fallos_txt) = if veredicto_previo {
+        (Vec::new(), None, String::new(), None, Vec::new())
+    } else {
+        let rapidas = quick(&project, &dir)?;
+        if !rapidas.ok {
+            let detalle = rapidas.output.trim();
+            let fase = rapidas.phase.as_deref().unwrap_or("?");
+            if rapidas.timeout {
+                return Err(format!(
+                    "entrega rechazada [regla:rapida]: fase rápida excedió el tope ({fase}):\n{detalle}. Repite con --revisar tras aliviar la carga. {SUFIJO}"
+                ));
+            }
             return Err(format!(
-                "entrega rechazada: fase rápida excedió el tope ({fase}):\n{detalle}. {SUFIJO}"
+                "entrega rechazada [regla:rapida]: fase rápida en rojo ({fase}):\n{detalle}. Corrige la fase {fase} y repite con --revisar. {SUFIJO}"
             ));
         }
-        return Err(format!(
-            "entrega rechazada: fase rápida en rojo ({fase}):\n{detalle}. {SUFIJO}"
-        ));
-    }
-    let base = texto(&entry, "base").to_string();
-    let dir_texto = texto(&entry, "directory").to_string();
-    let dir_ref = if dir_texto.is_empty() {
-        &project
-    } else {
-        Path::new(&dir_texto)
-    };
-    let reglas = reglas(&project, &base, &sha, Some(dir_ref))?;
-    let (reglas_avisos, es_roja_timeout, tope_txt, rechazo_txt, fallos_txt) = match &reglas {
-        Reglas::Pasa { avisos } => (avisos.clone(), None, String::new(), None, Vec::new()),
-        Reglas::Expiro { avisos, tope_s } => (
-            avisos.clone(),
-            Some(()),
-            tope_s.to_string(),
-            None,
-            Vec::new(),
-        ),
-        Reglas::Rechazo {
-            motivo,
-            fallos,
-            avisos,
-        } => (
-            avisos.clone(),
-            None,
-            String::new(),
-            Some(motivo.clone()),
-            fallos.clone(),
-        ),
+        let base = texto(&entry, "base").to_string();
+        let dir_texto = texto(&entry, "directory").to_string();
+        let dir_ref = if dir_texto.is_empty() {
+            &project
+        } else {
+            Path::new(&dir_texto)
+        };
+        let reglas = reglas(&project, &base, &sha, Some(dir_ref))?;
+        match &reglas {
+            Reglas::Pasa { avisos } => (avisos.clone(), None, String::new(), None, Vec::new()),
+            Reglas::Expiro { avisos, tope_s } => (
+                avisos.clone(),
+                Some(()),
+                tope_s.to_string(),
+                None,
+                Vec::new(),
+            ),
+            Reglas::Rechazo {
+                motivo,
+                fallos,
+                avisos,
+            } => (
+                avisos.clone(),
+                None,
+                String::new(),
+                Some(motivo.clone()),
+                fallos.clone(),
+            ),
+        }
     };
     for aviso in &reglas_avisos {
         println!("{aviso}");
@@ -190,8 +202,8 @@ fn entregar(
             let tope = tope_txt;
             if revisar {
                 return Err(format!(
-                    "entrega no verificada: reglas excedieron el tope de {tope} s; \
-                     repite la revisión. {SUFIJO}"
+                    "entrega no verificada [regla:reglas]: reglas excedieron el tope de {tope} s; \
+                     repite la revisión con --revisar. {SUFIJO}"
                 ));
             }
             let mut datos = Map::new();
@@ -228,6 +240,13 @@ fn entregar(
         return Err(refusal);
     }
     if revisar {
+        // ENTREGAR-UNA-VEZ: el verde de `--revisar` queda en el recibo con
+        // clave = tree SHA; el `entregar` real del mismo tree lo reusa.
+        if let Some(tree) = tree_cache.as_deref() {
+            if let Err(e) = pasos::guardar_veredicto(root, id, tree, &sha) {
+                eprintln!("aviso: no se guardó el veredicto del tree {tree} ({e})");
+            }
+        }
         return Ok(json!({"id": id, "sha": sha, "status": "listo-para-entregar"}));
     }
     if let Some(previo) = delivery::prior(root, id, &sha)? {
@@ -236,88 +255,16 @@ fn entregar(
     // MAPA-DUPLICADOS-ENTREGA: warning only, before enqueue/complete so
     // both lanes carry it; never in `--revisar` (handled above).
     pasos::avisar_duplicados(root, &entry, &gestion, id);
-    let tree = git
-        .correr(&project, &["rev-parse", &format!("{sha}^{{tree}}")])
-        .map_err(|e| e.to_string())?
-        .trim()
-        .to_string();
-    let nombre = project
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let vigente = if regate.is_none() {
-        let filas = pasos::filas_verdes(&gestion, &nombre, &tree);
-        evidencia::verde_vigente(&filas, &tree, "seleccion")
-            .map(|f| serde_json::to_value(&f).unwrap_or(Value::Null))
-    } else {
-        None
+    let tree = match tree_cache {
+        Some(t) => t,
+        None => git
+            .correr(&project, &["rev-parse", &format!("{sha}^{{tree}}")])
+            .map_err(|e| e.to_string())?
+            .trim()
+            .to_string(),
     };
-    let marca = regate.is_none() && puerta::already_green(&git, &project, &gestion, &tree);
-    if vigente.is_some() || marca {
-        if marca {
-            let ticket = texto(&entry, "ticket");
-            let ticket = (!ticket.is_empty()).then(|| ticket.to_string());
-            let destino = pasos::destino(root, &entry)?;
-            let informe = puerta::full(
-                &puerta::FullRequest {
-                    project: project.clone(),
-                    gestion: gestion.clone(),
-                    head: sha.clone(),
-                    ticket,
-                    pr: None,
-                    gate_base: Some(destino),
-                    class: pasos::clase_del_pedido(
-                        root,
-                        &gestion,
-                        Some(texto(&entry, "ticket")).filter(|s| !s.is_empty()),
-                    ),
-                    wait_s: 0.0,
-                    stage: Some("entrega".into()),
-                    reason: None,
-                    regate: None,
-                    sha_dev: None,
-                    candados_ok: None,
-                    seleccion_desde: None,
-                },
-                &git,
-                &crate::raiz::raiz_repo().unwrap_or_else(|| project.clone()),
-            );
-            match informe {
-                Ok(rep) => {
-                    print!("{}", rep.output);
-                    match rep.outcome {
-                        puerta::Outcome::Ok => {}
-                        puerta::Outcome::Red { failures, detail } => {
-                            if let Some(recibo) =
-                                pasos::rojo_de_base(root, id, &entry, &sha, &detail, &failures)?
-                            {
-                                return Ok(recibo);
-                            }
-                            return Err(format!(
-                            "entrega rechazada: gate en rojo sobre {}; no se escribe el recibo. \
-                             Corrige y repite la entrega. {detail}",
-                            &sha[..sha.len().min(12)]
-                        ));
-                        }
-                        puerta::Outcome::Timeout { detail }
-                        | puerta::Outcome::NoResults { detail } => {
-                            if let Some(recibo) =
-                                pasos::rojo_de_base(root, id, &entry, &sha, &detail, &[])?
-                            {
-                                return Ok(recibo);
-                            }
-                            return Err(format!(
-                            "entrega rechazada: gate en rojo sobre {}; no se escribe el recibo. \
-                             Corrige y repite la entrega. {detail}",
-                            &sha[..sha.len().min(12)]
-                        ));
-                        }
-                    }
-                }
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        return pasos::completar(root, id, &sha, "gate verde");
+    if let Some(hecho) = pasos::resolver_verde(root, id, &entry, &sha, &tree, regate)? {
+        return Ok(hecho);
     }
     encolar(root, id, &entry, &sha)
 }

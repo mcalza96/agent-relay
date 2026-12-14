@@ -43,6 +43,7 @@ pub fn marker(dir: &Path) -> Result<Option<Value>, String> {
 
 /// The launch record's worktree is still the launch's (`pedido_vivo`;
 /// the record itself comes from `_entry`, the launch log's single reader).
+/// Refusals name `[regla:pedido]` with the flag and directory to fix.
 pub fn live_entry(entry: Value) -> Result<Value, String> {
     let meta = marker(Path::new(text(&entry, "directory")))?;
     let coincide = meta.as_ref().and_then(Value::as_object).is_some_and(|m| {
@@ -52,15 +53,20 @@ pub fn live_entry(entry: Value) -> Result<Value, String> {
     if coincide {
         Ok(entry)
     } else {
-        Err("metadata no coincide con el lanzamiento".to_string())
+        Err("entrega rechazada [regla:pedido]: metadata no coincide con el lanzamiento; revisa el flag --pedido y entrega desde el directory del pedido".to_string())
     }
 }
 
 /// `commit` as a full SHA of a commit of `project` (`_commit`).
+/// Refusals name `[regla:sha]` and the `--commit` flag carrying it.
 pub fn resolve(git: &dyn Git, project: &Path, commit: &str) -> Result<String, String> {
     let hex = (7..=40).contains(&commit.len()) && commit.chars().all(|c| c.is_ascii_hexdigit());
     if !hex {
-        return Err("se requiere un SHA de commit".to_string());
+        return Err(
+            "entrega rechazada [regla:sha]: se requiere un SHA de commit; \
+             repite con el flag --commit <sha> del HEAD del worktree"
+                .to_string(),
+        );
     }
     git.correr(project, &["rev-parse", &format!("{commit}^{{commit}}")])
         .map_err(|e| e.to_string())
@@ -88,7 +94,8 @@ pub fn dirty(git: &dyn Git, dir: &Path) -> Result<(), String> {
         .map(|(_, ruta)| ruta.trim())
         .collect();
     Err(format!(
-        "el worktree tiene cambios sin commit o archivos sin seguimiento: {}",
+        "entrega rechazada [regla:limpio]: el worktree tiene cambios sin commit o archivos sin \
+         seguimiento: {}. Haz commit de esos archivos en este worktree y repite con --revisar",
         lista.join(", ")
     ))
 }
@@ -126,16 +133,17 @@ pub fn validate(
     // RETRY-ENTREGA-HEAD-NUEVO: a `--retry <sha>` lane delivers the rescued
     // commit itself, plus anything a plain request accepts (a new HEAD over
     // its base); a plain request still needs a new HEAD over its base.
+    // Refusals name `[regla:head]` with the `--commit` flag to fix.
     if !text(&entry, "retry_sha").is_empty() {
         let esperado = resolve(git, &project, text(&entry, "retry_sha"))?;
         if head != sha || (sha != esperado && sha == base) {
-            return Err("el commit entregado debe ser el HEAD nuevo del worktree".to_string());
+            return Err("entrega rechazada [regla:head]: el commit entregado debe ser el HEAD nuevo del worktree; haz commit en este worktree y repite con el flag --commit <nuevo-head>".to_string());
         }
     } else if head != sha || sha == base {
-        return Err("el commit entregado debe ser el HEAD nuevo del worktree".to_string());
+        return Err("entrega rechazada [regla:head]: el commit entregado debe ser el HEAD nuevo del worktree; haz commit en este worktree y repite con el flag --commit <nuevo-head>".to_string());
     }
     if !relay_git::ancestro(git, &project, &base, &sha).unwrap_or(false) {
-        return Err("el commit entregado no desciende de la base del pedido".to_string());
+        return Err("entrega rechazada [regla:base]: el commit entregado no desciende de la base del pedido; reabre tu rama sobre la base del pedido y repite con el flag --commit <nuevo-head>".to_string());
     }
     crate::retoque::heal_for_delivery(git, &project, &dir)?;
     let mut errors: Vec<String> = dirty(git, &dir).err().into_iter().collect();
@@ -201,7 +209,11 @@ pub fn prior(inbox: &Path, id: &str, sha: &str) -> Result<Option<Value>, String>
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(c)) if c.is_empty() => Ok(None),
         Some(Value::String(c)) if c == sha => Ok(Some(old)),
-        Some(_) => Err("el pedido ya tiene otro commit entregado".to_string()),
+        Some(_) => Err(
+            "entrega rechazada [regla:recibo]: el pedido ya tiene otro commit entregado; \
+             entrega un HEAD nuevo o reclama el pedido"
+                .to_string(),
+        ),
     }
 }
 

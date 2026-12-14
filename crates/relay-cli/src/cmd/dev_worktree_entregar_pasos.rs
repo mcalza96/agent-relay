@@ -9,6 +9,7 @@ use relay_core::json::texto;
 use relay_engine::delivery::{self};
 use relay_engine::lanzamiento::entrada;
 use relay_engine::recursos::{on_delivered, on_superseded};
+use relay_gate::{delivery as puerta, evidencia};
 use relay_git::arbol::{Git, GitCli};
 use relay_request::lineas_descarte::candado_lanzar;
 use relay_request::recibo_escritor::{self, Cambio};
@@ -22,6 +23,71 @@ pub(crate) const SUFIJO: &str =
 pub(crate) const MAIN: &str = "refs/remotes/origin/main";
 /// Receipt states whose dev may still be running (`records.VIVOS`, strict).
 const VIVOS: &[&str] = &["lanzado", "en_gate"];
+
+/// Receipt field holding `--revisar` green verdicts, keyed by tree SHA
+/// (ENTREGAR-UNA-VEZ: never by time, so the same tree reuses its verdict).
+pub(crate) const CAMPO_VEREDICTO: &str = "veredicto_por_tree";
+
+/// Tree SHA of `sha` in `project`; `None` when git cannot resolve it.
+pub(crate) fn tree_de(project: &Path, sha: &str) -> Option<String> {
+    GitCli
+        .correr(project, &["rev-parse", &format!("{sha}^{{tree}}")])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Whether `--revisar` already passed on this tree for this order.
+pub(crate) fn veredicto_guardado(root: &Path, id: &str, tree: &str) -> bool {
+    relay_log::receipt_at(root, id)
+        .and_then(|r| r.get(CAMPO_VEREDICTO)?.get(tree)?.get("ok")?.as_bool())
+        .unwrap_or(false)
+}
+
+/// Records the green `--revisar` verdict keyed by tree SHA (no timestamps,
+/// so no clock ever invalidates it). Creates the receipt as `encolado` when
+/// it does not exist yet; otherwise stamps it without moving its state.
+pub(crate) fn guardar_veredicto(
+    root: &Path,
+    id: &str,
+    tree: &str,
+    sha: &str,
+) -> Result<(), String> {
+    let actual = relay_log::receipt_at(root, id);
+    let mut mapa: Map<String, Value> = actual
+        .as_ref()
+        .and_then(|r| r.get(CAMPO_VEREDICTO))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    mapa.insert(tree.to_string(), json!({"sha": sha, "ok": true}));
+    let mut datos = Map::new();
+    datos.insert(CAMPO_VEREDICTO.into(), Value::Object(mapa));
+    if actual.is_some() {
+        recibo_escritor::actualizar(
+            root,
+            id,
+            &Cambio {
+                a: None,
+                datos,
+                ..Cambio::default()
+            },
+            "relay-cli",
+        )?;
+    } else {
+        recibo_escritor::actualizar(
+            root,
+            id,
+            &Cambio {
+                a: Some("encolado".into()),
+                datos,
+                ..Cambio::default()
+            },
+            "relay-cli",
+        )?;
+    }
+    Ok(())
+}
 
 /// Reads the project's book rows for `tree` with the single green judge.
 /// (Lives here so `dev_worktree_entregar.rs` stays under the 400-line cap.)
@@ -397,6 +463,98 @@ pub(crate) fn marcar_superado_previo(
     Ok(escrito)
 }
 
+/// Green-gate tail of native `entregar`: when the book already holds this
+/// tree green (or the gate marks it green), resolves the full gate report
+/// and completes the receipt. `Ok(None)` means the caller must enqueue.
+pub(crate) fn resolver_verde(
+    root: &Path,
+    id: &str,
+    entry: &Value,
+    sha: &str,
+    tree: &str,
+    regate: Option<&str>,
+) -> Result<Option<Value>, String> {
+    let git = GitCli;
+    let project = PathBuf::from(texto(entry, "project"));
+    let gestion = relay_config::gestion_declarada(&project);
+    let nombre = project
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let vigente = if regate.is_none() {
+        let filas = filas_verdes(&gestion, &nombre, tree);
+        evidencia::verde_vigente(&filas, tree, "seleccion")
+            .map(|f| serde_json::to_value(&f).unwrap_or(Value::Null))
+    } else {
+        None
+    };
+    let marca = regate.is_none() && puerta::already_green(&git, &project, &gestion, tree);
+    if !(vigente.is_some() || marca) {
+        return Ok(None);
+    }
+    if marca {
+        let ticket = texto(entry, "ticket");
+        let ticket = (!ticket.is_empty()).then(|| ticket.to_string());
+        let destino = destino(root, entry)?;
+        let informe = puerta::full(
+            &puerta::FullRequest {
+                project: project.to_path_buf(),
+                gestion: gestion.to_path_buf(),
+                head: sha.to_string(),
+                ticket,
+                pr: None,
+                gate_base: Some(destino),
+                class: clase_del_pedido(
+                    root,
+                    &gestion,
+                    Some(texto(entry, "ticket")).filter(|s| !s.is_empty()),
+                ),
+                wait_s: 0.0,
+                stage: Some("entrega".into()),
+                reason: None,
+                regate: None,
+                sha_dev: None,
+                candados_ok: None,
+                seleccion_desde: None,
+            },
+            &git,
+            &crate::raiz::raiz_repo().unwrap_or_else(|| project.to_path_buf()),
+        );
+        match informe {
+            Ok(rep) => {
+                print!("{}", rep.output);
+                match rep.outcome {
+                    puerta::Outcome::Ok => {}
+                    puerta::Outcome::Red { failures, detail } => {
+                        if let Some(recibo) =
+                            rojo_de_base(root, id, entry, sha, &detail, &failures)?
+                        {
+                            return Ok(Some(recibo));
+                        }
+                        return Err(format!(
+                            "entrega rechazada [regla:gate]: gate en rojo sobre {}; no se escribe el recibo. \
+                             Corrige los tests/archivos que nombra el detalle y repite con --revisar. {detail}",
+                            &sha[..sha.len().min(12)]
+                        ));
+                    }
+                    puerta::Outcome::Timeout { detail } | puerta::Outcome::NoResults { detail } => {
+                        if let Some(recibo) = rojo_de_base(root, id, entry, sha, &detail, &[])? {
+                            return Ok(Some(recibo));
+                        }
+                        return Err(format!(
+                            "entrega rechazada [regla:gate]: gate en rojo sobre {}; no se escribe el recibo. \
+                             Corrige los tests/archivos que nombra el detalle y repite con --revisar. {detail}",
+                            &sha[..sha.len().min(12)]
+                        ));
+                    }
+                }
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(Some(completar(root, id, sha, "gate verde")?))
+}
+
 /// Phase 2: revalidates the HEAD under the launch lock and writes the
 /// receipt; idempotent per SHA. The inherited frontera violations always
 /// travel empty (see the module docs): no AST runs in-process.
@@ -419,7 +577,10 @@ pub(crate) fn completar(
             .correr(&dir, &["rev-parse", "HEAD"])
             .map_err(|e| e.to_string())?;
         if cabeza.trim() != sha || sha == base {
-            return Err("el HEAD cambió durante el gate; repite la entrega".to_string());
+            return Err(
+                "entrega rechazada [regla:recibo]: el HEAD cambió durante el gate; repite la entrega"
+                    .to_string(),
+            );
         }
         // Propagating form: rc 1 fails with the same text `correr` produced.
         match relay_git::ancestro(&git, &project, &base, &sha) {

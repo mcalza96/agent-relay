@@ -299,7 +299,9 @@ fn native_entregar_enqueues_the_gate() -> Result<(), String> {
     Ok(())
 }
 
-/// `--revisar` reports every rule at once without gate or receipt.
+/// `--revisar` reports every rule at once without gate; on green it records
+/// the verdict in the receipt keyed by tree SHA (ENTREGAR-UNA-VEZ), so the
+/// real delivery of the same tree reuses it.
 #[test]
 fn native_entregar_revisar_reports_without_receipt() -> Result<(), String> {
     let m = Mundo::nuevo()?;
@@ -318,7 +320,59 @@ fn native_entregar_revisar_reports_without_receipt() -> Result<(), String> {
         .map_err(|e| e.to_string())?,
     );
     insta::assert_snapshot!(normalizado, @r#"{"estado":"listo-para-entregar","id":"RT-1--PM-x--001","recibo":true,"sha":"<sha>","status":"listo-para-entregar"}"#);
-    assert!(m.recibo().is_null(), "revisar no escribe recibo");
+    let tree = m.arbol(&sha);
+    let recibo = relay_log::receipt_at(&m.root, ID).unwrap_or(Value::Null);
+    let veredicto = recibo.get("veredicto_por_tree").and_then(|v| v.get(&tree));
+    assert_eq!(
+        veredicto,
+        Some(&json!({"sha": sha, "ok": true})),
+        "revisar guarda el veredicto con clave = tree SHA: {recibo}"
+    );
+    let claves: Vec<&String> = veredicto
+        .and_then(Value::as_object)
+        .map(|o| o.keys().collect())
+        .unwrap_or_default();
+    assert!(
+        !claves
+            .iter()
+            .any(|k| k.contains("time") || k.contains("fecha") || k.contains("cuando")),
+        "el veredicto no lleva tiempo: {claves:?}"
+    );
+    Ok(())
+}
+
+/// ENTREGAR-UNA-VEZ: `--revisar` en verde + `entregar` del mismo tree no
+/// reevalúa las reglas; un commit nuevo (tree distinto) sí las evalúa, y el
+/// rechazo nombra su regla con la acción exacta.
+#[test]
+fn revisar_verde_reusa_veredicto_en_mismo_tree() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let sha = m.tip.clone();
+    let tree = m.arbol(&sha);
+    let (rc, _, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
+    assert_eq!(rc, 0, "{err}");
+    // Envenena las reglas después del verde: el mismo tree no las reevalúa.
+    std::fs::write(
+        m.app.join(".agent-relay").join("proyecto.toml"),
+        "gate_reglas = \"exit 1\"\n",
+    )
+    .map_err(|e| e.to_string())?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha]);
+    assert_eq!(rc, 0, "el mismo tree reusa el veredicto: {out}{err}");
+    let corto: Value = serde_json::from_str(out.trim()).map_err(|e| format!("encolado: {e}"))?;
+    assert_eq!(corto["status"], json!("gate-encolado"), "{corto}");
+    assert_eq!(corto["sha"], json!(sha), "{corto}");
+    // Commit nuevo = tree distinto: sí evalúa y el rechazo nombra su regla.
+    std::fs::write(m.dir.join("otro.txt"), "y\n").map_err(|e| e.to_string())?;
+    correr(&m.dir, "git", &["add", "otro.txt"])?;
+    correr(&m.dir, "git", &["commit", "-q", "-m", "otro"])?;
+    let nuevo = correr(&m.dir, "git", &["rev-parse", "HEAD"])?;
+    assert_ne!(m.arbol(&nuevo), tree, "el tree cambió");
+    let (rc, _, err) = m.entregar(ID, &["--commit", &nuevo]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(err.contains("[regla:reglas]"), "{err}");
+    assert!(err.contains("reglas en rojo"), "{err}");
+    assert!(err.contains(TRAILER), "{err}");
     Ok(())
 }
 
@@ -468,7 +522,7 @@ fn native_entregar_rejects_with_the_trailer() -> Result<(), String> {
         "{err}"
     );
     let normalizado = m.normaliza(&err);
-    insta::assert_snapshot!(normalizado, @"error: el commit entregado debe ser el HEAD nuevo del worktree
+    insta::assert_snapshot!(normalizado, @"error: entrega rechazada [regla:head]: el commit entregado debe ser el HEAD nuevo del worktree; haz commit en este worktree y repite con el flag --commit <nuevo-head>
 No retires manualmente la entrega. Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).
 ");
     Ok(())
