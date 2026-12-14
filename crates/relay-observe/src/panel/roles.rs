@@ -40,6 +40,7 @@ fn usd_filas(filas: &[&Value], ventana: &str) -> String {
 
 /// Sorted distinct models of rows with usage but no known cost in
 /// `ventana`: tariff-less, always named, never an anonymous token count.
+/// Rows without a model carry `modelo` None and never list here.
 fn models_without_tariff(filas: &[&Value], ventana: &str) -> Vec<String> {
     let mut models: Vec<String> = filas
         .iter()
@@ -53,7 +54,7 @@ fn models_without_tariff(filas: &[&Value], ventana: &str) -> Vec<String> {
                     .is_some()
         })
         .filter_map(|f| f.get("modelo").and_then(Value::as_str))
-        .filter(|m| !m.is_empty() && *m != "<synthetic>")
+        .filter(|m| !m.is_empty() && *m != "<synthetic>" && *m != "None")
         .map(str::to_string)
         .collect();
     models.sort();
@@ -196,8 +197,9 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
                             .iter()
                             .filter_map(|f| f.get("modelo").and_then(Value::as_str))
                             // `<synthetic>` is a sampler mark, not a model:
-                            // it never names the detail.
-                            .filter(|s| !s.is_empty() && *s != "<synthetic>")
+                            // it never names the detail. Model-less rows
+                            // carry None and show as untagged.
+                            .filter(|s| !s.is_empty() && *s != "<synthetic>" && *s != "None")
                             .collect();
                         modelos.sort_unstable();
                         modelos.dedup();

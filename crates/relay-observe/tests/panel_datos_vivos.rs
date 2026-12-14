@@ -120,7 +120,8 @@ fn every_seen_model_has_a_tariff_or_is_named() {
     let config = relay_config::proyecto::leer(&root).expect("workspace proyecto.toml");
     let precios: Value = serde_json::to_value(&config.precios).expect("precios");
     let (ahora, hoy) = (1_007_200.0, 1_000_000.0);
-    // (model, trio) per store row; the last two carry no real model usage.
+    // One row per store model; the synthetic mark drops, while the dev row
+    // without a model still counts as model None.
     let modelos = [
         "muse-spark-1.3-contributor",
         "opencode-go/muse-spark-1.3-contributor",
@@ -202,7 +203,24 @@ fn every_seen_model_has_a_tariff_or_is_named() {
     let filas = partes["roles"].as_array().expect("filas");
     assert!(!filas.is_empty(), "{texto}");
     for fila in filas {
-        let modelo = fila.get("modelo").and_then(Value::as_str).expect("modelo");
+        // Rows without a model count as None: no USD, never named under
+        // `sin tarifa`.
+        let Some(modelo) = fila.get("modelo").and_then(Value::as_str) else {
+            assert!(fila.get("modelo").is_none_or(Value::is_null), "{texto}");
+            assert!(
+                !nombrados.contains("None"),
+                "model-less rows never list: {texto}"
+            );
+            for v in ["1h", "hoy", "mes", "anterior"] {
+                assert_eq!(fila[v]["costo_usd"], Value::Null, "{texto}");
+            }
+            assert!(
+                fila["hoy"]["tokens"].as_i64().is_some_and(|t| t > 0)
+                    || fila["mes"]["tokens"].as_i64().is_some_and(|t| t > 0),
+                "model-less rows still count tokens: {texto}"
+            );
+            continue;
+        };
         assert!(!modelo.is_empty() && modelo != "<synthetic>", "{texto}");
         let con_tarifa = relay_observe::pulso::tarifa(&precios, Some(modelo)).is_some();
         let con_costo = ["1h", "hoy", "mes", "anterior"].iter().any(|v| {

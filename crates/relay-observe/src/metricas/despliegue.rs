@@ -184,7 +184,10 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
         if !v.dentro(m.ts) {
             continue;
         }
-        if countable_model(Some(&m.modelo)) && !f.tarifas.contains(&m.modelo) {
+        if !m.modelo.is_empty()
+            && countable_model(Some(&m.modelo))
+            && !f.tarifas.contains(&m.modelo)
+        {
             sin_tarifa.insert(m.modelo.as_str());
         }
     }

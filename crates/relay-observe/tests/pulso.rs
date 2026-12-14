@@ -252,10 +252,10 @@ fn blind_cost_without_tariff_never_zero() {
 }
 
 #[test]
-fn token_sections_skip_rows_without_real_model_usage() {
-    // The reader drops synthetic rows and rows without real model usage
-    // (unattributable model or all-zero trio) before any count; the panel
-    // never sees them.
+fn token_sections_skip_only_synthetic_and_zero_usage() {
+    // The reader drops only synthetic rows and all-zero trios before any
+    // count; rows without a model still count as model None (no USD, never
+    // named downstream). The panel never sees synthetic rows.
     let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
     let mut p = base(ahora, hoy);
     p["precios"] = json!({"m-x": {"entrada": 1.0, "cache": 1.0, "salida": 1.0}});
@@ -301,20 +301,70 @@ fn token_sections_skip_rows_without_real_model_usage() {
     p["tokens"] = pares.clone();
     p["tokens_mes"] = pares;
     let s = tokens::seccion_tokens(&p);
-    // Only the real models remain: the dev row for m-x and the sampler row
-    // for m-y (blind without tariff, hence named downstream).
+    // The named models remain plus one model-less row: the dev row without
+    // a model and the sampler row without a model share model None.
     let filas = s["roles"].as_array().unwrap();
-    let modelos: Vec<&str> = filas
+    let mut modelos: Vec<String> = filas
         .iter()
-        .filter_map(|f| f.get("modelo").and_then(Value::as_str))
+        .map(|f| match f.get("modelo") {
+            None | Some(Value::Null) => "None".to_string(),
+            Some(Value::String(m)) => m.clone(),
+            Some(outro) => outro.to_string(),
+        })
         .collect();
-    assert_eq!(modelos, vec!["m-x", "m-y"], "{filas:?}");
-    // The sampler heartbeat and the zero-usage dev event add no count.
-    assert_eq!(s["devs"]["1h"]["n"], 1);
+    modelos.sort();
+    modelos.dedup();
+    assert_eq!(modelos, vec!["None", "m-x", "m-y"], "{filas:?}");
+    // The synthetic rows and the zero-usage events add no count.
+    assert!(
+        !filas
+            .iter()
+            .any(|f| f.get("modelo").and_then(Value::as_str) == Some("<synthetic>")),
+        "{filas:?}"
+    );
+    assert_eq!(s["devs"]["1h"]["n"], 2);
     assert_eq!(s["devs"]["1h"]["por_modelo"]["m-x"]["total"], 10);
+    assert_eq!(s["devs"]["1h"]["por_modelo"]["None"]["total"], 10);
     let ciego = filas.iter().find(|f| f["modelo"] == "m-y").unwrap();
     assert_eq!(ciego["mes"]["costo_usd"], Value::Null);
     assert_eq!(ciego["mes"]["tokens"], 60);
+    // Model-less rows count with model None, without USD: one dev row and
+    // one sampler row here (different roles, so different rows).
+    let sin: Vec<&Value> = filas
+        .iter()
+        .filter(|f| f.get("modelo").is_none_or(Value::is_null))
+        .collect();
+    assert_eq!(sin.len(), 2, "{filas:?}");
+    for fila in &sin {
+        assert_eq!(fila["mes"]["costo_usd"], Value::Null, "{filas:?}");
+    }
+}
+
+#[test]
+fn pm_row_without_model_still_counts_today_and_month() {
+    // A PM sampler row without a model but with tokens keeps adding to the
+    // today and month totals (model None, no USD): dropping it undercounted
+    // the month by billions in the live panel.
+    let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
+    let mut p = base(ahora, hoy);
+    p["precios"] = json!({});
+    p["tokens_ausente"] = json!(false);
+    p["tokens_desde"] = json!(hoy);
+    p["metricas_dev"] = json!([]);
+    let fila = json!({"rol": "pm", "modelo": Value::Null, "buzon": "PM-a",
+        "harness": "opencode", "sesion": "s1",
+        "tokens": {"entrada": 7, "cache": 0, "salida": 0}});
+    p["tokens"] = json!([[1_006_000.0, fila.clone()]]);
+    p["tokens_mes"] = json!([[1_006_000.0, fila]]);
+    let s = tokens::seccion_tokens(&p);
+    let filas = s["roles"].as_array().unwrap();
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    let fila = &filas[0];
+    assert!(fila.get("modelo").is_none_or(Value::is_null), "{fila:?}");
+    assert_eq!(fila["hoy"]["tokens"], 7);
+    assert_eq!(fila["mes"]["tokens"], 7);
+    assert_eq!(fila["hoy"]["costo_usd"], Value::Null);
+    assert_eq!(fila["mes"]["costo_usd"], Value::Null);
 }
 
 #[test]

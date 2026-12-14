@@ -111,8 +111,9 @@ type SesionTok = (String, [f64; 3], Option<String>, Option<String>);
 
 /// (model, [in, cache, out], buzon, harness) of one dev metric row.
 ///
-/// Synthetic rows and rows without real model usage (no attributable model
-/// or an all-zero trio) answer `None`: they never enter the token count.
+/// Only `<synthetic>` sampler marks answer `None`; rows without a named
+/// model still count under `"None"`, and all-zero trios (heartbeats without
+/// measurable usage) answer `None`.
 fn sesion_tok(ev: &Value) -> Option<SesionTok> {
     let vals = [
         ev.get("gen_ai.usage.input_tokens")?,
@@ -126,10 +127,11 @@ fn sesion_tok(ev: &Value) -> Option<SesionTok> {
     if trio.iter().sum::<f64>() == 0.0 {
         return None;
     }
-    let modelo = ev
-        .get("gen_ai.request.model")
-        .and_then(Value::as_str)
-        .filter(|m| countable_model(Some(m)))?;
+    let raw = ev.get("gen_ai.request.model").and_then(Value::as_str);
+    if !countable_model(raw) {
+        return None;
+    }
+    let modelo = raw.filter(|m| !m.is_empty()).unwrap_or("None").to_string();
     let opt_s = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
     Some((
         modelo.to_string(),
@@ -218,11 +220,16 @@ pub fn seccion_tokens(payload: &Value) -> Value {
                         .map(str::to_string);
                 }
             }
-            // Rows without real model usage (unattributable or synthetic
-            // model) stay out of the token count, here in the reader.
+            // Only the `<synthetic>` sampler mark stays out of the token
+            // count, here in the reader. Rows without a model still count
+            // under `"None"`.
             if !countable_model(modelo.as_deref()) {
                 continue;
             }
+            let modelo_key = modelo
+                .as_deref()
+                .filter(|m| !m.is_empty())
+                .unwrap_or("None");
             let buzon = ev.get("buzon").and_then(Value::as_str).map(str::to_string);
             let harness = ev
                 .get("harness")
@@ -230,7 +237,7 @@ pub fn seccion_tokens(payload: &Value) -> Value {
                 .map(str::to_string);
             let k = clave_rol(
                 rol,
-                modelo.as_deref().unwrap_or("None"),
+                modelo_key,
                 &buzon.clone().unwrap_or("None".to_string()),
                 &harness.clone().unwrap_or("None".to_string()),
             );
@@ -276,7 +283,13 @@ pub fn seccion_tokens(payload: &Value) -> Value {
         let partes: Vec<&str> = k.split('|').collect();
         let (rol, modelo, buzon, harness) = (partes[0], partes[1], partes[2], partes[3]);
         let res: Vec<Value> = roles[&k].iter().map(|v| trio_resumen(v)).collect();
-        let tar = tarifa(precios, Some(modelo));
+        // Rows without a model keep model None and never carry USD: there
+        // is no tariff to apply and nothing to name under `sin tarifa`.
+        let tar = if modelo == "None" {
+            None
+        } else {
+            tarifa(precios, Some(modelo))
+        };
         let n = |i: usize| res[i].get("n").cloned().unwrap_or(json!(0));
         let tok = |i: usize| res[i].get("total").cloned().unwrap_or(Value::Null);
         let pct = |i: usize| res[i].get("cache_pct").cloned().unwrap_or(Value::Null);
@@ -290,7 +303,7 @@ pub fn seccion_tokens(payload: &Value) -> Value {
             "rol": rol,
             "buzon": if buzon == "None" { Value::Null } else { Value::from(buzon) },
             "harness": if harness == "None" { Value::Null } else { Value::from(harness) },
-            "modelo": Value::from(modelo),
+            "modelo": if modelo == "None" { Value::Null } else { Value::from(modelo) },
             "n": if h_n > 0 { n(1) } else { n(0) },
             "1h": {"tokens": tok(0), "cache_pct": pct(0), "costo_usd": usd(0)},
             "hoy": {"tokens": tok(1), "cache_pct": pct(1), "costo_usd": usd(1)},
