@@ -13,7 +13,9 @@
 
 #![forbid(unsafe_code)]
 
-use crate::fuente_tokens::{claude_nuevas, opencode_lote, CursorArchivo, MessageTokens};
+use crate::fuente_tokens::{
+    claude_nuevas, opencode_lote, unreadable_reason, CursorArchivo, MessageTokens,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -164,7 +166,22 @@ pub struct Tienda {
     crudos: Vec<Crudo>,
     cursores: HashMap<String, CursorSesion>,
     claude: HashMap<String, CursorArchivo>,
+    /// Registered sessions that can never yield rows: their harness has no
+    /// reader, or the opencode store itself is unreadable. Never persisted:
+    /// every refresh recomputes them, so a healed source drops its blinds.
+    blind: BTreeSet<Blind>,
     dirty: bool,
+}
+
+/// One blind session behind [`Tienda::blind`]: the role and mailbox the row
+/// renders under, the owning harness, and the reason the token section
+/// transcribes into the row's `razon`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Blind {
+    rol: String,
+    buzon: String,
+    harness: String,
+    razon: String,
 }
 
 impl Tienda {
@@ -179,6 +196,7 @@ impl Tienda {
             crudos: Vec::new(),
             cursores: HashMap::new(),
             claude: HashMap::new(),
+            blind: BTreeSet::new(),
             dirty: false,
         };
         let Ok(texto) = std::fs::read_to_string(&tienda.ruta) else {
@@ -426,6 +444,38 @@ impl Tienda {
             .is_some()
     }
 
+    /// Recomputes the blind set from the registry and the store probe: a
+    /// session whose harness has no reader reads `harness {h} sin lector`
+    /// (`opencode` and `claude` are the only harnesses with one; empty
+    /// defaults to `opencode` like the registry), and every opencode
+    /// session reads `almacén ilegible: …` while the store file exists but
+    /// does not query. Runs on every refresh so a healed source drops its
+    /// blind rows with no stale state.
+    fn mark_blind(&mut self, db: &Path, sesiones: &[SesionRef]) {
+        self.blind.clear();
+        for s in sesiones {
+            if !matches!(s.harness.as_str(), "" | "opencode" | "claude") {
+                self.blind.insert(Blind {
+                    rol: s.rol.clone(),
+                    buzon: s.buzon.clone().unwrap_or_default(),
+                    harness: s.harness.clone(),
+                    razon: format!("harness {} sin lector", s.harness),
+                });
+            }
+        }
+        if let Some(detail) = unreadable_reason(db) {
+            let razon = format!("almacén ilegible: {detail}");
+            for s in sesiones.iter().filter(|s| s.harness == "opencode") {
+                self.blind.insert(Blind {
+                    rol: s.rol.clone(),
+                    buzon: s.buzon.clone().unwrap_or_default(),
+                    harness: s.harness.clone(),
+                    razon: razon.clone(),
+                });
+            }
+        }
+    }
+
     /// Refreshes the opencode sessions past their cursors with one read-only
     /// connection. When `quieto` the store took no write since the last
     /// refresh (`PRAGMA data_version` unchanged), so sessions with a cursor
@@ -486,6 +536,7 @@ impl Tienda {
                 );
             }
         }
+        self.mark_blind(db, sesiones);
     }
 
     /// Offsets of the claude scan: the panel merges every project's map
@@ -553,6 +604,11 @@ impl Tienda {
     /// role, mailbox, model and harness, plus today's raw rows.
     /// Small by construction: buckets aggregate the history, raws cover
     /// only the current partial day.
+    ///
+    /// Blind sessions ride along as `ciego: true` sentinels with their
+    /// `razon`: they carry no trio, so the token section turns them into
+    /// blind rows instead of data rows (any other section reading trios
+    /// skips them, exactly like it skips trio-less rows).
     #[must_use]
     pub fn pares(&self) -> Vec<serde_json::Value> {
         let mut grupos: BTreeMap<(String, String, String, String, i64), Trio> = BTreeMap::new();
@@ -593,6 +649,22 @@ impl Tienda {
                     "harness": c.harness.clone(),
                     "modelo": c.modelo.clone().map_or(serde_json::Value::Null, serde_json::Value::from),
                     "entrada": c.trio.entrada, "cache": c.trio.cache, "salida": c.trio.salida,
+                }
+            ]));
+        }
+        // Blind sentinels sort first (`ts` 0 predates every window): the
+        // token section intercepts them by the `ciego` flag before any
+        // window filtering, so the stamp never reads as data.
+        for b in &self.blind {
+            out.push(serde_json::json!([
+                0.0,
+                {
+                    "rol": b.rol,
+                    "buzon": if b.buzon.is_empty() { serde_json::Value::Null } else { serde_json::Value::from(b.buzon.clone()) },
+                    "harness": b.harness,
+                    "modelo": serde_json::Value::Null,
+                    "ciego": true,
+                    "razon": b.razon,
                 }
             ]));
         }
