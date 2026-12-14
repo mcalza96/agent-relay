@@ -161,6 +161,7 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
         .as_ref()
         .and_then(|r| std::fs::read_to_string(r).ok());
     let (dec, _) = decisiones(texto_reporte.as_deref(), &[campo(data, "commit"), head]);
+    let criterios = crate::delivery_check::tabla_criterios(texto_reporte.as_deref());
     let alcance = alcance(a.root, entry);
     let ui = crate::firma_nativa::ui_de_pr(a.root, pr, a.git)?;
     let project = Path::new(campo(entry, "project"));
@@ -247,7 +248,15 @@ pub fn avisar(a: &Aviso<'_>) -> Result<Option<String>, String> {
                 margen,
                 candados: candados.as_deref(),
             });
-            let texto = texto_con(&format!("{ETIQUETA}{cuerpo}\n\n{mapa}"), &prefirma);
+            let mut texto = format!("{ETIQUETA}{cuerpo}\n\n{mapa}");
+            // The report's criteria table travels with the signature
+            // request, outside the one-line budget: the PO reviews
+            // `fuera:` rows and cited tests first.
+            if let Some(tabla) = &criterios {
+                texto.push_str("\n\ncriterios: ");
+                texto.push_str(tabla);
+            }
+            let texto = texto_con(&texto, &prefirma);
             let envio = Envio {
                 clase: "firma",
                 remitente: "registrar-pr",

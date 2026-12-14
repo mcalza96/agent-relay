@@ -319,6 +319,36 @@ fn notices_of_distinct_prs_do_not_replace_each_other() {
     assert!(!texto.contains("reemplazado por"), "{texto}");
 }
 
+/// The `registrar-pr` notice carries the report's `## Criterios` table, so
+/// the PO reviews `fuera:` rows and cited tests first.
+#[test]
+fn the_signature_notice_carries_the_criteria_table_for_the_po() {
+    let d = repo();
+    let p = d.path();
+    let base = commit(p, "a.txt", "uno\n");
+    let head = commit(p, "b.txt", "dos\n");
+    let inbox = tempfile::tempdir().unwrap();
+    let root = inbox.path();
+    let gestion = root.join("gestion");
+    let epic = gestion.join("epic-x");
+    std::fs::create_dir_all(epic.join("tickets")).unwrap();
+    std::fs::create_dir_all(epic.join("reports")).unwrap();
+    std::fs::write(epic.join("tickets/T-9.md"), "# T-9 · demo\n").unwrap();
+    std::fs::write(
+        epic.join("reports/T-9.md"),
+        "abcdef12\n\n## Decisiones fuera del ticket\nNinguna\n\n## Criterios\n\n| punto | qué lo hace | test que lo cubre |\n|---|---|---|\n| 1 | src/a.rs::hacer | tests/test_a.rs::test_hacer |\n| 2 | fuera: se mueve a otro ticket | — |\n",
+    )
+    .unwrap();
+    let entry = json!({"id": "T-9--PM-x--1", "ticket": "T-9", "gestion": gestion.to_str().unwrap(),
+                       "project": p.to_str().unwrap(), "base": base, "pm": "PM-x"});
+    let data = json!({"pr": 9, "pr_head": head, "pr_repo": "o/r"});
+    assert!(llamar(root, &entry, &data).is_some());
+    let texto = buzones(root);
+    assert!(texto.contains("criterios:"), "{texto}");
+    assert!(texto.contains("fuera: se mueve a otro ticket"), "{texto}");
+    assert!(texto.contains("tests/test_a.rs::test_hacer"), "{texto}");
+}
+
 /// Port of `test_tecnica_buzon_propio::test_con_ui_encargo_a_po_y_tecnica`:
 /// with UI (no `ui = false`, fail closed) and `merge_autoriza = [po, tecnica]`
 /// each signing role gets its own `[encargo]` in its own mailbox.
