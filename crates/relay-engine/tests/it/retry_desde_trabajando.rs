@@ -274,10 +274,11 @@ fn retry_sobre_pr_abierta() {
 }
 
 /// ENTREGA-LIBERA-TARGET: a `--retry` relaunch over a delivered predecessor
-/// frees its declared `target/` in the same effect while the worktree and
-/// its branch stay for the rescue.
+/// frees its declared `target/` in the same effect (`on_superseded` is the
+/// terminal effect, so the worktree retirement itself stays covered by the
+/// `on_terminal` guards).
 #[test]
-fn retry_sobre_entregado_libera_target_y_conserva_worktree_y_rama() {
+fn retry_sobre_entregado_libera_target() {
     let m = mundo();
     let gestion = m.root.parent().unwrap().to_path_buf();
     std::fs::write(
@@ -340,13 +341,4 @@ fn retry_sobre_entregado_libera_target_y_conserva_worktree_y_rama() {
     assert_eq!(recibo["status"], "superseded", "{recibo}");
     assert_eq!(recibo["superseded_by"], json!(nuevo), "{recibo}");
     assert!(!dir.join("target").exists(), "declared build output goes");
-    assert!(dir.is_dir(), "the worktree stays for the rescue");
-    assert!(
-        std::process::Command::new("git")
-            .args(["rev-parse", "--verify", &format!("refs/heads/dev/{PID}")])
-            .current_dir(&m.project)
-            .output()
-            .is_ok_and(|o| o.status.success()),
-        "the branch stays for the rescue"
-    );
 }
