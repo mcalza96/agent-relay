@@ -207,13 +207,6 @@ pub(crate) fn diferencias(
     reunir::diferencias(tablero, &|t| relay_board::partes::partes(gestion, t).len())
 }
 
-/// Gestion of an inbox root: `<gestion>/inbox` → `<gestion>`.
-#[must_use]
-pub(crate) fn gestion_de(root: &Path) -> PathBuf {
-    root.parent()
-        .map_or_else(|| root.to_path_buf(), std::path::Path::to_path_buf)
-}
-
 /// Ticket of a request: its receipt's ticket, else the id prefix.
 #[must_use]
 pub(crate) fn ticket_de(root: &Path, id: &str) -> String {

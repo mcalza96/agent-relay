@@ -626,7 +626,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
         // TABLERO-AL-DIA: el descarte pone al día la fila del ticket con la
         // misma derivación de `status sincronizar`. Fail-open.
         crate::status::refrescar_ticket(
-            &crate::status::gestion_de(root),
+            &relay_config::gestion_de(root),
             &crate::status::ticket_de(root, id),
         );
         return Ok(hecho);
@@ -637,7 +637,7 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
         con_entrega(root, id, cause, git)?
     };
     crate::status::refrescar_ticket(
-        &crate::status::gestion_de(root),
+        &relay_config::gestion_de(root),
         &crate::status::ticket_de(root, id),
     );
     Ok(hecho)

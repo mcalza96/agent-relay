@@ -196,7 +196,7 @@ fn registrar_eventos(root: &Path, numero: u64, head: &str, mergeada: bool) -> Re
         )?;
         // TABLERO-AL-DIA: el merge pone al día la fila de cada ticket con
         // la misma derivación de `status sincronizar`. Fail-open.
-        let gestion = crate::status::gestion_de(root);
+        let gestion = relay_config::gestion_de(root);
         for pedido in relay_request::recibos::pedidos_de_pr(root, numero) {
             crate::status::refrescar_ticket(&gestion, &crate::status::ticket_de(root, &pedido));
         }
