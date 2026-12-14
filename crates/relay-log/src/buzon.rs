@@ -21,6 +21,8 @@
 //! `ticket`/`pr` columns stay out of the way (`v_pr` needs a non-null `pr`,
 //! and a `ticket` of `buzon:<name>` never matches a real ticket query).
 
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
@@ -249,13 +251,18 @@ fn facts(base: &Connection, mailbox: &str) -> Result<Vec<Fact>, Error> {
 
 /// Folds every fact of `mailbox` into rows, in numeric id order (arrival
 /// order within an id, so a legacy duplicate keeps both rows like the file).
+/// One pass: each id maps to its row positions, so a mailbox with thousands
+/// of acks folds in linear time instead of rescanning every row per fact.
 fn fold(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
     let mut rows: Vec<Row> = Vec::new();
+    let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
     for fact in facts(base, mailbox)? {
         match fact.kind.as_str() {
             SENT => {
+                let id = field(&fact.data, "id")?;
+                by_id.entry(id.clone()).or_default().push(rows.len());
                 rows.push(Row {
-                    id: field(&fact.data, "id")?,
+                    id,
                     mailbox: mailbox.to_string(),
                     sender: field(&fact.data, "sender")?,
                     text: field(&fact.data, "text")?,
@@ -268,28 +275,29 @@ fn fold(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
                 let id = field(&fact.data, "id")?;
                 let when = field(&fact.data, "when")?;
                 let by = field(&fact.data, "actor")?;
-                for r in rows.iter_mut().filter(|r| r.id == id && r.read.is_none()) {
-                    r.read = Some(ReadMark {
-                        when: when.clone(),
-                        by: by.clone(),
-                    });
+                for &i in by_id.get(&id).map_or(&[][..], Vec::as_slice) {
+                    if rows[i].read.is_none() {
+                        rows[i].read = Some(ReadMark {
+                            when: when.clone(),
+                            by: by.clone(),
+                        });
+                    }
                 }
             }
             NOTED => {
                 let id = field(&fact.data, "id")?;
                 let text = field(&fact.data, "text")?;
-                for r in rows.iter_mut().filter(|r| r.id == id) {
-                    r.text = text.clone();
+                for &i in by_id.get(&id).map_or(&[][..], Vec::as_slice) {
+                    rows[i].text = text.clone();
                 }
             }
             ARCHIVED => {
                 let id = field(&fact.data, "id")?;
                 let month = field(&fact.data, "mes")?;
-                for r in rows
-                    .iter_mut()
-                    .filter(|r| r.id == id && r.archived_month.is_none())
-                {
-                    r.archived_month = Some(month.clone());
+                for &i in by_id.get(&id).map_or(&[][..], Vec::as_slice) {
+                    if rows[i].archived_month.is_none() {
+                        rows[i].archived_month = Some(month.clone());
+                    }
                 }
             }
             _ => {}
@@ -337,10 +345,17 @@ pub fn mailboxes(base: &Connection) -> Result<Vec<String>, Error> {
 }
 
 /// Highest numeric message id of `mailbox`, live or archived (0 when none).
+/// Only the sent facts carry ids that create rows, so acks, notes and
+/// archive moves are never read here.
 pub fn max_id(base: &Connection, mailbox: &str) -> Result<i64, Error> {
+    let sent = crate::consultas::json_rows(
+        base,
+        "SELECT tipo, datos FROM eventos WHERE pedido = ?1 AND tipo = ?2",
+        params![key(mailbox), SENT],
+    )?;
     let mut max = 0_i64;
-    for r in fold(base, mailbox)? {
-        if let Some(n) = number(&r.id) {
+    for (_, data) in sent {
+        if let Some(n) = number(&field(&data, "id")?) {
             max = max.max(n);
         }
     }
