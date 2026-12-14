@@ -395,6 +395,9 @@ pub enum Accion {
     Launchable { ticket: String },
     /// A ticket nobody is working on: launch, rescope or drop.
     TicketOwed { ticket: String },
+    /// A per-test gate notice (`test:<proyecto>:<id>`): make it
+    /// deterministic, split it, or move it out of the gate.
+    TestOwed { proyecto: String, test: String },
     /// A PR object with no producer fact: its outcome closes it.
     PrOwed,
     /// A plain question: owed an answer.
@@ -469,6 +472,16 @@ pub fn siguiente(objeto: Option<&str>, hechos: &Hechos) -> Accion {
     let ticket = ticket_de(objeto);
     if !ticket.is_empty() {
         return Accion::TicketOwed { ticket };
+    }
+    if let Some(rest) = objeto.and_then(|o| o.strip_prefix("test:")) {
+        if let Some((proyecto, test)) = rest.split_once(':') {
+            if !proyecto.is_empty() && !test.is_empty() {
+                return Accion::TestOwed {
+                    proyecto: proyecto.to_string(),
+                    test: test.to_string(),
+                };
+            }
+        }
     }
     if objeto.is_some_and(|o| o.starts_with("pr:")) {
         return Accion::PrOwed;
@@ -607,6 +620,17 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
              (lo debes desde {ts}, sin avance desde {quieto}). Lánzalo, recórtalo, o márcalo \
              dropped con motivo (`relay status marcar`). Se cierra solo cuando entre a main o \
              quede dropped; responder no lo cierra. Si te traba otro, avisa al PO: {bloqueo}.",
+            id = e.id,
+            ts = e.abierta_ts,
+            quieto = e.quieto_desde(),
+        ),
+        Accion::TestOwed { proyecto, test } => format!(
+            "[encargo] {id}: el test {test} de {proyecto} cuesta tiempo del gate o es flaky \
+             (lo debes desde {ts}, sin avance desde {quieto}). Hazlo determinista \
+             (semilla, reloj, aislamiento); si depende de tiempos o paralelismo, \
+             divídelo en su propia fase del gate o sácalo del gate. Se cierra solo \
+             cuando la suite completa deje de reportarlo. Si te traba otro, avisa al PO: {bloqueo}. \
+             (--objeto test:{proyecto}:{test})",
             id = e.id,
             ts = e.abierta_ts,
             quieto = e.quieto_desde(),

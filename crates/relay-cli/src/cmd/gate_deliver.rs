@@ -164,6 +164,7 @@ pub fn tree_run(args: &[String]) -> i32 {
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
         clean_junit: false,
+        meta: Default::default(),
     };
     match relay_gate::tree::run(&setup, &GitCli) {
         Ok(ran) => {

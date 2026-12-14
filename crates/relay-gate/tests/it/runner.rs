@@ -141,8 +141,8 @@ const JUNIT_NEXTEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 #[test]
 fn junit_unittest_y_nextest_mismo_parser() {
     let vacio = BTreeSet::new();
-    let (py, aviso_py, _) = junit::parse_bytes(JUNIT_PY.as_bytes(), 0.0, &vacio);
-    let (nx, aviso_nx, _) = junit::parse_bytes(JUNIT_NEXTEST.as_bytes(), 0.0, &vacio);
+    let (py, aviso_py, _, _) = junit::parse_bytes(JUNIT_PY.as_bytes(), 0.0, &vacio);
+    let (nx, aviso_nx, _, _) = junit::parse_bytes(JUNIT_NEXTEST.as_bytes(), 0.0, &vacio);
     assert_eq!(aviso_py, None);
     assert_eq!(aviso_nx, None);
     let py = py.expect("py");
@@ -164,7 +164,7 @@ fn junit_unittest_y_nextest_mismo_parser() {
 #[test]
 fn cubre_fallos_conocidos_no_cuentan() {
     let conocidos: BTreeSet<String> = ["scripts.tests.test_x.TestC > test_m".to_string()].into();
-    let (resumen, aviso, _) = junit::parse_bytes(JUNIT_PY.as_bytes(), 0.0, &conocidos);
+    let (resumen, aviso, _, _) = junit::parse_bytes(JUNIT_PY.as_bytes(), 0.0, &conocidos);
     assert_eq!(aviso, None);
     let resumen = resumen.expect("resumen");
     assert_eq!(resumen.fallidos, 0);
@@ -368,7 +368,7 @@ fn cubre_corrida_con_tope_expira() {
 #[test]
 fn cubre_junit_ausente_es_aviso() {
     let base = tempdir();
-    let (resumen, aviso, _) =
+    let (resumen, aviso, _, _) =
         junit::parse_file(&base.path().join("no-existe.xml"), 0.0, &BTreeSet::new())
             .expect("parse_file");
     assert_eq!(resumen, None);

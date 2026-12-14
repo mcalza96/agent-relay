@@ -18,5 +18,6 @@ expression: "informe.markdown().replace(&tmp, \"<TMP>\")"
 | 5b. Despliegue a usuarios externos | 1 releases en la ventana · lead time commit→release v1.2 · rollback: 1 registro(s) | gh release list -R mcalza96/agent-relay-releases (solo lectura) + logs de rollback | releases publicadas en la ventana (n=2 de gh) | 2026-11-23 |
 | 6. Decisiones del dueño | a dueño 0.38/día · decisión dueño 0.25/día · por día 2026-11-29:{'al-dueño': 1, 'decisión-dueño': 1}, 2026-11-30:{'al-dueño': 2, 'decisión-dueño': 1} | inbox/*.md + avisos de estado en eventos.db (fecha del mensaje, no mtime; un aviso difundido cuenta una vez) | fechas calendario de la ventana (n=8; con mensajes 2) | 2026-11-23 |
 | 7. Relaunches / discards | sin dato: relaunches (no Lanzado or Descartado events in the window) | inbox/.relay/eventos.db eventos (Lanzado, Descartado) | Lanzado requests and Descartado events in the window (n=0) | 2026-11-23 |
+| 8. Tests por proyecto | sin dato: tests por proyecto (sin gate runs en la ventana) | gate book rows (.sesiones/gate-*.jsonl) + .sesiones/duraciones-tests.jsonl | gate runs en la ventana (n=0) | 2026-11-23 |
 
 Regla: cada métrica declara fuente y denominador; lo que no está registrado se dice `sin dato`, nunca se estima.

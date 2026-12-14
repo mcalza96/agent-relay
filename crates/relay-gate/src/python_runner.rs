@@ -435,7 +435,7 @@ fn run_bootstrap(
 fn count_junit(path: &Path) -> (usize, usize, usize) {
     match std::fs::read(path) {
         Ok(bytes) => {
-            let (resumen, _, _) = crate::junit::parse_bytes(&bytes, 0.0, &BTreeSet::new());
+            let (resumen, _, _, _) = crate::junit::parse_bytes(&bytes, 0.0, &BTreeSet::new());
             resumen.map_or((0, 0, 0), |s| (s.tests, s.fallidos, s.errores))
         }
         Err(_) => (0, 0, 0),

@@ -9,6 +9,7 @@ mod aprobar;
 mod aviso_pr;
 mod aviso_pr_cubre;
 mod aviso_pr_mapa;
+mod aviso_tests;
 mod born_dead;
 mod candados_ok_cola;
 mod caza_unidad;

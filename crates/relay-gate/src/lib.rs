@@ -23,6 +23,7 @@ pub mod delivery;
 pub mod drenar;
 pub mod evidencia;
 pub mod heredado;
+pub mod informe_tests;
 pub mod junit;
 mod nulo;
 pub mod paso;

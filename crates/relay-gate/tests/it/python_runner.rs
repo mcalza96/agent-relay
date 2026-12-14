@@ -70,7 +70,7 @@ fn serial_discovery_and_green_run_writes_junit() {
     assert_eq!(outcome.code, 0, "{}", outcome.output);
     assert_eq!(outcome.cases, 2);
     let xml = std::fs::read(&opts.junit).expect("junit");
-    let (resumen, aviso, _) = parse_bytes(&xml, 0.0, &BTreeSet::new());
+    let (resumen, aviso, _, _) = parse_bytes(&xml, 0.0, &BTreeSet::new());
     assert_eq!(aviso, None);
     let resumen = resumen.expect("summary");
     assert_eq!(resumen.tests, 2);
@@ -127,7 +127,7 @@ fn serial_failure_reporting_matches_python_counts() {
     assert!(fallo.text.contains("AssertionError"), "{}", fallo.text);
     assert_eq!(fallo.classname, "test_bad.TestBad");
     let xml = std::fs::read(&opts.junit).expect("junit");
-    let (resumen, _, _) = parse_bytes(&xml, 0.0, &BTreeSet::new());
+    let (resumen, _, _, _) = parse_bytes(&xml, 0.0, &BTreeSet::new());
     let resumen = resumen.expect("summary");
     assert_eq!(resumen.tests, 5);
     assert_eq!(resumen.fallidos, 4);
@@ -199,7 +199,7 @@ fn parallel_run_merges_counts_and_prints_traces() {
         outcome.output
     );
     let xml = std::fs::read(&opts.junit).expect("junit");
-    let (resumen, _, _) = parse_bytes(&xml, 0.0, &BTreeSet::new());
+    let (resumen, _, _, _) = parse_bytes(&xml, 0.0, &BTreeSet::new());
     let resumen = resumen.expect("summary");
     assert_eq!((resumen.tests, resumen.fallidos), (4, 1));
 
