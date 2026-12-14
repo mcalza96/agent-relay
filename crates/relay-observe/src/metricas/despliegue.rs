@@ -4,7 +4,8 @@ use super::fuentes::Fuentes;
 use super::mensajes::{AL_DUENO, DECISION};
 use super::{Medida, Ventana, SIN};
 use crate::observar::tokens::Puerto;
-use std::collections::{BTreeMap, BTreeSet};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 const RELEASES_REPO: &str = "mcalza96/agent-relay-releases";
@@ -305,4 +306,82 @@ pub fn m6_decisiones(f: &Fuentes, v: &Ventana) -> Medida {
         format!("fechas calendario de la ventana (n={cal}; con mensajes {})", por_dia.len()),
         v,
     )
+}
+
+/// One registered session to read (TOKENS-FUENTE-UNICA): the caller builds
+/// this from the session registry (live bindings, rotated sessions and the
+/// event-store table), so mailbox and role need no second source.
+#[derive(Debug, Clone)]
+pub struct SesionRegistro {
+    /// Session id in its harness store.
+    pub sesion: String,
+    /// `dev`, `pm` or `po` (lowercase, like the old sampler rows).
+    pub rol: String,
+    /// Mailbox owning the session (`None` for dev launches).
+    pub buzon: Option<String>,
+    /// Harness owning the store (`opencode` or `claude`).
+    pub harness: String,
+}
+
+/// Incremental cache of joined token rows behind one [`LectorTokens`]
+/// (TOKENS-FUENTE-UNICA): every panel window filters the same rows by time.
+///
+/// Each refresh reads only what is new — the opencode port by timestamp
+/// cursor, the claude port by file offset behind its own cache — and the
+/// rows already read stay cached, keyed by `(harness, session, row id)`,
+/// so a boundary re-read never double counts. Summing stays with the
+/// caller: this cache only reads and joins, never estimates.
+#[derive(Debug, Default)]
+pub struct CacheTokens {
+    /// `(harness, session)` to newest message time already read.
+    cursores: HashMap<(String, String), f64>,
+    /// `(harness, session, row id)` to `[ts, row]` payload pairs.
+    filas: HashMap<(String, String, String), (f64, Value)>,
+}
+
+impl CacheTokens {
+    /// Empty cache: the first refresh reads every registered session whole.
+    #[must_use]
+    pub fn nuevo() -> Self {
+        Self::default()
+    }
+
+    /// Refreshes through `lector` over its registry entries and answers
+    /// every cached row as `[ts, row]` payload pairs, oldest first. `row`
+    /// carries `sesion`, `rol`, `buzon` (null for devs), `harness`,
+    /// `modelo` (null when the store names none) and the flat
+    /// `entrada`/`cache`/`salida` trio.
+    pub fn refrescar(&mut self, lector: &LectorTokens, registro: &[SesionRegistro]) -> Vec<Value> {
+        for entrada in registro {
+            let clave = (lector.harness.to_string(), entrada.sesion.clone());
+            let desde = self.cursores.get(&clave).copied();
+            let mut max = desde.unwrap_or(f64::NEG_INFINITY);
+            for m in lector.puerto.mensajes(&entrada.sesion, desde) {
+                max = max.max(m.ts);
+                let fila = json!({
+                    "sesion": m.sesion,
+                    "rol": entrada.rol,
+                    "buzon": entrada.buzon.clone().map_or(Value::Null, Value::from),
+                    "harness": lector.harness,
+                    "modelo": m.modelo.map_or(Value::Null, Value::from),
+                    "entrada": m.entrada, "cache": m.cache, "salida": m.salida,
+                });
+                self.filas
+                    .insert((clave.0.clone(), clave.1.clone(), m.id), (m.ts, fila));
+            }
+            if max.is_finite() {
+                self.cursores.insert(clave, max);
+            }
+        }
+        let mut pares: Vec<(f64, Value)> =
+            self.filas.values().map(|(t, f)| (*t, f.clone())).collect();
+        pares.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        pares.into_iter().map(|(t, f)| json!([t, f])).collect()
+    }
+
+    /// Oldest cached row time, or `None` without rows (coverage floor).
+    #[must_use]
+    pub fn desde_min(&self) -> Option<f64> {
+        self.filas.values().map(|(t, _)| *t).reduce(f64::min)
+    }
 }

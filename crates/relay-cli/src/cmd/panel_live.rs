@@ -11,14 +11,18 @@
 //! refresh with `--json`; `--refrescos N` stops after N refreshes.
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use relay_harness::fuente_tokens::{opencode_messages, ClaudeReader};
 use relay_harness::sesion::ObservarSesion;
+use relay_observe::metricas::despliegue::{CacheTokens, LectorTokens, SesionRegistro};
+use relay_observe::observar::tokens::{FilaMensaje, Puerto, Totales};
 use relay_observe::panel::summary::{ahora_vivo, foto_maquina};
 use relay_observe::panel::views::render_global;
 use relay_observe::pulso::foto::foto;
@@ -41,21 +45,22 @@ const GATE_CONCURRENCY_DEFAULT: i64 = 2;
 const DAY_S: f64 = 86_400.0;
 
 /// One tailed log: only the sources the global view draws (session and
-/// model counts from `metricas`, token costs from `tokens`). Gate results
+/// model counts from `metricas`). Token costs come from the harness stores
+/// through the token readers below, never from a log tail. Gate results
 /// are events in `eventos.db`, read per photo (see `gate_events`).
 ///
-/// `keep` lists the only row fields the photo reads (`pulso::foto`,
-/// `pulso::tokens`, `pulso::enriquece`): everything else (tool histograms,
-/// raw failure dumps, Tariff tables, …) is dropped at parse time so the
-/// tails retain a projection instead of the whole log row. The global view
-/// is unchanged: the photo only ever reads the kept fields.
+/// `keep` lists the only row fields the photo reads (`pulso::foto`):
+/// everything else (tool histograms, raw failure dumps, Tariff tables, …)
+/// is dropped at parse time so the tails retain a projection instead of
+/// the whole log row. The global view is unchanged: the photo only ever
+/// reads the kept fields.
 #[derive(Clone, Copy)]
 struct Spec {
     name: &'static str,
     path: &'static str,
     /// Stamp field of the jsonl rows.
     stamp: &'static str,
-    /// Keeps the month history (metricas and tokens feed the month view).
+    /// Keeps the month history (metricas feeds the month view).
     month: bool,
     /// Row fields the photo reads; any other field is dropped on parse.
     keep: &'static [&'static str],
@@ -80,37 +85,26 @@ const GATE_KEEP: &[&str] = &[
     "duracion_s",
 ];
 
-const SOURCES: [Spec; 2] = [
-    Spec {
-        name: "metricas",
-        path: ".sesiones/metricas.jsonl",
-        stamp: "fin",
-        month: true,
-        keep: &[
-            "rol",
-            "buzon",
-            "harness",
-            "duracion_s",
-            "gen_ai.request.model",
-            "gen_ai.conversation.id",
-            "gen_ai.usage.input_tokens",
-            "gen_ai.usage.cache_read.input_tokens",
-            "gen_ai.usage.output_tokens",
-        ],
-    },
-    Spec {
-        name: "tokens",
-        path: ".sesiones/tokens.jsonl",
-        stamp: "ts",
-        month: true,
-        keep: &[
-            "rol", "modelo", "sesion", "buzon", "harness", "tokens", "hueco", "desde", "hasta",
-        ],
-    },
-];
+const SOURCES: [Spec; 1] = [Spec {
+    name: "metricas",
+    path: ".sesiones/metricas.jsonl",
+    stamp: "fin",
+    month: true,
+    keep: &[
+        "rol",
+        "buzon",
+        "harness",
+        "duracion_s",
+        "gen_ai.request.model",
+        "gen_ai.conversation.id",
+        "gen_ai.usage.input_tokens",
+        "gen_ai.usage.cache_read.input_tokens",
+        "gen_ai.usage.output_tokens",
+    ],
+}];
 
 /// Sources whose coverage the photo reports.
-const COVERED: [&str; 3] = ["gates", "metricas", "tokens"];
+const COVERED: [&str; 2] = ["gates", "metricas"];
 
 /// Gate events of the gestion at or after `floor`, as the old tail shaped
 /// them: `[ts, kept-row]` pairs plus the coverage entry (`ausente` when no
@@ -438,6 +432,179 @@ fn read_state(gestion: &Path) -> State {
     }
 }
 
+// ---------------------------------------------------------------- token source
+
+/// The opencode token port: totals and message rows from the store,
+/// read-only. A missing store reads blind (the panel then says so).
+struct PuertoOpencode {
+    tienda: Option<relay_harness::sesion::Opencode>,
+}
+
+impl Puerto for PuertoOpencode {
+    fn totales(&self, sid: &str) -> Option<Totales> {
+        let t = self.tienda.as_ref()?.totales_sesion(sid)?;
+        Some(Totales {
+            entrada: t.get("entrada").and_then(Value::as_i64)?,
+            cache: t.get("cache").and_then(Value::as_i64)?,
+            salida: t.get("salida").and_then(Value::as_i64)?,
+        })
+    }
+
+    fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
+        let Some(tienda) = self.tienda.as_ref() else {
+            return Vec::new();
+        };
+        opencode_messages(tienda.ruta(), sid, desde_s.map(|s| (s * 1000.0) as i64))
+            .into_iter()
+            .map(|m| FilaMensaje {
+                id: m.id,
+                ts: m.ts,
+                sesion: m.session,
+                modelo: m.model,
+                entrada: m.input,
+                cache: m.cache,
+                salida: m.output,
+            })
+            .collect()
+    }
+
+    fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
+        false
+    }
+}
+
+/// The claude token port: message rows from `~/.claude/projects`, through
+/// the offset-incremental [`ClaudeReader`]. The reader caches parsed rows,
+/// so a refresh only parses appended bytes.
+struct PuertoClaude {
+    lector: RefCell<ClaudeReader>,
+}
+
+impl Puerto for PuertoClaude {
+    fn totales(&self, _sid: &str) -> Option<Totales> {
+        None
+    }
+
+    fn mensajes(&self, sid: &str, _desde_s: Option<f64>) -> Vec<FilaMensaje> {
+        self.lector
+            .borrow_mut()
+            .mensajes(&BTreeSet::from([sid.to_string()]))
+            .into_iter()
+            .map(|m| FilaMensaje {
+                id: m.id,
+                ts: m.ts,
+                sesion: m.session,
+                modelo: m.model,
+                entrada: m.input,
+                cache: m.cache,
+                salida: m.output,
+            })
+            .collect()
+    }
+
+    fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
+        false
+    }
+}
+
+/// The harness of a binding, or opencode for the legacy blank cards.
+fn harness_de(entrada: &Value) -> String {
+    entrada
+        .get("harness")
+        .and_then(Value::as_str)
+        .filter(|h| !h.is_empty())
+        .unwrap_or("opencode")
+        .to_string()
+}
+
+/// Every session the panel reads (TOKENS-FUENTE-UNICA): live mailbox
+/// bindings first, then the sessions a rotation left behind (same mailbox,
+/// old id, still history), then the event-store table (dev launches and
+/// the legacy backfill). Deduped by `(session, role)`: one registry row
+/// owns each message, so no twin can appear downstream.
+fn registro_sesiones(gestion: &Path, po: &str) -> Vec<SesionRegistro> {
+    let inbox = gestion.join("inbox");
+    let mut fuera: Vec<SesionRegistro> = Vec::new();
+    let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut push = |sesion: &str, rol: &str, buzon: Option<&str>, harness: &str| {
+        if !sesion.is_empty() && vistos.insert((sesion.to_string(), rol.to_string())) {
+            fuera.push(SesionRegistro {
+                sesion: sesion.to_string(),
+                rol: rol.to_string(),
+                buzon: buzon.map(str::to_string),
+                harness: if harness.is_empty() {
+                    "opencode".to_string()
+                } else {
+                    harness.to_string()
+                },
+            });
+        }
+    };
+    if let Ok(registros) = relay_harness::sesiones::load(&inbox) {
+        let mut buzones: Vec<&String> = registros.keys().collect();
+        buzones.sort();
+        for buzon in buzones {
+            let entrada = &registros[buzon];
+            if relay_harness::sesiones::truthy(entrada.get("creating")) {
+                continue;
+            }
+            let (Some(sid), rol) = (
+                relay_harness::sesiones::entry_id(entrada),
+                if buzon == po { "po" } else { "pm" },
+            ) else {
+                continue;
+            };
+            push(sid, rol, Some(buzon), &harness_de(entrada));
+        }
+    }
+    if let Ok(texto) = std::fs::read_to_string(inbox.join(relay_harness::sesiones::EVENT_LOG)) {
+        for linea in texto.lines() {
+            let Ok(ev) = serde_json::from_str::<relay_harness::sesiones::SessionEvent>(linea)
+            else {
+                continue;
+            };
+            if let relay_harness::sesiones::SessionEvent::Rotated {
+                buzon,
+                previous,
+                harness,
+                ..
+            } = ev
+            {
+                push(
+                    &previous,
+                    if buzon == po { "po" } else { "pm" },
+                    Some(&buzon),
+                    &harness,
+                );
+            }
+        }
+    }
+    if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&inbox)) {
+        for fila in relay_log::consultas::sesiones_todas(Some(&base), gestion) {
+            let (Some(sid), Some(rol)) = (
+                fila.get("sesion").and_then(Value::as_str),
+                fila.get("rol").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            push(
+                sid,
+                rol,
+                fila.get("buzon").and_then(Value::as_str),
+                fila.get("harness").and_then(Value::as_str).unwrap_or(""),
+            );
+        }
+    }
+    fuera.sort_by(|a, b| {
+        (a.buzon.clone().unwrap_or_default(), &a.rol, &a.sesion).cmp(&(
+            b.buzon.clone().unwrap_or_default(),
+            &b.rol,
+            &b.sesion,
+        ))
+    });
+    fuera
+}
+
 // ---------------------------------------------------------------- mailboxes
 
 /// Per mailbox: its mtime and `(sent epoch, unread)` of each message.
@@ -532,6 +699,10 @@ struct Pulse {
     prices: Value,
     stuck_min: f64,
     gate_cap_s: f64,
+    puerto_opencode: PuertoOpencode,
+    puerto_claude: PuertoClaude,
+    cache_opencode: CacheTokens,
+    cache_claude: CacheTokens,
 }
 
 /// Provider tariffs for one project: its gestion config, then its repo,
@@ -585,6 +756,14 @@ impl Pulse {
             prices,
             stuck_min: config.topes.dp_atasco_min,
             gate_cap_s: config.topes.gate_tope_s,
+            puerto_opencode: PuertoOpencode {
+                tienda: relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema),
+            },
+            puerto_claude: PuertoClaude {
+                lector: RefCell::new(ClaudeReader::en(home.join(".claude/projects"))),
+            },
+            cache_opencode: CacheTokens::nuevo(),
+            cache_claude: CacheTokens::nuevo(),
         }
     }
 
@@ -700,22 +879,56 @@ impl Pulse {
             &observar,
         );
 
-        let pairs = |evs: &[(f64, Value)]| -> Vec<Value> {
-            evs.iter().map(|(t, e)| json!([t, e])).collect()
+        // Single token source (TOKENS-FUENTE-UNICA): one reader per harness
+        // behind its port, joined with the session registry. Every window
+        // filters these same rows by time; the samples log is not read.
+        let inbox = self.gestion.join("inbox");
+        let po = relay_engine::avisos_real::buzon_de_rol(&inbox, "po")
+            .unwrap_or_else(|| "PO".to_string());
+        let registro = registro_sesiones(&self.gestion, &po);
+        let (mut reg_open, mut reg_claude): (Vec<SesionRegistro>, Vec<SesionRegistro>) =
+            (Vec::new(), Vec::new());
+        for entrada in registro {
+            if entrada.harness == "claude" {
+                reg_claude.push(entrada);
+            } else {
+                reg_open.push(entrada);
+            }
+        }
+        let lector_open = LectorTokens {
+            harness: "opencode",
+            puerto: &self.puerto_opencode,
         };
-        let mut pm_models = Map::new();
+        let lector_claude = LectorTokens {
+            harness: "claude",
+            puerto: &self.puerto_claude,
+        };
+        let mut tokens = self.cache_opencode.refrescar(&lector_open, &reg_open);
+        tokens.extend(self.cache_claude.refrescar(&lector_claude, &reg_claude));
+        tokens.sort_by(|a, b| {
+            let (ta, tb) = (
+                a.get(0).and_then(Value::as_f64).unwrap_or(0.0),
+                b.get(0).and_then(Value::as_f64).unwrap_or(0.0),
+            );
+            ta.partial_cmp(&tb).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let tienda_ok = self
+            .puerto_opencode
+            .tienda
+            .as_ref()
+            .is_some_and(|t| t.ruta().is_file());
+        let claude_ok = self.puerto_claude.lector.borrow().raiz().is_dir();
+        let tokens_ausente = !(tienda_ok || claude_ok);
+        let tokens_desde = self
+            .cache_opencode
+            .desde_min()
+            .into_iter()
+            .chain(self.cache_claude.desde_min())
+            .reduce(f64::min)
+            .map_or(Value::Null, Value::from);
         let mut dev_metrics = Vec::new();
         for (t, ev) in self.events("metricas") {
             match ev.get("rol").and_then(Value::as_str) {
-                Some("pm") => {
-                    let model = ev.get("gen_ai.request.model").and_then(Value::as_str);
-                    let sid = ev.get("gen_ai.conversation.id").and_then(Value::as_str);
-                    if let (Some(m), Some(s)) = (model, sid) {
-                        if !m.is_empty() && !s.is_empty() {
-                            pm_models.insert(s.to_string(), Value::from(m));
-                        }
-                    }
-                }
                 Some(r) if r != "dev" => {}
                 _ => {
                     let mut copy = ev.clone();
@@ -727,17 +940,14 @@ impl Pulse {
                 }
             }
         }
-        let tokens_all = self.events("tokens");
-        let tokens: Vec<Value> = tokens_all
-            .iter()
-            .filter(|(t, _)| *t >= since && *t <= clock.now)
-            .map(|(t, e)| json!([t, e]))
-            .collect();
-        let tokens_tail = self.tails.iter().find(|t| t.spec.name == "tokens");
         let mut coverage = Map::new();
         for t in self.tails.iter().filter(|t| COVERED.contains(&t.spec.name)) {
             coverage.insert(t.spec.name.to_string(), t.coverage());
         }
+        coverage.insert(
+            "tokens".to_string(),
+            json!({"ausente": tokens_ausente, "desde": tokens_desde, "rotas": 0}),
+        );
         let (gate_pairs, gate_coverage) = gate_events(&self.gestion, since);
         coverage.insert("gates".to_string(), gate_coverage);
         let mut payload = json!({
@@ -755,11 +965,9 @@ impl Pulse {
             "precios": self.prices,
             "gates": gate_pairs,
             "metricas_dev": dev_metrics,
-            "pm_modelos": pm_models,
             "tokens": tokens,
-            "tokens_mes": pairs(tokens_all),
-            "tokens_ausente": tokens_tail.is_none_or(|t| t.absent),
-            "tokens_desde": tokens_tail.map(|t| t.coverage()["desde"].clone()),
+            "tokens_ausente": tokens_ausente,
+            "tokens_desde": tokens_desde,
             "cobertura_fuentes": coverage,
             "abiertas": self.state.open,
             "pedidos": self.state.requests,
@@ -1371,5 +1579,83 @@ mod tests {
     fn local_stamps_with_offset_parse() {
         assert_eq!(epoca_de("2026-12-08 20:30 -0300"), Some(1_796_772_600.0));
         assert_eq!(epoca_de("2026-12-08 20:30:05 -0300"), Some(1_796_772_605.0));
+    }
+
+    #[test]
+    fn registry_joins_live_rotated_and_table_sessions_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let gestion = dir.path();
+        let inbox = gestion.join("inbox");
+        std::fs::create_dir_all(&inbox).expect("mkdir");
+        // Live bindings: PM and PO cards, plus a creating card (never a row).
+        std::fs::write(
+            inbox.join(".pm-sessions.json"),
+            r#"{"PM-a": {"id": "ses-pm", "harness": "opencode"},
+                "PO": {"id": "ses-po", "harness": "claude"},
+                "PM-nueva": {"id": "ses-x", "creating": true}}"#,
+        )
+        .expect("write");
+        // A rotation left history behind under the old id.
+        std::fs::write(
+            inbox.join(".pm-sesiones.jsonl"),
+            "{\"event\":\"Rotated\",\"buzon\":\"PM-a\",\"previous\":\"ses-vieja\",\
+             \"next\":\"ses-pm\",\"harness\":\"opencode\",\"at\":\"t\"}\n",
+        )
+        .expect("write");
+        // The event-store table carries the dev launch (mailbox-less).
+        let db = inbox.join(".relay").join("eventos.db");
+        std::fs::create_dir_all(db.parent().unwrap()).expect("mkdir");
+        let base = relay_log::conectar(&db).expect("db");
+        relay_log::sesiones::registrar(
+            &base,
+            "dev",
+            "hash",
+            None,
+            "opencode",
+            "ses-dev",
+            "2026-11-30T10:00:00-03:00",
+        )
+        .expect("registrar");
+        drop(base);
+        let reg = registro_sesiones(gestion, "PO");
+        let clave = |e: &SesionRegistro| {
+            (
+                e.sesion.clone(),
+                e.rol.clone(),
+                e.buzon.clone(),
+                e.harness.clone(),
+            )
+        };
+        let claves: Vec<_> = reg.iter().map(clave).collect();
+        assert_eq!(
+            claves,
+            vec![
+                (
+                    "ses-dev".to_string(),
+                    "dev".to_string(),
+                    None,
+                    "opencode".to_string()
+                ),
+                (
+                    "ses-pm".to_string(),
+                    "pm".to_string(),
+                    Some("PM-a".to_string()),
+                    "opencode".to_string()
+                ),
+                (
+                    "ses-vieja".to_string(),
+                    "pm".to_string(),
+                    Some("PM-a".to_string()),
+                    "opencode".to_string()
+                ),
+                (
+                    "ses-po".to_string(),
+                    "po".to_string(),
+                    Some("PO".to_string()),
+                    "claude".to_string()
+                ),
+            ],
+            "{claves:?}"
+        );
     }
 }

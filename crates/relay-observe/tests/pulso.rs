@@ -14,8 +14,8 @@ fn base(ahora: f64, hoy: f64) -> Value {
         "tz_offset_s": 0.0, "ventana_infra_s": 1800.0,
         "gates": [], "abiertas": [], "pedidos": [], "por_lanzar": [],
         "lanzamientos": {}, "aprobaciones": [], "wakes": [], "ticks": [],
-        "costo": [], "metricas_dev": [], "tokens": [], "tokens_mes": [],
-        "pm_modelos": {}, "precios": {},
+        "costo": [], "metricas_dev": [], "tokens": [],
+        "precios": {},
         "inicio_mes_ts": hoy, "inicio_anterior_ts": hoy - 86400.0 * 30.0,
         "tokens_ausente": true, "tokens_desde": Value::Null,
         "cobertura_fuentes": {}, "buzones_edad": {}, "lineas_edad": {},
@@ -24,6 +24,19 @@ fn base(ahora: f64, hoy: f64) -> Value {
         "muestra": {"ciego": true},
         "atasco_min": 15.0, "quiet_min": 30.0, "tope_s": 900.0,
     })
+}
+
+fn fila_tokens(
+    rol: &str,
+    buzon: Option<&str>,
+    modelo: Option<&str>,
+    entrada: i64,
+    cache: i64,
+    salida: i64,
+) -> Value {
+    json!({"rol": rol, "buzon": buzon, "harness": "h-x",
+           "sesion": "s1", "modelo": modelo,
+           "entrada": entrada, "cache": cache, "salida": salida})
 }
 
 fn row(etapa: &str, resultado: &str) -> Value {
@@ -188,9 +201,10 @@ fn lines_aggregate_launches_and_tokens() {
     let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
     let mut p = base(ahora, hoy);
     p["lanzamientos"] = json!({"L1": {"ts": 1_000_100.0, "pm": "PM-a", "ticket": "T1"}});
-    p["metricas_dev"] = json!([[1_000_200.0, {
-        "gen_ai.usage.input_tokens": 100, "gen_ai.usage.cache_read.input_tokens": 900,
-        "gen_ai.usage.output_tokens": 0, "buzon": "PM-a"}]]);
+    p["tokens"] = json!([[
+        1_000_200.0,
+        fila_tokens("dev", Some("PM-a"), Some("m-x"), 100, 900, 0)
+    ]]);
     let filas = enriquece::lineas(&p)["hoy"].clone();
     let arr = filas.as_array().unwrap();
     let pm = arr.iter().find(|f| f["pm"] == "PM-a").unwrap();
@@ -218,21 +232,23 @@ fn token_summary_counts_and_cache_share() {
 }
 
 #[test]
-fn gap_sample_splits_and_unreliable_returns_none() {
-    let mut gap = json!({"hueco": true, "desde": 0.0, "hasta": 100.0});
-    gap["tokens"] = json!({"entrada": 100, "cache": 0, "salida": 0});
-    assert_eq!(
-        tokens::tokens_en_ventana(&gap, 0.0, 50.0, 0.0),
-        Some([50.0, 0.0, 0.0])
-    );
-    let mut bad = json!({"hueco": true, "desde": 100.0, "hasta": 100.0});
-    bad["tokens"] = json!({"entrada": 100, "cache": 0, "salida": 0});
-    assert_eq!(tokens::tokens_en_ventana(&bad, 0.0, 200.0, 0.0), None);
-    let full = json!({"tokens": {"entrada": 1, "cache": 2, "salida": 3}});
-    assert_eq!(
-        tokens::tokens_en_ventana(&full, 0.0, 50.0, 0.0),
-        Some([1.0, 2.0, 3.0])
-    );
+fn incomplete_rows_without_a_trio_never_count() {
+    let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
+    let mut p = base(ahora, hoy);
+    p["tokens"] = json!([
+        [
+            1_000_100.0,
+            fila_tokens("pm", Some("PM-a"), Some("m-x"), 10, 0, 0)
+        ],
+        [
+            1_000_200.0,
+            json!({"rol": "pm", "buzon": "PM-a", "sesion": "s1"})
+        ],
+    ]);
+    let s = tokens::seccion_tokens(&p);
+    let filas = s["roles"].as_array().unwrap();
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0]["hoy"]["tokens"], 10);
 }
 
 #[test]
@@ -241,10 +257,10 @@ fn blind_cost_without_tariff_never_zero() {
     let mut p = base(ahora, hoy);
     p["tokens_ausente"] = json!(false);
     p["tokens_desde"] = json!(hoy);
-    let sample = json!({"rol": "pm", "modelo": "m-x", "buzon": "PM-a", "harness": "h-x",
-        "sesion": "s1", "tokens": {"entrada": 10, "cache": 0, "salida": 0}});
-    p["tokens"] = json!([[1_000_100.0, sample.clone()]]);
-    p["tokens_mes"] = json!([[1_000_100.0, sample]]);
+    p["tokens"] = json!([[
+        1_000_100.0,
+        fila_tokens("pm", Some("PM-a"), Some("m-x"), 10, 0, 0)
+    ]]);
     let s = tokens::seccion_tokens(&p);
     let fila = &s["roles"].as_array().unwrap()[0];
     assert_eq!(fila["1h"]["costo_usd"], Value::Null);
@@ -400,4 +416,134 @@ fn stuck_thresholds_and_load_snapshot() {
     assert_eq!(ciega["cubierto"], false);
     assert_eq!(ciega["suites"], Value::Null);
     assert_eq!(ciega["registro"], "carga");
+}
+
+// TOKENS-FUENTE-UNICA: every window filters the same store rows.
+
+// One PM with today messages renders a single row with its model and USD
+// (never a `null` model row plus a blind twin).
+#[test]
+fn pm_with_today_messages_is_a_single_row_with_model_and_usd() {
+    let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
+    let mut p = base(ahora, hoy);
+    p["precios"] = json!({"m-x": {"entrada": 1.0, "cache": 0.5, "salida": 2.0}});
+    p["tokens_ausente"] = json!(false);
+    p["tokens_desde"] = json!(hoy);
+    p["tokens"] = json!([
+        [
+            1_007_000.0,
+            fila_tokens("pm", Some("PM-eje"), Some("m-x"), 100, 900, 0)
+        ],
+        [
+            1_007_100.0,
+            fila_tokens("pm", Some("PM-eje"), Some("m-x"), 0, 0, 100)
+        ],
+    ]);
+    let s = tokens::seccion_tokens(&p);
+    let filas = s["roles"].as_array().unwrap();
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    let fila = &filas[0];
+    assert_eq!(fila["rol"], "pm");
+    assert_eq!(fila["buzon"], "PM-eje");
+    assert_eq!(fila["modelo"], "m-x");
+    assert_eq!(fila["hoy"]["tokens"], 1100);
+    assert_eq!(fila["1h"]["tokens"], 1100);
+    assert_eq!(fila["mes"]["tokens"], 1100);
+    // (100*1 + 900*0.5 + 100*2) / 1e6.
+    assert_eq!(fila["hoy"]["costo_usd"], 0.00075);
+    assert_eq!(fila["mes"]["costo_usd"], 0.00075);
+    assert_eq!(fila["ciego"], false);
+}
+
+// A dev and the PO with today messages both show 1h and today.
+#[test]
+fn dev_and_po_with_today_messages_have_1h_and_today() {
+    let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
+    let mut p = base(ahora, hoy);
+    p["precios"] = json!({
+        "m-x": {"entrada": 1.0, "cache": 0.5, "salida": 2.0},
+        "m-y": {"entrada": 1.0, "cache": 0.5, "salida": 2.0},
+    });
+    p["tokens_ausente"] = json!(false);
+    p["tokens_desde"] = json!(hoy);
+    p["tokens"] = json!([
+        [1_007_000.0, fila_tokens("dev", None, Some("m-x"), 10, 0, 0)],
+        [
+            1_007_050.0,
+            fila_tokens("po", Some("PO"), Some("m-y"), 5, 0, 5)
+        ],
+    ]);
+    let s = tokens::seccion_tokens(&p);
+    let filas = s["roles"].as_array().unwrap();
+    assert_eq!(filas.len(), 2, "{filas:?}");
+    let dev = filas.iter().find(|f| f["rol"] == "dev").expect("dev");
+    assert_eq!(dev["buzon"], Value::Null);
+    assert_eq!(dev["1h"]["tokens"], 10);
+    assert_eq!(dev["hoy"]["tokens"], 10);
+    let po = filas.iter().find(|f| f["rol"] == "po").expect("po");
+    assert_eq!(po["buzon"], "PO");
+    assert_eq!(po["1h"]["tokens"], 10);
+    assert_eq!(po["hoy"]["tokens"], 10);
+}
+
+// The previous month window is computed from the same rows.
+#[test]
+fn previous_month_is_computed() {
+    let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
+    let mut p = base(ahora, hoy);
+    p["precios"] = json!({"m-x": {"entrada": 1.0, "cache": 0.5, "salida": 2.0}});
+    p["tokens_ausente"] = json!(false);
+    p["tokens_desde"] = json!(hoy - 86400.0 * 30.0);
+    p["tokens"] = json!([[
+        hoy - 1000.0,
+        fila_tokens("pm", Some("PM-a"), Some("m-x"), 100, 0, 0)
+    ],]);
+    let s = tokens::seccion_tokens(&p);
+    let filas = s["roles"].as_array().unwrap();
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    let fila = &filas[0];
+    assert_eq!(fila["1h"]["tokens"], Value::Null);
+    assert_eq!(fila["hoy"]["tokens"], Value::Null);
+    assert_eq!(fila["mes"]["tokens"], Value::Null);
+    assert_eq!(fila["anterior"]["tokens"], 100);
+    assert_eq!(fila["anterior"]["costo_usd"], 0.0001);
+}
+
+// One session on two models yields two rows with their model, never one
+// with `null`.
+#[test]
+fn session_with_two_models_yields_two_rows() {
+    let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
+    let mut p = base(ahora, hoy);
+    p["precios"] = json!({
+        "m-uno": {"entrada": 1.0, "cache": 0.5, "salida": 2.0},
+        "m-dos": {"entrada": 1.0, "cache": 0.5, "salida": 2.0},
+    });
+    p["tokens_ausente"] = json!(false);
+    p["tokens_desde"] = json!(hoy);
+    p["tokens"] = json!([
+        [
+            1_007_000.0,
+            fila_tokens("pm", Some("PM-a"), Some("m-uno"), 10, 0, 0)
+        ],
+        [
+            1_007_100.0,
+            fila_tokens("pm", Some("PM-a"), Some("m-dos"), 20, 0, 0)
+        ],
+    ]);
+    let s = tokens::seccion_tokens(&p);
+    let filas = s["roles"].as_array().unwrap();
+    assert_eq!(filas.len(), 2, "{filas:?}");
+    let modelos: Vec<&str> = filas
+        .iter()
+        .map(|f| f["modelo"].as_str().expect("model names the row"))
+        .collect();
+    assert!(
+        modelos.contains(&"m-uno") && modelos.contains(&"m-dos"),
+        "{filas:?}"
+    );
+    let uno = filas.iter().find(|f| f["modelo"] == "m-uno").unwrap();
+    assert_eq!(uno["hoy"]["tokens"], 10);
+    let dos = filas.iter().find(|f| f["modelo"] == "m-dos").unwrap();
+    assert_eq!(dos["hoy"]["tokens"], 20);
 }

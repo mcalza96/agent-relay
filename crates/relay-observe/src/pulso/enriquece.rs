@@ -9,7 +9,7 @@ pub use super::tokens::seccion_tokens;
 
 use super::foto::pares;
 use super::sellos::epocho;
-use super::tokens::{resumen_tokens, tokens_en_ventana};
+use super::tokens::resumen_tokens;
 use super::{num, redondea1, TRAMOS_CICLO};
 use serde_json::{json, Value};
 
@@ -21,18 +21,24 @@ fn trio_total(triples: &[[f64; 3]]) -> Option<Value> {
     resumen_tokens(&vals).get("total").cloned()
 }
 
-fn sesion_buzon(ev: &Value) -> Option<(Vec<f64>, String)> {
-    let vals = [
-        ev.get("gen_ai.usage.input_tokens")?,
-        ev.get("gen_ai.usage.cache_read.input_tokens")?,
-        ev.get("gen_ai.usage.output_tokens")?,
+/// One unified token row: mailbox, role, harness and trio (every line
+/// window reads these same store rows).
+fn fila_unica(ev: &Value) -> Option<(String, String, Option<String>, [f64; 3])> {
+    let trio = [
+        num(ev.get("entrada")?)?,
+        num(ev.get("cache")?)?,
+        num(ev.get("salida")?)?,
     ];
-    let trio: Vec<f64> = vals.iter().filter_map(|v| num(v)).collect();
-    if trio.len() != 3 || trio.iter().any(|x| x.fract() != 0.0) {
-        return None;
-    }
-    let buzon = ev.get("buzon").and_then(Value::as_str)?.to_string();
-    Some((trio, buzon))
+    Some((
+        ev.get("buzon").and_then(Value::as_str)?.to_string(),
+        ev.get("rol")
+            .and_then(Value::as_str)
+            .map_or_else(|| "dev".to_string(), |r| r.to_lowercase()),
+        ev.get("harness")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        trio,
+    ))
 }
 
 /// Per-PM lines: launches, relaunches, merges and tokens over drained data.
@@ -40,7 +46,6 @@ pub fn lineas(payload: &Value) -> Value {
     let ahora = payload.get("ahora_ts").and_then(num).unwrap_or(0.0);
     let una_h = payload.get("un_hora_ts").and_then(num).unwrap_or(0.0);
     let hoy = payload.get("hoy_ts").and_then(num).unwrap_or(0.0);
-    let tz = payload.get("tz_offset_s").and_then(num).unwrap_or(0.0);
     let lanz: Vec<(f64, Value)> = payload
         .get("lanzamientos")
         .and_then(Value::as_object)
@@ -80,17 +85,10 @@ pub fn lineas(payload: &Value) -> Value {
             pms.insert(pm.to_string());
         }
     }
-    let toks = pares(payload, "tokens");
-    for (_, ev) in &toks {
-        if let Some(b) = ev.get("buzon").and_then(Value::as_str) {
-            pms.insert(b.to_string());
-        }
-    }
-    for (_, ev) in pares(payload, "metricas_dev") {
-        if let Some((_, b)) = sesion_buzon(ev) {
-            if ahora - 86400.0 <= 0.0 || true {
-                pms.insert(b);
-            }
+    let unificadas = pares(payload, "tokens");
+    for (_, ev) in &unificadas {
+        if let Some((b, _, _, _)) = fila_unica(ev) {
+            pms.insert(b);
         }
     }
     let mut por_ticket: std::collections::HashMap<String, String> =
@@ -108,7 +106,6 @@ pub fn lineas(payload: &Value) -> Value {
         }
     }
     let gates = pares(payload, "gates");
-    let metricas = pares(payload, "metricas_dev");
     // Borrowed once outside the per-PM loop: one scan, no clone per mailbox.
     let wakes = pares(payload, "wakes");
     let cob = payload
@@ -138,21 +135,29 @@ pub fn lineas(payload: &Value) -> Value {
                         && e.get("retry").and_then(Value::as_i64).unwrap_or(0) > 0
                 })
                 .count();
-            let ses: Vec<[f64; 3]> = metricas
+            let en_ventana: Vec<(String, Option<String>, [f64; 3])> = unificadas
                 .iter()
                 .filter(|(t, _)| desde <= *t && *t <= ahora)
-                .filter_map(|(_, ev)| sesion_buzon(ev))
-                .filter(|(_, b)| b == &pm)
-                .map(|(trio, _)| [trio[0], trio[1], trio[2]])
+                .filter_map(|(_, ev)| fila_unica(ev))
+                .filter(|(b, _, _, _)| b == &pm)
+                .map(|(_, rol, harness, trio)| (rol, harness, trio))
                 .collect();
-            let tok_d = trio_total(&ses).unwrap_or(Value::Null);
-            let mues: Vec<[f64; 3]> = toks
-                .iter()
-                .filter(|(t, _)| desde <= *t && *t <= ahora)
-                .filter(|(_, ev)| ev.get("buzon").and_then(Value::as_str) == Some(&pm))
-                .filter_map(|(_, ev)| tokens_en_ventana(ev, desde, ahora, tz))
-                .collect();
-            let tok_p = trio_total(&mues).unwrap_or(Value::Null);
+            let tok_d = trio_total(
+                &en_ventana
+                    .iter()
+                    .filter(|(rol, _, _)| rol == "dev")
+                    .map(|(_, _, trio)| *trio)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or(Value::Null);
+            let tok_p = trio_total(
+                &en_ventana
+                    .iter()
+                    .filter(|(rol, _, _)| rol != "dev")
+                    .map(|(_, _, trio)| *trio)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or(Value::Null);
             let merges = gates
                 .iter()
                 .filter(|(t, _)| desde <= *t && *t <= ahora)
@@ -179,17 +184,10 @@ pub fn lineas(payload: &Value) -> Value {
                     }
                 })
                 .fold(None::<f64>, |a, b| Some(a.map_or(b, |x: f64| x.max(b))));
-            let harness = toks
+            let harness = unificadas
                 .iter()
-                .filter_map(|(_, ev)| {
-                    if ev.get("buzon").and_then(Value::as_str) == Some(pm.as_str()) {
-                        ev.get("harness").and_then(Value::as_str)
-                    } else {
-                        None
-                    }
-                })
-                .next()
-                .map(str::to_string);
+                .filter_map(|(_, ev)| fila_unica(ev))
+                .find_map(|(b, _, harness, _)| (b == pm).then_some(harness).flatten());
             let merges_n = merges as f64;
             let tok_por_merge = match (tok_d.as_f64(), merges_n) {
                 (Some(t), m) if m > 0.0 => Value::from((t / m).round() as i64),

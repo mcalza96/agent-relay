@@ -872,3 +872,89 @@ fn lista(dir: &Path) -> Vec<String> {
     }
     v
 }
+
+/// Single token source (TOKENS-FUENTE-UNICA): the cache joins registry rows
+/// with store messages, reads incrementally by cursor, and never double
+/// counts a boundary re-read.
+#[test]
+fn cache_tokens_joins_registry_and_reads_incrementally() {
+    use relay_observe::metricas::despliegue::{CacheTokens, SesionRegistro};
+    use relay_observe::observar::tokens::FilaMensaje;
+    use std::cell::RefCell;
+
+    struct PuertoMensajes {
+        filas: HashMap<String, Vec<FilaMensaje>>,
+        vistos: RefCell<Vec<(String, Option<f64>)>>,
+    }
+
+    impl Puerto for PuertoMensajes {
+        fn totales(&self, _sid: &str) -> Option<Totales> {
+            None
+        }
+
+        fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
+            false
+        }
+
+        fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
+            self.vistos.borrow_mut().push((sid.to_string(), desde_s));
+            self.filas
+                .get(sid)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|m| desde_s.is_none_or(|d| m.ts >= d))
+                .collect()
+        }
+    }
+
+    let fila = |id: &str, ts: f64, modelo: &str| FilaMensaje {
+        id: id.to_string(),
+        ts,
+        sesion: "s1".to_string(),
+        modelo: Some(modelo.to_string()),
+        entrada: 10,
+        cache: 0,
+        salida: 0,
+    };
+    let puerto = PuertoMensajes {
+        filas: HashMap::from([(
+            "s1".to_string(),
+            vec![fila("r1", 100.0, "m-x"), fila("r2", 200.0, "m-x")],
+        )]),
+        vistos: RefCell::new(Vec::new()),
+    };
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let registro = [SesionRegistro {
+        sesion: "s1".to_string(),
+        rol: "pm".to_string(),
+        buzon: Some("PM-a".to_string()),
+        harness: "opencode".to_string(),
+    }];
+    let mut cache = CacheTokens::nuevo();
+    let pares = cache.refrescar(&lector, &registro);
+    assert_eq!(pares.len(), 2, "{pares:?}");
+    assert_eq!(pares[0].get(0).and_then(|t| t.as_f64()), Some(100.0));
+    let fila0 = &pares[0][1];
+    assert_eq!(fila0["rol"], "pm");
+    assert_eq!(fila0["buzon"], "PM-a");
+    assert_eq!(fila0["harness"], "opencode");
+    assert_eq!(fila0["modelo"], "m-x");
+    assert_eq!(fila0["entrada"], 10);
+    assert_eq!(cache.desde_min(), Some(100.0));
+    // The second refresh passes the cursor and the boundary re-read merges
+    // by id instead of doubling.
+    assert_eq!(
+        puerto.vistos.borrow().as_slice(),
+        &[("s1".to_string(), None)]
+    );
+    let pares = cache.refrescar(&lector, &registro);
+    assert_eq!(pares.len(), 2, "{pares:?}");
+    assert_eq!(
+        puerto.vistos.borrow().as_slice(),
+        &[("s1".to_string(), None), ("s1".to_string(), Some(200.0)),]
+    );
+}
