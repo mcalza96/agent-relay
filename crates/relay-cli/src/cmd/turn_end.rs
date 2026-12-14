@@ -149,7 +149,6 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
     }
     let base = relay_log::conectar(&relay_log::ruta_db(inbox)).ok()?;
     let abiertas = relay_log::compromiso::abiertas_de(&base, para).ok()?;
-    let gestion = inbox.parent().unwrap_or(inbox);
     let po =
         relay_engine::avisos_real::buzon_de_rol(inbox, "po").unwrap_or_else(|| "PO".to_string());
     for e in abiertas.into_iter().filter(|e| e.objeto.is_some()) {
@@ -177,7 +176,7 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
         ) {
             continue;
         }
-        if tiene_trabajo(&base, gestion, objeto) {
+        if tiene_trabajo(&base, inbox, objeto) {
             continue;
         }
         let linea = crate::compromiso::line_for(inbox, &e);
@@ -191,36 +190,44 @@ pub fn por_compromiso(inbox: &std::path::Path, para: &str, activo: bool) -> Opti
     None
 }
 
-/// Running work for an obligation object, read from `eventos.db` only: a live
-/// request in the `recibos` table whose row status is still work, or a gate
-/// row in progress. The queue records (`.lanzar`, `.delivery`) never vote: a stale
-/// `.delivery` outlives the discard it shadows (DESCARTE-CIERRA-RECIBO), so a
+/// Running work for an obligation object: a live attempt still owned by
+/// someone else (a dev session running, a launcher order waiting for a
+/// slot inside its normal wait, or a gate row in progress). The queue
+/// records (`.lanzar`, `.delivery`) never vote alone: a stale `.delivery`
+/// outlives the discard it shadows (DESCARTE-CIERRA-RECIBO), so a
 /// discarded request with a `lanzado` delivery still pushes. A `delivered` or
 /// `blocked` row waits on the PM, so it never counts as running work.
+/// COMPROMISO-DEV-VIVO: a `lanzado` row only counts while its session still
+/// runs (the same liveness the launcher and the motor use for
+/// `sin-dev-vivo`), and a queued launcher order only counts inside its
+/// normal slot wait; a dead session without delivery pushes again.
 pub(crate) fn tiene_trabajo(
     base: &rusqlite::Connection,
-    gestion: &std::path::Path,
+    inbox: &std::path::Path,
     objeto: &str,
 ) -> bool {
     match objeto.split_once(':') {
-        Some(("ticket", id)) if !id.is_empty() => trabajo_para_ticket(base, gestion, id),
-        Some(("pr", n)) => n
-            .parse::<u64>()
-            .is_ok_and(|pr| trabajo_para_pr(base, gestion, pr)),
+        Some(("ticket", id)) if !id.is_empty() => trabajo_para_ticket(base, inbox, id),
+        Some(("pr", n)) => {
+            let gestion = inbox.parent().unwrap_or(inbox);
+            n.parse::<u64>()
+                .is_ok_and(|pr| trabajo_para_pr(base, gestion, pr))
+        }
         _ => false,
     }
 }
 
 /// A ticket has running work while a live row of one of its requests carries
-/// a work status, or the gate holds a live row for it. Liveness comes from
-/// [`relay_log::consultas::vivos`]; the row status from
+/// a work status with its session alive, while a launcher order waits for a
+/// slot inside its normal wait, or while the gate holds a live row for it.
+/// Liveness comes from [`relay_log::consultas::vivos`]; the row status from
 /// [`relay_log::consultas::estado_fila`] (the table vote, never the file
-/// fallback).
-fn trabajo_para_ticket(
-    base: &rusqlite::Connection,
-    gestion: &std::path::Path,
-    ticket: &str,
-) -> bool {
+/// fallback); the session liveness from
+/// [`relay_engine::efectos_motor::sesion_viva`] and the queue wait from
+/// [`relay_engine::efectos_motor::cola_con_espera_normal`], the same
+/// readings the launcher and the motor use.
+fn trabajo_para_ticket(base: &rusqlite::Connection, inbox: &std::path::Path, ticket: &str) -> bool {
+    let gestion = inbox.parent().unwrap_or(inbox);
     if relay_gate::cola_io::leer(gestion).is_ok_and(|filas| {
         filas.iter().any(|f| {
             f.ticket.as_deref() == Some(ticket)
@@ -232,11 +239,51 @@ fn trabajo_para_ticket(
     let Ok(vivos) = relay_log::consultas::vivos(base) else {
         return false;
     };
+    // COMPROMISO-DEV-VIVO: a launcher order waiting for a slot holds the
+    // turn while the wait is normal; the PM's launch is done.
+    if relay_engine::efectos_motor::cola_con_espera_normal(inbox, ticket) {
+        return true;
+    }
     let prefijo = format!("{ticket}--");
     vivos
         .iter()
         .filter(|id| id.starts_with(&prefijo))
-        .any(|id| relay_log::consultas::estado_fila(base, id).is_some_and(|s| recibo_corre(&s)))
+        .any(|id| {
+            let Some(estado) = relay_log::consultas::estado_fila(base, id) else {
+                return false;
+            };
+            if !recibo_corre(&estado) {
+                return false;
+            }
+            // A queued receipt alone never holds: only the launcher queue file
+            // inside its normal wait does (checked above), so a stale queue
+            // receipt past the wait pushes again.
+            if matches!(
+                relay_log::consultas::normalizar(&estado),
+                "queued" | "encolado"
+            ) {
+                return false;
+            }
+            // A launched attempt only holds while its session still runs; a
+            // dead session without delivery pushes again.
+            if matches!(estado.as_str(), "lanzado" | "launched" | "launching") {
+                return datos_recibo(base, id)
+                    .is_some_and(|datos| relay_engine::efectos_motor::sesion_viva(inbox, &datos));
+            }
+            true
+        })
+}
+
+/// Receipt document of `id` from the `recibos` table, if it parses.
+fn datos_recibo(base: &rusqlite::Connection, id: &str) -> Option<serde_json::Value> {
+    let texto: String = base
+        .query_row(
+            "SELECT datos FROM recibos WHERE id = ?1",
+            rusqlite::params![id],
+            |f| f.get(0),
+        )
+        .ok()?;
+    serde_json::from_str(&texto).ok()
 }
 
 /// A row status counts as running work unless it is final or it waits on the
@@ -491,13 +538,45 @@ mod tests {
 
     #[test]
     fn a_launched_pedido_in_the_db_is_running_work_for_its_ticket() {
+        // COMPROMISO-DEV-VIVO: a `lanzado` row only holds while its session
+        // still runs (numeric pid here, alive, through the same liveness
+        // the launcher and the motor use).
+        let dir = encargo_inbox("T-1", Some("ticket:T-1"));
+        let vivo = std::process::id() as i64;
+        fila_recibo(
+            &dir,
+            "T-1--PM-x--1",
+            serde_json::json!({"id": "T-1--PM-x--1", "ticket": "T-1", "status": "lanzado", "session": vivo}),
+            ".delivery",
+        );
+        assert_eq!(por_compromiso(dir.path(), "PM-x", false), None);
+    }
+
+    #[test]
+    fn a_launched_pedido_with_a_dead_session_pushes_again() {
+        // COMPROMISO-DEV-VIVO: the session died without delivering, so the
+        // commitment shows again instead of waiting on nobody.
         let dir = encargo_inbox("T-1", Some("ticket:T-1"));
         fila_recibo(
             &dir,
             "T-1--PM-x--1",
-            serde_json::json!({"id": "T-1--PM-x--1", "ticket": "T-1", "status": "lanzado"}),
+            serde_json::json!({"id": "T-1--PM-x--1", "ticket": "T-1", "status": "lanzado", "session": 2147483647i64}),
             ".delivery",
         );
+        assert_ticket_block(&por_compromiso(dir.path(), "PM-x", false));
+    }
+
+    #[test]
+    fn a_queued_launcher_order_holds_the_turn() {
+        // COMPROMISO-DEV-VIVO: a launcher queue order waiting for a slot
+        // holds the turn; the PM's launch is done.
+        let dir = encargo_inbox("T-1", Some("ticket:T-1"));
+        std::fs::create_dir_all(dir.path().join(".lanzar")).expect("cola");
+        std::fs::write(
+            dir.path().join(".lanzar").join("T-1--PM-x--1.json"),
+            r#"{"id":"T-1--PM-x--1","ticket":"T-1"}"#,
+        )
+        .expect("cola");
         assert_eq!(por_compromiso(dir.path(), "PM-x", false), None);
     }
 
