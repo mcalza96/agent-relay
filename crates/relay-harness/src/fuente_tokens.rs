@@ -12,13 +12,14 @@
 #![forbid(unsafe_code)]
 
 use rusqlite::{Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// One assistant message with its token trio and model.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MessageTokens {
     /// Row id for dedupe (`session_message.id`, `message.id` or claude `uuid`).
     pub id: String,
@@ -36,13 +37,7 @@ pub struct MessageTokens {
     pub output: i64,
 }
 
-/// Integer that is not a bool, or `None` (absent tokens are not zero).
-fn entero(valor: Option<&Value>) -> Option<i64> {
-    match valor {
-        Some(Value::Number(n)) => n.as_i64(),
-        _ => None,
-    }
-}
+use crate::detalle::entero;
 
 /// `(input, cache.read, output)` of a token map, or `None` without a
 /// complete integer trio.
@@ -82,11 +77,29 @@ pub fn opencode_messages(db: &Path, sid: &str, since_ms: Option<i64>) -> Vec<Mes
     let Ok(base) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
         return Vec::new();
     };
-    let nuevos = mensajes_nuevos(&base, sid, since_ms);
+    let nuevos = table_messages(
+        &base,
+        sid,
+        since_ms,
+        "message",
+        RoleFilter {
+            sql: "",
+            in_data: true,
+        },
+    );
     if !nuevos.is_empty() {
         return nuevos;
     }
-    mensajes_viejos(&base, sid, since_ms)
+    table_messages(
+        &base,
+        sid,
+        since_ms,
+        "session_message",
+        RoleFilter {
+            sql: " and type = 'assistant'",
+            in_data: false,
+        },
+    )
 }
 
 fn entero_o_texto(valor: rusqlite::types::Value) -> String {
@@ -99,12 +112,31 @@ fn entero_o_texto(valor: rusqlite::types::Value) -> String {
     }
 }
 
-/// Assistant rows of the new `message` tables with per-message tokens.
-fn mensajes_nuevos(base: &Connection, sid: &str, since_ms: Option<i64>) -> Vec<MessageTokens> {
+/// Role filter of one store family: the SQL predicate plus where the
+/// assistant check lives. Old mirror rows carry no `role` field, so the SQL
+/// predicate filters them; new rows carry it in `data`, so Rust filters them.
+struct RoleFilter {
+    /// SQL predicate over the message table (`""` or `" and type = 'assistant'"`).
+    sql: &'static str,
+    /// Whether to require `data.role == "assistant"` in Rust.
+    in_data: bool,
+}
+
+/// Assistant rows of `table` with per-message tokens: the single query
+/// behind both store families. The model falls back from the new shape to
+/// the old one; each family only populates its own, so the first hit wins.
+fn table_messages(
+    base: &Connection,
+    sid: &str,
+    since_ms: Option<i64>,
+    table: &str,
+    role: RoleFilter,
+) -> Vec<MessageTokens> {
     let filtro = since_ms.map_or(String::new(), |_| " and time_created >= ?2".to_string());
     let sql = format!(
-        "select id, time_created, data from message \
-         where session_id = ?1{filtro} order by time_created, id"
+        "select id, time_created, data from {table} \
+         where session_id = ?1{rol}{filtro} order by time_created, id",
+        rol = role.sql,
     );
     let mut consulta = match base.prepare(&sql) {
         Ok(q) => q,
@@ -128,7 +160,7 @@ fn mensajes_nuevos(base: &Connection, sid: &str, since_ms: Option<i64>) -> Vec<M
         .iter()
         .filter_map(|(id, creado, datos)| {
             let d: Value = serde_json::from_str(datos).ok()?;
-            if d.get("role").and_then(Value::as_str) != Some("assistant") {
+            if role.in_data && d.get("role").and_then(Value::as_str) != Some("assistant") {
                 return None;
             }
             let (input, cache, output) = trio(d.get("tokens").unwrap_or(&Value::Null))?;
@@ -136,50 +168,7 @@ fn mensajes_nuevos(base: &Connection, sid: &str, since_ms: Option<i64>) -> Vec<M
                 id: id.clone(),
                 ts: (*creado as f64) / 1000.0,
                 session: sid.to_string(),
-                model: modelo_opencode_nuevo(&d),
-                input,
-                cache,
-                output,
-            })
-        })
-        .collect()
-}
-
-/// Assistant rows of the old `session_message` mirror with per-message tokens.
-fn mensajes_viejos(base: &Connection, sid: &str, since_ms: Option<i64>) -> Vec<MessageTokens> {
-    let filtro = since_ms.map_or(String::new(), |_| " and time_created >= ?2".to_string());
-    let sql = format!(
-        "select id, time_created, data from session_message \
-         where session_id = ?1 and type = 'assistant'{filtro} order by time_created, id"
-    );
-    let mut consulta = match base.prepare(&sql) {
-        Ok(q) => q,
-        Err(_) => return Vec::new(),
-    };
-    let filas: Vec<(String, i64, String)> = match since_ms {
-        Some(desde) => consulta
-            .query_map(rusqlite::params![sid, desde], |f| {
-                Ok((entero_o_texto(f.get(0)?), f.get(1)?, f.get(2)?))
-            })
-            .map(|rs| rs.filter_map(Result::ok).collect())
-            .unwrap_or_default(),
-        None => consulta
-            .query_map([sid], |f| {
-                Ok((entero_o_texto(f.get(0)?), f.get(1)?, f.get(2)?))
-            })
-            .map(|rs| rs.filter_map(Result::ok).collect())
-            .unwrap_or_default(),
-    };
-    filas
-        .iter()
-        .filter_map(|(id, creado, datos)| {
-            let d: Value = serde_json::from_str(datos).ok()?;
-            let (input, cache, output) = trio(d.get("tokens").unwrap_or(&Value::Null))?;
-            Some(MessageTokens {
-                id: id.clone(),
-                ts: (*creado as f64) / 1000.0,
-                session: sid.to_string(),
-                model: modelo_opencode_viejo(&d),
+                model: modelo_opencode_nuevo(&d).or_else(|| modelo_opencode_viejo(&d)),
                 input,
                 cache,
                 output,
@@ -251,18 +240,54 @@ fn linea_claude(linea: &str) -> Option<MessageTokens> {
 /// Parsed rows of one claude project file, with its read cursor.
 struct ArchivoClaude {
     len: u64,
+    /// Last seen mtime: a same-size file with a new mtime was rewritten in
+    /// place, so it is re-read whole instead of skipped.
+    mtime: Option<(i64, u32)>,
     resto: String,
     filas: Vec<MessageTokens>,
+}
+
+/// File mtime as `(seconds, nanos)` since the epoch, or `None` when the
+/// clock refuses to answer (then the file is always re-read: never skipped).
+fn mtime_of(meta: &std::fs::Metadata) -> Option<(i64, u32)> {
+    meta.modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| (d.as_secs() as i64, d.subsec_nanos()))
+}
+
+/// One cached file in the disk format (paths are relative to the root).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedFile {
+    len: u64,
+    mtime: Option<(i64, u32)>,
+    resto: String,
+    filas: Vec<MessageTokens>,
+}
+
+/// Disk format of the claude cursor: the offset and mtime per file plus the
+/// rows already aggregated, so a new process only reads what grew.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DiskCache {
+    v: u32,
+    files: HashMap<String, CachedFile>,
 }
 
 /// Claude message reader over `~/.claude/projects` (TOKENS-FUENTE-UNICA).
 ///
 /// Reads each `.jsonl` file incrementally: only the bytes appended since
 /// the last refresh are parsed, and the rows parsed so far stay cached.
-/// A shrunk file (rotation) is re-read from the start.
+/// A shrunk file (rotation) or a same-size file with a new mtime (in-place
+/// rewrite) is re-read from the start.
+///
+/// The cursor and the rows survive the process through [`ClaudeReader::save`]
+/// / [`ClaudeReader::with_cache`] under the gestion's `.relay/`, so a new
+/// process only stats the tree and parses what grew.
 pub struct ClaudeReader {
     raiz: PathBuf,
     archivos: HashMap<PathBuf, ArchivoClaude>,
+    dirty: bool,
 }
 
 impl ClaudeReader {
@@ -272,6 +297,88 @@ impl ClaudeReader {
         Self {
             raiz: raiz.into(),
             archivos: HashMap::new(),
+            dirty: false,
+        }
+    }
+
+    /// Reader over `raiz` with the disk cursor at `cache` restored: files
+    /// whose size and mtime still match are never re-read. A missing or
+    /// corrupt cache reads as an empty reader (cold start), never an error.
+    #[must_use]
+    pub fn with_cache(raiz: impl Into<PathBuf>, cache: &Path) -> Self {
+        let raiz = raiz.into();
+        let mut lector = Self::en(raiz.clone());
+        let Ok(texto) = std::fs::read_to_string(cache) else {
+            return lector;
+        };
+        let Ok(disco): Result<DiskCache, _> = serde_json::from_str(&texto) else {
+            return lector;
+        };
+        if disco.v != 1 {
+            return lector;
+        }
+        for (rel, guardado) in disco.files {
+            let ruta = raiz.join(rel);
+            lector.archivos.insert(
+                ruta,
+                ArchivoClaude {
+                    len: guardado.len,
+                    mtime: guardado.mtime,
+                    resto: guardado.resto,
+                    filas: guardado.filas,
+                },
+            );
+        }
+        lector
+    }
+
+    /// Whether any file grew since the last [`ClaudeReader::save`].
+    #[must_use]
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// Persists the cursor (offset and mtime per file) and the aggregated
+    /// rows at `cache` (best effort: a cache write never fails the panel).
+    /// A clean reader skips the write; a successful write clears the flag.
+    pub fn save(&mut self, cache: &Path) {
+        if !self.dirty {
+            return;
+        }
+        let mut files = HashMap::with_capacity(self.archivos.len());
+        for (ruta, estado) in &self.archivos {
+            let rel = ruta
+                .strip_prefix(&self.raiz)
+                .map(|r| r.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| ruta.to_string_lossy().into_owned());
+            files.insert(
+                rel,
+                CachedFile {
+                    len: estado.len,
+                    mtime: estado.mtime,
+                    resto: estado.resto.clone(),
+                    filas: estado.filas.clone(),
+                },
+            );
+        }
+        let Ok(texto) = serde_json::to_string(&DiskCache { v: 1, files }) else {
+            return;
+        };
+        if let Some(padre) = cache.parent() {
+            let _ = std::fs::create_dir_all(padre);
+        }
+        let tmp = cache.with_extension(format!(
+            "json.tmp.{}.{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        if std::fs::write(&tmp, texto).is_ok() && std::fs::rename(&tmp, cache).is_ok() {
+            self.dirty = false;
+        } else {
+            let _ = std::fs::remove_file(&tmp);
         }
     }
 
@@ -315,19 +422,26 @@ impl ClaudeReader {
             // Metadata first: an unchanged file costs one stat, never a read.
             // Only the appended tail is ever read and parsed, so a refresh
             // stays proportional to what changed since the last one.
-            let tamano = std::fs::metadata(&ruta).map(|m| m.len()).unwrap_or(0);
+            let (tamano, mt) = match std::fs::metadata(&ruta) {
+                Ok(m) => (m.len(), mtime_of(&m)),
+                Err(_) => continue,
+            };
             let estado = self.archivos.entry(ruta.clone()).or_insert(ArchivoClaude {
                 len: 0,
+                mtime: None,
                 resto: String::new(),
                 filas: Vec::new(),
             });
-            if tamano < estado.len {
+            if tamano == estado.len && (mt == estado.mtime || mt.is_none()) {
+                continue;
+            }
+            if tamano <= estado.len {
+                // Shrunk (rotation) or rewritten in place (same size, new
+                // mtime): re-read from the start rather than trusting the
+                // cursor past reality.
                 estado.len = 0;
                 estado.resto.clear();
                 estado.filas.clear();
-            }
-            if tamano == estado.len {
-                continue;
             }
             let mut nuevo = Vec::new();
             let leido = std::fs::File::open(&ruta)
@@ -376,6 +490,8 @@ impl ClaudeReader {
                 }
             }
             estado.resto = resto;
+            estado.mtime = mt;
+            self.dirty = true;
         }
     }
 }

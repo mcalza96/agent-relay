@@ -21,7 +21,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use relay_harness::fuente_tokens::{opencode_messages, ClaudeReader};
 use relay_harness::sesion::ObservarSesion;
-use relay_observe::metricas::despliegue::{CacheTokens, LectorTokens, SesionRegistro};
+use relay_observe::metricas::despliegue::{
+    session_registry, CacheTokens, LectorTokens, SesionRegistro,
+};
 use relay_observe::observar::tokens::{FilaMensaje, Puerto, Totales};
 use relay_observe::panel::summary::{ahora_vivo, foto_maquina};
 use relay_observe::panel::views::render_global;
@@ -512,104 +514,6 @@ impl Puerto for PuertoClaude {
     }
 }
 
-/// The harness of a binding, or opencode for the legacy blank cards.
-fn harness_de(entrada: &Value) -> String {
-    entrada
-        .get("harness")
-        .and_then(Value::as_str)
-        .filter(|h| !h.is_empty())
-        .unwrap_or("opencode")
-        .to_string()
-}
-
-/// Every session the panel reads (TOKENS-FUENTE-UNICA): live mailbox
-/// bindings first, then the sessions a rotation left behind (same mailbox,
-/// old id, still history), then the event-store table (dev launches and
-/// the legacy backfill). Deduped by `(session, role)`: one registry row
-/// owns each message, so no twin can appear downstream.
-fn registro_sesiones(gestion: &Path, po: &str) -> Vec<SesionRegistro> {
-    let inbox = gestion.join("inbox");
-    let mut fuera: Vec<SesionRegistro> = Vec::new();
-    let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut push = |sesion: &str, rol: &str, buzon: Option<&str>, harness: &str| {
-        if !sesion.is_empty() && vistos.insert((sesion.to_string(), rol.to_string())) {
-            fuera.push(SesionRegistro {
-                sesion: sesion.to_string(),
-                rol: rol.to_string(),
-                buzon: buzon.map(str::to_string),
-                harness: if harness.is_empty() {
-                    "opencode".to_string()
-                } else {
-                    harness.to_string()
-                },
-            });
-        }
-    };
-    if let Ok(registros) = relay_harness::sesiones::load(&inbox) {
-        let mut buzones: Vec<&String> = registros.keys().collect();
-        buzones.sort();
-        for buzon in buzones {
-            let entrada = &registros[buzon];
-            if relay_harness::sesiones::truthy(entrada.get("creating")) {
-                continue;
-            }
-            let (Some(sid), rol) = (
-                relay_harness::sesiones::entry_id(entrada),
-                if buzon == po { "po" } else { "pm" },
-            ) else {
-                continue;
-            };
-            push(sid, rol, Some(buzon), &harness_de(entrada));
-        }
-    }
-    if let Ok(texto) = std::fs::read_to_string(inbox.join(relay_harness::sesiones::EVENT_LOG)) {
-        for linea in texto.lines() {
-            let Ok(ev) = serde_json::from_str::<relay_harness::sesiones::SessionEvent>(linea)
-            else {
-                continue;
-            };
-            if let relay_harness::sesiones::SessionEvent::Rotated {
-                buzon,
-                previous,
-                harness,
-                ..
-            } = ev
-            {
-                push(
-                    &previous,
-                    if buzon == po { "po" } else { "pm" },
-                    Some(&buzon),
-                    &harness,
-                );
-            }
-        }
-    }
-    if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&inbox)) {
-        for fila in relay_log::consultas::sesiones_todas(Some(&base), gestion) {
-            let (Some(sid), Some(rol)) = (
-                fila.get("sesion").and_then(Value::as_str),
-                fila.get("rol").and_then(Value::as_str),
-            ) else {
-                continue;
-            };
-            push(
-                sid,
-                rol,
-                fila.get("buzon").and_then(Value::as_str),
-                fila.get("harness").and_then(Value::as_str).unwrap_or(""),
-            );
-        }
-    }
-    fuera.sort_by(|a, b| {
-        (a.buzon.clone().unwrap_or_default(), &a.rol, &a.sesion).cmp(&(
-            b.buzon.clone().unwrap_or_default(),
-            &b.rol,
-            &b.sesion,
-        ))
-    });
-    fuera
-}
-
 // ---------------------------------------------------------------- mailboxes
 
 /// Per mailbox: its mtime and `(sent epoch, unread)` of each message.
@@ -706,6 +610,11 @@ struct Pulse {
     gate_cap_s: f64,
     puerto_opencode: PuertoOpencode,
     puerto_claude: PuertoClaude,
+    /// On-disk claude cursor of this gestion (`inbox/.relay/`): a new
+    /// process only parses what grew since the last save.
+    claude_cache: PathBuf,
+    /// Last time the claude cursor was flushed to disk.
+    claude_saved: Option<Instant>,
     cache_opencode: CacheTokens,
     cache_claude: CacheTokens,
 }
@@ -748,6 +657,10 @@ impl Pulse {
         let config = relay_engine::avisos_real::config_de(&gestion);
         let prices = precios_para(&gestion, repo.as_deref(), home);
         let tails = SOURCES.iter().map(|s| Tail::new(&gestion, *s)).collect();
+        let claude_cache = gestion
+            .join("inbox")
+            .join(".relay")
+            .join("claude-tokens.json");
         Pulse {
             name,
             gestion,
@@ -765,8 +678,13 @@ impl Pulse {
                 tienda: relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema),
             },
             puerto_claude: PuertoClaude {
-                lector: RefCell::new(ClaudeReader::en(home.join(".claude/projects"))),
+                lector: RefCell::new(ClaudeReader::with_cache(
+                    home.join(".claude/projects"),
+                    &claude_cache,
+                )),
             },
+            claude_cache,
+            claude_saved: None,
             cache_opencode: CacheTokens::nuevo(),
             cache_claude: CacheTokens::nuevo(),
         }
@@ -825,6 +743,16 @@ impl Pulse {
             self.git = Some((Instant::now(), lines));
         }
         self.git.as_ref().map(|(_, l)| l.clone())
+    }
+
+    /// Persists the claude cursor and its aggregated rows to this gestion's
+    /// `.relay/` (best effort): the next process only parses what grew.
+    fn flush_claude_cache(&mut self) {
+        self.puerto_claude
+            .lector
+            .borrow_mut()
+            .save(&self.claude_cache);
+        self.claude_saved = Some(Instant::now());
     }
 
     /// Drains the logs and the state, then derives the native photo.
@@ -890,7 +818,7 @@ impl Pulse {
         let inbox = self.gestion.join("inbox");
         let po = relay_engine::avisos_real::buzon_de_rol(&inbox, "po")
             .unwrap_or_else(|| "PO".to_string());
-        let registro = registro_sesiones(&self.gestion, &po);
+        let registro = session_registry(&self.gestion, &po);
         let (mut reg_open, mut reg_claude): (Vec<SesionRegistro>, Vec<SesionRegistro>) =
             (Vec::new(), Vec::new());
         for entrada in registro {
@@ -910,6 +838,15 @@ impl Pulse {
         };
         let mut tokens = self.cache_opencode.refrescar(&lector_open, &reg_open);
         tokens.extend(self.cache_claude.refrescar(&lector_claude, &reg_claude));
+        // Flush the claude cursor at most once a minute in live mode (a
+        // `--una-vez` run flushes on exit): the next process then only
+        // parses what grew, instead of the whole `~/.claude/projects`.
+        if self
+            .claude_saved
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(60))
+        {
+            self.flush_claude_cache();
+        }
         tokens.sort_by(|a, b| {
             let (ta, tb) = (
                 a.get(0).and_then(Value::as_f64).unwrap_or(0.0),
@@ -1501,6 +1438,9 @@ pub fn run(args: &[String]) -> i32 {
         let _ = out.flush();
         done += 1;
         if limit.is_some_and(|l| done >= l) {
+            for p in &mut view.pulses {
+                p.flush_claude_cache();
+            }
             return 0;
         }
         std::thread::sleep(Duration::from_secs_f64(a.every * view.factor as f64));
@@ -1657,7 +1597,7 @@ mod tests {
         )
         .expect("registrar");
         drop(base);
-        let reg = registro_sesiones(gestion, "PO");
+        let reg = session_registry(gestion, "PO");
         let clave = |e: &SesionRegistro| {
             (
                 e.sesion.clone(),

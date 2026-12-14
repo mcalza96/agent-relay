@@ -921,6 +921,7 @@ dependencies = [
  "relay-config",
  "relay-core",
  "relay-git",
+ "relay-harness",
  "relay-log",
  "relay-notify",
  "serde_json",

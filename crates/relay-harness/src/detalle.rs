@@ -73,7 +73,7 @@ pub struct Detalle {
 }
 
 /// int that is not a bool, or None (absent tokens are not zero).
-fn entero(valor: Option<&Value>) -> Option<i64> {
+pub(crate) fn entero(valor: Option<&Value>) -> Option<i64> {
     match valor {
         Some(Value::Number(n)) => n.as_i64(),
         _ => None,
