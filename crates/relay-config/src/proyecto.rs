@@ -231,11 +231,13 @@ pub struct MapaCfg {
     /// original behaviour; a list runs every command in order, fail-open
     /// per command, under one shared `max_chars`/`timeout_s` budget for
     /// the total, each stdout becoming a block of the launch map. A
-    /// command with `{file}` runs once per listed file that exists in
-    /// the worktree (`{files}` is then that existing subset); a listed
-    /// file that does not exist is omitted (`sin-archivos`). Absent (a
-    /// `[mapa]` that only declares the exploration query) leaves one map
-    /// per launch off, exactly like an empty template.
+    /// command with `{file}` runs once per file discovered in the stdout
+    /// of the earlier commands of the same list (repo-relative paths that
+    /// exist in the worktree, in order of first appearance, up to
+    /// `max_archivos`); `{files}` is then that discovered subset. With no
+    /// discovered file the `{file}` command is omitted (`sin-archivos`).
+    /// Absent (a `[mapa]` that only declares the exploration query)
+    /// leaves one map per launch off, exactly like an empty template.
     #[serde(default)]
     pub comando: StrOLista,
     /// Exploration query template (MAPA-EXPLORACION) with `{q}` and
@@ -247,14 +249,19 @@ pub struct MapaCfg {
     /// (6 when absent or zero).
     #[serde(default = "mapa_racha")]
     pub racha: u64,
-    /// `[mapa] alta`: command template run by `relay status alta` over the
-    /// ticket's `## Files` (`{proyecto}`, `{worktree}` — the proyecto
-    /// checkout itself here —, `{titulo}`, `{files}` and, one run per
-    /// existing file, `{file}` placeholders); its stdout is printed for
-    /// whoever registers the ticket. Absent changes nothing but the
+    /// `[mapa] alta`: command template(s) run by `relay status alta`
+    /// (`{proyecto}`, `{worktree}` — the proyecto checkout itself here —,
+    /// `{titulo}`, `{files}` and, one run per discovered file, `{file}`
+    /// placeholders); its stdout is printed for whoever registers the
+    /// ticket. A single string keeps the original behaviour; a list runs
+    /// every command in order under one shared `max_chars`/`timeout_s`
+    /// budget, with `{file}` commands fed by the repo-relative paths that
+    /// exist in the proyecto checkout and appear in the stdout of the
+    /// earlier commands (same rule as `comando`). Without a discovered
+    /// file the map does not run. Absent changes nothing but the
     /// `sin-config` measurement line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alta: Option<String>,
+    pub alta: Option<StrOLista>,
     /// `[mapa] duplicados`: command template with `{worktree}` and `{base}`
     /// placeholders; its stdout lines feed the delivery report's
     /// `## Posibles duplicados` section. Absent changes nothing but the
@@ -297,6 +304,11 @@ pub struct MapaCfg {
     /// every alta run together), in seconds (15 when absent).
     #[serde(default = "mapa_timeout_s")]
     pub timeout_s: u64,
+    /// Most discovered files a `{file}` command runs over (5 when
+    /// absent or zero): the first files in order of first appearance in
+    /// the earlier commands' stdout.
+    #[serde(default = "mapa_max_archivos")]
+    pub max_archivos: u64,
 }
 
 /// Default `max_chars` of `[mapa]`: the ticket's example value.
@@ -307,6 +319,11 @@ fn mapa_max_chars() -> u64 {
 /// Default `timeout_s` of `[mapa]`: the ticket's example value.
 fn mapa_timeout_s() -> u64 {
     15
+}
+
+/// Default `max_archivos` of `[mapa]`: files per `{file}` expansion.
+fn mapa_max_archivos() -> u64 {
+    5
 }
 
 /// Default `racha` of `[mapa]`: reads without an edit before the

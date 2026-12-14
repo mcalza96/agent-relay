@@ -312,13 +312,8 @@ impl<G: Git> Mundo for Real<'_, G> {
             "" => ticket,
             t => t,
         };
-        let (mapa, medicion) = super::mapa::generar(
-            mapa_cfg.as_ref(),
-            titulo,
-            s(entry, "directory"),
-            project,
-            s(entry, "_prompt_text"),
-        );
+        let (mapa, medicion) =
+            super::mapa::generar(mapa_cfg.as_ref(), titulo, s(entry, "directory"), project);
         super::mapa::registrar(self.root, &medicion);
         armar(
             s(entry, "_prompt_text"),

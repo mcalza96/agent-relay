@@ -1,9 +1,11 @@
-//! ALTA-MAPA: `relay status alta` runs `[mapa] alta` over the ticket's
-//! `## Files` and prints it after the `alta en` line, fail-open.
+//! ALTA-MAPA: `relay status alta` runs `[mapa] alta` over the files the
+//! alta commands themselves name and prints it after the `alta en` line,
+//! fail-open.
 //!
-//! End to end over the built binary: a `{file}` template runs once per
-//! existing file, a missing config or program leaves the alta identical,
-//! and the total timeout cuts before the second file.
+//! End to end over the built binary: a `{file}` command runs once per
+//! file discovered in the earlier commands' stdout, a missing config or
+//! program leaves the alta identical, and the total timeout cuts before
+//! the second file.
 #![allow(clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
@@ -15,14 +17,10 @@ fn binario() -> PathBuf {
 }
 
 /// A fake project (sibling of the gestion, declared in its config) and a
-/// gestion holding one ticket listing `en_ticket`; `en_proyecto` are the
-/// Files that really exist under the project. `mapa` is the raw
-/// `[mapa]` fragment (or empty) for the project config.
-fn escenario(
-    mapa: &str,
-    en_ticket: &[&str],
-    en_proyecto: &[&str],
-) -> (tempfile::TempDir, PathBuf, PathBuf) {
+/// gestion holding one ticket without any `## Files` section;
+/// `en_proyecto` are the files that really exist under the project.
+/// `mapa` is the raw `[mapa]` fragment (or empty) for the project config.
+fn escenario(mapa: &str, en_proyecto: &[&str]) -> (tempfile::TempDir, PathBuf, PathBuf) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let proyecto = tmp.path().join("proyecto");
     let gestion = tmp.path().join("gestion");
@@ -34,13 +32,9 @@ fn escenario(
         std::fs::create_dir_all(ruta.parent().expect("padre")).expect("carpeta");
         std::fs::write(ruta, "// existe\n").expect("archivo");
     }
-    let files = en_ticket
-        .iter()
-        .map(|f| format!("- `{f}`\n"))
-        .collect::<String>();
     std::fs::write(
         epica.join("tickets").join("NUEVO-MAPA.md"),
-        format!("# NUEVO-MAPA\n\n## Files\n\n{files}"),
+        "# NUEVO-MAPA\n\ncuerpo sin seccion de archivos\n",
     )
     .expect("ticket");
     std::fs::write(
@@ -61,7 +55,7 @@ fn escenario(
 }
 
 fn mapa_toml(alta: &str, max_chars: u64, timeout_s: u64) -> String {
-    format!("[mapa]\ncomando = \"echo lanzamiento\"\nalta = \"{alta}\"\nmax_chars = {max_chars}\ntimeout_s = {timeout_s}\n")
+    format!("[mapa]\ncomando = \"echo lanzamiento\"\nalta = {alta}\nmax_chars = {max_chars}\ntimeout_s = {timeout_s}\n")
 }
 
 fn alta(g: &Path) -> std::process::Output {
@@ -94,10 +88,13 @@ fn tiene_fila(g: &Path) -> bool {
 }
 
 #[test]
-fn dos_files_uno_inexistente_corre_una_vez_con_el_que_existe_y_sale_tras_alta_en() {
+fn ticket_sin_files_imprime_el_mapa_cuando_el_primero_nombra_archivos() {
     let (_tmp, g, _proyecto) = escenario(
-        &mapa_toml("echo MAPA-ALTA {file}", 4000, 10),
-        &["src/existe.rs", "src/fantasma.rs"],
+        &mapa_toml(
+            "[\"echo src/existe.rs src/fantasma.rs\", \"echo MAPA-ALTA {file}\"]",
+            4000,
+            10,
+        ),
         &["src/existe.rs"],
     );
     let salida = alta(&g);
@@ -108,6 +105,10 @@ fn dos_files_uno_inexistente_corre_una_vez_con_el_que_existe_y_sale_tras_alta_en
         String::from_utf8_lossy(&salida.stderr)
     );
     let texto = salida_texto(&salida);
+    assert!(
+        !texto.contains("## Files"),
+        "el ticket no trae seccion de archivos: {texto}"
+    );
     assert_eq!(
         texto.matches("MAPA-ALTA").count(),
         1,
@@ -117,7 +118,10 @@ fn dos_files_uno_inexistente_corre_una_vez_con_el_que_existe_y_sale_tras_alta_en
         texto.contains("MAPA-ALTA src/existe.rs"),
         "con el archivo que existe: {texto}"
     );
-    assert!(!texto.contains("fantasma"), "sin el inexistente: {texto}");
+    assert!(
+        !texto.contains("MAPA-ALTA src/fantasma"),
+        "sin el inexistente: {texto}"
+    );
     let (i_alta, i_titulo, i_mapa) = (
         texto.find("alta en").expect("línea de alta"),
         texto
@@ -147,7 +151,6 @@ fn sin_mapa_alta_o_con_comando_inexistente_el_alta_pasa_identica() {
     let (_tmp, g, _proyecto) = escenario(
         "[mapa]\ncomando = \"echo lanzamiento\"\nmax_chars = 4000\ntimeout_s = 10\n",
         &["src/existe.rs"],
-        &["src/existe.rs"],
     );
     let salida = alta(&g);
     assert_eq!(salida.status.code(), Some(0), "rc 0 sin alta");
@@ -172,8 +175,7 @@ fn sin_mapa_alta_o_con_comando_inexistente_el_alta_pasa_identica() {
 
     // Con un programa que no existe.
     let (_tmp, g, _proyecto) = escenario(
-        &mapa_toml("relay-comando-que-no-existe-xyz {file}", 4000, 10),
-        &["src/existe.rs"],
+        &mapa_toml("\"relay-comando-que-no-existe-xyz {file}\"", 4000, 10),
         &["src/existe.rs"],
     );
     let salida = alta(&g);
@@ -187,15 +189,15 @@ fn sin_mapa_alta_o_con_comando_inexistente_el_alta_pasa_identica() {
     assert!(!texto.contains("Mapa de los Files"), "sin mapa: {texto}");
     assert!(tiene_fila(&g), "la fila quedó");
     assert!(
-        tick_log(&g).contains("motivo=sin-programa"),
-        "motivo sin-programa: {}",
+        tick_log(&g).contains("motivo=sin-archivos"),
+        "sin stdout previo no hay archivos: {}",
         tick_log(&g)
     );
 }
 
 #[test]
 fn el_tope_total_corta_antes_del_segundo_archivo_si_el_primero_agota_el_timeout() {
-    let (_tmp, g, _proyecto) = escenario("", &["src/a.rs", "src/b.rs"], &["src/a.rs", "src/b.rs"]);
+    let (_tmp, g, _proyecto) = escenario("", &["src/a.rs", "src/b.rs"]);
     // Stub lento: anota cada invocación y duerme; el tope total es 1 s.
     let raiz = _tmp.path();
     let stub = raiz.join("stub-lento.sh");
@@ -213,7 +215,14 @@ fn el_tope_total_corta_antes_del_segundo_archivo_si_el_primero_agota_el_timeout(
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     }
-    let mapa = mapa_toml(&format!("{} {{file}}", stub.to_string_lossy()), 4000, 1);
+    let mapa = mapa_toml(
+        &format!(
+            "[\"echo src/a.rs src/b.rs\", \"{} {{file}}\"]",
+            stub.to_string_lossy()
+        ),
+        4000,
+        1,
+    );
     std::fs::write(
         _proyecto.join(".agent-relay").join("proyecto.toml"),
         format!(
@@ -248,10 +257,9 @@ fn el_tope_total_corta_antes_del_segundo_archivo_si_el_primero_agota_el_timeout(
 }
 
 #[test]
-fn sin_file_corre_una_sola_vez_y_max_chars_corta_el_total() {
+fn comando_unico_que_nombra_un_archivo_corre_una_vez_y_max_chars_corta() {
     let (_tmp, g, _proyecto) = escenario(
-        &mapa_toml("echo MAPA-UNICO [{files}]", 4000, 10),
-        &["src/a.rs", "src/b.rs"],
+        &mapa_toml("\"echo MAPA-UNICO src/a.rs src/b.rs\"", 4000, 10),
         &["src/a.rs", "src/b.rs"],
     );
     let salida = alta(&g);
@@ -263,13 +271,12 @@ fn sin_file_corre_una_sola_vez_y_max_chars_corta_el_total() {
         "una sola vez: {texto}"
     );
     assert!(
-        texto.contains("[src/a.rs src/b.rs]"),
-        "con todos los Files: {texto}"
+        texto.contains("src/a.rs src/b.rs"),
+        "el stdout nombra los archivos: {texto}"
     );
 
     let (_tmp, g, _proyecto) = escenario(
-        &mapa_toml("echo 0123456789ABCDEF", 5, 10),
-        &["src/a.rs"],
+        &mapa_toml("\"echo 0123456789ABCDEF src/a.rs\"", 5, 10),
         &["src/a.rs"],
     );
     let salida = alta(&g);
