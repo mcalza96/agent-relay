@@ -80,6 +80,19 @@ fn matar(pid: i64) {
     }
 }
 
+/// The kept-branch list every discard JSON carries (possibly empty): the
+/// branches `retirar_restos` left standing instead of deleting.
+fn con_ramas(hecho: Value, ramas: &[String]) -> Value {
+    let mut hecho = hecho;
+    if let Some(mapa) = hecho.as_object_mut() {
+        mapa.insert(
+            "ramas_conservadas".into(),
+            Value::Array(ramas.iter().cloned().map(Value::String).collect()),
+        );
+    }
+    hecho
+}
+
 /// The request's live gate rows leave the queue (`retirar_pedido`).
 fn sacar_de_la_cola(root: &Path, id: &str) -> Result<(), String> {
     let gestion = root.parent().unwrap_or(root);
@@ -256,15 +269,16 @@ fn free_kept_build_dirs(project: &Path, dir: &Path) -> u64 {
 }
 
 /// Retires the worktree (and the preview one) and the branch at `tip`; the
-/// branch stays while another checkout or live request holds it
-/// (DESCARTAR-RAMA-CON-PR).
+/// branch stays while another checkout or live request holds it, or while
+/// its tip lives only locally (DESCARTAR-RAMA-CON-PR, RETIRO-SIN-PERDER-COMMITS).
+/// Returns the kept branch refs (empty when the branch went).
 pub(crate) fn retirar_restos(
     root: &Path,
     git: &dyn Git,
     entry: &Value,
     tip: Option<&str>,
     extra: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let project = Path::new(texto(entry, "project"));
     let dir = Path::new(texto(entry, "directory"));
     free_kept_build_dirs(project, dir);
@@ -282,12 +296,15 @@ pub(crate) fn retirar_restos(
             match motivo_pedido_vivo(&rama, texto(entry, "id"), &pedidos_vivos(root)) {
                 Some(motivo) => {
                     eprintln!("{motivo}");
-                    Ok(())
+                    Ok(vec![rama])
                 }
-                None => borrar_rama_si_libre(git, project, &rama, t, dir),
+                None => match borrar_rama_si_libre(git, project, &rama, t, dir)? {
+                    true => Ok(vec![]),
+                    false => Ok(vec![rama]),
+                },
             }
         }
-        _ => Ok(()),
+        _ => Ok(vec![]),
     }
 }
 
@@ -344,7 +361,7 @@ fn retirar_si_huerfana(root: &Path, entry: &Value, hecho: Value) -> Result<Value
 /// write; it drops before `retirar_si_huerfana`, which takes the lock again
 /// to discard the line.
 fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Value, String> {
-    let target_liberado = {
+    let (target_liberado, conservadas) = {
         let _candado = candado_lanzar(root)?;
         let entry = entrada(root, id, git)?;
         // FUENTE-UNICA-R4: a delivery is a non-stub receipt (row first),
@@ -364,13 +381,13 @@ fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
         let entry = live_entry(entry)?;
         let rama = format!("refs/heads/{}^{{commit}}", texto(&entry, "branch"));
         let tip = git.correr(&project, &["rev-parse", &rama]).ok();
-        retirar_restos(root, git, &entry, tip.as_deref().map(str::trim), None)?;
-        liberado
+        let conservadas = retirar_restos(root, git, &entry, tip.as_deref().map(str::trim), None)?;
+        (liberado, conservadas)
     };
     let entry = entrada(root, id, git)?;
     if let Some(data) = leer_recibo(root, id).filter(|d| !es_stub(d)) {
         if relay_log::consultas::normalizar(texto(&data, "status")) == "discarded" {
-            return Ok(data);
+            return Ok(con_ramas(data, &[]));
         }
         return Err(format!(
             "el pedido {id} entregó durante el retiro: repite descartar o cierra la entrega"
@@ -394,7 +411,7 @@ fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
     }
     campos.insert("target_liberado".into(), target_liberado.into());
     let hecho = escribir_descartado(root, id, cause, campos, None)?;
-    retirar_si_huerfana(root, &entry, hecho)
+    retirar_si_huerfana(root, &entry, con_ramas(hecho, &conservadas))
 }
 /// A green gate leaves en_gate until signed: only a live queue row runs.
 fn gate_vivo(root: &Path, id: &str) -> bool {
@@ -435,7 +452,7 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
     }
     let estado = relay_log::consultas::normalizar(texto(&data, "status"));
     match estado {
-        "discarded" => return Ok(data),
+        "discarded" => return Ok(con_ramas(data, &[])),
         "closed" => return Err("la entrega ya está cerrada; no se descarta".into()),
         "verified" => {
             let v = texto(&data, "verified");
@@ -460,7 +477,8 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
         // Legacy route without a worktree: nothing to resolve, revert or
         // retire, and a commit already in main does not block. Terminalize
         // the receipt only; a repeat sees `discarded` above and is a no-op.
-        return escribir_descartado(root, id, cause, Map::new(), Some(data));
+        return escribir_descartado(root, id, cause, Map::new(), Some(data))
+            .map(|hecho| con_ramas(hecho, &[]));
     }
     let project = PathBuf::from(texto(&entry, "project"));
     let target_liberado = free_kept_build_dirs(&project, Path::new(texto(&entry, "directory")));
@@ -475,11 +493,11 @@ fn con_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
         return Err("metadata no coincide".into());
     }
     let extra = preview_extra(git, &entry, &data)?;
-    retirar_restos(root, git, &entry, Some(&tip), extra.as_deref())?;
+    let conservadas = retirar_restos(root, git, &entry, Some(&tip), extra.as_deref())?;
     let mut extra_campos = Map::new();
     extra_campos.insert("target_liberado".into(), target_liberado.into());
     let hecho = escribir_descartado(root, id, cause, extra_campos, Some(data))?;
-    retirar_si_huerfana(root, &entry, hecho)
+    retirar_si_huerfana(root, &entry, con_ramas(hecho, &conservadas))
 }
 
 /// Retires request `id` with `motivo`; idempotent.

@@ -29,6 +29,17 @@ pub fn en_main(git: &dyn Git, repo: &Path, commit: &str) -> bool {
         .is_some_and(|main| ancestro(git, repo, commit, main.trim()).unwrap_or(false))
 }
 
+/// `commit` reaches `origin/main` or any other remote ref: the only tips a
+/// retire may delete. Anything git cannot answer is "no" (the branch stays).
+#[must_use]
+pub fn punta_a_salvo(git: &dyn Git, repo: &Path, commit: &str) -> bool {
+    if en_main(git, repo, commit) {
+        return true;
+    }
+    git.correr(repo, &["branch", "--remotes", "--contains", commit])
+        .is_ok_and(|salida| !salida.trim().is_empty())
+}
+
 /// Commits in `base..head` without paying a process for the empty range.
 ///
 /// `rev-list --count A..A` is always zero (the freshness gate reads it twice
@@ -130,5 +141,32 @@ mod pruebas {
     fn cuenta_ilegible_falla() {
         let git = FalsoGit::default().con("rev-list --count a..b", Ok("muchos\n"));
         assert!(contar_rango(&git, &repo(), "a", "b").is_err());
+    }
+
+    #[test]
+    fn punta_en_main_a_salvo() {
+        let git = FalsoGit::default()
+            .con("rev-parse refs/remotes/origin/main", Ok("m\n"))
+            .con("merge-base --is-ancestor t m", Ok(""));
+        assert!(punta_a_salvo(&git, Path::new("/p"), "t"));
+    }
+
+    #[test]
+    fn punta_solo_en_otro_remoto_a_salvo() {
+        let git = FalsoGit::default()
+            .con("rev-parse refs/remotes/origin/main", Ok("m\n"))
+            .con("merge-base --is-ancestor t m", Err(""))
+            .con("branch --remotes --contains t", Ok("  origin/otra\n"));
+        assert!(punta_a_salvo(&git, Path::new("/p"), "t"));
+    }
+
+    #[test]
+    fn punta_solo_local_no_a_salvo() {
+        let git = FalsoGit::default()
+            .con("rev-parse refs/remotes/origin/main", Ok("m\n"))
+            .con("merge-base --is-ancestor t m", Err(""))
+            .con("branch --remotes --contains t", Ok(""));
+        assert!(!punta_a_salvo(&git, Path::new("/p"), "t"));
+        assert!(!punta_a_salvo(&FalsoGit::default(), Path::new("/p"), "t"));
     }
 }
