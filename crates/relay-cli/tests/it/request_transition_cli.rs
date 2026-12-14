@@ -57,6 +57,77 @@ fn show(root: &Path) -> (Option<i32>, String, String) {
     )
 }
 
+fn sin_buzon(dir: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+    let salida = Command::new(binario())
+        .args(args)
+        .current_dir(dir)
+        .env_remove("RELAY_INBOX")
+        .output()
+        .unwrap();
+    (
+        salida.status.code(),
+        String::from_utf8_lossy(&salida.stdout).trim().to_string(),
+        String::from_utf8_lossy(&salida.stderr).trim().to_string(),
+    )
+}
+
+/// Sin buzón en el cwd el comando falla cerrado: no resuelve a `cwd` ni
+/// crea un `eventos.db` fantasma (REQUEST-RAIZ-ESTRICTA).
+#[test]
+fn transition_sin_buzon_en_cwd_falla_cerrada() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (rc, _out, err) = sin_buzon(
+        tmp.path(),
+        &[
+            "request",
+            "transition",
+            "--id",
+            ID,
+            "--a",
+            "Devuelto",
+            "--data",
+            r#"{"motivo":"m"}"#,
+        ],
+    );
+    assert_ne!(rc, Some(0), "{err}");
+    assert!(err.contains("no es un buzón"), "{err}");
+    assert!(
+        !tmp.path().join(".relay").exists(),
+        "no crea base fantasma en el cwd"
+    );
+}
+
+/// Lo mismo para `show`: todos los subcomandos exigen buzón.
+#[test]
+fn show_sin_buzon_en_cwd_falla_cerrada() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (rc, _out, err) = sin_buzon(tmp.path(), &["request", "show", "--id", ID]);
+    assert_ne!(rc, Some(0), "{err}");
+    assert!(err.contains("no es un buzón"), "{err}");
+}
+
+/// Un pedido que no existe en ese `eventos.db` falla nombrando el id y la
+/// ruta del buzón (REQUEST-RAIZ-ESTRICTA).
+#[test]
+fn transition_id_inexistente_nombra_id_y_buzon() {
+    let (_tmp, root) = inbox();
+    let ausente = "T9--PM-t--404";
+    let (rc, _out, err) = transition(
+        &root,
+        &[
+            "--id",
+            ausente,
+            "--a",
+            "Devuelto",
+            "--data",
+            r#"{"motivo":"m"}"#,
+        ],
+    );
+    assert_ne!(rc, Some(0), "{err}");
+    assert!(err.contains(ausente), "{err}");
+    assert!(err.contains(&root.to_string_lossy().to_string()), "{err}");
+}
+
 /// The full queue walk to `EnColaMerge` through the documented `--data`
 /// flag, then back out with `Devuelto --data '{"motivo":"m"}'`.
 #[test]
