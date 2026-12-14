@@ -17,13 +17,10 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("uso: relay dev_worktree retocar <root> --pedido ID");
         return 2;
     };
-    let root = match relay_config::raiz_buzon(std::path::Path::new(&root)) {
+    let root = match relay_core::inbox::require_inbox(std::path::Path::new(&root)) {
         Ok(buzon) => buzon,
         Err(e) => {
-            eprintln!(
-                "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
-                 conserva el error completo (sin ocultarlo con tail)."
-            );
+            eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
             return 2;
         }
     };
@@ -46,10 +43,7 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
         Err(e) => {
-            eprintln!(
-                "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
-                 conserva el error completo (sin ocultarlo con tail)."
-            );
+            eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
             2
         }
     }

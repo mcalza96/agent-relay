@@ -261,7 +261,7 @@ fn pendiente(
 pub fn run(args: &[String]) -> i32 {
     let f = |n: &str| args.windows(2).find(|w| w[0] == n).map(|w| w[1].as_str());
     let root = match args.get(1) {
-        Some(r) => match relay_config::raiz_buzon(Path::new(r)) {
+        Some(r) => match relay_core::inbox::require_inbox(Path::new(r)) {
             Ok(buzon) => buzon,
             Err(e) => {
                 eprintln!("error: {e}");

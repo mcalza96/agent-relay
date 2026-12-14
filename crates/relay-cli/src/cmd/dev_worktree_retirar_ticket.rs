@@ -72,7 +72,7 @@ pub fn retirar_dir(root: &Path, dir: &Path, git: &dyn Git) -> Result<Value, Stri
 pub fn run(args: &[String]) -> i32 {
     let f = |n: &str| crate::args::flag(args, n);
     let root = match args.get(1) {
-        Some(r) => match relay_config::raiz_buzon(std::path::Path::new(r)) {
+        Some(r) => match relay_core::inbox::require_inbox(std::path::Path::new(r)) {
             Ok(buzon) => Some(buzon),
             Err(e) => {
                 eprintln!("error: {e}");

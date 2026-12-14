@@ -14,10 +14,7 @@ use relay_git::github::GhCli;
 use std::path::{Path, PathBuf};
 
 fn falla(e: &str) -> i32 {
-    eprintln!(
-        "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
-         conserva el error completo (sin ocultarlo con tail)."
-    );
+    eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
     2
 }
 
@@ -28,7 +25,7 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("uso: relay dev_worktree aprobar <root> --pr N --sha SHA");
         return 2;
     };
-    let root = match relay_config::raiz_buzon(Path::new(&root)) {
+    let root = match relay_core::inbox::require_inbox(Path::new(&root)) {
         Ok(buzon) => buzon,
         Err(e) => return falla(&e),
     };

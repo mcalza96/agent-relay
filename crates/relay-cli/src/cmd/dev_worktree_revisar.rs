@@ -32,7 +32,7 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     }
     let root = match raiz {
-        Some(r) => match relay_config::raiz_buzon(Path::new(r)) {
+        Some(r) => match relay_core::inbox::require_inbox(Path::new(r)) {
             Ok(buzon) => buzon,
             Err(e) => {
                 eprintln!("error: {e}");

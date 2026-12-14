@@ -29,10 +29,7 @@ use crate::dev_worktree_entregar_pasos::{self as pasos, SUFIJO};
 use relay_core::json::texto;
 
 fn falla(motivo: &str) -> i32 {
-    eprintln!(
-        "error: {motivo}\nNo retires manualmente la entrega. Usa el inbox registrado y \
-         conserva el error completo (sin ocultarlo con tail)."
-    );
+    eprintln!("error: {motivo}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
     2
 }
 
@@ -354,7 +351,7 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 2;
     }
-    let root = match relay_config::raiz_buzon(Path::new(root)) {
+    let root = match relay_core::inbox::require_inbox(Path::new(root)) {
         Ok(buzon) => buzon,
         Err(e) => return falla(&e),
     };

@@ -59,7 +59,7 @@ fn inbox() -> tempfile::TempDir {
         Err(e) => panic!("tempdir: {e}"),
     };
     // Los errores de uso se responden sobre un buzón válido: un dir pelado
-    // ya no llega a la validación de flags (`raiz_buzon` falla antes).
+    // ya no llega a la validación de flags (`require_inbox` falla antes).
     assert!(std::fs::create_dir_all(d.path().join(".lanzar")).is_ok());
     d
 }

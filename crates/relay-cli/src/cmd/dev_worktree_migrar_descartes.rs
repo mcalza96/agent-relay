@@ -105,7 +105,7 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("uso: relay dev_worktree migrar-descartes <root> [--seco]");
         return 2;
     };
-    let root = match relay_config::raiz_buzon(Path::new(&root)) {
+    let root = match relay_core::inbox::require_inbox(Path::new(&root)) {
         Ok(buzon) => buzon,
         Err(e) => {
             eprintln!("error: {e}");

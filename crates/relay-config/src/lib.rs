@@ -28,8 +28,8 @@ pub use registro::{leer_registro, EntradaRegistro, Pausado, Registro};
 pub use roles::{exigir, harness, modelo, puede, RolEntrada, ACCIONES};
 pub use rutas::{
     dir_gestion, gestion_de, gestion_de_args, gestion_declarada, gestion_hasta, gestion_raiz,
-    inbox_de, po_con_accion, po_de, po_de_en, po_de_upper, raiz_buzon, raiz_inbox, repo_de,
-    repo_de_registro, resolver_base, ruta_ticket, rutas_de_gestion, ARCHIVO_UMBRALES,
+    inbox_de, po_con_accion, po_de, po_de_en, po_de_upper, raiz_inbox, repo_de, repo_de_registro,
+    resolver_base, ruta_ticket, rutas_de_gestion, ARCHIVO_UMBRALES,
 };
 pub use topes::{Topes, CLAVES as TOPES_CLAVES};
 
