@@ -80,6 +80,7 @@ mod reconciliar;
 mod recursos;
 mod recursos_build_dirs;
 mod recursos_cache;
+mod reencolar;
 mod registro_completar;
 mod registro_git;
 mod registro_pr;

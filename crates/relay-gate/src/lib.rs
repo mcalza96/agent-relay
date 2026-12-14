@@ -28,6 +28,7 @@ mod nulo;
 pub mod paso;
 pub mod python_runner;
 pub mod ratchet;
+pub mod reencolable;
 pub mod resumen;
 pub mod runner;
 pub mod tipos_test;
