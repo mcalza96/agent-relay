@@ -39,9 +39,9 @@ fn sumar_sesiones(lector: &LectorTokens, sesiones: &BTreeSet<String>) -> ((i64, 
 }
 
 /// 4. Cost per merged PR by role (METRICAS-POR-PR): dev tokens from the
-/// harness store sessions of the PR's pedidos (input+output, cache apart);
-/// PM and PO tokens from the sampler deltas in the window, prorated per PR.
-/// Sessions of a harness without a reader answer `sin dato` naming it.
+///    harness store sessions of the PR's pedidos (input+output, cache apart);
+///    PM and PO tokens from the sampler deltas in the window, prorated per PR.
+///    Sessions of a harness without a reader answer `sin dato` naming it.
 pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medida {
     let mut prs: BTreeSet<i64> = BTreeSet::new();
     for m in &f.merges {

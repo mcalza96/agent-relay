@@ -195,8 +195,8 @@ fn causa_devolucion(reason: Option<&str>) -> String {
 }
 
 /// 2. Dev sessions per merged PR, returns by cause (`Devuelto` and
-/// `Descartado` events) and first-time yield over every merge in the
-/// window — not only the ones with a delivery on file.
+///    `Descartado` events) and first-time yield over every merge in the
+///    window — not only the ones with a delivery on file.
 pub fn m2_rondas(f: &Fuentes, v: &Ventana) -> Medida {
     let mut prs: BTreeSet<i64> = BTreeSet::new();
     for m in &f.merges {
