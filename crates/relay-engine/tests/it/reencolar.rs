@@ -42,7 +42,6 @@ struct Caso {
     root: PathBuf,
     project: PathBuf,
     head: String,
-    main: String,
 }
 
 fn caso() -> Caso {
@@ -81,7 +80,6 @@ fn caso() -> Caso {
         root,
         project,
         head,
-        main,
     }
 }
 
