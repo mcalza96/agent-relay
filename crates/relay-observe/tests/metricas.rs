@@ -694,6 +694,54 @@ fn m4_lists_models_without_tariff_by_name() {
     assert!(!m.valor.contains("<synthetic>"), "{}", m.valor);
 }
 
+/// TARIFAS-UNA-FUENTE: a provider-prefixed store id values at its bare
+/// tariff id, so it never lists under `sin tarifa`.
+#[test]
+fn m4_el_modelo_con_proveedor_usa_la_tarifa_base() {
+    let esc = Esc::vacio().git(MERGES, PR10);
+    semilla_costo(&esc);
+    esc.escribe(
+        ".agent-relay/proyecto.toml",
+        "[precios.m-con-tarifa]\nentrada = 1.0\ncache = 0.5\nsalida = 2.0\n",
+    );
+    let ts = en_ventana();
+    let puerto = falso_puerto(&[
+        (
+            "ses-a",
+            vec![fila_modelo("ses-a", "r1", ts, Some("prov/m-con-tarifa"))],
+        ),
+        (
+            "ses-b",
+            vec![fila_modelo("ses-b", "r2", ts, Some("m-sin-tarifa"))],
+        ),
+        (
+            "ses-c",
+            vec![fila_modelo("ses-c", "r3", ts, Some("m-con-tarifa"))],
+        ),
+        (
+            "po-1",
+            vec![fila_modelo("po-1", "o1", ts, Some("m-con-tarifa"))],
+        ),
+    ]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let m = esc
+        .informe_con_lector(7, &gh(None), Some(lector))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("4."))
+        .unwrap();
+    assert!(m.valor.contains("sin tarifa: m-sin-tarifa"), "{}", m.valor);
+    assert!(
+        !m.valor.contains("prov/m-con-tarifa"),
+        "prefixed id matches its bare tariff: {}",
+        m.valor
+    );
+    assert!(!m.valor.contains("m-con-tarifa"), "{}", m.valor);
+}
+
 /// Totals plus names without the rows: a store-backed port answers both
 /// window aggregates without ever pulling message rows, and m4 still sums
 /// the totals and names the tariff-less models (no anonymous blind counts,

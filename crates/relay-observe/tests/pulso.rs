@@ -4,7 +4,7 @@
 
 use relay_observe::pulso::{
     abierta, carga, causa_devolucion, enriquece, es_corrida_gate, es_entrega, es_rojo_real, foto,
-    relojes, rojo_sin_fix_estado, roles, sellos, tokens,
+    relojes, rojo_sin_fix_estado, roles, sellos, tarifa, tokens,
 };
 use serde_json::{json, Value};
 
@@ -540,6 +540,32 @@ fn pm_with_today_messages_is_a_single_row_with_model_and_usd() {
     assert_eq!(fila["hoy"]["costo_usd"], 0.00075);
     assert_eq!(fila["mes"]["costo_usd"], 0.00075);
     assert_eq!(fila["ciego"], false);
+}
+
+// TARIFAS-UNA-FUENTE: the stores register `<proveedor>/<id>` but the
+// tariff keys are bare ids. The lookup tries the full id first and then
+// the bare one; the panel keeps showing the full id.
+#[test]
+fn tarifa_con_prefijo_de_proveedor_usa_la_tarifa_base() {
+    let precios = json!({"m-x": {"entrada": 1.0, "cache": 0.5, "salida": 2.0}});
+    assert_eq!(
+        tarifa(&precios, Some("prov/m-x")),
+        tarifa(&precios, Some("m-x"))
+    );
+    assert!(
+        tarifa(&precios, Some("prov/m-x")).is_some(),
+        "prefixed id values at its bare tariff"
+    );
+    assert!(
+        tarifa(&precios, Some("prov/m-sin-tarifa")).is_none(),
+        "no tariff anywhere stays untariffed"
+    );
+    // The full id wins when both exist.
+    let ambos = json!({
+        "m-x": {"entrada": 1.0, "cache": 0.5, "salida": 2.0},
+        "prov/m-x": {"entrada": 10.0, "cache": 5.0, "salida": 20.0},
+    });
+    assert_eq!(tarifa(&ambos, Some("prov/m-x")), Some([10.0, 5.0, 20.0]));
 }
 
 // A dev and the PO with today messages both show 1h and today.
