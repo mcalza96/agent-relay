@@ -11,6 +11,7 @@ pub mod fuentes;
 pub mod medidas;
 pub mod medir;
 pub mod mensajes;
+pub mod por_pr;
 
 use fecha::Ts;
 use fuentes::Fuentes;

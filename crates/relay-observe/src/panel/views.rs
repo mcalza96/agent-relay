@@ -3,6 +3,7 @@
 
 use super::machine::project_rows;
 use super::machine_table::block_machine_table;
+use super::prs::block_prs;
 use super::roles::block_roles;
 use crate::style::{self, Mode};
 use serde_json::Value;
@@ -29,5 +30,6 @@ pub fn render_global(foto: &Value, width: usize, mode: Option<Mode>, gates: &Val
         mode,
     ));
     lineas.extend(block_roles(foto, width, mode));
+    lineas.extend(block_prs(foto, width, mode));
     lineas.join("\n").trim_end().to_string()
 }

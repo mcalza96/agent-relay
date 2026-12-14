@@ -310,3 +310,45 @@ fn la_sesion_duplicada_atribuye_al_primer_rol() {
         "the first entry owns every row, got {roles:?}"
     );
 }
+
+/// The per-model split partitions the same rows the window total sums
+/// (PANEL-EFICIENCIA-PR): adding the groups up answers the same total, and
+/// an unknown session answers empty instead of zero.
+#[test]
+fn el_reparto_por_modelo_particiona_el_mismo_total() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("opencode.db");
+    let raiz = dir.path().join("projects");
+    let tienda_ruta = dir.path().join("totales.json");
+    #[allow(clippy::cast_possible_truncation)]
+    let filas_ms: Vec<(i64, i64, &str, i64, i64, i64)> = [
+        (1, (HOY + 10.0 * 3_600.0) * 1000.0, "m-uno", 10, 90, 5),
+        (2, (HOY + 11.0 * 3_600.0) * 1000.0, "m-dos", 20, 80, 6),
+    ]
+    .iter()
+    .map(|(id, ms_f, m, e, c, s)| (*id, *ms_f as i64, *m, *e, *c, *s))
+    .collect();
+    seed_opencode(&db, &filas_ms);
+    let mut tienda = Tienda::abrir(&tienda_ruta);
+    tienda.refrescar(&db, &raiz, &[pm("ses-pm", "opencode")], HOY, 0.0);
+    let (desde, hasta) = (HOY, HOY + 12.0 * 3_600.0);
+    let total = tienda
+        .suma_ventana("opencode", "ses-pm", desde, hasta)
+        .expect("total");
+    let grupos = tienda.suma_ventana_por_modelo("opencode", "ses-pm", desde, hasta);
+    assert_eq!(grupos.len(), 2, "{grupos:?}");
+    assert!(grupos
+        .iter()
+        .all(|(_, t)| t.entrada + t.cache + t.salida > 0));
+    let suma = grupos.iter().fold((0, 0, 0), |(e, c, s), (_, t)| {
+        (e + t.entrada, c + t.cache, s + t.salida)
+    });
+    assert_eq!(suma, (total.entrada, total.cache, total.salida));
+    assert_eq!(suma, (30, 170, 11));
+    assert!(tienda
+        .suma_ventana("opencode", "nadie", desde, hasta)
+        .is_none());
+    assert!(tienda
+        .suma_ventana_por_modelo("opencode", "nadie", desde, hasta)
+        .is_empty());
+}

@@ -187,11 +187,37 @@ fn stage_stats(f: &Fuentes, v: &Ventana) -> (String, usize) {
 /// Closed return cause of a `Devuelto`/`Descartado` event reason, or the
 /// honest bucket for anything else (a free-text motive, a retry stamp, or
 /// no reason at all): the only motives the list ever names.
-fn causa_devolucion(reason: Option<&str>) -> String {
+pub(crate) fn causa_devolucion(reason: Option<&str>) -> String {
     match reason {
         Some(r) if relay_log::REVISION_CAUSES.contains(&r) => r.to_string(),
         _ => "sin clasificar".to_string(),
     }
+}
+
+/// Returns (`Devuelto` and `Descartado` events) by PR with their closed
+/// cause and instant (PANEL-EFICIENCIA-PR): m2 counts the window slice of
+/// these for its headline, the panel PR block counts every return of each
+/// shown PR. One attribution, never two.
+pub(crate) fn devoluciones_por_pr(
+    f: &Fuentes,
+    prs: &BTreeSet<i64>,
+) -> BTreeMap<i64, Vec<(String, Option<Ts>)>> {
+    let mut out: BTreeMap<i64, Vec<(String, Option<Ts>)>> = BTreeMap::new();
+    for e in &f.typed_events {
+        if e.kind != "Devuelto" && e.kind != "Descartado" {
+            continue;
+        }
+        let Some(pr) = f.pr_de_pedido(&e.request) else {
+            continue;
+        };
+        if !prs.contains(&pr) {
+            continue;
+        }
+        out.entry(pr)
+            .or_default()
+            .push((causa_devolucion(e.reason.as_deref()), e.ts));
+    }
+    out
 }
 
 /// 2. Dev sessions per merged PR, returns by cause (`Devuelto` and
@@ -226,39 +252,20 @@ pub fn m2_rondas(f: &Fuentes, v: &Ventana) -> Medida {
     // Dev sessions per PR: distinct `Arrancado` sessions of the pedidos the
     // PR owns (direct `PrAbierta`, else the ticket prefix). A session counts
     // for every PR it worked, exactly once each.
-    let mut sesiones: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
-    for e in &f.typed_events {
-        if e.kind != "Arrancado" {
-            continue;
-        }
-        let (Some(pr), Some(sid)) = (f.pr_de_pedido(&e.request), e.sesion.clone()) else {
-            continue;
-        };
-        if prs.contains(&pr) {
-            sesiones.entry(pr).or_default().insert(sid);
-        }
-    }
-    // Returns by cause: `Devuelto` and `Descartado` events in the window
-    // counted once each, by closed cause. A merge is first-time when no
-    // return event was ever attributed to its PR (a retry keeps the ticket
-    // prefix, so its returns still blame the PR).
+    let sesiones = f.sesiones_dev_por_pr(&prs);
+    // Returns by cause: `Devuelto` and `Descartado` events counted once
+    // each, by closed cause. A merge is first-time when no return event was
+    // ever attributed to its PR (a retry keeps the ticket prefix, so its
+    // returns still blame the PR).
+    let devoluciones = devoluciones_por_pr(f, &prs);
     let mut causas: BTreeMap<String, usize> = BTreeMap::new();
     let mut con_devolucion: BTreeSet<i64> = BTreeSet::new();
-    for e in &f.typed_events {
-        if e.kind != "Devuelto" && e.kind != "Descartado" {
-            continue;
-        }
-        let Some(pr) = f.pr_de_pedido(&e.request) else {
-            continue;
-        };
-        if !prs.contains(&pr) {
-            continue;
-        }
-        con_devolucion.insert(pr);
-        if v.dentro(e.ts) {
-            *causas
-                .entry(causa_devolucion(e.reason.as_deref()))
-                .or_insert(0) += 1;
+    for (pr, eventos) in &devoluciones {
+        con_devolucion.insert(*pr);
+        for (causa, ts) in eventos {
+            if v.dentro(*ts) {
+                *causas.entry(causa.clone()).or_insert(0) += 1;
+            }
         }
     }
     let primera = prs.iter().filter(|pr| !con_devolucion.contains(pr)).count();

@@ -607,6 +607,7 @@
             "kick_intervalo_s": 300,
             "main_rojo_min": 10,
             "ocupada_frescura_s": 900,
+            "panel_prs_n": 10,
             "pausa_alerta_s": 900,
             "pausa_idle_s": 300,
             "pm_compactar_tokens": 120000,
@@ -928,6 +929,11 @@
           "format": "double",
           "type": "number"
         },
+        "panel_prs_n": {
+          "description": "Merged PRs shown per project in the panel efficiency block.",
+          "format": "double",
+          "type": "number"
+        },
         "pausa_alerta_s": {
           "format": "double",
           "type": "number"
@@ -1056,7 +1062,8 @@
         "kick_intervalo_s",
         "gate_disco_min_gb",
         "relay_procesos_alarma",
-        "pr_quieta_min"
+        "pr_quieta_min",
+        "panel_prs_n"
       ],
       "type": "object"
     },
