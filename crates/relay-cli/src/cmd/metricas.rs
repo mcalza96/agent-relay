@@ -8,9 +8,10 @@
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_git::GitCli;
+use relay_harness::fuente_tokens::opencode_messages;
 use relay_harness::sesion::Opencode;
 use relay_observe::metricas::{despliegue, escribir, fecha::Ts, medir, Gh};
-use relay_observe::observar::tokens::{self, Puerto};
+use relay_observe::observar::tokens::{self, FilaMensaje, Puerto};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -53,9 +54,10 @@ impl Gh for GhCli {
 }
 
 /// The token port behind the harness adapter (METRICAS-POR-PR): totals
-/// come from the opencode store in read-only mode; a missing or unreadable
-/// store reads as no data (the measure says `sin dato`, it never estimates).
-/// Sessions of another harness are refused here too: the core names them.
+/// and message rows come from the opencode store in read-only mode; a
+/// missing or unreadable store reads as no data (the measure says `sin
+/// dato`, it never estimates). Sessions of another harness are refused
+/// here too: the core names them.
 struct PuertoTokens {
     tienda: Option<Opencode>,
 }
@@ -68,6 +70,24 @@ impl Puerto for PuertoTokens {
             cache: t.get("cache").and_then(Value::as_i64)?,
             salida: t.get("salida").and_then(Value::as_i64)?,
         })
+    }
+
+    fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
+        let Some(tienda) = self.tienda.as_ref() else {
+            return Vec::new();
+        };
+        opencode_messages(tienda.ruta(), sid, desde_s.map(|s| (s * 1000.0) as i64))
+            .into_iter()
+            .map(|m| FilaMensaje {
+                id: m.id,
+                ts: m.ts,
+                sesion: m.session,
+                modelo: m.model,
+                entrada: m.input,
+                cache: m.cache,
+                salida: m.output,
+            })
+            .collect()
     }
 
     fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {

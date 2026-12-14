@@ -6,6 +6,7 @@ pub mod cli_harness;
 pub mod despertar_opencode;
 pub mod detalle;
 pub mod ficticio;
+pub mod fuente_tokens;
 pub mod harness_opencode;
 pub mod lanzar_claude;
 pub mod lanzar_opencode;

@@ -15,7 +15,7 @@ use relay_core::GitHub;
 use relay_git::{Git, GitCli};
 // COMPROMISO C3: no direct harness resume here any more (the dev rung of
 // the commitments ladder pushes the dev mailbox instead).
-use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
+use relay_harness::sesion::Opencode;
 use serde_json::{json, Value};
 
 use crate::avanzar::{self, texto, Contexto, Efectos, Falla, Proyecto, FINAL};
@@ -392,18 +392,26 @@ impl Mundo for MundoReal<'_> {
     }
 
     fn sesion_viva(&self, datos: &Value) -> bool {
-        // DEV-TURN-END: an opencode session is asked to its store. Idle or
-        // gone is not a live dev; an unreadable store stays alive (fail
-        // closed: a working dev is never declared stopped).
-        if let Some(sid) = datos
-            .get("session")
-            .and_then(Value::as_str)
-            .filter(|s| s.starts_with("ses_"))
-        {
-            return Opencode::del_entorno(&Sistema)
-                .is_none_or(|o| matches!(o.estado(sid), Ok(Estado::Ocupada) | Err(_)));
-        }
-        crate::reacciones::sesion_viva(datos.get("session"), relay_core::proceso::viva)
+        // The one liveness question, shared with `recursos`: the harness
+        // runs this session right now (`Puerto::estado`, never the shape
+        // of the datum). Only `ocupada` on the entry's own harness is
+        // alive; `inactiva`/`muerta` are not. An unanswerable harness
+        // stays alive (fail closed: a working dev is never declared
+        // stopped — a claude/codex sid never reads dead through the
+        // opencode port).
+        let puerto = crate::lanzador::encolar::PuertoOpencode {
+            root: self.inbox.clone(),
+            opencode: Opencode::del_entorno(&Sistema),
+        };
+        !matches!(
+            crate::reacciones::viveza(
+                datos.get("session"),
+                datos.get("harness").and_then(Value::as_str),
+                Some(&puerto),
+                relay_core::proceso::viva
+            ),
+            crate::reacciones::Viveza::Muerta
+        )
     }
 
     fn trabajo_en_disco(&self, entry: &Value, datos: &Value) -> bool {

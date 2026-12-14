@@ -12,12 +12,9 @@
 //!   lock/queue/evidence infrastructure (the gate queue and its lock, the
 //!   daemon motor state, the merge lock, gate run logs and the raw
 //!   per-test durations, the append-only telemetry ledgers), by the
-//!   frozen legacy readers (`relay-log` import/consultas and the away /
-//!   token-sample fallbacks), by the archivers/watchers of the raw
-//!   logs and by the read-only metrics reader of the token-sample ledger
-//!   (`relay-observe` metricas fuentes: METRICAS-POR-PR reads
-//!   `.sesiones/tokens.jsonl` without writing it). Any new production
-//!   writer of the directory fails here.
+//!   frozen legacy readers (`relay-log` import/consultas and the away
+//!   fallback), by the archivers/watchers of the raw
+//!   logs. Any new production writer of the directory fails here.
 //! - `"away.json"`: only `relay-cli/away.rs` (the frozen fallback path).
 //! - `"tokens-muestras.json"`: only `relay-cli/despertar_tokens.rs`
 //!   (the frozen fallback path).
@@ -53,7 +50,6 @@ const PATTERNS: &[(&str, &[&str])] = &[
             "crates/relay-log/src/importar.rs",
             "crates/relay-log/src/notice.rs",
             "crates/relay-notify/src/sin_registro.rs",
-            "crates/relay-observe/src/metricas/fuentes.rs",
             "crates/relay-observe/src/observar/mod.rs",
         ],
     ),

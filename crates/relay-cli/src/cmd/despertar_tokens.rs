@@ -200,9 +200,13 @@ pub fn aviso(
 /// Ports `wakeup/token_samples.py` (deleted): one pass over every PO/PM
 /// session of the registry reads totals through the harness port
 /// ([`relay_harness::detalle`]), diffs with [`tokens::diferencia`] and
-/// appends rows to `.sesiones/tokens.jsonl`, same shape as the Python.
-/// Rotation over the cache cap goes through the same port in this step.
+/// rotates over the cache cap through the same port in this step.
 /// Best-effort: any failure reads as no sample, never as a wake failure.
+///
+/// Single token source (TOKENS-FUENTE-UNICA-B): measure 4 reads the same
+/// store message rows through the port, so this sampler writes no
+/// `tokens.jsonl` any more. The pass still runs for the rotation and the
+/// sample baseline (`tokens-muestras` in `eventos.db`).
 pub(crate) fn muestrear_tokens(inbox: &Path) {
     let gestion = inbox
         .parent()
@@ -298,31 +302,13 @@ pub(crate) fn muestrear_tokens(inbox: &Path) {
         tope: ctx.tope,
         repo: repo_principal(&gestion),
     };
-    let (filas, toco_estado) = tokens::pasada(&sesiones, &fichas, &mut estado, &ctx, &mut puerto);
+    let (_, toco_estado) = tokens::pasada(&sesiones, &fichas, &mut estado, &ctx, &mut puerto);
     if toco_estado {
         let _ = relay_log::estado::guardar(
             inbox,
             "tokens-muestras",
             &serde_json::to_string(&estado).unwrap_or_default(),
         );
-    }
-    if !filas.is_empty() {
-        let dir = gestion.join(".sesiones");
-        if std::fs::create_dir_all(&dir).is_ok() {
-            let mut texto = String::new();
-            for fila in &filas {
-                texto.push_str(&serde_json::to_string(fila).unwrap_or_default());
-                texto.push('\n');
-            }
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(dir.join("tokens.jsonl"))
-                .and_then(|mut f| {
-                    use std::io::Write as _;
-                    f.write_all(texto.as_bytes())
-                });
-        }
     }
 }
 
@@ -500,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn una_pasada_deja_filas_nuevas_en_tokens_jsonl() {
+    fn a_pass_advances_the_baseline_without_writing_tokens_jsonl() {
         let dir = tempfile::tempdir().expect("tempdir");
         let gestion = dir.path();
         let inbox = gestion.join("inbox");
@@ -529,20 +515,19 @@ mod tests {
             None => std::env::remove_var("OPENCODE_DB"),
         }
         assert_eq!(linea, "nothing new unread");
-        let texto = std::fs::read_to_string(gestion.join(".sesiones").join("tokens.jsonl"))
-            .expect("tokens.jsonl");
-        let filas: Vec<Value> = texto
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| serde_json::from_str(l).expect("fila"))
-            .collect();
-        assert_eq!(filas.len(), 1);
-        assert_eq!(filas[0]["sesion"], json!("ses_1"));
-        assert_eq!(filas[0]["buzon"], json!("PM-a"));
-        assert_eq!(filas[0]["rol"], json!("pm"));
+        // Single token source: no sampler ledger any more (measure 4 reads
+        // the store rows through the port); the baseline still advances.
+        assert!(
+            !gestion.join(".sesiones").join("tokens.jsonl").exists(),
+            "the sampler writes no tokens.jsonl"
+        );
+        let estado = relay_log::estado::leer(&inbox, "tokens-muestras").expect("baseline row");
+        let estado: Value = serde_json::from_str(&estado).expect("baseline json");
+        let totales = &estado["ses_1"]["totales"];
         assert_eq!(
-            filas[0]["tokens"],
-            json!({"entrada": 9, "cache": 18, "salida": 27})
+            totales,
+            &json!({"entrada": 10, "cache": 20, "salida": 30}),
+            "{estado}"
         );
     }
 }

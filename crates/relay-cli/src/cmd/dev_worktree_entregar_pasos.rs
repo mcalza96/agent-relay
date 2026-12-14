@@ -388,7 +388,12 @@ pub(crate) fn marcar_superado_previo(
         },
         "relay-cli",
     )?;
-    let _ = on_superseded(root, previo, git);
+    let _ = on_superseded(
+        root,
+        previo,
+        git,
+        Some(&relay_engine::recursos::puerto_real(root)),
+    );
     Ok(escrito)
 }
 
@@ -465,7 +470,12 @@ pub(crate) fn completar(
         },
         "relay-cli",
     )?;
-    let _ = on_delivered(root, id, &git);
+    let _ = on_delivered(
+        root,
+        id,
+        &git,
+        Some(&relay_engine::recursos::puerto_real(root)),
+    );
     for prev in delivery::superseded(
         root,
         &entry,

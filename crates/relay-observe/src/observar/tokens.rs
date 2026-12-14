@@ -112,6 +112,26 @@ pub struct Ficha {
     pub es_pm: bool,
 }
 
+/// One store message with its token trio (TOKENS-FUENTE-UNICA): every panel
+/// window filters these same rows by time, so 1h, today, month and previous
+/// month can never disagree. Rows without a complete integer trio never
+/// leave the harness reader (never zero, never estimated).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilaMensaje {
+    /// Row id for dedupe across incremental refreshes.
+    pub id: String,
+    /// Epoch seconds of the message.
+    pub ts: f64,
+    /// Owning session id.
+    pub sesion: String,
+    /// Model of this message (`None` only when the store names none).
+    pub modelo: Option<String>,
+    /// Input, cache-read and output tokens of this message only.
+    pub entrada: i64,
+    pub cache: i64,
+    pub salida: i64,
+}
+
 /// Puerto del harness para el muestreo: totales y relevo llegan inyectados;
 /// el núcleo no nombra harnesses ni abre bases ni lanza procesos.
 pub trait Puerto {
@@ -119,6 +139,13 @@ pub trait Puerto {
     fn totales(&self, sid: &str) -> Option<Totales>;
     /// Pide el relevo de `sid` sobre el tope; `true` si salió.
     fn relevar(&mut self, buzon: &str, sid: &str, cache: i64) -> bool;
+    /// Message rows of `sid` at or after `desde_s` (`None` reads all): one
+    /// row per message with its model and trio. The default answers none,
+    /// so ports without a message store keep compiling and read blind.
+    fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
+        let _ = (sid, desde_s);
+        Vec::new()
+    }
 }
 
 /// Contexto de una pasada del muestreador.

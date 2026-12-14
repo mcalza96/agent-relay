@@ -1,12 +1,11 @@
 //! Token summaries for devs and roles (RUST-81).
 //!
-//! Pure summaries over drained metric and token samples; tariffs and the
-//! sampling window arrive in the payload.
+//! Pure summaries over drained store rows: every window filters the same
+//! rows by time, and tariffs arrive in the payload.
 #![forbid(unsafe_code)]
 
 use super::foto::pares;
-use super::sellos::epocho;
-use super::{countable_model, dia_de, entero_o_decimal, mediana_f64, num, redondea0, tarifa};
+use super::{countable_model, entero_o_decimal, mediana_f64, num, redondea0, tarifa};
 use serde_json::{json, Value};
 
 /// Token summary: count, total, p50, cache share and the three addends.
@@ -53,92 +52,35 @@ pub fn costo_usd(resumen: &Value, tar: Option<[f64; 3]>) -> Option<f64> {
     Some((e * t[0] + c * t[1] + s * t[2]).round_ties_even() / 1_000_000.0)
 }
 
-fn tokens_de_fila(tok: &Value) -> Option<[f64; 3]> {
-    let v = tok.as_object()?;
-    Some([
-        num(v.get("entrada")?)?,
-        num(v.get("cache")?)?,
-        num(v.get("salida")?)?,
-    ])
+/// One unified store row: role, mailbox, harness and model joined at the
+/// bridge, with the flat token trio of one harness message.
+struct FilaUnica {
+    rol: String,
+    modelo: Option<String>,
+    buzon: Option<String>,
+    harness: Option<String>,
+    trio: [f64; 3],
 }
 
-/// Tokens of one sample inside a window; a gap splits across days.
-pub fn tokens_en_ventana(ev: &Value, desde: f64, hasta: f64, tz_off: f64) -> Option<[f64; 3]> {
-    let v = tokens_de_fila(ev.get("tokens")?)?;
-    if ev
-        .get("hueco")
-        .is_some_and(|h| !h.is_null() && h != &Value::Bool(false))
-    {
-        let momento = |v: &Value| v.as_f64().or_else(|| epocho(v));
-        let (ini, fin) = (momento(ev.get("desde")?)?, momento(ev.get("hasta")?)?);
-        if fin <= ini {
-            return None;
-        }
-        let (lo, hi, total) = (desde.max(ini), hasta.min(fin), fin - ini);
-        if hi <= lo {
-            return None;
-        }
-        let mut cortes = vec![ini];
-        let mut dia = (dia_de(ini, tz_off) as f64) * 86400.0 - tz_off;
-        loop {
-            let borde = dia + 86400.0;
-            if borde >= fin {
-                break;
-            }
-            cortes.push(borde);
-            dia += 86400.0;
-        }
-        cortes.push(fin);
-        let mut out = [0.0; 3];
-        for i in 0..3 {
-            let mut parte = 0.0;
-            for w in cortes.windows(2) {
-                let (a2, b2) = (w[0].max(lo), w[1].min(hi));
-                if b2 > a2 {
-                    parte += (v[i] * (b2 - ini) / total).round_ties_even()
-                        - (v[i] * (a2 - ini) / total).round_ties_even();
-                }
-            }
-            out[i] = parte;
-        }
-        return Some(out);
-    }
-    Some(v)
-}
-
-/// One dev metric row: model, token trio, mailbox and harness.
-type SesionTok = (String, [f64; 3], Option<String>, Option<String>);
-
-/// (model, [in, cache, out], buzon, harness) of one dev metric row.
-///
-/// Only `<synthetic>` sampler marks answer `None`; rows without a named
-/// model still count under `"None"`, and all-zero trios (heartbeats without
-/// measurable usage) answer `None`.
-fn sesion_tok(ev: &Value) -> Option<SesionTok> {
-    let vals = [
-        ev.get("gen_ai.usage.input_tokens")?,
-        ev.get("gen_ai.usage.cache_read.input_tokens")?,
-        ev.get("gen_ai.usage.output_tokens")?,
+/// A unified `tokens` row, or `None` without a numeric trio (never zero,
+/// never estimated: the harness readers already drop those).
+fn fila_unica(ev: &Value) -> Option<FilaUnica> {
+    let trio = [
+        num(ev.get("entrada")?)?,
+        num(ev.get("cache")?)?,
+        num(ev.get("salida")?)?,
     ];
-    let trio: Vec<f64> = vals.iter().filter_map(|v| num(v)).collect();
-    if trio.len() != 3 || trio.iter().any(|x| x.fract() != 0.0) {
-        return None;
-    }
-    if trio.iter().sum::<f64>() == 0.0 {
-        return None;
-    }
-    let raw = ev.get("gen_ai.request.model").and_then(Value::as_str);
-    if !countable_model(raw) {
-        return None;
-    }
-    let modelo = raw.filter(|m| !m.is_empty()).unwrap_or("None").to_string();
     let opt_s = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
-    Some((
-        modelo.to_string(),
-        [trio[0], trio[1], trio[2]],
-        opt_s(ev.get("buzon")),
-        opt_s(ev.get("harness")),
-    ))
+    Some(FilaUnica {
+        rol: ev
+            .get("rol")
+            .and_then(Value::as_str)
+            .map_or_else(|| "dev".to_string(), |r| r.to_lowercase()),
+        modelo: opt_s(ev.get("modelo")),
+        buzon: opt_s(ev.get("buzon")),
+        harness: opt_s(ev.get("harness")),
+        trio,
+    })
 }
 
 fn trio_resumen(triples: &[[f64; 3]]) -> Value {
@@ -150,7 +92,7 @@ fn trio_resumen(triples: &[[f64; 3]]) -> Value {
     )
 }
 
-/// Token sections for devs (metrics) and roles (tokens log).
+/// Token sections for devs and roles over the single store source.
 pub fn seccion_tokens(payload: &Value) -> Value {
     let ahora = payload.get("ahora_ts").and_then(num).unwrap_or(0.0);
     let hoy = payload.get("hoy_ts").and_then(num).unwrap_or(0.0);
@@ -160,112 +102,82 @@ pub fn seccion_tokens(payload: &Value) -> Value {
         .get("inicio_anterior_ts")
         .and_then(num)
         .unwrap_or(0.0);
-    let tz = payload.get("tz_offset_s").and_then(num).unwrap_or(0.0);
     let precios = payload.get("precios").unwrap_or(&Value::Null);
-    let metricas = pares(payload, "metricas_dev");
-    let toks = pares(payload, "tokens");
-    let toks_mes = pares(payload, "tokens_mes");
-    let modelos_pm = payload.get("pm_modelos").and_then(Value::as_object);
+    let filas_fuente = pares(payload, "tokens");
     let ventanas = [
         ("1h", una_h, ahora),
         ("hoy", hoy, ahora),
         ("mes", mes, ahora),
         ("anterior", anterior, mes),
     ];
-    let mut pm_raw: [std::collections::HashMap<String, Vec<[f64; 3]>>; 2] = [
+    // Dev trios by model for the two short windows (the `devs` section);
+    // role rows by (role, model, mailbox) for the four windows. Every window
+    // filters the same rows: a session on two models always yields two rows.
+    let mut devs_raw: [std::collections::HashMap<String, Vec<[f64; 3]>>; 2] = [
         std::collections::HashMap::new(),
         std::collections::HashMap::new(),
     ];
     let mut roles: std::collections::HashMap<String, [Vec<[f64; 3]>; 4]> =
         std::collections::HashMap::new();
-    let clave_rol = |rol: &str, modelo: &str, buzon: &str, harness: &str| {
-        format!("{rol}|{modelo}|{buzon}|{harness}")
-    };
-    for (vi, (v, desde, hasta)) in ventanas.iter().enumerate() {
-        let ses: Vec<SesionTok> = metricas
-            .iter()
-            .filter(|(t, _)| *desde <= *t && *t <= *hasta)
-            .filter_map(|(_, ev)| sesion_tok(ev))
-            .collect();
-        if *v == "1h" || *v == "hoy" {
-            let wi = if *v == "1h" { 0 } else { 1 };
-            for s in &ses {
-                pm_raw[wi].entry(s.0.clone()).or_default().push(s.1);
-            }
-        }
-        for s in &ses {
-            roles
-                .entry(clave_rol(
-                    "dev",
-                    &s.0,
-                    "None",
-                    &s.3.clone().unwrap_or("None".to_string()),
-                ))
-                .or_default()[vi]
-                .push(s.1);
-        }
-        let fuente = if *v == "1h" || *v == "hoy" {
-            &toks
-        } else {
-            &toks_mes
+    let mut harness_de: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let clave_rol = |rol: &str, modelo: &str, buzon: &str| format!("{rol}|{modelo}|{buzon}");
+    for (t, ev) in &filas_fuente {
+        let Some(f) = fila_unica(ev) else {
+            continue;
         };
-        for (_, ev) in fuente.iter().filter(|(t, _)| *desde <= *t && *t <= *hasta) {
-            let rol = ev.get("rol").and_then(Value::as_str).unwrap_or("pm");
-            let mut modelo = ev.get("modelo").and_then(Value::as_str).map(str::to_string);
-            if modelo.as_deref().is_none_or(str::is_empty) && rol.starts_with("pm") {
-                if let Some(sid) = ev.get("sesion").and_then(Value::as_str) {
-                    modelo = modelos_pm
-                        .and_then(|m| m.get(sid))
-                        .and_then(Value::as_str)
-                        .map(str::to_string);
-                }
-            }
-            // Only the `<synthetic>` sampler mark stays out of the token
-            // count, here in the reader. Rows without a model still count
-            // under `"None"`.
-            if !countable_model(modelo.as_deref()) {
-                continue;
-            }
-            let modelo_key = modelo
-                .as_deref()
-                .filter(|m| !m.is_empty())
-                .unwrap_or("None");
-            let buzon = ev.get("buzon").and_then(Value::as_str).map(str::to_string);
-            let harness = ev
-                .get("harness")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let k = clave_rol(
-                rol,
-                modelo_key,
-                &buzon.clone().unwrap_or("None".to_string()),
-                &harness.clone().unwrap_or("None".to_string()),
-            );
-            // Heartbeat rows without measurable usage stay out of the count.
-            if let Some(trio) = tokens_en_ventana(ev, *desde, *hasta, tz) {
-                if trio.iter().sum::<f64>() != 0.0 {
-                    roles.entry(k).or_default()[vi].push(trio);
+        // Only the `<synthetic>` sampler mark stays out of the token count,
+        // here in the reader. Rows without a model still count (as None,
+        // without USD, never named under `sin tarifa`).
+        if !countable_model(f.modelo.as_deref()) {
+            continue;
+        }
+        let k = clave_rol(
+            &f.rol,
+            &f.modelo.clone().unwrap_or("None".to_string()),
+            &f.buzon.clone().unwrap_or("None".to_string()),
+        );
+        // The displayed harness is the first in sort order, so a group
+        // spanning harnesses still renders one stable row.
+        if let Some(nuevo) = &f.harness {
+            harness_de
+                .entry(k.clone())
+                .and_modify(|h| {
+                    if nuevo < h {
+                        *h = nuevo.clone();
+                    }
+                })
+                .or_insert(nuevo.clone());
+        }
+        for (vi, (_, desde, hasta)) in ventanas.iter().enumerate() {
+            if *desde <= *t && *t <= *hasta {
+                roles.entry(k.clone()).or_default()[vi].push(f.trio);
+                if f.rol == "dev" && vi < 2 {
+                    devs_raw[vi]
+                        .entry(f.modelo.clone().unwrap_or("—".to_string()))
+                        .or_default()
+                        .push(f.trio);
                 }
             }
         }
     }
-    let faltan: Vec<String> = pm_raw[1]
+    let faltan: Vec<String> = devs_raw[1]
         .keys()
-        .filter(|m| !pm_raw[0].contains_key(*m))
+        .filter(|m| !devs_raw[0].contains_key(*m))
         .cloned()
         .collect();
     for m in faltan {
-        pm_raw[0].entry(m).or_default();
+        devs_raw[0].entry(m).or_default();
     }
     let mut devs = json!({});
     for (v, wi) in [("1h", 0), ("hoy", 1)] {
-        let triples: Vec<[f64; 3]> = pm_raw[wi].values().flatten().cloned().collect();
+        let triples: Vec<[f64; 3]> = devs_raw[wi].values().flatten().cloned().collect();
         let mut r = trio_resumen(&triples);
         let mut por_modelo = json!({});
-        let mut nombres: Vec<String> = pm_raw[wi].keys().cloned().collect();
+        let mut nombres: Vec<String> = devs_raw[wi].keys().cloned().collect();
         nombres.sort();
         for n in nombres {
-            por_modelo[n.clone()] = trio_resumen(&pm_raw[wi][&n]);
+            por_modelo[n.clone()] = trio_resumen(&devs_raw[wi][&n]);
         }
         r["por_modelo"] = por_modelo;
         devs[v] = r;
@@ -276,20 +188,26 @@ pub fn seccion_tokens(payload: &Value) -> Value {
             a.split('|').collect::<Vec<_>>(),
             b.split('|').collect::<Vec<_>>(),
         );
-        pa[0].cmp(pb[0]).then(pa[2].cmp(pb[2]))
+        // Role, then mailbox, then model: rows come from a hash map, so
+        // without the model tiebreak two models on one mailbox could flip
+        // order between refreshes.
+        pa[0]
+            .cmp(pb[0])
+            .then(pa[2].cmp(pb[2]))
+            .then(pa[1].cmp(pb[1]))
     });
     let mut filas: Vec<Value> = Vec::new();
     for k in claves {
         let partes: Vec<&str> = k.split('|').collect();
-        let (rol, modelo, buzon, harness) = (partes[0], partes[1], partes[2], partes[3]);
+        let (rol, modelo, buzon) = (partes[0], partes[1], partes[2]);
+        let harness = harness_de.get(&k).cloned().unwrap_or_default();
         let res: Vec<Value> = roles[&k].iter().map(|v| trio_resumen(v)).collect();
-        // Rows without a model keep model None and never carry USD: there
-        // is no tariff to apply and nothing to name under `sin tarifa`.
         let tar = if modelo == "None" {
             None
         } else {
             tarifa(precios, Some(modelo))
         };
+        let ciega = |r: &Value| r.get("total").and_then(num).unwrap_or(0.0) as i64;
         let n = |i: usize| res[i].get("n").cloned().unwrap_or(json!(0));
         let tok = |i: usize| res[i].get("total").cloned().unwrap_or(Value::Null);
         let pct = |i: usize| res[i].get("cache_pct").cloned().unwrap_or(Value::Null);
@@ -302,15 +220,21 @@ pub fn seccion_tokens(payload: &Value) -> Value {
         filas.push(json!({
             "rol": rol,
             "buzon": if buzon == "None" { Value::Null } else { Value::from(buzon) },
-            "harness": if harness == "None" { Value::Null } else { Value::from(harness) },
+            "harness": if harness.is_empty() { Value::Null } else { Value::from(harness.as_str()) },
             "modelo": if modelo == "None" { Value::Null } else { Value::from(modelo) },
             "n": if h_n > 0 { n(1) } else { n(0) },
+            // Read off the store, so never blind: a harness without a
+            // reader (or an illegible store) never yields rows here. The
+            // bridge appends those as `ciego: true` rows naming the reason
+            // in `razon` («harness X sin lector», «almacén ilegible: …»).
+            "ciego": false,
+            "razon": Value::Null,
             "1h": {"tokens": tok(0), "cache_pct": pct(0), "costo_usd": usd(0)},
             "hoy": {"tokens": tok(1), "cache_pct": pct(1), "costo_usd": usd(1)},
-            "mes": {"tokens": tok(2), "cache_pct": pct(2), "costo_usd": usd(2)},
-            "anterior": {"tokens": tok(3), "costo_usd": usd(3)},
-            "ciego": res[0].get("total").is_none_or(|v| v.is_null())
-                && res[1].get("total").is_none_or(|v| v.is_null()),
+            "mes": {"tokens": tok(2), "cache_pct": pct(2), "costo_usd": usd(2),
+                    "ciego_tokens": if tar.is_none() { Value::from(ciega(&res[2])) } else { Value::from(0) }},
+            "anterior": {"tokens": tok(3), "costo_usd": usd(3),
+                         "ciego_tokens": if tar.is_none() { Value::from(ciega(&res[3])) } else { Value::from(0) }},
         }));
     }
     let desde_tok = payload.get("tokens_desde").and_then(num);

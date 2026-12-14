@@ -22,6 +22,7 @@ fn the_dev_prompt_points_to_the_worktree_and_gestion_and_ends_with_entregar() {
         helper: "dw.py",
         mapa: None,
         solo_lectura: None,
+        devoluciones: &[],
     };
     let p = armar(
         "Lee epic-x/T.md y /repo/src/a.rs, no /repo2 ni /g/inbox/PM-a.md",

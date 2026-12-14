@@ -148,10 +148,66 @@ fn missing_branch_is_not_unpushed_work() {
     ));
 }
 
-// Criterion 5: live session → kept with the reason.
+// Criterion 5: live session → kept with the reason. Liveness is the one
+// harness question (`ocupada` alive, idle/dead not, unanswerable
+// fail-closed); a missing or empty session is not alive.
 #[test]
 fn live_session_keeps_the_worktree_with_the_reason() {
-    use relay_engine::recursos::Outcome;
+    use relay_engine::lanzador::encolar::Puerto;
+    use relay_engine::reacciones::{viveza, Viveza};
+    use relay_engine::recursos::{plan, Outcome, Transition};
+    use relay_engine::recursos::{HARNESS_NO_CONSULTABLE, SESION_EN_CURSO};
+    assert_eq!(plan(Transition::Terminal, false, false), Outcome::FreeAll);
+    struct Falso {
+        estado: Option<&'static str>,
+    }
+    impl Puerto for Falso {
+        fn corriendo(&self, _e: &serde_json::Value) -> Option<bool> {
+            self.estado.map(|e| e == "ocupada")
+        }
+        fn estado(&self, _sid: &str) -> Option<&'static str> {
+            self.estado
+        }
+        fn turno_ok(&self, _sid: &str) -> bool {
+            false
+        }
+    }
+    let viva = Falso {
+        estado: Some("ocupada"),
+    };
+    let idle = Falso {
+        estado: Some("inactiva"),
+    };
+    let ciega = Falso { estado: None };
+    assert_eq!(
+        viveza(Some(&json!("ses_da94402fcffe")), None, Some(&viva), |_| {
+            false
+        }),
+        Viveza::Viva
+    );
+    assert_eq!(
+        viveza(Some(&json!("ses_da94402fcffe")), None, Some(&idle), |_| {
+            true
+        }),
+        Viveza::Muerta
+    );
+    assert_eq!(
+        viveza(Some(&json!("ses_da94402fcffe")), None, Some(&ciega), |_| {
+            true
+        }),
+        Viveza::NoConsultable
+    );
+    assert_eq!(
+        viveza(Some(&json!("ses_da94402fcffe")), None, None, |_| true),
+        Viveza::NoConsultable
+    );
+    assert_eq!(
+        viveza(Some(&json!("")), None, Some(&viva), |_| true),
+        Viveza::Muerta
+    );
+    assert_eq!(viveza(None, None, Some(&viva), |_| true), Viveza::Muerta);
+    assert_eq!(SESION_EN_CURSO, "live session in the worktree");
+    assert_eq!(HARNESS_NO_CONSULTABLE, "harness no consultable");
     assert_eq!(
         plan(Transition::Terminal, true, false),
         Outcome::Keep("live session in the worktree".to_string())
@@ -160,11 +216,6 @@ fn live_session_keeps_the_worktree_with_the_reason() {
         plan(Transition::Delivered, true, false),
         Outcome::Keep("live session in the worktree".to_string())
     );
-    assert!(relay_engine::recursos::session_alive(Some(&json!(
-        "ses_da94402fcffe"
-    ))));
-    assert!(!relay_engine::recursos::session_alive(Some(&json!(""))));
-    assert!(!relay_engine::recursos::session_alive(None));
 }
 
 // Criterion 6: no `[resources]` → nothing language-specific is handled.
@@ -186,8 +237,21 @@ fn without_resources_only_worktree_branch_and_processes_apply() {
 // and `..` declarations never leave the worktree.
 #[test]
 fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
+    use relay_engine::lanzador::encolar::Puerto;
     use relay_engine::recursos::on_superseded;
     use relay_git::arbol::FalsoGit;
+    struct Ocupada;
+    impl Puerto for Ocupada {
+        fn corriendo(&self, _e: &serde_json::Value) -> Option<bool> {
+            Some(true)
+        }
+        fn estado(&self, _sid: &str) -> Option<&'static str> {
+            Some("ocupada")
+        }
+        fn turno_ok(&self, _sid: &str) -> bool {
+            false
+        }
+    }
     let base = tempfile::tempdir().unwrap();
     let base_path = std::fs::canonicalize(base.path()).unwrap();
     let project = base_path.join("app");
@@ -227,7 +291,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     let git = FalsoGit::default()
         .con("rev-parse --show-toplevel", Ok(top.as_str()))
         .con("worktree list --porcelain", Ok(porcelain.as_str()));
-    let out = on_superseded(&root, id, &git);
+    let out = on_superseded(&root, id, &git, Some(&Ocupada));
     assert_eq!(out["kept"], json!("live session in the worktree"), "{out}");
     assert!(
         out["freed"]
@@ -249,7 +313,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     for d in ["target", "dist"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
-    let out = on_superseded(&root, id, &git);
+    let out = on_superseded(&root, id, &git, Some(&Ocupada));
     assert_eq!(out["kept"], json!("live session in the worktree"), "{out}");
     assert!(
         out["freed"].as_array().is_some_and(|f| f.is_empty()),
@@ -268,7 +332,7 @@ fn superseded_with_a_live_session_keeps_the_worktree_without_build_dirs() {
     .unwrap();
     let sibling = base_path.join("outside");
     std::fs::create_dir_all(&sibling).unwrap();
-    let out = on_superseded(&root, id, &git);
+    let out = on_superseded(&root, id, &git, Some(&Ocupada));
     assert!(
         out["freed"].as_array().is_some_and(|f| f.is_empty()),
         "escapes free nothing: {out}"
@@ -383,7 +447,8 @@ fn reconcile_terminal_skips_open_receipts_and_missing_worktrees() {
         let cuerpo = json!({"id": id, "status": status, "directory": dir});
         std::fs::write(lanzar.join(format!("{id}.delivery")), cuerpo.to_string()).unwrap();
     }
-    let lines = relay_engine::recursos::reconcile_terminal(root.path(), &relay_git::arbol::GitCli);
+    let lines =
+        relay_engine::recursos::reconcile_terminal(root.path(), &relay_git::arbol::GitCli, None);
     // PODA-PAREJA: a kept worktree is reported with its reason, never
     // silent; open and missing-directory receipts still say nothing.
     assert_eq!(
@@ -519,7 +584,7 @@ fn delivered_con_sesion_muerta_libera_target_y_conserva_commits() {
     let git = FalsoGit::default()
         .con("rev-parse --show-toplevel", Ok(top.as_str()))
         .con("worktree list --porcelain", Ok(porcelain.as_str()));
-    let out = on_delivered(&m.root, &m.id, &git);
+    let out = on_delivered(&m.root, &m.id, &git, None);
     assert!(
         out["freed"]
             .as_array()
@@ -543,14 +608,27 @@ fn delivered_con_sesion_muerta_libera_target_y_conserva_commits() {
 // `target/` included.
 #[test]
 fn delivered_con_sesion_viva_conserva_target() {
+    use relay_engine::lanzador::encolar::Puerto;
     use relay_engine::recursos::on_delivered;
     use relay_git::arbol::FalsoGit;
+    struct Ocupada;
+    impl Puerto for Ocupada {
+        fn corriendo(&self, _e: &serde_json::Value) -> Option<bool> {
+            Some(true)
+        }
+        fn estado(&self, _sid: &str) -> Option<&'static str> {
+            Some("ocupada")
+        }
+        fn turno_ok(&self, _sid: &str) -> bool {
+            false
+        }
+    }
     let m = mundo_entregado(Some(json!("ses_viva")));
     let (top, porcelain) = falso_git_para(&m.project);
     let git = FalsoGit::default()
         .con("rev-parse --show-toplevel", Ok(top.as_str()))
         .con("worktree list --porcelain", Ok(porcelain.as_str()));
-    let out = on_delivered(&m.root, &m.id, &git);
+    let out = on_delivered(&m.root, &m.id, &git, Some(&Ocupada));
     assert_eq!(out["kept"], json!("live session in the worktree"), "{out}");
     assert!(
         out["freed"].as_array().is_some_and(|f| f.is_empty()),

@@ -66,7 +66,7 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
             slot_vivo || crate::recursos::proceso_usa_cargo_target_dir(dir)
         })
     };
-    for (repo, _gestion) in proyectos {
+    for (repo, gestion) in proyectos {
         let Ok(cfg) = relay_config::leer(repo) else {
             continue;
         };
@@ -98,7 +98,26 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
         for wt in wts {
             let marker = crate::delivery::marker(&wt).ok().flatten();
             let protegido = match &marker {
-                Some(m) => crate::recursos::session_alive(m.get("session")),
+                Some(m) => {
+                    let puerto = crate::lanzador::encolar::PuertoOpencode {
+                        root: gestion.join("inbox"),
+                        opencode: relay_harness::sesion::Opencode::del_entorno(
+                            &relay_core::entorno::Sistema,
+                        ),
+                    };
+                    !matches!(
+                        crate::reacciones::viveza(
+                            m.get("session"),
+                            m.get("harness").and_then(Value::as_str),
+                            Some(&puerto),
+                            |pid| {
+                                nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None)
+                                    .is_ok()
+                            }
+                        ),
+                        crate::reacciones::Viveza::Muerta
+                    )
+                }
                 None => true,
             };
             for bd in &build_dirs {

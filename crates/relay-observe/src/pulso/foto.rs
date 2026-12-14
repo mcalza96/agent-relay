@@ -222,7 +222,7 @@ fn ventana(
             std::collections::HashMap::new();
         for (_, ev) in en_ventana(&metricas, desde, hasta) {
             if let Some(m) = ev.get("modelo").and_then(Value::as_str) {
-                if countable_model(Some(m)) {
+                if countable_model(Some(m)) && !m.is_empty() {
                     *modelos.entry(m.to_string()).or_default() += 1;
                 }
             }
