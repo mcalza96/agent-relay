@@ -244,8 +244,9 @@ fn refuses_a_harness_without_its_mark() {
     assert!(cola(&m.root, ".json").is_empty());
 }
 
-/// The exact usage refusing a retry without a closed cause (RELANZAR-MOTIVO).
-const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--linea L] [--harness H] [--retry [SHA] --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa}]";
+/// The exact usage refusing a retry without a closed cause (RETRY-CAUSA-REVISION:
+/// the retry accepts the review list).
+const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--linea L] [--harness H] [--retry [SHA] --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}]";
 
 #[test]
 fn a_retry_without_a_cause_refuses_with_the_exact_usage() {
@@ -256,6 +257,111 @@ fn a_retry_without_a_cause_refuses_with_the_exact_usage() {
         RETRY_USAGE
     );
     assert!(cola(&m.root, ".json").is_empty());
+}
+
+/// Records a `Devuelto` with a closed review cause on `id`, the way
+/// `revisar … devuelve` leaves it: the receipt restates the verdict with
+/// the cause on top, and the typed event lands in the table.
+fn devuelve_con_causa(root: &Path, id: &str, causa: &str) {
+    use relay_request::recibo_escritor::{actualizar, Cambio};
+    let mut datos = serde_json::Map::new();
+    datos.insert("causa".into(), json!(causa));
+    datos.insert("motivo".into(), json!("falta evidencia"));
+    datos.insert(
+        "revision".into(),
+        json!({"veredicto": "devuelve", "motivo": "falta evidencia", "causa": causa}),
+    );
+    actualizar(
+        root,
+        id,
+        &Cambio {
+            a: Some("superseded".into()),
+            datos,
+            ..Cambio::default()
+        },
+        "revisar-test",
+    )
+    .unwrap();
+    let base = relay_log::conectar(&relay_log::ruta_db(root)).unwrap();
+    base.execute(
+        "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen)
+         VALUES(?1, NULL, 'Devuelto', ?2, 'PM-x', '2026-12-14T00:00:00Z', ?3)",
+        rusqlite::params![
+            id,
+            json!({"Devuelto": {"pedido": id, "motivo": "falta evidencia",
+                                "actor": "PM-x", "en": "2026-12-14T00:00:00Z"}})
+            .to_string(),
+            format!("test-devuelto/{id}"),
+        ],
+    )
+    .unwrap();
+}
+
+/// RETRY-CAUSA-REVISION: a retry accepts the review causes, so rework after
+/// a `devuelve` relaunches with its real cause instead of a relabel.
+#[test]
+fn a_retry_with_a_revision_cause_passes() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    let r = encolar(&pedido(&m, p, true, Some("revision-calidad")), &Caido);
+    assert!(r.is_ok(), "retry with revision-calidad passes: {r:?}");
+    let nuevo = r.unwrap();
+    assert_eq!(cola(&m.root, ".json"), vec![format!("{nuevo}.json")]);
+}
+
+/// RETRY-CAUSA-REVISION: a retry without `--causa` inherits the previous
+/// request's `Devuelto` cause instead of refusing with the usage.
+#[test]
+fn a_retry_without_a_cause_inherits_the_devuelto_one() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    let viejo = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
+    devuelve_con_causa(&m.root, &viejo, "revision-calidad");
+    let r = encolar(&pedido(&m, p, true, None), &Caido);
+    assert!(r.is_ok(), "retry inherits the Devuelto cause: {r:?}");
+    assert_ne!(r.unwrap(), viejo);
+}
+
+/// RETRY-CAUSA-REVISION: an explicit `--causa` wins over the `Devuelto`
+/// one, even when they differ.
+#[test]
+fn a_retry_with_an_explicit_cause_wins_over_the_devuelto_one() {
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    let viejo = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
+    devuelve_con_causa(&m.root, &viejo, "revision-calidad");
+    let r = encolar(&pedido(&m, p, true, Some("rojo-dev")), &Caido);
+    assert!(r.is_ok(), "explicit causa wins: {r:?}");
+}
+
+/// RETRY-CAUSA-REVISION: a retry without `--causa` after a non-`Devuelto`
+/// predecessor still refuses with the usage naming the full list.
+#[test]
+fn a_retry_without_a_cause_nor_a_devuelto_refuses_with_the_full_usage() {
+    use relay_request::recibo_escritor::{actualizar, Cambio};
+    let m = mundo();
+    let p = m.prompt.to_str().unwrap();
+    let viejo = encolar(&pedido(&m, p, false, None), &Caido).unwrap();
+    // Close the predecessor without any typed event: nothing to inherit.
+    let mut datos = serde_json::Map::new();
+    datos.insert("motivo".into(), json!("ya no hace falta"));
+    actualizar(
+        &m.root,
+        &viejo,
+        &Cambio {
+            a: Some("descartado".into()),
+            datos,
+            ..Cambio::default()
+        },
+        "cerrar-test",
+    )
+    .unwrap();
+    assert_eq!(
+        encolar(&pedido(&m, p, true, None), &Caido).unwrap_err(),
+        RETRY_USAGE,
+        "{viejo}"
+    );
+    assert!(RETRY_USAGE.contains("revision-alcance") && RETRY_USAGE.contains("revision-calidad"));
 }
 
 #[test]

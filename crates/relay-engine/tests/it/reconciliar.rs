@@ -447,6 +447,24 @@ fn rework_verde_reemplaza_a_su_predecesor() {
 }
 
 #[test]
+fn rework_revision_calidad_reemplaza_a_su_predecesor() {
+    // RETRY-CAUSA-REVISION: a rework carrying a review-only cause is not
+    // dropped: it retires its predecessor with that same cause.
+    let (mut recibos, vista) = rework();
+    if let Some(campos) = recibos[1].1.as_object_mut() {
+        campos.insert("causa".into(), json!("revision-calidad"));
+    }
+    assert_eq!(
+        decidir(&recibos, &vista, AHORA, GRACIA_S),
+        [Efecto::Reemplazar {
+            viejo: "R1".into(),
+            nuevo: "R2".into(),
+            causa: "revision-calidad".into()
+        }]
+    );
+}
+
+#[test]
 fn rework_sin_causa_cerrada_no_reemplaza() {
     let (mut recibos, vista) = rework();
     if let Some(campos) = recibos[1].1.as_object_mut() {

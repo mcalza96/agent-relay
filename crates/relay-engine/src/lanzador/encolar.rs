@@ -35,7 +35,9 @@ pub struct Pedido<'a> {
     pub prompt: &'a str,
     pub sender: Option<&'a str>,
     pub retry: bool,
-    /// Closed relaunch cause, required when `retry` (RELANZAR-MOTIVO).
+    /// Closed retry cause (RETRY-CAUSA-REVISION): the review list
+    /// ([`relay_log::REVISION_CAUSES`]), required when `retry`. `None`
+    /// inherits the previous request's `Devuelto` cause when it parses.
     pub cause: Option<&'a str>,
     /// `--retry <sha>`: the rescued commit the new worktree resumes at.
     /// `None` is a plain request (or a bare `--retry` that only supersedes).
@@ -335,15 +337,62 @@ pub fn trabajo_por_rescatar(root: &Path, entry: &Value) -> bool {
         .is_some_and(|n| n > 0)
 }
 
+/// Cause of the previous request's `Devuelto` for `ticket`, when its last
+/// typed event is `Devuelto` and the receipt carries a closed review cause.
+/// `None` means no inheritance: the retry is refused with the exact usage.
+#[must_use]
+pub fn causa_heredada(root: &Path, ticket: &str) -> Option<String> {
+    // The latest request of the ticket in launch order (receipt `created`,
+    // then id). It may already be terminal, so the open-only `previos`
+    // enumeration inside `encolar` cannot serve here; the launch log only
+    // lists requests that already ran under a session.
+    let mut previos: Vec<(String, Value)> = crate::receipt_base::todos(root)
+        .into_iter()
+        .filter(|(_, d)| d.get("ticket").and_then(Value::as_str) == Some(ticket))
+        .collect();
+    previos.sort_by(|a, b| {
+        fn created(d: &Value) -> &str {
+            d.get("created").and_then(Value::as_str).unwrap_or("")
+        }
+        created(&a.1).cmp(created(&b.1)).then_with(|| a.0.cmp(&b.0))
+    });
+    let pid: &str = previos.last().map(|(id, _)| id.as_str())?;
+    let base = relay_log::connect_if_present(&relay_log::ruta_db(root))?;
+    let tipo: String = base
+        .query_row(
+            "SELECT tipo FROM eventos WHERE pedido = ?1 ORDER BY id DESC LIMIT 1",
+            [pid],
+            |fila| fila.get(0),
+        )
+        .ok()?;
+    if tipo != "Devuelto" {
+        return None;
+    }
+    let recibo = crate::receipt_base::show(root, pid)?;
+    let causa =
+        s(&recibo, "causa").or_else(|| recibo.get("revision").and_then(|r| s(r, "causa")))?;
+    relay_log::parse_revision_cause(causa).map(str::to_string)
+}
+
 /// Enqueues the request and returns its id, or the refusal text.
 pub fn encolar(q: &Pedido, p: &dyn Puerto) -> Result<String, String> {
-    // A retry without a closed cause is refused with the exact usage: the
-    // cause lands in every superseded event below, and without it the
-    // per-day reader could not account the relaunch (RELANZAR-MOTIVO).
+    // A retry relaunches with a closed cause (RETRY-CAUSA-REVISION): the
+    // review list, so rework after a `devuelve` keeps its real cause. The
+    // explicit `--causa` wins when it parses; without one the previous
+    // request's `Devuelto` cause is inherited. Without either the superseded
+    // event could not be counted per day, so the retry is refused.
+    let heredada: Option<String> = if q.retry && q.cause.is_none() {
+        causa_heredada(q.root, q.ticket)
+    } else {
+        None
+    };
     let cause = if q.retry {
-        match q.cause.and_then(relay_log::parse_relaunch_cause) {
+        match q.cause.and_then(relay_log::parse_revision_cause) {
             Some(cause) => Some(cause),
-            None => return Err(relay_log::launch_usage()),
+            None => match heredada.as_deref() {
+                Some(causa) => Some(causa),
+                None => return Err(relay_log::launch_usage()),
+            },
         }
     } else {
         None

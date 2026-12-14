@@ -1,9 +1,10 @@
 //! Closed relaunch cause list (RELANZAR-MOTIVO).
 //!
 //! The single source of truth for why a request is relaunched or discarded:
-//! `lanzar --retry` and `descartar` only accept these values, and the per-day
-//! reader in [`crate::consultas`] counts exactly them. No free text, no other
-//! list elsewhere: every CLI validates through [`parse_relaunch_cause`].
+//! `descartar` only accepts [`RELAUNCH_CAUSES`]; `lanzar --retry` accepts the
+//! wider [`REVISION_CAUSES`] so rework after a `devuelve` keeps its real
+//! cause. The per-day reader in [`crate::consultas`] counts exactly the
+//! relaunch list. No free text, no other list elsewhere.
 
 /// Every accepted relaunch cause, in stable display order.
 pub const RELAUNCH_CAUSES: &[&str] = &[
@@ -54,12 +55,14 @@ pub fn choice_syntax() -> String {
 }
 
 /// Exact usage refusing `lanzar --retry` without a closed `--causa`.
+/// The retry accepts the review list ([`REVISION_CAUSES`]): rework after a
+/// `devuelve` relaunches with its real cause (RETRY-CAUSA-REVISION).
 #[must_use]
 pub fn launch_usage() -> String {
     format!(
         "usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P \
          [--from X] [--repo R] [--linea L] [--harness H] [--retry [SHA] --causa {}]",
-        choice_syntax()
+        revision_choice_syntax()
     )
 }
 
@@ -127,8 +130,12 @@ mod tests {
             choices,
             "{rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa}"
         );
-        assert!(launch_usage().contains(&choices));
         assert!(discard_usage().contains(&choices));
+        // The retry accepts the review list, so a rework after a `devuelve`
+        // relaunches with its real cause (RETRY-CAUSA-REVISION).
+        let revision = revision_choice_syntax();
+        assert!(revision.contains("revision-alcance") && revision.contains("revision-calidad"));
+        assert!(launch_usage().contains(&revision));
     }
 
     #[test]
