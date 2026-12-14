@@ -9,6 +9,20 @@
 # DEV-MUERE-ENTERO: los tests colgados mataron devs enteros (13 h 50, 2 h) sin
 # devolver el control; `slow-timeout` corta el test que duerme más del tope
 # en vez de colgar la sesión para siempre.
+#
+# TIEMPOS-SIN-TESTS: the relay-cli suite runs with `AGENT_RELAY_DIR` on a
+# scratch directory (`target/tmp/agent-relay-tests`, created by the script).
+# Every `relay` the tests spawn inherits that variable, so `tiempos.jsonl`
+# and the rest of the machine registry never touch the real `~/.agent-relay`.
+experimental = ["setup-scripts"]
+
+[scripts.setup.aislar-maquina]
+command = { command-line = ".config/aislar-maquina.sh", relative-to = "workspace-root" }
+
+[[profile.default.scripts]]
+filter = "package(relay-cli)"
+setup = "aislar-maquina"
+
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
 
