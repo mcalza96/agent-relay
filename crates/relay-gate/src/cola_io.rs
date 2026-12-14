@@ -153,13 +153,20 @@ fn require_transitions(gestion: &Path, nuevo: &Nuevo) -> Result<(), Error> {
         return Ok(());
     };
     let shown = report.display().to_string();
-    let text = fs::read_to_string(&report).map_err(|e| {
-        Error::Payload(format!(
-            "gate: falta el reporte {shown} del ticket {ticket} (con su sección \
-             `## Transiciones`): {e}"
-        ))
-    })?;
-    cola::require_report_transitions(&text, &shown)
+    let bytes = fs::read(&report).ok();
+    let text = bytes
+        .as_ref()
+        .map(|raw| String::from_utf8_lossy(raw).into_owned());
+    let corto: Option<String> = nuevo
+        .sha
+        .as_deref()
+        .map(|sha| sha.chars().take(8).collect());
+    let problems = cola::report_problems(text.as_deref(), &shown, corto.as_deref(), true);
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Payload(format!("gate: {}", problems.join("\n"))))
+    }
 }
 
 /// Enqueues under the lock and rewrites the file. A delivery row `cola`

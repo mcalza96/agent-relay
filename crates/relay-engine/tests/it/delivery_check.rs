@@ -57,6 +57,29 @@ fn a_report_without_sha_or_decisions_is_refused() {
     assert_eq!(report_cites(&delivery(g.path())), Ok(()));
 }
 
+// ENTREGA-REPORTE-DE-UNA: one `--revisar` lists every report problem, so a
+// report without SHA and without `## Transiciones` names both at once.
+#[test]
+fn report_cites_lists_every_problem_at_once() {
+    let proj = tempfile::tempdir().unwrap_or_else(|e| panic!("tmp: {e}"));
+    let conf = proj.path().join(".agent-relay");
+    std::fs::create_dir_all(&conf).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    std::fs::write(conf.join("proyecto.toml"), "maquina_transiciones = true\n")
+        .unwrap_or_else(|e| panic!("write: {e}"));
+    let g = gestion(Some("# T-1\n\n## Decisiones fuera del ticket\nNinguna.\n"));
+    let d = Delivery {
+        project: proj.path(),
+        gestion: g.path(),
+        base: "base",
+        sha: SHA,
+        ticket: Some("T-1"),
+    };
+    let err = report_cites(&d).err().unwrap_or_default();
+    assert!(err.contains("no cita el SHA entregado abcdef12"), "{err}");
+    assert!(err.contains("## Transiciones"), "{err}");
+    assert_eq!(err.lines().count(), 2, "{err}");
+}
+
 // Paths outside the ticket's scope never block delivery: the decisions
 // section is the only scope record (FILES-PURGA).
 #[test]
