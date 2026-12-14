@@ -358,6 +358,40 @@ pub(crate) fn avisar_duplicados(root: &Path, entry: &Value, gestion: &Path, id: 
     }
 }
 
+/// Marks a replaced attempt `superseded`: its `Devuelto` event fires through
+/// the existing receipt primitive (`recibo_escritor`, never a bare table
+/// write), naming the superseding order. The machine only walks to
+/// `Devuelto` from a delivered-or-later state with a motive, so an attempt
+/// still queued or working is left untouched (the error surfaces, nothing
+/// is half-written: the primitive fails closed).
+pub(crate) fn marcar_superado_previo(
+    root: &Path,
+    previo: &str,
+    nuevo: &str,
+    git: &dyn Git,
+) -> Result<Value, String> {
+    let mut datos = Map::new();
+    datos.insert("superseded_by".into(), Value::String(nuevo.to_string()));
+    datos.insert(
+        "causa".into(),
+        Value::String(format!(
+            "reemplazado por el pedido {nuevo} (entrega más reciente)"
+        )),
+    );
+    let escrito = recibo_escritor::actualizar(
+        root,
+        previo,
+        &Cambio {
+            a: Some("superseded".into()),
+            datos,
+            ..Cambio::default()
+        },
+        "relay-cli",
+    )?;
+    let _ = on_superseded(root, previo, git);
+    Ok(escrito)
+}
+
 /// Phase 2: revalidates the HEAD under the launch lock and writes the
 /// receipt; idempotent per SHA. The inherited frontera violations always
 /// travel empty (see the module docs): no AST runs in-process.
@@ -445,19 +479,116 @@ pub(crate) fn completar(
         if viva {
             let _ = detener(root, &pid, &git);
         }
-        let mut datos = Map::new();
-        datos.insert("superseded_by".into(), Value::String(id.to_string()));
-        let _ = recibo_escritor::actualizar(
-            root,
-            &pid,
-            &Cambio {
-                a: Some("superseded".into()),
-                datos,
-                ..Cambio::default()
-            },
-            "relay-cli",
-        );
-        let _ = on_superseded(root, &pid, &git);
+        if let Err(e) = marcar_superado_previo(root, &pid, id, &git) {
+            eprintln!("entregar: el intento previo {pid} no queda superseded ({e})");
+        }
     }
     Ok(vigente)
+}
+
+#[cfg(test)]
+mod pruebas_marcar_superado {
+    #![allow(clippy::expect_used)]
+    use super::*;
+    use relay_git::arbol::FalsoGit;
+    use serde_json::json;
+
+    const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn cambio(a: &str, sesion_o_nada: Option<&str>) -> Cambio {
+        let mut datos = Map::new();
+        datos.insert("intento".into(), Value::String("I-1".into()));
+        datos.insert("base".into(), Value::String(BASE.into()));
+        datos.insert("branch".into(), Value::String("dev/x".into()));
+        datos.insert("ticket".into(), Value::String("T".into()));
+        if let Some(s) = sesion_o_nada {
+            datos.insert("session".into(), Value::String(s.into()));
+        }
+        Cambio {
+            a: Some(a.to_string()),
+            datos,
+            ..Cambio::default()
+        }
+    }
+
+    fn inbox() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir_all(root.join(".lanzar")).expect(".lanzar");
+        (dir, root)
+    }
+
+    /// Walks `id` to `delivered` through the primitive (genesis `Lanzado`,
+    /// then `Arrancado`, then `Entregado`): the shape a replaced attempt
+    /// has when the retry delivers.
+    fn sembrar_entregado(root: &Path, id: &str) {
+        let mut d1 = Map::new();
+        d1.insert("intento".into(), Value::String("I-1".into()));
+        d1.insert("base".into(), Value::String(BASE.into()));
+        d1.insert("branch".into(), Value::String("dev/x".into()));
+        d1.insert("ticket".into(), Value::String("T".into()));
+        let c1 = Cambio {
+            a: Some("encolado".to_string()),
+            datos: d1,
+            ..Cambio::default()
+        };
+        recibo_escritor::actualizar(root, id, &c1, "test").expect("lanzado");
+        let mut d2 = Map::new();
+        d2.insert("session".into(), Value::String("s1".into()));
+        let c2 = Cambio {
+            a: Some("lanzado".to_string()),
+            datos: d2,
+            ..Cambio::default()
+        };
+        recibo_escritor::actualizar(root, id, &c2, "test").expect("arrancado");
+        let mut d3 = Map::new();
+        d3.insert("commit".into(), Value::String(HEAD.into()));
+        let c3 = Cambio {
+            a: Some("delivered".to_string()),
+            datos: d3,
+            ..Cambio::default()
+        };
+        recibo_escritor::actualizar(root, id, &c3, "test").expect("entregado");
+    }
+
+    fn estado_fila(root: &Path, id: &str) -> String {
+        relay_log::receipt_at(root, id)
+            .and_then(|r| r.get("status").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default()
+    }
+
+    fn eventos_devuelto(root: &Path, id: &str) -> i64 {
+        let base = relay_log::conectar(&relay_log::ruta_db(root)).expect("db");
+        base.query_row(
+            "SELECT COUNT(*) FROM eventos WHERE pedido = ?1 AND tipo = 'Devuelto'",
+            [id],
+            |f| f.get(0),
+        )
+        .unwrap_or(0)
+    }
+
+    #[test]
+    fn el_previo_entregado_emite_devuelto_y_no_una_fila_suelta() {
+        let (_tmp, root) = inbox();
+        sembrar_entregado(&root, "P-1");
+        let git = FalsoGit::default();
+        let escrito = marcar_superado_previo(&root, "P-1", "P-2", &git).expect("supersede");
+        assert_eq!(escrito["status"], json!("superseded"));
+        assert_eq!(escrito["superseded_by"], json!("P-2"));
+        assert_eq!(estado_fila(&root, "P-1"), "superseded");
+        assert_eq!(eventos_devuelto(&root, "P-1"), 1);
+    }
+
+    #[test]
+    fn el_previo_encolado_no_se_mueve_la_maquina_no_llega_a_devuelto() {
+        let (_tmp, root) = inbox();
+        let c = cambio("encolado", None);
+        recibo_escritor::actualizar(&root, "P-1", &c, "test").expect("lanzado");
+        let git = FalsoGit::default();
+        let err = marcar_superado_previo(&root, "P-1", "P-2", &git).expect_err("sin Devuelto");
+        assert!(err.contains("Devuelto"), "{err}");
+        assert_eq!(estado_fila(&root, "P-1"), "encolado");
+        assert_eq!(eventos_devuelto(&root, "P-1"), 0);
+    }
 }
