@@ -965,9 +965,7 @@ pub fn generar_alta(
             }
             return (None, fin("-", descubiertos.len(), 0, motivo_omision));
         };
-        if proveedores.is_empty() {
-            proveedores.push(primero.clone());
-        } else if proveedores.last().is_some_and(|p| p != &primero) {
+        if proveedores.last().is_none_or(|p| p != &primero) {
             proveedores.push(primero.clone());
         }
         let mut proveedor: String;
