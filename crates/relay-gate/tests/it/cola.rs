@@ -922,7 +922,7 @@ fn merge_lote_fila(pedidos: &mut Vec<Entrada>, pr: u64, proyecto: &str, ts: f64)
     pedidos[i].id.clone()
 }
 
-fn reclamar_lider(pedidos: &mut Vec<Entrada>, id: &str) {
+fn reclamar_lider(pedidos: &mut [Entrada], id: &str) {
     let orden = orden_por_defecto(pedidos);
     let i = cola::reclamar(pedidos, &orden, 2, 0).expect("claimed");
     assert_eq!(pedidos[i].id, id);
