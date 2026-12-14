@@ -6,6 +6,7 @@ pub mod comprobar;
 pub mod consumo;
 pub mod cuota;
 pub mod cupo_maquina;
+pub mod devolucion;
 pub mod elegir;
 pub mod encolar;
 pub mod encolar_reglas;
