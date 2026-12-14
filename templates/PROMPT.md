@@ -48,11 +48,11 @@ ticket, or a measurement and not code:**
    repeated and why, where you got stuck, and what would have saved you time.
    Then register the SHA with the `relay dev_worktree entregar` command the launcher gave you: it
    rejects a report that is missing or does not cite the SHA, and a branch with copies of gestion
-   files. Conserva el worktree: el PM verifica, sube la rama y abre el PR. El PO presenta localhost
+   files. `entregar` notifies your PM on accept: never send a `[listo]` by hand, the mailbox
+   rejects it. Conserva el worktree: el PM verifica, sube la rama y abre el PR. El PO presenta localhost
    al dueño y hace el merge; después apaga el preview y retira el worktree con
    `relay dev_worktree cerrar`, sujeto al gate del SHA integrado. El dev no borra su worktree ni inicia
    un preview adicional por su cuenta.
 4. Do not edit `STATUS.md`: the board row is derived from your `entregar` receipt and the PR (`relay status`).
-5. Tell the PM: `relay inbox send --to <PM> --from dev-<ID> <inbox root> "[aviso] <ID> reported: <report path>"`.
 
-A task that ends without `entregar` (step 3) and the notice to the PM (step 5) counts as not delivered, even if the file exists.
+A task that ends without `entregar` (step 3) counts as not delivered, even if the file exists.

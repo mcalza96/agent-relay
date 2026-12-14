@@ -71,6 +71,7 @@ mod prefirma;
 mod prefirma_aplicar;
 mod prefirma_reglas;
 mod preview_espera;
+mod prompt;
 mod ranuras;
 mod reacciones;
 mod reconciliar;

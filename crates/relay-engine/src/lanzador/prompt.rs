@@ -14,18 +14,12 @@ pub struct Contexto<'a> {
     pub directorio: &'a str,
     pub rama: &'a str,
     pub base: &'a str,
-    /// `relay inbox send --to PM ...` as the dev must type it.
-    pub aviso_pm: &'a str,
     /// The `dev_worktree` helper invocation.
     pub helper: &'a str,
     /// Ready-made `## Mapa del código` body; `None` (or blank) adds nothing.
     pub mapa: Option<&'a str>,
     /// `Some(close command)` for a read-only ticket.
     pub solo_lectura: Option<&'a str>,
-}
-
-fn tiene_cierre(texto: &str, pm: &str) -> bool {
-    texto.contains("inbox send") && texto.contains(&format!("--to {pm}"))
 }
 
 /// Absolute paths of the shared checkout point to the worktree; the inbox
@@ -62,15 +56,7 @@ fn al_worktree(texto: &str, root: &str, project: &str, dir: &str) -> String {
 /// The prompt as the dev receives it.
 #[must_use]
 pub fn armar(crudo: &str, c: &Contexto) -> String {
-    let mut texto = if tiene_cierre(crudo, c.pm) {
-        crudo.to_string()
-    } else {
-        format!(
-            "{}\n\n5. Tell the PM: `{}`.\n",
-            crudo.trim_end(),
-            c.aviso_pm
-        )
-    };
+    let mut texto = crudo.to_string();
     texto = al_worktree(&texto, c.root, c.project, c.directorio);
     texto = relay_config::rutas_de_gestion(&texto, c.gestion, c.directorio);
     if let Some(mapa) = c.mapa.map(str::trim).filter(|m| !m.is_empty()) {
@@ -126,7 +112,6 @@ mod pruebas {
             directorio: "/w",
             rama: "dev/T",
             base: "main",
-            aviso_pm: "/s/bin/relay inbox send",
             helper: "/s/bin/relay dev_worktree",
             mapa: None,
             solo_lectura: None,

@@ -21,7 +21,6 @@ fn contexto<'a>(gestion: &'a str, directorio: &'a str, mapa: Option<&'a str>) ->
         directorio,
         rama: "dev/P1",
         base: "abc",
-        aviso_pm: "relay inbox send --to PM-a x",
         helper: "dw.py",
         mapa,
         solo_lectura: None,

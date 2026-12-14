@@ -268,19 +268,6 @@ impl<G: Git> Mundo for Real<'_, G> {
         } else {
             project
         }));
-        let aviso_pm = format!(
-            "{relay} {}",
-            cita(&[
-                "inbox",
-                "send",
-                "--to",
-                pm,
-                "--from",
-                &format!("dev-{ticket}"),
-                &root,
-                &format!("[listo] {ticket} reported: <report path>")
-            ])
-        );
         let helper = format!("{relay} dev_worktree");
         let cerrar = format!(
             "{relay} dev_worktree {}",
@@ -332,7 +319,6 @@ impl<G: Git> Mundo for Real<'_, G> {
                 directorio: s(entry, "directory"),
                 rama: s(entry, "branch"),
                 base: s(entry, "base"),
-                aviso_pm: &aviso_pm,
                 helper: &helper,
                 mapa: mapa.as_deref(),
                 solo_lectura: solo.then_some(cerrar.as_str()),

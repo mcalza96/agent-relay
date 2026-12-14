@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[test]
-fn the_dev_prompt_points_to_the_worktree_and_gestion_and_closes_with_the_pm() {
+fn the_dev_prompt_points_to_the_worktree_and_gestion_and_ends_with_entregar() {
     use relay_engine::lanzador::prompt::{armar, Contexto};
     let d = tempfile::tempdir().unwrap();
     let g = d.path().join("g");
@@ -19,7 +19,6 @@ fn the_dev_prompt_points_to_the_worktree_and_gestion_and_closes_with_the_pm() {
         directorio: wt.to_str().unwrap(),
         rama: "dev/P1",
         base: "abc",
-        aviso_pm: "relay inbox send --to PM-a x",
         helper: "dw.py",
         mapa: None,
         solo_lectura: None,
@@ -37,14 +36,18 @@ fn the_dev_prompt_points_to_the_worktree_and_gestion_and_closes_with_the_pm() {
             && p.contains("/repo2")
             && p.contains("/g/inbox/PM-a.md")
     );
+    // PROMPT-SIN-LISTO: `entregar` notifies the PM on accept, so the prompt
+    // carries no hand-sent notice: no `[listo]`, no `inbox send --to PM`.
     assert!(
-        p.contains("5. Tell the PM: `relay inbox send --to PM-a x`")
-            && p.contains("--pedido P1 --commit <SHA>")
+        !p.contains("[listo]") && !p.contains("inbox send --to PM-a"),
+        "{p}"
     );
+    assert!(p.contains("--pedido P1 --commit <SHA>"));
     c.solo_lectura = Some("cerrar P1");
     let ro = armar("ya: inbox send --to PM-a hecho", &c);
     assert!(
         !ro.contains("5. Tell the PM")
+            && !ro.contains("[listo]")
             && ro.contains("solo lectura (P1)")
             && ro.contains("cerrar P1")
     );
