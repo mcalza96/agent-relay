@@ -125,11 +125,6 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             right: false,
         },
         Column {
-            key: "detalle",
-            width: 22,
-            right: false,
-        },
-        Column {
             key: "1h",
             width: 7,
             right: true,
@@ -158,6 +153,11 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             key: "USD mes",
             width: 8,
             right: true,
+        },
+        Column {
+            key: "detalle",
+            width: 22,
+            right: false,
         },
     ];
     let mes = foto.get("mes").unwrap_or(&Value::Null);
@@ -214,30 +214,6 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             tabla_filas.push(vec![
                 ("rol".to_string(), etiqueta),
                 (
-                    "detalle".to_string(),
-                    if ciego {
-                        "—".to_string()
-                    } else {
-                        let mut modelos: Vec<&str> = detalle
-                            .iter()
-                            .filter(|f| tiene_datos(f))
-                            .filter_map(|f| f.get("modelo").and_then(Value::as_str))
-                            // `<synthetic>` is a sampler mark, not a model:
-                            // it never names the detail. Model-less rows
-                            // carry null and show as untagged.
-                            .filter(|s| !s.is_empty() && *s != "<synthetic>" && *s != "None")
-                            .collect();
-                        modelos.sort_unstable();
-                        modelos.dedup();
-                        let joined = modelos.join(", ");
-                        if joined.is_empty() {
-                            "—".to_string()
-                        } else {
-                            short_name(&joined, width)
-                        }
-                    },
-                ),
-                (
                     "1h".to_string(),
                     if ciego {
                         "ciego".to_string()
@@ -275,6 +251,30 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
                 ),
                 ("USD hoy".to_string(), celda_usd(&detalle, "hoy")),
                 ("USD mes".to_string(), celda_usd(&detalle, "mes")),
+                (
+                    "detalle".to_string(),
+                    if ciego {
+                        "—".to_string()
+                    } else {
+                        let mut modelos: Vec<&str> = detalle
+                            .iter()
+                            .filter(|f| tiene_datos(f))
+                            .filter_map(|f| f.get("modelo").and_then(Value::as_str))
+                            // `<synthetic>` is a sampler mark, not a model:
+                            // it never names the detail. Model-less rows
+                            // carry null and show as untagged.
+                            .filter(|s| !s.is_empty() && *s != "<synthetic>" && *s != "None")
+                            .collect();
+                        modelos.sort_unstable();
+                        modelos.dedup();
+                        let joined = modelos.join(", ");
+                        if joined.is_empty() {
+                            "—".to_string()
+                        } else {
+                            short_name(&joined, width)
+                        }
+                    },
+                ),
             ]);
         }
         let sin_mes = models_without_tariff(&todas, "mes");
@@ -300,16 +300,6 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
         tabla_filas.push(vec![
             ("rol".to_string(), "TOTAL".to_string()),
             (
-                "detalle".to_string(),
-                if sin_mes.is_empty() {
-                    String::new()
-                } else {
-                    // No anonymous blind figure: the models without tariff
-                    // are named so their tariff can be added.
-                    format!("sin tarifa: {}", sin_mes.join(", "))
-                },
-            ),
-            (
                 "1h".to_string(),
                 if filas.is_empty() {
                     "ciego".to_string()
@@ -329,6 +319,16 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             ("caché %".to_string(), String::new()),
             ("USD hoy".to_string(), celda_usd(&todas, "hoy")),
             ("USD mes".to_string(), format!("{mes_usd}{parcial_mes}")),
+            (
+                "detalle".to_string(),
+                if sin_mes.is_empty() {
+                    String::new()
+                } else {
+                    // No anonymous blind figure: the models without tariff
+                    // are named so their tariff can be added.
+                    format!("sin tarifa: {}", sin_mes.join(", "))
+                },
+            ),
         ]);
         lineas.extend(
             style::table(&cols, &tabla_filas, width, " ", mode)
