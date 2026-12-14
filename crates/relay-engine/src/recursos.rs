@@ -483,19 +483,29 @@ fn entry_and_receipt(root: &Path, id: &str, git: &dyn Git) -> Option<(Value, Val
     Some((entry, receipt))
 }
 
-/// `delivered` effect: the dev's processes go once the session is idle;
-/// the worktree stays (criterion 1). Never fails: the receipt is already
-/// written, the effect is best-effort.
+/// `delivered` effect: the dev's processes go once the session is idle, and
+/// then the declared build output goes too (nobody works in the worktree
+/// anymore, and the disk guard already stopped the launcher twice); tracked
+/// files and commits stay. A live session keeps everything, as before.
+/// Never fails: the receipt is already written, the effect is best-effort.
 pub fn on_delivered(root: &Path, id: &str, git: &dyn Git) -> Value {
     let Some((entry, _)) = entry_and_receipt(root, id, git) else {
         return json!({"freed": [], "kept": "no launch entry"});
     };
     if session_alive(entry.get("session")) {
         return json!({"freed": [], "kept": "live session in the worktree"});
-    }
+    };
+    let project = PathBuf::from(text(&entry, "project"));
     let dir = PathBuf::from(text(&entry, "directory"));
     let pids = terminate_under(&dir);
-    json!({"freed": ["processes"], "pids": pids, "kept": Value::Null})
+    let mut freed = vec!["processes"];
+    // Build output is regenerable (sccache covers a rebuild): it goes once
+    // no process works under the worktree anymore. Anything still running
+    // keeps it, fail closed.
+    if live_pids_under(&dir).is_empty() && !on_pr_registered(&project, &dir).is_empty() {
+        freed.push("build_dirs");
+    }
+    json!({"freed": freed, "pids": pids, "kept": Value::Null})
 }
 
 /// Frees the declared build output of one worktree (criterion 2: PR
@@ -698,10 +708,36 @@ pub fn on_terminal(root: &Path, id: &str, git: &dyn Git) -> Value {
     json!({"freed": freed, "kept": Value::Null})
 }
 
-/// The `superseded` name callers already use (`entregar`, the launcher
-/// supersede): the same terminal effect, now for every final state.
+/// The `superseded` effect (`entregar`, the launcher supersede): the dev's
+/// processes and the declared build output go, but the worktree and its
+/// branch stay for the rescue — unlike `on_terminal`, nothing retires the
+/// checkout here (the sweep reconciles it later under the terminal guards).
+/// A live session keeps the worktree, but build output still goes, as
+/// before. Without `[resources]` nothing else is freed.
 pub fn on_superseded(root: &Path, id: &str, git: &dyn Git) -> Value {
-    on_terminal(root, id, git)
+    let Some((entry, _)) = entry_and_receipt(root, id, git) else {
+        return json!({"freed": [], "kept": "no launch entry"});
+    };
+    let project = PathBuf::from(text(&entry, "project"));
+    let dir = PathBuf::from(text(&entry, "directory"));
+    if session_alive(entry.get("session")) {
+        // A live session keeps the worktree, but build output is regenerable:
+        // it goes first, best-effort, and never fails the transition.
+        let build = on_pr_registered(&project, &dir);
+        let mut freed = Vec::new();
+        if !build.is_empty() {
+            freed.push("build_dirs");
+        }
+        return json!({"freed": freed, "kept": "live session in the worktree"});
+    }
+    let pids = terminate_under(&dir);
+    let mut freed = vec!["processes"];
+    // The checkout stays for the rescue; only regenerable output goes, once
+    // no process works under the worktree anymore.
+    if live_pids_under(&dir).is_empty() && !on_pr_registered(&project, &dir).is_empty() {
+        freed.push("build_dirs");
+    }
+    json!({"freed": freed, "pids": pids, "kept": Value::Null})
 }
 
 /// One worktree the sweep sees.
