@@ -104,7 +104,10 @@ fn without_a_delivery_the_worktree_goes_and_the_local_branch_stays() {
     let (code, v, err) = m.descartar(ID, "rojo-dev");
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "descartado");
-    assert!(!m.dir.exists() && m.rama(), "a local-only tip keeps its branch");
+    assert!(
+        !m.dir.exists() && m.rama(),
+        "a local-only tip keeps its branch"
+    );
     assert_eq!(
         v["ramas_conservadas"],
         json!([format!("refs/heads/dev/{ID}")])
@@ -127,7 +130,10 @@ fn without_a_delivery_the_worktree_goes_and_the_local_branch_stays() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(stub.recibo()["status"], "descartado");
     assert_eq!(stub.recibo()["causa"], "alcance-partido");
-    assert!(!stub.dir.exists() && stub.rama(), "a local-only tip keeps its branch");
+    assert!(
+        !stub.dir.exists() && stub.rama(),
+        "a local-only tip keeps its branch"
+    );
 }
 
 /// Was `test_con_sesion_ocupada_se_rechaza_sin_tocar_nada` and
@@ -167,7 +173,10 @@ fn a_delivery_is_retired_over_its_commit() {
     let (code, v, err) = m.descartar(ID, "choque-pr");
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "descartado");
-    assert!(!m.dir.exists() && m.rama(), "a local-only tip keeps its branch");
+    assert!(
+        !m.dir.exists() && m.rama(),
+        "a local-only tip keeps its branch"
+    );
     assert_eq!(
         v["ramas_conservadas"],
         json!([format!("refs/heads/dev/{ID}")])
@@ -498,7 +507,10 @@ fn detener_is_native_and_discards_a_stopped_dev() {
     ]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "descartado");
-    assert!(!m.dir.exists() && m.rama(), "a local-only tip keeps its branch");
+    assert!(
+        !m.dir.exists() && m.rama(),
+        "a local-only tip keeps its branch"
+    );
 }
 
 /// The exact usage refusing `descartar` without a closed cause.

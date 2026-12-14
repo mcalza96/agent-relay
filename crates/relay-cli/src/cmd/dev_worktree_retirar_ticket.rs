@@ -28,8 +28,11 @@ pub fn retirar_ticket(
             .find(|(p, _, _)| p == id)
             .map(|(_, _, d)| texto(&d, "status").to_string())
     };
-    let (mut retirados, mut conservados, mut ramas) =
-        (Vec::<String>::new(), Vec::<String>::new(), Vec::<String>::new());
+    let (mut retirados, mut conservados, mut ramas) = (
+        Vec::<String>::new(),
+        Vec::<String>::new(),
+        Vec::<String>::new(),
+    );
     for entry in leer_registro(root) {
         let id = texto(&entry, "id");
         if texto(&entry, "ticket") != ticket

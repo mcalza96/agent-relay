@@ -182,7 +182,10 @@ pub fn retirar(git: &impl Git, retiro: &Retiro, vivos: &[PedidoVivo]) -> Result<
         return Ok(hecho);
     }
     let actual = git
-        .correr(&retiro.proyecto, &["rev-parse", "--verify", &retiro.rama_ref])
+        .correr(
+            &retiro.proyecto,
+            &["rev-parse", "--verify", &retiro.rama_ref],
+        )
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
     if !relay_git::punta_a_salvo(git, &retiro.proyecto, &actual) {

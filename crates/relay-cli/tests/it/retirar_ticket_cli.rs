@@ -70,7 +70,11 @@ fn the_sweep_keeps_a_branch_with_local_only_commits() {
 fn the_sweep_deletes_a_branch_whose_tip_reached_main() {
     let m = Mundo::nuevo();
     m.entregar("superseded");
-    correr(&m.app, "git", &["merge", "-q", "--ff-only", &format!("dev/{ID}")]);
+    correr(
+        &m.app,
+        "git",
+        &["merge", "-q", "--ff-only", &format!("dev/{ID}")],
+    );
     correr(&m.app, "git", &["push", "-q", "origin", "main"]);
     correr(&m.app, "git", &["fetch", "-q", "origin"]);
     let (code, data, err) = m.cli(&["retirar_restos", "--directorio", &m.dir.to_string_lossy()]);
@@ -83,7 +87,11 @@ fn the_sweep_deletes_a_branch_whose_tip_reached_main() {
 fn the_sweep_deletes_a_branch_backed_up_on_a_non_main_remote() {
     let m = Mundo::nuevo();
     m.entregar("superseded");
-    correr(&m.app, "git", &["push", "-q", "origin", &format!("dev/{ID}")]);
+    correr(
+        &m.app,
+        "git",
+        &["push", "-q", "origin", &format!("dev/{ID}")],
+    );
     correr(&m.app, "git", &["fetch", "-q", "origin"]);
     let (code, data, err) = m.cli(&["retirar_restos", "--directorio", &m.dir.to_string_lossy()]);
     assert_eq!(code, 0, "{err}");

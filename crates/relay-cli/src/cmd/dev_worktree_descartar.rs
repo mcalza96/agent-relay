@@ -381,8 +381,7 @@ fn sin_entrega(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Valu
         let entry = live_entry(entry)?;
         let rama = format!("refs/heads/{}^{{commit}}", texto(&entry, "branch"));
         let tip = git.correr(&project, &["rev-parse", &rama]).ok();
-        let conservadas =
-            retirar_restos(root, git, &entry, tip.as_deref().map(str::trim), None)?;
+        let conservadas = retirar_restos(root, git, &entry, tip.as_deref().map(str::trim), None)?;
         (liberado, conservadas)
     };
     let entry = entrada(root, id, git)?;

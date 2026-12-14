@@ -53,10 +53,13 @@ pub fn retirar_linea(
         (Some(tip), Some(h)) if tip != h => {
             return Err("la rama avanzó durante el retiro".to_string());
         }
-        (Some(tip), _) => match borrar_rama_si_libre(&git, repo, &referencia, tip, &directory, &branch)? {
-            SuerteRama::Rescatada(rescate) => rescatada = Some(rescate),
-            _ => {}
-        },
+        (Some(tip), _) => {
+            if let SuerteRama::Rescatada(rescate) =
+                borrar_rama_si_libre(&git, repo, &referencia, tip, &directory, &branch)?
+            {
+                rescatada = Some(rescate);
+            }
+        }
         (None, Some(h)) => sha_final = Some(h.to_string()),
         (None, None) => {}
     }
@@ -124,7 +127,9 @@ fn borrar_rama_si_libre(
     let rescate = format!("refs/respaldo/lineas/{branch}-{corto}");
     if let Ok(existe) = git.correr(repo, &["rev-parse", "--verify", &rescate]) {
         if existe.trim() != tip {
-            return Err(format!("{rescate} ya existe con otro tip; no se toca {referencia}"));
+            return Err(format!(
+                "{rescate} ya existe con otro tip; no se toca {referencia}"
+            ));
         }
     }
     eprintln!(
