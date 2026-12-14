@@ -57,6 +57,29 @@ fn a_report_without_sha_or_decisions_is_refused() {
     assert_eq!(report_cites(&delivery(g.path())), Ok(()));
 }
 
+// REPORTE-SIN-PLANTILLA: la plantilla recién creada da un problema por
+// sección; una rellena, ninguno.
+#[test]
+fn plantilla_recien_creada_da_un_problema_por_seccion() {
+    use relay_gate::cola::{report_problems, MARCADORES_PLANTILLA};
+    let corto = "abcdef12";
+    let fresca = relay_engine::delivery_check::plantilla("T-1", corto);
+    assert!(fresca.contains(corto), "{fresca}");
+    let problems = report_problems(Some(&fresca), "reports/T-1.md", Some(corto), true);
+    assert_eq!(problems.len(), MARCADORES_PLANTILLA.len(), "{problems:?}");
+    for (seccion, _) in MARCADORES_PLANTILLA {
+        assert!(problems.iter().any(|p| p.contains(seccion)), "{problems:?}");
+    }
+    let mut rellena = fresca;
+    for (_, marcador) in MARCADORES_PLANTILLA {
+        rellena = rellena.replace(marcador, "contenido real");
+    }
+    assert_eq!(
+        report_problems(Some(&rellena), "reports/T-1.md", Some(corto), true),
+        Vec::<String>::new()
+    );
+}
+
 // ENTREGA-REPORTE-DE-UNA: one `--revisar` lists every report problem, so a
 // report without SHA and without `## Transiciones` names both at once.
 #[test]
