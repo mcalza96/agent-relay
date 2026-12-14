@@ -22,7 +22,6 @@
 
 use std::path::Path;
 
-
 /// Reencolados por head antes de cerrar la vía: al tercer rojo el pedido
 /// vuelve como hoy, para que un rojo real no quede escondido.
 pub const TOPE_REENCOLADOS: u64 = 2;
