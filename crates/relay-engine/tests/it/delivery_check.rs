@@ -5,7 +5,8 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use relay_engine::delivery_check::{
-    changed, named, no_gestion_copies, report_cites, rules, section, Delivery,
+    changed, criterios, named, no_gestion_copies, puntos_del_ticket, report_cites, rules, section,
+    Delivery,
 };
 use relay_git::arbol::FalsoGit;
 use std::path::Path;
@@ -322,4 +323,173 @@ fn quick_red_rejects_at_once_and_plain_strings_run_nothing() {
     toml(r#""exit 0""#);
     let nada = quick(&app, &app).unwrap();
     assert!(nada.ok && nada.output.is_empty(), "{}", nada.output);
+}
+
+// The criteria table of `entregar`: one row per ticket point with the
+// file::symbol and test that cover it, or `fuera: <reason>`.
+const TICKET_PUNTOS: &str = "# T-1 · demo\n\n## Qué hacer\n\n1. **First thing.** Do foo.\n\n2. **Second thing.** Do bar.\n\n## Criterio de cierre\n\n- Foo is covered by a test.\n- Bar is covered by a test.\n";
+
+fn gestion_puntos(report: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let epic = dir.path().join("epic-x");
+    for (rel, text) in [
+        ("tickets/T-1.md", TICKET_PUNTOS),
+        ("reports/T-1.md", report),
+    ] {
+        let path = epic.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    dir
+}
+
+fn informe_criterios(tabla: &str) -> String {
+    format!("{SHA}\n\n## Decisiones fuera del ticket\nNinguna\n\n## Criterios\n\n{tabla}\n")
+}
+
+fn fila(punto: &str, hace: &str, test: &str) -> String {
+    format!("| {punto} | {hace} | {test} |\n")
+}
+
+fn git_arbol() -> FalsoGit {
+    FalsoGit::default()
+        .con(
+            &format!("diff --name-only origin/main...{SHA}"),
+            Ok("src/foo.rs\ntests/test_foo.rs\nsrc/bar.rs\ntests/test_bar.rs"),
+        )
+        .con(&format!("cat-file -e {SHA}:src/foo.rs"), Ok(""))
+        .con(&format!("show {SHA}:src/foo.rs"), Ok("fn hacer_foo() {}\n"))
+        .con(&format!("cat-file -e {SHA}:tests/test_foo.rs"), Ok(""))
+        .con(
+            &format!("show {SHA}:tests/test_foo.rs"),
+            Ok("fn test_foo() {}\n"),
+        )
+        .con(&format!("cat-file -e {SHA}:src/bar.rs"), Ok(""))
+        .con(&format!("show {SHA}:src/bar.rs"), Ok("fn hacer_bar() {}\n"))
+        .con(&format!("cat-file -e {SHA}:tests/test_bar.rs"), Ok(""))
+        .con(
+            &format!("show {SHA}:tests/test_bar.rs"),
+            Ok("fn test_bar() {}\n"),
+        )
+}
+
+fn tabla_completa() -> String {
+    format!(
+        "| punto | qué lo hace | test que lo cubre |\n|---|---|---|\n{}{}{}{}",
+        fila("1", "src/foo.rs::hacer_foo", "tests/test_foo.rs::test_foo"),
+        fila("2", "src/bar.rs::hacer_bar", "tests/test_bar.rs::test_bar"),
+        fila("C1", "src/foo.rs::hacer_foo", "tests/test_foo.rs::test_foo"),
+        fila("C2", "src/bar.rs::hacer_bar", "tests/test_bar.rs::test_bar"),
+    )
+}
+
+#[test]
+fn the_ticket_parser_reads_task_points_and_closing_bullets_in_order() {
+    let puntos = puntos_del_ticket(TICKET_PUNTOS);
+    let ids: Vec<&str> = puntos.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["1", "2", "C1", "C2"], "{puntos:?}");
+    // A decimal in the prose is not a point.
+    let con_decimal = format!("{TICKET_PUNTOS}\nHubo 1.7 pedidos por ticket.\n");
+    assert_eq!(puntos_del_ticket(&con_decimal).len(), 4);
+    // A ticket without those sections names no points.
+    assert!(puntos_del_ticket("# T-9\n\n## Cambios\n\n- nada\n").is_empty());
+}
+
+#[test]
+fn a_report_missing_a_point_row_is_refused_naming_the_point() {
+    let tabla = format!(
+        "| punto | qué lo hace | test que lo cubre |\n|---|---|---|\n{}{}{}",
+        fila("1", "src/foo.rs::hacer_foo", "tests/test_foo.rs::test_foo"),
+        fila("C1", "src/foo.rs::hacer_foo", "tests/test_foo.rs::test_foo"),
+        fila("C2", "src/bar.rs::hacer_bar", "tests/test_bar.rs::test_bar"),
+    );
+    let g = gestion_puntos(&informe_criterios(&tabla));
+    let err = criterios(&git_arbol(), &delivery(g.path()))
+        .err()
+        .unwrap_or_default();
+    assert!(err.contains("punto 2"), "{err}");
+    assert!(!err.contains("punto C1"), "{err}");
+}
+
+#[test]
+fn a_cited_test_missing_from_the_commit_tree_is_refused() {
+    let tabla = format!(
+        "| punto | qué lo hace | test que lo cubre |\n|---|---|---|\n{}{}{}{}",
+        fila("1", "src/foo.rs::hacer_foo", "tests/test_foo.rs::test_foo"),
+        fila("2", "src/bar.rs::hacer_bar", "tests/test_bar.rs::test_bar"),
+        fila(
+            "C1",
+            "src/foo.rs::hacer_foo",
+            "tests/test_missing.rs::test_missing"
+        ),
+        fila("C2", "src/bar.rs::hacer_bar", "tests/test_bar.rs::test_bar"),
+    );
+    let g = gestion_puntos(&informe_criterios(&tabla));
+    let git = git_arbol().con(
+        &format!("cat-file -e {SHA}:tests/test_missing.rs"),
+        Err("not found"),
+    );
+    let err = criterios(&git, &delivery(g.path()))
+        .err()
+        .unwrap_or_default();
+    assert!(err.contains("C1"), "{err}");
+    assert!(err.contains("tests/test_missing.rs"), "{err}");
+}
+
+#[test]
+fn an_unrelated_test_neither_in_the_diff_nor_at_the_base_is_refused() {
+    let tabla = format!(
+        "| punto | qué lo hace | test que lo cubre |\n|---|---|---|\n{}{}{}{}",
+        fila("1", "src/foo.rs::hacer_foo", "tests/test_foo.rs::test_foo"),
+        fila("2", "src/bar.rs::hacer_bar", "tests/test_bar.rs::test_bar"),
+        fila(
+            "C1",
+            "src/foo.rs::hacer_foo",
+            "tests/test_ajeno.rs::test_ajeno"
+        ),
+        fila("C2", "src/bar.rs::hacer_bar", "tests/test_bar.rs::test_bar"),
+    );
+    let g = gestion_puntos(&informe_criterios(&tabla));
+    // The foreign test file exists in the tree but nothing in the diff
+    // touches it and the base never had it.
+    let git = git_arbol()
+        .con(&format!("cat-file -e {SHA}:tests/test_ajeno.rs"), Ok(""))
+        .con(
+            &format!("show {SHA}:tests/test_ajeno.rs"),
+            Ok("fn test_ajeno() {}\n"),
+        )
+        .con("show base:tests/test_ajeno.rs", Err("exists in no tree"));
+    let err = criterios(&git, &delivery(g.path()))
+        .err()
+        .unwrap_or_default();
+    assert!(err.contains("C1"), "{err}");
+    assert!(err.contains("tests/test_ajeno.rs::test_ajeno"), "{err}");
+}
+
+#[test]
+fn an_out_of_scope_row_passes_without_tree_checks() {
+    let tabla = format!(
+        "| punto | qué lo hace | test que lo cubre |\n|---|---|---|\n{}{}{}{}",
+        fila("1", "src/foo.rs::hacer_foo", "tests/test_foo.rs::test_foo"),
+        fila("2", "fuera: bar se mueve a otro ticket", "—"),
+        fila("C1", "src/foo.rs::hacer_foo", "tests/test_foo.rs::test_foo"),
+        fila(
+            "C2",
+            "src/no_existe.rs::nada",
+            "fuera: sin cambio de conducta"
+        ),
+    );
+    let g = gestion_puntos(&informe_criterios(&tabla));
+    // `fuera:` rows cite files that are not even stubbed in the tree:
+    // they pass without any tree check.
+    assert_eq!(criterios(&git_arbol(), &delivery(g.path())), Ok(()));
+}
+
+#[test]
+fn a_complete_criteria_report_passes_every_delivery_rule() {
+    let g = gestion_puntos(&informe_criterios(&tabla_completa()));
+    assert_eq!(
+        rules(&git_arbol(), &delivery(g.path())),
+        Vec::<String>::new()
+    );
 }
