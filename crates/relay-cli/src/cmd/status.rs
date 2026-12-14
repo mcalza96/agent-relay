@@ -207,6 +207,46 @@ pub(crate) fn diferencias(
     reunir::diferencias(tablero, &|t| relay_board::partes::partes(gestion, t).len())
 }
 
+/// Ticket of a request: its receipt's ticket, else the id prefix.
+#[must_use]
+pub(crate) fn ticket_de(root: &Path, id: &str) -> String {
+    relay_log::receipt_at(root, id)
+        .and_then(|d| d.get("ticket").and_then(Value::as_str).map(str::to_string))
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| filas::ticket_de_pedido(id).unwrap_or_else(|| id.to_string()))
+}
+
+/// Pone al día la fila de `ticket` tras un evento terminal (TABLERO-AL-DIA):
+/// la misma derivación de `sincronizar`, limitada a esa fila, con el mismo
+/// escritor. Fail-open: si el tablero no se puede leer o escribir se avisa
+/// por stderr y el cierre/merge/descarte que lo invoca sigue igual.
+pub(crate) fn refrescar_ticket(gestion: &Path, ticket: &str) {
+    let tablero = tablero_de(gestion);
+    let diff = diferencias(gestion, &tablero);
+    let Some((ruta, _, celdas, derivado, motivo)) =
+        diff.into_iter().find(|(_, t, _, _, _)| t == ticket)
+    else {
+        return; // al día o sin fila: nada que escribir
+    };
+    let (actualizado, hoy) = sellos();
+    let texto = match crate::status_escrituras::texto_fila(
+        &tablero, ticket, &celdas, &derivado, &motivo, &hoy,
+    ) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("aviso: tablero: {ticket} sigue como estaba ({e})");
+            return;
+        }
+    };
+    if let Err(e) = relay_board::escribir::ensure_generated_header(&ruta) {
+        eprintln!("aviso: tablero: {ticket} sigue como estaba ({e})");
+        return;
+    }
+    if let Err(e) = relay_board::escribir::escribir_celda(&ruta, ticket, &texto, &actualizado) {
+        eprintln!("aviso: tablero: {ticket} sigue como estaba ({e})");
+    }
+}
+
 pub(crate) fn cmd_revisar(gestion: &Path) -> i32 {
     let flags = filas::revisar(gestion);
     if flags.is_empty() {

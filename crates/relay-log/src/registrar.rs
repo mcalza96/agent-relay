@@ -180,8 +180,74 @@ pub fn registrar(
     // Pura: si rechaza, se devuelve el error y la `tx` cae sin commitear.
     let transicion = relay_core::aplicar(&vigente, evento)?;
     escribir(&tx, evento, &transicion, origen)?;
+    // La reparación `Devuelto` → `Mergeado` también reexpresa el recibo a
+    // `mergeado` en la misma transacción: si el recibo quedara en
+    // `superseded`, la derivación lo leería sin entrega y el lanzador
+    // relanzaría el ticket mergeado. Solo esta transición: el recibo
+    // `delivered` es el conjunto vivo de la cola de merge
+    // (`vivos_de_pr`/`vivos_de_linea`, `pedidos_de_pr`) y los eventos
+    // `Firmada`/`EncoladaMerge`/`Devuelto` deben dejarlo quieto.
+    if matches!(vigente.estado(), Estado::Devuelto)
+        && matches!(transicion.nuevo_pedido().estado(), Estado::Mergeado)
+    {
+        let plano = serde_json::to_value(evento).map_err(|e| Error::Json {
+            motivo: e.to_string(),
+        })?;
+        let ts = campo_texto(cuerpo(&plano)?, "en")?;
+        reexpresar_recibo(
+            &tx,
+            evento.pedido(),
+            transicion.nuevo_pedido().estado(),
+            &ts,
+        )?;
+    }
     tx.commit()?;
     Ok(transicion)
+}
+
+/// Reexpresa la fila de `recibos` al estado legado de `nuevo`, en la
+/// transacción de quien llama (el camino compartido `registrar`): ningún
+/// evento tipado deja el recibo atrás. Solo se mueve el `status` (con su
+/// `huella`, `sufijo` y `ts`); el resto del documento —`commit`,
+/// `project`, `linea`— se conserva. Sin fila no hay nada que reexpresar.
+fn reexpresar_recibo(
+    tx: &rusqlite::Transaction<'_>,
+    pedido: &PedidoId,
+    nuevo: &Estado,
+    ts: &str,
+) -> Result<(), Error> {
+    let fila: Option<String> = tx
+        .query_row(
+            "SELECT datos FROM recibos WHERE id = ?1",
+            [pedido.as_str()],
+            |f| f.get(0),
+        )
+        .optional()?;
+    let Some(texto_previo) = fila else {
+        return Ok(());
+    };
+    let mut datos: Value = match serde_json::from_str(&texto_previo) {
+        Ok(v) => v,
+        Err(_) => return Ok(()),
+    };
+    let Some(mapa) = datos.as_object_mut() else {
+        return Ok(());
+    };
+    let legado = estado_legacy(nuevo);
+    if mapa.get("status").and_then(Value::as_str) == Some(legado) {
+        return Ok(());
+    }
+    mapa.insert("status".to_string(), Value::String(legado.to_string()));
+    mapa.insert("id".to_string(), Value::String(pedido.as_str().to_string()));
+    let texto = serde_json::to_string(&Value::Object(mapa.clone())).map_err(|e| Error::Json {
+        motivo: e.to_string(),
+    })?;
+    let huella_actual = huella(texto.as_bytes());
+    tx.execute(
+        "UPDATE recibos SET datos = ?2, huella = ?3, sufijo = ?4, ts = ?5 WHERE id = ?1",
+        params![pedido.as_str(), texto, huella_actual, sufijo(nuevo), ts],
+    )?;
+    Ok(())
 }
 
 /// Target state of a receipt document, refined with the PR fields the

@@ -64,6 +64,8 @@ struct Falso {
     lineas: BTreeMap<String, Value>,
     fila: Option<String>,
     conversacion: Option<(Value, Value)>,
+    /// How many times the rules fetched a PR conversation.
+    leidas: std::cell::Cell<u32>,
     abierta: Option<bool>,
     head: Option<String>,
     firmas: Vec<Value>,
@@ -103,6 +105,7 @@ impl Mundo for Falso {
         self.fila.clone()
     }
     fn conversacion(&self, _p: &str, _n: &str, _pr: u64) -> Result<(Value, Value), Falla> {
+        self.leidas.set(self.leidas.get() + 1);
         self.conversacion
             .clone()
             .ok_or_else(|| Falla::Error("sin datos".into()))
@@ -794,6 +797,25 @@ fn merge_desde_github_sin_firma_pide_la_firma_al_po_una_vez() {
         e,
     );
     assert_eq!(e.avisos.len(), 1, "la firma se pide una vez");
+}
+
+#[test]
+fn merge_desde_github_no_lee_la_conversacion_de_una_pr_cerrada() {
+    let firma = json!({"pr": 5, "sha": "c1", "por": "po", "nota": "/merge https://github.com/o/r/pull/5#issuecomment-1"});
+    let m = Falso {
+        abierta: Some(false),
+        firmas: vec![firma],
+        ..con_merge(Falso::default())
+    };
+    let (m, _) = correr(
+        m,
+        uno("r1", recibo_registrado()),
+        vec![("r1".into(), entrada("r1", json!({})))],
+        AHORA,
+        Efe::default(),
+    );
+    assert_eq!(m.leidas.get(), 0, "a closed PR costs no GitHub call");
+    assert!(!m.llamadas.iter().any(|l| l.contains("mergear")));
 }
 
 #[test]

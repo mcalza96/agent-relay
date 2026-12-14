@@ -29,6 +29,33 @@ pub fn en_main(git: &dyn Git, repo: &Path, commit: &str) -> bool {
         .is_some_and(|main| ancestro(git, repo, commit, main.trim()).unwrap_or(false))
 }
 
+/// `commit` reaches `origin/main` or any other remote ref: the only tips a
+/// retire may delete. Anything git cannot answer is "no" (the branch stays).
+#[must_use]
+pub fn punta_a_salvo(git: &dyn Git, repo: &Path, commit: &str) -> bool {
+    if en_main(git, repo, commit) {
+        return true;
+    }
+    git.correr(repo, &["branch", "--remotes", "--contains", commit])
+        .is_ok_and(|salida| !salida.trim().is_empty())
+}
+
+/// Commits in `base..head` without paying a process for the empty range.
+///
+/// `rev-list --count A..A` is always zero (the freshness gate reads it twice
+/// per run while the skill is current), so equal endpoints answer `0`
+/// without calling git. Anything else runs the count.
+pub fn contar_rango(git: &impl Git, repo: &Path, base: &str, head: &str) -> Result<u64, Error> {
+    if base == head {
+        return Ok(0);
+    }
+    let salida = git.correr(repo, &["rev-list", "--count", &format!("{base}..{head}")])?;
+    salida.trim().parse().map_err(|_| Error::Git {
+        args: format!("rev-list --count {base}..{head}"),
+        detalle: "la cuenta no es un número".to_string(),
+    })
+}
+
 /// Direct parents of `commit`, in git's order (empty for a root); a git
 /// failure is `None`, never a partial answer.
 #[must_use]
@@ -74,5 +101,72 @@ pub fn ancestro_cli(repo: &Path, a: &str, b: &str) -> Result<bool, String> {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
         _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use crate::arbol::FalsoGit;
+    use std::path::PathBuf;
+
+    fn repo() -> PathBuf {
+        PathBuf::from("/tmp/no-existe-rust-42")
+    }
+
+    #[test]
+    fn rango_vacio_no_llama_a_git() {
+        // Sin respuestas: cualquier llamada real fallaría; `Ok(0)` prueba
+        // que no se llamó a git.
+        let git = FalsoGit::default();
+        assert!(matches!(
+            contar_rango(&git, &repo(), "abc123", "abc123"),
+            Ok(0)
+        ));
+    }
+
+    #[test]
+    fn rango_distinto_corre_la_cuenta() {
+        let git = FalsoGit::default().con("rev-list --count a..b", Ok("3\n"));
+        assert!(matches!(contar_rango(&git, &repo(), "a", "b"), Ok(3)));
+    }
+
+    #[test]
+    fn rango_distinto_sin_respuesta_falla() {
+        let git = FalsoGit::default();
+        assert!(contar_rango(&git, &repo(), "a", "b").is_err());
+    }
+
+    #[test]
+    fn cuenta_ilegible_falla() {
+        let git = FalsoGit::default().con("rev-list --count a..b", Ok("muchos\n"));
+        assert!(contar_rango(&git, &repo(), "a", "b").is_err());
+    }
+
+    #[test]
+    fn punta_en_main_a_salvo() {
+        let git = FalsoGit::default()
+            .con("rev-parse refs/remotes/origin/main", Ok("m\n"))
+            .con("merge-base --is-ancestor t m", Ok(""));
+        assert!(punta_a_salvo(&git, Path::new("/p"), "t"));
+    }
+
+    #[test]
+    fn punta_solo_en_otro_remoto_a_salvo() {
+        let git = FalsoGit::default()
+            .con("rev-parse refs/remotes/origin/main", Ok("m\n"))
+            .con("merge-base --is-ancestor t m", Err(""))
+            .con("branch --remotes --contains t", Ok("  origin/otra\n"));
+        assert!(punta_a_salvo(&git, Path::new("/p"), "t"));
+    }
+
+    #[test]
+    fn punta_solo_local_no_a_salvo() {
+        let git = FalsoGit::default()
+            .con("rev-parse refs/remotes/origin/main", Ok("m\n"))
+            .con("merge-base --is-ancestor t m", Err(""))
+            .con("branch --remotes --contains t", Ok(""));
+        assert!(!punta_a_salvo(&git, Path::new("/p"), "t"));
+        assert!(!punta_a_salvo(&FalsoGit::default(), Path::new("/p"), "t"));
     }
 }

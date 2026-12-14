@@ -146,6 +146,11 @@ fn a_local_only_tip_is_recorded_and_nothing_is_archived() {
     }
     assert!(!l.dir.exists());
     assert_eq!(l.ramas("pm/repost"), "");
+    // RETIRO-SIN-PERDER-COMMITS: the local-only tip is not deleted; it
+    // moves aside under refs/respaldo so no commit loses its only ref.
+    let rescate = format!("refs/respaldo/lineas/pm/repost-{}", &tip[..12]);
+    assert_eq!(git(&l.repo, &["rev-parse", &rescate]), tip);
+    assert_eq!(r["rama-rescatada"], json!(rescate));
     assert_eq!(l.ramas("archive/*"), "");
     assert_eq!(git(&l.bare, &["for-each-ref", "refs/heads/archive"]), "");
 }
@@ -196,6 +201,11 @@ fn a_divergent_remote_keeps_both_tips_and_the_remote_branch() {
     );
     assert!(!l.dir.exists());
     assert_eq!(l.ramas("pm/repost"), "");
+    // RETIRO-SIN-PERDER-COMMITS: the local tip is not deleted; it moves
+    // aside under refs/respaldo next to the kept remote branch.
+    let rescate = format!("refs/respaldo/lineas/pm/repost-{}", &local[..12]);
+    assert_eq!(git(&l.repo, &["rev-parse", &rescate]), local);
+    assert_eq!(r["rama-rescatada"], json!(rescate));
     assert_eq!(git(&l.bare, &["rev-parse", "refs/heads/pm/repost"]), remoto);
     assert_eq!(git(&l.bare, &["for-each-ref", "refs/heads/archive"]), "");
     git(&l.repo, &["cat-file", "-e", &local]);

@@ -11,6 +11,7 @@ pub mod ids;
 pub mod inbox;
 pub mod invariantes;
 pub mod json;
+pub mod lectura_acotada;
 pub mod legacy;
 pub mod maquina;
 pub mod medida;

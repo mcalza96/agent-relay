@@ -73,7 +73,7 @@ fn caso() -> Caso {
 /// Seeds `pedido` to `EnColaMerge` through the single writer, then records
 /// `Devuelto` when `devuelto` is set. Returns the head the order was signed
 /// with (a real commit of `project`).
-fn sembrar(root: &Path, pedido: &str, head: &str, devuelto: bool) {
+fn sembrar(root: &Path, pedido: &str, head: &str, devuelto: bool, proyecto: &Path) {
     let ruta = relay_log::ruta_db(root);
     let mut base = relay_log::conectar(&ruta).unwrap();
     let id = PedidoId::nuevo(pedido).unwrap();
@@ -83,7 +83,8 @@ fn sembrar(root: &Path, pedido: &str, head: &str, devuelto: bool) {
     {
         let mut datos = json!({"id": pedido, "ticket": "T", "branch": "dev/T",
                                "base": head, "intento": "I-1", "session": "ses-1",
-                               "status": status, "commit": head, "por": "dev-x"});
+                               "status": status, "commit": head, "por": "dev-x",
+                               "project": proyecto.to_string_lossy()});
         if *status == "registrado" {
             datos["pr"] = json!(7);
             datos["pr_head"] = json!(head);
@@ -162,7 +163,7 @@ fn estado(root: &Path, pedido: &str) -> String {
 fn devuelto_antes_del_push_retira_la_fila_sin_fusionar() {
     let c = caso();
     let head = git(&c.project, &["rev-parse", "HEAD"]);
-    sembrar(&c.root, "T-1", &head, false);
+    sembrar(&c.root, "T-1", &head, false, &c.project);
     assert_eq!(
         veto_pedidos(&c.root, &["T-1".to_string()], "G-1"),
         None,
@@ -202,7 +203,7 @@ fn devuelto_con_head_en_main_se_repara_y_sin_head_no() {
         &c.project,
         &["update-ref", "refs/remotes/origin/main", &dentro],
     );
-    sembrar(&c.root, "T-1", &dentro, true);
+    sembrar(&c.root, "T-1", &dentro, true, &c.project);
 
     registrar_mergeada_tras_devolucion(
         &c.root,
@@ -236,7 +237,7 @@ fn devuelto_con_head_en_main_se_repara_y_sin_head_no() {
         &["commit", "-q", "--allow-empty", "-m", "fuera"],
     );
     let fuera = git(&c.project, &["rev-parse", "HEAD"]);
-    sembrar(&c.root, "T-2", &fuera, true);
+    sembrar(&c.root, "T-2", &fuera, true, &c.project);
     let e = registrar_mergeada_tras_devolucion(
         &c.root,
         &GitCli,
@@ -252,5 +253,98 @@ fn devuelto_con_head_en_main_se_repara_y_sin_head_no() {
     assert!(
         !tipos(&c.root, "T-2").contains(&"Mergeada".to_string()),
         "no Mergeada without the head in main"
+    );
+}
+
+/// `Mergeada` on a `Devuelto` order restates the receipt to `mergeado` in
+/// the same transaction: the receipt stops reading `superseded`, the
+/// derivation closes the ticket (head in main) and `lanzables` drops it.
+#[test]
+fn mergeada_tras_devolucion_cierra_el_recibo_y_saca_el_ticket_de_lanzables() {
+    let c = caso();
+    let dentro = git(&c.project, &["rev-parse", "HEAD"]);
+    git(
+        &c.project,
+        &["update-ref", "refs/remotes/origin/main", &dentro],
+    );
+    let gestion = c.root.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(gestion.join("epic-test")).unwrap();
+    std::fs::write(
+        gestion.join("epic-test/STATUS.md"),
+        "| Ticket | Lane | Depends on | State | Agent | Report | Updated |\n\
+         |---|---|---|---|---|---|---|\n\
+         | T | pm/linea-0 |  | pending |  |  |  |\n",
+    )
+    .unwrap();
+    let memo = c.root.parent().unwrap().parent().unwrap().join("memo");
+    std::fs::create_dir_all(&memo).unwrap();
+    sembrar(&c.root, "T-1", &dentro, true, &c.project);
+    // El flujo real (`revisar devuelve`) reexpresa el recibo a `superseded`
+    // tras el evento; el fixture parte de ese estado real.
+    {
+        let ruta = relay_log::ruta_db(&c.root);
+        let mut base = relay_log::conectar(&ruta).unwrap();
+        let id = PedidoId::nuevo("T-1").unwrap();
+        relay_log::registrar_recibo(
+            &mut base,
+            &c.root,
+            &id,
+            &json!({"status": "superseded", "motivo": "m"}),
+            "2026-12-08T00:00:02Z",
+            PO,
+            "devuelve/T-1",
+        )
+        .unwrap();
+    }
+
+    let entrada = || relay_engine::proyeccion::Entrada {
+        gestion: &gestion,
+        casa: None,
+        ahora_min: None,
+        ahora_epoch: None,
+        memo_dir: &memo,
+        registros_linea: None,
+        estados: None,
+    };
+    // Before the repair the receipt reads `superseded`: open derivation,
+    // the ticket is still a launch candidate.
+    let antes = relay_engine::proyeccion::leer(&entrada(), &relay_engine::proyeccion::CliDiffs);
+    assert!(!antes.cerrados.contains("T"), "devuelto: T sigue abierto");
+    assert!(
+        relay_engine::lanzables::evaluar(&antes)
+            .iter()
+            .any(|f| f.ticket == "T"),
+        "devuelto: T sigue lanzable"
+    );
+
+    registrar_mergeada_tras_devolucion(
+        &c.root,
+        &GitCli,
+        &c.project,
+        "T-1",
+        &dentro,
+        PO,
+        "2026-12-08T00:00:03Z",
+    )
+    .unwrap();
+
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let id = PedidoId::nuevo("T-1").unwrap();
+    let recibo = relay_log::mostrar_recibo(&base, &c.root, &id)
+        .unwrap()
+        .expect("receipt row");
+    assert_eq!(recibo["status"], "mergeado");
+    drop(base);
+
+    let despues = relay_engine::proyeccion::leer(&entrada(), &relay_engine::proyeccion::CliDiffs);
+    assert!(
+        despues.cerrados.contains("T"),
+        "mergeado en main: T cerrado"
+    );
+    assert!(
+        !relay_engine::lanzables::evaluar(&despues)
+            .iter()
+            .any(|f| f.ticket == "T"),
+        "mergeado: T fuera de lanzables"
     );
 }

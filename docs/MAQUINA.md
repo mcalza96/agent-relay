@@ -23,7 +23,7 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 - Devuelto
 - Descartado
 
-## Events (15)
+## Events (16)
 
 - Lanzado
 - Arrancado
@@ -39,28 +39,29 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 - Devuelto
 - Descartado
 - Reintentado
+- CierreHistorico
 - GateTerminado
 
 ## Allowed transitions (green gate)
 
 `x` means the motor accepts the event in that state; `-` means it rejects it.
 
-| state | Lanzado | Arrancado | Entregado | ARevision | PrAbierta | Firmada | EncoladaMerge | Mergeada | Cerrado | Detenido | Caido | Devuelto | Descartado | Reintentado | GateTerminado |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Alta | x | - | - | - | - | - | - | - | - | - | - | - | x | - | - |
-| Encolado | - | x | - | - | - | - | - | - | - | x | x | - | x | - | - |
-| Trabajando | - | - | x | - | - | - | - | - | - | x | x | - | x | - | - |
-| Entregado | - | x | x | x | - | - | - | - | x | x | x | x | x | - | - |
-| EnRevision | - | - | - | - | x | - | - | - | x | x | - | x | x | - | - |
-| PrAbierta | - | - | - | - | x | x | - | - | x | - | - | x | x | - | - |
-| Firmada | - | - | - | - | x | x | x | - | x | - | - | x | x | - | - |
-| EnColaMerge | - | - | - | - | x | - | x | x | x | - | - | x | x | - | x |
-| Mergeado | - | - | - | - | - | - | - | x | x | - | - | - | x | - | x |
-| Cerrado | - | - | - | - | - | - | - | - | x | - | - | - | - | - | - |
-| Detenido | - | - | - | - | - | - | - | - | - | - | - | - | x | x | - |
-| Caido | - | - | - | - | - | - | - | - | - | - | - | - | x | x | - |
-| Devuelto | - | - | - | - | - | - | x | x | - | - | - | - | x | x | - |
-| Descartado | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
+| state | Lanzado | Arrancado | Entregado | ARevision | PrAbierta | Firmada | EncoladaMerge | Mergeada | Cerrado | Detenido | Caido | Devuelto | Descartado | Reintentado | CierreHistorico | GateTerminado |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alta | x | - | - | - | - | - | - | - | - | - | - | - | x | - | - | - |
+| Encolado | - | x | - | - | - | - | - | - | - | x | x | - | x | - | x | - |
+| Trabajando | - | - | x | - | - | - | - | - | - | x | x | - | x | - | x | - |
+| Entregado | - | x | x | x | - | - | - | - | x | x | x | x | x | - | x | - |
+| EnRevision | - | - | - | - | x | - | - | - | x | x | - | x | x | - | x | - |
+| PrAbierta | - | - | - | - | x | x | - | - | x | - | - | x | x | - | x | - |
+| Firmada | - | - | - | - | x | x | x | - | x | - | - | x | x | - | x | - |
+| EnColaMerge | - | - | - | - | x | - | x | x | x | - | - | x | x | - | x | x |
+| Mergeado | - | - | - | - | - | - | - | x | x | - | - | - | x | - | x | x |
+| Cerrado | - | - | - | - | - | - | - | - | x | - | - | - | - | - | - | - |
+| Detenido | - | - | - | - | - | - | - | - | - | - | - | - | x | x | x | - |
+| Caido | - | - | - | - | - | - | - | - | - | - | - | - | x | x | x | - |
+| Devuelto | - | - | - | - | - | - | x | x | - | - | - | - | x | x | - | - |
+| Descartado | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
 
 ## Red gate
 

@@ -66,7 +66,10 @@ fn a_clean_revert_lets_the_discard_go_on() {
         (0, Some("descartado")),
         "{err}"
     );
-    assert!(!m.dir.exists() && !m.rama());
+    assert!(
+        !m.dir.exists() && m.rama(),
+        "a local-only tip keeps its branch"
+    );
     assert_eq!(linea(&m)["motivo"], "sin pedidos vivos");
 }
 
@@ -149,5 +152,8 @@ fn a_branch_another_live_request_holds_with_its_pr_stays() {
     std::fs::write(ruta, cerrado.to_string()).unwrap();
     let (code, _, err) = libre.descartar(ID, "rojo-dev");
     assert_eq!(code, 0, "{err}");
-    assert!(!libre.rama(), "{err}");
+    assert!(
+        libre.rama() && !libre.dir.exists(),
+        "a local-only tip keeps its branch: {err}"
+    );
 }

@@ -2,10 +2,10 @@
 //! Contract table of the order machine, derived from `aplicar`.
 //!
 //! `maquina::is_allowed` must agree with `transicion::aplicar` on the full
-//! matrix (14 states x 15 events x gate green/red = 420 pairs): the probe
+//! matrix (14 states x 16 events x gate green/red = 448 pairs): the probe
 //! order built here is independent from the one inside `maquina`, so a
 //! mismatch means the probe lost a valid pair (or admits an invalid one).
-//! The allowed-pair counts (54 green, 53 red) pin the known contract, and
+//! The allowed-pair counts (64 green, 63 red) pin the known contract, and
 //! the reachability tests pin it further: every state is reachable from
 //! `Alta`, and every non-terminal state reaches a terminal
 //! (`Cerrado`/`Descartado`).
@@ -156,6 +156,13 @@ fn all_events(verde: bool) -> Vec<Evento> {
             actor: a.clone(),
             en: t.clone(),
         },
+        Evento::CierreHistorico {
+            pedido: p.clone(),
+            estado: Estado::Devuelto,
+            motivo: "cierre".to_string(),
+            actor: a.clone(),
+            en: t.clone(),
+        },
         Evento::GateTerminado {
             pedido: p.clone(),
             head: sha(),
@@ -240,7 +247,7 @@ fn is_allowed_matches_aplicar_on_the_full_matrix() {
     let mut pairs = 0;
     for verde in [false, true] {
         let events = all_events(verde);
-        assert_eq!(events.len(), 15, "one fixture per event");
+        assert_eq!(events.len(), 16, "one fixture per event");
         let mut allowed = 0;
         for state in &states {
             for event in &events {
@@ -258,11 +265,12 @@ fn is_allowed_matches_aplicar_on_the_full_matrix() {
         }
         // Known contract: green gate opens Mergeado, red does not; the rest
         // of the table is identical. DEVUELVE-CANCELA-MERGE adds the
-        // `Devuelto` → `Mergeada` repair to both; MERGE-REENCOLAR-MISMO-HEAD
-        // adds the `Devuelto` → `EncoladaMerge` requeue to both.
-        assert_eq!(allowed, if verde { 54 } else { 53 }, "gate verde={verde}");
+        // `Devuelto` → `Mergeada` repair to both; RECONCILE-NO-REVIVE adds
+        // the `CierreHistorico` column; MERGE-REENCOLAR-MISMO-HEAD adds the
+        // `Devuelto` → `EncoladaMerge` requeue to both.
+        assert_eq!(allowed, if verde { 64 } else { 63 }, "gate verde={verde}");
     }
-    assert_eq!(pairs, 420, "14 states x 15 events x green/red");
+    assert_eq!(pairs, 448, "14 states x 16 events x green/red");
 }
 
 #[test]
@@ -383,6 +391,7 @@ fn all_event_names() -> Vec<&'static str> {
         "Devuelto",
         "Descartado",
         "Reintentado",
+        "CierreHistorico",
         "GateTerminado",
     ]
 }
@@ -405,7 +414,7 @@ fn generated_doc_matches_the_committed_file() {
 fn doc_covers_every_state_and_event() {
     let doc = committed_doc();
     assert_eq!(all_state_names().len(), 14, "one fixture per state");
-    assert_eq!(all_event_names().len(), 15, "one fixture per event");
+    assert_eq!(all_event_names().len(), 16, "one fixture per event");
     for state in all_state_names() {
         assert!(
             doc.contains(&format!("| {state} |")),
@@ -634,34 +643,36 @@ fn transitions_error_renders_the_one_spanish_refusal() {
 // entregado, no contra el catálogo compilado. El catálogo sale del texto de
 // `docs/MAQUINA.md` (matriz `| state | <Evento>… |` con `x` / `-`) y la
 // validación es la misma función con un catálogo dado.
+// RECONCILE-NO-REVIVE sumó `CierreHistorico` al catálogo compilado, así que
+// el evento solo-del-commit de estos tests es `CierreDelCommit` (ficticio).
 
 const COMMIT_MAQUINA: &str = "\
 # MAQUINA - order state-machine contract\n\
 \n\
-| state | Lanzado | CierreHistorico |\n\
+| state | Lanzado | CierreDelCommit |\n\
 | --- | --- | --- |\n\
 | Alta | x | x |\n\
 | EnRevision | - | x |\n";
 
 #[test]
 fn report_against_the_commit_catalog_passes_with_a_commit_only_event() {
-    let texto = "# T-1\n\n## Transiciones\n\n- entrega -> Alta -> CierreHistorico\n";
+    let texto = "# T-1\n\n## Transiciones\n\n- entrega -> Alta -> CierreDelCommit\n";
     assert_eq!(
         maquina::report_transitions_with_maquina(texto, COMMIT_MAQUINA),
         Ok(vec![maquina::NamedTransition {
             state: "Alta".to_string(),
-            event: "CierreHistorico".to_string(),
+            event: "CierreDelCommit".to_string(),
         }])
     );
 }
 
 #[test]
 fn the_same_report_against_the_compiled_catalog_is_unknown() {
-    let texto = "# T-1\n\n## Transiciones\n\n- entrega -> Alta -> CierreHistorico\n";
+    let texto = "# T-1\n\n## Transiciones\n\n- entrega -> Alta -> CierreDelCommit\n";
     assert_eq!(
         maquina::report_transitions(texto),
         Err(maquina::TransitionsError::UnknownTransition(
-            "CierreHistorico".to_string()
+            "CierreDelCommit".to_string()
         ))
     );
 }
@@ -680,7 +691,7 @@ fn a_dash_cell_of_the_commit_matrix_is_not_allowed() {
 
 #[test]
 fn an_unparseable_commit_maquina_fails_closed_saying_why() {
-    let texto = "# T-1\n\n## Transiciones\n\n- entrega -> Alta -> CierreHistorico\n";
+    let texto = "# T-1\n\n## Transiciones\n\n- entrega -> Alta -> CierreDelCommit\n";
     let sin_matriz = "# MAQUINA\n\nsin tabla\n";
     let Err(maquina::TransitionsError::BadCatalog(motivo)) =
         maquina::report_transitions_with_maquina(texto, sin_matriz)
@@ -708,4 +719,71 @@ fn an_unparseable_commit_maquina_fails_closed_saying_why() {
         motivo.contains('?') || motivo.contains("usa `x` o `-`"),
         "{motivo}"
     );
+}
+
+// RECONCILE-NO-REVIVE: el cierre histórico converge una proyección viva
+// al final que el recibo ya dice, sin revivir el pedido. Los caminos
+// vivos siguen sin llegar a `Devuelto` desde la cola (EVENTOS-TERMINALES:
+// el previo encolado no se mueve), así que el cierre tiene su propio
+// evento y `Devuelto` desde `Encolado` sigue rechazado.
+fn cierre_hacia(estado: Estado) -> Evento {
+    Evento::CierreHistorico {
+        pedido: pedido_id(),
+        estado,
+        motivo: "cierre".to_string(),
+        actor: actor(),
+        en: at(),
+    }
+}
+
+fn devuelto() -> Evento {
+    Evento::Devuelto {
+        pedido: pedido_id(),
+        motivo: "revisa".to_string(),
+        actor: actor(),
+        en: at(),
+    }
+}
+
+#[test]
+fn cierre_historico_lleva_la_proyeccion_viva_al_final_del_recibo() {
+    for estado in [
+        Estado::Encolado,
+        Estado::Trabajando,
+        Estado::Entregado,
+        Estado::Detenido,
+    ] {
+        for destino in [Estado::Cerrado, Estado::Devuelto, Estado::Descartado] {
+            let pedido = probe(&estado, &cierre_hacia(destino.clone()));
+            let hecho = cierre_hacia(destino.clone());
+            let paso = relay_core::aplicar(&pedido, &hecho).expect("cierre histórico");
+            assert_eq!(paso.nuevo_pedido().estado(), &destino);
+        }
+    }
+}
+
+#[test]
+fn cierre_historico_no_reescribe_ni_inventa() {
+    // Desde un final: ni siquiera hacia otro final.
+    for estado in [Estado::Cerrado, Estado::Devuelto, Estado::Descartado] {
+        assert!(relay_core::aplicar(
+            &probe(&estado, &cierre_hacia(Estado::Cerrado)),
+            &cierre_hacia(Estado::Cerrado),
+        )
+        .is_err());
+    }
+    // Desde `Alta`: sin proyección no hay qué cerrar.
+    assert!(relay_core::aplicar(
+        &probe(&Estado::Alta, &cierre_hacia(Estado::Devuelto)),
+        &cierre_hacia(Estado::Devuelto),
+    )
+    .is_err());
+    // Hacia un vivo: el cierre solo cierra.
+    assert!(relay_core::aplicar(
+        &probe(&Estado::Encolado, &cierre_hacia(Estado::Encolado)),
+        &cierre_hacia(Estado::Encolado),
+    )
+    .is_err());
+    // El camino vivo sigue sin llegar a `Devuelto` desde la cola.
+    assert!(relay_core::aplicar(&probe(&Estado::Encolado, &devuelto()), &devuelto()).is_err());
 }

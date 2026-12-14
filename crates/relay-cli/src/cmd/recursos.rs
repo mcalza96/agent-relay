@@ -153,6 +153,18 @@ fn free_by_marker(dir: &Path, keep_branch: bool) -> (String, Option<String>) {
                 .map(|t| t.trim().to_string())
                 .unwrap_or_default();
             if !tip.is_empty() {
+                // RETIRO-SIN-PERDER-COMMITS: a tip no remote holds is never
+                // deleted. The worktree still goes; the branch stays.
+                if !relay_git::punta_a_salvo(&GitCli, &project, &tip) {
+                    eprintln!(
+                        "no se borra {reference} (tip {tip}): el tip no está en origin/main ni en \
+                         ninguna rama remota; se conserva la rama"
+                    );
+                    return (
+                        "free-worktree".to_string(),
+                        Some(recursos::BRANCH_KEPT.to_string()),
+                    );
+                }
                 let _ = GitCli.correr(&project, &["update-ref", "-d", &reference, &tip]);
             }
         }

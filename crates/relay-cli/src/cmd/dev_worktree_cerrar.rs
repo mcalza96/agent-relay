@@ -305,6 +305,12 @@ pub fn cerrar(
         }
     }
     let cerrado = transicionar(root, id, "closed", cierre, None)?;
+    // TABLERO-AL-DIA: el cierre pone al día la fila del ticket con la misma
+    // derivación de `status sincronizar`, limitada a esa fila. Fail-open.
+    crate::status::refrescar_ticket(
+        &relay_config::gestion_de(root),
+        &crate::status::ticket_de(root, id),
+    );
     if let Some(texto) = deploy::aviso(cerrado.get("despliegue").unwrap_or(&Value::Null)) {
         eprintln!("{texto}");
     }
@@ -447,6 +453,11 @@ fn terminar(args: &[String], root: &Path, resultado: Result<Value, String>) -> i
             } else {
                 println!("{}", crate::dev_worktree::resumir(v, root));
             }
+            // A finished dev may free a machine slot: the projects refused
+            // for quota wake at once instead of waiting for their deadline.
+            relay_engine::lanzador::reintento::despertar_rechazados(
+                relay_core::entorno::agent_relay_dir().as_deref(),
+            );
             0
         }
         Err(e) => {
