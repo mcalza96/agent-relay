@@ -33,3 +33,23 @@ fn only_marked_adapters_ship_hooks() {
         "a harness.py without adapter.toml ships nothing: {mapa:?}"
     );
 }
+
+#[test]
+fn the_launcher_check_demands_exactly_what_install_writes() {
+    // 2026-12-14: the launcher kept its own copy of the entries and
+    // demanded `.claude/plugin/hook.test.js`, which install never writes,
+    // so every consumer launch was refused.
+    let d = adapters();
+    let marcada = d.path().join("opencode");
+    std::fs::write(marcada.join("hook.js"), "H = 1\n").expect("hook");
+    std::fs::write(marcada.join("hook.test.js"), "T = 1\n").expect("test");
+    std::fs::write(marcada.join("guard.test.js"), "T = 1\n").expect("test");
+    let mapa = canonicas::entradas(d.path());
+    assert!(
+        !mapa
+            .keys()
+            .any(|k| k.ends_with(".test.js") || k.ends_with("/hook.js")),
+        "tests and hook.js never ship: {mapa:?}"
+    );
+    assert_eq!(mapa, relay_dist::entradas::entries(d.path(), d.path()));
+}

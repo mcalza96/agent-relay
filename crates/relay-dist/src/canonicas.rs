@@ -4,100 +4,21 @@
 //! stale. Paths that depend on the config (the `relay.pyz` of a binary
 //! project, the gestion folder) come from the caller.
 
-use crate::entradas::{adapter_mark, entrada_vigente};
+use crate::entradas::entrada_vigente;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub const PUNTERO: &str =
-    "Ver .agent-relay/README.md (agent-relay: skill, registro, ORG y FLUJO).\n";
+pub use crate::entradas::PUNTERO;
 const DEL_PROYECTO: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
-const JS_LOADER: &str = "// Generado por relay install. Lógica en la skill.
-import { homedir } from \"node:os\";
-import { join } from \"node:path\";
-import { pathToFileURL } from \"node:url\";
-const skill = process.env.SCRUM_SKILL || join(homedir(), \".agents/skills/scrum-kanban-agents\");
-export const load = (file) => import(pathToFileURL(join(skill, file)).href);
-";
-
-fn stub(modulo: &str) -> String {
-    format!(
-        "// Generado por relay install. Lógica en la skill.\n\
-         import {{ fileURLToPath }} from \"node:url\";\n\
-         import {{ load }} from \"../lib/scrum.js\";\n\
-         const {{ crear }} = await load(\"{modulo}\");\n\
-         export default crear(fileURLToPath(new URL(\"../../\", import.meta.url)));\n"
-    )
-}
-
-/// `entradas_enganches`: the loader and one stub per `.js` of each adapter
-/// carrying the [`adapter_mark`] (`hook.js` excluded); the opencode pair when
-/// there is no adapters folder (bundle).
-fn enganches(adapters: &Path) -> BTreeMap<String, String> {
-    let mut salida = BTreeMap::new();
-    let nombre = adapters
-        .file_name()
-        .map_or_else(|| "adapters".into(), |n| n.to_string_lossy().to_string());
-    let mut carpetas: Vec<_> = std::fs::read_dir(adapters)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| adapter_mark(p).is_file())
-        .collect();
-    carpetas.sort();
-    for carpeta in carpetas {
-        let fam = carpeta
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        let mut js: Vec<String> = std::fs::read_dir(&carpeta)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| n.ends_with(".js") && n != "hook.js")
-            .collect();
-        js.sort();
-        if js.is_empty() {
-            continue;
-        }
-        salida.insert(format!(".{fam}/lib/scrum.js"), JS_LOADER.to_string());
-        for n in js {
-            let stem = n.trim_end_matches(".js");
-            salida.insert(
-                format!(".{fam}/plugin/{stem}.js"),
-                stub(&format!("{nombre}/{fam}/{n}")),
-            );
-        }
-    }
-    if salida.is_empty() {
-        salida.insert(".opencode/lib/scrum.js".into(), JS_LOADER.to_string());
-        for n in ["guard", "inbox"] {
-            salida.insert(
-                format!(".opencode/plugin/{n}.js"),
-                stub(&format!("{nombre}/opencode/{n}.js")),
-            );
-        }
-    }
-    salida
-}
-
-/// `entries(adapters_dir)`: relative path → canonical content. No
-/// `scripts/*.py` shortcuts (INSTALL-SIN-ATAJOS-PY): freshness never
-/// requires them, so a project without them is already canonical here.
+/// `entries(adapters_dir)`: relative path → canonical content, the same
+/// map `relay dist install` writes ([`crate::entradas::entries`]). One
+/// source: a launcher check that drifts from the installer demands entries
+/// the installer never writes (`*.test.js` stubs blocked every consumer
+/// launch on 2026-12-14). No `scripts/*.py` shortcuts (INSTALL-SIN-ATAJOS-PY).
 #[must_use]
 pub fn entradas(adapters: &Path) -> BTreeMap<String, String> {
-    let mut files = enganches(adapters);
-    for r in DEL_PROYECTO {
-        files.insert(r.into(), PUNTERO.into());
-    }
-    files.insert(
-        ".opencode/plugin/agent-relay.js".into(),
-        format!("export default {{}}; // {PUNTERO}"),
-    );
-    files
+    crate::entradas::entries(adapters, adapters)
 }
 
 /// What the check needs besides the project.
