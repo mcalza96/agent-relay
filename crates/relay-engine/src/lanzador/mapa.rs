@@ -1,7 +1,7 @@
 //! One code map per launch (LANZADOR-MAPA): the `[mapa]` command of the
 //! project config, rendered as `## Mapa del código` in the dev prompt.
 //! The same executor also runs `[mapa] alta` (`generar_alta`) when a
-//! ticket is registered, printed for whoever wrote its `## Files`.
+//! ticket is registered.
 //!
 //! The core names no tool: the command template comes from config and its
 //! placeholders (`{titulo}`, `{worktree}`, `{proyecto}`, `{files}` and,
@@ -35,20 +35,20 @@ pub struct Medicion {
     /// Wall time of the whole attempt, in milliseconds.
     pub ms: u128,
     /// Changed files the post-compaction map ran over (empty for the
-    /// launch map, whose files come from the ticket).
+    /// launch map, whose files are discovered in the earlier commands'
+    /// stdout).
     pub archivos: Vec<String>,
 }
 
-/// What one `[mapa] alta` attempt measured: the provider, the Files the
+/// What one `[mapa] alta` attempt measured: the provider, the files the
 /// map was built over, the chars kept (or why the map was omitted) and how
 /// long it took. Every registration attempt logs one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MedicionAlta {
     /// Program the `alta` template names (`"-"` without config).
     pub proveedor: String,
-    /// Files the map covers: the existing ones in per-file (`{file}`) mode,
-    /// every listed one in single-run mode (zero when omitted for lack of
-    /// Files or config).
+    /// Files the map covers: the discovered files the `{file}` runs used
+    /// (zero when omitted for lack of files or config).
     pub archivos: usize,
     /// Map chars kept (zero when omitted).
     pub chars: usize,
@@ -58,31 +58,87 @@ pub struct MedicionAlta {
     pub ms: u128,
 }
 
-/// Ticket paths under `## Files`: bullet or bare lines until the next
-/// `## ` heading; backticks stripped.
+/// Repo-relative paths named in a command stdout, in order of first
+/// appearance, without duplicates, keeping only the ones that exist as
+/// files under `raiz`. Format-agnostic: a path is a whitespace-separated
+/// token that exists as a file, so `crates/x.rs:15` (or `crates/x.rs:`
+/// before a `sym:29` token) resolves to `crates/x.rs` by stripping the
+/// `:line` suffixes; surrounding quotes, backticks, brackets and trailing
+/// punctuation are ignored.
 #[must_use]
-pub fn archivos_de(ticket: &str) -> Vec<String> {
-    let mut files = Vec::new();
-    let mut dentro = false;
-    for linea in ticket.lines() {
-        let recorte = linea.trim();
-        if let Some(titulo) = recorte.strip_prefix("## ") {
-            dentro = titulo.trim() == "Files";
+pub fn archivos_en_salida(salida: &str, raiz: &Path) -> Vec<String> {
+    let mut vistos = std::collections::BTreeSet::new();
+    let mut orden = Vec::new();
+    for bruto in salida.split_whitespace() {
+        let mut token = bruto
+            .trim()
+            .trim_matches(|c| matches!(c, '"' | '\'' | '`' | '(' | '<' | '[' | '{'))
+            .trim_end_matches(|c| {
+                matches!(
+                    c,
+                    '"' | '\'' | '`' | ')' | '>' | ']' | '}' | ',' | ';' | '!' | '?' | '.' | ':'
+                )
+            })
+            .trim();
+        // Strip a leading `./` left after the quote trim.
+        if let Some(sin_punto) = token.strip_prefix("./") {
+            token = sin_punto;
+        }
+        if token.is_empty()
+            || token.starts_with('/')
+            || token.starts_with('-')
+            || token.contains("://")
+        {
             continue;
         }
-        if !dentro {
-            continue;
-        }
-        let ruta = recorte
-            .strip_prefix("- ")
-            .or_else(|| recorte.strip_prefix("* "))
-            .unwrap_or(recorte);
-        let ruta = ruta.trim().trim_matches('`').trim();
-        if !ruta.is_empty() {
-            files.push(ruta.to_string());
+        let mut candidato = token.to_string();
+        loop {
+            let base = candidato.trim_end_matches(':');
+            let normal = base.strip_prefix("./").unwrap_or(base);
+            if !normal.is_empty()
+                && !normal.starts_with('-')
+                && !normal.contains("://")
+                && raiz.join(normal).is_file()
+            {
+                if vistos.insert(normal.to_string()) {
+                    orden.push(normal.to_string());
+                }
+                break;
+            }
+            match candidato.rfind(':') {
+                Some(i) => {
+                    if i == 0 {
+                        break;
+                    }
+                    candidato.truncate(i);
+                    candidato = candidato
+                        .trim_end_matches(|c| {
+                            matches!(
+                                c,
+                                '"' | '\''
+                                    | '`'
+                                    | ')'
+                                    | '>'
+                                    | ']'
+                                    | '}'
+                                    | ','
+                                    | ';'
+                                    | '!'
+                                    | '?'
+                                    | '.'
+                                    | ':'
+                            )
+                        })
+                        .to_string();
+                    if candidato.is_empty() {
+                        break;
+                    }
+                }
+                None => break,
+            }
         }
     }
-    files
+    orden
 }
 
 /// Split a command template into argv honoring single and double quotes.
@@ -299,11 +355,11 @@ pub(crate) fn correr_rc(
 
 /// Per-file expansion shared by the launch map ([`generar`]) and the
 /// registration map ([`generar_alta`]): a template containing `{file}`
-/// runs once per listed file that exists under `raiz`; any other
-/// template runs once. Returns the file list to substitute for
-/// `{files}` (the existing subset in per-file mode, every listed file
-/// otherwise) and one run per invocation (`None` file for the single
-/// run).
+/// runs once per discovered file that still exists under `raiz`; any
+/// other template runs once. Returns the file list to substitute for
+/// `{files}` (the discovered subset in per-file mode, every discovered
+/// file otherwise) and one run per invocation (`None` file for the
+/// single run).
 fn expansiones(comando: &str, files: &[String], raiz: &Path) -> (Vec<String>, Vec<Option<String>>) {
     if comando.contains("{file}") {
         let existentes: Vec<String> = files
@@ -318,14 +374,51 @@ fn expansiones(comando: &str, files: &[String], raiz: &Path) -> (Vec<String>, Ve
     }
 }
 
+/// Effective file budget of `[mapa]`: `max_archivos` (5 when absent or
+/// zero).
+fn limite_archivos(cfg: &MapaCfg) -> usize {
+    let n = cfg.max_archivos;
+    if n == 0 {
+        5
+    } else {
+        usize::try_from(n).unwrap_or(5)
+    }
+}
+
+/// Extend `descubiertos` (plus `vistos`) with the repo-relative paths
+/// named in `salida` that exist under `raiz`, in order of first
+/// appearance, up to `tope`.
+fn acumular(
+    salida: &str,
+    raiz: &Path,
+    descubiertos: &mut Vec<String>,
+    vistos: &mut std::collections::BTreeSet<String>,
+    tope: usize,
+) {
+    if descubiertos.len() >= tope {
+        return;
+    }
+    for archivo in archivos_en_salida(salida, raiz) {
+        if descubiertos.len() >= tope {
+            break;
+        }
+        if vistos.insert(archivo.clone()) {
+            descubiertos.push(archivo);
+        }
+    }
+}
+
 /// The map section body for the prompt, or `None` (prompt unchanged).
 /// The `[mapa] comando` template(s): one command (a single string)
 /// keeps the original behaviour; a list runs every command in order,
 /// each stdout in its own block, fail-open per command (a failure
 /// omits only that block, like post-compaction). A command with
-/// `{file}` runs once per file of the ticket's `## Files` that exists
-/// in the worktree (see [`expansiones`]); a file that does not exist
-/// is omitted and the measurement names `sin-archivos`. `max_chars`
+/// `{file}` runs once per file discovered in the stdout of the earlier
+/// commands of the same list (repo-relative paths that exist in the
+/// worktree, in order of first appearance, up to `max_archivos`; see
+/// [`archivos_en_salida`]); `{files}` is then that discovered subset.
+/// With no discovered file the `{file}` command is omitted and the
+/// measurement names `sin-archivos`. `max_chars`
 /// and `timeout_s` cap the total across every run. Never waits past
 /// `timeout_s`; the returned measurement always describes the attempt
 /// (a partly delivered map names the first omitted command's motive).
@@ -337,18 +430,20 @@ pub fn generar(
     titulo: &str,
     worktree: &str,
     proyecto: &str,
-    ticket: &str,
 ) -> (Option<String>, Medicion) {
     let inicio = Instant::now();
-    let fin = |proveedor: &str, chars: usize, motivo: Option<&'static str>| Medicion {
+    let fin = |proveedor: &str,
+               chars: usize,
+               motivo: Option<&'static str>,
+               archivos: Vec<String>| Medicion {
         proveedor: proveedor.to_string(),
         chars,
         motivo,
         ms: inicio.elapsed().as_millis(),
-        archivos: Vec::new(),
+        archivos,
     };
     let Some(cfg) = cfg else {
-        return (None, fin("-", 0, Some("sin-config")));
+        return (None, fin("-", 0, Some("sin-config"), Vec::new()));
     };
     let comandos: Vec<String> = match &cfg.comando {
         StrOLista::Texto(texto) => vec![texto.clone()],
@@ -358,22 +453,24 @@ pub fn generar(
     .filter(|s| !s.trim().is_empty())
     .collect();
     if comandos.is_empty() {
-        return (None, fin("-", 0, Some("vacio")));
+        return (None, fin("-", 0, Some("vacio"), Vec::new()));
     }
-    let files = archivos_de(ticket);
     let tope_total = Duration::from_secs(cfg.timeout_s.max(1));
     let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
+    let tope_archivos = limite_archivos(cfg);
+    let raiz = Path::new(worktree);
+    let mut descubiertos: Vec<String> = Vec::new();
+    let mut vistos: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut cuerpo = String::new();
     let mut proveedores: Vec<String> = Vec::new();
     let mut motivo_omision: Option<&'static str> = None;
     let mut exitos = 0_usize;
     'comandos: for comando in &comandos {
-        let (files_para_args, invocaciones) = expansiones(comando, &files, Path::new(worktree));
-        if comando.contains("{file}")
-            && (invocaciones.is_empty() || files_para_args.len() != files.len())
-            && motivo_omision.is_none()
-        {
+        let disponibles: Vec<String> = descubiertos.iter().take(tope_archivos).cloned().collect();
+        let (files_para_args, invocaciones) = expansiones(comando, &disponibles, raiz);
+        if comando.contains("{file}") && invocaciones.is_empty() && motivo_omision.is_none() {
             motivo_omision = Some("sin-archivos");
+            continue;
         }
         let mut proveedor_comando: Option<String> = None;
         for file in &invocaciones {
@@ -404,6 +501,7 @@ pub fn generar(
             }
             match correr(&programa, &args, worktree, restante) {
                 Ok(salida) => {
+                    acumular(&salida, raiz, &mut descubiertos, &mut vistos, tope_archivos);
                     let bloque = salida.trim();
                     if bloque.is_empty() {
                         if motivo_omision.is_none() {
@@ -435,10 +533,13 @@ pub fn generar(
     };
     if exitos == 0 || cuerpo.trim().is_empty() {
         let motivo = motivo_omision.unwrap_or("vacio");
-        return (None, fin(&proveedor, 0, Some(motivo)));
+        return (None, fin(&proveedor, 0, Some(motivo), descubiertos));
     }
     let chars = cuerpo.chars().count();
-    (Some(cuerpo), fin(&proveedor, chars, motivo_omision))
+    (
+        Some(cuerpo),
+        fin(&proveedor, chars, motivo_omision, descubiertos),
+    )
 }
 
 /// Provider name restricted to filename characters, so a measurement
@@ -792,20 +893,24 @@ fn argv_alta(
     )
 }
 
-/// The registration map body for a ticket that already lists `## Files`,
-/// or `None` (registration unchanged). A template with `{file}` runs once
-/// per listed file that exists in `proyecto`; any other template runs
-/// once. `timeout_s` and `max_chars` cap the total across runs: a run
-/// still pending when the budget is spent is never started, and a failed
-/// or timed-out run omits the whole map. The returned measurement always
-/// describes the attempt. Children run in `proyecto`, like the launch
-/// map's `{proyecto}` checkout.
+/// The registration map body, or `None` (registration unchanged). One
+/// command (a single string) keeps the original behaviour; a list runs
+/// every command in order, fail-open per command for discovery but
+/// fail-closed on a failed or timed-out run (like before): a run still
+/// pending when the budget is spent is never started, and it omits the
+/// whole map. A template with `{file}` runs once per file discovered in
+/// the stdout of the earlier commands (repo-relative paths that exist in
+/// `proyecto`, in order of first appearance, up to `max_archivos`; same
+/// rule as [`generar`]); any other template runs once. Without a
+/// discovered file the map does not run (`sin-archivos`). `timeout_s`
+/// and `max_chars` cap the total across runs. The returned measurement
+/// always describes the attempt. Children run in `proyecto`, like the
+/// launch map's `{proyecto}` checkout.
 #[must_use]
 pub fn generar_alta(
     cfg: Option<&MapaCfg>,
     titulo: &str,
     proyecto: &str,
-    ticket: &str,
 ) -> (Option<String>, MedicionAlta) {
     let inicio = Instant::now();
     let fin = |proveedor: &str,
@@ -821,65 +926,105 @@ pub fn generar_alta(
             ms: inicio.elapsed().as_millis(),
         }
     };
-    let files = archivos_de(ticket);
     let Some(cfg) = cfg else {
         return (None, fin("-", 0, 0, Some("sin-config")));
     };
-    let Some(comando) = cfg.alta.as_deref().filter(|s| !s.trim().is_empty()) else {
+    let comandos: Vec<String> = match cfg.alta.as_ref() {
+        Some(StrOLista::Texto(texto)) => vec![texto.clone()],
+        Some(StrOLista::Lista(lista)) => lista.clone(),
+        None => Vec::new(),
+    }
+    .into_iter()
+    .filter(|s| !s.trim().is_empty())
+    .collect();
+    if comandos.is_empty() {
         return (None, fin("-", 0, 0, Some("sin-config")));
-    };
-    if files.is_empty() {
-        return (None, fin("-", 0, 0, Some("sin-archivos")));
     }
-    let (existentes, invocaciones) = expansiones(comando, &files, Path::new(proyecto));
-    if existentes.is_empty() {
-        return (None, fin("-", 0, 0, Some("sin-archivos")));
-    }
-    let Some((primero, _)) = argv_alta(comando, titulo, proyecto, &existentes, None) else {
-        return (None, fin("-", 0, 0, Some("vacio")));
-    };
     let tope_total = Duration::from_secs(cfg.timeout_s.max(1));
     let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
-    let archivos = existentes.len();
-    let mut proveedor = primero;
+    let tope_archivos = limite_archivos(cfg);
+    let raiz = Path::new(proyecto);
+    let mut descubiertos: Vec<String> = Vec::new();
+    let mut vistos: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut proveedores: Vec<String> = Vec::new();
+    let mut motivo_omision: Option<&'static str> = None;
     let mut cuerpo = String::new();
-    for file in &invocaciones {
-        let Some(restante) = tope_total.checked_sub(inicio.elapsed()) else {
-            break;
-        };
-        if restante.is_zero() {
-            break;
-        }
-        let Some((programa, args)) =
-            argv_alta(comando, titulo, proyecto, &existentes, file.as_deref())
-        else {
-            return (None, fin("-", archivos, 0, Some("vacio")));
-        };
-        proveedor = programa.clone();
-        match correr(&programa, &args, proyecto, restante) {
-            Ok(salida) => {
-                if !cuerpo.is_empty() {
-                    cuerpo.push('\n');
-                }
-                cuerpo.push_str(&salida);
-                if cuerpo.chars().count() >= max {
-                    break;
-                }
+    for comando in &comandos {
+        let disponibles: Vec<String> = descubiertos.iter().take(tope_archivos).cloned().collect();
+        if comando.contains("{file}") && disponibles.is_empty() {
+            if motivo_omision.is_none() {
+                motivo_omision = Some("sin-archivos");
             }
-            Err(motivo) => return (None, fin(&proveedor, archivos, 0, Some(motivo))),
+            continue;
         }
+        let (files_para_args, invocaciones) = expansiones(comando, &disponibles, raiz);
+        let Some((primero, _)) = argv_alta(comando, titulo, proyecto, &files_para_args, None)
+        else {
+            if motivo_omision.is_none() {
+                motivo_omision = Some("vacio");
+            }
+            return (None, fin("-", descubiertos.len(), 0, motivo_omision));
+        };
+        if proveedores.last().is_none_or(|p| p != &primero) {
+            proveedores.push(primero.clone());
+        }
+        let mut proveedor: String;
+        for file in &invocaciones {
+            let Some(restante) = tope_total.checked_sub(inicio.elapsed()) else {
+                break;
+            };
+            if restante.is_zero() {
+                break;
+            }
+            let Some((programa, args)) =
+                argv_alta(comando, titulo, proyecto, &files_para_args, file.as_deref())
+            else {
+                return (None, fin("-", descubiertos.len(), 0, Some("vacio")));
+            };
+            proveedor = programa.clone();
+            if proveedores.last().is_some_and(|p| p != &proveedor) {
+                proveedores.push(proveedor.clone());
+            }
+            match correr(&programa, &args, proyecto, restante) {
+                Ok(salida) => {
+                    acumular(&salida, raiz, &mut descubiertos, &mut vistos, tope_archivos);
+                    if !cuerpo.is_empty() {
+                        cuerpo.push('\n');
+                    }
+                    cuerpo.push_str(&salida);
+                    if cuerpo.chars().count() >= max {
+                        break;
+                    }
+                }
+                Err(motivo) => return (None, fin(&proveedor, descubiertos.len(), 0, Some(motivo))),
+            }
+        }
+    }
+    if descubiertos.is_empty() {
+        let motivo = motivo_omision.unwrap_or("sin-archivos");
+        return (None, fin(&proveedores.join(","), 0, 0, Some(motivo)));
     }
     let recorte: String = cuerpo.chars().take(max).collect();
     let recorte = recorte.trim().to_string();
     if recorte.is_empty() {
-        return (None, fin(&proveedor, archivos, 0, Some("vacio")));
+        let motivo = motivo_omision.unwrap_or("vacio");
+        return (
+            None,
+            fin(&proveedores.join(","), descubiertos.len(), 0, Some(motivo)),
+        );
     }
+    let proveedor = if proveedores.is_empty() {
+        "-".to_string()
+    } else {
+        proveedores.join(",")
+    };
+    let archivos = descubiertos.len().min(tope_archivos);
     let chars = recorte.chars().count();
     (Some(recorte), fin(&proveedor, archivos, chars, None))
 }
 
 /// One line the launch log keeps per registration attempt: provider,
-/// Files covered, chars kept (or why the map was omitted) and wall time.
+/// files covered, chars kept (or why the map was omitted) and wall time.
 pub fn registrar_alta(root: &Path, medicion: &MedicionAlta) {
     let proveedor = nombre_proveedor(&medicion.proveedor);
     let linea = match medicion.motivo {

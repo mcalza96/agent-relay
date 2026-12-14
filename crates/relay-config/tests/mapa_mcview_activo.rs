@@ -29,9 +29,13 @@ fn mcview_sigue_activo_en_todas_las_claves_mapa() {
         "[mapa] comando nombra mcview, tiene: {comando:?}"
     );
 
-    let alta = mapa.alta.as_deref().unwrap_or("");
+    let alta: Vec<String> = match &mapa.alta {
+        Some(relay_config::StrOLista::Texto(t)) => vec![t.clone()],
+        Some(relay_config::StrOLista::Lista(l)) => l.clone(),
+        None => Vec::new(),
+    };
     assert!(
-        alta.contains("mcview"),
+        alta.iter().any(|c| c.contains("mcview")),
         "[mapa] alta nombra mcview, tiene: {alta:?}"
     );
 

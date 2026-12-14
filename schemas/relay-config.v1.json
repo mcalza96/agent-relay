@@ -204,16 +204,20 @@
           ]
         },
         "alta": {
-          "description": "`[mapa] alta`: command template run by `relay status alta` over the\nticket's `## Files` (`{proyecto}`, `{worktree}` — the proyecto\ncheckout itself here —, `{titulo}`, `{files}` and, one run per\nexisting file, `{file}` placeholders); its stdout is printed for\nwhoever registers the ticket. Absent changes nothing but the\n`sin-config` measurement line.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrOLista"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[mapa] alta`: command template(s) run by `relay status alta`\n(`{proyecto}`, `{worktree}` — the proyecto checkout itself here —,\n`{titulo}`, `{files}` and, one run per discovered file, `{file}`\nplaceholders); its stdout is printed for whoever registers the\nticket. A single string keeps the original behaviour; a list runs\nevery command in order under one shared `max_chars`/`timeout_s`\nbudget, with `{file}` commands fed by the repo-relative paths that\nexist in the proyecto checkout and appear in the stdout of the\nearlier commands (same rule as `comando`). Without a discovered\nfile the map does not run. Absent changes nothing but the\n`sin-config` measurement line."
         },
         "comando": {
           "$ref": "#/$defs/StrOLista",
           "default": "",
-          "description": "Command template(s) with `{titulo}`, `{worktree}`, `{proyecto}`,\n`{files}` and `{file}` placeholders. A single string keeps the\noriginal behaviour; a list runs every command in order, fail-open\nper command, under one shared `max_chars`/`timeout_s` budget for\nthe total, each stdout becoming a block of the launch map. A\ncommand with `{file}` runs once per listed file that exists in\nthe worktree (`{files}` is then that existing subset); a listed\nfile that does not exist is omitted (`sin-archivos`). Absent (a\n`[mapa]` that only declares the exploration query) leaves one map\nper launch off, exactly like an empty template."
+          "description": "Command template(s) with `{titulo}`, `{worktree}`, `{proyecto}`,\n`{files}` and `{file}` placeholders. A single string keeps the\noriginal behaviour; a list runs every command in order, fail-open\nper command, under one shared `max_chars`/`timeout_s` budget for\nthe total, each stdout becoming a block of the launch map. A\ncommand with `{file}` runs once per file discovered in the stdout\nof the earlier commands of the same list (repo-relative paths that\nexist in the worktree, in order of first appearance, up to\n`max_archivos`); `{files}` is then that discovered subset. With no\ndiscovered file the `{file}` command is omitted (`sin-archivos`).\nAbsent (a `[mapa]` that only declares the exploration query)\nleaves one map per launch off, exactly like an empty template."
         },
         "compactacion": {
           "anyOf": [
@@ -246,6 +250,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "max_archivos": {
+          "default": 5,
+          "description": "Most discovered files a `{file}` command runs over (5 when\nabsent or zero): the first files in order of first appearance in\nthe earlier commands' stdout.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "max_chars": {
           "default": 4000,
