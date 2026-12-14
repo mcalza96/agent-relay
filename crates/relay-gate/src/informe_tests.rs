@@ -720,7 +720,7 @@ mod tests {
 
     #[test]
     fn split_adds_suite_prep_and_queue() {
-        let rows = vec![
+        let rows = [
             row(json!({"duracion_s": 100, "espera_s": 20, "suite_s": 80.0, "preparacion_s": 20.0})),
             row(json!({"duracion_s": 50, "espera_s": 10, "suite_s": 40.0, "preparacion_s": 10.0})),
         ];
@@ -736,7 +736,7 @@ mod tests {
 
     #[test]
     fn split_falls_back_to_phases_and_marks_old_rows() {
-        let rows = vec![
+        let rows = [
             row(json!({"duracion_s": 100, "espera_s": 0, "fases": {"make test": 70.0}})),
             row(json!({"duracion_s": 50, "espera_s": 0})),
         ];
@@ -768,7 +768,7 @@ mod tests {
                 prueba("suite::fast", 0.1, "ok", 0),
             ]),
         );
-        let rows = vec![bad, good];
+        let rows = [bad, good];
         let refs: Vec<&Value> = rows.iter().collect();
         let flaky = flaky_tests(&refs, &[]);
         assert_eq!(flaky.len(), 1);
@@ -784,7 +784,7 @@ mod tests {
             &[] as &[&str],
             json!([prueba("suite::wobbly", 1.0, "ok", 1)]),
         );
-        let rows = vec![row];
+        let rows = [row];
         let refs: Vec<&Value> = rows.iter().collect();
         let flaky = flaky_tests(&refs, &[]);
         assert_eq!(flaky.len(), 1);
@@ -803,14 +803,14 @@ mod tests {
             &["suite > broken"],
             json!([prueba("suite::broken", 1.0, "fallo", 0)]),
         );
-        let rows = vec![a, b];
+        let rows = [a, b];
         let refs: Vec<&Value> = rows.iter().collect();
         assert!(flaky_tests(&refs, &[]).is_empty());
     }
 
     #[test]
     fn slowest_reports_share_of_the_suite() {
-        let rows = vec![full_row(
+        let rows = [full_row(
             "tree1",
             &[] as &[&str],
             json!([
@@ -882,7 +882,7 @@ mod tests {
 
     #[test]
     fn no_junit_names_the_reason() {
-        let rows = vec![row(json!({
+        let rows = [row(json!({
             "motivo": "sin-resultados",
             "avisos": ["junit declarado y no generado"],
         }))];

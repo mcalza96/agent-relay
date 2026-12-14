@@ -1169,17 +1169,17 @@ fn pruebas(details: &[crate::junit::TestDetail]) -> Vec<Value> {
         .collect()
 }
 
-fn fill(
-    row: &mut Map<String, Value>,
-    ran: (
-        &PhasesRun,
-        Option<&Summary>,
-        Option<Vec<String>>,
-        &[String],
-        &[crate::junit::TestDetail],
-    ),
-    failures: Value,
-) {
+/// One finished run as `record_fases` hands it to the row: phase times,
+/// summary, warning names, per-run warnings and per-test details.
+type FillInput<'a> = (
+    &'a PhasesRun,
+    Option<&'a Summary>,
+    Option<Vec<String>>,
+    &'a [String],
+    &'a [crate::junit::TestDetail],
+);
+
+fn fill(row: &mut Map<String, Value>, ran: FillInput<'_>, failures: Value) {
     let (run, summary, names, warnings, details) = ran;
     row.insert(
         "tests".to_string(),
