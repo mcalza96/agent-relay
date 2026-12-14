@@ -44,15 +44,14 @@ pub enum AckEstado {
     NoExiste,
 }
 
-impl AckEstado {
+impl std::fmt::Display for AckEstado {
     /// The cell the CLI prints after `M-NNN:`.
-    #[must_use]
-    pub fn texto(self) -> &'static str {
-        match self {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
             AckEstado::Ok => "ok",
             AckEstado::YaLeido => "ya leído",
             AckEstado::NoExiste => "no existe",
-        }
+        })
     }
 }
 

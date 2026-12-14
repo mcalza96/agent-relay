@@ -442,7 +442,7 @@ fn ack(args: &Args, resolved: PathBuf) -> i32 {
     {
         Ok(hechos) => {
             for (id, estado) in &hechos {
-                println!("{id}: {}", estado.texto());
+                println!("{id}: {estado}");
             }
             if hechos
                 .iter()
