@@ -161,7 +161,8 @@ fn frenos_sobre_nombra_pedido_y_motivo() {
 fn revision_parity_con_python() {
     // Criterion 2: the typed review reproduces the Python `revisar` output
     // (revision {"veredicto","commit","por","motivo"} verbatim, `fecha`
-    // added caller-side, `devuelve` prints the `relay status marcar` line).
+    // added caller-side; `devuelve` carries no `relay status marcar`
+    // recipe: the `Devuelto` event plus the revision derive `returned`).
     let ok = review(
         "P-1",
         "ok",
