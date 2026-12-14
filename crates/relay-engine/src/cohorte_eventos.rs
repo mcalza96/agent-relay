@@ -111,7 +111,12 @@ pub fn registrar_mergeada_si_falta(
         Some("reconstruida por cerrar: merge por forja sin firma del head"),
     )?;
     registrar_pedidos(root, &faltan, actor, en, |pedido, actor, en| {
-        Evento::Mergeada { pedido, actor, en }
+        Evento::Mergeada {
+            pedido,
+            actor,
+            en,
+            nota: None,
+        }
     })
 }
 

@@ -165,6 +165,7 @@ fn candidates(
             pedido: p(),
             actor: a(),
             en: t(),
+            nota: None,
         },
         Evento::Cerrado {
             pedido: p(),

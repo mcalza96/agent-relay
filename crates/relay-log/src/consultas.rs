@@ -99,6 +99,26 @@ pub fn firmada_cubre(base: &Connection, pedido: &str, head: &str) -> Result<bool
     Ok(n > 0)
 }
 
+/// Last typed event of the order (`tipo, actor, ts` by row id, `None`
+/// without rows). The merge veto reads it just before the push: anything
+/// but `EncoladaMerge` withdraws the row. A read failure is an error, so
+/// the veto fails closed on it.
+pub fn ultimo_evento(
+    base: &Connection,
+    pedido: &str,
+) -> Result<Option<(String, String, String)>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT tipo, actor, ts FROM eventos WHERE pedido = ?1 ORDER BY id DESC LIMIT 1",
+    )?;
+    let mut filas = consulta.query_map(rusqlite::params![pedido], |fila| {
+        Ok((fila.get(0)?, fila.get(1)?, fila.get(2)?))
+    })?;
+    match filas.next() {
+        None => Ok(None),
+        Some(fila) => fila.map(Some).map_err(Error::Sql),
+    }
+}
+
 /// Whether the order already carries a `Mergeada` event (the close of a
 /// forge-merged PR records it when missing, before `Cerrado`).
 pub fn mergeada_registrada(base: &Connection, pedido: &str) -> Result<bool, Error> {

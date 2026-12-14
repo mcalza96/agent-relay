@@ -475,7 +475,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Fusionada a main.",
+          "description": "Fusionada a main. La reparación de un `Devuelto` cuyo head igual\nllegó a main la registra con `nota` (`integrado tras devolución`):\nla devolución queda en la historia y no se vuelve un camino normal.\n`None` en el camino normal (cola o forja).",
           "properties": {
             "Mergeada": {
               "additionalProperties": false,
@@ -485,6 +485,14 @@
                 },
                 "en": {
                   "$ref": "#/$defs/Instante"
+                },
+                "nota": {
+                  "default": null,
+                  "description": "Nota de reparación, si la hay.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "pedido": {
                   "$ref": "#/$defs/PedidoId"

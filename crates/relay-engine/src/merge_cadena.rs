@@ -32,17 +32,19 @@ pub enum Fin {
     Conflicto(String),
 }
 
-/// The world of a chain: gate, forge head, review brakes, queue turn
+/// The world of a chain: gate, forge head, merge veto, queue turn
 /// and F publication.
 pub trait Mundo {
     /// Gate F over `base`; `desde` names a base whose F of this same head
     /// already passed the full suite and that `base` contains.
     fn puerta(&self, fusion: &str, base: &str, desde: Option<&str>) -> Puerta;
     fn head_actual(&self) -> Option<String>;
-    /// The live review brakes over the PR head (`devuelve` written during
-    /// the gate); non-empty stops the push. A read failure must surface as
-    /// a non-empty brake: this is the last door before main, fail closed.
-    fn frenos(&self) -> Vec<String>;
+    /// The merge veto over the last typed event of the row's orders, read
+    /// just before the push (`merge_veto::veto_merge`): `Some` with the
+    /// `fila <id> retirada: …` reason withdraws the row without merging.
+    /// A read failure must surface as `Some`: this is the last door before
+    /// main, fail closed. `None` merges.
+    fn veto(&self) -> Option<String>;
     /// The base to rebuild on when the row ahead went red; `None` to push.
     fn turno(&self, base: &str) -> Option<String>;
     /// Write these fields into the queue row of the chain, if any.
@@ -109,12 +111,8 @@ pub fn fusionar(git: &impl Git, p: &Paso, mut base: String, m: &dyn Mundo) -> Re
                 "el head del PR #{n} cambió durante el gate; repite registrar-pr; no se mergeó"
             ));
         }
-        let frenos = m.frenos();
-        if !frenos.is_empty() {
-            return Err(format!(
-                "PR #{n} devuelta durante el gate: {}; no se mergeó",
-                frenos.join("; ")
-            ));
+        if let Some(detalle) = m.veto() {
+            return Err(detalle);
         }
         if let Some(nueva) = m.turno(&base).filter(|b| *b != base) {
             base = nueva;

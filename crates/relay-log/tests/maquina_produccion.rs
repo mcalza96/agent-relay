@@ -68,6 +68,7 @@ fn caminar(base: &mut Connection, raiz: &Path) {
             pedido: pid,
             actor: actor.clone(),
             en,
+            nota: None,
         },
     ]
     .iter()

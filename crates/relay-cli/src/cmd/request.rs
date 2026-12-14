@@ -5,7 +5,7 @@
 //! projection changed, it fails with the same message and writes nothing.
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
-use relay_core::estado::Pedido;
+use relay_core::estado::{Estado, Pedido};
 use relay_core::evento::{Actor, Evento, Instante};
 use relay_core::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
 use relay_core::json::texto;
@@ -153,6 +153,10 @@ fn build_event(
             pedido,
             actor,
             en: at,
+            nota: data
+                .get("nota")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
         }),
         "Cerrado" => Ok(Evento::Cerrado {
             pedido,
@@ -344,6 +348,28 @@ pub fn transition(args: &[String]) -> i32 {
             return 1;
         }
     }
+    // DEVUELVE-CANCELA-MERGE: `Devuelto` nunca pasa a `Mergeada` por
+    // `transition`: este camino no comprueba el head en main. La única vía
+    // es `reparar-mergeada`, que sí lo exige antes de escribir.
+    if matches!(evento, Evento::Mergeada { .. }) {
+        match relay_log::leer(&base, &id) {
+            Ok(Some(vigente)) if vigente.estado() == &Estado::Devuelto => {
+                eprintln!(
+                    "relay request transition: {} está Devuelto; transition no registra Mergeada \
+                     (no comprueba el head en main). Usa relay request reparar-mergeada \
+                     --id {} --head <sha-del-pedido>",
+                    id.as_str(),
+                    id.as_str()
+                );
+                return 1;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("relay request transition: no database ({e})");
+                return 1;
+            }
+        }
+    }
     let origin = take("--origen", args).unwrap_or_else(|| {
         let siguiente: i64 = base
             .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM eventos", [], |f| {
@@ -419,6 +445,65 @@ pub fn show(args: &[String]) -> i32 {
         }
         Err(e) => {
             eprintln!("relay request show: no database ({e})");
+            1
+        }
+    }
+}
+
+/// `relay request reparar-mergeada --id ID --head SHA [--actor NAME]
+/// [--project DIR] [--inbox DIR]`: the one-shot DEVUELVE-CANCELA-MERGE §2
+/// repair, and the only production path that moves `Devuelto` to `Mergeada`
+/// (`transition` refuses it: that path never checks the head against main).
+/// Records `Mergeada` with the repair note only when the order is `Devuelto`
+/// and `head` is already in `origin/main` of the repo at `--project`
+/// (a race the veto now stops, or an owner's hand merge); anything else
+/// fails and writes nothing.
+pub fn reparar_mergeada(args: &[String]) -> i32 {
+    let (Some(raw_id), Some(head)) = (take("--id", args), take("--head", args)) else {
+        eprintln!(
+            "usage: relay request reparar-mergeada --id ID --head SHA \
+             [--actor NAME] [--project DIR] [--inbox DIR]"
+        );
+        return 2;
+    };
+    let sistema = Sistema;
+    let actor = match Actor::nuevo(
+        take("--actor", args)
+            .or_else(|| sistema.var("RELAY_ACTOR"))
+            .unwrap_or_else(|| "relay-cli".to_string()),
+    ) {
+        Ok(actor) => actor,
+        Err(e) => {
+            eprintln!("relay request reparar-mergeada: invalid actor ({e})");
+            return 1;
+        }
+    };
+    let inbox = match inbox_root(args) {
+        Ok(inbox) => inbox,
+        Err(e) => {
+            eprintln!("relay request reparar-mergeada: {e}");
+            return 1;
+        }
+    };
+    let project = take("--project", args)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let en = sistema.ahora();
+    match relay_engine::merge_veto::registrar_mergeada_tras_devolucion(
+        &inbox,
+        &relay_git::arbol::GitCli,
+        &project,
+        &raw_id,
+        &head,
+        actor.as_str(),
+        en.as_str(),
+    ) {
+        Ok(()) => {
+            println!("reparar-mergeada: {raw_id} -> Mergeado (integrado tras devolución)");
+            0
+        }
+        Err(e) => {
+            eprintln!("relay request reparar-mergeada: {e}");
             1
         }
     }

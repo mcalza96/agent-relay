@@ -212,3 +212,222 @@ fn devuelve_con_data_mueve_a_devuelto() {
         .unwrap();
     assert_eq!(motivo, "m");
 }
+/// DEVUELVE-CANCELA-MERGE: `Devuelto` no pasa a `Mergeada` por
+/// `request transition`, ni siquiera con la nota de reparación. El head del
+/// fixture (`bbbb…`) no está en main de ningún repo: el rechazo es el
+/// comportamiento exigido para ese caso. La única vía es
+/// `reparar-mergeada`; el pedido sigue `Devuelto` y no se registra nada.
+#[test]
+fn devuelto_a_mergeada_por_transition_se_rechaza() {
+    let (_tmp, root) = inbox();
+    let pasos: &[&[&str]] = &[
+        &[
+            "--id",
+            ID,
+            "--a",
+            "Lanzado",
+            "--data",
+            &format!(r#"{{"intento":"I-1","base":"{COMMIT}","rama":"dev/T9","ticket":"T9"}}"#),
+        ],
+        &[
+            "--id",
+            ID,
+            "--a",
+            "Arrancado",
+            "--data",
+            r#"{"intento":"I-1","sesion":"ses-1"}"#,
+        ],
+        &[
+            "--id",
+            ID,
+            "--a",
+            "Entregado",
+            "--data",
+            &format!(r#"{{"intento":"I-1","head":"{HEAD}"}}"#),
+        ],
+        &["--id", ID, "--a", "Devuelto", "--data", r#"{"motivo":"m"}"#],
+    ];
+    for paso in pasos {
+        let (rc, out, err) = transition(&root, paso);
+        assert_eq!(rc, Some(0), "paso {paso:?}: {out} {err}");
+    }
+    for datos in [None, Some(r#"{"nota":"integrado tras devolución"}"#)] {
+        let mut args = vec!["--id", ID, "--a", "Mergeada"];
+        if let Some(d) = datos {
+            args.extend(["--data", d]);
+        }
+        let (rc, _out, err) = transition(&root, &args);
+        assert_ne!(rc, Some(0), "Devuelto→Mergeada por transition: {err}");
+        assert!(err.contains("reparar-mergeada"), "{err}");
+    }
+    let (rc, out, err) = show(&root);
+    assert_eq!(rc, Some(0), "{out} {err}");
+    assert!(out.contains("Devuelto"), "{out}");
+    let base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+    let n: i64 = base
+        .query_row(
+            "SELECT COUNT(*) FROM eventos WHERE pedido = ?1 AND tipo = 'Mergeada'",
+            [ID],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0, "transition no registra Mergeada sobre Devuelto");
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn solicitud(root: &Path, sub: &str, resto: &[&str]) -> (Option<i32>, String, String) {
+    let mut cmd = vec![
+        "request".to_string(),
+        sub.to_string(),
+        "--inbox".to_string(),
+        root.to_string_lossy().to_string(),
+    ];
+    cmd.extend(resto.iter().map(|s| s.to_string()));
+    let salida = Command::new(binario()).args(&cmd).output().unwrap();
+    (
+        salida.status.code(),
+        String::from_utf8_lossy(&salida.stdout).trim().to_string(),
+        String::from_utf8_lossy(&salida.stderr).trim().to_string(),
+    )
+}
+
+/// Lleva `id` a `Devuelto` por `transition` con `head` como entregado.
+fn a_devuelto(root: &Path, id: &str, head: &str) {
+    let base = COMMIT;
+    let pasos: Vec<Vec<String>> = vec![
+        vec![
+            "--id".into(),
+            id.into(),
+            "--a".into(),
+            "Lanzado".into(),
+            "--data".into(),
+            format!(r#"{{"intento":"I-1","base":"{base}","rama":"dev/T9","ticket":"T9"}}"#),
+        ],
+        vec![
+            "--id".into(),
+            id.into(),
+            "--a".into(),
+            "Arrancado".into(),
+            "--data".into(),
+            r#"{"intento":"I-1","sesion":"ses-1"}"#.into(),
+        ],
+        vec![
+            "--id".into(),
+            id.into(),
+            "--a".into(),
+            "Entregado".into(),
+            "--data".into(),
+            format!(r#"{{"intento":"I-1","head":"{head}"}}"#),
+        ],
+        vec![
+            "--id".into(),
+            id.into(),
+            "--a".into(),
+            "Devuelto".into(),
+            "--data".into(),
+            r#"{"motivo":"m"}"#.into(),
+        ],
+    ];
+    for paso in &pasos {
+        let args: Vec<&str> = paso.iter().map(String::as_str).collect();
+        let (rc, out, err) = solicitud(root, "transition", &args);
+        assert_eq!(rc, Some(0), "paso {paso:?}: {out} {err}");
+    }
+}
+
+fn estado_de(root: &Path, id: &str) -> String {
+    let salida = Command::new(binario())
+        .args([
+            "request",
+            "show",
+            "--id",
+            id,
+            "--inbox",
+            &root.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert!(salida.status.success());
+    String::from_utf8_lossy(&salida.stdout).trim().to_string()
+}
+
+/// DEVUELVE-CANCELA-MERGE §2 por el camino real: `reparar-mergeada`
+/// registra `Mergeada` con la nota cuando el head está en main, y se
+/// niega (sin escribir) cuando el head está fuera de main.
+#[test]
+fn reparar_mergeada_solo_con_head_en_main() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("app");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    let dentro = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["update-ref", "refs/remotes/origin/main", &dentro]);
+
+    let (_tmp, root) = inbox();
+    a_devuelto(&root, ID, &dentro);
+    let (rc, out, err) = solicitud(
+        &root,
+        "reparar-mergeada",
+        &[
+            "--id",
+            ID,
+            "--head",
+            &dentro,
+            "--project",
+            &repo.to_string_lossy(),
+        ],
+    );
+    assert_eq!(rc, Some(0), "{out} {err}");
+    assert!(estado_de(&root, ID).contains("Mergeado"), "{out}");
+    let base = relay_log::conectar(&relay_log::ruta_db(&root)).unwrap();
+    let nota: String = base
+        .query_row(
+            "SELECT json_extract(datos, '$.Mergeada.nota') FROM eventos \
+             WHERE pedido = ?1 AND tipo = 'Mergeada'",
+            [ID],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(nota, "integrado tras devolución");
+
+    // Un head fuera de main se rechaza: sigue `Devuelto`, sin `Mergeada`.
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "fuera"]);
+    let fuera = git(&repo, &["rev-parse", "HEAD"]);
+    let otro = "T9--PM-t--002";
+    a_devuelto(&root, otro, &fuera);
+    let (rc, _out, err) = solicitud(
+        &root,
+        "reparar-mergeada",
+        &[
+            "--id",
+            otro,
+            "--head",
+            &fuera,
+            "--project",
+            &repo.to_string_lossy(),
+        ],
+    );
+    assert_ne!(rc, Some(0), "head fuera de main se repara: {err}");
+    assert!(estado_de(&root, otro).contains("Devuelto"));
+    let n: i64 = base
+        .query_row(
+            "SELECT COUNT(*) FROM eventos WHERE pedido = ?1 AND tipo = 'Mergeada'",
+            [otro],
+            |f| f.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0, "sin head en main no se registra Mergeada");
+}
