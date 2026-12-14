@@ -144,50 +144,93 @@ fn sin_puerto() -> PuertoFalso {
 fn solo_ocupada_esta_viva_idle_o_muerta_no() {
     let o = ocupada();
     assert_eq!(
-        viveza(Some(&json!("ses_da94402fcffe")), Some(&o), |_| false),
+        viveza(Some(&json!("ses_da94402fcffe")), None, Some(&o), |_| false),
         Viveza::Viva
     );
     let i = inactiva();
     assert_eq!(
-        viveza(Some(&json!("ses_da94402fcffe")), Some(&i), |_| true),
+        viveza(Some(&json!("ses_da94402fcffe")), None, Some(&i), |_| true),
         Viveza::Muerta
     );
     let m = muerta();
     assert_eq!(
-        viveza(Some(&json!("ses_da94402fcffe")), Some(&m), |_| true),
+        viveza(Some(&json!("ses_da94402fcffe")), None, Some(&m), |_| true),
         Viveza::Muerta
     );
     // Without a port to ask, a named session is never alive-by-shape:
     // it is kept fail-closed, saying why.
     assert_eq!(
-        viveza(Some(&json!("ses_da94402fcffe")), None, |_| true),
+        viveza(Some(&json!("ses_da94402fcffe")), None, None, |_| true),
         Viveza::NoConsultable
     );
     let s = sin_puerto();
     assert_eq!(
-        viveza(Some(&json!("ses_da94402fcffe")), Some(&s), |_| true),
+        viveza(Some(&json!("ses_da94402fcffe")), None, Some(&s), |_| true),
         Viveza::NoConsultable
     );
-    assert_eq!(viveza(Some(&json!("")), Some(&o), |_| true), Viveza::Muerta);
     assert_eq!(
-        viveza(Some(&Value::Null), Some(&o), |_| true),
+        viveza(Some(&json!("")), None, Some(&o), |_| true),
         Viveza::Muerta
     );
-    assert_eq!(viveza(None, Some(&o), |_| true), Viveza::Muerta);
+    assert_eq!(
+        viveza(Some(&Value::Null), None, Some(&o), |_| true),
+        Viveza::Muerta
+    );
+    assert_eq!(viveza(None, None, Some(&o), |_| true), Viveza::Muerta);
 }
 
 #[test]
 fn un_pid_vivo_o_muerto_sigue_como_hoy() {
     let o = ocupada();
     assert_eq!(
-        viveza(Some(&json!(42)), Some(&o), |p| p == 42),
+        viveza(Some(&json!(42)), None, Some(&o), |p| p == 42),
         Viveza::Viva
     );
     assert_eq!(
-        viveza(Some(&json!(42)), Some(&o), |_| false),
+        viveza(Some(&json!(42)), None, Some(&o), |_| false),
         Viveza::Muerta
     );
     // The pid probe never needs the harness port.
-    assert_eq!(viveza(Some(&json!(42)), None, |p| p == 42), Viveza::Viva);
-    assert_eq!(viveza(Some(&json!(42)), None, |_| false), Viveza::Muerta);
+    assert_eq!(
+        viveza(Some(&json!(42)), None, None, |p| p == 42),
+        Viveza::Viva
+    );
+    assert_eq!(
+        viveza(Some(&json!(42)), None, None, |_| false),
+        Viveza::Muerta
+    );
+}
+
+// A session of another harness is never dead through the opencode port:
+// without a port for that harness — or a sid that is not of the
+// opencode shape — the answer is `NoConsultable`, never `Muerta`.
+#[test]
+fn harness_ajeno_al_opencode_nunca_es_muerta() {
+    let o = ocupada();
+    let uuid = json!("3f9a8b7c-1d2e-4f5a-9b8c-7d6e5f4a3b2c");
+    assert_eq!(
+        viveza(Some(&uuid), Some("claude"), Some(&o), |_| true),
+        Viveza::NoConsultable
+    );
+    assert_eq!(
+        viveza(
+            Some(&json!("ses_da94402fcffe")),
+            Some("claude"),
+            Some(&o),
+            |_| true
+        ),
+        Viveza::NoConsultable
+    );
+    assert_eq!(
+        viveza(Some(&uuid), Some("codex"), Some(&o), |_| true),
+        Viveza::NoConsultable
+    );
+    assert_eq!(
+        viveza(Some(&uuid), Some("opencode"), Some(&o), |_| true),
+        Viveza::NoConsultable
+    );
+    assert_eq!(
+        viveza(Some(&uuid), None, Some(&o), |_| true),
+        Viveza::NoConsultable
+    );
 }

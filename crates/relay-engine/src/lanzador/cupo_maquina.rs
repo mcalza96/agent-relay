@@ -106,9 +106,15 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
                         ),
                     };
                     !matches!(
-                        crate::recursos::viveza_retiro(m.get("session"), Some(&puerto), |pid| {
-                            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
-                        }),
+                        crate::reacciones::viveza(
+                            m.get("session"),
+                            m.get("harness").and_then(Value::as_str),
+                            Some(&puerto),
+                            |pid| {
+                                nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None)
+                                    .is_ok()
+                            }
+                        ),
                         crate::reacciones::Viveza::Muerta
                     )
                 }

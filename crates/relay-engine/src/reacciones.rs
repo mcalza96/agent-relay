@@ -78,13 +78,18 @@ fn detenido(e: &Entrada) -> bool {
 
 /// Liveness of a request's session for retiring its worktree: the harness
 /// is running that session right now. A numeric session is a pid, checked
-/// with `pid_vivo` (as before). A named session (`ses_…`) is asked to the
-/// harness port — the same one the launcher uses to see whether a dev
-/// runs (`Puerto::estado` in `lanzador/encolar.rs`) — never to the shape
-/// of the datum: only `ocupada` counts as alive, `inactiva`/`muerta` do
-/// not. When the port cannot answer (`None`), the session is
-/// `NoConsultable`: the caller keeps the worktree fail-closed and names
-/// the reason `harness no consultable`.
+/// with `pid_vivo` (as before). A named session is asked to the harness
+/// port — the same one the launcher uses to see whether a dev runs
+/// (`Puerto::estado` in `lanzador/encolar.rs`) — never to the shape of
+/// the datum: only `ocupada` counts as alive, `inactiva`/`muerta` do
+/// not. `harness` is the entry's harness (`""`/missing is the opencode
+/// default): the port only observes the opencode harness (`ses_…` ids),
+/// so any other harness — or a sid that is not of the opencode shape
+/// (a claude/codex uuid) — reads `NoConsultable`, never `Muerta` (a
+/// claude dev would otherwise read dead while still running, and the
+/// motor would retire its live worktree). When the port cannot answer
+/// (`None`), the session is `NoConsultable`: the caller keeps the
+/// worktree fail-closed and names the reason `harness no consultable`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Viveza {
     /// The harness runs this session right now (or the pid lives).
@@ -96,10 +101,11 @@ pub enum Viveza {
 }
 
 /// The one liveness question for resources and the launcher: is this
-/// session running right now? `puerto` is the harness port (`None` when
-/// there is no port to ask, e.g. in a pure unit context).
+/// session running right now? `puerto` is the opencode harness port
+/// (`None` when there is no port to ask, e.g. in a pure unit context).
 pub fn viveza(
     sesion: Option<&Value>,
+    harness: Option<&str>,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
     pid_vivo: impl Fn(i32) -> bool,
 ) -> Viveza {
@@ -117,6 +123,10 @@ pub fn viveza(
         }
         Some(Value::String(s)) if !s.trim().is_empty() => {
             let sid = s.trim();
+            let opencode = matches!(harness.map(str::trim), None | Some("") | Some("opencode"));
+            if !opencode || !sid.starts_with("ses_") {
+                return Viveza::NoConsultable;
+            }
             let Some(p) = puerto else {
                 return Viveza::NoConsultable;
             };

@@ -394,9 +394,11 @@ impl Mundo for MundoReal<'_> {
     fn sesion_viva(&self, datos: &Value) -> bool {
         // The one liveness question, shared with `recursos`: the harness
         // runs this session right now (`Puerto::estado`, never the shape
-        // of the datum). Only `ocupada` is alive; `inactiva`/`muerta` are
-        // not. An unanswerable harness stays alive (fail closed: a working
-        // dev is never declared stopped).
+        // of the datum). Only `ocupada` on the entry's own harness is
+        // alive; `inactiva`/`muerta` are not. An unanswerable harness
+        // stays alive (fail closed: a working dev is never declared
+        // stopped — a claude/codex sid never reads dead through the
+        // opencode port).
         let puerto = crate::lanzador::encolar::PuertoOpencode {
             root: self.inbox.clone(),
             opencode: Opencode::del_entorno(&Sistema),
@@ -404,6 +406,7 @@ impl Mundo for MundoReal<'_> {
         !matches!(
             crate::reacciones::viveza(
                 datos.get("session"),
+                datos.get("harness").and_then(Value::as_str),
                 Some(&puerto),
                 relay_core::proceso::viva
             ),

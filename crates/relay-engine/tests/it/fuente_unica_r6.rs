@@ -855,7 +855,7 @@ fn launch_check_reads_base_rows() {
 #[test]
 fn recursos_reads_base_rows() {
     use relay_engine::lanzador::encolar::Puerto;
-    use relay_engine::recursos::{on_superseded_con_puerto, receipts_by_id};
+    use relay_engine::recursos::{on_superseded, receipts_by_id};
     use relay_git::arbol::FalsoGit;
     struct Ocupada;
     impl Puerto for Ocupada {
@@ -908,7 +908,7 @@ fn recursos_reads_base_rows() {
     let git = FalsoGit::default()
         .con("rev-parse --show-toplevel", Ok(top.as_str()))
         .con("worktree list --porcelain", Ok(porcelain.as_str()));
-    let out = on_superseded_con_puerto(&root, id, &git, Some(&Ocupada));
+    let out = on_superseded(&root, id, &git, Some(&Ocupada));
     assert_eq!(out["kept"], json!("live session in the worktree"), "{out}");
     assert!(!dir.join("target").exists(), "build output goes: {out}");
     assert!(dir.join("kept.rs").is_file());

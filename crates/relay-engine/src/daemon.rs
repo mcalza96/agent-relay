@@ -130,10 +130,17 @@ fn anotar_log(casa: &Path, lineas: &[String]) {
 /// project's managed worktrees. Same guards both ways; every keep is
 /// reported with its reason.
 fn poda_finales(raiz: &Path, repo: &str) -> Vec<String> {
-    let mut lineas = crate::recursos::reconcile_terminal(raiz, &relay_git::arbol::GitCli);
+    let puerto = crate::recursos::puerto_real(raiz);
+    let mut lineas =
+        crate::recursos::reconcile_terminal(raiz, &relay_git::arbol::GitCli, Some(&puerto));
     // A final receipt with a launch entry is judged by both passes; the
     // identical line is reported once.
-    for linea in crate::recursos::sweep_orphans(raiz, Path::new(repo), &relay_git::arbol::GitCli) {
+    for linea in crate::recursos::sweep_orphans(
+        raiz,
+        Path::new(repo),
+        &relay_git::arbol::GitCli,
+        Some(&puerto),
+    ) {
         if !lineas.contains(&linea) {
             lineas.push(linea);
         }

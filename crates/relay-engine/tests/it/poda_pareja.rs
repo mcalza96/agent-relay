@@ -202,7 +202,8 @@ fn discarded_por_el_escritor_unico_retira_worktree_y_rama() -> Result<(), String
     let m = Mundo::nuevo("", true)?;
     let hecho = m.descartar_por_escritor()?;
     assert_eq!(hecho["status"], json!("discarded"), "{hecho}");
-    let lineas = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    let lineas =
+        relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, None);
     assert!(!m.dir.exists(), "the worktree goes: {lineas:?}");
     assert!(!m.rama_existe(), "the local branch goes: {lineas:?}");
     assert!(
@@ -221,7 +222,7 @@ fn discarded_por_el_escritor_unico_retira_worktree_y_rama() -> Result<(), String
 fn discarded_con_sesion_viva_conserva_y_informa() -> Result<(), String> {
     let m = Mundo::nuevo("ses_viva123", true)?;
     m.descartar_por_escritor()?;
-    let lineas = relay_engine::recursos::reconcile_terminal_con_puerto(
+    let lineas = relay_engine::recursos::reconcile_terminal(
         &m.root,
         &relay_git::arbol::GitCli,
         Some(&ocupada()),
@@ -243,7 +244,7 @@ fn discarded_con_sesion_viva_conserva_y_informa() -> Result<(), String> {
 fn terminal_con_sesion_idle_retira_su_worktree() -> Result<(), String> {
     let m = Mundo::nuevo("ses_idle_1", true)?;
     m.descartar_por_escritor()?;
-    let lineas = relay_engine::recursos::reconcile_terminal_con_puerto(
+    let lineas = relay_engine::recursos::reconcile_terminal(
         &m.root,
         &relay_git::arbol::GitCli,
         Some(&idle()),
@@ -265,7 +266,7 @@ fn terminal_con_sesion_idle_retira_su_worktree() -> Result<(), String> {
 fn terminal_con_sesion_en_curso_conserva_live_session() -> Result<(), String> {
     let m = Mundo::nuevo("ses_run_1", true)?;
     m.descartar_por_escritor()?;
-    let lineas = relay_engine::recursos::reconcile_terminal_con_puerto(
+    let lineas = relay_engine::recursos::reconcile_terminal(
         &m.root,
         &relay_git::arbol::GitCli,
         Some(&ocupada()),
@@ -286,7 +287,7 @@ fn terminal_con_sesion_en_curso_conserva_live_session() -> Result<(), String> {
 fn terminal_con_harness_no_consultable_conserva_con_esa_razon() -> Result<(), String> {
     let m = Mundo::nuevo("ses_x_1", true)?;
     m.descartar_por_escritor()?;
-    let lineas = relay_engine::recursos::reconcile_terminal_con_puerto(
+    let lineas = relay_engine::recursos::reconcile_terminal(
         &m.root,
         &relay_git::arbol::GitCli,
         Some(&sin_harness()),
@@ -299,6 +300,47 @@ fn terminal_con_harness_no_consultable_conserva_con_esa_razon() -> Result<(), St
             .any(|l| l.contains(ID) && l.contains("harness no consultable")),
         "the keep names the reason: {lineas:?}"
     );
+    Ok(())
+}
+
+// WORKTREE-SESION-VIVA-REAL (rework): a terminal request of another
+// harness (claude, uuid sid) never reads dead through the opencode port:
+// it is kept fail-closed with `harness no consultable`, even when the
+// port would answer `ocupada` for any sid it is asked about.
+#[test]
+fn terminal_con_harness_claude_conserva_con_no_consultable() -> Result<(), String> {
+    let m = Mundo::nuevo("ses_run_1", true)?;
+    m.descartar_por_escritor()?;
+    fijar_harness(&m, "claude", "3f9a8b7c-1d2e-4f5a-9b8c-7d6e5f4a3b2c")?;
+    let lineas = relay_engine::recursos::reconcile_terminal(
+        &m.root,
+        &relay_git::arbol::GitCli,
+        Some(&ocupada()),
+    );
+    assert!(m.dir.is_dir(), "another harness keeps the worktree");
+    assert!(m.rama_existe(), "and its branch");
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("harness no consultable")),
+        "the keep names the reason: {lineas:?}"
+    );
+    Ok(())
+}
+
+/// The launch record and the receipt carry the entry's harness and
+/// session: rewriting both stands in for a request launched by that
+/// harness.
+fn fijar_harness(m: &Mundo, harness: &str, session: &str) -> Result<(), String> {
+    for nombre in ["log".to_string(), format!("{ID}.delivery")] {
+        let ruta = m.root.join(".lanzar").join(&nombre);
+        let mut doc: Value =
+            serde_json::from_str(&std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        doc["harness"] = json!(harness);
+        doc["session"] = json!(session);
+        std::fs::write(&ruta, format!("{doc}\n")).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -327,7 +369,8 @@ fn discarded_con_cambios_sin_commit_conserva_y_informa() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
     std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
     m.descartar_por_escritor()?;
-    let lineas = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    let lineas =
+        relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, None);
     assert!(m.dir.is_dir(), "dirty worktree stays: {lineas:?}");
     assert!(
         m.dir.join("suelto.txt").is_file(),
@@ -348,7 +391,8 @@ fn discarded_con_cambios_sin_commit_conserva_y_informa() -> Result<(), String> {
 fn discarded_con_commit_fuera_de_main_conserva_solo_la_rama() -> Result<(), String> {
     let m = Mundo::nuevo("", false)?;
     m.descartar_por_escritor()?;
-    let lineas = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    let lineas =
+        relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli, None);
     assert!(!m.dir.exists(), "the worktree goes: {lineas:?}");
     assert!(m.rama_existe(), "the branch holds the commit: {lineas:?}");
     assert!(
@@ -371,7 +415,8 @@ fn huerfano_sin_recibo_con_rama_en_main_es_barrido() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
     sin_recibo(&m)?;
     assert!(m.dir.is_dir());
-    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    let lineas =
+        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
     assert!(!m.dir.exists(), "swept: {lineas:?}");
     assert!(!m.rama_existe(), "branch swept too: {lineas:?}");
     assert!(
@@ -388,7 +433,8 @@ fn huerfano_sin_recibo_con_rama_en_main_es_barrido() -> Result<(), String> {
 fn huerfano_sin_recibo_con_rama_fuera_de_main_se_conserva() -> Result<(), String> {
     let m = Mundo::nuevo("", false)?;
     sin_recibo(&m)?;
-    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    let lineas =
+        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
     assert!(m.dir.is_dir(), "kept: {lineas:?}");
     assert!(
         lineas
@@ -406,7 +452,8 @@ fn huerfano_con_recibo_final_sin_entrada_es_barrido() -> Result<(), String> {
     let m = Mundo::nuevo("", true)?;
     m.descartar_por_escritor()?;
     std::fs::remove_file(m.root.join(".lanzar").join("log")).map_err(|e| e.to_string())?;
-    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    let lineas =
+        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
     assert!(!m.dir.exists(), "swept through the marker: {lineas:?}");
     assert!(!m.rama_existe(), "{lineas:?}");
     Ok(())
@@ -588,7 +635,8 @@ fn recibos_ilegibles_no_barren_nada() -> Result<(), String> {
         base.execute_batch("DROP TABLE recibos")
             .map_err(|e| e.to_string())?;
     }
-    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    let lineas =
+        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
     assert!(
         m.dir.is_dir(),
         "unreadable receipts sweep nothing: {lineas:?}"
@@ -618,7 +666,8 @@ fn recien_lanzado_sin_session_y_sin_commit_propio_se_conserva() -> Result<(), St
         .expect("the marker is an object")
         .remove("session");
     std::fs::write(&ruta, marcador.to_string()).map_err(|e| e.to_string())?;
-    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    let lineas =
+        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
     assert!(m.dir.is_dir(), "kept: {lineas:?}");
     assert!(m.rama_existe(), "and its branch: {lineas:?}");
     assert!(
@@ -655,7 +704,8 @@ fn huerfano_sin_commit_propio_con_entrada_final_en_el_registro_es_barrido() -> R
             .map_err(|e| e.to_string())?;
     entrada["status"] = json!("discarded");
     std::fs::write(&ruta_log, format!("{entrada}\n")).map_err(|e| e.to_string())?;
-    let lineas = relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli);
+    let lineas =
+        relay_engine::recursos::sweep_orphans(&m.root, &m.app, &relay_git::arbol::GitCli, None);
     assert!(!m.dir.exists(), "swept on the final log record: {lineas:?}");
     assert!(!m.rama_existe(), "branch swept too: {lineas:?}");
     Ok(())
@@ -720,7 +770,7 @@ fn cache_compartida_con_titular_de_slot_vivo_no_se_toca() -> Result<(), String> 
 fn kept_no_se_repite_con_el_mismo_motivo() -> Result<(), String> {
     let m = Mundo::nuevo("ses_viva123", true)?;
     m.descartar_por_escritor()?;
-    let primera = relay_engine::recursos::reconcile_terminal_con_puerto(
+    let primera = relay_engine::recursos::reconcile_terminal(
         &m.root,
         &relay_git::arbol::GitCli,
         Some(&ocupada()),
@@ -731,7 +781,7 @@ fn kept_no_se_repite_con_el_mismo_motivo() -> Result<(), String> {
             .any(|l| l.contains(ID) && l.contains("live session")),
         "first tick reports: {primera:?}"
     );
-    let segunda = relay_engine::recursos::reconcile_terminal_con_puerto(
+    let segunda = relay_engine::recursos::reconcile_terminal(
         &m.root,
         &relay_git::arbol::GitCli,
         Some(&ocupada()),
@@ -768,7 +818,7 @@ fn kept_no_se_repite_con_el_mismo_motivo() -> Result<(), String> {
         }
     }
     std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
-    let tercera = relay_engine::recursos::reconcile_terminal_con_puerto(
+    let tercera = relay_engine::recursos::reconcile_terminal(
         &m.root,
         &relay_git::arbol::GitCli,
         Some(&ocupada()),

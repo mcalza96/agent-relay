@@ -292,25 +292,10 @@ pub const HARNESS_NO_CONSULTABLE: &str = "harness no consultable";
 /// is the recorded reason.
 pub const SESION_EN_CURSO: &str = "live session in the worktree";
 
-/// Liveness for retiring a worktree: the one question, asked to the
-/// harness port — the same `Puerto::estado` the launcher uses to see
-/// whether a dev runs — never to the shape of the datum. Only `ocupada`
-/// is alive; `inactiva`/`muerta` are not. A numeric session is a pid,
-/// probed with a zero signal, as before. `puerto` is `None` only in
-/// contexts without a port to ask (pure unit scope): a named session then
-/// reads `NoConsultable`, never alive-by-shape.
-#[must_use]
-pub fn viveza_retiro(
-    sesion: Option<&Value>,
-    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
-    pid_vivo: impl Fn(i32) -> bool,
-) -> crate::reacciones::Viveza {
-    crate::reacciones::viveza(sesion, puerto, pid_vivo)
-}
-
 /// The production port for retiring `root`'s worktree: the opencode store
-/// of this machine behind the launcher's `Puerto` vocabulary.
-fn puerto_real(root: &Path) -> crate::lanzador::encolar::PuertoOpencode {
+/// of this machine behind the launcher's `Puerto` vocabulary. Production
+/// callers pass it to the effects below; tests pass their own port.
+pub fn puerto_real(root: &Path) -> crate::lanzador::encolar::PuertoOpencode {
     crate::lanzador::encolar::PuertoOpencode {
         root: root.to_path_buf(),
         opencode: relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema),
@@ -515,14 +500,10 @@ fn entry_and_receipt(root: &Path, id: &str, git: &dyn Git) -> Option<(Value, Val
 /// anymore, and the disk guard already stopped the launcher twice); tracked
 /// files and commits stay. A live session keeps everything, as before.
 /// Never fails: the receipt is already written, the effect is best-effort.
-pub fn on_delivered(root: &Path, id: &str, git: &dyn Git) -> Value {
-    let puerto = puerto_real(root);
-    on_delivered_con_puerto(root, id, git, Some(&puerto))
-}
-
-/// `delivered` effect with an injected harness port (tests): `None`
-/// answers nothing, so a named session reads `NoConsultable`.
-pub fn on_delivered_con_puerto(
+/// `puerto` is the harness port to ask (`None` answers nothing, so a
+/// named session reads `NoConsultable`); production passes
+/// `puerto_real(root)`.
+pub fn on_delivered(
     root: &Path,
     id: &str,
     git: &dyn Git,
@@ -531,7 +512,12 @@ pub fn on_delivered_con_puerto(
     let Some((entry, _)) = entry_and_receipt(root, id, git) else {
         return json!({"freed": [], "kept": "no launch entry"});
     };
-    match viveza_retiro(entry.get("session"), puerto, pid_vivo_real) {
+    match crate::reacciones::viveza(
+        entry.get("session"),
+        entry.get("harness").and_then(Value::as_str),
+        puerto,
+        pid_vivo_real,
+    ) {
         crate::reacciones::Viveza::Viva => {
             return json!({"freed": [], "kept": SESION_EN_CURSO});
         }
@@ -679,15 +665,7 @@ fn outcome_line(id: &str, out: &Value) -> Option<String> {
 /// Kept worktrees still lose their declared `build_dirs` first,
 /// best-effort. Removal goes through `relay_git::worktree::remove`, the
 /// one retirement primitive — no second path.
-pub fn on_terminal(root: &Path, id: &str, git: &dyn Git) -> Value {
-    let puerto = puerto_real(root);
-    on_terminal_con_puerto(root, id, git, Some(&puerto))
-}
-
-/// Terminal effect with an injected harness port (tests): `None` answers
-/// nothing, so a named session reads `NoConsultable` and is kept with
-/// that reason.
-pub fn on_terminal_con_puerto(
+pub fn on_terminal(
     root: &Path,
     id: &str,
     git: &dyn Git,
@@ -698,7 +676,12 @@ pub fn on_terminal_con_puerto(
     };
     let project = PathBuf::from(text(&entry, "project"));
     let dir = PathBuf::from(text(&entry, "directory"));
-    match viveza_retiro(entry.get("session"), puerto, pid_vivo_real) {
+    match crate::reacciones::viveza(
+        entry.get("session"),
+        entry.get("harness").and_then(Value::as_str),
+        puerto,
+        pid_vivo_real,
+    ) {
         crate::reacciones::Viveza::Viva => {
             // A live session keeps the worktree, but build output is regenerable:
             // it goes first, best-effort, and never fails the transition.
@@ -774,18 +757,13 @@ pub fn on_terminal_con_puerto(
 
 /// The `superseded` name callers already use (`entregar`, the launcher
 /// supersede): the same terminal effect, now for every final state.
-pub fn on_superseded(root: &Path, id: &str, git: &dyn Git) -> Value {
-    on_terminal(root, id, git)
-}
-
-/// The `superseded` effect with an injected harness port (tests).
-pub fn on_superseded_con_puerto(
+pub fn on_superseded(
     root: &Path,
     id: &str,
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
 ) -> Value {
-    on_terminal_con_puerto(root, id, git, puerto)
+    on_terminal(root, id, git, puerto)
 }
 
 /// One worktree the sweep sees.
@@ -917,13 +895,7 @@ pub fn plan_sweep(
 /// kept reason is not reported again on the next ticks (see
 /// [`KeptMemory`]). Unreadable receipts reconcile nothing: absence must
 /// never read as final (the sweep's fail-closed rule, same reader).
-pub fn reconcile_terminal(root: &Path, git: &dyn Git) -> Vec<String> {
-    let puerto = puerto_real(root);
-    reconcile_terminal_con_puerto(root, git, Some(&puerto))
-}
-
-/// Terminal reconciliation with an injected harness port (tests).
-pub fn reconcile_terminal_con_puerto(
+pub fn reconcile_terminal(
     root: &Path,
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
@@ -941,7 +913,7 @@ pub fn reconcile_terminal_con_puerto(
         if dir.is_empty() || !Path::new(dir).is_dir() {
             continue;
         }
-        let out = on_terminal_con_puerto(root, &id, git, puerto);
+        let out = on_terminal(root, &id, git, puerto);
         if let Some(line) = memoria.informa(&id, &out) {
             lines.push(line);
         }
@@ -988,6 +960,7 @@ fn ids_con_entrada_final(
 struct OrphanProof<'a> {
     receipt_final: bool,
     launch_final: bool,
+    harness: Option<&'a str>,
     puerto: Option<&'a dyn crate::lanzador::encolar::Puerto>,
 }
 
@@ -1013,7 +986,7 @@ fn retire_orphan(
     if matches!(session, None | Some(Value::Null)) {
         return json!({"freed": [], "kept": "session unknown in the worktree marker"});
     }
-    match viveza_retiro(session, proof.puerto, pid_vivo_real) {
+    match crate::reacciones::viveza(session, proof.harness, proof.puerto, pid_vivo_real) {
         crate::reacciones::Viveza::Viva => {
             return json!({"freed": [], "kept": SESION_EN_CURSO});
         }
@@ -1096,13 +1069,7 @@ fn retire_orphan(
 /// answer an empty map, so every worktree looked receipt-less — and a
 /// dev launched moments earlier, still at its base tip (= main), was
 /// swept and had its processes terminated.
-pub fn sweep_orphans(root: &Path, project: &Path, git: &dyn Git) -> Vec<String> {
-    let puerto = puerto_real(root);
-    sweep_orphans_con_puerto(root, project, git, Some(&puerto))
-}
-
-/// Orphan sweep with an injected harness port (tests).
-pub fn sweep_orphans_con_puerto(
+pub fn sweep_orphans(
     root: &Path,
     project: &Path,
     git: &dyn Git,
@@ -1163,6 +1130,7 @@ pub fn sweep_orphans_con_puerto(
                 OrphanProof {
                     receipt_final: false,
                     launch_final: finales_lanzamiento.contains(&id),
+                    harness: marker.get("harness").and_then(Value::as_str),
                     puerto,
                 },
             );
@@ -1175,7 +1143,7 @@ pub fn sweep_orphans_con_puerto(
             continue;
         }
         if crate::lanzamiento::entrada(root, &id, git).is_ok() {
-            let out = on_terminal_con_puerto(root, &id, git, puerto);
+            let out = on_terminal(root, &id, git, puerto);
             if let Some(line) = memoria.informa(&id, &out) {
                 lines.push(line);
             }
@@ -1206,6 +1174,10 @@ pub fn sweep_orphans_con_puerto(
             OrphanProof {
                 receipt_final: true,
                 launch_final: false,
+                harness: fuente
+                    .get("harness")
+                    .or_else(|| receipt.get("harness"))
+                    .and_then(Value::as_str),
                 puerto,
             },
         );
