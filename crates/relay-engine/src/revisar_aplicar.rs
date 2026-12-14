@@ -23,6 +23,8 @@ pub struct Revision<'a> {
     pub id: &'a str,
     pub veredicto: &'a str,
     pub motivo: &'a str,
+    /// Closed `--causa` of a `devuelve` (METRICAS-POR-PR); empty for `ok`.
+    pub causa: &'a str,
     /// `AGENT_RELAY_BUZON` of the reviewer.
     pub por: &'a str,
     pub git: &'a dyn Git,
@@ -94,6 +96,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         r.id,
         r.veredicto,
         r.motivo,
+        r.causa,
         r.por,
         texto(&entry, "pm"),
         &po,
@@ -118,10 +121,13 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
     let mut cambio = Map::new();
     cambio.insert("revision".into(), revision.clone());
     if devuelve {
-        // The receipt follows its projection: `superseded` + `motivo` is
-        // the `Devuelto` the single writer just recorded, so this step
-        // writes the row with no further transition.
+        // The receipt restates the recorded verdict (`alcanza`, no second
+        // event): `motivo` is the `Devuelto` the single writer just recorded,
+        // `causa` rides on top (like `descartar`) so the typed `Devuelto` a
+        // later supersede derives carries it. The free-text motive stays
+        // inside the revision only.
         cambio.insert("motivo".into(), revision["motivo"].clone());
+        cambio.insert("causa".into(), json!(r.causa.trim()));
     }
     let escrito = recibo_escritor::actualizar(
         r.root,
@@ -142,6 +148,8 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
     if devuelve {
         // The derived board already shows the request as returned from the
         // receipt revision, so no manual `status marcar` recipe is printed.
+        // `causa` stays on the row (like the receipt top level) for metrics.
+        fila["causa"] = revision["causa"].clone();
         return Ok(Hecho { fila, marcar: None });
     }
     if let Some(pr) = pr {

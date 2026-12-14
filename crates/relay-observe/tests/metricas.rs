@@ -4,8 +4,11 @@
 //! per-measure cases of the deleted `test_metricas.py`.
 
 use relay_git::arbol::FalsoGit;
+use relay_observe::metricas::despliegue::LectorTokens;
 use relay_observe::metricas::{escribir, fecha::Ts, medir, Gh, Informe, Medida};
+use relay_observe::observar::tokens::{Puerto, Totales};
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -134,7 +137,73 @@ impl Esc {
     }
 
     fn informe(&self, dias: i64, g: &FakeGh) -> Informe {
-        medir(&self.gestion(), dias, fixed_ts(), &self.git, g, None)
+        medir(&self.gestion(), dias, fixed_ts(), &self.git, g, None, None)
+    }
+
+    fn informe_con_lector(&self, dias: i64, g: &FakeGh, lector: Option<LectorTokens>) -> Informe {
+        medir(
+            &self.gestion(),
+            dias,
+            fixed_ts(),
+            &self.git,
+            g,
+            None,
+            lector,
+        )
+    }
+
+    /// Seeds typed events with a verbatim payload (METRICAS-POR-PR): each
+    /// row is `(request, kind, intento, ts, datos)`, so `Arrancado` rows can
+    /// carry their `sesion` and `PrAbierta` rows their `pr`.
+    fn seed_eventos(&self, rows: &[(&str, &str, &str, &str, &str)]) {
+        let db = self.gestion().join("inbox/.relay/eventos.db");
+        fs::create_dir_all(db.parent().unwrap()).unwrap();
+        let base = relay_log::conectar(&db).unwrap();
+        let esc = |s: &str| s.replace('\'', "''");
+        for (i, (request, kind, intento, ts, datos)) in rows.iter().enumerate() {
+            base.execute(
+                &format!(
+                    "INSERT INTO eventos(pedido, intento, tipo, datos, actor, ts, origen) \
+                     VALUES('{}', '{}', '{}', '{}', 'fixture', '{}', 'fixture-{i}')",
+                    esc(request),
+                    esc(intento),
+                    esc(kind),
+                    esc(datos),
+                    esc(ts)
+                ),
+                [],
+            )
+            .unwrap();
+        }
+    }
+
+    /// Registers a dev session in the `sesiones` table (its harness).
+    fn seed_sesion(&self, sesion: &str, harness: &str) {
+        let db = self.gestion().join("inbox/.relay/eventos.db");
+        fs::create_dir_all(db.parent().unwrap()).unwrap();
+        let base = relay_log::conectar(&db).unwrap();
+        relay_log::sesiones::registrar(
+            &base,
+            "dev",
+            "hash",
+            None,
+            harness,
+            sesion,
+            "2026-11-30T10:00:00-03:00",
+        )
+        .unwrap();
+    }
+
+    /// Appends sampler rows to `.sesiones/tokens.jsonl`.
+    fn seed_muestras(&self, filas: &[serde_json::Value]) {
+        let dir = self.gestion().join(".sesiones");
+        fs::create_dir_all(&dir).unwrap();
+        let mut texto = String::new();
+        for fila in filas {
+            texto.push_str(&serde_json::to_string(fila).unwrap());
+            texto.push('\n');
+        }
+        fs::write(dir.join("tokens.jsonl"), texto).unwrap();
     }
 
     fn medida(&self, prefijo: &str, g: &FakeGh) -> Medida {
@@ -148,6 +217,36 @@ impl Esc {
 
 const PR10: &str =
     "m1|2026-11-30T12:00:00-03:00|Merge pull request #10 from mcalza96/dev/T1--PM-x--1";
+
+/// Map-backed token port for measure 4: the harness adapter in miniature
+/// (the CLI wires the real opencode store the same way).
+struct FalsoPuerto {
+    mapa: HashMap<String, Totales>,
+}
+
+impl Puerto for FalsoPuerto {
+    fn totales(&self, sid: &str) -> Option<Totales> {
+        self.mapa.get(sid).copied()
+    }
+
+    fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
+        false
+    }
+}
+
+fn falso_puerto(pares: &[(&str, Totales)]) -> FalsoPuerto {
+    FalsoPuerto {
+        mapa: pares.iter().map(|(s, t)| (s.to_string(), *t)).collect(),
+    }
+}
+
+fn totales(entrada: i64, cache: i64, salida: i64) -> Totales {
+    Totales {
+        entrada,
+        cache,
+        salida,
+    }
+}
 
 #[test]
 fn parity_snapshot_matches_the_python_report() {
@@ -182,6 +281,7 @@ fn parity_snapshot_matches_the_python_report() {
         &git,
         &gh(Some(releases.trim())),
         skill.parent(),
+        None,
     );
     let tmp = esc.gestion().parent().unwrap().display().to_string();
     insta::assert_snapshot!(
@@ -230,28 +330,87 @@ fn m1_without_alta_says_sin_dato() {
 }
 
 #[test]
-fn m2_first_time_yield_causes_and_report_rounds() {
+fn m2_dev_sessions_returns_by_cause_and_first_time_over_every_merge() {
     let merges = format!(
         "{PR10}\nm2|2026-11-30T12:30:00-03:00|Merge pull request #11 from mcalza96/dev/T2--PM-x--1"
     );
     let esc = Esc::vacio().git(MERGES, &merges);
-    for (t, n, veredicto, motivo) in [
-        ("T1", 10, "ok", ""),
-        ("T2", 11, "Devuelve", "PREFIRMA-MECANICA x"),
-    ] {
-        esc.escribe(
-            &format!("inbox/.lanzar/{t}.delivery"),
-            &format!(
-                r#"{{"ticket":"{t}","pr":{n},"created":"2026-11-30T10:00:00-03:00","revision":{{"veredicto":"{veredicto}","motivo":"{motivo}"}}}}"#
-            ),
-        );
+    fn fuga(s: String) -> &'static str {
+        Box::leak(s.into_boxed_str())
     }
-    esc.escribe("epic-x/reports/T2-R2.md", "ronda 2");
-    esc.escribe("epic-x/reports/T2-R03x.md", "no es ronda");
+    let arrancado = |pedido: &'static str, sesion: &str| {
+        (
+            pedido,
+            "Arrancado",
+            "I-1",
+            "2026-11-30 10:00 -0300",
+            fuga(format!(
+                "{{\"Arrancado\":{{\"pedido\":\"{pedido}\",\"intento\":\"I-1\",\"sesion\":\"{sesion}\",\"actor\":\"fixture\",\"en\":\"2026-11-30 10:00 -0300\"}}}}"
+            )),
+        )
+    };
+    // 'static payloads: the leaks above are test-only.
+    let pr_abierta = |pedido: &'static str, pr: i64, ts: &'static str| {
+        (
+            pedido,
+            "PrAbierta",
+            "I-1",
+            ts,
+            fuga(
+                format!(
+                    "{{\"PrAbierta\":{{\"pedido\":\"{pedido}\",\"pr\":{pr},\"head\":\"h\",\"actor\":\"fixture\",\"en\":\"{ts}\"}}}}"
+                )
+            ),
+        )
+    };
+    let devuelto = |pedido: &'static str, motivo: &'static str, ts: &'static str| {
+        (
+            pedido,
+            "Devuelto",
+            "I-1",
+            ts,
+            fuga(
+                format!(
+                    "{{\"Devuelto\":{{\"pedido\":\"{pedido}\",\"motivo\":\"{motivo}\",\"actor\":\"fixture\",\"en\":\"{ts}\"}}}}"
+                )
+            ),
+        )
+    };
+    let descartado = |pedido: &'static str, motivo: &'static str, ts: &'static str| {
+        (
+            pedido,
+            "Descartado",
+            "I-1",
+            ts,
+            fuga(
+                format!(
+                    "{{\"Descartado\":{{\"pedido\":\"{pedido}\",\"motivo\":\"{motivo}\",\"actor\":\"fixture\",\"en\":\"{ts}\"}}}}"
+                )
+            ),
+        )
+    };
+    let a1 = arrancado("T1--PM-x--1", "ses-a");
+    let a2 = arrancado("T1--PM-x--2", "ses-b");
+    let a3 = arrancado("T2--PM-x--1", "ses-c");
+    esc.seed_eventos(&[
+        pr_abierta("T1--PM-x--1", 10, "2026-11-30 11:00 -0300"),
+        pr_abierta("T2--PM-x--1", 11, "2026-11-30 11:30 -0300"),
+        a1,
+        a2,
+        a3,
+        // The retry pedido never opened its own PR: the ticket prefix still
+        // attributes its session and its return to PR 10. PR 11 stays clean.
+        devuelto("T1--PM-x--1", "rojo-dev", "2026-11-30 12:00 -0300"),
+        // Free-text motives count as unclassified, never as a closed cause.
+        descartado("T1--PM-x--3", "texto libre viejo", "2026-11-30 12:15 -0300"),
+    ]);
     let m = esc.medida("2.", &gh(None));
-    for t in ["50.0 % (1/2)", "PREFIRMA-MECANICA=1", "T1=1", "T2=2"] {
+    assert!(m.valor.contains("50.0 % (1/2)"), "{}", m.valor);
+    assert!(m.valor.contains("media 1.5"), "{}", m.valor);
+    for t in ["10=2", "11=1", "rojo-dev=1", "sin clasificar=1"] {
         assert!(m.valor.contains(t), "{t}: {}", m.valor);
     }
+    assert!(m.denominador.contains("n=2"), "{}", m.denominador);
 }
 
 #[test]
@@ -288,10 +447,162 @@ fn m3_change_failure_is_one_merge_and_recovery_is_measured() {
 }
 
 #[test]
-fn m4_cost_is_sin_dato_by_dependency() {
-    let m = Esc::vacio().medida("4.", &gh(None));
-    assert!(m.valor.starts_with("sin dato:") && m.valor.contains("TOKENS-SIN-HUECO"));
-    assert!(m.valor.contains("se agrega cuando ese ticket mergee"));
+fn m4_without_a_reader_is_sin_dato() {
+    let m = Esc::vacio()
+        .git(MERGES, PR10)
+        .informe(7, &gh(None))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("4."))
+        .unwrap();
+    assert!(m.valor.starts_with("sin dato:"), "{}", m.valor);
+    assert!(m.valor.contains("sin lector"), "{}", m.valor);
+}
+
+fn semilla_costo(esc: &Esc) {
+    fn fuga(s: String) -> &'static str {
+        Box::leak(s.into_boxed_str())
+    }
+    esc.seed_eventos(&[
+        (
+            "T1--PM-x--1",
+            "PrAbierta",
+            "I-1",
+            "2026-11-30 11:00 -0300",
+            fuga("{\"PrAbierta\":{\"pedido\":\"T1--PM-x--1\",\"pr\":10,\"head\":\"h\",\"actor\":\"fixture\",\"en\":\"2026-11-30 11:00 -0300\"}}".to_string()),
+        ),
+        (
+            "T2--PM-x--1",
+            "PrAbierta",
+            "I-1",
+            "2026-11-30 11:30 -0300",
+            fuga("{\"PrAbierta\":{\"pedido\":\"T2--PM-x--1\",\"pr\":11,\"head\":\"h\",\"actor\":\"fixture\",\"en\":\"2026-11-30 11:30 -0300\"}}".to_string()),
+        ),
+        (
+            "T1--PM-x--1",
+            "Arrancado",
+            "I-1",
+            "2026-11-30 10:00 -0300",
+            fuga("{\"Arrancado\":{\"pedido\":\"T1--PM-x--1\",\"intento\":\"I-1\",\"sesion\":\"ses-a\",\"actor\":\"fixture\",\"en\":\"2026-11-30 10:00 -0300\"}}".to_string()),
+        ),
+        (
+            "T1--PM-x--2",
+            "Arrancado",
+            "I-1",
+            "2026-11-30 10:05 -0300",
+            fuga("{\"Arrancado\":{\"pedido\":\"T1--PM-x--2\",\"intento\":\"I-1\",\"sesion\":\"ses-b\",\"actor\":\"fixture\",\"en\":\"2026-11-30 10:05 -0300\"}}".to_string()),
+        ),
+        (
+            "T2--PM-x--1",
+            "Arrancado",
+            "I-1",
+            "2026-11-30 10:10 -0300",
+            fuga("{\"Arrancado\":{\"pedido\":\"T2--PM-x--1\",\"intento\":\"I-1\",\"sesion\":\"ses-c\",\"actor\":\"fixture\",\"en\":\"2026-11-30 10:10 -0300\"}}".to_string()),
+        ),
+    ]);
+    for sesion in ["ses-a", "ses-b", "ses-c"] {
+        esc.seed_sesion(sesion, "opencode");
+    }
+    esc.seed_muestras(&[
+        serde_json::json!({"ts": "2026-11-30T12:00:00+00:00", "rol": "pm", "buzon": "PM-x",
+            "harness": "opencode", "sesion": "pm-1",
+            "tokens": {"entrada": 60, "salida": 40, "cache": 20}}),
+        serde_json::json!({"ts": "2026-11-30T12:00:00+00:00", "rol": "po", "buzon": "PO",
+            "harness": "opencode", "sesion": "po-1",
+            "tokens": {"entrada": 10, "salida": 10, "cache": 5}}),
+    ]);
+}
+
+#[test]
+fn m4_tokens_by_role_dev_store_plus_window_samples_prorated() {
+    let merges = format!(
+        "{PR10}\nm2|2026-11-30T12:30:00-03:00|Merge pull request #11 from mcalza96/dev/T2--PM-x--1"
+    );
+    let esc = Esc::vacio().git(MERGES, &merges);
+    semilla_costo(&esc);
+    let puerto = falso_puerto(&[
+        ("ses-a", totales(100, 10, 50)),
+        ("ses-b", totales(20, 5, 30)),
+        ("ses-c", totales(10, 0, 10)),
+    ]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let m = esc
+        .informe_con_lector(7, &gh(None), Some(lector))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("4."))
+        .unwrap();
+    // Dev: PR 10 sums both sessions (150+50, cache 10+5), PR 11 its own.
+    for t in ["10 e+s=200 cache=15", "11 e+s=20 cache=0"] {
+        assert!(m.valor.contains(t), "{t}: {}", m.valor);
+    }
+    // PM/PO: window deltas prorated over the 2 merges.
+    for t in [
+        "pm/ventana por PR: e+s=50.0 cache=10.0",
+        "po/ventana por PR: e+s=10.0 cache=2.5",
+    ] {
+        assert!(m.valor.contains(t), "{t}: {}", m.valor);
+    }
+    assert!(m.denominador.contains("n=2"), "{}", m.denominador);
+    assert!(m.denominador.contains("3/3"), "{}", m.denominador);
+}
+
+#[test]
+fn m4_other_harness_without_a_reader_is_sin_dato_naming_it() {
+    let esc = Esc::vacio().git(MERGES, PR10);
+    semilla_costo(&esc);
+    // One dev session lives in another harness: the whole measure answers
+    // `sin dato` naming it, never a partial sum.
+    esc.seed_sesion("ses-a", "claude");
+    let puerto = falso_puerto(&[("ses-a", totales(1, 1, 1))]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let m = esc
+        .informe_con_lector(7, &gh(None), Some(lector))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("4."))
+        .unwrap();
+    assert!(m.valor.starts_with("sin dato:"), "{}", m.valor);
+    assert!(m.valor.contains("claude"), "{}", m.valor);
+}
+
+#[test]
+fn m4_missing_samples_stay_sin_dato_by_role() {
+    let esc = Esc::vacio().git(MERGES, PR10);
+    semilla_costo(&esc);
+    std::fs::remove_file(esc.gestion().join(".sesiones/tokens.jsonl")).unwrap();
+    let puerto = falso_puerto(&[
+        ("ses-a", totales(100, 10, 50)),
+        ("ses-b", totales(20, 5, 30)),
+        ("ses-c", totales(10, 0, 10)),
+    ]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let m = esc
+        .informe_con_lector(7, &gh(None), Some(lector))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("4."))
+        .unwrap();
+    assert!(m.valor.contains("10 e+s=200 cache=15"), "{}", m.valor);
+    assert!(
+        m.valor.contains("pm/ventana por PR: sin dato"),
+        "{}",
+        m.valor
+    );
+    assert!(
+        m.valor.contains("po/ventana por PR: sin dato"),
+        "{}",
+        m.valor
+    );
 }
 
 #[test]
@@ -302,7 +613,15 @@ fn m5_two_levels_and_gh_failure_is_sin_dato() {
     let skill = esc.gestion().parent().unwrap().join("skill/0123456789ab");
     fs::create_dir_all(&skill).unwrap();
     let g = gh(Some(""));
-    let i = medir(&esc.gestion(), 7, fixed_ts(), &esc.git, &g, skill.parent());
+    let i = medir(
+        &esc.gestion(),
+        7,
+        fixed_ts(),
+        &esc.git,
+        &g,
+        skill.parent(),
+        None,
+    );
     let filas: Vec<_> = i
         .medidas
         .iter()
@@ -382,11 +701,7 @@ fn only_writes_the_report_under_observabilidad() {
     assert_eq!(nuevos.len(), 1, "{nuevos:?}");
     assert!(nuevos[0].contains("gestion/observabilidad/METRICAS-2026-11-30.md"));
     let texto = fs::read_to_string(ruta).unwrap();
-    for t in [
-        "Comando: `relay metricas",
-        "Ventana:",
-        "sin dato: tokens y US$/PR",
-    ] {
+    for t in ["Comando: `relay metricas", "Ventana:", "4. Costo por PR"] {
         assert!(texto.contains(t), "{t}");
     }
     assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 8);

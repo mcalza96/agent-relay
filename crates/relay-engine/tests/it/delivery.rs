@@ -486,6 +486,7 @@ fn revisar_finds_the_delivery_of_a_retry_without_a_projected_file() {
         id: "T-1",
         veredicto: "ok",
         motivo: "",
+        causa: "",
         por: "PM-x",
         git: &GitCli,
         forja: &FalsoGitHub::default(),

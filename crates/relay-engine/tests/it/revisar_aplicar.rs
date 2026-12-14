@@ -61,12 +61,13 @@ fn caso(recibo: Option<Value>) -> Caso {
     }
 }
 
-fn como(c: &Caso, por: &str, veredicto: &str, motivo: &str) -> Result<Hecho, String> {
+fn como(c: &Caso, por: &str, veredicto: &str, motivo: &str, causa: &str) -> Result<Hecho, String> {
     revisar(&Revision {
         root: &c.root,
         id: "T-1",
         veredicto,
         motivo,
+        causa,
         por,
         git: &GitCli,
         forja: &FalsoGitHub::default(),
@@ -98,23 +99,49 @@ fn devuelve_writes_the_verdict_without_a_recipe_and_leaves_the_board() {
         json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
     ));
     let antes = std::fs::read(c.gestion.join("epic-x/STATUS.md")).unwrap();
-    let hecho = como(&c, PM, "devuelve", "faltó evidencia").unwrap();
+    let hecho = como(&c, PM, "devuelve", "faltó evidencia", "revision-calidad").unwrap();
     let r = &recibo(&c)["revision"];
     assert_eq!(
-        (&r["veredicto"], &r["commit"], &r["por"], &r["motivo"]),
+        (
+            &r["veredicto"],
+            &r["commit"],
+            &r["por"],
+            &r["motivo"],
+            &r["causa"]
+        ),
         (
             &json!("devuelve"),
             &json!(COMMIT),
             &json!(PM),
-            &json!("faltó evidencia")
+            &json!("faltó evidencia"),
+            &json!("revision-calidad")
         )
     );
     assert!(r["fecha"].as_str().unwrap().ends_with("+00:00"), "{r}");
+    // The closed cause rides on the receipt top level (like `descartar`),
+    // so the typed `Devuelto` a later supersede derives carries it; the row
+    // restates the recorded verdict (`alcanza`): no manual recipe.
+    assert_eq!(recibo(&c)["causa"], json!("revision-calidad"));
+    assert_eq!(recibo(&c)["motivo"], json!("faltó evidencia"));
+    assert_eq!(hecho.fila["causa"], json!("revision-calidad"));
     assert!(hecho.marcar.is_none(), "{:?}", hecho.marcar);
     assert_eq!(
         std::fs::read(c.gestion.join("epic-x/STATUS.md")).unwrap(),
         antes
     );
+}
+
+/// A `devuelve` without a closed cause is refused, even with motive.
+#[test]
+fn devuelve_without_a_closed_cause_is_refused() {
+    let c = caso(Some(
+        json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
+    ));
+    let e = como(&c, PM, "devuelve", "faltó evidencia", "").unwrap_err();
+    assert!(e.contains("--causa"), "{e}");
+    let e = como(&c, PM, "devuelve", "faltó evidencia", "no-existe").unwrap_err();
+    assert!(e.contains("--causa"), "{e}");
+    assert!(recibo(&c).get("revision").is_none());
 }
 
 /// Seeds `T-1` to `EnColaMerge` through the single writer: receipt steps to
@@ -205,9 +232,10 @@ fn estado(c: &Caso) -> String {
         .to_string()
 }
 
-/// A request in `EnColaMerge`: after `revisar <id> devuelve --motivo m` its
-/// projection is `Devuelto` and the log holds one `Devuelto` event with
-/// motivo `m` (and no manual recipe).
+/// A request in `EnColaMerge`: after `revisar <id> devuelve --motivo m
+/// --causa revision-calidad` its projection is `Devuelto` and the log holds
+/// one `Devuelto` event with motivo `m` (and no manual recipe); the closed
+/// causa rides on the receipt top level and on the row.
 #[test]
 fn devuelve_registra_el_evento_y_mueve_a_devuelto() {
     let c = caso(Some(
@@ -217,10 +245,14 @@ fn devuelve_registra_el_evento_y_mueve_a_devuelto() {
     ));
     en_cola_de_merge(&c);
     assert_eq!(estado(&c), "EnColaMerge");
-    let hecho = como(&c, PM, "devuelve", "m").unwrap();
+    let hecho = como(&c, PM, "devuelve", "m", "revision-calidad").unwrap();
     assert!(hecho.marcar.is_none(), "{:?}", hecho.marcar);
     assert_eq!(hecho.fila["veredicto"], "devuelve");
     assert_eq!(recibo(&c)["revision"]["motivo"], "m");
+    assert_eq!(recibo(&c)["revision"]["causa"], "revision-calidad");
+    assert_eq!(recibo(&c)["motivo"], "m");
+    assert_eq!(recibo(&c)["causa"], "revision-calidad");
+    assert_eq!(hecho.fila["causa"], "revision-calidad");
     assert_eq!(estado(&c), "Devuelto");
     assert_eq!(
         tipos(&c),
@@ -279,7 +311,7 @@ fn devuelve_en_estado_invalido_no_escribe_nada() {
     assert_eq!(estado(&c), "Mergeado");
     let antes_tipos = tipos(&c);
     let antes_fila = std::fs::read(c.root.join(".lanzar/T-1.delivery")).unwrap();
-    let e = como(&c, PM, "devuelve", "m").unwrap_err();
+    let e = como(&c, PM, "devuelve", "m", "revision-calidad").unwrap_err();
     assert!(e.contains("transicion invalida"), "{e}");
     assert_eq!(tipos(&c), antes_tipos);
     assert_eq!(estado(&c), "Mergeado");
@@ -297,7 +329,7 @@ fn devuelve_en_estado_invalido_no_escribe_nada() {
 fn ok_retries_the_merge_over_the_registered_head_not_the_dev_commit() {
     let c = caso(Some(json!({"id": "T-1", "commit": COMMIT, "pr": 7,
                               "pr_head": PR_HEAD, "status": "delivered"})));
-    let hecho = como(&c, PM, "ok", "").unwrap();
+    let hecho = como(&c, PM, "ok", "", "").unwrap();
     assert!(hecho.marcar.is_none());
     assert_eq!(hecho.fila["veredicto"], "ok");
     assert_eq!(hecho.fila["pr"], 7);
@@ -315,7 +347,7 @@ fn ok_without_a_pr_only_writes_the_verdict() {
     let c = caso(Some(
         json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
     ));
-    let hecho = como(&c, PM, "ok", "").unwrap();
+    let hecho = como(&c, PM, "ok", "", "").unwrap();
     assert!(hecho.fila.get("merge_auto").is_none(), "{}", hecho.fila);
     assert_eq!(recibo(&c)["revision"]["veredicto"], "ok");
 }
@@ -326,14 +358,14 @@ fn only_the_owner_pm_or_the_po_reviews_a_delivered_receipt() {
     let c = caso(Some(
         json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
     ));
-    assert!(como(&c, "dev-T", "ok", "").is_err());
-    assert!(como(&c, "PM-otro", "ok", "").is_err());
-    assert!(como(&c, "claude", "ok", "").is_ok());
+    assert!(como(&c, "dev-T", "ok", "", "").is_err());
+    assert!(como(&c, "PM-otro", "ok", "", "").is_err());
+    assert!(como(&c, "claude", "ok", "", "").is_ok());
     assert!(recibo(&c).get("revision").is_some());
     let sin = caso(None);
-    let e = como(&sin, PM, "ok", "").unwrap_err();
+    let e = como(&sin, PM, "ok", "", "").unwrap_err();
     assert!(e.contains("sin entrega registrada"), "{e}");
-    let e = como(&c, PM, "devuelve", "").unwrap_err();
+    let e = como(&c, PM, "devuelve", "", "").unwrap_err();
     assert!(!e.is_empty());
 }
 
@@ -420,7 +452,7 @@ fn ok_with_a_rejecting_precheck_reports_the_motive() {
         root,
         gestion,
     };
-    let hecho = como(&c, PM, "ok", "").unwrap();
+    let hecho = como(&c, PM, "ok", "", "").unwrap();
     assert_eq!(
         hecho.fila["merge_auto"]["estado"], "merge-rechazado",
         "{}",

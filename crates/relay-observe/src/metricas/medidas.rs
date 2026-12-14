@@ -184,102 +184,107 @@ fn stage_stats(f: &Fuentes, v: &Ventana) -> (String, usize) {
     (text.join("; "), requests)
 }
 
-/// Index of the round in `...-R<N>` (N ≥ 2) inside a report stem.
-fn ronda_de(stem: &str) -> Option<i64> {
-    for (i, _) in stem.match_indices("-R") {
-        let r = &stem[i + 2..];
-        let n = r.bytes().take_while(u8::is_ascii_digit).count();
-        let sigue_palabra = r[n..]
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_alphanumeric() || c == '_');
-        if n > 0 && !r.starts_with(['0', '1']) && !sigue_palabra {
-            return r[..n].parse().ok();
-        }
+/// Closed return cause of a `Devuelto`/`Descartado` event reason, or the
+/// honest bucket for anything else (a free-text motive, a retry stamp, or
+/// no reason at all): the only motives the list ever names.
+fn causa_devolucion(reason: Option<&str>) -> String {
+    match reason {
+        Some(r) if relay_log::REVISION_CAUSES.contains(&r) => r.to_string(),
+        _ => "sin clasificar".to_string(),
     }
-    None
 }
 
-/// 2. Deliveries per merged ticket and first-time yield.
+/// 2. Dev sessions per merged PR, returns by cause (`Devuelto` and
+///    `Descartado` events) and first-time yield over every merge in the
+///    window — not only the ones with a delivery on file.
 pub fn m2_rondas(f: &Fuentes, v: &Ventana) -> Medida {
-    let tickets: BTreeSet<String> = f
-        .merges
-        .iter()
-        .filter(|m| v.dentro(m.ts))
-        .filter_map(|m| m.ticket.clone().filter(|t| !t.is_empty()))
-        .collect();
-    let mut por_ticket: BTreeMap<String, i64> = BTreeMap::new();
-    let entregas: Vec<&Value> = f
-        .entregas
-        .iter()
-        .filter(|e| {
-            tickets.contains(&texto_de(e.get("ticket"))) && v.dentro(fecha_de(e, "created"))
-        })
-        .collect();
-    for e in &entregas {
-        *por_ticket.entry(texto_de(e.get("ticket"))).or_insert(0) += 1;
-    }
-    for dir in super::mensajes::subdirs(&f.gestion, "epic-") {
-        for ruta in super::mensajes::archivos(&dir.join("reports"), "md") {
-            let (Some(nombre), Some(stem)) = (
-                ruta.file_name().and_then(|n| n.to_str()),
-                ruta.file_stem().and_then(|n| n.to_str()),
-            ) else {
-                continue;
-            };
-            for t in &tickets {
-                let es = nombre
-                    .strip_prefix(t.as_str())
-                    .is_some_and(|r| r.starts_with(['-', ' ']));
-                if let (true, Some(r)) = (es, ronda_de(stem)) {
-                    let e = por_ticket.entry(t.clone()).or_insert(0);
-                    *e = (*e).max(r);
-                }
-            }
+    let mut prs: BTreeSet<i64> = BTreeSet::new();
+    for m in &f.merges {
+        if v.dentro(m.ts) {
+            prs.insert(m.pr);
         }
     }
-    let conocidos: BTreeMap<&String, &i64> = por_ticket.iter().filter(|(_, n)| **n > 0).collect();
-    let primeros = conocidos.values().filter(|n| ***n == 1).count();
-    let mut causas: BTreeMap<&str, usize> = BTreeMap::new();
-    for e in &entregas {
-        let rev = e.get("revision").cloned().unwrap_or(Value::Null);
-        let veredicto = rev.get("veredicto").and_then(Value::as_str).unwrap_or("");
-        if veredicto.to_lowercase() != "devuelve" {
+    let denominador = format!("PRs mergeadas en la ventana (n={})", prs.len());
+    if prs.is_empty() {
+        return Medida::nueva(
+            "2. Rondas / rendimiento a la primera",
+            format!("{SIN}: rondas por PR (sin merges en la ventana)"),
+            "git log --merges repo",
+            denominador,
+            v,
+        );
+    }
+    if !f.typed_events_db {
+        return Medida::nueva(
+            "2. Rondas / rendimiento a la primera",
+            format!("{SIN}: rondas por PR (sin readable inbox/.relay/eventos.db)"),
+            "inbox/.relay/eventos.db eventos (Arrancado, PrAbierta, Devuelto, Descartado)",
+            denominador,
+            v,
+        );
+    }
+    // Dev sessions per PR: distinct `Arrancado` sessions of the pedidos the
+    // PR owns (direct `PrAbierta`, else the ticket prefix). A session counts
+    // for every PR it worked, exactly once each.
+    let mut sesiones: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
+    for e in &f.typed_events {
+        if e.kind != "Arrancado" {
             continue;
         }
-        let motivo = rev.get("motivo").and_then(Value::as_str).unwrap_or("");
-        let causa = if motivo.contains("PREFIRMA-MECANICA") {
-            "PREFIRMA-MECANICA"
-        } else {
-            "sin clasificar"
+        let (Some(pr), Some(sid)) = (f.pr_de_pedido(&e.request), e.sesion.clone()) else {
+            continue;
         };
-        *causas.entry(causa).or_insert(0) += 1;
+        if prs.contains(&pr) {
+            sesiones.entry(pr).or_default().insert(sid);
+        }
     }
-    let valor = if conocidos.is_empty() {
-        format!("{SIN}: rondas por ticket (sin recibos ni reportes R2 en la ventana)")
-    } else {
-        let rondas: Vec<String> = conocidos.iter().map(|(t, n)| format!("{t}={n}")).collect();
-        let dev: Vec<String> = causas.iter().map(|(c, n)| format!("{c}={n}")).collect();
-        let dev = if dev.is_empty() {
-            format!("{SIN}: veredicto de devolución en recibos")
-        } else {
-            dev.join(", ")
+    // Returns by cause: `Devuelto` and `Descartado` events in the window
+    // counted once each, by closed cause. A merge is first-time when no
+    // return event was ever attributed to its PR (a retry keeps the ticket
+    // prefix, so its returns still blame the PR).
+    let mut causas: BTreeMap<String, usize> = BTreeMap::new();
+    let mut con_devolucion: BTreeSet<i64> = BTreeSet::new();
+    for e in &f.typed_events {
+        if e.kind != "Devuelto" && e.kind != "Descartado" {
+            continue;
+        }
+        let Some(pr) = f.pr_de_pedido(&e.request) else {
+            continue;
         };
-        format!(
-            "a la primera {} · rondas: {} · devoluciones: {dev}",
-            porcentaje(Some(primeros as i64), conocidos.len() as i64),
-            rondas.join(", ")
-        )
+        if !prs.contains(&pr) {
+            continue;
+        }
+        con_devolucion.insert(pr);
+        if v.dentro(e.ts) {
+            *causas
+                .entry(causa_devolucion(e.reason.as_deref()))
+                .or_insert(0) += 1;
+        }
+    }
+    let primera = prs.iter().filter(|pr| !con_devolucion.contains(pr)).count();
+    let detalle: Vec<String> = prs
+        .iter()
+        .map(|pr| format!("{pr}={}", sesiones.get(pr).map_or(0, BTreeSet::len)))
+        .collect();
+    let media = sesiones.values().map(BTreeSet::len).sum::<usize>() as f64 / prs.len() as f64;
+    let dev = if causas.is_empty() {
+        "0 en la ventana".to_string()
+    } else {
+        causas
+            .iter()
+            .map(|(c, n)| format!("{c}={n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
     Medida::nueva(
         "2. Rondas / rendimiento a la primera",
-        valor,
-        "inbox/.lanzar/*.delivery + epic-*/reports/*-R2..Rn.md",
         format!(
-            "tickets mergeados con entrega observable (n={} de {})",
-            conocidos.len(),
-            tickets.len()
+            "a la primera {} · sesiones dev por PR (media {media:.1}): {} · devoluciones: {dev}",
+            porcentaje(Some(primera as i64), prs.len() as i64),
+            detalle.join(", ")
         ),
+        "eventos.db (Arrancado, PrAbierta, Devuelto, Descartado) + git log --merges repo",
+        denominador,
         v,
     )
 }

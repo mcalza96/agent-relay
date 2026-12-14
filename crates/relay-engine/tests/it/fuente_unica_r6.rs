@@ -361,6 +361,7 @@ fn revisar_ok_reads_the_commit_from_a_base_row() {
         id: "T-1",
         veredicto: "ok",
         motivo: "",
+        causa: "",
         por: "PM-x",
         git: &GitCli,
         forja: &FalsoGitHub::default(),

@@ -51,14 +51,21 @@ fn revision_ok_vigente_deja_pasar() {
 }
 
 #[test]
-fn devuelve_exige_motivo_y_veredicto_conocido() {
+fn devuelve_exige_motivo_causa_cerrada_y_veredicto_conocido() {
     // Replacement: scripts/tests/unit/cli/test_motor_revisar.py::
     // MotorRevisarTest::test_devuelve_exige_motivo.
-    assert!(validar("ok", "").is_ok());
-    assert!(validar("devuelve", "porque sí").is_ok());
-    let err = validar("devuelve", "  ").unwrap_err();
+    assert!(validar("ok", "", "").is_ok());
+    assert!(validar("ok", "", "lo que sea").is_ok());
+    assert!(validar("devuelve", "porque sí", "rojo-dev").is_ok());
+    assert!(validar("devuelve", "porque sí", "revision-calidad").is_ok());
+    let err = validar("devuelve", "  ", "rojo-dev").unwrap_err();
     assert!(err.contains("motivo"), "{err}");
-    let err = validar("quizas", "").unwrap_err();
+    for causa in ["", "  ", "ya no", "Revision-calidad", "otro"] {
+        let err = validar("devuelve", "porque sí", causa).unwrap_err();
+        assert!(err.contains("--causa"), "{causa}: {err}");
+        assert!(err.contains("revision-calidad"), "{causa}: {err}");
+    }
+    let err = validar("quizas", "", "").unwrap_err();
     assert!(err.contains("desconocido"), "{err}");
     assert!(err.contains("ok, devuelve"), "{err}");
 }
@@ -83,6 +90,7 @@ fn review_valida_autoriza_y_devuelve_la_revision() {
         "P-1",
         "ok",
         "",
+        "",
         "PM-x",
         Some("PM-x"),
         "PO",
@@ -100,6 +108,7 @@ fn review_valida_autoriza_y_devuelve_la_revision() {
         "P-1",
         "devuelve",
         "faltó evidencia",
+        "revision-calidad",
         "PM-x",
         Some("PM-x"),
         "PO",
@@ -113,10 +122,30 @@ fn review_valida_autoriza_y_devuelve_la_revision() {
         salida.revision.get("motivo").and_then(Value::as_str),
         Some("faltó evidencia")
     );
+    assert_eq!(
+        salida.revision.get("causa").and_then(Value::as_str),
+        Some("revision-calidad")
+    );
     assert_eq!(salida.ticket.as_deref(), Some("T-1"));
+    let sin_causa = review(
+        "P-1",
+        "devuelve",
+        "faltó evidencia",
+        "",
+        "PM-x",
+        Some("PM-x"),
+        "PO",
+        true,
+        true,
+        Some(SHA),
+        Some("T-1"),
+    )
+    .unwrap_err();
+    assert!(sin_causa.contains("--causa"), "{sin_causa}");
     let sin_permiso = review(
         "P-1",
         "ok",
+        "",
         "",
         "dev-1",
         Some("PM-x"),
@@ -131,6 +160,7 @@ fn review_valida_autoriza_y_devuelve_la_revision() {
     let sin_recibo = review(
         "P-1",
         "ok",
+        "",
         "",
         "PM-x",
         Some("PM-x"),
@@ -167,6 +197,7 @@ fn revision_parity_con_python() {
         "P-1",
         "ok",
         "",
+        "",
         "PM-x",
         Some("PM-x"),
         "PO",
@@ -182,6 +213,7 @@ fn revision_parity_con_python() {
         "P-1",
         "devuelve",
         "faltó evidencia",
+        "revision-calidad",
         "PM-x",
         Some("PM-x"),
         "PO",
@@ -193,5 +225,5 @@ fn revision_parity_con_python() {
     .unwrap();
     assert_eq!(dev.ticket.as_deref(), Some("T-1"));
     let dev = serde_json::to_string(&dev.revision).unwrap();
-    insta::assert_snapshot!(dev, @r###"{"commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","motivo":"faltó evidencia","por":"PM-x","veredicto":"devuelve"}"###);
+    insta::assert_snapshot!(dev, @r###"{"causa":"revision-calidad","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","motivo":"faltó evidencia","por":"PM-x","veredicto":"devuelve"}"###);
 }

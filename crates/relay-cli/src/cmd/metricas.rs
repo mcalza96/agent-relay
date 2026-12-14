@@ -8,7 +8,10 @@
 
 use relay_core::entorno::{Entorno, Reloj, Sistema};
 use relay_git::GitCli;
-use relay_observe::metricas::{escribir, fecha::Ts, medir, Gh};
+use relay_harness::sesion::Opencode;
+use relay_observe::metricas::{despliegue, escribir, fecha::Ts, medir, Gh};
+use relay_observe::observar::tokens::{self, Puerto};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -49,6 +52,29 @@ impl Gh for GhCli {
     }
 }
 
+/// The token port behind the harness adapter (METRICAS-POR-PR): totals
+/// come from the opencode store in read-only mode; a missing or unreadable
+/// store reads as no data (the measure says `sin dato`, it never estimates).
+/// Sessions of another harness are refused here too: the core names them.
+struct PuertoTokens {
+    tienda: Option<Opencode>,
+}
+
+impl Puerto for PuertoTokens {
+    fn totales(&self, sid: &str) -> Option<tokens::Totales> {
+        let t = self.tienda.as_ref()?.totales_sesion(sid)?;
+        Some(tokens::Totales {
+            entrada: t.get("entrada").and_then(Value::as_i64)?,
+            cache: t.get("cache").and_then(Value::as_i64)?,
+            salida: t.get("salida").and_then(Value::as_i64)?,
+        })
+    }
+
+    fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
+        false
+    }
+}
+
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     let Some(gestion) = crate::args::posicional(args, &["--dias", "--ahora"]) else {
@@ -85,7 +111,22 @@ pub fn run(args: &[String]) -> i32 {
     let skill: Option<PathBuf> = Sistema
         .var("HOME")
         .map(|h| Path::new(&h).join(".agent-relay").join("skill"));
-    let informe = medir(&gestion, dias, ahora, &GitCli, &GhCli, skill.as_deref());
+    let puerto = PuertoTokens {
+        tienda: Opencode::del_entorno(&Sistema),
+    };
+    let lector = despliegue::LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let informe = medir(
+        &gestion,
+        dias,
+        ahora,
+        &GitCli,
+        &GhCli,
+        skill.as_deref(),
+        Some(lector),
+    );
     let destino = match escribir(&informe) {
         Ok(d) => d,
         Err(e) => {
@@ -117,7 +158,6 @@ mod tests {
     fn a(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
     }
-
     #[test]
     fn management_is_the_first_bare_word_not_a_flag_value() {
         assert_eq!(
@@ -150,5 +190,32 @@ mod tests {
         let g = dir.display().to_string();
         assert_eq!(run(&a(&[&g, "--dias", "0"])), 2);
         assert_eq!(run(&a(&[&g, "--ahora", "ayer"])), 2);
+    }
+
+    /// The harness adapter reads the sample opencode store read-only:
+    /// known sessions answer their row totals, unknown ones answer `None`
+    /// (the measure then says `sin dato`, it never estimates).
+    #[test]
+    fn the_port_reads_totals_from_the_sample_store() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("opencode.db");
+        crate::despertar_fixture::sembrar_opencode(&db);
+        let puerto = PuertoTokens {
+            tienda: Some(Opencode::en(&db)),
+        };
+        assert_eq!(
+            puerto.totales("ses_1"),
+            Some(tokens::Totales {
+                entrada: 10,
+                cache: 20,
+                salida: 30,
+            })
+        );
+        assert_eq!(puerto.totales("ses-otra"), None);
+        let vacio = PuertoTokens { tienda: None };
+        assert_eq!(vacio.totales("ses_1"), None);
+        // Rotation never fires from the metrics port.
+        let mut puerto = puerto;
+        assert!(!puerto.relevar("PM-x", "ses_1", 999_999));
     }
 }
