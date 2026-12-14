@@ -62,6 +62,8 @@ mod dev_worktree_descartar;
 mod dev_worktree_descartar_linea;
 #[path = "cmd/dev_worktree_entregar.rs"]
 mod dev_worktree_entregar;
+#[path = "cmd/dev_worktree_entregar_encolado.rs"]
+mod dev_worktree_entregar_encolado;
 #[path = "cmd/dev_worktree_entregar_pasos.rs"]
 mod dev_worktree_entregar_pasos;
 #[path = "cmd/dev_worktree_fusionar.rs"]
