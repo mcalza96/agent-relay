@@ -5,7 +5,7 @@
 //! [`crate::revisar::op_review`].
 
 use crate::avisos_real::buzon_de_rol;
-use crate::merge_auto::{merge_si_cumple, Auto, Resultado};
+use crate::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
 use crate::proyeccion::recibos::leer_registro;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
@@ -109,10 +109,12 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
             relay: r.relay,
         })?;
         fila["merge_auto"] = match auto {
-            Some(Resultado::Encolado(_)) => json!("merge-encolado"),
-            Some(Resultado::Rechazado(m)) => json!({"estado": "merge-rechazado", "motivo": m}),
-            Some(Resultado::Pendiente(_)) => json!("merge-pendiente"),
-            None => Value::Null,
+            Veredicto::Procede(Resultado::Encolado(_)) => json!("merge-encolado"),
+            Veredicto::Procede(Resultado::Rechazado(m)) => {
+                json!({"estado": "merge-rechazado", "motivo": m})
+            }
+            Veredicto::Procede(Resultado::Pendiente(_)) => json!("merge-pendiente"),
+            Veredicto::NoProcede(_) => Value::Null,
         };
     }
     Ok(Hecho { fila, marcar: None })
