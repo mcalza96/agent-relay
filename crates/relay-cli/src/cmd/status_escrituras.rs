@@ -541,6 +541,36 @@ fn seed_legacy_decisions(gestion: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The State cell text of one stale row (TABLERO-AL-DIA): a ticket governed
+/// by a hand decision renders its decision text, anything else the derived
+/// auto text, as `sincronizar` has always written. Single builder for the
+/// full sync and the per-ticket refresh: one derivation, one writer.
+pub(crate) fn texto_fila(
+    tablero: &reunir::Tablero,
+    ticket: &str,
+    celdas: &[String],
+    derivado: &str,
+    motivo: &str,
+    hoy: &str,
+) -> Result<String, String> {
+    let anterior = celdas.get(3).cloned().unwrap_or_default();
+    // A ticket governed by a hand decision renders its decision
+    // text (state + date + note from the event); anything else
+    // renders the derived auto text, as before.
+    let decision_texto = tablero
+        .decisiones
+        .get(ticket)
+        .filter(|d| d.estado == derivado)
+        .map(|d| {
+            let fecha = d.fecha.get(..10).unwrap_or(hoy);
+            mando::texto_decision(derivado, &d.nota, fecha, &anterior)
+        });
+    match decision_texto {
+        Some(texto) => texto.map_err(|e| e.to_string()),
+        None => mando::texto_auto(derivado, motivo, hoy, &anterior).map_err(|e| e.to_string()),
+    }
+}
+
 pub(super) fn cmd_sincronizar(gestion: &Path) -> i32 {
     if let Err(e) = seed_legacy_decisions(gestion) {
         eprintln!("error: sincronizar: {e}");
@@ -562,22 +592,7 @@ pub(super) fn cmd_sincronizar(gestion: &Path) -> i32 {
     let mut por_ruta: BTreeMap<PathBuf, Vec<(String, String, String)>> = BTreeMap::new();
     let mut lineas = Vec::new();
     for (ruta, ticket, celdas, derivado, motivo) in &diff {
-        let anterior = celdas.get(3).cloned().unwrap_or_default();
-        // A ticket governed by a hand decision renders its decision
-        // text (state + date + note from the event); anything else
-        // renders the derived auto text, as before.
-        let decision_texto = tablero
-            .decisiones
-            .get(ticket)
-            .filter(|d| &d.estado == derivado)
-            .map(|d| {
-                let fecha = d.fecha.get(..10).unwrap_or(&hoy);
-                mando::texto_decision(derivado, &d.nota, fecha, &anterior)
-            });
-        let resultado = match decision_texto {
-            Some(texto) => texto,
-            None => mando::texto_auto(derivado, motivo, &hoy, &anterior),
-        };
+        let resultado = texto_fila(&tablero, ticket, celdas, derivado, motivo, &hoy);
         match resultado {
             Ok(texto) => {
                 por_ruta.entry(ruta.clone()).or_default().push((
