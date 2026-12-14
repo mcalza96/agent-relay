@@ -22,6 +22,10 @@ pub struct Contexto<'a> {
     /// cited objectives oriented with mcview, or the one-line reason the
     /// map was omitted); `None` (or blank) adds nothing.
     pub area: Option<&'a str>,
+    /// Ready-made ticket point list (`- <id>: <title>` lines); `None`
+    /// (or blank) adds nothing. The dev must cover every point in the
+    /// report's `## Criterios` table.
+    pub puntos: Option<&'a str>,
     /// `Some(close command)` for a read-only ticket.
     pub solo_lectura: Option<&'a str>,
     /// Devoluciones vigentes del ticket que este lanzamiento corrige, de la
@@ -85,6 +89,18 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
     if let Some(area) = c.area.map(str::trim).filter(|a| !a.is_empty()) {
         texto.push_str("\n\n## Mapa del área\n");
         texto.push_str(area);
+    }
+    if let Some(puntos) = c.puntos.map(str::trim).filter(|p| !p.is_empty()) {
+        texto.push_str("\n\n## Criterios que debes cubrir\nEl ticket pide estos puntos:\n");
+        texto.push_str(puntos);
+        texto.push_str(
+            "\nEn tu reporte incluye `## Criterios` con una fila por punto: \
+             `punto · qué lo hace (archivo::símbolo) · test que lo cubre (archivo::nombre)`. \
+             Un punto que dejas fuera a propósito va con `fuera: <motivo>`; ningún punto se omite. \
+             `entregar` rechaza la entrega si falta la tabla o una fila, si un `archivo::símbolo` o \
+             test citado no existe en tu commit, o si un test citado no está en tu diff ni existía \
+             en la base.",
+        );
     }
     if !c.devoluciones.is_empty() {
         texto.push_str("\n\n## Devolución que corriges\n");
@@ -151,6 +167,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             mapa: None,
             area: None,
+            puntos: None,
             solo_lectura: None,
             devoluciones: &[],
         };
@@ -162,6 +179,7 @@ mod pruebas {
         assert!(!texto.contains("python3"), "{texto}");
     }
 
+<<<<<<< HEAD
     /// ENTREGAR-UNA-VEZ: the prompt shows the exact `entregar` line, order
     /// and HEAD already filled as a copy-pasteable command, so `uso:` errors
     /// cannot happen (the base is known at launch but delivering it would
@@ -204,6 +222,9 @@ mod pruebas {
 
     /// The read guidance is one line, verbatim from
     /// `references/prompts.md` (LECTURA-ACOTADA): search first, then read
+=======
+    /// The read guidance is one line, verbatim from    /// `references/prompts.md` (LECTURA-ACOTADA): search first, then read
+>>>>>>> de0387d9e (CRITERIOS-CON-EVIDENCIA: recognize English ticket headings, refuse point-less sections)
     /// the range. The nucleus enforces it in every harness.
     #[test]
     fn the_launch_prompt_guides_bounded_reads_in_one_line() {
@@ -220,6 +241,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             mapa: None,
             area: None,
+            puntos: None,
             solo_lectura: None,
             devoluciones: &[],
         };
@@ -231,5 +253,57 @@ mod pruebas {
             ),
             "{texto}"
         );
+    }
+
+    /// The ticket's point list reaches the dev with the table it must fill.
+    #[test]
+    fn the_ticket_point_list_reaches_the_dev_as_a_criteria_section() {
+        let c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            mapa: None,
+            area: None,
+            puntos: Some("- 1: tabla de criterios\n- C1: el prompt lleva la lista"),
+            solo_lectura: None,
+            devoluciones: &[],
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(texto.contains("## Criterios que debes cubrir"), "{texto}");
+        assert!(texto.contains("- 1: tabla de criterios"), "{texto}");
+        assert!(texto.contains("- C1: el prompt lleva la lista"), "{texto}");
+        assert!(texto.contains("## Criterios"), "{texto}");
+        assert!(texto.contains("fuera: <motivo>"), "{texto}");
+    }
+
+    /// Without points the prompt carries no criteria section.
+    #[test]
+    fn without_points_the_prompt_carries_no_criteria_section() {
+        let c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            mapa: None,
+            area: None,
+            puntos: None,
+            solo_lectura: None,
+            devoluciones: &[],
+        };
+        let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+        assert!(!texto.contains("Criterios que debes cubrir"), "{texto}");
     }
 }
