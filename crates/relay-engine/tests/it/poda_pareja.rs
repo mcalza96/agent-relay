@@ -13,6 +13,42 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use relay_engine::lanzador::encolar::Puerto;
+
+/// Harness port doubles for the retirement tests: the one liveness
+/// question goes to `estado`, never to the shape of the datum.
+struct PuertoFalso {
+    estado: Option<&'static str>,
+}
+
+impl Puerto for PuertoFalso {
+    fn corriendo(&self, _entry: &Value) -> Option<bool> {
+        self.estado.map(|e| e == "ocupada")
+    }
+    fn estado(&self, _sid: &str) -> Option<&'static str> {
+        self.estado
+    }
+    fn turno_ok(&self, _sid: &str) -> bool {
+        false
+    }
+}
+
+fn ocupada() -> PuertoFalso {
+    PuertoFalso {
+        estado: Some("ocupada"),
+    }
+}
+
+fn idle() -> PuertoFalso {
+    PuertoFalso {
+        estado: Some("inactiva"),
+    }
+}
+
+fn sin_harness() -> PuertoFalso {
+    PuertoFalso { estado: None }
+}
+
 const ID: &str = "TK-1--PM-a--001";
 
 fn correr(dir: &Path, prog: &str, args: &[&str]) -> Result<String, String> {
@@ -179,12 +215,17 @@ fn discarded_por_el_escritor_unico_retira_worktree_y_rama() -> Result<(), String
 }
 
 // Criterion: with a live session the final receipt's worktree is kept and
-// the reason is reported.
+// the reason is reported. Liveness is the harness answer (`ocupada`),
+// never the shape of the datum.
 #[test]
 fn discarded_con_sesion_viva_conserva_y_informa() -> Result<(), String> {
     let m = Mundo::nuevo("ses_viva123", true)?;
     m.descartar_por_escritor()?;
-    let lineas = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    let lineas = relay_engine::recursos::reconcile_terminal_con_puerto(
+        &m.root,
+        &relay_git::arbol::GitCli,
+        Some(&ocupada()),
+    );
     assert!(m.dir.is_dir(), "a live session keeps the worktree");
     assert!(m.rama_existe(), "and its branch");
     assert!(
@@ -192,6 +233,71 @@ fn discarded_con_sesion_viva_conserva_y_informa() -> Result<(), String> {
             .iter()
             .any(|l| l.contains(ID) && l.contains("live session")),
         "the keep is reported with its reason: {lineas:?}"
+    );
+    Ok(())
+}
+
+// WORKTREE-SESION-VIVA-REAL: a terminal request whose opencode session is
+// idle retires its worktree.
+#[test]
+fn terminal_con_sesion_idle_retira_su_worktree() -> Result<(), String> {
+    let m = Mundo::nuevo("ses_idle_1", true)?;
+    m.descartar_por_escritor()?;
+    let lineas = relay_engine::recursos::reconcile_terminal_con_puerto(
+        &m.root,
+        &relay_git::arbol::GitCli,
+        Some(&idle()),
+    );
+    assert!(!m.dir.exists(), "an idle session retires the worktree");
+    assert!(!m.rama_existe(), "and its branch: {lineas:?}");
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("worktree")),
+        "the removal is reported: {lineas:?}"
+    );
+    Ok(())
+}
+
+// WORKTREE-SESION-VIVA-REAL: a terminal request whose session runs keeps
+// its worktree with the `live session` reason.
+#[test]
+fn terminal_con_sesion_en_curso_conserva_live_session() -> Result<(), String> {
+    let m = Mundo::nuevo("ses_run_1", true)?;
+    m.descartar_por_escritor()?;
+    let lineas = relay_engine::recursos::reconcile_terminal_con_puerto(
+        &m.root,
+        &relay_git::arbol::GitCli,
+        Some(&ocupada()),
+    );
+    assert!(m.dir.is_dir(), "a running session keeps the worktree");
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("live session in the worktree")),
+        "the keep names the live session: {lineas:?}"
+    );
+    Ok(())
+}
+
+// WORKTREE-SESION-VIVA-REAL: when the harness cannot be asked, the
+// terminal worktree is kept fail-closed with that reason.
+#[test]
+fn terminal_con_harness_no_consultable_conserva_con_esa_razon() -> Result<(), String> {
+    let m = Mundo::nuevo("ses_x_1", true)?;
+    m.descartar_por_escritor()?;
+    let lineas = relay_engine::recursos::reconcile_terminal_con_puerto(
+        &m.root,
+        &relay_git::arbol::GitCli,
+        Some(&sin_harness()),
+    );
+    assert!(m.dir.is_dir(), "an unanswerable harness keeps the worktree");
+    assert!(m.rama_existe(), "and its branch");
+    assert!(
+        lineas
+            .iter()
+            .any(|l| l.contains(ID) && l.contains("harness no consultable")),
+        "the keep names the reason: {lineas:?}"
     );
     Ok(())
 }
@@ -614,14 +720,22 @@ fn cache_compartida_con_titular_de_slot_vivo_no_se_toca() -> Result<(), String> 
 fn kept_no_se_repite_con_el_mismo_motivo() -> Result<(), String> {
     let m = Mundo::nuevo("ses_viva123", true)?;
     m.descartar_por_escritor()?;
-    let primera = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    let primera = relay_engine::recursos::reconcile_terminal_con_puerto(
+        &m.root,
+        &relay_git::arbol::GitCli,
+        Some(&ocupada()),
+    );
     assert!(
         primera
             .iter()
             .any(|l| l.contains(ID) && l.contains("live session")),
         "first tick reports: {primera:?}"
     );
-    let segunda = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    let segunda = relay_engine::recursos::reconcile_terminal_con_puerto(
+        &m.root,
+        &relay_git::arbol::GitCli,
+        Some(&ocupada()),
+    );
     assert!(
         !segunda.iter().any(|l| l.contains(ID)),
         "same reason, next tick: silent: {segunda:?}"
@@ -654,7 +768,11 @@ fn kept_no_se_repite_con_el_mismo_motivo() -> Result<(), String> {
         }
     }
     std::fs::write(m.dir.join("suelto.txt"), "wip").map_err(|e| e.to_string())?;
-    let tercera = relay_engine::recursos::reconcile_terminal(&m.root, &relay_git::arbol::GitCli);
+    let tercera = relay_engine::recursos::reconcile_terminal_con_puerto(
+        &m.root,
+        &relay_git::arbol::GitCli,
+        Some(&ocupada()),
+    );
     assert!(
         tercera
             .iter()
