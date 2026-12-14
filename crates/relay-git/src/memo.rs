@@ -4,6 +4,10 @@
 //! positivo se guarda bajo `.relay/` de la gestión, con el SHA como clave.
 //! La entrada se invalida cuando el `origin/main` que la vio ya no es el
 //! actual (misma historia, mismo tip: un positivo solo vale bajo su main).
+//! El negativo bajo un tip («X no está en `origin/main@M`») también es
+//! inmutable mientras el tip no avance, así que se memoiza con la misma
+//! clave e invalidación: sin él, cada recibo fuera de main paga su propio
+//! `merge-base` y el conteo de `git` crece con los tickets (ESTADO-LENTO).
 
 #![forbid(unsafe_code)]
 
@@ -16,11 +20,13 @@ use crate::arbol::Git;
 pub const MEMO_NOMBRE: &str = "git-memo.json";
 
 /// One repo's memo: the main tip the positives were seen under, plus the
-/// SHAs known inside it.
+/// SHAs known inside (`dentro`) and outside (`fuera`) it. Both sets only
+/// hold under `main`: when the tip moves, everything is re-verified.
 #[derive(Debug, Default, Clone)]
 struct RepoMemo {
     main: String,
     dentro: BTreeSet<String>,
+    fuera: BTreeSet<String>,
 }
 
 /// Persistent positive cache of `sha ∈ origin/main`, per repo.
@@ -78,17 +84,23 @@ impl MemoGit {
         if entrada.main != main {
             entrada.main = main;
             entrada.dentro.clear();
+            entrada.fuera.clear();
             self.sucia = true;
         }
         if entrada.dentro.contains(&sha) {
             return true;
         }
+        if entrada.fuera.contains(&sha) {
+            return false;
+        }
         let dentro = crate::ancestro(git, repo, &sha, "origin/main").unwrap_or(false);
         if dentro {
             entrada.dentro.insert(sha);
-            self.sucia = true;
-            self.guardar();
+        } else {
+            entrada.fuera.insert(sha);
         }
+        self.sucia = true;
+        self.guardar();
         dentro
     }
 
@@ -105,6 +117,7 @@ impl MemoGit {
                 serde_json::json!({
                     "main": memo.main,
                     "dentro": memo.dentro.iter().collect::<Vec<_>>(),
+                    "fuera": memo.fuera.iter().collect::<Vec<_>>(),
                 }),
             );
         }
@@ -141,7 +154,25 @@ fn repos_de(v: &serde_json::Value) -> Option<BTreeMap<String, RepoMemo>> {
             .iter()
             .filter_map(|s| s.as_str().map(|x| x.to_ascii_lowercase()))
             .collect();
-        repos.insert(repo.clone(), RepoMemo { main, dentro });
+        // Memos written before negatives were memoized carry no `fuera`:
+        // they read as "nothing known outside yet", never as corrupt.
+        let fuera = memo
+            .get("fuera")
+            .and_then(|f| f.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(|x| x.to_ascii_lowercase()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        repos.insert(
+            repo.clone(),
+            RepoMemo {
+                main,
+                dentro,
+                fuera,
+            },
+        );
     }
     Some(repos)
 }
@@ -194,6 +225,10 @@ mod tests {
     }
 
     const SHA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    /// A SHA with no scripted `merge-base` answer: the double fails it,
+    /// so it reads as outside `origin/main` (the ESTADO-LENTO case: one
+    /// `merge-base` per receipt sharing an unmerged commit).
+    const FUERA: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
     #[test]
     fn un_sha_ya_visto_no_vuelve_a_consultarse() {
@@ -222,6 +257,51 @@ mod tests {
         assert_eq!(merge_total, 1, "el SHA memoizado no re-pregunta merge-base");
     }
 
+    fn merge_llamadas(git: &Contado) -> usize {
+        git.llamadas
+            .borrow()
+            .iter()
+            .filter(|l| l.starts_with("merge-base"))
+            .count()
+    }
+
+    #[test]
+    fn un_sha_fuera_de_main_no_vuelve_a_consultarse_bajo_el_mismo_tip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git = doble();
+        let repo = Path::new("/repo");
+        let mut memo = MemoGit::cargar(tmp.path());
+        assert!(!memo.en_main(&git, repo, FUERA));
+        assert_eq!(merge_llamadas(&git), 1);
+        // Misma instancia, mismo SHA: el negativo sale de la memoria.
+        assert!(!memo.en_main(&git, repo, FUERA));
+        assert_eq!(
+            merge_llamadas(&git),
+            1,
+            "el negativo memoizado no re-pregunta"
+        );
+        // Memo nuevo sobre el mismo disco: el negativo persiste bajo el tip.
+        let mut segunda = MemoGit::cargar(tmp.path());
+        assert!(!segunda.en_main(&git, repo, FUERA));
+        assert_eq!(
+            merge_llamadas(&git),
+            1,
+            "el negativo en disco no re-pregunta"
+        );
+        // `origin/main` avanzó: el negativo viejo ya no vale sin re-preguntar.
+        git.respuestas.borrow_mut().insert(
+            "rev-parse origin/main".into(),
+            Ok("dddddddddddddddddddddddddddddddddddddddd".into()),
+        );
+        let mut tercera = MemoGit::cargar(tmp.path());
+        assert!(!tercera.en_main(&git, repo, FUERA));
+        assert_eq!(
+            merge_llamadas(&git),
+            2,
+            "con main nuevo el SHA se verifica de nuevo"
+        );
+    }
+
     #[test]
     fn main_nuevo_invalida_el_memo() {
         let tmp = tempfile::tempdir().unwrap();
@@ -243,5 +323,30 @@ mod tests {
             .filter(|l| l.starts_with("merge-base"))
             .count();
         assert_eq!(merge_total, 2, "con main nuevo el SHA se verifica de nuevo");
+    }
+
+    #[test]
+    fn un_memo_viejo_sin_fuera_se_lee_vacio() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Forma que escribía el commit anterior: sin campo `fuera`.
+        std::fs::create_dir_all(tmp.path().join(".relay")).unwrap();
+        std::fs::write(
+            tmp.path().join(".relay").join("git-memo.json"),
+            r#"{"/repo":{"main":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dentro":[]}}"#,
+        )
+        .unwrap();
+        let git = doble();
+        let repo = Path::new("/repo");
+        let mut memo = MemoGit::cargar(tmp.path());
+        // El memo viejo se lee (no se descarta por corrupto): el negativo
+        // paga un `merge-base` y desde entonces queda memoizado.
+        assert!(!memo.en_main(&git, repo, FUERA));
+        assert_eq!(merge_llamadas(&git), 1);
+        assert!(!memo.en_main(&git, repo, FUERA));
+        assert_eq!(
+            merge_llamadas(&git),
+            1,
+            "tras leer el memo viejo el negativo ya memoiza"
+        );
     }
 }
