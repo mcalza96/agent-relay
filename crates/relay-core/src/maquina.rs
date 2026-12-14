@@ -17,6 +17,7 @@
 use crate::estado::{Estado, Intento, Pedido};
 use crate::evento::{Actor, Evento, Instante};
 use crate::ids::{ArbolId, IntentoId, NumeroPr, PedidoId, SesionId, Sha, Ticket};
+use std::collections::BTreeSet;
 
 pub use crate::transicion::{aplicar, Rechazo, Transicion};
 
@@ -393,12 +394,16 @@ pub fn render_doc() -> Option<String> {
 pub const TRANSITIONS_SECTION: &str = "Transiciones";
 
 /// One `State -> Event` transition named by a report mapping.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Owned names (never `&'static`): the catalog under check can come from the
+/// delivered commit's own `docs/MAQUINA.md`, which may name events the
+/// compiled binary does not know yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedTransition {
-    /// Name from [`state_name`].
-    pub state: &'static str,
-    /// Name from [`event_name`].
-    pub event: &'static str,
+    /// State name as written in the catalog under check.
+    pub state: String,
+    /// Event name as written in the catalog under check.
+    pub event: String,
 }
 
 /// Why a report's `## Transiciones` section does not hold.
@@ -424,6 +429,9 @@ pub enum TransitionsError {
         /// Event name as written in the report.
         event: String,
     },
+    /// The commit's `docs/MAQUINA.md` cannot be parsed; the reason says why.
+    #[error("docs/MAQUINA.md del commit no se puede leer: {0}")]
+    BadCatalog(String),
 }
 
 impl TransitionsError {
@@ -457,6 +465,9 @@ impl TransitionsError {
             TransitionsError::NotAllowedTransition { state, event } => format!(
                 "la sección `## Transiciones`{del_reporte} nombra la transición \
                  {state} -> {event}, que la máquina no permite (`docs/MAQUINA.md`)"
+            ),
+            TransitionsError::BadCatalog(motivo) => format!(
+                "la máquina del commit no se puede leer (`docs/MAQUINA.md`): {motivo}"
             ),
         }
     }
@@ -503,47 +514,238 @@ fn ends_section(line: &str) -> bool {
             .is_some_and(|rest| rest.starts_with(char::is_whitespace))
 }
 
-/// Resolve one named pair against the catalog: both names must exist and
-/// [`is_allowed`] must accept the event in the state (green or red gate).
+/// Transition catalog under check: state and event names plus the allowed
+/// `(state, event)` pairs. The compiled binary derives it from
+/// [`is_allowed`]; a delivered commit derives it from parsing its own
+/// `docs/MAQUINA.md` matrix (`| state | <Evento>… |` with `x` / `-`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Catalog {
+    states: Vec<String>,
+    events: Vec<String>,
+    allowed: BTreeSet<(String, String)>,
+}
+
+impl Catalog {
+    /// Whether the catalog allows `event` in `state`.
+    #[must_use]
+    pub fn allows(&self, state: &str, event: &str) -> bool {
+        self.allowed
+            .contains(&(state.to_string(), event.to_string()))
+    }
+}
+
+/// Compiled catalog: every state and event the binary knows, allowed when
+/// [`is_allowed`] accepts the pair under either gate verdict (green or red).
+/// Infallible by construction: an empty fixture would give an empty catalog,
+/// which fails closed (`UnknownTransition`) instead of panicking.
+#[must_use]
+pub fn compiled_catalog() -> Catalog {
+    let states: Vec<String> = catalog_states()
+        .map(|v| v.iter().map(|s| state_name(s).to_string()).collect())
+        .unwrap_or_default();
+    let mut events: Vec<String> = Vec::new();
+    for verde in [true, false] {
+        if let Some(list) = catalog_events(verde) {
+            for event in &list {
+                let name = event_name(event).to_string();
+                if !events.contains(&name) {
+                    events.push(name);
+                }
+            }
+        }
+    }
+    let mut allowed = BTreeSet::new();
+    if let Some(states_v) = catalog_states() {
+        for verde in [true, false] {
+            if let Some(events_v) = catalog_events(verde) {
+                for state in &states_v {
+                    for event in &events_v {
+                        if is_allowed(state, event) {
+                            allowed.insert((
+                                state_name(state).to_string(),
+                                event_name(event).to_string(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Catalog {
+        states,
+        events,
+        allowed,
+    }
+}
+
+/// Split a `| a | b |` table line into its trimmed cells, without the empty
+/// edges the leading and trailing `|` produce.
+fn table_cells(line: &str) -> Vec<String> {
+    line.split('|')
+        .map(|c| c.trim().to_string())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .skip(1)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .skip(1)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect()
+}
+
+/// Parse the `| state | <Evento>… |` matrix of a `docs/MAQUINA.md` text into
+/// a [`Catalog`]. `x` allows the pair, `-` forbids it; anything else, a
+/// missing header/separator, a short row or an empty table fails with a
+/// reason that names the offending row, column or cell.
+pub fn parse_catalog(text: &str) -> Result<Catalog, String> {
+    let mut events: Vec<String> = Vec::new();
+    let mut rows: Vec<(String, Vec<String>)> = Vec::new();
+    let mut lines = text.lines().peekable();
+    let mut header_seen = false;
+    for line in lines.by_ref() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') {
+            continue;
+        }
+        let cells = table_cells(trimmed);
+        if cells.is_empty() {
+            continue;
+        }
+        if !cells[0].eq_ignore_ascii_case("state") {
+            return Err(format!(
+                "la primera celda de la cabecera es `{}`: debe ser `state` (`| state | <Evento>… |`)",
+                cells[0]
+            ));
+        }
+        events = cells.into_iter().skip(1).collect();
+        if events.iter().any(|e| e.is_empty()) {
+            return Err(
+                "la cabecera `| state | … |` trae una columna de evento vacía".to_string(),
+            );
+        }
+        if events.is_empty() {
+            return Err(
+                "la cabecera `| state | … |` no nombra ningún evento".to_string(),
+            );
+        }
+        header_seen = true;
+        break;
+    }
+    if !header_seen {
+        return Err(
+            "no trae la matriz `| state | <Evento>… |` con `x` / `-`".to_string(),
+        );
+    }
+    let mut separator_seen = false;
+    for line in lines.by_ref() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !trimmed.starts_with('|') {
+            continue;
+        }
+        let cells = table_cells(trimmed);
+        if cells.iter().all(|c| c.chars().all(|ch| ch == '-' || ch == ':')) {
+            separator_seen = true;
+            break;
+        }
+        return Err(
+            "la matriz no trae la fila separadora `| --- | … |` tras la cabecera".to_string(),
+        );
+    }
+    if !separator_seen {
+        return Err(
+            "la matriz no trae la fila separadora `| --- | … |` tras la cabecera".to_string(),
+        );
+    }
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !trimmed.starts_with('|') {
+            break;
+        }
+        let cells = table_cells(trimmed);
+        if cells.is_empty() {
+            continue;
+        }
+        let state = cells[0].clone();
+        if state.is_empty() {
+            return Err("la matriz trae una fila sin nombre de estado".to_string());
+        }
+        let marks = cells.into_iter().skip(1).collect::<Vec<_>>();
+        if marks.len() != events.len() {
+            return Err(format!(
+                "la fila de `{state}` trae {} celdas y la cabecera nombra {} eventos",
+                marks.len(),
+                events.len()
+            ));
+        }
+        rows.push((state, marks));
+    }
+    if rows.is_empty() {
+        return Err("la matriz no trae filas de estados".to_string());
+    }
+    let mut allowed = BTreeSet::new();
+    let mut states = Vec::new();
+    for (state, marks) in rows {
+        for (i, mark) in marks.iter().enumerate() {
+            let lowered = mark.to_ascii_lowercase();
+            if lowered != "x" && lowered != "-" {
+                return Err(format!(
+                    "la fila de `{state}` trae `{mark}` en la columna `{}`: usa `x` o `-`",
+                    events[i]
+                ));
+            }
+            if lowered == "x" {
+                allowed.insert((state.clone(), events[i].clone()));
+            }
+        }
+        if !states.contains(&state) {
+            states.push(state);
+        }
+    }
+    Ok(Catalog {
+        states,
+        events,
+        allowed,
+    })
+}
+
+/// Resolve one named pair against the given catalog: both names must exist
+/// and the catalog must allow the pair.
 fn catalog_transition(
+    catalog: &Catalog,
     state_token: &str,
     event_token: &str,
     line: &str,
 ) -> Result<NamedTransition, TransitionsError> {
-    let states =
-        catalog_states().ok_or_else(|| TransitionsError::MalformedMapping(line.to_string()))?;
-    let Some(state) = states.iter().find(|state| state_name(state) == state_token) else {
+    if !catalog.states.iter().any(|s| s == state_token) {
         return Err(TransitionsError::UnknownTransition(state_token.to_string()));
-    };
-    let named_state = state_name(state);
-    let mut named: Option<NamedTransition> = None;
-    for verde in [true, false] {
-        let events = catalog_events(verde)
-            .ok_or_else(|| TransitionsError::MalformedMapping(line.to_string()))?;
-        let Some(event) = events.iter().find(|event| event_name(event) == event_token) else {
-            continue;
-        };
-        named = Some(NamedTransition {
-            state: named_state,
-            event: event_name(event),
-        });
-        if is_allowed(state, event) {
-            return Ok(NamedTransition {
-                state: named_state,
-                event: event_name(event),
-            });
-        }
     }
-    match named {
-        Some(_) => Err(TransitionsError::NotAllowedTransition {
+    if !catalog.events.iter().any(|e| e == event_token) {
+        return Err(TransitionsError::UnknownTransition(event_token.to_string()));
+    }
+    if !catalog.allows(state_token, event_token) {
+        return Err(TransitionsError::NotAllowedTransition {
             state: state_token.to_string(),
             event: event_token.to_string(),
-        }),
-        None => Err(TransitionsError::UnknownTransition(event_token.to_string())),
+        });
     }
+    let _ = line;
+    Ok(NamedTransition {
+        state: state_token.to_string(),
+        event: event_token.to_string(),
+    })
 }
 
-/// Extract and validate the `## Transiciones` section of a delivery report.
+/// Extract and validate the `## Transiciones` section of a delivery report
+/// against the given catalog.
 ///
 /// One shared pure check: `registrar-pr` and the gate both call this, so the
 /// section contract lives in exactly one place. A mapping line names a
@@ -556,10 +758,12 @@ fn catalog_transition(
 ///
 /// The section runs from its `## Transiciones` heading to the next `#`/`##`
 /// heading. Lines without an arrow are prose and are ignored. Every named
-/// transition must belong to the catalog ([`state_name`]/[`event_name`]) and
-/// be allowed by [`is_allowed`]; the returned names keep report order,
-/// without duplicates.
-pub fn report_transitions(text: &str) -> Result<Vec<NamedTransition>, TransitionsError> {
+/// transition must belong to the catalog and be allowed by it; the returned
+/// names keep report order, without duplicates.
+pub fn report_transitions_with_catalog(
+    text: &str,
+    catalog: &Catalog,
+) -> Result<Vec<NamedTransition>, TransitionsError> {
     let heading = format!("## {TRANSITIONS_SECTION}");
     let mut found = false;
     let mut named: Vec<NamedTransition> = Vec::new();
@@ -589,7 +793,7 @@ pub fn report_transitions(text: &str) -> Result<Vec<NamedTransition>, Transition
         else {
             return Err(TransitionsError::MalformedMapping(trimmed.to_string()));
         };
-        let transition = catalog_transition(&state_token, &event_token, trimmed)?;
+        let transition = catalog_transition(catalog, &state_token, &event_token, trimmed)?;
         if !named.contains(&transition) {
             named.push(transition);
         }
@@ -601,4 +805,22 @@ pub fn report_transitions(text: &str) -> Result<Vec<NamedTransition>, Transition
         return Err(TransitionsError::EmptySection);
     }
     Ok(named)
+}
+
+/// Validate the report against a commit's `docs/MAQUINA.md` text: parse the
+/// matrix, then run the single check. An unparseable catalog fails closed
+/// with [`TransitionsError::BadCatalog`], whose reason says why.
+pub fn report_transitions_with_maquina(
+    text: &str,
+    maquina_md: &str,
+) -> Result<Vec<NamedTransition>, TransitionsError> {
+    let catalog =
+        parse_catalog(maquina_md).map_err(TransitionsError::BadCatalog)?;
+    report_transitions_with_catalog(text, &catalog)
+}
+
+/// Extract and validate the `## Transiciones` section against the compiled
+/// catalog: the same single check with the binary's own machine.
+pub fn report_transitions(text: &str) -> Result<Vec<NamedTransition>, TransitionsError> {
+    report_transitions_with_catalog(text, &compiled_catalog())
 }

@@ -154,6 +154,26 @@ pub fn plantilla(ticket: &str, corto: &str) -> String {
     )
 }
 
+/// `docs/MAQUINA.md` del commit entregado (`git show <sha>:docs/MAQUINA.md`),
+/// `None` cuando el commit no trae ese archivo o git falla: el llamador usa
+/// entonces el catálogo compilado. Un archivo presente pero imposible de
+/// parsear no cae aquí: falla cerrado en `report_problems`.
+fn maquina_del_commit(project: &Path, sha: &str) -> Option<String> {
+    if sha.is_empty() {
+        return None;
+    }
+    let salida = std::process::Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["show", &format!("{sha}:{}", relay_core::maquina::DOC_PATH)])
+        .output()
+        .ok()?;
+    if !salida.status.success() {
+        return None;
+    }
+    String::from_utf8(salida.stdout).ok()
+}
+
 /// The report exists, cites the delivered SHA, has the decisions section
 /// and — when the project requires it — a valid `## Transiciones`
 /// (ENTREGA-REPORTE-DE-UNA). Every problem is reported at once: the single
@@ -169,11 +189,13 @@ pub fn report_cites(d: &Delivery) -> Result<(), String> {
     let text = bytes
         .as_ref()
         .map(|raw| String::from_utf8_lossy(raw).into_owned());
+    let maquina = maquina_del_commit(d.project, d.sha);
     let problems = relay_gate::cola::report_problems(
         text.as_deref(),
         &shown,
         Some(&short),
         relay_config::project_requires_transitions(d.project),
+        maquina.as_deref(),
     );
     if problems.is_empty() {
         Ok(())

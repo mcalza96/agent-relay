@@ -218,12 +218,23 @@ pub fn head_de(p: &Entrada) -> Option<&str> {
 
 /// Validates the `## Transiciones` section of a delivery row's report
 /// (MAQUINA-CONTRATO-C). The single pure check lives in
-/// `relay_core::maquina::report_transitions` and its one Spanish rendering
+/// `relay_core::maquina::report_transitions_with_catalog` and its one Spanish rendering
 /// next to `TransitionsError` (`render_refusal_es`, the same one
 /// `registrar-pr` validation uses); this only forwards the verdict as a
-/// gate rejection reason. `shown` names the report for the reader.
-pub fn require_report_transitions(report: &str, shown: &str) -> Result<(), Error> {
-    relay_core::maquina::report_transitions(report)
+/// gate rejection reason. `shown` names the report for the reader; `maquina`
+/// carries the validated commit's own `docs/MAQUINA.md` text (`None` uses the
+/// compiled catalog, when the commit brings no such file). An unparseable
+/// catalog fails closed through the same refusal.
+pub fn require_report_transitions(
+    report: &str,
+    shown: &str,
+    maquina: Option<&str>,
+) -> Result<(), Error> {
+    let verdict = match maquina {
+        Some(md) => relay_core::maquina::report_transitions_with_maquina(report, md),
+        None => relay_core::maquina::report_transitions(report),
+    };
+    verdict
         .map(|_| ())
         .map_err(|e| Error::Payload(format!("gate: {}", e.render_refusal_es(Some(shown)))))
 }
@@ -270,7 +281,10 @@ fn has_section(text: &str, title: &str) -> bool {
 /// is `None` when the file is missing; `shown` names it for the reader;
 /// `corto` is the delivered short SHA (`None`/empty skips the cite check);
 /// `requires_transitions` is `relay_config::project_requires_transitions`
-/// for the row's project. Callers (`delivery_check::report_cites`,
+/// for the row's project; `maquina` carries the validated commit's own
+/// `docs/MAQUINA.md` text (`None` uses the compiled catalog, when the commit
+/// brings no such file). An unparseable catalog is one more problem, with
+/// the reason the parse gives. Callers (`delivery_check::report_cites`,
 /// `cola_io`) add only their own prefix around the joined problems.
 #[must_use]
 pub fn report_problems(
@@ -278,6 +292,7 @@ pub fn report_problems(
     shown: &str,
     corto: Option<&str>,
     requires_transitions: bool,
+    maquina: Option<&str>,
 ) -> Vec<String> {
     let corto = corto.filter(|s| !s.is_empty());
     let Some(text) = report else {
@@ -301,7 +316,11 @@ pub fn report_problems(
         ));
     }
     if requires_transitions {
-        if let Err(transitions) = relay_core::maquina::report_transitions(text) {
+        let verdict = match maquina {
+            Some(md) => relay_core::maquina::report_transitions_with_maquina(text, md),
+            None => relay_core::maquina::report_transitions(text),
+        };
+        if let Err(transitions) = verdict {
             problems.push(transitions.render_refusal_es(Some(shown)));
         }
     }
@@ -526,7 +545,7 @@ mod pruebas {
 
     #[test]
     fn sin_reporte_hay_un_solo_problema_que_nombra_el_sha() {
-        let problems = report_problems(None, MOSTRADO, Some(CORTO), true);
+        let problems = report_problems(None, MOSTRADO, Some(CORTO), true, None);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("falta el reporte"), "{problems:?}");
         assert!(problems[0].contains(CORTO), "{problems:?}");
@@ -535,7 +554,7 @@ mod pruebas {
     #[test]
     fn sin_sha_y_sin_transiciones_lista_ambos() {
         let text = "# T-1\n\n## Decisiones fuera del ticket\nNinguna.\n";
-        let problems = report_problems(Some(text), MOSTRADO, Some(CORTO), true);
+        let problems = report_problems(Some(text), MOSTRADO, Some(CORTO), true, None);
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert!(
             problems[0].contains("no cita el SHA entregado"),
@@ -547,7 +566,7 @@ mod pruebas {
     #[test]
     fn sin_decisiones_tambien_se_nombra() {
         let text = "abcdef12\n\n## Transiciones\n\n- entrega -> Entregado -> ARevision\n";
-        let problems = report_problems(Some(text), MOSTRADO, Some(CORTO), true);
+        let problems = report_problems(Some(text), MOSTRADO, Some(CORTO), true, None);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains(DECISIONES), "{problems:?}");
     }
@@ -555,7 +574,7 @@ mod pruebas {
     #[test]
     fn reporte_completo_no_tiene_problemas() {
         assert_eq!(
-            report_problems(Some(VALIDO), MOSTRADO, Some(CORTO), true),
+            report_problems(Some(VALIDO), MOSTRADO, Some(CORTO), true, None),
             Vec::<String>::new()
         );
     }
@@ -564,7 +583,7 @@ mod pruebas {
     fn sin_exigencia_las_transiciones_no_cuentan() {
         let text = "abcdef12\n## Decisiones fuera del ticket\nNinguna.\n";
         assert_eq!(
-            report_problems(Some(text), MOSTRADO, Some(CORTO), false),
+            report_problems(Some(text), MOSTRADO, Some(CORTO), false, None),
             Vec::<String>::new()
         );
     }
@@ -578,7 +597,7 @@ mod pruebas {
             }
             text.push_str(&format!("\n## {seccion}\n\n{marcador}\n"));
         }
-        let problems = report_problems(Some(&text), MOSTRADO, Some(CORTO), false);
+        let problems = report_problems(Some(&text), MOSTRADO, Some(CORTO), false, None);
         assert_eq!(problems.len(), MARCADORES_PLANTILLA.len(), "{problems:?}");
         for (seccion, _) in MARCADORES_PLANTILLA {
             assert!(problems.iter().any(|p| p.contains(seccion)), "{problems:?}");
@@ -595,7 +614,7 @@ mod pruebas {
             text.push_str(&format!("\n## {seccion}\n\nContenido real.\n"));
         }
         assert_eq!(
-            report_problems(Some(&text), MOSTRADO, Some(CORTO), false),
+            report_problems(Some(&text), MOSTRADO, Some(CORTO), false, None),
             Vec::<String>::new()
         );
     }

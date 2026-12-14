@@ -65,7 +65,7 @@ fn plantilla_recien_creada_da_un_problema_por_seccion() {
     let corto = "abcdef12";
     let fresca = relay_engine::delivery_check::plantilla("T-1", corto);
     assert!(fresca.contains(corto), "{fresca}");
-    let problems = report_problems(Some(&fresca), "reports/T-1.md", Some(corto), true);
+    let problems = report_problems(Some(&fresca), "reports/T-1.md", Some(corto), true, None);
     assert_eq!(problems.len(), MARCADORES_PLANTILLA.len(), "{problems:?}");
     for (seccion, _) in MARCADORES_PLANTILLA {
         assert!(problems.iter().any(|p| p.contains(seccion)), "{problems:?}");
@@ -75,7 +75,7 @@ fn plantilla_recien_creada_da_un_problema_por_seccion() {
         rellena = rellena.replace(marcador, "contenido real");
     }
     assert_eq!(
-        report_problems(Some(&rellena), "reports/T-1.md", Some(corto), true),
+        report_problems(Some(&rellena), "reports/T-1.md", Some(corto), true, None),
         Vec::<String>::new()
     );
 }

@@ -252,13 +252,21 @@ pub fn pr_heredada(pr_dato: Option<u64>, numero: u64) -> bool {
 
 /// Validates the report's `## Transiciones` section (MAQUINA-CONTRATO-C).
 ///
-/// The single pure check lives in `relay_core::maquina::report_transitions`
-/// and its one Spanish rendering next to `TransitionsError`
+/// The single pure check lives in `relay_core::maquina` (shared with the
+/// gate queue) and its one Spanish rendering next to `TransitionsError`
 /// (`render_refusal_es`); this only forwards the verdict as a validation
-/// error, like every other error in this module. Returns the named
-/// transitions in report order.
+/// error, like every other error in this module. `maquina` carries the
+/// validated commit's own `docs/MAQUINA.md` text (`None` uses the compiled
+/// catalog, when the commit brings no such file). An unparseable catalog
+/// fails closed through the same refusal. Returns the named transitions in
+/// report order.
 pub fn require_report_transitions(
     report: &str,
+    maquina: Option<&str>,
 ) -> Result<Vec<relay_core::maquina::NamedTransition>, String> {
-    relay_core::maquina::report_transitions(report).map_err(|e| e.render_refusal_es(None))
+    let verdict = match maquina {
+        Some(md) => relay_core::maquina::report_transitions_with_maquina(report, md),
+        None => relay_core::maquina::report_transitions(report),
+    };
+    verdict.map_err(|e| e.render_refusal_es(None))
 }
