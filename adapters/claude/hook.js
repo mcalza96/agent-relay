@@ -10,10 +10,17 @@ const ADAPTACION = { herramientaSubagente: "Agent", campoBackground: "run_in_bac
 
 function eventoDesdePayload(payload) {
   const nombre = String(payload?.tool_name || "").toLowerCase();
+  // LECTURA-ACOTADA: `read` flows through the shared guard so the nucleus
+  // verdict applies here exactly like in opencode (shell/bash/edit/write
+  // keep their rules; anything else stays untranslated).
   const tool = ["shell", "bash", "edit", "write"].includes(nombre) ? nombre
+    : nombre === "read" ? "read"
     : nombre === "agent" ? ADAPTACION.herramientaSubagente : "";
   if (!tool) return null;
   const input = Object.assign({}, payload.tool_input || {});
+  // Claude sends `file_path`; the shared guard reads `filePath` (opencode)
+  // or `path`: normalize once at the edge, never in the policy.
+  if (tool === "read" && input.file_path && !input.filePath) input.filePath = input.file_path;
   if ((tool === "shell" || tool === "bash") && payload.cwd && !input.workdir) input.workdir = payload.cwd;
   return { tool, input, sessionID: payload.session_id || "unknown" };
 }
