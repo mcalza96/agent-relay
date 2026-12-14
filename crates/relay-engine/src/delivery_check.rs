@@ -111,9 +111,18 @@ pub fn section(text: &str, title: &str) -> Option<String> {
 /// Starter report written when `entregar` finds no report
 /// (ENTREGA-REPORTE-DE-UNA): every required section, the delivered short
 /// SHA already cited, placeholders elsewhere. The caller writes it with
-/// `create_new` so an existing report is never overwritten.
+/// `create_new` so an existing report is never overwritten. Fillers come
+/// from [`relay_gate::cola::MARCADORES_PLANTILLA`] so the template and the
+/// check share the same strings (REPORTE-SIN-PLANTILLA).
 #[must_use]
 pub fn plantilla(ticket: &str, corto: &str) -> String {
+    let marcador = |seccion: &str| {
+        relay_gate::cola::MARCADORES_PLANTILLA
+            .iter()
+            .find(|(s, _)| *s == seccion)
+            .map(|(_, m)| *m)
+            .unwrap_or("")
+    };
     format!(
         "# {ticket} · reporte del dev\n\
          \n\
@@ -121,15 +130,15 @@ pub fn plantilla(ticket: &str, corto: &str) -> String {
          \n\
          ## Cambios\n\
          \n\
-         - <describe aquí qué cambió>\n\
+         - {cambios}\n\
          \n\
          ## Evidencia\n\
          \n\
-         <describe aquí cómo se verificó: comandos y salidas>\n\
+         {evidencia}\n\
          \n\
          ## Transiciones\n\
          \n\
-         - <describe aquí el cambio> -> Entregado -> ARevision\n\
+         - {transiciones} -> Entregado -> ARevision\n\
          \n\
          ## Decisiones fuera del ticket\n\
          \n\
@@ -137,7 +146,11 @@ pub fn plantilla(ticket: &str, corto: &str) -> String {
          \n\
          ## Qué mirar con sesión\n\
          \n\
-         <anota aquí lo que necesite sesión o captura; el PO lo muestra al dueño>\n"
+         {sesion}\n",
+        cambios = marcador("Cambios"),
+        evidencia = marcador("Evidencia"),
+        transiciones = marcador("Transiciones"),
+        sesion = marcador("Qué mirar con sesión"),
     )
 }
 

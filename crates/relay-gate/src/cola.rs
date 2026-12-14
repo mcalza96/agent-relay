@@ -233,6 +233,24 @@ pub fn require_report_transitions(report: &str, shown: &str) -> Result<(), Error
 /// it, so the engine and the gate refuse with the same words.
 pub const DECISIONES: &str = "Decisiones fuera del ticket";
 
+/// Placeholders `delivery_check::plantilla` writes that the dev must replace
+/// (REPORTE-SIN-PLANTILLA): one `(section, marker)` pair per section with
+/// filler. Single source: the template builds from this and
+/// [`report_problems`] refuses any marker that is still in the report, one
+/// problem per section.
+pub const MARCADORES_PLANTILLA: &[(&str, &str)] = &[
+    ("Cambios", "<describe aquí qué cambió>"),
+    (
+        "Evidencia",
+        "<describe aquí cómo se verificó: comandos y salidas>",
+    ),
+    ("Transiciones", "<describe aquí el cambio>"),
+    (
+        "Qué mirar con sesión",
+        "<anota aquí lo que necesite sesión o captura; el PO lo muestra al dueño>",
+    ),
+];
+
 /// Whether `text` carries a `## {title}` heading (same match as
 /// `delivery_check::section`: the title right after `##`, nothing else on
 /// the line).
@@ -244,9 +262,11 @@ fn has_section(text: &str, title: &str) -> bool {
     })
 }
 
-/// Every problem of a delivery report at once (ENTREGA-REPORTE-DE-UNA):
+/// Every problem of a delivery report at once (ENTREGA-REPORTE-DE-UNA,
+/// REPORTE-SIN-PLANTILLA):
 /// it exists, it cites the delivered SHA, it names the decisions section,
-/// and its `## Transiciones` holds when the project requires it. `report`
+/// its `## Transiciones` holds when the project requires it, and no
+/// [`MARCADORES_PLANTILLA`] filler is left (one problem per section). `report`
 /// is `None` when the file is missing; `shown` names it for the reader;
 /// `corto` is the delivered short SHA (`None`/empty skips the cite check);
 /// `requires_transitions` is `relay_config::project_requires_transitions`
@@ -283,6 +303,16 @@ pub fn report_problems(
     if requires_transitions {
         if let Err(transitions) = relay_core::maquina::report_transitions(text) {
             problems.push(transitions.render_refusal_es(Some(shown)));
+        }
+    }
+    let mut marcadas: Vec<&str> = Vec::new();
+    for (seccion, marcador) in MARCADORES_PLANTILLA {
+        if text.contains(marcador) && !marcadas.contains(seccion) {
+            marcadas.push(seccion);
+            problems.push(format!(
+                "el reporte {shown} trae relleno sin tocar en `## {seccion}`: \
+                 reemplaza «{marcador}» por el contenido real."
+            ));
         }
     }
     problems
@@ -488,7 +518,7 @@ pub use crate::cola_estado::{
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod pruebas {
-    use super::{report_problems, DECISIONES};
+    use super::{report_problems, DECISIONES, MARCADORES_PLANTILLA};
 
     const MOSTRADO: &str = "/g/epic-x/reports/T-1.md";
     const CORTO: &str = "abcdef12";
@@ -535,6 +565,37 @@ mod pruebas {
         let text = "abcdef12\n## Decisiones fuera del ticket\nNinguna.\n";
         assert_eq!(
             report_problems(Some(text), MOSTRADO, Some(CORTO), false),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn relleno_sin_tocar_da_un_problema_por_seccion() {
+        let mut text = format!("{CORTO}\n\n## {DECISIONES}\nNinguna.\n");
+        for (seccion, marcador) in MARCADORES_PLANTILLA {
+            if *seccion == DECISIONES {
+                continue;
+            }
+            text.push_str(&format!("\n## {seccion}\n\n{marcador}\n"));
+        }
+        let problems = report_problems(Some(&text), MOSTRADO, Some(CORTO), false);
+        assert_eq!(problems.len(), MARCADORES_PLANTILLA.len(), "{problems:?}");
+        for (seccion, _) in MARCADORES_PLANTILLA {
+            assert!(problems.iter().any(|p| p.contains(seccion)), "{problems:?}");
+        }
+    }
+
+    #[test]
+    fn reporte_sin_marcadores_no_tiene_problemas() {
+        let mut text = format!("{CORTO}\n\n## {DECISIONES}\nNinguna.\n");
+        for (seccion, _) in MARCADORES_PLANTILLA {
+            if *seccion == DECISIONES {
+                continue;
+            }
+            text.push_str(&format!("\n## {seccion}\n\nContenido real.\n"));
+        }
+        assert_eq!(
+            report_problems(Some(&text), MOSTRADO, Some(CORTO), false),
             Vec::<String>::new()
         );
     }
