@@ -263,6 +263,20 @@ fn fila(sesion: &str, id: &str, ts: f64, entrada: i64, cache: i64, salida: i64) 
     }
 }
 
+/// One message row of `sesion` with an explicit model (`None` only when the
+/// store names none).
+fn fila_modelo(sesion: &str, id: &str, ts: f64, modelo: Option<&str>) -> FilaMensaje {
+    FilaMensaje {
+        id: id.to_string(),
+        ts,
+        sesion: sesion.to_string(),
+        modelo: modelo.map(str::to_string),
+        entrada: 60,
+        cache: 20,
+        salida: 40,
+    }
+}
+
 /// Mid-window instant of the measure-4 fixtures (the window ends at
 /// `2026-11-30T21:00:00-03:00`, seven days back).
 fn en_ventana() -> f64 {
@@ -628,6 +642,136 @@ fn m4_sessions_without_window_rows_stay_sin_dato_by_role() {
         "{}",
         m.valor
     );
+}
+
+#[test]
+fn m4_lists_models_without_tariff_by_name() {
+    let esc = Esc::vacio().git(MERGES, PR10);
+    semilla_costo(&esc);
+    // Tariff table covering one of the port models; the other must list.
+    esc.escribe(
+        ".agent-relay/proyecto.toml",
+        "[precios.m-con-tarifa]\nentrada = 1.0\ncache = 0.5\nsalida = 2.0\n",
+    );
+    let ts = en_ventana();
+    let puerto = falso_puerto(&[
+        (
+            "ses-a",
+            vec![fila_modelo("ses-a", "r1", ts, Some("m-con-tarifa"))],
+        ),
+        (
+            "ses-b",
+            vec![fila_modelo("ses-b", "r2", ts, Some("m-sin-tarifa"))],
+        ),
+        (
+            "ses-c",
+            vec![fila_modelo("ses-c", "r3", ts, Some("m-con-tarifa"))],
+        ),
+        (
+            "pm-1",
+            vec![
+                fila_modelo("pm-1", "p1", ts, None),
+                fila_modelo("pm-1", "p2", ts, Some("<synthetic>")),
+            ],
+        ),
+        (
+            "po-1",
+            vec![fila_modelo("po-1", "o1", ts, Some("m-con-tarifa"))],
+        ),
+    ]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let m = esc
+        .informe_con_lector(7, &gh(None), Some(lector))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("4."))
+        .unwrap();
+    assert!(m.valor.contains("sin tarifa: m-sin-tarifa"), "{}", m.valor);
+    assert!(!m.valor.contains("m-con-tarifa"), "{}", m.valor);
+    assert!(!m.valor.contains("<synthetic>"), "{}", m.valor);
+}
+
+/// Totals plus names without the rows: a store-backed port answers both
+/// window aggregates without ever pulling message rows, and m4 still sums
+/// the totals and names the tariff-less models (no anonymous blind counts,
+/// no lost totals, no full-history row scan).
+#[test]
+fn m4_names_tariff_less_models_from_totals_without_rows() {
+    use std::cell::RefCell;
+    struct PuertoAgregados {
+        totales: HashMap<String, (i64, i64, i64)>,
+        modelos: HashMap<String, Vec<String>>,
+        filas_pedidas: RefCell<usize>,
+    }
+    impl Puerto for PuertoAgregados {
+        fn totales(&self, _sid: &str) -> Option<Totales> {
+            None
+        }
+        fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
+            false
+        }
+        fn mensajes(&self, _sid: &str, _desde_s: Option<f64>) -> Vec<FilaMensaje> {
+            *self.filas_pedidas.borrow_mut() += 1;
+            Vec::new()
+        }
+        fn totales_ventana(
+            &self,
+            sid: &str,
+            _desde_s: f64,
+            _hasta_s: f64,
+        ) -> Option<(i64, i64, i64)> {
+            self.totales.get(sid).copied()
+        }
+        fn modelos_ventana(&self, sid: &str, _desde_s: f64, _hasta_s: f64) -> Vec<String> {
+            self.modelos.get(sid).cloned().unwrap_or_default()
+        }
+    }
+    let esc = Esc::vacio().git(MERGES, PR10);
+    semilla_costo(&esc);
+    // Tariff table covering one of the port models; the other must list.
+    esc.escribe(
+        ".agent-relay/proyecto.toml",
+        "[precios.m-con-tarifa]\nentrada = 1.0\ncache = 0.5\nsalida = 2.0\n",
+    );
+    let total = (60i64, 20i64, 40i64);
+    let puerto = PuertoAgregados {
+        totales: HashMap::from([
+            ("ses-a".to_string(), total),
+            ("ses-b".to_string(), total),
+            ("ses-c".to_string(), total),
+            ("pm-1".to_string(), total),
+            ("po-1".to_string(), total),
+        ]),
+        modelos: HashMap::from([
+            ("ses-a".to_string(), vec!["m-con-tarifa".to_string()]),
+            ("ses-b".to_string(), vec!["m-sin-tarifa".to_string()]),
+            ("ses-c".to_string(), vec!["m-con-tarifa".to_string()]),
+            ("po-1".to_string(), vec!["m-con-tarifa".to_string()]),
+        ]),
+        filas_pedidas: RefCell::new(0),
+    };
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let m = esc
+        .informe_con_lector(7, &gh(None), Some(lector))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("4."))
+        .unwrap();
+    // Dev sums come from the totals (PR 10 owns ses-a and ses-b).
+    assert!(m.valor.contains("10 e+s=200 cache=40"), "{}", m.valor);
+    // The tariff-less model still lists by name (the model-less pm-1
+    // names nothing, the synthetic mark never appears).
+    assert!(m.valor.contains("sin tarifa: m-sin-tarifa"), "{}", m.valor);
+    assert!(!m.valor.contains("m-con-tarifa"), "{}", m.valor);
+    assert!(!m.valor.contains("<synthetic>"), "{}", m.valor);
+    // And no message row was ever pulled for either aggregate.
+    assert_eq!(*puerto.filas_pedidas.borrow(), 0);
 }
 
 #[test]

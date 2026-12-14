@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 
 use super::foto::pares;
-use super::{entero_o_decimal, mediana_f64, num, redondea0, tarifa};
+use super::{countable_model, entero_o_decimal, mediana_f64, num, redondea0, tarifa};
 use serde_json::{json, Value};
 
 /// Token summary: count, total, p50, cache share and the three addends.
@@ -155,6 +155,12 @@ pub fn seccion_tokens(payload: &Value) -> Value {
         let Some(f) = fila_unica(ev) else {
             continue;
         };
+        // Only the `<synthetic>` sampler mark stays out of the token count,
+        // here in the reader. Rows without a model still count (as None,
+        // without USD, never named under `sin tarifa`).
+        if !countable_model(f.modelo.as_deref()) {
+            continue;
+        }
         let k = clave_rol(
             &f.rol,
             &f.modelo.clone().unwrap_or("None".to_string()),

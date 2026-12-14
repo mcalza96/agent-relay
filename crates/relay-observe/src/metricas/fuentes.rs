@@ -80,6 +80,10 @@ pub struct Fuentes {
     /// Session-registry harness by session id (`sesiones` table): which
     /// harness owns each dev session. Empty without a readable database.
     pub sesiones_harness: BTreeMap<String, String>,
+    /// Model names with a known tariff (`[precios]` of the gestion config):
+    /// port models outside this set list as `sin tarifa`. Empty when the
+    /// config cannot be read (then every named model lists).
+    pub tarifas: BTreeSet<String>,
 }
 
 /// Python truthiness of an optional JSON value.
@@ -416,6 +420,14 @@ fn leer_sesiones_harness(gestion: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Model names with a known tariff: the `[precios]` keys of the gestion
+/// config. Read-only; an unreadable config reads as no known tariff.
+fn leer_tarifas(gestion: &Path) -> BTreeSet<String> {
+    relay_config::proyecto::leer(gestion)
+        .map(|c| c.precios.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
 impl Fuentes {
     /// Reads every source once. `repo` overrides the discovered repository.
     pub fn reunir(
@@ -453,6 +465,7 @@ impl Fuentes {
             typed_events,
             typed_events_db,
             sesiones_harness: leer_sesiones_harness(gestion),
+            tarifas: leer_tarifas(gestion),
             gestion: gestion.to_path_buf(),
             altas: leer_altas(git, gestion, v),
             merges: rep

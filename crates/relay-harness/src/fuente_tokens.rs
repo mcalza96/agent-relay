@@ -786,6 +786,73 @@ pub fn suma_ventana(db: &Path, sid: &str, desde_ms: i64, hasta_ms: i64) -> Optio
     }
 }
 
+/// One decoded model candidate: the new shape first, then the old one.
+type ModeloFila = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// Distinct model names of `sid` inside `[desde_ms, hasta_ms]` for one
+/// window (m4 names tariff-less models, never anonymous blind counts): one
+/// bounded `DISTINCT` query over the owning family, so only model strings
+/// ever leave SQLite. Same family rule and trio predicate as
+/// [`suma_ventana`], so names always match counted tokens; sessions with no
+/// window row answer empty (model-less rows name nothing here).
+pub fn modelos_ventana(db: &Path, sid: &str, desde_ms: i64, hasta_ms: i64) -> Vec<String> {
+    if sid.is_empty() || !db.is_file() {
+        return Vec::new();
+    }
+    let Ok(base) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return Vec::new();
+    };
+    let vive: bool = base
+        .query_row(
+            "select exists(select 1 from message where session_id = ?1)",
+            [sid],
+            |f| f.get(0),
+        )
+        .unwrap_or(false);
+    let (tabla, rol) = if vive {
+        ("message", " and json_extract(data, '$.role') = 'assistant'")
+    } else {
+        ("session_message", " and type = 'assistant'")
+    };
+    let sql = format!(
+        "select distinct \
+          json_extract(data, '$.providerID'), json_extract(data, '$.modelID'), \
+          json_extract(data, '$.model.providerID'), json_extract(data, '$.model.id') \
+          from {tabla} where session_id = ?1{rol} \
+          and time_created >= ?2 and time_created <= ?3 \
+          and typeof(json_extract(data, '$.tokens.input')) = 'integer' \
+          and typeof(json_extract(data, '$.tokens.cache.read')) = 'integer' \
+          and typeof(json_extract(data, '$.tokens.output')) = 'integer'"
+    );
+    let mut consulta = match base.prepare(&sql) {
+        Ok(q) => q,
+        Err(_) => return Vec::new(),
+    };
+    let filas: Vec<ModeloFila> = consulta
+        .query_map(rusqlite::params![sid, desde_ms, hasta_ms], |f| {
+            Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?))
+        })
+        .map(|rs| rs.filter_map(Result::ok).collect())
+        .unwrap_or_default();
+    // Same new-then-old fallback as the JSON reader: the first hit wins.
+    let par = |proveedor: Option<String>, mid: Option<String>| match (proveedor, mid) {
+        (Some(p), Some(m)) if !p.is_empty() && !m.is_empty() => Some(format!("{p}/{m}")),
+        _ => None,
+    };
+    let mut vistos = BTreeSet::new();
+    for (prov_nuevo, id_nuevo, prov_viejo, id_viejo) in filas {
+        if let Some(modelo) = par(prov_nuevo, id_nuevo).or_else(|| par(prov_viejo, id_viejo)) {
+            vistos.insert(modelo);
+        }
+    }
+    vistos.into_iter().collect()
+}
+
 // ---------------------------------------------------------------------------
 // Incremental claude tail without row retention (PANEL-TOTALES-DISCO): the
 // offsets survive in the shared store, so a new process only parses the

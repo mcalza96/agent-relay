@@ -4,6 +4,7 @@ use super::fuentes::Fuentes;
 use super::mensajes::{AL_DUENO, DECISION};
 use super::{Medida, Ventana, SIN};
 use crate::observar::tokens::Puerto;
+use crate::pulso::countable_model;
 use relay_harness::sesiones::{entry_id, load, truthy, SessionEvent, EVENT_LOG};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,12 +26,15 @@ pub struct LectorTokens<'a> {
 /// Sums `entrada`+`salida` (and `cache` apart) of the window totals of
 /// `sids` straight through the port: one per-session total each, never the
 /// rows. Sessions without a single window row count as unread; the caller
-/// names them per PR.
+/// names them per PR. Window models collect in `modelos` (named ones only)
+/// through the bounded model aggregate, so the caller can name those
+/// without a tariff without re-reading the rows.
 fn sum_session_rows(
     lector: &LectorTokens,
     sids: &BTreeSet<String>,
     start: f64,
     end: f64,
+    modelos: &mut BTreeSet<String>,
 ) -> ((i64, i64), usize) {
     let mut es = 0i64;
     let mut cache = 0i64;
@@ -43,8 +47,26 @@ fn sum_session_rows(
             }
             None => unread += 1,
         }
+        collect_window_models(lector, sid, start, end, modelos);
     }
     ((es, cache), unread)
+}
+
+/// Collects the named window models of one session for the `sin tarifa`
+/// list: only countable names land in `modelos` (`<synthetic>` and empty
+/// never list; model-less rows never name anything).
+fn collect_window_models(
+    lector: &LectorTokens,
+    sid: &str,
+    start: f64,
+    end: f64,
+    modelos: &mut BTreeSet<String>,
+) {
+    for modelo in lector.puerto.modelos_ventana(sid, start, end) {
+        if !modelo.is_empty() && countable_model(Some(modelo.as_str())) {
+            modelos.insert(modelo);
+        }
+    }
 }
 
 /// 4. Cost per merged PR by role (METRICAS-POR-PR): every role sums the same
@@ -117,12 +139,17 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
         }
     }
     // PM/PO cost comes from the per-session window totals (never the
-    // rows): one total per session of this harness, summed by role.
+    // rows): one total per session of this harness, summed by role. Window
+    // models collect alongside for the `sin tarifa` list below, through the
+    // bounded model aggregate (never the rows).
     let (start, end) = (v.inicio.utc as f64, v.fin.utc as f64);
     let mut pm = (0i64, 0i64);
     let mut po = (0i64, 0i64);
     let mut n_pm = 0usize;
     let mut n_po = 0usize;
+    // Every named, countable model seen in the window: those without a
+    // known tariff list by name below; unattributable rows never list.
+    let mut vistos: BTreeSet<String> = BTreeSet::new();
     for entrada in &readable {
         let Some((e, c, s)) = lector.puerto.totales_ventana(&entrada.sesion, start, end) else {
             continue;
@@ -140,6 +167,7 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
             }
             _ => {}
         }
+        collect_window_models(&lector, &entrada.sesion, start, end, &mut vistos);
     }
     ajenos.extend(foreign_pm_po);
     if !ajenos.is_empty() {
@@ -170,7 +198,7 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
             partes.push(format!("{pr} sin sesiones"));
             continue;
         }
-        let ((es, cache), sin) = sum_session_rows(&lector, &sids, start, end);
+        let ((es, cache), sin) = sum_session_rows(&lector, &sids, start, end, &mut vistos);
         leidas += sids.len() - sin;
         if sin == sids.len() {
             partes.push(format!("{pr} sin lectura ({sin})"));
@@ -196,6 +224,16 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
         partes.push("po/ventana por PR: sin dato (sin muestreo en ventana)".to_string());
     } else {
         partes.push(format!("po/ventana por PR: {}", prorrateo(po)));
+    }
+    // Models seen in the window without a known tariff list by name so
+    // their tariff can be added; unattributable rows (no model) never list.
+    let sin_tarifa: Vec<String> = vistos
+        .iter()
+        .filter(|m| !f.tarifas.contains(m.as_str()))
+        .cloned()
+        .collect();
+    if !sin_tarifa.is_empty() {
+        partes.push(format!("sin tarifa: {}", sin_tarifa.join(", ")));
     }
     Medida::nueva(
         "4. Costo por PR",

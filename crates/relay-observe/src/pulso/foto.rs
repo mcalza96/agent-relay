@@ -6,8 +6,8 @@
 
 use super::sellos::merges_de_lineas;
 use super::{
-    causa_devolucion, clase_gate, dia_de, es_corrida_gate, es_entrega, es_infra, es_rojo_real,
-    mediana_val, num, p90_val, redondea3, CAUSAS,
+    causa_devolucion, clase_gate, countable_model, dia_de, es_corrida_gate, es_entrega, es_infra,
+    es_rojo_real, mediana_val, num, p90_val, redondea3, CAUSAS,
 };
 use serde_json::{json, Value};
 
@@ -222,7 +222,7 @@ fn ventana(
             std::collections::HashMap::new();
         for (_, ev) in en_ventana(&metricas, desde, hasta) {
             if let Some(m) = ev.get("modelo").and_then(Value::as_str) {
-                if !m.is_empty() {
+                if countable_model(Some(m)) && !m.is_empty() {
                     *modelos.entry(m.to_string()).or_default() += 1;
                 }
             }

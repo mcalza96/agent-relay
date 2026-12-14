@@ -268,6 +268,93 @@ fn blind_cost_without_tariff_never_zero() {
 }
 
 #[test]
+fn token_sections_skip_only_synthetic() {
+    // The reader drops only the `<synthetic>` sampler mark before any
+    // count: named rows and rows without a model still count (model None,
+    // no USD, never named downstream). The panel never sees synthetic rows.
+    let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
+    let mut p = base(ahora, hoy);
+    p["precios"] = json!({"m-x": {"entrada": 1.0, "cache": 1.0, "salida": 1.0}});
+    p["tokens_ausente"] = json!(false);
+    p["tokens_desde"] = json!(hoy);
+    p["tokens"] = json!([
+        [1_006_000.0, fila_tokens("dev", None, Some("m-x"), 10, 0, 0)],
+        [
+            1_006_000.0,
+            fila_tokens("pm", Some("PM-a"), Some("<synthetic>"), 50, 5, 5)
+        ],
+        [1_006_000.0, fila_tokens("pm", Some("PM-a"), None, 9, 0, 0)],
+        [
+            1_006_000.0,
+            fila_tokens("pm", Some("PM-a"), Some("m-y"), 50, 5, 5)
+        ],
+    ]);
+    let s = tokens::seccion_tokens(&p);
+    // The named models remain plus one model-less row; the synthetic row
+    // adds no count anywhere.
+    let filas = s["roles"].as_array().unwrap();
+    let mut modelos: Vec<String> = filas
+        .iter()
+        .map(|f| match f.get("modelo") {
+            None | Some(Value::Null) => "None".to_string(),
+            Some(Value::String(m)) => m.clone(),
+            Some(otro) => otro.to_string(),
+        })
+        .collect();
+    modelos.sort();
+    modelos.dedup();
+    assert_eq!(modelos, vec!["None", "m-x", "m-y"], "{filas:?}");
+    assert!(
+        !filas
+            .iter()
+            .any(|f| f.get("modelo").and_then(Value::as_str) == Some("<synthetic>")),
+        "{filas:?}"
+    );
+    // The tariffed row carries cost; the tariff-less named row and the
+    // model-less one carry tokens without USD.
+    let mx = filas
+        .iter()
+        .find(|f| f.get("modelo").and_then(Value::as_str) == Some("m-x"))
+        .unwrap();
+    assert!(mx["mes"]["costo_usd"].as_f64().is_some(), "{filas:?}");
+    let my = filas
+        .iter()
+        .find(|f| f.get("modelo").and_then(Value::as_str) == Some("m-y"))
+        .unwrap();
+    assert_eq!(my["mes"]["tokens"], 60);
+    assert_eq!(my["mes"]["costo_usd"], Value::Null);
+    let sin: Vec<&Value> = filas
+        .iter()
+        .filter(|f| f.get("modelo").is_none_or(Value::is_null))
+        .collect();
+    assert_eq!(sin.len(), 1, "{filas:?}");
+    assert_eq!(sin[0]["mes"]["tokens"], 9);
+    assert_eq!(sin[0]["mes"]["costo_usd"], Value::Null);
+    assert_eq!(s["devs"]["hoy"]["por_modelo"]["m-x"]["total"], 10);
+}
+
+#[test]
+fn pm_row_without_model_still_counts_today_and_month() {
+    // A PM row without a model but with tokens keeps adding to the today
+    // and month totals (model None, no USD): dropping it undercounted the
+    // month by billions in the live panel.
+    let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
+    let mut p = base(ahora, hoy);
+    p["tokens_ausente"] = json!(false);
+    p["tokens_desde"] = json!(hoy);
+    p["tokens"] = json!([[1_006_000.0, fila_tokens("pm", Some("PM-a"), None, 7, 0, 0),]]);
+    let s = tokens::seccion_tokens(&p);
+    let filas = s["roles"].as_array().unwrap();
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    let fila = &filas[0];
+    assert!(fila.get("modelo").is_none_or(Value::is_null), "{fila:?}");
+    assert_eq!(fila["hoy"]["tokens"], 7);
+    assert_eq!(fila["mes"]["tokens"], 7);
+    assert_eq!(fila["hoy"]["costo_usd"], Value::Null);
+    assert_eq!(fila["mes"]["costo_usd"], Value::Null);
+}
+
+#[test]
 fn clock_delay_levels_and_empty_clock_listed() {
     let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
     let mut p = base(ahora, hoy);

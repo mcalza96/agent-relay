@@ -377,3 +377,32 @@ fn suma_ventana_is_exact_per_session() {
     );
     assert!(suma_ventana(&dir.path().join("falta.db"), "ses-pm", 0, 1).is_none());
 }
+
+/// The window model list matches the window sum: distinct models of the
+/// counted rows only (the token-less row names nothing, the new tables
+/// answer for sessions living there), empty without a window row.
+#[test]
+fn modelos_ventana_names_the_window_without_the_rows() {
+    use relay_harness::fuente_tokens::modelos_ventana;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("opencode.db");
+    seed_opencode(&db);
+    assert_eq!(
+        modelos_ventana(&db, "ses-pm", 0, 2_000_000_000_000),
+        vec![
+            "opencode-go/m-dos".to_string(),
+            "opencode-go/m-uno".to_string()
+        ]
+    );
+    assert_eq!(
+        modelos_ventana(&db, "ses-pm", 1_000_000_100_000, 2_000_000_000_000),
+        vec!["opencode-go/m-dos".to_string()]
+    );
+    assert!(modelos_ventana(&db, "ses-pm", 0, 999).is_empty());
+    assert!(modelos_ventana(&db, "ses-nadie", 0, 2_000_000_000_000).is_empty());
+    assert_eq!(
+        modelos_ventana(&db, "ses-nueva", 0, 2_000_000_000_000),
+        vec!["openai/m-tres".to_string()]
+    );
+    assert!(modelos_ventana(&dir.path().join("falta.db"), "ses-pm", 0, 1).is_empty());
+}

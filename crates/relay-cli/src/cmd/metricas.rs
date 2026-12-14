@@ -56,10 +56,11 @@ impl Gh for GhCli {
 /// The token port behind the harness adapter (METRICAS-POR-PR): per-session
 /// window totals come from one bounded `json_extract` aggregate query each
 /// (exact, read-only; only matching rows ever leave SQLite), so m4 reads
-/// per-session totals instead of the full history. A missing or unreadable
-/// store reads as no data (the measure says `sin dato`, it never
-/// estimates). Sessions of another harness are refused here too: the core
-/// names them.
+/// per-session totals instead of the full history. Window model names come
+/// from one bounded `DISTINCT` query each, for the `sin tarifa` list. A
+/// missing or unreadable store reads as no data (the measure says `sin
+/// dato`, it never estimates). Sessions of another harness are refused
+/// here too: the core names them.
 struct PuertoTokens {
     tienda: Option<Opencode>,
 }
@@ -79,6 +80,15 @@ impl Puerto for PuertoTokens {
         #[allow(clippy::cast_possible_truncation)]
         let (desde_ms, hasta_ms) = ((desde_s * 1000.0) as i64, (hasta_s * 1000.0) as i64);
         relay_harness::fuente_tokens::suma_ventana(tienda.ruta(), sid, desde_ms, hasta_ms)
+    }
+
+    fn modelos_ventana(&self, sid: &str, desde_s: f64, hasta_s: f64) -> Vec<String> {
+        let Some(tienda) = self.tienda.as_ref() else {
+            return Vec::new();
+        };
+        #[allow(clippy::cast_possible_truncation)]
+        let (desde_ms, hasta_ms) = ((desde_s * 1000.0) as i64, (hasta_s * 1000.0) as i64);
+        relay_harness::fuente_tokens::modelos_ventana(tienda.ruta(), sid, desde_ms, hasta_ms)
     }
 
     fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {

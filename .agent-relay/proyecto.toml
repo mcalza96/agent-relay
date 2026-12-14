@@ -257,6 +257,14 @@ entrada = 4.0
 cache = 0.20
 salida = 20.0
 
+# Source: https://www.anthropic.com/pricing (same table as claude-opus-5-5):
+# Sonnet 5.5 is $2 / 1M input, $0.10 / 1M cache read, $10 / 1M output.
+# Like Opus, cache writes count in the input bucket, so no fourth key.
+[precios.claude-sonnet-5-5]
+entrada = 2.0
+cache = 0.10
+salida = 10.0
+
 # REGLAS-COMO-TESTS fase 1 + TOPES-POR-COHESION: registro único. El lector es
 # el lector de reglas del contrato; la enseñanza de la frontera y el rechazo salen de aquí.
 [[regla]]

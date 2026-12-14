@@ -34,8 +34,10 @@ fn costo_conocido(f: &Value, ventana: &str) -> Option<f64> {
     f.get(ventana)?.get("costo_usd")?.as_f64()
 }
 
-/// USD cell: the known sum; `sin tarifa` with tokens but no price; `ciego`
-/// without a readable row; `—` without activity in the window.
+/// USD cell: the known sum; `sin tarifa: <models>` with tokens but no
+/// price (named so their tariff can be added, never an anonymous figure);
+/// `sin tarifa` when no model is attributable; `ciego` without a readable
+/// row; `—` without activity in the window.
 fn celda_usd(filas: &[&Value], ventana: &str) -> String {
     if filas.is_empty() || filas.iter().all(|f| es_ciega(f)) {
         return "ciego".to_string();
@@ -51,10 +53,30 @@ fn celda_usd(filas: &[&Value], ventana: &str) -> String {
     if alguno {
         return format!("${}", format_num(&Value::from(total)));
     }
-    if filas.iter().any(|f| tokens_num(f, ventana).is_some()) {
-        return "sin tarifa".to_string();
+    let models = models_without_tariff(filas, ventana);
+    if models.is_empty() {
+        if filas.iter().any(|f| tokens_num(f, ventana).is_some()) {
+            return "sin tarifa".to_string();
+        }
+        return "—".to_string();
     }
-    "—".to_string()
+    format!("sin tarifa: {}", models.join(", "))
+}
+
+/// Sorted distinct models of rows with usage but no known cost in
+/// `ventana`: tariff-less, always named, never an anonymous token count.
+/// Rows without a model carry `modelo` null and never list here.
+fn models_without_tariff(filas: &[&Value], ventana: &str) -> Vec<String> {
+    let mut models: Vec<String> = filas
+        .iter()
+        .filter(|f| tokens_num(f, ventana).is_some() && costo_conocido(f, ventana).is_none())
+        .filter_map(|f| f.get("modelo").and_then(Value::as_str))
+        .filter(|m| !m.is_empty() && *m != "<synthetic>" && *m != "None")
+        .map(str::to_string)
+        .collect();
+    models.sort();
+    models.dedup();
+    models
 }
 
 /// `(parcial: …)` names how many total rows are blind or tariff-less;
@@ -201,8 +223,9 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
                             .filter(|f| tiene_datos(f))
                             .filter_map(|f| f.get("modelo").and_then(Value::as_str))
                             // `<synthetic>` is a sampler mark, not a model:
-                            // it never names the detail.
-                            .filter(|s| !s.is_empty() && *s != "<synthetic>")
+                            // it never names the detail. Model-less rows
+                            // carry null and show as untagged.
+                            .filter(|s| !s.is_empty() && *s != "<synthetic>" && *s != "None")
                             .collect();
                         modelos.sort_unstable();
                         modelos.dedup();
@@ -254,15 +277,7 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
                 ("USD mes".to_string(), celda_usd(&detalle, "mes")),
             ]);
         }
-        let ciegos: f64 = filas
-            .iter()
-            .map(|f| {
-                f.get("mes")
-                    .and_then(|m| m.get("ciego_tokens"))
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0)
-            })
-            .sum();
+        let sin_mes = models_without_tariff(&todas, "mes");
         let parcial_mes = {
             let n_ciegas = filas.iter().filter(|f| es_ciega(f)).count();
             let n_sin = filas
@@ -286,12 +301,12 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             ("rol".to_string(), "TOTAL".to_string()),
             (
                 "detalle".to_string(),
-                if ciegos != 0.0 {
-                    // What the count is: tokens whose model has no tariff,
-                    // so their USD stays blind (they still add up above).
-                    format!("{ciegos} tokens sin tarifa")
-                } else {
+                if sin_mes.is_empty() {
                     String::new()
+                } else {
+                    // No anonymous blind figure: the models without tariff
+                    // are named so their tariff can be added.
+                    format!("sin tarifa: {}", sin_mes.join(", "))
                 },
             ),
             (
