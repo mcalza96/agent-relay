@@ -6,7 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
-use relay_engine::aprobar::{aprobar, Aprobacion};
+use relay_engine::aprobar::{aprobar, sin_pr_registrada, Aprobacion};
 use relay_engine::firmante::{Adapter, Firmante, Sistema};
 use relay_git::arbol::GitCli;
 use serde_json::{json, Value};
@@ -298,6 +298,36 @@ fn without_the_flag_the_missing_preview_notice_names_the_line_command() {
     // reader (row first, live file for the gap).
     let r: Value = relay_log::receipt_at(&c.root, "T-1").expect("receipt");
     assert!(r.get("preview").is_none(), "{r}");
+}
+
+/// APROBAR-DICE-POR-QUE: firmar una PR sin pedidos no calla ni falla: la
+/// fila trae `merge_auto.no-encolado` con motivo y acción exacta, y los
+/// datos de la firma (por, fecha) quedan en la fila aunque nada se encole.
+#[test]
+fn without_requests_the_signed_row_says_why_nothing_queued() {
+    let c = caso();
+    // Sin delivery: el pedido existe en el registro pero sin PR registrada.
+    let fila = firmar(&c, "claude", None, false).unwrap();
+    assert!(fila["por"].is_string(), "{fila}");
+    assert!(fila["fecha"].is_string(), "{fila}");
+    assert_eq!(fila["merge_auto"]["estado"], "no-encolado", "{fila}");
+    assert_eq!(fila["merge_auto"]["codigo"], "pr-sin-pedidos", "{fila}");
+    assert!(
+        fila["merge_auto"]["motivo"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("no tiene pedidos"),
+        "{fila}"
+    );
+    let accion = fila["merge_auto"]["accion"].as_str().unwrap_or_default();
+    assert!(accion.contains("registrar-pr"), "{accion}");
+    assert!(accion.contains("--pedido <id>"), "{accion}");
+    assert!(accion.contains("--pr 7"), "{accion}");
+    assert!(accion.contains(SHA), "{accion}");
+    // Sin pedidos no hay evento que guardar: la firma vive en la fila y el
+    // CLI sale distinto de cero con `sin_pr_registrada`.
+    assert!(filas(&c).is_empty());
+    assert!(sin_pr_registrada(&fila));
 }
 
 /// Was `test_merge_auto_robusto::AvisoSinPreviewTest::test_con_preview_sin_po_sigue_sin_aviso_de_preview`:

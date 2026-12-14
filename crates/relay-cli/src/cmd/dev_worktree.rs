@@ -152,7 +152,10 @@ pub(crate) fn resumir(valor: Value, root: &Path) -> Value {
     }
     for (k, sub) in [
         ("preview", &["pid", "puerto", "port", "sha", "cwd"][..]),
-        ("merge_auto", &["estado", "motivo", "aviso"][..]),
+        (
+            "merge_auto",
+            &["estado", "motivo", "aviso", "accion", "codigo"][..],
+        ),
     ] {
         if let Some(v) = corto.get(k).filter(|v| v.is_object()) {
             let recorte = solo(v, sub);

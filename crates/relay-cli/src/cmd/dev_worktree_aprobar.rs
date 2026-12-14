@@ -11,6 +11,7 @@ use relay_engine::decision_dueno::{exigir_decision_dueno, Exigencia};
 use relay_engine::firmante::{adapters, dir_adapters, Firmante, SistemaReal};
 use relay_git::arbol::GitCli;
 use relay_git::github::GhCli;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 fn falla(e: &str) -> i32 {
@@ -31,14 +32,32 @@ pub fn run(args: &[String]) -> i32 {
     };
     match ejecutar(args, &root) {
         Ok(fila) => {
+            let codigo = codigo_salida(&fila);
+            let pr = fila.get("pr").cloned().unwrap_or(Value::Null);
             if flag_present(args, "--completo") {
                 println!("{fila}");
             } else {
                 println!("{}", crate::dev_worktree::resumir(fila, Path::new(&root)));
             }
-            0
+            if codigo != 0 {
+                eprintln!(
+                    "aprobar: firma guardada pero la PR {pr} no tiene head registrado; \
+                     no se encola (ver merge_auto.accion)"
+                );
+            }
+            codigo
         }
         Err(e) => falla(&e),
+    }
+}
+
+/// Exit code of a signed row: 1 when the merge stayed unqueued for lack of
+/// a PR registration (the signature is saved and printed anyway), else 0.
+fn codigo_salida(fila: &Value) -> i32 {
+    if relay_engine::aprobar::sin_pr_registrada(fila) {
+        1
+    } else {
+        0
     }
 }
 
@@ -90,4 +109,38 @@ fn ejecutar(args: &[String], root: &Path) -> Result<serde_json::Value, String> {
         forja: &GhCli,
         relay: &relay,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::codigo_salida;
+    use relay_engine::merge_auto::NoEncolado;
+    use serde_json::json;
+
+    #[test]
+    fn el_codigo_es_distinto_de_cero_solo_sin_pr_registrada() {
+        assert_eq!(codigo_salida(&json!({})), 0);
+        assert_eq!(
+            codigo_salida(&json!({"merge_auto": {"estado": "merge-encolado"}})),
+            0
+        );
+        assert_eq!(
+            codigo_salida(
+                &json!({"merge_auto": {"estado": "no-encolado", "codigo": NoEncolado::ROJA_OTRA}})
+            ),
+            0
+        );
+        assert_eq!(
+            codigo_salida(
+                &json!({"merge_auto": {"estado": "no-encolado", "codigo": NoEncolado::SIN_PR}})
+            ),
+            1
+        );
+        assert_eq!(
+            codigo_salida(
+                &json!({"merge_auto": {"estado": "no-encolado", "codigo": NoEncolado::SIN_PEDIDOS}})
+            ),
+            1
+        );
+    }
 }

@@ -403,7 +403,7 @@ fn merge_readers_answer_from_base_rows() {
 #[test]
 fn merge_si_cumple_reads_the_head_from_a_base_row() {
     use relay_core::testkit::github::FalsoGitHub;
-    use relay_engine::merge_auto::{merge_si_cumple, Auto, Resultado};
+    use relay_engine::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
     use relay_git::arbol::GitCli;
 
     let d = tempfile::tempdir().unwrap();
@@ -450,7 +450,10 @@ fn merge_si_cumple_reads_the_head_from_a_base_row() {
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap();
-    assert!(matches!(r, Some(Resultado::Pendiente(_))), "{r:?}");
+    assert!(
+        matches!(r, Veredicto::Procede(Resultado::Pendiente(_))),
+        "{r:?}"
+    );
 }
 
 /// Item 6: `mergear --pr` resolves and queues from base rows alone.

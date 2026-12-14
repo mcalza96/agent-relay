@@ -413,17 +413,25 @@ fn la_firma_de_otro_head_no_reencola() {
 }
 
 #[test]
-fn un_rojo_por_tests_no_se_reencola() {
+fn un_rojo_por_tests_no_se_reencola_pero_dice_por_que() {
     let c = caso_firma();
-    escribir_fila(
-        &c,
-        "G-1",
-        1,
-        "rojo",
-        json!({"detalle": "rojo · tests fallidos: test_x"}),
-    );
+    let detalle = "rojo · tests fallidos: test_x";
+    escribir_fila(&c, "G-1", 1, "rojo", json!({"detalle": detalle}));
     let fila = firmar(&c, &c.head).unwrap();
-    assert!(fila.get("merge_auto").is_none(), "{fila}");
+    // RojaOtra lleva su motivo: el detalle de la fila roja, no un silencio.
+    assert_eq!(fila["merge_auto"]["estado"], "no-encolado", "{fila}");
+    assert_eq!(fila["merge_auto"]["codigo"], "roja-otra", "{fila}");
+    assert_eq!(fila["merge_auto"]["motivo"], json!(detalle), "{fila}");
+    assert!(
+        fila["merge_auto"]["accion"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("G-1"),
+        "{fila}"
+    );
+    // La firma se guarda igual aunque la cola no se mueva.
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    assert_eq!(relay_log::firmas(&base).unwrap().len(), 1);
     let filas = filas_cola(&c);
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].estado, "rojo");
