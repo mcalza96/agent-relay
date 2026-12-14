@@ -81,7 +81,9 @@ pub fn retirar_linea(
 }
 
 /// `branch_guard.delete_branch_if_free` without the receipt guard (lines
-/// never passed one): another checkout keeps the branch.
+/// never passed one): another checkout keeps the branch, and a tip that
+/// lives only locally (outside `origin/main` and every other remote ref)
+/// is never deleted.
 fn borrar_rama_si_libre(
     git: &GitCli,
     repo: &Path,
@@ -94,6 +96,13 @@ fn borrar_rama_si_libre(
         .map_err(|e| e.to_string())?;
     if let Some(ajeno) = crate::retiro::guardia_porcelana(&porcelana, referencia, Some(excluir)) {
         eprintln!("no se borra {referencia}: sigue en checkout en {ajeno}");
+        return Ok(());
+    }
+    if !relay_git::punta_a_salvo(git, repo, tip) {
+        eprintln!(
+            "no se borra {referencia} (tip {tip}): el tip no está en origin/main ni en \
+             ninguna rama remota; se conserva la rama"
+        );
         return Ok(());
     }
     git.correr(repo, &["update-ref", "-d", referencia, tip])

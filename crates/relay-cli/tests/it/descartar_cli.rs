@@ -99,12 +99,16 @@ fn a_pending_request_with_a_stub_receipt_leaves_it_terminal() {
 /// `descartado` with the launch identity; idempotent; a launched stub
 /// without commit is retired the same way.
 #[test]
-fn without_a_delivery_the_worktree_and_branch_go_and_the_receipt_says_discarded() {
+fn without_a_delivery_the_worktree_goes_and_the_local_branch_stays() {
     let m = Mundo::nuevo();
     let (code, v, err) = m.descartar(ID, "rojo-dev");
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "descartado");
-    assert!(!m.dir.exists() && !m.rama());
+    assert!(!m.dir.exists() && m.rama(), "a local-only tip keeps its branch");
+    assert_eq!(
+        v["ramas_conservadas"],
+        json!([format!("refs/heads/dev/{ID}")])
+    );
     let recibo = m.recibo();
     assert_eq!(recibo["status"], "descartado");
     assert_eq!(recibo["causa"], "rojo-dev");
@@ -123,7 +127,7 @@ fn without_a_delivery_the_worktree_and_branch_go_and_the_receipt_says_discarded(
     assert_eq!(code, 0, "{err}");
     assert_eq!(stub.recibo()["status"], "descartado");
     assert_eq!(stub.recibo()["causa"], "alcance-partido");
-    assert!(!stub.dir.exists() && !stub.rama());
+    assert!(!stub.dir.exists() && stub.rama(), "a local-only tip keeps its branch");
 }
 
 /// Was `test_con_sesion_ocupada_se_rechaza_sin_tocar_nada` and
@@ -163,7 +167,11 @@ fn a_delivery_is_retired_over_its_commit() {
     let (code, v, err) = m.descartar(ID, "choque-pr");
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "descartado");
-    assert!(!m.dir.exists() && !m.rama());
+    assert!(!m.dir.exists() && m.rama(), "a local-only tip keeps its branch");
+    assert_eq!(
+        v["ramas_conservadas"],
+        json!([format!("refs/heads/dev/{ID}")])
+    );
     let recibo = m.recibo();
     assert_eq!(
         (recibo["commit"].as_str(), recibo["causa"].as_str()),
@@ -490,7 +498,7 @@ fn detener_is_native_and_discards_a_stopped_dev() {
     ]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["status"], "descartado");
-    assert!(!m.dir.exists() && !m.rama());
+    assert!(!m.dir.exists() && m.rama(), "a local-only tip keeps its branch");
 }
 
 /// The exact usage refusing `descartar` without a closed cause.

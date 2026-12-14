@@ -145,7 +145,7 @@ fn the_requests_integra_is_reverted_and_the_line_diff_is_clean() {
     let asunto = correr(&m.app, "git", &["log", "--format=%s", "-n", "1", "pm/x"]);
     assert!(asunto.contains("Revierte integra"), "{asunto}");
     assert_eq!(correr(&m.app, "git", &["diff", "main", "pm/x"]), "");
-    assert!(!m.dir.exists() && !m.rama());
+    assert!(!m.dir.exists() && m.rama(), "a local-only tip keeps its branch");
 }
 
 /// Was `test_revert_en_conflicto_aborta_linea_intacta_y_avisa`.
