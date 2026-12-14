@@ -18,7 +18,10 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("uso: relay dev_worktree mergear <root> (--pedido ID | --pr N)");
         return 2;
     };
-    let root = std::fs::canonicalize(&root).unwrap_or_else(|_| PathBuf::from(&root));
+    let root = match relay_core::inbox::require_inbox(Path::new(&root)) {
+        Ok(buzon) => buzon,
+        Err(e) => return falla(&e),
+    };
     let pr = match flag(args, "--pr").map(str::parse::<u64>) {
         None => None,
         Some(Ok(n)) => Some(n),
@@ -75,9 +78,6 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 fn falla(e: &str) -> i32 {
-    eprintln!(
-        "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
-         conserva el error completo (sin ocultarlo con tail)."
-    );
+    eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
     2
 }

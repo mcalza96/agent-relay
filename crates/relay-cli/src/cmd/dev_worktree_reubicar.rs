@@ -229,7 +229,13 @@ pub fn run(args: &[String]) -> i32 {
         (_, true) => Modo::Abortar,
         _ => Modo::Empezar,
     };
-    let root = std::path::absolute(root).unwrap_or_else(|_| PathBuf::from(root));
+    let root = match relay_core::inbox::require_inbox(Path::new(root)) {
+        Ok(buzon) => buzon,
+        Err(e) => {
+            eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
+            return 2;
+        }
+    };
     match reubicar(&root, id, modo, &GitCli) {
         Ok(v) if args.iter().any(|a| a == "--completo") => {
             println!("{v}");
@@ -240,10 +246,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!(
-                "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
-                 conserva el error completo (sin ocultarlo con tail)."
-            );
+            eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
             2
         }
     }

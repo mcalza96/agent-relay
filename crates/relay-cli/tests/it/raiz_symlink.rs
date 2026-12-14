@@ -27,8 +27,11 @@ fn symlinked_relay_finds_the_skill_root() {
     std::fs::create_dir_all(&enlace_dir).unwrap();
     let enlace = enlace_dir.join("relay");
     std::os::unix::fs::symlink(&copia, &enlace).unwrap();
-    // Inbox fixture: po and tecnica share the "claude" mailbox.
+    // Inbox fixture: po and tecnica share the "claude" mailbox. Es buzón
+    // válido (ROOT-INBOX-UNICO): con solo `.agent-relay/` el root ya no
+    // llega a la comprobación de identidad.
     let root = base.join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
     std::fs::create_dir_all(root.join(".agent-relay")).unwrap();
     std::fs::write(
         root.join(".agent-relay/proyecto.toml"),
