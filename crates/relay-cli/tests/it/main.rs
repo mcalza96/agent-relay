@@ -44,6 +44,7 @@ mod inbox_re_sin_sesion;
 mod inbox_sondeo_cli;
 mod lanzables_cli;
 mod lanzar_retry_cli;
+mod lectura_cli;
 mod linea_cerrar_cli;
 mod linea_descartar_cli;
 mod log_consultas;
