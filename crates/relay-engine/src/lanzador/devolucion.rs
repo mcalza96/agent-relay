@@ -5,6 +5,7 @@
 //! campo, se completa desde el último evento `Devuelto` del pedido. La más
 //! reciente primero (por `created`, desempate por id).
 
+use relay_core::json::texto;
 use serde_json::Value;
 use std::path::Path;
 
@@ -17,10 +18,6 @@ pub struct Devolucion {
     pub fecha: String,
     pub motivo: String,
     pub sha: String,
-}
-
-fn texto<'a>(v: &'a Value, clave: &str) -> &'a str {
-    v.get(clave).and_then(Value::as_str).unwrap_or("")
 }
 
 /// Último evento `Devuelto` de `pid`: (actor, fecha, motivo).
