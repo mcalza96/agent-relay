@@ -273,7 +273,8 @@ pub(crate) fn superseder(
     let _ = std::fs::remove_file(qdir(root).join(format!("{pid}.json.blocked")));
     // The transition frees what the request owned, as `entregar` does: a
     // superseded worktree has nobody left to work in it (RESOURCES-LIFECYCLE).
-    crate::recursos::on_superseded(root, pid, &relay_git::arbol::GitCli);
+    let puerto = crate::recursos::puerto_real(root);
+    crate::recursos::on_superseded(root, pid, &relay_git::arbol::GitCli, Some(&puerto));
     Ok(())
 }
 

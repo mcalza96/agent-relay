@@ -80,6 +80,11 @@ impl Regla for Reanudar<'_> {
             .or_else(|| entry.get("session"))
             .cloned()
             .unwrap_or(Value::Null);
+        let harness = entry
+            .get("harness")
+            .or_else(|| datos.get("harness"))
+            .cloned()
+            .unwrap_or(Value::Null);
         let datos_min = json!({
             "status": datos.get("status"), "commit": datos.get("commit"),
             "resume_enviado": datos.get("resume_enviado"), "espera": datos.get("espera"),
@@ -92,7 +97,7 @@ impl Regla for Reanudar<'_> {
             vivo: self
                 .mundo
                 .borrow()
-                .sesion_viva(&json!({ "session": sesion })),
+                .sesion_viva(&json!({ "session": sesion, "harness": harness })),
             inicio,
             ahora: ctx.ahora,
             tope_s: self.mundo.borrow().tope_detenido_s(proyecto),

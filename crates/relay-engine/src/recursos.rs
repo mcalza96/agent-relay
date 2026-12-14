@@ -284,14 +284,26 @@ pub fn low_disk_line(free_gb: f64, min_gb: f64) -> String {
     )
 }
 
-/// Is a session alive? A numeric session is a pid, probed with a zero
-/// signal; a named harness session (`ses_…`) cannot be probed here, so it
-/// counts as alive (fail closed). No session is not alive.
-#[must_use]
-pub fn session_alive(session: Option<&Value>) -> bool {
-    crate::reacciones::sesion_viva(session, |pid| {
-        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
-    })
+/// The harness could not be asked whether the session runs: the worktree
+/// is kept fail-closed and this is the recorded reason.
+pub const HARNESS_NO_CONSULTABLE: &str = "harness no consultable";
+
+/// The harness runs this session right now: the worktree is kept and this
+/// is the recorded reason.
+pub const SESION_EN_CURSO: &str = "live session in the worktree";
+
+/// The production port for retiring `root`'s worktree: the opencode store
+/// of this machine behind the launcher's `Puerto` vocabulary. Production
+/// callers pass it to the effects below; tests pass their own port.
+pub fn puerto_real(root: &Path) -> crate::lanzador::encolar::PuertoOpencode {
+    crate::lanzador::encolar::PuertoOpencode {
+        root: root.to_path_buf(),
+        opencode: relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema),
+    }
+}
+
+fn pid_vivo_real(pid: i32) -> bool {
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
 }
 
 /// Does the branch hold commits neither pushed nor integrated? The tip past
@@ -488,13 +500,32 @@ fn entry_and_receipt(root: &Path, id: &str, git: &dyn Git) -> Option<(Value, Val
 /// anymore, and the disk guard already stopped the launcher twice); tracked
 /// files and commits stay. A live session keeps everything, as before.
 /// Never fails: the receipt is already written, the effect is best-effort.
-pub fn on_delivered(root: &Path, id: &str, git: &dyn Git) -> Value {
+/// `puerto` is the harness port to ask (`None` answers nothing, so a
+/// named session reads `NoConsultable`); production passes
+/// `puerto_real(root)`.
+pub fn on_delivered(
+    root: &Path,
+    id: &str,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+) -> Value {
     let Some((entry, _)) = entry_and_receipt(root, id, git) else {
         return json!({"freed": [], "kept": "no launch entry"});
     };
-    if session_alive(entry.get("session")) {
-        return json!({"freed": [], "kept": "live session in the worktree"});
-    };
+    match crate::reacciones::viveza(
+        entry.get("session"),
+        entry.get("harness").and_then(Value::as_str),
+        puerto,
+        pid_vivo_real,
+    ) {
+        crate::reacciones::Viveza::Viva => {
+            return json!({"freed": [], "kept": SESION_EN_CURSO});
+        }
+        crate::reacciones::Viveza::NoConsultable => {
+            return json!({"freed": [], "kept": HARNESS_NO_CONSULTABLE});
+        }
+        crate::reacciones::Viveza::Muerta => {}
+    }
     let project = PathBuf::from(text(&entry, "project"));
     let dir = PathBuf::from(text(&entry, "directory"));
     let pids = terminate_under(&dir);
@@ -634,21 +665,37 @@ fn outcome_line(id: &str, out: &Value) -> Option<String> {
 /// Kept worktrees still lose their declared `build_dirs` first,
 /// best-effort. Removal goes through `relay_git::worktree::remove`, the
 /// one retirement primitive — no second path.
-pub fn on_terminal(root: &Path, id: &str, git: &dyn Git) -> Value {
+pub fn on_terminal(
+    root: &Path,
+    id: &str,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+) -> Value {
     let Some((entry, receipt)) = entry_and_receipt(root, id, git) else {
         return json!({"freed": [], "kept": "no launch entry"});
     };
     let project = PathBuf::from(text(&entry, "project"));
     let dir = PathBuf::from(text(&entry, "directory"));
-    if session_alive(entry.get("session")) {
-        // A live session keeps the worktree, but build output is regenerable:
-        // it goes first, best-effort, and never fails the transition.
-        let build = on_pr_registered(&project, &dir);
-        let mut freed = Vec::new();
-        if !build.is_empty() {
-            freed.push("build_dirs");
+    match crate::reacciones::viveza(
+        entry.get("session"),
+        entry.get("harness").and_then(Value::as_str),
+        puerto,
+        pid_vivo_real,
+    ) {
+        crate::reacciones::Viveza::Viva => {
+            // A live session keeps the worktree, but build output is regenerable:
+            // it goes first, best-effort, and never fails the transition.
+            let build = on_pr_registered(&project, &dir);
+            let mut freed = Vec::new();
+            if !build.is_empty() {
+                freed.push("build_dirs");
+            }
+            return json!({"freed": freed, "kept": SESION_EN_CURSO});
         }
-        return json!({"freed": freed, "kept": "live session in the worktree"});
+        crate::reacciones::Viveza::NoConsultable => {
+            return json!({"freed": [], "kept": HARNESS_NO_CONSULTABLE});
+        }
+        crate::reacciones::Viveza::Muerta => {}
     }
     let branch = text(&entry, "branch").to_string();
     let base = text(&receipt, "base").to_string();
@@ -710,8 +757,13 @@ pub fn on_terminal(root: &Path, id: &str, git: &dyn Git) -> Value {
 
 /// The `superseded` name callers already use (`entregar`, the launcher
 /// supersede): the same terminal effect, now for every final state.
-pub fn on_superseded(root: &Path, id: &str, git: &dyn Git) -> Value {
-    on_terminal(root, id, git)
+pub fn on_superseded(
+    root: &Path,
+    id: &str,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+) -> Value {
+    on_terminal(root, id, git, puerto)
 }
 
 /// One worktree the sweep sees.
@@ -843,7 +895,11 @@ pub fn plan_sweep(
 /// kept reason is not reported again on the next ticks (see
 /// [`KeptMemory`]). Unreadable receipts reconcile nothing: absence must
 /// never read as final (the sweep's fail-closed rule, same reader).
-pub fn reconcile_terminal(root: &Path, git: &dyn Git) -> Vec<String> {
+pub fn reconcile_terminal(
+    root: &Path,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+) -> Vec<String> {
     let Ok(recibos) = receipts_by_id_legible(root) else {
         return Vec::new();
     };
@@ -857,7 +913,7 @@ pub fn reconcile_terminal(root: &Path, git: &dyn Git) -> Vec<String> {
         if dir.is_empty() || !Path::new(dir).is_dir() {
             continue;
         }
-        let out = on_terminal(root, &id, git);
+        let out = on_terminal(root, &id, git, puerto);
         if let Some(line) = memoria.informa(&id, &out) {
             lines.push(line);
         }
@@ -901,9 +957,11 @@ fn ids_con_entrada_final(
 /// receipt already judged it, a final launch entry proves the launch
 /// ended without one. Neither is the fresh dev's open entry.
 #[derive(Clone, Copy)]
-struct OrphanProof {
+struct OrphanProof<'a> {
     receipt_final: bool,
     launch_final: bool,
+    harness: Option<&'a str>,
+    puerto: Option<&'a dyn crate::lanzador::encolar::Puerto>,
 }
 
 /// Retires one orphan worktree from its marker/receipt fields, under the
@@ -923,13 +981,19 @@ fn retire_orphan(
     branch: &str,
     base: &str,
     session: Option<&Value>,
-    proof: OrphanProof,
+    proof: OrphanProof<'_>,
 ) -> Value {
     if matches!(session, None | Some(Value::Null)) {
         return json!({"freed": [], "kept": "session unknown in the worktree marker"});
     }
-    if session_alive(session) {
-        return json!({"freed": [], "kept": "live session in the worktree"});
+    match crate::reacciones::viveza(session, proof.harness, proof.puerto, pid_vivo_real) {
+        crate::reacciones::Viveza::Viva => {
+            return json!({"freed": [], "kept": SESION_EN_CURSO});
+        }
+        crate::reacciones::Viveza::NoConsultable => {
+            return json!({"freed": [], "kept": HARNESS_NO_CONSULTABLE});
+        }
+        crate::reacciones::Viveza::Muerta => {}
     }
     if crate::delivery::dirty(git, dir).is_err() {
         return json!({"freed": [], "kept": "uncommitted changes in the worktree"});
@@ -1005,7 +1069,12 @@ fn retire_orphan(
 /// answer an empty map, so every worktree looked receipt-less — and a
 /// dev launched moments earlier, still at its base tip (= main), was
 /// swept and had its processes terminated.
-pub fn sweep_orphans(root: &Path, project: &Path, git: &dyn Git) -> Vec<String> {
+pub fn sweep_orphans(
+    root: &Path,
+    project: &Path,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+) -> Vec<String> {
     let nombre = project
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1061,6 +1130,8 @@ pub fn sweep_orphans(root: &Path, project: &Path, git: &dyn Git) -> Vec<String> 
                 OrphanProof {
                     receipt_final: false,
                     launch_final: finales_lanzamiento.contains(&id),
+                    harness: marker.get("harness").and_then(Value::as_str),
+                    puerto,
                 },
             );
             if let Some(line) = memoria.informa(&id, &out) {
@@ -1072,7 +1143,7 @@ pub fn sweep_orphans(root: &Path, project: &Path, git: &dyn Git) -> Vec<String> 
             continue;
         }
         if crate::lanzamiento::entrada(root, &id, git).is_ok() {
-            let out = on_terminal(root, &id, git);
+            let out = on_terminal(root, &id, git, puerto);
             if let Some(line) = memoria.informa(&id, &out) {
                 lines.push(line);
             }
@@ -1103,6 +1174,11 @@ pub fn sweep_orphans(root: &Path, project: &Path, git: &dyn Git) -> Vec<String> 
             OrphanProof {
                 receipt_final: true,
                 launch_final: false,
+                harness: fuente
+                    .get("harness")
+                    .or_else(|| receipt.get("harness"))
+                    .and_then(Value::as_str),
+                puerto,
             },
         );
         if let Some(line) = memoria.informa(&id, &out) {
