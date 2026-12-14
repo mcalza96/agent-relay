@@ -73,3 +73,8 @@ inherits = "release"
 opt-level = 1
 incremental = true
 codegen-units = 256
+
+# PANEL-TOTALES-DISCO: third-party crates at full speed; the workspace
+# crates above stay at 1 so the per-merge rebuild stays incremental.
+[profile.skill.package."*"]
+opt-level = 3

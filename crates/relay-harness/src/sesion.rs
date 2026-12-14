@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use relay_core::entorno::Entorno;
@@ -64,15 +65,21 @@ impl Opencode {
 
     /// Store the running opencode uses: `$OPENCODE_DB`, else
     /// `~/.local/share/opencode/opencode.db`. `None` without a home.
+    /// Spawns one `ps` for the live-run titles (see [`corridas_vivas`]); the
+    /// panel computes that once per refresh and shares it instead.
     pub fn del_entorno(entorno: &dyn Entorno) -> Option<Self> {
+        let db = Self::ruta_del_entorno(entorno)?;
+        Some(Self::en(db).con_procesos(corridas_vivas()))
+    }
+
+    /// Store path without the live-run scan: state readers that never judge
+    /// orphaned dev turns (receipt slots, totals) skip the `ps` spawn.
+    pub fn ruta_del_entorno(entorno: &dyn Entorno) -> Option<PathBuf> {
         if let Some(db) = entorno.var("OPENCODE_DB").filter(|v| !v.is_empty()) {
-            return Some(Self::en(db).con_procesos(corridas_vivas()));
+            return Some(PathBuf::from(db));
         }
         let casa = entorno.var("HOME").filter(|v| !v.is_empty())?;
-        Some(
-            Self::en(Path::new(&casa).join(".local/share/opencode/opencode.db"))
-                .con_procesos(corridas_vivas()),
-        )
+        Some(Path::new(&casa).join(".local/share/opencode/opencode.db"))
     }
 
     /// Bind the command lines of the live `opencode run` processes. Devs run
@@ -480,8 +487,10 @@ pub fn activas_opencode(binario: &str) -> Option<Vec<String>> {
 }
 
 /// Command lines of the live `opencode run` processes; `None` when `ps`
-/// cannot answer (then no busy session is judged orphaned).
-fn corridas_vivas() -> Option<Vec<String>> {
+/// cannot answer (then no busy session is judged orphaned). Public so the
+/// panel runs it once per refresh and shares the lines across projects
+/// instead of spawning one `ps` per project.
+pub fn corridas_vivas() -> Option<Vec<String>> {
     let out = std::process::Command::new("ps")
         .args(["-Ao", "args="])
         .stdin(std::process::Stdio::null())
@@ -514,43 +523,77 @@ impl Opencode {
     }
 }
 
+/// One `session_v2` row for the batched state probe: id plus the archive,
+/// busy, idle and title columns behind [`Opencode::estados`].
+type FilaEstado = (
+    String,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+);
+
 impl ObservarSesion for Opencode {
     fn estado(&self, sesion: &str) -> Result<Estado, NoObservada> {
-        if !self.db.is_file() {
-            return Err(NoObservada(format!(
-                "sin base de opencode en {}",
-                self.db.display()
-            )));
+        self.estados(std::slice::from_ref(&sesion.to_string()))
+            .remove(sesion)
+            .ok_or_else(|| NoObservada(format!("sin base de opencode en {}", self.db.display())))
+    }
+}
+
+impl Opencode {
+    /// States of many sessions with one read-only connection and one query:
+    /// the panel observes every registered session per refresh, and one
+    /// connection per session (open + `session_v2` probe each) dominates the
+    /// live budget. Missing store reads as an empty map (fail-closed
+    /// downstream, like [`ObservarSesion::estado`]); unknown or archived
+    /// sessions read [`Estado::Muerta`]. The orphaned-dev rule
+    /// ([`Self::con_procesos`]) applies per row from the shared lines.
+    pub fn estados(&self, sesiones: &[String]) -> HashMap<String, Estado> {
+        let mut out: HashMap<String, Estado> = HashMap::with_capacity(sesiones.len());
+        if sesiones.is_empty() || !self.db.is_file() {
+            return out;
         }
-        let db = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|e| NoObservada(format!("sesion no observada por el puerto: {e}")))?;
+        let Ok(db) = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+            return out;
+        };
         let _ = db.busy_timeout(std::time::Duration::from_secs(60));
-        let fila = db
-            .query_row(
-                "select time_archived, time_busy, time_idle, title from session_v2 where id = ?1",
-                [sesion],
-                |f| {
-                    Ok((
-                        f.get::<_, Option<i64>>(0)?,
-                        f.get::<_, Option<i64>>(1)?,
-                        f.get::<_, Option<i64>>(2)?,
-                        f.get::<_, Option<String>>(3)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|e| NoObservada(format!("sesion no observada por el puerto: {e}")))?;
-        Ok(match fila {
-            None | Some((Some(_), _, _, _)) => Estado::Muerta,
-            Some((None, Some(ocupada), libre, titulo)) if ocupada > libre.unwrap_or(0) => {
-                if self.sin_corrida(titulo.as_deref()) {
-                    Estado::Inactiva
-                } else {
-                    Estado::Ocupada
+        let marcas = sesiones
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("?{}", i + 1))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "select id, time_archived, time_busy, time_idle, title from session_v2 where id in ({marcas})"
+        );
+        let Ok(mut consulta) = db.prepare(&sql) else {
+            return out;
+        };
+        let filas: Vec<FilaEstado> = consulta
+            .query_map(rusqlite::params_from_iter(sesiones.iter()), |f| {
+                Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?, f.get(4)?))
+            })
+            .map(|rs| rs.filter_map(Result::ok).collect())
+            .unwrap_or_default();
+        for (id, archivado, ocupada, libre, titulo) in filas {
+            let estado = match (archivado, ocupada, libre) {
+                (Some(_), _, _) => Estado::Muerta,
+                (None, Some(b), l) if b > l.unwrap_or(0) => {
+                    if self.sin_corrida(titulo.as_deref()) {
+                        Estado::Inactiva
+                    } else {
+                        Estado::Ocupada
+                    }
                 }
-            }
-            Some(_) => Estado::Inactiva,
-        })
+                _ => Estado::Inactiva,
+            };
+            out.insert(id, estado);
+        }
+        for s in sesiones {
+            out.entry(s.clone()).or_insert(Estado::Muerta);
+        }
+        out
     }
 }
 

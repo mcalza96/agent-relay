@@ -195,7 +195,7 @@ fn instante_claude(texto: &str) -> Option<f64> {
 
 /// One claude assistant line with usage, or `None` (user lines, setting
 /// lines and lines without a complete trio never count).
-fn linea_claude(linea: &str) -> Option<MessageTokens> {
+pub(crate) fn linea_claude(linea: &str) -> Option<MessageTokens> {
     let fila: Value = serde_json::from_str(linea).ok()?;
     if fila.get("type").and_then(Value::as_str) != Some("assistant") {
         return None;
@@ -249,7 +249,7 @@ struct ArchivoClaude {
 
 /// File mtime as `(seconds, nanos)` since the epoch, or `None` when the
 /// clock refuses to answer (then the file is always re-read: never skipped).
-fn mtime_of(meta: &std::fs::Metadata) -> Option<(i64, u32)> {
+pub(crate) fn mtime_of(meta: &std::fs::Metadata) -> Option<(i64, u32)> {
     meta.modified()
         .ok()?
         .duration_since(std::time::UNIX_EPOCH)
@@ -494,4 +494,389 @@ impl ClaudeReader {
             self.dirty = true;
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Typed fetch (PANEL-TOTALES-DISCO): SQLite brings only the fields, never the
+// full `data` payload (1.9 GB of message text on the real gestion).
+//
+// Every query extracts the token trio and the model with `json_extract` and
+// answers typed rows. The integer guards mirror [`trio`]: a missing or
+// non-integer path never counts (never zero, never estimated).
+
+/// One assistant message with its token trio and model, without the payload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilaTipada {
+    /// Row id for dedupe at the cursor boundary.
+    pub id: String,
+    /// `time_created` milliseconds.
+    pub ms: i64,
+    /// Epoch seconds of the message.
+    pub ts: f64,
+    /// `<provider>/<id>` (opencode) or the plain model name (claude).
+    pub modelo: Option<String>,
+    /// Input, cache-read and output tokens of this message only.
+    pub entrada: i64,
+    pub cache: i64,
+    pub salida: i64,
+}
+
+/// The typed select of one store family: `con_filtro` binds
+/// `time_created >= ?2`, otherwise only `session_id = ?1`.
+fn sql_tipadas(tabla: &str, nueva: bool, con_filtro: bool) -> String {
+    let rol = if nueva {
+        " and json_extract(data, '$.role') = 'assistant'"
+    } else {
+        " and type = 'assistant'"
+    };
+    let filtro = if con_filtro {
+        " and time_created >= ?2"
+    } else {
+        ""
+    };
+    // Both model shapes ride along: each family populates only its own,
+    // and the first complete pair wins per row (same fallback as the JSON
+    // reader).
+    format!(
+        "select id, time_created, \
+          json_extract(data, '$.tokens.input'), \
+          json_extract(data, '$.tokens.cache.read'), \
+          json_extract(data, '$.tokens.output'), \
+          json_extract(data, '$.providerID'), json_extract(data, '$.modelID'), \
+          json_extract(data, '$.model.providerID'), json_extract(data, '$.model.id') \
+          from {tabla} where session_id = ?1{rol}{filtro} \
+          and typeof(json_extract(data, '$.tokens.input')) = 'integer' \
+          and typeof(json_extract(data, '$.tokens.cache.read')) = 'integer' \
+          and typeof(json_extract(data, '$.tokens.output')) = 'integer' \
+          order by time_created, id"
+    )
+}
+
+/// Runs one prepared family statement for `sid` past its cursor.
+fn filas_de(
+    consulta: &mut rusqlite::Statement<'_>,
+    sid: &str,
+    desde: Option<i64>,
+) -> Vec<FilaTipada> {
+    let fila = |f: &rusqlite::Row<'_>| {
+        Ok(FilaSql {
+            id: entero_o_texto(f.get(0)?),
+            creado: f.get(1)?,
+            entrada: f.get(2)?,
+            cache: f.get(3)?,
+            salida: f.get(4)?,
+            prov_nuevo: f.get(5)?,
+            id_nuevo: f.get(6)?,
+            prov_viejo: f.get(7)?,
+            id_viejo: f.get(8)?,
+        })
+    };
+    let filas: Vec<FilaSql> = match desde {
+        Some(d) => consulta
+            .query_map(rusqlite::params![sid, d], fila)
+            .map(|rs| rs.filter_map(Result::ok).collect())
+            .unwrap_or_default(),
+        None => consulta
+            .query_map([sid], fila)
+            .map(|rs| rs.filter_map(Result::ok).collect())
+            .unwrap_or_default(),
+    };
+    filas.into_iter().map(fila_tipada).collect()
+}
+
+/// Assistant rows of one store family as typed fields: `desde_ms` skips rows
+/// at or before that `time_created`, so a refresh only re-reads the boundary.
+fn tabla_tipadas(
+    base: &Connection,
+    sid: &str,
+    desde_ms: Option<i64>,
+    tabla: &str,
+    nueva: bool,
+) -> Vec<FilaTipada> {
+    let mut consulta = match base.prepare(&sql_tipadas(tabla, nueva, desde_ms.is_some())) {
+        Ok(q) => q,
+        Err(_) => return Vec::new(),
+    };
+    filas_de(&mut consulta, sid, desde_ms)
+}
+
+/// One decoded store row: the typed fields of one assistant message.
+struct FilaSql {
+    id: String,
+    creado: i64,
+    entrada: i64,
+    cache: i64,
+    salida: i64,
+    prov_nuevo: Option<String>,
+    id_nuevo: Option<String>,
+    prov_viejo: Option<String>,
+    id_viejo: Option<String>,
+}
+
+/// A decoded row with its winning model: the new shape first, then the old
+/// one (same fallback as the JSON reader).
+fn fila_tipada(f: FilaSql) -> FilaTipada {
+    let par = |proveedor: Option<String>, mid: Option<String>| match (proveedor, mid) {
+        (Some(p), Some(m)) if !p.is_empty() && !m.is_empty() => Some(format!("{p}/{m}")),
+        _ => None,
+    };
+    FilaTipada {
+        id: f.id,
+        ms: f.creado,
+        ts: (f.creado as f64) / 1000.0,
+        modelo: par(f.prov_nuevo, f.id_nuevo).or_else(|| par(f.prov_viejo, f.id_viejo)),
+        entrada: f.entrada,
+        cache: f.cache,
+        salida: f.salida,
+    }
+}
+
+/// Message rows of `sid` from one open connection: the new `message` tables
+/// win when they hold the session, otherwise the `session_message` mirror
+/// answers (the same family rule as [`opencode_messages`]).
+pub fn opencode_tipadas(base: &Connection, sid: &str, desde_ms: Option<i64>) -> Vec<FilaTipada> {
+    if sid.is_empty() {
+        return Vec::new();
+    }
+    let nuevas = tabla_tipadas(base, sid, desde_ms, "message", true);
+    if !nuevas.is_empty() {
+        // The new family may still name the model the old way; fall back
+        // per row like the JSON reader does.
+        return nuevas;
+    }
+    tabla_tipadas(base, sid, desde_ms, "session_message", false)
+}
+
+/// One read-only connection for every session of a refresh, with each
+/// family statement prepared once and run per session past its own cursor:
+/// the steady-state refresh prepares four statements and runs only indexed
+/// probes, instead of two prepares per session. Sessions of an unknown
+/// store read empty, never zero.
+pub fn opencode_lote(
+    db: &Path,
+    peticiones: &[(String, Option<i64>)],
+) -> HashMap<String, Vec<FilaTipada>> {
+    let mut out: HashMap<String, Vec<FilaTipada>> = HashMap::with_capacity(peticiones.len());
+    if peticiones.is_empty() || !db.is_file() {
+        return out;
+    }
+    let Ok(base) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return out;
+    };
+    // The new `message` tables win per session; whoever they miss falls back
+    // to the `session_message` mirror (the same family rule as
+    // [`opencode_tipadas`]).
+    let mut nuevas_con = base.prepare(&sql_tipadas("message", true, true)).ok();
+    let mut nuevas_sin = base.prepare(&sql_tipadas("message", true, false)).ok();
+    let mut pendientes: Vec<(&String, Option<i64>)> = Vec::new();
+    for (sid, desde) in peticiones {
+        if sid.is_empty() {
+            out.insert(sid.clone(), Vec::new());
+            continue;
+        }
+        let consulta = if desde.is_some() {
+            nuevas_con.as_mut()
+        } else {
+            nuevas_sin.as_mut()
+        };
+        let filas = consulta.map_or(Vec::new(), |c| filas_de(c, sid, *desde));
+        if filas.is_empty() {
+            pendientes.push((sid, *desde));
+        } else {
+            out.insert(sid.clone(), filas);
+        }
+    }
+    if pendientes.is_empty() {
+        return out;
+    }
+    let mut viejas_con = base
+        .prepare(&sql_tipadas("session_message", false, true))
+        .ok();
+    let mut viejas_sin = base
+        .prepare(&sql_tipadas("session_message", false, false))
+        .ok();
+    for (sid, desde) in pendientes {
+        if sid.is_empty() {
+            out.insert(sid.clone(), Vec::new());
+            continue;
+        }
+        let consulta = if desde.is_some() {
+            viejas_con.as_mut()
+        } else {
+            viejas_sin.as_mut()
+        };
+        let filas = consulta.map_or(Vec::new(), |c| filas_de(c, sid, desde));
+        out.insert(sid.clone(), filas);
+    }
+    out
+}
+
+/// Write counter of the opencode store: SQLite bumps it on every committed
+/// write transaction, so an unchanged counter means no session grew since
+/// the last refresh and the per-session probes can be skipped (sessions
+/// without a cursor are still read: a new session is itself a write, which
+/// bumps the counter). `None` without a readable store (fail-open: the
+/// caller reads everything, exactly like before).
+#[must_use]
+pub fn version_datos(db: &Path) -> Option<i64> {
+    if !db.is_file() {
+        return None;
+    }
+    let base = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    base.query_row("PRAGMA data_version", [], |f| f.get(0)).ok()
+}
+
+/// Exact `(input, cache, output)` of `sid` inside `[desde_ms, hasta_ms]` for
+/// one window (m4 reads per-session totals, never the rows): one aggregate
+/// query over the owning family, so only matching rows ever leave SQLite./// `None` without a single window row (blind, never zero).
+pub fn suma_ventana(db: &Path, sid: &str, desde_ms: i64, hasta_ms: i64) -> Option<(i64, i64, i64)> {
+    if sid.is_empty() || !db.is_file() {
+        return None;
+    }
+    let Ok(base) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return None;
+    };
+    let vive: bool = base
+        .query_row(
+            "select exists(select 1 from message where session_id = ?1)",
+            [sid],
+            |f| f.get(0),
+        )
+        .unwrap_or(false);
+    let (tabla, rol) = if vive {
+        ("message", " and json_extract(data, '$.role') = 'assistant'")
+    } else {
+        ("session_message", " and type = 'assistant'")
+    };
+    let sql = format!(
+        "select sum(json_extract(data, '$.tokens.input')), \
+          sum(json_extract(data, '$.tokens.cache.read')), \
+          sum(json_extract(data, '$.tokens.output')) \
+          from {tabla} where session_id = ?1{rol} \
+          and time_created >= ?2 and time_created <= ?3 \
+          and typeof(json_extract(data, '$.tokens.input')) = 'integer' \
+          and typeof(json_extract(data, '$.tokens.cache.read')) = 'integer' \
+          and typeof(json_extract(data, '$.tokens.output')) = 'integer'"
+    );
+    let (entrada, cache, salida): (Option<i64>, Option<i64>, Option<i64>) = base
+        .query_row(&sql, rusqlite::params![sid, desde_ms, hasta_ms], |f| {
+            Ok((f.get(0)?, f.get(1)?, f.get(2)?))
+        })
+        .ok()?;
+    match (entrada, cache, salida) {
+        (Some(e), Some(c), Some(s)) => Some((e, c, s)),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Incremental claude tail without row retention (PANEL-TOTALES-DISCO): the
+// offsets survive in the shared store, so a new process only parses the
+// bytes appended since the last refresh. Rows go straight to the caller
+// (straight into the day totals) instead of staying cached.
+
+/// Read cursor of one `.jsonl` file in the shared disk format (paths are
+/// relative to the projects root). Public so the panel runs one scan per
+/// refresh and shares the new rows across projects instead of walking the
+/// whole tree once per project.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CursorArchivo {
+    len: u64,
+    mtime: Option<(i64, u32)>,
+    resto: String,
+}
+
+impl CursorArchivo {
+    /// Bytes already scanned: the panel merges every project's cursor with
+    /// the per-file minimum, so no store misses history.
+    #[must_use]
+    pub fn bytes_vistos(&self) -> u64 {
+        self.len
+    }
+}
+
+/// Parses only the bytes appended since the offsets in `archivos` and
+/// answers the new assistant rows with a complete trio. A shrunk file
+/// (rotation) or a same-size file with a new mtime (in-place rewrite) is
+/// re-read from the start; the caller dedupes the boundary by id. Public so
+/// the panel scans once per refresh and shares the rows across projects.
+pub fn claude_nuevas(
+    raiz: &Path,
+    archivos: &mut HashMap<String, CursorArchivo>,
+) -> Vec<MessageTokens> {
+    let mut rutas: Vec<PathBuf> = Vec::new();
+    let mut pila = vec![raiz.to_path_buf()];
+    while let Some(dir) = pila.pop() {
+        let Ok(entradas) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entrada in entradas.flatten() {
+            let ruta = entrada.path();
+            if ruta.is_dir() {
+                pila.push(ruta);
+            } else if ruta.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+                rutas.push(ruta);
+            }
+        }
+    }
+    rutas.sort();
+    let mut nuevas = Vec::new();
+    for ruta in rutas {
+        let rel = ruta
+            .strip_prefix(raiz)
+            .map(|r| r.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| ruta.to_string_lossy().into_owned());
+        let (tamano, mt) = match std::fs::metadata(&ruta) {
+            Ok(m) => (m.len(), mtime_of(&m)),
+            Err(_) => continue,
+        };
+        let estado = archivos.entry(rel).or_default();
+        if tamano == estado.len && (mt == estado.mtime || mt.is_none()) {
+            continue;
+        }
+        if tamano <= estado.len {
+            estado.len = 0;
+            estado.resto.clear();
+        }
+        let mut nuevo = Vec::new();
+        let leido = std::fs::File::open(&ruta)
+            .and_then(|mut f| {
+                f.seek(SeekFrom::Start(estado.len))?;
+                f.read_to_end(&mut nuevo)
+            })
+            .unwrap_or(0);
+        if leido == 0 && tamano != estado.len {
+            if let Ok(texto) = std::fs::read(&ruta) {
+                estado.len = 0;
+                estado.resto.clear();
+                nuevo = texto;
+            } else {
+                continue;
+            }
+        }
+        estado.len = estado.len.saturating_add(nuevo.len() as u64);
+        let mut texto_nuevo = std::mem::take(&mut estado.resto);
+        texto_nuevo.push_str(&String::from_utf8_lossy(&nuevo));
+        let completa = texto_nuevo.ends_with('\n');
+        let mut lineas: Vec<&str> = texto_nuevo.split('\n').collect();
+        let resto = if completa {
+            String::new()
+        } else {
+            lineas.pop().unwrap_or("").to_string()
+        };
+        for linea in lineas {
+            if linea.trim().is_empty() {
+                continue;
+            }
+            if !(linea.contains("\"assistant\"") && linea.contains("input_tokens")) {
+                continue;
+            }
+            if let Some(fila) = linea_claude(linea) {
+                nuevas.push(fila);
+            }
+        }
+        estado.resto = resto;
+        estado.mtime = mt;
+    }
+    nuevas
 }

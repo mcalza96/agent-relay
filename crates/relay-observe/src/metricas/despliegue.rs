@@ -5,8 +5,8 @@ use super::mensajes::{AL_DUENO, DECISION};
 use super::{Medida, Ventana, SIN};
 use crate::observar::tokens::Puerto;
 use relay_harness::sesiones::{entry_id, load, truthy, SessionEvent, EVENT_LOG};
-use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const RELEASES_REPO: &str = "mcalza96/agent-relay-releases";
@@ -22,9 +22,10 @@ pub struct LectorTokens<'a> {
     pub puerto: &'a dyn Puerto,
 }
 
-/// Sums `entrada`+`salida` (and `cache` apart) of the window rows of
-/// `sids` straight through the port, oldest message first. Sessions without
-/// a single window row count as unread; the caller names them per PR.
+/// Sums `entrada`+`salida` (and `cache` apart) of the window totals of
+/// `sids` straight through the port: one per-session total each, never the
+/// rows. Sessions without a single window row count as unread; the caller
+/// names them per PR.
 fn sum_session_rows(
     lector: &LectorTokens,
     sids: &BTreeSet<String>,
@@ -35,19 +36,12 @@ fn sum_session_rows(
     let mut cache = 0i64;
     let mut unread = 0usize;
     for sid in sids {
-        let rows: Vec<_> = lector
-            .puerto
-            .mensajes(sid, Some(start))
-            .into_iter()
-            .filter(|m| m.ts <= end)
-            .collect();
-        if rows.is_empty() {
-            unread += 1;
-            continue;
-        }
-        for m in rows {
-            es += m.entrada + m.salida;
-            cache += m.cache;
+        match lector.puerto.totales_ventana(sid, start, end) {
+            Some((entrada, cache_sesion, salida)) => {
+                es += entrada + salida;
+                cache += cache_sesion;
+            }
+            None => unread += 1,
         }
     }
     ((es, cache), unread)
@@ -122,33 +116,26 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
             foreign_pm_po.insert(e.harness.clone());
         }
     }
-    let mut token_cache = CacheTokens::nuevo();
-    let rows = token_cache.refrescar(&lector, &readable);
+    // PM/PO cost comes from the per-session window totals (never the
+    // rows): one total per session of this harness, summed by role.
     let (start, end) = (v.inicio.utc as f64, v.fin.utc as f64);
     let mut pm = (0i64, 0i64);
     let mut po = (0i64, 0i64);
     let mut n_pm = 0usize;
     let mut n_po = 0usize;
-    for pair in &rows {
-        let ts = pair.get(0).and_then(Value::as_f64).unwrap_or(f64::NAN);
-        if !(start <= ts && ts <= end) {
+    for entrada in &readable {
+        let Some((e, c, s)) = lector.puerto.totales_ventana(&entrada.sesion, start, end) else {
             continue;
-        }
-        let row = &pair[1];
-        let (entrada, cache, salida) = (
-            row.get("entrada").and_then(Value::as_i64).unwrap_or(0),
-            row.get("cache").and_then(Value::as_i64).unwrap_or(0),
-            row.get("salida").and_then(Value::as_i64).unwrap_or(0),
-        );
-        match row.get("rol").and_then(Value::as_str) {
-            Some("pm") => {
-                pm.0 += entrada + salida;
-                pm.1 += cache;
+        };
+        match entrada.rol.as_str() {
+            "pm" => {
+                pm.0 += e + s;
+                pm.1 += c;
                 n_pm += 1;
             }
-            Some("po") => {
-                po.0 += entrada + salida;
-                po.1 += cache;
+            "po" => {
+                po.0 += e + s;
+                po.1 += c;
                 n_po += 1;
             }
             _ => {}
@@ -464,67 +451,4 @@ pub fn session_registry(gestion: &Path, po: &str) -> Vec<SesionRegistro> {
         ))
     });
     out
-}
-
-/// Incremental cache of joined token rows behind one [`LectorTokens`]
-/// (TOKENS-FUENTE-UNICA): every panel window filters the same rows by time.
-///
-/// Each refresh reads only what is new — the opencode port by timestamp
-/// cursor, the claude port by file offset behind its own cache — and the
-/// rows already read stay cached, keyed by `(harness, session, row id)`,
-/// so a boundary re-read never double counts. Summing stays with the
-/// caller: this cache only reads and joins, never estimates.
-#[derive(Debug, Default)]
-pub struct CacheTokens {
-    /// `(harness, session)` to newest message time already read.
-    cursores: HashMap<(String, String), f64>,
-    /// `(harness, session, row id)` to `[ts, row]` payload pairs.
-    filas: HashMap<(String, String, String), (f64, Value)>,
-}
-
-impl CacheTokens {
-    /// Empty cache: the first refresh reads every registered session whole.
-    #[must_use]
-    pub fn nuevo() -> Self {
-        Self::default()
-    }
-
-    /// Refreshes through `lector` over its registry entries and answers
-    /// every cached row as `[ts, row]` payload pairs, oldest first. `row`
-    /// carries `sesion`, `rol`, `buzon` (null for devs), `harness`,
-    /// `modelo` (null when the store names none) and the flat
-    /// `entrada`/`cache`/`salida` trio.
-    pub fn refrescar(&mut self, lector: &LectorTokens, registro: &[SesionRegistro]) -> Vec<Value> {
-        for entrada in registro {
-            let clave = (lector.harness.to_string(), entrada.sesion.clone());
-            let desde = self.cursores.get(&clave).copied();
-            let mut max = desde.unwrap_or(f64::NEG_INFINITY);
-            for m in lector.puerto.mensajes(&entrada.sesion, desde) {
-                max = max.max(m.ts);
-                let fila = json!({
-                    "sesion": m.sesion,
-                    "rol": entrada.rol,
-                    "buzon": entrada.buzon.clone().map_or(Value::Null, Value::from),
-                    "harness": lector.harness,
-                    "modelo": m.modelo.map_or(Value::Null, Value::from),
-                    "entrada": m.entrada, "cache": m.cache, "salida": m.salida,
-                });
-                self.filas
-                    .insert((clave.0.clone(), clave.1.clone(), m.id), (m.ts, fila));
-            }
-            if max.is_finite() {
-                self.cursores.insert(clave, max);
-            }
-        }
-        let mut pares: Vec<(f64, Value)> =
-            self.filas.values().map(|(t, f)| (*t, f.clone())).collect();
-        pares.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        pares.into_iter().map(|(t, f)| json!([t, f])).collect()
-    }
-
-    /// Oldest cached row time, or `None` without rows (coverage floor).
-    #[must_use]
-    pub fn desde_min(&self) -> Option<f64> {
-        self.filas.values().map(|(t, _)| *t).reduce(f64::min)
-    }
 }
