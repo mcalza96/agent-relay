@@ -466,9 +466,9 @@ impl TransitionsError {
                 "la sección `## Transiciones`{del_reporte} nombra la transición \
                  {state} -> {event}, que la máquina no permite (`docs/MAQUINA.md`)"
             ),
-            TransitionsError::BadCatalog(motivo) => format!(
-                "la máquina del commit no se puede leer (`docs/MAQUINA.md`): {motivo}"
-            ),
+            TransitionsError::BadCatalog(motivo) => {
+                format!("la máquina del commit no se puede leer (`docs/MAQUINA.md`): {motivo}")
+            }
         }
     }
 }
@@ -622,22 +622,16 @@ pub fn parse_catalog(text: &str) -> Result<Catalog, String> {
         }
         events = cells.into_iter().skip(1).collect();
         if events.iter().any(|e| e.is_empty()) {
-            return Err(
-                "la cabecera `| state | … |` trae una columna de evento vacía".to_string(),
-            );
+            return Err("la cabecera `| state | … |` trae una columna de evento vacía".to_string());
         }
         if events.is_empty() {
-            return Err(
-                "la cabecera `| state | … |` no nombra ningún evento".to_string(),
-            );
+            return Err("la cabecera `| state | … |` no nombra ningún evento".to_string());
         }
         header_seen = true;
         break;
     }
     if !header_seen {
-        return Err(
-            "no trae la matriz `| state | <Evento>… |` con `x` / `-`".to_string(),
-        );
+        return Err("no trae la matriz `| state | <Evento>… |` con `x` / `-`".to_string());
     }
     let mut separator_seen = false;
     for line in lines.by_ref() {
@@ -649,7 +643,10 @@ pub fn parse_catalog(text: &str) -> Result<Catalog, String> {
             continue;
         }
         let cells = table_cells(trimmed);
-        if cells.iter().all(|c| c.chars().all(|ch| ch == '-' || ch == ':')) {
+        if cells
+            .iter()
+            .all(|c| c.chars().all(|ch| ch == '-' || ch == ':'))
+        {
             separator_seen = true;
             break;
         }
@@ -814,8 +811,7 @@ pub fn report_transitions_with_maquina(
     text: &str,
     maquina_md: &str,
 ) -> Result<Vec<NamedTransition>, TransitionsError> {
-    let catalog =
-        parse_catalog(maquina_md).map_err(TransitionsError::BadCatalog)?;
+    let catalog = parse_catalog(maquina_md).map_err(TransitionsError::BadCatalog)?;
     report_transitions_with_catalog(text, &catalog)
 }
 

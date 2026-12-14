@@ -677,5 +677,8 @@ fn an_unparseable_commit_maquina_fails_closed_saying_why() {
         panic!("celda inválida se rechaza");
     };
     assert!(motivo.contains("Alta"), "{motivo}");
-    assert!(motivo.contains('?') || motivo.contains("usa `x` o `-`"), "{motivo}");
+    assert!(
+        motivo.contains('?') || motivo.contains("usa `x` o `-`"),
+        "{motivo}"
+    );
 }
