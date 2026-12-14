@@ -350,3 +350,10 @@ zonas = ["crates/relay-gate/**", "crates/relay-engine/**",
 [suite-dev]
 completa = ["cargo test --workspace", "cargo nextest run --workspace"]
 seleccion = "cargo nextest run --profile ci -p <crate>"
+
+# LECTURA-ACOTADA (dueño 2026-12-14): la lectura sin rango de un archivo más
+# largo que esto se rechaza en sesión de dev; la relectura sin cambios
+# también. El núcleo decide (`relay-core::lectura_acotada`), cada harness lo
+# llama por su gancho previo. El valor vive aquí, no en el código.
+[lectura]
+max_sin_rango = 300
