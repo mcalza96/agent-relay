@@ -183,6 +183,7 @@ pub struct HistoryRecord {
 
 /// Run identity stamped on every history line.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Default)]
 pub struct RunMeta {
     pub project: String,
     pub tree: String,
@@ -190,16 +191,6 @@ pub struct RunMeta {
     pub started: String,
 }
 
-impl Default for RunMeta {
-    fn default() -> Self {
-        Self {
-            project: String::new(),
-            tree: String::new(),
-            phase: String::new(),
-            started: String::new(),
-        }
-    }
-}
 
 /// Append every test of the run to the history file, with project, tree
 /// SHA and phase. Best-effort like the time warnings: a run never fails

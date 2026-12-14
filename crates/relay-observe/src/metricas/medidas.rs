@@ -536,14 +536,14 @@ pub fn m8_tests(f: &Fuentes, v: &Ventana) -> Vec<Medida> {
             "8. Tests por proyecto",
             format!("{SIN}: tests por proyecto (sin gate runs en la ventana)"),
             "gate book rows (.sesiones/gate-*.jsonl) + .sesiones/duraciones-tests.jsonl",
-            format!("gate runs en la ventana (n=0)"),
+            "gate runs en la ventana (n=0)".to_string(),
             v,
         )];
     }
     let since_epoch = v.inicio.utc as f64;
     let mut out = Vec::new();
     for (project, rows) in &by_project {
-        let refs: Vec<&Value> = rows.iter().copied().collect();
+        let refs: Vec<&Value> = rows.to_vec();
         let denominador = format!("gate runs en la ventana (n={})", refs.len());
         let has_data = refs.iter().any(|r| informe::has_junit(r));
         if !has_data {
