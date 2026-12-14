@@ -182,15 +182,13 @@ pub struct HistoryRecord {
 }
 
 /// Run identity stamped on every history line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[derive(Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RunMeta {
     pub project: String,
     pub tree: String,
     pub phase: String,
     pub started: String,
 }
-
 
 /// Append every test of the run to the history file, with project, tree
 /// SHA and phase. Best-effort like the time warnings: a run never fails
