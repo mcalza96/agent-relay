@@ -217,6 +217,10 @@ pub struct PhasesRun {
 /// Run each phase with `sh -c` in `cwd`; stop at the first red and name it.
 ///
 /// Every phase gets the whole timeout, like the Python it ports.
+///
+/// Every phase inherits [`relay_core::entorno::SLOT_GATE`]: the heavy
+/// command shims under it know their caller is a gate, and the slot queue
+/// serves them before any waiting dev command.
 pub fn run_phases(
     phases: &[String],
     cwd: &Path,
@@ -229,6 +233,8 @@ pub fn run_phases(
         .iter()
         .map(|s| s.to_string())
         .collect();
+    let mut extra_gate = extra.clone();
+    extra_gate.insert(relay_core::entorno::SLOT_GATE.to_string(), "1".to_string());
     let mut output = String::new();
     let mut code = 0;
     let mut signaled = false;
@@ -242,7 +248,15 @@ pub fn run_phases(
             codigo,
             salida,
             expiro,
-        } = runner::correr(&argv, cwd, env, &allow, extra, tmpdir, Some(timeout_s))?;
+        } = runner::correr(
+            &argv,
+            cwd,
+            env,
+            &allow,
+            &extra_gate,
+            tmpdir,
+            Some(timeout_s),
+        )?;
         let key = if phase.chars().count() <= 80 {
             phase.clone()
         } else {
@@ -281,6 +295,24 @@ pub fn run_phases(
         signaled,
         timings,
     })
+}
+
+/// Seconds of heavy-slot wait in a gate's captured output: every
+/// `relay recursos slot` wait line ([`relay_core::entorno::SLOT_WAIT_PREFIX`])
+/// sums in, so `relay panel` and `relay metricas` (both read `espera_s`)
+/// show the gate time lost to slots.
+#[must_use]
+pub fn espera_ranuras(salida: &str) -> f64 {
+    salida
+        .lines()
+        .filter_map(|l| l.strip_prefix(relay_core::entorno::SLOT_WAIT_PREFIX))
+        .filter_map(|r| r.strip_suffix(" s").unwrap_or(r).trim().parse::<f64>().ok())
+        .sum()
+}
+
+/// Two decimals, like every other second count of the book rows.
+fn redondear_s(segundos: f64) -> f64 {
+    (segundos * 100.0).round() / 100.0
 }
 
 /// ADAPTER-DESDE-SKILL: a script path the tested tree lacks comes from the tool.
@@ -1314,6 +1346,18 @@ pub fn deliver(
         settled.result
     };
     let mut row = row(&head, result, elapsed);
+    // SLOT-WAIT: the queue wait the row already carries plus every heavy
+    // slot this run waited for, so the panel and the metrics show the gate
+    // time lost to slots.
+    let ranuras_s = espera_ranuras(&run.output);
+    row.insert(
+        "espera_s".to_string(),
+        json!(redondear_s(req.wait_s + ranuras_s)),
+    );
+    row.insert(
+        "espera_ranuras_s".to_string(),
+        json!(redondear_s(ranuras_s)),
+    );
     if let Some(fusion) = &probado {
         // The tree tested is this fusion, not the bare tip (/).
         row.insert("fusion".to_string(), Value::from(fusion.clone()));
@@ -1840,8 +1884,12 @@ pub fn full(
     if matches!(settled.outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
     }
+    // SLOT-WAIT: the queue wait plus every heavy slot this run waited for,
+    // so the panel and the metrics show the gate time lost to slots.
+    let ranuras_s = espera_ranuras(&run.output);
     for (k, v) in [
-        ("espera_s", json!((req.wait_s * 100.0).round() / 100.0)),
+        ("espera_s", json!(redondear_s(req.wait_s + ranuras_s))),
+        ("espera_ranuras_s", json!(redondear_s(ranuras_s))),
         ("duracion_s", json!(elapsed.max(1))),
         ("salida_por_hilo", json!(true)),
         ("resultado", json!(result)),
@@ -1893,4 +1941,26 @@ pub fn full(
         row,
         output: run.output,
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    // GATE-PRIORIDAD-RANURA: every slot wait line sums in, anything else
+    // stays out.
+    #[test]
+    fn espera_ranuras_suma_las_lineas_de_espera() {
+        let prefijo = relay_core::entorno::SLOT_WAIT_PREFIX;
+        let salida = format!(
+            "relay: esperando una ranura pesada (2/2 ocupadas en la máquina)\n\
+             {prefijo}12.3 s\n\
+             some phase output\n\
+             {prefijo}0.4 s\n\
+             {prefijo}nota bene\n"
+        );
+        assert!((espera_ranuras(&salida) - 12.7).abs() < 1e-9);
+        assert_eq!(espera_ranuras("clean output\n"), 0.0);
+    }
 }

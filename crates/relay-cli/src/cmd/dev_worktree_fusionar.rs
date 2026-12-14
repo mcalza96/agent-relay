@@ -86,6 +86,7 @@ impl Mundo for Real {
             numero: self.numero,
             ticket: self.ticket.clone(),
             candados_ok: self.candados_ok.clone(),
+            espera_s: 0.0,
         };
         puerta_completa(&g, fusion, base, desde)
     }

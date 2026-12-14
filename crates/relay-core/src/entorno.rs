@@ -55,6 +55,18 @@ pub fn pin_no_editor(env: &mut Vec<(String, String)>) {
     );
 }
 
+/// Heavy-slot gate marker: the gate runner sets [`SLOT_GATE`] in the
+/// environment its phases inherit, so a heavy command shim
+/// (`relay recursos slot`) knows its caller is a gate and the slot queue
+/// serves it before any waiting dev command. Any non-empty value counts.
+pub const SLOT_GATE: &str = "RELAY_SLOT_GATE";
+
+/// Prefix of the line a heavy-slot taker prints on stderr after waiting
+/// (`relay recursos slot`): `relay: ranura pesada tras esperar <s> s`.
+/// The gate log carries it, and the gate sums every such line into its
+/// row, so the panel and the metrics show the gate time lost to slots.
+pub const SLOT_WAIT_PREFIX: &str = "relay: ranura pesada tras esperar ";
+
 /// The user's home: `HOME` when set and non-empty, else the account's home
 /// directory from the system user database.
 ///
