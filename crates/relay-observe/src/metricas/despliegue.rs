@@ -490,3 +490,108 @@ pub fn session_registry(gestion: &Path, po: &str) -> Vec<SesionRegistro> {
     });
     out
 }
+
+/// Nearest-rank median of `v` (the same rule `p50_p90` applies), or `None`
+/// when empty.
+fn mediana(mut v: Vec<f64>) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(f64::total_cmp);
+    Some(v[((0.5 * v.len() as f64).ceil() as usize).saturating_sub(1)])
+}
+
+/// Dev-session turns, medida 8 (TURNOS-AGRUPADOS): median turns, initial
+/// and final context, and tool calls per turn over the dev sessions
+/// launched in the window. Per-session numbers come from the harness store
+/// detail the adapter already reads (turns, context, tools), never from the
+/// agent.
+pub fn m8_turnos(f: &Fuentes, v: &Ventana, lector: Option<&LectorTokens>) -> Medida {
+    const FUENTE: &str = "harness store session detail (turnos, contexto, herramientas), sólo lectura + eventos.db (Arrancado)";
+    if !f.typed_events_db {
+        return Medida::nueva(
+            "8. Turnos dev",
+            format!("{SIN}: turnos por sesión (sin readable inbox/.relay/eventos.db)"),
+            FUENTE,
+            "sesiones dev lanzadas en la ventana (n=0)".to_string(),
+            v,
+        );
+    }
+    let mut sesiones: BTreeSet<String> = BTreeSet::new();
+    for e in &f.typed_events {
+        if e.kind != "Arrancado" {
+            continue;
+        }
+        if !v.dentro(e.ts) {
+            continue;
+        }
+        if let Some(sid) = e.sesion.clone().filter(|s| !s.is_empty()) {
+            sesiones.insert(sid);
+        }
+    }
+    let denominador = format!("sesiones dev lanzadas en la ventana (n={})", sesiones.len());
+    let Some(lector) = lector else {
+        return Medida::nueva(
+            "8. Turnos dev",
+            format!("{SIN}: turnos por sesión (sin lector de turnos del harness)"),
+            FUENTE,
+            denominador,
+            v,
+        );
+    };
+    if sesiones.is_empty() {
+        return Medida::nueva(
+            "8. Turnos dev",
+            format!("{SIN}: turnos por sesión (sin sesiones dev en la ventana)"),
+            FUENTE,
+            denominador,
+            v,
+        );
+    }
+    let mut turnos: Vec<f64> = Vec::new();
+    let mut inicial: Vec<f64> = Vec::new();
+    let mut fin: Vec<f64> = Vec::new();
+    let mut por_turno: Vec<f64> = Vec::new();
+    let mut ciegas = 0usize;
+    for sid in &sesiones {
+        let Some(t) = lector.puerto.turnos(sid) else {
+            ciegas += 1;
+            continue;
+        };
+        turnos.push(t.turnos as f64);
+        if let Some(c) = t.contexto_inicial {
+            inicial.push(c as f64);
+        }
+        if let Some(c) = t.contexto_final {
+            fin.push(c as f64);
+        }
+        if t.turnos > 0 {
+            por_turno.push(t.llamadas as f64 / t.turnos as f64);
+        }
+    }
+    let leidas = sesiones.len() - ciegas;
+    if leidas == 0 {
+        return Medida::nueva(
+            "8. Turnos dev",
+            format!("{SIN}: turnos por sesión (sin lectura: {ciegas})"),
+            FUENTE,
+            denominador,
+            v,
+        );
+    }
+    let muestra = |v: Option<f64>| v.map_or("sin dato".to_string(), |m| format!("{m:.1}"));
+    Medida::nueva(
+        "8. Turnos dev",
+        format!(
+            "sesiones dev leídas {leidas}/{} · turnos p50 {} · contexto inicial p50 {} · contexto final p50 {} · llamadas por turno p50 {}",
+            sesiones.len(),
+            muestra(mediana(turnos)),
+            muestra(mediana(inicial)),
+            muestra(mediana(fin)),
+            muestra(mediana(por_turno)),
+        ),
+        FUENTE,
+        denominador,
+        v,
+    )
+}

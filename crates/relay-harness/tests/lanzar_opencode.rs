@@ -84,3 +84,30 @@ fn only_the_opencode_usage_limit_text_is_an_exhausted_quota() {
     assert!(LanzarOpencode.cuota_agotada("Error: Usage limit reached for today"));
     assert!(!LanzarOpencode.cuota_agotada("Error: network down"));
 }
+
+/// The opencode dev launch carries the compaction buffer (TURNOS-AGRUPADOS):
+/// inline config merges over the user files, so only `compaction` changes.
+#[test]
+fn the_opencode_launch_sets_the_compaction_buffer_around_100k() {
+    use relay_harness::lanzar_opencode::{
+        config_compactacion, Lanzar, LanzarOpencode, COMPACTACION_BUFFER_TOKENS,
+    };
+    assert_eq!(COMPACTACION_BUFFER_TOKENS, 100_000);
+    let cfg: serde_json::Value = serde_json::from_str(&config_compactacion()).unwrap();
+    assert_eq!(cfg["compaction"]["buffer"], 100_000);
+    let extra = LanzarOpencode.env_extra();
+    assert_eq!(extra.len(), 1);
+    assert_eq!(extra[0].0, "OPENCODE_CONFIG_CONTENT");
+    let cfg: serde_json::Value = serde_json::from_str(&extra[0].1).unwrap();
+    assert_eq!(cfg["compaction"]["buffer"], 100_000);
+}
+
+/// The read-only profile keeps its permission lock and the same buffer.
+#[test]
+fn the_read_only_profile_keeps_its_lock_and_the_compaction_buffer() {
+    let cmd = comando("oc", "t", Some(SOLO_LECTURA), Some("/r/out.md")).unwrap();
+    let config: serde_json::Value =
+        serde_json::from_str(cmd[1].strip_prefix("OPENCODE_CONFIG_CONTENT=").unwrap()).unwrap();
+    assert_eq!(config["compaction"]["buffer"], 100_000);
+    assert!(config["agents"]["caza-solo-lectura"].is_object());
+}

@@ -187,6 +187,7 @@ pub fn medir(
 ) -> Informe {
     let ventana = Ventana::nueva(dias, ahora);
     let f = Fuentes::reunir(gestion, None, &ventana, git, gh);
+    let turnos = despliegue::m8_turnos(&f, &ventana, lector.as_ref());
     let mut medidas = vec![
         medidas::m1_lead_time(&f, &ventana),
         medidas::m2_rondas(&f, &ventana),
@@ -196,6 +197,7 @@ pub fn medir(
     medidas.extend(despliegue::m5_despliegue(&f, &ventana, skill_root));
     medidas.push(despliegue::m6_decisiones(&f, &ventana));
     medidas.push(medidas::m7_relaunches(&f, &ventana));
+    medidas.push(turnos);
     Informe {
         gestion: gestion.to_path_buf(),
         repo: f.repo.clone(),

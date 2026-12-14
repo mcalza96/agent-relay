@@ -158,9 +158,18 @@ impl<G: Git> Mundo for Real<'_, G> {
         let salida = qdir(self.root).join(format!("{}.out", s(entry, "id")));
         // TARGET-COMPARTIDO: the project's `[entorno_dev]` reaches the dev
         // child; what the user already set on the launcher wins (same rule
-        // as the seeded `.cargo/config.toml`).
+        // as the seeded `.cargo/config.toml`). The adapter's launch settings
+        // (opencode compaction buffer) come last: the launcher and the
+        // project config win over the adapter default, never the reverse.
         let proyecto = Path::new(s(entry, "project"));
-        let entorno = entorno_hijo(relay_config::proyecto::dev_env_en(proyecto));
+        let mut entorno = entorno_hijo(relay_config::proyecto::dev_env_en(proyecto));
+        for (k, v) in self.adapter.env_extra() {
+            let fijada = std::env::var(&k).ok().filter(|x| !x.is_empty()).is_some()
+                || entorno.iter().any(|(e, _)| e == &k);
+            if !fijada {
+                entorno.push((k, v));
+            }
+        }
         let adapter = self.adapter;
         match arrancar(
             &cmd,

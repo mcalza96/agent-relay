@@ -132,6 +132,21 @@ pub struct FilaMensaje {
     pub salida: i64,
 }
 
+/// Per-session turn stats for the turn measure (TURNOS-AGRUPADOS): turns,
+/// first and last context, and tool calls. Read from the harness store the
+/// adapter already reads, never from the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnosSesion {
+    /// Assistant turns observed.
+    pub turnos: usize,
+    /// Context of the first turn (`None` when the store names none).
+    pub contexto_inicial: Option<i64>,
+    /// Context of the last turn (`None` when the store names none).
+    pub contexto_final: Option<i64>,
+    /// Tool calls across all turns.
+    pub llamadas: usize,
+}
+
 /// Puerto del harness para el muestreo: totales y relevo llegan inyectados;
 /// el núcleo no nombra harnesses ni abre bases ni lanza procesos.
 pub trait Puerto {
@@ -139,6 +154,13 @@ pub trait Puerto {
     fn totales(&self, sid: &str) -> Option<Totales>;
     /// Pide el relevo de `sid` sobre el tope; `true` si salió.
     fn relevar(&mut self, buzon: &str, sid: &str, cache: i64) -> bool;
+    /// Turn stats of `sid` (`None` = sin dato: blind session, never zero).
+    /// The default answers none, so ports without a session-detail store
+    /// keep compiling and read blind.
+    fn turnos(&self, sid: &str) -> Option<TurnosSesion> {
+        let _ = sid;
+        None
+    }
     /// Message rows of `sid` at or after `desde_s` (`None` reads all): one
     /// row per message with its model and trio. The default answers none,
     /// so ports without a message store keep compiling and read blind.

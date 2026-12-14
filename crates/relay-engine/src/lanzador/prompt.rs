@@ -37,6 +37,12 @@ pub struct Devolucion<'a> {
     pub sha: &'a str,
 }
 
+/// One short batching paragraph (TURNOS-AGRUPADOS): the launcher asks the
+/// dev to group independent work in each turn instead of one tool call per
+/// turn. Harness-neutral on purpose: it never names a harness, and the
+/// nucleus enforces nothing (an unbatched dev is never rejected).
+pub const PARRAFO_AGRUPADO: &str = "Agrupa tu trabajo en cada turno: busca primero y lee solo los rangos que necesites; lanza juntas en un turno las lecturas, búsquedas y ediciones independientes que no dependan entre sí, con llamadas en paralelo donde el harness lo permita.";
+
 /// Absolute paths of the shared checkout point to the worktree; the inbox
 /// root (sibling gestion repo) stays.
 fn al_worktree(texto: &str, root: &str, project: &str, dir: &str) -> String {
@@ -117,6 +123,9 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
             root = c.root,
         )),
     }
+    texto.push_str("\n\n");
+    texto.push_str(PARRAFO_AGRUPADO);
+    texto.push('\n');
     texto
 }
 
@@ -179,5 +188,41 @@ mod pruebas {
             ),
             "{texto}"
         );
+    }
+
+    /// The batching paragraph (TURNOS-AGRUPADOS) rides every launch prompt:
+    /// one paragraph, harness-neutral, guidance only (never a rejection).
+    #[test]
+    fn the_launch_prompt_carries_the_batching_paragraph() {
+        let c = Contexto {
+            id: "T--PM-a--1",
+            ticket: "T",
+            pm: "PM-a",
+            root: "/g/inbox",
+            project: "/p",
+            gestion: "/g",
+            directorio: "/w",
+            rama: "dev/T",
+            base: "main",
+            helper: "/s/bin/relay dev_worktree",
+            mapa: None,
+            solo_lectura: None,
+            devoluciones: &[],
+        };
+        for solo in [None, Some("/s/bin/relay dev_worktree cerrar")] {
+            let c = Contexto {
+                solo_lectura: solo,
+                ..c
+            };
+            let texto = armar("TO: dev-T\n\nhaz T\n", &c);
+            assert!(
+                texto.contains("lanza juntas en un turno las lecturas"),
+                "{texto}"
+            );
+            assert!(
+                texto.contains("con llamadas en paralelo donde el harness lo permita"),
+                "{texto}"
+            );
+        }
     }
 }

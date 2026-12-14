@@ -6,7 +6,7 @@
 use relay_git::arbol::FalsoGit;
 use relay_observe::metricas::despliegue::LectorTokens;
 use relay_observe::metricas::{escribir, fecha::Ts, medir, Gh, Informe, Medida};
-use relay_observe::observar::tokens::{FilaMensaje, Puerto, Totales};
+use relay_observe::observar::tokens::{FilaMensaje, Puerto, Totales, TurnosSesion};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
@@ -219,6 +219,7 @@ const PR10: &str =
 /// from message rows, like the panel's single source.
 struct FalsoPuerto {
     filas: HashMap<String, Vec<FilaMensaje>>,
+    turnos: HashMap<String, TurnosSesion>,
 }
 
 impl Puerto for FalsoPuerto {
@@ -228,6 +229,10 @@ impl Puerto for FalsoPuerto {
 
     fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
         false
+    }
+
+    fn turnos(&self, sid: &str) -> Option<TurnosSesion> {
+        self.turnos.get(sid).copied()
     }
 
     fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
@@ -247,6 +252,7 @@ fn falso_puerto(pares: &[(&str, Vec<FilaMensaje>)]) -> FalsoPuerto {
             .iter()
             .map(|(s, f)| (s.to_string(), f.clone()))
             .collect(),
+        turnos: HashMap::new(),
     }
 }
 
@@ -873,7 +879,7 @@ fn only_writes_the_report_under_observabilidad() {
     for t in ["Comando: `relay metricas", "Ventana:", "4. Costo por PR"] {
         assert!(texto.contains(t), "{t}");
     }
-    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 8);
+    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 9);
 }
 
 /// One full cycle, one ticket discarded and relaunched, one still open.
@@ -1115,6 +1121,97 @@ fn m4_reads_per_session_window_totals_not_the_rows() {
     assert_eq!(puerto.totales_ventana("nadie", 0.0, 500.0), None);
     // The rows were never pulled for the totals.
     assert_eq!(*puerto.mensajes_llamados.borrow(), 0);
+}
+
+/// Turn measure (TURNOS-AGRUPADOS): median turns, initial/final context and
+/// calls per turn over the dev sessions launched in the window, read from
+/// the harness port. A blind session counts in the denominator, never as
+/// zero. (The row itself is locked by `tests/turnos.rs`, which also runs on
+/// main: there it fails as an assertion, never as a compile error.)
+/// calls per turn over the dev sessions launched in the window, read from
+/// the harness port. A blind session counts in the denominator, never as
+/// zero.
+#[test]
+fn m8_turnos_dev_mide_mediana_de_turnos_contexto_y_llamadas() {
+    let esc = Esc::vacio();
+    semilla_costo(&esc);
+    let mut puerto = falso_puerto(&[]);
+    puerto.turnos = HashMap::from([
+        (
+            "ses-a".to_string(),
+            TurnosSesion {
+                turnos: 60,
+                contexto_inicial: Some(16_000),
+                contexto_final: Some(98_000),
+                llamadas: 120,
+            },
+        ),
+        (
+            "ses-b".to_string(),
+            TurnosSesion {
+                turnos: 30,
+                contexto_inicial: Some(10_000),
+                contexto_final: Some(50_000),
+                llamadas: 90,
+            },
+        ),
+    ]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let m = esc
+        .informe_con_lector(7, &gh(None), Some(lector))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("8."))
+        .unwrap();
+    // ses-c reads blind: 2/3 read, medians over the two read.
+    assert!(m.valor.contains("2/3"), "{}", m.valor);
+    assert!(m.valor.contains("turnos p50 30.0"), "{}", m.valor);
+    assert!(
+        m.valor.contains("contexto inicial p50 10000.0"),
+        "{}",
+        m.valor
+    );
+    assert!(
+        m.valor.contains("contexto final p50 50000.0"),
+        "{}",
+        m.valor
+    );
+    assert!(
+        m.valor.contains("llamadas por turno p50 2.0"),
+        "{}",
+        m.valor
+    );
+    assert!(m.denominador.contains("n=3"), "{}", m.denominador);
+}
+
+/// Without a turn reader the turn measure says `sin dato`, never zero.
+#[test]
+fn m8_sin_lector_es_sin_dato() {
+    let esc = Esc::vacio();
+    semilla_costo(&esc);
+    let m = esc.medida("8.", &gh(None));
+    assert!(m.valor.contains("sin lector"), "{}", m.valor);
+}
+
+/// Without a readable event database the turn measure says why.
+#[test]
+fn m8_sin_eventos_es_sin_dato() {
+    let esc = Esc::vacio().git(MERGES, PR10);
+    let puerto = falso_puerto(&[]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let m = esc
+        .informe_con_lector(7, &gh(None), Some(lector))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("8."))
+        .unwrap();
+    assert!(m.valor.contains("eventos.db"), "{}", m.valor);
 }
 
 /// The default `totales_ventana` sums the message rows, so fake ports keep

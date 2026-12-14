@@ -9,8 +9,23 @@ pub const AGENTE_SOLO_LECTURA: &str = "caza-solo-lectura";
 /// Profile name a request carries to get [`AGENTE_SOLO_LECTURA`].
 pub const SOLO_LECTURA: &str = "solo_lectura";
 
+/// Free context-room below the model window before opencode compacts
+/// (TURNOS-AGRUPADOS, ~100k): automatic compaction starts once the
+/// conversation reaches the window minus this buffer, so a 200k-window dev
+/// compacts around 100k instead of growing to 177k (p90 measured). A token
+/// count, not a share: one setting fits every window without per-model math.
+pub const COMPACTACION_BUFFER_TOKENS: u64 = 100_000;
+
+/// Inline `OPENCODE_CONFIG_CONTENT` merged over every config file (opencode
+/// merges, never replaces): only the `compaction` key is overridden.
+#[must_use]
+pub fn config_compactacion() -> String {
+    serde_json::json!({"compaction": {"buffer": COMPACTACION_BUFFER_TOKENS}}).to_string()
+}
+
 /// `OPENCODE_CONFIG_CONTENT` of the read-only profile: every action denied
-/// but editing `expected`.
+/// but editing `expected`. Carries the compaction buffer too (single source:
+/// the `env VAR=...` prefix wins over the launcher environment).
 #[must_use]
 pub fn config_solo_lectura(expected: &str) -> String {
     let regla = |accion: &str, recurso: &str, efecto: &str| json!({"action": accion, "resource": recurso, "effect": efecto});
@@ -23,7 +38,7 @@ pub fn config_solo_lectura(expected: &str) -> String {
         regla("edit", expected, "allow"),
     ];
     let agente = json!({"description": "Caza bugs de solo lectura", "mode": "primary", "permissions": reglas});
-    json!({"agents": {AGENTE_SOLO_LECTURA: agente}}).to_string()
+    json!({"agents": {AGENTE_SOLO_LECTURA: agente}, "compaction": {"buffer": COMPACTACION_BUFFER_TOKENS}}).to_string()
 }
 
 /// The argv (without the prompt) that starts the dev titled `titulo`.
@@ -93,6 +108,14 @@ pub trait Lanzar {
     fn cuota_agotada(&self, _salida: &str) -> bool {
         false
     }
+
+    /// Extra child-environment entries of a launch (TURNOS-AGRUPADOS): the
+    /// adapter's per-launch settings, applied after the project's
+    /// `[entorno_dev]` with launcher-wins. Empty by default, so adapters
+    /// without launch settings keep compiling and change nothing.
+    fn env_extra(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 /// The opencode CLI: on `PATH`, else `~/.opencode/bin/opencode`.
@@ -125,5 +148,13 @@ impl Lanzar for LanzarOpencode {
     }
     fn cuota_agotada(&self, salida: &str) -> bool {
         salida.to_lowercase().contains("usage limit reached")
+    }
+    /// The compaction buffer every opencode dev launches with
+    /// (TURNOS-AGRUPADOS): `OPENCODE_CONFIG_CONTENT` merges over every config
+    /// file, so only `compaction` is overridden and the user's model, MCPs
+    /// and permissions stay. The solo_lectura profile carries the same key
+    /// in its own inline config instead (its `env` prefix wins there).
+    fn env_extra(&self) -> Vec<(String, String)> {
+        vec![("OPENCODE_CONFIG_CONTENT".to_string(), config_compactacion())]
     }
 }

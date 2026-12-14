@@ -11,7 +11,7 @@ use relay_git::GitCli;
 use relay_harness::fuente_tokens::opencode_messages;
 use relay_harness::sesion::Opencode;
 use relay_observe::metricas::{despliegue, escribir, fecha::Ts, medir, Gh};
-use relay_observe::observar::tokens::{self, FilaMensaje, Puerto};
+use relay_observe::observar::tokens::{self, FilaMensaje, Puerto, TurnosSesion};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -111,6 +111,21 @@ impl Puerto for PuertoTokens {
 
     fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
         false
+    }
+
+    /// Turn stats of `sid` from the session detail of the same store the
+    /// totals come from (TURNOS-AGRUPADOS): turns, first/last context and
+    /// tool calls. `None` on unknown session or unreadable store.
+    fn turnos(&self, sid: &str) -> Option<TurnosSesion> {
+        let detalle = self.tienda.as_ref()?.detalle(sid).ok()?;
+        let primero = detalle.turnos.first();
+        let ultimo = detalle.turnos.last();
+        Some(TurnosSesion {
+            turnos: detalle.turnos.len(),
+            contexto_inicial: primero.and_then(|t| t.contexto),
+            contexto_final: ultimo.and_then(|t| t.contexto),
+            llamadas: detalle.turnos.iter().map(|t| t.herramientas.len()).sum(),
+        })
     }
 }
 
