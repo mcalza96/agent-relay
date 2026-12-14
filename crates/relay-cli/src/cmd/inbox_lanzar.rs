@@ -71,14 +71,17 @@ pub fn run(args: &[String]) -> i32 {
     ) else {
         return crate::salida::uso(&relay_log::launch_usage());
     };
-    // A retry relaunches with a cause from the closed list only (no free
-    // text): without it the superseded event could not be counted per day.
+    // A retry relaunches with a closed cause from the review list
+    // (RETRY-CAUSA-REVISION): without `--causa` the previous request's
+    // `Devuelto` cause is inherited inside `encolar`, whose refusal is the
+    // exact usage below.
     let cause = match (retry, flags.get("--causa")) {
-        (true, Some(raw)) => match relay_log::parse_relaunch_cause(raw) {
+        (true, Some(raw)) => match relay_log::parse_revision_cause(raw) {
             Some(cause) => Some(cause),
             None => return crate::salida::uso(&relay_log::launch_usage()),
         },
-        (true, None) | (false, Some(_)) => {
+        (true, None) => None,
+        (false, Some(_)) => {
             return crate::salida::uso(&relay_log::launch_usage());
         }
         (false, None) => None,
@@ -109,6 +112,11 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         Err(e) => {
+            // The retry-cause refusal is the exact usage (same shape and
+            // exit as the gate above), not an `error:` line.
+            if e == relay_log::launch_usage() {
+                return crate::salida::uso(&e);
+            }
             eprintln!("error: {e}");
             2
         }

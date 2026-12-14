@@ -421,8 +421,10 @@ fn decidir_reemplazos(
                 continue;
             }
             // The predecessor is discarded with the rework's own closed
-            // cause; a rework without one is left to its PM (fail closed).
-            let Some(causa) = texto(nuevo, "causa").and_then(relay_log::parse_relaunch_cause)
+            // cause (RETRY-CAUSA-REVISION: the review list, so a retry
+            // `revision-*` is not dropped); a rework without one is left
+            // to its PM (fail closed).
+            let Some(causa) = texto(nuevo, "causa").and_then(relay_log::parse_revision_cause)
             else {
                 continue;
             };

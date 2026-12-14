@@ -21,8 +21,9 @@ fn relay(args: &[&str]) -> (i32, String, String) {
     }
 }
 
-/// The exact usage refusing a retry without a closed cause.
-const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--linea L] [--harness H] [--retry [SHA] --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa}]";
+/// The exact usage refusing a retry without a closed cause (RETRY-CAUSA-REVISION:
+/// the retry accepts the review list).
+const RETRY_USAGE: &str = "usage: relay inbox lanzar ROOT --pm PM --ticket T --prompt P [--from X] [--repo R] [--linea L] [--harness H] [--retry [SHA] --causa {rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa|revision-alcance|revision-calidad}]";
 
 #[test]
 fn retry_without_a_cause_refuses_with_the_exact_usage() {
@@ -105,6 +106,32 @@ fn retry_with_a_closed_cause_passes_the_cause_gate() {
     assert!(
         !err.contains(RETRY_USAGE),
         "a closed cause passes the cause gate: {err}"
+    );
+    assert!(err.contains("prompt not found"), "{err}");
+}
+
+#[test]
+fn retry_with_a_revision_cause_passes_the_cause_gate() {
+    // RETRY-CAUSA-REVISION: rework after a `devuelve` relaunches with its
+    // real cause. Same shape as above: only the gate is under test.
+    let (code, _, err) = relay(&[
+        "inbox",
+        "lanzar",
+        "/tmp/lejos",
+        "--pm",
+        "PM-x",
+        "--ticket",
+        "T-1",
+        "--prompt",
+        "/definitely/not/here.md",
+        "--retry",
+        "--causa",
+        "revision-calidad",
+    ]);
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        !err.contains(RETRY_USAGE),
+        "a revision cause passes the cause gate: {err}"
     );
     assert!(err.contains("prompt not found"), "{err}");
 }
