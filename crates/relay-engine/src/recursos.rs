@@ -985,9 +985,10 @@ fn ids_con_entrada_final(
 /// receipt already judged it, a final launch entry proves the launch
 /// ended without one. Neither is the fresh dev's open entry.
 #[derive(Clone, Copy)]
-struct OrphanProof {
+struct OrphanProof<'a> {
     receipt_final: bool,
     launch_final: bool,
+    puerto: Option<&'a dyn crate::lanzador::encolar::Puerto>,
 }
 
 /// Retires one orphan worktree from its marker/receipt fields, under the
@@ -1007,13 +1008,12 @@ fn retire_orphan(
     branch: &str,
     base: &str,
     session: Option<&Value>,
-    proof: OrphanProof,
-    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+    proof: OrphanProof<'_>,
 ) -> Value {
     if matches!(session, None | Some(Value::Null)) {
         return json!({"freed": [], "kept": "session unknown in the worktree marker"});
     }
-    match viveza_retiro(session, puerto, pid_vivo_real) {
+    match viveza_retiro(session, proof.puerto, pid_vivo_real) {
         crate::reacciones::Viveza::Viva => {
             return json!({"freed": [], "kept": SESION_EN_CURSO});
         }
@@ -1163,8 +1163,8 @@ pub fn sweep_orphans_con_puerto(
                 OrphanProof {
                     receipt_final: false,
                     launch_final: finales_lanzamiento.contains(&id),
+                    puerto,
                 },
-                puerto,
             );
             if let Some(line) = memoria.informa(&id, &out) {
                 lines.push(line);
@@ -1206,8 +1206,8 @@ pub fn sweep_orphans_con_puerto(
             OrphanProof {
                 receipt_final: true,
                 launch_final: false,
+                puerto,
             },
-            puerto,
         );
         if let Some(line) = memoria.informa(&id, &out) {
             lines.push(line);
