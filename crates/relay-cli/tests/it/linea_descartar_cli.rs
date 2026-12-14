@@ -145,7 +145,9 @@ fn a_local_only_tip_is_recorded_and_nothing_is_archived() {
         assert!(r.get(k).is_none(), "{k}: {r}");
     }
     assert!(!l.dir.exists());
-    assert_eq!(l.ramas("pm/repost"), "");
+    // RETIRO-SIN-PERDER-COMMITS: the tip is local-only, so the branch
+    // stays (its commits exist nowhere else).
+    assert!(l.ramas("pm/repost").contains("pm/repost"));
     assert_eq!(l.ramas("archive/*"), "");
     assert_eq!(git(&l.bare, &["for-each-ref", "refs/heads/archive"]), "");
 }
@@ -195,7 +197,9 @@ fn a_divergent_remote_keeps_both_tips_and_the_remote_branch() {
         "{r}"
     );
     assert!(!l.dir.exists());
-    assert_eq!(l.ramas("pm/repost"), "");
+    // RETIRO-SIN-PERDER-COMMITS: the local tip is on no remote, so the
+    // local branch stays next to the kept remote one.
+    assert!(l.ramas("pm/repost").contains("pm/repost"));
     assert_eq!(git(&l.bare, &["rev-parse", "refs/heads/pm/repost"]), remoto);
     assert_eq!(git(&l.bare, &["for-each-ref", "refs/heads/archive"]), "");
     git(&l.repo, &["cat-file", "-e", &local]);
