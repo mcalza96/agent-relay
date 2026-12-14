@@ -550,6 +550,13 @@ pub const TIME_CAP_MS: f64 = 10.0;
 /// Per-test times JSONL (history for the time warnings, not gate results).
 pub const DURATIONS: &str = "duraciones-tests.jsonl";
 
+/// History file of the per-test times (GATE-INFORME-TESTS): the gate
+/// appends every test of every run with project, tree SHA and phase;
+/// the time warnings read `id`+`ms` only, so old lines still count.
+pub fn durations_path(gestion: &Path) -> std::path::PathBuf {
+    gestion.join(".sesiones").join(DURATIONS)
+}
+
 /// One delivery gate request.
 #[derive(Debug, Clone, Default)]
 pub struct Request {
@@ -691,13 +698,16 @@ pub fn record(gestion: &Path, row: &Map<String, Value>) -> Result<(), Error> {
 }
 
 /// Per-test times: append this run, read the history, warn on medians.
-fn times(gestion: &Path, run: &BTreeMap<String, Vec<f64>>) -> Vec<String> {
-    let path = gestion.join(".sesiones").join(DURATIONS);
-    for (id, values) in run {
-        for ms in values {
-            let _ = append_line(&path, &json!({"id": id, "ms": ms}).to_string());
-        }
-    }
+///
+/// The append carries project, tree SHA and phase (GATE-INFORME-TESTS);
+/// the warnings read `id`+`ms` only, so old lines still count.
+fn times(
+    gestion: &Path,
+    meta: &crate::informe_tests::RunMeta,
+    details: &[crate::junit::TestDetail],
+) -> Vec<String> {
+    crate::informe_tests::append_history(gestion, meta, details);
+    let path = durations_path(gestion);
     let mut history: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     if let Ok(text) = std::fs::read_to_string(&path) {
         for line in text.lines() {
@@ -729,22 +739,25 @@ fn known_failures(tree: &Path, file: Option<&str>) -> std::collections::BTreeSet
         .unwrap_or_default()
 }
 
-/// Read every declared JUnit of `tree`: (merged summary, warnings).
+/// Read every declared JUnit of `tree`: merged summary, warnings, and the
+/// per-test details of the run (every test, for the history file and the
+/// row's capped `pruebas`).
 pub(crate) fn read_junits(
     tree: &Path,
     declared: &[String],
     known_file: Option<&str>,
     gestion: &Path,
     limits: (f64, f64),
-) -> (Option<Summary>, Vec<String>) {
+    meta: &crate::informe_tests::RunMeta,
+) -> (Option<Summary>, Vec<String>, Vec<crate::junit::TestDetail>) {
     let (test_max_s, failures_max) = limits;
     let known = known_failures(tree, known_file);
     let mut merged: Option<Summary> = None;
     let mut warnings = Vec::new();
-    let mut run = BTreeMap::new();
+    let mut details: Vec<crate::junit::TestDetail> = Vec::new();
     for relative in declared {
         match crate::junit::parse_file(&tree.join(relative), test_max_s, &known) {
-            Ok((Some(summary), _, timing)) => {
+            Ok((Some(summary), _, _, mut file_details)) => {
                 let passing = known
                     .iter()
                     .filter(|k| !summary.conocidos.contains(k))
@@ -755,18 +768,18 @@ pub(crate) fn read_junits(
                     ));
                 }
                 warnings.extend(junit_warnings(&summary, failures_max, test_max_s));
-                run.extend(timing);
+                details.append(&mut file_details);
                 merged = Some(crate::resumen::merge(merged, &summary));
             }
-            Ok((None, notice, _)) => warnings.extend(notice),
+            Ok((None, notice, _, _)) => warnings.extend(notice),
             Err(e) => warnings.push(e.to_string()),
         }
     }
-    warnings.extend(times(gestion, &run));
+    warnings.extend(times(gestion, meta, &details));
     if merged.is_none() && warnings.is_empty() {
         warnings.push("junit declarado y no generado".to_string());
     }
-    (merged, warnings)
+    (merged, warnings, details)
 }
 
 /// Save the run log next to the book; a red or timeout row cites it.
@@ -1111,12 +1124,63 @@ fn tested_word(count: usize) -> String {
 }
 
 /// Count, JUnit, failures, warnings and parallel profile of a finished run.
+///
+/// `pruebas` keeps the capped per-test extract of the run (GATE-INFORME-TESTS):
+/// every failed, errored or runner-flagged test, then the slowest passing
+/// ones up to `KEPT_TESTS`. The full per-test data lives in the history file.
+fn pruebas(details: &[crate::junit::TestDetail]) -> Vec<Value> {
+    let mut kept: Vec<&crate::junit::TestDetail> = details
+        .iter()
+        .filter(|d| d.failed || d.error || d.flaky > 0)
+        .collect();
+    let mut rest: Vec<&crate::junit::TestDetail> = details
+        .iter()
+        .filter(|d| !d.failed && !d.error && d.flaky == 0 && !d.skipped)
+        .collect();
+    rest.sort_by(|a, b| {
+        b.seconds
+            .partial_cmp(&a.seconds)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for detail in rest {
+        if kept.len() >= crate::informe_tests::KEPT_TESTS {
+            break;
+        }
+        kept.push(detail);
+    }
+    kept.into_iter()
+        .map(|d| {
+            let estado = if d.failed {
+                "fallo"
+            } else if d.error {
+                "error"
+            } else if d.skipped {
+                "saltado"
+            } else {
+                "ok"
+            };
+            json!({
+                "nombre": d.name,
+                "segundos": d.seconds,
+                "estado": estado,
+                "flaky": d.flaky,
+            })
+        })
+        .collect()
+}
+
 fn fill(
     row: &mut Map<String, Value>,
-    ran: (&PhasesRun, Option<&Summary>, Option<Vec<String>>, &[String]),
+    ran: (
+        &PhasesRun,
+        Option<&Summary>,
+        Option<Vec<String>>,
+        &[String],
+        &[crate::junit::TestDetail],
+    ),
     failures: Value,
 ) {
-    let (run, summary, names, warnings) = ran;
+    let (run, summary, names, warnings, details) = ran;
     row.insert(
         "tests".to_string(),
         serde_json::to_value(crate::resumen::count(summary)).unwrap_or(Value::Null),
@@ -1131,11 +1195,38 @@ fn fill(
             row.insert("fallos".to_string(), json!(names));
         }
     }
+    let kept = pruebas(details);
+    if !kept.is_empty() {
+        row.insert("pruebas".to_string(), Value::Array(kept));
+    }
     row.insert("avisos".to_string(), json!(warnings));
     if let Some(profile) = profile(&run.output) {
         row.insert("workers".to_string(), profile["workers"].clone());
         row.insert("modulos".to_string(), profile["modulos"].clone());
     }
+}
+
+/// Gate time split of one run, recorded in the run's own row
+/// (GATE-INFORME-TESTS): `fases` keeps the phase durations, `suite_s`
+/// their sum, and `preparacion_s` the merge and build around them
+/// (wall minus phases, clamped at zero; the queue wait stays in
+/// `espera_s`). A run without phase timings records nothing.
+fn record_fases(row: &mut Map<String, Value>, run: &PhasesRun, wall_s: f64) {
+    if run.timings.is_empty() {
+        return;
+    }
+    let mut fases = Map::new();
+    let mut suite = 0.0;
+    for (name, secs) in &run.timings {
+        let rounded = (secs * 100.0).round() / 100.0;
+        suite += rounded;
+        fases.insert(name.clone(), json!(rounded));
+    }
+    suite = (suite * 100.0).round() / 100.0;
+    let prep = ((wall_s - suite).max(0.0) * 100.0).round() / 100.0;
+    row.insert("fases".to_string(), Value::Object(fases));
+    row.insert("suite_s".to_string(), json!(suite));
+    row.insert("preparacion_s".to_string(), json!(prep));
 }
 
 /// Run the delivery gate of `req.head` in a clean temporary worktree.
@@ -1265,12 +1356,19 @@ pub fn deliver(
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
         clean_junit: false,
+        meta: crate::informe_tests::RunMeta {
+            project: head.project.clone(),
+            tree: head.tree.clone(),
+            phase: "entrega".to_string(),
+            started: head.start.clone(),
+        },
     };
     let started = std::time::Instant::now();
     let crate::tree::Ran {
         mut run,
         summary,
         warnings: warnings_run,
+        details,
     } = crate::tree::run(&setup, git)?;
     let mut warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
     let elapsed = started.elapsed().as_secs_f64().round() as u64;
@@ -1325,9 +1423,16 @@ pub fn deliver(
     }
     fill(
         &mut row,
-        (&run, summary.as_ref(), settled.names.clone(), &warnings),
+        (
+            &run,
+            summary.as_ref(),
+            settled.names.clone(),
+            &warnings,
+            &details,
+        ),
         json!(settled.names.clone().unwrap_or_default()),
     );
+    record_fases(&mut row, &run, elapsed as f64);
     if let Some(motive) = settled.motive.as_deref() {
         row.insert("motivo".to_string(), Value::from(motive));
     }
@@ -1672,7 +1777,7 @@ pub fn full(
         "inicio",
         Value::from(iso_utc(relay_core::entorno::epoch_now_secs())),
     );
-    put("proyecto", Value::from(project_name));
+    put("proyecto", Value::from(project_name.clone()));
     put("ticket", json!(req.ticket));
     put("pr", json!(req.pr));
     put("clase", Value::from(req.class.clone()));
@@ -1752,6 +1857,11 @@ pub fn full(
         row.insert("desde_verde".to_string(), Value::from(desde.clone()));
     }
     let load = load_1m();
+    let started_iso = row
+        .get("inicio")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let setup = crate::tree::Setup {
         project: req.project.clone(),
         gestion: req.gestion.clone(),
@@ -1767,12 +1877,19 @@ pub fn full(
         test_max_s: config.topes.pt_test_max_s,
         failures_max: config.topes.pt_fallos_max,
         clean_junit: false,
+        meta: crate::informe_tests::RunMeta {
+            project: project_name.clone(),
+            tree: tree.clone(),
+            phase: req.stage.clone().unwrap_or_else(|| "completa".to_string()),
+            started: started_iso,
+        },
     };
     let started = std::time::Instant::now();
     let crate::tree::Ran {
         mut run,
         summary,
         warnings: warnings_run,
+        details,
     } = if in_place {
         crate::tree::in_place(&setup)?
     } else {
@@ -1861,16 +1978,27 @@ pub fn full(
         let timings: Map<String, Value> = run
             .timings
             .iter()
-            .map(|(k, v)| (k.clone(), json!(v)))
+            .map(|(k, v)| (k.clone(), json!((v * 100.0).round() / 100.0)))
             .collect();
         row.insert("fases".to_string(), Value::Object(timings));
     }
+    let suite: f64 = run.timings.iter().map(|(_, v)| v).sum();
+    let suite = (suite * 100.0).round() / 100.0;
+    row.insert("suite_s".to_string(), json!(suite));
+    let prep = ((elapsed as f64 - suite).max(0.0) * 100.0).round() / 100.0;
+    row.insert("preparacion_s".to_string(), json!(prep));
     if let Some(flaky) = summary.as_ref().map(|s| s.flaky).filter(|f| *f > 0) {
         row.insert("flaky".to_string(), json!(flaky));
     }
     fill(
         &mut row,
-        (&run, summary.as_ref(), settled.names.clone(), &warnings),
+        (
+            &run,
+            summary.as_ref(),
+            settled.names.clone(),
+            &warnings,
+            &details,
+        ),
         json!(settled.names.clone().unwrap_or_default()),
     );
     if let Some(motive) = settled.motive.as_deref() {

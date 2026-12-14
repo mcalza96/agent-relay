@@ -365,6 +365,32 @@ impl CompromisoCfg {
     }
 }
 
+/// `[gate_tests]`: thresholds of the per-test gate report
+/// (GATE-INFORME-TESTS). Absent table or absent key, defaults rule: a new
+/// flaky test notifies, a test at or above 10 % of the suite notifies.
+/// Never gate-defining: the gate reads it for notices only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GateTestsCfg {
+    /// Notify the PO on a new flaky test. Default true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify_flaky: Option<bool>,
+    /// A test at or above this share of the suite notifies. Default 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_share_pct: Option<f64>,
+}
+
+impl GateTestsCfg {
+    /// Effective `(notify_flaky, slow_share_pct)` with the defaults.
+    /// A negative share never fires.
+    #[must_use]
+    pub fn valores(&self) -> (bool, f64) {
+        let notify = self.notify_flaky.unwrap_or(true);
+        let share = self.slow_share_pct.unwrap_or(10.0).max(0.0);
+        (notify, share)
+    }
+}
+
 /// `[retoque]`: mechanical fix-up the PM runs in the request's worktree
 /// (`relay dev_worktree retocar`, PM-MECHANICAL-BY-CODE): language-agnostic
 /// shell commands plus the gate phases those commands heal (the launcher
@@ -542,6 +568,10 @@ pub struct ProyectoConfig {
     /// changes nothing (no section in the prompt).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapa: Option<MapaCfg>,
+    /// `[gate_tests]`: PO notice thresholds of the per-test report;
+    /// absent changes nothing (defaults rule, never gate-defining).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_tests: Option<GateTestsCfg>,
 }
 
 impl Default for ProyectoConfig {
@@ -587,6 +617,7 @@ impl Default for ProyectoConfig {
             lectura: None,
             compromiso: None,
             mapa: None,
+            gate_tests: None,
             entorno_dev: BTreeMap::new(),
         }
     }

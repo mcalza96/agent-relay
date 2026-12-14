@@ -82,10 +82,14 @@ pub enum Movimiento {
 /// Recibo statuses that end a PR's request.
 const FINALES: &[&str] = &["closed", "discarded", "descartado"];
 
-/// `pr:<digits>`, `pr:<digits>@<head>`, `pr:<repo>#<digits>@<head>` or
-/// `ticket:<ID>`; anything else is refused before writing.
+/// `pr:<digits>`, `pr:<digits>@<head>`, `pr:<repo>#<digits>@<head>`,
+/// `ticket:<ID>` or `test:<proyecto>:<id>`; anything else is refused
+/// before writing.
 pub fn objeto_valido(objeto: &str) -> bool {
     if pr_de_objeto(objeto).is_some() {
+        return true;
+    }
+    if test_de_objeto(objeto).is_some() {
         return true;
     }
     match objeto.split_once(':') {
@@ -97,6 +101,26 @@ pub fn objeto_valido(objeto: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// (`proyecto`, test) of a `test:` object; `None` when it is not one.
+///
+/// The project never holds whitespace or `:`; the test is the per-test
+/// timing id (`clase::nombre`), never empty and without control
+/// characters. One test per object, so the engine closes it when the
+/// full suite stops reporting that test (GATE-INFORME-TESTS).
+pub fn test_de_objeto(objeto: &str) -> Option<(String, String)> {
+    let resto = objeto.strip_prefix("test:")?;
+    let (proyecto, test) = resto.split_once(':')?;
+    if proyecto.is_empty()
+        || proyecto.bytes().any(|b| b.is_ascii_whitespace())
+        || proyecto.contains(':')
+        || test.is_empty()
+        || test.contains(char::is_control)
+    {
+        return None;
+    }
+    Some((proyecto.to_string(), test.to_string()))
 }
 
 /// (`repo`, number, `head`) of a `pr:` object; `None` when it is not one.
@@ -166,11 +190,13 @@ pub(crate) fn migrar(base: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Whether `objeto` names a ticket: owed until the ticket's outcome.
-/// COMPROMISO C1: the ticket a row is owed on by outcome. A `ticket:` object
-/// asked by anyone but a dev is a commitment: only the ticket's end closes
-/// it. A dev's question about its own ticket (`dev-<TICKET>` implies the
+/// Whether `objeto` is owed by outcome: a `ticket:` (COMPROMISO C1) or a
+/// per-test `test:` notice (GATE-INFORME-TESTS). A `ticket:` object asked
+/// by anyone but a dev is a commitment: only the ticket's end closes it.
+/// A dev's question about its own ticket (`dev-<TICKET>` implies the
 /// object) stays a question: its answer, or the dev's end, closes it.
+/// A `test:` notice is owed by outcome like a ticket: an answer is
+/// progress, only the suite leaving the test behind closes it.
 /// COMPROMISO C3: the dev as **holder** (`para` is the dev mailbox) is a
 /// commitment like any other — launching a dev opens `ticket:ID` held by
 /// the dev session and asked by its PM — while the dev as **requester**
@@ -180,7 +206,11 @@ pub fn por_resultado<'a>(para: &str, de: &str, objeto: Option<&'a str>) -> Optio
     if de.starts_with("dev-") && !para.starts_with("dev-") {
         return None;
     }
-    objeto?.strip_prefix("ticket:")
+    let objeto = objeto?;
+    if let Some(ticket) = objeto.strip_prefix("ticket:") {
+        return Some(ticket);
+    }
+    objeto.strip_prefix("test:").map(|_| objeto)
 }
 
 /// Open the obligation for a delivered `[encargo]`; a resend is a no-op.
@@ -230,6 +260,30 @@ pub fn abrir(
 /// object feed names for it (CONS-MAQUINA R3; `recibo.escrito` is dead).
 fn lookup_head(base: &Connection, n: &str) -> Result<Option<String>, Error> {
     crate::objeto::cabeza_pr(base, n)
+}
+
+/// Open objects owed by `para` under `prefijo` (GATE-INFORME-TESTS): the
+/// `test:<proyecto>:` commitments the PO already owes, so the engine
+/// never repeats a notice while its encargo is open.
+pub fn objetos_abiertos_para(
+    base: &Connection,
+    para: &str,
+    prefijo: &str,
+) -> Result<std::collections::BTreeSet<String>, Error> {
+    let mut consulta = base.prepare(
+        "SELECT DISTINCT objeto FROM compromiso
+          WHERE para = ?1 AND objeto LIKE ?2 || '%' AND cerrada_ts IS NULL",
+    )?;
+    let filas = consulta.query_map(params![para, prefijo], |fila| {
+        fila.get::<_, Option<String>>(0)
+    })?;
+    let mut abiertos = std::collections::BTreeSet::new();
+    for fila in filas {
+        if let Some(objeto) = fila? {
+            abiertos.insert(objeto);
+        }
+    }
+    Ok(abiertos)
 }
 
 /// Whether `id` is an open `[encargo]` owed by `quien`.
@@ -503,7 +557,101 @@ pub fn fijar_raiz(base: &Connection, e: &Encargo, raiz: &str) -> Result<(), Erro
 ///   caller's to add (the board lives outside this base).
 ///   A dev's question about its own ticket (`por_resultado` is `None`) is
 ///   done on that first change instead.
+/// - `test:<proyecto>:<id>`: done when a later `completa` gate run of that
+///   project carries JUnit data and the test shows up in neither its
+///   `fallos` nor its `pruebas` (the suite left the test behind:
+///   renamed, removed, or fast and green again). Rows without JUnit data
+///   never count (missing data is never an outcome).
 /// - no object: nothing (an answer with `--re` closes it).
+///
+/// Display name (`clase > nombre`) back to the timing id (`clase::nombre`).
+fn display_a_timing(display: &str) -> String {
+    match display.split_once(" > ") {
+        Some((clase, nombre)) => format!("{clase}::{nombre}"),
+        None => display.to_string(),
+    }
+}
+
+/// Whether a gate row carries JUnit data (a parsed count summary or
+/// per-test entries). Rows without it (`sin-resultados`, a declared but
+/// missing JUnit) report `sin dato`, never an outcome.
+fn fila_con_junit(fila: &serde_json::Value) -> bool {
+    fila.get("pruebas")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+        || fila.get("tests").is_some_and(|t| t.is_object())
+}
+
+/// Whether a gate row of `proyecto` mentions the test `test`: its timing
+/// id in `pruebas[].nombre`, or its display name mapped back in `fallos`.
+fn fila_menciona_test(fila: &serde_json::Value, test: &str) -> bool {
+    if fila
+        .get("pruebas")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|pruebas| {
+            pruebas
+                .iter()
+                .filter_map(|p| p.get("nombre").and_then(serde_json::Value::as_str))
+                .any(|nombre| nombre == test)
+        })
+    {
+        return true;
+    }
+    fila.get("fallos")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|fallos| {
+            fallos
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .any(|nombre| display_a_timing(nombre) == test)
+        })
+}
+
+/// The outcome of a `test:<proyecto>:<id>` commitment over the gate rows
+/// recorded after its watermark (`desde`): done when a later `completa`
+/// run of the project carries JUnit data and none of those runs mentions
+/// the test anymore. Anything else is quiet: without a later JUnit run
+/// there is no datum, never an estimate.
+fn movimiento_test(
+    base: &Connection,
+    desde: i64,
+    proyecto: &str,
+    test: &str,
+) -> Result<Movimiento, Error> {
+    let mut consulta =
+        base.prepare("SELECT datos FROM eventos WHERE tipo = ?1 AND id > ?2 ORDER BY id")?;
+    let filas = consulta.query_map(rusqlite::params![crate::gate::TIPO, desde], |fila| {
+        fila.get::<_, String>(0)
+    })?;
+    let mut posteriores = 0usize;
+    for fila in filas {
+        let texto = fila?;
+        let Ok(valor) = serde_json::from_str::<serde_json::Value>(&texto) else {
+            continue;
+        };
+        if valor.get("proyecto").and_then(serde_json::Value::as_str) != Some(proyecto) {
+            continue;
+        }
+        if valor.get("modo").and_then(serde_json::Value::as_str) != Some("completa") {
+            continue;
+        }
+        if !fila_con_junit(&valor) {
+            continue;
+        }
+        posteriores += 1;
+        if fila_menciona_test(&valor, test) {
+            return Ok(Movimiento::Quieto);
+        }
+    }
+    if posteriores > 0 {
+        Ok(Movimiento::Hecho(format!(
+            "test {test} no longer reported by {proyecto} ({posteriores} completa runs)"
+        )))
+    } else {
+        Ok(Movimiento::Quieto)
+    }
+}
+
 pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
     if let Some((repo, num, apertura)) = e.objeto.as_deref().and_then(pr_de_objeto) {
         let valor = num.to_string();
@@ -554,6 +702,9 @@ pub fn movimiento(base: &Connection, e: &Encargo) -> Result<Movimiento, Error> {
             .map_or(Movimiento::Quieto, Movimiento::Hecho));
     }
     let Some(ticket) = e.objeto.as_deref().and_then(|o| o.strip_prefix("ticket:")) else {
+        if let Some((proyecto, test)) = e.objeto.as_deref().and_then(test_de_objeto) {
+            return movimiento_test(base, e.desde, &proyecto, &test);
+        }
         return Ok(Movimiento::Quieto);
     };
     let mut ultimo = std::collections::HashMap::new();

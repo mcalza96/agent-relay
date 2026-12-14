@@ -35,6 +35,7 @@ pub mod despertar_cuota;
 /// Compatibility alias: the excluded `resuelto_io.rs` still reads the log
 /// through this path; new code uses `despertar::` directly.
 pub use despertar as despertar_log;
+pub mod aviso_tests;
 pub mod destinatario;
 pub mod destinatario_envio;
 pub mod efectos_motor;

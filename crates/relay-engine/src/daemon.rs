@@ -416,6 +416,17 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                         &relay_git::github::GhCli,
                         &mut *avisos,
                     ));
+                    // 3d. Per-test gate notices: slow and flaky tests go
+                    // to the PO once per test (GATE-INFORME-TESTS).
+                    lineas.extend(crate::aviso_tests::pasar(
+                        &base,
+                        &raiz,
+                        &entrada.repo,
+                        &entrada.gestion,
+                        ahora,
+                        &cuando,
+                        &mut *avisos,
+                    ));
                     if !lineas.is_empty() {
                         use std::io::Write;
                         if let Ok(mut log) = std::fs::OpenOptions::new()

@@ -142,6 +142,7 @@ fn summary(tests: usize, fallos: usize) -> Summary {
         conocidos: vec![],
         errores_mensajes: vec![],
         flaky: 1,
+        flaky_names: vec![],
         lentos: vec![Slow {
             nombre: "t".to_string(),
             segundos: 12.0,

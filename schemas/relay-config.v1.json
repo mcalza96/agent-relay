@@ -129,6 +129,28 @@
       },
       "type": "object"
     },
+    "GateTestsCfg": {
+      "additionalProperties": false,
+      "description": "`[gate_tests]`: thresholds of the per-test gate report\n(GATE-INFORME-TESTS). Absent table or absent key, defaults rule: a new\nflaky test notifies, a test at or above 10 % of the suite notifies.\nNever gate-defining: the gate reads it for notices only.",
+      "properties": {
+        "notify_flaky": {
+          "description": "Notify the PO on a new flaky test. Default true.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "slow_share_pct": {
+          "description": "A test at or above this share of the suite notifies. Default 10.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "HeavyResources": {
       "additionalProperties": false,
       "description": "`[resources.heavy]`: commands that take one of the machine's slots.\n\nEach entry is a program plus the argument prefix that makes it heavy\n(`\"cargo build\"`); a bare program makes every call heavy. The core puts a\nshim per program first on PATH; nothing here names a language.",
@@ -424,6 +446,17 @@
         "gate_sin": {
           "additionalProperties": true,
           "type": "object"
+        },
+        "gate_tests": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GateTestsCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[gate_tests]`: PO notice thresholds of the per-test report;\nabsent changes nothing (defaults rule, never gate-defining)."
         },
         "gestion": {
           "type": [

@@ -2,11 +2,11 @@
 //! a PM's `[decisión]`).
 //!
 //! Before writing, `--re M-NNN` must name an `[encargo]` still open for the
-//! sender and `--objeto` must be `pr:[<repo>#]<N>[@<head>]|ticket:ID` on a
-//! message that opens one (fail-closed). There is one resolution route for
+//! sender and `--objeto` must be `pr:[<repo>#]<N>[@<head>]|ticket:ID|test:<proyecto>:<id>`
+//! on a message that opens one (fail-closed). There is one resolution route for
 //! every `--re`, with or without an object: after delivery
-//! `compromiso::responder` closes the answered message row (a `ticket:`
-//! per-object commitment only records progress: its outcome closes it, and
+//! `compromiso::responder` closes the answered message row (a `ticket:` or
+//! `test:` per-object commitment only records progress: its outcome closes it, and
 //! a further encargo on the same object carries its own object-less row).
 //! A new obligation opens its own, with its object (declared, or implied
 //! by a `dev-<TICKET>` sender) and watermark.
@@ -18,7 +18,7 @@ use std::path::Path;
 pub struct Encargo<'a> {
     /// `--re M-NNN`: the `[encargo]` this message answers.
     pub re: Option<&'a str>,
-    /// `--objeto pr:[<repo>#]<N>[@<head>]|ticket:ID`: the object whose event fulfils it.
+    /// `--objeto pr:[<repo>#]<N>[@<head>]|ticket:ID|test:<proyecto>:<id>`: the object whose event fulfils it.
     pub objeto: Option<&'a str>,
 }
 
@@ -92,7 +92,7 @@ pub fn validar(
     if let Some(objeto) = e.objeto {
         if !relay_log::compromiso::objeto_valido(objeto) {
             return Err(format!(
-                "--objeto {objeto}: expected pr:[<repo>#]<N>[@<head>] or ticket:<ID>"
+                "--objeto {objeto}: expected pr:[<repo>#]<N>[@<head>], ticket:<ID> or test:<proyecto>:<id>"
             ));
         }
         if !relay_avisos::compromiso::abre(req.text, req.sender, to, true) {

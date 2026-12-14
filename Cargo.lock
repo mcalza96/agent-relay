@@ -920,6 +920,7 @@ dependencies = [
  "regex",
  "relay-config",
  "relay-core",
+ "relay-gate",
  "relay-git",
  "relay-harness",
  "relay-log",

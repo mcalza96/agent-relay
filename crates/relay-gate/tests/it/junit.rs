@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use relay_gate::junit::parse_bytes;
 
 fn leer(xml: &str) -> relay_gate::junit::Summary {
-    let (resumen, aviso, _) = parse_bytes(xml.as_bytes(), 0.0, &BTreeSet::new());
+    let (resumen, aviso, _, _) = parse_bytes(xml.as_bytes(), 0.0, &BTreeSet::new());
     assert!(aviso.is_none());
     resumen.expect("summary")
 }
@@ -60,7 +60,7 @@ fn every_error_brings_its_message_and_known_ones_are_set_apart() {
         <testcase classname=\"pkg.test_x\" name=\"test_conocido\"><error message=\"error conocido\"/></testcase>\
         </testsuite>";
     let known: BTreeSet<String> = ["pkg.test_x > test_conocido".to_string()].into();
-    let (resumen, aviso, _) = parse_bytes(xml.as_bytes(), 0.0, &known);
+    let (resumen, aviso, _, _) = parse_bytes(xml.as_bytes(), 0.0, &known);
     assert!(aviso.is_none());
     let resumen = resumen.expect("summary");
     assert_eq!((resumen.errores, resumen.fallidos), (2, 1));

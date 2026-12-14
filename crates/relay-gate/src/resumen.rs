@@ -82,6 +82,9 @@ pub fn merge(primero: Option<Summary>, segundo: &Summary) -> Summary {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     lentos.truncate(10);
+    let mut flaky_names = unir(&base.flaky_names, &segundo.flaky_names);
+    flaky_names.sort();
+    flaky_names.dedup();
     Summary {
         tests: base.tests + segundo.tests,
         fallos: base.fallos + segundo.fallos,
@@ -92,6 +95,7 @@ pub fn merge(primero: Option<Summary>, segundo: &Summary) -> Summary {
         conocidos: unir(&base.conocidos, &segundo.conocidos),
         errores_mensajes: unir(&base.errores_mensajes, &segundo.errores_mensajes),
         flaky: base.flaky + segundo.flaky,
+        flaky_names,
         lentos,
     }
 }

@@ -149,7 +149,7 @@ pub fn suite_log(
 /// `Err` carries the rejection message, like a log without summary.
 pub fn fallos_junit(ruta: &Path) -> Result<BTreeSet<String>, (String, Vec<String>)> {
     let conocidos = BTreeSet::new();
-    let (resumen, aviso, _) = crate::junit::parse_file(ruta, 0.0, &conocidos).map_err(|e| {
+    let (resumen, aviso, _, _) = crate::junit::parse_file(ruta, 0.0, &conocidos).map_err(|e| {
         (
             format!("the suite never reached its summary; {e}"),
             Vec::new(),

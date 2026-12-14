@@ -1,6 +1,7 @@
-//! Measures 1–3 and 7: lead time (alta→merge plus the typed-event stages),
-//! rounds, reds and relaunches. Each one names its source and its
-//! denominator; missing data is `sin dato`, never an estimate.
+//! Measures 1–3, 7 and 8: lead time (alta→merge plus the typed-event
+//! stages), rounds, reds, relaunches and the per-test gate report. Each one
+//! names its source and its denominator; missing data is `sin dato`, never
+//! an estimate.
 
 use super::fecha::Ts;
 use super::fuentes::{texto_de, verdad, Fuentes};
@@ -505,4 +506,139 @@ pub fn m7_relaunches(f: &Fuentes, v: &Ventana) -> Medida {
         ),
         v,
     )
+}
+
+/// 8. Per-test gate report (GATE-INFORME-TESTS).
+///
+/// One measure per project with gate runs in the window. Each names the
+/// time split (suite vs preparation vs queue), the 10 slowest tests with
+/// their share of the suite, and the flaky tests with failure counts and
+/// SHAs. A project without JUnit data says `sin dato` with the reason,
+/// never an estimate.
+pub fn m8_tests(f: &Fuentes, v: &Ventana) -> Vec<Medida> {
+    use relay_gate::informe_tests as informe;
+    let mut by_project: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
+    for gate in &f.gates {
+        if !v.dentro(gate.ts) {
+            continue;
+        }
+        let project = gate.texto("proyecto");
+        if project.is_empty() {
+            continue;
+        }
+        by_project
+            .entry(project.to_string())
+            .or_default()
+            .push(&gate.dato);
+    }
+    if by_project.is_empty() {
+        return vec![Medida::nueva(
+            "8. Tests por proyecto",
+            format!("{SIN}: tests por proyecto (sin gate runs en la ventana)"),
+            "gate book rows (.sesiones/gate-*.jsonl) + .sesiones/duraciones-tests.jsonl",
+            format!("gate runs en la ventana (n=0)"),
+            v,
+        )];
+    }
+    let since_epoch = v.inicio.utc as f64;
+    let mut out = Vec::new();
+    for (project, rows) in &by_project {
+        let refs: Vec<&Value> = rows.iter().copied().collect();
+        let denominador = format!("gate runs en la ventana (n={})", refs.len());
+        let has_data = refs.iter().any(|r| informe::has_junit(r));
+        if !has_data {
+            out.push(Medida::nueva(
+                &format!("8. Tests {project}"),
+                format!("{}: {}", SIN, informe::no_junit_reason(&refs)),
+                "gate book rows (.sesiones/gate-*.jsonl) + .sesiones/duraciones-tests.jsonl",
+                denominador,
+                v,
+            ));
+            continue;
+        }
+        let split = informe::phase_split(&refs);
+        let suite_mean = if split.runs > 0 {
+            split.suite_s / split.runs as f64
+        } else {
+            0.0
+        };
+        let history = informe::load_history(&f.gestion, project, since_epoch);
+        let slow = informe::slowest_tests(&refs, &history, suite_mean, informe::SLOWEST_SHOWN);
+        let flaky = informe::flaky_tests(&refs, &history);
+        let per_test = !history.is_empty()
+            || refs.iter().any(|row| {
+                row.get("pruebas")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty())
+            });
+        let pct = |part: f64| {
+            informe::share(part, split.gate_s)
+                .map(|p| format!("{p:.1} %"))
+                .unwrap_or_else(|| SIN.to_string())
+        };
+        let mut valor = format!(
+            "{} runs · gate {:.1} s (suite {:.1} s {}, prep {:.1} s {}{}, queue {:.1} s {})",
+            split.runs,
+            split.gate_s,
+            split.suite_s,
+            pct(split.suite_s),
+            split.prep_s,
+            pct(split.prep_s),
+            if split.prep_known { "" } else { " (parcial)" },
+            split.queue_s,
+            pct(split.queue_s),
+        );
+        if slow.is_empty() {
+            valor.push_str(&format!(" · slowest: {SIN}"));
+        } else {
+            let top: Vec<String> = slow
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{} {:.3} s {:.1} % (n={})",
+                        s.name, s.mean_s, s.share, s.runs
+                    )
+                })
+                .collect();
+            valor.push_str(&format!(" · slowest: {}", top.join("; ")));
+        }
+        if flaky.is_empty() {
+            if per_test {
+                valor.push_str(" · flaky: none in window");
+            } else {
+                valor.push_str(&format!(" · flaky: {SIN} (no per-test detail in window)"));
+            }
+        } else {
+            let names: Vec<String> = flaky
+                .iter()
+                .map(|t| {
+                    let shas: Vec<String> = t
+                        .shas
+                        .iter()
+                        .map(|s| s.chars().take(12).collect())
+                        .collect();
+                    format!(
+                        "{} fails {} ({}){}",
+                        t.name,
+                        t.fails,
+                        shas.join(", "),
+                        if t.runner_reported {
+                            " [runner-reported]"
+                        } else {
+                            ""
+                        }
+                    )
+                })
+                .collect();
+            valor.push_str(&format!(" · flaky: {}", names.join("; ")));
+        }
+        out.push(Medida::nueva(
+            &format!("8. Tests {project}"),
+            valor,
+            "gate book rows (.sesiones/gate-*.jsonl) + .sesiones/duraciones-tests.jsonl",
+            denominador,
+            v,
+        ));
+    }
+    out
 }

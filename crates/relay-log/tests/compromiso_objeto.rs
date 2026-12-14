@@ -10,7 +10,7 @@
 
 use relay_core::ids::PedidoId;
 use relay_log::compromiso::{
-    abiertos, abrir, movimiento, objeto_valido, pr_de_objeto, Encargo, Movimiento,
+    abiertos, abrir, movimiento, objeto_valido, pr_de_objeto, test_de_objeto, Encargo, Movimiento,
 };
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -783,4 +783,146 @@ fn a_superseded_pr_request_ends_when_its_relaunch_chain_ends() {
         matches!(m, Movimiento::Hecho(ref n) if n.contains("sin pedido vivo")),
         "{m:?}"
     );
+}
+
+/// GATE-INFORME-TESTS: a `test:<proyecto>:<id>` object is valid, owed by
+/// outcome, and closes when the full suite stops reporting the test.
+#[test]
+fn test_objects_validate_parse_and_are_owed_by_outcome() {
+    assert!(objeto_valido("test:demo:suite::slow_one"));
+    assert_eq!(
+        test_de_objeto("test:demo:suite::slow_one"),
+        Some(("demo".to_string(), "suite::slow_one".to_string()))
+    );
+    for malo in [
+        "test:",
+        "test:demo",
+        "test::slow",
+        "test:bad project:slow",
+        "test:demo:",
+    ] {
+        assert!(!objeto_valido(malo), "{malo}");
+    }
+    assert_eq!(
+        relay_log::compromiso::por_resultado("PO", "motor", Some("test:demo:a")),
+        Some("test:demo:a")
+    );
+}
+
+fn gate_row(tree: &str, pruebas: Value, fallos: Value) -> Value {
+    serde_json::json!({
+        "proyecto": "demo",
+        "modo": "completa",
+        "inicio": "2026-12-13T10:00:00Z",
+        "tree": tree,
+        "sha": tree,
+        "etapa": "mergear",
+        "duracion_s": 100,
+        "espera_s": 5,
+        "suite_s": 90.0,
+        "preparacion_s": 10.0,
+        "tests": {"corridos": 2, "fallidos": 0, "errores": 0, "saltados": 0},
+        "pruebas": pruebas,
+        "fallos": fallos,
+    })
+}
+
+fn mundo_test() -> (tempfile::TempDir, Connection) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base = relay_log::conectar(&relay_log::ruta_db(dir.path())).expect("db");
+    (dir, base)
+}
+
+#[test]
+fn test_object_closes_when_the_suite_stops_reporting_it() {
+    let (_dir, mut base) = mundo_test();
+    abrir(
+        &base,
+        "PO",
+        "M-1",
+        "motor",
+        TS,
+        Some("test:demo:suite::wobbly"),
+    )
+    .expect("open");
+    // A later completa run with JUnit data that never mentions the test.
+    relay_log::gate::registrar(
+        &mut base,
+        &gate_row(
+            "tree1",
+            serde_json::json!([{"nombre": "suite::other", "segundos": 1.0, "estado": "ok", "flaky": 0}]),
+            serde_json::json!([]),
+        ),
+    )
+    .expect("gate row");
+    let m = movimiento(&base, &uno(&base, "M-1")).expect("move");
+    assert!(
+        matches!(m, Movimiento::Hecho(ref n) if n.contains("suite::wobbly")),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn test_object_stays_quiet_while_reported_or_without_data() {
+    // Still named in `fallos` (display name): the suite still shows it.
+    let (_dir, mut base) = mundo_test();
+    abrir(
+        &base,
+        "PO",
+        "M-1",
+        "motor",
+        TS,
+        Some("test:demo:suite::wobbly"),
+    )
+    .expect("open");
+    relay_log::gate::registrar(
+        &mut base,
+        &gate_row(
+            "tree1",
+            serde_json::json!([{"nombre": "suite::wobbly", "segundos": 1.0, "estado": "fallo", "flaky": 0}]),
+            serde_json::json!(["suite > wobbly"]),
+        ),
+    )
+    .expect("gate row");
+    let m = movimiento(&base, &uno(&base, "M-1")).expect("move");
+    assert!(matches!(m, Movimiento::Quieto), "{m:?}");
+
+    // No later rows at all: no datum, never an estimate.
+    let (_dir2, base2) = mundo_test();
+    abrir(
+        &base2,
+        "PO",
+        "M-1",
+        "motor",
+        TS,
+        Some("test:demo:suite::wobbly"),
+    )
+    .expect("open");
+    let m = movimiento(&base2, &uno(&base2, "M-1")).expect("move");
+    assert!(matches!(m, Movimiento::Quieto), "{m:?}");
+
+    // Only rows without JUnit data: `sin dato` never closes.
+    let (_dir3, mut base3) = mundo_test();
+    abrir(
+        &base3,
+        "PO",
+        "M-1",
+        "motor",
+        TS,
+        Some("test:demo:suite::wobbly"),
+    )
+    .expect("open");
+    relay_log::gate::registrar(
+        &mut base3,
+        &serde_json::json!({
+            "proyecto": "demo",
+            "modo": "completa",
+            "inicio": "2026-12-13T10:00:00Z",
+            "tree": "tree1",
+            "motivo": "sin-resultados",
+        }),
+    )
+    .expect("gate row");
+    let m = movimiento(&base3, &uno(&base3, "M-1")).expect("move");
+    assert!(matches!(m, Movimiento::Quieto), "{m:?}");
 }

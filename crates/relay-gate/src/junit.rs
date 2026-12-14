@@ -23,6 +23,28 @@ pub struct Slow {
     pub segundos: f64,
 }
 
+/// One test seen in a run, keyed by the timing id (`classname::name`).
+///
+/// The gate row keeps a capped subset of these (`pruebas`); the per-run
+/// history file keeps all of them. English struct: new code is English.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TestDetail {
+    /// Timing id (`classname::name`, `?` fallbacks like the summary).
+    pub name: String,
+    /// Rounded seconds of this run.
+    pub seconds: f64,
+    /// Rounded milliseconds of this run (the history unit).
+    pub ms: f64,
+    /// The run failed this test (`<failure>`).
+    pub failed: bool,
+    /// The run errored this test (`<error>`).
+    pub error: bool,
+    /// The run skipped this test (`<skipped>`).
+    pub skipped: bool,
+    /// Runner-reported flakes on this test (`<flakyFailure>`/`<rerunFailure>`).
+    pub flaky: usize,
+}
+
 /// Whole-run summary: same keys as the Python reader.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
@@ -40,6 +62,10 @@ pub struct Summary {
     pub flaky: usize,
     #[serde(default)]
     pub lentos: Vec<Slow>,
+    /// Timing ids of the tests the runner itself flagged as flaky
+    /// (`<flakyFailure>`/`<rerunFailure>`): the names behind the counter.
+    #[serde(default)]
+    pub flaky_names: Vec<String>,
 }
 
 /// Count row: same keys as `conteo`.
@@ -125,8 +151,13 @@ impl Caso {
     }
 }
 
-/// One parse, three outputs: summary, notice, times by id.
-type Lectura = (Option<Summary>, Option<String>, BTreeMap<String, Vec<f64>>);
+/// One parse, four outputs: summary, notice, times by id, per-test details.
+type Lectura = (
+    Option<Summary>,
+    Option<String>,
+    BTreeMap<String, Vec<f64>>,
+    Vec<TestDetail>,
+);
 
 /// The single notice for an unreadable report: same literal everywhere.
 fn aviso() -> Lectura {
@@ -134,6 +165,7 @@ fn aviso() -> Lectura {
         None,
         Some("junit inválido, no se pudo parsear".to_string()),
         BTreeMap::new(),
+        Vec::new(),
     )
 }
 
@@ -237,18 +269,27 @@ pub fn parse_bytes(xml: &[u8], test_max_s: f64, conocidos: &BTreeSet<String>) ->
     let mut nombres = Vec::new();
     let mut vistos = Vec::new();
     let mut flaky = 0usize;
+    let mut flaky_names: Vec<String> = Vec::new();
     let mut fallidos = 0usize;
     let mut errores = 0usize;
     let mut saltados = 0usize;
     let mut errores_mensajes = Vec::new();
     let mut corrida: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     let mut lentos: Vec<Slow> = Vec::new();
+    let mut detalles: Vec<TestDetail> = Vec::new();
     for caso in &casos {
         let (id, nombre) = ids(caso);
-        corrida
-            .entry(id.clone())
-            .or_default()
-            .push(redondeo3(caso.segundos * 1000.0));
+        let ms = redondeo3(caso.segundos * 1000.0);
+        corrida.entry(id.clone()).or_default().push(ms);
+        detalles.push(TestDetail {
+            name: id.clone(),
+            seconds: redondeo3(caso.segundos),
+            ms,
+            failed: caso.fallo,
+            error: caso.error,
+            skipped: caso.saltado,
+            flaky: caso.flaky,
+        });
         if caso.fallo || caso.error {
             if conocidos.contains(&nombre) {
                 vistos.push(nombre);
@@ -266,6 +307,9 @@ pub fn parse_bytes(xml: &[u8], test_max_s: f64, conocidos: &BTreeSet<String>) ->
             saltados += 1;
         }
         flaky += caso.flaky;
+        if caso.flaky > 0 {
+            flaky_names.push(id.clone());
+        }
         if test_max_s > 0.0 && caso.segundos > test_max_s {
             lentos.push(Slow {
                 nombre: id,
@@ -312,8 +356,9 @@ pub fn parse_bytes(xml: &[u8], test_max_s: f64, conocidos: &BTreeSet<String>) ->
         errores_mensajes,
         flaky,
         lentos,
+        flaky_names,
     };
-    (Some(resumen), None, corrida)
+    (Some(resumen), None, corrida, detalles)
 }
 
 /// Parse a file: missing is a notice, over the cap is a notice.
@@ -335,6 +380,7 @@ pub fn parse_file(
             None,
             Some("junit declarado y no generado".to_string()),
             BTreeMap::new(),
+            Vec::new(),
         ));
     }
     if meta.map(|m| m.len()).unwrap_or(0) > TOP_BYTES {
@@ -342,6 +388,7 @@ pub fn parse_file(
             None,
             Some("reporte demasiado grande, no se parsea".to_string()),
             BTreeMap::new(),
+            Vec::new(),
         ));
     }
     let xml = std::fs::read(ruta).map_err(|e| Error::Io {

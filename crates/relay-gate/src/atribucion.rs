@@ -155,6 +155,7 @@ pub fn repeat_on(
         test_max_s: f64::INFINITY,
         failures_max: f64::INFINITY,
         clean_junit: true,
+        meta: crate::informe_tests::RunMeta::default(),
     };
     let ran = tree::run(&setup, git).map_err(|e| {
         e.to_string()

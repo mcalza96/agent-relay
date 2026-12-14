@@ -109,14 +109,21 @@ pub struct Setup {
     /// Delete the declared JUnit files before running: a report committed in
     /// the tree must never stand for this run (the red run reads only its own).
     pub clean_junit: bool,
+    /// Identity stamped on the per-test history lines of this run
+    /// (GATE-INFORME-TESTS). Setups without one (isolation reruns, inherited
+    /// phases) append no history: only gate phases record per-test data.
+    pub meta: crate::informe_tests::RunMeta,
 }
 
-/// What a run in a tree leaves: the phases and the merged JUnit.
+/// What a run in a tree leaves: the phases, the merged JUnit, and the
+/// per-test details of the run (for the row's capped `pruebas` and the
+/// history file).
 #[derive(Debug, Clone, Default)]
 pub struct Ran {
     pub run: PhasesRun,
     pub summary: Option<Summary>,
     pub warnings: Vec<String>,
+    pub details: Vec<crate::junit::TestDetail>,
 }
 
 fn io(path: &Path, e: impl std::fmt::Display) -> Error {
@@ -637,17 +644,19 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
         if run.code == 0 || setup.junit.iter().any(|j| tree.join(j).is_file()) {
             publish_state(&setup.project, &tree, &setup.state);
         }
-        let (summary, warnings) = crate::delivery::read_junits(
+        let (summary, warnings, details) = crate::delivery::read_junits(
             &tree,
             &setup.junit,
             setup.known_failures.as_deref(),
             &setup.gestion,
             (setup.test_max_s, setup.failures_max),
+            &setup.meta,
         );
         Ok(Ran {
             run,
             summary,
             warnings,
+            details,
         })
     })();
     if warm.is_none() {
@@ -678,16 +687,18 @@ pub fn in_place(setup: &Setup) -> Result<Ran, Error> {
     );
     let _ = std::fs::remove_dir_all(&base);
     let run = run?;
-    let (summary, warnings) = crate::delivery::read_junits(
+    let (summary, warnings, details) = crate::delivery::read_junits(
         &setup.project,
         &setup.junit,
         setup.known_failures.as_deref(),
         &setup.gestion,
         (setup.test_max_s, setup.failures_max),
+        &setup.meta,
     );
     Ok(Ran {
         run,
         summary,
         warnings,
+        details,
     })
 }
