@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Report section where a dev names what it decided outside the ticket.
-pub const DECISIONS: &str = "Decisiones fuera del ticket";
+/// Single source: [`relay_gate::cola::DECISIONES`], so the engine and the
+/// gate refuse with the same words.
+pub const DECISIONS: &str = relay_gate::cola::DECISIONES;
 
 /// One delivery under check.
 pub struct Delivery<'a> {
@@ -106,30 +108,65 @@ pub fn section(text: &str, title: &str) -> Option<String> {
     )
 }
 
-/// The report exists, cites the delivered SHA and has the decisions section.
+/// Starter report written when `entregar` finds no report
+/// (ENTREGA-REPORTE-DE-UNA): every required section, the delivered short
+/// SHA already cited, placeholders elsewhere. The caller writes it with
+/// `create_new` so an existing report is never overwritten.
+#[must_use]
+pub fn plantilla(ticket: &str, corto: &str) -> String {
+    format!(
+        "# {ticket} · reporte del dev\n\
+         \n\
+         **SHA entregado:** `{corto}`\n\
+         \n\
+         ## Cambios\n\
+         \n\
+         - <describe aquí qué cambió>\n\
+         \n\
+         ## Evidencia\n\
+         \n\
+         <describe aquí cómo se verificó: comandos y salidas>\n\
+         \n\
+         ## Transiciones\n\
+         \n\
+         - <describe aquí el cambio> -> Entregado -> ARevision\n\
+         \n\
+         ## Decisiones fuera del ticket\n\
+         \n\
+         Ninguna.\n\
+         \n\
+         ## Qué mirar con sesión\n\
+         \n\
+         <anota aquí lo que necesite sesión o captura; el PO lo muestra al dueño>\n"
+    )
+}
+
+/// The report exists, cites the delivered SHA, has the decisions section
+/// and — when the project requires it — a valid `## Transiciones`
+/// (ENTREGA-REPORTE-DE-UNA). Every problem is reported at once: the single
+/// check lives in [`relay_gate::cola::report_problems`] and this only joins
+/// its verdict so `--revisar` lists one problem per line.
 pub fn report_cites(d: &Delivery) -> Result<(), String> {
     let Some(report) = d.ticket.and_then(|t| report_of(d.gestion, t)) else {
         return Ok(());
     };
     let short: String = d.sha.chars().take(8).collect();
-    let shown = report.display();
-    let Ok(bytes) = std::fs::read(&report) else {
-        return Err(format!(
-            "falta el reporte {shown}: escríbelo con el SHA {short} antes de entregar"
-        ));
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    if !text.contains(&short) {
-        return Err(format!(
-            "el reporte {shown} no cita el SHA entregado {short}"
-        ));
+    let shown = report.display().to_string();
+    let bytes = std::fs::read(&report).ok();
+    let text = bytes
+        .as_ref()
+        .map(|raw| String::from_utf8_lossy(raw).into_owned());
+    let problems = relay_gate::cola::report_problems(
+        text.as_deref(),
+        &shown,
+        Some(&short),
+        relay_config::project_requires_transitions(d.project),
+    );
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
     }
-    if section(&text, DECISIONS).is_none() {
-        return Err(format!(
-            "el reporte {shown} no trae `## {DECISIONS}`: lista lo que decidiste sin que el ticket lo pidiera (dependencias, compatibilidad, alcance) o escribe «Ninguna»."
-        ));
-    }
-    Ok(())
 }
 
 /// Paths a decisions text names: backtick spans, or tokens with an inner `/`.

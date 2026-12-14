@@ -228,6 +228,66 @@ pub fn require_report_transitions(report: &str, shown: &str) -> Result<(), Error
         .map_err(|e| Error::Payload(format!("gate: {}", e.render_refusal_es(Some(shown)))))
 }
 
+/// Heading a delivery report must carry to name what the dev decided
+/// outside the ticket. Single source: `delivery_check::DECISIONS` re-exports
+/// it, so the engine and the gate refuse with the same words.
+pub const DECISIONES: &str = "Decisiones fuera del ticket";
+
+/// Whether `text` carries a `## {title}` heading (same match as
+/// `delivery_check::section`: the title right after `##`, nothing else on
+/// the line).
+fn has_section(text: &str, title: &str) -> bool {
+    text.lines().any(|line| {
+        line.strip_prefix("##")
+            .and_then(|rest| rest.trim_start().strip_prefix(title))
+            .is_some_and(|rest| rest.trim().is_empty())
+    })
+}
+
+/// Every problem of a delivery report at once (ENTREGA-REPORTE-DE-UNA):
+/// it exists, it cites the delivered SHA, it names the decisions section,
+/// and its `## Transiciones` holds when the project requires it. `report`
+/// is `None` when the file is missing; `shown` names it for the reader;
+/// `corto` is the delivered short SHA (`None`/empty skips the cite check);
+/// `requires_transitions` is `relay_config::project_requires_transitions`
+/// for the row's project. Callers (`delivery_check::report_cites`,
+/// `cola_io`) add only their own prefix around the joined problems.
+#[must_use]
+pub fn report_problems(
+    report: Option<&str>,
+    shown: &str,
+    corto: Option<&str>,
+    requires_transitions: bool,
+) -> Vec<String> {
+    let corto = corto.filter(|s| !s.is_empty());
+    let Some(text) = report else {
+        return vec![match corto {
+            Some(sha) => {
+                format!("falta el reporte {shown}: escríbelo con el SHA {sha} antes de entregar")
+            }
+            None => format!("falta el reporte {shown}: escríbelo antes de entregar"),
+        }];
+    };
+    let mut problems = Vec::new();
+    if let Some(sha) = corto {
+        if !text.contains(sha) {
+            problems.push(format!("el reporte {shown} no cita el SHA entregado {sha}"));
+        }
+    }
+    if !has_section(text, DECISIONES) {
+        problems.push(format!(
+            "el reporte {shown} no trae `## {DECISIONES}`: lista lo que decidiste sin que \
+             el ticket lo pidiera (dependencias, compatibilidad, alcance) o escribe «Ninguna»."
+        ));
+    }
+    if requires_transitions {
+        if let Err(transitions) = relay_core::maquina::report_transitions(text) {
+            problems.push(transitions.render_refusal_es(Some(shown)));
+        }
+    }
+    problems
+}
+
 fn es_verdad(v: &Value) -> bool {
     match v {
         Value::Bool(b) => *b,
@@ -424,3 +484,58 @@ pub use crate::cola_estado::{
     anotar_veredicto, esperar, invariante_i4, retirar, reubicar, terminar, terminar_con_firma,
     Termino,
 };
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod pruebas {
+    use super::{report_problems, DECISIONES};
+
+    const MOSTRADO: &str = "/g/epic-x/reports/T-1.md";
+    const CORTO: &str = "abcdef12";
+    const VALIDO: &str = "abcdef12\n## Decisiones fuera del ticket\nNinguna.\n\n## Transiciones\n\n- entrega -> Entregado -> ARevision\n";
+
+    #[test]
+    fn sin_reporte_hay_un_solo_problema_que_nombra_el_sha() {
+        let problems = report_problems(None, MOSTRADO, Some(CORTO), true);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("falta el reporte"), "{problems:?}");
+        assert!(problems[0].contains(CORTO), "{problems:?}");
+    }
+
+    #[test]
+    fn sin_sha_y_sin_transiciones_lista_ambos() {
+        let text = "# T-1\n\n## Decisiones fuera del ticket\nNinguna.\n";
+        let problems = report_problems(Some(text), MOSTRADO, Some(CORTO), true);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(
+            problems[0].contains("no cita el SHA entregado"),
+            "{problems:?}"
+        );
+        assert!(problems[1].contains("## Transiciones"), "{problems:?}");
+    }
+
+    #[test]
+    fn sin_decisiones_tambien_se_nombra() {
+        let text = "abcdef12\n\n## Transiciones\n\n- entrega -> Entregado -> ARevision\n";
+        let problems = report_problems(Some(text), MOSTRADO, Some(CORTO), true);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains(DECISIONES), "{problems:?}");
+    }
+
+    #[test]
+    fn reporte_completo_no_tiene_problemas() {
+        assert_eq!(
+            report_problems(Some(VALIDO), MOSTRADO, Some(CORTO), true),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn sin_exigencia_las_transiciones_no_cuentan() {
+        let text = "abcdef12\n## Decisiones fuera del ticket\nNinguna.\n";
+        assert_eq!(
+            report_problems(Some(text), MOSTRADO, Some(CORTO), false),
+            Vec::<String>::new()
+        );
+    }
+}

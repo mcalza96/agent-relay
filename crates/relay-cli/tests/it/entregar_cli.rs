@@ -322,6 +322,132 @@ fn native_entregar_revisar_reports_without_receipt() -> Result<(), String> {
     Ok(())
 }
 
+impl Mundo {
+    /// Ticket file plus the opt-in proyecto, so `--revisar` checks the
+    /// report. The request id prefix (`RT-1`) is the ticket: no launch
+    /// record change is needed. Returns the expected report path.
+    fn con_ticket(&self, ticket: &str, reporte: Option<&str>) -> Result<PathBuf, String> {
+        let epica = self.base.join("gestion").join("epic-x");
+        std::fs::create_dir_all(epica.join("tickets")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(epica.join("reports")).map_err(|e| e.to_string())?;
+        std::fs::write(
+            epica.join("tickets").join(format!("{ticket}.md")),
+            format!("# {ticket}\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(texto) = reporte {
+            std::fs::write(epica.join("reports").join(format!("{ticket}.md")), texto)
+                .map_err(|e| e.to_string())?;
+        }
+        std::fs::write(
+            self.app.join(".agent-relay").join("proyecto.toml"),
+            "gate_entrega = [\"exit 1\"]\nmaquina_transiciones = true\n",
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(epica.join("reports").join(format!("{ticket}.md")))
+    }
+}
+
+/// ENTREGA-REPORTE-DE-UNA: `--revisar` runs the `## Transiciones`
+/// requirement. A report without it fails naming the section (today it
+/// answers `listo-para-entregar`).
+#[test]
+fn revisar_names_a_missing_transitions_section() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let sha = m.tip.clone();
+    let corto = sha[..8].to_string();
+    m.con_ticket(
+        "RT-1",
+        Some(&format!(
+            "{corto}\n## Decisiones fuera del ticket\nNinguna.\n"
+        )),
+    )?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(!out.contains("listo-para-entregar"), "{out}{err}");
+    assert!(err.contains("## Transiciones"), "{err}");
+    Ok(())
+}
+
+/// ENTREGA-REPORTE-DE-UNA: one `--revisar` lists every report problem at
+/// once. A report without the SHA and without `## Transiciones` names both
+/// (today it stops at the first problem).
+#[test]
+fn revisar_lists_every_report_problem_at_once() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let sha = m.tip.clone();
+    m.con_ticket(
+        "RT-1",
+        Some("# RT-1\n\n## Decisiones fuera del ticket\nNinguna.\n"),
+    )?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(err.contains("no cita el SHA entregado"), "{err}");
+    assert!(err.contains("## Transiciones"), "{err}");
+    Ok(())
+}
+
+/// ENTREGA-REPORTE-DE-UNA: no report starts from a template. `--revisar`
+/// writes it at the expected path with the short SHA and refuses with the
+/// path; a second run with the completed report passes.
+#[test]
+fn missing_report_starts_from_a_template() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let ruta = m.con_ticket("RT-1", None)?;
+    let sha = m.tip.clone();
+    let corto = sha[..8].to_string();
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
+    assert_eq!(rc, 2, "{out}{err}");
+    assert!(
+        err.contains(&format!(
+            "reporte creado desde plantilla en {}",
+            ruta.display()
+        )),
+        "{err}"
+    );
+    let creado = std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?;
+    assert!(creado.contains(&corto), "{creado}");
+    assert!(creado.contains("## Transiciones"), "{creado}");
+    assert!(
+        creado.contains("## Decisiones fuera del ticket"),
+        "{creado}"
+    );
+    std::fs::write(
+        &ruta,
+        format!(
+            "{corto}\n## Decisiones fuera del ticket\nNinguna.\n\n## Transiciones\n\n- entrega -> Entregado -> ARevision\n"
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    let corto_json: Value =
+        serde_json::from_str(out.trim()).map_err(|e| format!("revisar: {e}"))?;
+    assert_eq!(
+        corto_json["status"],
+        json!("listo-para-entregar"),
+        "{corto_json}"
+    );
+    Ok(())
+}
+
+/// ENTREGA-REPORTE-DE-UNA: an existing report is never overwritten by the
+/// template, even when it still fails the checks.
+#[test]
+fn existing_report_is_never_overwritten() -> Result<(), String> {
+    let m = Mundo::nuevo()?;
+    let ruta = m.con_ticket("RT-1", Some("contenido previo sin sha\n"))?;
+    let sha = m.tip.clone();
+    let (rc, _, err) = m.entregar(ID, &["--commit", &sha, "--revisar"]);
+    assert_eq!(rc, 2, "{err}");
+    assert!(!err.contains("reporte creado desde plantilla"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(&ruta).map_err(|e| e.to_string())?,
+        "contenido previo sin sha\n"
+    );
+    Ok(())
+}
+
 /// Error forms (`ValueError` in Python) exit 2 with the trailer, no traceback.
 #[test]
 fn native_entregar_rejects_with_the_trailer() -> Result<(), String> {
