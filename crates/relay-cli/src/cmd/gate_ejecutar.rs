@@ -166,7 +166,7 @@ impl Puertas for Produccion {
             Ok(relay_engine::merge_cadena::Fin::Conflicto(detalle)) => {
                 return ("error".to_string(), primera(&detalle));
             }
-            Err(e) if e.contains("durante el gate") => {
+            Err(e) if e.contains("durante el gate") || e.contains(" retirada: ") => {
                 return ("reemplazado".to_string(), primera(&e));
             }
             Err(e) => return ("error".to_string(), primera(&e)),
@@ -254,8 +254,13 @@ impl relay_engine::merge_cadena::Mundo for MundoFusion {
         None
     }
 
-    fn frenos(&self) -> Vec<String> {
-        relay_engine::firma_nativa::frenos(&self.root, self.numero).unwrap_or_else(|e| vec![e])
+    fn veto(&self) -> Option<String> {
+        relay_engine::merge_veto::veto_merge(
+            &self.root,
+            &self.gestion,
+            self.numero,
+            Some(&self.fila),
+        )
     }
 
     fn publicar(&self, campos: Value) {

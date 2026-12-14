@@ -159,6 +159,7 @@ fn merge_queue(root: &Path, pedido: &str) {
             pedido: id,
             actor: actor.clone(),
             en,
+            nota: None,
         },
     ]
     .iter()

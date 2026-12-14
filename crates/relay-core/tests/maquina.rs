@@ -117,6 +117,7 @@ fn all_events(verde: bool) -> Vec<Evento> {
             pedido: p.clone(),
             actor: a.clone(),
             en: t.clone(),
+            nota: None,
         },
         Evento::Cerrado {
             pedido: p.clone(),
@@ -256,8 +257,9 @@ fn is_allowed_matches_aplicar_on_the_full_matrix() {
             }
         }
         // Known contract: green gate opens Mergeado, red does not; the rest
-        // of the table is identical.
-        assert_eq!(allowed, if verde { 52 } else { 51 }, "gate verde={verde}");
+        // of the table is identical. DEVUELVE-CANCELA-MERGE adds the
+        // `Devuelto` → `Mergeada` repair to both.
+        assert_eq!(allowed, if verde { 53 } else { 52 }, "gate verde={verde}");
     }
     assert_eq!(pairs, 420, "14 states x 15 events x green/red");
 }

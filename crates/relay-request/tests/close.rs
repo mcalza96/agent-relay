@@ -83,7 +83,12 @@ fn evento_mergeado() -> Vec<Evento> {
             actor: actor.clone(),
             en: en.clone(),
         },
-        Evento::Mergeada { pedido, actor, en },
+        Evento::Mergeada {
+            pedido,
+            actor,
+            en,
+            nota: None,
+        },
     ]
 }
 

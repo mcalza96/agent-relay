@@ -153,6 +153,10 @@ fn build_event(
             pedido,
             actor,
             en: at,
+            nota: data
+                .get("nota")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
         }),
         "Cerrado" => Ok(Evento::Cerrado {
             pedido,
