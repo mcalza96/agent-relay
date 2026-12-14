@@ -293,15 +293,6 @@ impl ClaudeReader {
             .collect()
     }
 
-    /// All cached rows, whatever the session (coverage floor of the panel).
-    pub fn todas(&mut self) -> Vec<MessageTokens> {
-        self.actualizar();
-        self.archivos
-            .values()
-            .flat_map(|a| a.filas.iter().cloned())
-            .collect()
-    }
-
     /// Parses only the bytes appended since the last refresh.
     fn actualizar(&mut self) {
         let mut rutas: Vec<PathBuf> = Vec::new();
