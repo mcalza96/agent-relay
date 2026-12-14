@@ -217,14 +217,18 @@ pub fn seccion_tokens(payload: &Value) -> Value {
             "harness": if harness.is_empty() { Value::Null } else { Value::from(harness.as_str()) },
             "modelo": if modelo == "None" { Value::Null } else { Value::from(modelo) },
             "n": if h_n > 0 { n(1) } else { n(0) },
+            // Read off the store, so never blind: a harness without a
+            // reader (or an illegible store) never yields rows here. The
+            // bridge appends those as `ciego: true` rows naming the reason
+            // in `razon` («harness X sin lector», «almacén ilegible: …»).
+            "ciego": false,
+            "razon": Value::Null,
             "1h": {"tokens": tok(0), "cache_pct": pct(0), "costo_usd": usd(0)},
             "hoy": {"tokens": tok(1), "cache_pct": pct(1), "costo_usd": usd(1)},
             "mes": {"tokens": tok(2), "cache_pct": pct(2), "costo_usd": usd(2),
                     "ciego_tokens": if tar.is_none() { Value::from(ciega(&res[2])) } else { Value::from(0) }},
             "anterior": {"tokens": tok(3), "costo_usd": usd(3),
                          "ciego_tokens": if tar.is_none() { Value::from(ciega(&res[3])) } else { Value::from(0) }},
-            "ciego": res[0].get("total").is_none_or(|v| v.is_null())
-                && res[1].get("total").is_none_or(|v| v.is_null()),
         }));
     }
     let desde_tok = payload.get("tokens_desde").and_then(num);

@@ -8,55 +8,91 @@ use serde_json::Value;
 /// Default role group name for the owner mailbox.
 pub const OWNER_GROUP: &str = "PO";
 
-/// Sum of the known USD of one window: blind rows (no tariff for their
-/// model) never poison the sum, they are counted apart in the TOTAL detail
-/// (`N tokens sin tarifa`). Only a window with no known cost at all is CIEGO.
-fn usd_filas(filas: &[&Value], ventana: &str) -> String {
-    if filas.is_empty() {
-        return "CIEGO".to_string();
+/// A token count in one window, `None` without activity there (or without
+/// the window at all in hand-built fixtures).
+fn tokens_num(f: &Value, ventana: &str) -> Option<f64> {
+    f.get(ventana)?.get("tokens")?.as_f64()
+}
+
+/// A row carries data when any window holds a token count. Short-window
+/// silence never hides month data: a project billing the month but quiet
+/// today still shows its rows (its quiet cells read `0`, not `ciego`).
+fn tiene_datos(f: &Value) -> bool {
+    ["1h", "hoy", "mes", "anterior"]
+        .iter()
+        .any(|v| tokens_num(f, v).is_some())
+}
+
+/// A row without data in any window: the source never delivered, or the
+/// bridge could not read it (the reason travels in the row's `razon`).
+fn es_ciega(f: &Value) -> bool {
+    !tiene_datos(f)
+}
+
+/// A known USD cost in one window, `None` without tariff or without data.
+fn costo_conocido(f: &Value, ventana: &str) -> Option<f64> {
+    f.get(ventana)?.get("costo_usd")?.as_f64()
+}
+
+/// USD cell: the known sum; `sin tarifa` with tokens but no price; `ciego`
+/// without a readable row; `—` without activity in the window.
+fn celda_usd(filas: &[&Value], ventana: &str) -> String {
+    if filas.is_empty() || filas.iter().all(|f| es_ciega(f)) {
+        return "ciego".to_string();
     }
     let mut total = 0.0;
     let mut alguno = false;
     for f in filas {
-        if let Some(c) = f
-            .get(ventana)
-            .and_then(|v| v.get("costo_usd"))
-            .and_then(Value::as_f64)
-        {
+        if let Some(c) = costo_conocido(f, ventana) {
             total += c;
             alguno = true;
         }
     }
-    if !alguno {
-        return "CIEGO".to_string();
+    if alguno {
+        return format!("${}", format_num(&Value::from(total)));
     }
-    format!("${}", format_num(&Value::from(total)))
+    if filas.iter().any(|f| tokens_num(f, ventana).is_some()) {
+        return "sin tarifa".to_string();
+    }
+    "—".to_string()
+}
+
+/// `(parcial: …)` names how many total rows are blind or tariff-less;
+/// anywhere else the total stands as complete.
+fn parcial(n_ciegas: usize, n_sin: usize) -> String {
+    let mut partes = Vec::new();
+    if n_ciegas > 0 {
+        partes.push(format!(
+            "{n_ciegas} {}",
+            if n_ciegas == 1 { "ciega" } else { "ciegas" }
+        ));
+    }
+    if n_sin > 0 {
+        partes.push(format!("{n_sin} sin tarifa"));
+    }
+    if partes.is_empty() {
+        String::new()
+    } else {
+        format!(" (parcial: {})", partes.join(", "))
+    }
 }
 
 fn suma_tokens(filas: &[&Value], ventana: &str) -> (bool, f64) {
     let mut total = 0.0;
-    let mut vacio = true;
+    let mut datos = false;
     for f in filas {
-        if f.get("ciego").and_then(Value::as_bool).unwrap_or(false) {
-            continue;
+        if tiene_datos(f) {
+            datos = true;
         }
-        vacio = false;
-        total += f
-            .get(ventana)
-            .and_then(|v| v.get("tokens"))
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
+        total += tokens_num(f, ventana).unwrap_or(0.0);
     }
-    (vacio, total)
+    (!datos, total)
 }
 
-/// A project without token data has every row blind (or no rows at all);
-///
-/// the global view draws those as one line instead of a blind table.
+/// A project without token data has no row with data in any window (or no
+/// rows at all); a paused project billing the month still draws its table.
 fn sin_datos(filas: &[&Value]) -> bool {
-    filas
-        .iter()
-        .all(|f| f.get("ciego").and_then(Value::as_bool).unwrap_or(false))
+    filas.iter().all(|f| es_ciega(f))
 }
 
 pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String> {
@@ -149,14 +185,10 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             .collect()];
         for rol in [OWNER_GROUP, "PM", "DEV"] {
             let detalle = grupos.get(rol).cloned().unwrap_or_default();
-            let ciego = detalle.is_empty()
-                || detalle
-                    .iter()
-                    .all(|f| f.get("ciego").and_then(Value::as_bool).unwrap_or(false));
+            let ciego = detalle.is_empty() || detalle.iter().all(|f| es_ciega(f));
             let etiqueta = format!("  {rol}+",);
-            let (vacio_u, suma_u) = suma_tokens(&detalle, "1h");
-            let (vacio_h, suma_h) = suma_tokens(&detalle, "hoy");
-            let _ = (vacio_u, vacio_h);
+            let (_, suma_u) = suma_tokens(&detalle, "1h");
+            let (_, suma_h) = suma_tokens(&detalle, "hoy");
             tabla_filas.push(vec![
                 ("rol".to_string(), etiqueta),
                 (
@@ -166,6 +198,7 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
                     } else {
                         let mut modelos: Vec<&str> = detalle
                             .iter()
+                            .filter(|f| tiene_datos(f))
                             .filter_map(|f| f.get("modelo").and_then(Value::as_str))
                             // `<synthetic>` is a sampler mark, not a model:
                             // it never names the detail.
@@ -212,13 +245,13 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
                     } else {
                         detalle
                             .iter()
-                            .find(|f| !f.get("ciego").and_then(Value::as_bool).unwrap_or(false))
+                            .find(|f| tiene_datos(f))
                             .map(|f| pct_token(&f["hoy"]["cache_pct"]))
-                            .unwrap_or_else(|| "ciego".to_string())
+                            .unwrap_or_else(|| "—".to_string())
                     },
                 ),
-                ("USD hoy".to_string(), usd_filas(&detalle, "hoy")),
-                ("USD mes".to_string(), usd_filas(&detalle, "mes")),
+                ("USD hoy".to_string(), celda_usd(&detalle, "hoy")),
+                ("USD mes".to_string(), celda_usd(&detalle, "mes")),
             ]);
         }
         let ciegos: f64 = filas
@@ -230,8 +263,25 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
                     .unwrap_or(0.0)
             })
             .sum();
-        let parcial = mes.get("parcial").and_then(Value::as_bool).unwrap_or(false);
-        let mes_usd = usd_filas(&todas, "mes");
+        let parcial_mes = {
+            let n_ciegas = filas.iter().filter(|f| es_ciega(f)).count();
+            let n_sin = filas
+                .iter()
+                .filter(|f| tokens_num(f, "mes").is_some() && costo_conocido(f, "mes").is_none())
+                .count();
+            parcial(n_ciegas, n_sin)
+        };
+        let parcial_anterior = {
+            let n_ciegas = filas.iter().filter(|f| es_ciega(f)).count();
+            let n_sin = filas
+                .iter()
+                .filter(|f| {
+                    tokens_num(f, "anterior").is_some() && costo_conocido(f, "anterior").is_none()
+                })
+                .count();
+            parcial(n_ciegas, n_sin)
+        };
+        let mes_usd = celda_usd(&todas, "mes");
         tabla_filas.push(vec![
             ("rol".to_string(), "TOTAL".to_string()),
             (
@@ -262,11 +312,8 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             ),
             ("barra".to_string(), String::new()),
             ("caché %".to_string(), String::new()),
-            ("USD hoy".to_string(), usd_filas(&todas, "hoy")),
-            (
-                "USD mes".to_string(),
-                format!("{mes_usd}{}", if parcial { " (parcial)" } else { "" }),
-            ),
+            ("USD hoy".to_string(), celda_usd(&todas, "hoy")),
+            ("USD mes".to_string(), format!("{mes_usd}{parcial_mes}")),
         ]);
         lineas.extend(
             style::table(&cols, &tabla_filas, width, " ", mode)
@@ -275,14 +322,10 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
         );
         let anterior = mes.get("anterior").unwrap_or(&Value::Null);
         if !anterior.is_null() && !anterior.as_object().is_none_or(|o| o.is_empty()) {
-            let mut texto = format!("  USD mes anterior {}", usd_filas(&todas, "anterior"));
-            if anterior
-                .get("parcial")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                texto.push_str(" (parcial)");
-            }
+            let texto = format!(
+                "  USD mes anterior {}{parcial_anterior}",
+                celda_usd(&todas, "anterior")
+            );
             lineas.push(style::cut(&texto, width, mode));
         }
     }
