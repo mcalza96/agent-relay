@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::avisos::{announce_updated, warn_blocked};
 use super::origen::destination;
@@ -71,30 +71,74 @@ pub(crate) fn git(skill: &str, args: &[&str]) -> Result<String, String> {
         })
 }
 
+/// Git dir of the skill checkout without spawning git: `<skill>/.git` is
+/// either the dir itself or the pointer file of a linked worktree. `None`
+/// keeps the fail-open shape of a `rev-parse --git-dir` that resolves
+/// nothing (the gate passes without comparing).
+pub(crate) fn dir_git(skill: &str) -> Option<PathBuf> {
+    let punto = Path::new(skill).join(".git");
+    if punto.is_dir() {
+        return Some(punto);
+    }
+    let texto = std::fs::read_to_string(&punto).ok()?;
+    let relativa = texto.strip_prefix("gitdir:")?.trim();
+    let ruta = PathBuf::from(relativa);
+    let abs = if ruta.is_absolute() {
+        ruta
+    } else {
+        Path::new(skill).join(ruta)
+    };
+    abs.is_dir().then_some(abs)
+}
+
+/// Current branch without spawning git, read from the checkout's `HEAD`:
+/// `ref: refs/heads/<rama>` names it, a bare sha is detached (`HEAD`, like
+/// `rev-parse --abbrev-ref`). Only the fast path uses it; the slow path
+/// keeps asking git, whose answer governs the advance.
+fn rama_de(gitdir: &Path) -> String {
+    let texto = std::fs::read_to_string(gitdir.join("HEAD")).unwrap_or_default();
+    texto
+        .strip_prefix("ref: refs/heads/")
+        .map(|r| r.trim().to_string())
+        .unwrap_or_else(|| "HEAD".to_string())
+}
+
 /// Local snapshot; `Err` when the skill cannot be compared.
+///
+/// A current skill costs two git calls: while `HEAD == origin/main` the
+/// verdict is `al día` without reading anything else (`decidir` returns
+/// before looking at branch, cleanliness or counts), so the worktree state
+/// (`status`) and the two `rev-list --count` runs are skipped — a mailbox
+/// command never pays for state it does not need. A moved ref resolves
+/// fresh on the next run: nothing is cached between processes.
 fn snapshot(skill: &str) -> Result<Snapshot, String> {
-    git(skill, &["rev-parse", "--git-dir"]).map_err(|_| format!("no es un clon git: {skill}"))?;
-    let remote = git(skill, &["rev-parse", REMOTE])
+    let Some(gitdir) = dir_git(skill) else {
+        return Err(format!("no es un clon git: {skill}"));
+    };
+    let remoto = git(skill, &["rev-parse", REMOTE])
         .map_err(|_| "sin fetch previo de origin/main".to_string())?;
     let head = git(skill, &["rev-parse", "HEAD"])?;
+    if head == remoto {
+        return Ok(Snapshot {
+            head,
+            remote: remoto,
+            branch: rama_de(&gitdir),
+            clean: true,
+            behind: 0,
+            ahead: 0,
+            expected: None,
+        });
+    }
     let branch = git(skill, &["rev-parse", "--abbrev-ref", "HEAD"])?;
     let expected = git(skill, &["rev-parse", "refs/heads/main"]).ok();
     let clean = git(skill, &["status", "--porcelain"]).map(|s| s.is_empty())?;
-    let behind: u64 = git(
-        skill,
-        &["rev-list", "--count", &format!("{head}..{remote}")],
-    )?
-    .parse()
-    .unwrap_or(0);
-    let ahead: u64 = git(
-        skill,
-        &["rev-list", "--count", &format!("{remote}..{head}")],
-    )?
-    .parse()
-    .unwrap_or(0);
+    let behind = relay_git::contar_rango(&relay_git::GitCli, Path::new(skill), &head, &remoto)
+        .map_err(|e| e.to_string())?;
+    let ahead = relay_git::contar_rango(&relay_git::GitCli, Path::new(skill), &remoto, &head)
+        .map_err(|e| e.to_string())?;
     Ok(Snapshot {
         head,
-        remote,
+        remote: remoto,
         branch,
         clean,
         behind,
@@ -242,5 +286,67 @@ mod pruebas {
     #[test]
     fn stuck_notice_keeps_spanish_spelling() {
         assert!(STUCK_TEMPLATE.contains("[bloqueo] skill atrasada en"));
+    }
+
+    fn git_cli(repo: &std::path::Path, args: &[&str]) {
+        let salida = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .expect("git corre");
+        assert!(
+            salida.status.success(),
+            "{}",
+            String::from_utf8_lossy(&salida.stderr)
+        );
+    }
+
+    #[test]
+    fn foto_al_dia_resuelve_sin_rama_ni_limpieza() {
+        let base = tempfile::tempdir().unwrap();
+        let repo = base.path().join("skill");
+        let cabeza = relay_core::testkit::git::init(&repo, "f.txt", "uno\n").unwrap();
+        git_cli(&repo, &["update-ref", "refs/remotes/origin/main", &cabeza]);
+        let foto = snapshot(&repo.to_string_lossy()).unwrap();
+        assert_eq!(foto.head, cabeza);
+        assert_eq!(foto.remote, cabeza);
+        assert_eq!((foto.behind, foto.ahead), (0, 0));
+        assert_eq!(foto.branch, "main");
+    }
+
+    #[test]
+    fn foto_ve_el_ref_nuevo_y_pide_estado_solo_atrasada() {
+        let base = tempfile::tempdir().unwrap();
+        let repo = base.path().join("skill");
+        let primera = relay_core::testkit::git::init(&repo, "f.txt", "uno\n").unwrap();
+        git_cli(&repo, &["update-ref", "refs/remotes/origin/main", &primera]);
+        let segunda =
+            relay_core::testkit::git::cometer(&repo, "f.txt", "uno\ndos\n", "segundo").unwrap();
+        assert_ne!(primera, segunda);
+        // El ref se movió: la foto lo ve fresco, sin caché entre procesos.
+        let foto = snapshot(&repo.to_string_lossy()).unwrap();
+        assert_eq!((foto.head, foto.remote), (segunda, primera));
+        assert_eq!((foto.behind, foto.ahead), (0, 1));
+        assert!(foto.clean, "sin cambios sin commitear");
+        std::fs::write(repo.join("sucia.txt"), "pendiente\n").unwrap();
+        let foto = snapshot(&repo.to_string_lossy()).unwrap();
+        assert!(!foto.clean, "atrasada y sucia: el estado sí se lee");
+    }
+
+    #[test]
+    fn rama_de_un_detached_es_head_y_dir_git_falla_cerrado() {
+        let base = tempfile::tempdir().unwrap();
+        let repo = base.path().join("skill");
+        let cabeza = relay_core::testkit::git::init(&repo, "f.txt", "uno\n").unwrap();
+        git_cli(&repo, &["update-ref", "refs/remotes/origin/main", &cabeza]);
+        relay_core::testkit::git::ir(&repo, &cabeza).unwrap();
+        assert_eq!(rama_de(&repo.join(".git")), "HEAD");
+        let foto = snapshot(&repo.to_string_lossy()).unwrap();
+        assert_eq!(foto.branch, "HEAD");
+        assert_eq!((foto.behind, foto.ahead), (0, 0));
+        assert!(dir_git("/no/existe/la/skill").is_none());
+        assert!(snapshot("/no/existe/la/skill").is_err());
     }
 }
