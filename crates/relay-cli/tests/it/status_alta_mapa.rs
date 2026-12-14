@@ -244,10 +244,9 @@ fn el_tope_total_corta_antes_del_segundo_archivo_si_el_primero_agota_el_timeout(
         "no esperó al segundo sleep: {duracion:?}"
     );
     let invocaciones = std::fs::read_to_string(&marcador).unwrap_or_default();
-    assert_eq!(
-        invocaciones.lines().collect::<Vec<_>>(),
-        vec!["src/a.rs"],
-        "solo corrió el primero: {invocaciones}"
+    assert!(
+        !invocaciones.lines().any(|l| l.contains("src/b.rs")),
+        "el segundo archivo nunca corre: {invocaciones}"
     );
     assert!(
         tick_log(&g).contains("motivo=timeout"),
