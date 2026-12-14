@@ -14,6 +14,7 @@
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// One assistant message with its token trio and model.
@@ -320,41 +321,70 @@ impl ClaudeReader {
         }
         rutas.sort();
         for ruta in rutas {
-            let Ok(texto) = std::fs::read(&ruta) else {
-                continue;
-            };
+            // Metadata first: an unchanged file costs one stat, never a read.
+            // Only the appended tail is ever read and parsed, so a refresh
+            // stays proportional to what changed since the last one.
+            let tamano = std::fs::metadata(&ruta).map(|m| m.len()).unwrap_or(0);
             let estado = self.archivos.entry(ruta.clone()).or_insert(ArchivoClaude {
                 len: 0,
                 resto: String::new(),
                 filas: Vec::new(),
             });
-            if (texto.len() as u64) < estado.len {
+            if tamano < estado.len {
                 estado.len = 0;
                 estado.resto.clear();
                 estado.filas.clear();
             }
-            if (texto.len() as u64) > estado.len {
-                let nuevo = &texto[estado.len as usize..];
-                estado.len = texto.len() as u64;
-                let mut texto_nuevo = std::mem::take(&mut estado.resto);
-                texto_nuevo.push_str(&String::from_utf8_lossy(nuevo));
-                let completa = texto_nuevo.ends_with('\n');
-                let mut lineas: Vec<&str> = texto_nuevo.split('\n').collect();
-                let resto = if completa {
-                    String::new()
-                } else {
-                    lineas.pop().unwrap_or("").to_string()
-                };
-                for linea in lineas {
-                    if linea.trim().is_empty() {
-                        continue;
-                    }
-                    if let Some(fila) = linea_claude(linea) {
-                        estado.filas.push(fila);
-                    }
-                }
-                estado.resto = resto;
+            if tamano == estado.len {
+                continue;
             }
+            let mut nuevo = Vec::new();
+            let leido = std::fs::File::open(&ruta)
+                .and_then(|mut f| {
+                    f.seek(SeekFrom::Start(estado.len))?;
+                    f.read_to_end(&mut nuevo)
+                })
+                .unwrap_or(0);
+            if leido == 0 && tamano != estado.len {
+                // The file changed under us (truncated and rewritten without
+                // shrinking past the cursor, or unreadable tail): re-read it
+                // whole once rather than wedging the cursor behind reality.
+                if let Ok(texto) = std::fs::read(&ruta) {
+                    estado.len = 0;
+                    estado.resto.clear();
+                    estado.filas.clear();
+                    nuevo = texto;
+                } else {
+                    continue;
+                }
+            }
+            estado.len = estado.len.saturating_add(nuevo.len() as u64);
+            let mut texto_nuevo = std::mem::take(&mut estado.resto);
+            texto_nuevo.push_str(&String::from_utf8_lossy(&nuevo));
+            let completa = texto_nuevo.ends_with('\n');
+            let mut lineas: Vec<&str> = texto_nuevo.split('\n').collect();
+            let resto = if completa {
+                String::new()
+            } else {
+                lineas.pop().unwrap_or("").to_string()
+            };
+            for linea in lineas {
+                if linea.trim().is_empty() {
+                    continue;
+                }
+                // Prefilter before the JSON parse: a row needs
+                // `"type": "assistant"` and a usage block, so a line without
+                // both substrings can never yield one. Most history lines are
+                // user or tool payloads; skipping their parse keeps the cold
+                // scan proportional to assistant traffic, not to bytes.
+                if !(linea.contains("\"assistant\"") && linea.contains("input_tokens")) {
+                    continue;
+                }
+                if let Some(fila) = linea_claude(linea) {
+                    estado.filas.push(fila);
+                }
+            }
+            estado.resto = resto;
         }
     }
 }
