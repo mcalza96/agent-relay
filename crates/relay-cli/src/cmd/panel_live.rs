@@ -545,37 +545,25 @@ struct Pulse {
     tienda_guardada: Option<Instant>,
 }
 
-/// Provider tariffs for one project: its gestion config, then its repo,
-/// then the first declared table in registry order. Tariffs are provider
-/// prices with a documented source (see the `[precios]` comments), identical
-/// across projects; a project without its own table reads the shared one
-/// instead of staying blind. A project that declares any tariff keeps only
-/// its own.
+/// Provider tariffs for one project: the machine table
+/// (`[precios]` of `~/.agent-relay/config.toml`, TARIFAS-UNA-FUENTE) as
+/// base, with the project's own tables overriding per entry (its repo,
+/// then its gestion config). A project without its own table values off
+/// the shared one instead of staying blind. Tariffs are provider prices
+/// with a documented source (see the `[precios]` comments), identical
+/// across projects.
 fn precios_para(gestion: &Path, repo: Option<&Path>, home: &Path) -> Value {
-    let mut config = relay_engine::avisos_real::config_de(gestion);
-    if config.precios.is_empty() {
-        if let Some(r) = repo {
-            config.precios = relay_engine::avisos_real::config_de(r).precios;
-        }
-    }
-    if !config.precios.is_empty() {
-        return serde_json::to_value(&config.precios).unwrap_or_else(|_| json!({}));
-    }
     let base = std::env::var_os("AGENT_RELAY_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".agent-relay"));
-    let registro =
-        relay_config::registro::leer_registro(&base.join("proyectos.toml")).unwrap_or_default();
-    let mut repos: Vec<String> = registro.lista().iter().map(|e| e.repo.clone()).collect();
-    repos.sort();
-    repos.dedup();
-    for r in repos {
-        let tabla = relay_engine::avisos_real::config_de(Path::new(&r)).precios;
-        if !tabla.is_empty() {
-            return serde_json::to_value(&tabla).unwrap_or_else(|_| json!({}));
-        }
+    let mut tabla = relay_config::precios_maquina_en(&base);
+    for proyecto in repo.into_iter().chain(std::iter::once(gestion)) {
+        tabla.extend(relay_engine::avisos_real::config_de(proyecto).precios);
     }
-    json!({})
+    if tabla.is_empty() {
+        return json!({});
+    }
+    serde_json::to_value(&tabla).unwrap_or_else(|_| json!({}))
 }
 
 impl Pulse {
