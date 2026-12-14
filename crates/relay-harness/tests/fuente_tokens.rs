@@ -159,3 +159,149 @@ fn claude_reads_one_row_per_assistant_line_and_grows_incrementally() {
         .mensajes(&BTreeSet::from(["otra".to_string()]))
         .is_empty());
 }
+
+/// The disk cursor lets a new process skip what is already read: a second
+/// reader restored from disk answers from the cache without reopening the
+/// files, then only parses what was appended afterwards.
+#[test]
+fn claude_cursor_survives_a_new_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let raiz = dir.path().join("projects");
+    std::fs::create_dir_all(raiz.join("proj")).unwrap();
+    let ruta = raiz.join("proj").join("sesion.jsonl");
+    std::fs::write(
+        &ruta,
+        format!(
+            "{}\n",
+            linea_claude(
+                "u1",
+                "ses-c",
+                "2026-12-05T10:10:27.069Z",
+                "claude-opus-5-5",
+                r#"{"input_tokens":2,"cache_read_input_tokens":0,"output_tokens":23}"#
+            ),
+        ),
+    )
+    .unwrap();
+    let cache = dir.path().join("relay").join("claude-tokens.json");
+    let wanted: BTreeSet<String> = BTreeSet::from(["ses-c".to_string()]);
+    let mut lector = ClaudeReader::en(&raiz);
+    let primeras = lector.mensajes(&wanted);
+    assert_eq!(primeras.len(), 1, "{primeras:?}");
+    assert!(lector.dirty());
+    lector.save(&cache);
+    assert!(!lector.dirty());
+    assert!(cache.is_file(), "the cursor is persisted under .relay/");
+
+    // A corrupt cache reads as an empty reader (cold start from the live
+    // files), never an error.
+    std::fs::write(dir.path().join("rota.json"), "not json").unwrap();
+    let mut roto = ClaudeReader::with_cache(&raiz, &dir.path().join("rota.json"));
+    assert_eq!(roto.mensajes(&wanted), primeras);
+
+    // Make the source unreadable: the restored reader must still answer
+    // from disk without reopening it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let mut nuevo = ClaudeReader::with_cache(&raiz, &cache);
+    let restauradas = nuevo.mensajes(&wanted);
+    assert_eq!(restauradas, primeras, "a new process rereads nothing");
+    assert!(
+        !nuevo.dirty(),
+        "no file was parsed: cursor and rows came from disk"
+    );
+
+    // Growth after the restore is still picked up incrementally.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    use std::io::Write as _;
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&ruta)
+        .unwrap();
+    writeln!(
+        f,
+        "{}",
+        linea_claude(
+            "u2",
+            "ses-c",
+            "2026-12-05T10:11:27.000Z",
+            "claude-haiku-5-5",
+            r#"{"input_tokens":1,"cache_read_input_tokens":4,"output_tokens":2}"#
+        )
+    )
+    .unwrap();
+    drop(f);
+    let crecidas = nuevo.mensajes(&wanted);
+    assert_eq!(crecidas.len(), 2, "{crecidas:?}");
+    assert!(crecidas.iter().any(|f| f.id == "u2" && f.cache == 4));
+    assert!(nuevo.dirty());
+    nuevo.save(&cache);
+
+    // A third process sees both rows without parsing the whole file again.
+    let mut tercero = ClaudeReader::with_cache(&raiz, &cache);
+    let filas = tercero.mensajes(&wanted);
+    assert_eq!(filas, crecidas);
+    assert!(!tercero.dirty());
+}
+
+/// A shrunk file (rotation) is re-read from the start, even by a reader
+/// restored from disk.
+#[test]
+fn claude_cursor_rereads_a_rotated_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let raiz = dir.path().join("projects");
+    std::fs::create_dir_all(raiz.join("proj")).unwrap();
+    let ruta = raiz.join("proj").join("sesion.jsonl");
+    let cache = dir.path().join("claude-tokens.json");
+    let wanted: BTreeSet<String> = BTreeSet::from(["ses-c".to_string()]);
+    std::fs::write(
+        &ruta,
+        format!(
+            "{}\n{}\n",
+            linea_claude(
+                "u1",
+                "ses-c",
+                "2026-12-05T10:10:27.069Z",
+                "claude-opus-5-5",
+                r#"{"input_tokens":2,"cache_read_input_tokens":0,"output_tokens":23}"#
+            ),
+            linea_claude(
+                "u2",
+                "ses-c",
+                "2026-12-05T10:11:27.000Z",
+                "claude-haiku-5-5",
+                r#"{"input_tokens":5,"cache_read_input_tokens":1,"output_tokens":9}"#
+            ),
+        ),
+    )
+    .unwrap();
+    let mut lector = ClaudeReader::en(&raiz);
+    assert_eq!(lector.mensajes(&wanted).len(), 2);
+    lector.save(&cache);
+    // Rotation: the file shrinks to one fresh line.
+    std::fs::write(
+        &ruta,
+        format!(
+            "{}\n",
+            linea_claude(
+                "u3",
+                "ses-c",
+                "2026-12-05T10:12:27.000Z",
+                "claude-haiku-5-5",
+                r#"{"input_tokens":7,"cache_read_input_tokens":2,"output_tokens":3}"#
+            ),
+        ),
+    )
+    .unwrap();
+    let mut nuevo = ClaudeReader::with_cache(&raiz, &cache);
+    let filas = nuevo.mensajes(&wanted);
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    assert_eq!(filas[0].id, "u3");
+}

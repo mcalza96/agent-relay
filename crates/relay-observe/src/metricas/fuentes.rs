@@ -80,9 +80,6 @@ pub struct Fuentes {
     /// Session-registry harness by session id (`sesiones` table): which
     /// harness owns each dev session. Empty without a readable database.
     pub sesiones_harness: BTreeMap<String, String>,
-    /// Token-sample deltas of `.sesiones/tokens.jsonl` (PO/PM sampler rows).
-    /// Empty without the file or without complete rows; never estimated.
-    pub muestras: Vec<MuestraTokens>,
 }
 
 /// Python truthiness of an optional JSON value.
@@ -343,19 +340,6 @@ fn pr_of(datos: &Value, kind: &str) -> Option<i64> {
         .and_then(Value::as_i64)
 }
 
-/// One token-sample delta of `.sesiones/tokens.jsonl` (METRICAS-POR-PR):
-/// the per-sample `tokens` delta the sampler wrote, with its role. Rows
-/// without a complete delta never count (never estimated).
-#[derive(Debug, Clone)]
-pub struct MuestraTokens {
-    pub ts: Option<Ts>,
-    pub rol: String,
-    pub harness: String,
-    pub entrada: i64,
-    pub salida: i64,
-    pub cache: i64,
-}
-
 /// Reads the typed cycle events from `inbox/.relay/eventos.db` without
 /// ever creating the file (a metrics run is read-only). The second return
 /// value says whether a readable database answered: `false` covers both
@@ -432,46 +416,6 @@ fn leer_sesiones_harness(gestion: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Token-sample deltas of `.sesiones/tokens.jsonl` (METRICAS-POR-PR): one
-/// entry per sampler row with a complete `tokens` delta. A missing file or
-/// a row without integer `entrada`/`salida`/`cache` reads as no sample
-/// (never zero, never estimated).
-fn leer_muestras(gestion: &Path) -> Vec<MuestraTokens> {
-    let texto =
-        std::fs::read_to_string(gestion.join(".sesiones").join("tokens.jsonl")).unwrap_or_default();
-    let mut out = Vec::new();
-    for linea in texto.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(linea) else {
-            continue;
-        };
-        let tokens = v.get("tokens").unwrap_or(&Value::Null);
-        let (Some(entrada), Some(salida), Some(cache)) = (
-            tokens.get("entrada").and_then(Value::as_i64),
-            tokens.get("salida").and_then(Value::as_i64),
-            tokens.get("cache").and_then(Value::as_i64),
-        ) else {
-            continue;
-        };
-        out.push(MuestraTokens {
-            ts: v.get("ts").and_then(Ts::de_valor),
-            rol: v
-                .get("rol")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            harness: v
-                .get("harness")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            entrada,
-            salida,
-            cache,
-        });
-    }
-    out
-}
-
 impl Fuentes {
     /// Reads every source once. `repo` overrides the discovered repository.
     pub fn reunir(
@@ -509,7 +453,6 @@ impl Fuentes {
             typed_events,
             typed_events_db,
             sesiones_harness: leer_sesiones_harness(gestion),
-            muestras: leer_muestras(gestion),
             gestion: gestion.to_path_buf(),
             altas: leer_altas(git, gestion, v),
             merges: rep

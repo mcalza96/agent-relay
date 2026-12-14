@@ -6,7 +6,7 @@
 use relay_git::arbol::FalsoGit;
 use relay_observe::metricas::despliegue::LectorTokens;
 use relay_observe::metricas::{escribir, fecha::Ts, medir, Gh, Informe, Medida};
-use relay_observe::observar::tokens::{Puerto, Totales};
+use relay_observe::observar::tokens::{FilaMensaje, Puerto, Totales};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
@@ -194,16 +194,12 @@ impl Esc {
         .unwrap();
     }
 
-    /// Appends sampler rows to `.sesiones/tokens.jsonl`.
-    fn seed_muestras(&self, filas: &[serde_json::Value]) {
-        let dir = self.gestion().join(".sesiones");
-        fs::create_dir_all(&dir).unwrap();
-        let mut texto = String::new();
-        for fila in filas {
-            texto.push_str(&serde_json::to_string(fila).unwrap());
-            texto.push('\n');
-        }
-        fs::write(dir.join("tokens.jsonl"), texto).unwrap();
+    /// Registers the live PM/PO bindings the single token source reads
+    /// (the registry file the panel joins with the store rows).
+    fn seed_buzones(&self, texto: &str) {
+        let inbox = self.gestion().join("inbox");
+        fs::create_dir_all(&inbox).unwrap();
+        fs::write(inbox.join(".pm-sessions.json"), texto).unwrap();
     }
 
     fn medida(&self, prefijo: &str, g: &FakeGh) -> Medida {
@@ -219,33 +215,58 @@ const PR10: &str =
     "m1|2026-11-30T12:00:00-03:00|Merge pull request #10 from mcalza96/dev/T1--PM-x--1";
 
 /// Map-backed token port for measure 4: the harness adapter in miniature
-/// (the CLI wires the real opencode store the same way).
+/// (the CLI wires the real opencode store the same way). Every role comes
+/// from message rows, like the panel's single source.
 struct FalsoPuerto {
-    mapa: HashMap<String, Totales>,
+    filas: HashMap<String, Vec<FilaMensaje>>,
 }
 
 impl Puerto for FalsoPuerto {
-    fn totales(&self, sid: &str) -> Option<Totales> {
-        self.mapa.get(sid).copied()
+    fn totales(&self, _sid: &str) -> Option<Totales> {
+        None
     }
 
     fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
         false
     }
-}
 
-fn falso_puerto(pares: &[(&str, Totales)]) -> FalsoPuerto {
-    FalsoPuerto {
-        mapa: pares.iter().map(|(s, t)| (s.to_string(), *t)).collect(),
+    fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
+        self.filas
+            .get(sid)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| desde_s.is_none_or(|d| m.ts >= d))
+            .collect()
     }
 }
 
-fn totales(entrada: i64, cache: i64, salida: i64) -> Totales {
-    Totales {
+fn falso_puerto(pares: &[(&str, Vec<FilaMensaje>)]) -> FalsoPuerto {
+    FalsoPuerto {
+        filas: pares
+            .iter()
+            .map(|(s, f)| (s.to_string(), f.clone()))
+            .collect(),
+    }
+}
+
+/// One message row of `sesion` at `ts` with its trio.
+fn fila(sesion: &str, id: &str, ts: f64, entrada: i64, cache: i64, salida: i64) -> FilaMensaje {
+    FilaMensaje {
+        id: id.to_string(),
+        ts,
+        sesion: sesion.to_string(),
+        modelo: Some("m-x".to_string()),
         entrada,
         cache,
         salida,
     }
+}
+
+/// Mid-window instant of the measure-4 fixtures (the window ends at
+/// `2026-11-30T21:00:00-03:00`, seven days back).
+fn en_ventana() -> f64 {
+    Ts::parse("2026-11-30T12:00:00+00:00").unwrap().utc as f64
 }
 
 #[test]
@@ -503,27 +524,31 @@ fn semilla_costo(esc: &Esc) {
     for sesion in ["ses-a", "ses-b", "ses-c"] {
         esc.seed_sesion(sesion, "opencode");
     }
-    esc.seed_muestras(&[
-        serde_json::json!({"ts": "2026-11-30T12:00:00+00:00", "rol": "pm", "buzon": "PM-x",
-            "harness": "opencode", "sesion": "pm-1",
-            "tokens": {"entrada": 60, "salida": 40, "cache": 20}}),
-        serde_json::json!({"ts": "2026-11-30T12:00:00+00:00", "rol": "po", "buzon": "PO",
-            "harness": "opencode", "sesion": "po-1",
-            "tokens": {"entrada": 10, "salida": 10, "cache": 5}}),
-    ]);
+    esc.seed_buzones(
+        r#"{"PM-x":{"harness":"opencode","id":"pm-1"},"PO":{"harness":"opencode","id":"po-1"}}"#,
+    );
 }
 
 #[test]
-fn m4_tokens_by_role_dev_store_plus_window_samples_prorated() {
+fn m4_cost_by_role_comes_from_the_port_rows() {
     let merges = format!(
         "{PR10}\nm2|2026-11-30T12:30:00-03:00|Merge pull request #11 from mcalza96/dev/T2--PM-x--1"
     );
     let esc = Esc::vacio().git(MERGES, &merges);
     semilla_costo(&esc);
+    let ts = en_ventana();
     let puerto = falso_puerto(&[
-        ("ses-a", totales(100, 10, 50)),
-        ("ses-b", totales(20, 5, 30)),
-        ("ses-c", totales(10, 0, 10)),
+        ("ses-a", vec![fila("ses-a", "r1", ts, 100, 10, 50)]),
+        ("ses-b", vec![fila("ses-b", "r2", ts, 20, 5, 30)]),
+        ("ses-c", vec![fila("ses-c", "r3", ts, 10, 0, 10)]),
+        (
+            "pm-1",
+            vec![
+                fila("pm-1", "p1", ts, 30, 10, 20),
+                fila("pm-1", "p2", ts, 30, 10, 20),
+            ],
+        ),
+        ("po-1", vec![fila("po-1", "o1", ts, 10, 5, 10)]),
     ]);
     let lector = LectorTokens {
         harness: "opencode",
@@ -539,7 +564,7 @@ fn m4_tokens_by_role_dev_store_plus_window_samples_prorated() {
     for t in ["10 e+s=200 cache=15", "11 e+s=20 cache=0"] {
         assert!(m.valor.contains(t), "{t}: {}", m.valor);
     }
-    // PM/PO: window deltas prorated over the 2 merges.
+    // PM/PO: window rows prorated over the 2 merges.
     for t in [
         "pm/ventana por PR: e+s=50.0 cache=10.0",
         "po/ventana por PR: e+s=10.0 cache=2.5",
@@ -557,7 +582,8 @@ fn m4_other_harness_without_a_reader_is_sin_dato_naming_it() {
     // One dev session lives in another harness: the whole measure answers
     // `sin dato` naming it, never a partial sum.
     esc.seed_sesion("ses-a", "claude");
-    let puerto = falso_puerto(&[("ses-a", totales(1, 1, 1))]);
+    let ts = en_ventana();
+    let puerto = falso_puerto(&[("ses-a", vec![fila("ses-a", "r1", ts, 1, 1, 1)])]);
     let lector = LectorTokens {
         harness: "opencode",
         puerto: &puerto,
@@ -573,14 +599,13 @@ fn m4_other_harness_without_a_reader_is_sin_dato_naming_it() {
 }
 
 #[test]
-fn m4_missing_samples_stay_sin_dato_by_role() {
+fn m4_sessions_without_window_rows_stay_sin_dato_by_role() {
     let esc = Esc::vacio().git(MERGES, PR10);
     semilla_costo(&esc);
-    std::fs::remove_file(esc.gestion().join(".sesiones/tokens.jsonl")).unwrap();
+    let ts = en_ventana();
     let puerto = falso_puerto(&[
-        ("ses-a", totales(100, 10, 50)),
-        ("ses-b", totales(20, 5, 30)),
-        ("ses-c", totales(10, 0, 10)),
+        ("ses-a", vec![fila("ses-a", "r1", ts, 100, 10, 50)]),
+        ("ses-b", vec![fila("ses-b", "r2", ts, 20, 5, 30)]),
     ]);
     let lector = LectorTokens {
         harness: "opencode",

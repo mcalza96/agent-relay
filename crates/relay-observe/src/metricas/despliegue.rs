@@ -4,6 +4,7 @@ use super::fuentes::Fuentes;
 use super::mensajes::{AL_DUENO, DECISION};
 use super::{Medida, Ventana, SIN};
 use crate::observar::tokens::Puerto;
+use relay_harness::sesiones::{entry_id, load, truthy, SessionEvent, EVENT_LOG};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -21,28 +22,42 @@ pub struct LectorTokens<'a> {
     pub puerto: &'a dyn Puerto,
 }
 
-/// Sums `entrada`+`salida` (and `cache` apart) of `sesiones` through the
-/// reader, splitting readable totals from the sessions without data.
-fn sumar_sesiones(lector: &LectorTokens, sesiones: &BTreeSet<String>) -> ((i64, i64), usize) {
+/// Sums `entrada`+`salida` (and `cache` apart) of the window rows of
+/// `sids` straight through the port, oldest message first. Sessions without
+/// a single window row count as unread; the caller names them per PR.
+fn sum_session_rows(
+    lector: &LectorTokens,
+    sids: &BTreeSet<String>,
+    start: f64,
+    end: f64,
+) -> ((i64, i64), usize) {
     let mut es = 0i64;
     let mut cache = 0i64;
-    let mut sin_lectura = 0usize;
-    for sid in sesiones {
-        match lector.puerto.totales(sid) {
-            Some(t) => {
-                es += t.entrada + t.salida;
-                cache += t.cache;
-            }
-            None => sin_lectura += 1,
+    let mut unread = 0usize;
+    for sid in sids {
+        let rows: Vec<_> = lector
+            .puerto
+            .mensajes(sid, Some(start))
+            .into_iter()
+            .filter(|m| m.ts <= end)
+            .collect();
+        if rows.is_empty() {
+            unread += 1;
+            continue;
+        }
+        for m in rows {
+            es += m.entrada + m.salida;
+            cache += m.cache;
         }
     }
-    ((es, cache), sin_lectura)
+    ((es, cache), unread)
 }
 
-/// 4. Cost per merged PR by role (METRICAS-POR-PR): dev tokens from the
-///    harness store sessions of the PR's pedidos (input+output, cache apart);
-///    PM and PO tokens from the sampler deltas in the window, prorated per PR.
-///    Sessions of a harness without a reader answer `sin dato` naming it.
+/// 4. Cost per merged PR by role (METRICAS-POR-PR): every role sums the same
+///    store message rows the panel reads, through the port, inside the
+///    window. Dev sessions of the PR's pedidos add input+output (cache
+///    apart); PM and PO sessions add theirs, prorated per PR. Sessions of
+///    a harness without a reader answer `sin dato` naming it.
 pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medida {
     let mut prs: BTreeSet<i64> = BTreeSet::new();
     for m in &f.merges {
@@ -50,7 +65,7 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
             prs.insert(m.pr);
         }
     }
-    let fuente = "harness store en solo lectura (sesiones dev) + .sesiones/tokens.jsonl (muestreo pm/po) + eventos.db (sesiones, Arrancado, PrAbierta)";
+    let fuente = "harness store message rows (dev/pm/po sessions in the window) + eventos.db (sesiones, Arrancado, PrAbierta)";
     if prs.is_empty() {
         return Medida::nueva(
             "4. Costo por PR",
@@ -94,34 +109,52 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
             }
         }
     }
-    let mut muestras_ajenas: BTreeSet<String> = BTreeSet::new();
+    let mut foreign_pm_po: BTreeSet<String> = BTreeSet::new();
+    let po_buzon = po_mailbox(&f.gestion);
+    let registry = session_registry(&f.gestion, &po_buzon);
+    let readable: Vec<SesionRegistro> = registry
+        .iter()
+        .filter(|e| (e.rol == "pm" || e.rol == "po") && e.harness == lector.harness)
+        .cloned()
+        .collect();
+    for e in &registry {
+        if (e.rol == "pm" || e.rol == "po") && e.harness != lector.harness {
+            foreign_pm_po.insert(e.harness.clone());
+        }
+    }
+    let mut token_cache = CacheTokens::nuevo();
+    let rows = token_cache.refrescar(&lector, &readable);
+    let (start, end) = (v.inicio.utc as f64, v.fin.utc as f64);
     let mut pm = (0i64, 0i64);
     let mut po = (0i64, 0i64);
     let mut n_pm = 0usize;
     let mut n_po = 0usize;
-    for m in &f.muestras {
-        if !v.dentro(m.ts) {
+    for pair in &rows {
+        let ts = pair.get(0).and_then(Value::as_f64).unwrap_or(f64::NAN);
+        if !(start <= ts && ts <= end) {
             continue;
         }
-        if !m.harness.is_empty() && m.harness != lector.harness {
-            muestras_ajenas.insert(m.harness.clone());
-            continue;
-        }
-        match m.rol.as_str() {
-            "pm" => {
-                pm.0 += m.entrada + m.salida;
-                pm.1 += m.cache;
+        let row = &pair[1];
+        let (entrada, cache, salida) = (
+            row.get("entrada").and_then(Value::as_i64).unwrap_or(0),
+            row.get("cache").and_then(Value::as_i64).unwrap_or(0),
+            row.get("salida").and_then(Value::as_i64).unwrap_or(0),
+        );
+        match row.get("rol").and_then(Value::as_str) {
+            Some("pm") => {
+                pm.0 += entrada + salida;
+                pm.1 += cache;
                 n_pm += 1;
             }
-            "po" => {
-                po.0 += m.entrada + m.salida;
-                po.1 += m.cache;
+            Some("po") => {
+                po.0 += entrada + salida;
+                po.1 += cache;
                 n_po += 1;
             }
             _ => {}
         }
     }
-    ajenos.extend(muestras_ajenas);
+    ajenos.extend(foreign_pm_po);
     if !ajenos.is_empty() {
         let lista: Vec<&String> = ajenos.iter().collect();
         return Medida::nueva(
@@ -150,7 +183,7 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
             partes.push(format!("{pr} sin sesiones"));
             continue;
         }
-        let ((es, cache), sin) = sumar_sesiones(&lector, &sids);
+        let ((es, cache), sin) = sum_session_rows(&lector, &sids, start, end);
         leidas += sids.len() - sin;
         if sin == sids.len() {
             partes.push(format!("{pr} sin lectura ({sin})"));
@@ -182,7 +215,7 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
         format!("dev por PR (e+s · cache): {}", partes.join(" · ")),
         fuente,
         format!(
-            "merges de la ventana (n={}); sesiones dev leídas {leidas}/{total_sesiones}; muestras pm/po en ventana (pm={n_pm}, po={n_po})",
+            "merges de la ventana (n={}); sesiones dev leídas {leidas}/{total_sesiones}; filas pm/po en ventana (pm={n_pm}, po={n_po})",
             prs.len()
         ),
         v,
@@ -321,6 +354,116 @@ pub struct SesionRegistro {
     pub buzon: Option<String>,
     /// Harness owning the store (`opencode` or `claude`).
     pub harness: String,
+}
+
+/// Mailbox of the PO role under the config governing `gestion`: the same
+/// walk-up `avisos_real::config_de` does (first folder up declaring
+/// `.agent-relay` or `.scrum.toml`, never above its git checkout),
+/// falling back to the historic `PO` mailbox.
+#[must_use]
+pub fn po_mailbox(gestion: &Path) -> String {
+    let mut dir = gestion.to_path_buf();
+    loop {
+        let declares = dir.join(".agent-relay").is_dir() || dir.join(".scrum.toml").is_file();
+        if declares {
+            if let Ok(cfg) = relay_config::proyecto::leer(&dir) {
+                return relay_config::rutas::po_de(&cfg);
+            }
+        }
+        if dir.join(".git").exists() || !dir.pop() {
+            return relay_config::roles::PO_POR_DEFECTO.to_string();
+        }
+    }
+}
+
+/// Every session to read token rows for: live mailbox bindings first, then
+/// the sessions a rotation left behind (same mailbox, old id, still
+/// history), then the event-store table (dev launches and the legacy
+/// backfill). Deduped by `(session, role)`: one registry row owns each
+/// message, so no twin can appear downstream.
+#[must_use]
+pub fn session_registry(gestion: &Path, po: &str) -> Vec<SesionRegistro> {
+    let inbox = gestion.join("inbox");
+    let mut out: Vec<SesionRegistro> = Vec::new();
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut push = |sesion: &str, rol: &str, buzon: Option<&str>, harness: &str| {
+        if !sesion.is_empty() && seen.insert((sesion.to_string(), rol.to_string())) {
+            out.push(SesionRegistro {
+                sesion: sesion.to_string(),
+                rol: rol.to_string(),
+                buzon: buzon.map(str::to_string),
+                harness: if harness.is_empty() {
+                    "opencode".to_string()
+                } else {
+                    harness.to_string()
+                },
+            });
+        }
+    };
+    if let Ok(records) = load(&inbox) {
+        let mut mailboxes: Vec<&String> = records.keys().collect();
+        mailboxes.sort();
+        for buzon in mailboxes {
+            let entry = &records[buzon];
+            if truthy(entry.get("creating")) {
+                continue;
+            }
+            let (Some(sid), rol) = (entry_id(entry), if buzon == po { "po" } else { "pm" }) else {
+                continue;
+            };
+            push(
+                sid,
+                rol,
+                Some(buzon),
+                entry.get("harness").and_then(Value::as_str).unwrap_or(""),
+            );
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(inbox.join(EVENT_LOG)) {
+        for line in text.lines() {
+            let Ok(ev) = serde_json::from_str::<SessionEvent>(line) else {
+                continue;
+            };
+            if let SessionEvent::Rotated {
+                buzon,
+                previous,
+                harness,
+                ..
+            } = ev
+            {
+                push(
+                    &previous,
+                    if buzon == po { "po" } else { "pm" },
+                    Some(&buzon),
+                    &harness,
+                );
+            }
+        }
+    }
+    if let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&inbox)) {
+        for row in relay_log::consultas::sesiones_todas(Some(&base), gestion) {
+            let (Some(sid), Some(rol)) = (
+                row.get("sesion").and_then(Value::as_str),
+                row.get("rol").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            push(
+                sid,
+                rol,
+                row.get("buzon").and_then(Value::as_str),
+                row.get("harness").and_then(Value::as_str).unwrap_or(""),
+            );
+        }
+    }
+    out.sort_by(|a, b| {
+        (a.buzon.clone().unwrap_or_default(), &a.rol, &a.sesion).cmp(&(
+            b.buzon.clone().unwrap_or_default(),
+            &b.rol,
+            &b.sesion,
+        ))
+    });
+    out
 }
 
 /// Incremental cache of joined token rows behind one [`LectorTokens`]
