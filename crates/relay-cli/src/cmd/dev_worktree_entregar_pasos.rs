@@ -766,7 +766,7 @@ pub(crate) fn registrar_entrega(
                     "el pedido {id} cambió a «{estado}» mientras se validaba; repite `entregar --pedido {id} --commit {sha}`"
                 ));
             }
-            let ruta = root.join(".lanzar").join(format!("{id}.delivery"));
+            let ruta = relay_log::live_receipt_path(root, id);
             sembrar_encolado(root, id, entry, sha)?;
             let hecho = recibo_escritor::actualizar(
                 root,
