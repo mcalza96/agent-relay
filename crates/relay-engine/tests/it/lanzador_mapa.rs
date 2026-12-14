@@ -71,7 +71,7 @@ fn the_stub_output_lands_after_the_ticket_cut_to_max_chars() {
         g.to_str().unwrap().to_string(),
         d.path().join("wt").to_str().unwrap().to_string(),
     );
-    let ticket = "# T\n\ncuerpo sin seccion de archivos\n";
+    let ticket = "# T\n\n## Files\n\n- `src/a.rs`\n";
     let cfg = config("echo MAPA-UNICO-12345 resto", 10, 10);
     let (seccion, medicion) = mapa::generar(Some(&cfg), "titulo t", &wt, "");
     let cuerpo = seccion.expect("the stub prints, so the map is included");
@@ -81,7 +81,7 @@ fn the_stub_output_lands_after_the_ticket_cut_to_max_chars() {
     assert_eq!(medicion.proveedor, "echo");
     let p = armar(ticket, &contexto(&gs, &wt, Some(&cuerpo)));
     let (i_ticket, i_mapa, i_entrega) = (
-        p.find("cuerpo sin seccion").expect("ticket kept"),
+        p.find("## Files").expect("ticket kept"),
         p.find("## Mapa del código").expect("map section added"),
         p.find("Entrega aislada obligatoria")
             .expect("delivery suffix kept"),
@@ -99,7 +99,7 @@ fn a_failing_slow_or_empty_command_leaves_the_prompt_unchanged() {
         g.to_str().unwrap().to_string(),
         d.path().join("wt").to_str().unwrap().to_string(),
     );
-    let ticket = "# T\n\ncuerpo sin seccion de archivos\n";
+    let ticket = "# T\n\n## Files\n\n- `src/a.rs`\n";
     for comando in ["false", "sleep 30", "true"] {
         let cfg = config(comando, 4000, 1);
         let (seccion, medicion) = mapa::generar(Some(&cfg), "titulo t", &wt, "");
