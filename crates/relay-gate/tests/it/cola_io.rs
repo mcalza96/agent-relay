@@ -399,7 +399,7 @@ fn a_row_with_a_valid_transitions_section_enqueues() {
     con_reporte(
         dir.path(),
         "T-1",
-        Some("# T-1\n\n## Transiciones\n\n- gate entrega -> Entregado -> ARevision\n"),
+        Some("# T-1\n\naaa\n\n## Decisiones fuera del ticket\n\nNinguna.\n\n## Transiciones\n\n- gate entrega -> Entregado -> ARevision\n"),
     );
     let hecha =
         cola_io::enqueue(dir.path(), entrega(proyecto(dir.path(), true), "T-1"), "t1").unwrap();

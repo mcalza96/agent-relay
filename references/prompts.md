@@ -41,7 +41,8 @@ prompt points to, the dev does not know it.
    reported. Put them in the next task's prompt.
 
 9. **End with the close block of the template, always.** Deliverable at an exact path, the epic's
-   commit rule, report, `relay dev_worktree entregar`, and a mailbox notice to the PM. The board row is
+   commit rule, report, and `relay dev_worktree entregar`, which notifies the PM on accept: the
+   dev sends no `[listo]` by hand (the mailbox rejects it). The board row is
    derived; the dev does not edit it. It is the same when the
    deliverable is a plan or a ticket and not code. Why: on 2026-11-03 the prompts for R-37 and
    R-38 asked only for a ticket file. Both devs wrote it (19:10 and 19:59), but none set a row or
@@ -68,8 +69,8 @@ En su lugar:
    y ejecuta el gate integrado y el cierre con
    `relay dev_worktree cerrar --integrado <SHA>` (flujo completo en `file-mode.md`).
    El dev sigue siendo one-shot con `TO:` y una sola tarea; al terminar escribe su reporte, lo
-   registra con `relay dev_worktree entregar` y avisa al PM por buzón: `relay inbox send --to PM-x` citando
-   ticket y ruta del reporte.
+   registra con `relay dev_worktree entregar`, que avisa al PM al aceptar. No envía `[listo]`
+   a mano: la guarda del buzón lo rechaza.
    `relay wake` despierta al PM.
 
 `subagent` para devs queda **reemplazado** por este flujo. Tampoco se usa para crear PM:

@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use crate::delivery_check::{rules, Delivery};
+use crate::delivery_check::{plantilla, report_of, rules, Delivery};
 use crate::launch_check::ticket_of;
 use relay_git::arbol::Git;
 use serde_json::Value;
@@ -152,6 +152,37 @@ pub fn validate(
         sha: &sha,
         ticket,
     };
+    // ENTREGA-REPORTE-DE-UNA: a missing report starts from a template.
+    // `create_new` never touches an existing report; the creation round
+    // refuses at once with the path so the dev completes it and retries.
+    if let Some(t) = ticket {
+        if let Some(report) = report_of(&gestion, t) {
+            if !report.exists() {
+                if let Some(padre) = report.parent() {
+                    std::fs::create_dir_all(padre).map_err(|e| e.to_string())?;
+                }
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&report)
+                {
+                    Ok(mut creado) => {
+                        use std::io::Write as _;
+                        let corto: String = sha.chars().take(8).collect();
+                        creado
+                            .write_all(plantilla(t, &corto).as_bytes())
+                            .map_err(|e| e.to_string())?;
+                        return Err(format!(
+                            "reporte creado desde plantilla en {}: complétalo y vuelve a entregar",
+                            report.display()
+                        ));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+        }
+    }
     errors.extend(rules(git, &delivery));
     Ok((entry, sha, errors, Vec::new()))
 }
