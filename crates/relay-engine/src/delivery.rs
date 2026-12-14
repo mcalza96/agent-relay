@@ -123,12 +123,12 @@ pub fn validate(
     let head = git
         .correr(&dir, &["rev-parse", "HEAD"])
         .map_err(|e| e.to_string())?;
-    // DELIVER-NATIVE-UNBLOCK C2: a `--retry <sha>` lane delivers the rescued
-    // commit itself (`base` is its parent); a plain request still needs a new
-    // HEAD over its base.
+    // RETRY-ENTREGA-HEAD-NUEVO: a `--retry <sha>` lane delivers the rescued
+    // commit itself, plus anything a plain request accepts (a new HEAD over
+    // its base); a plain request still needs a new HEAD over its base.
     if !text(&entry, "retry_sha").is_empty() {
         let esperado = resolve(git, &project, text(&entry, "retry_sha"))?;
-        if head != sha || sha != esperado {
+        if head != sha || (sha != esperado && sha == base) {
             return Err("el commit entregado debe ser el HEAD nuevo del worktree".to_string());
         }
     } else if head != sha || sha == base {
