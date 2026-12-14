@@ -323,6 +323,7 @@ fn shared_step_memory_skips_the_failed_effect() {
                 relay: PathBuf::from("relay"),
                 memoria: &mut memoria,
                 omitidos: 0,
+                listadas: None,
             };
             paso.pasar(&inbox, &repo, AHORA, "2026-12-10T00:00:00Z")
         };
@@ -339,6 +340,7 @@ fn shared_step_memory_skips_the_failed_effect() {
                 relay: PathBuf::from("relay"),
                 memoria: &mut memoria,
                 omitidos: 0,
+                listadas: None,
             };
             paso.pasar(&inbox, &repo, AHORA, "2026-12-10T00:00:00Z")
         };

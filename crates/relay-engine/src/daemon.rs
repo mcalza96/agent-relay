@@ -129,10 +129,14 @@ fn anotar_log(casa: &Path, lineas: &[String]) {
 /// worktree outlived their transition, plus the orphan sweep over the
 /// project's managed worktrees. Same guards both ways; every keep is
 /// reported with its reason.
-fn poda_finales(raiz: &Path, repo: &str) -> Vec<String> {
+fn poda_finales(raiz: &Path, repo: &str, ahora: f64) -> Vec<String> {
     let puerto = crate::recursos::puerto_real(raiz);
-    let mut lineas =
-        crate::recursos::reconcile_terminal(raiz, &relay_git::arbol::GitCli, Some(&puerto));
+    let mut lineas = crate::recursos::reconcile_terminal_con_reloj(
+        raiz,
+        &relay_git::arbol::GitCli,
+        Some(&puerto),
+        ahora,
+    );
     // A final receipt with a launch entry is judged by both passes; the
     // identical line is reported once.
     for linea in crate::recursos::sweep_orphans(
@@ -406,7 +410,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
                     // transition effect (live session at the time) free it
                     // once the guards allow, and the orphan sweep retires
                     // managed worktrees no receipt reaches any more.
-                    lineas.extend(poda_finales(&raiz, &entrada.repo));
+                    lineas.extend(poda_finales(&raiz, &entrada.repo, ahora));
                     // 3c. PR preview waits: poll the deploy status, tell the
                     // PO once the preview is ready (PREVIEW-LISTA-AVISA).
                     lineas.extend(crate::preview_espera::pasar(
@@ -431,11 +435,15 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         }
         ms_drenar += marca_drenar.elapsed();
         // 3b. Receipts merged outside `mergear` close or discard;
-        // 3c. then the motor rules advance the open ones.
+        // 3c. then the motor rules advance the open ones. Both steps share
+        // the pass's open-PR listing: one `abiertas` per project per pass
+        // for `conversacion`, `pr_de_forja` and `relevo` together.
+        let listadas = crate::forja_memo::ListadoForja::compartido();
         for paso in [reconciliar.as_deref_mut(), motor.as_deref_mut()]
             .into_iter()
             .flatten()
         {
+            paso.forja_compartida(std::rc::Rc::clone(&listadas));
             let marca_paso = Instant::now();
             let salida = paso.pasar(&raiz, &entrada.repo, ahora, &cuando);
             match paso.evento() {
@@ -507,7 +515,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     // exactly what a paused project needs from the motor.
     for entrada in &pausadas {
         let raiz = raiz_inbox(Path::new(&entrada.gestion));
-        let lineas = poda_finales(&raiz, &entrada.repo);
+        let lineas = poda_finales(&raiz, &entrada.repo, ahora);
         anotar_log(casa, &lineas);
     }
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));

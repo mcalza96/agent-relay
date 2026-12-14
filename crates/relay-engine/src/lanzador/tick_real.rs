@@ -333,6 +333,13 @@ impl<G: Git> Tick for TickReal<'_, G> {
                 .map_or(0, |d| d.as_secs()),
         )
         .unwrap_or(0);
-        lanzar(&mut real, &mut entry, ahora)
+        let sid = lanzar(&mut real, &mut entry, ahora);
+        // Un `ps` por pasada con memoria: el lanzamiento invalida la
+        // lectura cacheada para que la pasada siguiente cuente al dev
+        // recién lanzado en el cupo en vez de esperar la ventana.
+        if sid.is_some() {
+            relay_harness::sesion::invalidar_corridas();
+        }
+        sid
     }
 }

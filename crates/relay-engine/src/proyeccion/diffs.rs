@@ -85,13 +85,29 @@ impl Diffs for CliDiffs {
 
 /// [`CliDiffs`] with the line git answered from one refs read per repo
 /// ([`relay_request::lineas::GitRefsLinea`]); build one per reading.
+/// [`CacheDiffs::persistente`] adds the on-disk git memo
+/// (`relay_git::MemoGit`): SHAs already seen in `origin/main` answer
+/// without git.
 #[derive(Default)]
 pub struct CacheDiffs(
     relay_request::lineas::GitRefsLinea,
     std::cell::RefCell<
         std::collections::HashMap<String, Option<std::collections::BTreeSet<String>>>,
     >,
+    std::cell::RefCell<Option<relay_git::MemoGit>>,
 );
+
+impl CacheDiffs {
+    /// Memo-backed gather: positives persist under `<base>/.relay/`
+    /// (`base` is the `inbox` or the gestion itself).
+    pub fn persistente(base: &Path) -> Self {
+        CacheDiffs(
+            relay_request::lineas::GitRefsLinea::default(),
+            std::cell::RefCell::new(std::collections::HashMap::new()),
+            std::cell::RefCell::new(Some(relay_git::MemoGit::cargar(base))),
+        )
+    }
+}
 
 impl CacheDiffs {
     /// Every commit of `origin/main` in `repo`, read once (`rev-list`).
@@ -119,6 +135,11 @@ impl Diffs for CacheDiffs {
         self.0.revision(repo, rev)
     }
     fn is_on_main(&self, repo: &str, sha: &str) -> bool {
+        // Con memo persistente el positivo sale del disco: `origin/main`
+        // se lee una vez por instancia y lo comparten todos los lectores.
+        if let Some(memo) = self.2.borrow_mut().as_mut() {
+            return memo.en_main(&relay_git::GitCli, Path::new(repo), sha);
+        }
         // `merge-base --is-ancestor sha origin/main` is membership in its
         // rev-list; a short sha matches by unique prefix, else asks git.
         let Some(main) = self.main_de(repo) else {

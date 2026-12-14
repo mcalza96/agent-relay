@@ -588,6 +588,141 @@ struct KeptMemory {
     sucio: bool,
 }
 
+/// Seconds a kept worktree without changes goes without a git re-check
+/// (MOTOR-PASADA-BARATA §5).
+pub const INTERVALO_PODA_S: f64 = 600.0;
+
+/// Last review of a kept worktree: its mtime then, and when (`ahora`).
+#[derive(Debug, Default, Clone)]
+struct Revision {
+    mtime_ms: u128,
+    revisado: f64,
+}
+
+/// Which kept worktrees were already reviewed, with their mtime: a kept
+/// worktree whose directory did not change is not re-checked with git
+/// until [`INTERVALO_PODA_S`] passes. Lives beside the kept-reason memory
+/// (`poda-revision.json`).
+struct PodaRevision {
+    ruta: PathBuf,
+    por_id: BTreeMap<String, Revision>,
+    sucio: bool,
+}
+
+impl PodaRevision {
+    fn cargar(root: &Path) -> Self {
+        let ruta = poda_revision_path(root);
+        let por_id = std::fs::read_to_string(&ruta)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| {
+                v.as_object().map(|m| {
+                    m.iter()
+                        .filter_map(|(id, e)| {
+                            Some((
+                                id.clone(),
+                                Revision {
+                                    mtime_ms: e.get("mtime_ms")?.as_u64()? as u128,
+                                    revisado: e.get("revisado")?.as_f64()?,
+                                },
+                            ))
+                        })
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        PodaRevision {
+            ruta,
+            por_id,
+            sucio: false,
+        }
+    }
+
+    /// Whether `id` was kept with this same `mtime` less than
+    /// [`INTERVALO_PODA_S`] ago: its git re-check can wait.
+    fn fresca(&self, id: &str, mtime_ms: u128, ahora: f64) -> bool {
+        self.por_id
+            .get(id)
+            .is_some_and(|r| r.mtime_ms == mtime_ms && ahora - r.revisado < INTERVALO_PODA_S)
+    }
+
+    fn anotar(&mut self, id: &str, mtime_ms: u128, ahora: f64) {
+        let nueva = Revision {
+            mtime_ms,
+            revisado: ahora,
+        };
+        let cambia = self
+            .por_id
+            .get(id)
+            .is_none_or(|r| r.mtime_ms != nueva.mtime_ms || r.revisado != nueva.revisado);
+        if cambia {
+            self.por_id.insert(id.to_string(), nueva);
+            self.sucio = true;
+        }
+    }
+
+    fn olvidar(&mut self, id: &str) {
+        if self.por_id.remove(id).is_some() {
+            self.sucio = true;
+        }
+    }
+
+    fn guardar(&self) {
+        if !self.sucio {
+            return;
+        }
+        if let Some(padre) = self.ruta.parent() {
+            if std::fs::create_dir_all(padre).is_err() {
+                return;
+            }
+        }
+        let mut mapa = serde_json::Map::new();
+        for (id, r) in &self.por_id {
+            mapa.insert(
+                id.clone(),
+                serde_json::json!({"mtime_ms": r.mtime_ms as u64, "revisado": r.revisado}),
+            );
+        }
+        let tmp = self.ruta.with_extension("tmp");
+        if std::fs::write(&tmp, serde_json::Value::Object(mapa).to_string()).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.ruta);
+        }
+    }
+}
+
+/// Where the poda revision memory lives (next to the kept-reason memory).
+fn poda_revision_path(root: &Path) -> PathBuf {
+    let base = if root.file_name().is_some_and(|n| n == "inbox") {
+        root.parent().unwrap_or(root)
+    } else {
+        root
+    };
+    base.join(".sesiones")
+        .join(crate::instalacion::DIR_ESTADO)
+        .join("poda-revision.json")
+}
+
+/// Directory mtime in milliseconds since the epoch, or `None` when the
+/// directory cannot be statted.
+fn mtime_ms(dir: &Path) -> Option<u128> {
+    use std::time::UNIX_EPOCH;
+    std::fs::symlink_metadata(dir)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis())
+}
+
+/// Now in epoch seconds (the clock the tick already carries as `ahora`).
+fn ahora_epoch() -> f64 {
+    use std::time::UNIX_EPOCH;
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
 impl KeptMemory {
     fn cargar(root: &Path) -> Self {
         let ruta = poda_state_path(root);
@@ -900,11 +1035,25 @@ pub fn reconcile_terminal(
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
 ) -> Vec<String> {
+    reconcile_terminal_con_reloj(root, git, puerto, ahora_epoch())
+}
+
+/// [`reconcile_terminal`] with the tick clock injected: a kept worktree
+/// whose directory did not change since its last review is not re-checked
+/// with git until [`INTERVALO_PODA_S`] passes (MOTOR-PASADA-BARATA §5).
+/// Freed requests forget their review, so the next tick checks again.
+pub fn reconcile_terminal_con_reloj(
+    root: &Path,
+    git: &dyn Git,
+    puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
+    ahora: f64,
+) -> Vec<String> {
     let Ok(recibos) = receipts_by_id_legible(root) else {
         return Vec::new();
     };
     let mut lines = Vec::new();
     let mut memoria = KeptMemory::cargar(root);
+    let mut revision = PodaRevision::cargar(root);
     for (id, receipt) in recibos {
         if !is_terminal(text(&receipt, "status")) {
             continue;
@@ -913,12 +1062,33 @@ pub fn reconcile_terminal(
         if dir.is_empty() || !Path::new(dir).is_dir() {
             continue;
         }
+        if let Some(mtime) = mtime_ms(Path::new(dir)) {
+            if revision.fresca(&id, mtime, ahora) {
+                continue;
+            }
+            let out = on_terminal(root, &id, git, puerto);
+            let kept = out
+                .get("kept")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .is_some();
+            if kept {
+                revision.anotar(&id, mtime, ahora);
+            } else {
+                revision.olvidar(&id);
+            }
+            if let Some(line) = memoria.informa(&id, &out) {
+                lines.push(line);
+            }
+            continue;
+        }
         let out = on_terminal(root, &id, git, puerto);
         if let Some(line) = memoria.informa(&id, &out) {
             lines.push(line);
         }
     }
     memoria.guardar();
+    revision.guardar();
     lines
 }
 

@@ -242,7 +242,10 @@ fn entregas_ids<'a>(
 /// Launchable rows of one gestion, gathered and evaluated in one call.
 #[must_use]
 pub fn lanzables(entrada: &Entrada) -> Vec<crate::lanzables::Fila> {
-    crate::lanzables::evaluar(&leer(entrada, &super::diffs::CacheDiffs::default()))
+    crate::lanzables::evaluar(&leer(
+        entrada,
+        &super::diffs::CacheDiffs::persistente(entrada.gestion),
+    ))
 }
 
 /// One non-final receipt with its owner and ticket.
@@ -263,7 +266,7 @@ pub fn entregas_abiertas(root: &Path) -> Vec<EntregaAbierta> {
         .iter()
         .filter_map(|e| Some((e.get("id")?.as_str()?, e)))
         .collect();
-    let lineas = leer_lineas(root, &super::diffs::CacheDiffs::default());
+    let lineas = leer_lineas(root, &super::diffs::CacheDiffs::persistente(root));
     let mut duenas = BTreeMap::new();
     for l in lineas.iter().filter(|l| l.activa) {
         if !l.nombre.is_empty() && !l.pm.is_empty() {
@@ -330,7 +333,7 @@ pub fn cerrados_oportunidades(
         .map(|(t, _)| t.clone())
         .collect();
     if let Some(root) = root {
-        let lineas_leidas = leer_lineas(root, &super::diffs::CacheDiffs::default());
+        let lineas_leidas = leer_lineas(root, &super::diffs::CacheDiffs::persistente(root));
         let recibos = leer_recibos(root);
         for nombre in lineas {
             let activa = lineas_leidas
