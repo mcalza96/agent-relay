@@ -305,6 +305,12 @@ pub fn cerrar(
         }
     }
     let cerrado = transicionar(root, id, "closed", cierre, None)?;
+    // TABLERO-AL-DIA: el cierre pone al día la fila del ticket con la misma
+    // derivación de `status sincronizar`, limitada a esa fila. Fail-open.
+    crate::status::refrescar_ticket(
+        &relay_config::gestion_de(root),
+        &crate::status::ticket_de(root, id),
+    );
     if let Some(texto) = deploy::aviso(cerrado.get("despliegue").unwrap_or(&Value::Null)) {
         eprintln!("{texto}");
     }

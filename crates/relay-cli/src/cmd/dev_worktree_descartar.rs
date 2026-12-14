@@ -622,13 +622,25 @@ pub fn descartar(root: &Path, id: &str, cause: &str, git: &dyn Git) -> Result<Va
         }
     };
     let Some(sin_recibo) = sin_recibo else {
-        return descartar_pendiente(root, id, cause, cause);
+        let hecho = descartar_pendiente(root, id, cause, cause)?;
+        // TABLERO-AL-DIA: el descarte pone al día la fila del ticket con la
+        // misma derivación de `status sincronizar`. Fail-open.
+        crate::status::refrescar_ticket(
+            &relay_config::gestion_de(root),
+            &crate::status::ticket_de(root, id),
+        );
+        return Ok(hecho);
     };
-    if sin_recibo {
-        sin_entrega(root, id, cause, git)
+    let hecho = if sin_recibo {
+        sin_entrega(root, id, cause, git)?
     } else {
-        con_entrega(root, id, cause, git)
-    }
+        con_entrega(root, id, cause, git)?
+    };
+    crate::status::refrescar_ticket(
+        &relay_config::gestion_de(root),
+        &crate::status::ticket_de(root, id),
+    );
+    Ok(hecho)
 }
 
 /// `args` start at `descartar`.
