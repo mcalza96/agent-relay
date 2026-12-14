@@ -291,7 +291,10 @@ fn slot(args: &[String]) -> i32 {
     let _ranura = if !ya && ranuras::es_pesado(&prefijos, resto) {
         let limite = ranuras::limite_maquina(&home);
         let dir = ranuras::dir_ranuras(&home);
+        let inicio = std::time::Instant::now();
+        let mut espero = false;
         let mut aviso = |n: usize| {
+            espero = true;
             eprintln!("relay: esperando una ranura pesada ({n}/{n} ocupadas en la máquina)");
         };
         match ranuras::take_slot(
@@ -300,7 +303,18 @@ fn slot(args: &[String]) -> i32 {
             std::time::Duration::from_millis(500),
             &mut aviso,
         ) {
-            Ok(r) => Some(r),
+            Ok(r) => {
+                if espero {
+                    // Machine-readable wait: the gate log carries it and the
+                    // gate sums every such line into its row.
+                    eprintln!(
+                        "{}{:.1} s",
+                        relay_core::entorno::SLOT_WAIT_PREFIX,
+                        inicio.elapsed().as_secs_f64()
+                    );
+                }
+                Some(r)
+            }
             Err(e) => {
                 eprintln!("relay: sin ranura ({e}); corre sin esperar");
                 None
