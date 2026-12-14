@@ -180,13 +180,7 @@ pub fn registrar(r: &mut Registro<'_>) -> Result<Value, String> {
             // si el árbol validado lo trae, el reporte se valida contra él;
             // si no lo trae, contra el catálogo compilado. Un `MAQUINA.md`
             // imposible de parsear falla cerrado en la validación.
-            let maquina = r
-                .git
-                .correr(
-                    project,
-                    &["show", &format!("{head}:{}", relay_core::maquina::DOC_PATH)],
-                )
-                .ok();
+            let maquina = relay_git::arbol::maquina_del_commit(r.git, project, &head);
             relay_request::register_pr::validacion::require_report_transitions(
                 &text,
                 maquina.as_deref(),

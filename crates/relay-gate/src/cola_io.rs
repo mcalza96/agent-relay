@@ -130,27 +130,6 @@ fn report_path_of(gestion: &Path, ticket: &str) -> Option<PathBuf> {
     )
 }
 
-/// `docs/MAQUINA.md` del commit validado (`git show <sha>:docs/MAQUINA.md`),
-/// `None` cuando el commit no trae ese archivo o git falla: el llamador usa
-/// entonces el catálogo compilado. Un archivo presente pero imposible de
-/// parsear no cae aquí: falla cerrado en `report_problems`.
-fn maquina_del_commit(project: &str, sha: Option<&str>) -> Option<String> {
-    let sha = sha.filter(|s| !s.is_empty())?;
-    if project.is_empty() {
-        return None;
-    }
-    let salida = std::process::Command::new("git")
-        .arg("-C")
-        .arg(project)
-        .args(["show", &format!("{sha}:{}", relay_core::maquina::DOC_PATH)])
-        .output()
-        .ok()?;
-    if !salida.status.success() {
-        return None;
-    }
-    String::from_utf8(salida.stdout).ok()
-}
-
 /// MAQUINA-CONTRATO-C: an entrega row whose ticket is locatable in the
 /// gestion must carry a report with a valid `## Transiciones` section —
 /// but only when the row's project opted in (see
@@ -182,7 +161,13 @@ fn require_transitions(gestion: &Path, nuevo: &Nuevo) -> Result<(), Error> {
         .sha
         .as_deref()
         .map(|sha| sha.chars().take(8).collect());
-    let maquina = maquina_del_commit(&nuevo.proyecto, nuevo.sha.as_deref());
+    let maquina = nuevo.sha.as_deref().and_then(|sha| {
+        relay_git::arbol::maquina_del_commit(
+            &relay_git::arbol::GitCli,
+            Path::new(&nuevo.proyecto),
+            sha,
+        )
+    });
     let problems = cola::report_problems(
         text.as_deref(),
         &shown,

@@ -154,32 +154,12 @@ pub fn plantilla(ticket: &str, corto: &str) -> String {
     )
 }
 
-/// `docs/MAQUINA.md` del commit entregado (`git show <sha>:docs/MAQUINA.md`),
-/// `None` cuando el commit no trae ese archivo o git falla: el llamador usa
-/// entonces el catálogo compilado. Un archivo presente pero imposible de
-/// parsear no cae aquí: falla cerrado en `report_problems`.
-fn maquina_del_commit(project: &Path, sha: &str) -> Option<String> {
-    if sha.is_empty() {
-        return None;
-    }
-    let salida = std::process::Command::new("git")
-        .arg("-C")
-        .arg(project)
-        .args(["show", &format!("{sha}:{}", relay_core::maquina::DOC_PATH)])
-        .output()
-        .ok()?;
-    if !salida.status.success() {
-        return None;
-    }
-    String::from_utf8(salida.stdout).ok()
-}
-
 /// The report exists, cites the delivered SHA, has the decisions section
 /// and — when the project requires it — a valid `## Transiciones`
 /// (ENTREGA-REPORTE-DE-UNA). Every problem is reported at once: the single
 /// check lives in [`relay_gate::cola::report_problems`] and this only joins
 /// its verdict so `--revisar` lists one problem per line.
-pub fn report_cites(d: &Delivery) -> Result<(), String> {
+pub fn report_cites(git: &dyn Git, d: &Delivery) -> Result<(), String> {
     let Some(report) = d.ticket.and_then(|t| report_of(d.gestion, t)) else {
         return Ok(());
     };
@@ -189,7 +169,7 @@ pub fn report_cites(d: &Delivery) -> Result<(), String> {
     let text = bytes
         .as_ref()
         .map(|raw| String::from_utf8_lossy(raw).into_owned());
-    let maquina = maquina_del_commit(d.project, d.sha);
+    let maquina = relay_git::arbol::maquina_del_commit(git, d.project, d.sha);
     let problems = relay_gate::cola::report_problems(
         text.as_deref(),
         &shown,
@@ -230,7 +210,7 @@ pub fn named(text: &str) -> Vec<String> {
 /// failure.
 pub fn rules(git: &dyn Git, d: &Delivery) -> Vec<String> {
     let changed = changed(git, d);
-    [no_gestion_copies(git, d, &changed), report_cites(d)]
+    [no_gestion_copies(git, d, &changed), report_cites(git, d)]
         .into_iter()
         .filter_map(Result::err)
         .collect()

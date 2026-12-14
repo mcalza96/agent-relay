@@ -581,18 +581,9 @@ pub fn compiled_catalog() -> Catalog {
 /// Split a `| a | b |` table line into its trimmed cells, without the empty
 /// edges the leading and trailing `|` produce.
 fn table_cells(line: &str) -> Vec<String> {
-    line.split('|')
+    line.trim_matches('|')
+        .split('|')
         .map(|c| c.trim().to_string())
-        .collect::<Vec<_>>()
-        .into_iter()
-        .skip(1)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .skip(1)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
         .collect()
 }
 

@@ -151,6 +151,21 @@ pub fn primera_linea(salida: &str) -> &str {
     salida.lines().next().unwrap_or("")
 }
 
+/// `docs/MAQUINA.md` del commit validado (`{sha}:docs/MAQUINA.md`), `None`
+/// cuando el commit no trae ese archivo o git falla: el llamador usa entonces
+/// el catálogo compilado. Un archivo presente pero imposible de parsear no cae
+/// aquí: falla cerrado en la validación.
+pub fn maquina_del_commit(git: &dyn Git, project: &Path, sha: &str) -> Option<String> {
+    if sha.is_empty() {
+        return None;
+    }
+    git.correr(
+        project,
+        &["show", &format!("{sha}:{}", relay_core::maquina::DOC_PATH)],
+    )
+    .ok()
+}
+
 /// The temporary `merge-tree` reports conflicts on stdout, not via rc alone.
 fn conflicto(detalle: &str) -> bool {
     detalle.is_empty() || detalle.contains("conflict") || detalle.contains("error: ")

@@ -45,16 +45,23 @@ fn paths(list: &[&str]) -> Vec<String> {
 #[test]
 fn a_report_without_sha_or_decisions_is_refused() {
     let g = gestion(Some("SHA abcdef12\n"));
-    let err = report_cites(&delivery(g.path())).err().unwrap_or_default();
+    let git = FalsoGit::default();
+    let err = report_cites(&git, &delivery(g.path()))
+        .err()
+        .unwrap_or_default();
     assert!(err.contains("## Decisiones fuera del ticket"), "{err}");
     let g = gestion(Some("## Decisiones fuera del ticket\nNinguna\n"));
-    let err = report_cites(&delivery(g.path())).err().unwrap_or_default();
+    let err = report_cites(&git, &delivery(g.path()))
+        .err()
+        .unwrap_or_default();
     assert!(err.contains("no cita el SHA entregado abcdef12"), "{err}");
     let g = gestion(None);
-    let err = report_cites(&delivery(g.path())).err().unwrap_or_default();
+    let err = report_cites(&git, &delivery(g.path()))
+        .err()
+        .unwrap_or_default();
     assert!(err.contains("falta el reporte"), "{err}");
     let g = gestion(Some("abcdef12\n## Decisiones fuera del ticket\nNinguna\n"));
-    assert_eq!(report_cites(&delivery(g.path())), Ok(()));
+    assert_eq!(report_cites(&git, &delivery(g.path())), Ok(()));
 }
 
 // REPORTE-SIN-PLANTILLA: la plantilla recién creada da un problema por
@@ -97,7 +104,9 @@ fn report_cites_lists_every_problem_at_once() {
         sha: SHA,
         ticket: Some("T-1"),
     };
-    let err = report_cites(&d).err().unwrap_or_default();
+    let err = report_cites(&FalsoGit::default(), &d)
+        .err()
+        .unwrap_or_default();
     assert!(err.contains("no cita el SHA entregado abcdef12"), "{err}");
     assert!(err.contains("## Transiciones"), "{err}");
     assert_eq!(err.lines().count(), 2, "{err}");
