@@ -440,13 +440,17 @@ fn ack(args: &Args, resolved: PathBuf) -> i32 {
     match Mailbox::new(&resolved, pm)
         .and_then(|b| b.ack(&ids, &crate::salida::ahora_sello(), &actor))
     {
-        Ok(missing) => {
-            if missing.is_empty() {
-                println!("ok");
-                0
-            } else {
-                eprintln!("not found: {}", missing.join(" "));
+        Ok(hechos) => {
+            for (id, estado) in &hechos {
+                println!("{id}: {}", estado.texto());
+            }
+            if hechos
+                .iter()
+                .any(|(_, estado)| *estado == relay_notify::AckEstado::NoExiste)
+            {
                 2
+            } else {
+                0
             }
         }
         Err(e) => crate::salida::falla("relay inbox", &e.to_string()),

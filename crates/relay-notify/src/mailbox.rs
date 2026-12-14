@@ -33,6 +33,29 @@ pub struct SendResult {
     pub duplicated: bool,
 }
 
+/// Outcome of acking one id, in the words the CLI prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AckEstado {
+    /// A live unread row turned read.
+    Ok,
+    /// Known but already read: nothing changed.
+    YaLeido,
+    /// No live or archived row carries this id.
+    NoExiste,
+}
+
+impl AckEstado {
+    /// The cell the CLI prints after `M-NNN:`.
+    #[must_use]
+    pub fn texto(self) -> &'static str {
+        match self {
+            AckEstado::Ok => "ok",
+            AckEstado::YaLeido => "ya leído",
+            AckEstado::NoExiste => "no existe",
+        }
+    }
+}
+
 /// Dedup key: `(ticket, event, recipient)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
@@ -259,12 +282,23 @@ impl Mailbox {
         Ok(format_read(&self.messages()?, &root, &self.pm, todos))
     }
 
-    /// `relay inbox ack`: mark IDs read; return the ones that did not exist.
-    /// Archived IDs count as known (like the old file scan: only live rows
-    /// changed, and only the view regenerates).
-    pub fn ack(&self, ids: &[String], when: &str, actor: &str) -> Result<Vec<String>, Error> {
+    /// `relay inbox ack`: mark IDs read, one by one. Every id gets its own
+    /// outcome, in input order: a live unread row turns read (`Ok`), a
+    /// known id with nothing unread is already read (`YaLeido`), and an
+    /// unknown id does not exist (`NoExiste`). A bad id never aborts the
+    /// rest. Archived IDs count as known (like the old file scan: only live
+    /// rows change, and only the view regenerates).
+    pub fn ack(
+        &self,
+        ids: &[String],
+        when: &str,
+        actor: &str,
+    ) -> Result<Vec<(String, AckEstado)>, Error> {
         if !self.path().is_file() && !relay_log::ruta_db(&self.root).is_file() {
-            return Ok(ids.to_vec());
+            return Ok(ids
+                .iter()
+                .map(|id| (id.clone(), AckEstado::NoExiste))
+                .collect());
         }
         std::fs::create_dir_all(self.root.join(".relay")).map_err(|e| Error::Io {
             path: self.root.display().to_string(),
@@ -284,29 +318,49 @@ impl Mailbox {
         result
     }
 
-    fn ack_locked(&self, ids: &[String], when: &str, actor: &str) -> Result<Vec<String>, Error> {
+    fn ack_locked(
+        &self,
+        ids: &[String],
+        when: &str,
+        actor: &str,
+    ) -> Result<Vec<(String, AckEstado)>, Error> {
         semilla::ensure(&self.root, &self.pm)?;
         let base = self.events()?;
         let live_rows = relay_log::buzon::live(&base, &self.pm)?;
         let archived_rows = relay_log::buzon::archived(&base, &self.pm)?;
-        let live: HashSet<&str> = live_rows.iter().map(|r| r.id.as_str()).collect();
         let archived: HashSet<&str> = archived_rows.iter().map(|r| r.id.as_str()).collect();
+        let mut hechos = Vec::with_capacity(ids.len());
         for id in ids {
-            if live.contains(id.as_str()) {
-                relay_log::buzon::record_ack(&base, &self.pm, id, when, actor)?;
+            // Each unread generation carries its own ack key (`id` + `sent`
+            // stamp): an old generation's ack never swallows the live row's.
+            let pendientes: Vec<&str> = live_rows
+                .iter()
+                .filter(|r| r.id == *id && r.read.is_none())
+                .map(|r| r.sent.as_str())
+                .collect();
+            if pendientes.is_empty() {
+                let conocido =
+                    live_rows.iter().any(|r| r.id == *id) || archived.contains(id.as_str());
+                hechos.push((
+                    id.clone(),
+                    if conocido {
+                        AckEstado::YaLeido
+                    } else {
+                        AckEstado::NoExiste
+                    },
+                ));
+                continue;
             }
+            for sent in pendientes {
+                relay_log::buzon::record_ack(&base, &self.pm, id, sent, when, actor)?;
+            }
+            hechos.push((id.clone(), AckEstado::Ok));
         }
         let rendered = self.live_rows_from(&base)?;
         if !rendered.is_empty() || self.path().is_file() {
             self.render(&rendered)?;
         }
-        let mut missing: Vec<String> = ids
-            .iter()
-            .filter(|id| !live.contains(id.as_str()) && !archived.contains(id.as_str()))
-            .cloned()
-            .collect();
-        missing.sort();
-        Ok(missing)
+        Ok(hechos)
     }
 
     /// Rewrites one unread live row under one lock: `change` maps the current
@@ -358,7 +412,7 @@ impl Mailbox {
         };
         let text = change(&row.text);
         if let Some((cuando, actor)) = read {
-            relay_log::buzon::record_ack(&base, &self.pm, id, cuando, actor)?;
+            relay_log::buzon::record_ack(&base, &self.pm, id, &row.sent, cuando, actor)?;
         }
         relay_log::buzon::record_noted(
             &base,
@@ -401,25 +455,31 @@ impl Mailbox {
     fn archive_locked(&self, retiradas: &[(String, String)]) -> Result<(), Error> {
         semilla::ensure(&self.root, &self.pm)?;
         let base = self.events()?;
-        let mut rows: HashMap<String, Message> = self
-            .live_rows_from(&base)?
+        let mut rows: HashMap<String, Vec<Message>> = HashMap::new();
+        for m in self.live_rows_from(&base)? {
+            rows.entry(m.id.clone()).or_default().push(m);
+        }
+        let done: HashSet<(String, String)> = relay_log::buzon::archived(&base, &self.pm)?
             .into_iter()
-            .map(|m| (m.id.clone(), m))
-            .collect();
-        let done: HashSet<String> = relay_log::buzon::archived(&base, &self.pm)?
-            .into_iter()
-            .map(|r| r.id)
+            .map(|r| (r.id, r.sent))
             .collect();
         let mut por_mes: BTreeMap<String, Vec<Message>> = BTreeMap::new();
         for (id, mes) in retiradas {
-            if done.contains(id) {
-                continue;
-            }
-            let Some(fila) = rows.remove(id) else {
+            // Each archived generation carries its own fact (`id` + `sent`):
+            // a live row sharing its id with an old archived generation is
+            // still archivable; an already-archived generation is skipped.
+            let Some(filas) = rows.remove(id) else {
                 continue;
             };
-            relay_log::buzon::record_archived(&base, &self.pm, id, mes, "sistema", &fila.sent)?;
-            por_mes.entry(mes.clone()).or_default().push(fila);
+            for fila in filas {
+                if done.contains(&(fila.id.clone(), fila.sent.clone())) {
+                    continue;
+                }
+                relay_log::buzon::record_archived(
+                    &base, &self.pm, &fila.id, &fila.sent, mes, "sistema", &fila.sent,
+                )?;
+                por_mes.entry(mes.clone()).or_default().push(fila);
+            }
         }
         let live = self.live_rows_from(&base)?;
         self.render(&live)?;

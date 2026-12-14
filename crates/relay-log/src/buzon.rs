@@ -11,11 +11,17 @@
 //! - `mensaje.enviado`: one row, with sender, cell text and stamp. `vez`
 //!   disambiguates legacy duplicate ids (a pre-cut file may hold two `M-1`
 //!   rows, which `check` flags); live sends always use `vez = 0`.
-//! - `mensaje.ack`: the read stamp and actor; the first one wins
-//!   (re-acking a read row is a no-op).
+//! - `mensaje.ack`: the read stamp and actor, keyed by the row generation
+//!   (`id` + `sent` stamp): an ack of an old generation never swallows the
+//!   ack of a newer live row with the same id. Re-acking a read row is a
+//!   no-op. Ack facts recorded before the generation key carry no `sent`
+//!   and still apply by id (first one wins, like before).
 //! - `mensaje.anotado`: a full replacement cell text (the `reemplazar` note
 //!   and the grouped-fact suffix); the last one wins.
-//! - `mensaje.archivado`: the archive month; the row leaves the live view.
+//! - `mensaje.archivado`: the archive month, keyed by the row generation
+//!   (`id` + `sent` stamp) like the ack; the row leaves the live view.
+//!   Archive facts recorded before the generation key carry no `sent`
+//!   and still apply by id (first one wins, like before).
 //!
 //! The `datos` JSON never carries `ticket`/`pr` keys, so the generated
 //! `ticket`/`pr` columns stay out of the way (`v_pr` needs a non-null `pr`,
@@ -132,17 +138,23 @@ pub fn record_sent(
     )
 }
 
-/// Records an ack; false when the message already had one (first ack wins).
+/// Records an ack of the generation sent at `sent`; false when that
+/// generation was already acked (one ack per generation wins). The `sent`
+/// stamp tells generations apart: two rows may share an `id` (a pre-cut
+/// file reissued ids after archiving moved rows out of the live view), and
+/// the old generation's ack must not swallow the live row's.
 pub fn record_ack(
     base: &Connection,
     mailbox: &str,
     id: &str,
+    sent: &str,
     when: &str,
     by: &str,
 ) -> Result<bool, Error> {
     let data = serde_json::json!({
         "buzon": mailbox,
         "id": id,
+        "sent": sent,
         "when": when,
         "actor": by,
     });
@@ -153,7 +165,7 @@ pub fn record_ack(
         &data,
         by,
         when,
-        &format!("{ACK}:{mailbox}:{id}"),
+        &format!("{ACK}:{mailbox}:{id}:{sent}"),
     )
 }
 
@@ -194,11 +206,17 @@ fn text_hash(text: &str) -> u64 {
     h
 }
 
-/// Records an archive move to `month`; false when already archived.
+/// Records an archive move of the generation sent at `sent` to `month`;
+/// false when that generation was already archived (one archive fact per
+/// generation wins). The `sent` stamp tells generations apart like the ack
+/// key does: two rows may share an `id` (a pre-cut file reissued ids after
+/// archiving moved rows out of the live view), and archiving the live row
+/// must not collide with the old generation's fact.
 pub fn record_archived(
     base: &Connection,
     mailbox: &str,
     id: &str,
+    sent: &str,
     month: &str,
     by: &str,
     ts: &str,
@@ -206,6 +224,7 @@ pub fn record_archived(
     let data = serde_json::json!({
         "buzon": mailbox,
         "id": id,
+        "sent": sent,
         "mes": month,
     });
     insert(
@@ -215,7 +234,7 @@ pub fn record_archived(
         &data,
         by,
         ts,
-        &format!("{ARCHIVED}:{mailbox}:{id}"),
+        &format!("{ARCHIVED}:{mailbox}:{id}:{sent}"),
     )
 }
 
@@ -275,13 +294,24 @@ fn fold(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
                 let id = field(&fact.data, "id")?;
                 let when = field(&fact.data, "when")?;
                 let by = field(&fact.data, "actor")?;
+                let sent = fact
+                    .data
+                    .get("sent")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
                 for &i in by_id.get(&id).map_or(&[][..], Vec::as_slice) {
-                    if rows[i].read.is_none() {
-                        rows[i].read = Some(ReadMark {
-                            when: when.clone(),
-                            by: by.clone(),
-                        });
+                    if rows[i].read.is_some() {
+                        continue;
                     }
+                    if let Some(ref s) = sent {
+                        if rows[i].sent != *s {
+                            continue;
+                        }
+                    }
+                    rows[i].read = Some(ReadMark {
+                        when: when.clone(),
+                        by: by.clone(),
+                    });
                 }
             }
             NOTED => {
@@ -294,10 +324,21 @@ fn fold(base: &Connection, mailbox: &str) -> Result<Vec<Row>, Error> {
             ARCHIVED => {
                 let id = field(&fact.data, "id")?;
                 let month = field(&fact.data, "mes")?;
+                let sent = fact
+                    .data
+                    .get("sent")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
                 for &i in by_id.get(&id).map_or(&[][..], Vec::as_slice) {
-                    if rows[i].archived_month.is_none() {
-                        rows[i].archived_month = Some(month.clone());
+                    if rows[i].archived_month.is_some() {
+                        continue;
                     }
+                    if let Some(ref s) = sent {
+                        if rows[i].sent != *s {
+                            continue;
+                        }
+                    }
+                    rows[i].archived_month = Some(month.clone());
                 }
             }
             _ => {}

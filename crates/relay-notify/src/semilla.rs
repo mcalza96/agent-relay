@@ -103,18 +103,27 @@ pub(crate) fn ensure(root: &Path, buzon: &str) -> Result<(), Error> {
             seen.insert(m.id.clone(), vez + 1);
             relay_log::buzon::record_sent(&base, buzon, &m.id, &m.sender, &m.text, &m.sent, vez)?;
             if m.read != "unread" {
-                relay_log::buzon::record_ack(&base, buzon, &m.id, &m.read, &m.ack_by)?;
+                relay_log::buzon::record_ack(&base, buzon, &m.id, &m.sent, &m.read, &m.ack_by)?;
             }
             if let Some(mes) = archived {
-                relay_log::buzon::record_archived(&base, buzon, &m.id, mes, "semilla", &m.sent)?;
+                relay_log::buzon::record_archived(
+                    &base, buzon, &m.id, &m.sent, mes, "semilla", &m.sent,
+                )?;
             }
         }
         Ok(())
     };
-    import(&legacy_live, None)?;
+    // Archived generations first, live rows last: two rows may share an `id`
+    // (a pre-cut file reissued ids after archiving moved rows out of the
+    // live view, e.g. portafolio buzon:PO M-187..M-196). The fold applies
+    // legacy facts without a `sent` key to every same-id row alive at that
+    // point, so the old generation's ack and archive facts must fold before
+    // the live row's sent fact exists. New facts carry the `sent` stamp and
+    // match their own generation regardless of order.
     for (text, mes) in &legacy_archived {
         import(text, Some(mes))?;
     }
+    import(&legacy_live, None)?;
     Ok(())
 }
 

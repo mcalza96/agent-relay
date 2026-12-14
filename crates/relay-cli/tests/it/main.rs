@@ -33,6 +33,7 @@ mod fusionar_cli;
 mod fusionar_firma;
 mod gate_rojo_recibo;
 mod generar_estricto;
+mod inbox_ack;
 mod inbox_avisar;
 mod inbox_ayuda;
 mod inbox_listo_cli;

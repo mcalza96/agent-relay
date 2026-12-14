@@ -158,13 +158,25 @@ fn first_ack_wins_and_marks_every_same_id_row() {
         1,
     )
     .expect("duplicate");
-    assert!(
-        buzon::record_ack(&base, "PM-x", "M-1", "2026-12-08 11:00 +0000", "PM-x").expect("ack")
-    );
-    // A second ack from another actor changes nothing.
-    assert!(
-        !buzon::record_ack(&base, "PM-x", "M-1", "2026-12-08 12:00 +0000", "otro").expect("re-ack")
-    );
+    assert!(buzon::record_ack(
+        &base,
+        "PM-x",
+        "M-1",
+        "2026-12-08 10:00 +0000",
+        "2026-12-08 11:00 +0000",
+        "PM-x"
+    )
+    .expect("ack"));
+    // A second ack of the same generation from another actor changes nothing.
+    assert!(!buzon::record_ack(
+        &base,
+        "PM-x",
+        "M-1",
+        "2026-12-08 10:00 +0000",
+        "2026-12-08 12:00 +0000",
+        "otro"
+    )
+    .expect("re-ack"));
     let rows = buzon::live(&base, "PM-x").expect("fold");
     assert_eq!(rows.len(), 2);
     for r in &rows {
@@ -172,6 +184,67 @@ fn first_ack_wins_and_marks_every_same_id_row() {
         assert_eq!(mark.when, "2026-12-08 11:00 +0000");
         assert_eq!(mark.by, "PM-x");
     }
+}
+
+#[test]
+fn an_old_generation_ack_never_swallows_the_live_row_ack() {
+    let (_dir, base) = mundo();
+    // Old generation, acked and archived (portafolio PO M-187..M-196).
+    buzon::record_sent(
+        &base,
+        "PO",
+        "M-187",
+        "Director-entrega",
+        "[bloqueo] viejo",
+        "2026-11-03 14:56 -0300",
+        0,
+    )
+    .expect("old sent");
+    buzon::record_ack(
+        &base,
+        "PO",
+        "M-187",
+        "2026-11-03 14:56 -0300",
+        "2026-11-03 15:00 -0300",
+        "PO",
+    )
+    .expect("old ack");
+    buzon::record_archived(
+        &base,
+        "PO",
+        "M-187",
+        "2026-11-03 14:56 -0300",
+        "2026-11",
+        "sistema",
+        "2026-11-03 15:01 -0300",
+    )
+    .expect("archive");
+    // New generation with the same id, live and unread.
+    buzon::record_sent(
+        &base,
+        "PO",
+        "M-187",
+        "PM-nucleo",
+        "[encargo] nuevo",
+        "2026-11-04 10:16 -0300",
+        1,
+    )
+    .expect("new sent");
+    // The new ack carries its own key: it is not swallowed by the old one.
+    assert!(buzon::record_ack(
+        &base,
+        "PO",
+        "M-187",
+        "2026-11-04 10:16 -0300",
+        "2026-12-14 10:00 +0000",
+        "PO"
+    )
+    .expect("new ack"));
+    let live = buzon::live(&base, "PO").expect("live");
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].id, "M-187");
+    assert_eq!(live[0].text, "[encargo] nuevo");
+    assert!(live[0].read.is_some(), "the live row is read now");
 }
 
 #[test]
@@ -232,7 +305,15 @@ fn archived_rows_leave_the_live_fold() {
         0,
     )
     .expect("sent 1");
-    buzon::record_ack(&base, "PM-x", "M-1", "2026-11-04 11:00 +0000", "PM-x").expect("ack 1");
+    buzon::record_ack(
+        &base,
+        "PM-x",
+        "M-1",
+        "2026-11-04 10:00 +0000",
+        "2026-11-04 11:00 +0000",
+        "PM-x",
+    )
+    .expect("ack 1");
     buzon::record_sent(
         &base,
         "PM-x",
@@ -247,6 +328,7 @@ fn archived_rows_leave_the_live_fold() {
         &base,
         "PM-x",
         "M-1",
+        "2026-11-04 10:00 +0000",
         "2026-11",
         "s",
         "2026-12-09 10:00 +0000"
@@ -257,6 +339,7 @@ fn archived_rows_leave_the_live_fold() {
         &base,
         "PM-x",
         "M-1",
+        "2026-11-04 10:00 +0000",
         "2026-11",
         "s",
         "2026-12-09 10:00 +0000"
@@ -331,6 +414,7 @@ fn mailboxes_lists_fact_holders_and_max_id_covers_archived() {
         &base,
         "PM-a",
         "M-7",
+        "2026-12-08 10:00 +0000",
         "2026-12",
         "s",
         "2026-12-09 10:00 +0000",
