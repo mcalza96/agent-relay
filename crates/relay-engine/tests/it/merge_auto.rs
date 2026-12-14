@@ -3,7 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use relay_core::testkit::github::FalsoGitHub;
-use relay_engine::merge_auto::{linea_del_pedido, merge_si_cumple, Auto, Resultado};
+use relay_engine::merge_auto::{
+    linea_del_pedido, merge_si_cumple, Auto, NoEncolado, Resultado, Veredicto,
+};
 use relay_git::arbol::GitCli;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -78,7 +80,60 @@ fn without_signatures_the_merge_is_pending_with_its_notice() {
     let c = caso();
     let f = FalsoGitHub::default();
     let r = merge_si_cumple(&auto(&c, None, &f)).unwrap();
-    assert!(matches!(r, Some(Resultado::Pendiente(_))), "{r:?}");
+    assert!(
+        matches!(r, Veredicto::Procede(Resultado::Pendiente(_))),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn a_pr_with_requests_but_no_head_names_the_missing_registration() {
+    let c = caso();
+    std::fs::write(
+        c.root.join(".lanzar/T-1.delivery"),
+        json!({"id": "T-1", "pr": 7, "status": "delivered",
+               "project": c.project, "commit": "c1", "preview": ""})
+        .to_string(),
+    )
+    .unwrap();
+    let f = FalsoGitHub::default();
+    let Veredicto::NoProcede(m) = merge_si_cumple(&auto(&c, None, &f)).unwrap() else {
+        panic!("expected no-encolado");
+    };
+    assert_eq!(m, NoEncolado::SinPr { pr: 7 });
+    assert_eq!(m.codigo(), NoEncolado::SIN_PR);
+    assert!(
+        m.motivo().contains("no tiene head registrado"),
+        "{}",
+        m.motivo()
+    );
+    let accion = m.accion(&c.root, None);
+    assert!(accion.contains("registrar-pr"), "{accion}");
+    assert!(accion.contains("--pr 7"), "{accion}");
+}
+
+#[test]
+fn an_ambiguous_project_names_its_count() {
+    let c = caso();
+    let log = std::fs::read_to_string(c.root.join(".lanzar/log")).unwrap();
+    let otro = json!({"id": "T-2", "project": "/otra/app", "ticket": "T-2", "pm": "PM-y"});
+    std::fs::write(c.root.join(".lanzar/log"), format!("{log}{otro}\n")).unwrap();
+    let f = FalsoGitHub::default();
+    let Veredicto::NoProcede(m) = merge_si_cumple(&auto(&c, None, &f)).unwrap() else {
+        panic!("expected no-encolado");
+    };
+    assert_eq!(
+        m,
+        NoEncolado::ProyectoAmbiguo {
+            pr: 7,
+            proyectos: 2
+        }
+    );
+    assert_eq!(m.codigo(), NoEncolado::PROYECTO_AMBIGUO);
+    assert!(m.motivo().contains("(2)"), "{}", m.motivo());
+    let accion = m.accion(&c.root, Some(&c.head));
+    assert!(accion.contains("--pr 7"), "{accion}");
+    assert!(accion.contains(&c.head), "{accion}");
 }
 
 #[test]
@@ -90,9 +145,33 @@ fn a_signed_head_queues_once_and_another_sha_is_dropped() {
     )
     .unwrap();
     let f = FalsoGitHub::default();
-    assert_eq!(merge_si_cumple(&auto(&c, Some("otro"), &f)).unwrap(), None);
+    let Veredicto::NoProcede(m) = merge_si_cumple(&auto(&c, Some("otro"), &f)).unwrap() else {
+        panic!("expected no-encolado for another sha");
+    };
+    // El `eprintln!` de sha distinto vive ahora en el motivo, con su acción.
+    assert_eq!(
+        m,
+        NoEncolado::ShaDistinto {
+            pr: 7,
+            firmado: "otro".to_string(),
+            registrado: c.head.clone(),
+        }
+    );
+    assert_eq!(m.codigo(), NoEncolado::SHA_DISTINTO);
+    assert!(
+        m.motivo().contains("no es el head registrado"),
+        "{}",
+        m.motivo()
+    );
+    assert!(m.motivo().contains(&c.head[..12]), "{}", m.motivo());
+    let accion = m.accion(&c.root, Some("otro"));
+    assert!(accion.contains("--pr 7"), "{accion}");
+    assert!(accion.contains(&c.head), "{accion}");
     let r = merge_si_cumple(&auto(&c, Some(&c.head), &f)).unwrap();
-    assert!(matches!(r, Some(Resultado::Encolado(_))), "{r:?}");
+    assert!(
+        matches!(r, Veredicto::Procede(Resultado::Encolado(_))),
+        "{r:?}"
+    );
     let filas = relay_gate::cola_io::leer(&c.gestion).unwrap();
     assert_eq!(filas.len(), 1);
     assert_eq!(filas[0].ticket.as_deref(), Some("T-1"));
@@ -106,7 +185,10 @@ fn a_pr_without_registered_head_does_nothing() {
     let c = caso();
     std::fs::remove_file(c.root.join(".lanzar/T-1.delivery")).unwrap();
     let f = FalsoGitHub::default();
-    assert_eq!(merge_si_cumple(&auto(&c, None, &f)).unwrap(), None);
+    assert_eq!(
+        merge_si_cumple(&auto(&c, None, &f)).unwrap(),
+        Veredicto::NoProcede(NoEncolado::SinPedidos { pr: 7 })
+    );
 }
 
 #[test]
@@ -176,7 +258,7 @@ fn a_rule_two_rejection_carries_its_motive_to_the_row_and_the_notice() {
         relay: Path::new("/no/existe/bin/relay"),
     })
     .unwrap();
-    let Some(Resultado::Rechazado(m)) = r else {
+    let Veredicto::Procede(Resultado::Rechazado(m)) = r else {
         panic!("expected a precheck refusal, got {r:?}");
     };
     assert!(m.contains("test-types rule 2 (D-334)"), "{m}");

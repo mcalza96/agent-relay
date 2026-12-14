@@ -19,7 +19,7 @@ fn usage() -> i32 {
     2
 }
 
-fn inbox_root(args: &[String]) -> PathBuf {
+fn inbox_root(args: &[String]) -> Result<PathBuf, String> {
     let mut flag: Option<&str> = None;
     let mut i = 0;
     while i < args.len() {
@@ -29,13 +29,13 @@ fn inbox_root(args: &[String]) -> PathBuf {
         i += 1;
     }
     if let Some(dir) = flag {
-        return relay_core::inbox::resolve_inbox(Path::new(dir));
+        return relay_core::inbox::require_inbox(Path::new(dir));
     }
     let sistema = Sistema;
     if let Some(dir) = sistema.var("RELAY_INBOX") {
-        return relay_core::inbox::resolve_inbox(Path::new(&dir));
+        return relay_core::inbox::require_inbox(Path::new(&dir));
     }
-    relay_core::inbox::resolve_inbox(
+    relay_core::inbox::require_inbox(
         &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
     )
 }
@@ -231,7 +231,7 @@ pub fn transition(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let data: serde_json::Value = match take("--datos", args) {
+    let data: serde_json::Value = match take("--data", args) {
         None => serde_json::Value::Object(Default::default()),
         Some(text) => match serde_json::from_str(&text) {
             Ok(v) => v,
@@ -278,7 +278,14 @@ pub fn transition(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let ruta = relay_log::ruta_db(&inbox_root(args));
+    let inbox = match inbox_root(args) {
+        Ok(inbox) => inbox,
+        Err(e) => {
+            eprintln!("relay request transition: {e}");
+            return 1;
+        }
+    };
+    let ruta = relay_log::ruta_db(&inbox);
     let mut base = match relay_log::conectar(&ruta) {
         Ok(base) => base,
         Err(e) => {
@@ -292,7 +299,11 @@ pub fn transition(args: &[String]) -> i32 {
         Ok(Some(_)) => {}
         Ok(None) => {
             if !matches!(evento, Evento::Lanzado { .. }) {
-                eprintln!("relay request transition: unknown request {}", id.as_str());
+                eprintln!(
+                    "relay request transition: unknown request {} in {}",
+                    id.as_str(),
+                    inbox.display()
+                );
                 return 1;
             }
             let ticket_raw = map
@@ -372,7 +383,14 @@ pub fn show(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let ruta = relay_log::ruta_db(&inbox_root(args));
+    let inbox = match inbox_root(args) {
+        Ok(inbox) => inbox,
+        Err(e) => {
+            eprintln!("relay request show: {e}");
+            return 1;
+        }
+    };
+    let ruta = relay_log::ruta_db(&inbox);
     let base = match relay_log::conectar(&ruta) {
         Ok(base) => base,
         Err(e) => {
@@ -497,7 +515,13 @@ pub fn comparar(inbox: &Path) -> Result<Vec<Desacuerdo>, String> {
 /// accident: the flag is what separates listing from writing.
 pub fn reconcile(args: &[String]) -> i32 {
     let seco = args.iter().any(|a| a == "--dry-run");
-    let inbox = inbox_root(args);
+    let inbox = match inbox_root(args) {
+        Ok(inbox) => inbox,
+        Err(e) => {
+            eprintln!("relay request reconcile: {e}");
+            return 1;
+        }
+    };
     let desacuerdos = match comparar(&inbox) {
         Ok(desacuerdos) => desacuerdos,
         Err(e) => {

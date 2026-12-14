@@ -60,6 +60,34 @@ pub fn is_inbox_root(root: &Path) -> bool {
     not_inbox_reason(root).is_none()
 }
 
+/// A mailbox holds the event store (`.relay/`) or the launch log (`.lanzar/`).
+fn es_buzon(raiz: &Path) -> bool {
+    raiz.join(".relay").is_dir() || raiz.join(".lanzar").is_dir()
+}
+
+/// `root` as the mailbox root, or a failure naming it (ROOT-INBOX-UNICO).
+///
+/// `resolve_inbox` first (a gestion resolves to its `inbox/`), then the
+/// `not_inbox_reason` fail-closed shape, then the mailbox markers: a valid
+/// mailbox that reads an empty registry keeps today's errors, only the
+/// wrong-root case changes.
+pub fn require_inbox(root: &Path) -> Result<PathBuf, String> {
+    let base = std::fs::canonicalize(root)
+        .or_else(|_| std::path::absolute(root))
+        .unwrap_or_else(|_| root.to_path_buf());
+    let resuelto = resolve_inbox(&base);
+    if let Some(motivo) = not_inbox_reason(&resuelto) {
+        return Err(format!(
+            "{} no es un buzón de agent-relay ({motivo})",
+            root.display()
+        ));
+    }
+    if !es_buzon(&resuelto) {
+        return Err(format!("{} no es un buzón de agent-relay", root.display()));
+    }
+    Ok(resuelto)
+}
+
 /// Gestion roots resolve to their inbox; anything else is returned as is.
 ///
 /// A gestion root holds the mailboxes one level down (`<gestion>/inbox`);

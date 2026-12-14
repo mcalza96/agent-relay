@@ -6,7 +6,7 @@
 use crate::avanzar::texto;
 use crate::aviso_pr::{avisar, Aviso};
 use crate::lanzamiento::entrada;
-use crate::merge_auto::{merge_si_cumple, Auto, Resultado};
+use crate::merge_auto::{merge_si_cumple, Auto, Resultado, Veredicto};
 use relay_avisos::envio::Entorno;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
@@ -366,7 +366,7 @@ pub fn completar(c: &Completar<'_>) -> Result<Value, String> {
         forja: c.forja,
         relay: c.relay,
     };
-    if let Some(r) = merge_si_cumple(&auto)? {
+    if let Veredicto::Procede(r) = merge_si_cumple(&auto)? {
         let estado = match r {
             Resultado::Encolado(_) => "encolado",
             Resultado::Rechazado(_) => "rechazado",

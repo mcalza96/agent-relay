@@ -8,7 +8,7 @@ use crate::avisos_real::{buzon_de_rol, EntornoReal};
 use crate::firma_nativa::{self, Juicio};
 use crate::firma_ops::{approve, candados_stamp};
 use crate::firmante::{sesion_registrada, Firmante};
-use crate::merge_auto::{merge_si_cumple, Auto, Resultado};
+use crate::merge_auto::{merge_si_cumple, Auto, NoEncolado, Resultado, Veredicto};
 use crate::proyeccion::recibos::leer_registro;
 use crate::registro_preview::registrar_sin_preview;
 use relay_avisos::envio::{enviar, Envio};
@@ -205,6 +205,46 @@ fn resultado_json(r: &Resultado) -> Value {
     }
 }
 
+/// The `no-encolado` envelope: the queue did not move and why, with the
+/// exact action that unblocks it. Always present when nothing queued, so a
+/// bare `{fecha,por,pr,sha}` never leaves the signer guessing.
+fn no_encolado_json(m: &NoEncolado, root: &Path, sha: Option<&str>) -> Value {
+    json!({"estado": "no-encolado", "codigo": m.codigo(),
+           "motivo": m.motivo(), "accion": m.accion(root, sha)})
+}
+
+/// Motive of a red row for another cause (`RojaOtra`): the row's own
+/// `detalle`, so the signed row says why the queue did not move.
+fn motivo_roja_otra(gestion: &Path, id: &str, pr: u64) -> NoEncolado {
+    let detalle = relay_gate::cola_io::leer(gestion)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|f| f.id == id)
+        .and_then(|f| {
+            f.resto
+                .get("detalle")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or_default();
+    NoEncolado::RojaOtra {
+        pr,
+        fila: id.to_string(),
+        detalle,
+    }
+}
+
+/// Whether the signed row left the merge unqueued for lack of a
+/// registration: the CLI exits non-zero then (the signature stays saved).
+#[must_use]
+pub fn sin_pr_registrada(fila: &Value) -> bool {
+    fila.get("merge_auto")
+        .and_then(|m| m.get("codigo"))
+        .and_then(Value::as_str)
+        .is_some_and(|c| c == NoEncolado::SIN_PR || c == NoEncolado::SIN_PEDIDOS)
+}
+
 /// Signs PR `pr` at `sha` with the role of this mailbox; returns the row.
 pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     if a.pr < 1 {
@@ -328,31 +368,44 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     // another motive stays; no row runs the normal auto-merge.
     let cola_gestion = a.root.parent().unwrap_or(a.root);
     let mut already_queued: Option<String> = None;
-    let auto = match reencolar_por_firma(cola_gestion, a.pr, a.sha, ahora_ts, &fecha)
+    let mut merge_auto: Option<Value> = None;
+    let mut pendiente = false;
+    match reencolar_por_firma(cola_gestion, a.pr, a.sha, ahora_ts, &fecha)
         .map_err(|e| e.to_string())?
     {
         FirmaFila::Reencolada(id) => {
             refrescar_candados_en_fila(a.root, cola_gestion, a.pr, a.sha, &id)?;
             crate::merge_encolar::despertar_drenador(cola_gestion, a.relay);
-            Some(Resultado::Encolado(id))
+            merge_auto = Some(resultado_json(&Resultado::Encolado(id)));
         }
         FirmaFila::Viva(id) => {
             refrescar_candados_en_fila(a.root, cola_gestion, a.pr, a.sha, &id)?;
             already_queued = Some(id);
-            None
         }
-        FirmaFila::RojaOtra(_) => None,
-        FirmaFila::Nada => merge_si_cumple(&Auto {
+        FirmaFila::RojaOtra(id) => {
+            let motivo = motivo_roja_otra(cola_gestion, &id, a.pr);
+            merge_auto = Some(no_encolado_json(&motivo, a.root, Some(a.sha)));
+        }
+        FirmaFila::Nada => match merge_si_cumple(&Auto {
             root: a.root,
             pr: a.pr,
             sha: Some(a.sha),
             git: a.git,
             forja: a.forja,
             relay: a.relay,
-        })?,
-    };
-    if let Some(r) = &auto {
-        fila.insert("merge_auto".into(), resultado_json(r));
+        })? {
+            Veredicto::Procede(Resultado::Pendiente(a)) => {
+                pendiente = true;
+                merge_auto = Some(resultado_json(&Resultado::Pendiente(a)));
+            }
+            Veredicto::Procede(r) => merge_auto = Some(resultado_json(&r)),
+            Veredicto::NoProcede(m) => {
+                merge_auto = Some(no_encolado_json(&m, a.root, Some(a.sha)));
+            }
+        },
+    }
+    if let Some(m) = merge_auto {
+        fila.insert("merge_auto".into(), m);
     } else if let Some(id) = &already_queued {
         fila.insert(
             "merge_auto".into(),
@@ -371,7 +424,7 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
         })
         .is_ok()
     };
-    if matches!(auto, Some(Resultado::Pendiente(_))) && ui && !a.sin_preview && completa_sin_ui() {
+    if pendiente && ui && !a.sin_preview && completa_sin_ui() {
         let pedidos = crate::receipt_base::pedidos_de_pr(a.root, a.pr);
         if !pedidos.is_empty() {
             if let Some(aviso) = aviso_falta_preview(a, &pedidos) {

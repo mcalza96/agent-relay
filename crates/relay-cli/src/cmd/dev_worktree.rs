@@ -13,6 +13,10 @@ use std::path::Path;
 /// Native ops of `dev_worktree linea`.
 pub(crate) const NATIVAS: &[&str] = &["abrir", "descartar", "podar-remotas", "sincronizar"];
 
+/// Trailer of every `dev_worktree` usage/root error: the delivery is never
+/// retired by hand; the registered inbox and the full error are kept.
+pub(crate) const AVISO_NO_RETIRAR: &str = "No retires manualmente la entrega. Usa el inbox registrado y conserva el error completo (sin ocultarlo con tail).";
+
 /// Native top-level actions (they take `<root> --pedido ID`).
 const ACCIONES: &[&str] = &["retener", "soltar"];
 
@@ -148,7 +152,10 @@ pub(crate) fn resumir(valor: Value, root: &Path) -> Value {
     }
     for (k, sub) in [
         ("preview", &["pid", "puerto", "port", "sha", "cwd"][..]),
-        ("merge_auto", &["estado", "motivo", "aviso"][..]),
+        (
+            "merge_auto",
+            &["estado", "motivo", "aviso", "accion", "codigo"][..],
+        ),
     ] {
         if let Some(v) = corto.get(k).filter(|v| v.is_object()) {
             let recorte = solo(v, sub);
@@ -297,7 +304,14 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("uso: relay dev_worktree {accion} <root> ...");
         return 2;
     };
-    let root = Path::new(root.as_str());
+    let buzon = match relay_core::inbox::require_inbox(Path::new(root.as_str())) {
+        Ok(buzon) => buzon,
+        Err(e) => {
+            eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
+            return 2;
+        }
+    };
+    let root: &Path = &buzon;
     let linea = flag(args, "--linea");
     let pedido = flag(args, "--pedido");
     let resultado = match op {
@@ -353,10 +367,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!(
-                "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
-                 conserva el error completo (sin ocultarlo con tail)."
-            );
+            eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
             2
         }
     }

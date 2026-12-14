@@ -28,7 +28,7 @@ use relay_request::lineas_descarte::candado_lanzar;
 use relay_request::recibo_escritor::{self, Cambio};
 use relay_request::{lineas, lineas_integra};
 use serde_json::{Map, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Harness without a native store reader: it cannot tell, like
 /// `NoSoportado` in Python (passes only for a delivered receipt).
@@ -253,7 +253,13 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("uso: relay dev_worktree integrar <root> --pedido ID [--candados-ok MOTIVO]");
         return 2;
     };
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+    let root = match relay_core::inbox::require_inbox(Path::new(root)) {
+        Ok(buzon) => buzon,
+        Err(e) => {
+            eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
+            return 2;
+        }
+    };
     let resultado = (|| {
         let repo = crate::raiz::raiz_repo().ok_or(crate::raiz::ROOT_NOT_FOUND)?;
         anotar_candados_ok(&root, id, flag(args, "--candados-ok"))?;
@@ -269,10 +275,7 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!(
-                "error: {e}\nNo retires manualmente la entrega. Usa el inbox registrado y \
-                 conserva el error completo (sin ocultarlo con tail)."
-            );
+            eprintln!("error: {e}\n{}", crate::dev_worktree::AVISO_NO_RETIRAR);
             2
         }
     }

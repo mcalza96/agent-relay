@@ -1063,10 +1063,10 @@ mod pruebas {
         let mut rol_sesion = std::collections::BTreeMap::new();
         rol_sesion.insert("ses-po".to_string(), "PO".to_string());
         let texto = "\
-2026-12-13T08:00:00-03:00 mapa proveedor=codegraph chars=10 ms=1\n\
+2026-12-13T08:00:00-03:00 mapa proveedor=codegraph chars=10 truncado=4100 ms=1\n\
 2026-12-13T08:01:00-03:00 mapa omitido proveedor=codegraph motivo=fallo ms=1\n\
 2026-12-13T08:02:00-03:00 mapa-alta proveedor=mcview archivos=2 chars=3 ms=1\n\
-2026-12-13T08:03:00-03:00 mapa-compactacion sesion=ses-po proveedor=mcview archivos=a.rs chars=4 ms=1\n\
+2026-12-13T08:03:00-03:00 mapa-compactacion sesion=ses-po proveedor=mcview archivos=a.rs chars=4 truncado=99 ms=1\n\
 2026-12-13T08:04:00-03:00 mapa-compactacion omitido sesion=ses-x proveedor=mcview archivos=a.rs motivo=vacio ms=1\n\
 2026-12-13T08:05:00-03:00 mapa-duplicados proveedor=mcview candidatos=1 chars=2 ms=1\n\
 2026-12-13T08:06:00-03:00 tick omitido: cupo lleno\n";
