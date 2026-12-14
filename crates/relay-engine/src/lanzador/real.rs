@@ -318,6 +318,17 @@ impl<G: Git> Mundo for Real<'_, G> {
                 sha: &d.sha,
             })
             .collect();
+        // The ticket's points travel with the prompt, already extracted:
+        // the dev fills one `## Criterios` row per point (`delivery_check`
+        // refuses a missing row naming the point).
+        let puntos = {
+            let gestion = s(entry, "gestion");
+            if ticket.is_empty() || gestion.is_empty() {
+                None
+            } else {
+                crate::delivery_check::puntos_para_prompt(Path::new(gestion), ticket)
+            }
+        };
         armar(
             s(entry, "_prompt_text"),
             &Contexto {
@@ -332,6 +343,7 @@ impl<G: Git> Mundo for Real<'_, G> {
                 base: s(entry, "base"),
                 helper: &helper,
                 mapa: mapa.as_deref(),
+                puntos: puntos.as_deref(),
                 solo_lectura: solo.then_some(cerrar.as_str()),
                 devoluciones: &vistas,
             },
