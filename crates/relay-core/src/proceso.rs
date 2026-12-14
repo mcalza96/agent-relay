@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use nix::sys::signal::{kill, Signal};
 use nix::unistd::Pid;
+use serde_json::Value;
 
 /// Grace between SIGTERM and SIGKILL: short, so a hung harness is reaped
 /// fast but a cooperative tree still dies cleanly.
@@ -57,6 +58,50 @@ pub fn viva_u64(pid: u64) -> bool {
 #[must_use]
 pub fn viva_i64(pid: i64) -> bool {
     i32::try_from(pid).is_ok_and(viva)
+}
+
+/// Owner fields of a gate row, in the order the old readers used them.
+/// The retry rules (`relay-gate/src/cola_reintento.rs::NO_HEREDA`) drop
+/// exactly these entries by importing this constant.
+pub const CAMPOS_DUENO: [&str; 2] = ["dueno", "drenador"];
+
+/// Liveness of a gate row's recorded owners (NR-FILA-SIN-DUENO-UNICA): the
+/// one rule for «this row has no live owner», shared by the gate step's
+/// rescue and the panel instead of each writing its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Duenos {
+    /// At least one recorded owner pid is still alive.
+    Vivo,
+    /// Every recorded owner pid is dead.
+    Muertos,
+    /// No owner pid recorded at all: missing or non-integer fields.
+    SinPid,
+}
+
+/// Owner liveness of a gate row through [`viva_i64`]: any live recorded pid
+/// reads [`Duenos::Vivo`]; integer pids all dead read [`Duenos::Muertos`];
+/// no integer pid in [`CAMPOS_DUENO`] reads [`Duenos::SinPid`].
+/// Non-integer fields are ignored, never evidence.
+#[must_use]
+pub fn duenos(fila: &Value) -> Duenos {
+    let mut hay = false;
+    for campo in CAMPOS_DUENO {
+        let Some(pid) = fila.get(campo).and_then(Value::as_i64) else {
+            continue;
+        };
+        let Ok(pid) = i32::try_from(pid) else {
+            continue;
+        };
+        hay = true;
+        if viva_i64(i64::from(pid)) {
+            return Duenos::Vivo;
+        }
+    }
+    if hay {
+        Duenos::Muertos
+    } else {
+        Duenos::SinPid
+    }
 }
 
 /// Live descendants of `raiz` from the process table (a ppid walk, so a
@@ -175,7 +220,7 @@ pub fn soltar(cmd: &mut Command) -> io::Result<u32> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::{soltar, viva, viva_i64, viva_u64};
+    use super::{duenos, soltar, viva, viva_i64, viva_u64, Duenos, CAMPOS_DUENO};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -260,5 +305,50 @@ mod tests {
             soltar(&mut cmd).is_err(),
             "a missing binary is an error, not a pid"
         );
+    }
+
+    #[test]
+    fn campos_dueno_son_los_dos_conocidos() {
+        assert_eq!(CAMPOS_DUENO, ["dueno", "drenador"]);
+    }
+
+    #[test]
+    fn dueno_vivo_es_vivo() {
+        let vivo = i64::from(std::process::id());
+        let fila = serde_json::json!({"dueno": vivo});
+        assert_eq!(duenos(&fila), Duenos::Vivo);
+    }
+
+    #[test]
+    fn todos_los_duenos_muertos_son_muertos() {
+        let fila = serde_json::json!({"dueno": 999_999_999, "drenador": 999_999_998});
+        assert_eq!(duenos(&fila), Duenos::Muertos);
+    }
+
+    #[test]
+    fn sin_dueno_ni_drenador_es_sin_pid() {
+        for fila in [
+            serde_json::json!({}),
+            serde_json::json!({"estado": "corriendo"}),
+            serde_json::json!({"dueno": "abc", "drenador": 1.5}),
+        ] {
+            assert_eq!(duenos(&fila), Duenos::SinPid, "{fila}");
+        }
+    }
+
+    #[test]
+    fn un_dueno_vivo_entre_muertos_es_vivo() {
+        let vivo = i64::from(std::process::id());
+        let fila = serde_json::json!({"dueno": 999_999_999, "drenador": vivo});
+        assert_eq!(duenos(&fila), Duenos::Vivo);
+    }
+
+    #[test]
+    fn campo_no_entero_se_ignora() {
+        let vivo = i64::from(std::process::id());
+        let fila = serde_json::json!({"dueno": "no-un-pid", "drenador": vivo});
+        assert_eq!(duenos(&fila), Duenos::Vivo);
+        let fila = serde_json::json!({"dueno": "no-un-pid"});
+        assert_eq!(duenos(&fila), Duenos::SinPid);
     }
 }

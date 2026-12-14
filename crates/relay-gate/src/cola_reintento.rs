@@ -7,18 +7,18 @@
 use crate::cola::Entrada;
 use crate::cola_io::{con_bloqueo, escribir, leer};
 use crate::Error;
+use relay_core::proceso::CAMPOS_DUENO;
 use serde_json::Value;
 use std::path::Path;
 
 /// Gate detail with no JUnit: infrastructure, never a verdict.
 pub const SIN_RESULTADOS: &str = "sin-resultados";
 
-/// Keys a retry does not inherit from the interrupted row.
+/// Keys a retry does not inherit from the interrupted row. The owner pids
+/// ride in [`CAMPOS_DUENO`][relay_core::proceso::CAMPOS_DUENO], not here.
 const NO_HEREDA: &[&str] = &[
     "inicio_ts",
     "inicio",
-    "dueno",
-    "drenador",
     "fin",
     "espera_s",
     "avisado_tope",
@@ -186,7 +186,11 @@ pub(crate) fn clonar_para_firma(
     ahora_iso: &str,
 ) -> Entrada {
     let mut nuevo = fuente.clone();
-    for c in NO_HEREDA.iter().chain(NO_HEREDA_FIRMA.iter()) {
+    for c in NO_HEREDA
+        .iter()
+        .chain(NO_HEREDA_FIRMA.iter())
+        .chain(CAMPOS_DUENO.iter())
+    {
         nuevo.resto.remove(*c);
     }
     nuevo.veredicto = None;
@@ -228,7 +232,7 @@ pub fn reintentar(
         }
         let seq = filas.iter().map(|p| p.seq).max().unwrap_or(0) + 1;
         let mut nuevo = pedido.clone();
-        for c in NO_HEREDA {
+        for c in NO_HEREDA.iter().chain(CAMPOS_DUENO.iter()) {
             nuevo.resto.remove(*c);
         }
         nuevo.veredicto = None;
