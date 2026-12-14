@@ -391,7 +391,10 @@ fn stuck_thresholds_and_load_snapshot() {
     assert_eq!(c["devs"], 3);
     assert_eq!(c["suites"], 4);
     assert_eq!(c["cubierto"], true);
-    assert_eq!(c["gates"]["corriendo"], 1);
+    // NR-FILA-SIN-DUENO-UNICA: a `corriendo` row with no recorded pid is no
+    // longer shown as running; it keeps its row with its own label.
+    assert_eq!(c["gates"]["corriendo"], 0);
+    assert_eq!(c["gates"]["vivos"][0]["estado"], "sin dueño registrado");
     p["carga_ultima"] = Value::Null;
     let ciega = carga::carga(&p, 1_007_200.0, 0.0);
     assert_eq!(ciega["cubierto"], false);

@@ -1,11 +1,17 @@
 //! Current load, stuck queues and source coverage (RUST-81).
 #![forbid(unsafe_code)]
 
-use relay_core::proceso::viva;
+use relay_core::proceso::{duenos, Duenos};
 
 use super::sellos::{epocho, hora_hm};
 use super::{num, redondea1};
 use serde_json::{json, Value};
+
+/// Label of a `corriendo` row with no recorded owner pid
+/// ([`Duenos::SinPid`]): the gate rescue treats it as ownerless, so the
+/// panel names it instead of showing it as running. The row stays listed;
+/// it is never hidden.
+pub const SIN_DUENO: &str = "sin dueño registrado";
 
 fn val_num(v: Option<&Value>) -> Value {
     match v {
@@ -88,23 +94,6 @@ pub fn atascos(payload: &Value, ahora: f64) -> Value {
     json!({"buzones": buzones, "lineas_quietas": quietas, "pedidos_varados": varados})
 }
 
-/// A `corriendo` row whose recorded owners (`dueno`, `drenador`) are all
-/// dead. Same liveness criterion as the gate step's rescue
-/// (`relay_core::proceso::viva`): any live pid keeps the row running. A row
-/// with no recorded pid carries no owner evidence, so it stays `corriendo`
-/// rather than being reported orphaned on absence alone.
-fn es_huerfano(p: &Value) -> bool {
-    if p.get("estado").and_then(Value::as_str) != Some("corriendo") {
-        return false;
-    }
-    let pids: Vec<i32> = ["dueno", "drenador"]
-        .iter()
-        .filter_map(|k| p.get(*k).and_then(Value::as_i64))
-        .filter_map(|pid| i32::try_from(pid).ok())
-        .collect();
-    !pids.is_empty() && pids.iter().all(|pid| !viva(*pid))
-}
-
 /// Current load: live devs, suites, queue snapshot.
 pub fn carga(payload: &Value, ahora: f64, tz_off: f64) -> Value {
     let pedidos = payload
@@ -117,13 +106,14 @@ pub fn carga(payload: &Value, ahora: f64, tz_off: f64) -> Value {
     let mut encolados: Vec<&Value> = Vec::new();
     for p in &pedidos {
         match p.get("estado").and_then(Value::as_str) {
-            Some("corriendo") => {
-                if es_huerfano(p) {
-                    huerfanos += 1;
-                } else {
-                    corriendo += 1;
-                }
-            }
+            // NR-FILA-SIN-DUENO-UNICA: one owner rule; Muertos counts as
+            // orphan, SinPid keeps its own label (see below), only Vivo
+            // counts as running.
+            Some("corriendo") => match duenos(p) {
+                Duenos::Vivo => corriendo += 1,
+                Duenos::Muertos => huerfanos += 1,
+                Duenos::SinPid => {}
+            },
             Some("encolado") => encolados.push(p),
             _ => {}
         }
@@ -138,16 +128,23 @@ pub fn carga(payload: &Value, ahora: f64, tz_off: f64) -> Value {
         matches!(
             p.get("estado").and_then(Value::as_str),
             Some("encolado" | "corriendo")
-        ) && !es_huerfano(p)
+        ) && !matches!(duenos(p), Duenos::Muertos)
     }) {
         let en_curso = p.get("estado").and_then(Value::as_str) == Some("corriendo");
+        // A running row with no recorded owner keeps its row with its own
+        // label instead of `corriendo`; it is never hidden.
+        let estado = if en_curso && matches!(duenos(p), Duenos::SinPid) {
+            Value::from(SIN_DUENO)
+        } else {
+            p.get("estado").cloned().unwrap_or(Value::Null)
+        };
         let ts = if en_curso {
             p.get("inicio_ts")
         } else {
             p.get("encolado_ts")
         };
         vivos.push(json!({
-            "id": p.get("id"), "estado": p.get("estado"), "tipo": p.get("tipo"),
+            "id": p.get("id"), "estado": estado, "tipo": p.get("tipo"),
             "ticket": p.get("ticket"), "pr": p.get("pr"),
             "min": ts.and_then(num).map(|t| Value::from(redondea1((ahora - t).max(0.0) / 60.0))).unwrap_or(Value::Null),
         }));

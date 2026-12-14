@@ -133,3 +133,42 @@ fn corriendo_con_dueno_y_drenador_muertos_es_huerfano() {
     assert!(fila.contains("1/2 corriendo"), "{fila}");
     assert!(fila.contains("1 huérfanos"), "{fila}");
 }
+
+#[test]
+fn corriendo_sin_pid_muestra_etiqueta_propia_y_no_se_oculta() {
+    let vivo = i64::from(std::process::id());
+    let payload = json!({
+        "pedidos": [
+            {"estado": "corriendo", "id": "G-1", "tipo": "merge", "ticket": "T-1",
+             "dueno": 999_999_999, "drenador": 999_999_998, "inicio_ts": 900.0},
+            {"estado": "corriendo", "id": "G-2", "tipo": "merge", "ticket": "T-2",
+             "inicio_ts": 900.0},
+            {"estado": "corriendo", "id": "G-3", "tipo": "merge", "ticket": "T-3",
+             "dueno": vivo, "inicio_ts": 900.0},
+        ],
+        "devs_vivos": 0,
+        "gates_ciego": false,
+        "carga_ultima": Value::Null,
+    });
+    let carga = carga::carga(&payload, 1_000.0, 0.0);
+    // Dead owners read orphan; the row with no recorded pid reads neither
+    // orphan nor running.
+    assert_eq!(carga["gates"]["corriendo"], json!(1));
+    assert_eq!(carga["gates"]["huérfanos"], json!(1));
+    let vivos = carga["gates"]["vivos"].as_array().expect("vivos");
+    let ids: Vec<&str> = vivos
+        .iter()
+        .filter_map(|v| v.get("id").and_then(Value::as_str))
+        .collect();
+    assert_eq!(ids, vec!["G-2", "G-3"]);
+    let sin_dueno = vivos
+        .iter()
+        .find(|v| v.get("id") == Some(&json!("G-2")))
+        .expect("G-2");
+    assert_eq!(sin_dueno["estado"], json!("sin dueño registrado"));
+    let en_curso = vivos
+        .iter()
+        .find(|v| v.get("id") == Some(&json!("G-3")))
+        .expect("G-3");
+    assert_eq!(en_curso["estado"], json!("corriendo"));
+}

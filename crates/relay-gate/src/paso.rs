@@ -11,7 +11,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use relay_core::proceso::viva;
+use relay_core::proceso::{duenos, Duenos};
 
 use crate::cola::Entrada;
 use crate::cola_io;
@@ -127,16 +127,6 @@ pub fn paso(
     Ok(hecho)
 }
 
-/// Whether a running row still has an owner: the child (`dueno`) or the
-/// step that claimed it (`drenador`). A missing or dead pid counts as gone.
-fn dueno_vivo(fila: &Entrada) -> bool {
-    ["dueno", "drenador"]
-        .iter()
-        .filter_map(|k| fila.resto.get(*k).and_then(Value::as_i64))
-        .filter_map(|pid| i32::try_from(pid).ok())
-        .any(viva)
-}
-
 /// Orphan rescue (SWEEP-OFF): `corriendo` rows with no live owner.
 ///
 /// The periodic sweep used to run this (`reclamar_huerfanos`); the native
@@ -156,7 +146,11 @@ pub fn rescatar(
         let mut muertos = Vec::new();
         let mut reencoladas = Vec::new();
         for i in 0..filas.len() {
-            if filas[i].estado != "corriendo" || dueno_vivo(&filas[i]) {
+            // NR-FILA-SIN-DUENO-UNICA: one owner rule; Vivo keeps the row,
+            // Muertos | SinPid rescues it, exactly as before.
+            if filas[i].estado != "corriendo"
+                || duenos(&Value::Object(filas[i].resto.clone())) == Duenos::Vivo
+            {
                 continue;
             }
             let inicio = filas[i]
