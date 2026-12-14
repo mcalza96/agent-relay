@@ -747,6 +747,51 @@ impl Tienda {
         hay.then_some(total)
     }
 
+    /// `(input, cache, output)` of one session inside `[desde_s, hasta_s]`
+    /// for one window, grouped by model (empty string when the store named
+    /// none). Same rows as [`Tienda::suma_ventana`], only partitioned, so a
+    /// caller needing per-model tariffs (the panel PR block) sums the groups
+    /// and gets the same total. Sorted by model; empty without a single
+    /// window row.
+    #[must_use]
+    pub fn suma_ventana_por_modelo(
+        &self,
+        harness: &str,
+        sesion: &str,
+        desde_s: f64,
+        hasta_s: f64,
+    ) -> Vec<(String, Trio)> {
+        let mut grupos: BTreeMap<String, Trio> = BTreeMap::new();
+        for (c, t) in &self.dias {
+            if c.harness != harness || c.sesion != sesion {
+                continue;
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let (ini, fin) = (c.dia as f64, c.dia as f64 + 86_400.0);
+            if fin <= desde_s || ini >= hasta_s {
+                continue;
+            }
+            let b = grupos.entry(c.modelo.clone()).or_default();
+            b.entrada += t.entrada;
+            b.cache += t.cache;
+            b.salida += t.salida;
+        }
+        for c in &self.crudos {
+            if c.harness != harness || c.sesion != sesion {
+                continue;
+            }
+            if desde_s <= c.ts && c.ts <= hasta_s {
+                let b = grupos
+                    .entry(c.modelo.clone().unwrap_or_default())
+                    .or_default();
+                b.entrada += c.trio.entrada;
+                b.cache += c.trio.cache;
+                b.salida += c.trio.salida;
+            }
+        }
+        grupos.into_iter().collect()
+    }
+
     /// Oldest aggregated stamp, or `None` without totals (coverage floor).
     #[must_use]
     pub fn desde_min(&self) -> Option<f64> {

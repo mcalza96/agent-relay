@@ -375,3 +375,63 @@ fn session_cells() {
         "CIEGO:sesiones"
     );
 }
+
+// --- Per-PR efficiency block (PANEL-EFICIENCIA-PR) ---
+
+fn bloque_prs() -> Value {
+    json!({
+        "filas": [{
+            "pr": 10, "ticket": "T1", "estado": "mergeada",
+            "dev": {"tokens": 150.0, "cache": 10.0, "usd": 0.000205, "razon": null},
+            "pm": {"tokens": null, "cache": null, "usd": null,
+                   "razon": "sin dato: sin filas pm en ventana"},
+            "po": {"tokens": 20.0, "cache": 5.0, "usd": 0.0000325, "razon": null},
+            "usd_total": 0.0002375, "sesiones_dev": 1, "sesiones_sin_lectura": 0,
+            "devoluciones": {"revision-calidad": 2},
+            "lineas_netas": 120, "lanzamiento_merge_h": 5.0,
+        }],
+        "mediana": {"n": 1, "dev_tokens": 150.0, "pm_tokens": null,
+                    "po_tokens": 20.0, "usd_total": 0.0002375, "sesiones_dev": 1,
+                    "devoluciones": 2, "lineas_netas": 120.0,
+                    "lanzamiento_merge_h": 5.0},
+        "nota": "dev: vida de cada PR",
+    })
+}
+
+#[test]
+fn machine_photo_carries_the_prs_block() {
+    let detalle = json!({
+        "nombre": "proy-a", "gestion": "/g/a",
+        "foto": {"ahora": {"carga": {}},
+                "ventanas": {"1h": {"devs": {}}, "hoy": {"devs": {}}}},
+        "tokens": {}, "tope": 1, "sesiones": null, "prs": 0,
+        "prs_bloque": bloque_prs(),
+    });
+    let maquina = relay_observe::panel::summary::foto_maquina(&[detalle], &json!(1));
+    assert_eq!(maquina["prs"][0]["nombre"], json!("proy-a"));
+    assert_eq!(maquina["prs"][0]["bloque"]["filas"][0]["pr"], json!(10));
+    assert_eq!(
+        maquina["prs"][0]["bloque"]["mediana"]["dev_tokens"],
+        json!(150.0)
+    );
+}
+
+#[test]
+fn global_draws_the_prs_block_with_honest_cells() {
+    let foto = json!({
+        "maquina": null, "proyectos": [], "roles": [], "gates": {},
+        "prs": [{"nombre": "proy-a", "bloque": bloque_prs()}],
+    });
+    let texto = render_global(&foto, 120, plain(), &foto["gates"]);
+    assert!(texto.contains("PRS"), "{texto}");
+    assert!(texto.contains("proy-a"), "{texto}");
+    assert!(texto.contains("#10"), "{texto}");
+    assert!(texto.contains("T1"), "{texto}");
+    assert!(texto.contains("revision-calidad=2"), "{texto}");
+    assert!(texto.contains("+120"), "{texto}");
+    assert!(texto.contains("mediana"), "{texto}");
+    // Honest cells, never zero: the PM column says why it misses.
+    assert!(texto.contains("sin dato"), "{texto}");
+    assert!(!texto.contains("$0 "), "{texto}");
+    assert!(texto.lines().all(|l| style::visible_width(l) <= 120));
+}

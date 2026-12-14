@@ -510,4 +510,25 @@ impl Fuentes {
         }
         (prs.len() == 1).then(|| prs.into_iter().next()).flatten()
     }
+
+    /// Dev sessions per PR in `prs` (PANEL-EFICIENCIA-PR): distinct
+    /// `Arrancado` sessions of the pedidos the PR owns (direct `PrAbierta`,
+    /// else the ticket prefix). A session counts for every PR it worked,
+    /// exactly once each. m2 and the panel PR block share it: one
+    /// attribution, never two.
+    pub fn sesiones_dev_por_pr(&self, prs: &BTreeSet<i64>) -> BTreeMap<i64, BTreeSet<String>> {
+        let mut sesiones: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
+        for e in &self.typed_events {
+            if e.kind != "Arrancado" {
+                continue;
+            }
+            let (Some(pr), Some(sid)) = (self.pr_de_pedido(&e.request), e.sesion.clone()) else {
+                continue;
+            };
+            if prs.contains(&pr) {
+                sesiones.entry(pr).or_default().insert(sid);
+            }
+        }
+        sesiones
+    }
 }

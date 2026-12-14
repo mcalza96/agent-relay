@@ -187,6 +187,33 @@ pub trait Puerto {
         }
         vistos.into_iter().collect()
     }
+
+    /// `(input, cache, output)` of `sid` inside `[desde_s, hasta_s]` for one
+    /// window, grouped by model (`None` when the store named none). The
+    /// default groups [`Self::mensajes`], so fake ports keep their numbers;
+    /// store-backed ports answer from their totals instead of re-reading the
+    /// rows. Empty without a single window row (blind, never zero). The
+    /// groups partition the same rows [`Self::totales_ventana`] sums, so
+    /// adding them up answers the same total.
+    fn ventana_por_modelo(
+        &self,
+        sid: &str,
+        desde_s: f64,
+        hasta_s: f64,
+    ) -> Vec<(Option<String>, (i64, i64, i64))> {
+        let mut grupos: std::collections::BTreeMap<Option<String>, (i64, i64, i64)> =
+            std::collections::BTreeMap::new();
+        for m in self.mensajes(sid, Some(desde_s)) {
+            if m.ts > hasta_s {
+                continue;
+            }
+            let b = grupos.entry(m.modelo.clone()).or_default();
+            b.0 += m.entrada;
+            b.1 += m.cache;
+            b.2 += m.salida;
+        }
+        grupos.into_iter().collect()
+    }
 }
 
 /// Contexto de una pasada del muestreador.
