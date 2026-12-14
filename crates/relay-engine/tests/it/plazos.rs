@@ -336,17 +336,17 @@ fn reposo_descuenta_el_vencimiento() {
 fn autoexec_solo_ante_binario_nuevo() {
     let dir = tempfile::tempdir().expect("tempdir");
     let bin = dir.path().join("relay");
-    let huella = dir.path().join("huella.json");
     std::fs::write(&bin, b"v1").expect("binario");
-    // First run saves and keeps going: nothing to re-exec into.
-    assert!(!autoexec::debe_autoexec(&bin, &huella));
-    assert!(!autoexec::debe_autoexec(&bin, &huella));
+    let propio = autoexec::hash_de(&bin).expect("hash");
+    assert!(propio.len() == 64 && propio.chars().all(|c| c.is_ascii_hexdigit()));
+    assert!(!autoexec::debe_autoexec(&bin, &propio));
     std::fs::write(&bin, b"v2").expect("binario nuevo");
-    assert!(autoexec::debe_autoexec(&bin, &huella));
-    // After re-exec the saved fingerprint matches again.
-    assert!(!autoexec::debe_autoexec(&bin, &huella));
-    let hash = autoexec::hash_de(&bin).expect("hash");
-    assert!(hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()));
+    // Each process compares with its own start hash: another process that
+    // already saw v2 cannot hide the change from this one.
+    assert!(autoexec::debe_autoexec(&bin, &propio));
+    assert!(autoexec::debe_autoexec(&bin, &propio));
+    let nuevo = autoexec::hash_de(&bin).expect("hash");
+    assert!(!autoexec::debe_autoexec(&bin, &nuevo));
 }
 
 #[test]
