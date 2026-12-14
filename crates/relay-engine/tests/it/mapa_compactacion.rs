@@ -274,7 +274,7 @@ fn timeout_es_total_un_comando_sin_tiempo_se_omite_con_motivo() {
 }
 
 #[test]
-fn max_chars_cubre_el_total_no_cada_comando() {
+fn max_chars_cubre_el_total_con_aviso_y_truncado() {
     let d = tempfile::tempdir().unwrap();
     let (wt, base) = repo(d.path());
     let cfg = config_toml(
@@ -288,10 +288,47 @@ fn max_chars_cubre_el_total_no_cada_comando() {
     let bloque = cuerpo
         .strip_prefix("## Mapa de lo que ya cambiaste\n\n")
         .unwrap_or(&cuerpo);
-    assert_eq!(
-        bloque.chars().count(),
-        10,
-        "max_chars cubre el total: {cuerpo}"
+    // 20 + 2 + 20 = 42 sobre un tope de 10: ni el aviso cabe entero.
+    assert_eq!(bloque, "\n[mapa truncado: 0 de 42 caracteres]", "{cuerpo}");
+    assert_eq!(medicion.truncado, Some(42));
+    assert_eq!(medicion.chars, bloque.chars().count());
+    assert_eq!(medicion.motivo, None);
+    // La medición en el tick.log lleva el total sin cortar.
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join(".lanzar")).unwrap();
+    mapa::registrar_compactacion(root.path(), "ses-po", &medicion);
+    let tick = std::fs::read_to_string(root.path().join(".lanzar").join("tick.log")).unwrap();
+    assert!(
+        tick.contains("mapa-compactacion sesion=ses-po proveedor=echo-echo archivos=a.rs,b.rs"),
+        "{tick}"
     );
-    assert_eq!(medicion.chars, 10);
+    assert!(tick.contains("truncado=42"), "{tick}");
+}
+
+#[test]
+fn compactacion_bajo_el_tope_no_avisa_ni_mide_truncado() {
+    let d = tempfile::tempdir().unwrap();
+    let (wt, base) = repo(d.path());
+    let cfg = config_toml(
+        "[\"echo AAAAAAAAAAAAAAAAAAAA\", \"echo BBBBBBBBBBBBBBBBBBBB\"]",
+        4000,
+        10,
+    );
+    let (seccion, medicion) = mapa::tras_compactar(cfg.as_ref(), &wt, &wt, &base);
+    let cuerpo = seccion.expect("bajo el tope la seccion existe");
+    assert!(
+        cuerpo.contains("AAAAAAAAAAAAAAAAAAAA") && cuerpo.contains("BBBBBBBBBBBBBBBBBBBB"),
+        "{cuerpo}"
+    );
+    assert!(
+        !cuerpo.contains("[mapa truncado:"),
+        "bajo el tope no hay aviso: {cuerpo}"
+    );
+    assert_eq!(medicion.truncado, None);
+    assert_eq!(medicion.motivo, None);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join(".lanzar")).unwrap();
+    mapa::registrar_compactacion(root.path(), "ses-po", &medicion);
+    let tick = std::fs::read_to_string(root.path().join(".lanzar").join("tick.log")).unwrap();
+    assert!(!tick.contains("truncado"), "{tick}");
 }

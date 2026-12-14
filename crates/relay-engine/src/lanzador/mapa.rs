@@ -32,6 +32,9 @@ pub struct Medicion {
     /// its first omitted command) was omitted (`None` when everything
     /// asked for was included).
     pub motivo: Option<&'static str>,
+    /// Uncut chars when the body passed `max_chars` (`None` without a
+    /// cut): the `truncado=` measurement and the closing notice name it.
+    pub truncado: Option<usize>,
     /// Wall time of the whole attempt, in milliseconds.
     pub ms: u128,
     /// Changed files the post-compaction map ran over (empty for the
@@ -54,6 +57,9 @@ pub struct MedicionAlta {
     pub chars: usize,
     /// Why the map was omitted (`None` when printed).
     pub motivo: Option<&'static str>,
+    /// Uncut chars when the body passed `max_chars` (`None` without a
+    /// cut): the `truncado=` measurement and the closing notice name it.
+    pub truncado: Option<usize>,
     /// Wall time of the whole attempt, in milliseconds.
     pub ms: u128,
 }
@@ -408,6 +414,32 @@ fn acumular(
     }
 }
 
+/// Cut `texto` to `max` chars with a closing notice (MAPA-TOPE-AVISO):
+/// the head plus a `[mapa truncado: N de M caracteres]` line naming the
+/// chars kept (`N`) of the uncut total (`M`), all within `max`. At or
+/// under the top the text comes back unchanged with no uncut total, so
+/// the only three cuts (launch, alta, post-compaction) share this one
+/// path instead of a silent `take`.
+#[must_use]
+fn recortar_con_aviso(texto: &str, max: usize) -> (String, Option<usize>) {
+    let total = texto.chars().count();
+    if total <= max {
+        return (texto.to_string(), None);
+    }
+    if max == 0 {
+        return (String::new(), Some(total));
+    }
+    let mut kept = max;
+    loop {
+        let linea = format!("[mapa truncado: {kept} de {total} caracteres]");
+        if kept + linea.chars().count() < max || kept == 0 {
+            let cabeza: String = texto.chars().take(kept).collect();
+            return (format!("{cabeza}\n{linea}"), Some(total));
+        }
+        kept -= 1;
+    }
+}
+
 /// The map section body for the prompt, or `None` (prompt unchanged).
 /// The `[mapa] comando` template(s): one command (a single string)
 /// keeps the original behaviour; a list runs every command in order,
@@ -435,15 +467,17 @@ pub fn generar(
     let fin = |proveedor: &str,
                chars: usize,
                motivo: Option<&'static str>,
-               archivos: Vec<String>| Medicion {
+               archivos: Vec<String>,
+               truncado: Option<usize>| Medicion {
         proveedor: proveedor.to_string(),
         chars,
         motivo,
+        truncado,
         ms: inicio.elapsed().as_millis(),
         archivos,
     };
     let Some(cfg) = cfg else {
-        return (None, fin("-", 0, Some("sin-config"), Vec::new()));
+        return (None, fin("-", 0, Some("sin-config"), Vec::new(), None));
     };
     let comandos: Vec<String> = match &cfg.comando {
         StrOLista::Texto(texto) => vec![texto.clone()],
@@ -453,7 +487,7 @@ pub fn generar(
     .filter(|s| !s.trim().is_empty())
     .collect();
     if comandos.is_empty() {
-        return (None, fin("-", 0, Some("vacio"), Vec::new()));
+        return (None, fin("-", 0, Some("vacio"), Vec::new(), None));
     }
     let tope_total = Duration::from_secs(cfg.timeout_s.max(1));
     let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
@@ -510,13 +544,10 @@ pub fn generar(
                         continue;
                     }
                     exitos += 1;
-                    let separador = if cuerpo.is_empty() { "" } else { "\n\n" };
-                    let disponible = max.saturating_sub(cuerpo.chars().count());
-                    let trozo: String = format!("{separador}{bloque}")
-                        .chars()
-                        .take(disponible)
-                        .collect();
-                    cuerpo.push_str(&trozo);
+                    if !cuerpo.is_empty() {
+                        cuerpo.push_str("\n\n");
+                    }
+                    cuerpo.push_str(bloque);
                 }
                 Err(motivo) => {
                     if motivo_omision.is_none() {
@@ -533,12 +564,13 @@ pub fn generar(
     };
     if exitos == 0 || cuerpo.trim().is_empty() {
         let motivo = motivo_omision.unwrap_or("vacio");
-        return (None, fin(&proveedor, 0, Some(motivo), descubiertos));
+        return (None, fin(&proveedor, 0, Some(motivo), descubiertos, None));
     }
+    let (cuerpo, truncado) = recortar_con_aviso(&cuerpo, max);
     let chars = cuerpo.chars().count();
     (
         Some(cuerpo),
-        fin(&proveedor, chars, motivo_omision, descubiertos),
+        fin(&proveedor, chars, motivo_omision, descubiertos, truncado),
     )
 }
 
@@ -552,20 +584,25 @@ fn nombre_proveedor(proveedor: &str) -> String {
 }
 
 /// One line the launch log keeps per launch: provider, chars kept (or why
-/// the map was omitted) and wall time. Single line: the provider is
+/// the map was omitted) and wall time. A cut body also names its uncut
+/// total (`truncado=`). Single line: the provider is
 /// restricted to filename characters.
 pub fn registrar(root: &Path, medicion: &Medicion) {
     // A list joins its providers with commas; keep them readable as
     // one token like the post-compaction registrar does.
     let proveedor = nombre_proveedor(&medicion.proveedor.replace(',', "-"));
+    let truncado = medicion
+        .truncado
+        .map(|t| format!(" truncado={t}"))
+        .unwrap_or_default();
     let linea = match (medicion.motivo, medicion.chars > 0) {
         (None, _) => format!(
-            "mapa proveedor={proveedor} chars={} ms={}",
-            medicion.chars, medicion.ms
+            "mapa proveedor={proveedor} chars={}{} ms={}",
+            medicion.chars, truncado, medicion.ms
         ),
         (Some(motivo), true) => format!(
-            "mapa proveedor={proveedor} chars={} motivo={motivo} ms={}",
-            medicion.chars, medicion.ms
+            "mapa proveedor={proveedor} chars={}{} motivo={motivo} ms={}",
+            medicion.chars, truncado, medicion.ms
         ),
         (Some(motivo), false) => format!(
             "mapa omitido proveedor={proveedor} motivo={motivo} ms={}",
@@ -727,18 +764,22 @@ pub fn tras_compactar(
 ) -> (Option<String>, Medicion) {
     let inicio = Instant::now();
     let wt = worktree.to_string_lossy().to_string();
-    let fin =
-        |proveedor: &str, chars: usize, motivo: Option<&'static str>, archivos: Vec<String>| {
-            Medicion {
-                proveedor: proveedor.to_string(),
-                chars,
-                motivo,
-                ms: inicio.elapsed().as_millis(),
-                archivos,
-            }
-        };
+    let fin = |proveedor: &str,
+               chars: usize,
+               motivo: Option<&'static str>,
+               archivos: Vec<String>,
+               truncado: Option<usize>| {
+        Medicion {
+            proveedor: proveedor.to_string(),
+            chars,
+            motivo,
+            truncado,
+            ms: inicio.elapsed().as_millis(),
+            archivos,
+        }
+    };
     let Some(cfg) = cfg else {
-        return (None, fin("-", 0, Some("sin-config"), Vec::new()));
+        return (None, fin("-", 0, Some("sin-config"), Vec::new(), None));
     };
     let comandos: Vec<String> = match &cfg.compactacion {
         Some(StrOLista::Texto(texto)) => vec![texto.clone()],
@@ -749,11 +790,11 @@ pub fn tras_compactar(
     .filter(|s| !s.trim().is_empty())
     .collect();
     if comandos.is_empty() {
-        return (None, fin("-", 0, Some("sin-config"), Vec::new()));
+        return (None, fin("-", 0, Some("sin-config"), Vec::new(), None));
     }
     let archivos = archivos_cambiados(worktree, base);
     if archivos.is_empty() {
-        return (None, fin("-", 0, Some("sin-diff"), archivos));
+        return (None, fin("-", 0, Some("sin-diff"), archivos, None));
     }
     let principal = archivo_principal(worktree, base, &archivos);
     let proyecto_txt = proyecto.to_string_lossy().to_string();
@@ -790,13 +831,10 @@ pub fn tras_compactar(
                     continue;
                 }
                 exitos += 1;
-                let separador = if cuerpo.is_empty() { "" } else { "\n\n" };
-                let disponible = max.saturating_sub(cuerpo.chars().count());
-                let trozo: String = format!("{separador}{bloque}")
-                    .chars()
-                    .take(disponible)
-                    .collect();
-                cuerpo.push_str(&trozo);
+                if !cuerpo.is_empty() {
+                    cuerpo.push_str("\n\n");
+                }
+                cuerpo.push_str(bloque);
             }
             Err(motivo) => {
                 if motivo_omision.is_none() {
@@ -812,18 +850,20 @@ pub fn tras_compactar(
     };
     if exitos == 0 || cuerpo.trim().is_empty() {
         let motivo = motivo_omision.unwrap_or("vacio");
-        return (None, fin(&proveedor, 0, Some(motivo), archivos));
+        return (None, fin(&proveedor, 0, Some(motivo), archivos, None));
     }
+    let (cuerpo, truncado) = recortar_con_aviso(&cuerpo, max);
     let chars = cuerpo.chars().count();
     let seccion = format!("## Mapa de lo que ya cambiaste\n\n{cuerpo}");
     (
         Some(seccion),
-        fin(&proveedor, chars, motivo_omision, archivos),
+        fin(&proveedor, chars, motivo_omision, archivos, truncado),
     )
 }
 
 /// One line per post-compaction attempt in the tick log: session,
 /// provider, changed files, chars and time (or why it was omitted).
+/// A cut body also names its uncut total (`truncado=`).
 /// Single line: the provider is restricted to filename characters and
 /// the file list to comma-joined names without whitespace.
 pub fn registrar_compactacion(root: &Path, sesion: &str, medicion: &Medicion) {
@@ -848,17 +888,23 @@ pub fn registrar_compactacion(root: &Path, sesion: &str, medicion: &Medicion) {
                 .replace(',', "-")
         })
         .collect();
+    let truncado = medicion
+        .truncado
+        .map(|t| format!(" truncado={t}"))
+        .unwrap_or_default();
     let linea = match (medicion.motivo, medicion.chars > 0) {
         (None, _) => format!(
-            "mapa-compactacion sesion={sesion} proveedor={proveedor} archivos={} chars={} ms={}",
+            "mapa-compactacion sesion={sesion} proveedor={proveedor} archivos={} chars={}{} ms={}",
             archivos.join(","),
             medicion.chars,
+            truncado,
             medicion.ms
         ),
         (Some(motivo), true) => format!(
-            "mapa-compactacion sesion={sesion} proveedor={proveedor} archivos={} chars={} motivo={motivo} ms={}",
+            "mapa-compactacion sesion={sesion} proveedor={proveedor} archivos={} chars={}{} motivo={motivo} ms={}",
             archivos.join(","),
             medicion.chars,
+            truncado,
             medicion.ms
         ),
         (Some(motivo), false) => format!(
@@ -916,18 +962,20 @@ pub fn generar_alta(
     let fin = |proveedor: &str,
                archivos: usize,
                chars: usize,
-               motivo: Option<&'static str>|
+               motivo: Option<&'static str>,
+               truncado: Option<usize>|
      -> MedicionAlta {
         MedicionAlta {
             proveedor: proveedor.to_string(),
             archivos,
             chars,
             motivo,
+            truncado,
             ms: inicio.elapsed().as_millis(),
         }
     };
     let Some(cfg) = cfg else {
-        return (None, fin("-", 0, 0, Some("sin-config")));
+        return (None, fin("-", 0, 0, Some("sin-config"), None));
     };
     let comandos: Vec<String> = match cfg.alta.as_ref() {
         Some(StrOLista::Texto(texto)) => vec![texto.clone()],
@@ -938,7 +986,7 @@ pub fn generar_alta(
     .filter(|s| !s.trim().is_empty())
     .collect();
     if comandos.is_empty() {
-        return (None, fin("-", 0, 0, Some("sin-config")));
+        return (None, fin("-", 0, 0, Some("sin-config"), None));
     }
     let tope_total = Duration::from_secs(cfg.timeout_s.max(1));
     let max = usize::try_from(cfg.max_chars).unwrap_or(usize::MAX);
@@ -963,7 +1011,7 @@ pub fn generar_alta(
             if motivo_omision.is_none() {
                 motivo_omision = Some("vacio");
             }
-            return (None, fin("-", descubiertos.len(), 0, motivo_omision));
+            return (None, fin("-", descubiertos.len(), 0, motivo_omision, None));
         };
         if proveedores.last().is_none_or(|p| p != &primero) {
             proveedores.push(primero.clone());
@@ -979,7 +1027,7 @@ pub fn generar_alta(
             let Some((programa, args)) =
                 argv_alta(comando, titulo, proyecto, &files_para_args, file.as_deref())
             else {
-                return (None, fin("-", descubiertos.len(), 0, Some("vacio")));
+                return (None, fin("-", descubiertos.len(), 0, Some("vacio"), None));
             };
             proveedor = programa.clone();
             if proveedores.last().is_some_and(|p| p != &proveedor) {
@@ -996,21 +1044,32 @@ pub fn generar_alta(
                         break;
                     }
                 }
-                Err(motivo) => return (None, fin(&proveedor, descubiertos.len(), 0, Some(motivo))),
+                Err(motivo) => {
+                    return (
+                        None,
+                        fin(&proveedor, descubiertos.len(), 0, Some(motivo), None),
+                    )
+                }
             }
         }
     }
     if descubiertos.is_empty() {
         let motivo = motivo_omision.unwrap_or("sin-archivos");
-        return (None, fin(&proveedores.join(","), 0, 0, Some(motivo)));
+        return (None, fin(&proveedores.join(","), 0, 0, Some(motivo), None));
     }
-    let recorte: String = cuerpo.chars().take(max).collect();
+    let (recorte, truncado) = recortar_con_aviso(&cuerpo, max);
     let recorte = recorte.trim().to_string();
     if recorte.is_empty() {
         let motivo = motivo_omision.unwrap_or("vacio");
         return (
             None,
-            fin(&proveedores.join(","), descubiertos.len(), 0, Some(motivo)),
+            fin(
+                &proveedores.join(","),
+                descubiertos.len(),
+                0,
+                Some(motivo),
+                None,
+            ),
         );
     }
     let proveedor = if proveedores.is_empty() {
@@ -1020,17 +1079,25 @@ pub fn generar_alta(
     };
     let archivos = descubiertos.len().min(tope_archivos);
     let chars = recorte.chars().count();
-    (Some(recorte), fin(&proveedor, archivos, chars, None))
+    (
+        Some(recorte),
+        fin(&proveedor, archivos, chars, None, truncado),
+    )
 }
 
 /// One line the launch log keeps per registration attempt: provider,
 /// files covered, chars kept (or why the map was omitted) and wall time.
+/// A cut body also names its uncut total (`truncado=`).
 pub fn registrar_alta(root: &Path, medicion: &MedicionAlta) {
     let proveedor = nombre_proveedor(&medicion.proveedor);
+    let truncado = medicion
+        .truncado
+        .map(|t| format!(" truncado={t}"))
+        .unwrap_or_default();
     let linea = match medicion.motivo {
         None => format!(
-            "mapa-alta proveedor={proveedor} archivos={} chars={} ms={}",
-            medicion.archivos, medicion.chars, medicion.ms
+            "mapa-alta proveedor={proveedor} archivos={} chars={}{} ms={}",
+            medicion.archivos, medicion.chars, truncado, medicion.ms
         ),
         Some(motivo) => format!(
             "mapa-alta omitido proveedor={proveedor} archivos={} motivo={motivo} ms={}",

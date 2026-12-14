@@ -274,6 +274,10 @@ fn comando_unico_que_nombra_un_archivo_corre_una_vez_y_max_chars_corta() {
         texto.contains("src/a.rs src/b.rs"),
         "el stdout nombra los archivos: {texto}"
     );
+    assert!(
+        !texto.contains("[mapa truncado:"),
+        "bajo el tope no hay aviso: {texto}"
+    );
 
     let (_tmp, g, _proyecto) = escenario(
         &mapa_toml("\"echo 0123456789ABCDEF src/a.rs\"", 5, 10),
@@ -282,6 +286,15 @@ fn comando_unico_que_nombra_un_archivo_corre_una_vez_y_max_chars_corta() {
     let salida = alta(&g);
     assert_eq!(salida.status.code(), Some(0), "rc 0");
     let texto = salida_texto(&salida);
-    assert!(texto.contains("01234"), "recortado a max_chars: {texto}");
+    // 16 + 1 + 8 = 25 sobre un tope de 5: ni el aviso cabe entero.
+    assert!(
+        texto.contains("[mapa truncado: 0 de 25 caracteres]"),
+        "avisa el corte: {texto}"
+    );
     assert!(!texto.contains("56789"), "sin lo que pasa el tope: {texto}");
+    assert!(
+        tick_log(&g).contains("truncado=25"),
+        "la medición lleva el total: {}",
+        tick_log(&g)
+    );
 }
