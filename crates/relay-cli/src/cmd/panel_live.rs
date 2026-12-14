@@ -11,20 +11,17 @@
 //! refresh with `--json`; `--refrescos N` stops after N refreshes.
 #![forbid(unsafe_code)]
 
-use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use relay_harness::fuente_tokens::{opencode_messages, ClaudeReader};
-use relay_harness::sesion::ObservarSesion;
-use relay_observe::metricas::despliegue::{
-    session_registry, CacheTokens, LectorTokens, SesionRegistro,
-};
-use relay_observe::observar::tokens::{FilaMensaje, Puerto, Totales};
+use relay_harness::sesion::{Estado, ObservarSesion, Opencode};
+use relay_harness::totales_disco::{SesionRef, Tienda};
+use relay_observe::metricas::despliegue::session_registry;
 use relay_observe::panel::summary::{ahora_vivo, foto_maquina};
 use relay_observe::panel::views::render_global;
 use relay_observe::pulso::foto::foto;
@@ -387,8 +384,10 @@ fn read_state(gestion: &Path) -> State {
     let open = relay_engine::proyeccion::entregas_abiertas(&inbox);
     // A dev holds a slot while its gate runs or its session runs a turn
     // (the store finds it by the `[request id]` in its title); a store that
-    // cannot answer counts it, fail closed.
-    let store = relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema);
+    // cannot answer counts it, fail closed. No live-run scan here: the slot
+    // rule never judges orphaned turns, so this skips the `ps` spawn (the
+    // photo computes the lines once per refresh for the turn states).
+    let store = Opencode::ruta_del_entorno(&relay_core::entorno::Sistema).map(Opencode::en);
     let live_devs = open
         .iter()
         .filter(|e| {
@@ -436,83 +435,9 @@ fn read_state(gestion: &Path) -> State {
 
 // ---------------------------------------------------------------- token source
 
-/// The opencode token port: totals and message rows from the store,
-/// read-only. A missing store reads blind (the panel then says so).
-struct PuertoOpencode {
-    tienda: Option<relay_harness::sesion::Opencode>,
-}
-
-impl Puerto for PuertoOpencode {
-    fn totales(&self, sid: &str) -> Option<Totales> {
-        let t = self.tienda.as_ref()?.totales_sesion(sid)?;
-        Some(Totales {
-            entrada: t.get("entrada").and_then(Value::as_i64)?,
-            cache: t.get("cache").and_then(Value::as_i64)?,
-            salida: t.get("salida").and_then(Value::as_i64)?,
-        })
-    }
-
-    fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
-        let Some(tienda) = self.tienda.as_ref() else {
-            return Vec::new();
-        };
-        opencode_messages(tienda.ruta(), sid, desde_s.map(|s| (s * 1000.0) as i64))
-            .into_iter()
-            .map(|m| FilaMensaje {
-                id: m.id,
-                ts: m.ts,
-                sesion: m.session,
-                modelo: m.model,
-                entrada: m.input,
-                cache: m.cache,
-                salida: m.output,
-            })
-            .collect()
-    }
-
-    fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
-        false
-    }
-}
-
-/// The claude token port: message rows from `~/.claude/projects`, through
-/// the offset-incremental [`ClaudeReader`]. The reader caches parsed rows,
-/// so a refresh only parses appended bytes.
-struct PuertoClaude {
-    lector: RefCell<ClaudeReader>,
-}
-
-impl Puerto for PuertoClaude {
-    fn totales(&self, _sid: &str) -> Option<Totales> {
-        None
-    }
-
-    fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
-        self.lector
-            .borrow_mut()
-            .mensajes(&BTreeSet::from([sid.to_string()]))
-            .into_iter()
-            // Cursor-incremental like the opencode port: only rows at or
-            // after the cursor are re-read (the `>=` boundary overlaps so
-            // two messages sharing a second never lose one); the cache
-            // dedupes by id downstream.
-            .filter(|m| desde_s.is_none_or(|d| m.ts >= d))
-            .map(|m| FilaMensaje {
-                id: m.id,
-                ts: m.ts,
-                sesion: m.session,
-                modelo: m.model,
-                entrada: m.input,
-                cache: m.cache,
-                salida: m.output,
-            })
-            .collect()
-    }
-
-    fn relevar(&mut self, _buzon: &str, _sid: &str, _cache: i64) -> bool {
-        false
-    }
-}
+// Token totals now live in the shared on-disk store ([`Tienda`]): the panel
+// aggregates them there instead of cloning and sorting the full history on
+// every refresh. See `Pulse::photo`.
 
 // ---------------------------------------------------------------- mailboxes
 
@@ -560,8 +485,10 @@ fn mailbox_ages(
         };
         let fresh = cache.get(&pm).is_some_and(|(m, _)| *m == mtime);
         if !fresh {
+            // Cold read: the panel never imports the legacy files (that
+            // setup belongs to whoever writes the mailbox).
             let rows = mailbox
-                .messages()
+                .messages_frias()
                 .map(|msgs| {
                     msgs.iter()
                         .filter_map(|m| Some((epoca_de(&m.sent)?, m.unread())))
@@ -604,19 +531,18 @@ struct Pulse {
     state: State,
     mailboxes: MailboxCache,
     git: Option<(Instant, Vec<String>)>,
-    claude: Option<(Instant, Value)>,
     prices: Value,
     stuck_min: f64,
     gate_cap_s: f64,
-    puerto_opencode: PuertoOpencode,
-    puerto_claude: PuertoClaude,
-    /// On-disk claude cursor of this gestion (`inbox/.relay/`): a new
-    /// process only parses what grew since the last save.
-    claude_cache: PathBuf,
-    /// Last time the claude cursor was flushed to disk.
-    claude_saved: Option<Instant>,
-    cache_opencode: CacheTokens,
-    cache_claude: CacheTokens,
+    /// Opencode store of this run (`OPENCODE_DB` or the default path).
+    db_opencode: Option<PathBuf>,
+    /// Claude projects root (`~/.claude/projects`).
+    raiz_claude: PathBuf,
+    /// Shared on-disk token totals of this gestion (`inbox/.relay/`): a new
+    /// process only reads the rows past the cursor.
+    tienda: Tienda,
+    /// Last time the totals were flushed to disk.
+    tienda_guardada: Option<Instant>,
 }
 
 /// Provider tariffs for one project: its gestion config, then its repo,
@@ -657,10 +583,10 @@ impl Pulse {
         let config = relay_engine::avisos_real::config_de(&gestion);
         let prices = precios_para(&gestion, repo.as_deref(), home);
         let tails = SOURCES.iter().map(|s| Tail::new(&gestion, *s)).collect();
-        let claude_cache = gestion
+        let tienda_ruta = gestion
             .join("inbox")
             .join(".relay")
-            .join("claude-tokens.json");
+            .join("totales-tokens.json");
         Pulse {
             name,
             gestion,
@@ -670,23 +596,13 @@ impl Pulse {
             state: State::default(),
             mailboxes: HashMap::new(),
             git: None,
-            claude: None,
             prices,
             stuck_min: config.topes.dp_atasco_min,
             gate_cap_s: config.topes.gate_tope_s,
-            puerto_opencode: PuertoOpencode {
-                tienda: relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema),
-            },
-            puerto_claude: PuertoClaude {
-                lector: RefCell::new(ClaudeReader::with_cache(
-                    home.join(".claude/projects"),
-                    &claude_cache,
-                )),
-            },
-            claude_cache,
-            claude_saved: None,
-            cache_opencode: CacheTokens::nuevo(),
-            cache_claude: CacheTokens::nuevo(),
+            db_opencode: Opencode::ruta_del_entorno(&relay_core::entorno::Sistema),
+            raiz_claude: home.join(".claude/projects"),
+            tienda: Tienda::abrir(&tienda_ruta),
+            tienda_guardada: None,
         }
     }
 
@@ -697,15 +613,16 @@ impl Pulse {
             .map_or(&[], |t| t.events.as_slice())
     }
 
-    /// The `claude agents --json` list, cached. A missing binary or
-    /// unparsable output is `Null`, which blinds any claude session
-    /// (fail-closed).
-    fn agentes_claude(&mut self) -> Value {
-        let stale = self
-            .claude
+    /// Reads the `claude agents --json` list into `guardados`: the list is
+    /// global (no gestion owns it), so one refresh computes it once and
+    /// shares it across projects instead of spawning one `claude` per
+    /// project. A missing binary or unparsable output is `Null`, which
+    /// blinds any claude session (fail-closed).
+    fn agentes_claude(guardados: &mut Option<(Instant, Value)>) -> Value {
+        let rancia = guardados
             .as_ref()
             .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(CLAUDE_EVERY_S));
-        if stale {
+        if rancia {
             let lista = Command::new("claude")
                 .args(["agents", "--json"])
                 .stderr(Stdio::null())
@@ -714,9 +631,9 @@ impl Pulse {
                 .filter(|o| o.status.success())
                 .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
                 .unwrap_or(Value::Null);
-            self.claude = Some((Instant::now(), lista));
+            *guardados = Some((Instant::now(), lista));
         }
-        self.claude
+        guardados
             .as_ref()
             .map(|(_, v)| v.clone())
             .unwrap_or(Value::Null)
@@ -745,18 +662,17 @@ impl Pulse {
         self.git.as_ref().map(|(_, l)| l.clone())
     }
 
-    /// Persists the claude cursor and its aggregated rows to this gestion's
-    /// `.relay/` (best effort): the next process only parses what grew.
-    fn flush_claude_cache(&mut self) {
-        self.puerto_claude
-            .lector
-            .borrow_mut()
-            .save(&self.claude_cache);
-        self.claude_saved = Some(Instant::now());
+    /// Persists the token totals to this gestion's `.relay/` (best
+    /// effort): the next process only reads the rows past the cursor.
+    fn guardar_tienda(&mut self) {
+        self.tienda.guardar();
+        self.tienda_guardada = Some(Instant::now());
     }
 
     /// Drains the logs and the state, then derives the native photo.
-    fn photo(&mut self, clock: &Clock) -> Value {
+    /// `ctx` carries the refresh-shared process lists (see
+    /// [`ContextoRefresco`]).
+    fn photo(&mut self, clock: &Clock, ctx: &ContextoRefresco) -> Value {
         let since = clock.since();
         let history = clock.history();
         for tail in &mut self.tails {
@@ -775,9 +691,30 @@ impl Pulse {
             .iter()
             .map(|(buzon, (_, filas))| (buzon.clone(), filas.clone()))
             .collect();
-        let tienda = relay_harness::sesion::Opencode::del_entorno(&relay_core::entorno::Sistema);
-        // The claude list is read once per refresh, not once per session.
-        let agentes = self.agentes_claude();
+        // Session states with one connection and one query: one `estado`
+        // per session (open + probe each) dominates the live budget at
+        // forty sessions across five projects.
+        let tienda = self
+            .db_opencode
+            .clone()
+            .map(|db| Opencode::en(db).con_procesos(ctx.corridas.clone()));
+        let estados: HashMap<String, Estado> = match &tienda {
+            Some(t) => {
+                // The registry below names the sessions; observe exactly
+                // those (unknown sessions read `Muerta` inside `estados`).
+                let inbox = self.gestion.join("inbox");
+                let po = relay_engine::avisos_real::buzon_de_rol(&inbox, "po")
+                    .unwrap_or_else(|| "PO".to_string());
+                let wanted: Vec<String> = session_registry(&self.gestion, &po)
+                    .into_iter()
+                    .filter(|e| e.harness.is_empty() || e.harness == "opencode")
+                    .map(|e| e.sesion)
+                    .collect();
+                t.estados(&wanted)
+            }
+            None => HashMap::new(),
+        };
+        let agentes = ctx.agentes.clone();
         let observar = |harness: &str, sid: &str| -> Option<crate::panel_muestra::Estado> {
             let h = if harness.is_empty() {
                 "opencode"
@@ -787,16 +724,18 @@ impl Pulse {
             match h {
                 "opencode" => {
                     let tienda = tienda.as_ref()?;
-                    match tienda.estado(sid) {
-                        Ok(relay_harness::sesion::Estado::Ocupada) => {
-                            Some(crate::panel_muestra::Estado::Trabajando)
-                        }
-                        Ok(relay_harness::sesion::Estado::Inactiva) => {
-                            Some(crate::panel_muestra::Estado::Ocioso)
-                        }
-                        Ok(relay_harness::sesion::Estado::Muerta) => {
-                            Some(crate::panel_muestra::Estado::Muerto)
-                        }
+                    // The batch covers the registered sessions; a miss (a
+                    // receipt naming a session past the registry snapshot)
+                    // falls back to the single probe, exactly like before.
+                    let estado = estados
+                        .get(sid)
+                        .copied()
+                        .map(Ok)
+                        .unwrap_or_else(|| tienda.estado(sid));
+                    match estado {
+                        Ok(Estado::Ocupada) => Some(crate::panel_muestra::Estado::Trabajando),
+                        Ok(Estado::Inactiva) => Some(crate::panel_muestra::Estado::Ocioso),
+                        Ok(Estado::Muerta) => Some(crate::panel_muestra::Estado::Muerto),
                         Err(_) => None,
                     }
                 }
@@ -812,62 +751,48 @@ impl Pulse {
             &observar,
         );
 
-        // Single token source (TOKENS-FUENTE-UNICA): one reader per harness
-        // behind its port, joined with the session registry. Every window
-        // filters these same rows by time; the samples log is not read.
+        // Single token source (TOKENS-FUENTE-UNICA): the shared on-disk
+        // totals behind the session registry. Every window derives from
+        // the same days plus today's raw rows; the samples log is not read.
         let inbox = self.gestion.join("inbox");
         let po = relay_engine::avisos_real::buzon_de_rol(&inbox, "po")
             .unwrap_or_else(|| "PO".to_string());
-        let registro = session_registry(&self.gestion, &po);
-        let (mut reg_open, mut reg_claude): (Vec<SesionRegistro>, Vec<SesionRegistro>) =
-            (Vec::new(), Vec::new());
-        for entrada in registro {
-            if entrada.harness == "claude" {
-                reg_claude.push(entrada);
-            } else {
-                reg_open.push(entrada);
-            }
-        }
-        let lector_open = LectorTokens {
-            harness: "opencode",
-            puerto: &self.puerto_opencode,
-        };
-        let lector_claude = LectorTokens {
-            harness: "claude",
-            puerto: &self.puerto_claude,
-        };
-        let mut tokens = self.cache_opencode.refrescar(&lector_open, &reg_open);
-        tokens.extend(self.cache_claude.refrescar(&lector_claude, &reg_claude));
-        // Flush the claude cursor at most once a minute in live mode (a
+        let refs: Vec<SesionRef> = session_registry(&self.gestion, &po)
+            .into_iter()
+            .map(|e| SesionRef {
+                sesion: e.sesion,
+                rol: e.rol,
+                buzon: e.buzon,
+                harness: e.harness,
+            })
+            .collect();
+        let db_vacia = PathBuf::from("");
+        // The opencode half probes the store (skipped while its write
+        // counter stays put); the claude half folds the refresh-shared
+        // scan rows and adopts its offsets.
+        self.tienda.refrescar_opencode(
+            self.db_opencode.as_deref().unwrap_or(db_vacia.as_path()),
+            &refs,
+            clock.today,
+            clock.tz,
+            ctx.opencode_quieto,
+        );
+        self.tienda.fijar_claude(ctx.claude_offsets.clone());
+        self.tienda
+            .plegar_claude(&ctx.claude_nuevas, &refs, clock.today, clock.tz);
+        // Flush the totals at most once a minute in live mode (a
         // `--una-vez` run flushes on exit): the next process then only
-        // parses what grew, instead of the whole `~/.claude/projects`.
+        // reads the rows past the cursor.
         if self
-            .claude_saved
+            .tienda_guardada
             .is_none_or(|at| at.elapsed() >= Duration::from_secs(60))
         {
-            self.flush_claude_cache();
+            self.guardar_tienda();
         }
-        tokens.sort_by(|a, b| {
-            let (ta, tb) = (
-                a.get(0).and_then(Value::as_f64).unwrap_or(0.0),
-                b.get(0).and_then(Value::as_f64).unwrap_or(0.0),
-            );
-            ta.partial_cmp(&tb).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        let tienda_ok = self
-            .puerto_opencode
-            .tienda
-            .as_ref()
-            .is_some_and(|t| t.ruta().is_file());
-        let claude_ok = self.puerto_claude.lector.borrow().raiz().is_dir();
-        let tokens_ausente = !(tienda_ok || claude_ok);
-        let tokens_desde = self
-            .cache_opencode
-            .desde_min()
-            .into_iter()
-            .chain(self.cache_claude.desde_min())
-            .reduce(f64::min)
-            .map_or(Value::Null, Value::from);
+        let tokens = self.tienda.pares();
+        let tokens_ausente = !(self.db_opencode.as_deref().is_some_and(|db| db.is_file())
+            || self.raiz_claude.is_dir());
+        let tokens_desde = self.tienda.desde_min().map_or(Value::Null, Value::from);
         let mut dev_metrics = Vec::new();
         for (t, ev) in self.events("metricas") {
             match ev.get("rol").and_then(Value::as_str) {
@@ -1200,24 +1125,165 @@ struct Whole {
     every: f64,
     home: PathBuf,
     factor: u64,
+    /// Cached `claude agents --json` list: global to the refresh, not to
+    /// any project (see [`Pulse::agentes_claude`]).
+    agentes: Option<(Instant, Value)>,
+    /// `PRAGMA data_version` of the opencode store at the last refresh:
+    /// while it stays put, no session grew and the per-session probes are
+    /// skipped (see [`Tienda::refrescar_opencode`]).
+    version_datos: Option<i64>,
+}
+
+/// One refresh shared across projects: the live `opencode run` lines (one
+/// `ps` per refresh, not one per project), the global `claude agents
+/// --json` list (one `claude` per refresh) and the claude tail scan (one
+/// tree walk per refresh, not one per project). [`Pulse::photo`] only
+/// borrows it; [`Whole::refresh`] computes it once.
+struct ContextoRefresco {
+    corridas: Option<Vec<String>>,
+    agentes: Value,
+    /// New claude rows since the merged offsets, shared by every project:
+    /// each store folds only its own sessions (see
+    /// [`Tienda::plegar_claude`]).
+    claude_nuevas: Vec<relay_harness::fuente_tokens::MessageTokens>,
+    /// Offsets after the shared scan, adopted by every store (see
+    /// [`Tienda::fijar_claude`]).
+    claude_offsets: HashMap<String, relay_harness::fuente_tokens::CursorArchivo>,
+    /// The opencode store took no write since the last refresh: sessions
+    /// with a cursor cannot have grown, so only cursor-less sessions are
+    /// probed (see [`Tienda::refrescar_opencode`]).
+    opencode_quieto: bool,
+}
+
+/// One finished project photo with the state the detail needs.
+struct FotoHecha {
+    indice: usize,
+    nombre: String,
+    gestion: String,
+    foto: Value,
+    devs: u64,
+    corriendo: u64,
+    prs: u64,
+    nativo: Value,
+}
+
+/// Builds every project photo in a thread (`std::thread::scope`): projects
+/// never share state, so one slow gestion no longer blocks the rest. Photos
+/// come back in project order. `ctx` is the refresh-shared process lists
+/// (one `ps`, one `claude agents`), borrowed by every thread.
+fn fotos_todos(pulsos: &mut [Pulse], clock: &Clock, ctx: &ContextoRefresco) -> Vec<FotoHecha> {
+    let hechas = Mutex::new(Vec::with_capacity(pulsos.len()));
+    fotos_en(pulsos, clock, ctx, &hechas, 0);
+    let mut v = match hechas.into_inner() {
+        Ok(v) => v,
+        Err(e) => e.into_inner(),
+    };
+    v.sort_by_key(|h| h.indice);
+    v
+}
+
+/// Recursive half-split behind one scope per level: the halves are disjoint
+/// borrows, so no `unsafe` is needed to lend each thread its own projects.
+fn fotos_en(
+    pulsos: &mut [Pulse],
+    clock: &Clock,
+    ctx: &ContextoRefresco,
+    hechas: &Mutex<Vec<FotoHecha>>,
+    base: usize,
+) {
+    if pulsos.len() <= 1 {
+        for (i, p) in pulsos.iter_mut().enumerate() {
+            let nativo = p.photo(clock, ctx);
+            if let Ok(mut g) = hechas.lock() {
+                g.push(FotoHecha {
+                    indice: base + i,
+                    nombre: p.name.clone(),
+                    gestion: p.gestion.to_string_lossy().to_string(),
+                    foto: base_photo(&nativo),
+                    devs: p.state.live_devs,
+                    corriendo: p.state.running,
+                    prs: p.state.waiting_prs,
+                    nativo,
+                });
+            }
+        }
+        return;
+    }
+    let mitad = pulsos.len() / 2;
+    let (izquierda, derecha) = pulsos.split_at_mut(mitad);
+    std::thread::scope(|s| {
+        s.spawn(|| fotos_en(izquierda, clock, ctx, hechas, base));
+        s.spawn(|| fotos_en(derecha, clock, ctx, hechas, base + mitad));
+    });
 }
 
 impl Whole {
     fn refresh(&mut self, clock: &Clock) -> Value {
         let before = cpu_ms();
-        let mut details = Vec::new();
+        // One `ps`, one `claude agents` and one claude tree walk per
+        // refresh, shared by every project: all three are global, and the
+        // per-project spawns and walks (five of each) dominate the live
+        // budget once the token history is on disk.
+        let ctx = {
+            // One claude tree walk per refresh: the base offsets merge every
+            // project's map (per-file minimum; a file missing in any store
+            // reads from zero, so a fresh store never misses history and a
+            // new file is seen by everyone). Each store adopts the advanced
+            // offsets and folds only its own sessions; its cursor still
+            // dedupes the boundary, so the shared scan never double counts.
+            let raiz_claude = self.home.join(".claude/projects");
+            let mut base: HashMap<String, relay_harness::fuente_tokens::CursorArchivo> =
+                HashMap::new();
+            let mut vistos: HashMap<String, usize> = HashMap::new();
+            for p in &self.pulses {
+                for (ruta, cursor) in p.tienda.offsets_claude() {
+                    let entra = base
+                        .get(&ruta)
+                        .is_none_or(|actual| cursor.bytes_vistos() < actual.bytes_vistos());
+                    if entra {
+                        base.insert(ruta.clone(), cursor.clone());
+                    }
+                    *vistos.entry(ruta).or_insert(0) += 1;
+                }
+            }
+            let n = self.pulses.len();
+            base.retain(|ruta, _| vistos.get(ruta).is_some_and(|&c| c == n));
+            let claude_nuevas = if raiz_claude.is_dir() && !self.pulses.is_empty() {
+                relay_harness::fuente_tokens::claude_nuevas(&raiz_claude, &mut base)
+            } else {
+                Vec::new()
+            };
+            // One store-version probe per refresh: while the counter stays
+            // put, no session grew and the per-session probes are skipped.
+            let db_ruta = Opencode::ruta_del_entorno(&relay_core::entorno::Sistema);
+            let version = db_ruta
+                .as_deref()
+                .and_then(relay_harness::fuente_tokens::version_datos);
+            let opencode_quieto = version.is_some_and(|v| self.version_datos == Some(v));
+            if !opencode_quieto {
+                self.version_datos = version;
+            }
+            ContextoRefresco {
+                corridas: relay_harness::sesion::corridas_vivas(),
+                agentes: Pulse::agentes_claude(&mut self.agentes),
+                claude_nuevas,
+                claude_offsets: base,
+                opencode_quieto,
+            }
+        };
+        let hechas = fotos_todos(&mut self.pulses, clock, &ctx);
+        let mut details = Vec::with_capacity(hechas.len());
         let mut factor_max = 1;
-        for p in &mut self.pulses {
-            let native = p.photo(clock);
-            factor_max = factor_max.max(factor(&native));
+        for h in &hechas {
+            factor_max = factor_max.max(factor(&h.nativo));
             details.push(json!({
-                "nombre": p.name,
-                "gestion": p.gestion.to_string_lossy(),
-                "foto": live_photo(base_photo(&native), p.state.live_devs, p.state.running),
-                "tokens": native.get("tokens").cloned().unwrap_or(json!({})),
-                "tope": factor(&native),
-                "sesiones": native.get("sesiones").cloned().unwrap_or(Value::Null),
-                "prs": p.state.waiting_prs,
+                "nombre": h.nombre,
+                "gestion": h.gestion,
+                "foto": live_photo(h.foto.clone(), h.devs, h.corriendo),
+                "tokens": h.nativo.get("tokens").cloned().unwrap_or(json!({})),
+                "tope": factor(&h.nativo),
+                "sesiones": h.nativo.get("sesiones").cloned().unwrap_or(Value::Null),
+                "prs": h.prs,
             }));
         }
         self.factor = factor_max;
@@ -1421,6 +1487,8 @@ pub fn run(args: &[String]) -> i32 {
         every: a.every,
         home: home.clone(),
         factor: 1,
+        agentes: None,
+        version_datos: None,
     };
     loop {
         let clock = Clock::at(relay_core::entorno::epoch_now(), tz);
@@ -1439,7 +1507,7 @@ pub fn run(args: &[String]) -> i32 {
         done += 1;
         if limit.is_some_and(|l| done >= l) {
             for p in &mut view.pulses {
-                p.flush_claude_cache();
+                p.guardar_tienda();
             }
             return 0;
         }
@@ -1526,11 +1594,11 @@ mod tests {
         assert_eq!(epoca_de("2026-12-08 20:30:05 -0300"), Some(1_796_772_605.0));
     }
 
-    /// The claude port honors the incremental cursor (TOKENS-FUENTE-UNICA):
-    /// only rows at or after `desde_s` come back, so a refresh re-reads the
-    /// boundary instead of the whole history; the cache dedupes by id.
+    /// The shared store honors the claude cursor (TOKENS-FUENTE-UNICA):
+    /// only appended bytes are parsed, so a refresh re-reads the boundary
+    /// instead of the whole history; the cursor dedupes by id.
     #[test]
-    fn claude_port_passes_the_cursor() {
+    fn claude_store_passes_the_cursor() {
         let dir = tempfile::tempdir().expect("tempdir");
         let raiz = dir.path().join("projects");
         std::fs::create_dir_all(raiz.join("proj")).expect("mkdir");
@@ -1542,8 +1610,9 @@ mod tests {
                  \"output_tokens\":2}}}}}}\n"
             )
         };
+        let ruta = raiz.join("proj").join("sesion.jsonl");
         std::fs::write(
-            raiz.join("proj").join("sesion.jsonl"),
+            &ruta,
             format!(
                 "{}{}",
                 fila("u1", "2026-12-05T10:10:27.000Z"),
@@ -1551,14 +1620,33 @@ mod tests {
             ),
         )
         .expect("write");
-        let puerto = PuertoClaude {
-            lector: RefCell::new(ClaudeReader::en(&raiz)),
-        };
-        assert_eq!(puerto.mensajes("ses-c", None).len(), 2);
-        let t2 = puerto.mensajes("ses-c", None)[1].ts;
-        // The boundary row overlaps (`>=`); past it nothing comes back.
-        assert_eq!(puerto.mensajes("ses-c", Some(t2)).len(), 1);
-        assert!(puerto.mensajes("ses-c", Some(t2 + 1.0)).is_empty());
+        let db_vacia = dir.path().join("falta.db");
+        let tienda_ruta = dir.path().join("totales.json");
+        let refs = vec![SesionRef {
+            sesion: "ses-c".to_string(),
+            rol: "pm".to_string(),
+            buzon: Some("PM-a".to_string()),
+            harness: "claude".to_string(),
+        }];
+        // Far-future today: both rows aggregate into one past-day bucket.
+        let hoy = 4_000_000_000.0;
+        let mut tienda = Tienda::abrir(&tienda_ruta);
+        tienda.refrescar(&db_vacia, &raiz, &refs, hoy, 0.0);
+        assert_eq!(tienda.pares().len(), 1);
+        let total = tienda.totales_sesion("claude", "ses-c").expect("totals");
+        assert_eq!((total.entrada, total.cache, total.salida), (2, 0, 4));
+        // An appended row is picked up; the old rows are not re-counted.
+        use std::io::Write as _;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&ruta)
+            .expect("append");
+        write!(f, "{}", fila("u3", "2026-12-05T10:12:27.000Z")).expect("write");
+        drop(f);
+        tienda.refrescar(&db_vacia, &raiz, &refs, hoy, 0.0);
+        assert_eq!(tienda.pares().len(), 1);
+        let total = tienda.totales_sesion("claude", "ses-c").expect("totals");
+        assert_eq!((total.entrada, total.cache, total.salida), (3, 0, 6));
     }
 
     #[test]
@@ -1598,7 +1686,7 @@ mod tests {
         .expect("registrar");
         drop(base);
         let reg = session_registry(gestion, "PO");
-        let clave = |e: &SesionRegistro| {
+        let clave = |e: &relay_observe::metricas::despliegue::SesionRegistro| {
             (
                 e.sesion.clone(),
                 e.rol.clone(),

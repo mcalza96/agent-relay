@@ -146,6 +146,26 @@ pub trait Puerto {
         let _ = (sid, desde_s);
         Vec::new()
     }
+
+    /// `(input, cache, output)` of `sid` inside `[desde_s, hasta_s]` for one
+    /// window (m4 reads per-session totals, never the rows). `None` without
+    /// a single window row (blind, never zero). The default sums
+    /// [`Self::mensajes`], so fake ports keep their numbers; store-backed
+    /// ports answer from their totals instead of re-reading the rows.
+    fn totales_ventana(&self, sid: &str, desde_s: f64, hasta_s: f64) -> Option<(i64, i64, i64)> {
+        let mut trio = (0i64, 0i64, 0i64);
+        let mut filas = 0u32;
+        for m in self.mensajes(sid, Some(desde_s)) {
+            if m.ts > hasta_s {
+                continue;
+            }
+            trio.0 += m.entrada;
+            trio.1 += m.cache;
+            trio.2 += m.salida;
+            filas += 1;
+        }
+        (filas > 0).then_some(trio)
+    }
 }
 
 /// Contexto de una pasada del muestreador.

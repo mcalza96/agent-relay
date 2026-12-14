@@ -10,7 +10,7 @@
 //! per-mailbox `<pm>.avisos.db` counter and the `.md.seq` sidecar are gone).
 //! Mailboxes without legacy files seed nothing and create nothing.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use crate::format::is_valid_name;
@@ -116,11 +116,11 @@ pub(crate) fn ensure(root: &Path, buzon: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Imports every legacy mailbox once (the listing door: archive-only
-/// mailboxes live only in `archivo/`, so per-mailbox seeding on read can
-/// never discover them; `mailboxes()` calls this before listing).
-pub(crate) fn ensure_all(root: &Path) -> Result<(), Error> {
-    let mut names = std::collections::BTreeSet::new();
+/// Legacy mailbox names for the listing door: live `<buzon>.md` views plus
+/// archive-only mailboxes (which live only in `archivo/`). Pure directory
+/// scan: never imports, never writes.
+pub(crate) fn nombres_legado(root: &Path) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.flatten() {
             if !entry.path().is_file() {
@@ -140,10 +140,7 @@ pub(crate) fn ensure_all(root: &Path) -> Result<(), Error> {
             }
         }
     }
-    for pm in names {
-        ensure(root, &pm)?;
-    }
-    Ok(())
+    names
 }
 
 #[cfg(test)]

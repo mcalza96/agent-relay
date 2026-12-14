@@ -305,3 +305,75 @@ fn claude_cursor_rereads_a_rotated_file() {
     assert_eq!(filas.len(), 1, "{filas:?}");
     assert_eq!(filas[0].id, "u3");
 }
+
+/// The typed fetch names the same rows as the JSON reader, without the
+/// payload: one row per message with its model and trio.
+#[test]
+fn tipadas_match_the_json_reader_without_the_payload() {
+    use relay_harness::fuente_tokens::{opencode_lote, opencode_tipadas};
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("opencode.db");
+    seed_opencode(&db);
+    let base =
+        rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let tipadas = opencode_tipadas(&base, "ses-pm", None);
+    let json = opencode_messages(&db, "ses-pm", None);
+    assert_eq!(tipadas.len(), json.len(), "{tipadas:?}");
+    for (t, j) in tipadas.iter().zip(json.iter()) {
+        assert_eq!(t.id, j.id);
+        assert_eq!(t.ts, j.ts);
+        assert_eq!(t.modelo, j.model);
+        assert_eq!((t.entrada, t.cache, t.salida), (j.input, j.cache, j.output));
+    }
+    // New-table sessions answer too.
+    assert_eq!(opencode_tipadas(&base, "ses-nueva", None).len(), 1);
+    // The cursor re-read overlaps the boundary; the caller dedupes by id.
+    let resto = opencode_tipadas(&base, "ses-pm", Some(1_000_000_100_000));
+    assert_eq!(resto.len(), 1, "{resto:?}");
+    assert!(opencode_tipadas(&base, "ses-nadie", None).is_empty());
+    // One connection serves every session of a refresh.
+    let lote = opencode_lote(
+        &db,
+        &[
+            ("ses-pm".to_string(), None),
+            ("ses-nueva".to_string(), None),
+            ("ses-nadie".to_string(), None),
+        ],
+    );
+    assert_eq!(lote["ses-pm"].len(), 2, "{lote:?}");
+    assert_eq!(lote["ses-nueva"].len(), 1, "{lote:?}");
+    assert!(lote["ses-nadie"].is_empty());
+    assert!(opencode_lote(
+        &dir.path().join("falta.db"),
+        &[("ses-pm".to_string(), None)]
+    )
+    .is_empty());
+}
+
+/// The window sum is exact per session: only matching rows ever leave
+/// SQLite, and an empty window reads blind (never zero).
+#[test]
+fn suma_ventana_is_exact_per_session() {
+    use relay_harness::fuente_tokens::suma_ventana;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("opencode.db");
+    seed_opencode(&db);
+    // Both old rows in full, only the second in a narrow window, none
+    // outside: (10,90,5) + (20,80,6) vs (20,80,6).
+    assert_eq!(
+        suma_ventana(&db, "ses-pm", 0, 2_000_000_000_000),
+        Some((30, 170, 11))
+    );
+    assert_eq!(
+        suma_ventana(&db, "ses-pm", 1_000_000_100_000, 2_000_000_000_000),
+        Some((20, 80, 6))
+    );
+    assert_eq!(suma_ventana(&db, "ses-pm", 0, 999), None);
+    assert_eq!(suma_ventana(&db, "ses-nadie", 0, 2_000_000_000_000), None);
+    assert_eq!(
+        suma_ventana(&db, "ses-nueva", 0, 2_000_000_000_000),
+        Some((7, 40, 3))
+    );
+    assert!(suma_ventana(&dir.path().join("falta.db"), "ses-pm", 0, 1).is_none());
+}
