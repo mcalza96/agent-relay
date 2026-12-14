@@ -84,7 +84,7 @@ pub fn rechazar(origen: Option<&str>, destino: Option<&str>) -> Option<String> {
     if let Some(e) = origen {
         if TERMINALES.contains(&relay_log::consultas::normalizar(e)) {
             return Some(format!(
-                "el recibo está en «{e}»: solo se actualizan recibos abiertos"
+                "el recibo está en «{e}»: solo se actualizan recibos abiertos; para entregar un commit existente usa `entregar --pedido <vigente> --commit <sha>`"
             ));
         }
         if e == "delivered" && destino.is_some_and(|d| SIN_REGRESO.contains(&d)) {
