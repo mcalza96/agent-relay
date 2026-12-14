@@ -581,3 +581,26 @@ fn session_with_two_models_yields_two_rows() {
     let dos = filas.iter().find(|f| f["modelo"] == "m-dos").unwrap();
     assert_eq!(dos["hoy"]["tokens"], 20);
 }
+
+// PANEL-SIN-DATO-HONESTO: every emitted row carries its blind reason —
+// explicit null when the store was read. The panel only renders `ciego`
+// for rows whose reason says the source never delivered.
+#[test]
+fn filas_emitidas_llevan_razon_nula_cuando_la_fuente_se_leyo() {
+    let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
+    let mut p = base(ahora, hoy);
+    p["precios"] = json!({"m-x": {"entrada": 1.0, "cache": 0.5, "salida": 2.0}});
+    p["tokens_ausente"] = json!(false);
+    p["tokens_desde"] = json!(hoy);
+    p["tokens"] = json!([[
+        1_007_000.0,
+        fila_tokens("pm", Some("PM-a"), Some("m-x"), 10, 0, 0)
+    ],]);
+    let s = tokens::seccion_tokens(&p);
+    let filas = s["roles"].as_array().unwrap();
+    assert_eq!(filas.len(), 1, "{filas:?}");
+    for f in filas {
+        assert_eq!(f.get("razon"), Some(&Value::Null), "{f:?}");
+        assert_eq!(f["ciego"], false, "{f:?}");
+    }
+}
