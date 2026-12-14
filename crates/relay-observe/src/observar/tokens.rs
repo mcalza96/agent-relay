@@ -132,6 +132,21 @@ pub struct FilaMensaje {
     pub salida: i64,
 }
 
+/// Per-session turn summary for measure 8 (TURNOS-AGRUPADOS): how many
+/// assistant turns the harness store holds for one session, the context of
+/// the first and the last turn, and the total tool calls across turns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResumenTurnos {
+    /// Assistant turns in the store (`0` when none names this session).
+    pub turnos: usize,
+    /// Context of the first turn (`None` when the store names none).
+    pub contexto_inicial: Option<i64>,
+    /// Context of the last turn (`None` when the store names none).
+    pub contexto_final: Option<i64>,
+    /// Tool calls across every turn.
+    pub llamadas: usize,
+}
+
 /// Puerto del harness para el muestreo: totales y relevo llegan inyectados;
 /// el núcleo no nombra harnesses ni abre bases ni lanza procesos.
 pub trait Puerto {
@@ -186,6 +201,14 @@ pub trait Puerto {
             }
         }
         vistos.into_iter().collect()
+    }
+
+    /// Turn summary of `sid` for measure 8 (TURNOS-AGRUPADOS): turns and
+    /// their first/last context straight from the harness store. `None`
+    /// without a single turn row (blind, never zero). The default answers
+    /// none, so ports without turn detail keep compiling and read blind.
+    fn resumen_turnos(&self, _sid: &str) -> Option<ResumenTurnos> {
+        None
     }
 }
 

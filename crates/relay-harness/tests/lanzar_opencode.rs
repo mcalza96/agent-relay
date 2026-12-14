@@ -15,7 +15,35 @@ fn a_plain_request_runs_with_its_title_and_json_output() {
     let cmd = LanzarOpencode.comando(&a).unwrap();
     assert_eq!(
         cmd,
-        ["oc", "run", "--title", "dev T [P]", "--format", "json"]
+        [
+            "env",
+            "OPENCODE_CONFIG_CONTENT={\"compaction\":{\"buffer\":100000}}",
+            "oc",
+            "run",
+            "--title",
+            "dev T [P]",
+            "--format",
+            "json"
+        ]
+    );
+}
+
+/// TURNOS-AGRUPADOS: the compaction buffer rides the launch env as a merge
+/// override (~100k of usable conversation), never as a replacement config.
+#[test]
+fn a_plain_request_compacts_around_100k_tokens() {
+    use relay_harness::lanzar_opencode::config_compactacion;
+    let config: serde_json::Value = serde_json::from_str(&config_compactacion()).unwrap();
+    assert_eq!(config["compaction"]["buffer"], 100000);
+    let a = Arranque {
+        binario: "oc",
+        titulo: "t",
+        ..Default::default()
+    };
+    let cmd = LanzarOpencode.comando(&a).unwrap();
+    assert!(
+        cmd[1].starts_with("OPENCODE_CONFIG_CONTENT="),
+        "the compaction override travels in the env, not in a prompt: {cmd:?}"
     );
 }
 
@@ -59,7 +87,7 @@ fn claude_runs_in_background_with_the_guard_hook_and_its_mailbox() {
     };
     let cmd = c.comando(&a).unwrap();
     assert_eq!(&cmd[..5], ["claude", "--bg", "-n", "dev T", "--settings"]);
-    assert_eq!(&cmd[6..], ["--model", "opus"]);
+    assert_eq!(&cmd[6..], ["--autocompact", "100k", "--model", "opus"]);
     let ajustes: serde_json::Value = serde_json::from_str(&cmd[5]).unwrap();
     assert_eq!(ajustes["env"]["AGENT_RELAY_BUZON"], "PM-x");
     assert!(ajustes["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
