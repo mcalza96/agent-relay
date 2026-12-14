@@ -18,6 +18,8 @@ pub struct Revision<'a> {
     pub id: &'a str,
     pub veredicto: &'a str,
     pub motivo: &'a str,
+    /// Closed `--causa` of a `devuelve` (METRICAS-POR-PR); empty for `ok`.
+    pub causa: &'a str,
     /// `AGENT_RELAY_BUZON` of the reviewer.
     pub por: &'a str,
     pub git: &'a dyn Git,
@@ -56,6 +58,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         r.id,
         r.veredicto,
         r.motivo,
+        r.causa,
         r.por,
         texto(&entry, "pm"),
         &po,
@@ -72,6 +75,13 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
     ));
     let mut cambio = Map::new();
     cambio.insert("revision".into(), revision.clone());
+    if r.veredicto == "devuelve" {
+        // The closed cause rides on the receipt top level (like `descartar`):
+        // `motivo_doc` reads `causa` there, so the typed `Devuelto` event a
+        // later supersede derives carries it. The free-text motive stays
+        // inside the revision only.
+        cambio.insert("causa".into(), json!(r.causa.trim()));
+    }
     let escrito = recibo_escritor::actualizar(
         r.root,
         r.id,
@@ -94,6 +104,7 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
             respuesta.ticket.clone().unwrap_or_default(),
             texto(&revision, "motivo").unwrap_or_default()
         );
+        fila["causa"] = revision["causa"].clone();
         return Ok(Hecho {
             fila,
             marcar: Some(marcar),

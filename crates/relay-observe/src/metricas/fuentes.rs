@@ -42,13 +42,17 @@ impl Gate {
 /// request id, the event kind, its parsed instant and, for `Descartado`,
 /// the recorded reason. `reason` comes from the typed payload
 /// (`datos.<kind>.motivo`, falling back to a flat `datos.motivo`); it is
-/// `None` when the row carries none, never invented.
+/// `None` when the row carries none, never invented. `sesion` is the owning
+/// session of an `Arrancado` row and `pr` the PR number of a `PrAbierta`
+/// row (`None` for every other kind): what measures 2 and 4 attribute with.
 #[derive(Debug, Clone)]
 pub struct TypedEvent {
     pub request: String,
     pub kind: String,
     pub ts: Option<Ts>,
     pub reason: Option<String>,
+    pub sesion: Option<String>,
+    pub pr: Option<i64>,
 }
 
 /// Everything all the measures read.
@@ -66,13 +70,19 @@ pub struct Fuentes {
     pub rollback: usize,
     pub head: Option<String>,
     pub cambios: Vec<(Option<Ts>, String)>,
-    /// Typed cycle events (`Lanzado` … `Cerrado`, `Descartado`) read from
-    /// `inbox/.relay/eventos.db`; empty when the database is absent.
+    /// Typed cycle events (`Lanzado` … `Cerrado`, `Devuelto`, `Descartado`)
+    /// read from `inbox/.relay/eventos.db`; empty when the database is absent.
     pub typed_events: Vec<TypedEvent>,
     /// Whether `eventos.db` existed and answered the typed-events query.
     /// Distinguishes "no database" from "database without rows", so both
     /// measures can say exactly why they have no data.
     pub typed_events_db: bool,
+    /// Session-registry harness by session id (`sesiones` table): which
+    /// harness owns each dev session. Empty without a readable database.
+    pub sesiones_harness: BTreeMap<String, String>,
+    /// Token-sample deltas of `.sesiones/tokens.jsonl` (PO/PM sampler rows).
+    /// Empty without the file or without complete rows; never estimated.
+    pub muestras: Vec<MuestraTokens>,
 }
 
 /// Python truthiness of an optional JSON value.
@@ -284,9 +294,10 @@ fn leer_commits(
     tiempos
 }
 
-/// Event kinds of the request cycle plus the discard fact: the only
-/// `eventos.tipo` values measures 1 (stages) and 7 (relaunches) read.
-pub const TYPED_EVENT_KINDS: [&str; 10] = [
+/// Event kinds of the request cycle, the return fact and the discard fact:
+/// the only `eventos.tipo` values measures 1 (stages), 2 (rounds) and 7
+/// (relaunches) read.
+pub const TYPED_EVENT_KINDS: [&str; 11] = [
     "Lanzado",
     "Arrancado",
     "Entregado",
@@ -296,6 +307,7 @@ pub const TYPED_EVENT_KINDS: [&str; 10] = [
     "EncoladaMerge",
     "GateTerminado",
     "Cerrado",
+    "Devuelto",
     "Descartado",
 ];
 
@@ -309,6 +321,39 @@ fn reason_of(datos: &Value, kind: &str) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+/// Owning session recorded in a typed payload (`datos.<kind>.sesion`, the
+/// shape `Arrancado` stores). `None` for kinds without one, never invented.
+fn sesion_of(datos: &Value, kind: &str) -> Option<String> {
+    datos
+        .get(kind)
+        .and_then(|inner| inner.get("sesion"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// PR number recorded in a typed payload (`datos.<kind>.pr`, the shape
+/// `PrAbierta` stores). `None` for kinds without one, never invented.
+fn pr_of(datos: &Value, kind: &str) -> Option<i64> {
+    datos
+        .get(kind)
+        .and_then(|inner| inner.get("pr"))
+        .and_then(Value::as_i64)
+}
+
+/// One token-sample delta of `.sesiones/tokens.jsonl` (METRICAS-POR-PR):
+/// the per-sample `tokens` delta the sampler wrote, with its role. Rows
+/// without a complete delta never count (never estimated).
+#[derive(Debug, Clone)]
+pub struct MuestraTokens {
+    pub ts: Option<Ts>,
+    pub rol: String,
+    pub harness: String,
+    pub entrada: i64,
+    pub salida: i64,
+    pub cache: i64,
 }
 
 /// Reads the typed cycle events from `inbox/.relay/eventos.db` without
@@ -350,6 +395,8 @@ fn read_typed_events(gestion: &Path) -> (Vec<TypedEvent>, bool) {
         };
         let datos: Value = serde_json::from_str(&datos_text).unwrap_or(Value::Null);
         events.push(TypedEvent {
+            sesion: sesion_of(&datos, &kind),
+            pr: pr_of(&datos, &kind),
             reason: reason_of(&datos, &kind),
             ts: Ts::parse(&ts_text),
             request,
@@ -357,6 +404,72 @@ fn read_typed_events(gestion: &Path) -> (Vec<TypedEvent>, bool) {
         });
     }
     (events, true)
+}
+
+/// Session-registry harness by session id, read-only over `eventos.db`
+/// (`sesiones` table). An unreadable or absent database reads empty: the
+/// caller then says `sin dato`, it never estimates.
+fn leer_sesiones_harness(gestion: &Path) -> BTreeMap<String, String> {
+    let inbox = gestion.join("inbox");
+    let Some(base) = relay_log::connect_if_present(&relay_log::ruta_db(&inbox)) else {
+        return BTreeMap::new();
+    };
+    relay_log::consultas::sesiones(&base)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| {
+            let sesion = v
+                .get("sesion")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())?;
+            let harness = v
+                .get("harness")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            Some((sesion.to_string(), harness))
+        })
+        .collect()
+}
+
+/// Token-sample deltas of `.sesiones/tokens.jsonl` (METRICAS-POR-PR): one
+/// entry per sampler row with a complete `tokens` delta. A missing file or
+/// a row without integer `entrada`/`salida`/`cache` reads as no sample
+/// (never zero, never estimated).
+fn leer_muestras(gestion: &Path) -> Vec<MuestraTokens> {
+    let texto =
+        std::fs::read_to_string(gestion.join(".sesiones").join("tokens.jsonl")).unwrap_or_default();
+    let mut out = Vec::new();
+    for linea in texto.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(linea) else {
+            continue;
+        };
+        let tokens = v.get("tokens").unwrap_or(&Value::Null);
+        let (Some(entrada), Some(salida), Some(cache)) = (
+            tokens.get("entrada").and_then(Value::as_i64),
+            tokens.get("salida").and_then(Value::as_i64),
+            tokens.get("cache").and_then(Value::as_i64),
+        ) else {
+            continue;
+        };
+        out.push(MuestraTokens {
+            ts: v.get("ts").and_then(Ts::de_valor),
+            rol: v
+                .get("rol")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            harness: v
+                .get("harness")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            entrada,
+            salida,
+            cache,
+        });
+    }
+    out
 }
 
 impl Fuentes {
@@ -395,6 +508,8 @@ impl Fuentes {
         Fuentes {
             typed_events,
             typed_events_db,
+            sesiones_harness: leer_sesiones_harness(gestion),
+            muestras: leer_muestras(gestion),
             gestion: gestion.to_path_buf(),
             altas: leer_altas(git, gestion, v),
             merges: rep
@@ -413,5 +528,30 @@ impl Fuentes {
             entregas,
             repo,
         }
+    }
+
+    /// PR number owning `pedido` (METRICAS-POR-PR): the direct `PrAbierta`
+    /// event first (a retry pedido names its own PR), else the ticket prefix
+    /// when every merge of that ticket names one single PR. `None` when the
+    /// pedido names no PR and its ticket stays unattributed: the caller then
+    /// says `sin dato`, it never estimates.
+    pub fn pr_de_pedido(&self, pedido: &str) -> Option<i64> {
+        if let Some(pr) = self
+            .typed_events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "PrAbierta" && e.request == pedido)
+            .and_then(|e| e.pr)
+        {
+            return Some(pr);
+        }
+        let ticket = pedido.split("--").next().filter(|t| !t.is_empty())?;
+        let mut prs = BTreeSet::new();
+        for m in &self.merges {
+            if m.ticket.as_deref() == Some(ticket) {
+                prs.insert(m.pr);
+            }
+        }
+        (prs.len() == 1).then(|| prs.into_iter().next()).flatten()
     }
 }

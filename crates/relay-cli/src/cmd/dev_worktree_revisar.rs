@@ -1,5 +1,6 @@
-//! `relay dev_worktree revisar <id> ok|devuelve [--motivo M] [--root R]
-//! [--completo]`: the PM/PO verdict, native.
+//! `relay dev_worktree revisar <id> ok|devuelve [--motivo M] [--causa C] [--root R]
+//! [--completo]`: the PM/PO verdict, native. `devuelve` exige `--motivo` y
+//! `--causa` de la lista cerrada (`relay_log::REVISION_CAUSES`).
 
 use crate::args::{flag, flag_present};
 use relay_engine::revisar_aplicar::{revisar, Revision};
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// `args` start at `revisar`.
 pub fn run(args: &[String]) -> i32 {
-    let con_valor = ["--motivo", "--root"];
+    let con_valor = ["--motivo", "--causa", "--root"];
     let posicionales: Vec<&str> = args
         .iter()
         .enumerate()
@@ -23,12 +24,20 @@ pub fn run(args: &[String]) -> i32 {
         [id, veredicto] => (flag(args, "--root"), id, veredicto),
         [raiz, id, veredicto] => (Some(raiz), id, veredicto),
         _ => {
-            eprintln!("uso: relay dev_worktree revisar <id> ok|devuelve [--motivo M] [--root R]");
+            eprintln!(
+                "uso: relay dev_worktree revisar <id> ok|devuelve [--motivo M] [--causa {}] [--root R]",
+                relay_log::revision_choice_syntax()
+            );
             return 2;
         }
     };
     if !matches!(veredicto, "ok" | "devuelve") {
         eprintln!("error: veredicto debe ser ok o devuelve");
+        return 2;
+    }
+    let causa = flag(args, "--causa").unwrap_or_default();
+    if veredicto == "devuelve" && relay_log::parse_revision_cause(causa.trim()).is_none() {
+        eprintln!("error: {}", relay_log::review_usage());
         return 2;
     }
     let root = match raiz {
@@ -43,6 +52,7 @@ pub fn run(args: &[String]) -> i32 {
         id,
         veredicto,
         motivo: flag(args, "--motivo").unwrap_or_default(),
+        causa: causa.trim(),
         por: buzon.trim(),
         git: &GitCli,
         forja: &GhCli,

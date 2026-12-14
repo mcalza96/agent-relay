@@ -147,11 +147,14 @@ impl Informe {
         format!(
             "# Métricas sinceras — {}\n\n- Comando: `{}`\n- Ventana: {}\n- Repo: `{}`\n\n{}\n\n\
              Regla: cada métrica declara fuente y denominador; lo que no está registrado se dice \
-             `sin dato`, nunca se estima. El punto 4 se agrega cuando TOKENS-SIN-HUECO mergee en main.\n",
+             `sin dato`, nunca se estima.\n",
             self.ventana.fin.fecha(),
             self.comando,
             self.ventana.texto(),
-            self.repo.as_ref().map_or_else(|| format!("{SIN}: repo de la gestión"), |r| r.display().to_string()),
+            self.repo.as_ref().map_or_else(
+                || format!("{SIN}: repo de la gestión"),
+                |r| r.display().to_string()
+            ),
             self.tabla()
         )
     }
@@ -170,7 +173,9 @@ impl Informe {
     }
 }
 
-/// Measures a management. Single injection point for tests.
+/// Measures a management. Single injection point for tests. The token
+/// reader comes from the harness adapter of the caller (the core only sums
+/// and attributes); `None` leaves measure 4 without a reader.
 pub fn medir(
     gestion: &Path,
     dias: i64,
@@ -178,6 +183,7 @@ pub fn medir(
     git: &dyn Git,
     gh: &dyn Gh,
     skill_root: Option<&Path>,
+    lector: Option<despliegue::LectorTokens>,
 ) -> Informe {
     let ventana = Ventana::nueva(dias, ahora);
     let f = Fuentes::reunir(gestion, None, &ventana, git, gh);
@@ -185,7 +191,7 @@ pub fn medir(
         medidas::m1_lead_time(&f, &ventana),
         medidas::m2_rondas(&f, &ventana),
         medidas::m3_rojos(&f, &ventana),
-        despliegue::m4_costo(&f, &ventana),
+        despliegue::m4_costo(&f, &ventana, lector),
     ];
     medidas.extend(despliegue::m5_despliegue(&f, &ventana, skill_root));
     medidas.push(despliegue::m6_decisiones(&f, &ventana));

@@ -10,9 +10,10 @@ use serde_json::Value;
 /// Review verdicts (`_VEREDICTOS`).
 pub const VEREDICTOS: [&str; 2] = ["ok", "devuelve"];
 
-/// Validates the `revisar` verdict and motive: unknown verdicts and a
-/// `devuelve` without motive are refused with the recipe.
-pub fn validar(veredicto: &str, motivo: &str) -> Result<(), String> {
+/// Validates the `revisar` verdict, motive and cause: unknown verdicts, a
+/// `devuelve` without motive and a `devuelve` without a closed cause are
+/// refused with the recipe. `ok` ignores the cause.
+pub fn validar(veredicto: &str, motivo: &str, causa: &str) -> Result<(), String> {
     if !VEREDICTOS.contains(&veredicto) {
         return Err(format!(
             "veredicto «{veredicto}» desconocido; usa: {}",
@@ -21,6 +22,12 @@ pub fn validar(veredicto: &str, motivo: &str) -> Result<(), String> {
     }
     if veredicto == "devuelve" && motivo.trim().is_empty() {
         return Err("revisar devuelve exige --motivo con el porqué".to_string());
+    }
+    if veredicto == "devuelve" && relay_log::parse_revision_cause(causa.trim()).is_none() {
+        return Err(format!(
+            "revisar devuelve exige --causa de la lista cerrada; usa: {}",
+            relay_log::revision_choice_syntax()
+        ));
     }
     Ok(())
 }
@@ -107,12 +114,15 @@ pub struct RevisionLista {
 
 /// `request.review` as a direct call: validates and authorizes a
 /// `revisar` call over the gathered receipt and launch record. `Err`
-/// carries the recipe the caller surfaces.
+/// carries the recipe the caller surfaces. The closed `causa` lands in the
+/// `devuelve` revision (and, caller-side, on the receipt), so the typed
+/// `Devuelto` event the supersede later derives carries it.
 #[allow(clippy::too_many_arguments)]
 pub fn review(
     id: &str,
     veredicto: &str,
     motivo: &str,
+    causa: &str,
     por: &str,
     dueno: Option<&str>,
     po_buzon: &str,
@@ -121,7 +131,7 @@ pub fn review(
     commit: Option<&str>,
     ticket: Option<&str>,
 ) -> Result<RevisionLista, String> {
-    validar(veredicto, motivo.trim())?;
+    validar(veredicto, motivo.trim(), causa.trim())?;
     autorizar(por, dueno, po_buzon, es_pm, id)?;
     if !tiene_recibo {
         return Err(format!("{id}: sin entrega registrada; no se puede revisar"));
@@ -142,7 +152,7 @@ pub fn review(
         return Ok(RevisionLista {
             revision: serde_json::json!({
                 "veredicto": veredicto, "commit": commit, "por": por,
-                "motivo": motivo.trim(),
+                "motivo": motivo.trim(), "causa": causa.trim(),
             }),
             ticket: Some(ticket.to_string()),
         });

@@ -14,13 +14,37 @@ pub const RELAUNCH_CAUSES: &[&str] = &[
     "premisa-falsa",
 ];
 
+/// Every accepted review-return cause (METRICAS-POR-PR): the relaunch list
+/// plus the two review-specific ones. `revisar … devuelve` only accepts
+/// these; the cause lands in the receipt revision and the typed event.
+pub const REVISION_CAUSES: &[&str] = &[
+    "rojo-dev",
+    "alcance-partido",
+    "bug-flujo",
+    "choque-pr",
+    "premisa-falsa",
+    "revision-alcance",
+    "revision-calidad",
+];
+
+fn parse_en(lista: &[&'static str], raw: &str) -> Option<&'static str> {
+    lista.iter().find(|c| **c == raw).copied()
+}
+
 /// The accepted cause, or `None` for anything else (including empty text).
 ///
 /// The match is exact: no trimming, no case folding, so `--causa Rojo-dev`
 /// is refused with the usage instead of silently coerced.
 #[must_use]
 pub fn parse_relaunch_cause(raw: &str) -> Option<&'static str> {
-    RELAUNCH_CAUSES.iter().find(|c| **c == raw).copied()
+    parse_en(RELAUNCH_CAUSES, raw)
+}
+
+/// The accepted review-return cause, or `None` for anything else
+/// (including empty text). Exact match, like [`parse_relaunch_cause`].
+#[must_use]
+pub fn parse_revision_cause(raw: &str) -> Option<&'static str> {
+    parse_en(REVISION_CAUSES, raw)
 }
 
 /// `{rojo-dev|alcance-partido|bug-flujo|choque-pr|premisa-falsa}` for usages.
@@ -48,10 +72,26 @@ pub fn discard_usage() -> String {
     )
 }
 
+/// `{…|revision-alcance|revision-calidad}` for usages.
+#[must_use]
+pub fn revision_choice_syntax() -> String {
+    format!("{{{}}}", REVISION_CAUSES.join("|"))
+}
+
+/// Exact usage refusing `revisar … devuelve` without a closed `--causa`.
+#[must_use]
+pub fn review_usage() -> String {
+    format!(
+        "usage: relay dev_worktree revisar <id> devuelve --causa {}",
+        revision_choice_syntax()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        choice_syntax, discard_usage, launch_usage, parse_relaunch_cause, RELAUNCH_CAUSES,
+        choice_syntax, discard_usage, launch_usage, parse_relaunch_cause, parse_revision_cause,
+        review_usage, revision_choice_syntax, RELAUNCH_CAUSES, REVISION_CAUSES,
     };
 
     #[test]
@@ -89,5 +129,47 @@ mod tests {
         );
         assert!(launch_usage().contains(&choices));
         assert!(discard_usage().contains(&choices));
+    }
+
+    #[test]
+    fn the_revision_list_extends_the_relaunch_one() {
+        assert_eq!(
+            REVISION_CAUSES,
+            &[
+                "rojo-dev",
+                "alcance-partido",
+                "bug-flujo",
+                "choque-pr",
+                "premisa-falsa",
+                "revision-alcance",
+                "revision-calidad"
+            ]
+        );
+        for cause in RELAUNCH_CAUSES {
+            assert!(REVISION_CAUSES.contains(cause), "{cause}");
+        }
+    }
+
+    #[test]
+    fn revision_parse_accepts_only_its_closed_causes() {
+        for cause in REVISION_CAUSES {
+            assert_eq!(parse_revision_cause(cause), Some(*cause));
+        }
+        for raw in [
+            "",
+            "  ",
+            "ya no",
+            "Revision-calidad",
+            "REVISION-CALIDAD",
+            "revision_calidad",
+            "otro",
+        ] {
+            assert_eq!(parse_revision_cause(raw), None, "{raw:?}");
+        }
+        // The relaunch list stays narrower: the review-only causes refuse it.
+        assert_eq!(parse_relaunch_cause("revision-calidad"), None);
+        let choices = revision_choice_syntax();
+        assert!(choices.contains("revision-alcance") && choices.contains("revision-calidad"));
+        assert!(review_usage().contains(&choices));
     }
 }
