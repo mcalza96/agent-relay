@@ -182,7 +182,13 @@ pub fn seccion_tokens(payload: &Value) -> Value {
             a.split('|').collect::<Vec<_>>(),
             b.split('|').collect::<Vec<_>>(),
         );
-        pa[0].cmp(pb[0]).then(pa[2].cmp(pb[2]))
+        // Role, then mailbox, then model: rows come from a hash map, so
+        // without the model tiebreak two models on one mailbox could flip
+        // order between refreshes.
+        pa[0]
+            .cmp(pb[0])
+            .then(pa[2].cmp(pb[2]))
+            .then(pa[1].cmp(pb[1]))
     });
     let mut filas: Vec<Value> = Vec::new();
     for k in claves {

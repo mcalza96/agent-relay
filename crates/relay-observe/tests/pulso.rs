@@ -509,6 +509,40 @@ fn previous_month_is_computed() {
     assert_eq!(fila["anterior"]["costo_usd"], 0.0001);
 }
 
+// Two models on one mailbox keep a stable order: rows sort by role, then
+// mailbox, then model, so the panel never flips them between refreshes.
+#[test]
+fn two_models_on_one_mailbox_sort_by_model() {
+    let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
+    let mut p = base(ahora, hoy);
+    p["precios"] = json!({
+        "m-uno": {"entrada": 1.0, "cache": 0.5, "salida": 2.0},
+        "m-dos": {"entrada": 1.0, "cache": 0.5, "salida": 2.0},
+    });
+    p["tokens_ausente"] = json!(false);
+    p["tokens_desde"] = json!(hoy);
+    // Inserted out of order on purpose: the later row names the model that
+    // sorts first.
+    p["tokens"] = json!([
+        [
+            1_007_000.0,
+            fila_tokens("pm", Some("PM-a"), Some("m-uno"), 10, 0, 0)
+        ],
+        [
+            1_007_100.0,
+            fila_tokens("pm", Some("PM-a"), Some("m-dos"), 20, 0, 0)
+        ],
+    ]);
+    let s = tokens::seccion_tokens(&p);
+    let filas = s["roles"].as_array().unwrap();
+    assert_eq!(filas.len(), 2, "{filas:?}");
+    let modelos: Vec<&str> = filas
+        .iter()
+        .map(|f| f["modelo"].as_str().expect("model names the row"))
+        .collect();
+    assert_eq!(modelos, vec!["m-dos", "m-uno"], "{filas:?}");
+}
+
 // One session on two models yields two rows with their model, never one
 // with `null`.
 #[test]
