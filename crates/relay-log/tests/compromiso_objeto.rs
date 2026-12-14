@@ -82,6 +82,7 @@ fn merge_queue(base: &mut Connection, pedido: &str) {
             pedido: id,
             actor: actor.clone(),
             en,
+            nota: None,
         },
     ]
     .iter()

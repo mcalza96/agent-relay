@@ -303,6 +303,7 @@ fn devuelve_en_estado_invalido_no_escribe_nada() {
             pedido: PedidoId::nuevo("T-1").unwrap(),
             actor: Actor::nuevo("po").unwrap(),
             en: Instante::nuevo("2026-12-08T00:00:02Z").unwrap(),
+            nota: None,
         },
         &format!("test#{n}"),
         None,

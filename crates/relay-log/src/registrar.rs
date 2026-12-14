@@ -509,6 +509,7 @@ fn one_event(
             pedido: p(),
             actor: a(),
             en: t(),
+            nota: texto_campo(datos, "nota").map(str::to_string),
         }),
         Estado::Cerrado => Ok(Evento::Cerrado {
             pedido: p(),

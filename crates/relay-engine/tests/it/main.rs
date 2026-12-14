@@ -55,6 +55,7 @@ mod merge_cadena;
 mod merge_cli;
 mod merge_encolar;
 mod merge_previo;
+mod merge_veto;
 mod merged_watch;
 mod motor;
 mod motor_eficiente;

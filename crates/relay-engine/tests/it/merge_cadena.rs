@@ -65,7 +65,7 @@ struct Falso {
     rojo: Option<String>,
     tope: bool,
     head: Option<String>,
-    frenos: Vec<String>,
+    veto: Option<String>,
     turnos: RefCell<Vec<Option<String>>>,
     al_gate: Option<Box<dyn Fn()>>,
     publicado: RefCell<Vec<Value>>,
@@ -87,8 +87,8 @@ impl Mundo for Falso {
     fn head_actual(&self) -> Option<String> {
         self.head.clone()
     }
-    fn frenos(&self) -> Vec<String> {
-        self.frenos.clone()
+    fn veto(&self) -> Option<String> {
+        self.veto.clone()
     }
     fn turno(&self, _base: &str) -> Option<String> {
         self.turnos.borrow_mut().pop().flatten()
@@ -195,16 +195,17 @@ fn a_head_changed_during_the_gate_is_refused_without_pushing() {
 }
 
 #[test]
-fn a_brake_written_during_the_gate_is_refused_without_pushing() {
+fn a_veto_before_the_push_is_refused_without_pushing() {
     let (_t, repo, main, head) = nuevo();
     let m = Falso {
-        frenos: vec!["el PM devolvió el pedido P-1: motivo".to_string()],
+        veto: Some(
+            "fila G-1 retirada: pedido Devuelto por PO a las 2026-12-14T13:47:16Z".to_string(),
+        ),
         ..Falso::default()
     };
     let e = correr(&repo, &head, &main, &m).unwrap_err();
-    assert!(e.contains("devuelta durante el gate"), "{e}");
-    assert!(e.contains("no se mergeó"), "{e}");
-    assert_eq!(remoto(&repo), main, "a brake never pushes");
+    assert!(e.contains("fila G-1 retirada"), "{e}");
+    assert_eq!(remoto(&repo), main, "a veto never pushes");
     assert_eq!(m.puertas.borrow().len(), 1, "the gate already ran");
 }
 

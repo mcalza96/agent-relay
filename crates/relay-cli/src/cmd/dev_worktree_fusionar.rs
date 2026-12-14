@@ -111,9 +111,13 @@ impl Mundo for Real {
         }
     }
 
-    fn frenos(&self) -> Vec<String> {
-        let root = self.gestion.join("inbox");
-        relay_engine::firma_nativa::frenos(&root, self.numero).unwrap_or_else(|e| vec![e])
+    fn veto(&self) -> Option<String> {
+        relay_engine::merge_veto::veto_merge(
+            &self.gestion.join("inbox"),
+            &self.gestion,
+            self.numero,
+            self.fila.as_deref(),
+        )
     }
 
     fn publicar(&self, campos: Value) {
@@ -183,7 +187,12 @@ fn registrar_eventos(root: &Path, numero: u64, head: &str, mergeada: bool) -> Re
             numero,
             "fusionar",
             &en,
-            |pedido, actor, en| relay_core::evento::Evento::Mergeada { pedido, actor, en },
+            |pedido, actor, en| relay_core::evento::Evento::Mergeada {
+                pedido,
+                actor,
+                en,
+                nota: None,
+            },
         )?;
     } else {
         relay_engine::cohorte_eventos::registrar_firmada_y_encolada(
