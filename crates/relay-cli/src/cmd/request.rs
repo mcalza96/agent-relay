@@ -231,7 +231,7 @@ pub fn transition(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let data: serde_json::Value = match take("--datos", args) {
+    let data: serde_json::Value = match take("--data", args) {
         None => serde_json::Value::Object(Default::default()),
         Some(text) => match serde_json::from_str(&text) {
             Ok(v) => v,

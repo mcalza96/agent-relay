@@ -88,9 +88,12 @@ fn recibo(c: &Caso) -> Value {
         .unwrap()
 }
 
-/// Was `test_motor_revisar::test_devuelve_no_escribe_tablero`.
+/// Was `test_motor_revisar::test_devuelve_no_escribe_tablero`: the verdict
+/// lands on the receipt and the `Devuelto` event moves the projection; the
+/// board is untouched and no manual recipe is printed (the derived board
+/// already shows the request as returned from the receipt revision).
 #[test]
-fn devuelve_writes_the_verdict_prints_the_recipe_and_leaves_the_board() {
+fn devuelve_writes_the_verdict_without_a_recipe_and_leaves_the_board() {
     let c = caso(Some(
         json!({"id": "T-1", "commit": COMMIT, "status": "delivered"}),
     ));
@@ -107,20 +110,184 @@ fn devuelve_writes_the_verdict_prints_the_recipe_and_leaves_the_board() {
         )
     );
     assert!(r["fecha"].as_str().unwrap().ends_with("+00:00"), "{r}");
-    assert_eq!(
-        hecho.marcar.as_deref(),
-        Some(
-            format!(
-                "relay status marcar {} T returned --nota \"faltó evidencia\"",
-                c.gestion.display()
-            )
-            .as_str()
-        )
-    );
+    assert!(hecho.marcar.is_none(), "{:?}", hecho.marcar);
     assert_eq!(
         std::fs::read(c.gestion.join("epic-x/STATUS.md")).unwrap(),
         antes
     );
+}
+
+/// Seeds `T-1` to `EnColaMerge` through the single writer: receipt steps to
+/// the open PR, then the typed signature and queue events.
+fn en_cola_de_merge(c: &Caso) {
+    use relay_core::evento::{Actor, Evento, Instante};
+    use relay_core::ids::{PedidoId, Sha};
+    let ruta = relay_log::ruta_db(&c.root);
+    let mut base = relay_log::conectar(&ruta).unwrap();
+    let doc = |status: &str, con_pr: bool| {
+        let mut d = json!({"id": "T-1", "ticket": "T", "branch": "dev/T",
+                           "base": COMMIT, "intento": "I-1", "session": "ses-1",
+                           "status": status, "commit": COMMIT, "por": "dev-x"});
+        if con_pr {
+            d["pr"] = json!(7);
+            d["pr_head"] = json!(PR_HEAD);
+        }
+        d
+    };
+    for (status, con_pr) in [
+        ("pending", false),
+        ("lanzado", false),
+        ("delivered", false),
+        ("verified", false),
+        ("registrado", true),
+    ] {
+        let datos = doc(status, con_pr);
+        let n: i64 = base
+            .query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0))
+            .unwrap();
+        relay_log::registrar_recibo(
+            &mut base,
+            &c.root,
+            &PedidoId::nuevo("T-1").unwrap(),
+            &datos,
+            "2026-12-08T00:00:00Z",
+            "dev-x",
+            &format!("test#{n}"),
+        )
+        .unwrap();
+    }
+    let pedido = PedidoId::nuevo("T-1").unwrap();
+    let actor = Actor::nuevo("po").unwrap();
+    let en = Instante::nuevo("2026-12-08T00:00:01Z").unwrap();
+    for evento in [
+        Evento::Firmada {
+            pedido: pedido.clone(),
+            head: Sha::nuevo(PR_HEAD).unwrap(),
+            actor: actor.clone(),
+            en: en.clone(),
+            harness: None,
+            sesion: None,
+            nota: None,
+        },
+        Evento::EncoladaMerge {
+            pedido: pedido.clone(),
+            actor: actor.clone(),
+            en: en.clone(),
+        },
+    ] {
+        let n: i64 = base
+            .query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0))
+            .unwrap();
+        relay_log::registrar(&mut base, &evento, &format!("test#{n}"), None).unwrap();
+    }
+}
+
+fn tipos(c: &Caso) -> Vec<String> {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let mut consulta = base
+        .prepare("SELECT tipo FROM eventos WHERE pedido = 'T-1' ORDER BY id")
+        .unwrap();
+    consulta
+        .query_map([], |f| f.get::<_, String>(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+}
+
+fn estado(c: &Caso) -> String {
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let pid = relay_core::ids::PedidoId::nuevo("T-1").unwrap();
+    relay_log::proyeccion::leer(&base, &pid)
+        .unwrap()
+        .expect("projection")
+        .estado()
+        .nombre()
+        .to_string()
+}
+
+/// A request in `EnColaMerge`: after `revisar <id> devuelve --motivo m` its
+/// projection is `Devuelto` and the log holds one `Devuelto` event with
+/// motivo `m` (and no manual recipe).
+#[test]
+fn devuelve_registra_el_evento_y_mueve_a_devuelto() {
+    let c = caso(Some(
+        json!({"id": "T-1", "ticket": "T", "branch": "dev/T", "base": COMMIT,
+               "intento": "I-1", "session": "ses-1",
+               "status": "delivered", "commit": COMMIT, "por": "dev-x"}),
+    ));
+    en_cola_de_merge(&c);
+    assert_eq!(estado(&c), "EnColaMerge");
+    let hecho = como(&c, PM, "devuelve", "m").unwrap();
+    assert!(hecho.marcar.is_none(), "{:?}", hecho.marcar);
+    assert_eq!(hecho.fila["veredicto"], "devuelve");
+    assert_eq!(recibo(&c)["revision"]["motivo"], "m");
+    assert_eq!(estado(&c), "Devuelto");
+    assert_eq!(
+        tipos(&c),
+        [
+            "Lanzado",
+            "Arrancado",
+            "Entregado",
+            "ARevision",
+            "PrAbierta",
+            "Firmada",
+            "EncoladaMerge",
+            "Devuelto"
+        ]
+    );
+    let base = relay_log::conectar(&relay_log::ruta_db(&c.root)).unwrap();
+    let datos: String = base
+        .query_row(
+            "SELECT datos FROM eventos WHERE pedido = 'T-1' AND tipo = 'Devuelto'",
+            [],
+            |f| f.get(0),
+        )
+        .unwrap();
+    let datos: Value = serde_json::from_str(&datos).unwrap();
+    assert_eq!(datos["Devuelto"]["motivo"], "m");
+    assert_eq!(datos["Devuelto"]["actor"], PM);
+}
+
+/// An invalid transition for the current state fails and writes nothing:
+/// no event, no receipt revision, same projection.
+#[test]
+fn devuelve_en_estado_invalido_no_escribe_nada() {
+    use relay_core::evento::{Actor, Evento, Instante};
+    use relay_core::ids::PedidoId;
+    let c = caso(Some(
+        json!({"id": "T-1", "ticket": "T", "branch": "dev/T", "base": COMMIT,
+               "intento": "I-1", "session": "ses-1",
+               "status": "delivered", "commit": COMMIT, "por": "dev-x"}),
+    ));
+    en_cola_de_merge(&c);
+    let ruta = relay_log::ruta_db(&c.root);
+    let mut base = relay_log::conectar(&ruta).unwrap();
+    let n: i64 = base
+        .query_row("SELECT COUNT(*) FROM eventos", [], |f| f.get(0))
+        .unwrap();
+    relay_log::registrar(
+        &mut base,
+        &Evento::Mergeada {
+            pedido: PedidoId::nuevo("T-1").unwrap(),
+            actor: Actor::nuevo("po").unwrap(),
+            en: Instante::nuevo("2026-12-08T00:00:02Z").unwrap(),
+        },
+        &format!("test#{n}"),
+        None,
+    )
+    .unwrap();
+    assert_eq!(estado(&c), "Mergeado");
+    let antes_tipos = tipos(&c);
+    let antes_fila = std::fs::read(c.root.join(".lanzar/T-1.delivery")).unwrap();
+    let e = como(&c, PM, "devuelve", "m").unwrap_err();
+    assert!(e.contains("transicion invalida"), "{e}");
+    assert_eq!(tipos(&c), antes_tipos);
+    assert_eq!(estado(&c), "Mergeado");
+    assert_eq!(
+        std::fs::read(c.root.join(".lanzar/T-1.delivery")).unwrap(),
+        antes_fila
+    );
+    assert!(recibo(&c).get("revision").is_none());
 }
 
 /// Was `test_revisar_ok_dispara_el_merge...` and the PR-head pins: `ok`

@@ -1,12 +1,17 @@
 //! MOTOR-REVISAR native: `relay dev_worktree revisar <id> ok|devuelve`
 //! writes the PM/PO verdict on the receipt (was `worktree/review.py`).
-//! `devuelve` hands back the `status.py marcar … returned` recipe; `ok`
-//! retries the auto-merge of the receipt's PR. The decision itself is
-//! [`crate::revisar::op_review`].
+//! `devuelve` moves the receipt to `superseded` in the same step, so the
+//! single writer records `Evento::Devuelto` (an invalid transition for the
+//! current state fails and writes nothing); the derived board already shows
+//! the request as returned from the receipt revision, so no `status marcar`
+//! recipe is printed. `ok` retries the auto-merge of the receipt's PR.
+//! The decision itself is [`crate::revisar::op_review`].
 
 use crate::avisos_real::buzon_de_rol;
 use crate::merge_auto::{merge_si_cumple, Auto, Resultado};
 use crate::proyeccion::recibos::leer_registro;
+use relay_core::evento::{Actor, Evento, Instante};
+use relay_core::ids::PedidoId;
 use relay_core::GitHub;
 use relay_git::arbol::Git;
 use relay_request::recibo_escritor::{self, Cambio};
@@ -25,7 +30,9 @@ pub struct Revision<'a> {
     pub relay: &'a Path,
 }
 
-/// What `revisar` did: the summary row and, for `devuelve`, the recipe.
+/// What `revisar` did: the summary row. `marcar` stays for callers that
+/// print one; `devuelve` no longer carries a recipe (the `Devuelto` event
+/// plus the receipt revision already derive `returned` on the board).
 #[derive(Debug)]
 pub struct Hecho {
     pub fila: Value,
@@ -40,6 +47,37 @@ fn recibo(root: &Path, id: &str) -> Option<Value> {
 
 fn texto<'a>(v: &'a Value, clave: &str) -> Option<&'a str> {
     v.get(clave).and_then(Value::as_str)
+}
+
+/// Records `Devuelto` through the single writer with the reviewer as actor:
+/// an invalid transition for the current state fails and nothing is
+/// written. Legacy receipts without a projection seed as history first
+/// (CONS-MAQUINA R2), exactly like the other live writers.
+fn registrar_devuelto(root: &Path, id: &str, por: &str, revision: &Value) -> Result<(), String> {
+    let pid = PedidoId::nuevo(id).map_err(|e| e.to_string())?;
+    let fecha = texto(revision, "fecha").unwrap_or_default().to_string();
+    let evento = Evento::Devuelto {
+        pedido: pid.clone(),
+        motivo: texto(revision, "motivo").unwrap_or_default().to_string(),
+        actor: Actor::nuevo(por).map_err(|e| e.to_string())?,
+        en: Instante::nuevo(fecha.clone()).map_err(|e| e.to_string())?,
+    };
+    let mut base = relay_log::conectar(&relay_log::ruta_db(root)).map_err(|e| e.to_string())?;
+    if let Some(doc) = crate::receipt_base::show(root, id) {
+        crate::receipt_base::sembrar_si_sin_proyeccion(
+            &mut base,
+            root,
+            &pid,
+            &doc,
+            &fecha,
+            por,
+            &format!("revisar-semilla/{id}"),
+        )?;
+    }
+    let n = relay_log::next_event_id(&base).map_err(|e| e.to_string())?;
+    relay_log::registrar(&mut base, &evento, &format!("revisar:{id}#{n}"), None)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 pub fn revisar(r: &Revision) -> Result<Hecho, String> {
@@ -70,12 +108,26 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs()),
     ));
+    let devuelve = r.veredicto == "devuelve";
+    if devuelve {
+        // The verdict is the event: record it before the receipt lands, so
+        // an invalid transition fails with nothing written. The receipt
+        // step below then only restates the row (`alcanza`): no second event.
+        registrar_devuelto(r.root, r.id, r.por, &revision)?;
+    }
     let mut cambio = Map::new();
     cambio.insert("revision".into(), revision.clone());
+    if devuelve {
+        // The receipt follows its projection: `superseded` + `motivo` is
+        // the `Devuelto` the single writer just recorded, so this step
+        // writes the row with no further transition.
+        cambio.insert("motivo".into(), revision["motivo"].clone());
+    }
     let escrito = recibo_escritor::actualizar(
         r.root,
         r.id,
         &Cambio {
+            a: devuelve.then(|| "superseded".to_string()),
             datos: cambio,
             ..Cambio::default()
         },
@@ -87,17 +139,10 @@ pub fn revisar(r: &Revision) -> Result<Hecho, String> {
         "por": revision["por"], "motivo": revision["motivo"], "fecha": revision["fecha"],
         "ticket": ticket, "pr": pr,
     });
-    if r.veredicto == "devuelve" {
-        let marcar = format!(
-            "relay status marcar {} {} returned --nota \"{}\"",
-            relay_config::gestion_de(r.root).display(),
-            respuesta.ticket.clone().unwrap_or_default(),
-            texto(&revision, "motivo").unwrap_or_default()
-        );
-        return Ok(Hecho {
-            fila,
-            marcar: Some(marcar),
-        });
+    if devuelve {
+        // The derived board already shows the request as returned from the
+        // receipt revision, so no manual `status marcar` recipe is printed.
+        return Ok(Hecho { fila, marcar: None });
     }
     if let Some(pr) = pr {
         let auto = merge_si_cumple(&Auto {
