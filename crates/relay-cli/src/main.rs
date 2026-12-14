@@ -238,7 +238,7 @@ fn cli() -> Command {
     );
     toplevel = toplevel.subcommand(
         Command::new("request")
-            .about("request state (native): transition | show | reconcile")
+            .about("request state (native): transition | show | reconcile | reparar-mergeada")
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(
@@ -700,11 +700,14 @@ fn main() {
             match args.first().map(String::as_str) {
                 Some("transition") => tiempos::salir(request::transition(&args[1..])),
                 Some("show") => tiempos::salir(request::show(&args[1..])),
+                Some("reparar-mergeada") => tiempos::salir(request::reparar_mergeada(&args[1..])),
                 // `reconcile --dry-run` lists; without it projects event state
                 // (PO reviews the dry run first).
                 Some("reconcile") => tiempos::salir(request::reconcile(&args[1..])),
                 _ => {
-                    eprintln!("usage: relay request <transition|show|reconcile> ...");
+                    eprintln!(
+                        "usage: relay request <transition|show|reconcile|reparar-mergeada> ..."
+                    );
                     tiempos::salir(2);
                 }
             }
