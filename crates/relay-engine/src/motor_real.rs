@@ -406,6 +406,32 @@ impl Mundo for MundoReal<'_> {
         crate::reacciones::sesion_viva(datos.get("session"), relay_core::proceso::viva)
     }
 
+    fn trabajo_en_disco(&self, entry: &Value, datos: &Value) -> bool {
+        // DEV-MUERTO-PRONTO: the same evidence `recursos` uses on terminal
+        // transitions, no second check — commits past base neither pushed
+        // nor integrated (`unpushed_unintegrated`), or a dirty worktree
+        // (uncommitted changes; fail closed only inside a real directory,
+        // like `on_terminal`). Fields come from the launch entry, with
+        // the receipt as fallback.
+        let campo = |clave: &str| {
+            texto(entry, clave)
+                .or_else(|| texto(datos, clave))
+                .unwrap_or("")
+        };
+        let (project, branch, dir) = (campo("project"), campo("branch"), campo("directory"));
+        let base = texto(datos, "base")
+            .or_else(|| texto(entry, "base"))
+            .unwrap_or("");
+        let commits = !project.is_empty()
+            && !branch.is_empty()
+            && !base.is_empty()
+            && crate::recursos::unpushed_unintegrated(&GitCli, Path::new(project), branch, base);
+        let dirty = !dir.is_empty()
+            && Path::new(dir).is_dir()
+            && crate::delivery::dirty(&GitCli, Path::new(dir)).is_err();
+        commits || dirty
+    }
+
     fn tope_detenido_s(&self, proyecto: &str) -> f64 {
         Self::topes(proyecto).detenido_min * 60.0
     }

@@ -61,6 +61,7 @@ impl Efectos for Effects {
 #[derive(Default)]
 struct Fake {
     alive: bool,
+    work: bool,
 }
 
 impl Mundo for Fake {
@@ -69,6 +70,9 @@ impl Mundo for Fake {
     }
     fn sesion_viva(&self, _receipt: &Value) -> bool {
         self.alive
+    }
+    fn trabajo_en_disco(&self, _entry: &Value, _receipt: &Value) -> bool {
+        self.work
     }
     fn tope_detenido_s(&self, _project: &str) -> f64 {
         1800.0
@@ -248,6 +252,7 @@ fn old_queued_receipt_with_a_live_queue_file_keeps_its_receipt() {
         let held = stuck::Input {
             state: "encolado",
             session_alive: false,
+            work_on_disk: false,
             queue_held: true,
             gate_live: false,
             gate_verdict: None,
@@ -366,6 +371,7 @@ fn old_en_gate_receipt_with_a_green_verdict_and_no_live_row_keeps_its_receipt() 
     let input = |verdict| stuck::Input {
         state: "en_gate",
         session_alive: false,
+        work_on_disk: false,
         queue_held: false,
         gate_live: false,
         gate_verdict: verdict,
@@ -550,7 +556,10 @@ fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
     let age = stuck::STUCK_TIMEOUT_S + 100.0;
     // Live session: the dev still owns the receipt.
     let (_, effects) = run(
-        Fake { alive: true },
+        Fake {
+            alive: true,
+            work: false,
+        },
         one("r1", receipt("r1", "lanzado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({})))],
         NOW,
@@ -574,6 +583,7 @@ fn live_dev_fresh_receipt_or_live_gate_keep_theirs() {
     let live = stuck::Input {
         state: "en_gate",
         session_alive: false,
+        work_on_disk: false,
         queue_held: false,
         gate_live: true,
         gate_verdict: None,
@@ -710,4 +720,110 @@ fn a_stuck_sweep_frees_target_and_keeps_the_code() {
     assert_eq!(effects.receipts["r2"]["status"], stuck::DISCARDED_STATUS);
     assert_eq!(effects.receipts["r2"]["target_liberado"], json!(0));
     assert!(dir2.is_dir(), "no target, no failure");
+}
+
+/// DEV-MUERTO-PRONTO: a `lanzado` whose dev is dead and whose worktree
+/// holds no work leaves limbo after the 10 min grace (not 6 h), with the
+/// `sin dev` reason and one notice to the PM.
+#[test]
+fn dead_dev_without_work_past_the_grace_is_swept_with_the_dead_reason() {
+    let age = stuck::DEAD_DEV_GRACE_S + 60.0; // 11 min
+    let (_, effects) = run(
+        Fake::default(),
+        one("r1", receipt("r1", "lanzado", age)),
+        vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
+        NOW,
+        Effects::default(),
+    );
+    let swept = &effects.receipts["r1"];
+    assert_eq!(swept["status"], stuck::DISCARDED_STATUS);
+    assert_eq!(
+        swept["motivo"].as_str().unwrap(),
+        format!(
+            "atascado: lanzado sin dev {}s",
+            stuck::DEAD_DEV_GRACE_S as u64
+        )
+    );
+    assert!(stuck::already_swept(swept));
+    assert_eq!(effects.notices.len(), 1);
+    assert_eq!(effects.notices[0].0, "PM-q");
+    assert!(effects.notices[0].2.contains("r1"), "the notice names it");
+}
+
+/// DEV-MUERTO-PRONTO: inside the grace a dead `lanzado` is kept — the
+/// session may still be starting or being reported alive.
+#[test]
+fn dead_dev_inside_the_grace_keeps_its_receipt() {
+    let age = stuck::DEAD_DEV_GRACE_S - 300.0; // 5 min
+    let (_, effects) = run(
+        Fake::default(),
+        one("r1", receipt("r1", "lanzado", age)),
+        vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
+        NOW,
+        Effects::default(),
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert!(effects.notices.is_empty());
+}
+
+/// DEV-MUERTO-PRONTO: a dead `lanzado` with work on disk (commits past
+/// base or uncommitted changes) is never discarded over its work: it
+/// keeps its receipt and the PM gets one `[encargo]`; a second sweep
+/// does not repeat it.
+#[test]
+fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
+    let age = stuck::DEAD_DEV_GRACE_S + 60.0; // 11 min
+    let entries = vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))];
+    let world = Fake {
+        alive: false,
+        work: true,
+    };
+    let (_, effects) = run(
+        world,
+        one("r1", receipt("r1", "lanzado", age)),
+        entries.clone(),
+        NOW,
+        Effects::default(),
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert_eq!(effects.notices.len(), 1);
+    assert_eq!(effects.notices[0].0, "PM-q");
+    assert!(
+        effects.notices[0].2.starts_with("[encargo]"),
+        "{}",
+        effects.notices[0].2
+    );
+    assert!(effects.notices[0].2.contains("r1"));
+    // A second sweep over the kept receipt sends nothing again.
+    let (_, effects) = run(
+        Fake {
+            alive: false,
+            work: true,
+        },
+        one("r1", Value::Null),
+        entries,
+        NOW + 3600.0,
+        effects,
+    );
+    assert_eq!(effects.notices.len(), 1, "exactly one encargo ever");
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+}
+
+/// DEV-MUERTO-PRONTO: a `lanzado` with a live dev is never swept, however
+/// old — the grace and the 6 h both lose to the live session.
+#[test]
+fn live_dev_never_loses_its_receipt_however_old() {
+    let age = 7.0 * 3600.0;
+    let (_, effects) = run(
+        Fake {
+            alive: true,
+            work: false,
+        },
+        one("r1", receipt("r1", "lanzado", age)),
+        vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
+        NOW,
+        Effects::default(),
+    );
+    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert!(effects.notices.is_empty());
 }

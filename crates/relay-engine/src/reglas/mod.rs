@@ -79,6 +79,15 @@ pub trait Mundo {
     fn comentar(&mut self, proyecto: &str, pr: u64, texto: &str) -> Result<(), Falla>;
     /// Closes the PR with a comment.
     fn cerrar_pr(&mut self, proyecto: &str, pr: u64, comentario: &str) -> Result<(), String>;
+    /// Does the request's worktree hold work on disk — commits past its
+    /// base neither pushed nor integrated, or uncommitted changes
+    /// (DEV-MUERTO-PRONTO)? Only the stuck sweep asks, only for a dead
+    /// `lanzado` past the grace. Default: no work (doubles decide; the
+    /// production world computes it through `recursos`).
+    fn trabajo_en_disco(&self, entry: &Value, datos: &Value) -> bool {
+        let _ = (entry, datos);
+        false
+    }
     /// Quiet-PR tope of the project, in seconds (PR-QUIETA).
     fn tope_quieta_s(&self, proyecto: &str) -> f64 {
         let _ = proyecto;
