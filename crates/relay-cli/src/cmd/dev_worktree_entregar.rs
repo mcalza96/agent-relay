@@ -129,6 +129,17 @@ fn entregar(
     if !errores.is_empty() {
         return Err(errores.join("\n"));
     }
+    // RETRY-TRAE-DEVOLUCION: entregar el mismo HEAD que una devolución
+    // previa del ticket se rechaza nombrando esa devolución.
+    let ticket_pedido = relay_engine::launch_check::ticket_of(
+        id,
+        Some(texto(&entry, "ticket")).filter(|t| !t.is_empty()),
+    );
+    if let Some(rechazo) =
+        relay_engine::lanzador::devolucion::rechazo_sha(root, &ticket_pedido, id, &sha)
+    {
+        return Err(rechazo);
+    }
     let rapidas = quick(&project, &dir)?;
     if !rapidas.ok {
         let detalle = rapidas.output.trim();

@@ -513,6 +513,49 @@ fn native_entregar_completes_on_green_evidence() -> Result<(), String> {
     Ok(())
 }
 
+/// RETRY-TRAE-DEVOLUCION criterio 4: entregar el SHA devuelto del pedido
+/// previo del ticket se rechaza nombrando esa devolución (en `main` la
+/// entrega sigue a la cola, así el `assert` sobre el rechazo falla, no la
+/// compilación).
+#[test]
+fn entregar_el_sha_devuelto_del_pedido_previo_se_rechaza() -> Result<(), String> {
+    use relay_request::recibo_escritor::{actualizar, Cambio};
+    let m = Mundo::nuevo()?;
+    let viejo = "RT-1--PM-x--000";
+    let mut datos = serde_json::Map::new();
+    datos.insert("ticket".into(), json!("RT-1"));
+    datos.insert("commit".into(), json!(m.tip));
+    datos.insert("motivo".into(), json!("falta evidencia"));
+    datos.insert("causa".into(), json!("revision-calidad"));
+    datos.insert(
+        "revision".into(),
+        json!({"veredicto": "devuelve", "motivo": "falta evidencia",
+               "causa": "revision-calidad", "por": "PM-x",
+               "fecha": "2026-12-14T10:00:00+00:00", "commit": m.tip}),
+    );
+    actualizar(
+        &m.root,
+        viejo,
+        &Cambio {
+            a: Some("superseded".into()),
+            datos,
+            ..Cambio::default()
+        },
+        "revisar-test",
+    )
+    .map_err(|e| e.to_string())?;
+    let sha = m.tip.clone();
+    let (rc, out, err) = m.entregar(ID, &["--commit", &sha]);
+    assert_eq!(rc, 2, "el SHA devuelto no se entrega: {out}{err}");
+    assert!(err.contains("SHA devuelto"), "{err}");
+    assert!(
+        err.contains(viejo),
+        "el rechazo nombra la devolución: {err}"
+    );
+    assert!(err.contains(TRAILER), "{err}");
+    Ok(())
+}
+
 /// Criterion 4: the ticket deletes Python code (single net criterion).
 /// PY-RESIDUO-WORKTREE extends it to the whole residual worktree group.
 #[test]

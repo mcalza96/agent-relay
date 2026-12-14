@@ -1,0 +1,165 @@
+//! RETRY-TRAE-DEVOLUCION: el relanzamiento tras una devolución le pasa al
+//! dev el motivo.
+//!
+//! Los cuatro criterios del ticket, a través de las API que ya existen (así
+//! en `main` fallan por aserción sobre el prompt, no por compilación):
+//! `Real::prompt` (el prompt tal como lo recibe el dev) con y sin retry y
+//! con y sin devolución previa.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use relay_engine::lanzador::lanzar::Mundo;
+use relay_engine::lanzador::real::Real;
+use relay_git::arbol::GitCli;
+use relay_harness::lanzar_opencode::LanzarOpencode;
+use relay_request::recibo_escritor::{actualizar, Cambio};
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+
+const TICKET: &str = "T-9";
+const MOTIVO: &str = "Falta la evidencia del gate: el recibo trae «ok» pero el hilo adjunto dice todo lo contrario.\nSegunda línea con «comillas» y ñ.";
+const POR: &str = "PM-x";
+const CAUSA: &str = "revision-calidad";
+const FECHA: &str = "2026-12-14T10:00:00+00:00";
+const SHA_VIEJO: &str = "abcdef1234567890abcdef1234567890abcdef12";
+const SHA_VIEJO_2: &str = "1234567890abcdef1234567890abcdef12345678";
+
+struct Montaje {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    project: PathBuf,
+    gestion: PathBuf,
+}
+
+fn montaje() -> Montaje {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let (project, gestion) = (base.join("app"), base.join("gestion"));
+    let root = gestion.join("inbox");
+    std::fs::create_dir_all(root.join(".lanzar")).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    Montaje {
+        _tmp: tmp,
+        root,
+        project,
+        gestion,
+    }
+}
+
+/// Un pedido previo devuelto, como lo deja `revisar … devuelve`: la
+/// revisión con veredicto, motivo, causa, autor, fecha y commit, más el
+/// motivo y la causa en la raíz del recibo.
+fn devuelve(root: &Path, pid: &str, motivo: &str, sha: &str) {
+    let mut datos = Map::new();
+    datos.insert("ticket".into(), json!(TICKET));
+    datos.insert("commit".into(), json!(sha));
+    datos.insert("motivo".into(), json!(motivo));
+    datos.insert("causa".into(), json!(CAUSA));
+    datos.insert(
+        "revision".into(),
+        json!({"veredicto": "devuelve", "motivo": motivo, "causa": CAUSA,
+               "por": POR, "fecha": FECHA, "commit": sha}),
+    );
+    actualizar(
+        root,
+        pid,
+        &Cambio {
+            a: Some("superseded".into()),
+            datos,
+            ..Cambio::default()
+        },
+        "revisar-test",
+    )
+    .unwrap();
+}
+
+fn entrada(m: &Montaje, id: &str, retry: bool) -> Value {
+    json!({"id": id, "ticket": TICKET, "pm": POR,
+        "project": m.project.to_string_lossy(), "gestion": m.gestion.to_string_lossy(),
+        "directory": m.project.to_string_lossy(), "branch": format!("dev/{id}"),
+        "base": "abc1234", "retry": retry,
+        "_prompt_text": "TO: dev-T-9\n\nHaz T-9\n"})
+}
+
+/// El prompt tal como lo recibe el dev al lanzar `entry`.
+fn prompt_de(m: &Montaje, entry: &Value) -> String {
+    let git = GitCli;
+    let adapter = LanzarOpencode;
+    let corriendo = |_: &Value| None;
+    let mut real = Real {
+        root: &m.root,
+        relay: None,
+        git: &git,
+        adapter: &adapter,
+        harness: "opencode",
+        binario: "opencode",
+        modelo: None,
+        opencode: None,
+        corriendo: &corriendo,
+    };
+    Mundo::prompt(&mut real, entry)
+}
+
+/// Criterio 1: un retry tras un `devuelve` trae la sección con el motivo
+/// literal, quién devolvió, causa, fecha y SHA devuelto, más el cierre.
+#[test]
+fn el_retry_tras_un_devuelve_trae_la_seccion_con_el_motivo_literal() {
+    let m = montaje();
+    devuelve(&m.root, "T-9--PM-x--viejo", MOTIVO, SHA_VIEJO);
+    let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--nuevo", true));
+    assert!(p.contains("## Devolución que corriges"), "{p}");
+    assert!(
+        p.contains(MOTIVO),
+        "el motivo va literal, sin recortar: {p}"
+    );
+    assert!(p.contains(SHA_VIEJO), "{p}");
+    assert!(p.contains(POR), "{p}");
+    assert!(p.contains(CAUSA), "{p}");
+    assert!(p.contains(FECHA), "{p}");
+    assert!(p.contains("T-9--PM-x--viejo"), "{p}");
+    assert!(
+        p.contains(
+            "Si al terminar tu HEAD es el SHA devuelto, no entregues: escribe [bloqueo] a tu PM."
+        ),
+        "{p}"
+    );
+}
+
+/// Criterio 1 (varias): las devoluciones encadenadas van todas, de la más
+/// reciente a la más antigua.
+#[test]
+fn las_devoluciones_encadenadas_van_de_la_mas_reciente_a_la_mas_antigua() {
+    let m = montaje();
+    devuelve(&m.root, "T-9--PM-x--a1", "primer motivo", SHA_VIEJO);
+    devuelve(&m.root, "T-9--PM-x--a2", "segundo motivo", SHA_VIEJO_2);
+    let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--nuevo", true));
+    assert!(
+        p.contains("primer motivo") && p.contains("segundo motivo"),
+        "{p}"
+    );
+    let (i2, i1) = (
+        p.find("segundo motivo").unwrap(),
+        p.find("primer motivo").unwrap(),
+    );
+    // `a2` ordena después de `a1`: su bloque va primero.
+    assert!(i2 < i1, "{p}");
+}
+
+/// Criterio 2: un retry sin devolución previa (rescate de un dev caído) no
+/// trae la sección.
+#[test]
+fn el_retry_sin_devolucion_previa_no_trae_la_seccion() {
+    let m = montaje();
+    let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--nuevo", true));
+    assert!(!p.contains("Devolución que corriges"), "{p}");
+}
+
+/// Criterio 3: un pedido normal no trae la sección aunque el ticket tenga
+/// una devolución previa.
+#[test]
+fn el_pedido_normal_no_trae_la_seccion() {
+    let m = montaje();
+    devuelve(&m.root, "T-9--PM-x--viejo", MOTIVO, SHA_VIEJO);
+    let p = prompt_de(&m, &entrada(&m, "T-9--PM-x--otro", false));
+    assert!(!p.contains("Devolución que corriges"), "{p}");
+}

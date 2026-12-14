@@ -302,6 +302,27 @@ impl<G: Git> Mundo for Real<'_, G> {
         let (mapa, medicion) =
             super::mapa::generar(mapa_cfg.as_ref(), titulo, s(entry, "directory"), project);
         super::mapa::registrar(self.root, &medicion);
+        // RETRY-TRAE-DEVOLUCION: un `--retry` trae las devoluciones previas
+        // del ticket para que el dev vea el motivo; un pedido normal, no.
+        let es_retry = entry
+            .get("retry")
+            .is_some_and(|r| !r.is_null() && r != false);
+        let propias = if es_retry {
+            super::devolucion::previas(self.root, ticket, Some(id))
+        } else {
+            Vec::new()
+        };
+        let vistas: Vec<super::prompt::Devolucion<'_>> = propias
+            .iter()
+            .map(|d| super::prompt::Devolucion {
+                pedido: &d.pedido,
+                por: &d.por,
+                causa: &d.causa,
+                fecha: &d.fecha,
+                motivo: &d.motivo,
+                sha: &d.sha,
+            })
+            .collect();
         armar(
             s(entry, "_prompt_text"),
             &Contexto {
@@ -317,6 +338,7 @@ impl<G: Git> Mundo for Real<'_, G> {
                 helper: &helper,
                 mapa: mapa.as_deref(),
                 solo_lectura: solo.then_some(cerrar.as_str()),
+                devoluciones: &vistas,
             },
         )
     }

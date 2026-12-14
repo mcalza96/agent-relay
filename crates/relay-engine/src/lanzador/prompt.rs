@@ -20,6 +20,21 @@ pub struct Contexto<'a> {
     pub mapa: Option<&'a str>,
     /// `Some(close command)` for a read-only ticket.
     pub solo_lectura: Option<&'a str>,
+    /// Devoluciones previas del ticket que este retry corrige, de la más
+    /// reciente a la más antigua; vacío no agrega nada. El llamador solo la
+    /// llena en un `--retry` (un pedido normal nunca la trae).
+    pub devoluciones: &'a [Devolucion<'a>],
+}
+
+/// Una devolución previa del mismo ticket, ya resuelta a texto por el
+/// llamador: `prompt.rs` sigue puro y solo la renderiza.
+pub struct Devolucion<'a> {
+    pub pedido: &'a str,
+    pub por: &'a str,
+    pub causa: &'a str,
+    pub fecha: &'a str,
+    pub motivo: &'a str,
+    pub sha: &'a str,
 }
 
 /// Absolute paths of the shared checkout point to the worktree; the inbox
@@ -62,6 +77,18 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
     if let Some(mapa) = c.mapa.map(str::trim).filter(|m| !m.is_empty()) {
         texto.push_str("\n\n## Mapa del código\n");
         texto.push_str(mapa);
+    }
+    if !c.devoluciones.is_empty() {
+        texto.push_str("\n\n## Devolución que corriges\n");
+        for d in c.devoluciones {
+            texto.push_str(&format!(
+                "\n### {} — lo devolvió {} el {} (causa: {})\nSHA devuelto: {}\nMotivo literal:\n{}\n",
+                d.pedido, d.por, d.fecha, d.causa, d.sha, d.motivo
+            ));
+        }
+        texto.push_str(
+            "\nSi al terminar tu HEAD es el SHA devuelto, no entregues: escribe [bloqueo] a tu PM.\n",
+        );
     }
     let (id, dir, base) = (c.id, c.directorio, c.base);
     match c.solo_lectura {
@@ -115,6 +142,7 @@ mod pruebas {
             helper: "/s/bin/relay dev_worktree",
             mapa: None,
             solo_lectura: None,
+            devoluciones: &[],
         };
         let texto = armar("TO: dev-T\n\nhaz T\n", &c);
         assert!(
