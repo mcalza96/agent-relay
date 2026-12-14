@@ -248,7 +248,73 @@ fn blind_cost_without_tariff_never_zero() {
     let s = tokens::seccion_tokens(&p);
     let fila = &s["roles"].as_array().unwrap()[0];
     assert_eq!(fila["1h"]["costo_usd"], Value::Null);
-    assert_eq!(fila["mes"]["ciego_tokens"], 10);
+    assert_eq!(fila["mes"]["tokens"], 10);
+}
+
+#[test]
+fn token_sections_skip_rows_without_real_model_usage() {
+    // The reader drops synthetic rows and rows without real model usage
+    // (unattributable model or all-zero trio) before any count; the panel
+    // never sees them.
+    let (hoy, ahora) = (1_000_000.0, 1_007_200.0);
+    let mut p = base(ahora, hoy);
+    p["precios"] = json!({"m-x": {"entrada": 1.0, "cache": 1.0, "salida": 1.0}});
+    p["tokens_ausente"] = json!(false);
+    p["tokens_desde"] = json!(hoy);
+    let bueno = json!({
+        "gen_ai.request.model": "m-x",
+        "gen_ai.usage.input_tokens": 10,
+        "gen_ai.usage.cache_read.input_tokens": 0,
+        "gen_ai.usage.output_tokens": 0,
+        "buzon": "PM-a", "harness": "opencode",
+    });
+    let mut sintetico = bueno.clone();
+    sintetico["gen_ai.request.model"] = json!("<synthetic>");
+    let mut sin_modelo = bueno.clone();
+    sin_modelo
+        .as_object_mut()
+        .unwrap()
+        .remove("gen_ai.request.model");
+    let mut sin_uso = bueno.clone();
+    sin_uso["gen_ai.usage.input_tokens"] = json!(0);
+    p["metricas_dev"] = json!([
+        [1_006_000.0, bueno],
+        [1_006_000.0, sintetico],
+        [1_006_000.0, sin_modelo],
+        [1_006_000.0, sin_uso],
+    ]);
+    let fila = |modelo: Value, trio: Value| {
+        json!({"rol": "pm", "modelo": modelo, "buzon": "PM-a",
+            "harness": "opencode", "sesion": "s1", "tokens": trio})
+    };
+    let con_uso = json!({"entrada": 50, "cache": 5, "salida": 5});
+    let sin_uso_trio = json!({"entrada": 0, "cache": 0, "salida": 0});
+    let pares = json!([
+        [1_006_000.0, fila(json!("m-y"), con_uso.clone())],
+        [1_006_000.0, fila(json!("<synthetic>"), con_uso)],
+        [
+            1_006_000.0,
+            fila(Value::Null, json!({"entrada": 9, "cache": 0, "salida": 0}))
+        ],
+        [1_006_000.0, fila(json!("m-z"), sin_uso_trio)],
+    ]);
+    p["tokens"] = pares.clone();
+    p["tokens_mes"] = pares;
+    let s = tokens::seccion_tokens(&p);
+    // Only the real models remain: the dev row for m-x and the sampler row
+    // for m-y (blind without tariff, hence named downstream).
+    let filas = s["roles"].as_array().unwrap();
+    let modelos: Vec<&str> = filas
+        .iter()
+        .filter_map(|f| f.get("modelo").and_then(Value::as_str))
+        .collect();
+    assert_eq!(modelos, vec!["m-x", "m-y"], "{filas:?}");
+    // The sampler heartbeat and the zero-usage dev event add no count.
+    assert_eq!(s["devs"]["1h"]["n"], 1);
+    assert_eq!(s["devs"]["1h"]["por_modelo"]["m-x"]["total"], 10);
+    let ciego = filas.iter().find(|f| f["modelo"] == "m-y").unwrap();
+    assert_eq!(ciego["mes"]["costo_usd"], Value::Null);
+    assert_eq!(ciego["mes"]["tokens"], 60);
 }
 
 #[test]

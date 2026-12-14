@@ -4,6 +4,7 @@ use super::fuentes::Fuentes;
 use super::mensajes::{AL_DUENO, DECISION};
 use super::{Medida, Ventana, SIN};
 use crate::observar::tokens::Puerto;
+use crate::pulso::countable_model;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -175,6 +176,23 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
         partes.push("po/ventana por PR: sin dato (sin muestreo en ventana)".to_string());
     } else {
         partes.push(format!("po/ventana por PR: {}", prorrateo(po)));
+    }
+    // Models seen in the window without a known tariff list by name so
+    // their tariff can be added; unattributable rows (no model) never list.
+    let mut sin_tarifa: BTreeSet<&str> = BTreeSet::new();
+    for m in &f.muestras {
+        if !v.dentro(m.ts) {
+            continue;
+        }
+        if countable_model(Some(&m.modelo)) && !f.tarifas.contains(&m.modelo) {
+            sin_tarifa.insert(m.modelo.as_str());
+        }
+    }
+    if !sin_tarifa.is_empty() {
+        partes.push(format!(
+            "sin tarifa: {}",
+            sin_tarifa.iter().copied().collect::<Vec<_>>().join(", ")
+        ));
     }
     Medida::nueva(
         "4. Costo por PR",

@@ -606,6 +606,46 @@ fn m4_missing_samples_stay_sin_dato_by_role() {
 }
 
 #[test]
+fn m4_lists_models_without_tariff_by_name() {
+    let esc = Esc::vacio().git(MERGES, PR10);
+    semilla_costo(&esc);
+    // Tariff table covering one of the sampled models; the other must list.
+    esc.escribe(
+        ".agent-relay/proyecto.toml",
+        "[precios.m-con-tarifa]\nentrada = 1.0\ncache = 0.5\nsalida = 2.0\n",
+    );
+    esc.seed_muestras(&[
+        serde_json::json!({"ts": "2026-11-30T12:00:00+00:00", "rol": "pm", "buzon": "PM-x",
+            "harness": "opencode", "sesion": "pm-1", "modelo": "m-con-tarifa",
+            "tokens": {"entrada": 60, "salida": 40, "cache": 20}}),
+        serde_json::json!({"ts": "2026-11-30T12:00:00+00:00", "rol": "po", "buzon": "PO",
+            "harness": "opencode", "sesion": "po-1", "modelo": "m-sin-tarifa",
+            "tokens": {"entrada": 10, "salida": 10, "cache": 5}}),
+        serde_json::json!({"ts": "2026-11-30T12:00:00+00:00", "rol": "pm", "buzon": "PM-x",
+            "harness": "opencode", "sesion": "pm-9", "modelo": "<synthetic>",
+            "tokens": {"entrada": 1, "salida": 1, "cache": 1}}),
+    ]);
+    let puerto = falso_puerto(&[
+        ("ses-a", totales(100, 10, 50)),
+        ("ses-b", totales(20, 5, 30)),
+        ("ses-c", totales(10, 0, 10)),
+    ]);
+    let lector = LectorTokens {
+        harness: "opencode",
+        puerto: &puerto,
+    };
+    let m = esc
+        .informe_con_lector(7, &gh(None), Some(lector))
+        .medidas
+        .into_iter()
+        .find(|m| m.nombre.starts_with("4."))
+        .unwrap();
+    assert!(m.valor.contains("sin tarifa: m-sin-tarifa"), "{}", m.valor);
+    assert!(!m.valor.contains("m-con-tarifa"), "{}", m.valor);
+    assert!(!m.valor.contains("<synthetic>"), "{}", m.valor);
+}
+
+#[test]
 fn m5_two_levels_and_gh_failure_is_sin_dato() {
     let esc = Esc::vacio()
         .git(MERGES, PR10)

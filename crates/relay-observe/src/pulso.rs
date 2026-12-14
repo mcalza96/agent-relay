@@ -281,6 +281,14 @@ pub fn tarifa(precios: &Value, modelo: Option<&str>) -> Option<[f64; 3]> {
     Some(vals)
 }
 
+/// Whether a drained model name counts as real model usage: named and not
+/// the `<synthetic>` sampler mark. Synthetic messages and rows without an
+/// attributable model stay out of the token count in the reader
+/// (`seccion_tokens`), never filtered at display time in the panel.
+pub fn countable_model(modelo: Option<&str>) -> bool {
+    modelo.is_some_and(|m| !m.is_empty() && m != "<synthetic>")
+}
+
 pub(crate) fn dia_de(t: f64, tz_off: f64) -> i64 {
     ((t + tz_off) / 86400.0).floor() as i64
 }

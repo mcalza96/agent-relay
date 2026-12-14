@@ -8,9 +8,10 @@ use serde_json::Value;
 /// Default role group name for the owner mailbox.
 pub const OWNER_GROUP: &str = "PO";
 
-/// Sum of the known USD of one window: blind rows (no tariff for their
-/// model) never poison the sum, they are counted apart in the TOTAL detail
-/// (`N tokens sin tarifa`). Only a window with no known cost at all is CIEGO.
+/// Sum of the known USD of one window: rows without tariff for their
+/// model never poison the sum. A window with no known cost names its models
+/// (`sin tarifa: <model>`) instead of an anonymous blind figure; only a
+/// window with no data at all stays CIEGO.
 fn usd_filas(filas: &[&Value], ventana: &str) -> String {
     if filas.is_empty() {
         return "CIEGO".to_string();
@@ -27,10 +28,37 @@ fn usd_filas(filas: &[&Value], ventana: &str) -> String {
             alguno = true;
         }
     }
-    if !alguno {
+    if alguno {
+        return format!("${}", format_num(&Value::from(total)));
+    }
+    let models = models_without_tariff(filas, ventana);
+    if models.is_empty() {
         return "CIEGO".to_string();
     }
-    format!("${}", format_num(&Value::from(total)))
+    format!("sin tarifa: {}", models.join(", "))
+}
+
+/// Sorted distinct models of rows with usage but no known cost in
+/// `ventana`: tariff-less, always named, never an anonymous token count.
+fn models_without_tariff(filas: &[&Value], ventana: &str) -> Vec<String> {
+    let mut models: Vec<String> = filas
+        .iter()
+        .filter(|f| {
+            f.get(ventana)
+                .and_then(|v| v.get("costo_usd"))
+                .is_none_or(Value::is_null)
+                && f.get(ventana)
+                    .and_then(|v| v.get("tokens"))
+                    .and_then(Value::as_f64)
+                    .is_some()
+        })
+        .filter_map(|f| f.get("modelo").and_then(Value::as_str))
+        .filter(|m| !m.is_empty() && *m != "<synthetic>")
+        .map(str::to_string)
+        .collect();
+    models.sort();
+    models.dedup();
+    models
 }
 
 fn suma_tokens(filas: &[&Value], ventana: &str) -> (bool, f64) {
@@ -221,27 +249,19 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
                 ("USD mes".to_string(), usd_filas(&detalle, "mes")),
             ]);
         }
-        let ciegos: f64 = filas
-            .iter()
-            .map(|f| {
-                f.get("mes")
-                    .and_then(|m| m.get("ciego_tokens"))
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0)
-            })
-            .sum();
+        let ciegos = models_without_tariff(&todas, "mes");
         let parcial = mes.get("parcial").and_then(Value::as_bool).unwrap_or(false);
         let mes_usd = usd_filas(&todas, "mes");
         tabla_filas.push(vec![
             ("rol".to_string(), "TOTAL".to_string()),
             (
                 "detalle".to_string(),
-                if ciegos != 0.0 {
-                    // What the count is: tokens whose model has no tariff,
-                    // so their USD stays blind (they still add up above).
-                    format!("{ciegos} tokens sin tarifa")
-                } else {
+                if ciegos.is_empty() {
                     String::new()
+                } else {
+                    // No anonymous blind figure: the models without tariff
+                    // are named so their tariff can be added.
+                    format!("sin tarifa: {}", ciegos.join(", "))
                 },
             ),
             (

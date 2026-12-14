@@ -6,7 +6,7 @@
 
 use super::foto::pares;
 use super::sellos::epocho;
-use super::{dia_de, entero_o_decimal, mediana_f64, num, redondea0, tarifa};
+use super::{countable_model, dia_de, entero_o_decimal, mediana_f64, num, redondea0, tarifa};
 use serde_json::{json, Value};
 
 /// Token summary: count, total, p50, cache share and the three addends.
@@ -107,9 +107,12 @@ pub fn tokens_en_ventana(ev: &Value, desde: f64, hasta: f64, tz_off: f64) -> Opt
 }
 
 /// One dev metric row: model, token trio, mailbox and harness.
-type SesionTok = (Option<String>, [f64; 3], Option<String>, Option<String>);
+type SesionTok = (String, [f64; 3], Option<String>, Option<String>);
 
 /// (model, [in, cache, out], buzon, harness) of one dev metric row.
+///
+/// Synthetic rows and rows without real model usage (no attributable model
+/// or an all-zero trio) answer `None`: they never enter the token count.
 fn sesion_tok(ev: &Value) -> Option<SesionTok> {
     let vals = [
         ev.get("gen_ai.usage.input_tokens")?,
@@ -120,9 +123,16 @@ fn sesion_tok(ev: &Value) -> Option<SesionTok> {
     if trio.len() != 3 || trio.iter().any(|x| x.fract() != 0.0) {
         return None;
     }
+    if trio.iter().sum::<f64>() == 0.0 {
+        return None;
+    }
+    let modelo = ev
+        .get("gen_ai.request.model")
+        .and_then(Value::as_str)
+        .filter(|m| countable_model(Some(m)))?;
     let opt_s = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
     Some((
-        opt_s(ev.get("gen_ai.request.model")),
+        modelo.to_string(),
         [trio[0], trio[1], trio[2]],
         opt_s(ev.get("buzon")),
         opt_s(ev.get("harness")),
@@ -178,17 +188,14 @@ pub fn seccion_tokens(payload: &Value) -> Value {
         if *v == "1h" || *v == "hoy" {
             let wi = if *v == "1h" { 0 } else { 1 };
             for s in &ses {
-                pm_raw[wi]
-                    .entry(s.0.clone().unwrap_or("—".to_string()))
-                    .or_default()
-                    .push(s.1);
+                pm_raw[wi].entry(s.0.clone()).or_default().push(s.1);
             }
         }
         for s in &ses {
             roles
                 .entry(clave_rol(
                     "dev",
-                    &s.0.clone().unwrap_or("None".to_string()),
+                    &s.0,
                     "None",
                     &s.3.clone().unwrap_or("None".to_string()),
                 ))
@@ -211,6 +218,11 @@ pub fn seccion_tokens(payload: &Value) -> Value {
                         .map(str::to_string);
                 }
             }
+            // Rows without real model usage (unattributable or synthetic
+            // model) stay out of the token count, here in the reader.
+            if !countable_model(modelo.as_deref()) {
+                continue;
+            }
             let buzon = ev.get("buzon").and_then(Value::as_str).map(str::to_string);
             let harness = ev
                 .get("harness")
@@ -218,13 +230,15 @@ pub fn seccion_tokens(payload: &Value) -> Value {
                 .map(str::to_string);
             let k = clave_rol(
                 rol,
-                &modelo.clone().unwrap_or("None".to_string()),
+                modelo.as_deref().unwrap_or("None"),
                 &buzon.clone().unwrap_or("None".to_string()),
                 &harness.clone().unwrap_or("None".to_string()),
             );
-            let entrada = roles.entry(k).or_default();
+            // Heartbeat rows without measurable usage stay out of the count.
             if let Some(trio) = tokens_en_ventana(ev, *desde, *hasta, tz) {
-                entrada[vi].push(trio);
+                if trio.iter().sum::<f64>() != 0.0 {
+                    roles.entry(k).or_default()[vi].push(trio);
+                }
             }
         }
     }
@@ -262,12 +276,7 @@ pub fn seccion_tokens(payload: &Value) -> Value {
         let partes: Vec<&str> = k.split('|').collect();
         let (rol, modelo, buzon, harness) = (partes[0], partes[1], partes[2], partes[3]);
         let res: Vec<Value> = roles[&k].iter().map(|v| trio_resumen(v)).collect();
-        let tar = if modelo == "None" {
-            None
-        } else {
-            tarifa(precios, Some(modelo))
-        };
-        let ciega = |r: &Value| r.get("total").and_then(num).unwrap_or(0.0) as i64;
+        let tar = tarifa(precios, Some(modelo));
         let n = |i: usize| res[i].get("n").cloned().unwrap_or(json!(0));
         let tok = |i: usize| res[i].get("total").cloned().unwrap_or(Value::Null);
         let pct = |i: usize| res[i].get("cache_pct").cloned().unwrap_or(Value::Null);
@@ -281,14 +290,12 @@ pub fn seccion_tokens(payload: &Value) -> Value {
             "rol": rol,
             "buzon": if buzon == "None" { Value::Null } else { Value::from(buzon) },
             "harness": if harness == "None" { Value::Null } else { Value::from(harness) },
-            "modelo": if modelo == "None" { Value::Null } else { Value::from(modelo) },
+            "modelo": Value::from(modelo),
             "n": if h_n > 0 { n(1) } else { n(0) },
             "1h": {"tokens": tok(0), "cache_pct": pct(0), "costo_usd": usd(0)},
             "hoy": {"tokens": tok(1), "cache_pct": pct(1), "costo_usd": usd(1)},
-            "mes": {"tokens": tok(2), "cache_pct": pct(2), "costo_usd": usd(2),
-                    "ciego_tokens": if tar.is_none() { Value::from(ciega(&res[2])) } else { Value::from(0) }},
-            "anterior": {"tokens": tok(3), "costo_usd": usd(3),
-                         "ciego_tokens": if tar.is_none() { Value::from(ciega(&res[3])) } else { Value::from(0) }},
+            "mes": {"tokens": tok(2), "cache_pct": pct(2), "costo_usd": usd(2)},
+            "anterior": {"tokens": tok(3), "costo_usd": usd(3)},
             "ciego": res[0].get("total").is_none_or(|v| v.is_null())
                 && res[1].get("total").is_none_or(|v| v.is_null()),
         }));

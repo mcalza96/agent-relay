@@ -83,6 +83,10 @@ pub struct Fuentes {
     /// Token-sample deltas of `.sesiones/tokens.jsonl` (PO/PM sampler rows).
     /// Empty without the file or without complete rows; never estimated.
     pub muestras: Vec<MuestraTokens>,
+    /// Model names with a known tariff (`[precios]` of the gestion config):
+    /// sampler models outside this set list as `sin tarifa`. Empty when the
+    /// config cannot be read (then every named model lists).
+    pub tarifas: BTreeSet<String>,
 }
 
 /// Python truthiness of an optional JSON value.
@@ -343,14 +347,17 @@ fn pr_of(datos: &Value, kind: &str) -> Option<i64> {
         .and_then(Value::as_i64)
 }
 
-/// One token-sample delta of `.sesiones/tokens.jsonl` (METRICAS-POR-PR):
-/// the per-sample `tokens` delta the sampler wrote, with its role. Rows
-/// without a complete delta never count (never estimated).
+/// Token-sample deltas of `.sesiones/tokens.jsonl` (METRICAS-POR-PR): one
+/// entry per sampler row with a complete `tokens` delta. Rows without a
+/// complete delta never count (never estimated). `modelo` is the sampler
+/// row's model (`""` when the row names none): only named models can be
+/// checked against the tariff table.
 #[derive(Debug, Clone)]
 pub struct MuestraTokens {
     pub ts: Option<Ts>,
     pub rol: String,
     pub harness: String,
+    pub modelo: String,
     pub entrada: i64,
     pub salida: i64,
     pub cache: i64,
@@ -464,12 +471,25 @@ fn leer_muestras(gestion: &Path) -> Vec<MuestraTokens> {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string(),
+            modelo: v
+                .get("modelo")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             entrada,
             salida,
             cache,
         });
     }
     out
+}
+
+/// Model names with a known tariff: the `[precios]` keys of the gestion
+/// config. Read-only; an unreadable config reads as no known tariff.
+fn leer_tarifas(gestion: &Path) -> BTreeSet<String> {
+    relay_config::proyecto::leer(gestion)
+        .map(|c| c.precios.keys().cloned().collect())
+        .unwrap_or_default()
 }
 
 impl Fuentes {
@@ -510,6 +530,7 @@ impl Fuentes {
             typed_events_db,
             sesiones_harness: leer_sesiones_harness(gestion),
             muestras: leer_muestras(gestion),
+            tarifas: leer_tarifas(gestion),
             gestion: gestion.to_path_buf(),
             altas: leer_altas(git, gestion, v),
             merges: rep
