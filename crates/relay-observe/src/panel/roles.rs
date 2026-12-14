@@ -185,8 +185,7 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             .collect()];
         for rol in [OWNER_GROUP, "PM", "DEV"] {
             let detalle = grupos.get(rol).cloned().unwrap_or_default();
-            let ciego =
-                detalle.is_empty() || detalle.iter().all(|f| es_ciega(f));
+            let ciego = detalle.is_empty() || detalle.iter().all(|f| es_ciega(f));
             let etiqueta = format!("  {rol}+",);
             let (_, suma_u) = suma_tokens(&detalle, "1h");
             let (_, suma_h) = suma_tokens(&detalle, "hoy");
@@ -268,9 +267,7 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             let n_ciegas = filas.iter().filter(|f| es_ciega(f)).count();
             let n_sin = filas
                 .iter()
-                .filter(|f| {
-                    tokens_num(f, "mes").is_some() && costo_conocido(f, "mes").is_none()
-                })
+                .filter(|f| tokens_num(f, "mes").is_some() && costo_conocido(f, "mes").is_none())
                 .count();
             parcial(n_ciegas, n_sin)
         };
@@ -279,8 +276,7 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             let n_sin = filas
                 .iter()
                 .filter(|f| {
-                    tokens_num(f, "anterior").is_some()
-                        && costo_conocido(f, "anterior").is_none()
+                    tokens_num(f, "anterior").is_some() && costo_conocido(f, "anterior").is_none()
                 })
                 .count();
             parcial(n_ciegas, n_sin)
@@ -317,10 +313,7 @@ pub fn block_roles(foto: &Value, width: usize, mode: Option<Mode>) -> Vec<String
             ("barra".to_string(), String::new()),
             ("caché %".to_string(), String::new()),
             ("USD hoy".to_string(), celda_usd(&todas, "hoy")),
-            (
-                "USD mes".to_string(),
-                format!("{mes_usd}{parcial_mes}"),
-            ),
+            ("USD mes".to_string(), format!("{mes_usd}{parcial_mes}")),
         ]);
         lineas.extend(
             style::table(&cols, &tabla_filas, width, " ", mode)
