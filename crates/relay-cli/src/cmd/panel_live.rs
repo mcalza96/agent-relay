@@ -485,11 +485,16 @@ impl Puerto for PuertoClaude {
         None
     }
 
-    fn mensajes(&self, sid: &str, _desde_s: Option<f64>) -> Vec<FilaMensaje> {
+    fn mensajes(&self, sid: &str, desde_s: Option<f64>) -> Vec<FilaMensaje> {
         self.lector
             .borrow_mut()
             .mensajes(&BTreeSet::from([sid.to_string()]))
             .into_iter()
+            // Cursor-incremental like the opencode port: only rows at or
+            // after the cursor are re-read (the `>=` boundary overlaps so
+            // two messages sharing a second never lose one); the cache
+            // dedupes by id downstream.
+            .filter(|m| desde_s.is_none_or(|d| m.ts >= d))
             .map(|m| FilaMensaje {
                 id: m.id,
                 ts: m.ts,
@@ -1579,6 +1584,41 @@ mod tests {
     fn local_stamps_with_offset_parse() {
         assert_eq!(epoca_de("2026-12-08 20:30 -0300"), Some(1_796_772_600.0));
         assert_eq!(epoca_de("2026-12-08 20:30:05 -0300"), Some(1_796_772_605.0));
+    }
+
+    /// The claude port honors the incremental cursor (TOKENS-FUENTE-UNICA):
+    /// only rows at or after `desde_s` come back, so a refresh re-reads the
+    /// boundary instead of the whole history; the cache dedupes by id.
+    #[test]
+    fn claude_port_passes_the_cursor() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let raiz = dir.path().join("projects");
+        std::fs::create_dir_all(raiz.join("proj")).expect("mkdir");
+        let fila = |uuid: &str, ts: &str| {
+            format!(
+                "{{\"type\":\"assistant\",\"uuid\":\"{uuid}\",\"sessionId\":\"ses-c\",\
+                 \"timestamp\":\"{ts}\",\"message\":{{\"model\":\"m-c\",\
+                 \"usage\":{{\"input_tokens\":1,\"cache_read_input_tokens\":0,\
+                 \"output_tokens\":2}}}}}}\n"
+            )
+        };
+        std::fs::write(
+            raiz.join("proj").join("sesion.jsonl"),
+            format!(
+                "{}{}",
+                fila("u1", "2026-12-05T10:10:27.000Z"),
+                fila("u2", "2026-12-05T10:11:27.000Z")
+            ),
+        )
+        .expect("write");
+        let puerto = PuertoClaude {
+            lector: RefCell::new(ClaudeReader::en(&raiz)),
+        };
+        assert_eq!(puerto.mensajes("ses-c", None).len(), 2);
+        let t2 = puerto.mensajes("ses-c", None)[1].ts;
+        // The boundary row overlaps (`>=`); past it nothing comes back.
+        assert_eq!(puerto.mensajes("ses-c", Some(t2)).len(), 1);
+        assert!(puerto.mensajes("ses-c", Some(t2 + 1.0)).is_empty());
     }
 
     #[test]
