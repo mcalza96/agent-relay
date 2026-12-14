@@ -606,7 +606,8 @@ pub fn texto(accion: &Accion, e: &Encargo, inbox: &str, po: &str) -> String {
             "[encargo] {id}: el ticket {ticket} sigue sin integrarse y nadie lo está trabajando \
              (lo debes desde {ts}, sin avance desde {quieto}). Lánzalo, recórtalo, o márcalo \
              dropped con motivo (`relay status marcar`). Se cierra solo cuando entre a main o \
-             quede dropped; responder no lo cierra. Si te traba otro, avisa al PO: {bloqueo}.",
+             quede dropped; responder no lo cierra. Si te traba otro de verdad, avisa al PO: {bloqueo}. \
+             Un dev vivo o un pedido encolado no es traba y no se avisa.",
             id = e.id,
             ts = e.abierta_ts,
             quieto = e.quieto_desde(),

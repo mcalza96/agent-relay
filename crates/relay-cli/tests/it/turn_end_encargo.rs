@@ -124,15 +124,14 @@ fn a_launched_pedido_in_the_db_lets_the_turn_close() {
     let (inbox, repo) = (dir.join("inbox"), dir.join("repo"));
     encargar(&inbox, "ticket:T-1");
     let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).expect("db");
+    // COMPROMISO-DEV-VIVO: el `lanzado` solo deja pasar con sesión viva.
+    let vivo = std::process::id();
+    let datos =
+        serde_json::json!({"id":"T-1--PM-x--1","ticket":"T-1","status":"lanzado","session": vivo})
+            .to_string();
     base.execute(
         "INSERT INTO recibos(id, datos, huella, sufijo, ts) VALUES(?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![
-            "T-1--PM-x--1",
-            r#"{"id":"T-1--PM-x--1","ticket":"T-1","status":"lanzado"}"#,
-            "h",
-            ".delivery",
-            CUANDO
-        ],
+        rusqlite::params!["T-1--PM-x--1", datos, "h", ".delivery", CUANDO],
     )
     .expect("recibo");
     assert_eq!(parar(&inbox, &repo, false), serde_json::Value::Null);
