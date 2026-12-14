@@ -130,6 +130,8 @@ mod inbox_traza;
 mod lanzables;
 #[path = "cmd/lanzar.rs"]
 mod lanzar;
+#[path = "cmd/lectura.rs"]
+mod lectura;
 #[path = "cmd/log.rs"]
 mod log;
 #[path = "cmd/mandate.rs"]
@@ -207,6 +209,10 @@ const EXENTOS_PUERTA: &[&str] = &[
     // a freshness check there would fail the map (and slow every read)
     // whenever the skill copy lags, so it stays local plumbing.
     "mapa",
+    // LECTURA-ACOTADA: the guard calls `lectura decidir` before every dev
+    // read, same reason as `mapa` above: a freshness check would block
+    // reads whenever the skill copy lags.
+    "lectura",
     "fusionar-registro",
     "verificar",
     "quien",
@@ -584,6 +590,7 @@ fn cli() -> Command {
         "gate_cola",
         "lanzar",
         "mapa",
+        "lectura",
         "pendientes",
         "publicar",
         "status",
@@ -609,6 +616,7 @@ fn cli() -> Command {
             "gate_cola" => "merge queue (native): paso|ejecutar",
             "lanzar" => "launcher (native)",
             "mapa" => "exploration map query + read streak (native): consulta|racha",
+            "lectura" => "bounded-read verdict for the pre-tool hooks (native): decidir",
             "pendientes" => "pending projection (native)",
             "publicar" => "dist alias (native)",
             "status" => "board (native)",
@@ -770,6 +778,8 @@ fn main() {
         "maquina" => tiempos::salir(maquina::run(&remaining(&matches, subcommand))),
         // MAPA-EXPLORACION: `mapa consulta|racha` is native and fail-open.
         "mapa" => tiempos::salir(mapa::run(&remaining(&matches, subcommand))),
+        // LECTURA-ACOTADA: `lectura decidir` is native and fail-open.
+        "lectura" => tiempos::salir(lectura::run(&remaining(&matches, subcommand))),
         "metricas" => {
             let args = remaining(&matches, subcommand);
             tiempos::salir(metricas::run(&args));

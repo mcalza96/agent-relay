@@ -15,6 +15,15 @@ const ADAPTACION = { herramientaSubagente: "", campoBackground: "" };
 
 function eventoDesdePayload(payload) {
   const nombre = String(payload?.tool_name || "").toLowerCase();
+  // LECTURA-ACOTADA: translate `read` like the other harnesses so the
+  // shared guard applies the nucleus verdict (the codex guard is pending,
+  // GUARD-CODEX, but the translation is already the common one).
+  if (nombre === "read") {
+    const input = Object.assign({}, payload.tool_input || {});
+    if (input.file_path && !input.filePath) input.filePath = input.file_path;
+    if (payload.cwd && !input.workdir) input.workdir = payload.cwd;
+    return { tool: "read", input, sessionID: payload.session_id || "unknown" };
+  }
   if (nombre !== "bash" && nombre !== "shell") return null;
   const input = Object.assign({}, payload.tool_input || {});
   if (payload.cwd && !input.workdir) input.workdir = payload.cwd;

@@ -49,6 +49,23 @@ $ grep -n "FAIL\|ERROR" /tmp/suite.txt
 - Don't re-run the suite to see a different part of its output.
 - Paste the filtering commands as evidence, as `evidence.md` requires.
 
+### Filtered test output (LECTURA-ACOTADA)
+
+The dev's test command leaves the full output in a file and only returns
+failures plus the summary line — the same "run once, then filter" pattern
+above, with the cargo markers spelled out. The nucleus
+(`relay-core::lectura_acotada::filter_test_output`) keeps exactly these
+lines, so shell and code agree:
+
+```
+$ cargo nextest run --profile ci -p <crate> > /tmp/suite.txt 2>&1; echo "exit=$?"
+$ grep -nE "FAILED|panicked at|^failures:|test result:|^error" /tmp/suite.txt
+```
+
+An all-green run returns just its `test result:` lines; a red one returns
+only the failing tests and their locations. Never paste a whole suite log
+into context.
+
 ## Don't repeat, don't poll
 
 - The full suite runs once per tree, in the gate. The dev runs only the affected files

@@ -146,6 +146,20 @@
       ],
       "type": "object"
     },
+    "LecturaCfg": {
+      "additionalProperties": false,
+      "description": "`[lectura]`: bounded-read cap the shared guard enforces in dev sessions\n(LECTURA-ACOTADA). Absent, the nucleus default rules.",
+      "properties": {
+        "max_sin_rango": {
+          "default": 300,
+          "description": "A read without `offset`/`limit` over a file longer than this is\nrejected (300 when absent).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "ListaFases": {
       "anyOf": [
         {
@@ -426,6 +440,17 @@
               "type": "null"
             }
           ]
+        },
+        "lectura": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LecturaCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[lectura]`: bounded-read cap; absent, the nucleus default rules."
         },
         "lineas": {
           "additionalProperties": {

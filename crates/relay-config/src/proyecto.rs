@@ -394,6 +394,31 @@ pub struct SuiteDevCfg {
     pub seleccion: Option<String>,
 }
 
+/// Default `max_sin_rango` of `[lectura]`: reads without a range over a
+/// longer file are rejected by the shared guard (LECTURA-ACOTADA).
+fn lectura_max_sin_rango() -> u64 {
+    relay_core::lectura_acotada::MAX_LINES_WITHOUT_RANGE
+}
+
+/// `[lectura]`: bounded-read cap the shared guard enforces in dev sessions
+/// (LECTURA-ACOTADA). Absent, the nucleus default rules.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LecturaCfg {
+    /// A read without `offset`/`limit` over a file longer than this is
+    /// rejected (300 when absent).
+    #[serde(default = "lectura_max_sin_rango")]
+    pub max_sin_rango: u64,
+}
+
+impl Default for LecturaCfg {
+    fn default() -> Self {
+        Self {
+            max_sin_rango: lectura_max_sin_rango(),
+        }
+    }
+}
+
 /// Config del proyecto: cada clave de hoy, estricta (M-56).
 ///
 /// `ruta` no se serializa (Python la devuelve aparte en `config()`); `topes`
@@ -506,6 +531,9 @@ pub struct ProyectoConfig {
     /// `[suite-dev]`: full suite refused in dev sessions; absent changes nothing.
     #[serde(default, rename = "suite-dev", skip_serializing_if = "Option::is_none")]
     pub suite_dev: Option<SuiteDevCfg>,
+    /// `[lectura]`: bounded-read cap; absent, the nucleus default rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lectura: Option<LecturaCfg>,
     /// `[compromiso]`: ladder terms of the commitments pass (COMPROMISO
     /// C3); absent changes nothing (defaults rule).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -556,6 +584,7 @@ impl Default for ProyectoConfig {
             resources: None,
             retoque: None,
             suite_dev: None,
+            lectura: None,
             compromiso: None,
             mapa: None,
             entorno_dev: BTreeMap::new(),
