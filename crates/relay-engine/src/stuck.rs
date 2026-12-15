@@ -11,13 +11,15 @@
 // or states.
 //
 // Age is only the minimum threshold. Past it, the sweep needs a fact without
-// an owner: `encolado` with no queue file sustaining it, `lanzado` with no
-// live dev, `en_gate` with no live row and no green verdict (a dead gate
-// without a verdict, or a red one with no new row). Legitimate waits — quota,
-// dependencies, a green gate awaiting register/signature — keep their
-// receipt however old. Exception (DEV-MUERTO-PRONTO): a `lanzado` whose dev
-// is already dead only waits the short [`DEAD_DEV_GRACE_S`] grace, and one
-// with work on disk is kept with one `[encargo]` to the PM instead.
+// an owner: `encolado` with no queue file sustaining it, `en_gate` with no
+// live row and no green verdict (a dead gate without a verdict, or a red one
+// with no new row). Legitimate waits — quota, dependencies, a green gate
+// awaiting register/signature — keep their receipt however old. Exception
+// (DEV-MUERTO-PRONTO, DEV-INTERRUMPIDO-CAIDO): a `lanzado` whose dev is
+// already dead only waits the short [`DEAD_DEV_GRACE_S`] grace, then moves
+// to `Caido` by event (status [`CAIDO_STATUS`]) instead of a discard: one
+// with work on disk is never discarded and the PM gets one `[encargo]`
+// naming the rescued path, a clean tree follows the normal sweep notice.
 #![forbid(unsafe_code)]
 
 use std::path::Path;
@@ -40,6 +42,29 @@ pub const DEAD_DEV_GRACE_S: f64 = 600.0;
 /// `[encargo]` to the PM already went out (DEV-MUERTO-PRONTO), so later
 /// sweeps stay silent.
 pub const MARCA_DEV_MUERTO: &str = "dev_muerto";
+
+/// Terminal status a dead dev without delivery now lands in: the receipt
+/// status the single writer derives to `Caido` (`sin_entrega`, the same
+/// landing the launcher reap already writes for a failed turn).
+pub const CAIDO_STATUS: &str = "sin_entrega";
+
+/// Terminal fields every Caido path writes in the same step: the receipt
+/// status the single writer derives to `Caido` (`sin_entrega`) plus its
+/// motive. Like [`discard_fields`], each path adds its own clock stamp on
+/// top (`avisado_ts` in the motor).
+#[must_use]
+pub fn caido_fields(reason: &str) -> serde_json::Map<String, serde_json::Value> {
+    serde_json::Map::from_iter([
+        (
+            "status".to_string(),
+            serde_json::Value::String(CAIDO_STATUS.to_string()),
+        ),
+        (
+            "motivo".to_string(),
+            serde_json::Value::String(reason.to_string()),
+        ),
+    ])
+}
 
 /// Terminal status every discard path writes in the same step.
 ///
@@ -101,8 +126,8 @@ pub fn timeout_for(state: &str) -> Option<f64> {
 }
 
 /// Reason written into the discarded receipt: `atascado: <state> <timeout>s`.
-/// A `lanzado` is only ever discarded with its dev dead, so its reason
-/// names that case: `atascado: lanzado sin dev <grace>s` (DEV-MUERTO-PRONTO),
+/// A dead `lanzado` moves to `Caido` (never discarded) with its dev-dead
+/// reason: `atascado: lanzado sin dev <grace>s` (DEV-MUERTO-PRONTO),
 /// still under the `atascado:` prefix [`already_swept`] recognises.
 #[must_use]
 pub fn reason_for(state: &str) -> Option<String> {
@@ -139,9 +164,10 @@ pub struct Input<'a> {
     /// Whether the dev session still runs (only gates `lanzado`).
     pub session_alive: bool,
     /// Whether the request's worktree holds work on disk — commits past
-    /// its base neither pushed nor integrated, or uncommitted changes
-    /// (only gates a dead `lanzado` past the grace: such a receipt is
-    /// kept for rescue, never discarded over its work).
+    /// its base neither pushed nor integrated, or uncommitted changes.
+    /// It no longer keeps a dead `lanzado`: such a receipt still moves to
+    /// `Caido`, only the PM notice differs (`[encargo]` naming the rescued
+    /// path instead of the plain `Caido` notice).
     pub work_on_disk: bool,
     /// Whether a queue file still sustains the pedido (only gates
     /// `encolado`): `.json`, `.json.claim` or `.json.blocked`. Waiting for
@@ -161,12 +187,14 @@ pub struct Input<'a> {
     pub now: f64,
 }
 
-/// The discard reason, or `None` when the receipt stays.
+/// The discard-or-Caido reason, or `None` when the receipt stays.
 ///
 /// Age is only the minimum threshold: past it, only a fact without an owner
 /// leaves limbo. A live dev (`lanzado`), a queue file (`encolado`), a live
 /// gate row or a green verdict (`en_gate`) owns the receipt; a dead end past
-/// the deadline does not.
+/// the deadline does not. A dead `lanzado` past the grace always leaves to
+/// `Caido`, with or without work on disk (the work only changes the PM
+/// notice to an `[encargo]`).
 #[must_use]
 pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     let name = canonical(input.state)?;
@@ -192,7 +220,6 @@ pub fn decide(input: &Input, receipt: &Value) -> Option<String> {
     match name {
         "encolado" if input.queue_held => None,
         "lanzado" if input.session_alive => None,
-        "lanzado" if input.work_on_disk => None,
         "en_gate" if input.gate_live || input.gate_verdict == Some(GateVerdict::Green) => None,
         _ => reason_for(name),
     }
@@ -279,13 +306,48 @@ pub fn notice(ticket: &str, id: &str, state: &str, reason: &str) -> String {
 }
 
 /// One `[encargo]` to the PM for a `lanzado` whose dev died with work on
-/// disk (DEV-MUERTO-PRONTO): the receipt is kept so the PM can rescue the
-/// worktree; this notice is sent once per receipt ([`MARCA_DEV_MUERTO`]).
+/// disk (DEV-MUERTO-PRONTO, DEV-INTERRUMPIDO-CAIDO): names the ticket, the
+/// pedido and the rescued path (directory and branch) so relaunching is one
+/// command. The receipt already moved to `Caido` by event; the mark
+/// ([`MARCA_DEV_MUERTO`]) keeps later sweeps silent.
 #[must_use]
-pub fn dead_dev_notice(ticket: &str, id: &str) -> String {
+pub fn dead_dev_notice(
+    ticket: &str,
+    id: &str,
+    directory: &str,
+    branch: &str,
+    inbox: &Path,
+    pm: &str,
+) -> String {
+    let rescued = if directory.is_empty() {
+        "unrecorded path".to_string()
+    } else if branch.is_empty() {
+        directory.to_string()
+    } else {
+        format!("{directory} (branch {branch})")
+    };
     format!(
-        "[encargo] {ticket}: {id} quedó lanzado sin dev vivo y con trabajo en disco \
-         (commits tras la base o cambios sin commit): rescata el worktree antes de \
-         descartarlo; no se barrió para no perder ese trabajo."
+        "[encargo] {ticket}: {id} ended without delivery with work on disk \
+         (commits past the base or uncommitted changes): the work stays in \
+         {rescued}; relaunch with `relay inbox lanzar {} --pm {pm} \
+         --ticket {ticket} --retry --causa bug-flujo`; nothing was swept so \
+         that work is not lost.",
+        inbox.display(),
+    )
+}
+
+/// One notice to the PM for a `lanzado` whose dead dev left a clean tree:
+/// the pedido is now `Caido` (status `sin_entrega`), and the usual sweep
+/// cleanup applies to its worktree. Like [`notice`], one per receipt (the
+/// `atascado:` reason keeps later sweeps silent through
+/// [`already_swept`]).
+#[must_use]
+pub fn caido_notice(ticket: &str, id: &str, reason: &str, inbox: &Path, pm: &str) -> String {
+    format!(
+        "[stuck] {ticket}: {id} ended without delivery with a dead dev; \
+         now Caido ({reason}). Relaunch with \
+         `relay inbox lanzar {} --pm {pm} --ticket {ticket} --retry --causa bug-flujo` \
+         if still wanted.",
+        inbox.display(),
     )
 }

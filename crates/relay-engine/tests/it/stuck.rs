@@ -318,22 +318,47 @@ fn fileless_receipt_takes_its_stuck_clock_from_the_base_row() {
 }
 
 /// Both discard paths share one function: a stuck sweep writes exactly the
-/// shared terminal fields plus its own clock stamp.
+/// shared terminal fields plus its own clock stamp (`encolado` stands in
+/// for the discard path; a dead `lanzado` moves to `Caido` instead).
 #[test]
 fn a_stuck_sweep_writes_the_shared_discard_fields() {
     let age = stuck::STUCK_TIMEOUT_S + 100.0;
     let (_, effects) = run(
         Fake::default(),
-        one("r1", receipt("r1", "lanzado", age)),
+        one("r1", receipt("r1", "encolado", age)),
         vec![("r1".into(), entry("r1", "T-9", json!({})))],
         NOW,
         Effects::default(),
     );
     let swept = &effects.receipts["r1"];
-    let reason = stuck::reason_for("lanzado").unwrap();
+    let reason = stuck::reason_for("encolado").unwrap();
     assert_eq!(swept["status"], stuck::DISCARDED_STATUS);
     assert_eq!(swept["motivo"].as_str().unwrap(), reason);
     let mut expected = stuck::discard_fields(&reason);
+    expected.insert("avisado_ts".into(), NOW.into());
+    let got = swept.as_object().unwrap();
+    for (key, value) in &expected {
+        assert_eq!(got.get(key), Some(value), "{key}");
+    }
+}
+
+/// A dead `lanzado` shares one function too: the Caido sweep writes exactly
+/// the shared Caido fields plus its own clock stamp.
+#[test]
+fn a_caido_sweep_writes_the_shared_caido_fields() {
+    let age = stuck::DEAD_DEV_GRACE_S + 100.0;
+    let (_, effects) = run(
+        Fake::default(),
+        one("r1", receipt("r1", "lanzado", age)),
+        vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
+        NOW,
+        Effects::default(),
+    );
+    let swept = &effects.receipts["r1"];
+    let reason = stuck::reason_for("lanzado").unwrap();
+    assert_eq!(swept["status"], stuck::CAIDO_STATUS);
+    assert_eq!(swept["motivo"].as_str().unwrap(), reason);
+    let mut expected = stuck::caido_fields(&reason);
     expected.insert("avisado_ts".into(), NOW.into());
     let got = swept.as_object().unwrap();
     for (key, value) in &expected {
@@ -512,24 +537,28 @@ fn old_red_en_gate_receipt_is_discarded_with_reason_and_one_notice() {
     assert_eq!(effects.receipts["r1"]["status"], "descartado");
 }
 
-/// A `lanzado` receipt with no live session past the deadline leaves limbo
-/// with reason and notice; its dependent stops being blocked.
+/// A `lanzado` receipt with no live session past the grace moves to `Caido`
+/// by event with reason and notice; its dependent stops being blocked.
 #[test]
 fn launched_receipt_without_live_session_leaves_limbo_and_unblocks_dependent() {
-    let age = stuck::STUCK_TIMEOUT_S + 100.0;
+    let age = stuck::DEAD_DEV_GRACE_S + 100.0;
     let receipts = one("blocker", receipt("blocker", "lanzado", age));
-    let entries = vec![("blocker".into(), entry("blocker", "T-9", json!({})))];
+    let entries = vec![(
+        "blocker".into(),
+        entry("blocker", "T-9", json!({"ts": NOW - age})),
+    )];
     assert!(cola_lanzar::abierto("lanzado", false));
     let (_, effects) = run(Fake::default(), receipts, entries, NOW, Effects::default());
     let swept = &effects.receipts["blocker"];
-    assert_eq!(swept["status"], "descartado");
+    assert_eq!(swept["status"], stuck::CAIDO_STATUS);
     assert!(swept["motivo"]
         .as_str()
         .unwrap()
         .starts_with("atascado: lanzado"));
     assert_eq!(effects.notices.len(), 1);
     assert!(effects.notices[0].2.contains("blocker"));
-    // The row derives from receipts: a discarded blocker no longer blocks.
+    assert!(effects.notices[0].2.contains("Caido"));
+    // The row derives from receipts: a Caido blocker no longer blocks.
     assert!(!cola_lanzar::abierto(
         swept["status"].as_str().unwrap(),
         false
@@ -672,7 +701,7 @@ fn every_transitory_state_has_a_deadline_in_one_place() {
     }
 }
 
-/// DESCARTE-LIBERA-TARGET: the stuck sweep frees the same `<worktree>/target`
+/// CAIDO-LIBERA-TARGET: the Caido sweep frees the same `<worktree>/target`
 /// the manual discard frees, keeping worktree and code, and reports the
 /// bytes on the terminal receipt. Without `target` nothing fails.
 #[test]
@@ -682,19 +711,23 @@ fn a_stuck_sweep_frees_target_and_keeps_the_code() {
     std::fs::create_dir_all(dir.join("target")).unwrap();
     std::fs::write(dir.join("target").join("blob.o"), vec![7u8; 512]).unwrap();
     std::fs::write(dir.join("codigo.rs"), b"fn main() {}").unwrap();
-    let age = stuck::STUCK_TIMEOUT_S + 100.0;
+    let age = stuck::DEAD_DEV_GRACE_S + 100.0;
     let (_, effects) = run(
         Fake::default(),
         one("r1", receipt("r1", "lanzado", age)),
         vec![(
             "r1".into(),
-            entry("r1", "T-9", json!({"directory": dir.to_string_lossy()})),
+            entry(
+                "r1",
+                "T-9",
+                json!({"directory": dir.to_string_lossy(), "ts": NOW - age}),
+            ),
         )],
         NOW,
         Effects::default(),
     );
     let swept = &effects.receipts["r1"];
-    assert_eq!(swept["status"], stuck::DISCARDED_STATUS);
+    assert_eq!(swept["status"], stuck::CAIDO_STATUS);
     assert!(
         swept["target_liberado"].as_u64().is_some_and(|n| n >= 512),
         "{swept}"
@@ -712,19 +745,23 @@ fn a_stuck_sweep_frees_target_and_keeps_the_code() {
         one("r2", receipt("r2", "lanzado", age)),
         vec![(
             "r2".into(),
-            entry("r2", "T-9", json!({"directory": dir2.to_string_lossy()})),
+            entry(
+                "r2",
+                "T-9",
+                json!({"directory": dir2.to_string_lossy(), "ts": NOW - age}),
+            ),
         )],
         NOW,
         Effects::default(),
     );
-    assert_eq!(effects.receipts["r2"]["status"], stuck::DISCARDED_STATUS);
+    assert_eq!(effects.receipts["r2"]["status"], stuck::CAIDO_STATUS);
     assert_eq!(effects.receipts["r2"]["target_liberado"], json!(0));
     assert!(dir2.is_dir(), "no target, no failure");
 }
 
-/// DEV-MUERTO-PRONTO: a `lanzado` whose dev is dead and whose worktree
-/// holds no work leaves limbo after the 10 min grace (not 6 h), with the
-/// `sin dev` reason and one notice to the PM.
+/// DEV-INTERRUMPIDO-CAIDO: a `lanzado` whose dev is dead and whose worktree
+/// holds no work moves to `Caido` by event after the 10 min grace (not 6 h),
+/// with the `sin dev` reason and one notice to the PM.
 #[test]
 fn dead_dev_without_work_past_the_grace_is_swept_with_the_dead_reason() {
     let age = stuck::DEAD_DEV_GRACE_S + 60.0; // 11 min
@@ -736,7 +773,7 @@ fn dead_dev_without_work_past_the_grace_is_swept_with_the_dead_reason() {
         Effects::default(),
     );
     let swept = &effects.receipts["r1"];
-    assert_eq!(swept["status"], stuck::DISCARDED_STATUS);
+    assert_eq!(swept["status"], stuck::CAIDO_STATUS);
     assert_eq!(
         swept["motivo"].as_str().unwrap(),
         format!(
@@ -747,7 +784,16 @@ fn dead_dev_without_work_past_the_grace_is_swept_with_the_dead_reason() {
     assert!(stuck::already_swept(swept));
     assert_eq!(effects.notices.len(), 1);
     assert_eq!(effects.notices[0].0, "PM-q");
+    assert_eq!(effects.notices[0].1, "T-9");
     assert!(effects.notices[0].2.contains("r1"), "the notice names it");
+    assert!(
+        effects.notices[0].2.contains("Caido"),
+        "the notice names Caido"
+    );
+    assert!(
+        effects.notices[0].2.contains("--retry"),
+        "relaunch is one command"
+    );
 }
 
 /// DEV-MUERTO-PRONTO: inside the grace a dead `lanzado` is kept — the
@@ -766,14 +812,25 @@ fn dead_dev_inside_the_grace_keeps_its_receipt() {
     assert!(effects.notices.is_empty());
 }
 
-/// DEV-MUERTO-PRONTO: a dead `lanzado` with work on disk (commits past
-/// base or uncommitted changes) is never discarded over its work: it
-/// keeps its receipt and the PM gets one `[encargo]`; a second sweep
-/// does not repeat it.
+/// DEV-INTERRUMPIDO-CAIDO: a dead `lanzado` with work on disk (commits past
+/// base or uncommitted changes) moves to `Caido` by event, never to a
+/// discard: the worktree and branch stay and the PM gets one `[encargo]`
+/// naming the rescued path; a second sweep does not repeat it.
 #[test]
 fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
     let age = stuck::DEAD_DEV_GRACE_S + 60.0; // 11 min
-    let entries = vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))];
+    let wt = tempfile::tempdir().unwrap();
+    let dir = wt.path().join("wt");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("codigo.rs"), b"fn main() {}").unwrap();
+    let entries = vec![(
+        "r1".into(),
+        entry(
+            "r1",
+            "T-9",
+            json!({"ts": NOW - age, "directory": dir.to_string_lossy()}),
+        ),
+    )];
     let world = Fake {
         alive: false,
         work: true,
@@ -785,16 +842,34 @@ fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
         NOW,
         Effects::default(),
     );
-    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    let swept = &effects.receipts["r1"];
+    assert_eq!(swept["status"], stuck::CAIDO_STATUS);
+    assert!(swept["motivo"]
+        .as_str()
+        .unwrap()
+        .starts_with("atascado: lanzado"));
+    assert!(stuck::already_swept(swept));
     assert_eq!(effects.notices.len(), 1);
     assert_eq!(effects.notices[0].0, "PM-q");
+    assert_eq!(effects.notices[0].1, "T-9");
     assert!(
         effects.notices[0].2.starts_with("[encargo]"),
         "{}",
         effects.notices[0].2
     );
     assert!(effects.notices[0].2.contains("r1"));
-    // A second sweep over the kept receipt sends nothing again.
+    assert!(effects.notices[0].2.contains("T-9"));
+    assert!(
+        effects.notices[0].2.contains(&*dir.to_string_lossy()),
+        "the notice names the rescued path"
+    );
+    assert!(
+        effects.notices[0].2.contains("--retry"),
+        "relaunch is one command"
+    );
+    assert!(dir.is_dir(), "the worktree stays");
+    assert!(dir.join("codigo.rs").is_file(), "the code stays");
+    // A second sweep over the Caido receipt sends nothing again.
     let (_, effects) = run(
         Fake {
             alive: false,
@@ -806,7 +881,7 @@ fn dead_dev_with_work_on_disk_keeps_its_receipt_and_notifies_once() {
         effects,
     );
     assert_eq!(effects.notices.len(), 1, "exactly one encargo ever");
-    assert_eq!(effects.receipts["r1"]["status"], "lanzado");
+    assert_eq!(effects.receipts["r1"]["status"], stuck::CAIDO_STATUS);
 }
 
 /// DEV-MUERTO-PRONTO: a `lanzado` with a live dev is never swept, however
@@ -826,4 +901,67 @@ fn live_dev_never_loses_its_receipt_however_old() {
     );
     assert_eq!(effects.receipts["r1"]["status"], "lanzado");
     assert!(effects.notices.is_empty());
+}
+
+/// DEV-INTERRUMPIDO-CAIDO: the aborted `lanzado` the sweep moves to
+/// `sin_entrega` lands `Caido` by event when the single writer records it:
+/// `pending -> lanzado -> sin_entrega` projects `Lanzado, Arrancado, Caido`.
+#[test]
+fn aborted_lanzado_sin_entrega_lands_caido_by_event() {
+    use relay_core::ids::PedidoId;
+    let id = "T-9-CAIDO--PM-q--001";
+    let base_sha = "a".repeat(40);
+    // The sweep first: a dead dev past the grace moves to `sin_entrega`.
+    let age = stuck::DEAD_DEV_GRACE_S + 60.0;
+    let (_, effects) = run(
+        Fake::default(),
+        one("r1", receipt("r1", "lanzado", age)),
+        vec![("r1".into(), entry("r1", "T-9", json!({"ts": NOW - age})))],
+        NOW,
+        Effects::default(),
+    );
+    assert_eq!(effects.receipts["r1"]["status"], stuck::CAIDO_STATUS);
+    let motivo = effects.receipts["r1"]["motivo"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // The single writer then: the same `sin_entrega` payload is one `Caido`
+    // event from `Trabajando`.
+    let (_dir, inbox) = mailbox();
+    let mut base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
+    let pedido = PedidoId::nuevo(id).unwrap();
+    let write = |base: &mut rusqlite::Connection, status: &str, motivo: &str, n: i64| {
+        let datos = serde_json::json!({
+            "id": id, "ticket": "T-9-CAIDO", "branch": format!("dev/{id}"),
+            "base": base_sha, "intento": "I-1", "session": "ses-1",
+            "commit": base_sha, "por": "dev-test",
+            "status": status, "motivo": motivo,
+        });
+        relay_log::registrar_recibo(
+            base,
+            &inbox,
+            &pedido,
+            &datos,
+            "2026-12-15T00:00:00Z",
+            "dev-test",
+            &format!("caido-by-event#{n}"),
+        )
+        .unwrap()
+    };
+    write(&mut base, "pending", "", 0);
+    write(&mut base, "lanzado", "", 1);
+    write(&mut base, "sin_entrega", &motivo, 2);
+    let tipos: Vec<String> = base
+        .prepare("SELECT tipo FROM eventos WHERE pedido = ?1 ORDER BY id")
+        .unwrap()
+        .query_map([id], |f| f.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(tipos, ["Lanzado", "Arrancado", "Caido"]);
+    let vigente = relay_log::proyeccion::leer(&base, &pedido)
+        .unwrap()
+        .unwrap();
+    assert_eq!(vigente.estado().nombre(), "Caido");
 }
