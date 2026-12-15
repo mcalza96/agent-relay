@@ -144,20 +144,12 @@ fn worktree_roots(home: &Path) -> Vec<PathBuf> {
     roots
 }
 
-/// Machine temp roots, deduplicated by canonical path.
+/// Machine temp roots, deduplicated by canonical path: the single owner
+/// is `relay_core::fs::temp_roots` (WIN-ARCHIVOS); this alias stays so the
+/// files pinned by work in flight keep compiling.
+#[must_use]
 pub fn temp_roots() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for root in [
-        std::env::temp_dir(),
-        PathBuf::from("/tmp"),
-        PathBuf::from("/private/tmp"),
-    ] {
-        let key = std::fs::canonicalize(&root).unwrap_or(root);
-        if !out.contains(&key) {
-            out.push(key);
-        }
-    }
-    out
+    relay_core::fs::temp_roots()
 }
 
 /// Paths per `du -sk` batch: one process sizes the whole chunk instead of

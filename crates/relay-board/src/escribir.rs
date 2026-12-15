@@ -5,7 +5,6 @@
 //! One `antes` and one rename per file: foreign rows copy
 //! untouched and any concurrent move is found under the lock.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use thiserror::Error;
@@ -73,10 +72,10 @@ pub fn escribir_atomico(ruta: &Path, antes: &str, lineas: &[String]) -> Result<(
     let directorio = ruta.parent().unwrap_or_else(|| Path::new("."));
     let candado = std::fs::File::open(directorio)
         .map_err(|_| EscribirError::Error(ruta.display().to_string()))?;
-    <std::fs::File as fs4::FileExt>::lock(&candado)
+    relay_core::fs::acquire(&candado)
         .map_err(|_| EscribirError::Error(ruta.display().to_string()))?;
     let resultado = escribir_bajo_candado(ruta, antes, lineas);
-    let _ = <std::fs::File as fs4::FileExt>::unlock(&candado);
+    let _ = relay_core::fs::release(&candado);
     resultado
 }
 
@@ -97,7 +96,6 @@ fn escribir_bajo_candado(ruta: &Path, antes: &str, lineas: &[String]) -> Result<
     if let Ok(origen) = std::fs::metadata(ruta) {
         let _ = std::fs::set_permissions(tmp.path(), origen.permissions());
     }
-    let _ = tmp.path().metadata().map(|m| m.permissions().mode());
     std::fs::rename(tmp.path(), ruta)
         .map_err(|_| EscribirError::Error(ruta.display().to_string()))?;
     std::mem::forget(tmp);

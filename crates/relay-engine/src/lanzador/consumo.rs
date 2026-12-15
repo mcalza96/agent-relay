@@ -18,13 +18,15 @@ pub const TICK_LOCK: &str = "lanzar.lock";
 pub const TICK_PLAZO: &str = "lanzar.plazo";
 pub const TICK_LOG: &str = "tick.log";
 
-fn flock_nb(ruta: &Path) -> Option<File> {
+/// Non-blocking tick lock through the single file-lock primitive
+/// (`relay_core::fs`); `None` when another tick holds it.
+fn try_tick_lock(ruta: &Path) -> Option<File> {
     let f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(ruta)
         .ok()?;
-    f.try_lock().ok()?;
+    relay_core::fs::try_acquire(&f).ok()?;
     Some(f)
 }
 
@@ -111,7 +113,7 @@ pub fn tick(
         }
         Decision::SinArriendo => {}
     }
-    let Some(guard) = flock_nb(&qd.join(TICK_LOCK)) else {
+    let Some(guard) = try_tick_lock(&qd.join(TICK_LOCK)) else {
         omitido(root, "otro tick en curso");
         return None;
     };
@@ -126,7 +128,7 @@ pub fn tick(
         fin: inicio + TICK_PLAZO_S,
     };
     escribir_plazo(&arriendo.ruta, yo, inicio, arriendo.fin);
-    let avance = match flock_nb(&qd.join(".lanzar.lock")) {
+    let avance = match try_tick_lock(&qd.join(".lanzar.lock")) {
         None => {
             omitido(root, "candado de lanzamientos tomado");
             None

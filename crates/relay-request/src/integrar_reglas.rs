@@ -227,7 +227,7 @@ mod tests {
             .map_err(|e| e.to_string())?;
         let inicio = std::time::Instant::now();
         let r = loop {
-            let r = otro.try_lock();
+            let r = relay_core::fs::try_acquire(&otro);
             if r.is_ok() || inicio.elapsed() > std::time::Duration::from_secs(5) {
                 break r;
             }

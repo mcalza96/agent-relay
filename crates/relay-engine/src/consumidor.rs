@@ -63,7 +63,7 @@ pub(crate) fn numero(path: &Path, subir: i64) -> i64 {
     else {
         return 0;
     };
-    if f.lock().is_err() {
+    if relay_core::fs::acquire(&f).is_err() {
         return 0;
     }
     let mut t = String::new();
@@ -226,7 +226,7 @@ pub fn asegurar(e: &Evento, m: &dyn Maquina) -> Resultado {
                 linea(&log, &format!("ocupado g={g}"));
                 return Resultado::Ocupado(g);
             };
-            if f.try_lock().is_err() {
+            if relay_core::fs::try_acquire(&f).is_err() {
                 linea(&log, &format!("ocupado g={g}"));
                 return Resultado::Ocupado(g);
             }

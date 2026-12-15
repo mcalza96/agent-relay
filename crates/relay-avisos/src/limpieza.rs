@@ -19,12 +19,12 @@ fn registra_log(raiz: &std::path::Path, buzon: &str, cuando: &str, que: &str) {
     else {
         return;
     };
-    if arch.lock().is_err() {
+    if relay_core::fs::acquire(&arch).is_err() {
         return;
     }
     let mut arch = arch;
     let _ = writeln!(arch, "{cuando} {buzon} {que}");
-    let _ = arch.unlock();
+    let _ = relay_core::fs::release(&arch);
 }
 
 /// Whether `ruta` sits inside `top`.
@@ -41,14 +41,10 @@ pub const LSOF_CWD: &[&str] = &["-b", "-w", "-a", "-d", "cwd", "-Fpn"];
 
 /// The macOS firmlink aliases (`/tmp`, `/var`, `/etc`) spelled as their
 /// real `/private` path, without touching the filesystem: resolving other
-/// processes' paths is exactly what reaches other apps' data.
+/// processes' paths is exactly what reaches other apps' data. The table
+/// lives in `relay_core::fs::resolve_alias` (WIN-ARCHIVOS).
 fn sin_alias(ruta: &str) -> String {
-    for alias in ["/tmp", "/var", "/etc"] {
-        if ruta == alias || ruta.starts_with(&format!("{alias}/")) {
-            return format!("/private{ruta}");
-        }
-    }
-    ruta.to_string()
+    relay_core::fs::resolve_alias(ruta)
 }
 
 /// Pids whose cwd or script path sits in `top`, minus this process tree.

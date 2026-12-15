@@ -452,7 +452,7 @@ fn temp_root() -> PathBuf {
     let name = format!("g-{}-{nanos}-{n}", std::process::id());
     let base = std::env::temp_dir().join(&name);
     if base.as_os_str().len() > 60 {
-        Path::new("/tmp").join(name)
+        relay_core::fs::short_temp_dir().join(name)
     } else {
         base
     }
@@ -519,7 +519,7 @@ fn sweep_orphan_trees(project: &Path, git: &dyn Git) {
     let mut seen_roots: Vec<PathBuf> = Vec::new();
     let mut removed: usize = 0;
     let mut freed: u64 = 0;
-    for root in [std::env::temp_dir(), PathBuf::from("/tmp")] {
+    for root in relay_core::fs::temp_roots() {
         let key = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
         if seen_roots.contains(&key) {
             continue;
