@@ -68,7 +68,10 @@ fn latch_path(casa: &std::path::Path) -> PathBuf {
 fn latched_pid(latch: &std::path::Path) -> Option<i32> {
     let text = std::fs::read_to_string(latch).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    value.get("pid")?.as_i64().and_then(|p| i32::try_from(p).ok())
+    value
+        .get("pid")?
+        .as_i64()
+        .and_then(|p| i32::try_from(p).ok())
 }
 
 /// File-backed [`SleepHold`] the motor keeps across ticks: the latch
@@ -208,18 +211,12 @@ mod pruebas {
         assert_eq!(suspend_span(100.0, 200.0, 0.0, SLEEP_GAP_MIN), None);
         assert_eq!(suspend_span(200.0, 100.0, 0.0, SLEEP_GAP_MIN), None);
         // Fully accounted by the platform source: not a hidden sleep.
-        assert_eq!(
-            suspend_span(0.0, 9000.0, 9000.0, SLEEP_GAP_MIN),
-            None
-        );
+        assert_eq!(suspend_span(0.0, 9000.0, 9000.0, SLEEP_GAP_MIN), None);
     }
 
     #[test]
     fn uncovered_jump_is_a_suspension() {
-        assert_eq!(
-            suspend_span(0.0, 9000.0, 0.0, SLEEP_GAP_MIN),
-            Some(9000.0)
-        );
+        assert_eq!(suspend_span(0.0, 9000.0, 0.0, SLEEP_GAP_MIN), Some(9000.0));
         // Partially covered: only the hidden rest shifts deadlines.
         assert_eq!(
             suspend_span(0.0, 9000.0, 3600.0, SLEEP_GAP_MIN),

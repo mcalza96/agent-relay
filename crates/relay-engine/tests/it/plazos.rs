@@ -362,7 +362,9 @@ fn shift_ignora_tramos_no_positivos() {
     plazos.shift(0.0);
     plazos.shift(-50.0);
     assert!(plazos.tick(999.0).is_empty());
-    assert!(plazos.tick(1000.0).contains(&Accion::Vence("tick".to_string())));
+    assert!(plazos
+        .tick(1000.0)
+        .contains(&Accion::Vence("tick".to_string())));
 }
 
 #[test]

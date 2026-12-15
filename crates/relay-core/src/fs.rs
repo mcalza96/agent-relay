@@ -564,10 +564,7 @@ mod pruebas {
         assert!(!target.join("debug").exists(), "foreign profiles go");
         #[cfg(unix)]
         {
-            assert!(
-                target.join("enlace").is_symlink(),
-                "links are never judged"
-            );
+            assert!(target.join("enlace").is_symlink(), "links are never judged");
         }
     }
 }

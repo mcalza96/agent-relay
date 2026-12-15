@@ -150,9 +150,7 @@ pub fn proyectos() -> Vec<(PathBuf, PathBuf)> {
         .is_some_and(|h| casa.as_deref().map(real) == Some(real(&h.join(".agent-relay"))));
     let mut vistas: Vec<(PathBuf, PathBuf)> = proyectos_registrados(casa.as_deref())
         .into_iter()
-        .filter(|(repo, g)| {
-            Path::new(g).is_dir() && !(registro_real && temporal(repo))
-        })
+        .filter(|(repo, g)| Path::new(g).is_dir() && !(registro_real && temporal(repo)))
         .map(|(repo, g)| (real(Path::new(&repo)), real(Path::new(&g))))
         .collect();
     vistas.sort();

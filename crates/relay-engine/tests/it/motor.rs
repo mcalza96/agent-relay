@@ -258,8 +258,7 @@ fn tick_desplaza_plazos_ante_un_salto_de_reloj() {
     )
     .expect("arriendo");
     std::fs::create_dir_all(casa.casa.join("motor")).expect("estado");
-    std::fs::write(casa.casa.join("motor").join("ultimo.json"), r#"{"ts":0.0}"#)
-        .expect("ultimo");
+    std::fs::write(casa.casa.join("motor").join("ultimo.json"), r#"{"ts":0.0}"#).expect("ultimo");
     let mut graba = Graba::default();
     let mut hold = HoldFalso::default();
     let reporte = casa.pasar_con_hold(9000.0, &mut graba, &mut hold);
@@ -271,7 +270,8 @@ fn tick_desplaza_plazos_ante_un_salto_de_reloj() {
 }
 
 #[test]
-fn instalar_imprime_un_plist_para_toda_la_maquina() {    let casa = Casa::nueva(2);
+fn instalar_imprime_un_plist_para_toda_la_maquina() {
+    let casa = Casa::nueva(2);
     let proyectos = proyectos_de(&casa.casa);
     assert_eq!(proyectos.len(), 2);
     let texto = plist(

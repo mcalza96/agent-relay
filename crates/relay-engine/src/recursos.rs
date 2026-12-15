@@ -1678,10 +1678,8 @@ pub fn relieve_disk(
             now,
         ));
     }
-    let freed = relay_core::fs::trim_target_profile(
-        &skill.join("target"),
-        relay_core::fs::SKILL_PROFILE,
-    );
+    let freed =
+        relay_core::fs::trim_target_profile(&skill.join("target"), relay_core::fs::SKILL_PROFILE);
     if freed > 0 {
         lines.push(format!(
             "alivio-disco: target de la skill {}: recortado a {:.1} MB liberadas (perfil {})",

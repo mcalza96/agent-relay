@@ -312,11 +312,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     // gate queues, a dev lives, a pedido awaits spawn or a lease is open;
     // released on an idle machine.
     if let Some(hold) = sleep_hold {
-        relay_core::wake::sync_hold(
-            hold,
-            trabajo_pendiente(&validas),
-            std::process::id(),
-        );
+        relay_core::wake::sync_hold(hold, trabajo_pendiente(&validas), std::process::id());
     }
     // Build-cache cap (PODA-PAREJA): once per tick, machine-wide, LRU trim
     // over every registered project's caches. No cap declared, no trim.
@@ -384,14 +380,11 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     // that slept with no pmset trail still shifts open deadlines by the
     // hidden span, so no expired alarm fires for hours nobody could serve.
     {
-        let cubierto: f64 = relay_core::reloj::recortar(
-            &fuente.intervalos(ultimo, ahora),
-            ultimo,
-            ahora,
-        )
-        .iter()
-        .map(|(ini, fin)| fin - ini)
-        .sum();
+        let cubierto: f64 =
+            relay_core::reloj::recortar(&fuente.intervalos(ultimo, ahora), ultimo, ahora)
+                .iter()
+                .map(|(ini, fin)| fin - ini)
+                .sum();
         if let Some(tramo) =
             relay_core::wake::suspend_span(ultimo, ahora, cubierto, relay_core::wake::SLEEP_GAP_MIN)
         {

@@ -683,5 +683,8 @@ fn relieve_disk_retira_huerfanos_y_recorta_el_target() {
         "the skill profile stays: {lineas:?}"
     );
     assert!(lineas.iter().any(|l| l.contains("huérfanos")), "{lineas:?}");
-    assert!(lineas.iter().any(|l| l.contains("skill-target")), "{lineas:?}");
+    assert!(
+        lineas.iter().any(|l| l.contains("skill-target")),
+        "{lineas:?}"
+    );
 }
