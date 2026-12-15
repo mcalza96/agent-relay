@@ -167,6 +167,8 @@ mod pendientes;
 mod pendientes_secciones;
 #[path = "cmd/pr_watch.rs"]
 mod pr_watch;
+#[path = "cmd/pulso.rs"]
+mod pulso;
 #[path = "cmd/pulso_vistas.rs"]
 mod pulso_vistas;
 #[path = "cmd/quien.rs"]

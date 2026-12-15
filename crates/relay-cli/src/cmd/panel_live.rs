@@ -1679,6 +1679,7 @@ struct Args {
     json: bool,
     once: bool,
     refreshes: u64,
+    foto: bool,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -1687,6 +1688,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         json: false,
         once: false,
         refreshes: 0,
+        foto: false,
     };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -1705,9 +1707,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
             }
             "--json" => a.json = true,
             "--una-vez" => a.once = true,
+            "--foto" => a.foto = true,
             "-h" | "--help" => {
                 return Err(
-                    "usage: relay panel [--cada S] [--json] [--una-vez] [--refrescos N]".into(),
+                    "usage: relay panel [--cada S] [--json] [--una-vez] [--refrescos N] [--foto]"
+                        .into(),
                 )
             }
             other => return Err(format!("unknown argument: {other}")),
@@ -1759,6 +1763,16 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
+    // UI-PULSO (fase 1): en una TTY sin flags de foto rige la TUI
+    // event-driven; `--foto` imprime su foto en texto. Con `--una-vez`,
+    // `--json`, `--refrescos` o sin TTY sigue la foto legada, y `--cada`
+    // queda como respaldo del aviso del SO.
+    if a.foto {
+        return crate::pulso::correr(&crate::pulso::Args {
+            cada: a.every,
+            foto: true,
+        });
+    }
     let is_tty = stdout_is_tty();
     // Local UTC offset from the core local stamp (`...±HH:MM`); `0.0`
     // when it carries no numeric offset.
@@ -1787,6 +1801,14 @@ pub fn run(args: &[String]) -> i32 {
     } else {
         None
     };
+    // UI-PULSO: la TUI event-driven reemplaza el repintado por
+    // intervalo en la TTY; `--cada` queda como su respaldo, no como reloj.
+    if is_tty && !a.json && limit.is_none() {
+        return crate::pulso::correr(&crate::pulso::Args {
+            cada: a.every,
+            foto: false,
+        });
+    }
     // On a live TTY the global view redraws in place; anywhere else it
     // streams one view per refresh. There are no keys: Ctrl-C stops.
     let live = is_tty && !a.json && limit.is_none();
