@@ -377,10 +377,7 @@ fn no_os_process_api_outside_proceso() {
             "raw SIGTERM kill; moves to senal_suave in P2",
         ),
         // Non-signal `nix::` (`nix` stays proceso-only): P2 moves these off `nix`.
-        (
-            "relay-avisos/src/disco.rs",
-            "statvfs via nix; P2 moves it to a portable owner",
-        ),
+        // (empty: every file migrated)
         // `parent_id`/`getrusage` under the frozen cmd tree: P2, after RUTA-NO-ES-BUZON lands.
         (
             "relay-cli/src/cmd/costo_fondo.rs",
