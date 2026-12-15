@@ -88,6 +88,17 @@ pub trait Mundo {
         let _ = (entry, datos);
         false
     }
+    /// Recent signs of life beyond the harness session
+    /// (VIGIA-SIN-FALSO-CAIDO): a fresh commit on the request's branch, a
+    /// live `entregar` process for the pedido, or recent worktree writes.
+    /// Only the stuck sweep asks, only for a `lanzado` it would otherwise
+    /// sweep as a dead dev. Default: no signs (doubles decide; the
+    /// production world probes git, the process table and the worktree
+    /// through `recursos`).
+    fn actividad_reciente(&self, entry: &Value, datos: &Value) -> bool {
+        let _ = (entry, datos);
+        false
+    }
     /// Quiet-PR tope of the project, in seconds (PR-QUIETA).
     fn tope_quieta_s(&self, proyecto: &str) -> f64 {
         let _ = proyecto;

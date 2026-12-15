@@ -918,3 +918,68 @@ fn projected_receipt_writes_no_file() {
     ));
     assert_eq!(espejo, 0, "recibo.escrito is no longer emitted");
 }
+
+/// VIGIA-SIN-FALSO-CAIDO: a delivery landing on a Caido receipt with the
+/// pedido's commit projects Entregado through its own event — no work lost,
+/// no relaunch. The green gate of an attempt the sweep already buried still
+/// records its delivery.
+#[test]
+fn a_delivery_over_a_caido_receipt_with_the_pedido_commit_lands_entregado() {
+    let temporal = valor(tempdir());
+    let raiz = temporal.path().to_path_buf();
+    let mut base = valor(conectar(&ruta_db(&raiz)));
+    let id_txt = "VIGIA-CAIDO--PM-test--001";
+    let id = valor(PedidoId::nuevo(id_txt));
+    let base_sha = "e".repeat(40);
+    let commit = "f".repeat(40);
+    let write = |base: &mut rusqlite::Connection, status: &str, n: i64| {
+        let datos = serde_json::json!({
+            "id": id_txt, "ticket": "VIGIA-CAIDO", "branch": format!("dev/{id_txt}"),
+            "base": base_sha, "intento": "I-1", "session": "ses-1",
+            "commit": commit, "por": "dev-test", "status": status,
+            "motivo": "atascado: lanzado sin dev 600s",
+        });
+        registrar_recibo(
+            base,
+            &raiz,
+            &id,
+            &datos,
+            "2026-12-15T00:00:00Z",
+            "dev-test",
+            &format!("vigia-caido#{n}"),
+        )
+    };
+    valor(write(&mut base, "pending", 0));
+    valor(write(&mut base, "lanzado", 1));
+    valor(write(&mut base, "sin_entrega", 2));
+    // The delivery lands with the pedido's commit: Caido -> Entregado.
+    let entrega = serde_json::json!({
+        "id": id_txt, "ticket": "VIGIA-CAIDO", "branch": format!("dev/{id_txt}"),
+        "base": base_sha, "intento": "I-1", "session": "ses-1",
+        "commit": commit, "por": "gate-cola", "status": "delivered",
+    });
+    valor(registrar_recibo(
+        &mut base,
+        &raiz,
+        &id,
+        &entrega,
+        "2026-12-15T01:00:00Z",
+        "gate-cola",
+        "vigia-caido#3",
+    ));
+    let tipos: Vec<String> = {
+        let mut consulta =
+            valor(base.prepare("SELECT tipo FROM eventos WHERE pedido = ?1 ORDER BY id"));
+        let filas = valor(consulta.query_map([id_txt], |fila| fila.get::<_, String>(0)));
+        filas.map(valor).collect()
+    };
+    assert_eq!(tipos, ["Lanzado", "Arrancado", "Caido", "Entregado"]);
+    let vigente = valor(valor(relay_log::proyeccion::leer(&base, &id)).ok_or("sin proyeccion"));
+    assert_eq!(vigente.estado().nombre(), "Entregado");
+    let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
+    assert_eq!(
+        recibo.get("status").and_then(Value::as_str),
+        Some("delivered"),
+        "{recibo:?}"
+    );
+}

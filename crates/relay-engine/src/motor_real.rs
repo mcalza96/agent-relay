@@ -495,6 +495,42 @@ impl Mundo for MundoReal<'_> {
         commits || dirty
     }
 
+    fn actividad_reciente(&self, entry: &Value, datos: &Value) -> bool {
+        // VIGIA-SIN-FALSO-CAIDO: the harness session may read dead while
+        // the dev is alive (the watcher cuts without warning): a fresh
+        // commit on its branch, a live `entregar` process for the pedido,
+        // or recent worktree writes keep the receipt. Every probe fails
+        // open (a broken probe never buries a live dev), like
+        // `unpushed_unintegrated` and the unanswerable harness.
+        let campo = |clave: &str| {
+            texto(entry, clave)
+                .or_else(|| texto(datos, clave))
+                .unwrap_or("")
+        };
+        let id = campo("id");
+        if !id.is_empty() && crate::recursos::entrega_en_curso(id) {
+            return true;
+        }
+        let (project, branch, dir) = (campo("project"), campo("branch"), campo("directory"));
+        let ahora = relay_core::entorno::epoch_now();
+        if crate::recursos::commit_reciente(
+            &GitCli,
+            Path::new(project),
+            branch,
+            Path::new(dir),
+            crate::stuck::ACTIVIDAD_RECIENTE_S,
+            ahora,
+        ) {
+            return true;
+        }
+        !dir.is_empty()
+            && crate::recursos::modificado_reciente(
+                Path::new(dir),
+                crate::stuck::ACTIVIDAD_RECIENTE_S,
+                ahora,
+            )
+    }
+
     fn tope_detenido_s(&self, proyecto: &str) -> f64 {
         Self::topes(proyecto).detenido_min * 60.0
     }

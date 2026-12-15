@@ -325,6 +325,93 @@ pub fn unpushed_unintegrated(git: &dyn Git, project: &Path, branch: &str, base: 
     }
 }
 
+/// Whether the branch (in `project`) or the worktree HEAD (in `dir`) has a
+/// commit newer than `ventana_s` (VIGIA-SIN-FALSO-CAIDO): a dev that
+/// committed that recently is working, even when its harness session reads
+/// dead. An unknown revision is no evidence (try the next candidate); an
+/// answered-but-unreadable repo reads as recent (fail open: a broken probe
+/// never buries a live dev, like `unpushed_unintegrated`).
+#[must_use]
+pub fn commit_reciente(
+    git: &dyn Git,
+    project: &Path,
+    branch: &str,
+    dir: &Path,
+    ventana_s: f64,
+    ahora: f64,
+) -> bool {
+    let mut candidatos: Vec<(&Path, &str)> = Vec::new();
+    if !project.as_os_str().is_empty() && !branch.is_empty() {
+        candidatos.push((project, branch));
+    }
+    if dir.is_dir() {
+        candidatos.push((dir, "HEAD"));
+    }
+    for (repo, rev) in candidatos {
+        if git.correr(repo, &["rev-parse", "--verify", rev]).is_err() {
+            continue;
+        }
+        match git.correr(repo, &["log", "-1", "--format=%ct", rev]) {
+            Ok(salida) => match salida.trim().parse::<f64>() {
+                Ok(ts) => {
+                    if ahora - ts <= ventana_s {
+                        return true;
+                    }
+                }
+                Err(_) => return true,
+            },
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
+/// Whether any live process outside this process's own chain runs
+/// `entregar` for `id` (VIGIA-SIN-FALSO-CAIDO): the dev's delivery is in
+/// flight, even when its harness session reads dead. Best-effort `ps`
+/// scan, like the target-dir guard below: a missed process only fails to
+/// add this protection, it never sweeps anything by itself.
+#[must_use]
+pub fn entrega_en_curso(id: &str) -> bool {
+    if id.is_empty() {
+        return false;
+    }
+    let chain = own_chain();
+    let Some(dump) = run("ps", &["-ax", "-o", "pid=,command="]) else {
+        return false;
+    };
+    for linea in dump.lines() {
+        let mut partes = linea.splitn(2, char::is_whitespace);
+        let (Some(pid_txt), Some(mando)) = (partes.next(), partes.next()) else {
+            continue;
+        };
+        let Ok(pid) = pid_txt.trim().parse::<u32>() else {
+            continue;
+        };
+        if chain.contains(&pid) {
+            continue;
+        }
+        if mando.contains("entregar") && mando.contains(id) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether anything under `dir` was written within `ventana_s`
+/// (VIGIA-SIN-FALSO-CAIDO): recent worktree activity from a dev whose
+/// harness session reads dead. The newest mtime is the build-cache LRU
+/// clock above, so a dev compiling or testing counts as active. A missing
+/// worktree holds no activity.
+#[must_use]
+pub fn modificado_reciente(dir: &Path, ventana_s: f64, ahora: f64) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let nuevo = dir_stats(dir).1;
+    nuevo > 0.0 && ahora - nuevo <= ventana_s
+}
+
 fn run(cmd: &str, args: &[&str]) -> Option<String> {
     let out = Command::new(cmd).args(args).output().ok()?;
     out.status
