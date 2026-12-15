@@ -470,6 +470,99 @@ fn gate_row_closed_green_escalates_as_today() {
 }
 
 #[test]
+fn gate_row_closed_red_returns_to_today() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+    cola_gate(
+        inbox,
+        &[fila_gate("G-3926", "rojo", "T", "T--PM-x--1", HEAD)],
+    );
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_t(inbox, t0 + 60);
+    let e = abierto_t(inbox);
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    let reporte = pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(pm.len(), 1, "closed red row must remind as today: {pm:?}");
+    assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
+    assert!(reporte.escalados > 0, "{reporte:?}");
+}
+
+#[test]
+fn gate_live_states_quiet_the_ticket() {
+    for estado in ["encolado", "corriendo", "espera", "esperando"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let inbox = tmp.path();
+        abrir_ticket_t(inbox);
+        recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+        cola_gate(
+            inbox,
+            &[fila_gate("G-3926", estado, "T", "T--PM-x--1", HEAD)],
+        );
+        let t0 = epoch_of(CUANDO).expect("epoch");
+
+        pasa_t(inbox, t0 + 60);
+        pasa_t(inbox, t0 + 120);
+        let e = abierto_t(inbox);
+        let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+        let reporte = pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+        assert!(
+            textos(inbox, "PM-x").is_empty(),
+            "reminded a ticket with gate row {estado}"
+        );
+        assert!(
+            textos(inbox, "claude").is_empty(),
+            "escalated a ticket with gate row {estado}"
+        );
+        assert_eq!(reporte.escalados, 0, "{reporte:?} ({estado})");
+    }
+}
+
+#[test]
+fn gate_row_finished_restarts_the_quiet_clock() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let inbox = tmp.path();
+    abrir_ticket_t(inbox);
+    recibo_entregado(inbox, "T--PM-x--1", "T", HEAD, 0);
+    cola_gate(
+        inbox,
+        &[fila_gate("G-3926", "encolado", "T", "T--PM-x--1", HEAD)],
+    );
+    let t0 = epoch_of(CUANDO).expect("epoch");
+
+    pasa_t(inbox, t0 + 60);
+    pasa_t(inbox, t0 + 120);
+    let e = abierto_t(inbox);
+    let quieto = epoch_of(e.quieto_desde()).expect("epoch");
+
+    // Past the old deadline the gate wait stays quiet.
+    pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
+    assert!(textos(inbox, "PM-x").is_empty(), "reminded while waiting");
+    assert!(textos(inbox, "claude").is_empty(), "escalated while waiting");
+
+    // The row finishes: clearing the fact is progress, so the quiet clock
+    // runs again instead of firing at once.
+    let t1 = quieto + 4 * PLAZO_SECS + 120;
+    cola_gate(inbox, &[fila_gate("G-3926", "ok", "T", "T--PM-x--1", HEAD)]);
+    pasa_t(inbox, t1);
+    assert!(textos(inbox, "PM-x").is_empty(), "fired right after the row closed");
+    let e = abierto_t(inbox);
+    let nuevo = epoch_of(e.quieto_desde()).expect("epoch");
+    assert!(nuevo > quieto, "the clock did not restart: {e:?}");
+
+    let reporte = pasa_t(inbox, nuevo + 4 * PLAZO_SECS + 60);
+    let pm = textos(inbox, "PM-x");
+    assert_eq!(pm.len(), 1, "finished row must remind as today: {pm:?}");
+    assert!(pm[0].contains("el ticket T sigue sin integrarse"), "{pm:?}");
+    assert!(reporte.escalados > 0, "{reporte:?}");
+}
+
+#[test]
 fn gate_row_other_head_does_not_silence() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let inbox = tmp.path();
