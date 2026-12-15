@@ -353,10 +353,6 @@ fn no_os_process_api_outside_proceso() {
         ),
         // Raw signals and liveness probes: move to the owner in P2.
         (
-            "relay-engine/src/recursos.rs",
-            "kill(pid, None) liveness probe; moves to viva in P2",
-        ),
-        (
             "relay-engine/src/supervisor.rs",
             "raw killpg; moves to terminar_arbol in P2",
         ),
