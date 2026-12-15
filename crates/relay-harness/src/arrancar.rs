@@ -25,6 +25,19 @@ pub struct SinSesion {
     pub codigo: Option<i32>,
 }
 
+/// Lets go of a running child: a reaper thread waits for it, so a dev that
+/// ends while the long-lived motor keeps running never lingers as a zombie.
+/// A zombie still answers `kill -0`, so its watcher (`lanzar vigia`) and every
+/// liveness check would see the dev alive forever (28 zombies and 37 stuck
+/// watchers under one motor, 2026-12-15).
+fn soltar(mut hijo: std::process::Child) -> u32 {
+    let pid = hijo.id();
+    std::thread::spawn(move || {
+        let _ = hijo.wait();
+    });
+    pid
+}
+
 /// Runs `cmd prompt` in `dir`, stdout to `salida` and stderr to `salida.err`,
 /// and returns the first id `sesion` finds in a stdout line with the CLI pid
 /// (the dev watcher follows it until it ends).
@@ -76,7 +89,7 @@ pub fn arrancar(
                 Ok(n) if n > 0 && (linea.ends_with('\n') || terminado.is_some()) => {
                     leido.push_str(&linea);
                     if let Some(sid) = sesion(linea.trim()) {
-                        return Ok((sid, hijo.id()));
+                        return Ok((sid, soltar(hijo)));
                     }
                 }
                 _ => {
