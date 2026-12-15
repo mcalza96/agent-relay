@@ -13,7 +13,6 @@
 use relay_gate::cola::Entrada;
 use serde_json::json;
 use std::collections::HashMap;
-use std::path::Path;
 
 /// Value flags of this subcommand.
 const VALUE_FLAGS: &[&str] = &["--id", "--pr", "--head", "--sha", "--tipo", "--detalle"];
@@ -68,7 +67,13 @@ fn infra_interrumpida(args: &[String]) -> i32 {
         Err(e) if e == "missing --id" => return crate::salida::uso(USO),
         Err(e) => return crate::salida::falla("relay alarma infra-interrumpida", &e),
     };
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    // The positional root goes through the single chokepoint: a flag or an
+    // id answers the exact usage (exit 2) and the alarm writes nothing
+    // under an unchecked path.
+    let resolved = match relay_core::inbox::require_inbox_arg(Some(root), USO) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => return crate::salida::uso(&texto),
+    };
     let entorno = relay_engine::avisos_real::EntornoReal {
         root: resolved.clone(),
         relay: relay_para_despertar(),
@@ -88,5 +93,28 @@ pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("infra-interrumpida") => infra_interrumpida(&args[1..]),
         _ => crate::salida::uso("usage: relay alarma <infra-interrumpida> ..."),
+    }
+}
+
+#[cfg(test)]
+mod positional_guard {
+    use super::*;
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn flag_or_id_as_root_answers_usage_and_creates_nothing() {
+        assert_eq!(
+            run(&args(&["infra-interrumpida", "--help", "--id", "1"])),
+            2
+        );
+        assert_eq!(run(&args(&["infra-interrumpida", "G-1", "--id", "1"])), 2);
+        assert!(
+            !std::path::Path::new("--help").exists()
+                && !std::path::Path::new("G-1").exists(),
+            "a flag or an id as <root> must not create directories"
+        );
     }
 }

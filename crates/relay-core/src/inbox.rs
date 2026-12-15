@@ -138,3 +138,60 @@ pub fn resolve_inbox(root: &Path) -> PathBuf {
         root.to_path_buf()
     }
 }
+
+#[cfg(test)]
+mod positional {
+    use super::*;
+
+    const USO: &str = "usage: relay cmd <inbox>";
+
+    fn mailbox_with(dir: &std::path::Path, marker: &str) -> String {
+        let root = dir.join(marker);
+        std::fs::create_dir_all(&root).expect("mailbox");
+        std::fs::create_dir_all(root.join(".relay")).expect("marker");
+        root.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn missing_empty_flag_or_unknown_reject_with_usage() {
+        for raw in [None, Some(""), Some("--help"), Some("-h"), Some("G-1")] {
+            let err = require_inbox_arg(raw, USO).expect_err("must reject");
+            assert!(err.contains(USO), "exact usage in {err:?}");
+        }
+    }
+
+    #[test]
+    fn plain_dir_without_markers_is_not_a_mailbox() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let raw = tmp.path().to_string_lossy().into_owned();
+        let err = require_inbox_arg(Some(&raw), USO).expect_err("must reject");
+        assert!(err.contains(USO), "exact usage in {err:?}");
+    }
+
+    #[test]
+    fn gestion_resolves_to_its_marked_inbox() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = mailbox_with(tmp.path(), "inbox");
+        let raw = tmp.path().to_string_lossy().into_owned();
+        let resuelto = require_inbox_arg(Some(&raw), USO).expect("gestion resolves");
+        assert_eq!(resuelto, PathBuf::from(&root));
+    }
+
+    #[test]
+    fn marked_inbox_passes_and_nothing_is_created() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = mailbox_with(tmp.path(), "buzon");
+        let antes: Vec<_> = std::fs::read_dir(tmp.path())
+            .expect("read")
+            .filter_map(|e| e.ok().map(|e| e.file_name()))
+            .collect();
+        let resuelto =
+            require_inbox_arg(Some(&root), USO).expect("marked mailbox passes");
+        assert_eq!(resuelto, PathBuf::from(&root));
+        let despues: Vec<_> = std::fs::read_dir(tmp.path())
+            .expect("read")
+            .filter_map(|e| e.ok().map(|e| e.file_name()))
+            .collect();
+        assert_eq!(antes, despues, "the chokepoint creates nothing");
+    }
+}

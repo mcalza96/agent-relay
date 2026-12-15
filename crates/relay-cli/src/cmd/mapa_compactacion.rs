@@ -93,7 +93,18 @@ pub fn run(args: &[String]) -> i32 {
     let Some(inbox_raw) = inbox_raw else {
         return uso();
     };
-    let inbox = relay_core::inbox::resolve_inbox(Path::new(inbox_raw));
+    // The positional inbox goes through the single chokepoint: a flag or
+    // an id answers the exact usage (exit 2) and the delivery record is
+    // never written under an unchecked path.
+    const USO_INBOX: &str =
+        "usage: relay mapa-compactacion <inbox> --sesion <sid> --worktree <dir> [--base <sha>]";
+    let inbox = match relay_core::inbox::require_inbox_arg(Some(inbox_raw), USO_INBOX) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => {
+            eprintln!("{texto}");
+            return 2;
+        }
+    };
     let worktree = PathBuf::from(&worktree_raw);
     let (proyecto, base) = proyecto_y_base(&worktree, crate::args::tomar(args, "--base"));
     let Some(tienda) = Opencode::del_entorno(&Sistema) else {
@@ -106,4 +117,26 @@ pub fn run(args: &[String]) -> i32 {
         println!("{seccion}");
     }
     0
+}
+
+#[cfg(test)]
+mod positional_guard {
+    #[test]
+    fn flag_or_id_as_inbox_answers_usage_and_creates_nothing() {
+        let flag = ["--sesion", "s", "--worktree", "w", "--help"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(super::run(&flag), 2);
+        let id = ["G-1", "--sesion", "s", "--worktree", "w"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(super::run(&id), 2);
+        assert!(
+            !std::path::Path::new("--help").exists()
+                && !std::path::Path::new("G-1").exists(),
+            "a flag or an id as <inbox> must not create directories"
+        );
+    }
 }

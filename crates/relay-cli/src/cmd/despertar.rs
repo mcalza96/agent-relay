@@ -503,4 +503,16 @@ mod tests {
         assert!(en_curso(dir.path(), "PM-a").is_none());
         assert!(en_curso(dir.path(), "PM-b").is_some());
     }
+
+    #[test]
+    fn flag_or_id_as_inbox_answers_usage_and_creates_nothing() {
+        let flag = vec!["--help".to_string(), "PM-a".to_string()];
+        assert_eq!(run(&flag), 2);
+        let id = vec!["G-1".to_string(), "PM-a".to_string()];
+        assert_eq!(run(&id), 2);
+        assert!(
+            !Path::new("--help").exists() && !Path::new("G-1").exists(),
+            "a flag or an id as <inbox> must not create directories"
+        );
+    }
 }
