@@ -52,7 +52,7 @@ fn slot(home: &Path, prefixes: &str, program: &str, args: &[&str]) -> Command {
         .arg(program)
         .args(args)
         .env("HOME", home)
-        .env_remove(relay_engine::ranuras::HELD_ENV);
+        .env_remove(relay_gate::ranuras::HELD_ENV);
     cmd
 }
 

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::junit::Summary;
 use crate::runner::{self, Corrida};
@@ -214,13 +215,32 @@ pub struct PhasesRun {
     pub timings: Vec<(String, f64)>,
 }
 
-/// Run each phase with `sh -c` in `cwd`; stop at the first red and name it.
+/// Poll beat while the gate waits for its run hold: the same beat the
+/// heavy-command shim uses, so gate and dev waiters interleave fairly.
+const HOLD_POLL: Duration = Duration::from_millis(500);
+
+/// Run each phase with `sh -c` in `cwd` under one held heavy slot; stop at
+/// the first red and name it.
+///
+/// The gate takes the machine slot before phase 1 and drops it after the
+/// last phase, the first red, or a timeout, so no other waiter runs between
+/// this delivery's phases (GATE-RANURA-UNICA). The slot is taken as a gate,
+/// keeping the GATE-PRIORIDAD-RANURA ordering over waiting dev commands:
+/// this builds on that code (`take_slot_como` with `gate = true`) instead
+/// of duplicating it.
+///
+/// Every phase inherits [`relay_core::entorno::SLOT_GATE`] (the gate
+/// priority marker) and [`crate::ranuras::HELD_ENV`] through `extra`: the
+/// heavy-command shims under a phase see a slot already held and run
+/// straight through instead of waiting for a second one. `extra` reaches
+/// the child like every other override even though
+/// [`runner::ENTORNO_SUITE`] filters the inherited environment.
+///
+/// When no home directory resolves, or the hold itself fails, the run goes
+/// on without a hold (fail open): phases then take slots per heavy command
+/// as before.
 ///
 /// Every phase gets the whole timeout, like the Python it ports.
-///
-/// Every phase inherits [`relay_core::entorno::SLOT_GATE`]: the heavy
-/// command shims under it know their caller is a gate, and the slot queue
-/// serves them before any waiting dev command.
 pub fn run_phases(
     phases: &[String],
     cwd: &Path,
@@ -229,13 +249,99 @@ pub fn run_phases(
     tmpdir: &Path,
     timeout_s: f64,
 ) -> Result<PhasesRun, Error> {
+    match relay_core::entorno::casa() {
+        Some(home) => {
+            let dir = crate::ranuras::dir_ranuras(&home);
+            let limit = crate::ranuras::limite_maquina(&home);
+            run_phases_with_slots(phases, cwd, env, extra, tmpdir, timeout_s, &dir, limit)
+        }
+        None => {
+            eprintln!("relay: sin casa; the gate run holds no slot");
+            run_inner(phases, cwd, env, extra, tmpdir, timeout_s, None, String::new(), 0.0)
+        }
+    }
+}
+
+/// [`run_phases`] against an explicit slot directory and limit: the whole
+/// run holds one slot of `slot_dir`. The test seam for the single-hold
+/// close criteria; production resolves both from the home directory.
+pub fn run_phases_with_slots(
+    phases: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    extra: &BTreeMap<String, String>,
+    tmpdir: &Path,
+    timeout_s: f64,
+    slot_dir: &Path,
+    slot_limit: usize,
+) -> Result<PhasesRun, Error> {
+    let wait_started = Instant::now();
+    let mut announced = false;
+    let mut wait_prefix = String::new();
+    let hold = {
+        let prefix = &mut wait_prefix;
+        let mut announce = |total: usize| {
+            announced = true;
+            prefix.push_str(&format!(
+                "relay: esperando una ranura pesada ({total}/{total} ocupadas en la máquina)\n"
+            ));
+        };
+        match crate::ranuras::take_slot_como(
+            slot_dir,
+            slot_limit,
+            true,
+            HOLD_POLL,
+            &mut announce,
+        ) {
+            Ok(slot) => Some(slot),
+            Err(error) => {
+                prefix.push_str(&format!("relay: sin ranura ({error}); corre sin esperar\n"));
+                None
+            }
+        }
+    };
+    let waited_s = if announced {
+        wait_started.elapsed().as_secs_f64()
+    } else {
+        0.0
+    };
+    run_inner(
+        phases, cwd, env, extra, tmpdir, timeout_s, hold, wait_prefix, waited_s,
+    )
+}
+
+/// The phase loop shared by [`run_phases`] and [`run_phases_with_slots`].
+///
+/// `_slot_hold` is only held: its binding keeps the run's slot until the
+/// last phase, the first red, or the timeout return drops it. `wait_prefix`
+/// carries the hold's own wait lines so the row still accounts every heavy
+/// slot second of the run.
+fn run_inner(
+    phases: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    extra: &BTreeMap<String, String>,
+    tmpdir: &Path,
+    timeout_s: f64,
+    _slot_hold: Option<crate::ranuras::Ranura>,
+    wait_prefix: String,
+    waited_s: f64,
+) -> Result<PhasesRun, Error> {
     let allow: Vec<String> = runner::ENTORNO_SUITE
         .iter()
         .map(|s| s.to_string())
         .collect();
     let mut extra_gate = extra.clone();
     extra_gate.insert(relay_core::entorno::SLOT_GATE.to_string(), "1".to_string());
-    let mut output = String::new();
+    extra_gate.insert(crate::ranuras::HELD_ENV.to_string(), "1".to_string());
+    let mut output = wait_prefix;
+    if waited_s > 0.0 {
+        output.push_str(&format!(
+            "{}{:.1} s\n",
+            relay_core::entorno::SLOT_WAIT_PREFIX,
+            waited_s
+        ));
+    }
     let mut code = 0;
     let mut signaled = false;
     let mut timings = Vec::new();
