@@ -1525,11 +1525,7 @@ pub fn prune_finals(
         }
     }
     for aviso in mas.notices {
-        if !salida
-            .notices
-            .iter()
-            .any(|n| n.request == aviso.request)
-        {
+        if !salida.notices.iter().any(|n| n.request == aviso.request) {
             salida.notices.push(aviso);
         }
     }

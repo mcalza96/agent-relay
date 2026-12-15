@@ -137,14 +137,15 @@ impl Mundo {
     /// One more delivered request in the same repo and gestion (its own
     /// worktree, launch record and receipt). Returns its directory and
     /// branch. Appends to the launch log, never rewrites it.
-    fn agregar(&self, id: &str, session: &str, integrado: bool) -> Result<(PathBuf, String), String> {
+    fn agregar(
+        &self,
+        id: &str,
+        session: &str,
+        integrado: bool,
+    ) -> Result<(PathBuf, String), String> {
         correr(&self.app, "git", &["fetch", "-q", "origin"])?;
         let base_sha = correr(&self.app, "git", &["rev-parse", "origin/main"])?;
-        let dir = self
-            .base
-            .join(".scrum-worktrees")
-            .join("app")
-            .join(id);
+        let dir = self.base.join(".scrum-worktrees").join("app").join(id);
         let rama = format!("dev/{id}");
         let dir_s = dir.to_string_lossy().to_string();
         // From `origin/main`, not local `main`: an integrated push lands
