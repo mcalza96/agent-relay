@@ -55,6 +55,32 @@ pub fn pin_no_editor(env: &mut Vec<(String, String)>) {
     );
 }
 
+/// Hermetic environment for every `git` the workspace spawns in production.
+///
+/// System-wide config stays out (a machine `/etc/gitconfig` must never
+/// change what the motor, gate or launcher read), prompts can never hang a
+/// headless session, replace refs stay off (history must be what it is),
+/// and the server cannot upgrade the protocol into an interactive
+/// credential dance. User identity and credential helpers still apply:
+/// global config stays enabled on purpose, so the PM push keeps working.
+/// The single owner: every production `git` spawns through [`entorno_git`].
+pub const GIT_ENV: [(&str, &str); 4] = [
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_NO_REPLACE_OBJECTS", "1"),
+    ("GIT_PROTOCOL_FROM_USER", "0"),
+];
+
+/// The single `git` constructor of the workspace: `git` with [`GIT_ENV`]
+/// pinned. All production `Command::new("git")` go through here (enforced
+/// by `primitivas_unicas`); callers only add args, dirs and additive env.
+#[must_use]
+pub fn entorno_git() -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.envs(GIT_ENV);
+    cmd
+}
+
 /// Heavy-slot gate marker: the gate runner sets [`SLOT_GATE`] in the
 /// environment its phases inherit, so a heavy command shim
 /// (`relay recursos slot`) knows its caller is a gate and the slot queue

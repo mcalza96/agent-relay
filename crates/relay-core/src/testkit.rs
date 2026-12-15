@@ -140,7 +140,6 @@ impl Criador for FalsoCriador {
 /// integrates without sync; a conflicting one waits with reason).
 pub mod git {
     use std::path::{Path, PathBuf};
-    use std::process::Command;
 
     /// What can fail while building a fixture repo.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,11 +152,10 @@ pub mod git {
     }
 
     fn correr(repo: &Path, args: &[&str]) -> Result<String, ErrorFixture> {
-        let salida = Command::new("git")
+        let salida = crate::entorno::entorno_git()
             .arg("-C")
             .arg(repo)
             .args(args)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "fixture")
             .env("GIT_AUTHOR_EMAIL", "fixture@local")
             .env("GIT_COMMITTER_NAME", "fixture")

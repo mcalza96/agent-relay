@@ -8,7 +8,6 @@
 use relay_core::ids::{ArbolId, Sha};
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::Command;
 
 use crate::Error;
 
@@ -47,7 +46,7 @@ impl Git for GitCli {
         // editor wins over any caller-provided value, generalizing the old
         // per-call `-c core.editor=true`.
         let inicio = std::time::Instant::now();
-        let salida = Command::new("git")
+        let salida = relay_core::entorno::entorno_git()
             .arg("-C")
             .arg(repo)
             .args(args)
