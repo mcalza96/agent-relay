@@ -32,12 +32,28 @@ echo "unexpected gh call: $*" >&2
 exit 1
 "#;
 
-fn git(dir: &Path, args: &[&str]) -> String {
+/// Hermetic `git` for the fixture: every call runs with the test's own
+/// temporary HOME (never the user's `~/.gitconfig`), no system config,
+/// and an explicit default branch, so the fixture does not depend on the
+/// machine's git setup. On the macOS CI runner the bare `init` used to
+/// follow the runner's default branch (`master`, never pushed), so the
+/// `clone` below checked out nothing and `rev-parse HEAD` failed there
+/// while passing on machines defaulting to `main`.
+fn git(home: &Path, dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-        .args(["-c", "commit.gpgsign=false"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .args(args)
         .output()
         .unwrap();
@@ -95,8 +111,16 @@ impl Mundo {
         std::fs::write(gh.join("gh"), GH).unwrap();
         std::fs::set_permissions(gh.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        git(&base, &["init", "-q", "--bare", "origin.git"]);
-        git(&bare, &["config", "receive.denyNonFastForwards", "true"]);
+        git(
+            &home,
+            &base,
+            &["init", "-q", "--bare", "-b", "main", "origin.git"],
+        );
+        git(
+            &home,
+            &bare,
+            &["config", "receive.denyNonFastForwards", "true"],
+        );
         for args in [
             vec!["init", "-q", "-b", "main"],
             vec!["config", "user.email", "t@t"],
@@ -104,9 +128,10 @@ impl Mundo {
             vec!["config", "commit.gpgsign", "false"],
             vec!["remote", "add", "origin", "https://github.com/o/app.git"],
         ] {
-            git(&app, &args);
+            git(&home, &app, &args);
         }
         git(
+            &home,
             &app,
             &[
                 "config",
@@ -127,28 +152,33 @@ impl Mundo {
         std::fs::write(app.join("fx/puerta.sh"), PUERTA).unwrap();
         relay_gate::arbol_generado::escribir_vigente(&app).unwrap();
         std::fs::write(app.join("a.txt"), "uno\n").unwrap();
-        git(&app, &["add", "-A"]);
-        git(&app, &["commit", "-q", "-m", "base"]);
-        git(&app, &["push", "-q", "origin", "main"]);
-        git(&app, &["fetch", "-q", "origin"]);
-        let main = git(&app, &["rev-parse", "HEAD"]);
+        git(&home, &app, &["add", "-A"]);
+        git(&home, &app, &["commit", "-q", "-m", "base"]);
+        git(&home, &app, &["push", "-q", "origin", "main"]);
+        git(&home, &app, &["fetch", "-q", "origin"]);
+        let main = git(&home, &app, &["rev-parse", "HEAD"]);
         std::fs::write(app.join("a.txt"), "dos\n").unwrap();
-        git(&app, &["add", "-A"]);
-        git(&app, &["commit", "-q", "-m", "pr"]);
-        let head = git(&app, &["rev-parse", "HEAD"]);
+        git(&home, &app, &["add", "-A"]);
+        git(&home, &app, &["commit", "-q", "-m", "pr"]);
+        let head = git(&home, &app, &["rev-parse", "HEAD"]);
 
         // The installed skill: a clone of the same origin, still at the
-        // pre-merge main.
+        // pre-merge main. The branch is explicit: the bare HEAD follows
+        // the machine default otherwise, and the clone would check out
+        // nothing on machines defaulting away from `main`.
         git(
+            &home,
             &base,
             &[
                 "clone",
                 "-q",
+                "-b",
+                "main",
                 &bare.to_string_lossy(),
                 &skill.to_string_lossy(),
             ],
         );
-        let skill_head = git(&skill, &["rev-parse", "HEAD"]);
+        let skill_head = git(&home, &skill, &["rev-parse", "HEAD"]);
         assert_eq!(skill_head, main, "the skill starts at the old main");
         if skill_dirty {
             std::fs::write(skill.join("a.txt"), "sucio\n").unwrap();
@@ -245,11 +275,11 @@ impl Mundo {
     }
 
     fn bare_main(&self) -> String {
-        git(&self.bare, &["rev-parse", "refs/heads/main"])
+        git(&self.home, &self.bare, &["rev-parse", "refs/heads/main"])
     }
 
     fn skill_head_now(&self) -> String {
-        git(&self.skill, &["rev-parse", "HEAD"])
+        git(&self.home, &self.skill, &["rev-parse", "HEAD"])
     }
 
     fn fila_estado(&self) -> String {

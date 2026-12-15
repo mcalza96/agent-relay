@@ -372,6 +372,14 @@ fn an_outside_advance_rebuilds_from_the_first_fusion_and_enters() {
 
 #[test]
 fn parallel_merges_push_in_order() {
+    // Two queue rows merge concurrently. Whichever fusion pushes first
+    // becomes the base of the other (the push-time `MainAvanzo` rebuild),
+    // so the final stack is F1-on-F2 only when G-1 wins the race: G-2's
+    // gate sleeps 10 s, and a G-1 stalled past that (load on the CI
+    // runner did it in runs 49571854018 and 49588839361) lets G-2 push
+    // first and G-1 rebuild on top. Both orders are a valid
+    // serialization — no push is lost — so the test accepts either stack
+    // instead of assuming G-1 always wins.
     let m = Mundo::nuevo();
     let h1 = commit_file(&m.app, "a.txt", "a");
     std::fs::write(m.app.join("junta-verde"), "ok").unwrap();
@@ -386,13 +394,18 @@ fn parallel_merges_push_in_order() {
         assert_eq!(r1.0, 0, "{}", r1.2);
         assert_eq!(r2.0, 0, "{}", r2.2);
         let (f1, f2) = (Mundo::fusion_salida(&r1.1), Mundo::fusion_salida(&r2.1));
-        assert_eq!(m.padres(&f1), vec![m.main.clone(), h1.clone()]);
-        assert_eq!(
-            m.padres(&f2),
-            vec![f1.clone(), h2.clone()],
-            "the second push waits for the first"
+        let (p1, p2) = (m.padres(&f1), m.padres(&f2));
+        let ultimo = git(&m.app, &["rev-parse", "origin/main"]);
+        assert!(
+            (p1 == vec![m.main.clone(), h1.clone()]
+                && p2 == vec![f1.clone(), h2.clone()]
+                && ultimo == f2)
+                || (p2 == vec![m.main.clone(), h2.clone()]
+                    && p1 == vec![f2.clone(), h1.clone()]
+                    && ultimo == f1),
+            "the two fusions stack in either order: \
+             f1={f1} {p1:?}, f2={f2} {p2:?}, main={ultimo}",
         );
-        assert_eq!(git(&m.app, &["rev-parse", "origin/main"]), f2);
     });
 }
 
