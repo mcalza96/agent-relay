@@ -559,7 +559,9 @@ pub fn soltar(cmd: &mut Command) -> io::Result<u32> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::{duenos, huerfano, padre_id, soltar, viva, viva_i64, viva_u64, Duenos, CAMPOS_DUENO};
+    use super::{
+        duenos, huerfano, padre_id, soltar, viva, viva_i64, viva_u64, Duenos, CAMPOS_DUENO,
+    };
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 

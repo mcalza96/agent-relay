@@ -202,9 +202,8 @@ fn hay_espera_privilegiada(dir: &Path) -> bool {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return false;
     };
-    rd.flatten().any(|entry| {
-        clase_de_marca(&entry.file_name().to_string_lossy()).is_some()
-    })
+    rd.flatten()
+        .any(|entry| clase_de_marca(&entry.file_name().to_string_lossy()).is_some())
 }
 
 /// Announces this privileged waiter in `dir`; the marker goes away on
@@ -291,7 +290,11 @@ pub fn take_slot_como(
     take_slot_con_prioridad(
         dir,
         limite,
-        if gate { Prioridad::Gate } else { Prioridad::Dev },
+        if gate {
+            Prioridad::Gate
+        } else {
+            Prioridad::Dev
+        },
         pausa,
         esperando,
     )

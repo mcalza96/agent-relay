@@ -171,19 +171,20 @@ fn a_waiting_skill_takes_the_freed_slot_before_a_waiting_dev() {
     let ruta = dir.path().to_path_buf();
     let listos = Arc::new(Barrier::new(3));
     let orden: Arc<Mutex<Vec<&'static str>>> = Arc::default();
-    let esperar_dev = |listos: Arc<Barrier>, orden: Arc<Mutex<Vec<&'static str>>>, ruta: std::path::PathBuf| {
-        std::thread::spawn(move || {
-            listos.wait();
-            let mut espero = false;
-            let r = take_slot_como(&ruta, 1, false, Duration::from_millis(10), &mut |_| {
-                espero = true;
+    let esperar_dev =
+        |listos: Arc<Barrier>, orden: Arc<Mutex<Vec<&'static str>>>, ruta: std::path::PathBuf| {
+            std::thread::spawn(move || {
+                listos.wait();
+                let mut espero = false;
+                let r = take_slot_como(&ruta, 1, false, Duration::from_millis(10), &mut |_| {
+                    espero = true;
+                })
+                .unwrap();
+                orden.lock().unwrap().push("dev");
+                assert!(espero, "dev must announce its wait");
+                drop(r);
             })
-            .unwrap();
-            orden.lock().unwrap().push("dev");
-            assert!(espero, "dev must announce its wait");
-            drop(r);
-        })
-    };
+        };
     let dev = esperar_dev(Arc::clone(&listos), Arc::clone(&orden), ruta.clone());
     let listos_skill = Arc::clone(&listos);
     let orden_skill = Arc::clone(&orden);
@@ -216,7 +217,10 @@ fn a_waiting_skill_takes_the_freed_slot_before_a_waiting_dev() {
             .unwrap_or(false)
     };
     while !hay_marca() {
-        assert!(Instant::now() < limite, "the skill never announced its wait");
+        assert!(
+            Instant::now() < limite,
+            "the skill never announced its wait"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
     std::thread::sleep(Duration::from_millis(200));

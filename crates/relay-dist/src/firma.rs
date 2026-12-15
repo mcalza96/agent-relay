@@ -198,10 +198,8 @@ fn cargo_por_ranura(env: &BTreeMap<String, String>) -> bool {
     if por_env.contains(relay_config::pesado::SHIMS) {
         return true;
     }
-    std::env::var_os("PATH").is_some_and(|path| {
-        path.to_string_lossy()
-            .contains(relay_config::pesado::SHIMS)
-    })
+    std::env::var_os("PATH")
+        .is_some_and(|path| path.to_string_lossy().contains(relay_config::pesado::SHIMS))
 }
 
 /// Slot the build pre-takes with skill priority (SKILL-INSTALA-SIN-COLA):
@@ -232,12 +230,8 @@ fn tomar_ranura(
     let mut aviso = |_: usize| {
         eprintln!("relay: esperando una ranura pesada para compilar la skill");
     };
-    match relay_gate::ranuras::take_slot_skill(
-        &dir,
-        limite,
-        Duration::from_millis(500),
-        &mut aviso,
-    ) {
+    match relay_gate::ranuras::take_slot_skill(&dir, limite, Duration::from_millis(500), &mut aviso)
+    {
         Ok(ranura) => Ok(Some(ranura)),
         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Err(Error::Build {
             step: "slot",
@@ -295,10 +289,7 @@ pub fn compile_in_with_slot(
     // through instead of waiting for a second slot.
     let ranura = tomar_ranura(cargo, &env, slot)?;
     if ranura.is_some() {
-        env.insert(
-            relay_gate::ranuras::HELD_ENV.to_string(),
-            "1".to_string(),
-        );
+        env.insert(relay_gate::ranuras::HELD_ENV.to_string(), "1".to_string());
     }
     let log = std::env::temp_dir().join(format!(
         "relay-build-{}-{}.log",
