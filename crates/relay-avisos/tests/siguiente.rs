@@ -543,14 +543,20 @@ fn gate_row_finished_restarts_the_quiet_clock() {
     // Past the old deadline the gate wait stays quiet.
     pasa_t(inbox, quieto + 4 * PLAZO_SECS + 60);
     assert!(textos(inbox, "PM-x").is_empty(), "reminded while waiting");
-    assert!(textos(inbox, "claude").is_empty(), "escalated while waiting");
+    assert!(
+        textos(inbox, "claude").is_empty(),
+        "escalated while waiting"
+    );
 
     // The row finishes: clearing the fact is progress, so the quiet clock
     // runs again instead of firing at once.
     let t1 = quieto + 4 * PLAZO_SECS + 120;
     cola_gate(inbox, &[fila_gate("G-3926", "ok", "T", "T--PM-x--1", HEAD)]);
     pasa_t(inbox, t1);
-    assert!(textos(inbox, "PM-x").is_empty(), "fired right after the row closed");
+    assert!(
+        textos(inbox, "PM-x").is_empty(),
+        "fired right after the row closed"
+    );
     let e = abierto_t(inbox);
     let nuevo = epoch_of(e.quieto_desde()).expect("epoch");
     assert!(nuevo > quieto, "the clock did not restart: {e:?}");
