@@ -138,7 +138,7 @@ impl Diffs for CacheDiffs {
         // Con memo persistente el positivo sale del disco: `origin/main`
         // se lee una vez por instancia y lo comparten todos los lectores.
         if let Some(memo) = self.2.borrow_mut().as_mut() {
-            return memo.en_main(&relay_git::GitCli, Path::new(repo), sha);
+            return memo.sabe_en_main(&relay_git::GitCli, Path::new(repo), sha);
         }
         // `merge-base --is-ancestor sha origin/main` is membership in its
         // rev-list; a short sha matches by unique prefix, else asks git.

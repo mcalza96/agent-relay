@@ -715,14 +715,6 @@ fn mtime_ms(dir: &Path) -> Option<u128> {
         .map(|d| d.as_millis())
 }
 
-/// Now in epoch seconds (the clock the tick already carries as `ahora`).
-fn ahora_epoch() -> f64 {
-    use std::time::UNIX_EPOCH;
-    std::time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
 impl KeptMemory {
     fn cargar(root: &Path) -> Self {
         let ruta = poda_state_path(root);
@@ -1035,7 +1027,7 @@ pub fn reconcile_terminal(
     git: &dyn Git,
     puerto: Option<&dyn crate::lanzador::encolar::Puerto>,
 ) -> Vec<String> {
-    reconcile_terminal_con_reloj(root, git, puerto, ahora_epoch())
+    reconcile_terminal_con_reloj(root, git, puerto, relay_core::entorno::epoch_now())
 }
 
 /// [`reconcile_terminal`] with the tick clock injected: a kept worktree

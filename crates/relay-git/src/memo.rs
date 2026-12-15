@@ -60,7 +60,7 @@ impl MemoGit {
     /// Whether `sha` is in `origin/main` of `repo`, consulting the memo
     /// before git. Only positives persist; anything else answers `false`
     /// without writing.
-    pub fn en_main(&mut self, git: &dyn Git, repo: &Path, sha: &str) -> bool {
+    pub fn sabe_en_main(&mut self, git: &dyn Git, repo: &Path, sha: &str) -> bool {
         let sha = sha.trim().to_ascii_lowercase();
         if sha.is_empty() {
             return false;
@@ -236,7 +236,7 @@ mod tests {
         let git = doble();
         let repo = Path::new("/repo");
         let mut memo = MemoGit::cargar(tmp.path());
-        assert!(memo.en_main(&git, repo, SHA));
+        assert!(memo.sabe_en_main(&git, repo, SHA));
         let merge_primera = git
             .llamadas
             .borrow()
@@ -247,7 +247,7 @@ mod tests {
         // Segunda pasada, memo nuevo sobre el mismo disco: el SHA sale del
         // memo sin volver a preguntar `merge-base`.
         let mut segunda = MemoGit::cargar(tmp.path());
-        assert!(segunda.en_main(&git, repo, SHA));
+        assert!(segunda.sabe_en_main(&git, repo, SHA));
         let merge_total = git
             .llamadas
             .borrow()
@@ -271,10 +271,10 @@ mod tests {
         let git = doble();
         let repo = Path::new("/repo");
         let mut memo = MemoGit::cargar(tmp.path());
-        assert!(!memo.en_main(&git, repo, FUERA));
+        assert!(!memo.sabe_en_main(&git, repo, FUERA));
         assert_eq!(merge_llamadas(&git), 1);
         // Misma instancia, mismo SHA: el negativo sale de la memoria.
-        assert!(!memo.en_main(&git, repo, FUERA));
+        assert!(!memo.sabe_en_main(&git, repo, FUERA));
         assert_eq!(
             merge_llamadas(&git),
             1,
@@ -282,7 +282,7 @@ mod tests {
         );
         // Memo nuevo sobre el mismo disco: el negativo persiste bajo el tip.
         let mut segunda = MemoGit::cargar(tmp.path());
-        assert!(!segunda.en_main(&git, repo, FUERA));
+        assert!(!segunda.sabe_en_main(&git, repo, FUERA));
         assert_eq!(
             merge_llamadas(&git),
             1,
@@ -294,7 +294,7 @@ mod tests {
             Ok("dddddddddddddddddddddddddddddddddddddddd".into()),
         );
         let mut tercera = MemoGit::cargar(tmp.path());
-        assert!(!tercera.en_main(&git, repo, FUERA));
+        assert!(!tercera.sabe_en_main(&git, repo, FUERA));
         assert_eq!(
             merge_llamadas(&git),
             2,
@@ -308,14 +308,14 @@ mod tests {
         let git = doble();
         let repo = Path::new("/repo");
         let mut memo = MemoGit::cargar(tmp.path());
-        assert!(memo.en_main(&git, repo, SHA));
+        assert!(memo.sabe_en_main(&git, repo, SHA));
         // `origin/main` avanzó: el positivo viejo ya no vale sin re-preguntar.
         git.respuestas.borrow_mut().insert(
             "rev-parse origin/main".into(),
             Ok("dddddddddddddddddddddddddddddddddddddddd".into()),
         );
         let mut tercera = MemoGit::cargar(tmp.path());
-        assert!(tercera.en_main(&git, repo, SHA));
+        assert!(tercera.sabe_en_main(&git, repo, SHA));
         let merge_total = git
             .llamadas
             .borrow()
@@ -340,9 +340,9 @@ mod tests {
         let mut memo = MemoGit::cargar(tmp.path());
         // El memo viejo se lee (no se descarta por corrupto): el negativo
         // paga un `merge-base` y desde entonces queda memoizado.
-        assert!(!memo.en_main(&git, repo, FUERA));
+        assert!(!memo.sabe_en_main(&git, repo, FUERA));
         assert_eq!(merge_llamadas(&git), 1);
-        assert!(!memo.en_main(&git, repo, FUERA));
+        assert!(!memo.sabe_en_main(&git, repo, FUERA));
         assert_eq!(
             merge_llamadas(&git),
             1,

@@ -5,7 +5,7 @@
 //! matrix (14 states x 16 events x gate green/red = 448 pairs): the probe
 //! order built here is independent from the one inside `maquina`, so a
 //! mismatch means the probe lost a valid pair (or admits an invalid one).
-//! The allowed-pair counts (64 green, 63 red) pin the known contract, and
+//! The allowed-pair counts (66 green, 65 red) pin the known contract, and
 //! the reachability tests pin it further: every state is reachable from
 //! `Alta`, and every non-terminal state reaches a terminal
 //! (`Cerrado`/`Descartado`).
@@ -269,7 +269,7 @@ fn is_allowed_matches_aplicar_on_the_full_matrix() {
         // the `CierreHistorico` column; MERGE-REENCOLAR-MISMO-HEAD adds the
         // `Devuelto` → `EncoladaMerge` requeue to both;
         // REUBICAR-TRAS-ROJO-MERGE adds `Devuelto` → `PrAbierta` to both.
-        assert_eq!(allowed, if verde { 65 } else { 64 }, "gate verde={verde}");
+        assert_eq!(allowed, if verde { 66 } else { 65 }, "gate verde={verde}");
     }
     assert_eq!(pairs, 448, "14 states x 16 events x green/red");
 }
@@ -334,6 +334,18 @@ fn devuelto_reabre_la_pr_con_head_nuevo() {
         Estado::PrAbierta { .. }
     ));
     assert!(maquina::is_allowed(&Estado::Devuelto, &abrir));
+}
+
+#[test]
+fn caido_entregado_por_gate_verde_llega_a_entregado() {
+    let entregado = all_events(false)
+        .into_iter()
+        .find(|e| matches!(e, Evento::Entregado { .. }))
+        .expect("Entregado en el catálogo");
+    let caido = probe(&Estado::Caido, &entregado);
+    let hecho = relay_core::aplicar(&caido, &entregado).expect("vuelve a Entregado");
+    assert!(matches!(hecho.nuevo_pedido().estado(), Estado::Entregado));
+    assert!(maquina::is_allowed(&Estado::Caido, &entregado));
 }
 
 #[test]
