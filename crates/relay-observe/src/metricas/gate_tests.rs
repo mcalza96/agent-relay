@@ -10,8 +10,8 @@
 //!
 //! Flaky means the runner flagged the case (`flakyFailure`/
 //! `rerunFailure`) or the case failed in one run and passed in another over
-//! the same tree, on a tree at or after the test's last touch. A failure on
-//! an older tree still counts as a run, never as a failure. Notices (`plan`)
+//! the same tree, on a commit at or after the test's last touch. A failure on
+//! an older commit still counts as a run, never as a failure. Notices (`plan`)
 //! fire only on fresh evidence: a new flaky test, or the same test on new
 //! runs, or a slow test at or above its share threshold, and never twice
 //! while its `[encargo]` stays open on the same object, test and run set.
@@ -223,13 +223,28 @@ fn has_named_failures(row: &Value) -> bool {
         })
 }
 
-/// Tree a run tested: the gated tree, else the commit.
+/// Tree a run tested: the gated tree, else the commit. Display key only:
+/// ancestry checks use [`commit_of`], because the tree is a git tree
+/// object and `merge-base --is-ancestor` rejects it.
 fn tree_of(row: &Value) -> String {
     let tree = as_str(row.get("tree"));
     if !tree.is_empty() {
         return tree.to_string();
     }
     as_str(row.get("sha")).to_string()
+}
+
+/// Commit a run tested: the row's head (`sha`, else `commit`). Empty when
+/// the row carries only a tree: the caller then falls back to the tree
+/// (fail-open, like before).
+fn commit_of(row: &Value) -> String {
+    for key in ["sha", "commit"] {
+        let value = as_str(row.get(key));
+        if !value.is_empty() {
+            return value.to_string();
+        }
+    }
+    String::new()
 }
 
 /// (suite, preparation) seconds of one row. New rows carry both keys;
@@ -263,8 +278,9 @@ fn no_data_reason(row: &Value) -> String {
 
 /// Group the window's gate rows by project. Cached rows (`resultado`
 /// `cache`) ran no suite: the original run's row holds their data.
-/// `vigente(test, tree)` says whether a failure of `test` on `tree` is
-/// current (at or after the test's last touch); older trees still count as
+/// `vigente(test, rev)` says whether a failure of `test` at `rev` is
+/// current (at or after the test's last touch); `rev` is the tested commit
+/// when the row carries one, else the tree. Older commits still count as
 /// runs, never as failures.
 pub fn analyze(
     gates: &[Gate],
@@ -323,22 +339,24 @@ pub fn ultimo_toque(git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> Opti
     (!sha.is_empty()).then(|| sha.to_string())
 }
 
-/// Whether a failure of `prueba` on `tree` is current: `tree` is the touch
-/// itself or descends from it ([`relay_git::ancestro`]). Unknown touch or
-/// unanswered ancestry counts: fail-open, never hide.
-pub fn vigente(git: &dyn relay_git::Git, repo: &Path, prueba: &str, tree: &str) -> bool {
+/// Whether a failure of `prueba` at `rev` is current: `rev` is the
+/// tested commit when known (else the tree) and counts when it is the
+/// touch itself or descends from it ([`relay_git::ancestro`]). Unknown
+/// touch or unanswered ancestry counts: fail-open, never hide.
+pub fn vigente(git: &dyn relay_git::Git, repo: &Path, prueba: &str, rev: &str) -> bool {
     let Some(toque) = ultimo_toque(git, repo, prueba) else {
         return true;
     };
-    if toque == tree {
+    if toque == rev {
         return true;
     }
-    relay_git::ancestro(git, repo, &toque, tree).unwrap_or(true)
+    relay_git::ancestro(git, repo, &toque, rev).unwrap_or(true)
 }
 
-/// [`analyze`] over a checkout: failures count only on trees at or after
-/// each test's last touch (resolved once per test, ancestry per tree). No
-/// repo (or no git answer) counts everything, like before.
+/// [`analyze`] over a checkout: failures count only when the tested
+/// commit is at or after each test's last touch (resolved once per test,
+/// ancestry per commit). Rows with no commit fall back to the tree
+/// (fail-open). No repo (or no git answer) counts everything, like before.
 pub fn analyze_en(
     gates: &[Gate],
     window: &Ventana,
@@ -363,10 +381,10 @@ pub fn analyze_en(
     for prueba in pruebas {
         toques.insert(prueba.clone(), ultimo_toque(git, repo, &prueba));
     }
-    analyze(gates, window, &|prueba, tree| match toques.get(prueba) {
+    analyze(gates, window, &|prueba, rev| match toques.get(prueba) {
         None | Some(None) => true,
         Some(Some(toque)) => {
-            toque == tree || relay_git::ancestro(git, repo, toque, tree).unwrap_or(true)
+            toque == rev || relay_git::ancestro(git, repo, toque, rev).unwrap_or(true)
         }
     })
 }
@@ -395,6 +413,11 @@ fn report_of(
             preparation_s += preparation;
         }
         let tree = tree_of(row);
+        // Ancestry runs on the commit: the tree is a git tree object and
+        // `merge-base --is-ancestor` rejects it. Rows with no commit fall
+        // back to the tree (fail-open).
+        let commit = commit_of(row);
+        let rev = if commit.is_empty() { &tree } else { &commit };
         let cases = cases_of(row);
         if cases.is_empty() {
             *reasons.entry(no_data_reason(row)).or_insert(0) += 1;
@@ -408,16 +431,16 @@ fn report_of(
             let entry = per_case.entry(case.id.clone()).or_default();
             let counts = entry.0.entry(tree.clone()).or_insert((0, 0));
             if case.failed {
-                // Old trees still count as runs (the pass leg below), never
+                // Old commits still count as runs (the pass leg below), never
                 // as failures: a pre-fix failure cannot make the test flaky.
-                if vigente(&case.id, &tree) {
+                if vigente(&case.id, rev) {
                     counts.0 += 1;
                     entry.3.insert(tree.clone());
                 }
             } else {
                 counts.1 += 1;
             }
-            if case.flaky && vigente(&case.id, &tree) {
+            if case.flaky && vigente(&case.id, rev) {
                 entry.1 = true;
             }
             entry.2 += case.seconds;
@@ -429,7 +452,7 @@ fn report_of(
                         continue;
                     }
                     let test = canonical_key(name);
-                    if vigente(&test, &tree) {
+                    if vigente(&test, rev) {
                         *named_failures.entry((tree.clone(), test)).or_insert(0) += 1;
                     }
                 }
@@ -1074,5 +1097,93 @@ mod tests {
         let legacy: BTreeMap<String, AvisoAbierto> =
             BTreeMap::from([(objeto.clone(), AvisoAbierto::solo_objeto(&objeto))]);
         assert!(plan(report, &Thresholds::default(), &legacy).is_empty());
+    }
+
+    #[test]
+    fn commit_ancestry_decides_not_the_tree_object() {
+        // Production shape R1 missed: the row's `tree` is a git tree
+        // object, so `merge-base --is-ancestor <touch> <tree>` errors out
+        // and the fail-open counts the failure. Ancestry must run on the
+        // row's commit (`sha`). The fake answers like real git: a tree is
+        // not a commit, and the tested commit predates the touch.
+        use relay_git::arbol::FalsoGit;
+        use std::path::Path;
+        let repo = Path::new("/tmp/no-repo");
+        let git = FalsoGit::default()
+            .con("grep -l -- wobbly", Ok("tests/test_wobbly.py\n"))
+            .con(
+                "log --format=%H -n 1 -- tests/test_wobbly.py",
+                Ok("touch-commit\n"),
+            )
+            .con("merge-base --is-ancestor touch-commit old-commit", Err(""))
+            .con(
+                "merge-base --is-ancestor touch-commit tree-old",
+                Err("error: tree-old is not a commit"),
+            );
+        fn prod_row(tree: &str, commit: &str, status: &str) -> Value {
+            json!({
+                "proyecto": "demo",
+                "tree": tree,
+                "sha": commit,
+                "resultado": "ok",
+                "espera_s": 1.0,
+                "duracion_s": 12.0,
+                "suite_s": 10.0,
+                "preparacion_s": 2.0,
+                "fases": {"suite": 10.0},
+                "pruebas": [case("m::wobbly", 1.0, status, false)],
+            })
+        }
+        let gates = vec![
+            gate(
+                "2026-12-14T10:00:00Z",
+                prod_row("tree-old", "old-commit", "failed"),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                prod_row("tree-old", "old-commit", "passed"),
+            ),
+        ];
+        let reports = analyze_en(&gates, &window(), &git, Some(repo));
+        assert_eq!(reports[0].runs, 2, "old commits still count as runs");
+        assert!(
+            reports[0].flaky.is_empty(),
+            "a failure on a commit older than the touch is never flaky: {:?}",
+            reports[0].flaky
+        );
+        // A row with only a tree and no commit still counts (fail-open):
+        // git cannot answer ancestry on a tree object.
+        let tree_only = vec![
+            gate(
+                "2026-12-14T10:00:00Z",
+                json!({
+                    "proyecto": "demo",
+                    "tree": "tree-old",
+                    "resultado": "ok",
+                    "espera_s": 1.0,
+                    "duracion_s": 12.0,
+                    "suite_s": 10.0,
+                    "preparacion_s": 2.0,
+                    "fases": {"suite": 10.0},
+                    "pruebas": [case("m::wobbly", 1.0, "failed", false)],
+                }),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                json!({
+                    "proyecto": "demo",
+                    "tree": "tree-old",
+                    "resultado": "ok",
+                    "espera_s": 1.0,
+                    "duracion_s": 12.0,
+                    "suite_s": 10.0,
+                    "preparacion_s": 2.0,
+                    "fases": {"suite": 10.0},
+                    "pruebas": [case("m::wobbly", 1.0, "passed", false)],
+                }),
+            ),
+        ];
+        let open = analyze_en(&tree_only, &window(), &git, Some(repo));
+        assert_eq!(open[0].flaky.len(), 1, "tree-only rows fail open");
     }
 }
