@@ -50,6 +50,15 @@ prompt points to, the dev does not know it.
    the same work two more times. Before relaunching, the PM opens the declared path (Definition of
    Done, item 1).
 
+10. **Ask for the criteria table and sign against it.** The prompt hands the dev the ticket's
+    point list (every numbered `Qué hacer` / `What to do` item, every `Criterio de cierre` /
+    `Close` / `Done when` bullet) and demands
+    a `## Criterios` section in the report: one row per point,
+    `point | what implements it (file::symbol) | covering test (file::name)`, or
+    `fuera: <reason>` for a point deliberately left out. `entregar` refuses a missing row or a
+    cited file/test that is not in the delivered commit. The PM signs with `revisar ok`
+    against that table: `fuera:` rows and cited tests first, before any other evidence.
+
 Template: `templates/PROMPT.md`.
 
 ## Canonical one-liners (LECTURA-ACOTADA)
