@@ -22,6 +22,9 @@ fn relay(inbox: &Path, args: &[&str]) -> Output {
 }
 
 fn send(inbox: &Path, from: &str, to: &str, text: &str, extra: &[&str]) -> Output {
+    // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
+    // fixture provisions the marker the writer would create on first send.
+    std::fs::create_dir_all(inbox.join(".relay")).expect("mailbox marker");
     let root = inbox.to_string_lossy().into_owned();
     let mut args = vec!["inbox", "send", root.as_str(), "--to", to, "--from", from];
     args.extend(extra.iter().copied());

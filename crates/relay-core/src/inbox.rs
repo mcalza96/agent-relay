@@ -65,6 +65,43 @@ fn es_buzon(raiz: &Path) -> bool {
     raiz.join(".relay").is_dir() || raiz.join(".lanzar").is_dir()
 }
 
+/// Mailbox markers of a resolved positional inbox: the event store or a
+/// mailbox view. Unlike [`es_buzon`] (which also accepts the launch-only
+/// `.lanzar/` roots of the dev-worktree `<root>` shape), the CLI entry
+/// point only accepts mailboxes: a path without either marker is a flag
+/// spilling over, an id, or some other non-mailbox, never a provisioned
+/// inbox, and creating state under it made the measured strays.
+fn has_mailbox_markers(root: &Path) -> bool {
+    root.join(".relay").exists() || root.join("claude.md").exists()
+}
+
+/// Positional `<inbox>` resolution: the single chokepoint every command
+/// routes an explicitly passed inbox path through.
+///
+/// The value is rejected with the exact `usage` text (the caller prints it
+/// and exits 2) when it is missing, starts with `-` (a flag spilling into
+/// the positional, e.g. `--help`), names nothing that exists, or names an
+/// existing directory without mailbox markers ([`has_mailbox_markers`]).
+/// A gestion root resolves to its `inbox/` before the marker check.
+/// Nothing is created here, and nothing downstream may run on a rejected
+/// value, so no command creates `.sesiones/` or any other directory under
+/// an unchecked path.
+pub fn require_inbox_arg(raw: Option<&str>, usage: &str) -> Result<PathBuf, String> {
+    let raw = match raw.filter(|r| !r.is_empty()) {
+        Some(raw) => raw,
+        None => return Err(usage.to_string()),
+    };
+    if raw.starts_with('-') || !Path::new(raw).is_dir() {
+        return Err(format!("{raw} no es un buzón de agent-relay\n{usage}"));
+    }
+    let base = std::fs::canonicalize(raw).unwrap_or_else(|_| PathBuf::from(raw));
+    let resolved = resolve_inbox(&base);
+    if not_inbox_reason(&resolved).is_some() || !has_mailbox_markers(&resolved) {
+        return Err(format!("{raw} no es un buzón de agent-relay\n{usage}"));
+    }
+    Ok(resolved)
+}
+
 /// `root` as the mailbox root, or a failure naming it (ROOT-INBOX-UNICO).
 ///
 /// `resolve_inbox` first (a gestion resolves to its `inbox/`), then the
@@ -99,5 +136,66 @@ pub fn resolve_inbox(root: &Path) -> PathBuf {
         root.join(INBOX_DIR)
     } else {
         root.to_path_buf()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod positional {
+    use super::*;
+
+    const USO: &str = "usage: relay cmd <inbox>";
+
+    fn mailbox_with(dir: &std::path::Path, marker: &str) -> String {
+        let root = dir.join(marker);
+        std::fs::create_dir_all(&root).expect("mailbox");
+        std::fs::create_dir_all(root.join(".relay")).expect("marker");
+        root.to_string_lossy().into_owned()
+    }
+
+    fn canonical(s: &str) -> PathBuf {
+        std::fs::canonicalize(s).unwrap_or_else(|_| PathBuf::from(s))
+    }
+
+    #[test]
+    fn missing_empty_flag_or_unknown_reject_with_usage() {
+        for raw in [None, Some(""), Some("--help"), Some("-h"), Some("G-1")] {
+            let err = require_inbox_arg(raw, USO).expect_err("must reject");
+            assert!(err.contains(USO), "exact usage in {err:?}");
+        }
+    }
+
+    #[test]
+    fn plain_dir_without_markers_is_not_a_mailbox() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let raw = tmp.path().to_string_lossy().into_owned();
+        let err = require_inbox_arg(Some(&raw), USO).expect_err("must reject");
+        assert!(err.contains(USO), "exact usage in {err:?}");
+    }
+
+    #[test]
+    fn gestion_resolves_to_its_marked_inbox() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = mailbox_with(tmp.path(), "inbox");
+        let raw = tmp.path().to_string_lossy().into_owned();
+        let resuelto = require_inbox_arg(Some(&raw), USO).expect("gestion resolves");
+        assert_eq!(resuelto, canonical(&root));
+    }
+
+    #[test]
+    fn marked_inbox_passes_and_nothing_is_created() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = mailbox_with(tmp.path(), "buzon");
+        let antes: Vec<_> = std::fs::read_dir(tmp.path())
+            .expect("read")
+            .filter_map(|e| e.ok().map(|e| e.file_name()))
+            .collect();
+        let resuelto = require_inbox_arg(Some(&root), USO).expect("marked mailbox passes");
+        assert_eq!(resuelto, canonical(&root));
+        let despues: Vec<_> = std::fs::read_dir(tmp.path())
+            .expect("read")
+            .filter_map(|e| e.ok().map(|e| e.file_name()))
+            .collect();
+        assert_eq!(antes, despues, "the chokepoint creates nothing");
     }
 }

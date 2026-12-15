@@ -456,7 +456,7 @@ fn ejecutar(args: &[String]) -> Result<(), String> {
     if adoptar.is_some() && repo_arg.is_some() {
         return Err("--adoptar y --repo se excluyen".to_string());
     }
-    let root = relay_core::inbox::resolve_inbox(Path::new(&inbox));
+    let root = relay_core::inbox::require_inbox_arg(Some(&inbox), USO)?;
     let Some(buzon) = buzon else {
         if adoptar.is_some() || repo_arg.is_some() || reemplazar.is_some() {
             return Err("indica el buzón".to_string());
@@ -577,7 +577,7 @@ mod tests {
     #[test]
     fn replace_without_mode_is_refused() {
         let dir = std::env::temp_dir().join(format!("wake-pm-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::create_dir_all(dir.join(".relay")).expect("mailbox marker");
         let args: Vec<String> = [dir.to_str().expect("utf8"), "PM-x", "--reemplazar", "ses_a"]
             .iter()
             .map(ToString::to_string)

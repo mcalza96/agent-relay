@@ -562,13 +562,21 @@ pub fn run(args: &[String]) -> i32 {
     if !args.pos.is_empty() {
         args.pos.remove(0);
     }
-    // One resolve for every action of this command (the root was resolved
-    // again inside each subcommand before).
-    let resolved = args
-        .pos
-        .first()
-        .map(|r| relay_core::inbox::resolve_inbox(Path::new(r)))
-        .unwrap_or_default();
+    // One resolve for every action of this command: the positional root
+    // goes through the single chokepoint, so a flag (`--help`) or an id
+    // (`G-1`) answers the exact usage (exit 2) and no writer below ever
+    // creates a directory under it. `avisar` and `lanzar` re-parse their
+    // own root from the rest, so they skip this resolve.
+    let resolved = match args.pos.first() {
+        Some(root) if !matches!(action.as_deref(), Some("avisar" | "lanzar")) => {
+            match relay_core::inbox::require_inbox_arg(Some(root), USO) {
+                Ok(resuelto) => resuelto,
+                Err(texto) => return crate::salida::uso(&texto),
+            }
+        }
+        Some(_) => PathBuf::new(),
+        None => PathBuf::new(),
+    };
     match action.as_deref() {
         Some("send") => send(&args, resolved),
         Some("leer") | Some("read") => read(&args, resolved),
@@ -583,7 +591,7 @@ pub fn run(args: &[String]) -> i32 {
             _ => crate::salida::uso(USO),
         },
         Some("relevada") => match (args.pos.first(), args.flags.get("--sesion")) {
-            (Some(root), Some(sesion)) => crate::inbox_relevada::run(root, sesion),
+            (Some(_), Some(sesion)) => crate::inbox_relevada::run(&resolved, sesion),
             _ => crate::salida::uso(USO),
         },
         Some("sondeo") => match (
@@ -591,7 +599,7 @@ pub fn run(args: &[String]) -> i32 {
             args.flags.get("--sesion"),
             args.flags.get("--comando"),
         ) {
-            (Some(root), Some(sesion), Some(cmd)) => sondeo(root, sesion, cmd),
+            (Some(_), Some(sesion), Some(cmd)) => sondeo(&resolved, sesion, cmd),
             _ => crate::salida::uso(USO),
         },
         _ => crate::salida::uso(USO),
@@ -600,11 +608,33 @@ pub fn run(args: &[String]) -> i32 {
 
 /// `inbox sondeo <inbox> --sesion S --comando CMD`: `ok`, or `sondeo <s>`
 /// when the session repeats a state probe with no news (SONDEO).
-fn sondeo(root: &str, sesion: &str, cmd: &str) -> i32 {
+fn sondeo(root: &Path, sesion: &str, cmd: &str) -> i32 {
     let ahora = relay_core::entorno::epoch_now();
-    match relay_engine::sondeo::revisar(Path::new(root), sesion, cmd, ahora) {
+    match relay_engine::sondeo::revisar(root, sesion, cmd, ahora) {
         relay_engine::sondeo::Veredicto::Pasa => println!("ok"),
         relay_engine::sondeo::Veredicto::Repetida { hace } => println!("sondeo {hace:.0}"),
     }
     0
+}
+
+#[cfg(test)]
+mod positional_guard {
+    use super::*;
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn flag_or_id_as_inbox_answers_usage_and_creates_nothing() {
+        for resto in [["--help"], ["G-1"]] {
+            let mut argv = vec!["check"];
+            argv.extend(resto);
+            assert_eq!(run(&args(&argv)), 2);
+        }
+        assert!(
+            !Path::new("--help").exists() && !Path::new("G-1").exists(),
+            "a flag or an id as <inbox> must not create directories"
+        );
+    }
 }
