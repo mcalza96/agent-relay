@@ -18,6 +18,9 @@ const TABLE: &[(&str, &[&str])] = &[
     ("ruta_relativa", &["relay-engine/src/proyeccion/rutas.rs"]),
     ("repo_registrado", &["relay-engine/src/proyeccion/rutas.rs"]),
     ("linea_activa", &["relay-request/src/lineas.rs"]),
+    // NR-HOMONIMOS-A1: `head_registrado` lives in `relay-request/src/recibos.rs`
+    // (the engine `receipt_base` copy died here).
+    ("head_registrado", &["relay-request/src/recibos.rs"]),
     // NR-HOMONIMOS-A1: `pedidos_de_pr` over `(root, pr)` lives in
     // `relay-request/src/recibos.rs` (sorted file fallback); the SQL
     // `(base, pr)` helper keeps its other home in `relay-log/src/consultas.rs`.

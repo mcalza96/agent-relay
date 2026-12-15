@@ -337,7 +337,7 @@ pub fn empujar_rama(
                 return None;
             }
             Some(
-                crate::receipt_base::head_registrado(inbox, pr)
+                relay_request::recibos::head_registrado(inbox, pr)
                     .ok()
                     .flatten()
                     .unwrap_or(cabeza),
