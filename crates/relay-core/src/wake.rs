@@ -228,9 +228,9 @@ mod pruebas {
     fn dead_latch_releases_cleanly() {
         let dir = tempfile::tempdir().expect("tempdir");
         let latch = dir.path().join("vigilia.json");
-        std::fs::write(&latch, r#"{"pid":1}"#).expect("latch");
+        std::fs::write(&latch, r#"{"pid":2147483647}"#).expect("latch");
         let mut hold = FileHold::at(latch.clone());
-        assert!(!hold.is_held(), "pid 1 never reads as held here");
+        assert!(!hold.is_held(), "a surely-dead pid never reads as held");
         hold.release();
         assert!(!latch.exists(), "release removes the latch");
     }
