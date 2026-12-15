@@ -195,6 +195,9 @@ const TABLE: &[(&str, &[&str])] = &[
         "cerrar_linea",
         &["relay-cli/src/cmd/dev_worktree_cerrar_linea.rs"],
     ),
+    // NR-HOMONIMOS-A1: one anchor-end rule (`focus.rs`, case-insensitive);
+    // the strict `ancla.rs` copy now reuses it.
+    ("es_fin_ancla", &["relay-board/src/focus.rs"]),
 ];
 
 fn workspace_root() -> PathBuf {
