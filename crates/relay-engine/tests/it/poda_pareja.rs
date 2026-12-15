@@ -155,7 +155,10 @@ impl Mundo {
             "git",
             &["worktree", "add", "-q", "-b", &rama, &dir_s, "origin/main"],
         )?;
-        std::fs::write(dir.join("hecho.txt"), "x").map_err(|e| e.to_string())?;
+        // Per-request content: a later request branches from the integrated
+        // tip, which already holds an earlier `hecho.txt`, so identical
+        // content would leave nothing to commit.
+        std::fs::write(dir.join("hecho.txt"), id).map_err(|e| e.to_string())?;
         correr(&dir, "git", &["add", "hecho.txt"])?;
         correr(&dir, "git", &["commit", "-q", "-m", "entrega"])?;
         correr(&dir, "git", &["push", "-q", "origin", &rama])?;
