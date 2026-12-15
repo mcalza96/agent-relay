@@ -12,7 +12,6 @@
 
 use relay_avisos::envio::Envio;
 use relay_engine::avisos_real::EntornoReal;
-use std::path::Path;
 
 /// Value flags of this subcommand.
 const VALUE_FLAGS: &[&str] = &[
@@ -57,7 +56,10 @@ pub fn run(args: &[String]) -> i32 {
             }
         },
     };
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    let resolved = match relay_core::inbox::require_inbox_arg(Some(root), USO) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => return crate::salida::uso(&texto),
+    };
     let entorno = EntornoReal {
         root: resolved.clone(),
         relay: crate::alarma::relay_para_despertar(),

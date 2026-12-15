@@ -562,13 +562,23 @@ pub fn run(args: &[String]) -> i32 {
     if !args.pos.is_empty() {
         args.pos.remove(0);
     }
-    // One resolve for every action of this command (the root was resolved
-    // again inside each subcommand before).
-    let resolved = args
-        .pos
-        .first()
-        .map(|r| relay_core::inbox::resolve_inbox(Path::new(r)))
-        .unwrap_or_default();
+    // One resolve for every action of this command: the positional root
+    // goes through the single chokepoint, so a flag (`--help`) or an id
+    // (`G-1`) answers the exact usage (exit 2) and no writer below ever
+    // creates a directory under it. `avisar` and `lanzar` re-parse their
+    // own root from the rest, so they skip this resolve.
+    let resolved = match args.pos.first() {
+        Some(root)
+            if !matches!(action.as_deref(), Some("avisar" | "lanzar")) =>
+        {
+            match relay_core::inbox::require_inbox_arg(Some(root), USO) {
+                Ok(resuelto) => resuelto,
+                Err(texto) => return crate::salida::uso(&texto),
+            }
+        }
+        Some(_) => PathBuf::new(),
+        None => PathBuf::new(),
+    };
     match action.as_deref() {
         Some("send") => send(&args, resolved),
         Some("leer") | Some("read") => read(&args, resolved),
