@@ -27,9 +27,16 @@ pub fn run(args: &[String]) -> i32 {
         return 0;
     }
     let [root, buzon] = args else { return uso() };
-    if root.starts_with('-') || buzon.starts_with('-') {
+    if buzon.starts_with('-') {
         return uso();
     }
-    let inbox = relay_core::inbox::resolve_inbox(std::path::Path::new(root));
+    // The positional inbox goes through the single chokepoint: a flag or
+    // an id answers the exact usage (exit 2) and nothing below creates a
+    // directory under it.
+    const USO_INBOX: &str = "uso: relay wake <inbox> <buzon>";
+    let inbox = match relay_core::inbox::require_inbox_arg(Some(root), USO_INBOX) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => return crate::salida::uso(&texto),
+    };
     crate::despertar::run(&[inbox.to_string_lossy().into_owned(), buzon.clone()])
 }

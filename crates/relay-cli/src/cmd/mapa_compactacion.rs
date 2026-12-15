@@ -93,7 +93,16 @@ pub fn run(args: &[String]) -> i32 {
     let Some(inbox_raw) = inbox_raw else {
         return uso();
     };
-    let inbox = relay_core::inbox::resolve_inbox(Path::new(inbox_raw));
+    let inbox = match relay_core::inbox::require_inbox_arg(
+        Some(inbox_raw),
+        "usage: relay mapa-compactacion <inbox> --sesion <sid> --worktree <dir> [--base <sha>]",
+    ) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => {
+            eprintln!("{texto}");
+            return 2;
+        }
+    };
     let worktree = PathBuf::from(&worktree_raw);
     let (proyecto, base) = proyecto_y_base(&worktree, crate::args::tomar(args, "--base"));
     let Some(tienda) = Opencode::del_entorno(&Sistema) else {

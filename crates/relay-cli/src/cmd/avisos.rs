@@ -10,17 +10,22 @@ use relay_core::epoch_of;
 
 const USO: &str = "usage: relay avisos pasar [--inbox DIR]";
 
-fn inbox_root(args: &[String]) -> std::path::PathBuf {
+fn inbox_root(args: &[String]) -> Result<std::path::PathBuf, String> {
     // Same precedence as the sibling commands: explicit flag, then the
     // environment, then the working directory; a gestion root resolves down
-    // to its inbox.
-    let raw = crate::args::tomar(args, "--inbox")
-        .or_else(|| Sistema.var("RELAY_INBOX"))
+    // to its inbox. An explicit `--inbox` goes through the single
+    // chokepoint, so a flag or an id answers the exact usage (exit 2)
+    // instead of creating a directory under it.
+    if let Some(raw) = crate::args::tomar(args, "--inbox") {
+        return relay_core::inbox::require_inbox_arg(Some(&raw), USO);
+    }
+    let raw = Sistema
+        .var("RELAY_INBOX")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
         });
-    relay_core::inbox::resolve_inbox(&raw)
+    Ok(relay_core::inbox::resolve_inbox(&raw))
 }
 
 /// Runs `avisos pasar`; prints one line per delivery plus a summary.
@@ -28,7 +33,13 @@ pub fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) != Some("pasar") {
         return crate::salida::uso(USO);
     }
-    let root = inbox_root(&args[1..]);
+    let root = match inbox_root(&args[1..]) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => {
+            eprintln!("{texto}");
+            return 2;
+        }
+    };
     let ruta = relay_log::ruta_db(&root);
     let base = match relay_log::conectar(&ruta) {
         Ok(base) => base,

@@ -86,7 +86,16 @@ pub fn run(args: &[String]) -> i32 {
         }
         (false, None) => None,
     };
-    let root = Path::new(root);
+    // The positional root goes through the single chokepoint: a flag or an
+    // id answers the exact usage (exit 2) and nothing below creates a
+    // queue directory under it.
+    let real =
+        match relay_core::inbox::require_inbox_arg(Some(root.as_str()), &relay_log::launch_usage())
+        {
+            Ok(resuelto) => resuelto,
+            Err(texto) => return crate::salida::uso(&texto),
+        };
+    let root: &Path = &real;
     let q = Pedido {
         root,
         pm,
@@ -100,7 +109,6 @@ pub fn run(args: &[String]) -> i32 {
         linea: flags.get("--linea").map(String::as_str),
         harness: flags.get("--harness").map(String::as_str),
     };
-    let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let puerto = PuertoOpencode {
         root: real.clone(),
         opencode: Opencode::del_entorno(&Sistema),

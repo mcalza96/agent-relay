@@ -37,6 +37,9 @@ fn gestion(declared: Option<&str>) -> (tempfile::TempDir, PathBuf) {
     std::fs::write(dir.path().join(".agent-relay/proyecto.toml"), toml).unwrap_or_default();
     let inbox = dir.path().join("inbox");
     std::fs::create_dir_all(&inbox).unwrap_or_default();
+    // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
+    // fixture provisions the marker the writer would create on first send.
+    std::fs::create_dir_all(inbox.join(".relay")).unwrap_or_default();
     (dir, inbox)
 }
 

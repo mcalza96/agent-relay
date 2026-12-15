@@ -65,6 +65,43 @@ fn es_buzon(raiz: &Path) -> bool {
     raiz.join(".relay").is_dir() || raiz.join(".lanzar").is_dir()
 }
 
+/// Mailbox markers of a resolved positional inbox: the event store or a
+/// mailbox view. Unlike [`es_buzon`] (which also accepts the launch-only
+/// `.lanzar/` roots of the dev-worktree `<root>` shape), the CLI entry
+/// point only accepts mailboxes: a path without either marker is a flag
+/// spilling over, an id, or some other non-mailbox, never a provisioned
+/// inbox, and creating state under it made the measured strays.
+fn has_mailbox_markers(root: &Path) -> bool {
+    root.join(".relay").exists() || root.join("claude.md").exists()
+}
+
+/// Positional `<inbox>` resolution: the single chokepoint every command
+/// routes an explicitly passed inbox path through.
+///
+/// The value is rejected with the exact `usage` text (the caller prints it
+/// and exits 2) when it is missing, starts with `-` (a flag spilling into
+/// the positional, e.g. `--help`), names nothing that exists, or names an
+/// existing directory without mailbox markers ([`has_mailbox_markers`]).
+/// A gestion root resolves to its `inbox/` before the marker check.
+/// Nothing is created here, and nothing downstream may run on a rejected
+/// value, so no command creates `.sesiones/` or any other directory under
+/// an unchecked path.
+pub fn require_inbox_arg(raw: Option<&str>, usage: &str) -> Result<PathBuf, String> {
+    let raw = match raw.filter(|r| !r.is_empty()) {
+        Some(raw) => raw,
+        None => return Err(usage.to_string()),
+    };
+    if raw.starts_with('-') || !Path::new(raw).is_dir() {
+        return Err(format!("{raw} no es un buzón de agent-relay\n{usage}"));
+    }
+    let base = std::fs::canonicalize(raw).unwrap_or_else(|_| PathBuf::from(raw));
+    let resolved = resolve_inbox(&base);
+    if not_inbox_reason(&resolved).is_some() || !has_mailbox_markers(&resolved) {
+        return Err(format!("{raw} no es un buzón de agent-relay\n{usage}"));
+    }
+    Ok(resolved)
+}
+
 /// `root` as the mailbox root, or a failure naming it (ROOT-INBOX-UNICO).
 ///
 /// `resolve_inbox` first (a gestion resolves to its `inbox/`), then the

@@ -14,6 +14,9 @@ fn temporal(nombre: &str) -> PathBuf {
         .as_nanos();
     let dir = std::env::temp_dir().join(format!("{nombre}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(dir.join("inbox")).unwrap();
+    // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
+    // fixture provisions the marker the writer would create on first send.
+    std::fs::create_dir_all(dir.join("inbox").join(".relay")).unwrap();
     std::fs::create_dir_all(dir.join("repo")).unwrap();
     dir
 }

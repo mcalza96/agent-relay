@@ -70,6 +70,9 @@ fn mensajes(inbox: &Path, buzon: &str) -> usize {
 /// sin sesión registrada ni rol válido como destino.
 fn mundo() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("tempdir");
+    // RUTA-NO-ES-BUZON: the entry chokepoint only accepts mailboxes, so the
+    // fixture provisions the marker the writer would create on first send.
+    std::fs::create_dir_all(tmp.path().join(".relay")).expect("mailbox marker");
     std::fs::write(
         tmp.path().join(".pm-sessions.json"),
         r#"{"claude": {"id": "ses_claude", "harness": "opencode"}}"#,
