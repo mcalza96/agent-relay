@@ -245,6 +245,44 @@ mod tests {
         assert_eq!(super::low_priority_argv(&cmd), cmd);
     }
 
+    /// macOS launches the dev through the self-renice wrapper, so the
+    /// harness process starts at niceness 10 (one test per cfg).
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn macos_devs_launch_through_the_self_renice_wrapper() {
+        let cmd = vec!["opencode".to_string(), "run".to_string()];
+        let argv = super::low_priority_argv(&cmd);
+        assert_eq!(
+            &argv[..3],
+            ["sh", "-c", "renice 10 -p $$ >/dev/null 2>&1; exec \"$@\""]
+        );
+        assert_eq!(&argv[4..], cmd.as_slice());
+    }
+
+    /// Linux launches the dev through the self-renice wrapper, so the
+    /// harness process starts at niceness 10 (one test per cfg).
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_devs_launch_through_the_self_renice_wrapper() {
+        let cmd = vec!["opencode".to_string(), "run".to_string()];
+        let argv = super::low_priority_argv(&cmd);
+        assert_eq!(
+            &argv[..3],
+            ["sh", "-c", "renice 10 -p $$ >/dev/null 2>&1; exec \"$@\""]
+        );
+        assert_eq!(&argv[4..], cmd.as_slice());
+    }
+
+    /// Windows bakes below-normal priority into the spawn instead of
+    /// wrapping the argv (one test per cfg; runs on Windows only).
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn windows_devs_launch_below_normal_without_an_argv_wrapper() {
+        let cmd = vec!["opencode".to_string(), "run".to_string()];
+        assert_eq!(super::low_priority_argv(&cmd), cmd);
+        assert_eq!(crate::fs::BELOW_NORMAL_PRIORITY_CLASS, 0x0000_4000);
+    }
+
     /// Unix: a spawned child reniced through [`super::lower_child_priority`]
     /// reads back at niceness 10, so the launcher check `ps -o nice=` holds.
     #[test]
