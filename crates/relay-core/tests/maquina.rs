@@ -267,8 +267,9 @@ fn is_allowed_matches_aplicar_on_the_full_matrix() {
         // of the table is identical. DEVUELVE-CANCELA-MERGE adds the
         // `Devuelto` → `Mergeada` repair to both; RECONCILE-NO-REVIVE adds
         // the `CierreHistorico` column; MERGE-REENCOLAR-MISMO-HEAD adds the
-        // `Devuelto` → `EncoladaMerge` requeue to both.
-        assert_eq!(allowed, if verde { 64 } else { 63 }, "gate verde={verde}");
+        // `Devuelto` → `EncoladaMerge` requeue to both;
+        // REUBICAR-TRAS-ROJO-MERGE adds `Devuelto` → `PrAbierta` to both.
+        assert_eq!(allowed, if verde { 65 } else { 64 }, "gate verde={verde}");
     }
     assert_eq!(pairs, 448, "14 states x 16 events x green/red");
 }
@@ -316,6 +317,23 @@ fn devuelto_reencola_el_mismo_head_y_nada_mas() {
         relay_core::aplicar(&devuelto, &firma).is_err(),
         "sin firma nueva sobre un Devuelto"
     );
+}
+
+// REUBICAR-TRAS-ROJO-MERGE: un `Devuelto` reabre la misma PR con un head
+// nuevo (`PrAbierta`); la firma del head viejo no vuelve.
+#[test]
+fn devuelto_reabre_la_pr_con_head_nuevo() {
+    let abrir = all_events(false)
+        .into_iter()
+        .find(|e| matches!(e, Evento::PrAbierta { .. }))
+        .expect("PrAbierta en el catálogo");
+    let devuelto = probe(&Estado::Devuelto, &abrir);
+    let hecho = relay_core::aplicar(&devuelto, &abrir).expect("reabre la PR");
+    assert!(matches!(
+        hecho.nuevo_pedido().estado(),
+        Estado::PrAbierta { .. }
+    ));
+    assert!(maquina::is_allowed(&Estado::Devuelto, &abrir));
 }
 
 #[test]

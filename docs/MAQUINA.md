@@ -60,7 +60,7 @@ One place says which transitions exist and who may write `eventos.db`: the motor
 | Cerrado | - | - | - | - | - | - | - | - | x | - | - | - | - | - | - | - |
 | Detenido | - | - | - | - | - | - | - | - | - | - | - | - | x | x | x | - |
 | Caido | - | - | - | - | - | - | - | - | - | - | - | - | x | x | x | - |
-| Devuelto | - | - | - | - | - | - | x | x | - | - | - | - | x | x | - | - |
+| Devuelto | - | - | - | - | x | - | x | x | - | - | - | - | x | x | - | - |
 | Descartado | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
 
 ## Red gate
