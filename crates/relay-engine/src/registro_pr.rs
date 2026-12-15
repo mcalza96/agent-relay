@@ -96,14 +96,14 @@ pub fn candado_pedido(root: &Path, id: &str) -> Result<CandadoPedido, String> {
         .create(true)
         .write(true)
         .open(&ruta)
-        .map_err(|e| format!("registrar-pr: sin candado para {id} ({e})"))?;
+        .map_err(|e| format!("registrar-pr: cannot lock {id} ({e})"))?;
     match archivo.try_lock() {
         Ok(()) => Ok(CandadoPedido { _archivo: archivo }),
         Err(TryLockError::WouldBlock) => Err(format!(
             "registrar-pr for {id} already in course: another registrar-pr holds the pedido lock"
         )),
         Err(TryLockError::Error(e)) => {
-            Err(format!("registrar-pr: sin candado para {id} ({e})"))
+            Err(format!("registrar-pr: cannot lock {id} ({e})"))
         }
     }
 }
