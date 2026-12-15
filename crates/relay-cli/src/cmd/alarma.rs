@@ -13,7 +13,6 @@
 use relay_gate::cola::Entrada;
 use serde_json::json;
 use std::collections::HashMap;
-use std::path::Path;
 
 /// Value flags of this subcommand.
 const VALUE_FLAGS: &[&str] = &["--id", "--pr", "--head", "--sha", "--tipo", "--detalle"];
@@ -68,7 +67,10 @@ fn infra_interrumpida(args: &[String]) -> i32 {
         Err(e) if e == "missing --id" => return crate::salida::uso(USO),
         Err(e) => return crate::salida::falla("relay alarma infra-interrumpida", &e),
     };
-    let resolved = relay_core::inbox::resolve_inbox(Path::new(root));
+    let resolved = match relay_core::inbox::require_inbox_arg(Some(root), USO) {
+        Ok(resuelto) => resuelto,
+        Err(texto) => return crate::salida::uso(&texto),
+    };
     let entorno = relay_engine::avisos_real::EntornoReal {
         root: resolved.clone(),
         relay: relay_para_despertar(),
