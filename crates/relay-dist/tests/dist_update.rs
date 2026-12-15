@@ -121,7 +121,7 @@ fn feliz_por_gh_instala_y_guarda_anterior() {
     std::fs::create_dir_all(destino.parent().expect("padre")).expect("padre");
     std::fs::write(&destino, b"relay-viejo").expect("viejo");
     let nuevo = b"relay-nuevo";
-    let objetivo = update::activo_objetivo();
+    let objetivo = update::activo_objetivo().expect("asset de la plataforma");
     let mut forge = FakeForge::default()
         .con("ultimo prueba/releases", Ok("abc1234"))
         .con("descargar prueba/releases abc1234", Ok(""))
@@ -148,7 +148,11 @@ fn sha_distinto_no_instala() {
         .con("descargar prueba/releases abc1234", Ok(""))
         .con_descarga(
             b"otro-contenido",
-            &format!("{}  {}\n", sha_de(b"nuevo"), update::activo_objetivo()),
+            &format!(
+                "{}  {}\n",
+                sha_de(b"nuevo"),
+                update::activo_objetivo().expect("asset")
+            ),
         );
     forge.con_gh = true;
     let err = update::actualizar(&forge, &destino, "gh", "prueba/releases", None, update::API)
@@ -183,7 +187,7 @@ fn respaldo_con_token_sin_gh() {
     let destino = tmp.path().join("relay.pyz");
     std::fs::write(&destino, b"relay-viejo").expect("viejo");
     let contenido = b"relay-por-token";
-    let objetivo = update::activo_objetivo();
+    let objetivo = update::activo_objetivo().expect("asset de la plataforma");
     let sha_nombre = format!("{objetivo}.sha256");
     let cuerpo = serde_json::json!({
         "tag_name": "def5678",
@@ -228,7 +232,11 @@ fn respaldo_con_token_sin_gh() {
 #[test]
 fn ultimo_sin_assets_falla_claro() {
     let err = relay_dist::forge::ultimo_de(b"{}", "prueba/releases").expect_err("sin assets");
-    assert!(err.to_string().contains(update::activo_objetivo()), "{err}");
+    assert!(
+        err.to_string()
+            .contains(update::activo_objetivo().expect("asset")),
+        "{err}"
+    );
     let err = relay_dist::forge::ultimo_de(b"no-json", "prueba/releases").expect_err("roto");
     assert!(err.to_string().contains("prueba/releases"), "{err}");
 }
@@ -300,4 +308,32 @@ fn puente_rollback_responde_json() {
         Some(true)
     );
     assert_eq!(std::fs::read(&destino).expect("lee"), b"relay-viejo");
+}
+
+#[test]
+fn tabla_de_plataformas_solo_lo_publicado() {
+    assert_eq!(
+        update::activo_para("macos", "aarch64").expect("macos"),
+        "relay-macos-universal"
+    );
+    assert_eq!(
+        update::activo_para("macos", "x86_64").expect("macos"),
+        "relay-macos-universal"
+    );
+    assert_eq!(
+        update::activo_para("linux", "x86_64").expect("linux"),
+        "relay-linux-x86_64"
+    );
+    for (os, arch) in [
+        ("linux", "aarch64"),
+        ("windows", "x86_64"),
+        ("windows", "aarch64"),
+    ] {
+        let err = update::activo_para(os, arch).expect_err("sin binario");
+        assert!(
+            err.to_string()
+                .contains(&format!("sin binario publicado para {os}-{arch}")),
+            "{err}"
+        );
+    }
 }
