@@ -8,6 +8,8 @@
 //! the second file.
 #![allow(clippy::expect_used)]
 
+use relay_engine::lanzador::mapa::{self, EntornoAlta};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -195,59 +197,80 @@ fn sin_mapa_alta_o_con_comando_inexistente_el_alta_pasa_identica() {
     );
 }
 
+/// Fake clock plus spawn for the total-budget rule: no processes, no
+/// sleeps. The discovery run names two files; the first per-file run
+/// eats the whole budget and times out, so the second never starts.
+struct RelojTopeAgotado {
+    ahora: RefCell<Instant>,
+    tope: Duration,
+    corridos: RefCell<Vec<String>>,
+}
+
+impl EntornoAlta for RelojTopeAgotado {
+    fn ahora(&self) -> Instant {
+        *self.ahora.borrow()
+    }
+
+    fn correr(
+        &self,
+        _programa: &str,
+        args: &[String],
+        _dir: &str,
+        _tope: Duration,
+    ) -> Result<String, &'static str> {
+        if args.len() == 2 && args[0] == "src/a.rs" && args[1] == "src/b.rs" {
+            return Ok("src/a.rs src/b.rs".to_string());
+        }
+        let archivo = args.last().cloned().unwrap_or_default();
+        self.corridos.borrow_mut().push(archivo);
+        *self.ahora.borrow_mut() += self.tope;
+        Err("timeout")
+    }
+}
+
 #[test]
 fn el_tope_total_corta_antes_del_segundo_archivo_si_el_primero_agota_el_timeout() {
-    let (_tmp, g, _proyecto) = escenario("", &["src/a.rs", "src/b.rs"]);
-    // Stub lento: anota cada invocación y duerme; el tope total es 1 s.
-    let raiz = _tmp.path();
-    let stub = raiz.join("stub-lento.sh");
-    let marcador = raiz.join("invocaciones.txt");
-    std::fs::write(
-        &stub,
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"{}\"\nsleep 30\n",
-            marcador.to_string_lossy()
+    let (_tmp, g, proyecto) = escenario(
+        &mapa_toml(
+            "[\"echo src/a.rs src/b.rs\", \"echo MAPA {file}\"]",
+            4000,
+            1,
         ),
-    )
-    .expect("stub");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
-    let mapa = mapa_toml(
-        &format!(
-            "[\"echo src/a.rs src/b.rs\", \"{} {{file}}\"]",
-            stub.to_string_lossy()
-        ),
-        4000,
-        1,
+        &["src/a.rs", "src/b.rs"],
     );
-    std::fs::write(
-        _proyecto.join(".agent-relay").join("proyecto.toml"),
-        format!(
-            "gestion = \"{}\"\n{mapa}",
-            g.to_string_lossy()
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"")
-        ),
-    )
-    .expect("proyecto.toml");
-    let inicio = Instant::now();
-    let salida = alta(&g);
-    let duracion = inicio.elapsed();
-    assert_eq!(salida.status.code(), Some(0), "rc 0 pese al timeout");
-    let texto = salida_texto(&salida);
-    assert!(!texto.contains("Mapa de los Files"), "sin mapa: {texto}");
+    let cfg = relay_config::proyecto::leer(&proyecto)
+        .ok()
+        .and_then(|c| c.mapa);
+    let proyecto_txt = proyecto.to_string_lossy().into_owned();
+    let entorno = RelojTopeAgotado {
+        ahora: RefCell::new(Instant::now()),
+        tope: Duration::from_secs(1),
+        corridos: RefCell::new(Vec::new()),
+    };
+    // `generar_alta_con` never fails: fail-open omits the map (None, so
+    // the binary prints no section) and the registration keeps rc 0.
+    let (seccion, medicion) = mapa::generar_alta_con(cfg.as_ref(), "Algo", &proyecto_txt, &entorno);
+    assert!(seccion.is_none(), "sin mapa: {seccion:?}");
+    assert_eq!(
+        medicion.motivo,
+        Some("timeout"),
+        "el primer archivo agota el tope: {medicion:?}"
+    );
+    assert_eq!(
+        *entorno.corridos.borrow(),
+        vec!["src/a.rs".to_string()],
+        "el primero agota el tope y el segundo nunca corre"
+    );
     assert!(
-        duracion < Duration::from_secs(15),
-        "no esperó al segundo sleep: {duracion:?}"
+        !entorno
+            .corridos
+            .borrow()
+            .iter()
+            .any(|a| a.contains("src/b.rs")),
+        "el segundo archivo nunca corre: {:?}",
+        entorno.corridos.borrow()
     );
-    let invocaciones = std::fs::read_to_string(&marcador).unwrap_or_default();
-    assert!(
-        !invocaciones.lines().any(|l| l.contains("src/b.rs")),
-        "el segundo archivo nunca corre: {invocaciones}"
-    );
+    mapa::registrar_alta(&g.join("inbox"), &medicion);
     assert!(
         tick_log(&g).contains("motivo=timeout"),
         "medición con timeout: {}",

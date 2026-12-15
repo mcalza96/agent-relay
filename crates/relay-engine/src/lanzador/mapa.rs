@@ -939,6 +939,44 @@ fn argv_alta(
     )
 }
 
+/// Clock plus spawn behind one seam so tests inject fakes: the
+/// production path keeps the wall clock ([`Instant::now`]) and the
+/// single executor ([`correr`]), like [`generar_area_con`] injects its
+/// program. `generar_alta` is the production entry; `generar_alta_con`
+/// takes the seam.
+pub trait EntornoAlta {
+    /// Current time; production is [`Instant::now`].
+    fn ahora(&self) -> Instant;
+    /// Run one map command capped at `tope`, like [`correr`]: the
+    /// trimmed stdout, or why the map is omitted.
+    fn correr(
+        &self,
+        programa: &str,
+        args: &[String],
+        dir: &str,
+        tope: Duration,
+    ) -> Result<String, &'static str>;
+}
+
+/// Production seam: wall clock plus the single executor [`correr`].
+pub struct EntornoReal;
+
+impl EntornoAlta for EntornoReal {
+    fn ahora(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn correr(
+        &self,
+        programa: &str,
+        args: &[String],
+        dir: &str,
+        tope: Duration,
+    ) -> Result<String, &'static str> {
+        correr(programa, args, dir, tope)
+    }
+}
+
 /// The registration map body, or `None` (registration unchanged). One
 /// command (a single string) keeps the original behaviour; a list runs
 /// every command in order, fail-open per command for discovery but
@@ -952,13 +990,17 @@ fn argv_alta(
 /// and `max_chars` cap the total across runs. The returned measurement
 /// always describes the attempt. Children run in `proyecto`, like the
 /// launch map's `{proyecto}` checkout.
+///
+/// `entorno` is [`EntornoReal`] in production (wall clock, [`correr`]);
+/// tests inject a fake clock and a fake spawn.
 #[must_use]
-pub fn generar_alta(
+pub fn generar_alta_con(
     cfg: Option<&MapaCfg>,
     titulo: &str,
     proyecto: &str,
+    entorno: &dyn EntornoAlta,
 ) -> (Option<String>, MedicionAlta) {
-    let inicio = Instant::now();
+    let inicio = entorno.ahora();
     let fin = |proveedor: &str,
                archivos: usize,
                chars: usize,
@@ -971,7 +1013,10 @@ pub fn generar_alta(
             chars,
             motivo,
             truncado,
-            ms: inicio.elapsed().as_millis(),
+            ms: entorno
+                .ahora()
+                .saturating_duration_since(inicio)
+                .as_millis(),
         }
     };
     let Some(cfg) = cfg else {
@@ -1018,7 +1063,8 @@ pub fn generar_alta(
         }
         let mut proveedor: String;
         for file in &invocaciones {
-            let Some(restante) = tope_total.checked_sub(inicio.elapsed()) else {
+            let transcurrido = entorno.ahora().saturating_duration_since(inicio);
+            let Some(restante) = tope_total.checked_sub(transcurrido) else {
                 break;
             };
             if restante.is_zero() {
@@ -1033,7 +1079,7 @@ pub fn generar_alta(
             if proveedores.last().is_some_and(|p| p != &proveedor) {
                 proveedores.push(proveedor.clone());
             }
-            match correr(&programa, &args, proyecto, restante) {
+            match entorno.correr(&programa, &args, proyecto, restante) {
                 Ok(salida) => {
                     acumular(&salida, raiz, &mut descubiertos, &mut vistos, tope_archivos);
                     if !cuerpo.is_empty() {
@@ -1083,6 +1129,18 @@ pub fn generar_alta(
         Some(recorte),
         fin(&proveedor, archivos, chars, None, truncado),
     )
+}
+
+/// The registration map body, or `None` (registration unchanged), on
+/// the production seam: wall clock plus the single executor [`correr`].
+/// Tests needing a fake clock or spawn use [`generar_alta_con`].
+#[must_use]
+pub fn generar_alta(
+    cfg: Option<&MapaCfg>,
+    titulo: &str,
+    proyecto: &str,
+) -> (Option<String>, MedicionAlta) {
+    generar_alta_con(cfg, titulo, proyecto, &EntornoReal)
 }
 
 /// One line the launch log keeps per registration attempt: provider,
