@@ -312,11 +312,17 @@ pub fn analyze(
         .collect()
 }
 
+/// Bare test name: the token [`ultimo_toque`] greps for, so ids sharing
+/// it share the touch. Empty when the id carries no name.
+fn desnudo(prueba: &str) -> &str {
+    prueba.rsplit("::").next().unwrap_or(prueba).trim()
+}
+
 /// Last commit that mentions `prueba`: the files naming the test, newest
 /// touch first. `None` when git cannot answer: the caller then counts every
 /// failure (never hide a flake on a git doubt).
 pub fn ultimo_toque(git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> Option<String> {
-    let bare = prueba.rsplit("::").next().unwrap_or(prueba).trim();
+    let bare = desnudo(prueba);
     if bare.is_empty() {
         return None;
     }
@@ -354,9 +360,13 @@ pub fn vigente(git: &dyn relay_git::Git, repo: &Path, prueba: &str, rev: &str) -
 }
 
 /// [`analyze`] over a checkout: failures count only when the tested
-/// commit is at or after each test's last touch (resolved once per test,
-/// ancestry per commit). Rows with no commit fall back to the tree
-/// (fail-open). No repo (or no git answer) counts everything, like before.
+/// commit is at or after each test's last touch. Only tests with failure
+/// evidence (a failed run, a runner flag, a named `fallo`) resolve a
+/// touch — one `grep` plus one `log` per bare name, shared by the ids
+/// carrying it — because [`report_of`] never asks about a test that always
+/// passed. Ancestry answers are memoized inside this pass only (no cache,
+/// no lifecycle). Rows with no commit fall back to the tree (fail-open).
+/// No repo (or no git answer) counts everything, like before.
 pub fn analyze_en(
     gates: &[Gate],
     window: &Ventana,
@@ -369,22 +379,48 @@ pub fn analyze_en(
     let mut pruebas = BTreeSet::new();
     for gate in gates {
         for case in cases_of(&gate.dato) {
-            pruebas.insert(case.id);
+            if case.failed || case.flaky {
+                pruebas.insert(case.id);
+            }
         }
         if let Some(fallos) = gate.dato.get("fallos").and_then(Value::as_array) {
             for name in fallos.iter().filter_map(Value::as_str) {
-                pruebas.insert(canonical_key(name));
+                if !name.is_empty() {
+                    pruebas.insert(canonical_key(name));
+                }
             }
         }
     }
+    let mut vistos: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut toques: BTreeMap<String, Option<String>> = BTreeMap::new();
     for prueba in pruebas {
-        toques.insert(prueba.clone(), ultimo_toque(git, repo, &prueba));
+        let bare = desnudo(&prueba).to_string();
+        let toque = vistos
+            .entry(bare)
+            .or_insert_with_key(|bare| {
+                if bare.is_empty() {
+                    None
+                } else {
+                    ultimo_toque(git, repo, &prueba)
+                }
+            })
+            .clone();
+        toques.insert(prueba, toque);
     }
+    let pasado = std::cell::RefCell::new(BTreeMap::<(String, String), bool>::new());
     analyze(gates, window, &|prueba, rev| match toques.get(prueba) {
         None | Some(None) => true,
         Some(Some(toque)) => {
-            toque == rev || relay_git::ancestro(git, repo, toque, rev).unwrap_or(true)
+            if toque == rev {
+                return true;
+            }
+            let clave = (toque.clone(), rev.to_string());
+            if let Some(vigente) = pasado.borrow().get(&clave) {
+                return *vigente;
+            }
+            let vigente = relay_git::ancestro(git, repo, toque, rev).unwrap_or(true);
+            pasado.borrow_mut().insert(clave, vigente);
+            vigente
         }
     })
 }
