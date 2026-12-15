@@ -286,10 +286,15 @@ pub fn compile_in_with_slot(
     );
     // The slot is already held when one applies (skill priority, taken
     // above): the child inherits the hold and its shim runs straight
-    // through instead of waiting for a second slot.
+    // through instead of waiting for a second slot. The skill marker is
+    // always set for a shim-routed child, so a fail-open pre-take (no slot
+    // held) still waits with skill priority instead of as a dev.
     let ranura = tomar_ranura(cargo, &env, slot)?;
     if ranura.is_some() {
         env.insert(relay_gate::ranuras::HELD_ENV.to_string(), "1".to_string());
+    }
+    if cargo_por_path(cargo) && cargo_por_ranura(&env) {
+        env.insert(relay_core::entorno::SLOT_SKILL.to_string(), "1".to_string());
     }
     let log = std::env::temp_dir().join(format!(
         "relay-build-{}-{}.log",
