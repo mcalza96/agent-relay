@@ -173,6 +173,40 @@ pub struct ResourcesCfg {
     pub build_dirs: Vec<String>,
 }
 
+/// Default share of the suite above which a slow test earns an `[encargo]`
+/// to the PO: 5 % of the project's suite time.
+fn default_slow_share_percent() -> f64 {
+    5.0
+}
+
+/// `[gate_tests]`: thresholds of the per-test gate report. Absent, the
+/// defaults rule: a new flaky test always notifies, a slow test notifies
+/// above its share of the suite.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GateTestsCfg {
+    /// Slow tests at or above this share of the suite time (%) earn an
+    /// `[encargo]` (5.0 when absent).
+    #[serde(default = "default_slow_share_percent")]
+    pub slow_share_percent: f64,
+    /// A newly flaky test earns an `[encargo]` (true when absent).
+    #[serde(default = "default_true")]
+    pub notify_flaky: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for GateTestsCfg {
+    fn default() -> Self {
+        Self {
+            slow_share_percent: default_slow_share_percent(),
+            notify_flaky: true,
+        }
+    }
+}
+
 /// `[lote]`: topes de la línea-lote; lo ausente apaga, no inventa.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -538,6 +572,10 @@ pub struct ProyectoConfig {
     /// C3); absent changes nothing (defaults rule).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compromiso: Option<CompromisoCfg>,
+    /// `[gate_tests]`: thresholds of the per-test gate report; absent,
+    /// the defaults rule (new flaky test, slow test above 5 % of the suite).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_tests: Option<GateTestsCfg>,
     /// `[mapa]`: command that builds one code map per launch; absent
     /// changes nothing (no section in the prompt).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -586,6 +624,7 @@ impl Default for ProyectoConfig {
             suite_dev: None,
             lectura: None,
             compromiso: None,
+            gate_tests: None,
             mapa: None,
             entorno_dev: BTreeMap::new(),
         }

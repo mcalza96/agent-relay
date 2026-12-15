@@ -8,6 +8,8 @@
 use std::collections::BTreeSet;
 
 use relay_gate::junit::parse_bytes;
+use relay_gate::junit::{details, TestStatus};
+use relay_gate::resumen::merge_details;
 
 fn leer(xml: &str) -> relay_gate::junit::Summary {
     let (resumen, aviso, _) = parse_bytes(xml.as_bytes(), 0.0, &BTreeSet::new());
@@ -72,4 +74,41 @@ fn every_error_brings_its_message_and_known_ones_are_set_apart() {
         ]
     );
     assert_eq!(resumen.conocidos, vec!["pkg.test_x > test_conocido"]);
+}
+
+/// Per-test detail: one row per case with its time, its outcome and the
+/// runner's flaky flag, keyed by `classname::name`.
+#[test]
+fn detail_keeps_time_status_and_flaky_flag() {
+    let xml = "<testsuite tests=\"4\">\
+        <testcase classname=\"pkg\" name=\"fast\" time=\"0.012\"/>\
+        <testcase classname=\"pkg\" name=\"broken\" time=\"1.5\"><failure message=\"x\"/></testcase>\
+        <testcase classname=\"pkg\" name=\"wobbly\" time=\"0.3\"><flakyFailure message=\"retry\"/></testcase>\
+        <testcase classname=\"pkg\" name=\"skipped\" time=\"0\"><skipped/></testcase>\
+        </testsuite>";
+    let detail = details(xml.as_bytes());
+    assert_eq!(detail.len(), 4);
+    let by_id = |id: &str| detail.iter().find(|d| d.id == id).expect(id);
+    assert_eq!(by_id("pkg::fast").status, TestStatus::Passed);
+    assert_eq!(by_id("pkg::fast").seconds, 0.012);
+    assert!(!by_id("pkg::fast").flaky);
+    assert_eq!(by_id("pkg::broken").status, TestStatus::Failed);
+    // A rerun mark is a notice, not a verdict: the case still passed.
+    assert_eq!(by_id("pkg::wobbly").status, TestStatus::Passed);
+    assert!(by_id("pkg::wobbly").flaky);
+    assert_eq!(by_id("pkg::skipped").status, TestStatus::Skipped);
+}
+
+/// Merging two JUnit files of one run keeps every case, sorted by id.
+#[test]
+fn merge_details_keeps_every_file_sorted() {
+    let first = details(
+        "<testsuite><testcase classname=\"b\" name=\"t\" time=\"1\"/></testsuite>".as_bytes(),
+    );
+    let second = details(
+        "<testsuite><testcase classname=\"a\" name=\"t\" time=\"2\"/></testsuite>".as_bytes(),
+    );
+    let merged = merge_details(first, &second);
+    let ids: Vec<&str> = merged.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, vec!["a::t", "b::t"]);
 }
