@@ -17,6 +17,7 @@
 //! progress. Every stage adds up: lost + in progress + advanced = entered.
 
 use super::fuentes::Fuentes;
+use super::medidas::{percentile, ticket_of_request};
 use super::{Medida, Ventana, SIN};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,7 +35,7 @@ pub enum Tipo {
 }
 
 impl Tipo {
-    fn texto(self) -> &'static str {
+    fn as_str(self) -> &'static str {
         match self {
             Tipo::Trabajo => "trabajo",
             Tipo::Espera => "espera",
@@ -300,15 +301,6 @@ fn leer_registros(texto: &str, v: &Ventana) -> (Vec<Reg>, usize, usize) {
     (dentro, fuera, pruebas)
 }
 
-/// Nearest-rank percentile of sorted values, the same rule `p50_p90` uses.
-fn percentil(mut valores: Vec<f64>, q: f64) -> f64 {
-    if valores.is_empty() {
-        return 0.0;
-    }
-    valores.sort_by(f64::total_cmp);
-    valores[((q * valores.len() as f64).ceil() as usize).saturating_sub(1)]
-}
-
 /// One station row of the line.
 #[derive(Debug, Clone)]
 pub struct FilaLinea {
@@ -341,7 +333,7 @@ impl FilaLinea {
 
     fn json(&self) -> Value {
         json!({
-            "estacion": self.estacion, "tipo": self.tipo.texto(),
+            "estacion": self.estacion, "tipo": self.tipo.as_str(),
             "llamadas": self.llamadas, "horas": self.horas,
             "p50_h": self.p50_h, "p90_h": self.p90_h,
             "git": self.git_n, "git_h": self.git_h,
@@ -394,7 +386,7 @@ impl Linea {
 
     /// Markdown section after the measures table. `trabajo` rows read first,
     /// then `espera` and `acompaña`, each sorted by hours.
-    pub fn texto(&self) -> String {
+    pub fn render(&self) -> String {
         if self.filas.is_empty() {
             return format!(
                 "## Línea\n\n{SIN}: línea por estación (sin líneas de tiempos.jsonl en la ventana)\n\nFuente: {} · denominador: {}",
@@ -413,7 +405,7 @@ impl Linea {
             t.push(format!(
                 "| {} | {} | {} | {:.2} | {:.2} | {:.2} | {} | {:.2} | {} | {:.2} | {} ({:.2} h) |",
                 f.estacion,
-                f.tipo.texto(),
+                f.tipo.as_str(),
                 f.llamadas,
                 f.horas,
                 f.p50_h,
@@ -470,8 +462,17 @@ fn agregar(regs: &[Reg], fuente: String, denominador: String) -> Linea {
     }
     let mut filas: Vec<FilaLinea> = por_estacion
         .into_iter()
-        .map(|(est, a)| {
+        .map(|(est, mut a)| {
             let horas = a.ms as f64 / 3_600_000.0;
+            a.por_llamada.sort_by(f64::total_cmp);
+            let (p50_h, p90_h) = if a.por_llamada.is_empty() {
+                (0.0, 0.0)
+            } else {
+                (
+                    percentile(&a.por_llamada, 0.5),
+                    percentile(&a.por_llamada, 0.9),
+                )
+            };
             let (top_cmd, top_ms) = a
                 .por_cmd_ms
                 .into_iter()
@@ -493,8 +494,8 @@ fn agregar(regs: &[Reg], fuente: String, denominador: String) -> Linea {
                 tipo: tipos[&est],
                 llamadas: a.llamadas,
                 horas,
-                p50_h: percentil(a.por_llamada.clone(), 0.5),
-                p90_h: percentil(a.por_llamada, 0.9),
+                p50_h,
+                p90_h,
                 git_n: a.git_n,
                 git_h: a.git_ms as f64 / 3_600_000.0,
                 gh_n: a.gh_n,
@@ -630,13 +631,76 @@ pub fn medir_linea(dir: Option<&Path>, v: &Ventana) -> (Medida, Linea) {
     (m, l)
 }
 
+/// Reads only the recent tail of `tiempos.jsonl`: chunks from the end until
+/// the oldest complete line falls outside the window. Returns the tail text
+/// plus how many bytes were scanned, so tests can prove the whole file is
+/// never re-read. The registry file grows by appends in time order, so once
+/// the oldest buffered line predates the window every earlier line does too.
+/// Lines without a parseable stamp never stop the scan (fail-open towards
+/// reading more, never towards dropping data).
+fn read_tail(path: &Path, window_start_utc: i64) -> std::io::Result<(String, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    const CHUNK: u64 = 64 * 1024;
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    if len == 0 {
+        return Ok((String::new(), 0));
+    }
+    let mut pos = len;
+    let mut tail: Vec<u8> = Vec::new();
+    loop {
+        let take = CHUNK.min(pos);
+        pos -= take;
+        let mut buf = vec![0u8; take as usize];
+        file.seek(SeekFrom::Start(pos))?;
+        file.read_exact(&mut buf)?;
+        let mut grown = buf;
+        grown.extend_from_slice(&tail);
+        tail = grown;
+        // A chunk boundary may split a line: the bytes before the first
+        // newline belong to a line whose start was not read yet, so only
+        // the lines after it are complete (the whole file when at offset 0).
+        let start = if pos == 0 {
+            0
+        } else {
+            match tail.iter().position(|&b| b == b'\n') {
+                Some(i) => i + 1,
+                None => continue,
+            }
+        };
+        if pos == 0 {
+            break;
+        }
+        let text = String::from_utf8_lossy(&tail[start..]);
+        let mut lines = text.lines();
+        let Some(first) = lines.next() else {
+            continue;
+        };
+        if first.trim().is_empty() {
+            continue;
+        }
+        let older = serde_json::from_str::<Value>(first)
+            .ok()
+            .and_then(|row| super::fecha::Ts::de_valor(row.get("ts").unwrap_or(&Value::Null)))
+            .is_some_and(|ts| ts.utc < window_start_utc);
+        if older {
+            break;
+        }
+    }
+    let scanned = len - pos;
+    Ok((String::from_utf8_lossy(&tail).into_owned(), scanned))
+}
+
 /// The `trabajo` station with the most hours in the last 24 h, for the one
-/// panel row. `None` without a readable file or without rows.
+/// panel row. `None` without a readable file or without rows. Reads only
+/// the 24 h tail of `tiempos.jsonl` (see [`read_tail`]): the panel
+/// refreshes every few seconds and the full file is tens of MB.
 pub fn top_trabajo_24h(dir: &Path, ahora_utc: i64) -> Option<(String, f64)> {
     use super::fecha::Ts;
+    let start_utc = ahora_utc - 86_400;
     let v = Ventana {
         inicio: Ts {
-            utc: ahora_utc - 86_400,
+            utc: start_utc,
             off: 0,
         },
         fin: Ts {
@@ -645,7 +709,7 @@ pub fn top_trabajo_24h(dir: &Path, ahora_utc: i64) -> Option<(String, f64)> {
         },
         dias: 1,
     };
-    let texto = std::fs::read_to_string(dir.join("tiempos.jsonl")).ok()?;
+    let (texto, _) = read_tail(&dir.join("tiempos.jsonl"), start_utc).ok()?;
     let (regs, _, _) = leer_registros(&texto, &v);
     if regs.is_empty() {
         return None;
@@ -659,15 +723,6 @@ pub fn top_trabajo_24h(dir: &Path, ahora_utc: i64) -> Option<(String, f64)> {
 }
 
 // ---------------------------------------------------------------- pérdidas
-
-/// Ticket of a request id: the id without its `--PM-…` suffix.
-fn ticket_of(request: &str) -> Option<String> {
-    let ticket = match request.split_once("--PM-") {
-        Some((prefix, _)) => prefix,
-        None => request,
-    };
-    (!ticket.is_empty()).then(|| ticket.to_string())
-}
 
 /// One stage of the funnel: who entered, who never reached the next one
 /// (by cause) and who is still in progress.
@@ -693,7 +748,7 @@ impl Etapa {
         })
     }
 
-    fn texto(&self) -> String {
+    fn render(&self) -> String {
         let causa = if self.perdidos.is_empty() {
             "perdidos 0".to_string()
         } else {
@@ -740,7 +795,7 @@ impl Perdidas {
 
     /// Markdown section after the line section. Every stage adds up:
     /// perdidos + en curso + siguen = entraron.
-    pub fn texto(&self) -> String {
+    pub fn render(&self) -> String {
         if self.etapas.is_empty() {
             return format!(
                 "## Pérdidas del flujo\n\n{SIN}: pérdidas por etapa (sin Lanzado en la ventana)\n\nFuente: {} · denominador: {}",
@@ -756,7 +811,7 @@ impl Perdidas {
             ),
             String::new(),
         ];
-        t.extend(self.etapas.iter().map(Etapa::texto));
+        t.extend(self.etapas.iter().map(Etapa::render));
         t.push(String::new());
         t.push("Cada etapa suma: perdidos + en curso + siguen = entraron.".to_string());
         t.join("\n")
@@ -800,8 +855,8 @@ fn embudo(
                 m = m.max(i);
             }
         }
-        let merged =
-            kinds.contains("Cerrado") || ticket_of(request).is_some_and(|t| merges.contains(&t));
+        let merged = kinds.contains("Cerrado")
+            || ticket_of_request(request).is_some_and(|t| merges.contains(&t));
         if kinds.contains("PrAbierta") || merged {
             m = m.max(3);
         }
@@ -903,7 +958,7 @@ pub fn medir_perdidas(f: &Fuentes, v: &Ventana) -> (Medida, Perdidas) {
     let valor = p
         .etapas
         .iter()
-        .map(Etapa::texto)
+        .map(Etapa::render)
         .collect::<Vec<_>>()
         .join(" · ");
     (
@@ -1232,5 +1287,42 @@ mod tests {
         assert!(l.filas.is_empty());
         let (m, _) = medir_linea(Some(Path::new("/no/existe")), &v);
         assert!(m.valor.starts_with("sin dato:"), "{}", m.valor);
+    }
+
+    #[test]
+    fn top_24h_scans_only_the_tail() {
+        // A large prefix outside the 24 h window plus a small recent
+        // suffix: the scan answers from the tail without re-reading the
+        // whole file.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let now = 1_800_000_000i64;
+        let start = now - 86_400;
+        let mut body = String::new();
+        for i in 0..3000 {
+            body.push_str(&format!(
+                "{{\"ts\":{},\"cmd\":\"panel\",\"ms\":3600000,\"code\":0,\"git\":[0,0],\"gh\":[0,0],\"lentas\":[]}}\n",
+                start - 3600 - i
+            ));
+        }
+        body.push_str(&format!(
+            "{{\"ts\":{start},\"cmd\":\"dev_worktree entregar\",\"ms\":3600000,\"code\":0,\"git\":[0,0],\"gh\":[0,0],\"lentas\":[]}}\n\
+             {{\"ts\":{start},\"cmd\":\"dev_worktree entregar\",\"ms\":3600000,\"code\":0,\"git\":[0,0],\"gh\":[0,0],\"lentas\":[]}}\n\
+             {{\"ts\":{start},\"cmd\":\"recursos slot\",\"ms\":3600000,\"code\":0,\"git\":[0,0],\"gh\":[0,0],\"lentas\":[]}}\n"
+        ));
+        let path = dir.path().join("tiempos.jsonl");
+        std::fs::write(&path, &body).expect("write tiempos");
+        let total = std::fs::metadata(&path).expect("metadata").len();
+        let (_, scanned) = read_tail(&path, start).expect("read tail");
+        assert!(
+            scanned * 2 < total,
+            "tail scan read {scanned} of {total} bytes"
+        );
+        let top = top_trabajo_24h(dir.path(), now).expect("top station");
+        assert_eq!(top.0, "Entregar");
+        assert!(
+            (top.1 - 2.0).abs() < 1e-9,
+            "two 1 h deliveries make 2 h, got {}",
+            top.1
+        );
     }
 }

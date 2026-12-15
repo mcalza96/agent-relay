@@ -111,7 +111,7 @@ pub fn m1_lead_time(f: &Fuentes, v: &Ventana) -> Medida {
 }
 
 /// Nearest-rank percentile, the same rule `p50_p90` applies in hours.
-fn percentile(sorted_minutes: &[f64], q: f64) -> f64 {
+pub(crate) fn percentile(sorted_minutes: &[f64], q: f64) -> f64 {
     let idx = ((q * sorted_minutes.len() as f64).ceil() as usize).saturating_sub(1);
     sorted_minutes[idx]
 }
@@ -396,7 +396,7 @@ pub fn m3_rojos(f: &Fuentes, v: &Ventana) -> Medida {
 /// Ticket of a request id: the id without its `--PM-…` suffix
 /// (`FOO--PM-calidad--20260101-1` → `FOO`). An id without that suffix is
 /// its own ticket; an empty prefix is no ticket at all.
-fn ticket_of_request(request: &str) -> Option<String> {
+pub(crate) fn ticket_of_request(request: &str) -> Option<String> {
     let ticket = match request.split_once("--PM-") {
         Some((prefix, _)) => prefix,
         None => request,
