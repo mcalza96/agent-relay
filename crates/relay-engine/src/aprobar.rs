@@ -250,13 +250,8 @@ pub fn aprobar(a: &Aprobacion) -> Result<Value, String> {
     if a.pr < 1 {
         return Err("--pr debe ser entero positivo".to_string());
     }
-    if a.sha.len() != 40
-        || !a
-            .sha
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err("--sha debe ser un SHA completo de 40 caracteres hexadecimales".to_string());
+    if !relay_rules::trailer::sha_valido(a.sha) {
+        return Err("--sha debe ser un SHA hexadecimal de 7 a 40 caracteres".to_string());
     }
     // FUENTE-UNICA-S6: the signature event is the only record (the
     // `.sesiones/aprobaciones.jsonl` append is cut). Import the legacy files

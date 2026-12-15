@@ -8,6 +8,7 @@
 //! (availability stays out of this sample).
 #![forbid(unsafe_code)]
 
+use relay_engine::destinatario::sesion_de;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
@@ -57,26 +58,6 @@ pub fn estado_claude(sid: &str, agentes: &Value) -> Option<Estado> {
 /// Fail-closed empty sample: the column says blind, like `MUESTRA_VACIA`.
 fn ciega() -> Value {
     json!({"ciego": true})
-}
-
-/// Session id of a registry entry; `creating` never counts.
-fn sesion_de(entrada: &Value) -> Option<String> {
-    match entrada {
-        Value::String(s) => {
-            if s.is_empty() {
-                None
-            } else {
-                Some(s.clone())
-            }
-        }
-        Value::Object(mapa) => {
-            if mapa.get("creating").and_then(Value::as_bool) == Some(true) {
-                return None;
-            }
-            mapa.get("id").and_then(Value::as_str).map(str::to_string)
-        }
-        _ => None,
-    }
 }
 
 /// Harness that owns `entrada`; empty means the project's own (opencode

@@ -172,11 +172,12 @@ pub fn evidencia_pr(
     }
 }
 
-/// Ticket evidence from the `STATUS.md` scan next to `root`.
+/// Ticket evidence from the `STATUS.md` scan next to `root`: the rule is
+/// the single definition in [`relay_avisos::resuelto::evidencia_ticket`];
+/// this wrapper only resolves the state through the scan.
 pub fn evidencia_ticket(ticket: &str, root: &Path) -> Option<Evidencia> {
     let estado = estado_ticket(ticket, root)?;
-    matches!(estado.as_str(), "closed" | "dropped")
-        .then(|| Evidencia(format!("ticket {ticket} {estado}")))
+    relay_avisos::resuelto::evidencia_ticket(ticket, &estado)
 }
 
 /// Live returns on this sha: `(pid, pm, true)` with a recent wake.

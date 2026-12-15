@@ -105,24 +105,11 @@ pub(crate) fn deliveries(root: &Path) -> Vec<(String, Value)> {
     relay_log::show_deliveries(base.as_ref(), root)
 }
 
-/// Ids of the `delivered` receipts of PR `pr`, sorted: the table query
-/// (`consultas::pedidos_de_pr`) when the inbox has a base, the same filter
-/// over the relay-log file enumeration (`mostrar_todos`) without one.
-pub(crate) fn pedidos_de_pr(root: &Path, pr: u64) -> Vec<String> {
-    if let Some(base) = base(root) {
-        let pr_i64 = i64::try_from(pr).unwrap_or(i64::MAX);
-        return relay_log::consultas::pedidos_de_pr(&base, pr_i64).unwrap_or_default();
-    }
-    relay_log::mostrar_todos(None, root)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(_, d)| {
-            d.get("pr").and_then(Value::as_u64) == Some(pr)
-                && d.get("status").and_then(Value::as_str) == Some("delivered")
-        })
-        .map(|(id, _)| id)
-        .collect()
-}
+/// Ids of the `delivered` receipts of PR `pr` and the head to merge:
+/// the single definitions live in [`relay_request::recibos`]
+/// (`pedidos_de_pr`, `head_registrado`); these re-exports keep the engine
+/// readers spelling them the same way. Sort and dedup come from there.
+pub(crate) use relay_request::recibos::{head_registrado, pedidos_de_pr};
 
 /// Documents of `ids` through the single relay-log reader (one
 /// semantic, FUENTE-UNICA-S2 item 4b). Ids that are not pedido ids map
@@ -131,25 +118,6 @@ pub(crate) fn docs_de(root: &Path, ids: &[String]) -> BTreeMap<String, Option<Va
     ids.iter()
         .map(|id| (id.clone(), relay_log::receipt_at(root, id)))
         .collect()
-}
-
-/// The head to merge of PR `pr`: the one `pr_head` of its delivered receipts
-/// (read with `mostrar_recibos`), `None` with none, an error when they
-/// disagree.
-pub(crate) fn head_registrado(root: &Path, pr: u64) -> Result<Option<String>, String> {
-    let ids = pedidos_de_pr(root, pr);
-    let docs = docs_de(root, &ids);
-    let cabezas: Vec<Option<String>> = ids
-        .iter()
-        .map(|id| {
-            docs.get(id)
-                .cloned()
-                .flatten()
-                .and_then(|d| d.get("pr_head").cloned())
-                .and_then(|h| h.as_str().filter(|h| !h.is_empty()).map(str::to_string))
-        })
-        .collect();
-    relay_request::register_pr::validacion::head_de_pr(pr, &cabezas)
 }
 
 /// The `status` of the table row of `id`, if the base has one (the presence

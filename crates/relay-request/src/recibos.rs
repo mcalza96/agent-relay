@@ -39,19 +39,10 @@ pub fn leer_recibos(root: &Path) -> BTreeMap<String, serde_json::Value> {
     out
 }
 
-/// Ticket from a request id: the prefix before the first `--`, like
-/// `board.auto_close.ticket_de_pedido`; `None` when it is not a ticket id.
-#[must_use]
-pub fn ticket_de_pedido(pid: &str) -> Option<String> {
-    let prefijo = pid.split("--").next().unwrap_or("");
-    let mut letras = prefijo.chars();
-    if !letras.next().is_some_and(|c| c.is_ascii_alphanumeric())
-        || !letras.all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
-    {
-        return None;
-    }
-    Some(prefijo.to_string())
-}
+/// Ticket from a request id: the single definition lives in
+/// [`relay_rules::trailer::ticket_de_pedido`]; this re-export keeps the
+/// receipt readers spelling it the same way.
+pub use relay_rules::trailer::ticket_de_pedido;
 
 /// Ids of the `delivered` receipts of PR `pr`, sorted (`records.pedidos_de_pr`).
 ///

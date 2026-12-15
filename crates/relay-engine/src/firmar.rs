@@ -16,12 +16,10 @@ fn corto(sha: &str) -> &str {
     sha.get(..12).unwrap_or(sha)
 }
 
-/// A 40-char lowercase hex SHA (`_SHA`).
-#[must_use]
-pub fn sha_valido(sha: &str) -> bool {
-    sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
+/// A hex SHA of 7 to 40 chars (`SHA_RE`): the single definition lives in
+/// `relay_rules::trailer::sha_valido`; `firmar` used to require exactly
+/// 40, so the signing paths below accept abbreviated SHAs now.
+///
 /// The head check of `exigir` (MERGE-HEAD-DE-LA-PR): anything but the
 /// registered head is refused with the recipe. No registered head (a
 /// signature before registering) leaves the check open.
@@ -244,7 +242,7 @@ pub fn exigir(e: &Exigir) -> Result<Vec<FirmaUsada>, String> {
             let origen = fila.get("sha").and_then(Value::as_str).unwrap_or_default();
             if fila.get("por").and_then(Value::as_str) != Some(rol.as_str())
                 || origen == e.sha
-                || !sha_valido(origen)
+                || !relay_rules::trailer::sha_valido(origen)
             {
                 continue;
             }

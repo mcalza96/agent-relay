@@ -36,27 +36,16 @@ pub fn estado(texto: &str) -> Option<String> {
     encabezado(texto, "State")
 }
 
-/// End of the anchor: `## Archived` or a legacy `## Log` line.
-fn es_fin_ancla(linea: &str) -> bool {
-    let Some(resto) = linea.strip_prefix("##") else {
-        return false;
-    };
-    let Some(primero) = resto.chars().next() else {
-        return false;
-    };
-    if !primero.is_whitespace() {
-        return false;
-    }
-    matches!(resto.trim(), "Archived" | "Log")
-}
-
 /// Every line above `## Archived` (`board/focus.py::anchor_lines`).
+/// The end-of-anchor rule is the single definition in
+/// [`crate::focus::es_fin_ancla`]: indented or upper-case closers
+/// (`## ARCHIVED`, `  ## Log`) terminate the anchor too.
 #[must_use]
 pub fn lineas_ancla(texto: &str) -> Vec<&str> {
     let lineas: Vec<&str> = texto.lines().collect();
     let fin = lineas
         .iter()
-        .position(|l| es_fin_ancla(l))
+        .position(|l| crate::focus::es_fin_ancla(l))
         .unwrap_or(lineas.len());
     lineas[..fin].to_vec()
 }
@@ -234,4 +223,17 @@ pub fn ancla_pm(
         ));
     }
     ancla_en(foco, &lineas)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn fin_ancla_ignora_mayusculas_y_sangria() {
+        assert_eq!(lineas_ancla("a\n## ARCHIVED\nb"), vec!["a"]);
+        assert_eq!(lineas_ancla("a\n  ## Log\nb"), vec!["a"]);
+        assert_eq!(lineas_ancla("a\n## Archived\nb"), vec!["a"]);
+        assert_eq!(lineas_ancla("a\nb"), vec!["a", "b"]);
+    }
 }

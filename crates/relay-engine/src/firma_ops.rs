@@ -6,7 +6,8 @@
 //! wording, so the bridge raises the same `ValueError` the Python did.
 #![forbid(unsafe_code)]
 
-use crate::firmar::{doble_firma, politica, rol_firmante, sha_valido};
+use crate::firmar::{doble_firma, politica, rol_firmante};
+use relay_rules::trailer::sha_valido;
 use serde_json::{Map, Value};
 
 fn texto(valor: Option<&Value>) -> Option<String> {
@@ -158,10 +159,34 @@ pub fn approve(
     firma: Option<(&str, &str)>,
 ) -> Result<String, String> {
     if !sha_valido(sha) {
-        return Err("--sha debe ser un SHA completo de 40 caracteres hexadecimales".to_string());
+        return Err("--sha debe ser un SHA hexadecimal de 7 a 40 caracteres".to_string());
     }
     let requeridas = politica(ui, firmas_config)?;
     let por = rol_firmante(&requeridas, ocupados)?;
     doble_firma(filas, pr, sha, &por, firma, &requeridas)?;
     Ok(por)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn approve_acepta_sha_abreviado() {
+        let configuradas = ["tecnica".to_string()];
+        let ocupados = ["tecnica".to_string()];
+        let filas: Vec<Map<String, Value>> = Vec::new();
+        assert_eq!(
+            approve(
+                1,
+                "abc1234",
+                false,
+                Some(&configuradas),
+                &ocupados,
+                &filas,
+                None
+            ),
+            Ok("tecnica".to_string())
+        );
+    }
 }

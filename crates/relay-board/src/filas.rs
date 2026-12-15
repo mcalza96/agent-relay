@@ -10,27 +10,10 @@ use std::path::{Path, PathBuf};
 
 use relay_core::names::{board_state_of, BOARD_STATES};
 
-/// `auto_close.TICKET_RE`: the id is the prefix of a launch id before `--`.
-pub fn ticket_de_pedido(pedido_id: &str) -> Option<String> {
-    let ticket = pedido_id.split_once("--").map_or(pedido_id, |(t, _)| t);
-    if es_ticket(ticket) {
-        Some(ticket.to_string())
-    } else {
-        None
-    }
-}
-
-/// `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
-pub fn es_ticket(texto: &str) -> bool {
-    let mut bytes = texto.bytes();
-    match bytes.next() {
-        Some(b) if b.is_ascii_alphanumeric() => (),
-        _ => return false,
-    }
-    texto
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
-}
+/// `auto_close.TICKET_RE` and `TICKET_RE`: the single definitions live
+/// in [`relay_rules::trailer`]; these re-exports keep the STATUS scan
+/// spelling them the same way.
+pub use relay_rules::trailer::{es_ticket, ticket_de_pedido};
 
 /// Split a STATUS row on unescaped pipes (`auto_close._celdas`).
 pub fn celdas(linea: &str) -> Option<Vec<String>> {

@@ -479,14 +479,10 @@ fn binario_vigente(skill: &Path) -> Option<PathBuf> {
     binario.is_file().then_some(binario)
 }
 
-/// Reads an optional string field from a bridge payload.
-fn texto_de(carga: &Value, clave: &str) -> String {
-    carga
-        .get(clave)
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
-}
+/// Reads an optional string field from a bridge payload: the single
+/// definition lives in [`crate::skill::texto_de`]; this re-export keeps
+/// the bridge call sites spelling it the same way.
+pub(crate) use crate::skill::texto_de;
 
 /// Serves the `skill.publish_binary` bridge call; `Err` is a usage error.
 pub fn atender(payload: &Value) -> Result<Value, String> {

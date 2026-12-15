@@ -191,6 +191,41 @@ const TABLE: &[(&str, &[&str])] = &[
         "cerrar_sin_merge",
         &["relay-cli/src/cmd/dev_worktree_sin_merge.rs"],
     ),
+    // NR-HOMONIMOS-A: one owner per homonym group of section A.
+    // Re-exports (`pub use`) keep the old paths spelling; plain wrappers
+    // with another signature stay named where listed.
+    (
+        "sesion_de",
+        &[
+            "relay-engine/src/destinatario.rs",
+            "relay-dist/src/publish.rs",
+            "relay-cli/src/cmd/dist.rs",
+        ],
+    ),
+    (
+        "texto_de",
+        &[
+            "relay-dist/src/skill.rs",
+            "relay-observe/src/metricas/fuentes.rs",
+        ],
+    ),
+    ("es_ticket", &["relay-rules/src/trailer.rs"]),
+    ("ticket_de_pedido", &["relay-rules/src/trailer.rs"]),
+    (
+        "pedidos_de_pr",
+        &["relay-request/src/recibos.rs", "relay-log/src/consultas.rs"],
+    ),
+    ("head_registrado", &["relay-request/src/recibos.rs"]),
+    ("sha_valido", &["relay-rules/src/trailer.rs"]),
+    (
+        "evidencia_ticket",
+        &[
+            "relay-avisos/src/resuelto.rs",
+            "relay-engine/src/resuelto_io.rs",
+        ],
+    ),
+    ("es_fin_ancla", &["relay-board/src/focus.rs"]),
+    ("es_soporte", &["relay-rules/src/red.rs"]),
     (
         "cerrar_linea",
         &["relay-cli/src/cmd/dev_worktree_cerrar_linea.rs"],
