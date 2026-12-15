@@ -1390,27 +1390,14 @@ fn gate_concurrency(home: &Path) -> i64 {
 // ---------------------------------------------------------------- process cost
 
 fn cpu_ms() -> f64 {
-    nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_SELF)
-        .map(|u| {
-            let t = |tv: nix::sys::time::TimeVal| {
-                tv.tv_sec() as f64 * 1000.0 + tv.tv_usec() as f64 / 1000.0
-            };
-            t(u.user_time()) + t(u.system_time())
-        })
-        .unwrap_or(0.0)
+    relay_core::proceso::uso_propio().cpu_ms
 }
 
 fn rss_mb() -> Value {
-    nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_SELF)
-        .map(|u| {
-            let kb = if cfg!(target_os = "macos") {
-                u.max_rss() as f64 / 1024.0
-            } else {
-                u.max_rss() as f64
-            };
-            json!(round1(kb / 1024.0))
-        })
-        .unwrap_or(Value::Null)
+    match relay_core::proceso::uso_propio().rss_mb {
+        Some(mb) => json!(round1(mb)),
+        None => Value::Null,
+    }
 }
 
 struct Cost {

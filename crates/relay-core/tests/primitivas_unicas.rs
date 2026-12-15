@@ -353,10 +353,6 @@ fn no_os_process_api_outside_proceso() {
         // `parent_id`/`getrusage` under the frozen cmd tree: P2, after RUTA-NO-ES-BUZON lands.
         // (empty: cmd tree migrated in P2)
         (
-            "relay-cli/src/cmd/panel_live.rs",
-            "RUTA-NO-ES-BUZON in flight, untouchable in P1; getrusage moves off nix in P2",
-        ),
-        (
             "relay-cli/src/cmd/skill_al_dia/sincronizar.rs",
             "RUTA-NO-ES-BUZON in flight, untouchable in P1; parent_id/getrusage move out in P2",
         ),
