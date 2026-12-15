@@ -137,7 +137,16 @@ impl Esc {
     }
 
     fn informe(&self, dias: i64, g: &FakeGh) -> Informe {
-        medir(&self.gestion(), dias, fixed_ts(), &self.git, g, None, None)
+        medir(
+            &self.gestion(),
+            dias,
+            fixed_ts(),
+            &self.git,
+            g,
+            None,
+            None,
+            None,
+        )
     }
 
     fn informe_con_lector(&self, dias: i64, g: &FakeGh, lector: Option<LectorTokens>) -> Informe {
@@ -149,6 +158,7 @@ impl Esc {
             g,
             None,
             lector,
+            None,
         )
     }
 
@@ -331,6 +341,7 @@ fn parity_snapshot_matches_the_python_report() {
         &git,
         &gh(Some(releases.trim())),
         skill.parent(),
+        None,
         None,
     );
     let tmp = esc.gestion().parent().unwrap().display().to_string();
@@ -981,6 +992,7 @@ fn m5_two_levels_and_gh_failure_is_sin_dato() {
         &g,
         skill.parent(),
         None,
+        None,
     );
     let filas: Vec<_> = i
         .medidas
@@ -1064,7 +1076,7 @@ fn only_writes_the_report_under_observabilidad() {
     for t in ["Comando: `relay metricas", "Ventana:", "4. Costo por PR"] {
         assert!(texto.contains(t), "{t}");
     }
-    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 9);
+    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 11);
 }
 
 /// One full cycle, one ticket discarded and relaunched, one still open.

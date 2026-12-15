@@ -88,7 +88,13 @@ pub fn m1_lead_time(f: &Fuentes, v: &Ventana) -> Medida {
                 format!("{n} {r}")
             })
             .collect();
-        format!("{}; tramos: {}", p50_p90(&pares), t.join("; "))
+        // The median counts only the survivors (tickets with both alta and
+        // merge): orders lost on the way never enter it.
+        format!(
+            "{}; tramos: {}; mediana solo de supervivientes",
+            p50_p90(&pares),
+            t.join("; ")
+        )
     };
     let (stages, requests_with_stages) = stage_stats(f, v);
     Medida::nueva(
