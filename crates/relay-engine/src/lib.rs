@@ -55,6 +55,7 @@ pub mod merge_auto;
 pub mod merge_cadena;
 pub mod merge_cli;
 pub mod merge_encolar;
+pub mod merge_lote;
 pub mod merge_previo;
 pub mod merge_veto;
 pub mod merged_watch;

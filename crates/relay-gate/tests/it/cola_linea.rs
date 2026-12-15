@@ -95,3 +95,27 @@ fn one_line_flattens_and_cuts() {
     assert_eq!(una_linea("a\n  b", 90), "a b");
     assert_eq!(una_linea("abcdef", 4), "abc…");
 }
+
+#[test]
+fn a_batched_row_names_its_lote() {
+    let p = fila(
+        json!({"id":"G-1","tipo":"merge","pr":101,"estado":"corriendo","encolado_ts":800.0,"inicio_ts":940.0,"lote":[101,102]}),
+    );
+    let cola = vec![p.clone()];
+    assert_eq!(
+        linea_estado(&p, &ctx(&cola, &[], false)),
+        "G-1 merge PR #101 en lote con #101, #102 (sin-dueno): corriendo hace 60 s (espera 140 s)"
+    );
+}
+
+#[test]
+fn a_row_without_lote_keeps_its_line() {
+    let p = fila(
+        json!({"id":"G-1","tipo":"merge","pr":101,"estado":"corriendo","encolado_ts":800.0,"inicio_ts":940.0}),
+    );
+    let cola = vec![p.clone()];
+    assert_eq!(
+        linea_estado(&p, &ctx(&cola, &[], false)),
+        "G-1 merge PR #101 (sin-dueno): corriendo hace 60 s (espera 140 s)"
+    );
+}

@@ -89,6 +89,36 @@ pub struct Contexto<'a> {
     pub motor_integra: bool,
 }
 
+/// PRs of the batch this row runs in (`lote: [pr…]`), if any.
+fn lote_prs(p: &Entrada) -> Vec<u64> {
+    p.resto
+        .get("lote")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_i64().and_then(|n| u64::try_from(n).ok()))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `en lote con #a, #b` for a batched row, else empty.
+fn sufijo_lote(p: &Entrada) -> String {
+    let prs = lote_prs(p);
+    if prs.is_empty() {
+        return String::new();
+    }
+    let lista = prs
+        .iter()
+        .map(|n| format!("#{n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(" en lote con {lista}")
+}
+
 fn sufijo_entrega(integra: bool) -> &'static str {
     if integra {
         "verde; el motor integra"
@@ -117,7 +147,7 @@ pub fn linea_estado(p: &Entrada, c: &Contexto) -> String {
         .as_deref()
         .filter(|q| !q.is_empty())
         .unwrap_or("sin-dueno");
-    let cabecera = format!("{id} {que} ({quien})");
+    let cabecera = format!("{id} {que}{} ({quien})", sufijo_lote(p));
     let estado = if p.estado.is_empty() { "?" } else { &p.estado };
     let despierto = |a: f64, b: f64| minutos_despiertos(a, b, c.reposo) * 60.0;
     if VIVOS.contains(&estado) {

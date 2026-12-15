@@ -490,6 +490,87 @@ pub(crate) fn orden_clase(clase: Option<&str>) -> u8 {
     }
 }
 
+/// The project of a row: `project` (Python writers) or `proyecto`.
+fn proyecto_de(p: &Entrada) -> &str {
+    p.resto
+        .get("project")
+        .and_then(Value::as_str)
+        .unwrap_or(p.proyecto.as_str())
+}
+
+/// Whether the row waits for a signature (`espera: firma`).
+fn espera_firma(p: &Entrada) -> bool {
+    p.resto.get("espera").and_then(Value::as_str) == Some(ESPERA_FIRMA)
+}
+
+/// Claim order between two merges: `bug` first, then enqueue order.
+fn antes_que(a: &Entrada, b: &Entrada) -> bool {
+    (orden_clase(a.clase.as_deref()), a.encolado_ts, a.seq)
+        .partial_cmp(&(orden_clase(b.clase.as_deref()), b.encolado_ts, b.seq))
+        .unwrap_or(std::cmp::Ordering::Equal)
+        == std::cmp::Ordering::Less
+}
+
+/// Batch mates of a merge turn (MERGE-EN-LOTE): the claimed row plus the
+/// queue-ordered signed merge rows of the same project at/after it, capped
+/// at `tope` (the leader counts). A mate is `encolado` with `pr` + `head`,
+/// no `espera: firma` hold, taken by no other batch (`lote_de`) and with a
+/// recorded signature (`firmada`). Rows ahead of the leader keep their own
+/// turn. A batch of 1 is the caller's single path, never this list.
+#[must_use]
+pub fn lote_candidatos(
+    filas: &[Entrada],
+    id: &str,
+    firmada: &dyn Fn(u64, &str) -> bool,
+    tope: usize,
+) -> Vec<String> {
+    let Some(lider) = filas.iter().find(|p| p.id == id) else {
+        return Vec::new();
+    };
+    if lider.tipo != "merge" || espera_firma(lider) {
+        return Vec::new();
+    }
+    let firmada_lider = lider
+        .pr
+        .zip(head_de(lider))
+        .is_some_and(|(pr, head)| firmada(pr, head));
+    if !firmada_lider {
+        return Vec::new();
+    }
+    let proyecto = proyecto_de(lider);
+    let mut salida = vec![lider.id.clone()];
+    let orden = orden_por_defecto(filas);
+    for oid in orden {
+        if salida.len() >= tope.max(1) {
+            break;
+        }
+        let Some(otro) = filas.iter().find(|p| p.id == oid) else {
+            continue;
+        };
+        if otro.id == id || otro.tipo != "merge" || otro.estado != "encolado" {
+            continue;
+        }
+        if proyecto_de(otro) != proyecto || espera_firma(otro) {
+            continue;
+        }
+        if otro.resto.get("lote_de").is_some() {
+            continue;
+        }
+        if antes_que(otro, lider) {
+            continue;
+        }
+        let firmada_otra = otro
+            .pr
+            .zip(head_de(otro))
+            .is_some_and(|(pr, head)| firmada(pr, head));
+        if !firmada_otra {
+            continue;
+        }
+        salida.push(otro.id.clone());
+    }
+    salida
+}
+
 /// The first queued entry by priority takes `corriendo` (atomic here).
 pub fn reclamar(
     pedidos: &mut [Entrada],

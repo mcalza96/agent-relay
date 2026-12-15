@@ -55,6 +55,7 @@ mod merge_auto;
 mod merge_cadena;
 mod merge_cli;
 mod merge_encolar;
+mod merge_lote;
 mod merge_previo;
 mod merge_veto;
 mod merged_watch;
