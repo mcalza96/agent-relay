@@ -8,6 +8,7 @@
 pub mod despliegue;
 pub mod fecha;
 pub mod fuentes;
+pub mod linea;
 pub mod medidas;
 pub mod medir;
 pub mod mensajes;
@@ -200,6 +201,14 @@ pub fn medir(
     medidas.push(despliegue::m6_decisiones(&f, &ventana));
     medidas.push(medidas::m7_relaunches(&f, &ventana));
     medidas.push(m8);
+    // METRICAS-LINEA: la producción como línea. Los tiempos salen del
+    // archivo de máquina (las corridas de prueba no escriben ahí por
+    // TIEMPOS-SIN-TESTS); el flujo, de los eventos tipados.
+    let tiempos = relay_core::entorno::agent_relay_dir()
+        .map(|d| d.join("tiempos.jsonl"))
+        .and_then(|r| linea::leer_usos(&r, ventana.inicio.utc, ventana.fin.utc));
+    medidas.extend(linea::medidas_linea(tiempos, &ventana));
+    medidas.push(linea::medida_flujo(&f, &ventana));
     Informe {
         gestion: gestion.to_path_buf(),
         repo: f.repo.clone(),

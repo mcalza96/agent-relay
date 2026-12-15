@@ -39,6 +39,18 @@ fn fixed_ts() -> Ts {
     Ts::parse("2026-11-30T21:00:00-03:00").unwrap()
 }
 
+/// El dir de máquina que las medidas de línea leen: cada test apunta
+/// `AGENT_RELAY_DIR` a un dir propio y vacío bajo un candado global, para
+/// que el `tiempos.jsonl` real (y el de otros tests) nunca contamine.
+static MAQUINA: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn aislar_maquina(dir: &Path) -> std::sync::MutexGuard<'static, ()> {
+    // Un snapshot pendiente de actualizar no puede envenenar a los demás.
+    let candado = MAQUINA.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENT_RELAY_DIR", dir);
+    candado
+}
+
 /// Fixture dirs whose real names (`.sesiones/`, `reports/`) are gitignored, so
 /// they are committed under these names and renamed when copied.
 fn nombre_real(n: std::ffi::OsString) -> std::ffi::OsString {
@@ -137,10 +149,16 @@ impl Esc {
     }
 
     fn informe(&self, dias: i64, g: &FakeGh) -> Informe {
+        let m = self.maquina_dir();
+        fs::create_dir_all(&m).unwrap();
+        let _candado = aislar_maquina(&m);
         medir(&self.gestion(), dias, fixed_ts(), &self.git, g, None, None)
     }
 
     fn informe_con_lector(&self, dias: i64, g: &FakeGh, lector: Option<LectorTokens>) -> Informe {
+        let m = self.maquina_dir();
+        fs::create_dir_all(&m).unwrap();
+        let _candado = aislar_maquina(&m);
         medir(
             &self.gestion(),
             dias,
@@ -150,6 +168,19 @@ impl Esc {
             None,
             lector,
         )
+    }
+
+    /// Dir de máquina de este escenario (vacío salvo lo que el test escriba).
+    fn maquina_dir(&self) -> PathBuf {
+        self.raiz.path().canonicalize().unwrap().join("maquina")
+    }
+
+    /// Escribe líneas de `tiempos.jsonl` en el dir de máquina que la
+    /// medida de línea lee.
+    fn tiempos(&self, lineas: &[String]) {
+        let m = self.maquina_dir();
+        fs::create_dir_all(&m).unwrap();
+        fs::write(m.join("tiempos.jsonl"), lineas.join("\n") + "\n").unwrap();
     }
 
     /// Seeds typed events with a verbatim payload (METRICAS-POR-PR): each
@@ -321,6 +352,8 @@ fn parity_snapshot_matches_the_python_report() {
     for (k, v) in guion.as_object().unwrap() {
         git = git.con(k, Ok(v.as_str().unwrap()));
     }
+    let maquina = tempfile::tempdir().unwrap();
+    let _candado = aislar_maquina(maquina.path());
     let skill = esc.gestion().parent().unwrap().join("skill/0123456789ab");
     fs::create_dir_all(&skill).unwrap();
     let releases = fs::read_to_string(fixtures.join("gh.json")).unwrap();
@@ -1064,7 +1097,7 @@ fn only_writes_the_report_under_observabilidad() {
     for t in ["Comando: `relay metricas", "Ventana:", "4. Costo por PR"] {
         assert!(texto.contains(t), "{t}");
     }
-    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 9);
+    assert_eq!(informe.json()["medidas"].as_array().unwrap().len(), 11);
 }
 
 /// One full cycle, one ticket discarded and relaunched, one still open.
@@ -1357,4 +1390,186 @@ fn totales_ventana_por_defecto_suma_las_filas() {
     assert_eq!(puerto.totales_ventana("s1", 0.0, 150.0), Some((10, 5, 1)));
     assert_eq!(puerto.totales_ventana("s1", 0.0, 500.0), Some((20, 10, 2)));
     assert_eq!(puerto.totales_ventana("s1", 300.0, 400.0), None);
+}
+
+/// METRICAS-LINEA: una línea de `tiempos.jsonl` del escenario.
+fn uso_ts(ts: i64, cmd: &str, ms: u64, git_n: u64, git_ms: u64) -> String {
+    format!(
+        "{{\"ts\":{ts},\"cmd\":\"{cmd}\",\"ms\":{ms},\"code\":0,\"git\":[{git_n},{git_ms}],\"gh\":[0,0]}}"
+    )
+}
+
+/// METRICAS-LINEA: la sección «Línea» suma por estación, aparta trabajo de
+/// espera y acompaña, deja lo desconocido en «sin estación» con su nombre
+/// y no cuenta lo fuera de ventana.
+#[test]
+fn linea_estaciones_suman_y_apartan_tipos() {
+    let esc = Esc::vacio();
+    // Ventana de 7 d hasta fixed_ts (2026-11-30T21:00-03:00).
+    let fin = fixed_ts().utc;
+    let h = |n: i64| fin - n * 3_600;
+    let fuera = fin - 8 * 86_400;
+    esc.tiempos(&[
+        uso_ts(h(10), "dev_worktree entregar", 3_600_000, 10, 3_600_000),
+        uso_ts(h(9), "dev_worktree entregar", 1_800_000, 0, 0),
+        uso_ts(h(8), "panel", 1_800_000, 0, 0),
+        uso_ts(h(7), "recursos slot", 72_000_000, 0, 0),
+        uso_ts(h(6), "lanzar vigia", 324_000_000, 0, 0),
+        uso_ts(h(5), "frobnicar algo", 60_000, 0, 0),
+        // Fuera de ventana: no cuenta aunque sea conocido.
+        uso_ts(fuera, "dev_worktree entregar", 3_600_000, 99, 3_600_000),
+    ]);
+    let informe = esc.informe(7, &gh(None));
+    let nombres: Vec<&str> = informe.medidas.iter().map(|m| m.nombre.as_str()).collect();
+    let resumen = informe
+        .medidas
+        .iter()
+        .find(|m| m.nombre == "9. Línea")
+        .unwrap_or_else(|| panic!("metricas expone el resumen 9. Línea: {nombres:?}"));
+    assert!(resumen.valor.contains("6 llamadas"), "{}", resumen.valor);
+    assert!(
+        resumen.valor.contains("cuadra con tiempos.jsonl: 112.02 h"),
+        "{}",
+        resumen.valor
+    );
+    assert!(
+        resumen
+            .valor
+            .contains("top git/llamada: Entregar 5.0, Espera de cupo 0.0, Tablero 0.0"),
+        "{}",
+        resumen.valor
+    );
+    let fila = |nombre: &str| {
+        informe
+            .medidas
+            .iter()
+            .find(|m| m.nombre == nombre)
+            .unwrap_or_else(|| panic!("metricas expone la fila {nombre}: {nombres:?}"))
+    };
+    let entregar = fila("9. Línea: Entregar (trabajo)");
+    assert!(
+        entregar
+            .valor
+            .contains("2 llamadas · 1.50 h · p50 0.50 h · p90 1.00 h"),
+        "{}",
+        entregar.valor
+    );
+    assert!(
+        entregar
+            .valor
+            .contains("git 10 en 1.00 h · gh 0 en 0.00 h · top: dev_worktree entregar 1.50 h"),
+        "{}",
+        entregar.valor
+    );
+    assert!(
+        fila("9. Línea: Tablero (trabajo)")
+            .valor
+            .contains("1 llamadas · 0.50 h"),
+        "{}",
+        fila("9. Línea: Tablero (trabajo)").valor
+    );
+    assert!(
+        fila("9. Línea: Espera de cupo (espera)")
+            .valor
+            .contains("1 llamadas · 20.00 h"),
+        "{}",
+        fila("9. Línea: Espera de cupo (espera)").valor
+    );
+    let sin = fila("9. Línea: sin estación (trabajo)");
+    assert!(sin.valor.contains("cmds: frobnicar algo"), "{}", sin.valor);
+    // Trabajo por horas, luego espera, luego acompaña, sin estación al final.
+    let pos = |nombre: &str| nombres.iter().position(|n| *n == nombre).unwrap();
+    assert!(
+        pos("9. Línea: Entregar (trabajo)") < pos("9. Línea: Tablero (trabajo)")
+            && pos("9. Línea: Tablero (trabajo)") < pos("9. Línea: Espera de cupo (espera)")
+            && pos("9. Línea: Espera de cupo (espera)") < pos("9. Línea: Vigía (acompaña)")
+            && pos("9. Línea: Vigía (acompaña)") < pos("9. Línea: sin estación (trabajo)"),
+        "{nombres:?}"
+    );
+    // `--json` lleva los mismos números que la tabla.
+    let medidas = informe.json()["medidas"].as_array().unwrap().clone();
+    let j = medidas
+        .iter()
+        .find(|m| m["nombre"] == "9. Línea")
+        .expect("json expone 9. Línea");
+    assert_eq!(j["valor"].as_str().unwrap(), resumen.valor);
+}
+
+/// METRICAS-LINEA: cada etapa del flujo dice cuántos entraron, cuántos se
+/// perdieron por causa y cuántos siguen en curso, y todo cuadra.
+#[test]
+fn flujo_pierde_por_causa_y_suma() {
+    let esc = Esc::vacio();
+    esc.seed_typed_events(&[
+        ("FULL", "Lanzado", "2026-11-24T10:00:00-03:00", None),
+        ("FULL", "Arrancado", "2026-11-24T10:10:00-03:00", None),
+        ("FULL", "Entregado", "2026-11-24T11:00:00-03:00", None),
+        ("FULL", "PrAbierta", "2026-11-24T11:10:00-03:00", None),
+        ("FULL", "Cerrado", "2026-11-24T12:00:00-03:00", None),
+        ("BUG", "Lanzado", "2026-11-25T10:00:00-03:00", None),
+        ("BUG", "Arrancado", "2026-11-25T10:10:00-03:00", None),
+        ("BUG", "Entregado", "2026-11-25T11:00:00-03:00", None),
+        ("BUG", "PrAbierta", "2026-11-25T11:10:00-03:00", None),
+        (
+            "BUG",
+            "Descartado",
+            "2026-11-25T12:00:00-03:00",
+            Some("bug-flujo"),
+        ),
+        ("ATAS", "Lanzado", "2026-11-26T10:00:00-03:00", None),
+        ("ATAS", "Arrancado", "2026-11-26T10:10:00-03:00", None),
+        (
+            "ATAS",
+            "Descartado",
+            "2026-11-26T11:00:00-03:00",
+            Some("atascado: lanzado 21600s"),
+        ),
+        ("OPEN", "Lanzado", "2026-11-27T10:00:00-03:00", None),
+        ("OPEN", "Arrancado", "2026-11-27T10:10:00-03:00", None),
+        ("PREMISA", "Lanzado", "2026-11-28T10:00:00-03:00", None),
+        (
+            "PREMISA",
+            "Descartado",
+            "2026-11-28T10:05:00-03:00",
+            Some("premisa-falsa"),
+        ),
+        // Lanzado fuera de ventana: la cohorte no lo cuenta.
+        ("FUERA", "Lanzado", "2026-11-01T10:00:00-03:00", None),
+        ("FUERA", "Arrancado", "2026-11-01T10:10:00-03:00", None),
+    ]);
+    let informe = esc.informe(7, &gh(None));
+    let nombres: Vec<&str> = informe.medidas.iter().map(|m| m.nombre.as_str()).collect();
+    let m = informe
+        .medidas
+        .iter()
+        .find(|m| m.nombre.starts_with("10. Flujo"))
+        .unwrap_or_else(|| panic!("metricas expone la medida 10. Flujo: {nombres:?}"));
+    for t in [
+        "Lanzado n=5 → Arrancado 4 · pierden 1 (premisa-falsa=1) · en curso 0",
+        "Arrancado n=4 → Entregado 2 · pierden 1 (atascado=1) · en curso 1",
+        "Entregado n=2 → PR 2 · pierden 0 · en curso 0",
+        "PR n=2 → merge 1 · pierden 1 (bug-flujo=1) · en curso 0",
+    ] {
+        assert!(m.valor.contains(t), "{t}: {}", m.valor);
+    }
+    assert!(!m.valor.contains("21600"), "{}", m.valor);
+    assert!(m.denominador.contains("n=5"), "{}", m.denominador);
+    let medidas = informe.json()["medidas"].as_array().unwrap().clone();
+    let j = medidas
+        .iter()
+        .find(|m| m["nombre"].as_str().unwrap().starts_with("10. Flujo"))
+        .expect("json expone 10. Flujo");
+    assert_eq!(j["valor"].as_str().unwrap(), m.valor);
+}
+
+/// METRICAS-LINEA: las medianas de la medida 1 cuentan solo a quien llega
+/// a ambos extremos, y el denominador lo dice.
+#[test]
+fn m1_medianas_solo_supervivientes() {
+    let m = pert_scenario().medida("1.", &gh(None));
+    assert!(
+        m.denominador.contains("medianas solo supervivientes"),
+        "{}",
+        m.denominador
+    );
 }

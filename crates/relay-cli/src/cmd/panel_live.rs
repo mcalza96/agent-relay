@@ -1581,6 +1581,7 @@ impl Whole {
             "roles": merged["roles"],
             "mes": merged["mes"],
             "lineas": merged["lineas"],
+            "linea": linea_foto(),
             "costo": self.cost.record(before, self.every),
         })
     }
@@ -1679,6 +1680,25 @@ fn parse(args: &[String]) -> Result<Args, String> {
 
 fn home() -> PathBuf {
     relay_core::entorno::casa().unwrap_or_default()
+}
+
+/// La fila de línea del panel (METRICAS-LINEA): la estación de `trabajo`
+/// con más horas en las últimas 24 h según `tiempos.jsonl`. Solo lectura;
+/// sin archivo o sin corridas dice `sin_dato`, nunca estima.
+fn linea_foto() -> Value {
+    let Some(ruta) = relay_core::entorno::agent_relay_dir().map(|d| d.join("tiempos.jsonl")) else {
+        return json!({"sin_dato": "sin dir de máquina"});
+    };
+    if !ruta.is_file() {
+        return json!({"sin_dato": "sin tiempos.jsonl"});
+    }
+    let ahora = relay_core::entorno::epoch_now() as i64;
+    let usos =
+        relay_observe::metricas::linea::leer_usos(&ruta, ahora - 86_400, ahora).unwrap_or_default();
+    match relay_observe::metricas::linea::cima_trabajo(&usos) {
+        Some((estacion, horas)) => json!({"estacion": estacion, "horas": horas}),
+        None => json!({"sin_dato": "sin corridas de trabajo en 24 h"}),
+    }
 }
 
 /// Registered projects (`~/.agent-relay/proyectos.toml`) as pulses.

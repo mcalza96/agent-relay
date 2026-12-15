@@ -435,3 +435,38 @@ fn global_draws_the_prs_block_with_honest_cells() {
     assert!(!texto.contains("$0 "), "{texto}");
     assert!(texto.lines().all(|l| style::visible_width(l) <= 120));
 }
+
+// --- METRICAS-LINEA: la fila de línea del panel ---
+
+/// La foto trae la estación de trabajo con más horas en 24 h: el panel
+/// pinta exactamente una fila y respeta el ancho.
+#[test]
+fn linea_pinta_la_estacion_top_en_una_fila() {
+    let mut foto = machine();
+    foto["linea"] = json!({"estacion": "Buzón y avisos", "horas": 3.4});
+    for width in [80, 120] {
+        let texto = render_global(&foto, width, plain(), &foto["gates"]);
+        let filas: Vec<&str> = texto.lines().filter(|l| l.contains("LINEA")).collect();
+        assert_eq!(filas, ["LINEA Buzón y avisos 3.40 h (24 h)"], "{width}");
+        assert!(
+            texto.lines().all(|l| style::visible_width(l) <= width),
+            "{width}"
+        );
+    }
+}
+
+/// Sin clave `linea` no hay fila (las fotos viejas no cambian); sin dato
+/// dice el porqué y nada más.
+#[test]
+fn linea_ausente_no_pinta_y_sin_dato_lo_dice() {
+    let foto = machine();
+    assert!(
+        !render_global(&foto, 120, plain(), &foto["gates"]).contains("LINEA"),
+        "sin clave no hay fila"
+    );
+    let mut ciega = machine();
+    ciega["linea"] = json!({"sin_dato": "sin tiempos.jsonl"});
+    let texto = render_global(&ciega, 120, plain(), &ciega["gates"]);
+    let filas: Vec<&str> = texto.lines().filter(|l| l.contains("LINEA")).collect();
+    assert_eq!(filas, ["LINEA sin dato: sin tiempos.jsonl"]);
+}

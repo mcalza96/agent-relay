@@ -96,7 +96,7 @@ pub fn m1_lead_time(f: &Fuentes, v: &Ventana) -> Medida {
         format!("{lead}; stages: {stages}"),
         "git log gestión (status.py alta, 90 d) + git log --merges repo + .delivery + eventos.db typed events (stages)",
         format!(
-            "tickets con alta y merge en la ventana (n={} de {} merges con ticket); requests with stage events in the window (n={requests_with_stages})",
+            "tickets con alta y merge en la ventana (n={} de {} merges con ticket); requests with stage events in the window (n={requests_with_stages}); medianas solo supervivientes (cada tramo y etapa cuenta solo a quien llega a ambos extremos)",
             pares.len(),
             vistos.len()
         ),
@@ -401,7 +401,7 @@ fn ticket_of_request(request: &str) -> Option<String> {
 /// Discard reason with every run of ASCII digits normalised to one `N`
 /// (`atascado: lanzado 21600s` → `atascado: lanzado Ns`), so the same
 /// cause at different thresholds groups as one reason.
-fn normalize_reason(reason: &str) -> String {
+pub(crate) fn normalize_reason(reason: &str) -> String {
     let mut out = String::with_capacity(reason.len());
     let mut in_digits = false;
     for c in reason.chars() {
