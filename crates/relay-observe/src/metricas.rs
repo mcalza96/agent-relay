@@ -215,7 +215,7 @@ pub fn medir(
     medidas.push(despliegue::m6_decisiones(&f, &ventana));
     medidas.push(medidas::m7_relaunches(&f, &ventana));
     medidas.push(m8);
-    let gate_tests = gate_tests::analyze(&f.gates, &ventana);
+    let gate_tests = gate_tests::analyze_en(&f.gates, &ventana, git, f.repo.as_deref());
     medidas.extend(gate_tests::measures(&gate_tests, &ventana));
     let (m9, linea) = linea::medir_linea(tiempos, &ventana);
     let (m10, perdidas) = linea::medir_perdidas(&f, &ventana);

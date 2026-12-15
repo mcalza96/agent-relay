@@ -102,7 +102,8 @@ pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: boo
             dato,
         })
         .collect();
-    let reports = gate_tests::analyze(&gates, &ventana);
+    let reports =
+        gate_tests::analyze_en(&gates, &ventana, &relay_git::arbol::GitCli, repo.as_deref());
     let mut thresholds_map: BTreeMap<String, Thresholds> = BTreeMap::new();
     for report in &reports {
         thresholds_map
@@ -117,12 +118,22 @@ pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: boo
             return 1;
         }
     };
-    let open: BTreeSet<String> = relay_log::compromiso::abiertos(&base)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|e| e.objeto)
-        .filter(|o| o.starts_with(gate_tests::OBJECT_PREFIX))
-        .collect();
+    let abiertos: BTreeMap<String, gate_tests::AvisoAbierto> =
+        relay_log::compromiso::abiertos(&base)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|e| {
+                e.objeto.clone().and_then(|objeto| {
+                    objeto.starts_with(gate_tests::OBJECT_PREFIX).then(|| {
+                        (
+                            objeto.clone(),
+                            gate_tests::AvisoAbierto::de_hechos(&objeto, e.hechos.as_deref()),
+                        )
+                    })
+                })
+            })
+            .collect();
+    let open: BTreeSet<String> = abiertos.keys().cloned().collect();
     let entorno = EntornoReal {
         root: inbox.clone(),
         relay: crate::alarma::relay_para_despertar(),
@@ -134,7 +145,7 @@ pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: boo
             .get(&report.project)
             .copied()
             .unwrap_or_default();
-        for notice in gate_tests::plan(report, &thresholds, &open) {
+        for notice in gate_tests::plan(report, &thresholds, &abiertos) {
             let objeto = notice.object();
             let texto = notice.message();
             let envio = Envio {
@@ -158,6 +169,27 @@ pub(crate) fn pasar(gestion: &Path, dias: i64, casa: Option<&Path>, callado: boo
                         &ts,
                         Some(&objeto),
                     );
+                    // The evidence this notice went out for: the next pass
+                    // re-sends only on new runs, never on the same set.
+                    if notice.kind == gate_tests::NoticeKind::Flaky {
+                        if let Some(encargo) =
+                            relay_log::compromiso::obtener(&base, &po, &mid).unwrap_or(None)
+                        {
+                            if let Some(flaky) = report.flaky.iter().find(|f| f.name == notice.test)
+                            {
+                                let abierto = gate_tests::AvisoAbierto {
+                                    objeto: notice.object(),
+                                    prueba: Some(notice.test.clone()),
+                                    corridas: flaky.trees.iter().cloned().collect(),
+                                };
+                                let _ = relay_log::compromiso::fijar_hechos(
+                                    &base,
+                                    &encargo,
+                                    &abierto.hechos(),
+                                );
+                            }
+                        }
+                    }
                     if !callado {
                         println!("sent {mid} {objeto}");
                     }

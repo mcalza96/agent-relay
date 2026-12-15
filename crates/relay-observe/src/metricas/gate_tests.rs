@@ -10,15 +10,18 @@
 //!
 //! Flaky means the runner flagged the case (`flakyFailure`/
 //! `rerunFailure`) or the case failed in one run and passed in another over
-//! the same tree. Notices (`plan`) fire only on fresh evidence: a new flaky
-//! test, or a slow test at or above its share threshold, and never twice
-//! while its `[encargo]` stays open.
+//! the same tree, on a tree at or after the test's last touch. A failure on
+//! an older tree still counts as a run, never as a failure. Notices (`plan`)
+//! fire only on fresh evidence: a new flaky test, or the same test on new
+//! runs, or a slow test at or above its share threshold, and never twice
+//! while its `[encargo]` stays open on the same object, test and run set.
 
 use super::fuentes::Gate;
 use super::{Medida, Ventana, SIN};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// Per-tree outcomes of one test: (failed runs, passed runs) by tree.
 type TreeOutcomes = BTreeMap<String, (usize, usize)>;
@@ -260,7 +263,14 @@ fn no_data_reason(row: &Value) -> String {
 
 /// Group the window's gate rows by project. Cached rows (`resultado`
 /// `cache`) ran no suite: the original run's row holds their data.
-pub fn analyze(gates: &[Gate], window: &Ventana) -> Vec<ProjectReport> {
+/// `vigente(test, tree)` says whether a failure of `test` on `tree` is
+/// current (at or after the test's last touch); older trees still count as
+/// runs, never as failures.
+pub fn analyze(
+    gates: &[Gate],
+    window: &Ventana,
+    vigente: &dyn Fn(&str, &str) -> bool,
+) -> Vec<ProjectReport> {
     let mut projects: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
     for gate in gates {
         if !window.dentro(gate.ts) {
@@ -282,11 +292,90 @@ pub fn analyze(gates: &[Gate], window: &Ventana) -> Vec<ProjectReport> {
     }
     projects
         .into_iter()
-        .map(|(project, rows)| report_of(&project, &rows))
+        .map(|(project, rows)| report_of(&project, &rows, vigente))
         .collect()
 }
 
-fn report_of(project: &str, rows: &[&Value]) -> ProjectReport {
+/// Last commit that mentions `prueba`: the files naming the test, newest
+/// touch first. `None` when git cannot answer: the caller then counts every
+/// failure (never hide a flake on a git doubt).
+pub fn ultimo_toque(git: &dyn relay_git::Git, repo: &Path, prueba: &str) -> Option<String> {
+    let bare = prueba.rsplit("::").next().unwrap_or(prueba).trim();
+    if bare.is_empty() {
+        return None;
+    }
+    let lista = git.correr(repo, &["grep", "-l", "--", bare]).ok()?;
+    let mut archivos: Vec<&str> = lista
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if archivos.is_empty() {
+        return None;
+    }
+    archivos.sort_unstable();
+    archivos.dedup();
+    archivos.truncate(64);
+    let mut args = vec!["log", "--format=%H", "-n", "1", "--"];
+    args.extend(archivos);
+    let sha = git.correr(repo, &args).ok()?;
+    let sha = sha.lines().next().map(str::trim).unwrap_or("");
+    (!sha.is_empty()).then(|| sha.to_string())
+}
+
+/// Whether a failure of `prueba` on `tree` is current: `tree` is the touch
+/// itself or descends from it ([`relay_git::ancestro`]). Unknown touch or
+/// unanswered ancestry counts: fail-open, never hide.
+pub fn vigente(git: &dyn relay_git::Git, repo: &Path, prueba: &str, tree: &str) -> bool {
+    let Some(toque) = ultimo_toque(git, repo, prueba) else {
+        return true;
+    };
+    if toque == tree {
+        return true;
+    }
+    relay_git::ancestro(git, repo, &toque, tree).unwrap_or(true)
+}
+
+/// [`analyze`] over a checkout: failures count only on trees at or after
+/// each test's last touch (resolved once per test, ancestry per tree). No
+/// repo (or no git answer) counts everything, like before.
+pub fn analyze_en(
+    gates: &[Gate],
+    window: &Ventana,
+    git: &dyn relay_git::Git,
+    repo: Option<&Path>,
+) -> Vec<ProjectReport> {
+    let Some(repo) = repo else {
+        return analyze(gates, window, &|_, _| true);
+    };
+    let mut pruebas = BTreeSet::new();
+    for gate in gates {
+        for case in cases_of(&gate.dato) {
+            pruebas.insert(case.id);
+        }
+        if let Some(fallos) = gate.dato.get("fallos").and_then(Value::as_array) {
+            for name in fallos.iter().filter_map(Value::as_str) {
+                pruebas.insert(canonical_key(name));
+            }
+        }
+    }
+    let mut toques: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for prueba in pruebas {
+        toques.insert(prueba.clone(), ultimo_toque(git, repo, &prueba));
+    }
+    analyze(gates, window, &|prueba, tree| match toques.get(prueba) {
+        None | Some(None) => true,
+        Some(Some(toque)) => {
+            toque == tree || relay_git::ancestro(git, repo, toque, tree).unwrap_or(true)
+        }
+    })
+}
+
+fn report_of(
+    project: &str,
+    rows: &[&Value],
+    vigente: &dyn Fn(&str, &str) -> bool,
+) -> ProjectReport {
     let mut suite_s = 0.0;
     let mut preparation_s = 0.0;
     let mut queue_s = 0.0;
@@ -319,21 +408,29 @@ fn report_of(project: &str, rows: &[&Value]) -> ProjectReport {
             let entry = per_case.entry(case.id.clone()).or_default();
             let counts = entry.0.entry(tree.clone()).or_insert((0, 0));
             if case.failed {
-                counts.0 += 1;
-                entry.3.insert(tree.clone());
+                // Old trees still count as runs (the pass leg below), never
+                // as failures: a pre-fix failure cannot make the test flaky.
+                if vigente(&case.id, &tree) {
+                    counts.0 += 1;
+                    entry.3.insert(tree.clone());
+                }
             } else {
                 counts.1 += 1;
             }
-            entry.1 |= case.flaky;
+            if case.flaky && vigente(&case.id, &tree) {
+                entry.1 = true;
+            }
             entry.2 += case.seconds;
         }
         if cases.is_empty() {
             if let Some(fallos) = row.get("fallos").and_then(Value::as_array) {
                 for name in fallos.iter().filter_map(Value::as_str) {
-                    if !name.is_empty() {
-                        *named_failures
-                            .entry((tree.clone(), canonical_key(name)))
-                            .or_insert(0) += 1;
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let test = canonical_key(name);
+                    if vigente(&test, &tree) {
+                        *named_failures.entry((tree.clone(), test)).or_insert(0) += 1;
                     }
                 }
             }
@@ -411,13 +508,73 @@ fn report_of(project: &str, rows: &[&Value]) -> ProjectReport {
     }
 }
 
-/// Notices the analysis earns under `thresholds`: a new flaky test, or a
-/// slow test at or above its share of the suite. Tests with an open
-/// `[encargo]` (`open` objects) never repeat. Nothing without data.
+/// An open `[encargo]` covering one gate test, with the evidence it was
+/// sent for: the test and the failed trees, read from the commitment's
+/// `hechos` JSON (`{"prueba": ..., "corridas": [...]}`). Rows opened before
+/// the evidence was recorded carry neither: object-only, like before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvisoAbierto {
+    pub objeto: String,
+    pub prueba: Option<String>,
+    pub corridas: BTreeSet<String>,
+}
+
+impl AvisoAbierto {
+    /// Legacy shape: only the object is known.
+    #[must_use]
+    pub fn solo_objeto(objeto: &str) -> Self {
+        Self {
+            objeto: objeto.to_string(),
+            prueba: None,
+            corridas: BTreeSet::new(),
+        }
+    }
+
+    /// Parse from a commitment's `hechos` JSON; anything unreadable is
+    /// legacy (object-only).
+    #[must_use]
+    pub fn de_hechos(objeto: &str, hechos: Option<&str>) -> Self {
+        let mut abierto = Self::solo_objeto(objeto);
+        let Some(h) = hechos else {
+            return abierto;
+        };
+        let v: Value = serde_json::from_str(h).unwrap_or(Value::Null);
+        if let Some(prueba) = v.get("prueba").and_then(Value::as_str) {
+            if !prueba.is_empty() {
+                abierto.prueba = Some(prueba.to_string());
+            }
+        }
+        if let Some(corridas) = v.get("corridas").and_then(Value::as_array) {
+            abierto.corridas = corridas
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+        }
+        abierto
+    }
+
+    /// Facts to store on the commitment when its notice goes out.
+    #[must_use]
+    pub fn hechos(&self) -> String {
+        serde_json::json!({
+            "prueba": self.prueba,
+            "corridas": self.corridas.iter().collect::<Vec<_>>(),
+        })
+        .to_string()
+    }
+}
+
+/// Notices the analysis earns under `thresholds`: a new flaky test (or the
+/// same test on new runs), or a slow test at or above its share of the
+/// suite. A flaky test with an open `[encargo]` over the same object, test
+/// and run set never repeats: same evidence, no new notice. Nothing without
+/// data.
 pub fn plan(
     report: &ProjectReport,
     thresholds: &Thresholds,
-    open: &BTreeSet<String>,
+    abiertos: &BTreeMap<String, AvisoAbierto>,
 ) -> Vec<Notice> {
     if report.no_data.is_some() {
         return Vec::new();
@@ -437,7 +594,16 @@ pub fn plan(
                 ),
                 fix: fix_for(NoticeKind::Flaky).to_string(),
             };
-            if !open.contains(&notice.object()) {
+            let repetido = match abiertos.get(&notice.object()) {
+                None => false,
+                // Legacy rows carry no evidence: the object alone suppresses.
+                Some(abierto) if abierto.prueba.is_none() => true,
+                Some(abierto) => {
+                    abierto.prueba.as_deref() == Some(flaky.name.as_str())
+                        && abierto.corridas.iter().cloned().collect::<Vec<_>>() == flaky.trees
+                }
+            };
+            if !repetido {
                 notices.push(notice);
             }
         }
@@ -456,7 +622,7 @@ pub fn plan(
             ),
             fix: fix_for(NoticeKind::Slow).to_string(),
         };
-        if !open.contains(&notice.object()) {
+        if !abiertos.contains_key(&notice.object()) {
             notices.push(notice);
         }
     }
@@ -473,7 +639,7 @@ pub fn stale_objects(
 ) -> Vec<String> {
     let mut current = BTreeSet::new();
     for report in reports {
-        for notice in plan(report, &thresholds_for(&report.project), &BTreeSet::new()) {
+        for notice in plan(report, &thresholds_for(&report.project), &BTreeMap::new()) {
             current.insert(notice.object());
         }
     }
@@ -628,7 +794,7 @@ mod tests {
                 ),
             ),
         ];
-        let reports = analyze(&gates, &window());
+        let reports = analyze(&gates, &window(), &|_, _| true);
         assert_eq!(reports.len(), 1);
         let report = &reports[0];
         assert_eq!(report.runs, 2);
@@ -651,7 +817,7 @@ mod tests {
                 json!([case("m::retry", 4.0, "passed", true)]),
             ),
         )];
-        let reports = analyze(&gates, &window());
+        let reports = analyze(&gates, &window(), &|_, _| true);
         assert_eq!(reports[0].flaky.len(), 1);
         assert_eq!(reports[0].flaky[0].name, "m::retry");
     }
@@ -670,11 +836,11 @@ mod tests {
                 ]),
             ),
         )];
-        let reports = analyze(&gates, &window());
+        let reports = analyze(&gates, &window(), &|_, _| true);
         let report = &reports[0];
         assert_eq!(report.slow[0].name, "m::hog");
         assert_eq!(report.slow[0].share_percent, 90.0);
-        let open = BTreeSet::new();
+        let open = BTreeMap::new();
         let thresholds = Thresholds {
             slow_share_percent: 5.0,
             notify_flaky: true,
@@ -703,15 +869,18 @@ mod tests {
                 json!([case("m::hog", 90.0, "passed", false)]),
             ),
         )];
-        let reports = analyze(&gates, &window());
+        let reports = analyze(&gates, &window(), &|_, _| true);
         let thresholds = Thresholds::default();
-        let open: BTreeSet<String> = ["gate-test:demo:m::hog".to_string()].into_iter().collect();
+        let objeto = "gate-test:demo:m::hog".to_string();
+        let open: BTreeMap<String, AvisoAbierto> =
+            BTreeMap::from([(objeto.clone(), AvisoAbierto::solo_objeto(&objeto))]);
         assert!(plan(&reports[0], &thresholds, &open).is_empty());
         // The test stops showing up: its object goes stale.
         let empty: Vec<Gate> = Vec::new();
-        let gone = analyze(&empty, &window());
+        let gone = analyze(&empty, &window(), &|_, _| true);
+        let open_set: BTreeSet<String> = BTreeSet::from([objeto]);
         assert_eq!(
-            stale_objects(&gone, &|_| Thresholds::default(), &open),
+            stale_objects(&gone, &|_| Thresholds::default(), &open_set),
             vec!["gate-test:demo:m::hog".to_string()]
         );
     }
@@ -731,13 +900,13 @@ mod tests {
                 "sin_dato": "junit declared and not generated",
             }),
         )];
-        let reports = analyze(&gates, &window());
+        let reports = analyze(&gates, &window(), &|_, _| true);
         assert_eq!(reports.len(), 1);
         assert_eq!(
             reports[0].no_data.as_deref(),
             Some("junit declared and not generated")
         );
-        assert!(plan(&reports[0], &Thresholds::default(), &BTreeSet::new()).is_empty());
+        assert!(plan(&reports[0], &Thresholds::default(), &BTreeMap::new()).is_empty());
     }
 
     #[test]
@@ -768,14 +937,14 @@ mod tests {
             gate("2026-12-14T10:00:00Z", red),
             gate("2026-12-14T12:00:00Z", green),
         ];
-        let reports = analyze(&gates, &window());
+        let reports = analyze(&gates, &window(), &|_, _| true);
         assert_eq!(reports[0].flaky.len(), 1);
         assert_eq!(reports[0].flaky[0].name, "pkg::wobbly");
         assert_eq!(reports[0].flaky[0].failures, 1);
         assert!(!reports[0].has_times);
         assert!(reports[0].no_data.is_none());
         assert!(reports[0].slow.is_empty());
-        let notices = plan(&reports[0], &Thresholds::default(), &BTreeSet::new());
+        let notices = plan(&reports[0], &Thresholds::default(), &BTreeMap::new());
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].kind, NoticeKind::Flaky);
     }
@@ -794,8 +963,116 @@ mod tests {
             "fallos": ["pkg > wobbly"],
         });
         let gates = vec![gate("2026-12-14T10:00:00Z", red)];
-        let reports = analyze(&gates, &window());
+        let reports = analyze(&gates, &window(), &|_, _| true);
         assert!(reports[0].flaky.is_empty());
-        assert!(plan(&reports[0], &Thresholds::default(), &BTreeSet::new()).is_empty());
+        assert!(plan(&reports[0], &Thresholds::default(), &BTreeMap::new()).is_empty());
+    }
+
+    #[test]
+    fn failures_before_the_last_touch_are_runs_not_flakes() {
+        // Same fail-then-pass shape as `same_tree_fail_then_pass_is_flaky`,
+        // but both trees predate the test's last touch: the failures are
+        // stale (pre-fix), so the test is NOT flaky — yet both runs count.
+        // The runner flag on an old tree is stale evidence too.
+        let gates = vec![
+            gate(
+                "2026-12-14T10:00:00Z",
+                row(
+                    "tree-old",
+                    1.0,
+                    &[("suite", 10.0)],
+                    json!([
+                        case("m::wobbly", 1.0, "failed", false),
+                        case("m::retry", 4.0, "passed", true),
+                    ]),
+                ),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                row(
+                    "tree-old",
+                    1.0,
+                    &[("suite", 8.0)],
+                    json!([
+                        case("m::wobbly", 1.0, "passed", false),
+                        case("m::retry", 4.0, "passed", false),
+                    ]),
+                ),
+            ),
+        ];
+        let reports = analyze(&gates, &window(), &|_, tree| tree == "tree-new");
+        assert_eq!(reports[0].runs, 2, "old trees still count as runs");
+        assert!(
+            reports[0].flaky.is_empty(),
+            "pre-fix failures are never flaky: {:?}",
+            reports[0].flaky
+        );
+        // The slow gate is not what this test probes: mute it.
+        let thresholds = Thresholds {
+            slow_share_percent: 100.0,
+            notify_flaky: true,
+        };
+        assert!(plan(&reports[0], &thresholds, &BTreeMap::new()).is_empty());
+        // The same evidence on a current tree IS flaky.
+        let fresh = analyze(&gates, &window(), &|_, _| true);
+        assert_eq!(fresh[0].flaky.len(), 2);
+    }
+
+    #[test]
+    fn same_runs_open_suppresses_new_runs_reopen() {
+        // Flaky on tree-a with an open commitment covering that same test
+        // and run set: no notice. The same test failing on new runs is fresh
+        // evidence: it fires again.
+        let gates = vec![
+            gate(
+                "2026-12-14T10:00:00Z",
+                row(
+                    "tree-a",
+                    1.0,
+                    &[("suite", 10.0)],
+                    json!([case("m::wobbly", 1.0, "failed", false)]),
+                ),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                row(
+                    "tree-a",
+                    1.0,
+                    &[("suite", 8.0)],
+                    json!([case("m::wobbly", 1.0, "passed", false)]),
+                ),
+            ),
+        ];
+        let reports = analyze(&gates, &window(), &|_, _| true);
+        let report = &reports[0];
+        assert_eq!(report.flaky.len(), 1);
+        let objeto = "gate-test:demo:m::wobbly".to_string();
+        let covered = |corridas: &[&str]| {
+            BTreeMap::from([(
+                objeto.clone(),
+                AvisoAbierto {
+                    objeto: objeto.clone(),
+                    prueba: Some("m::wobbly".to_string()),
+                    corridas: corridas.iter().map(ToString::to_string).collect(),
+                },
+            )])
+        };
+        assert!(
+            plan(report, &Thresholds::default(), &covered(&["tree-a"])).is_empty(),
+            "same object, test and runs open: nothing"
+        );
+        // The stored facts round-trip, like `pasar` writes and reads them.
+        let stored = covered(&["tree-a"])[&objeto].hechos();
+        assert_eq!(
+            AvisoAbierto::de_hechos(&objeto, Some(&stored)),
+            covered(&["tree-a"])[&objeto]
+        );
+        let notices = plan(report, &Thresholds::default(), &covered(&["tree-old"]));
+        assert_eq!(notices.len(), 1, "new runs are fresh evidence");
+        assert_eq!(notices[0].object(), objeto);
+        // Legacy rows without evidence keep the object-only suppression.
+        let legacy: BTreeMap<String, AvisoAbierto> =
+            BTreeMap::from([(objeto.clone(), AvisoAbierto::solo_objeto(&objeto))]);
+        assert!(plan(report, &Thresholds::default(), &legacy).is_empty());
     }
 }

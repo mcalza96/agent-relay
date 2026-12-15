@@ -56,6 +56,83 @@ fn seed_rows(gestion: &Path) {
     relay_log::gate::record_at(gestion, &gate_row("tree-a", passing)).unwrap();
 }
 
+fn seed_pair(gestion: &Path, tree: &str) {
+    // Only the wobbly case: its seconds stay far under the slow share, so
+    // the pass isolates the flaky gate.
+    let failing = json!([
+        {"id": "m::wobbly", "seconds": 1.0, "status": "failed", "flaky": false},
+    ]);
+    let passing = json!([
+        {"id": "m::wobbly", "seconds": 1.0, "status": "passed", "flaky": false},
+    ]);
+    relay_log::gate::record_at(gestion, &gate_row(tree, failing)).unwrap();
+    relay_log::gate::record_at(gestion, &gate_row(tree, passing)).unwrap();
+}
+
+fn registered_repo(casa: &Path, gestion: &Path) {
+    let repo = casa.parent().unwrap().join("checkout");
+    std::fs::create_dir_all(repo.join(".agent-relay")).unwrap();
+    std::fs::write(
+        repo.join(".agent-relay").join("proyecto.toml"),
+        "[roles.po]\nbuzon = \"PO-demo\"\nacciones = [\"aprobar:po\"]\n\n\
+         [roles.tecnica]\nbuzon = \"PO-merge\"\nacciones = [\"mergear\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        casa.join("proyectos.toml"),
+        format!(
+            "[[proyecto]]\nrepo = \"{}\"\ngestion = \"{}\"\n",
+            repo.display(),
+            gestion.display()
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn tests_avisar_resends_only_on_new_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let gestion = dir.path().join("gestion");
+    std::fs::create_dir_all(gestion.join("inbox")).unwrap();
+    let casa = dir.path().join("casa");
+    std::fs::create_dir_all(&casa).unwrap();
+    registered_repo(&casa, &gestion);
+    seed_pair(&gestion, "tree-a");
+
+    let g = gestion.to_string_lossy().to_string();
+    let (code, out, err) = relay(&["gate", "tests-avisar", &g, "--dias", "3650"], &casa);
+    assert_eq!(code, 0, "tests-avisar must succeed: {err}");
+    assert!(
+        out.contains("gate-test:demo:m::wobbly"),
+        "flaky test sent: {out}"
+    );
+    assert_eq!(mailbox_rows(&gestion, "PO-merge").len(), 1);
+
+    // Same runs, second pass: the open commitment covers the same object,
+    // test and run set, so nothing goes out again.
+    let (code2, out2, err2) = relay(&["gate", "tests-avisar", &g, "--dias", "3650"], &casa);
+    assert_eq!(code2, 0, "rerun must succeed: {err2}");
+    assert!(
+        out2.contains("0 sent"),
+        "no repeat on the same runs: {out2}"
+    );
+    assert_eq!(mailbox_rows(&gestion, "PO-merge").len(), 1);
+
+    // New runs on another tree: fresh evidence, the notice fires again.
+    seed_pair(&gestion, "tree-b");
+    let (code3, out3, err3) = relay(&["gate", "tests-avisar", &g, "--dias", "3650"], &casa);
+    assert_eq!(code3, 0, "third run must succeed: {err3}");
+    assert!(
+        out3.contains("gate-test:demo:m::wobbly"),
+        "new runs re-notify: {out3}"
+    );
+    assert_eq!(mailbox_rows(&gestion, "PO-merge").len(), 2);
+    assert!(
+        open_objects(&gestion).contains(&"gate-test:demo:m::wobbly".to_string()),
+        "one object still open"
+    );
+}
+
 fn open_objects(gestion: &Path) -> Vec<String> {
     let inbox = relay_core::inbox::resolve_inbox(gestion);
     let base = relay_log::conectar(&relay_log::ruta_db(&inbox)).unwrap();
