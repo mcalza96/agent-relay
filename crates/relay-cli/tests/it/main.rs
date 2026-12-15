@@ -49,6 +49,7 @@ mod lanzar_retry_cli;
 mod lectura_cli;
 mod linea_cerrar_cli;
 mod linea_descartar_cli;
+mod linea_metricas_cli;
 mod log_consultas;
 mod mapa_compactacion_cli;
 mod mapa_preparar;

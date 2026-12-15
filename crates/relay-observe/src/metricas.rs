@@ -8,6 +8,7 @@
 pub mod despliegue;
 pub mod fecha;
 pub mod fuentes;
+pub mod linea;
 pub mod medidas;
 pub mod medir;
 pub mod mensajes;
@@ -127,6 +128,8 @@ pub struct Informe {
     pub ventana: Ventana,
     pub comando: String,
     pub medidas: Vec<Medida>,
+    pub linea: linea::Linea,
+    pub perdidas: linea::Perdidas,
 }
 
 impl Informe {
@@ -147,7 +150,7 @@ impl Informe {
 
     pub fn markdown(&self) -> String {
         format!(
-            "# Métricas sinceras — {}\n\n- Comando: `{}`\n- Ventana: {}\n- Repo: `{}`\n\n{}\n\n\
+            "# Métricas sinceras — {}\n\n- Comando: `{}`\n- Ventana: {}\n- Repo: `{}`\n\n{}\n\n{}\n\n{}\n\n\
              Regla: cada métrica declara fuente y denominador; lo que no está registrado se dice \
              `sin dato`, nunca se estima.\n",
             self.ventana.fin.fecha(),
@@ -157,7 +160,9 @@ impl Informe {
                 || format!("{SIN}: repo de la gestión"),
                 |r| r.display().to_string()
             ),
-            self.tabla()
+            self.tabla(),
+            self.linea.texto(),
+            self.perdidas.texto()
         )
     }
 
@@ -171,13 +176,17 @@ impl Informe {
                 "nombre": m.nombre, "valor": m.valor, "fuente": m.fuente,
                 "denominador": m.denominador, "desde": m.desde,
             })).collect::<Vec<_>>(),
+            "linea": self.linea.json(),
+            "perdidas": self.perdidas.json(),
         })
     }
 }
 
 /// Measures a management. Single injection point for tests. The token
 /// reader comes from the harness adapter of the caller (the core only sums
-/// and attributes); `None` leaves measure 4 without a reader.
+/// and attributes); `None` leaves measure 4 without a reader. `tiempos` is
+/// the machine registry dir holding `tiempos.jsonl` (`AGENT_RELAY_DIR`,
+/// else `~/.agent-relay`); `None` leaves measure 9 without a source.
 pub fn medir(
     gestion: &Path,
     dias: i64,
@@ -186,6 +195,7 @@ pub fn medir(
     gh: &dyn Gh,
     skill_root: Option<&Path>,
     lector: Option<despliegue::LectorTokens>,
+    tiempos: Option<&Path>,
 ) -> Informe {
     let ventana = Ventana::nueva(dias, ahora);
     let f = Fuentes::reunir(gestion, None, &ventana, git, gh);
@@ -200,12 +210,18 @@ pub fn medir(
     medidas.push(despliegue::m6_decisiones(&f, &ventana));
     medidas.push(medidas::m7_relaunches(&f, &ventana));
     medidas.push(m8);
+    let (m9, linea) = linea::medir_linea(tiempos, &ventana);
+    let (m10, perdidas) = linea::medir_perdidas(&f, &ventana);
+    medidas.push(m9);
+    medidas.push(m10);
     Informe {
         gestion: gestion.to_path_buf(),
         repo: f.repo.clone(),
         ventana,
         comando: format!("relay metricas {} --dias {dias}", gestion.display()),
         medidas,
+        linea,
+        perdidas,
     }
 }
 
