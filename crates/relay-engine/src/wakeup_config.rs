@@ -9,9 +9,6 @@ use relay_config::roles::{self, es_pm, roles_de_buzon};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-/// Buzón por defecto cuando no hay config.
-pub const PO_HISTORICO: &str = "PO";
-
 /// Constantes de máquina: no las puede ajustar ningún proyecto, así que
 /// viajan como literales.
 pub const ARRANQUE_ESPERA_S: f64 = 60.0;

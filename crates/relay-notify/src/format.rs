@@ -47,25 +47,6 @@ const LABELS: &[&str] = &[
     "oportunidades",
 ];
 
-/// Labels that wake on their own (fail-closed in Python).
-const WAKE_LABELS: &[&str] = &[
-    "encargo",
-    "decisión-dueño",
-    "al-dueño",
-    "bloqueo",
-    "listo",
-    "técnica",
-    "aceptación",
-    "oportunidades",
-];
-
-/// Informational labels: they wake only with an imperative verb.
-const INFORMATIVE_LABELS: &[&str] = &["aviso", "respuesta", "reporte"];
-
-const IMPERATIVES: &[&str] = &[
-    "haz", "avanza", "pide", "corrige", "lanza", "revisa", "cierra",
-];
-
 /// One mailbox row. `ack_by` is the actor stamp; absent in older rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
@@ -213,23 +194,6 @@ pub fn is_valid_label(text: &str) -> bool {
     label(text).is_some_and(|et| LABELS.contains(&et))
 }
 
-/// `[aviso]` with an imperative in its first four words (M-2381).
-#[must_use]
-pub fn imperative_notice(text: &str) -> Option<String> {
-    let rest = text.to_ascii_lowercase();
-    let rest = rest.strip_prefix("[aviso]")?.trim();
-    for word in rest.split_whitespace().take(4) {
-        let clean: String = word
-            .chars()
-            .filter(|c| c.is_ascii_lowercase() || "áéíóúñ".contains(*c))
-            .collect();
-        if IMPERATIVES.contains(&clean.as_str()) {
-            return Some(clean);
-        }
-    }
-    None
-}
-
 /// Suffix for system senders, shared by `read` and the hook.
 #[must_use]
 pub fn system_notice(sender: &str) -> &'static str {
@@ -237,18 +201,6 @@ pub fn system_notice(sender: &str) -> &'static str {
         " (sistema: no se responde; consultas a PO)"
     } else {
         ""
-    }
-}
-
-/// Does this message wake the recipient? Same rule as `store.py::despierta`.
-#[must_use]
-pub fn wakes(text: &str, sender: &str, clase: Option<&str>) -> bool {
-    if SYSTEM_SENDERS.contains(&sender) {
-        return clase.is_none_or(|c| WAKE_LABELS.contains(&c));
-    }
-    match label(text) {
-        Some(et) if INFORMATIVE_LABELS.contains(&et) => imperative_notice(text).is_some(),
-        _ => true,
     }
 }
 

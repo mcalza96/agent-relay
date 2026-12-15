@@ -16,9 +16,6 @@
 
 use serde_json::{json, Value};
 
-/// Remote ref the installed skill follows.
-pub const REMOTE_REF: &str = "refs/remotes/origin/main";
-
 /// Branch the installed skill is expected to sit on.
 pub const EXPECTED_BRANCH: &str = "main";
 

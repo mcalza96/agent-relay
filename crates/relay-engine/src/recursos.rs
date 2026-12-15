@@ -22,10 +22,6 @@ use serde_json::{json, Value};
 /// Why a terminal request's branch outlives its worktree.
 pub const BRANCH_KEPT: &str = "branch kept: unpushed, unintegrated commit";
 
-/// Final receipt states (canonical spelling): the request is over, the
-/// worktree may go.
-pub const TERMINAL: [&str; 3] = ["closed", "discarded", "superseded"];
-
 /// Is `status` final, in either spelling? (`descartado` and the legacy
 /// `dropped` normalize to `discarded`; see `relay_log::consultas`.) One
 /// place, so a receipt written `discarded` by the single writer prunes

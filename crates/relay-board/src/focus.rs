@@ -1,8 +1,8 @@
 //! Focus files: anchors and checks as pure text transforms.
 //!
 //! Ports the pure half of `scripts/board/focus.py`: `anchor_lines`,
-//! `anchor_text`, `tickets_header`, `avance_plan`, `clase_ticket`,
-//! `errores_cabecera` and the per-file `check`. IO stays in the CLI layer;
+//! `anchor_text`, `tickets_header`, `avance_plan`, `clase_ticket`
+//! and the per-file `check`. IO stays in the CLI layer;
 //! `pm_lines`/`focus_dir` resolution too (needs the `roles` registry).
 //! No `std::env`, no clock.
 #![forbid(unsafe_code)]
@@ -180,25 +180,6 @@ fn parse_clave(linea: &str) -> Option<(String, String)> {
         }
     }
     None
-}
-
-/// Header errors of a ticket file (`errores_cabecera`): empty = valid.
-pub fn errores_cabecera(texto: &str) -> Vec<String> {
-    let mut errores = Vec::new();
-    let clase = header(texto, "clase").or_else(|| {
-        texto.lines().find_map(|l| {
-            let t = l.trim();
-            t.strip_prefix("clase:").map(|r| r.trim().to_string())
-        })
-    });
-    match clase {
-        None => errores.push("falta `clase:` (bug|mejora|chore)".to_string()),
-        Some(c) if !["bug", "mejora", "chore"].contains(&c.to_lowercase().as_str()) => {
-            errores.push(format!("clase inválida {c:?} (bug|mejora|chore)"));
-        }
-        _ => {}
-    }
-    errores
 }
 
 /// Kinds a directive row may declare.

@@ -240,8 +240,8 @@ pub fn require_report_transitions(
 }
 
 /// Heading a delivery report must carry to name what the dev decided
-/// outside the ticket. Single source: `delivery_check::DECISIONS` re-exports
-/// it, so the engine and the gate refuse with the same words.
+/// outside the ticket. Single source: [`DECISIONES`], defined here, so the
+/// engine and the gate refuse with the same words.
 pub const DECISIONES: &str = "Decisiones fuera del ticket";
 
 /// Placeholders `delivery_check::plantilla` writes that the dev must replace

@@ -2,7 +2,7 @@
 //!
 //! Ports `board/auto_close.py` (`TICKET_RE`, `CELDA`, `_celdas`,
 //! `ticket_de_pedido`) and the scan half of `board/status.py` (`filas`,
-//! `hay_status`, `reportado`, `revisar`) plus `worktree/state.py::lane`.
+//! `revisar`) plus `worktree/state.py::lane`.
 //! Byte semantics match the Python: unescaped pipes split, `\|` survives
 //! inside the cell, short tables pad to four cells.
 
@@ -138,34 +138,6 @@ pub fn filas(
         }
     }
     salida
-}
-
-/// Any `epic-*/STATUS.md` at all (`status.hay_status`).
-pub fn hay_status(gestion: &Path) -> bool {
-    !tableros(gestion, "STATUS.md").is_empty()
-}
-
-/// Written `reported` row of the ticket, or a `reported` substring in the
-/// first cells (`status.reportado`, over `STATUS.md` and `STATUS-*.md`).
-pub fn reportado(gestion: &Path, ticket: &str) -> bool {
-    if ticket.is_empty() || ticket == "?" {
-        return false;
-    }
-    for archivo in ["STATUS.md", "STATUS-*.md"] {
-        for (_, _, cs) in filas(gestion, Some(ticket), archivo) {
-            if estado_de(celdas_segura(&cs, 3)).as_deref() == Some("reported") {
-                return true;
-            }
-            if cs.iter().take(4).skip(1).any(|c| c.contains("reported")) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn celdas_segura(cs: &[String], i: usize) -> &str {
-    cs.get(i).map(String::as_str).unwrap_or("")
 }
 
 /// Board states, longest first (`status.CONOCIDOS`).

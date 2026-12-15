@@ -5,10 +5,8 @@
 //! Git stays in the Python bridge; this module never spawns. Per-tree
 //! file locks go through `fs4`, never global.
 
-use fs4::FileExt;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::fs::OpenOptions;
 use std::path::Path;
 
 use crate::Error;
@@ -225,26 +223,9 @@ pub fn resumen(hallados: &[Hallazgo], archivos: usize) -> String {
     format!("{} assert borrados en {muestra}{mas}", hallados.len())
 }
 
-/// Take a per-tree exclusive lock; blocks like the old `fcntl` one.
-pub fn take_lock(ruta: &Path) -> Result<std::fs::File, Error> {
-    let archivo = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ruta)
-        .map_err(|e| Error::Io {
-            path: ruta.display().to_string(),
-            reason: e.to_string(),
-        })?;
-    archivo.lock().map_err(|e| Error::Io {
-        path: ruta.display().to_string(),
-        reason: e.to_string(),
-    })?;
-    Ok(archivo)
-}
-
 /// Release a lock taken with [`tomar`].
 pub fn soltar(archivo: &std::fs::File, ruta: &Path) -> Result<(), Error> {
-    FileExt::unlock(archivo).map_err(|e| Error::Io {
+    fs4::FileExt::unlock(archivo).map_err(|e| Error::Io {
         path: ruta.display().to_string(),
         reason: e.to_string(),
     })

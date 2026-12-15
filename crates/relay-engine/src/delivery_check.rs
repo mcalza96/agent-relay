@@ -8,11 +8,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Report section where a dev names what it decided outside the ticket.
-/// Single source: [`relay_gate::cola::DECISIONES`], so the engine and the
-/// gate refuse with the same words.
-pub const DECISIONS: &str = relay_gate::cola::DECISIONES;
-
 /// One delivery under check.
 pub struct Delivery<'a> {
     /// The application repo.
