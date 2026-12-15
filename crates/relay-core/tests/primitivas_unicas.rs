@@ -335,7 +335,7 @@ fn no_create_dir_all_sobre_sesiones_fuera_de_la_primitiva() {
 
 /// ENTORNO-GIT-UNICO: production `git` spawns only through
 /// `relay_core::entorno::entorno_git` (owner: `relay-core/src/entorno.rs`),
-/// which pins the four hermetic git env vars. A raw git constructor
+/// which pins the hermetic git env vars. A raw git constructor
 /// outside the owner re-diverges the environment (the drift this ticket
 /// removes). Production lines only: `#[cfg(test)]` to end of file is out
 /// of scope, like the locks above.

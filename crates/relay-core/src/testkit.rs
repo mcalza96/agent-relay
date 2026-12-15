@@ -156,6 +156,7 @@ pub mod git {
             .arg("-C")
             .arg(repo)
             .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "fixture")
             .env("GIT_AUTHOR_EMAIL", "fixture@local")
             .env("GIT_COMMITTER_NAME", "fixture")
