@@ -421,13 +421,106 @@ fn sanitize_legacy_layout(profile: &Path, build: &Path, removed: &mut Vec<PathBu
     }
 }
 
+/// Absolute input paths from one make-style dep-info file: one
+/// `target: deps...` rule per (continuation-joined) line, `#` comments
+/// skipped, `\ ` unescaped. Build-output dep-info carries several rules per
+/// file (the `.d` file itself, the output, one empty rule per dep), so each
+/// line is split at its own colon — never the whole file at the first one.
+/// These are the files rustc read for that unit — sources and, via
+/// `include!()`, build-script outputs under some `out/` dir.
+fn dep_info_inputs(text: &str) -> Vec<PathBuf> {
+    const SPACE: char = '\u{0}';
+    // Join `\`-newline continuations first; escaped spaces become placeholders.
+    let mut joined = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            joined.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('\n') => {
+                chars.next();
+                joined.push(' ');
+            }
+            Some('\r') => {
+                chars.next();
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                joined.push(' ');
+            }
+            Some(' ') => {
+                chars.next();
+                joined.push(SPACE);
+            }
+            _ => joined.push(c),
+        }
+    }
+    let mut inputs = Vec::new();
+    for line in joined.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let deps = line.split_once(':').map(|(_, d)| d).unwrap_or("");
+        inputs.extend(
+            deps.split_whitespace()
+                .map(|p| p.replace(SPACE, " "))
+                .filter(|p| p.starts_with('/'))
+                .map(PathBuf::from),
+        );
+    }
+    inputs
+}
+
+/// Every absolute input cargo recorded under `profile` (`*.d` dep-info),
+/// or `None` when the profile carries no dep-info at all. A `None` reads as
+/// stale: with nothing recorded there is nothing proving the copy complete.
+fn recorded_inputs(profile: &Path) -> Option<Vec<PathBuf>> {
+    let mut stack = vec![profile.to_path_buf()];
+    let mut found = false;
+    let mut inputs = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "d") {
+                found = true;
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    return None;
+                };
+                inputs.extend(dep_info_inputs(&text));
+            }
+        }
+    }
+    found.then_some(inputs)
+}
+
+/// True when `profile` is a complete copy: every recorded input still
+/// exists, so every foreign absolute path still resolves and the next cargo
+/// builds exactly what the warm tree would. A recycled `target/` from an
+/// already-deleted gate fails here — that is the incident shape — and only
+/// then does the profile need the wipe below.
+fn profile_is_complete(profile: &Path) -> bool {
+    recorded_inputs(profile).is_some_and(|inputs| inputs.iter().all(|p| p.exists()))
+}
+
 /// Drop the unsafe half of a `target/` recycled from another tree
 /// (TARGET-SIN-RUTAS-AJENAS): build-script outputs embed the old tree's
 /// absolute path, and cargo trusts a fresh fingerprint without re-running
 /// the script — the next compile then dies with `couldn't find file ...
 /// out/bindgen.rs` on an already-deleted gate.
 ///
-/// For every package with a build-script run, removes the run's `out/` and
+/// Only incomplete profiles pay: when every recorded input still exists the
+/// copy builds exactly what the warm tree would, so it is kept as is (a
+/// full wipe costs a build-script cascade — libsqlite3-sys plus every
+/// reverse dep — measured at +85 % on a no-change rebuild). Otherwise, for
+/// every package with a build-script run, removes the run's `out/` and
 /// every fingerprint file of that package, so the script re-runs and its
 /// dependents recompile; rlibs and script-less packages stay warm. Warm
 /// slots need no call: the slot worktree keeps one stable path, so its
@@ -443,7 +536,7 @@ pub fn sanitize_recycled_target(target: &Path) -> Vec<PathBuf> {
     };
     for profile in profiles.flatten() {
         let profile = profile.path();
-        if !profile.is_dir() {
+        if !profile.is_dir() || profile_is_complete(&profile) {
             continue;
         }
         let build = profile.join("build");

@@ -205,11 +205,11 @@ fn glob_run_markers(target: &Path) -> Vec<PathBuf> {
 }
 
 /// A whole tree recycled from another path (`cp -R`, no mtime care): the
-/// fixture builds at A, its tree is copied to B, and B loses one
-/// build-script output while the fingerprints stay clean. `src/main.rs` is
-/// touched last-but-one so the binary must recompile while the script run
-/// stays fresh — exactly the incident shape.
-fn recycled_broken() -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
+/// fixture builds at A, its tree is copied to B, the old gate A is deleted,
+/// and B loses one build-script output while the fingerprints stay clean.
+/// `src/main.rs` is touched last-but-one so the binary must recompile while
+/// the script run stays fresh — exactly the incident shape.
+fn recycled_broken() -> (tempfile::TempDir, PathBuf) {
     let a = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(a.path().join("src")).unwrap();
     std::fs::write(a.path().join("Cargo.toml"), FIXTURE_MANIFEST).unwrap();
@@ -220,6 +220,8 @@ fn recycled_broken() -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
 
     let b = tempfile::tempdir().unwrap();
     cp_rec(a.path(), b.path());
+    // The old gate is gone: every recorded absolute path now dangles.
+    drop(a);
     // Drop one build-script output, keeping the fingerprints clean.
     let outs: Vec<PathBuf> = glob_outs(&b.path().join("target"));
     assert!(!outs.is_empty(), "the recycled target has outputs");
@@ -232,7 +234,7 @@ fn recycled_broken() -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
         touch(&f);
     }
     let dir = b.path().to_path_buf();
-    (a, b, dir)
+    (b, dir)
 }
 
 fn cp_rec(from: &Path, to: &Path) {
@@ -281,11 +283,10 @@ fn glob_outs(target: &Path) -> Vec<PathBuf> {
 }
 
 /// Without sanitize, the recycled target fails exactly like the incident:
-/// `couldn't find file ... out/bindgen.rs`. A stays alive so the copied
-/// fingerprints still resolve — the already-deleted gate of the report.
+/// `couldn't find file ... out/bindgen.rs` on the already-deleted gate.
 #[test]
 fn recycled_target_without_sanitize_fails_with_missing_bindgen() {
-    let (_a, _b, dir) = recycled_broken();
+    let (_b, dir) = recycled_broken();
     let (ok, output) = cargo(&dir, &["build"]);
     assert!(!ok, "the stale build-script state must fail, got: {output}");
     assert!(
@@ -298,7 +299,7 @@ fn recycled_target_without_sanitize_fails_with_missing_bindgen() {
 /// scripts re-run, `out/` comes back, no foreign path is trusted.
 #[test]
 fn sanitized_recycled_target_builds_and_passes_clippy() {
-    let (_a, _b, dir) = recycled_broken();
+    let (_b, dir) = recycled_broken();
     let started = Instant::now();
     let removed = sanitize_recycled_target(&dir.join("target"));
     assert!(!removed.is_empty(), "something foreign was dropped");
@@ -310,6 +311,42 @@ fn sanitized_recycled_target_builds_and_passes_clippy() {
     assert!(ok && output.contains("X=1"), "the binary runs: {output}");
     eprintln!(
         "recycled+sanitized build+clippy+run: {:.1}s",
+        started.elapsed().as_secs_f64()
+    );
+}
+
+/// A complete recycled copy (old tree alive, nothing missing) needs no
+/// wipe: every recorded path still resolves, so the copy builds exactly
+/// what the warm tree would — this is the fast path the ≤10 % criterion
+/// rests on.
+#[test]
+fn complete_recycled_target_builds_without_sanitize() {
+    let a = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(a.path().join("src")).unwrap();
+    std::fs::write(a.path().join("Cargo.toml"), FIXTURE_MANIFEST).unwrap();
+    std::fs::write(a.path().join("build.rs"), FIXTURE_BUILD).unwrap();
+    std::fs::write(a.path().join("src/main.rs"), FIXTURE_MAIN).unwrap();
+    let (ok, output) = cargo(a.path(), &["build"]);
+    assert!(ok, "the fixture builds at A: {output}");
+
+    let b = tempfile::tempdir().unwrap();
+    cp_rec(a.path(), b.path());
+    let dir = b.path().to_path_buf();
+    touch(&dir.join("src/main.rs"));
+
+    let removed = sanitize_recycled_target(&dir.join("target"));
+    assert!(
+        removed.is_empty(),
+        "a complete copy keeps its warmth, got {removed:?}"
+    );
+
+    let started = Instant::now();
+    let (ok, output) = cargo(&dir, &["build"]);
+    assert!(ok, "the complete copy rebuilds: {output}");
+    let (ok, output) = cargo(&dir, &["clippy", "--all-targets", "--", "-D", "warnings"]);
+    assert!(ok, "clippy passes on the complete copy: {output}");
+    eprintln!(
+        "complete recycled build+clippy (no wipe): {:.1}s",
         started.elapsed().as_secs_f64()
     );
 }
