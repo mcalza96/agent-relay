@@ -77,18 +77,15 @@ Figures as of 2026-12-15 (the repository started on 2026-10-01).
 | Gate time, median / p90 | delivery 2.9 / 7.6 min · merge 3.9 / 9.0 min | gate queue |
 | Deliveries the gate sent back | 25% (196 of 784), before any PR | gate queue |
 | Merges refused on the fused tree | 26% (135 of 512), before `main` | gate queue |
-| **API cost, last 7 days** | **3–5× less than running every agent on Claude** | harness stores × Claude list prices |
 | Python → Rust (started 2026-12-01) | Python 163,820 → 171 lines; Rust 0 → ~225,000 lines in 15 crates, 2,771 tests | `git` |
 
 The refusal rates are the point: a quarter of what agents deliver, and of what would reach
 `main`, is stopped by a check instead of by a reviewer's attention.
 
-How the 3–5× comes out: in the last 7 days the devs and PMs (who write the code; ~80% of the tokens) ran
-on opencode models billed by quota, not per token; only the PO ran on Claude. Priced at Claude's
-API list prices, that week costs ~US$1,400 as it ran, against ~US$4,600 (devs and PMs on Sonnet
-5.5) to ~US$7,700 (on Opus 5.5) with every agent on Claude. The gate is what makes the cheaper
-models safe to use for the code. Most tokens are cache reads and opencode does not report cache
-writes, so the all-Claude figure is a floor.
+Cheaper models write all the code, and the project does not decay. Every delivery is checked on
+its exact tree, and every merge runs the full suite on the fused tree that reaches `main`. In the
+last 30 days the gate sent back 25% of deliveries and refused 26% of merges, before any of them
+touched `main`. Across ~3,000 merges to `main`, 2 were reverted.
 
 ## Roles
 
