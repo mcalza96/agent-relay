@@ -445,6 +445,19 @@ pub fn reservar(base: &Connection, mailbox: &str, clave: &str) -> Result<(String
     Ok((id, true))
 }
 
+/// Whether a send key containing `fragment` was already reserved: the
+/// matching notice went out (the resend path returns `duplicated`), so the
+/// caller can skip recomputing it. Read-only. `fragment` must not contain
+/// LIKE wildcards; the low-disk key (`disco-bajo:<dia>`) never does.
+pub fn clave_contiene(base: &Connection, fragment: &str) -> Result<bool, Error> {
+    let n: i64 = base.query_row(
+        "SELECT COUNT(*) FROM buzon_claves WHERE clave LIKE '%' || ?1 || '%'",
+        [fragment],
+        |row| row.get(0),
+    )?;
+    Ok(n > 0)
+}
+
 /// Path of the retired per-mailbox outbox of `mailbox`.
 fn legacy_outbox_path(root: &std::path::Path, mailbox: &str) -> std::path::PathBuf {
     root.join(".relay").join(format!("{mailbox}.avisos.db"))

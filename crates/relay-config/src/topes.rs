@@ -73,6 +73,11 @@ pub struct Topes {
     pub barrido_intervalo_s: f64,
     pub kick_intervalo_s: f64,
     pub gate_disco_min_gb: f64,
+    /// Hours before an orphan build dir in temp goes (`tmp_huerfano_h`):
+    /// machine config key, default below. Renamed from the key so the
+    /// identifier stays English; serde keeps the wire name.
+    #[serde(rename = "tmp_huerfano_h")]
+    pub tmp_orphan_h: f64,
     pub relay_procesos_alarma: f64,
     pub pr_quieta_min: f64,
     /// Merged PRs shown per project in the panel efficiency block.
@@ -132,6 +137,7 @@ impl Default for Topes {
             barrido_intervalo_s: 120.0,
             kick_intervalo_s: 300.0,
             gate_disco_min_gb: 20.0,
+            tmp_orphan_h: 6.0,
             relay_procesos_alarma: 200.0,
             pr_quieta_min: 30.0,
             panel_prs_n: 10.0,
@@ -190,6 +196,7 @@ pub const CLAVES: &[&str] = &[
     "barrido_intervalo_s",
     "kick_intervalo_s",
     "gate_disco_min_gb",
+    "tmp_huerfano_h",
     "relay_procesos_alarma",
     "pr_quieta_min",
     "panel_prs_n",
@@ -273,6 +280,14 @@ impl<'de> Deserialize<'de> for Topes {
         tope!(mapa, salida, barrido_intervalo_s);
         tope!(mapa, salida, kick_intervalo_s);
         tope!(mapa, salida, gate_disco_min_gb);
+        // The field is renamed to English, so the macro's `stringify!`
+        // would look up the wrong key; this arm reads the wire key.
+        if let Some(valor) = mapa.remove("tmp_huerfano_h") {
+            match numero("tmp_huerfano_h", valor) {
+                Ok(n) => salida.tmp_orphan_h = n,
+                Err(motivo) => eprintln!("[bloqueo] {RUTA_TOPES}: {motivo}; rigen los defaults"),
+            }
+        }
         tope!(mapa, salida, relay_procesos_alarma);
         tope!(mapa, salida, pr_quieta_min);
         tope!(mapa, salida, panel_prs_n);
@@ -351,6 +366,15 @@ impl Serialize for Topes {
         campo!(barrido_intervalo_s);
         campo!(kick_intervalo_s);
         campo!(gate_disco_min_gb);
+        // Renamed field: emit under the config key, like the rest.
+        {
+            let v = self.tmp_orphan_h;
+            if v.fract() == 0.0 && v.abs() < 9.0e18 {
+                estado.serialize_field("tmp_huerfano_h", &(v as i64))?;
+            } else {
+                estado.serialize_field("tmp_huerfano_h", &v)?;
+            }
+        }
         campo!(relay_procesos_alarma);
         campo!(pr_quieta_min);
         campo!(panel_prs_n);

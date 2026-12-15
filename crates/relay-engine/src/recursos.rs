@@ -347,17 +347,15 @@ fn own_chain() -> Vec<u32> {
     chain
 }
 
-/// Pids with their cwd under `dir`.
-#[must_use]
-pub fn live_pids_under(dir: &Path) -> Vec<u32> {
+/// Pids with their cwd under `dir`, or `None` when the `lsof` probe itself
+/// fails (the caller keeps the dir: an unrunnable probe never frees).
+fn live_pids_bajo(dir: &Path) -> Option<Vec<u32>> {
     let top = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let chain = own_chain();
     let mut pid = 0u32;
     let mut rows: Vec<(u32, PathBuf)> = Vec::new();
-    for line in run("lsof", relay_avisos::limpieza::LSOF_CWD)
-        .unwrap_or_default()
-        .lines()
-    {
+    let salida = run("lsof", relay_avisos::limpieza::LSOF_CWD)?;
+    for line in salida.lines() {
         match (line.strip_prefix('p'), line.strip_prefix('n')) {
             (Some(id), _) => pid = id.parse().unwrap_or(0),
             (_, Some(cwd)) if pid != 0 && !chain.contains(&pid) => {
@@ -372,7 +370,13 @@ pub fn live_pids_under(dir: &Path) -> Vec<u32> {
     let mut pids: Vec<u32> = rows.into_iter().map(|(p, _)| p).collect();
     pids.sort_unstable();
     pids.dedup();
-    pids
+    Some(pids)
+}
+
+/// Pids with their cwd under `dir`.
+#[must_use]
+pub fn live_pids_under(dir: &Path) -> Vec<u32> {
+    live_pids_bajo(dir).unwrap_or_default()
 }
 
 /// Does `valor` name the same directory as `dir`? Canonical comparison
@@ -1248,6 +1252,216 @@ pub fn trim_build_caches(max_bytes: u64, candidates: Vec<CacheCandidate>) -> Vec
         ));
     }
     lines
+}
+
+/// Default age before an orphan build dir in temp goes, in hours.
+pub const TMP_ORPHAN_H_DEFAULT: f64 = 6.0;
+
+/// Machine threshold `[topes] tmp_huerfano_h` in the relay dir `casa`,
+/// else [`TMP_ORPHAN_H_DEFAULT`]. Zero and garbage fall back to the
+/// default: no threshold declared never means "sweep everything".
+#[must_use]
+pub fn tmp_orphan_h(casa: Option<&Path>) -> f64 {
+    casa.and_then(|d| relay_config::tope_maquina_en(d, "tmp_huerfano_h"))
+        .filter(|h| *h > 0.0)
+        .unwrap_or(TMP_ORPHAN_H_DEFAULT)
+}
+
+/// Temp names the flow owns and the orphan sweep never touches: the gate's
+/// `g-<pid>-*` trees (its own sweep retires the dead ones), `agent-relay-*`
+/// flow files and the gate python scratch dirs.
+fn is_flow_owned_tmp(name: &str) -> bool {
+    name.starts_with("g-")
+        || name.starts_with("agent-relay-")
+        || name.starts_with("relay-py-unittest-")
+}
+
+/// Whether `dir` is a build dir: it, or one of its direct children, holds
+/// the `CACHEDIR.TAG` marker cargo writes into every target dir (other
+/// toolchains write it too, so the rule never matches on names).
+fn is_build_dir(dir: &Path) -> bool {
+    if dir.join("CACHEDIR.TAG").is_file() {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries
+        .flatten()
+        .any(|e| e.path().join("CACHEDIR.TAG").is_file())
+}
+
+/// Mtime of `path` as epoch seconds; unreadable reads as zero (ancient:
+/// the age guard alone never keeps, the holder and marker guards do).
+fn mtime_of(path: &Path) -> f64 {
+    std::fs::symlink_metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// Newest mtime of `dir` and its direct children, as epoch seconds. The
+/// clock is shallow on purpose: a fresh file deep inside a dead tree must
+/// not rescue the tree, and a stale surface with churn underneath is not
+/// what this sweep judges.
+fn newest_shallow(dir: &Path) -> f64 {
+    let mut newest = mtime_of(dir);
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            newest = newest.max(mtime_of(&entry.path()));
+        }
+    }
+    newest
+}
+
+/// Pids with a file open under `dir` (`lsof +D` scoped to the dir), or
+/// `None` when the probe itself cannot run, so the caller keeps the dir
+/// (fail closed). This process's own chain never counts.
+///
+/// `+D` must lead the options, and its exit status is useless (this lsof
+/// answers 1 with correct output in hand): success is "it ran", failure is
+/// "it complained on stderr".
+fn open_pids_under(dir: &Path) -> Option<Vec<u32>> {
+    let out = Command::new("lsof")
+        .args(["+D", &dir.to_string_lossy(), "-b", "-w", "-Fpn"])
+        .output()
+        .ok()?;
+    if !String::from_utf8_lossy(&out.stderr).trim().is_empty() {
+        return None;
+    }
+    let chain = own_chain();
+    let mut pid = 0u32;
+    let mut pids = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        match (line.strip_prefix('p'), line.strip_prefix('n')) {
+            (Some(id), _) => pid = id.parse().unwrap_or(0),
+            (_, Some(_)) if pid != 0 && !chain.contains(&pid) => pids.push(pid),
+            _ => {}
+        }
+    }
+    pids.sort_unstable();
+    pids.dedup();
+    Some(pids)
+}
+
+/// Whether a process holds `dir`: its cwd sits under it, it has a file
+/// open under it, or it names the dir as its live `CARGO_TARGET_DIR` (a
+/// build writing there right now). Any unrunnable probe reads as held
+/// (fail closed).
+fn tmp_dir_held(dir: &Path) -> bool {
+    match live_pids_bajo(dir) {
+        None => return true,
+        Some(pids) if !pids.is_empty() => return true,
+        _ => {}
+    }
+    match open_pids_under(dir) {
+        None => return true,
+        Some(pids) if !pids.is_empty() => return true,
+        _ => {}
+    }
+    proceso_usa_cargo_target_dir(dir)
+}
+
+/// Orphan build-dir sweep over temp `roots` (TMP-HUERFANOS): a direct child
+/// holding `CACHEDIR.TAG` (itself or a direct child of it) goes whole when
+/// its newest shallow mtime is older than `threshold_hours` and no process
+/// holds it. Flow-owned names, live request ids and anything outside the
+/// roots' direct children are never touched. Returns one line per removal,
+/// with path and size; a failed removal is reported, never silent.
+#[must_use]
+pub fn sweep_tmp_orphans(
+    roots: &[PathBuf],
+    live_ids: &std::collections::HashSet<String>,
+    threshold_hours: f64,
+    now: f64,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for root in roots {
+        let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        let Ok(entries) = std::fs::read_dir(&canon_root) else {
+            continue;
+        };
+        let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        children.sort();
+        for child in children {
+            let Ok(meta) = std::fs::symlink_metadata(&child) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                continue;
+            }
+            // Never leave the root: the child must resolve to a direct
+            // child of it, so a swapped symlink cannot smuggle a target in.
+            let canon = std::fs::canonicalize(&child).unwrap_or_else(|_| child.clone());
+            if canon.parent() != Some(canon_root.as_path()) {
+                continue;
+            }
+            let name = canon
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if is_flow_owned_tmp(&name) {
+                continue;
+            }
+            if live_ids
+                .iter()
+                .any(|id| !id.is_empty() && name.contains(id))
+            {
+                continue;
+            }
+            if !is_build_dir(&canon) {
+                continue;
+            }
+            if now - newest_shallow(&canon) < threshold_hours * 3600.0 {
+                continue;
+            }
+            if tmp_dir_held(&canon) {
+                continue;
+            }
+            let bytes = dir_stats(&canon).0;
+            match std::fs::remove_dir_all(&canon) {
+                Ok(()) => lines.push(format!(
+                    "tmp-orphan {}: freed {bytes} bytes (older than {threshold_hours}h, no holder)",
+                    canon.display()
+                )),
+                Err(e) => lines.push(format!(
+                    "tmp-orphan {}: kept (remove failed: {e})",
+                    canon.display()
+                )),
+            }
+        }
+    }
+    lines
+}
+
+/// Daemon pass over the machine temp roots (TMP-HUERFANOS): the live
+/// request ids of every registered project guard their names, and the
+/// machine threshold guards the age. An unreadable receipt base stops the
+/// whole pass: unknown liveness keeps everything (fail closed).
+#[must_use]
+pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<String> {
+    let mut live_ids = std::collections::HashSet::new();
+    for (_, gestion) in projects {
+        let root = relay_config::raiz_inbox(Path::new(gestion));
+        let Ok(receipts) = receipts_by_id_legible(&root) else {
+            return Vec::new();
+        };
+        for (id, receipt) in &receipts {
+            if !is_terminal(text(receipt, "status")) {
+                live_ids.insert(id.clone());
+            }
+        }
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    sweep_tmp_orphans(
+        &relay_avisos::disco::temp_roots(),
+        &live_ids,
+        tmp_orphan_h(Some(casa)),
+        now,
+    )
 }
 
 /// Receipts by request id for the sweep.

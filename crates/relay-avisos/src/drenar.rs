@@ -89,6 +89,12 @@ pub trait Ejecutor {
     /// Free GB where `raiz` lives. Behind the trait so a test pass never
     /// reads the machine's disk (a full laptop turned unrelated tests red).
     fn libre_gb(&self, raiz: &Path) -> f64;
+    /// Extra dirs the low-disk notice sizes besides its own candidates
+    /// (the engine's build caches). Default: none, so test doubles pass
+    /// without one.
+    fn top_extras(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
     /// Where `ticket` stands (board, receipts, main), for the commitments
     /// owed on it. Without a reader nothing is done or in flight: the
     /// holder's quiet clock runs.
@@ -340,9 +346,17 @@ pub fn pasar(
     }
     let dia = cuando.get(..10).unwrap_or(&cuando);
     let libre = ejecutor.libre_gb(raiz);
-    if let Some((texto, clave)) = crate::disco::aviso(libre, crate::disco::minimo(), dia) {
-        let buzon = buzon_de("tecnica", "", ejecutor);
-        enviar(raiz, &buzon, &texto, &cuando, "", &clave, &mut reporte)?;
+    // The measuring (`du` over the home, worktrees, caches and temp) runs
+    // at most once per notice: a reserved `disco-bajo:<dia>` key means the
+    // notice already went out today, so the pass skips straight to the
+    // summary instead of re-sizing the disk every tick while it stays low.
+    if libre < crate::disco::minimo() && !crate::disco::ya_avisado(raiz, dia) {
+        if let Some((texto, clave)) =
+            crate::disco::aviso(libre, crate::disco::minimo(), dia, &ejecutor.top_extras())
+        {
+            let buzon = buzon_de("tecnica", "", ejecutor);
+            enviar(raiz, &buzon, &texto, &cuando, "", &clave, &mut reporte)?;
+        }
     }
     reporte.lineas.push(format!(
         "avisos: {} entregados, {} escalados, {} omitidos",
