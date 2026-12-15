@@ -31,7 +31,7 @@ fn repo_of(args: &[String]) -> Option<PathBuf> {
 
 /// `git rev-parse --show-toplevel` of the cwd; `None` outside a checkout.
 fn git_toplevel() -> Option<PathBuf> {
-    let out = std::process::Command::new("git")
+    let out = relay_core::entorno::entorno_git()
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .ok()?;

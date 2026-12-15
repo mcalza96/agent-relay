@@ -88,7 +88,7 @@ pub fn verificar(arbol: &Path) -> Result<String, String> {
 /// recorte: `Git::correr` recorta los blancos y rompería la igualdad con lo
 /// generado). `None` si ausente o si git falla.
 fn mostrar(project: &Path, commit: &str, ruta: &str) -> Option<String> {
-    let salida = std::process::Command::new("git")
+    let salida = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(project)
         .args(["show", &format!("{commit}:{ruta}")])
@@ -135,7 +135,7 @@ pub fn verificar_commit(project: &Path, commit: &str) -> Result<String, String> 
 
 /// The tree object of `.agent-relay/` at `commit`, or `None`.
 fn arbol_de(project: &Path, commit: &str) -> Option<String> {
-    let salida = std::process::Command::new("git")
+    let salida = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(project)
         .args([

@@ -46,7 +46,7 @@ fn hhmm(db: Option<&rusqlite::Connection>) -> String {
 
 /// `git log --since` of `repo`, one trimmed line per commit.
 fn commits(repo: &Path, minutos: f64) -> Vec<String> {
-    let out = std::process::Command::new("git")
+    let out = relay_core::entorno::entorno_git()
         .args([
             "-C",
             &repo.to_string_lossy(),

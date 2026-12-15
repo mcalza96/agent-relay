@@ -9,7 +9,6 @@
 #![forbid(unsafe_code)]
 
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::Value;
 
@@ -18,7 +17,7 @@ const INTEGRA: [&str; 3] = ["Revierte integra ", "Reintegra ", "Integra "];
 const FINALES: [&str; 2] = ["dropped", "closed"];
 
 fn git(project: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+    let out = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(project)
         .args(args)

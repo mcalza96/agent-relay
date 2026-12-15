@@ -110,7 +110,7 @@ pub fn rechazar(origen: Option<&str>, destino: Option<&str>) -> Option<String> {
 }
 
 fn head_de(directorio: &str) -> Option<String> {
-    let salida = std::process::Command::new("git")
+    let salida = relay_core::entorno::entorno_git()
         .args(["-C", directorio, "rev-parse", "HEAD"])
         .output()
         .ok()?;

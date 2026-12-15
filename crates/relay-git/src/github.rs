@@ -36,7 +36,7 @@ fn correr(repo: &str, args: &[&str]) -> Result<String, Error> {
 
 impl GitHub for GhCli {
     fn repo_visto(&self, repo: &str) -> Result<String, String> {
-        let salida = Command::new("git")
+        let salida = relay_core::entorno::entorno_git()
             .arg("-C")
             .arg(repo)
             .args(["config", "--get", "remote.origin.url"])
@@ -139,7 +139,7 @@ impl GitHub for GhCli {
 }
 
 fn origen_url(repo: &str) -> Option<String> {
-    let salida = Command::new("git")
+    let salida = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(repo)
         .args(["config", "--get", "remote.origin.url"])

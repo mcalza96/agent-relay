@@ -3,7 +3,6 @@
 //! the two semantic variants callers actually differed on.
 
 use std::path::Path;
-use std::process::Command;
 
 use crate::arbol::Git;
 use crate::Error;
@@ -90,7 +89,7 @@ pub fn ancestro_verified(
 /// [`ancestro`] variant over the real CLI with the exit-code split callers
 /// relied on: rc 0 yes, rc 1 no, anything else fails with git's stderr.
 pub fn ancestro_cli(repo: &Path, a: &str, b: &str) -> Result<bool, String> {
-    let out = Command::new("git")
+    let out = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(repo)
         .args(["merge-base", "--is-ancestor", a, b])

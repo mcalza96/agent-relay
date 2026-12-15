@@ -123,7 +123,7 @@ pub fn run(args: &[String]) -> i32 {
     );
     let (Ok(b), Ok(a), Ok(c)) = leidos else {
         eprintln!("relay fusionar-registro: no se lee un lado de la fusión");
-        let _ = std::process::Command::new("git")
+        let _ = relay_core::entorno::entorno_git()
             .args(["merge-file", ours, base, theirs])
             .output();
         return 1;
@@ -133,14 +133,14 @@ pub fn run(args: &[String]) -> i32 {
         .zip(lineas(&c))
         .map(|((x, y), z)| (x, y, z))
     else {
-        let _ = std::process::Command::new("git")
+        let _ = relay_core::entorno::entorno_git()
             .args(["merge-file", ours, base, theirs])
             .output();
         return 1;
     };
     let (texto, ok) = fusionar(&b, &a, &c, &lb, &la, &lc);
     if !ok {
-        let _ = std::process::Command::new("git")
+        let _ = relay_core::entorno::entorno_git()
             .args(["merge-file", ours, base, theirs])
             .output();
         return 1;

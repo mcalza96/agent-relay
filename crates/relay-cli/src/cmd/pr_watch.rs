@@ -12,7 +12,6 @@ use relay_notify::mailbox::token_delivered;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::Command;
 
 /// One output line per notice (what `scan` returned as a list).
 pub fn run(args: &[String]) -> i32 {
@@ -37,7 +36,7 @@ fn escanear(repo: &Path) -> Vec<String> {
 }
 
 fn barrer(repo: &Path, root: &Path) -> Result<Vec<String>, String> {
-    let origin = Command::new("git")
+    let origin = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(repo)
         .args(["config", "--get", "remote.origin.url"])

@@ -619,7 +619,7 @@ pub fn registrar(root: &Path, medicion: &Medicion) {
 #[must_use]
 pub fn archivos_cambiados(worktree: &Path, base: &str) -> Vec<String> {
     fn nombres(worktree: &Path, args: &[&str]) -> Vec<String> {
-        let salida = Command::new("git")
+        let salida = relay_core::entorno::entorno_git()
             .args(["-C", &worktree.to_string_lossy()])
             .args(args)
             .stdin(Stdio::null())
@@ -656,7 +656,7 @@ pub fn archivos_cambiados(worktree: &Path, base: &str) -> Vec<String> {
 /// (`git diff --numstat <args>`); a binary file counts 0, a git failure
 /// yields nothing (fail-open is the caller's job).
 fn conteos_numstat(worktree: &Path, args: &[&str]) -> Vec<(String, u64)> {
-    let salida = Command::new("git")
+    let salida = relay_core::entorno::entorno_git()
         .args(["-C", &worktree.to_string_lossy()])
         .args(args)
         .stdin(Stdio::null())
@@ -687,7 +687,7 @@ fn conteos_numstat(worktree: &Path, args: &[&str]) -> Vec<(String, u64)> {
 /// Untracked (not ignored) file names in `worktree`; empty on any git
 /// failure (fail-open is the caller's job).
 fn nombres_sin_seguir(worktree: &Path) -> Vec<String> {
-    let salida = Command::new("git")
+    let salida = relay_core::entorno::entorno_git()
         .args(["-C", &worktree.to_string_lossy()])
         .args(["ls-files", "--others", "--exclude-standard"])
         .stdin(Stdio::null())
