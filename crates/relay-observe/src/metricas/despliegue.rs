@@ -69,6 +69,58 @@ fn collect_window_models(
     }
 }
 
+/// Window cost of one role (PANEL-EFICIENCIA-PR): `(e+s, cache)` plus the
+/// sessions with at least one window row.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SumaRol {
+    /// Input plus output tokens in the window.
+    pub es: i64,
+    /// Cache tokens in the window.
+    pub cache: i64,
+    /// Sessions with at least one window row.
+    pub sesiones: usize,
+}
+
+/// PM/PO window sums over an explicit registry slice (PANEL-EFICIENCIA-PR):
+/// every entry of this harness sums its per-session window total (never the
+/// rows), grouped by role; entries of another harness come back as `ajenos`
+/// naming it. m4 and the panel PR block share it: one aggregation, never
+/// two.
+pub fn suma_pm_po(
+    registry: &[SesionRegistro],
+    lector: &LectorTokens,
+    inicio_s: f64,
+    fin_s: f64,
+) -> (SumaRol, SumaRol, BTreeSet<String>) {
+    let mut ajenos: BTreeSet<String> = BTreeSet::new();
+    let mut pm = SumaRol::default();
+    let mut po = SumaRol::default();
+    for entrada in registry {
+        if entrada.rol != "pm" && entrada.rol != "po" {
+            continue;
+        }
+        if entrada.harness != lector.harness {
+            ajenos.insert(entrada.harness.clone());
+            continue;
+        }
+        let Some((e, c, s)) = lector
+            .puerto
+            .totales_ventana(&entrada.sesion, inicio_s, fin_s)
+        else {
+            continue;
+        };
+        let suma = if entrada.rol == "pm" {
+            &mut pm
+        } else {
+            &mut po
+        };
+        suma.es += e + s;
+        suma.cache += c;
+        suma.sesiones += 1;
+    }
+    (pm, po, ajenos)
+}
+
 /// 4. Cost per merged PR by role (METRICAS-POR-PR): every role sums the same
 ///    store message rows the panel reads, through the port, inside the
 ///    window. Dev sessions of the PR's pedidos add input+output (cache
@@ -101,18 +153,7 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
         );
     };
     // Dev sessions per PR (same attribution as measure 2).
-    let mut sesiones: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
-    for e in &f.typed_events {
-        if e.kind != "Arrancado" {
-            continue;
-        }
-        let (Some(pr), Some(sid)) = (f.pr_de_pedido(&e.request), e.sesion.clone()) else {
-            continue;
-        };
-        if prs.contains(&pr) {
-            sesiones.entry(pr).or_default().insert(sid);
-        }
-    }
+    let sesiones = f.sesiones_dev_por_pr(&prs);
     // Every session must belong to the reader's harness (an empty record
     // names the owning store, like the sampler's port): another harness
     // without a reader answers `sin dato` naming it.
@@ -125,49 +166,23 @@ pub fn m4_costo(f: &Fuentes, v: &Ventana, lector: Option<LectorTokens>) -> Medid
             }
         }
     }
-    let mut foreign_pm_po: BTreeSet<String> = BTreeSet::new();
     let po_buzon = po_mailbox(&f.gestion);
     let registry = session_registry(&f.gestion, &po_buzon);
-    let readable: Vec<SesionRegistro> = registry
-        .iter()
-        .filter(|e| (e.rol == "pm" || e.rol == "po") && e.harness == lector.harness)
-        .cloned()
-        .collect();
-    for e in &registry {
-        if (e.rol == "pm" || e.rol == "po") && e.harness != lector.harness {
-            foreign_pm_po.insert(e.harness.clone());
-        }
-    }
     // PM/PO cost comes from the per-session window totals (never the
     // rows): one total per session of this harness, summed by role. Window
     // models collect alongside for the `sin tarifa` list below, through the
     // bounded model aggregate (never the rows).
     let (start, end) = (v.inicio.utc as f64, v.fin.utc as f64);
-    let mut pm = (0i64, 0i64);
-    let mut po = (0i64, 0i64);
-    let mut n_pm = 0usize;
-    let mut n_po = 0usize;
+    let (pm_suma, po_suma, foreign_pm_po) = suma_pm_po(&registry, &lector, start, end);
+    let (pm, po) = ((pm_suma.es, pm_suma.cache), (po_suma.es, po_suma.cache));
+    let (n_pm, n_po) = (pm_suma.sesiones, po_suma.sesiones);
     // Every named, countable model seen in the window: those without a
     // known tariff list by name below; unattributable rows never list.
     let mut vistos: BTreeSet<String> = BTreeSet::new();
-    for entrada in &readable {
-        let Some((e, c, s)) = lector.puerto.totales_ventana(&entrada.sesion, start, end) else {
-            continue;
-        };
-        match entrada.rol.as_str() {
-            "pm" => {
-                pm.0 += e + s;
-                pm.1 += c;
-                n_pm += 1;
-            }
-            "po" => {
-                po.0 += e + s;
-                po.1 += c;
-                n_po += 1;
-            }
-            _ => {}
+    for entrada in &registry {
+        if (entrada.rol == "pm" || entrada.rol == "po") && entrada.harness == lector.harness {
+            collect_window_models(&lector, &entrada.sesion, start, end, &mut vistos);
         }
-        collect_window_models(&lector, &entrada.sesion, start, end, &mut vistos);
     }
     ajenos.extend(foreign_pm_po);
     if !ajenos.is_empty() {
