@@ -1108,3 +1108,251 @@ pub fn registrar_alta(root: &Path, medicion: &MedicionAlta) {
     let _ = std::fs::create_dir_all(&dir);
     crate::consumidor::linea(&dir.join(super::tick::TICK_LOG), &linea);
 }
+
+/// Área del encargo (MAPA-AREA-EN-ENCARGO): el núcleo extrae del ticket
+/// los objetivos citados (rutas, módulos y símbolos entre backticks),
+/// corre `orient` sobre cada uno y agrega la sección `## Mapa del área`
+/// al prompt del encargo, con un tope de [`AREA_TOPE_LINEAS`] líneas.
+///
+/// Fuente: mcview dentro del binario de relay (decisión del dueño,
+/// 2026-12-13): el programa se nombra en [`AREA_PROGRAMA`], no en la
+/// config, igual para cualquier harness y cualquier usuario. No había
+/// puerto previo que reutilizar: el único executor es [`correr`],
+/// compartido con el mapa de lanzamiento. `twins` solo cuando el ticket
+/// crea código nuevo ([`crea_codigo`]).
+///
+/// Fallar abierto: sin mcview, con `orient` fallando o pasando
+/// [`AREA_TOPE_S`] segundos, el encargo sale sin mapa y con una línea
+/// que dice por qué. Nunca bloquea un lanzamiento. El mapa es guía, no
+/// alcance: la sección lo dice en una línea y ninguna regla rechaza
+/// tocar fuera del mapa.
+pub const AREA_PROGRAMA: &str = "mcview";
+
+/// Tope de líneas de la sección `## Mapa del área` (ticket).
+pub const AREA_TOPE_LINEAS: usize = 40;
+
+/// Tope del paso completo (todos los `orient` juntos) y de cada `orient`,
+/// en segundos (ticket: fallar abierto pasado este tiempo).
+pub const AREA_TOPE_S: u64 = 5;
+
+/// Objetivos citados que se orientan por encargo, como máximo (el tope
+/// de tiempo manda igual: lo que no alcanza queda fuera).
+const AREA_MAX_OBJETIVOS: usize = 8;
+
+/// La guía de una línea que abre la sección: el mapa no es alcance.
+const AREA_GUIA: &str = "El mapa es guía, no alcance: puedes tocar fuera de él.";
+
+/// Objetivos citados del ticket: tramos entre backticks sin espacios
+/// (rutas como `crates/m/a.rs`, módulos y símbolos como `mod::simbolo`
+/// o `registrar`), en orden de aparición y sin duplicados. Una frase
+/// citada con espacios no es un objetivo y queda fuera.
+#[must_use]
+pub fn objetivos_del_ticket(ticket: &str) -> Vec<String> {
+    let es_ruta_o_simbolo =
+        |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | ':' | '-' | '+' | '@');
+    let mut vistos = std::collections::BTreeSet::new();
+    let mut objetivos = Vec::new();
+    let mut resto = ticket;
+    while let Some(ini) = resto.find('`') {
+        let tras = &resto[ini + 1..];
+        let Some(fin) = tras.find('`') else { break };
+        let citado = tras[..fin].trim();
+        resto = &tras[fin + 1..];
+        if citado.is_empty()
+            || citado.len() > 160
+            || citado.contains(char::is_whitespace)
+            || !citado.chars().all(es_ruta_o_simbolo)
+        {
+            continue;
+        }
+        if vistos.insert(citado.to_string()) {
+            objetivos.push(citado.to_string());
+            if objetivos.len() >= AREA_MAX_OBJETIVOS {
+                break;
+            }
+        }
+    }
+    objetivos
+}
+
+/// Señales de que el ticket crea código nuevo (para pedir `twins`):
+/// palabras completas, sin distinguir mayúsculas. Heurística conocida:
+/// un «de nuevo» también dispara `twins`; solo agrega parecidos, no
+/// tumba nada.
+const CREA_SENALES: &[&str] = &[
+    "crea", "crear", "creado", "creada", "creados", "creadas", "nuevo", "nueva", "nuevos",
+    "nuevas", "agrega", "agregar", "añade", "añadir", "new",
+];
+
+/// Si el ticket crea código nuevo: entonces el `orient` pide `twins`,
+/// si no va con `--no-twins`.
+#[must_use]
+pub fn crea_codigo(ticket: &str) -> bool {
+    let minus = ticket.to_lowercase();
+    CREA_SENALES.iter().any(|s| {
+        minus
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|palabra| palabra == *s)
+    })
+}
+
+/// What one area-map attempt measured: the objectives cited, the chars
+/// kept (or why the map was omitted) and how long it took. Every launch
+/// with objectives logs one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MedicionArea {
+    /// Program the attempt names (`mcview`, salvo inyección de tests).
+    pub proveedor: String,
+    /// Cited objectives the attempt ran over.
+    pub objetivos: usize,
+    /// Map chars kept in the prompt (zero when no section at all).
+    pub chars: usize,
+    /// Why the map was omitted (`None` when everything asked for
+    /// arrived; a partly delivered map still names the first miss here).
+    pub motivo: Option<&'static str>,
+    /// Wall time of the whole attempt, in milliseconds.
+    pub ms: u128,
+}
+
+/// Argv de un `orient`: `twins` solo cuando el ticket crea código nuevo.
+fn argv_orient(objetivo: &str, twins: bool) -> Vec<String> {
+    let mut args = vec!["--orient".to_string(), objetivo.to_string()];
+    if !twins {
+        args.push("--no-twins".to_string());
+    }
+    args
+}
+
+/// Corta las líneas al tope con aviso en la última: la cabeza más
+/// `[mapa del área truncado: N de M líneas]`, todo dentro del tope.
+fn recortar_lineas(lineas: Vec<String>, tope: usize) -> Vec<String> {
+    if lineas.len() <= tope || tope == 0 {
+        return lineas;
+    }
+    let total = lineas.len();
+    let mut cortadas = lineas
+        .into_iter()
+        .take(tope.saturating_sub(1))
+        .collect::<Vec<_>>();
+    cortadas.push(format!(
+        "[mapa del área truncado: {} de {total} líneas]",
+        cortadas.len()
+    ));
+    cortadas
+}
+
+/// La sección `## Mapa del área` del encargo, o `None` (el prompt queda
+/// igual). `programa` es [`AREA_PROGRAMA`] en producción; el parámetro
+/// existe para que los tests inyecten un stub. `tope_total` acota el
+/// paso completo y cada `orient` por separado nunca pasa
+/// [`AREA_TOPE_S`].
+#[must_use]
+pub fn generar_area_con(
+    ticket: &str,
+    dir: &str,
+    programa: &str,
+    tope_total: Duration,
+    tope_lineas: usize,
+) -> (Option<String>, MedicionArea) {
+    let inicio = Instant::now();
+    let fin = |objetivos: usize, chars: usize, motivo: Option<&'static str>| MedicionArea {
+        proveedor: programa.to_string(),
+        objetivos,
+        chars,
+        motivo,
+        ms: inicio.elapsed().as_millis(),
+    };
+    let objetivos = objetivos_del_ticket(ticket);
+    if objetivos.is_empty() {
+        return (None, fin(0, 0, Some("sin-objetivos")));
+    }
+    let twins = crea_codigo(ticket);
+    let mut bloques: Vec<(String, String)> = Vec::new();
+    let mut motivo: Option<&'static str> = None;
+    for objetivo in &objetivos {
+        let Some(restante) = tope_total.checked_sub(inicio.elapsed()) else {
+            if motivo.is_none() {
+                motivo = Some("timeout");
+            }
+            break;
+        };
+        if restante.is_zero() {
+            if motivo.is_none() {
+                motivo = Some("timeout");
+            }
+            break;
+        }
+        let espera = restante.min(Duration::from_secs(AREA_TOPE_S));
+        match correr(programa, &argv_orient(objetivo, twins), dir, espera) {
+            Ok(salida) => {
+                let cuerpo: Vec<&str> = salida
+                    .lines()
+                    .map(str::trim_end)
+                    .filter(|l| !l.trim().is_empty())
+                    .collect();
+                if cuerpo.is_empty() {
+                    if motivo.is_none() {
+                        motivo = Some("vacio");
+                    }
+                    continue;
+                }
+                bloques.push((objetivo.clone(), cuerpo.join("\n")));
+            }
+            Err(m) => {
+                if motivo.is_none() {
+                    motivo = Some(m);
+                }
+            }
+        }
+    }
+    if bloques.is_empty() {
+        let causa = motivo.unwrap_or("vacio");
+        let linea = format!("Mapa del área omitido: motivo={causa}.");
+        let chars = linea.chars().count();
+        return (Some(linea), fin(objetivos.len(), chars, Some(causa)));
+    }
+    let mut lineas = vec![AREA_GUIA.to_string()];
+    for (objetivo, cuerpo) in &bloques {
+        lineas.push(format!("### `{objetivo}`"));
+        lineas.extend(cuerpo.lines().map(str::to_string));
+    }
+    let lineas = recortar_lineas(lineas, tope_lineas.max(2));
+    let seccion = lineas.join("\n");
+    let chars = seccion.chars().count();
+    (Some(seccion), fin(objetivos.len(), chars, motivo))
+}
+
+/// La sección `## Mapa del área` con el programa y los topes del ticket.
+#[must_use]
+pub fn generar_area(ticket: &str, dir: &str) -> (Option<String>, MedicionArea) {
+    generar_area_con(
+        ticket,
+        dir,
+        AREA_PROGRAMA,
+        Duration::from_secs(AREA_TOPE_S),
+        AREA_TOPE_LINEAS,
+    )
+}
+
+/// One line the launch log keeps per encargo area-map attempt:
+/// provider, cited objectives, chars kept and wall time (or why the map
+/// was omitted). Single line: the provider is restricted to filename
+/// characters.
+pub fn registrar_area(root: &Path, medicion: &MedicionArea) {
+    let proveedor = nombre_proveedor(&medicion.proveedor);
+    let linea = match (medicion.motivo, medicion.chars > 0) {
+        (None, _) => format!(
+            "mapa-area proveedor={proveedor} objetivos={} chars={} ms={}",
+            medicion.objetivos, medicion.chars, medicion.ms
+        ),
+        (Some(motivo), true) => format!(
+            "mapa-area proveedor={proveedor} objetivos={} chars={} motivo={motivo} ms={}",
+            medicion.objetivos, medicion.chars, medicion.ms
+        ),
+        (Some(motivo), false) => format!(
+            "mapa-area omitido proveedor={proveedor} objetivos={} motivo={motivo} ms={}",
+            medicion.objetivos, medicion.ms
+        ),
+    };
+    crate::consumidor::linea(&super::tick::qdir(root).join(super::tick::TICK_LOG), &linea);
+}

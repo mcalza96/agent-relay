@@ -21,6 +21,7 @@ fn the_dev_prompt_points_to_the_worktree_and_gestion_and_ends_with_entregar() {
         base: "abc",
         helper: "dw.py",
         mapa: None,
+        area: None,
         solo_lectura: None,
         devoluciones: &[],
     };

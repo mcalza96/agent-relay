@@ -20,6 +20,7 @@ fn contexto<'a>(gestion: &'a str, directorio: &'a str) -> Contexto<'a> {
         base: "abc",
         helper: "dw.py",
         mapa: None,
+        area: None,
         solo_lectura: None,
         devoluciones: &[],
     }

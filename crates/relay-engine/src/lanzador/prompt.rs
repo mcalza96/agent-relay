@@ -18,6 +18,10 @@ pub struct Contexto<'a> {
     pub helper: &'a str,
     /// Ready-made `## Mapa del código` body; `None` (or blank) adds nothing.
     pub mapa: Option<&'a str>,
+    /// Ready-made `## Mapa del área` body (MAPA-AREA-EN-ENCARGO: the
+    /// cited objectives oriented with mcview, or the one-line reason the
+    /// map was omitted); `None` (or blank) adds nothing.
+    pub area: Option<&'a str>,
     /// `Some(close command)` for a read-only ticket.
     pub solo_lectura: Option<&'a str>,
     /// Devoluciones vigentes del ticket que este lanzamiento corrige, de la
@@ -77,6 +81,10 @@ pub fn armar(crudo: &str, c: &Contexto) -> String {
     if let Some(mapa) = c.mapa.map(str::trim).filter(|m| !m.is_empty()) {
         texto.push_str("\n\n## Mapa del código\n");
         texto.push_str(mapa);
+    }
+    if let Some(area) = c.area.map(str::trim).filter(|a| !a.is_empty()) {
+        texto.push_str("\n\n## Mapa del área\n");
+        texto.push_str(area);
     }
     if !c.devoluciones.is_empty() {
         texto.push_str("\n\n## Devolución que corriges\n");
@@ -142,6 +150,7 @@ mod pruebas {
             base: "main",
             helper: "/s/bin/relay dev_worktree",
             mapa: None,
+            area: None,
             solo_lectura: None,
             devoluciones: &[],
         };
@@ -170,6 +179,7 @@ mod pruebas {
             base: "main",
             helper: "/s/bin/relay dev_worktree",
             mapa: None,
+            area: None,
             solo_lectura: None,
             devoluciones: &[],
         };
