@@ -89,6 +89,11 @@ fn flag_or_id_as_inbox_exits_2_and_creates_nothing() {
             "w",
         ][..],
         &["skill_al_dia", "G-1"][..],
+        &["lanzar", "G-1"][..],
+        &["lanzar", "--help"][..],
+        &[
+            "lanzar", "vigia", "G-1", "--sid", "s", "--pid", "1", "--salida", "f",
+        ][..],
         &["sesiones", "show", "G-1"][..],
         &["sesiones", "show", "--help"][..],
         &["sesiones", "migrate", "G-1"][..],
