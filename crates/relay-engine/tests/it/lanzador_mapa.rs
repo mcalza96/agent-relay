@@ -24,6 +24,7 @@ fn contexto<'a>(gestion: &'a str, directorio: &'a str, mapa: Option<&'a str>) ->
         helper: "dw.py",
         mapa,
         area: None,
+        puntos: None,
         solo_lectura: None,
         devoluciones: &[],
     }
