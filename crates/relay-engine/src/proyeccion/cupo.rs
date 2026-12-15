@@ -310,20 +310,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         lanzado_con_sesion(dir.path());
         let db = dir.path().join("opencode.db");
-        {
-            let base = rusqlite::Connection::open(&db).unwrap();
-            base.execute_batch(
-                "CREATE TABLE session_v2(id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, \
-                 time_archived INTEGER, time_busy INTEGER, time_idle INTEGER, model TEXT)",
-            )
-            .unwrap();
-            base.execute(
-                "INSERT INTO session_v2(id, title, time_archived, time_busy, time_idle) \
-                 VALUES('ses_b', 'dev B [B--PM-x--2]', NULL, 2, 1)",
-                [],
-            )
-            .unwrap();
-        }
+        crate::proyeccion::cupo_fixture::seed_busy_session(&db, "ses_b", "dev B [B--PM-x--2]");
         // Pasada con el `ps` anterior al lanzamiento: no cuenta.
         let antes = Opencode::en(db.clone()).con_procesos(Some(Vec::new()));
         assert_eq!(vivos_cuenta_con(dir.path(), Some(&antes)), 0);

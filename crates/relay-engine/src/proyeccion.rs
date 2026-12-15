@@ -11,6 +11,8 @@
 
 pub mod armar;
 pub mod cupo;
+#[cfg(test)]
+mod cupo_fixture;
 pub mod diffs;
 pub mod lineas;
 pub mod recibos;
