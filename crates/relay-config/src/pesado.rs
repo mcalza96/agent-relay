@@ -4,7 +4,7 @@
 //! `~/.agent-relay/shims/<digest>/` that runs `relay recursos slot`, and
 //! returns `PATH` with that directory first. Every process that already gets
 //! the project env (dev launch, gate) then takes a machine slot for heavy
-//! calls; the limit and the locks live in `relay_engine::ranuras`. Fails
+//! calls; the limit and the locks live in `relay_gate::ranuras`. Fails
 //! open: a program not on PATH or an unwritable shim leaves it unwrapped
 //! with one warning.
 

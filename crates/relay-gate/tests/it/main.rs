@@ -24,6 +24,7 @@ mod hash_paridad;
 mod junit;
 mod paso;
 mod python_runner;
+mod ranuras;
 mod ratchet;
 mod recursos_cache;
 mod recursos_pesados;

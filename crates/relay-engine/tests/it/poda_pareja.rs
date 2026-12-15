@@ -717,7 +717,7 @@ fn huerfano_sin_commit_propio_con_entrada_final_en_el_registro_es_barrido() -> R
 #[test]
 fn cache_compartida_con_titular_de_slot_vivo_no_se_toca() -> Result<(), String> {
     use relay_engine::lanzador::cupo_maquina::cache_candidates;
-    use relay_engine::ranuras::{dir_ranuras, take_slot};
+    use relay_gate::ranuras::{dir_ranuras, take_slot};
     let casa_slot = tempfile::tempdir().map_err(|e| e.to_string())?;
     let previo = std::env::var_os("HOME");
     std::env::set_var("HOME", casa_slot.path());
