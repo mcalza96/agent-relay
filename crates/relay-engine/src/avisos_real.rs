@@ -161,7 +161,6 @@ pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
     if std::env::var("SCRUM_TEST_REPO").is_ok_and(|v| !v.trim().is_empty()) {
         return;
     }
-    use std::os::unix::process::CommandExt;
     let mut mando = std::process::Command::new(exe);
     mando
         .arg("despertar")
@@ -170,7 +169,6 @@ pub fn despertar_buzon(exe: &Path, root: &Path, buzon: &str) {
         .current_dir(root)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .process_group(0);
+        .stderr(std::process::Stdio::null());
     let _ = relay_core::proceso::soltar(&mut mando);
 }
