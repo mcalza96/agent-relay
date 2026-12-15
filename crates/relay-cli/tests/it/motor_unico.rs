@@ -34,10 +34,11 @@ fn entorno(tmp: &Path) -> Vec<(String, String)> {
 }
 
 fn spawn(nombre: &str, args: &[&str], tmp: &Path, casa: &Path) -> Child {
+    let casa_s = casa.to_string_lossy().into_owned();
     let mut cmd = Command::new(binario());
     cmd.arg(nombre);
     cmd.args(args);
-    cmd.args(["--casa", &casa.to_string_lossy()]);
+    cmd.args(["--casa", casa_s.as_str()]);
     cmd.current_dir(tmp);
     cmd.env_clear();
     for (k, v) in entorno(tmp) {
