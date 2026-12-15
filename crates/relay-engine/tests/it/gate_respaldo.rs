@@ -116,7 +116,11 @@ impl Mundo {
         let inbox = gestion.join("inbox");
         std::fs::create_dir_all(&inbox).unwrap();
         std::fs::create_dir_all(repo.join(".agent-relay")).unwrap();
-        std::fs::write(repo.join(".agent-relay").join("proyecto.toml"), "motor = true\n").unwrap();
+        std::fs::write(
+            repo.join(".agent-relay").join("proyecto.toml"),
+            "motor = true\n",
+        )
+        .unwrap();
         // Fake `relay`: records its argv, so the test sees the wake
         // without running a real gate child.
         let relay = base.join("relay-falso");
@@ -146,7 +150,12 @@ impl Mundo {
             relay: self.relay.clone(),
             listadas: None,
         };
-        paso.pasar(&self.inbox, &self.repo.to_string_lossy(), AHORA, "2026-12-10T00:00:00Z");
+        paso.pasar(
+            &self.inbox,
+            &self.repo.to_string_lossy(),
+            AHORA,
+            "2026-12-10T00:00:00Z",
+        );
     }
 
     fn espero_marcador(&self) -> String {
@@ -188,7 +197,11 @@ fn motor_pass_spawns_no_process_for_an_empty_queue() {
         "no wake means no child on an empty queue"
     );
     assert!(
-        !mundo.gestion.join(".sesiones").join("gate-paso.log").is_file(),
+        !mundo
+            .gestion
+            .join(".sesiones")
+            .join("gate-paso.log")
+            .is_file(),
         "no wake attempt is even logged on an empty queue"
     );
 }
