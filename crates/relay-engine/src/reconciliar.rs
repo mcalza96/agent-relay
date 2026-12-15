@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet}; // R2+main: cache por pasad
 use std::path::{Path, PathBuf};
 
 use relay_core::GitHub;
+use relay_core::json::es_verdad;
 use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
 
@@ -102,7 +103,7 @@ pub trait Vista {
     /// The request is a retry of its ticket (`--retry`). Default: the
     /// receipt itself says so; production also reads the launch log.
     fn es_rework(&self, datos: &Value) -> bool {
-        es_verdad(datos.get("retry"))
+        datos.get("retry").is_some_and(es_verdad)
     }
 }
 
@@ -264,15 +265,6 @@ fn texto<'a>(datos: &'a Value, clave: &str) -> Option<&'a str> {
 
 fn abierto(datos: &Value) -> bool {
     matches!(texto(datos, "status"), Some("delivered" | "verified"))
-}
-
-/// A truthy receipt value: anything but null, false or blank.
-fn es_verdad(valor: Option<&Value>) -> bool {
-    match valor {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
-        Some(Value::String(s)) => !s.trim().is_empty(),
-        Some(_) => true,
-    }
 }
 
 /// Age order of a receipt: the `created` stamp when it parses, else 0, with
@@ -799,7 +791,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
     }
 
     fn es_rework(&self, datos: &Value) -> bool {
-        if es_verdad(datos.get("retry")) {
+        if datos.get("retry").is_some_and(es_verdad) {
             return true;
         }
         let id = texto(datos, "id").unwrap_or("");
@@ -811,7 +803,7 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
         };
         crate::proyeccion::recibos::leer_registro(&gestion.join("inbox"))
             .into_iter()
-            .any(|e| e.get("id").and_then(Value::as_str) == Some(id) && es_verdad(e.get("retry")))
+            .any(|e| e.get("id").and_then(Value::as_str) == Some(id) && e.get("retry").is_some_and(es_verdad))
     }
 
     fn entrega_verde(&self, datos: &Value) -> bool {
@@ -840,8 +832,8 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
 
     fn merge_en_cola(&self, datos: &Value) -> bool {
         let id = texto(datos, "id").unwrap_or("");
-        if es_verdad(datos.get("merge_queued"))
-            || es_verdad(datos.get("merge_encolado"))
+        if datos.get("merge_queued").is_some_and(es_verdad)
+            || datos.get("merge_encolado").is_some_and(es_verdad)
             || datos.get("merge").is_some_and(|m| !m.is_null())
         {
             return true;
