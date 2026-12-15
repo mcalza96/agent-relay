@@ -79,6 +79,98 @@ fn cada_s(args: &[String]) -> u64 {
     60
 }
 
+/// Usage of the command, printed by `--help`/`-h` (stdout, exit 0) and
+/// by unknown flags or subcommands (stderr, exit 2). Printing it never
+/// touches the casa: no lock, no start, no side effect.
+const USO: &str = "uso: relay motor [run] [tick] [instalar --seco] [--casa DIR]";
+
+/// First-argument dispatch, pure so tests pin it: only `Correr` and `Paso`
+/// touch the casa. Any dash flag other than help is a usage error, never a
+/// start (2026-12-15: `motor --help` ran a second motor for 5.5 h).
+#[derive(Debug, PartialEq)]
+enum Destino {
+    /// The loop: `run`, or no arguments (what launchd runs).
+    Correr,
+    /// One pass: `tick`.
+    Paso,
+    /// `instalar`.
+    Instalar,
+    /// `--help` / `-h`.
+    Ayuda,
+    /// Unknown flag or subcommand, with its exit code and detail.
+    Uso { codigo: i32, detalle: String },
+}
+
+fn destino(primero: Option<&str>) -> Destino {
+    match primero {
+        Some("tick") => Destino::Paso,
+        Some("instalar") => Destino::Instalar,
+        Some("run") | None => Destino::Correr,
+        Some("--help") | Some("-h") => Destino::Ayuda,
+        Some(flag) if flag.starts_with('-') => Destino::Uso {
+            codigo: 2,
+            detalle: format!("flag desconocido ({flag})"),
+        },
+        Some(otro) => Destino::Uso {
+            codigo: 2,
+            detalle: format!("subcomando desconocido ({otro})"),
+        },
+    }
+}
+
+/// Exclusive per-casa motor lock (`<casa>/motor.lock`), taken through the
+/// `relay-core` lock primitive. The open file lives as long as the guard,
+/// so the OS frees the lock when the process dies, even on crash.
+struct CandadoMotor {
+    _archivo: std::fs::File,
+}
+
+impl CandadoMotor {
+    /// Non-blocking take. `Err` names the live pid when another motor
+    /// already holds the casa.
+    fn tomar(casa: &Path) -> Result<Self, String> {
+        if let Err(e) = std::fs::create_dir_all(casa) {
+            return Err(format!(
+                "relay motor: no crea {} ({e})",
+                casa.display()
+            ));
+        }
+        let ruta = casa.join("motor.lock");
+        let mut archivo = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&ruta)
+            .map_err(|e| format!("relay motor: no abre {} ({e})", ruta.display()))?;
+        if relay_core::fs::try_acquire(&archivo).is_err() {
+            let pid = std::fs::read_to_string(&ruta)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let pid = if pid.is_empty() {
+                "desconocido".to_string()
+            } else {
+                pid
+            };
+            return Err(format!(
+                "relay motor: otro motor vive en {} (pid {pid})",
+                casa.display()
+            ));
+        }
+        // Claim the file with our pid so the next contender names us. The
+        // write races a contender's read (it may see the previous pid or an
+        // empty file); the lock itself never races.
+        let nuestro = std::process::id().to_string();
+        {
+            use std::io::{Seek as _, Write as _};
+            let _ = archivo.set_len(0);
+            let _ = archivo.seek(std::io::SeekFrom::Start(0));
+            let _ = archivo.write_all(nuestro.as_bytes());
+        }
+        Ok(Self { _archivo: archivo })
+    }
+}
+
 /// MAPA-PREPARAR §3: hourly review of every registered project's
 /// `[mapa] preparar` entries — a stat per entry on each tick, the
 /// initialization command only when one is missing and the last
@@ -107,9 +199,16 @@ fn preparar_mapa(casa: &Path) {
 
 /// Runs the subcommand; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
-    match args.first().map(String::as_str) {
-        Some("tick") => {
+    match destino(args.first().map(String::as_str)) {
+        Destino::Paso => {
             let casa = casa_de(&args[1..]);
+            let _candado = match CandadoMotor::tomar(&casa) {
+                Ok(candado) => candado,
+                Err(detalle) => {
+                    eprintln!("{detalle}");
+                    return 1;
+                }
+            };
             let ahora = relay_core::entorno::epoch_now();
             let fuente = fuente_paso(&casa);
             let mut buzon = Buzon;
@@ -152,7 +251,7 @@ pub fn run(args: &[String]) -> i32 {
             );
             0
         }
-        Some("instalar") => {
+        Destino::Instalar => {
             let resto = &args[1..];
             let casa = casa_de(resto);
             let binario = std::env::current_exe()
@@ -175,12 +274,14 @@ pub fn run(args: &[String]) -> i32 {
             }
             crate::motor_install::execute(&plan)
         }
-        Some("run") | None => correr(&casa_de(args), cada_s(args)),
-        Some(flag) if flag.starts_with('-') => correr(&casa_de(args), cada_s(args)),
-        Some(otro) => {
-            eprintln!("uso: relay motor [run] [tick] [instalar --seco] [--casa DIR]");
-            eprintln!("relay motor: subcomando desconocido ({otro})");
-            2
+        Destino::Correr => correr(&casa_de(args), cada_s(args)),
+        Destino::Ayuda => {
+            println!("{USO}");
+            0
+        }
+        Destino::Uso { codigo, detalle } => {
+            eprintln!("{USO}\nrelay motor: {detalle}");
+            codigo
         }
     }
 }
@@ -295,6 +396,16 @@ impl FuenteReposo for FuentePaso {
 
 /// The loop under launchd: self-update, one pass, sleep.
 fn correr(casa: &Path, cada: u64) -> i32 {
+    // One motor per casa: the open file below lives for the whole loop, so
+    // the OS frees the lock when this process dies, even on crash. A second
+    // `run` on the same casa exits here without one pass.
+    let _candado = match CandadoMotor::tomar(casa) {
+        Ok(candado) => candado,
+        Err(detalle) => {
+            eprintln!("{detalle}");
+            return 1;
+        }
+    };
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -407,6 +518,76 @@ mod pruebas_marca {
             relay_avisos::ruteo::marcado(ya),
             ya,
             "a marked text is kept"
+        );
+    }
+
+    /// Only `run` — or no arguments — starts the motor. Every dash flag,
+    /// including `--help` and `-h`, resolves away from the loop.
+    #[test]
+    fn only_run_or_no_args_starts_the_motor() {
+        assert_eq!(destino(None), Destino::Correr);
+        assert_eq!(destino(Some("run")), Destino::Correr);
+        assert_eq!(destino(Some("tick")), Destino::Paso);
+        assert_eq!(destino(Some("instalar")), Destino::Instalar);
+        assert_eq!(destino(Some("--help")), Destino::Ayuda);
+        assert_eq!(destino(Some("-h")), Destino::Ayuda);
+    }
+
+    /// The 2026-12-15 double motor: any flag used to start a motor. Now
+    /// every flag is a usage error (exit 2), never a start.
+    #[test]
+    fn no_flag_starts_the_motor() {
+        for flag in ["--casa", "--cada", "--seco", "--foo", "-x"] {
+            let Destino::Uso { codigo, .. } = destino(Some(flag)) else {
+                panic!("{flag} must not start the motor");
+            };
+            assert_eq!(codigo, 2, "{flag}");
+        }
+        let Destino::Uso { codigo, .. } = destino(Some("bogus")) else {
+            panic!("an unknown subcommand must not start the motor");
+        };
+        assert_eq!(codigo, 2);
+    }
+
+    /// The help text the `--help` path prints.
+    #[test]
+    fn usage_mentions_the_subcommands() {
+        assert!(USO.contains("run"), "{USO}");
+        assert!(USO.contains("tick"), "{USO}");
+        assert!(USO.contains("--casa"), "{USO}");
+    }
+
+    /// `--help` takes no lock and starts nothing: exit 0, and no
+    /// `motor.lock` appears in an existing casa.
+    #[test]
+    fn help_takes_no_lock_and_starts_nothing() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let casa = tmp.path().join("casa");
+        std::fs::create_dir_all(&casa).expect("casa dir");
+        let codigo = run(&["--help".to_string()]);
+        assert_eq!(codigo, 0);
+        assert!(
+            !casa.join("motor.lock").exists(),
+            "help must not take the lock"
+        );
+    }
+
+    /// One motor per casa: the second take fails naming the live pid, and
+    /// retakes once the first guard drops (the process died).
+    #[test]
+    fn second_take_fails_naming_the_live_pid() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let casa = tmp.path().join("casa");
+        let primero = CandadoMotor::tomar(&casa).expect("first take holds");
+        let pid = std::process::id().to_string();
+        let err = CandadoMotor::tomar(&casa).expect_err("second take fails");
+        assert!(err.contains(&pid), "names the live pid: {err}");
+        assert!(err.contains("otro motor vive"), "{err}");
+        assert!(casa.join("motor.lock").is_file());
+        drop(primero);
+        assert!(
+            CandadoMotor::tomar(&casa).is_ok(),
+            "retakes after the holder died"
         );
     }
 }

@@ -57,6 +57,7 @@ mod mapa_preparar;
 mod mapa_racha;
 mod mapa_uso;
 mod migrar_descartes_cli;
+mod motor_unico;
 mod nextest_tope;
 mod pr_watch_scan_cli;
 mod raiz_symlink;
