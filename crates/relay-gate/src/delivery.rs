@@ -214,13 +214,85 @@ pub struct PhasesRun {
     pub timings: Vec<(String, f64)>,
 }
 
+/// Whether a slot is already held above this run: a nested heavy command
+/// (or a nested gate) must not wait for a second slot.
+fn slot_already_held(env: &BTreeMap<String, String>, extra: &BTreeMap<String, String>) -> bool {
+    let marked = |v: Option<&String>| v.is_some_and(|v| !v.is_empty());
+    marked(env.get(crate::ranuras::HELD_ENV))
+        || marked(extra.get(crate::ranuras::HELD_ENV))
+        || std::env::var_os(crate::ranuras::HELD_ENV).is_some_and(|v| !v.is_empty())
+}
+
+/// Home the slot budget is read from: the `HOME` the phases inherit (so the
+/// held slot and the shims under the phases resolve the same slot dir),
+/// else the process home.
+fn slot_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    env.get("HOME")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(relay_core::entorno::casa)
+}
+
+/// Take one heavy slot as a gate waiter and hold it for the whole run.
+/// `None` when there is nothing to hold for (a slot already held above, no
+/// home to read the budget from) or the take itself fails. A wait longer
+/// than one probe is recorded in `output` with the same marker the shims
+/// print, so the gate log shows the wait once, before phase 1, and the
+/// slot accounting keeps counting it.
+fn hold_gate_slot(
+    env: &BTreeMap<String, String>,
+    extra: &BTreeMap<String, String>,
+    output: &mut String,
+) -> Option<crate::ranuras::Ranura> {
+    if slot_already_held(env, extra) {
+        return None;
+    }
+    let home = slot_home(env)?;
+    let dir = crate::ranuras::dir_ranuras(&home);
+    let limit = crate::ranuras::limite_maquina(&home);
+    let start = std::time::Instant::now();
+    let mut waited = false;
+    let mut announce = |_: usize| {
+        waited = true;
+    };
+    match crate::ranuras::take_slot_como(
+        &dir,
+        limit,
+        true,
+        std::time::Duration::from_millis(500),
+        &mut announce,
+    ) {
+        Ok(slot) => {
+            if waited {
+                output.push_str(&format!(
+                    "{}{:.1} s\n",
+                    relay_core::entorno::SLOT_WAIT_PREFIX,
+                    start.elapsed().as_secs_f64()
+                ));
+            }
+            Some(slot)
+        }
+        Err(e) => {
+            // Fail open like the shim: without a slot the phases fall back
+            // to one slot each instead of red-ing the gate.
+            output.push_str(&format!("relay: sin ranura ({e}); corre sin esperar\n"));
+            None
+        }
+    }
+}
+
 /// Run each phase with `sh -c` in `cwd`; stop at the first red and name it.
 ///
 /// Every phase gets the whole timeout, like the Python it ports.
 ///
-/// Every phase inherits [`relay_core::entorno::SLOT_GATE`]: the heavy
-/// command shims under it know their caller is a gate, and the slot queue
-/// serves them before any waiting dev command.
+/// The gate holds one heavy slot for the whole run: the slot is taken
+/// before phase 1 (as a gate waiter, keeping the GATE-PRIORIDAD-RANURA
+/// priority over waiting dev commands) and dropped after the last phase,
+/// the first red, or the timeout. Every phase inherits both
+/// [`relay_core::entorno::SLOT_GATE`] and [`crate::ranuras::HELD_ENV`]:
+/// the heavy command shims under a phase see a slot already held and run
+/// straight through instead of waiting for a second one. Both markers ride
+/// in `extra` because [`runner::ENTORNO_SUITE`] filters `env`.
 pub fn run_phases(
     phases: &[String],
     cwd: &Path,
@@ -236,6 +308,17 @@ pub fn run_phases(
     let mut extra_gate = extra.clone();
     extra_gate.insert(relay_core::entorno::SLOT_GATE.to_string(), "1".to_string());
     let mut output = String::new();
+    // One slot for the whole run (GATE-RANURA-UNICA): taken before phase 1
+    // and held through every phase. The guard drops the slot after the last
+    // phase, the first red, or the timeout.
+    let held = if phases.is_empty() {
+        None
+    } else {
+        hold_gate_slot(env, extra, &mut output)
+    };
+    if held.is_some() || slot_already_held(env, extra) {
+        extra_gate.insert(crate::ranuras::HELD_ENV.to_string(), "1".to_string());
+    }
     let mut code = 0;
     let mut signaled = false;
     let mut timings = Vec::new();

@@ -1,7 +1,7 @@
 //! RESOURCES-SLOTS criteria 1 and 3 over the slot locks.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use relay_engine::ranuras::{es_pesado, limite_maquina, take_slot, take_slot_como};
+use relay_gate::ranuras::{es_pesado, limite_maquina, take_slot, take_slot_como};
 use std::time::{Duration, Instant};
 
 fn prefijos(p: &[&str]) -> Vec<String> {
