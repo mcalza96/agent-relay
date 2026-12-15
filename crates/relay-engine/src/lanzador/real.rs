@@ -302,6 +302,11 @@ impl<G: Git> Mundo for Real<'_, G> {
         let (mapa, medicion) =
             super::mapa::generar(mapa_cfg.as_ref(), titulo, s(entry, "directory"), project);
         super::mapa::registrar(self.root, &medicion);
+        // MAPA-AREA-EN-ENCARGO: el encargo trae el mapa del área que cita
+        // el ticket (orient por objetivo citado, fail-open con motivo).
+        let (area, medicion_area) =
+            super::mapa::generar_area(s(entry, "_prompt_text"), s(entry, "directory"));
+        super::mapa::registrar_area(self.root, &medicion_area);
         // LANZAR-TRAE-DEVOLUCION: todo lanzamiento del ticket trae las
         // devoluciones vigentes (también sin `--retry`): la devolución
         // pertenece al ticket, no a la forma de lanzarlo. Lo ya integrado no
@@ -332,6 +337,7 @@ impl<G: Git> Mundo for Real<'_, G> {
                 base: s(entry, "base"),
                 helper: &helper,
                 mapa: mapa.as_deref(),
+                area: area.as_deref(),
                 solo_lectura: solo.then_some(cerrar.as_str()),
                 devoluciones: &vistas,
             },

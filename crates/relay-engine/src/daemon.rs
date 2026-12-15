@@ -303,7 +303,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     if relay_procesos > relay_umbral {
         if !tormenta_abierta(casa) {
             if let Some(primera) = validas.first() {
-                let po = relay_config::po_de_upper(&primera.repo);
+                let po = relay_config::po_que_mergea(&primera.repo);
                 let raiz = raiz_inbox(Path::new(&primera.gestion));
                 let ticket = format!("motor-{}", nombre_proyecto(&primera.repo));
                 avisos.avisar(
@@ -337,7 +337,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
         let nombre = nombre_proyecto(&entrada.repo);
         reporte.proyectos.push(nombre.clone());
         let estado = dir_estado(&entrada.gestion);
-        let po = relay_config::po_de_upper(&entrada.repo);
+        let po = relay_config::po_que_mergea(&entrada.repo);
         let raiz = raiz_inbox(Path::new(&entrada.gestion));
         let ticket = format!("motor-{nombre}");
         // 1-2. Silent-machine alarm first (over the *previous* heartbeat),
@@ -526,7 +526,7 @@ pub fn tick(cfg: Tick<'_>) -> ReporteTick {
     let _ = plazos.guardar(&casa.join(DIR_ESTADO).join("plazos.json"));
     guardar_json(&ultimo_path, &serde_json::json!({"ts": ahora}).to_string());
     if let (Some(primera), Some(paso)) = (validas.first(), legacy) {
-        let po = relay_config::po_de_upper(&primera.repo);
+        let po = relay_config::po_que_mergea(&primera.repo);
         let raiz = raiz_inbox(Path::new(&primera.gestion));
         let ticket = format!("motor-{}", nombre_proyecto(&primera.repo));
         let mut avisa = |evento: &str, texto: &str| {
