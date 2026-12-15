@@ -147,10 +147,13 @@ impl Mundo {
             .join(id);
         let rama = format!("dev/{id}");
         let dir_s = dir.to_string_lossy().to_string();
+        // From `origin/main`, not local `main`: an integrated push lands
+        // straight on the remote ref, so local `main` is stale afterwards
+        // and a second request branched from it would not fast-forward.
         correr(
             &self.app,
             "git",
-            &["worktree", "add", "-q", "-b", &rama, &dir_s, "main"],
+            &["worktree", "add", "-q", "-b", &rama, &dir_s, "origin/main"],
         )?;
         std::fs::write(dir.join("hecho.txt"), "x").map_err(|e| e.to_string())?;
         correr(&dir, "git", &["add", "hecho.txt"])?;
