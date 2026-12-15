@@ -974,7 +974,7 @@ fn a_delivery_over_a_caido_receipt_with_the_pedido_commit_lands_entregado() {
         filas.map(valor).collect()
     };
     assert_eq!(tipos, ["Lanzado", "Arrancado", "Caido", "Entregado"]);
-    let vigente = valor(valor(relay_log::proyeccion::leer(&base, &id)).ok_or("sin proyeccion"));
+    let vigente = opcion(valor(relay_log::proyeccion::leer(&base, &id)));
     assert_eq!(vigente.estado().nombre(), "Entregado");
     let recibo = opcion(valor(mostrar_recibo(&base, &raiz, &id)));
     assert_eq!(
