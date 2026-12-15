@@ -121,11 +121,7 @@ pub fn estado_ticket(ticket: &str, root: &Path) -> Option<String> {
             if celda.is_empty() {
                 continue;
             }
-            let primero: String = celda
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_lowercase();
+            let primero: String = celda.split_whitespace().next().unwrap_or("").to_lowercase();
             return Some(primero);
         }
     }
