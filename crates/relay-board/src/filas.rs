@@ -1,24 +1,15 @@
 //! STATUS row scan: the single walk over `epic-*/STATUS.md`.
 //!
-//! Ports `board/auto_close.py` (`TICKET_RE`, `CELDA`, `_celdas`,
-//! `ticket_de_pedido`) and the scan half of `board/status.py` (`filas`,
-//! `revisar`) plus `worktree/state.py::lane`.
+//! Ports `board/auto_close.py` (`TICKET_RE`, `CELDA`, `_celdas`; the ticket
+//! itself parses in `relay_rules::trailer::ticket_de_pedido`) and the scan
+//! half of `board/status.py` (`filas`, `revisar`) plus
+//! `worktree/state.py::lane`.
 //! Byte semantics match the Python: unescaped pipes split, `\|` survives
 //! inside the cell, short tables pad to four cells.
 
 use std::path::{Path, PathBuf};
 
 use relay_core::names::{board_state_of, BOARD_STATES};
-
-/// `auto_close.TICKET_RE`: the id is the prefix of a launch id before `--`.
-pub fn ticket_de_pedido(pedido_id: &str) -> Option<String> {
-    let ticket = pedido_id.split_once("--").map_or(pedido_id, |(t, _)| t);
-    if es_ticket(ticket) {
-        Some(ticket.to_string())
-    } else {
-        None
-    }
-}
 
 /// `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
 pub fn es_ticket(texto: &str) -> bool {
