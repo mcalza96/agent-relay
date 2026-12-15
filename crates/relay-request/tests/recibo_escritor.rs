@@ -78,6 +78,18 @@ fn moving_back_to_open_only_from_the_allowed_sources() {
         err,
         Err("transición lanzado → lanzado no permitida".to_string())
     );
+    // A `Caido` receipt never goes back to work directly: its return is
+    // the retry chain (`Reintentado`, a new attempt), so the gate
+    // write-back stays refused fail-closed (COMPROMISO-SIN-SALIDA).
+    let err = aplicar(
+        "p",
+        json!({"status": "sin_entrega"}),
+        &cambio(Some("lanzado"), json!({})),
+    );
+    assert_eq!(
+        err,
+        Err("transición sin_entrega → lanzado no permitida".to_string())
+    );
 }
 
 #[test]
