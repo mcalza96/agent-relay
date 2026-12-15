@@ -263,6 +263,7 @@
     "relay_procesos_alarma": 200,
     "stale_s": 43200,
     "ticket_p90_s": 0,
+    "tmp_huerfano_h": 6,
     "ventana_wake_s": 300,
     "vigia_corte_gracia_s": 300,
     "vigia_huella_mb": 2048,

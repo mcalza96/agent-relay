@@ -647,6 +647,7 @@
             "relay_procesos_alarma": 200,
             "stale_s": 43200,
             "ticket_p90_s": 0,
+            "tmp_huerfano_h": 6,
             "ventana_wake_s": 300,
             "vigia_corte_gracia_s": 300,
             "vigia_huella_mb": 2048,
@@ -1015,6 +1016,11 @@
           "format": "double",
           "type": "number"
         },
+        "tmp_huerfano_h": {
+          "description": "Hours before an orphan build dir in temp goes (`tmp_huerfano_h`):\nmachine config key, default below. Renamed from the key so the\nidentifier stays English; serde keeps the wire name.",
+          "format": "double",
+          "type": "number"
+        },
         "ventana_wake_s": {
           "format": "double",
           "type": "number"
@@ -1086,6 +1092,7 @@
         "barrido_intervalo_s",
         "kick_intervalo_s",
         "gate_disco_min_gb",
+        "tmp_huerfano_h",
         "relay_procesos_alarma",
         "pr_quieta_min",
         "panel_prs_n"

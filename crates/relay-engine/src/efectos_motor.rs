@@ -61,6 +61,28 @@ impl Ejecutor for EfectosMotor<'_> {
     fn libre_gb(&self, raiz: &std::path::Path) -> f64 {
         relay_avisos::disco::libre_gb(raiz)
     }
+    /// Build-cache dirs of every registered project: the low-disk notice
+    /// sizes them next to the home, the worktree roots and the temp roots
+    /// (TMP-HUERFANOS). Measured only when the notice fires (low disk),
+    /// so the registry walk never costs a healthy tick.
+    fn top_extras(&self) -> Vec<std::path::PathBuf> {
+        let casa = relay_core::entorno::agent_relay_dir();
+        let proyectos: Vec<(std::path::PathBuf, std::path::PathBuf)> =
+            crate::contexto::proyectos_registrados(casa.as_deref())
+                .into_iter()
+                .filter(|(_, g)| std::path::Path::new(g).is_dir())
+                .map(|(repo, gestion)| {
+                    (
+                        std::path::PathBuf::from(repo),
+                        std::path::PathBuf::from(gestion),
+                    )
+                })
+                .collect();
+        crate::lanzador::cupo_maquina::cache_candidates(&proyectos)
+            .into_iter()
+            .map(|c| c.dir)
+            .collect()
+    }
     fn despertar(&self, buzon: &str) {
         if let Ok(exe) = std::env::current_exe() {
             crate::avisos_real::despertar_buzon(&exe, self.raiz, buzon);
