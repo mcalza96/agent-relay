@@ -352,10 +352,6 @@ fn no_os_process_api_outside_proceso() {
             "setsid/pre_exec spawn plus SIGKILL; moves to detach/soltar/terminar_arbol in P2",
         ),
         // Raw signals and liveness probes: move to the owner in P2.
-        (
-            "relay-gate/src/cola_io.rs",
-            "raw SIGTERM kill; moves to senal_suave in P2",
-        ),
         // Non-signal `nix::` (`nix` stays proceso-only): P2 moves these off `nix`.
         // (empty: every file migrated)
         // `parent_id`/`getrusage` under the frozen cmd tree: P2, after RUTA-NO-ES-BUZON lands.
