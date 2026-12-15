@@ -761,17 +761,28 @@ fn known_failures(tree: &Path, file: Option<&str>) -> std::collections::BTreeSet
         .unwrap_or_default()
 }
 
-/// Read every declared JUnit of `tree`: (merged summary, warnings).
+/// Read every declared JUnit of `tree`: (merged summary, per-test detail,
+/// no-data reason, warnings). The detail keeps one row per case of every
+/// file, so the gate row can rank slow tests and spot flaky ones across
+/// runs. The reason names why a run without detail has none; it is `None`
+/// with data.
 pub(crate) fn read_junits(
     tree: &Path,
     declared: &[String],
     known_file: Option<&str>,
     gestion: &Path,
     limits: (f64, f64),
-) -> (Option<Summary>, Vec<String>) {
+) -> (
+    Option<Summary>,
+    Vec<crate::junit::TestDetail>,
+    Option<String>,
+    Vec<String>,
+) {
     let (test_max_s, failures_max) = limits;
     let known = known_failures(tree, known_file);
     let mut merged: Option<Summary> = None;
+    let mut detail = Vec::new();
+    let mut no_data: Vec<String> = Vec::new();
     let mut warnings = Vec::new();
     let mut run = BTreeMap::new();
     for relative in declared {
@@ -789,16 +800,66 @@ pub(crate) fn read_junits(
                 warnings.extend(junit_warnings(&summary, failures_max, test_max_s));
                 run.extend(timing);
                 merged = Some(crate::resumen::merge(merged, &summary));
+                let (cases, _) = crate::junit::read_details(&tree.join(relative));
+                detail = crate::resumen::merge_details(detail, &cases);
             }
-            Ok((None, notice, _)) => warnings.extend(notice),
-            Err(e) => warnings.push(e.to_string()),
+            Ok((None, notice, _)) => {
+                warnings.extend(notice.clone());
+                no_data.extend(notice);
+            }
+            Err(e) => {
+                warnings.push(e.to_string());
+                no_data.push(e.to_string());
+            }
         }
     }
     warnings.extend(times(gestion, &run));
     if merged.is_none() && warnings.is_empty() {
         warnings.push("junit declarado y no generado".to_string());
     }
-    (merged, warnings)
+    if merged.is_none() && no_data.is_empty() {
+        no_data.extend(warnings.clone());
+    }
+    let reason = if merged.is_none() || detail.is_empty() {
+        Some(no_data.into_iter().next().unwrap_or_else(|| {
+            "junit without test cases: counts only, no per-test data".to_string()
+        }))
+    } else {
+        None
+    };
+    (merged, detail, reason, warnings)
+}
+
+/// Time split and per-test detail of one gate run, in its own row.
+///
+/// `suite_s` sums the phase timings (the project's suite); `preparacion_s`
+/// is what the run cost outside the phases (merge, worktree setup, state
+/// install), floored at zero; the queue wait stays in `espera_s`. `pruebas`
+/// keeps one entry per test case. Without per-test data the row says
+/// `sin_dato` with the reason instead of guessing.
+fn record_test_split(
+    row: &mut Map<String, Value>,
+    run: &PhasesRun,
+    elapsed_s: f64,
+    detail: &[crate::junit::TestDetail],
+    no_data: Option<&String>,
+) {
+    let suite_s = (run.timings.iter().map(|(_, s)| s).sum::<f64>() * 100.0).round() / 100.0;
+    let preparacion_s = ((elapsed_s - suite_s).max(0.0) * 100.0).round() / 100.0;
+    row.insert("suite_s".to_string(), json!(suite_s));
+    row.insert("preparacion_s".to_string(), json!(preparacion_s));
+    if detail.is_empty() {
+        row.insert(
+            "sin_dato".to_string(),
+            Value::from(
+                no_data
+                    .cloned()
+                    .unwrap_or_else(|| "no per-test data".to_string()),
+            ),
+        );
+    } else if let Ok(pruebas) = serde_json::to_value(detail) {
+        row.insert("pruebas".to_string(), pruebas);
+    }
 }
 
 /// Save the run log next to the book; a red or timeout row cites it.
@@ -1251,6 +1312,10 @@ pub fn deliver(
         row.insert("tests".to_string(), Value::Null);
         row.insert("fallos".to_string(), json!([]));
         row.insert("motivo".to_string(), Value::from("sin gate_entrega"));
+        row.insert(
+            "sin_dato".to_string(),
+            Value::from("sin gate_entrega: the project declares no selection suite"),
+        );
         record(&req.gestion, &row)?;
         return Ok(Report {
             outcome: Outcome::Ok,
@@ -1302,10 +1367,13 @@ pub fn deliver(
     let crate::tree::Ran {
         mut run,
         summary,
+        detail,
+        no_data,
         warnings: warnings_run,
     } = crate::tree::run(&setup, git)?;
     let mut warnings: Vec<String> = cache_warnings.into_iter().chain(warnings_run).collect();
-    let elapsed = started.elapsed().as_secs_f64().round() as u64;
+    let elapsed_f64 = started.elapsed().as_secs_f64();
+    let elapsed = elapsed_f64.round() as u64;
     let names = crate::resumen::failure_names(summary.as_ref());
     let (result, outcome, _) = classify(
         &run,
@@ -1358,10 +1426,19 @@ pub fn deliver(
         "espera_ranuras_s".to_string(),
         json!(redondear_s(ranuras_s)),
     );
+    if !run.timings.is_empty() {
+        let timings: Map<String, Value> = run
+            .timings
+            .iter()
+            .map(|(k, v)| (k.clone(), json!(v)))
+            .collect();
+        row.insert("fases".to_string(), Value::Object(timings));
+    }
     if let Some(fusion) = &probado {
         // The tree tested is this fusion, not the bare tip (/).
         row.insert("fusion".to_string(), Value::from(fusion.clone()));
     }
+    record_test_split(&mut row, &run, elapsed_f64, &detail, no_data.as_ref());
     if matches!(settled.outcome, Outcome::NoResults { .. }) {
         row.insert("motivo".to_string(), Value::from("sin-resultados"));
     } else if result == "ok-incremental" && summary.as_ref().is_some_and(|s| s.tests == 0) {
@@ -1816,6 +1893,8 @@ pub fn full(
     let crate::tree::Ran {
         mut run,
         summary,
+        detail,
+        no_data,
         warnings: warnings_run,
     } = if in_place {
         crate::tree::in_place(&setup)?
@@ -1916,6 +1995,13 @@ pub fn full(
     if let Some(flaky) = summary.as_ref().map(|s| s.flaky).filter(|f| *f > 0) {
         row.insert("flaky".to_string(), json!(flaky));
     }
+    record_test_split(
+        &mut row,
+        &run,
+        started.elapsed().as_secs_f64(),
+        &detail,
+        no_data.as_ref(),
+    );
     fill(
         &mut row,
         (&run, summary.as_ref(), settled.names.clone(), &warnings),

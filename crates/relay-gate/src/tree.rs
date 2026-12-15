@@ -115,11 +115,14 @@ pub struct Setup {
     pub clean_junit: bool,
 }
 
-/// What a run in a tree leaves: the phases and the merged JUnit.
+/// What a run in a tree leaves: the phases, the merged JUnit and the
+/// per-test detail of every case the JUnit files carried.
 #[derive(Debug, Clone, Default)]
 pub struct Ran {
     pub run: PhasesRun,
     pub summary: Option<Summary>,
+    pub detail: Vec<crate::junit::TestDetail>,
+    pub no_data: Option<String>,
     pub warnings: Vec<String>,
 }
 
@@ -640,7 +643,7 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
         if run.code == 0 || setup.junit.iter().any(|j| tree.join(j).is_file()) {
             publish_state(&setup.project, &tree, &setup.state);
         }
-        let (summary, warnings) = crate::delivery::read_junits(
+        let (summary, detail, no_data, warnings) = crate::delivery::read_junits(
             &tree,
             &setup.junit,
             setup.known_failures.as_deref(),
@@ -650,6 +653,8 @@ pub fn run(setup: &Setup, git: &dyn Git) -> Result<Ran, Error> {
         Ok(Ran {
             run,
             summary,
+            detail,
+            no_data,
             warnings,
         })
     })();
@@ -681,7 +686,7 @@ pub fn in_place(setup: &Setup) -> Result<Ran, Error> {
     );
     let _ = std::fs::remove_dir_all(&base);
     let run = run?;
-    let (summary, warnings) = crate::delivery::read_junits(
+    let (summary, detail, no_data, warnings) = crate::delivery::read_junits(
         &setup.project,
         &setup.junit,
         setup.known_failures.as_deref(),
@@ -691,6 +696,8 @@ pub fn in_place(setup: &Setup) -> Result<Ran, Error> {
     Ok(Ran {
         run,
         summary,
+        detail,
+        no_data,
         warnings,
     })
 }

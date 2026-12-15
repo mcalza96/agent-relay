@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::junit::{Count, Summary};
+use crate::junit::{Count, Summary, TestDetail};
 
 /// Gap against the known-failures list: what grew and what got fixed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +67,17 @@ fn unir<T: Clone>(base: &[T], otro: &[T]) -> Vec<T> {
     let mut fuera = base.to_vec();
     fuera.extend(otro.iter().cloned());
     fuera
+}
+
+/// Join two per-test details: one run may declare several JUnit files, and
+/// the gate keeps every case of each. Sorted by id so the recorded row is
+/// deterministic.
+#[must_use]
+pub fn merge_details(base: Vec<TestDetail>, other: &[TestDetail]) -> Vec<TestDetail> {
+    let mut out = base;
+    out.extend(other.iter().cloned());
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
 }
 
 /// Join two summaries: counts add up, names concatenate.

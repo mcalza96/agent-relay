@@ -129,6 +129,24 @@
       },
       "type": "object"
     },
+    "GateTestsCfg": {
+      "additionalProperties": false,
+      "description": "`[gate_tests]`: thresholds of the per-test gate report. Absent, the\ndefaults rule: a new flaky test always notifies, a slow test notifies\nabove its share of the suite.",
+      "properties": {
+        "notify_flaky": {
+          "default": true,
+          "description": "A newly flaky test earns an `[encargo]` (true when absent).",
+          "type": "boolean"
+        },
+        "slow_share_percent": {
+          "default": 5.0,
+          "description": "Slow tests at or above this share of the suite time (%) earn an\n`[encargo]` (5.0 when absent).",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "HeavyResources": {
       "additionalProperties": false,
       "description": "`[resources.heavy]`: commands that take one of the machine's slots.\n\nEach entry is a program plus the argument prefix that makes it heavy\n(`\"cargo build\"`); a bare program makes every call heavy. The core puts a\nshim per program first on PATH; nothing here names a language.",
@@ -424,6 +442,17 @@
         "gate_sin": {
           "additionalProperties": true,
           "type": "object"
+        },
+        "gate_tests": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GateTestsCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`[gate_tests]`: thresholds of the per-test gate report; absent,\nthe defaults rule (new flaky test, slow test above 5 % of the suite)."
         },
         "gestion": {
           "type": [

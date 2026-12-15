@@ -8,6 +8,7 @@
 pub mod despliegue;
 pub mod fecha;
 pub mod fuentes;
+pub mod gate_tests;
 pub mod medidas;
 pub mod medir;
 pub mod mensajes;
@@ -127,6 +128,8 @@ pub struct Informe {
     pub ventana: Ventana,
     pub comando: String,
     pub medidas: Vec<Medida>,
+    /// Per-project gate report (time split, slow tests, flaky tests).
+    pub gate_tests: Vec<gate_tests::ProjectReport>,
 }
 
 impl Informe {
@@ -171,6 +174,7 @@ impl Informe {
                 "nombre": m.nombre, "valor": m.valor, "fuente": m.fuente,
                 "denominador": m.denominador, "desde": m.desde,
             })).collect::<Vec<_>>(),
+            "gate_tests": serde_json::to_value(&self.gate_tests).unwrap_or(Value::Null),
         })
     }
 }
@@ -200,12 +204,15 @@ pub fn medir(
     medidas.push(despliegue::m6_decisiones(&f, &ventana));
     medidas.push(medidas::m7_relaunches(&f, &ventana));
     medidas.push(m8);
+    let gate_tests = gate_tests::analyze(&f.gates, &ventana);
+    medidas.extend(gate_tests::measures(&gate_tests, &ventana));
     Informe {
         gestion: gestion.to_path_buf(),
         repo: f.repo.clone(),
         ventana,
         comando: format!("relay metricas {} --dias {dias}", gestion.display()),
         medidas,
+        gate_tests,
     }
 }
 
