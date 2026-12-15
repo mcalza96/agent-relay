@@ -480,7 +480,7 @@ impl Mundo for MundoReal {
             return None;
         }
         let git = |args: &[&str]| {
-            std::process::Command::new("git")
+            relay_core::entorno::entorno_git()
                 .current_dir(&dir)
                 .args(args)
                 .output()

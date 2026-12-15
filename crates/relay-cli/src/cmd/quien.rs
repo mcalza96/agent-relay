@@ -13,7 +13,7 @@ use std::path::Path;
 
 /// Git top level of `cwd`; `None` when it is not a repo checkout.
 fn tope_git(cwd: &str) -> Option<String> {
-    let salida = std::process::Command::new("git")
+    let salida = relay_core::entorno::entorno_git()
         .arg("-C")
         .arg(cwd)
         .args(["rev-parse", "--show-toplevel"])

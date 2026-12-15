@@ -769,7 +769,7 @@ impl Pulse {
             .as_ref()
             .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(GIT_EVERY_S));
         if stale {
-            let out = Command::new("git")
+            let out = relay_core::entorno::entorno_git()
                 .arg("-C")
                 .arg(&repo)
                 .args(["log", "--first-parent", "--format=%ct%x09%s", "origin/main"])
@@ -843,7 +843,7 @@ impl Pulse {
         if sha.is_empty() {
             return None;
         }
-        let out = Command::new("git")
+        let out = relay_core::entorno::entorno_git()
             .arg("-C")
             .arg(repo)
             .args(["diff", "--numstat", &format!("{sha}^1"), sha])

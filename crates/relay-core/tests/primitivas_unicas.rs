@@ -257,6 +257,53 @@ fn no_create_dir_all_sobre_sesiones_fuera_de_la_primitiva() {
     );
 }
 
+/// ENTORNO-GIT-UNICO: production `git` spawns only through
+/// `relay_core::entorno::entorno_git` (owner: `relay-core/src/entorno.rs`),
+/// which pins the four hermetic git env vars. A raw git constructor
+/// outside the owner re-diverges the environment (the drift this ticket
+/// removes). Production lines only: `#[cfg(test)]` to end of file is out
+/// of scope, like the locks above.
+#[test]
+fn no_raw_git_command_outside_entorno_git() {
+    const OWNER: &str = "relay-core/src/entorno.rs";
+    let root = workspace_root();
+    let mut files = vec![];
+    collect_rs(&root.join("crates"), &mut files);
+    assert!(!files.is_empty(), "no source files scanned");
+
+    let mut violations: Vec<String> = vec![];
+    for file in &files {
+        let rel = file
+            .strip_prefix(root.join("crates"))
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !rel.starts_with("relay-") || !rel.contains("/src/") || rel == OWNER {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).expect("read rs file");
+        for (i, line) in text.lines().enumerate() {
+            if line.contains("#[cfg(test)]") {
+                break;
+            }
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            if line.contains("Command::new(\"git\")") {
+                violations.push(format!(
+                    "{rel}:{}: raw git spawn outside entorno_git (use relay_core::entorno::entorno_git)",
+                    i + 1
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "spawn git only through entorno_git:\n{}",
+        violations.join("\n")
+    );
+}
+
 /// CONS-PRIMITIVAS (re-delivery): raw `std::env` HOME reads live only in
 /// `relay-core::entorno` (`casa()`); every other crate resolves the home
 /// through the owner (or the injected `Entorno` seam, whose `Sistema`
