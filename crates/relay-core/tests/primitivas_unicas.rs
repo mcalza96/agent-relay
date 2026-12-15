@@ -346,11 +346,7 @@ fn no_os_process_api_outside_proceso() {
     const OWNER: &str = "relay-core/src/proceso.rs";
     /// (file, why P2 still owns it).
     const EXCEPTIONS: &[(&str, &str)] = &[
-        // Detached spawns: move to `proceso::detach`/`soltar` in P2.
-        (
-            "relay-gate/src/runner.rs",
-            "setsid/pre_exec spawn plus SIGKILL; moves to detach/soltar/terminar_arbol in P2",
-        ),
+        // (empty: every spawn/signal/probe file migrated in P2)
         // Raw signals and liveness probes: move to the owner in P2.
         // Non-signal `nix::` (`nix` stays proceso-only): P2 moves these off `nix`.
         // (empty: every file migrated)
