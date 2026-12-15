@@ -100,7 +100,7 @@ pub fn arrancar(
         .stderr(err);
     // Windows bakes low priority into the spawn; Unix renices above.
     relay_core::dev_limits::apply_spawn_low_priority(&mut mando);
-    relay_core::dev_limits::detach(&mut mando);
+    relay_core::proceso::detach(&mut mando);
     let mut hijo = mando.spawn().map_err(|e| falla(e.to_string()))?;
     if let Err(nota) = relay_core::dev_limits::lower_child_priority(hijo.id()) {
         eprintln!("[aviso] dev keeps the launcher priority ({nota}); launching anyway");
