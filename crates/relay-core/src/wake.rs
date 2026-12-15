@@ -166,6 +166,7 @@ impl SleepHold for FileHold {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod pruebas {
     use super::*;
 
