@@ -122,11 +122,13 @@ pub fn run(args: &[String]) -> i32 {
                 relay: exe.clone(),
                 memoria: &mut memoria,
                 omitidos: 0,
+                listadas: None,
             };
             let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
             let mut reglas = relay_engine::motor_real::PasoMotor {
                 runner: &mut runner_motor,
                 relay: exe,
+                listadas: None,
             };
             let reporte = daemon::tick(Tick {
                 casa: &casa,
@@ -337,11 +339,13 @@ fn correr(casa: &Path, cada: u64) -> i32 {
                 relay: exe.clone(),
                 memoria: &mut memoria,
                 omitidos: 0,
+                listadas: None,
             };
             let mut runner_motor = relay_engine::legacy_pass::LiveRunner;
             let mut reglas = relay_engine::motor_real::PasoMotor {
                 runner: &mut runner_motor,
                 relay: exe.clone(),
+                listadas: None,
             };
             let inicio = std::time::Instant::now();
             let reporte = daemon::tick(Tick {

@@ -26,6 +26,7 @@ use relay_core::GitHub;
 use relay_git::{Git, GitCli};
 use serde_json::{json, Value};
 
+use crate::forja_memo::{ForjaMemo, ListadoForja};
 use crate::legacy_pass::ChildRunner;
 
 /// The only main ref that is read (the background fetch keeps it fresh).
@@ -633,6 +634,11 @@ pub struct VistaReal<'a, G: GitHub> {
     /// Gestion dir: the rework checks read its launch log, gate book and
     /// gate queue. Empty in tests (fail closed); production sets it.
     gestion: Option<PathBuf>,
+    /// Disk memo of closed/merged PRs of the gestion of this pass.
+    forja: RefCell<ForjaMemo>,
+    /// Open-PR listing of the pass, shared with the motor-rules step: one
+    /// listing per project per pass, never a second one per step.
+    listadas: std::rc::Rc<ListadoForja>,
 }
 
 impl<'a, G: GitHub> VistaReal<'a, G> {
@@ -642,13 +648,33 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
             gh,
             prs: RefCell::new(BTreeMap::new()),
             gestion: None,
+            forja: RefCell::new(ForjaMemo::vacio()),
+            listadas: ListadoForja::compartido(),
         }
     }
 
     /// Point the rework checks at the gestion of this pass.
     pub fn con_gestion(mut self, gestion: &Path) -> Self {
         self.gestion = Some(gestion.to_path_buf());
+        *self.forja.borrow_mut() = ForjaMemo::cargar(gestion);
         self
+    }
+
+    /// Share the pass's open-PR listing (set by the daemon tick so both
+    /// steps list once per project per pass).
+    pub fn con_listadas(mut self, listadas: std::rc::Rc<ListadoForja>) -> Self {
+        self.listadas = listadas;
+        self
+    }
+
+    /// Open-PR listing of the project, read once per pass and shared with
+    /// the motor-rules step instead of a second listing per step.
+    fn abiertas_de(&self, proyecto: &str) -> Option<Vec<relay_git::PullResumida>> {
+        self.listadas.de(proyecto, || {
+            relay_git::abiertas(self.gh, proyecto)
+                .ok()
+                .map(|(_, pulls)| pulls)
+        })
     }
 
     fn pr(&self, datos: &Value) -> Option<Value> {
@@ -657,7 +683,18 @@ impl<'a, G: GitHub> VistaReal<'a, G> {
         if let Some(pr) = self.prs.borrow().get(&clave) {
             return pr.clone();
         }
+        // Una PR que ya no está abierta se consultó una sola vez: su
+        // estado final sale del memo sin tocar la forja.
+        if let Some(recordada) = self.forja.borrow().final_pr(&clave.0, numero) {
+            self.prs.borrow_mut().insert(clave, Some(recordada.clone()));
+            return Some(recordada);
+        }
         let pr = pr_de_forja(self.gh, datos);
+        if let Some(cuerpo) = pr.as_ref().filter(|c| ForjaMemo::es_final(c)) {
+            self.forja
+                .borrow_mut()
+                .record_final(&clave.0, numero, cuerpo.clone());
+        }
         self.prs.borrow_mut().insert(clave, pr.clone());
         pr
     }
@@ -706,9 +743,9 @@ impl<G: GitHub> Vista for VistaReal<'_, G> {
 
     fn relevo(&self, datos: &Value, pr: u64, head: &str) -> Option<u64> {
         let proyecto = texto(datos, "project")?;
-        let (_, abiertas) = relay_git::abiertas(self.gh, proyecto).ok()?;
-        abiertas
-            .iter()
+        self.abiertas_de(proyecto)
+            .into_iter()
+            .flatten()
             .find(|p| p.numero != pr && p.head.as_str() == head)
             .map(|p| p.numero)
     }
@@ -938,6 +975,10 @@ pub trait Paso {
     fn evento(&self) -> &'static str {
         "motor-reconciliar"
     }
+    /// Share the pass's open-PR listing so both steps list once per
+    /// project per pass (the daemon tick calls it before `pasar`; a step
+    /// used alone lists on its own).
+    fn forja_compartida(&mut self, _lista: std::rc::Rc<ListadoForja>) {}
     /// One pass over `inbox` (gestion of `repo`), with effect counters.
     fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso;
 }
@@ -952,14 +993,27 @@ pub struct PasoReal<'a> {
     pub memoria: &'a mut MemoriaFallos,
     /// Effects skipped by [`MemoriaFallos`] on the last pass.
     pub omitidos: u32,
+    /// Open-PR listing shared with the motor-rules step of the same pass
+    /// (set by the daemon tick; a step used alone lists on its own).
+    pub listadas: Option<std::rc::Rc<ListadoForja>>,
 }
 
 impl Paso for PasoReal<'_> {
+    fn forja_compartida(&mut self, lista: std::rc::Rc<ListadoForja>) {
+        self.listadas = Some(lista);
+    }
+
     fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso {
         let gracia_min =
             relay_config::leer(Path::new(repo)).map_or(30.0, |cfg| cfg.topes.gracia_cierre_min);
         let gh = relay_git::GhCli;
-        let vista = VistaReal::new(&gh).con_gestion(inbox.parent().unwrap_or(inbox));
+        let vista = VistaReal::new(&gh)
+            .con_gestion(inbox.parent().unwrap_or(inbox))
+            .con_listadas(
+                self.listadas
+                    .clone()
+                    .unwrap_or_else(ListadoForja::compartido),
+            );
         let mut ejecutor = EjecutorReal {
             runner: &mut *self.runner,
             relay: self.relay.clone(),

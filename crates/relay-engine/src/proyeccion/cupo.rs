@@ -302,6 +302,38 @@ mod tests {
         );
     }
 
+    /// Lanzar un dev y contar en la pasada siguiente: sin la corrida en
+    /// el `ps` de la pasada el cupo no lo cuenta; con ella, sí.
+    #[test]
+    fn dev_lanzado_cuenta_en_la_pasada_siguiente() {
+        use relay_harness::sesion::Opencode;
+        let dir = tempfile::tempdir().unwrap();
+        lanzado_con_sesion(dir.path());
+        let db = dir.path().join("opencode.db");
+        {
+            let base = rusqlite::Connection::open(&db).unwrap();
+            base.execute_batch(
+                "CREATE TABLE session_v2(id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, \
+                 time_archived INTEGER, time_busy INTEGER, time_idle INTEGER, model TEXT)",
+            )
+            .unwrap();
+            base.execute(
+                "INSERT INTO session_v2(id, title, time_archived, time_busy, time_idle) \
+                 VALUES('ses_b', 'dev B [B--PM-x--2]', NULL, 2, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        // Pasada con el `ps` anterior al lanzamiento: no cuenta.
+        let antes = Opencode::en(db.clone()).con_procesos(Some(Vec::new()));
+        assert_eq!(vivos_cuenta_con(dir.path(), Some(&antes)), 0);
+        // Pasada siguiente al lanzamiento, ya con su corrida: cuenta.
+        let despues = Opencode::en(db).con_procesos(Some(vec![
+            "opencode run --title \"dev B [B--PM-x--2]\"".to_string(),
+        ]));
+        assert_eq!(vivos_cuenta_con(dir.path(), Some(&despues)), 1);
+    }
+
     #[test]
     fn a_delivered_request_frees_its_slot() {
         let dir = tempfile::tempdir().unwrap();

@@ -59,9 +59,16 @@ pub struct MundoReal<'a> {
     pub entradas: &'a BTreeMap<String, Value>,
     /// Event timestamp for the projection.
     pub cuando: String,
-    /// One open-PR listing per project per tick: every `pr_abierta`
-    /// answer comes from this set, never from a GET per PR.
-    abiertas: RefCell<BTreeMap<String, Option<BTreeSet<u64>>>>,
+    /// Open-PR listing of the pass, shared with the reconciliar step:
+    /// every `pr_abierta` answer and every `conversacion` re-read check
+    /// comes from this one listing per project per pass, never from a GET
+    /// per PR. The full listing (with `updated_at`) stays so
+    /// `conversacion` only re-reads a PR whose `updated_at` advanced.
+    listadas: std::rc::Rc<crate::forja_memo::ListadoForja>,
+    /// `(comments, commits)` read this tick, per `(project, pr)`.
+    conversaciones: RefCell<BTreeMap<(String, u64), (Value, Value)>>,
+    /// Disk memo of forge reads (`<gestion>/.relay/forja-memo.json`).
+    forja: RefCell<crate::forja_memo::ForjaMemo>,
     /// Gate event rows per project, read once per tick.
     gates: RefCell<BTreeMap<String, Option<Vec<Value>>>>,
     /// Signature rows: the `Firmada` events first
@@ -112,16 +119,27 @@ impl MundoReal<'_> {
 
     /// Open PR numbers of the project, listed once per tick.
     fn abiertas_de(&self, proyecto: &str) -> Option<BTreeSet<u64>> {
-        if let Some(v) = self.abiertas.borrow().get(proyecto) {
-            return v.clone();
-        }
-        let lista = relay_git::abiertas(&relay_git::GhCli, proyecto)
-            .ok()
-            .map(|(_, pulls)| pulls.into_iter().map(|p| p.numero).collect());
-        self.abiertas
-            .borrow_mut()
-            .insert(proyecto.to_string(), lista.clone());
-        lista
+        self.listadas_de(proyecto)
+            .map(|v| v.into_iter().map(|p| p.numero).collect())
+    }
+
+    /// Full open-PR listing of the project, read once per pass and
+    /// shared with the reconciliar step through [`ListadoForja`].
+    fn listadas_de(&self, proyecto: &str) -> Option<Vec<relay_git::PullResumida>> {
+        self.listadas.de(proyecto, || {
+            relay_git::abiertas(&relay_git::GhCli, proyecto)
+                .ok()
+                .map(|(_, pulls)| pulls)
+        })
+    }
+
+    /// `updated_at` of an open PR, from the listing of this tick.
+    fn actualizada_de(&self, proyecto: &str, pr: u64) -> Option<String> {
+        self.listadas_de(proyecto).and_then(|v| {
+            v.into_iter()
+                .find(|p| p.numero == pr)
+                .map(|p| p.actualizada)
+        })
     }
 
     /// Gate event rows of the project, read once per tick.
@@ -383,7 +401,7 @@ fn filas_lanzables(inbox: &Path, ahora: f64, cuando: &str) -> Vec<crate::lanzabl
         registros_linea: None,
         estados: None,
     };
-    let diffs = crate::proyeccion::CacheDiffs::default();
+    let diffs = crate::proyeccion::CacheDiffs::persistente(&gestion);
     crate::lanzables::evaluar(&crate::proyeccion::leer(&entrada, &diffs))
 }
 
@@ -475,14 +493,38 @@ impl Mundo for MundoReal<'_> {
     }
 
     fn conversacion(&self, proyecto: &str, nombre: &str, pr: u64) -> Result<(Value, Value), Falla> {
+        let clave = (proyecto.to_string(), pr);
+        if let Some(par) = self.conversaciones.borrow().get(&clave) {
+            return Ok(par.clone());
+        }
+        // GitHub por cambios: solo relee cuando su `updated_at` avanzó
+        // desde lo guardado; sin `updated_at` relee siempre.
+        let actualizada = self.actualizada_de(proyecto, pr).unwrap_or_default();
+        if !actualizada.is_empty() {
+            if let Some(par) = self.forja.borrow().conversacion(proyecto, pr, &actualizada) {
+                self.conversaciones.borrow_mut().insert(clave, par.clone());
+                return Ok(par);
+            }
+        }
         let leer = |ruta: String| -> Result<Value, Falla> {
             let crudo = relay_git::GhCli.api(proyecto, &ruta).map_err(falla_forja)?;
             serde_json::from_str(&crudo).map_err(|e| Falla::Error(e.to_string()))
         };
-        Ok((
+        let par = (
             leer(format!("repos/{nombre}/issues/{pr}/comments?per_page=100"))?,
             leer(format!("repos/{nombre}/pulls/{pr}/commits?per_page=100"))?,
-        ))
+        );
+        if !actualizada.is_empty() {
+            self.forja.borrow_mut().record_conversacion(
+                proyecto,
+                pr,
+                &actualizada,
+                par.0.clone(),
+                par.1.clone(),
+            );
+        }
+        self.conversaciones.borrow_mut().insert(clave, par.clone());
+        Ok(par)
     }
 
     fn pr_abierta(&self, proyecto: &str, pr: u64) -> Option<bool> {
@@ -936,11 +978,18 @@ pub fn entradas_unicas(registro: &[Value]) -> BTreeMap<String, Value> {
 pub struct PasoMotor<'a> {
     pub runner: &'a mut dyn ChildRunner,
     pub relay: PathBuf,
+    /// Open-PR listing shared with the reconciliar step of the same pass
+    /// (set by the daemon tick; a step used alone lists on its own).
+    pub listadas: Option<std::rc::Rc<crate::forja_memo::ListadoForja>>,
 }
 
 impl Paso for PasoMotor<'_> {
     fn evento(&self) -> &'static str {
         "motor-avanzar"
+    }
+
+    fn forja_compartida(&mut self, lista: std::rc::Rc<crate::forja_memo::ListadoForja>) {
+        self.listadas = Some(lista);
     }
 
     fn pasar(&mut self, inbox: &Path, repo: &str, ahora: f64, cuando: &str) -> SalidaPaso {
@@ -997,7 +1046,12 @@ impl Paso for PasoMotor<'_> {
             inbox: inbox.to_path_buf(),
             entradas: &entradas,
             cuando: cuando.to_string(),
-            abiertas: RefCell::new(BTreeMap::new()),
+            listadas: self
+                .listadas
+                .clone()
+                .unwrap_or_else(crate::forja_memo::ListadoForja::compartido),
+            conversaciones: RefCell::new(BTreeMap::new()),
+            forja: RefCell::new(crate::forja_memo::ForjaMemo::cargar(&gestion)),
             gates: RefCell::new(BTreeMap::new()),
             firmas_cache: RefCell::new(None),
             tope_quieta: RefCell::new(BTreeMap::new()),

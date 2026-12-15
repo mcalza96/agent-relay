@@ -492,11 +492,90 @@ pub fn activas_opencode(binario: &str) -> Option<Vec<String>> {
     })
 }
 
+/// Process-wide cache of the live-run `ps` reading: one spawn per
+/// window at most, however many ports the pass builds, and a fresh read
+/// right after a launch ([`invalidar_corridas`]).
+static CACHE: std::sync::Mutex<Option<CorridasCache>> = std::sync::Mutex::new(None);
+
 /// Command lines of the live `opencode run` processes; `None` when `ps`
 /// cannot answer (then no busy session is judged orphaned). Public so the
 /// panel runs it once per refresh and shares the lines across projects
 /// instead of spawning one `ps` per project.
+///
+/// The motor pass asks through [`Opencode::del_entorno`], once per port it
+/// builds; the process-wide cache below turns those into a single `ps` per
+/// [`CORRIDAS_TTL`] window (MOTOR-PASADA-BARATA §4). A launch drops the
+/// cached reading ([`invalidar_corridas`]) so the next pass counts the new
+/// dev instead of waiting out the window.
 pub fn corridas_vivas() -> Option<Vec<String>> {
+    let mut guardia = CACHE.lock().ok()?;
+    let cache = guardia.get_or_insert_with(CorridasCache::nuevo);
+    cache.vivas(&corridas_de_ps)
+}
+
+/// Drop the cached `ps` reading: the next [`corridas_vivas`] spawns
+/// again. Call after launching a dev so the next pass counts it in the
+/// machine quota instead of reusing a reading from before the launch.
+pub fn invalidar_corridas() {
+    if let Ok(mut guardia) = CACHE.lock() {
+        *guardia = None;
+    }
+}
+
+/// Freshness window of the shared `ps` reading: one spawn per window at
+/// most, however many ports the pass builds.
+pub const CORRIDAS_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// One `ps` per window: the first `vivas` call spawns, later calls in the
+/// window share its lines. The runner is injected so tests count spawns.
+pub struct CorridasCache {
+    ttl: std::time::Duration,
+    cuando: Option<std::time::Instant>,
+    lineas: Option<Vec<String>>,
+}
+
+impl CorridasCache {
+    /// Empty cache with the production window.
+    pub fn nuevo() -> Self {
+        CorridasCache {
+            ttl: CORRIDAS_TTL,
+            cuando: None,
+            lineas: None,
+        }
+    }
+
+    /// Empty cache with a custom window (tests).
+    pub fn con_ttl(ttl: std::time::Duration) -> Self {
+        CorridasCache {
+            ttl,
+            cuando: None,
+            lineas: None,
+        }
+    }
+
+    /// Live command lines, spawning at most once per window.
+    pub fn vivas(&mut self, runner: &dyn Fn() -> Option<Vec<String>>) -> Option<Vec<String>> {
+        if let (Some(cuando), Some(lineas)) = (self.cuando, self.lineas.clone()) {
+            if cuando.elapsed() < self.ttl {
+                return Some(lineas);
+            }
+        }
+        let lineas = runner()?;
+        self.cuando = Some(std::time::Instant::now());
+        self.lineas = Some(lineas.clone());
+        Some(lineas)
+    }
+
+    /// Drop the cached reading: the next [`CorridasCache::vivas`] spawns
+    /// again. The launch path calls it after starting a dev so the next
+    /// pass counts the new run instead of reusing a stale window.
+    pub fn invalidar(&mut self) {
+        self.cuando = None;
+        self.lineas = None;
+    }
+}
+
+fn corridas_de_ps() -> Option<Vec<String>> {
     let out = std::process::Command::new("ps")
         .args(["-Ao", "args="])
         .stdin(std::process::Stdio::null())
@@ -654,5 +733,63 @@ impl Opencode {
         let proveedor = valor.get("providerID")?.as_str()?;
         let id = valor.get("id")?.as_str()?;
         Some(format!("{proveedor}/{id}"))
+    }
+}
+
+#[cfg(test)]
+mod tests_corridas {
+    #![allow(clippy::unwrap_used)]
+    use super::{CorridasCache, CORRIDAS_TTL};
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    #[test]
+    fn una_ventana_hace_un_solo_ps() {
+        let llamadas = Cell::new(0_u32);
+        let runner = || {
+            llamadas.set(llamadas.get() + 1);
+            Some(vec!["opencode run --title [x]".to_string()])
+        };
+        let mut cache = CorridasCache::con_ttl(CORRIDAS_TTL);
+        assert!(cache.vivas(&runner).is_some());
+        assert!(cache.vivas(&runner).is_some());
+        assert!(cache.vivas(&runner).is_some());
+        assert_eq!(llamadas.get(), 1, "tres lecturas en la ventana: un solo ps");
+    }
+
+    #[test]
+    fn ventana_vencida_vuelve_a_preguntar() {
+        let llamadas = Cell::new(0_u32);
+        let runner = || {
+            llamadas.set(llamadas.get() + 1);
+            Some(Vec::new())
+        };
+        let mut cache = CorridasCache::con_ttl(Duration::ZERO);
+        assert!(cache.vivas(&runner).is_some());
+        assert!(cache.vivas(&runner).is_some());
+        assert_eq!(llamadas.get(), 2, "ttl cero: cada lectura pregunta");
+    }
+
+    #[test]
+    fn invalidar_tras_lanzar_hace_que_la_pasada_siguiente_cuente_al_dev() {
+        let corrida_nueva = "opencode run --title \"dev NUEVO [NUEVO--PM-x--1]\"";
+        let llamadas = Cell::new(0_u32);
+        let mut cache = CorridasCache::con_ttl(CORRIDAS_TTL);
+        // Pasada sin el dev: `ps` no lo trae y queda cacheado.
+        let vivas = cache.vivas(&|| {
+            llamadas.set(llamadas.get() + 1);
+            Some(Vec::new())
+        });
+        assert_eq!(vivas, Some(Vec::new()));
+        assert_eq!(llamadas.get(), 1);
+        // El lanzamiento invalida: la pasada siguiente vuelve a `ps` y
+        // ya ve la corrida del dev recién lanzado.
+        cache.invalidar();
+        let vivas = cache.vivas(&|| {
+            llamadas.set(llamadas.get() + 1);
+            Some(vec![corrida_nueva.to_string()])
+        });
+        assert_eq!(vivas, Some(vec![corrida_nueva.to_string()]));
+        assert_eq!(llamadas.get(), 2, "tras invalidar vuelve a preguntar");
     }
 }

@@ -8,6 +8,7 @@ pub mod ancestro;
 pub mod arbol;
 pub mod fusion;
 pub mod github;
+pub mod memo;
 pub mod worktree;
 
 pub use ancestro::{
@@ -21,6 +22,7 @@ pub use fusion::{
 };
 pub use github::pulls::{abiertas, crear, identidad, PullIdentity, PullResumida};
 pub use github::{es_repositorio, es_sha40, nombre_origen, GhCli};
+pub use memo::{ruta_memo, MemoGit, MEMO_NOMBRE};
 
 /// What can fail in this library (`thiserror`, no `anyhow`).
 #[derive(Debug, thiserror::Error)]

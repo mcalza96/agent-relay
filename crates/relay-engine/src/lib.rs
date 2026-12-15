@@ -44,6 +44,7 @@ pub mod firma_nativa;
 pub mod firma_ops;
 pub mod firmante;
 pub mod firmar;
+pub mod forja_memo;
 pub mod instalacion;
 pub mod lanzables;
 pub mod lanzador;

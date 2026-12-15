@@ -47,6 +47,9 @@ pub struct PullResumida {
     pub url: String,
     /// PR title.
     pub titulo: String,
+    /// Last update time of the PR (`updated_at`); empty when the forge
+    /// answer omits it, which reads as "unknown, always re-read".
+    pub actualizada: String,
 }
 /// The checks of `pull_identity`, over already gathered inputs.
 ///
@@ -205,6 +208,7 @@ pub fn filtrar_abiertas(forja: &str, pagina: &Value) -> Result<Vec<PullResumida>
             head: Sha::nuevo(head_sha).map_err(Error::Id)?,
             url: url.to_string(),
             titulo: texto(pr.get("title")).unwrap_or("").to_string(),
+            actualizada: texto(pr.get("updated_at")).unwrap_or("").to_string(),
         });
     }
     Ok(encontradas)
