@@ -1189,7 +1189,7 @@ mod tests {
             "[resources]\nheavy_slots = 1\n",
         )
         .unwrap();
-        let previous = std::env::var_os("HOME");
+        let previous = relay_core::entorno::casa().map(std::path::PathBuf::into_os_string);
         // The static lock above serializes every process-env mutation
         // of `HOME` in this test binary.
         std::env::set_var("HOME", home.path());
