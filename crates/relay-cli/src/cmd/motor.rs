@@ -121,6 +121,7 @@ fn destino(primero: Option<&str>) -> Destino {
 /// Exclusive per-casa motor lock (`<casa>/motor.lock`), taken through the
 /// `relay-core` lock primitive. The open file lives as long as the guard,
 /// so the OS frees the lock when the process dies, even on crash.
+#[derive(Debug)]
 struct CandadoMotor {
     _archivo: std::fs::File,
 }
