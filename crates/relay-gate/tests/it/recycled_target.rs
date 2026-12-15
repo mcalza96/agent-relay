@@ -204,6 +204,38 @@ fn glob_run_markers(target: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// A torn copy from a live seed (TARGET-CLONADO shape): the fixture builds
+/// at A, its tree is copied to B, and B loses one build-script output while
+/// the fingerprints stay clean — but A stays alive, so every recorded
+/// absolute input still exists. `src/main.rs` is touched last-but-one so the
+/// binary must recompile while the script run stays fresh.
+fn torn_live_copy() -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
+    let a = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(a.path().join("src")).unwrap();
+    std::fs::write(a.path().join("Cargo.toml"), FIXTURE_MANIFEST).unwrap();
+    std::fs::write(a.path().join("build.rs"), FIXTURE_BUILD).unwrap();
+    std::fs::write(a.path().join("src/main.rs"), FIXTURE_MAIN).unwrap();
+    let (ok, output) = cargo(a.path(), &["build"]);
+    assert!(ok, "the fixture builds at A: {output}");
+
+    let b = tempfile::tempdir().unwrap();
+    cp_rec(a.path(), b.path());
+    // A stays alive: the recorded absolute inputs still resolve.
+    // Drop one build-script output, keeping the fingerprints clean.
+    let outs: Vec<PathBuf> = glob_outs(&b.path().join("target"));
+    assert!(!outs.is_empty(), "the recycled target has outputs");
+    std::fs::remove_file(outs[0].join("bindgen.rs")).unwrap();
+    let _ = std::fs::remove_dir(outs[0].clone());
+    // Binary dirty (recompiles), script run fresh (build.rs untouched).
+    // Run markers go last so they stay the newest file the run tracks.
+    touch(&b.path().join("src/main.rs"));
+    for f in glob_run_markers(&b.path().join("target")) {
+        touch(&f);
+    }
+    let dir = b.path().to_path_buf();
+    (a, b, dir)
+}
+
 /// A whole tree recycled from another path (`cp -R`, no mtime care): the
 /// fixture builds at A, its tree is copied to B, the old gate A is deleted,
 /// and B loses one build-script output while the fingerprints stay clean.
@@ -280,6 +312,37 @@ fn glob_outs(target: &Path) -> Vec<PathBuf> {
                 && p.join("bindgen.rs").is_file()
         })
         .collect()
+}
+
+/// Without sanitize, a torn copy from a live seed fails exactly like the
+/// incident: `couldn't find file ... out/bindgen.rs`, even though the old
+/// tree is alive — fresh fingerprints, missing output.
+#[test]
+fn torn_copy_from_live_seed_fails_without_sanitize() {
+    let (_a, _b, dir) = torn_live_copy();
+    let (ok, output) = cargo(&dir, &["build"]);
+    assert!(!ok, "the torn build-script state must fail, got: {output}");
+    assert!(
+        output.contains("couldn't find file") && output.contains("out/bindgen.rs"),
+        "the incident signature, got: {output}"
+    );
+}
+
+/// With sanitize, the same torn copy rebuilds and passes clippy: the
+/// missing `out/` reads as stale, the script re-runs, no foreign path is
+/// trusted.
+#[test]
+fn sanitized_torn_copy_builds_and_passes_clippy() {
+    let (_a, _b, dir) = torn_live_copy();
+    let removed = sanitize_recycled_target(&dir.join("target"));
+    assert!(
+        !removed.is_empty(),
+        "the torn build-script state was dropped, got {removed:?}"
+    );
+    let (ok, output) = cargo(&dir, &["build"]);
+    assert!(ok, "the sanitized target rebuilds: {output}");
+    let (ok, output) = cargo(&dir, &["clippy", "--all-targets", "--", "-D", "warnings"]);
+    assert!(ok, "clippy passes without the bindgen error: {output}");
 }
 
 /// Without sanitize, the recycled target fails exactly like the incident:
