@@ -199,7 +199,8 @@ fn filas(root: &Path, project: &Path, p: &dyn Puerto) -> Vec<Value> {
         registros_linea: Some(crate::proyeccion::cupo::registros_por_linea(project)),
         estados: Some(estados),
     };
-    let proyeccion = crate::proyeccion::leer(&entrada, &crate::proyeccion::CliDiffs);
+    let diffs = crate::proyeccion::CacheDiffs::persistente(gestion);
+    let proyeccion = crate::proyeccion::leer(&entrada, &diffs);
     crate::lanzables::evaluar(&proyeccion)
         .iter()
         .filter_map(|f| serde_json::to_value(f).ok())
