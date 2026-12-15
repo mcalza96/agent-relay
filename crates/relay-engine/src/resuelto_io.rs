@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use relay_avisos::resuelto::Evidencia;
 use serde_json::Value;
 
+use crate::proyeccion::status::{ticket_rows, STATE_CELL};
+
 /// `gh pr view` state of the PR, lowercased; `None` when `gh` fails.
 pub fn pr_estado(repo: &str, num: u64) -> Option<String> {
     let salida = std::process::Command::new("gh")
@@ -85,6 +87,10 @@ pub fn recibos_de(root: &Path) -> Vec<(String, Value)> {
 }
 
 /// Ticket state from the `STATUS.md` scan (`_estado_ticket`); `None` unreadable.
+///
+/// Rows come normalized from [`crate::proyeccion::status::ticket_rows`]:
+/// the `Estado` column is already in cell 3 whatever each board's column
+/// order is. Short headerless rows keep it last (legacy fallback).
 pub fn estado_ticket(ticket: &str, root: &Path) -> Option<String> {
     let base = std::path::absolute(root)
         .unwrap_or_else(|_| root.to_path_buf())
@@ -102,44 +108,24 @@ pub fn estado_ticket(ticket: &str, root: &Path) -> Option<String> {
     patrones.sort();
     for ruta in patrones {
         let texto = std::fs::read_to_string(&ruta).unwrap_or_default();
-        for linea in texto.lines() {
-            if !contiene_palabra(linea, ticket) {
+        for (id, celdas) in ticket_rows(&texto) {
+            if id != ticket {
                 continue;
             }
-            let celdas: Vec<&str> = linea.split('|').collect();
-            if let Some(estado) = celdas.get(3).map(|c| c.trim()).filter(|c| !c.is_empty()) {
-                let primero: String = estado
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .to_lowercase();
-                return Some(primero);
+            let celda = if celdas.len() <= STATE_CELL {
+                celdas.last().map(String::as_str).unwrap_or("")
+            } else {
+                celdas.get(STATE_CELL).map(String::as_str).unwrap_or("")
+            };
+            let celda = celda.trim();
+            if celda.is_empty() {
+                continue;
             }
+            let primero: String = celda.split_whitespace().next().unwrap_or("").to_lowercase();
+            return Some(primero);
         }
     }
     None
-}
-
-/// Word-boundary match, like Python's `\b{ticket}\b` over the line.
-fn contiene_palabra(linea: &str, ticket: &str) -> bool {
-    let mut desde = 0;
-    while let Some(pos) = linea[desde..].find(ticket) {
-        let ini = desde + pos;
-        let fin = ini + ticket.len();
-        let antes = linea[..ini]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !relay_core::texto::es_palabra(c));
-        let despues = linea[fin..]
-            .chars()
-            .next()
-            .is_none_or(|c| !relay_core::texto::es_palabra(c));
-        if antes && despues {
-            return true;
-        }
-        desde = fin;
-    }
-    false
 }
 
 /// PR evidence, one query per PR per pass via `memo` (`red = false`: local).
@@ -297,5 +283,28 @@ mod pruebas {
             Some(Evidencia("ticket ABC-123 closed".to_string()))
         );
         assert_eq!(evidencia_ticket("ABC-9", &inbox), None);
+    }
+
+    #[test]
+    fn estado_ticket_follows_the_header_on_reordered_boards() {
+        let dir = tempfile::Builder::new()
+            .prefix("resuelto-io-header-")
+            .tempdir()
+            .expect("tempdir");
+        let gest = dir.path().join("g");
+        std::fs::create_dir_all(gest.join("epic-optim")).expect("epic");
+        std::fs::write(
+            gest.join("epic-optim").join("STATUS.md"),
+            "| Linea | PM | Fase | Lane | Estado |\n|---|---|---|---|---|\n\
+             | D-319 | PM-calidad | f | pm/b | closed |\n",
+        )
+        .expect("status");
+        let inbox = gest.join("inbox");
+        std::fs::create_dir_all(&inbox).expect("inbox");
+        assert_eq!(estado_ticket("D-319", &inbox).as_deref(), Some("closed"));
+        assert_eq!(
+            evidencia_ticket("D-319", &inbox),
+            Some(Evidencia("ticket D-319 closed".to_string()))
+        );
     }
 }

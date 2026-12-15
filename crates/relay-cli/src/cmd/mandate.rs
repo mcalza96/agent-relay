@@ -16,6 +16,7 @@
 
 use crate::args::tomar;
 use relay_core::entorno::Sistema;
+use relay_engine::proyeccion::status::{ticket_rows, STATE_CELL};
 use relay_log::mandato::{self, Alcance, Mandato};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -93,25 +94,25 @@ fn scope_tickets(inbox: &Path, m: &Mandato) -> Vec<String> {
         return Vec::new();
     };
     let gestion = inbox.parent().unwrap_or(inbox);
-    let status = std::fs::read_to_string(gestion.join(epic).join("STATUS.md")).unwrap_or_default();
+    let texto = std::fs::read_to_string(gestion.join(epic).join("STATUS.md")).unwrap_or_default();
     let mut tickets = Vec::new();
-    for linea in status.lines().filter(|l| l.starts_with("| ")) {
-        let celdas: Vec<&str> = linea.split('|').map(str::trim).collect();
-        let Some(ticket) = celdas
-            .get(1)
-            .and_then(|c| c.split_whitespace().next())
-            .filter(|t| {
-                t.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && t.contains('-')
-            })
-        else {
+    // Rows come normalized from `ticket_rows`: the `Estado` column is
+    // already in cell 3 whatever the board's column order is.
+    for (ticket, celdas) in ticket_rows(&texto) {
+        if !(ticket
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_uppercase())
+            && ticket.contains('-'))
+        {
             continue;
-        };
-        let estado = celdas.get(4).copied().unwrap_or("");
+        }
+        let estado = celdas.get(STATE_CELL).map(String::as_str).unwrap_or("");
         let ended = ["closed", "dropped", "deferred"]
             .iter()
             .any(|f| estado.to_lowercase().starts_with(f));
-        if !ended && !tickets.iter().any(|t| t == ticket) {
-            tickets.push(ticket.to_string());
+        if !ended && !tickets.iter().any(|t| t == &ticket) {
+            tickets.push(ticket);
         }
     }
     tickets
@@ -240,6 +241,38 @@ fn mostrar(inbox: &Path, args: &[String]) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scope_tickets_follows_the_header_on_reordered_boards() {
+        let dir = tempfile::tempdir().unwrap();
+        let gest = dir.path();
+        std::fs::create_dir_all(gest.join("inbox")).unwrap();
+        std::fs::create_dir_all(gest.join("epic-optim")).unwrap();
+        std::fs::write(
+            gest.join("epic-optim").join("STATUS.md"),
+            "| Linea | PM | Fase | Lane | Estado |\n|---|---|---|---|---|\n\
+             | D-319 | PM-calidad | f | skill agent-relay fix/x | closed |\n\
+             | E-7 | PM-calidad | f | pm/b | in progress |\n",
+        )
+        .unwrap();
+        let m = Mandato {
+            id: "MD-1".to_string(),
+            by: "owner".to_string(),
+            to: "claude".to_string(),
+            words: "x".to_string(),
+            scope: Alcance {
+                epic: Some("epic-optim".to_string()),
+                tickets: Vec::new(),
+            },
+            until: None,
+            grants: Vec::new(),
+            opened: "2026-12-14T00:00:00Z".to_string(),
+        };
+        assert_eq!(
+            scope_tickets(&gest.join("inbox"), &m),
+            vec!["E-7".to_string()]
+        );
+    }
 
     #[test]
     fn local_time_with_offset_becomes_utc() {

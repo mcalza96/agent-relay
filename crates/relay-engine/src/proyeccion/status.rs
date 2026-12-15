@@ -33,11 +33,11 @@ pub fn lane(gestion: &Path, ticket: &str) -> Option<String> {
 }
 
 /// Cell where every reader expects the written state (`Estado`).
-const CELDA_ESTADO: usize = 3;
+pub const STATE_CELL: usize = 3;
 
 /// Position of the `Estado` column in a header row, if `celdas` is one.
-/// A data row never has a cell that is literally "estado".
-fn indice_estado(celdas: &[String]) -> Option<usize> {
+/// A data row never holds a cell that is literally "estado".
+fn header_state_index(celdas: &[String]) -> Option<usize> {
     celdas.iter().position(|c| {
         c.trim()
             .trim_matches('*')
@@ -46,24 +46,52 @@ fn indice_estado(celdas: &[String]) -> Option<usize> {
     })
 }
 
-/// Moves the `Estado` cell to [`CELDA_ESTADO`] so each reader can keep
+/// Moves the `Estado` cell to [`STATE_CELL`] so each reader can keep
 /// asking for cell 3 whatever the board's column order is
 /// (`Linea|PM|Fase|Lane|Estado` has it at 4, `epic-mensajes` at 2). Without
 /// a header, or with `Estado` already at 3, the row is returned as is.
-fn estado_en_celda_3(mut celdas: Vec<String>, estado: Option<usize>) -> Vec<String> {
-    let Some(i) = estado.filter(|&i| i != CELDA_ESTADO && i < celdas.len()) else {
+fn move_state_to_cell_3(mut celdas: Vec<String>, state_at: Option<usize>) -> Vec<String> {
+    let Some(i) = state_at.filter(|&i| i != STATE_CELL && i < celdas.len()) else {
         return celdas;
     };
-    let celda = celdas.remove(i);
-    while celdas.len() < CELDA_ESTADO {
+    let cell = celdas.remove(i);
+    while celdas.len() < STATE_CELL {
         celdas.push(String::new());
     }
-    celdas.insert(CELDA_ESTADO, celda);
+    celdas.insert(STATE_CELL, cell);
     celdas
 }
 
+/// Normalized rows of one `STATUS.md` text: (ticket, cells). The `Estado`
+/// column is found by the table's header and always lands in cell 3 (see
+/// [`move_state_to_cell_3`]); without a header the row is returned as is.
+pub fn ticket_rows(texto: &str) -> Vec<(String, Vec<String>)> {
+    let mut filas = Vec::new();
+    // Each table can order its columns differently: the last header
+    // seen says where `Estado` is for the rows that follow it.
+    let mut state_at = None;
+    for linea in texto.lines() {
+        if !es_fila(linea) {
+            continue;
+        }
+        let celdas = celdas_de(linea);
+        if let Some(i) = header_state_index(&celdas) {
+            state_at = Some(i);
+            continue;
+        }
+        if celdas.first().is_some_and(|c| c.to_lowercase() == "ticket") {
+            continue;
+        }
+        let primero = celdas.first().cloned().unwrap_or_default();
+        if let Some(ticket) = id_ticket(&primero) {
+            filas.push((ticket, move_state_to_cell_3(celdas, state_at)));
+        }
+    }
+    filas
+}
+
 /// One board row: (epic, ticket, cells). The `Estado` column is found by
-/// the table's header and always lands in cell 3 (see [`estado_en_celda_3`]).
+/// the table's header and always lands in cell 3 (see [`move_state_to_cell_3`]).
 pub fn filas_status(gestion: &Path) -> Vec<(String, String, Vec<String>)> {
     let mut filas = Vec::new();
     let patron = gestion.join("epic-*");
@@ -77,25 +105,8 @@ pub fn filas_status(gestion: &Path) -> Vec<(String, String, Vec<String>)> {
         let nombre = epica
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        // Each table can order its columns differently: the last header
-        // seen says where `Estado` is for the rows that follow it.
-        let mut estado = None;
-        for linea in texto.lines() {
-            if !es_fila(linea) {
-                continue;
-            }
-            let celdas = celdas_de(linea);
-            if let Some(i) = indice_estado(&celdas) {
-                estado = Some(i);
-                continue;
-            }
-            if celdas.first().is_some_and(|c| c.to_lowercase() == "ticket") {
-                continue;
-            }
-            let primero = celdas.first().cloned().unwrap_or_default();
-            if let Some(ticket) = id_ticket(&primero) {
-                filas.push((nombre.clone(), ticket, estado_en_celda_3(celdas, estado)));
-            }
+        for (ticket, celdas) in ticket_rows(&texto) {
+            filas.push((nombre.clone(), ticket, celdas));
         }
     }
     filas
@@ -251,13 +262,13 @@ mod tests {
 
     fn gestion_con(status: &str) -> tempfile::TempDir {
         let t = tempfile::tempdir().unwrap();
-        let epica = t.path().join("epic-prueba");
+        let epica = t.path().join("epic-test");
         std::fs::create_dir_all(&epica).unwrap();
         std::fs::write(epica.join("STATUS.md"), status).unwrap();
         t
     }
 
-    fn celdas_de_fila(status: &str, ticket: &str) -> Vec<String> {
+    fn row_cells(status: &str, ticket: &str) -> Vec<String> {
         let t = gestion_con(status);
         filas_status(t.path())
             .into_iter()
@@ -266,56 +277,56 @@ mod tests {
             .unwrap()
     }
 
-    fn estado(celdas: &[String]) -> Option<String> {
-        estado_escrito(celdas.get(CELDA_ESTADO).map_or("", String::as_str))
+    fn state(celdas: &[String]) -> Option<String> {
+        estado_escrito(celdas.get(STATE_CELL).map_or("", String::as_str))
     }
 
     #[test]
-    fn estado_en_la_celda_3_se_lee_igual_que_siempre() {
-        let c = celdas_de_fila(
+    fn state_in_cell_3_reads_as_before() {
+        let c = row_cells(
             "| Ticket | PM | Fase | Estado |\n|---|---|---|---|\n| A-1 | PM-x | f | closed |\n",
             "A-1",
         );
-        assert_eq!(estado(&c).as_deref(), Some("closed"));
+        assert_eq!(state(&c).as_deref(), Some("closed"));
     }
 
     #[test]
-    fn estado_en_la_celda_4_con_lane_antes() {
+    fn state_in_cell_4_after_lane_moves_to_3() {
         // epic-optimizacion: Linea|PM|Fase|Lane|Estado
-        let c = celdas_de_fila(
+        let c = row_cells(
             "| Linea | PM | Fase | Lane | Estado |\n|---|---|---|---|---|\n\
              | D-319 | PM-calidad | f | skill agent-relay fix/x | closed |\n",
             "D-319",
         );
-        assert_eq!(estado(&c).as_deref(), Some("closed"));
+        assert_eq!(state(&c).as_deref(), Some("closed"));
         assert_eq!(c[1], "PM-calidad");
     }
 
     #[test]
-    fn estado_en_la_celda_2_se_mueve_a_la_3() {
+    fn state_in_cell_2_moves_to_3() {
         // epic-mensajes: Ticket|PM|Estado
-        let c = celdas_de_fila(
+        let c = row_cells(
             "| Ticket | PM | Estado |\n|---|---|---|\n| MSG-1 | PM-mensajes | in progress |\n",
             "MSG-1",
         );
-        assert_eq!(estado(&c).as_deref(), Some("in progress"));
+        assert_eq!(state(&c).as_deref(), Some("in progress"));
         assert_eq!(c[1], "PM-mensajes");
     }
 
     #[test]
-    fn cada_tabla_usa_su_propio_encabezado() {
-        let c = celdas_de_fila(
+    fn each_table_uses_its_own_header() {
+        let c = row_cells(
             "| Ticket | PM | Fase | Estado |\n|---|---|---|---|\n| A-1 | PM-x | f | pending |\n\n\
              | Linea | PM | Fase | Lane | Estado |\n|---|---|---|---|---|\n\
              | B-2 | PM-y | f | pm/b | closed |\n",
             "B-2",
         );
-        assert_eq!(estado(&c).as_deref(), Some("closed"));
+        assert_eq!(state(&c).as_deref(), Some("closed"));
     }
 
     #[test]
-    fn sin_encabezado_las_celdas_quedan_como_estaban() {
-        let c = celdas_de_fila("| A-1 | PM-x | f | reported |\n", "A-1");
-        assert_eq!(estado(&c).as_deref(), Some("reported"));
+    fn without_header_cells_stay_as_they_were() {
+        let c = row_cells("| A-1 | PM-x | f | reported |\n", "A-1");
+        assert_eq!(state(&c).as_deref(), Some("reported"));
     }
 }
