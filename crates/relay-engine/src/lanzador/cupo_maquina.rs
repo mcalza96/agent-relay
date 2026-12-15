@@ -110,7 +110,7 @@ pub fn cache_candidates(proyectos: &[(PathBuf, PathBuf)]) -> Vec<crate::recursos
                             m.get("session"),
                             m.get("harness").and_then(Value::as_str),
                             Some(&puerto),
-                            |pid| relay_core::proceso::viva(pid)
+                            relay_core::proceso::viva
                         ),
                         crate::reacciones::Viveza::Muerta
                     )
