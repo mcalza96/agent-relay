@@ -213,7 +213,9 @@ pub(crate) fn ticket_de(root: &Path, id: &str) -> String {
     relay_log::receipt_at(root, id)
         .and_then(|d| d.get("ticket").and_then(Value::as_str).map(str::to_string))
         .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| relay_rules::trailer::ticket_de_pedido(id).unwrap_or_else(|| id.to_string()))
+        .unwrap_or_else(|| {
+            relay_rules::trailer::ticket_de_pedido(id).unwrap_or_else(|| id.to_string())
+        })
 }
 
 /// Pone al día la fila de `ticket` tras un evento terminal (TABLERO-AL-DIA):
