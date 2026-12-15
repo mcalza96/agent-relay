@@ -59,7 +59,7 @@ pub trait Forge {
 pub struct Ultimo {
     /// Release tag.
     pub tag: String,
-    /// `relay.pyz` asset URL.
+    /// Platform binary asset URL.
     pub binario_url: String,
     /// `.sha256` asset URL.
     pub sha_url: String,
@@ -67,10 +67,12 @@ pub struct Ultimo {
 
 /// Parses the `releases/latest` body; mirrors `update.descarga_token` errors.
 pub fn ultimo_de(cuerpo: &[u8], releases: &str) -> Result<Ultimo, super::update::Error> {
+    let esperado = super::update::activo_objetivo();
+    let sha_esperado = super::update::sha_objetivo();
     let valor: serde_json::Value =
         serde_json::from_slice(cuerpo).map_err(|e| super::update::Error::Release {
             detalle: format!(
-                "el release no trae relay.pyz + .sha256 (¿token sin acceso a {releases}?): {e}; sin cambios"
+                "el release no trae {esperado} + .sha256 (¿token sin acceso a {releases}?): {e}; sin cambios"
             ),
         })?;
     let tag = valor
@@ -78,7 +80,7 @@ pub fn ultimo_de(cuerpo: &[u8], releases: &str) -> Result<Ultimo, super::update:
         .and_then(|v| v.as_str())
         .ok_or_else(|| super::update::Error::Release {
             detalle: format!(
-                "el release no trae relay.pyz + .sha256 (¿token sin acceso a {releases}?): sin tag; sin cambios"
+                "el release no trae {esperado} + .sha256 (¿token sin acceso a {releases}?): sin tag; sin cambios"
             ),
         })?
         .to_string();
@@ -88,9 +90,9 @@ pub fn ultimo_de(cuerpo: &[u8], releases: &str) -> Result<Ultimo, super::update:
         for activo in activos {
             let nombre = activo.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let url = activo.get("url").and_then(|v| v.as_str()).unwrap_or("");
-            if nombre == "relay.pyz" {
+            if nombre == esperado {
                 binario_url = Some(url.to_string());
-            } else if nombre.ends_with(".sha256") {
+            } else if nombre == sha_esperado {
                 sha_url = Some(url.to_string());
             }
         }
@@ -103,7 +105,7 @@ pub fn ultimo_de(cuerpo: &[u8], releases: &str) -> Result<Ultimo, super::update:
         }),
         _ => Err(super::update::Error::Release {
             detalle: format!(
-                "el release no trae relay.pyz + .sha256 (¿token sin acceso a {releases}?): sin assets; sin cambios"
+                "el release no trae {esperado} + .sha256 (¿token sin acceso a {releases}?): sin assets; sin cambios"
             ),
         }),
     }
@@ -120,7 +122,7 @@ pub struct FakeForge {
     pub con_gh: bool,
     /// Scripted answers (`Ok` body or `Err` detail).
     pub respuestas: HashMap<String, Result<String, String>>,
-    /// Bytes the download drops as `relay.pyz`.
+    /// Bytes the download drops as the platform binary.
     pub descarga_binario: Vec<u8>,
     /// Text the download drops as the `.sha256` sidecar.
     pub descarga_sha: String,
@@ -207,8 +209,8 @@ impl Forge for FakeForge {
         self.descargados
             .borrow_mut()
             .push((releases.to_string(), tag.to_string()));
-        let binario = destino.join("relay.pyz");
-        let sha = destino.join(format!("relay-{tag}-macos.sha256"));
+        let binario = destino.join(super::update::activo_objetivo());
+        let sha = destino.join(super::update::sha_objetivo());
         std::fs::write(&binario, &self.descarga_binario)
             .map_err(|e| format!("el doble no escribe: {e}"))?;
         std::fs::write(&sha, &self.descarga_sha)

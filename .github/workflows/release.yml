@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  version-check:
+    name: tag matches Cargo.toml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: fail when the tag version differs from Cargo.toml
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          version=$(awk '/^\[workspace\.package\]/{found=1} found && /^version =/{gsub(/"/, ""); print $3; exit}' Cargo.toml)
+          echo "tag: $tag, Cargo.toml: $version"
+          if [ -z "$version" ]; then
+            echo "::error::no version found under [workspace.package] in Cargo.toml"
+            exit 1
+          fi
+          if [ "$tag" != "$version" ]; then
+            echo "::error::tag v$tag does not match Cargo.toml version $version"
+            exit 1
+          fi
+
+  build-macos:
+    name: build macOS universal
+    runs-on: macos-latest
+    needs: version-check
+    steps:
+      - uses: actions/checkout@v4
+      - name: add targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: build arm64
+        run: cargo build --release -p relay-cli --bin relay --target aarch64-apple-darwin
+      - name: build x86_64
+        run: cargo build --release -p relay-cli --bin relay --target x86_64-apple-darwin
+      - name: lipo universal binary
+        run: |
+          lipo -create \
+            target/aarch64-apple-darwin/release/relay \
+            target/x86_64-apple-darwin/release/relay \
+            -output relay-macos-universal
+      - name: sha256 sidecar
+        run: shasum -a 256 relay-macos-universal > relay-macos-universal.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relay-macos-universal
+          path: |
+            relay-macos-universal
+            relay-macos-universal.sha256
+
+  build-linux:
+    name: build Linux x86_64
+    runs-on: ubuntu-latest
+    needs: version-check
+    steps:
+      - uses: actions/checkout@v4
+      - name: build x86_64
+        run: cargo build --release -p relay-cli --bin relay
+      - name: stage asset
+        run: |
+          cp target/release/relay relay-linux-x86_64
+          sha256sum relay-linux-x86_64 > relay-linux-x86_64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relay-linux-x86_64
+          path: |
+            relay-linux-x86_64
+            relay-linux-x86_64.sha256
+
+  release:
+    name: publish GitHub release
+    runs-on: ubuntu-latest
+    needs: [build-macos, build-linux]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/relay-macos-universal
+            dist/relay-macos-universal.sha256
+            dist/relay-linux-x86_64
+            dist/relay-linux-x86_64.sha256
+          generate_release_notes: true

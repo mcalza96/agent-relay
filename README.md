@@ -75,6 +75,18 @@ These are checked in code (architecture tests in the gate), not by review:
 
 ## Install
 
+Download the latest release for your platform (`relay-macos-universal` or
+`relay-linux-x86_64`, each with its `.sha256`) from
+[agent-relay releases](https://github.com/mcalza96/agent-relay/releases),
+verify the checksum, and put the binary on your `PATH` as `relay`:
+
+```sh
+shasum -a 256 -c relay-macos-universal.sha256
+mv relay-macos-universal ~/.local/bin/relay
+```
+
+`git clone` stays for contributors who hack on the repo itself:
+
 ```sh
 git clone https://github.com/mcalza96/agent-relay ~/.agents/skills/scrum-kanban-agents
 ~/.agents/skills/scrum-kanban-agents/bin/relay install /path/to/project
