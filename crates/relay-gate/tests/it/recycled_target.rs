@@ -229,7 +229,8 @@ fn recycled_broken() -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
     for f in glob_run_markers(&b.path().join("target")) {
         touch(&f);
     }
-    (a, b, b.path().to_path_buf())
+    let dir = b.path().to_path_buf();
+    (a, b, dir)
 }
 
 fn cp_rec(from: &Path, to: &Path) {
