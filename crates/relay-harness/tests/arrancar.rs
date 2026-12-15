@@ -98,3 +98,32 @@ fn a_silent_cli_is_killed_at_the_limit() {
     .unwrap_err();
     assert!(fallo.salida.contains("no sessionID"), "{}", fallo.salida);
 }
+
+/// A released dev that ends is reaped: its pid stops answering as alive.
+/// Without the reaper a long-lived launcher keeps it as a zombie, which
+/// still answers `kill -0`, so its watcher never ends.
+#[test]
+fn a_released_dev_that_ends_is_reaped_not_left_a_zombie() {
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("dev.out");
+    let (_, pid) = arrancar(
+        // Still running when the launcher lets go (an exit before the id is
+        // read gets reaped by the launcher's own `try_wait`).
+        &sh(r#"echo "{\"sessionID\":\"ses_$1\"}"; sleep 0.5"#),
+        "z1",
+        d.path(),
+        &out,
+        &[],
+        &sesion_de_linea,
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    let inicio = std::time::Instant::now();
+    while relay_core::proceso::viva_u64(u64::from(pid)) {
+        assert!(
+            inicio.elapsed() < Duration::from_secs(5),
+            "pid {pid} still alive 5 s after the dev ended: a zombie"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
