@@ -293,6 +293,61 @@ fn a_timed_out_run_frees_the_slot_for_the_next_waiter() {
     drop(slot);
 }
 
+/// Serializes the tests that mutate the process-wide held marker: Rust
+/// runs the tests of one binary in parallel threads sharing one
+/// environment, so an ambient `RELAY_SLOT_HELD` set by one test would leak
+/// into another without this.
+static AMBIENT_MARKER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn a_nested_run_on_the_held_dir_reuses_it_instead_of_waiting() {
+    use std::time::Duration;
+    let _guard = AMBIENT_MARKER_LOCK.lock().unwrap();
+    let home = home_with_one_slot();
+    // The ancestor holds the only slot of this dir (same file lock an
+    // outer gate run would hold while its phases run their tests).
+    let ancestor = relay_gate::ranuras::take_slot(
+        &relay_gate::ranuras::dir_ranuras(home.path()),
+        1,
+        Duration::from_millis(10),
+        &mut |_| panic!("the ancestor takes the free slot at once"),
+    )
+    .unwrap();
+    // A nested gate process inherits the held marker ambiently while
+    // resolving the same slot dir: taking it would wait on our own hold
+    // forever, so the nested run must reuse it and finish at once.
+    let previous = std::env::var_os(relay_gate::ranuras::HELD_ENV);
+    // The static lock above serializes every process-env mutation
+    // of this marker in this test binary.
+    std::env::set_var(relay_gate::ranuras::HELD_ENV, "1");
+    let dir = tempfile::tempdir().unwrap();
+    let run = run_phases(
+        &["true".to_string()],
+        dir.path(),
+        &env_with_home(home.path()),
+        &BTreeMap::new(),
+        dir.path(),
+        5.0,
+    )
+    .unwrap();
+    // Restore the ambient marker instead of clearing it: under an outer
+    // gate the whole suite inherits `RELAY_SLOT_HELD=1`.
+    match previous {
+        Some(value) => std::env::set_var(relay_gate::ranuras::HELD_ENV, value),
+        None => std::env::remove_var(relay_gate::ranuras::HELD_ENV),
+    }
+    drop(ancestor);
+    assert_eq!(
+        run.code, 0,
+        "the nested run must reuse the held slot: {run:?}"
+    );
+    assert!(
+        !run.output.contains("esperando una ranura pesada"),
+        "the nested run must not wait on its own hold: {}",
+        run.output
+    );
+}
+
 #[test]
 fn a_script_the_tree_lacks_comes_from_the_tool() {
     let tree = tempfile::tempdir().unwrap();

@@ -16,6 +16,51 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
 
+/// Serializes the process-wide `HOME` swap below: tests of one binary run
+/// in parallel threads sharing one environment.
+static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Isolated `HOME` with a single slot, installed as the process `HOME` for
+/// the test: no test may take the real machine slot. Restores the previous
+/// `HOME` on drop; holds the shared lock so parallel tests of this binary
+/// do not race on the process environment.
+struct IsolatedHome {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    _home: tempfile::TempDir,
+    previous: Option<std::ffi::OsString>,
+}
+
+fn isolated_home_with_one_slot() -> IsolatedHome {
+    let lock = HOME_LOCK.lock().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join(".agent-relay")).unwrap();
+    std::fs::write(
+        home.path().join(".agent-relay/config.toml"),
+        "[resources]\nheavy_slots = 1\n",
+    )
+    .unwrap();
+    let previous = std::env::var_os("HOME");
+    // The static lock above serializes every process-env mutation
+    // of `HOME` in this test binary.
+    std::env::set_var("HOME", home.path());
+    IsolatedHome {
+        _lock: lock,
+        _home: home,
+        previous,
+    }
+}
+
+impl Drop for IsolatedHome {
+    fn drop(&mut self) {
+        // The guard still holds the lock (field drop order runs
+        // this before the fields).
+        match self.previous.take() {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+}
+
 const PASS: &str = r#"<testsuite tests="1" failures="0" errors="0"><testcase classname="m" name="a"/></testsuite>"#;
 
 const README: &str = "# .agent-relay\n\nEste proyecto usa **agent-relay** (skill `scrum-kanban-agents`, versión mínima `0.10.0`).\n\nAntes de tocar nada:\n\n1. Carga la skill (versión mínima `0.10.0`).\n2. Regístrate: `relay registrar --rol <rol>`.\n3. Lee `ORG.md` y `FLUJO.md`.\n\nGenerado por `relay generar` desde la fuente real (config y roles versionados). No editar a mano: se regenera en una PR cuando cambia la config. Sin datos privados: ni IDs de sesión, ni rutas de máquina, ni contenido de buzones.\n\n";
@@ -98,6 +143,7 @@ fn repo_sin_marcador(config: &str) -> (tempfile::TempDir, tempfile::TempDir) {
 
 #[test]
 fn sin_agent_relay_la_seleccion_pasa_sin_medir() {
+    let _isolated_home = isolated_home_with_one_slot();
     let (p, g) = repo_sin_marcador(
         "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
     );
@@ -115,6 +161,7 @@ fn sin_agent_relay_la_seleccion_pasa_sin_medir() {
 
 #[test]
 fn sin_agent_relay_la_completa_pasa_sin_medir() {
+    let _isolated_home = isolated_home_with_one_slot();
     let (p, g) =
         repo_sin_marcador("gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n");
     let req = FullRequest {
@@ -131,6 +178,7 @@ fn sin_agent_relay_la_completa_pasa_sin_medir() {
 
 #[test]
 fn seleccion_rechaza_el_arbol_no_vigente_con_el_arreglo() {
+    let _isolated_home = isolated_home_with_one_slot();
     let (p, g) = repo_vigente(
         "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
     );
@@ -165,6 +213,7 @@ fn seleccion_rechaza_el_arbol_no_vigente_con_el_arreglo() {
 
 #[test]
 fn completa_rechaza_el_arbol_no_vigente_con_el_arreglo() {
+    let _isolated_home = isolated_home_with_one_slot();
     let (p, g) =
         repo_vigente("gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n");
     envilecer(p.path());
@@ -191,6 +240,7 @@ fn completa_rechaza_el_arbol_no_vigente_con_el_arreglo() {
 
 #[test]
 fn arbol_vigente_pasa_el_check_y_corre_las_fases() {
+    let _isolated_home = isolated_home_with_one_slot();
     let (p, g) = repo_vigente(
         "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
     );
@@ -210,6 +260,7 @@ fn arbol_vigente_pasa_el_check_y_corre_las_fases() {
 fn local_role_does_not_invalidate_tree() {
     // A role declared only in unversioned local.toml must not demand a
     // change to a versioned file nor block registrar.
+    let _isolated_home = isolated_home_with_one_slot();
     let (p, g) = repo_vigente(
         "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
     );
@@ -253,6 +304,7 @@ fn commit_de_codigo(p: &Path) {
 /// it found it (2026-12-12: six mcview deliveries red on FLUJO.md).
 #[test]
 fn desfase_heredado_de_la_base_no_rechaza_la_seleccion() {
+    let _isolated_home = isolated_home_with_one_slot();
     let (p, g) = repo_vigente(
         "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
     );
@@ -273,6 +325,7 @@ fn desfase_heredado_de_la_base_no_rechaza_la_seleccion() {
 
 #[test]
 fn desfase_heredado_de_la_base_no_rechaza_la_completa() {
+    let _isolated_home = isolated_home_with_one_slot();
     let (p, g) =
         repo_vigente("gate = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n");
     envilecer(p.path());
@@ -295,6 +348,7 @@ fn desfase_heredado_de_la_base_no_rechaza_la_completa() {
 /// delivery's own drift, even over a stale base.
 #[test]
 fn desfase_propio_sobre_base_vigente_sigue_rechazado() {
+    let _isolated_home = isolated_home_with_one_slot();
     let (p, g) = repo_vigente(
         "gate_entrega = \"mkdir -p r && cp fx/pass.xml r/a.xml\"\njunit = \"r/a.xml\"\n",
     );

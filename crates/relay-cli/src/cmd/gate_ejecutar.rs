@@ -1167,6 +1167,50 @@ mod tests {
     use relay_gate::cola::Nuevo;
     use relay_git::arbol::FalsoGit;
 
+    /// Serializes the process-wide `HOME` swap below: unit tests of this
+    /// binary run in parallel threads sharing one environment.
+    static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Isolated `HOME` with a single slot, installed as the process `HOME`
+    /// for the test: no test may take the real machine slot. Restores the
+    /// previous `HOME` on drop.
+    struct IsolatedHome {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        _home: tempfile::TempDir,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    fn isolated_home_with_one_slot() -> IsolatedHome {
+        let lock = HOME_LOCK.lock().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".agent-relay")).unwrap();
+        std::fs::write(
+            home.path().join(".agent-relay/config.toml"),
+            "[resources]\nheavy_slots = 1\n",
+        )
+        .unwrap();
+        let previous = std::env::var_os("HOME");
+        // The static lock above serializes every process-env mutation
+        // of `HOME` in this test binary.
+        std::env::set_var("HOME", home.path());
+        IsolatedHome {
+            _lock: lock,
+            _home: home,
+            previous,
+        }
+    }
+
+    impl Drop for IsolatedHome {
+        fn drop(&mut self) {
+            // The guard still holds the lock (field drop order runs
+            // this before the fields).
+            match self.previous.take() {
+                Some(value) => std::env::set_var("HOME", value),
+                None => std::env::remove_var("HOME"),
+            }
+        }
+    }
+
     /// Scripted gates: they consult the fake forge and the fake git, then
     /// answer, so the row lifecycle runs for real.
     struct Falsas {
@@ -1568,6 +1612,7 @@ mod tests {
     /// `delivery::deliver` callee and the projected receipt.
     #[test]
     fn entrega_real_por_cola_proyecta_recibo() {
+        let _isolated_home = isolated_home_with_one_slot();
         sin_despertar();
         let project = tempfile::tempdir().unwrap();
         let gestion = tempfile::tempdir().unwrap();

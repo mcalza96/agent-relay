@@ -215,14 +215,42 @@ pub struct PhasesRun {
 }
 
 /// Whether the caller already holds this run's slot: an explicit marker in
-/// `extra` (never the ambient environment, which may carry another dir's
-/// hold, e.g. the gate's own `RELAY_SLOT_HELD` while its tests run with a
-/// fake `HOME`). A nested run that reuses the caller's slot says so in
-/// `extra`; anything else takes its own slot for its own slot dir.
+/// `extra` (never the ambient environment on its own: a gate's own
+/// `RELAY_SLOT_HELD` reaches every test process while its fake `HOME`
+/// points at a free dir). A nested run that reuses the caller's slot says
+/// so in `extra`; anything else takes its own slot for its own slot dir,
+/// unless the ancestor rule below applies.
 fn slot_already_held(extra: &BTreeMap<String, String>) -> bool {
     extra
         .get(crate::ranuras::HELD_ENV)
         .is_some_and(|v| !v.is_empty())
+}
+
+/// Whether this process runs under a slot held above it: the ambient
+/// `RELAY_SLOT_HELD` a holder exports to its phases. A nested gate process
+/// inherits it; the explicit `extra` contract above still covers
+/// same-process nesting.
+fn ambient_slot_held() -> bool {
+    std::env::var_os(crate::ranuras::HELD_ENV).is_some_and(|v| !v.is_empty())
+}
+
+/// Whether this run reuses an ancestor's hold instead of taking its own
+/// slot: the explicit `extra` marker, or an ambient hold over the same
+/// slot dir (a nested gate process resolving the dir its ancestor holds;
+/// taking it would wait on our own hold forever, so reuse it). A free dir
+/// means an isolated test home: take it. A held dir with no marker at all
+/// means genuine contention: wait as a gate waiter (priority intact).
+fn reuses_ancestor_slot(env: &BTreeMap<String, String>, extra: &BTreeMap<String, String>) -> bool {
+    if slot_already_held(extra) {
+        return true;
+    }
+    if !ambient_slot_held() {
+        return false;
+    }
+    let Some(home) = slot_home(env) else {
+        return false;
+    };
+    crate::ranuras::hay_titular(&crate::ranuras::dir_ranuras(&home))
 }
 
 /// Home the slot budget is read from: the `HOME` the phases inherit (so the
@@ -236,17 +264,17 @@ fn slot_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
 }
 
 /// Take one heavy slot as a gate waiter and hold it for the whole run.
-/// `None` when there is nothing to hold for (a slot already held above, no
-/// home to read the budget from) or the take itself fails. A wait longer
-/// than one probe is recorded in `output` with the same marker the shims
-/// print, so the gate log shows the wait once, before phase 1, and the
-/// slot accounting keeps counting it.
+/// `None` when there is nothing to hold for (the run reuses an ancestor's
+/// hold, no home to read the budget from) or the take itself fails. A wait
+/// longer than one probe is recorded in `output` with the same marker the
+/// shims print, so the gate log shows the wait once, before phase 1, and
+/// the slot accounting keeps counting it.
 fn hold_gate_slot(
     env: &BTreeMap<String, String>,
     extra: &BTreeMap<String, String>,
     output: &mut String,
 ) -> Option<crate::ranuras::Ranura> {
-    if slot_already_held(extra) {
+    if reuses_ancestor_slot(env, extra) {
         return None;
     }
     let home = slot_home(env)?;
@@ -318,7 +346,7 @@ pub fn run_phases(
     } else {
         hold_gate_slot(env, extra, &mut output)
     };
-    if held.is_some() || slot_already_held(extra) {
+    if held.is_some() || reuses_ancestor_slot(env, extra) {
         extra_gate.insert(crate::ranuras::HELD_ENV.to_string(), "1".to_string());
     }
     let mut code = 0;
