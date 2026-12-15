@@ -114,25 +114,6 @@ pub(crate) fn docs_de(root: &Path, ids: &[String]) -> BTreeMap<String, Option<Va
         .collect()
 }
 
-/// The head to merge of PR `pr`: the one `pr_head` of its delivered receipts
-/// (read with `mostrar_recibos`), `None` with none, an error when they
-/// disagree.
-pub(crate) fn head_registrado(root: &Path, pr: u64) -> Result<Option<String>, String> {
-    let ids = relay_request::recibos::pedidos_de_pr(root, pr);
-    let docs = docs_de(root, &ids);
-    let cabezas: Vec<Option<String>> = ids
-        .iter()
-        .map(|id| {
-            docs.get(id)
-                .cloned()
-                .flatten()
-                .and_then(|d| d.get("pr_head").cloned())
-                .and_then(|h| h.as_str().filter(|h| !h.is_empty()).map(str::to_string))
-        })
-        .collect();
-    relay_request::register_pr::validacion::head_de_pr(pr, &cabezas)
-}
-
 /// The `status` of the table row of `id`, if the base has one (the presence
 /// vote the presign gate reads instead of the live file).
 pub(crate) fn estado_fila(root: &Path, id: &str) -> Option<String> {
