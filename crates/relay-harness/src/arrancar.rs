@@ -47,10 +47,11 @@ fn resolver(programa: &str) -> std::path::PathBuf {
         return std::path::PathBuf::from(programa);
     }
     std::env::var_os("PATH")
-        .into_iter()
-        .flat_map(std::env::split_paths)
-        .map(|d| d.join(programa))
-        .find(|f| f.is_file())
+        .and_then(|p| {
+            std::env::split_paths(&p)
+                .map(|d| d.join(programa))
+                .find(|f| f.is_file())
+        })
         .unwrap_or_else(|| std::path::PathBuf::from(programa))
 }
 
