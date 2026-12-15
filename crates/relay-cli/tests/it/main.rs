@@ -75,6 +75,7 @@ mod status_decision_cli;
 mod status_marcar_cli;
 mod status_reactivar;
 mod tablero_al_dia_cli;
+mod tiempos_isolated;
 mod turn_end_compromiso;
 mod turn_end_encargo;
 mod turn_end_progreso;
