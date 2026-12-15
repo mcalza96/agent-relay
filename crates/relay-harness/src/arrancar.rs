@@ -37,14 +37,30 @@ fn soltar(mut hijo: std::process::Child) -> u32 {
     });
     pid
 }
+/// Resolves `programa` against the launcher `PATH` when it names no file:
+/// the child starts with a clean environment (`env_clear` below), so the
+/// lookup cannot rely on the child's `PATH` and happens here instead.
+/// A name with a slash, or one missing from `PATH`, passes through and the
+/// spawn reports the original error.
+fn resolver(programa: &str) -> std::path::PathBuf {
+    if programa.contains('/') {
+        return std::path::PathBuf::from(programa);
+    }
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|d| d.join(programa))
+        .find(|f| f.is_file())
+        .unwrap_or_else(|| std::path::PathBuf::from(programa))
+}
 
 /// Runs `cmd prompt` in `dir`, stdout to `salida` and stderr to `salida.err`,
 /// and returns the first id `sesion` finds in a stdout line with the CLI pid
 /// (the dev watcher follows it until it ends).
 ///
-/// `env` adds variables to the child's environment (TARGET-COMPARTIDO: the
-/// project's `[entorno_dev]`); anything already set on the launcher wins
-/// and is never overridden here — resolve that before calling.
+/// `env` is the child's whole environment (DEV-SIN-CREDENCIALES): the
+/// child inherits nothing from the launcher beyond what the caller resolved
+/// into `env` — resolve that before calling.
 pub fn arrancar(
     cmd: &[String],
     prompt: &str,
@@ -64,10 +80,12 @@ pub fn arrancar(
     let err_ruta = salida.with_extension("err");
     let out = std::fs::File::create(salida).map_err(|e| falla(e.to_string()))?;
     let err = std::fs::File::create(&err_ruta).map_err(|e| falla(e.to_string()))?;
-    let mut hijo = Command::new(programa)
+    let ruta = resolver(programa);
+    let mut hijo = Command::new(&ruta)
         .args(args)
         .arg(prompt)
         .current_dir(dir)
+        .env_clear()
         .envs(env.iter().cloned())
         .stdin(Stdio::null())
         .stdout(out)
