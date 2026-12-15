@@ -500,7 +500,7 @@ fn no_os_process_api_outside_proceso() {
             if line.trim_start().starts_with("//") {
                 continue;
             }
-            if let Some(hit) = PATTERNS.iter().find(|p| hits(line, *p)) {
+            if let Some(hit) = PATTERNS.iter().find(|p| hits(line, p)) {
                 violations.push(format!(
                     "{rel}:{}: `{hit}` outside proceso (use relay_core::proceso)",
                     i + 1
