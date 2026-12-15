@@ -80,7 +80,10 @@ pub fn base_holds(git: &dyn Git, project: &Path, base: &str, sha: &str) -> bool 
         return true;
     }
     let main = git
-        .correr(project, &["rev-parse", "--verify", "refs/remotes/origin/main"])
+        .correr(
+            project,
+            &["rev-parse", "--verify", "refs/remotes/origin/main"],
+        )
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
     if main.is_empty() {

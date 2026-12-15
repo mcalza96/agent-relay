@@ -655,7 +655,12 @@ fn a_rejected_delivery_notifies_the_pm() -> Result<(), String> {
     assert_eq!(rc, 2, "{err}");
     assert!(err.contains("[regla:base]"), "{err}");
     let buzon = std::fs::read_to_string(m.root.join("PM-x.md")).unwrap_or_default();
-    for espera in ["[aviso] entrega rechazada", ID, "[regla:base]", &huerfano[..12]] {
+    for espera in [
+        "[aviso] entrega rechazada",
+        ID,
+        "[regla:base]",
+        &huerfano[..12],
+    ] {
         if !buzon.contains(espera) {
             return Err(format!("PM mailbox without {espera:?}: {buzon}"));
         }
