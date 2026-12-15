@@ -145,7 +145,7 @@ fn worktree_roots(home: &Path) -> Vec<PathBuf> {
 }
 
 /// Machine temp roots, deduplicated by canonical path.
-fn temp_roots() -> Vec<PathBuf> {
+pub fn temp_roots() -> Vec<PathBuf> {
     let mut out = Vec::new();
     for root in [
         std::env::temp_dir(),

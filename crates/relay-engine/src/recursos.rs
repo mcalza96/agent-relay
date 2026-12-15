@@ -1267,24 +1267,6 @@ pub fn tmp_orphan_h(casa: Option<&Path>) -> f64 {
         .unwrap_or(TMP_ORPHAN_H_DEFAULT)
 }
 
-/// Machine temp roots, deduplicated by canonical path: `TMPDIR`, `/tmp`
-/// and `/private/tmp` are usually the same firmlinked tree on macOS.
-#[must_use]
-pub fn temp_roots() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for root in [
-        std::env::temp_dir(),
-        PathBuf::from("/tmp"),
-        PathBuf::from("/private/tmp"),
-    ] {
-        let key = std::fs::canonicalize(&root).unwrap_or(root);
-        if !out.contains(&key) {
-            out.push(key);
-        }
-    }
-    out
-}
-
 /// Temp names the flow owns and the orphan sweep never touches: the gate's
 /// `g-<pid>-*` trees (its own sweep retires the dead ones), `agent-relay-*`
 /// flow files and the gate python scratch dirs.
@@ -1474,7 +1456,12 @@ pub fn prune_tmp_orphans(casa: &Path, projects: &[(PathBuf, PathBuf)]) -> Vec<St
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
-    sweep_tmp_orphans(&temp_roots(), &live_ids, tmp_orphan_h(Some(casa)), now)
+    sweep_tmp_orphans(
+        &relay_avisos::disco::temp_roots(),
+        &live_ids,
+        tmp_orphan_h(Some(casa)),
+        now,
+    )
 }
 
 /// Receipts by request id for the sweep.
