@@ -37,15 +37,32 @@ const TABLE: &[(&str, &[&str])] = &[
     // The engine `receipt_base` copy died here.
     (
         "pedidos_de_pr",
-        &[
-            "relay-request/src/recibos.rs",
-            "relay-log/src/consultas.rs",
-        ],
+        &["relay-request/src/recibos.rs", "relay-log/src/consultas.rs"],
     ),
     // NR-HOMONIMOS-A1: `ticket_de_pedido` lives in `relay-rules/src/trailer.rs`
     // (the lowest crate both board and request already share); the board and
     // request copies died here.
     ("ticket_de_pedido", &["relay-rules/src/trailer.rs"]),
+    // NR-HOMONIMOS-A1: `sha_valido` is a legitimate homonym, not merged:
+    // `firmar` needs the exact 40-char head (approval goes over the exact
+    // head), `trailer` accepts a 7..=40 sha-or-prefix (status prefix match).
+    // Both homes are locked so no third copy appears.
+    (
+        "sha_valido",
+        &["relay-engine/src/firmar.rs", "relay-rules/src/trailer.rs"],
+    ),
+    // NR-HOMONIMOS-A1: `es_id` is four distinct concepts sharing a name
+    // (decision `D-` ids, ticket ids, `prefijo+N` owner ids, lexer id chars),
+    // not merged. The four homes are locked so no fifth copy appears.
+    (
+        "es_id",
+        &[
+            "relay-board/src/ancla_check.rs",
+            "relay-core/src/ticket_id.rs",
+            "relay-engine/src/decision_dueno.rs",
+            "relay-rules/src/token.rs",
+        ],
+    ),
     // NR-HOMONIMOS-A1: `es_verdad` lives in `relay-core/src/json.rs`
     // (reconciliar rule: blank strings read as absent); the reconciliar
     // and cola copies died here.
