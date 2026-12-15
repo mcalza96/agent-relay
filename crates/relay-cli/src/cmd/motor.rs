@@ -130,10 +130,7 @@ impl CandadoMotor {
     /// already holds the casa.
     fn tomar(casa: &Path) -> Result<Self, String> {
         if let Err(e) = std::fs::create_dir_all(casa) {
-            return Err(format!(
-                "relay motor: no crea {} ({e})",
-                casa.display()
-            ));
+            return Err(format!("relay motor: no crea {} ({e})", casa.display()));
         }
         let ruta = casa.join("motor.lock");
         let mut archivo = std::fs::OpenOptions::new()
