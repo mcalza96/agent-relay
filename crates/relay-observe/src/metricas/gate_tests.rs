@@ -1261,10 +1261,21 @@ mod tests {
             passing.push(case(&format!("m::steady{i:03}"), 1.0, "passed", false));
         }
         let gates = vec![
-            gate("2026-12-14T10:00:00Z", row("tree-a", 1.0, &[("suite", 10.0)], json!(failing))),
-            gate("2026-12-14T12:00:00Z", row("tree-a", 1.0, &[("suite", 10.0)], json!(passing))),
+            gate(
+                "2026-12-14T10:00:00Z",
+                row("tree-a", 1.0, &[("suite", 10.0)], json!(failing)),
+            ),
+            gate(
+                "2026-12-14T12:00:00Z",
+                row("tree-a", 1.0, &[("suite", 10.0)], json!(passing)),
+            ),
         ];
-        let reports = analyze_en(&gates, &window(), &git, Some(std::path::Path::new("/tmp/no-repo")));
+        let reports = analyze_en(
+            &gates,
+            &window(),
+            &git,
+            Some(std::path::Path::new("/tmp/no-repo")),
+        );
         assert_eq!(reports[0].flaky.len(), 1);
         assert_eq!(reports[0].flaky[0].name, "m::wobbly");
         // The passing tests still rank slow: the cut only skips their git
