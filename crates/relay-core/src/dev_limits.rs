@@ -15,8 +15,9 @@
 //! - Thread cap: [`threads_for`] (cores over the machine dev quota,
 //!   floored at [`MIN_THREADS`]) rendered as [`thread_env`].
 //!
-//! [`detach`] keeps the spawned child in its own process group on every
-//! platform, so a group kill of the launcher never reaches the dev.
+//! Detaching the child into its own process group lives in the single owner
+//! ([`crate::proceso::detach`]), so a group kill of the launcher never
+//! reaches the dev.
 
 #![forbid(unsafe_code)]
 
@@ -67,26 +68,6 @@ pub fn thread_env(threads: usize) -> Vec<(String, String)> {
         ("MAKEFLAGS".to_string(), format!("-j{n}")),
         ("UV_THREADPOOL_SIZE".to_string(), n),
     ]
-}
-
-/// Keeps the spawned child in its own process group: `process_group(0)` on
-/// Unix, the new-group flag on Windows (the raw `os::windows` surface lives
-/// in `crate::fs`, owned there by WIN-ARCHIVOS), nothing elsewhere.
-/// A group kill of the launcher never reaches the dev.
-pub fn detach(cmd: &mut std::process::Command) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        cmd.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        crate::fs::apply_dev_spawn_flags(cmd);
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = cmd;
-    }
 }
 
 /// Bakes low priority into the spawn on platforms that set it there

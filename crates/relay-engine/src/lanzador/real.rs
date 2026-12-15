@@ -118,7 +118,7 @@ impl<G: Git> Real<'_, G> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        relay_core::dev_limits::detach(&mut mando);
+        relay_core::proceso::detach(&mut mando);
         let _ = relay_core::proceso::soltar(&mut mando);
     }
 }
